@@ -10,7 +10,7 @@ import {rawLayoutParentId} from '../../pages/TemplatePageRuntime/pageComponentLa
 import type {CanvasSelectMode} from './canvasSelectionInteractions';
 import './PageComponentNavigator.css';
 
-type NavigatorEntry = ReturnType<typeof buildPageNavigatorEntries>[number] & {isTab?: boolean};
+type NavigatorEntry = ReturnType<typeof buildPageNavigatorEntries>[number];
 type Props = {
   components: PageComponentMetadata[];
   libraryComponents: LibraryComponentMetadata[];

@@ -33,7 +33,8 @@ export function screenTargetsIn(formula:string):readonly string[]{
  try{visit(new Parser(tokenize(formula.trim().replace(/^=\s*/,''))).parse());}
  catch{
   // Action plans (several steps, := assignments) do not parse as one formula: read each SCREEN(name.
-  for(const match of formula.matchAll(/SCREEN\s*\(\s*["']?([A-Za-z][A-Za-z0-9_]*)/gi))found.add(match[1]);
+  // Only SCREEN itself: INFOSCREEN("No card reader…") / CLOSESCREEN() are not page links.
+  for(const match of formula.matchAll(/(?<![A-Za-z0-9_])SCREEN\s*\(\s*["']?([A-Za-z][A-Za-z0-9_]*)/gi))found.add(match[1]);
  }
  const result=[...found];
  if(parsedTargets.size>2000)parsedTargets.clear();

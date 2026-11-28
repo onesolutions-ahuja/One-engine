@@ -161,3 +161,9 @@ test('Ctrl+A selects the area you are in, never the area itself or a tab',async(
  assert.deepEqual(selectAllInArea(list,'box'),['in'],'container selected: what is inside it');
  assert.deepEqual(selectAllInArea(list,'dock'),['mp','dock'],'inside Main: Main components, no tabs');
 });
+
+test('INFOSCREEN text is not a page link (formulas that only parse step by step)',async()=>{
+ const {screenTargetsIn}=await import('../src/core/builders/PageBuilder/pageLinkCheck');
+ const plan="=ACTIONS(CALLOUT('Card.StartPayment', 'Amount', 1), INFOSCREEN(\"No card reader\"), INFOSCREEN(\"Still waiting\"), CLOSESCREEN(), SCREEN(smart_till_customer_display, 2))";
+ assert.deepEqual([...screenTargetsIn(plan)],['smart_till_customer_display']);
+});

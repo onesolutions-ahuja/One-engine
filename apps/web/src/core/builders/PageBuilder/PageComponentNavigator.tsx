@@ -5,7 +5,7 @@ import type {LibraryComponentMetadata, PageComponentMetadata} from '../../metada
 import {libraryComponentLabel} from '../../components/Registry/componentLibraryDiscovery';
 import {buildPageNavigatorEntries, filterPageNavigatorEntries} from './pageComponentNavigatorModel.mjs';
 import {componentInstanceNames} from '../../../../../server/src/system-support/page-component-names';
-import {unusedHiddenComponents} from './multiPageBuilder';
+import {isMultiPageTab, unusedHiddenComponents} from './multiPageBuilder';
 import type {CanvasSelectMode} from './canvasSelectionInteractions';
 import './PageComponentNavigator.css';
 
@@ -48,8 +48,11 @@ export default function PageComponentNavigator({
     const names=componentInstanceNames(components);
     return buildPageNavigatorEntries(components,labels).map(entry=>{
       const name=names.get(entry.id)??entry.name;
+      // A MultiPage tab is a page, not just a container: say so (deleting it deletes the tab).
+      const tab=isMultiPageTab(components,entry.id)?components.find(item=>item.id===entry.id):undefined;
       return {...entry,name,baseName:name,customName:true,
-        searchText:entry.searchText+' '+name.toLocaleLowerCase()};
+        ...(tab?{type:'MultiPage tab',location:'tab "'+tab.label+'"'}:{}),
+        searchText:entry.searchText+' '+name.toLocaleLowerCase()+(tab?' '+tab.label.toLocaleLowerCase():'')};
     });
   },[components,labels]);
   const types=React.useMemo(()=>[...new Set(entries.map(item=>item.type))].sort(),[entries]);

@@ -10,7 +10,7 @@ import { reachableMoveArea, translateCanvasSelection } from '../canvasSelectionI
 import { copyComponentTree, copyComponentSelection, cloneComponentTree, assignTabOnReparent, removePageComponentSelection, withDescendants } from '../pageComponentTree';
 import { isLayoutContainer, rawLayoutParentId } from '../../../pages/TemplatePageRuntime/pageComponentLayout';
 import { canvasAreaOf } from './canvas/canvasArea';
-import { MULTIPAGE_TYPE, multiPageInsertParent, nextTabId, nextTabName, keepTabIds, renameMultiPageTab, stampAllTabIds, stampTabIds } from '../multiPageBuilder';
+import { MULTIPAGE_TYPE, isMultiPageTab, multiPageInsertParent, nextTabId, nextTabName, keepTabIds, renameMultiPageTab, stampAllTabIds, stampTabIds } from '../multiPageBuilder';
 import { findRegisteredComponent } from '../../../components/Registry/componentRegistryLookup';
 import { addRecentPageBlock } from '../pageBuilderUx';
 import {
@@ -351,13 +351,23 @@ export function usePageComponentActions(
       return;
     }
     if (!result.removed) return;
+    // A MultiPage tab is a whole page: never delete one without asking (the tab bar asks too).
+    const tabs = deleteTargets.filter(item => isMultiPageTab(page.components, item.id));
+    if (tabs.length && !window.confirm('Delete tab' + (tabs.length > 1 ? 's ' : ' ') +
+      tabs.map(tab => '"' + tab.label + '"').join(', ') + ' and everything on it?')) return;
     const plural = result.removed > 1;
     // No blocking "Are you sure?" box: this only changes the unsaved draft and one
     // Undo (Ctrl+Z) brings the whole selection back.
     // The tabs left keep their SCREEN numbers (tab ids), not their new positions.
-    applyPage({ ...page, components: keepTabIds(page.components, result.components) });
-    setSelectionIds([]);
-    setSelectedId('');
+    const remaining = keepTabIds(page.components, result.components);
+    applyPage({ ...page, components: remaining });
+    // Stay where you were: select the nearest container left (keeps the same MultiPage tab open).
+    const left = new Set(remaining.map(item => item.id));
+    const byId = new Map(page.components.map(item => [item.id, item]));
+    let stay = deleteTargets[0] ? rawLayoutParentId(deleteTargets[0]) : null;
+    while (stay && !left.has(stay)) stay = byId.get(stay) ? rawLayoutParentId(byId.get(stay)!) : null;
+    setSelectionIds(stay ? [stay] : []);
+    setSelectedId(stay ?? '');
     setSelectedRegion(null);
     setComponentMenuId('');
     onNotify((plural ? result.removed+' components' : 'Component "'+deleteTargets[0].label+'"')+

@@ -147,3 +147,17 @@ test('a component put straight into a MultiPage gets its own tab and becomes mov
  assert.equal(img.position.width,400,'no wider than the MultiPage');
  assert.equal(looseMultiPageTabs(out as never).length,0);
 });
+
+test('Ctrl+A selects the area you are in, never the area itself or a tab',async()=>{
+ const {selectAllInArea}=await import('../src/core/builders/PageBuilder/multiPageBuilder');
+ const c=(id:string,type:string,parent?:string)=>({id,type,label:id,visible:true,properties:parent?{layoutParentId:parent}:{}});
+ const list=[c('main','Custom:smart_container'),c('mp','Custom:smart_multipage','main'),c('till','Custom:smart_container','mp'),
+  c('grid','Custom:smart_card_grid','till'),c('box','Custom:smart_container','till'),c('in','Custom:smart_button','box'),
+  c('dash','Custom:smart_container','mp'),c('chart','Custom:smart_chart','dash'),c('dock','Custom:smart_dock','main'),c('loose','Custom:smart_label')] as never[];
+ assert.deepEqual(selectAllInArea(list,''),['main','loose'],'page: its own components');
+ assert.deepEqual(selectAllInArea(list,'mp',{mp:'dash'}),['chart'],'MultiPage: open tab components, not the tab');
+ assert.deepEqual(selectAllInArea(list,'till'),['grid','box'],'tab selected: what is on it');
+ assert.deepEqual(selectAllInArea(list,'grid'),['grid','box'],'component on a tab: the tab components');
+ assert.deepEqual(selectAllInArea(list,'box'),['in'],'container selected: what is inside it');
+ assert.deepEqual(selectAllInArea(list,'dock'),['mp','dock'],'inside Main: Main components, no tabs');
+});

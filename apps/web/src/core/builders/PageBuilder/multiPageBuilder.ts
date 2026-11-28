@@ -288,3 +288,26 @@ export function repairLooseMultiPageTabs(components: Components, tabName: (index
   });
   return next;
 }
+
+/** Ctrl+A, VB6 style: the components of the area you are in, never the area itself.
+ * Page (nothing selected): the page's own components. MultiPage selected: its open tab's components.
+ * A tab or container selected: what is inside it. Anything else: it and its siblings.
+ * MultiPage tabs are never selected (they are removed only from the MultiPage bar). */
+export function selectAllInArea(components: Components, selectedId?: string | null,
+  remembered: Readonly<Record<string, string>> = {}): string[] {
+  const byId = new Map(components.map(item => [item.id, item]));
+  const selected = selectedId ? byId.get(selectedId) : undefined;
+  let area: string | null = null;
+  if (selected && isMultiPage(selected))
+    area = openMultiPageTab(components, selected.id, null, remembered[selected.id])?.id ?? null;
+  else if (selected && (isLayoutContainer(selected) || isMultiPageTab(components, selected.id))) area = selected.id;
+  else if (selected) {
+    const parent = rawLayoutParentId(selected);
+    area = parent && byId.has(parent) ? parent : null;
+  }
+  return components.filter(item => {
+    const parent = rawLayoutParentId(item);
+    const inArea = area ? parent === area : !parent || !byId.has(parent);
+    return inArea && !isMultiPageTab(components, item.id);
+  }).map(item => item.id);
+}

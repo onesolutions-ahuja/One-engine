@@ -10,7 +10,7 @@ import { reachableMoveArea, translateCanvasSelection } from '../canvasSelectionI
 import { copyComponentTree, copyComponentSelection, cloneComponentTree, assignTabOnReparent, removePageComponentSelection, withDescendants } from '../pageComponentTree';
 import { isLayoutContainer, rawLayoutParentId } from '../../../pages/TemplatePageRuntime/pageComponentLayout';
 import { canvasAreaOf } from './canvas/canvasArea';
-import { MULTIPAGE_TYPE, isMultiPageTab, multiPageInsertParent, nextTabId, nextTabName, keepTabIds, renameMultiPageTab, stampAllTabIds, stampTabIds } from '../multiPageBuilder';
+import { MULTIPAGE_TYPE, isMultiPageTab, multiPageInsertParent, selectAllInArea, nextTabId, nextTabName, keepTabIds, renameMultiPageTab, stampAllTabIds, stampTabIds } from '../multiPageBuilder';
 import { findRegisteredComponent } from '../../../components/Registry/componentRegistryLookup';
 import { addRecentPageBlock } from '../pageBuilderUx';
 import {
@@ -509,9 +509,10 @@ export function usePageComponentActions(
     if (!componentClipboard?.length) return;
     // Match Insert and the runtime: a selected layout container is the paste
     // destination; selecting its child pastes a sibling inside that container.
-    const parentId=selected
+    // A selected MultiPage pastes onto its open tab, never as a new tab.
+    const parentId=multiPageInsertParent(page.components, selected
       ? (isLayoutContainer(selected) ? selected.id : rawLayoutParentId(selected))
-      : null;
+      : null, openBuilderTabs);
     if (parentId && !page.components.some(item=>item.id===parentId && isLayoutContainer(item))) {
       onNotify('Select a valid container before pasting inside it.');
       return;
@@ -626,13 +627,15 @@ export function usePageComponentActions(
       if (command && key === 'a' && !event.altKey && !event.shiftKey &&
         !previewMode && page.components.length > 0 &&
         !(target instanceof HTMLElement && target.closest('[role="dialog"],[aria-modal="true"]'))) {
-        // Select every component in the active layout (including nested, hidden,
-        // and locked components) through the existing multi-selection state.
-        // No page metadata is changed, and text editors keep native Ctrl/Cmd+A.
+        // VB6 style: select the components of the area you are in (page, open tab or
+        // container), never the area itself. No page metadata is changed, and text
+        // editors keep native Ctrl/Cmd+A.
         event.preventDefault();
-        const allIds = page.components.map(component => component.id);
+        const allIds = selectAllInArea(page.components, selectedId, openBuilderTabs);
+        if (!allIds.length) return;
+        setGroupEditId('');
         setSelectionIds(allIds);
-        setSelectedId(current => allIds.includes(current) ? current : allIds[0]);
+        setSelectedId(allIds[0]);
         setSelectedRegion(null);
         setPageSettingsOpen(false);
         setComponentMenuId('');

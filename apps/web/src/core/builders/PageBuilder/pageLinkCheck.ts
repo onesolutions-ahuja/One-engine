@@ -56,7 +56,9 @@ export function linkedPages(properties:Readonly<Record<string,unknown>>):string[
   seen.add(value);
   if(Array.isArray(value)){for(const item of value)visit(item,depth+1);return;}
   const record=value as Record<string,unknown>;
-  if(record.navigationTargetType==='App Page'&&typeof record.navigationPageApiName==='string'
+  // Only a live "Open another page" action; a Formula/Flow that replaced it may still carry the old name.
+  if((record.actionType===undefined||record.actionType==='Navigate')&&
+   record.navigationTargetType==='App Page'&&typeof record.navigationPageApiName==='string'
    &&/^[A-Za-z][A-Za-z0-9_]*$/.test(record.navigationPageApiName))found.add(record.navigationPageApiName);
   for(const child of Object.values(record))visit(child,depth+1);
  };

@@ -183,8 +183,10 @@ export default function PageBuilderActionRibbon({
  };
  const choose=(key:string,option:string)=>{
    if(disabled||!supports(key))return;
-   const previous=asBinding(actions[key]??(
+   const saved=asBinding(actions[key]??(
     (key==='qtyIncrease'||key==='qtyDecrease')?actions.qtyIcon:undefined));
+   // Switching to Formula/Flow drops the old "Open another page" settings (they are now the formula).
+   const previous=Object.fromEntries(Object.entries(saved).filter(([name])=>!/^navigation/.test(name)));
    if(!option){
      const next={...actions};delete next[key];
      emit(next,key);onSelectEvent(key);return;
@@ -192,7 +194,7 @@ export default function PageBuilderActionRibbon({
    if(option==='formula'){
      const preferred=numericFields.find(field=>/^(Quantity|Qty)$/i.test(field.apiName))??numericFields[0];
      const field=String(previous.fieldApiName??preferred?.apiName??'');
-     const previousFormula=legacyFormula(previous,key,field,ownerName);
+     const previousFormula=legacyFormula(saved,key,field,ownerName);
      const formula=previousFormula||(
        (key==='qtyDecrease'||key==='qtyIncrease')&&field
         ?'@'+field+(key==='qtyDecrease'?' - 1':' + 1'):'');

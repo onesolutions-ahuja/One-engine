@@ -1,5 +1,4 @@
 import { restoreAppVersion as restoreAppVersionRequest, type AppVersion } from './appVersions';
-import { reconcileNavigationOrder } from '../../../../workspace/Navigation/appNavigation';
 import { appRoutePath } from '../../../../workspace/Navigation/appRouting';
 import {downloadPageExcel} from '../../pageInventoryExcel';
 import { availableComponentSettings, resolveComponentSettings, validateComponentSettings } from '../../../../components/Properties/componentSettingDefinitions';

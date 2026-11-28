@@ -54,7 +54,7 @@ export default function AppVersions({appApiName,request,onRestore,pageLabel}:{
       :<span className="app-version-badge saved">Saved</span>}</td>
      <td>{when(item.createdAt)}<small className="app-version-user">{item.createdBy||'—'}</small></td>
      <td>{when(item.modifiedAt)}<small className="app-version-user">{item.modifiedBy||'—'}</small></td>
-     <td className="app-version-actions">
+     <td className="app-version-actions-cell"><div className="app-version-actions">
       {confirm?.version===item.version?<span className="app-version-confirm" role="group" aria-label="Confirm">
         <span>{confirm.what==='delete'?'Delete v'+item.version+'?':confirm.what==='publish'?'Make v'+item.version+' live?'
           :'Restore v'+item.version+'? Unsaved edits are lost.'}</span>
@@ -74,7 +74,7 @@ export default function AppVersions({appApiName,request,onRestore,pageLabel}:{
         title={item.published?'The live version cannot be deleted':'Delete this version'}
         onClick={()=>setConfirm({version:item.version,what:'delete'})}>Delete</button>
       </>}
-     </td>
+     </div></td>
     </tr>
     {open?.version===item.version&&open.what==='errors'&&item.errors.length>0&&<tr className="app-version-errors">
      <td colSpan={5}><ul>{item.errors.map((line,index)=><li key={index}>{line}</li>)}</ul></td></tr>}

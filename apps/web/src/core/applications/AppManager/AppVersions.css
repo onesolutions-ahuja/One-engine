@@ -16,9 +16,14 @@
 /* The Versions step uses the whole width of the screen (no sideways scrolling). */
 .app-manager-workspace:has(#app-versions) .app-manager-form-card,
 .app-manager-workspace:has(#app-versions) .app-manager-stepper{max-width:none}
-.app-versions.md-table-scroll-host{overflow-x:visible}
+.app-versions.md-table-scroll-host{overflow-x:auto}
 /* Restore / Publish / Delete, with a one-line Yes/No confirm in place. */
-.app-version-actions{display:flex;gap:6px;justify-content:flex-end;align-items:center}
+.app-version-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+/* The actions column is never cut off: the table fits its box and the date columns wrap instead. */
+.app-versions{overflow-x:auto}
+.app-versions-table{table-layout:auto;min-width:0}
+.app-versions-table td.app-version-actions-cell{width:1%;white-space:nowrap}
+.app-versions-table td:nth-child(3),.app-versions-table td:nth-child(4){white-space:normal}
 .app-version-actions .btn:disabled{opacity:.45;cursor:not-allowed}
 .app-version-delete:not(:disabled):hover{color:#b4232c;border-color:#e3a4a8}
 .app-version-confirm{display:inline-flex;gap:6px;align-items:center;font-weight:600;color:#16202e}

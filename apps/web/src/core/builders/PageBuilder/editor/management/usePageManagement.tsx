@@ -1,3 +1,6 @@
+import { restoreAppVersion as restoreAppVersionRequest, type AppVersion } from './appVersions';
+import { reconcileNavigationOrder } from '../../../../workspace/Navigation/appNavigation';
+import { appRoutePath } from '../../../../workspace/Navigation/appRouting';
 import {downloadPageExcel} from '../../pageInventoryExcel';
 import { availableComponentSettings, resolveComponentSettings, validateComponentSettings } from '../../../../components/Properties/componentSettingDefinitions';
 import { pagePropertyIssues } from '../../../../components/Properties/pagePropertyContract';
@@ -12,7 +15,7 @@ import { designedPageLayouts, primaryPageLayout } from '../../pageLayoutSummary'
 import { pageActivationAppCandidates, resolvePageActivationApp, pageAppsWithPopups } from '../../pageAppMembership';
 import { compilePage } from '../../../../pages/PageCompiler/compilePage';
 import { downloadPageCode } from '../../../../pages/AppPackage/pageCodeDownload';
-import { clearAppPageDelete, dropAppDraft, keepAppDraft, markAppPageDelete, otherAppDrafts, pendingAppPageDeletes } from './appDraftStore';
+import { clearAppPageDelete, forgetAppDrafts, dropAppDraft, keepAppDraft, markAppPageDelete, otherAppDrafts, pendingAppPageDeletes } from './appDraftStore';
 import { appBrokenLinks, appPageNames, describeLinkErrors, publishAppVersion, recordAppVersion, type AppLinkError } from './appVersions';
 import { brokenPageLinks } from '../../pageLinkCheck';
 import { PAGE_LIST_TYPES } from '../../pageBuilderUx';
@@ -218,20 +221,27 @@ export function usePageManagement(
       name=>primaryPageLayout(summaries.get(name)??layoutSummaries[name]))};
   };
   /** Save = a new version of the app (the last 10 are kept, see App Manager > Versions). */
-  const recordVersion=async(appId:string,current:LightningPageMetadata)=>{
-    const {names,errors}=await checkApp(appId,current);
-    const recorded=await recordAppVersion(request,appId,names,errors);
+  const recordVersion=async(appId:string,current:LightningPageMetadata,deleted:ReadonlySet<string>=new Set())=>{
+    const checked=await checkApp(appId,current);
+    const names=checked.names.filter(name=>!deleted.has(name));
+    const errors=checked.errors;
+    // The version also keeps the app's menu order and start page (Restore puts them back).
+    const app=apps.find(item=>item.apiName===appId);
+    const menu=(app?.navigationPageApiNames??[]).filter(name=>!deleted.has(name));
+    const home=app?.homePageApiName&&!deleted.has(app.homePageApiName)?app.homePageApiName:(menu[0]??'');
+    const recorded=await recordAppVersion(request,appId,names,errors,menu,home);
     return {...recorded,errors};
   };
   const linkWarning=(errors:readonly AppLinkError[])=>errors.length
     ?errors.length+' broken link'+(errors.length===1?'':'s')+' (red on the canvas) — fix before publishing: '+describeLinkErrors(errors):'';
   /** Save button. Editing the whole app saves every changed page of the app together. */
   const saveCurrent=async()=>{
+    const deleting=new Set(pendingAppPageDeletes(appModeId));
     const saved=await savePage();
     if(saved&&appModeId){
       await saveOtherAppPages(false);
       try{
-        const {version,errors}=await recordVersion(appModeId,saved);
+        const {version,errors}=await recordVersion(appModeId,saved,deleting);
         onNotify('Saved app version '+version+(errors.length?'. '+linkWarning(errors):''));
       }catch(error){onNotify('Saved. Version not recorded: '+(error instanceof Error?error.message:'unknown error'));}
     }
@@ -242,12 +252,13 @@ export function usePageManagement(
     if(appModeId){
       // Publish the app: save every changed page, record the app version, and make it live.
       // Nothing is published while any page of the app has a broken link.
+      const deleting=new Set(pendingAppPageDeletes(appModeId));
       const saved=undoStack.length||!page.draftRevision?await savePage():page;
       if(!saved)return;
       await saveOtherAppPages(false);
       setSaving(true);
       try{
-        const {version,errors}=await recordVersion(appModeId,saved);
+        const {version,errors}=await recordVersion(appModeId,saved,deleting);
         if(errors.length){onNotify('Not published (saved as version '+version+'). '+linkWarning(errors));return;}
         await publishAppVersion(request,appModeId,version);
         // The open page is now live: show it as the server has it.
@@ -564,6 +575,33 @@ export function usePageManagement(
     }
   };
 
+  /** App versions > Restore: the app goes back to that version in the builder (deleted pages come
+   * back, menu and start page as they were). Nothing goes live. The builder then reopens fresh. */
+  const restoreAppVersionHere = async (version: AppVersion): Promise<boolean> => {
+    if (!appModeId) return false;
+    const app = apps.find(item => item.apiName === appModeId);
+    if (!app) return false;
+    const result = await restoreAppVersionRequest(request, appModeId, version.version);
+    const listing = await request<{ pages: LightningPageMetadata[] }>('/metadata/pages').catch(() => ({ pages }));
+    let menu = result.menu;
+    if (!menu.length) {
+      // Older versions did not keep the menu: keep today's menu and add back its App pages.
+      const kept = app.navigationPageApiNames ?? [];
+      menu = [...kept, ...result.popups.filter(name => !kept.includes(name)
+        && listing.pages.find(item => item.apiName === name)?.pageType === 'App Page')];
+    }
+    const home = menu.includes(result.home) ? result.home : (menu[0] ?? '');
+    await props.onSaveApp({ ...app, navigationPageApiNames: menu, homePageApiName: home,
+      navigationOrder: reconcileNavigationOrder(app.navigationItems ?? [], menu, app.navigationOrder ?? []) }, true);
+    forgetAppDrafts(appModeId);
+    setUndoStack([]); setRedoStack([]);
+    onNotify('Restored version ' + version.version + (result.missing.length
+      ? '. Not found (deleted before versions kept pages): ' + result.missing.join(', ') : '') + '. Save to keep it, Publish to make it live.');
+    // Reopen the builder on the start page so every page shows the restored draft.
+    window.setTimeout(() => window.location.assign(appRoutePath({ kind: 'setup', workspace: 'page-builder',
+      appId: appModeId, resourceApiName: home || page.apiName })), 400);
+    return true;
+  };
   /** Bottom bar "+": add a screen to the app being edited as an App page or a Popup (In-Screen page). */
   /** Red X on the page bar. Warns first: the page is deleted for good, not archived. */
   const deletePagePermanently = async (apiName: string, nextApiName?: string) => {
@@ -623,7 +661,7 @@ export function usePageManagement(
   };
 
   return {
-    savePage, saveCurrent, activateListedPage, deletePagePermanently, pageAppIds, publishCurrentLayout, pageDeviceLabel, archiveSavedPage, pageAppTabs, visiblePages,
+    savePage, saveCurrent, activateListedPage, deletePagePermanently, restoreAppVersionHere, pageAppIds, publishCurrentLayout, pageDeviceLabel, archiveSavedPage, pageAppTabs, visiblePages,
     showRelatedObjectColumn, pageListPageCount, safePageListPage, paginatedPages, openPageDesign,
     layoutBadges, copyLayoutFrom, downloadPageInventory, downloadAllPageFormulas, downloadCompiledPageScript, openCreatePage, createPage, addAppPage,
   };

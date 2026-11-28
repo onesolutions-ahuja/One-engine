@@ -9,7 +9,10 @@ import {brokenPageLinks} from '../../pageLinkCheck';
  */
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
 export type AppVersion={version:number;published:boolean;errorCount:number;errors:string[];pages:number;
+ /** Menu pages in order, then popups (older versions may not know which were in the menu). */
+ pageList?:{apiName:string;menu:boolean}[];homePage?:string;
  createdAt:string;createdBy:string;modifiedAt:string;modifiedBy:string};
+export type RestoredAppVersion={menu:string[];popups:string[];home:string;missing:string[]};
 export type AppLinkError={page:string;component:string;message:string};
 
 /** The app's pages: its navigation and assigned pages, and the popups they open. */
@@ -49,9 +52,25 @@ export async function appBrokenLinks(request:Request,names:readonly string[],pag
 export const describeLinkErrors=(errors:readonly AppLinkError[],max=3)=>errors.slice(0,max)
  .map(error=>error.page+' › '+error.component+': '+error.message).join('; ')+(errors.length>max?' …':'');
 
-export async function recordAppVersion(request:Request,appId:string,names:readonly string[],errors:readonly AppLinkError[]){
+/** Save = a version of the whole app: its pages, its menu order and its start page. */
+export async function recordAppVersion(request:Request,appId:string,names:readonly string[],errors:readonly AppLinkError[],
+ menu:readonly string[]=[],home=''){
  return request<{version:number;versions:AppVersion[]}>('/metadata/apps/'+encodeURIComponent(appId)+'/versions',
-  {method:'POST',body:JSON.stringify({pages:names,errors})});
+  {method:'POST',body:JSON.stringify({pages:names,errors,menu,home})});
+}
+const versionPath=(appId:string,version:number)=>'/metadata/apps/'+encodeURIComponent(appId)+'/versions/'+version;
+/** Restore: the app goes back to that version in the builder (deleted pages come back). Not live. */
+export async function restoreAppVersion(request:Request,appId:string,version:number){
+ return request<RestoredAppVersion>(versionPath(appId,version)+'/restore',{method:'POST',body:'{}'});
+}
+/** Delete a saved version (never the live one). */
+export async function deleteAppVersion(request:Request,appId:string,version:number){
+ return (await request<{versions:AppVersion[]}>(versionPath(appId,version),{method:'DELETE'})).versions;
+}
+/** Page bar × on Save: the page is hidden while a kept version uses it (Restore brings it back). */
+export async function deleteAppPage(request:Request,appId:string,pageApi:string){
+ await request<void>('/metadata/apps/'+encodeURIComponent(appId)+'/pages/'+encodeURIComponent(pageApi)+'/delete',
+  {method:'POST',body:'{}'});
 }
 export async function listAppVersions(request:Request,appId:string){
  return (await request<{versions:AppVersion[]}>('/metadata/apps/'+encodeURIComponent(appId)+'/versions')).versions;

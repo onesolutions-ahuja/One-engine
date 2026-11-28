@@ -56,7 +56,8 @@ export default function AppManager({
   onOpenAppPages,
   initialSelectedApiName = '',
   onSelectedAppChange,
-  canPublish = false
+  canPublish = false,
+  closeLabel = 'Back to Page Builder'
 }: {
   apps: LightningAppMetadata[];
   objects: ObjectMetadata[];
@@ -78,6 +79,8 @@ export default function AppManager({
   onSelectedAppChange?: (apiName: string) => void;
   /** OneEngine holders may publish tenant-built apps to AppExchange. */
   canPublish?: boolean;
+  /** Embedded: text of the button that closes the settings (App Studio: "Back to App Studio"). */
+  closeLabel?: string;
 }) {
   const [publishing, setPublishing] = useState('');
   const [pagesExcelApp, setPagesExcelApp] = useState('');
@@ -363,7 +366,7 @@ export default function AppManager({
         <p>Create and configure applications using the existing Objects, Pages and navigation.</p>
       </div>
       {embedded
-        ? <button className="btn" type="button" onClick={onClose}>Back to Page Builder</button>
+        ? <button className="btn" type="button" onClick={onClose}>{closeLabel}</button>
         : view === 'list'
           ? <button className="btn btn-brand" type="button" onClick={startNewApp} disabled={busy}><Plus size={14}/>New App</button>
           : <button className="btn" type="button" onClick={returnToList} disabled={busy}><ArrowLeft size={14}/> All Apps</button>}

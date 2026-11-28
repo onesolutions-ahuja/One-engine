@@ -40,3 +40,6 @@ export const markAppPageDelete = (appId: string, apiName: string) => {
 export const restoreAppPage = (appId: string, apiName: string) => { deletes.get(appId)?.delete(apiName); };
 export const pendingAppPageDeletes = (appId?: string): ReadonlySet<string> => (appId && deletes.get(appId)) || new Set();
 export const clearAppPageDelete = (appId: string, apiName: string) => { deletes.get(appId)?.delete(apiName); };
+
+/** Restore of an app version: every kept edit and pending delete of the app is dropped. */
+export const forgetAppDrafts = (appId: string) => { drafts.delete(appId); deletes.delete(appId); };

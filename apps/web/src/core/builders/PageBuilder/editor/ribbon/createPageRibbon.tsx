@@ -66,6 +66,7 @@ export function createPageRibbon(
     pagePreviewAreaRef, setFitCanvas, setFitFullPage, fitCanvas, fitFullPage, setCanvasZoom,
     canvasZoom, fitScale, advancedEditor, setRibbonPropertyHost, layoutSummaries, layoutCopySource,
     setLayoutCopySource, setPageDetailsApi, setInlineActionEvent, fetchLayoutSummaries, openBuilderTabs,
+    setAppVersionsOpen,
   } = editorState;
   const {
     safeBackToPages, restoreLayoutVersion, loadLayoutHistory, placeSelectedLayer,
@@ -420,6 +421,24 @@ export function createPageRibbon(
                 {PAGE_LAYOUT_ORDER.map(variant=><option key={variant} value={variant}>{variant}</option>)}
               </select></label>
             <small>The layout this page opens in, e.g. from the app's page bar.</small>
+            {props.appModeId&&(()=>{
+              // App Studio: the app's start page (where it opens) and its versions.
+              const app=props.apps.find(item=>item.apiName===props.appModeId);
+              const inMenu=Boolean(app?.navigationPageApiNames?.includes(page.apiName));
+              const isStart=Boolean(app)&&(app!.homePageApiName||app!.navigationPageApiNames?.[0])===page.apiName;
+              return <>
+                <label className="page-settings-ribbon-check"><input type="checkbox" checked={isStart}
+                  disabled={!app||!inMenu||isStart||saving}
+                  onChange={event=>{if(!app||!event.target.checked)return;
+                    void props.onSaveApp({...app,homePageApiName:page.apiName},true)
+                      .then(()=>onNotify('"'+page.label+'" is now the start page of '+app.label))
+                      .catch((error:unknown)=>onNotify(error instanceof Error?error.message:'Unable to change the start page'));}}/>
+                  Start page of the app</label>
+                <small>{isStart?'The app opens on this page.':inMenu?'Tick to open the app on this page.':'Popups cannot be the start page.'}</small>
+                <button type="button" className="btn btn-small page-settings-versions" onClick={()=>setAppVersionsOpen(true)}>
+                  App versions…</button>
+              </>;
+            })()}
           </div>}
           {page.pageType==='Print Template'&&page.layoutMode==='template'&&selected&&ribbonTab==='Component Layout'&&
             <label><input type="checkbox" checked={selected.properties.printBreakBefore===true} onChange={event=>

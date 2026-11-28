@@ -17,7 +17,7 @@ const restricted:Readonly<Record<string,PlatformWorkspaceDescriptor['permission'
  'Currencies':'metadata:read',
  'Named Credentials':'metadata:write',
  'AppExchange':'metadata:write',
- 'App Manager':'metadata:read',
+ 'App Studio':'metadata:read',
  'Users':'security:read',
  'Profiles':'security:read',
  'Permission Sets':'security:read',

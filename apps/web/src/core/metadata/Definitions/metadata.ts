@@ -1045,7 +1045,7 @@ export const workspaces: WorkspaceMetadata[] = [
   { id: 'flow-builder', label: 'Flows', icon: Workflow },
   { id: 'automation-settings', label: 'Process Automation Settings', icon: Workflow },
   { id: 'scheduled-actions', label: 'Scheduled Actions', icon: Workflow },
-  { id: 'app-manager', label: 'App Manager', icon: LayoutTemplate },
+  { id: 'app-manager', label: 'App Studio', icon: LayoutTemplate },
   { id: 'app-exchange', label: 'AppExchange', icon: Store },
   { id: 'named-credentials', label: 'Named Credentials', icon: Database },
   { id: 'company-settings', label: 'Company Settings', icon: Building2 },
@@ -1056,7 +1056,7 @@ export const workspaces: WorkspaceMetadata[] = [
 export const setupNavigation = [
   { group: 'Platform Administration', items: ['Tenant Management'] },
   { group: 'Company Settings', items: ['Company Settings', 'Security & Recovery', 'Connected Apps', 'Audit Trail'] },
-  { group: 'Platform Tools', items: ['Setup Home', 'Object Manager', 'Records', 'Universal Data Loader', 'Page Builder', 'App Manager', 'AppExchange'] },
+  { group: 'Platform Tools', items: ['Setup Home', 'Object Manager', 'Records', 'Universal Data Loader', 'Page Builder', 'App Studio', 'AppExchange'] },
   { group: 'Integrations', items: ['Named Credentials', 'Named Devices'] },
   { group: 'Automation', items: ['Flows', 'Paused and Waiting Interviews', 'Scheduled Actions', 'Scheduled Flows', 'Flow History', 'Process Automation Settings'] },
   { group: 'Security', items: ['Users', 'Roles', 'Public Groups', 'Profiles', 'Permission Sets', 'Permission Set Groups', 'Sharing Settings', 'Sharing Rules'] }

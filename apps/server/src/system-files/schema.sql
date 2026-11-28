@@ -2906,6 +2906,12 @@ CREATE TABLE IF NOT EXISTS md_app_version_pages(
  page_api text NOT NULL, layout_variant text NOT NULL, page_version integer NOT NULL,
  PRIMARY KEY(tenant_id,app_api,version,page_api,layout_variant),
  FOREIGN KEY(tenant_id,app_api,version) REFERENCES md_app_versions(tenant_id,app_api,version) ON DELETE CASCADE);
+ALTER TABLE md_app_versions ADD COLUMN IF NOT EXISTS home_page text NOT NULL DEFAULT '';
+ALTER TABLE md_app_version_pages ADD COLUMN IF NOT EXISTS menu_position integer;
+CREATE TABLE IF NOT EXISTS md_app_deleted_pages(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id), app_api text NOT NULL, page_api text NOT NULL,
+ deleted_by uuid, deleted_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,page_api));
 -- One file per published app: every screen, its compiled plan, its page code and its styles.
 -- Design only (never records); the newest 10 per tenant + app + layout are kept.
 CREATE TABLE IF NOT EXISTS md_app_packages(

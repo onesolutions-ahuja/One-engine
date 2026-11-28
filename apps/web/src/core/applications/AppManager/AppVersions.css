@@ -17,3 +17,14 @@
 .app-manager-workspace:has(#app-versions) .app-manager-form-card,
 .app-manager-workspace:has(#app-versions) .app-manager-stepper{max-width:none}
 .app-versions.md-table-scroll-host{overflow-x:visible}
+/* Restore / Publish / Delete, with a one-line Yes/No confirm in place. */
+.app-version-actions{display:flex;gap:6px;justify-content:flex-end;align-items:center}
+.app-version-actions .btn:disabled{opacity:.45;cursor:not-allowed}
+.app-version-delete:not(:disabled):hover{color:#b4232c;border-color:#e3a4a8}
+.app-version-confirm{display:inline-flex;gap:6px;align-items:center;font-weight:600;color:#16202e}
+.app-version-pages{border:0;background:none;padding:0;margin-left:4px;color:#2453d6;font:inherit;font-size:12px;cursor:pointer;text-decoration:underline}
+.app-version-page-list ol{margin:0;padding-left:22px;columns:3 220px;color:#334155}
+/* Versions opened from the App Studio builder (Page settings > App versions). */
+.app-versions-dialog{width:min(1040px,94vw);max-height:86vh;overflow:auto;padding:20px 22px}
+.app-versions-dialog-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.app-versions-dialog-head h2{margin:0;font-size:19px}

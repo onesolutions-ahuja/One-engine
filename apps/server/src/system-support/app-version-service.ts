@@ -4,6 +4,8 @@ import type {RbacEngine} from '../system-files/rbac-engine.js';
 import type {PageRuntime} from '../system-files/page-runtime.js';
 import {pageLayoutVariant} from '../system-files/page-layout-version-runtime.js';
 import {assertMetadataPackageEditable} from './metadata-package-service.js';
+import {deletePagePermanently} from './page-permanent-delete.js';
+import type {PoolClient} from 'pg';
 
 /**
  * App versions: every Save of an app (from Page Builder) records which saved revision of each
@@ -27,6 +29,8 @@ const actorOf=(req:Request&{actor?:Actor}):Actor=>{
 };
 
 export type AppVersionRow={version:number;published:boolean;errorCount:number;errors:string[];pages:number;
+ /** The version's pages: menu pages in menu order first, then popups. */
+ pageList:{apiName:string;menu:boolean}[];homePage:string;
  createdAt:string;createdBy:string;modifiedAt:string;modifiedBy:string};
 export type BrokenLinkInput={page:string;component:string;message:string};
 
@@ -43,26 +47,57 @@ export function errorLines(input:unknown):string[]{
 }
 
 export async function listAppVersions(db:SqlPersistence,tenant:string,app:string):Promise<AppVersionRow[]>{
- const {rows}=await db.query<{version:number;published:boolean;error_count:number;error_text:string;pages:string;
+ const {rows}=await db.query<{version:number;published:boolean;error_count:number;error_text:string;home_page:string;
   created_at:Date;modified_at:Date;created_email:string|null;modified_email:string|null}>(`
-  SELECT v.version,v.published,v.error_count,v.error_text,
-   (SELECT COUNT(DISTINCT p.page_api) FROM md_app_version_pages p
-     WHERE p.tenant_id=v.tenant_id AND p.app_api=v.app_api AND p.version=v.version)::text AS pages,
+  SELECT v.version,v.published,v.error_count,v.error_text,v.home_page,
    v.created_at,v.modified_at,c.email AS created_email,m.email AS modified_email
   FROM md_app_versions v
   LEFT JOIN md_users c ON c.tenant_id=v.tenant_id AND c.id=v.created_by
   LEFT JOIN md_users m ON m.tenant_id=v.tenant_id AND m.id=v.modified_by
   WHERE v.tenant_id=$1 AND v.app_api=$2 ORDER BY v.version DESC`,[tenant,app]);
- return rows.map(row=>({version:row.version,published:row.published,errorCount:row.error_count,
-  errors:row.error_text?row.error_text.split('\n'):[],pages:Number(row.pages),
-  createdAt:new Date(row.created_at).toISOString(),createdBy:row.created_email??'',
-  modifiedAt:new Date(row.modified_at).toISOString(),modifiedBy:row.modified_email??''}));
+ const pageRows=(await db.query<{version:number;page_api:string;menu_position:number|null}>(`
+  SELECT version,page_api,MIN(menu_position) AS menu_position FROM md_app_version_pages
+  WHERE tenant_id=$1 AND app_api=$2 GROUP BY version,page_api`,[tenant,app])).rows;
+ const listOf=(version:number)=>pageRows.filter(row=>row.version===version)
+  .sort((a,b)=>(a.menu_position??1e9)-(b.menu_position??1e9)||a.page_api.localeCompare(b.page_api))
+  .map(row=>({apiName:row.page_api,menu:row.menu_position!==null}));
+ return rows.map(row=>{
+  const pageList=listOf(row.version);
+  return {version:row.version,published:row.published,errorCount:row.error_count,
+   errors:row.error_text?row.error_text.split('\n'):[],pages:pageList.length,pageList,homePage:row.home_page??'',
+   createdAt:new Date(row.created_at).toISOString(),createdBy:row.created_email??'',
+   modifiedAt:new Date(row.modified_at).toISOString(),modifiedBy:row.modified_email??''};
+ });
 }
 
-/** Record the app as saved now: the current draft revision of every layout of its pages. */
+/** Keep the newest versions (and always the published one), then wipe for good the pages deleted
+ * in App Studio that no kept version of any app still uses. */
+export async function pruneAppVersions(client:PoolClient,tenant:string,app:string):Promise<void>{
+ await client.query(`DELETE FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND published=false
+  AND version NOT IN (SELECT version FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2
+   ORDER BY version DESC LIMIT $3)`,[tenant,app,APP_VERSIONS_KEPT]);
+ await purgeDeletedPages(client,tenant);
+}
+async function purgeDeletedPages(client:PoolClient,tenant:string):Promise<void>{
+ const {rows}=await client.query<{page_api:string;page_id:string|null;enabled:boolean|null}>(`
+  SELECT d.page_api,p.id AS page_id,p.enabled FROM md_app_deleted_pages d
+  LEFT JOIN md_page_definitions p ON p.tenant_id=d.tenant_id AND p.api_name=d.page_api
+  WHERE d.tenant_id=$1 AND NOT EXISTS(SELECT 1 FROM md_app_version_pages v
+   WHERE v.tenant_id=d.tenant_id AND v.page_api=d.page_api)`,[tenant]);
+ for(const row of rows){
+  // Still hidden and used by no kept version: nothing can bring it back, so it goes for good.
+  if(row.page_id&&row.enabled===false)await deletePagePermanently(client,tenant,row.page_id,row.page_api);
+  await client.query('DELETE FROM md_app_deleted_pages WHERE tenant_id=$1 AND page_api=$2',[tenant,row.page_api]);
+ }
+}
+
+/** Record the app as saved now: the current draft revision of every layout of its pages, its
+ * menu order (menu: App Page names in order) and its start page. */
 export async function recordAppVersion(db:SqlPersistence,tenant:string,app:string,pageNames:readonly string[],
- errors:readonly string[],actor:string):Promise<number>{
- const names=[...new Set(pageNames.filter(name=>apiName.test(name)))].slice(0,500);
+ errors:readonly string[],actor:string,menu:readonly string[]=[],home=''):Promise<number>{
+ const menuNames=[...new Set(menu.filter(name=>apiName.test(name)))].slice(0,500);
+ const names=[...new Set([...menuNames,...pageNames.filter(name=>apiName.test(name))])].slice(0,500);
+ const start=apiName.test(home)?home:'';
  return db.transaction(async client=>{
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['md_app_versions:'+tenant+':'+app]);
   const heads=names.length?(await client.query<{api_name:string;variant:string;draft_version:number}>(`
@@ -72,16 +107,86 @@ export async function recordAppVersion(db:SqlPersistence,tenant:string,app:strin
    [tenant,names])).rows:[];
   const next=(await client.query<{next:number}>(`SELECT COALESCE(MAX(version),0)+1 AS next
    FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2`,[tenant,app])).rows[0].next;
-  await client.query(`INSERT INTO md_app_versions(tenant_id,app_api,version,error_count,error_text,created_by,modified_by)
-   VALUES($1,$2,$3,$4,$5,$6,$6)`,[tenant,app,next,errors.length,errors.join('\n'),actor]);
-  for(const head of heads)await client.query(`INSERT INTO md_app_version_pages
-   (tenant_id,app_api,version,page_api,layout_variant,page_version) VALUES($1,$2,$3,$4,$5,$6)`,
-   [tenant,app,next,head.api_name,head.variant,head.draft_version]);
-  // Keep the newest versions and always the published one.
-  await client.query(`DELETE FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND published=false
-   AND version NOT IN (SELECT version FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2
-    ORDER BY version DESC LIMIT $3)`,[tenant,app,APP_VERSIONS_KEPT]);
+  await client.query(`INSERT INTO md_app_versions(tenant_id,app_api,version,error_count,error_text,created_by,modified_by,home_page)
+   VALUES($1,$2,$3,$4,$5,$6,$6,$7)`,[tenant,app,next,errors.length,errors.join('\n'),actor,start]);
+  for(const head of heads){
+   const position=menuNames.indexOf(head.api_name);
+   await client.query(`INSERT INTO md_app_version_pages
+    (tenant_id,app_api,version,page_api,layout_variant,page_version,menu_position) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+    [tenant,app,next,head.api_name,head.variant,head.draft_version,position<0?null:position]);
+  }
+  await pruneAppVersions(client,tenant,app);
   return next;
+ });
+}
+
+/** App Studio page bar ×, applied on Save: the page is hidden (not wiped) while a kept version
+ * still uses it, so Restore can bring it back. Wiped for good when none does. */
+export async function deleteAppPage(db:SqlPersistence,tenant:string,app:string,page:string,actor:string):Promise<void>{
+ if(!apiName.test(page))throw new Error('Invalid Page API name');
+ await assertMetadataPackageEditable(db,tenant,'page',page);
+ await db.transaction(async client=>{
+  const found=await client.query<{id:string;page_type:string|null}>(`SELECT p.id,d.page_type FROM md_page_definitions p
+   LEFT JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
+   WHERE p.tenant_id=$1 AND p.api_name=$2`,[tenant,page]);
+  if(!found.rowCount)throw new Error('Page not found');
+  if(found.rows[0].page_type==='Record Page')throw new Error('Record pages are not deleted from App Studio');
+  await client.query('UPDATE md_page_definitions SET enabled=false WHERE tenant_id=$1 AND id=$2',[tenant,found.rows[0].id]);
+  await client.query(`UPDATE md_lightning_page_details SET status='Draft' WHERE tenant_id=$1 AND page_id=$2`,
+   [tenant,found.rows[0].id]);
+  await client.query(`INSERT INTO md_app_deleted_pages(tenant_id,app_api,page_api,deleted_by) VALUES($1,$2,$3,$4)
+   ON CONFLICT(tenant_id,page_api) DO UPDATE SET app_api=EXCLUDED.app_api,deleted_by=EXCLUDED.deleted_by,deleted_at=now()`,
+   [tenant,app,page,actor]);
+  await purgeDeletedPages(client,tenant);
+ });
+}
+
+/** Restore: the app goes back to that version in the builder (nothing goes live). Deleted pages
+ * come back, each page's draft becomes the revision the version had, and the caller sets the
+ * app's menu and start page to what the version had. Pages wiped earlier are listed as missing. */
+export async function restoreAppVersion(db:SqlPersistence,pages:PageRuntime,tenant:string,app:string,
+ version:number,actor:string):Promise<{menu:string[];popups:string[];home:string;missing:string[]}>{
+ const found=await db.query<{home_page:string}>(`SELECT home_page FROM md_app_versions
+  WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,[tenant,app,version]);
+ if(!found.rowCount)throw new Error('App version not found');
+ const {rows}=await db.query<{page_api:string;layout_variant:string;page_version:number;menu_position:number|null;
+  page_id:string|null;enabled:boolean|null;draft_version:number|null}>(`
+  SELECT a.page_api,a.layout_variant,a.page_version,a.menu_position,p.id AS page_id,p.enabled,h.draft_version
+  FROM md_app_version_pages a
+  LEFT JOIN md_page_definitions p ON p.tenant_id=a.tenant_id AND p.api_name=a.page_api
+  LEFT JOIN md_page_layout_heads h ON h.tenant_id=p.tenant_id AND h.page_id=p.id AND h.variant=a.layout_variant
+  WHERE a.tenant_id=$1 AND a.app_api=$2 AND a.version=$3 ORDER BY a.page_api,a.layout_variant`,[tenant,app,version]);
+ const missing=[...new Set(rows.filter(row=>!row.page_id).map(row=>row.page_api))];
+ const present=rows.filter(row=>row.page_id);
+ for(const name of new Set(present.filter(row=>row.enabled===false).map(row=>row.page_api))){
+  await assertMetadataPackageEditable(db,tenant,'page',name);
+  await db.transaction(async client=>{
+   await client.query('UPDATE md_page_definitions SET enabled=true WHERE tenant_id=$1 AND api_name=$2',[tenant,name]);
+   await client.query('DELETE FROM md_app_deleted_pages WHERE tenant_id=$1 AND page_api=$2',[tenant,name]);
+  });
+ }
+ for(const row of present){
+  if(row.draft_version===row.page_version)continue;
+  await pages.rollbackLayout(tenant,row.page_api,pageLayoutVariant(row.layout_variant),row.page_version,actor);
+ }
+ const position=new Map<string,number|null>();
+ for(const row of present)position.set(row.page_api,row.menu_position??position.get(row.page_api)??null);
+ const menu=[...position].filter(([,at])=>at!==null).sort((a,b)=>(a[1] as number)-(b[1] as number)).map(([name])=>name);
+ const popups=[...position].filter(([,at])=>at===null).map(([name])=>name).sort();
+ const home=menu.includes(found.rows[0].home_page)?found.rows[0].home_page:(menu[0]??'');
+ return {menu,popups,home,missing};
+}
+
+/** Delete one saved version. The published (Live) version is never deleted. */
+export async function deleteAppVersion(db:SqlPersistence,tenant:string,app:string,version:number):Promise<void>{
+ await db.transaction(async client=>{
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['md_app_versions:'+tenant+':'+app]);
+  const found=await client.query<{published:boolean}>(`SELECT published FROM md_app_versions
+   WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,[tenant,app,version]);
+  if(!found.rowCount)throw new Error('App version not found');
+  if(found.rows[0].published)throw new Error('The live version cannot be deleted. Publish another version first.');
+  await client.query('DELETE FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND version=$3',[tenant,app,version]);
+  await purgeDeletedPages(client,tenant);
  });
 }
 
@@ -101,6 +206,23 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
   JOIN md_page_definitions p ON p.tenant_id=a.tenant_id AND p.api_name=a.page_api AND p.enabled=true
   LEFT JOIN md_page_layout_heads h ON h.tenant_id=p.tenant_id AND h.page_id=p.id AND h.variant=a.layout_variant
   WHERE a.tenant_id=$1 AND a.app_api=$2 AND a.version=$3 ORDER BY a.page_api,a.layout_variant`,[tenant,app,version]);
+ const hidden=await db.query<{page_api:string}>(`SELECT DISTINCT a.page_api FROM md_app_version_pages a
+  LEFT JOIN md_page_definitions p ON p.tenant_id=a.tenant_id AND p.api_name=a.page_api
+  WHERE a.tenant_id=$1 AND a.app_api=$2 AND a.version=$3 AND (p.id IS NULL OR p.enabled=false)`,[tenant,app,version]);
+ if(hidden.rowCount)throw new Error('This version uses deleted pages ('+hidden.rows.map(row=>row.page_api).join(', ')
+  +'). Restore it first, save, then publish.');
+ // App Studio: a page belongs to the app it is built in; nothing is assigned by hand. Every App
+ // page and popup of the version is made the app's own (App Default, every device) if it is not yet.
+ await db.query(`INSERT INTO md_lightning_page_activation
+   (tenant_id,page_id,assignment_id,scope,app_api,desktop,phone,tablet,custom,sort_order)
+  SELECT p.tenant_id,p.id,'app-studio-'||$2,'App Default',$2,true,true,true,true,
+   COALESCE((SELECT MAX(x.sort_order)+1 FROM md_lightning_page_activation x WHERE x.tenant_id=p.tenant_id AND x.page_id=p.id),0)
+  FROM md_page_definitions p
+  JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
+  WHERE p.tenant_id=$1 AND p.enabled=true AND d.page_type IN ('App Page','In-Screen Page')
+   AND p.api_name IN (SELECT page_api FROM md_app_version_pages WHERE tenant_id=$1 AND app_api=$2 AND version=$3)
+   AND NOT EXISTS(SELECT 1 FROM md_lightning_page_activation a WHERE a.tenant_id=p.tenant_id AND a.page_id=p.id AND a.app_api=$2)
+  ON CONFLICT DO NOTHING`,[tenant,app,version]);
  for(const row of rows){
   if(row.published_version===row.page_version&&row.draft_version===row.page_version)continue;
   const variant=pageLayoutVariant(row.layout_variant);
@@ -113,9 +235,7 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
    modified_by=CASE WHEN version=$3 OR published THEN $4::uuid ELSE modified_by END,
    modified_at=CASE WHEN version=$3 OR published THEN now() ELSE modified_at END
    WHERE tenant_id=$1 AND app_api=$2`,[tenant,app,version,actor]);
-  await client.query(`DELETE FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2 AND published=false
-   AND version NOT IN (SELECT version FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2
-    ORDER BY version DESC LIMIT $3)`,[tenant,app,APP_VERSIONS_KEPT]);
+  await pruneAppVersions(client,tenant,app);
  });
 }
 
@@ -136,7 +256,9 @@ export function registerAppVersionRoutes(app:Express,db:SqlPersistence,rbac:Rbac
   await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
   await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'manage');
   const pageNames=Array.isArray(req.body?.pages)?req.body.pages.filter((item:unknown):item is string=>typeof item==='string'):[];
-  const version=await recordAppVersion(db,actor.tenant_id,name,pageNames,errorLines(req.body?.errors),actor.user_id);
+  const strings=(value:unknown)=>Array.isArray(value)?value.filter((item:unknown):item is string=>typeof item==='string'):[];
+  const version=await recordAppVersion(db,actor.tenant_id,name,pageNames,errorLines(req.body?.errors),actor.user_id,
+   strings(req.body?.menu),typeof req.body?.home==='string'?req.body.home:'');
   res.setHeader('Cache-Control','private, no-store');
   res.json({version,versions:await listAppVersions(db,actor.tenant_id,name)});
  }));
@@ -149,5 +271,33 @@ export function registerAppVersionRoutes(app:Express,db:SqlPersistence,rbac:Rbac
   await publishAppVersion(db,pages,actor.tenant_id,name,version,actor.user_id);
   res.setHeader('Cache-Control','private, no-store');
   res.json({versions:await listAppVersions(db,actor.tenant_id,name)});
+ }));
+ const manage=async(req:Request&{actor?:Actor})=>{
+  const actor=actorOf(req),name=appName(req);
+  await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
+  await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'manage');
+  return {actor,name};
+ };
+ const versionOf=(req:Request)=>{
+  const version=Number(req.params.version);
+  if(!Number.isSafeInteger(version)||version<1)throw new Error('Invalid app version');
+  return version;
+ };
+ app.post('/api/metadata/apps/:apiName/versions/:version/restore',route(async(req,res)=>{
+  const {actor,name}=await manage(req);
+  const restored=await restoreAppVersion(db,pages,actor.tenant_id,name,versionOf(req),actor.user_id);
+  res.setHeader('Cache-Control','private, no-store');
+  res.json(restored);
+ }));
+ app.delete('/api/metadata/apps/:apiName/versions/:version',route(async(req,res)=>{
+  const {actor,name}=await manage(req);
+  await deleteAppVersion(db,actor.tenant_id,name,versionOf(req));
+  res.setHeader('Cache-Control','private, no-store');
+  res.json({versions:await listAppVersions(db,actor.tenant_id,name)});
+ }));
+ app.post('/api/metadata/apps/:apiName/pages/:pageApi/delete',route(async(req,res)=>{
+  const {actor,name}=await manage(req);
+  await deleteAppPage(db,actor.tenant_id,name,String(req.params.pageApi??''),actor.user_id);
+  res.status(204).end();
  }));
 }

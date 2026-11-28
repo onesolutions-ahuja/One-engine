@@ -1,0 +1,63 @@
+/* App Studio home. One memorable thing per app: its pages drawn as a strip of tiny screens in the
+   app's own colour (the start page filled). Everything else stays quiet. */
+.app-studio{
+  --studio-ink:#16202e;--studio-muted:#5e6a7d;--studio-line:#dce2ec;--studio-paper:#fff;
+  --studio-blue:#2453d6;--studio-live:#178a4c;--studio-danger:#b4232c;
+  max-width:1180px;margin:0 auto;padding:28px 28px 48px;color:var(--studio-ink);
+}
+.app-studio-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:28px}
+.app-studio-head h1{margin:0 0 6px;font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.01em}
+.app-studio-head p{margin:0;max-width:60ch;color:var(--studio-muted);font-size:14px;line-height:1.5}
+.app-studio-new{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 18px;flex:none;
+  border:0;border-radius:10px;background:var(--studio-blue);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.app-studio-new:hover{background:#1c44b4}
+.app-studio-new:focus-visible,.app-studio-open:focus-visible,.app-studio-tools button:focus-visible{
+  outline:3px solid #9db6f5;outline-offset:2px}
+
+.app-studio-grid{list-style:none;margin:0;padding:0;display:grid;gap:18px;
+  grid-template-columns:repeat(auto-fill,minmax(270px,1fr))}
+.app-studio-app{position:relative;display:flex;flex-direction:column;
+  background:var(--studio-paper);border:1px solid var(--studio-line);border-radius:14px;overflow:hidden}
+.app-studio-app:hover{border-color:color-mix(in srgb,var(--app-colour) 55%,var(--studio-line))}
+.app-studio-open{display:flex;flex-direction:column;gap:16px;width:100%;padding:20px 20px 14px;
+  border:0;background:none;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.app-studio-name{font-size:17px;font-weight:650;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* The page strip: one tiny screen per page; popups are smaller; the start page is filled. */
+.app-studio-pages{display:flex;align-items:flex-end;gap:5px;min-height:34px;padding:10px 12px;border-radius:10px;
+  background:color-mix(in srgb,var(--app-colour) 8%,#fff)}
+.app-studio-page{width:18px;height:24px;border-radius:3px;
+  border:1.5px solid color-mix(in srgb,var(--app-colour) 70%,#fff);background:#fff}
+.app-studio-page.is-popup{width:13px;height:16px}
+.app-studio-page.is-start{background:var(--app-colour);border-color:var(--app-colour)}
+.app-studio-more{margin-left:2px;font-size:12px;font-weight:600;color:color-mix(in srgb,var(--app-colour) 80%,#000)}
+
+.app-studio-facts{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--studio-muted)}
+.app-studio-state{font-weight:600}
+.app-studio-state.is-live{color:var(--studio-live)}
+
+.app-studio-tools{display:flex;justify-content:flex-end;gap:4px;padding:8px 12px 12px;border-top:1px solid #eef1f6}
+.app-studio-tools button{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;
+  border:0;border-radius:8px;background:none;color:var(--studio-muted);cursor:pointer}
+.app-studio-tools button:hover{background:#eef2fb;color:var(--studio-blue)}
+.app-studio-tools button.is-danger:hover{background:#fdecec;color:var(--studio-danger)}
+
+.app-studio-empty{padding:56px 24px;text-align:center;border:1px dashed #c6cfdd;border-radius:14px;background:#fff}
+.app-studio-empty h2{margin:0 0 6px;font-size:20px}
+.app-studio-empty p{margin:0 auto 18px;max-width:46ch;color:var(--studio-muted)}
+
+.app-studio-dialog{position:relative;width:min(440px,92vw);padding:24px}
+.app-studio-dialog h2{margin:0 0 6px;font-size:19px}
+.app-studio-dialog p{margin:0 0 16px;color:#5e6a7d;font-size:13.5px;line-height:1.5}
+.app-studio-dialog-close{position:absolute;top:12px;right:12px;border:0;background:none;color:#5e6a7d;cursor:pointer}
+.app-studio-field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600}
+.app-studio-field input{height:40px;padding:0 12px;border:1px solid #c6cfdd;border-radius:9px;font:inherit;font-weight:400}
+.app-studio-field input:focus{outline:none;border-color:#2453d6;box-shadow:0 0 0 3px #d6e1fb}
+.app-studio-api{display:block;margin-top:6px;color:#5e6a7d}
+.app-studio-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+
+@media (max-width:640px){
+  .app-studio{padding:18px 14px 32px}
+  .app-studio-head{flex-direction:column;align-items:stretch}
+}
+@media (prefers-reduced-motion:reduce){.app-studio *{transition:none!important}}

@@ -663,7 +663,7 @@ export default function PagePropertyInspector({ editorState, props, placement, c
               </label>)}</div>
               <button className="btn btn-full" type="button" onClick={addRecordAssignment}>Add Record Page Assignment</button>
             </div>}
-            {advancedEditor!=='recordPage' && page.pageType === 'Home Page' && <div className="home-page-assignments">
+            {advancedEditor!=='recordPage' && page.pageType === 'Home Page' && !props.appModeId && <div className="home-page-assignments">
               <div className="properties-section-title">Where this page appears</div>
               <p className="properties-help">Assign this Home Page to an app, or to an app and profile.</p>
               {(page.activationAssignments ?? []).map((assignment) => <div className="home-page-assignment" key={assignment.id}>

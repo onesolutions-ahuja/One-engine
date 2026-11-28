@@ -13,7 +13,7 @@ export const setupMenuTokens: Readonly<Record<string, readonly string[]>> = {
   'Records':['setup:Records:view'],
   'Universal Data Loader':['setup:DataLoader:view'],
   'Page Builder':['setup:PageBuilder:view'],
-  'App Manager':['setup:AppManager:view'],
+  'App Studio':['setup:AppManager:view'],
   'AppExchange':['setup:AppExchange:view'],
   'Named Credentials':['setup:NamedCredentials:view'],
   'Named Devices':['setup:NamedDevices:view'],
@@ -41,7 +41,7 @@ export function canOpenSetupRoute(route:AppRoute,permissions:readonly string[]):
   if(route.kind!=='setup'||route.workspace==='home')return true;
   const simple:Partial<Record<string,string>>={
     'object-manager':'Object Manager','data-loader':'Universal Data Loader',
-    'page-builder':'Page Builder','app-manager':'App Manager','app-exchange':'AppExchange',
+    'page-builder':'Page Builder','app-manager':'App Studio','app-exchange':'AppExchange',
     'flow-builder':'Flows','flow-interviews':'Paused and Waiting Interviews',
     'scheduled-actions':'Scheduled Actions',
     'scheduled-flows':'Scheduled Flows','flow-logs':'Flow History',

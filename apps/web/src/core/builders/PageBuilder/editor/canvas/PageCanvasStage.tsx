@@ -27,7 +27,9 @@ import type { createPageCanvasRenderer } from './createPageCanvasRenderer';
 import type { usePageComponentProperties } from '../inspector/usePageComponentProperties';
 
 import { pendingAppPageDeletes, restoreAppPage } from '../management/appDraftStore';
-export default function PageCanvasStage({ ribbon, editorState, placement, props, components, canvasGestures, canvasRenderer, componentProperties, componentActions, onSwitchPage, onAddPage, onDeletePage }: {
+import type { AppVersion } from '../management/appVersions';
+import AppVersions from '../../../../applications/AppManager/AppVersions';
+export default function PageCanvasStage({ ribbon, editorState, placement, props, components, canvasGestures, canvasRenderer, componentProperties, componentActions, onSwitchPage, onAddPage, onDeletePage, onRestoreAppVersion }: {
   ribbon: ReturnType<typeof createPageRibbon>;
   editorState: ReturnType<typeof usePageEditorState>;
   placement: ReturnType<typeof usePagePlacement>;
@@ -43,6 +45,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
   onAddPage?: (type: 'App Page' | 'In-Screen Page', label: string) => void;
   /** Red X on the page bar: delete the open page permanently. */
   onDeletePage?: (apiName: string, next?: string) => void;
+  onRestoreAppVersion?: (version: AppVersion) => Promise<boolean>;
 }) {
   const { designInPanel, ribbonComponentSelector, ribbonNavigation, renderRibbonPanel } = ribbon;
   const {
@@ -53,6 +56,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     marqueeOverlayRef, selected, openAddBlocks, canvasGuideXRef, canvasGuideYRef, targetObject,
     previewRecordId, previewRecord, setPreviewRecordId, previewRecords, fields, previewFieldValue,
     stringList, template, openBuilderTabs, setOpenBuilderTabs, selectedId, applyPage, editorLayoutLoaded,
+    appVersionsOpen, setAppVersionsOpen,
   } = editorState;
   const { handleDrop } = placement;
   // Restoring a page marked for deletion only changes the app draft store: redraw the page bar.
@@ -315,5 +319,21 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
             })()}
           </div>
         </div>
+    {appVersionsOpen && props.appModeId && <div className="modal-backdrop" role="presentation"
+      onMouseDown={event => { if (event.target === event.currentTarget) setAppVersionsOpen(false); }}>
+      <div className="modal app-versions-dialog" role="dialog" aria-modal="true" aria-labelledby="app-versions-dialog-title">
+        <header className="app-versions-dialog-head">
+          <h2 id="app-versions-dialog-title">{(apps.find(item => item.apiName === props.appModeId)?.label ?? props.appModeId) + ' versions'}</h2>
+          <button type="button" className="btn btn-small" onClick={() => setAppVersionsOpen(false)}>Close</button>
+        </header>
+        <AppVersions appApiName={props.appModeId} request={props.request}
+          pageLabel={apiName => pages.find(item => item.apiName === apiName)?.label ?? apiName}
+          onRestore={onRestoreAppVersion ? async version => {
+            const done = await onRestoreAppVersion(version);
+            if (done) setAppVersionsOpen(false);
+            return done;
+          } : undefined} />
+      </div>
+    </div>}
   </>;
 }

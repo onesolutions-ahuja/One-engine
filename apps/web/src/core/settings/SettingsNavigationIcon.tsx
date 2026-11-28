@@ -33,7 +33,7 @@ const items: Record<string, NavigationAppearance> = {
   'Records': {icon: FileText, tone: 'cobalt'},
   'Universal Data Loader': {icon: Database, tone: 'teal'},
   'Page Builder': {icon: LayoutTemplate, tone: 'violet'},
-  'App Manager': {icon: AppWindow, tone: 'purple'},
+  'App Studio': {icon: AppWindow, tone: 'purple'},
   'AppExchange': {icon: ShoppingBag, tone: 'pink'},
   'Named Credentials': {icon: KeyRound, tone: 'green'},
   'Named Devices': {icon: Smartphone, tone: 'orchid'},

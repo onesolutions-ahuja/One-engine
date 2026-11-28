@@ -66,6 +66,7 @@ export function createPageRibbon(
     pagePreviewAreaRef, setFitCanvas, setFitFullPage, fitCanvas, fitFullPage, setCanvasZoom,
     canvasZoom, fitScale, advancedEditor, setRibbonPropertyHost, layoutSummaries, layoutCopySource,
     setLayoutCopySource, setPageDetailsApi, setInlineActionEvent, fetchLayoutSummaries, openBuilderTabs,
+    setAppVersionsOpen,
   } = editorState;
   const {
     safeBackToPages, restoreLayoutVersion, loadLayoutHistory, placeSelectedLayer,
@@ -175,7 +176,8 @@ export function createPageRibbon(
         aria-label={undoStack.length?'Save (unsaved changes)':'Save'}
         title={(props.appModeId?'Save all changed pages of the app':'Save page')+(undoStack.length?': you have unsaved changes':'')}
         disabled={saving} onClick={()=>void saveCurrent()}><Save size={17}/></button>;
-      case 'activate':return page.status==='Active'&&!props.appModeId?null:<button className="office-ribbon-icon-button"
+      // App, popup and home pages are published with their whole app (App Studio), never one by one.
+      case 'activate':return (page.status==='Active'||['App Page','In-Screen Page','Home Page'].includes(page.pageType))&&!props.appModeId?null:<button className="office-ribbon-icon-button"
         aria-label={props.appModeId?'Publish app':'Activate'} title={props.appModeId?'Publish all changed pages of the app':'Activate page'}
         disabled={saving||switchingLayout}
         onClick={()=>void publishCurrentLayout()}><Check size={17}/></button>;
@@ -420,6 +422,24 @@ export function createPageRibbon(
                 {PAGE_LAYOUT_ORDER.map(variant=><option key={variant} value={variant}>{variant}</option>)}
               </select></label>
             <small>The layout this page opens in, e.g. from the app's page bar.</small>
+            {props.appModeId&&(()=>{
+              // App Studio: the app's start page (where it opens) and its versions.
+              const app=props.apps.find(item=>item.apiName===props.appModeId);
+              const inMenu=Boolean(app?.navigationPageApiNames?.includes(page.apiName));
+              const isStart=Boolean(app)&&(app!.homePageApiName||app!.navigationPageApiNames?.[0])===page.apiName;
+              return <>
+                <label className="page-settings-ribbon-check"><input type="checkbox" checked={isStart}
+                  disabled={!app||!inMenu||isStart||saving}
+                  onChange={event=>{if(!app||!event.target.checked)return;
+                    void props.onSaveApp({...app,homePageApiName:page.apiName},true)
+                      .then(()=>onNotify('"'+page.label+'" is now the start page of '+app.label))
+                      .catch((error:unknown)=>onNotify(error instanceof Error?error.message:'Unable to change the start page'));}}/>
+                  Start page of the app</label>
+                <small>{isStart?'The app opens on this page.':inMenu?'Tick to open the app on this page.':'Popups cannot be the start page.'}</small>
+                <button type="button" className="btn btn-small page-settings-versions" onClick={()=>setAppVersionsOpen(true)}>
+                  App versions…</button>
+              </>;
+            })()}
           </div>}
           {page.pageType==='Print Template'&&page.layoutMode==='template'&&selected&&ribbonTab==='Component Layout'&&
             <label><input type="checkbox" checked={selected.properties.printBreakBefore===true} onChange={event=>
@@ -462,7 +482,8 @@ export function createPageRibbon(
               onCopy:()=>{if(layoutCopySource)void copyLayoutFrom(layoutCopySource);}
             }}
             assignment={{
-              enabled:page.pageType==='Record Page'||page.pageType==='Home Page',
+              // App Studio pages belong to their app: no assignment is set by hand there.
+              enabled:page.pageType==='Record Page'||(page.pageType==='Home Page'&&!props.appModeId),
               assigned:(page.activationAssignments??[]).length>0,
               isDefault:(page.activationAssignments??[]).some(item=>item.scope===
                 (page.pageType==='Record Page'?'Org Default':'App Default')),

@@ -42,6 +42,23 @@ export const writeSharedClipboard = (value: PageClipboard | null) => { sharedCli
  * Surviving children of removed containers retain the closest surviving parent
  * and their canvas coordinates are translated into that parent's space.
  */
+/** The ids plus everything inside them (a container's or tab's contents), any depth. */
+export function withDescendants(components: readonly PageComponentMetadata[], ids: readonly string[]): string[] {
+  const kids = new Map<string, string[]>();
+  for (const item of components) {
+    const parent = rawLayoutParentId(item);
+    if (parent) kids.set(parent, [...(kids.get(parent) ?? []), item.id]);
+  }
+  const out = new Set<string>(), queue = [...ids];
+  while (queue.length) {
+    const id = queue.pop()!;
+    if (out.has(id)) continue;
+    out.add(id);
+    queue.push(...(kids.get(id) ?? []));
+  }
+  return components.filter(item => out.has(item.id)).map(item => item.id);
+}
+
 export function removePageComponentSelection(
   components: readonly PageComponentMetadata[],
   ids: readonly string[]

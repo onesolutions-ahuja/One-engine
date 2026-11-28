@@ -8,6 +8,7 @@ import MultiPageTabRename from '../../MultiPageTabRename';
 import { builderBindingMemo } from '../../builderBindingMemo';
 import { brokenLinkIds } from '../../pageLinkCheck';
 import './canvasBrokenLink.css';
+import './canvasMoveDrop.css';
 import { MULTIPAGE_TYPE, isMultiPageTab, moveMultiPageTab, multiPageTabs, openMultiPageTab } from '../../multiPageBuilder';
 import { multiPageKey } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
 import { compactLayoutForRecord } from '../../../../records/RecordWorkspace/recordMetadataUtils';

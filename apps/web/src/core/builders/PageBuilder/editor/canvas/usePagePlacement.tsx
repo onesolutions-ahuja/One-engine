@@ -3,9 +3,10 @@ import * as React from 'react';
 import { useRef } from 'react';
 import { isCanvasLocked } from '../../canvasInteractions';
 import { assignTabOnReparent } from '../../pageComponentTree';
-import { canNest, containerCanvasSize, reparentComponent } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
+import { canNest, reparentComponent } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
 import { findRegisteredComponent } from '../../../../components/Registry/componentRegistryLookup';
 import { multiPageInsertParent } from '../../multiPageBuilder';
+import { canvasAreaOf } from './canvasArea';
 import { canvasBoundPosition } from '../../../../pages/PageRuntime/pageCanvas';
 import { type LightningPageTemplate, type PageComponentMetadata } from '../../../../metadata/Definitions/metadata';
 
@@ -50,7 +51,7 @@ export function usePagePlacement(
     const host = parentId ? Array.from(canvas.querySelectorAll<HTMLElement>('.free-canvas-component[data-component-id]'))
       .find(node => node.dataset.componentId === parentId) : undefined;
     const origin = host?.getBoundingClientRect() ?? bounds;
-    const area = parentId ? containerCanvasSize(page.components, parentId) : { width: page.canvasWidth, height: page.canvasHeight };
+    const area = canvasAreaOf(page.components, parentId, page, event.currentTarget.closest<HTMLElement>('.page-preview-area'));
     const size = { width: Math.min(width, area.width), height: Math.min(height, area.height) };
     const bound = canvasBoundPosition({
       x: (event.clientX - origin.left) / scale,

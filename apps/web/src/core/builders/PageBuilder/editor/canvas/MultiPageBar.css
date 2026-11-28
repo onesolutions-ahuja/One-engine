@@ -1,7 +1,10 @@
-/* Bottom bars of Page Builder (MultiPage bar above the page bar): below the canvas, never on top of it. */
+/* Bottom bars of Page Builder (MultiPage bar above the page bar). */
+/* Pinned to the bottom of the canvas area: the tabs and pages are always in view, without scrolling
+   down past the canvas. The canvas scrolls behind them. */
 .page-builder-bottom-bars{
-  position:static;align-self:stretch;flex:0 0 auto;
-  display:flex;flex-direction:column;gap:6px;margin-top:8px;
+  position:sticky;bottom:0;z-index:30;align-self:stretch;flex:0 0 auto;
+  display:flex;flex-direction:column;gap:6px;margin-top:auto;padding:8px 0 6px;
+  background:var(--md-canvas,#f1f6fc);box-shadow:0 -6px 12px -10px rgba(16,24,40,.25);
 }
 .page-builder-bottom-bars>.app-page-bar{position:static;margin-top:0}
 .multi-page-bar{
@@ -35,3 +38,20 @@
 .page-layout-tab.is-current{background:#fff;color:#4f46e5;font-weight:600;box-shadow:0 1px 3px rgba(16,24,40,.12)}
 .page-layout-tab:disabled{opacity:.6;cursor:default}
 .page-layout-dot{position:absolute;top:5px;right:5px;width:5px;height:5px;border-radius:50%;background:#4f46e5}
+
+/* Red × on the open tab (same as the page bar) and its warning box. */
+.multi-page-delete{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:2px;
+  border-radius:50%;background:#e5484d;color:#fff;cursor:pointer;flex:none}
+.multi-page-delete:hover{background:#c62a2f}
+.multi-page-delete:focus-visible{outline:2px solid #fff;outline-offset:1px}
+.multi-page-delete-dialog{max-width:440px;padding:22px 24px}
+.multi-page-delete-dialog h2{margin:0 0 10px;font-size:17px}
+.multi-page-delete-dialog p{margin:0 0 10px;color:#344054;font-size:13px;line-height:1.5}
+.multi-page-delete-note{color:#667085!important;font-size:12px!important}
+.multi-page-delete-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.multi-page-delete-actions .btn-destructive{background:#d92d20;border-color:#d92d20;color:#fff}
+
+/* Old page layers notice (above the canvas). */
+.page-layers-notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:8px 0;padding:10px 14px;
+  border:1px solid #f5c26b;border-radius:10px;background:#fff8e6;color:#5c3d00;font-size:13px}
+.page-layers-notice small{flex-basis:100%;color:#7a5a12}

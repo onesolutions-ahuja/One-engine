@@ -87,3 +87,18 @@ export function reachableMoveArea(
     height:Math.max(limits.height,original.y+original.height)
   };
 }
+
+/** Put one shape into another container (or onto the page, target null) at a position in that
+ * container's own coordinates, kept inside it. Its size shrinks only if it is bigger than the area. */
+export function moveIntoContainer(components:readonly Component[],id:string,target:string|null,
+  at:{x:number;y:number},area:PageSize):Component[]{
+  return components.map(item=>{
+    if(item.id!==id||!item.position)return item;
+    const width=Math.min(item.position.width,area.width),height=Math.min(item.position.height,area.height);
+    const position={x:Math.round(Math.max(0,Math.min(area.width-width,at.x))),
+      y:Math.round(Math.max(0,Math.min(area.height-height,at.y))),width,height};
+    const properties={...item.properties};
+    if(target)properties.layoutParentId=target;else delete properties.layoutParentId;
+    return {...item,parentId:target??undefined,position,properties};
+  });
+}

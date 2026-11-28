@@ -64,3 +64,82 @@ test('notices about something to fix are red and stay; ordinary ones fade',async
   'Unable to publish the app','Saved. 2 formula errors to fix: x'])assert.equal(isProblemNotice(text),true,text);
  for(const text of ['Saved app version 4','Page layout published','Published app version 5'])assert.equal(isProblemNotice(text),false,text);
 });
+
+test('Publish checks each page in the layout it opens in, not an old Desktop copy',async()=>{
+ const {appBrokenLinks}=await import('../src/core/builders/PageBuilder/editor/management/appVersions');
+ const layouts:Record<string,unknown[]>={
+  Desktop:[{id:'d',properties:{navigatorName:'TestDock',actionFlows:{dockItem2:{actionType:'Navigate',
+   navigationTargetType:'App Page',navigationPageApiName:'smart_till_dashboard'}}}}],
+  Custom:[{id:'d',properties:{navigatorName:'TestDock',actionFlows:{dockItem2:{actionType:'Formula',
+   formula:'=SCREEN(smart_till_billing_mp, BillingPages, 5)'}}}}]};
+ const request=(async(path:string)=>({page:{components:layouts[path.split('/')[5]]}})) as never;
+ const pages=[{apiName:'smart_till_catalogue',label:'Catalogue'},{apiName:'smart_till_billing_mp',label:'Till'}] as never;
+ assert.equal((await appBrokenLinks(request,['smart_till_catalogue'],pages,new Map())).length,1,'Desktop copy is broken');
+ assert.deepEqual(await appBrokenLinks(request,['smart_till_catalogue'],pages,new Map(),()=>'Custom'),[]);
+});
+
+test('deleting a container or MultiPage tab deletes what is inside it',async()=>{
+ const {withDescendants,removePageComponentSelection}=await import('../src/core/builders/PageBuilder/pageComponentTree');
+ const c=(id:string,parent?:string)=>({id,type:'Custom:smart_container',label:id,properties:parent?{layoutParentId:parent}:{}});
+ const list=[c('mp'),c('tab1','mp'),c('tab2','mp'),c('img','tab2'),c('box','tab2'),c('inner','box'),c('other')] as never[];
+ assert.deepEqual(withDescendants(list,['tab2']),['tab2','img','box','inner']);
+ const result=removePageComponentSelection(list,withDescendants(list,['tab2']));
+ assert.deepEqual(result.components.map((x:{id:string})=>x.id),['mp','tab1','other'],'no contents left behind as new tabs');
+});
+
+test('component finder: open tab of the MultiPage; hidden components no formula uses',async()=>{
+ const {multiPageNavigatorScope,unusedHiddenComponents}=await import('../src/core/builders/PageBuilder/multiPageBuilder');
+ const c=(id:string,type:string,parent?:string,extra:Record<string,unknown>={},visible=true)=>({id,type,label:id,visible,
+  properties:{...(parent?{layoutParentId:parent}:{}),navigatorName:id,...extra}});
+ const list=[c('uP','Custom:smart_label',undefined,{},false),c('junk','Custom:smart_label',undefined,{},false),
+  c('mp','Custom:smart_multipage'),c('sale','Custom:smart_container','mp'),c('grid','Custom:smart_card_grid','sale',
+   {actionFlows:{click:{actionType:'Formula',formula:'@ThisPage.uP.Value = 1'}}}),
+  c('refund','Custom:smart_container','mp'),c('btn','Custom:smart_button','refund')] as never[];
+ const scope=multiPageNavigatorScope(list,'grid');
+ assert.deepEqual([...scope!.ids].sort(),['grid','mp','sale']);
+ assert.equal(scope!.label,'Tab "sale"');
+ assert.deepEqual([...multiPageNavigatorScope(list,'',{mp:'refund'})!.ids].sort(),['btn','mp','refund']);
+ const names=new Map((list as {id:string}[]).map(x=>[x.id,x.id]));
+ assert.deepEqual([...unusedHiddenComponents(list,names)],['junk'],'uP is read by a formula, junk is not');
+});
+
+test('old page layers become MultiPage tabs (same numbers) and SCREEN(page, n) gets the MultiPage name',async()=>{
+ const {convertLayersToMultiPage,rewriteLayerScreens,multiPageTabs}=await import('../src/core/builders/PageBuilder/multiPageBuilder');
+ assert.equal(rewriteLayerScreens('=SCREEN(smart_till_tables, 2)','smart_till_tables','Screens'),'=SCREEN(smart_till_tables, Screens, 2)');
+ assert.equal(rewriteLayerScreens('IF(x, SCREEN(smart_till_tables, popup, 3), SCREEN(other, 1))','smart_till_tables','Screens'),
+  'IF(x, SCREEN(smart_till_tables, popup, Screens, 3), SCREEN(other, 1))');
+ assert.equal(rewriteLayerScreens('=SCREEN(smart_till_tables, Screens, 2)','smart_till_tables','Screens'),'=SCREEN(smart_till_tables, Screens, 2)');
+ const c=(id:string,layer:number|undefined,extra:Record<string,unknown>={},visible=true)=>({id,type:'Custom:smart_label',label:id,visible,
+  position:{x:5,y:6,width:10,height:10},properties:{navigatorName:id,...(layer===undefined?{}:{pageLayer:layer}),...extra}});
+ const list=[c('uP',0,{},false),c('Head0',0),c('Tabs1',1,{actionFlows:{click:{actionType:'Formula',formula:'=SCREEN(smart_till_tables, 0)'}}}),
+  {...c('kid',1),properties:{navigatorName:'kid',pageLayer:1,layoutParentId:'Tabs1'}},c('free',undefined)] as never[];
+ const out=convertLayersToMultiPage(list,{apiName:'smart_till_tables',canvasWidth:1920,canvasHeight:1080},
+  {multiPage:'Screens',tab:n=>'Screen'+n}) as {id:string;type:string;label:string;properties:Record<string,unknown>}[];
+ const mp=out.find(x=>x.type==='Custom:smart_multipage')!;
+ const tabs=multiPageTabs(out as never,mp.id) as {id:string;properties:Record<string,unknown>}[];
+ assert.deepEqual(tabs.map(t=>t.properties.pageIndex),[0,1]);
+ const by=(id:string)=>out.find(x=>x.id===id)!;
+ assert.equal(by('Head0').properties.layoutParentId,tabs[0].id);
+ assert.equal(by('Tabs1').properties.layoutParentId,tabs[1].id);
+ assert.equal(by('kid').properties.layoutParentId,'Tabs1','nested items keep their parent');
+ assert.equal(by('uP').properties.layoutParentId,undefined,'hidden value holders stay on the page');
+ assert.equal(by('free').properties.layoutParentId,undefined);
+ assert.ok(out.every(x=>x.properties.pageLayer===undefined));
+ assert.equal((by('Tabs1').properties.actionFlows as {click:{formula:string}}).click.formula,'=SCREEN(smart_till_tables, Screens, 0)');
+});
+
+test('a component put straight into a MultiPage gets its own tab and becomes movable',async()=>{
+ const {repairLooseMultiPageTabs,looseMultiPageTabs,multiPageTabs}=await import('../src/core/builders/PageBuilder/multiPageBuilder');
+ const list=[{id:'mp',type:'Custom:smart_multipage',label:'mp',visible:true,position:{x:0,y:0,width:400,height:300},properties:{}},
+  {id:'img',type:'Custom:smart_image',label:'Photo',visible:true,position:{x:0,y:0,width:900,height:300},properties:{layoutParentId:'mp',pageIndex:3}}] as never[];
+ assert.equal(looseMultiPageTabs(list).length,1);
+ const out=repairLooseMultiPageTabs(list,n=>'tab'+n) as {id:string;type:string;label:string;position:{width:number};properties:Record<string,unknown>}[];
+ const tabs=multiPageTabs(out as never,'mp') as typeof out;
+ assert.equal(tabs.length,1);
+ assert.equal(tabs[0].type,'Custom:smart_container');
+ assert.equal(tabs[0].properties.pageIndex,3,'tab keeps its id');
+ const img=out.find(x=>x.id==='img')!;
+ assert.equal(img.properties.layoutParentId,tabs[0].id);
+ assert.equal(img.position.width,400,'no wider than the MultiPage');
+ assert.equal(looseMultiPageTabs(out as never).length,0);
+});

@@ -203,7 +203,10 @@ export function usePageManagement(
     for(const {page:draft} of kept)if((draft.layoutVariant??'Desktop')==='Desktop'||!edited.has(draft.apiName))
       edited.set(draft.apiName,draft.components);
     const names=appPageNames(appId,apps,pages,[current.apiName,...kept.map(item=>item.page.apiName)]);
-    return {names,errors:await appBrokenLinks(request,names,pages,edited)};
+    // Check each page in the layout it opens in (Smart Till pages use Custom; their Desktop may be an old copy).
+    const summaries=new Map((await fetchLayoutSummaries(names).catch(()=>[])).map(row=>[row.apiName,row]));
+    return {names,errors:await appBrokenLinks(request,names,pages,edited,
+      name=>primaryPageLayout(summaries.get(name)??layoutSummaries[name]))};
   };
   /** Save = a new version of the app (the last 10 are kept, see App Manager > Versions). */
   const recordVersion=async(appId:string,current:LightningPageMetadata)=>{

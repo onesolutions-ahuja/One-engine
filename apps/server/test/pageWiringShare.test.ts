@@ -22,4 +22,7 @@ test('a dock formula saved on the Custom layout is written to Desktop (where act
  await shareWiringWithDesktop(db as never,pages as never,'t','catalogue','Custom',{components:desktop.components},'u');
  await shareWiringWithDesktop(db as never,pages as never,'t','catalogue','Desktop',custom,'u');
  assert.equal(saves.length,0);
+ // A layout with its own design (inheritsDesktop false) never writes to Desktop.
+ await shareWiringWithDesktop(db as never,pages as never,'t','catalogue','Custom',{...custom,inheritsDesktop:false},'u');
+ assert.equal(saves.length,0);
 });

@@ -72,3 +72,6 @@
 .page-navigator-popup .page-navigator-rename button {
   width:auto!important;min-height:0!important;justify-content:center!important
 }
+.page-navigator-filters{flex-wrap:wrap}
+.page-navigator-select-all{margin-left:auto;height:24px;padding:0 10px;border:1px solid #2453d6;border-radius:6px;background:#fff;color:#2453d6;font:inherit;font-size:12px;cursor:pointer}
+.page-navigator-select-all:hover{background:#2453d6;color:#fff}

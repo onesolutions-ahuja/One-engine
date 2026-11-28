@@ -57,3 +57,10 @@ test('a Formula that replaced "Open another page" is checked by its formula, not
   navigationPageApiName:'smart_till_reports'}}}};
  assert.equal(brokenPageLinks([old],pages)[0]?.page,'smart_till_reports');
 });
+
+test('notices about something to fix are red and stay; ordinary ones fade',async()=>{
+ const {isProblemNotice}=await import('../src/core/workspace/SetupShell/toastTone');
+ for(const text of ['Not published (saved as version 3). 13 broken links …','Saved app version 2. 1 broken link (red on the canvas)',
+  'Unable to publish the app','Saved. 2 formula errors to fix: x'])assert.equal(isProblemNotice(text),true,text);
+ for(const text of ['Saved app version 4','Page layout published','Published app version 5'])assert.equal(isProblemNotice(text),false,text);
+});

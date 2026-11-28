@@ -47,6 +47,17 @@ test('extra height moves bottom bars down and grows tall surfaces only',()=>{
  assert.deepEqual(runtimeVerticalComponentStyle(page,{...at('nested',0,975,10,10),parentId:'x'}),{});
 });
 
+test('a Formula that replaced "Open another page" is checked by its formula, not the old page name',()=>{
+ const pages=[{apiName:'smart_till_billing_mp'}];
+ const dock={id:'d',properties:{navigatorName:'TestDock',actionFlows:{dockItem2:{actionType:'Formula',
+  formula:'=SCREEN(smart_till_billing_mp, BillingPages, 0)',navigationTargetType:'App Page',
+  navigationAppId:'SMARTTILL',navigationPageApiName:'smart_till_dashboard'}}}};
+ assert.deepEqual(brokenPageLinks([dock],pages),[]);
+ const old={id:'o',properties:{actionFlows:{dockItem3:{actionType:'Navigate',navigationTargetType:'App Page',
+  navigationPageApiName:'smart_till_reports'}}}};
+ assert.equal(brokenPageLinks([old],pages)[0]?.page,'smart_till_reports');
+});
+
 test('notices about something to fix are red and stay; ordinary ones fade',async()=>{
  const {isProblemNotice}=await import('../src/core/workspace/SetupShell/toastTone');
  for(const text of ['Not published (saved as version 3). 13 broken links …','Saved app version 2. 1 broken link (red on the canvas)',

@@ -97,7 +97,7 @@ function loadActionList<T>(request:<R>(path:string)=>Promise<R>,path:string):Pro
 const sameJson=(a:unknown,b:unknown)=>a===b||JSON.stringify(a)===JSON.stringify(b);
 
 export default function PageBuilderActionRibbon({
- actions,eventDefinitions,flows,selectedEvent,onSelectEvent,onChange,
+ actions,eventDefinitions,flows,selectedEvent:parentEvent,onSelectEvent,onChange,
  api='',selectedApis,mixedEventIds=[],mixedButtonVisibilityKeys=[],objects=[],pages=[],request,dataFields=[],disabled=false,
  buttonVisibility,onButtonVisibilityChange,stateOptions=[],ownerName='',dockItems=[]
 }:{
@@ -119,6 +119,15 @@ export default function PageBuilderActionRibbon({
  // Deprecated parameters remain optional for existing Page Builder integrations.
  showDetails?:boolean;onToggleDetails?:()=>void;
 }) {
+ // Smart Dock: the item picked in "Dock item" stays picked even before it has an action
+ // (the parent otherwise falls back to the first item that already has one).
+ const isDock=Boolean(api||selectedApis?.length)&&(selectedApis?.length?selectedApis:[api]).every(member=>member==='smart_dock');
+ const dockKeys=dockItemEvents as readonly string[];
+ const [dockChoice,setDockChoice]=useState('');
+ // A different dock (or component) starts again from its own selection.
+ useEffect(()=>{setDockChoice('');},[ownerName]);
+ const dockEvent=dockChoice||(dockKeys.includes(parentEvent)||parentEvent==='click'?parentEvent:'dockItem1');
+ const selectedEvent=isDock?dockEvent:parentEvent;
  const active=Boolean(selectedEvent&&Object.prototype.hasOwnProperty.call(actions,selectedEvent));
  // Fetched once per minute, not every time the Actions tab opens: each answer used to
  // arrive after the tab was drawn and redraw the whole Page Builder again.
@@ -146,7 +155,9 @@ export default function PageBuilderActionRibbon({
  const formulaValue=!active||mixedEventIds.includes(selectedEvent)?'':
    selected.actionType==='Formula'?String(selected.formula??'')
   :selected.actionType==='Flow'&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(selectedFlowName)?'=FLOW('+selectedFlowName+')':'';
- const formulaEditable=active&&(selected.actionType==='Formula'||selected.actionType==='Flow');
+ // A dock item with no action yet: typing in the bar gives it a Formula.
+ const formulaEditable=active&&(selected.actionType==='Formula'||selected.actionType==='Flow')||
+   isDock&&!active&&Boolean(selectedEvent)&&!disabled;
  const availableFlows=flows.filter(flow=>flow.status==='Active'&&
   ['Autolaunched Flow','Screen Flow','In-Screen Flow'].includes(flow.flowType));
  const eventLabels=new Map(eventDefinitions.map(item=>[item.apiName,item.label]));
@@ -157,11 +168,6 @@ export default function PageBuilderActionRibbon({
  const supports=(key:string)=>members.every(member=>member.startsWith('smart_')
    ?supportsSmartActionEvent(member,key)
    :eventDefinitions.some(item=>item.apiName===key));
- // Smart Dock: pick the item first, then its On Click (Formula or Flow) loads in the formula bar.
- const isDock=members.length>0&&members.every(member=>member==='smart_dock');
- const dockKeys=dockItemEvents as readonly string[];
- const [dockChoice,setDockChoice]=useState('dockItem1');
- const dockEvent=isDock?(dockKeys.includes(selectedEvent)||selectedEvent==='click'?selectedEvent:dockChoice):'';
  const otherEvents=[...new Set([
    ...eventDefinitions.map(item=>item.apiName),
    ...Object.keys(actions)
@@ -177,8 +183,10 @@ export default function PageBuilderActionRibbon({
  };
  const choose=(key:string,option:string)=>{
    if(disabled||!supports(key))return;
-   const previous=asBinding(actions[key]??(
+   const saved=asBinding(actions[key]??(
     (key==='qtyIncrease'||key==='qtyDecrease')?actions.qtyIcon:undefined));
+   // Switching to Formula/Flow drops the old "Open another page" settings (they are now the formula).
+   const previous=Object.fromEntries(Object.entries(saved).filter(([name])=>!/^navigation/.test(name)));
    if(!option){
      const next={...actions};delete next[key];
      emit(next,key);onSelectEvent(key);return;
@@ -186,7 +194,7 @@ export default function PageBuilderActionRibbon({
    if(option==='formula'){
      const preferred=numericFields.find(field=>/^(Quantity|Qty)$/i.test(field.apiName))??numericFields[0];
      const field=String(previous.fieldApiName??preferred?.apiName??'');
-     const previousFormula=legacyFormula(previous,key,field,ownerName);
+     const previousFormula=legacyFormula(saved,key,field,ownerName);
      const formula=previousFormula||(
        (key==='qtyDecrease'||key==='qtyIncrease')&&field
         ?'@'+field+(key==='qtyDecrease'?' - 1':' + 1'):'');
@@ -292,6 +300,7 @@ export default function PageBuilderActionRibbon({
          value={formulaValue}
          onChange={value=>{
            if(value===formulaValue)return;
+           if(isDock&&!active){if(value.trim())emit({...actions,[selectedEvent]:{actionType:'Formula',formula:value}},selectedEvent);return;}
            patch(selected.actionType==='Formula'?{formula:value}:{actionType:'Formula',formula:value});
          }}/>
      </div>

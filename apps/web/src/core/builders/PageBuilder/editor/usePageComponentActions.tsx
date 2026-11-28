@@ -343,6 +343,11 @@ export function usePageComponentActions(
       onNotify('Select a component to remove');
       return;
     }
+    // MultiPage tabs are added, renamed and deleted only from the MultiPage bar under the canvas.
+    if (deleteTargets.some(item => isMultiPageTab(page.components, item.id))) {
+      onNotify('Tabs are deleted from the MultiPage bar under the canvas (the × on the tab). Nothing was removed.');
+      return;
+    }
     // Deleting a container, tab or MultiPage deletes what is inside it too (left behind, a tab's
     // contents became new tabs and hidden leftovers). One Undo brings everything back.
     const result = removePageComponentSelection(page.components, withDescendants(page.components, deleteTargetIds));
@@ -351,10 +356,6 @@ export function usePageComponentActions(
       return;
     }
     if (!result.removed) return;
-    // A MultiPage tab is a whole page: never delete one without asking (the tab bar asks too).
-    const tabs = deleteTargets.filter(item => isMultiPageTab(page.components, item.id));
-    if (tabs.length && !window.confirm('Delete tab' + (tabs.length > 1 ? 's ' : ' ') +
-      tabs.map(tab => '"' + tab.label + '"').join(', ') + ' and everything on it?')) return;
     const plural = result.removed > 1;
     // No blocking "Are you sure?" box: this only changes the unsaved draft and one
     // Undo (Ctrl+Z) brings the whole selection back.
@@ -471,6 +472,10 @@ export function usePageComponentActions(
     const locked = copied.map(tree => page.components.find(item => item.id === tree.rootId)!).filter(isCanvasLocked);
     if (locked.length) {
       onNotify('Unlock all ' + locked.length + ' locked selected component(s) before cutting. Nothing was cut.');
+      return;
+    }
+    if (copied.some(tree => isMultiPageTab(page.components, tree.rootId))) {
+      onNotify('Tabs are deleted from the MultiPage bar under the canvas (the × on the tab). Nothing was cut.');
       return;
     }
     setComponentClipboard(copied);

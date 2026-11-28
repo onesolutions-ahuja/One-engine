@@ -158,12 +158,21 @@ export function moveMultiPageTab(components: Components, tabId: string, directio
   return next;
 }
 
-/** What the component finder lists by default: the MultiPage around the selection (else the page's
- * first MultiPage) and everything on its open tab. Undefined when the page has no MultiPage. */
+/** What the component finder lists by default. Selection inside a MultiPage: that MultiPage and
+ * everything on its open tab. Page selected (nothing selected, or a component outside any MultiPage):
+ * only the page's own top-level components (a MultiPage is listed, not what is inside it).
+ * Undefined when the page has no MultiPage. */
 export function multiPageNavigatorScope(components: Components, selectedId?: string | null,
   remembered: Readonly<Record<string, string>> = {}): {label: string; ids: Set<string>} | undefined {
-  const multiPage = selectedMultiPage(components, selectedId) ?? components.find(isMultiPage);
-  if (!multiPage) return undefined;
+  if (!components.some(isMultiPage)) return undefined;
+  const multiPage = selectedMultiPage(components, selectedId);
+  if (!multiPage) {
+    const ids = new Set(components.filter(item => {
+      const parent = rawLayoutParentId(item);
+      return !parent || !components.some(other => other.id === parent);
+    }).map(item => item.id));
+    return {label: 'Page', ids};
+  }
   const tab = openMultiPageTab(components, multiPage.id, selectedId, remembered[multiPage.id]);
   const kids = new Map<string, string[]>();
   for (const item of components) {

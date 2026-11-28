@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Plus, RotateCcw, X } from 'lucide-react';
 import type { LightningAppMetadata, LightningPageMetadata } from '../../../../metadata/Definitions/metadata';
 import { generateMetadataApiName, suggestMetadataApiName } from '../../../../metadata/Definitions/metadataApiNames';
 import './AppPageBar.css';
@@ -16,17 +16,26 @@ export function appPagesOf(app: LightningAppMetadata | undefined, pages: readonl
 
 /** Bottom bar of Page Builder: switch between the pages of the app being edited.
  * + adds an App page or a Popup; double-click a name to rename it (saved at once, like Page Properties). */
-export default function AppPageBar({ app, pages, current, onPick, onAdd, onRename, onDelete }: {
+export default function AppPageBar({ app, pages, current, onPick, onAdd, onRename, onDelete, deleting, onRestore }: {
   app: LightningAppMetadata;
   pages: readonly LightningPageMetadata[];
   current: string;
   onPick: (apiName: string) => void;
   onAdd?: (type: 'App Page' | 'In-Screen Page', label: string) => void;
   onRename?: (label: string) => void;
-  /** Red X on the open page: delete it permanently (asks first). */
-  onDelete?: (apiName: string) => void;
+  /** Red X on the open page: delete it (asks first). `next` is the page to open instead. */
+  onDelete?: (apiName: string, next?: string) => void;
+  /** Pages marked for deletion (deleted on Save): shown struck through with a Restore button. */
+  deleting?: ReadonlySet<string>;
+  onRestore?: (apiName: string) => void;
 }) {
-  const list = appPagesOf(app, pages);
+  const all = appPagesOf(app, pages);
+  const list = all.filter(item => !deleting?.has(item.apiName));
+  const removed = all.filter(item => deleting?.has(item.apiName));
+  const nextAfter = (apiName: string) => {
+    const at = list.findIndex(item => item.apiName === apiName);
+    return (list[at + 1] ?? list[at - 1])?.apiName;
+  };
   const [renaming, setRenaming] = useState('');
   const [choosing, setChoosing] = useState(false);
   const [newType, setNewType] = useState<'App Page' | 'In-Screen Page'>('App Page');
@@ -62,12 +71,18 @@ export default function AppPageBar({ app, pages, current, onPick, onAdd, onRenam
             onDoubleClick={() => { if (!onRename) return; if (item.apiName !== current) onPick(item.apiName); setRenaming(item.apiName); }}>
             <span>{item.label}</span>
             {onDelete && item.apiName === current && <span role="button" tabIndex={0} className="app-page-delete"
-              aria-label={'Delete ' + item.label + ' permanently'} title="Delete this page permanently"
-              onClick={event => { event.stopPropagation(); onDelete(item.apiName); }}
+              aria-label={'Delete ' + item.label} title="Delete this page (for good when you Save)"
+              onClick={event => { event.stopPropagation(); onDelete(item.apiName, nextAfter(item.apiName)); }}
               onDoubleClick={event => event.stopPropagation()}
-              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onDelete(item.apiName); } }}>
+              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onDelete(item.apiName, nextAfter(item.apiName)); } }}>
               <X size={12} /></span>}
           </button>)}
+      {removed.map(item => <span key={item.apiName} className="app-page-tab is-deleted"
+          title={item.label + ' will be deleted when you Save'}>
+          <s>{item.label}</s>
+          {onRestore && <button type="button" className="app-page-restore" aria-label={'Restore ' + item.label}
+            title="Restore (keep this page)" onClick={() => onRestore(item.apiName)}><RotateCcw size={12} /></button>}
+        </span>)}
       {onAdd && <button type="button" className="app-page-add" aria-label="Add a screen" title="Add a screen"
         onClick={() => { setNewType('App Page'); setNewName(''); setChoosing(true); }}><Plus size={15} /></button>}
     </div>

@@ -39,3 +39,8 @@
 .app-page-add-field input[readonly]{background:#f2f4f7;color:#475467}
 .app-page-add-hint{display:block;margin-top:6px;color:#667085;font-size:12px}
 .app-page-add-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+/* Marked for deletion (deleted on Save): faded and struck through, with Restore. */
+.app-page-tab.is-deleted{cursor:default;opacity:.6;border-style:dashed;background:#fff5f5;color:#9b1c1c}
+.app-page-tab.is-deleted s{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app-page-restore{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;
+  border:0;border-radius:50%;background:#fde8e8;color:#9b1c1c;cursor:pointer}

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { compilePageCached } from '../../../../pages/PageCompiler/compilePage';
 import CompiledPreviewBar from '../../../../pages/PageCompiler/CompiledPreviewBar';
 import { CompiledPageProvider } from '../../../../pages/PageCompiler/CompiledPageRuntime';
@@ -26,6 +26,7 @@ import type { useCanvasGestures } from './useCanvasGestures';
 import type { createPageCanvasRenderer } from './createPageCanvasRenderer';
 import type { usePageComponentProperties } from '../inspector/usePageComponentProperties';
 
+import { pendingAppPageDeletes, restoreAppPage } from '../management/appDraftStore';
 export default function PageCanvasStage({ ribbon, editorState, placement, props, components, canvasGestures, canvasRenderer, componentProperties, componentActions, onSwitchPage, onAddPage, onDeletePage }: {
   ribbon: ReturnType<typeof createPageRibbon>;
   editorState: ReturnType<typeof usePageEditorState>;
@@ -41,7 +42,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
   /** Add an App page or a Popup to the app (bottom bar +). */
   onAddPage?: (type: 'App Page' | 'In-Screen Page', label: string) => void;
   /** Red X on the page bar: delete the open page permanently. */
-  onDeletePage?: (apiName: string) => void;
+  onDeletePage?: (apiName: string, next?: string) => void;
 }) {
   const { designInPanel, ribbonComponentSelector, ribbonNavigation, renderRibbonPanel } = ribbon;
   const {
@@ -51,9 +52,11 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     previewPageDefinitionCache, device, fitCanvas, fitScale, canvasZoom, canvasSnap,
     marqueeOverlayRef, selected, openAddBlocks, canvasGuideXRef, canvasGuideYRef, targetObject,
     previewRecordId, previewRecord, setPreviewRecordId, previewRecords, fields, previewFieldValue,
-    stringList, template, openBuilderTabs, setOpenBuilderTabs, selectedId, applyPage,
+    stringList, template, openBuilderTabs, setOpenBuilderTabs, selectedId, applyPage, editorLayoutLoaded,
   } = editorState;
   const { handleDrop } = placement;
+  // Restoring a page marked for deletion only changes the app draft store: redraw the page bar.
+  const [, setRestoredTick] = useState(0);
   const { page, apps, objects, pages, reports, libraryComponents, flows, onLaunchFlow } = props;
   const { LightningAppRuntime } = components;
   const {
@@ -164,6 +167,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
             </div>;
           })()}
           <div className="page-stage" key={canvasRefreshKey}
+            style={props.editorMode && !editorLayoutLoaded ? { visibility: 'hidden' } : undefined}
             onPointerDownCapture={() => {
               if (previewMode) return;
               // Canvas drag/select calls preventDefault, which otherwise leaves the
@@ -300,7 +304,13 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                   // save it now so the bar and the app show the new name. Unsaved layout edits stay.
                   const saved = pages.find(item => item.apiName === page.apiName)?.label ?? page.label;
                   void props.onUpdatePageDetails(page.apiName, label, undefined, saved);
-                }} onDelete={onDeletePage} /> : null;
+                }} onDelete={onDeletePage}
+                deleting={pendingAppPageDeletes(props.appModeId)}
+                onRestore={apiName => {
+                  if (!props.appModeId) return;
+                  restoreAppPage(props.appModeId, apiName);
+                  setRestoredTick(tick => tick + 1);
+                }} /> : null;
             })()}
           </div>
         </div>

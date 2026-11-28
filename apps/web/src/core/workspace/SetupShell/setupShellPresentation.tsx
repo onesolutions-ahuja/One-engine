@@ -470,6 +470,8 @@ export function renderSetupShell(ctx: any) {
             })} objects={objects} apps={apps} profiles={accessControl.profiles} reports={reports} libraryComponents={libraryComponents} flows={flows} onChange={changePage} onSelectPage={(apiName: string) => { const selected = pages.find((item) => item.apiName === apiName); if (selected) { setPage(selected); navigateRoute({ kind: 'setup', workspace: 'page-builder', appId: route.appId, resourceApiName: selected.apiName }); } }} onTargetObjectChange={openPageForObject} onLaunchFlow={(apiName: string, inputs: Record<string, unknown>,context?:{requestId?:string}) => void runFlow(apiName, inputs,context)} onSave={savePageFromBuilder} onUpdatePageDetails={updatePageDetailsFromBuilder} onPublish={publishPageFromBuilder} onDeactivate={deactivatePageFromBuilder} onSaveApp={saveApp} onDeleteApp={deleteApp} onDeletePage={deletePage}
             onDeletePagePermanently={async (apiName: string) => {
               const remaining: LightningPageMetadata[] = await deletePagePermanently(apiName);
+              // A page deleted on Save is not the open one: stay where you are.
+              if (apiName !== route.resourceApiName) return;
               // Open another page of the app (its first page), else go back to App Manager.
               const app = apps.find((item: LightningAppMetadata) => item.apiName === (route.appId ?? ''));
               const next = (app?.navigationPageApiNames ?? []).filter((name: string) => name !== apiName)

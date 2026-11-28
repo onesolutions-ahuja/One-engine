@@ -243,11 +243,13 @@ function App() {
   const earlyPageName=route.kind==='setup'&&(route.workspace==='page-builder'||
     route.workspace==='object-manager'&&route.setting==='Lightning Record Pages')
     ?route.resourceApiName:undefined;
+  // Only a link that names the layout is fetched early: with none, the page opens in its default
+  // layout (Page settings > Default layout), which is not known yet, so nothing else is loaded.
   const earlyPageVariant=route.kind==='setup'&&
     ['Desktop','Tablet','Mobile','Custom'].includes(route.resourceId??'')
-    ?route.resourceId!:'Desktop';
+    ?route.resourceId!:'';
   useEffect(()=>{
-    if(authState==='authenticated'&&earlyPageName)
+    if(authState==='authenticated'&&earlyPageName&&earlyPageVariant)
       prefetchPageEditorDraft(earlyPageName,earlyPageVariant);
   },[authState,earlyPageName,earlyPageVariant]);
   const isMailboxAdminRoute=window.location.pathname==='/mail-admin'||window.location.pathname==='/mail-admin/';

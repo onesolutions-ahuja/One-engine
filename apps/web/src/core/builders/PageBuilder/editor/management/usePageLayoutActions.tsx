@@ -25,7 +25,7 @@ export function usePageLayoutActions(
     onSelectPage, onBackToPages, pages, objects, onTargetObjectChange, appModeId,
   } = props;
   const {
-    setPaletteTab, builderAppApiName, setRecordAppId, loadedEditorVariantRef, switchingLayout,
+    setPaletteTab, builderAppApiName, setRecordAppId, loadedEditorVariantRef, setEditorLayoutLoaded, switchingLayout,
     undoStack, setSwitchingLayout, setSelectedId, setSelectionIds, setUndoStack, setRedoStack,
     setSelectionUndoStack, setSelectionRedoStack, setSavedFeedback, setShowLayoutHistory,
     setFitCanvas, savedPageApiName, setLayoutVersions, setSelectedHistoryVersion,
@@ -57,7 +57,7 @@ export function usePageLayoutActions(
       if(!initialLayoutVariant&&firstOpen)variant=primaryPageLayout(summary);
       // "Already loaded" belongs to this page: a layout loaded for another page never counts.
       const loadedKey=page.apiName+'/'+variant;
-      if(loadedEditorVariantRef.current===loadedKey)return;
+      if(loadedEditorVariantRef.current===loadedKey){setEditorLayoutLoaded(true);return;}
       try{
         const result=await takePrefetchedPageEditorDraft<{page:LightningPageMetadata}>(
           `/metadata/pages/${encodeURIComponent(page.apiName)}/layouts/${variant}/editor`,request);
@@ -67,7 +67,8 @@ export function usePageLayoutActions(
         const kept=appModeId?appDraftFor(appModeId,page.apiName,variant):undefined;
         if(kept){onChange(kept.page);setUndoStack([result.page]);setRedoStack([]);}
         else onChange(result.page);
-      }catch(error){if(active)onNotify(error instanceof Error?error.message:'Unable to load page draft');}
+        setEditorLayoutLoaded(true);
+      }catch(error){if(active){setEditorLayoutLoaded(true);onNotify(error instanceof Error?error.message:'Unable to load page draft');}}
     };
     void load();
     return ()=>{active=false;};

@@ -155,6 +155,8 @@
   content:"";display:block;width:12px;height:12px;border-radius:50%;
   background:#fff;box-shadow:0 1px 2px #15365b35;transition:transform .12s;
 }
+/* Same weight as the "off" rule above (it has the #id), or "on" never shows blue. */
+.office-builder-ribbon #page-builder-tab-content .smart-property>input[type=checkbox]:checked,
 .office-builder-ribbon .smart-property>input[type=checkbox]:checked{
   background:#287de1;border-color:#287de1;
 }

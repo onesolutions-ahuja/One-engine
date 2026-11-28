@@ -62,11 +62,12 @@ export default function PageComponentNavigator({
     return buildPageNavigatorEntries(components,labels).map(entry=>{
       const item=byId.get(entry.id);
       const tab=tabName(entry.id);
-      const name=tab??names.get(entry.id)??entry.name;
+      const name=names.get(entry.id)??entry.name;
+      const shown=tab??name;
       const path=item?pathOf(item,entry.path):entry.path;
-      return {...entry,name,baseName:name,customName:true,path,
+      return {...entry,name:shown,baseName:shown,customName:true,path,
         ...(tab!==undefined?{type:'Page',isTab:true}:{}),
-        searchText:entry.searchText+' '+name.toLocaleLowerCase()+' '+path.toLocaleLowerCase()};
+        searchText:entry.searchText+' '+shown.toLocaleLowerCase()+' '+name.toLocaleLowerCase()+' '+path.toLocaleLowerCase()};
     });
   },[components,labels]);
   const types=React.useMemo(()=>[...new Set(entries.map(item=>item.type))].sort(),[entries]);

@@ -29,4 +29,14 @@ export const otherAppDrafts = (appId: string, open?: { apiName: string; variant:
     .filter(([id]) => !open || id !== key(open.apiName, open.variant))
     .map(([, draft]) => draft);
 
-export const hasAppDrafts = (appId: string) => Boolean(drafts.get(appId)?.size);
+export const hasAppDrafts = (appId: string) => Boolean(drafts.get(appId)?.size || deletes.get(appId)?.size);
+
+/** App pages deleted with the red × on the page bar: only marked here. Save deletes them for good;
+ * until then they can be restored, and leaving without saving keeps them. */
+const deletes = new Map<string, Set<string>>();
+export const markAppPageDelete = (appId: string, apiName: string) => {
+  deletes.set(appId, new Set([...(deletes.get(appId) ?? []), apiName]));
+};
+export const restoreAppPage = (appId: string, apiName: string) => { deletes.get(appId)?.delete(apiName); };
+export const pendingAppPageDeletes = (appId?: string): ReadonlySet<string> => (appId && deletes.get(appId)) || new Set();
+export const clearAppPageDelete = (appId: string, apiName: string) => { deletes.get(appId)?.delete(apiName); };

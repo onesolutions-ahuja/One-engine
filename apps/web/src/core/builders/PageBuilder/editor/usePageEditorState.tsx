@@ -208,6 +208,9 @@ export function usePageEditorState(
   };
   const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
   const loadedEditorVariantRef=useRef<string|null>(null);
+  // False until the editor has its layout from the server: the canvas stays blank meanwhile, so the
+  // page list's copy (another layout) never flashes on screen before the default layout.
+  const [editorLayoutLoaded,setEditorLayoutLoaded]=useState(false);
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   const [dynamicFormsUpgradeOpen, setDynamicFormsUpgradeOpen] = useState(false);
   const [migrationLayoutId, setMigrationLayoutId] = useState('');
@@ -508,7 +511,7 @@ export function usePageEditorState(
     pageDetailsApi, setPageDetailsApi, paletteResizeStart, setCustomPropertiesDraft,
     setCustomPropertiesError, previewMode, setPreviewMode, previewPageDefinitionCache,
     externalPreviewWindowRef, externalPreviewTarget, pageSettingsOpen, setPageSettingsOpen,
-    loadedEditorVariantRef, dynamicFormsUpgradeOpen, setDynamicFormsUpgradeOpen, migrationLayoutId,
+    loadedEditorVariantRef, editorLayoutLoaded, setEditorLayoutLoaded, dynamicFormsUpgradeOpen, setDynamicFormsUpgradeOpen, migrationLayoutId,
     setMigrationLayoutId, newRecordLinkLabel, setNewRecordLinkLabel, newRecordLinkUrl,
     setNewRecordLinkUrl, fitCanvas, setFitCanvas, fitFullPage, setFitFullPage, canvasZoom, setCanvasZoom,
     fitScale, setFitScale, pagePreviewAreaRef, marqueeOverlayRef, marqueeStartRef,

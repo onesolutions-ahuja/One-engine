@@ -12,7 +12,7 @@ import { designedPageLayouts, primaryPageLayout } from '../../pageLayoutSummary'
 import { pageActivationAppCandidates, resolvePageActivationApp, pageAppsWithPopups } from '../../pageAppMembership';
 import { compilePage } from '../../../../pages/PageCompiler/compilePage';
 import { downloadPageCode } from '../../../../pages/AppPackage/pageCodeDownload';
-import { dropAppDraft, keepAppDraft, otherAppDrafts } from './appDraftStore';
+import { clearAppPageDelete, dropAppDraft, keepAppDraft, markAppPageDelete, otherAppDrafts, pendingAppPageDeletes } from './appDraftStore';
 import { appBrokenLinks, appPageNames, describeLinkErrors, publishAppVersion, recordAppVersion, type AppLinkError } from './appVersions';
 import { brokenPageLinks } from '../../pageLinkCheck';
 import { PAGE_LIST_TYPES } from '../../pageBuilderUx';
@@ -51,8 +51,17 @@ export function usePageManagement(
   const saveOtherAppPages = async (publish: boolean) => {
     if (!appModeId) return;
     const open = { apiName: page.apiName, variant: page.layoutVariant ?? 'Desktop' };
-    const kept = otherAppDrafts(appModeId, open);
+    const deleting = pendingAppPageDeletes(appModeId);
+    const kept = otherAppDrafts(appModeId, open).filter(({ page: draft }) => !deleting.has(draft.apiName));
     const failed: string[] = [];
+    // Pages deleted with the page bar × are deleted for good only now, on Save.
+    for (const apiName of [...deleting]) {
+      try {
+        await props.onDeletePagePermanently?.(apiName);
+        clearAppPageDelete(appModeId, apiName);
+        for (const variant of ['Desktop', 'Tablet', 'Mobile', 'Custom'] as const) dropAppDraft(appModeId, apiName, variant);
+      } catch (error) { failed.push(apiName + ' (not deleted: ' + (error instanceof Error ? error.message : 'error') + ')'); }
+    }
     for (const { page: draft } of kept) {
       const variant = draft.layoutVariant ?? 'Desktop';
       const duplicateId = duplicatePageComponentId(draft.components);
@@ -557,9 +566,20 @@ export function usePageManagement(
 
   /** Bottom bar "+": add a screen to the app being edited as an App page or a Popup (In-Screen page). */
   /** Red X on the page bar. Warns first: the page is deleted for good, not archived. */
-  const deletePagePermanently = async (apiName: string) => {
+  const deletePagePermanently = async (apiName: string, nextApiName?: string) => {
     if (saving || !props.onDeletePagePermanently) return;
     const label = [page, ...pages].find(item => item.apiName === apiName)?.label ?? apiName;
+    // Editing the whole app: the page is only marked; Save deletes it for good. Until then it can be
+    // restored from the page bar, and leaving without saving keeps it.
+    if (appModeId) {
+      if (!nextApiName) { onNotify('An app needs at least one page'); return; }
+      if (!window.confirm('Delete "' + label + '"?\n\nIt is deleted for good when you press Save: the page, its layouts and its history. Until then you can restore it from the page bar.')) return;
+      // Its unsaved edits are kept with it, so Restore brings them back too.
+      markAppPageDelete(appModeId, apiName);
+      selectSavedPage(nextApiName);
+      onNotify('"' + label + '" will be deleted when you Save. Restore it from the page bar to keep it.');
+      return;
+    }
     if (!window.confirm('Delete "' + label + '" permanently?\n\nThe page, its layouts and its history are deleted and cannot be recovered. It is not archived.')) return;
     setSaving(true);
     try {

@@ -21,6 +21,9 @@ import {openKeypad,closeKeypad} from "./smartKeypadPopover.js";
 // Smart ID Card is a Card Grid whose cards carry up to ten metadata fields: it reuses
 // the same grid, records, selection, image, title, badge and events (no second engine).
 const isGridKind=kind=>kind==="smart_card_grid"||kind==="smart_id_card";
+// Default component footprint (component.json resize.defaultWidth/Height).
+// Unsized cards are derived from this, never from the resized frame.
+const gridCardFootprint={smart_card_grid:[600,350],smart_id_card:[720,420]};
 const number=(v,f,min=0,max=2000)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):f;
 const text=(v)=>v===null||v===undefined?"":String(v);
 const formulaSourceFields=objects=>Array.isArray(objects)?Object.fromEntries(objects
@@ -1066,31 +1069,10 @@ export default function SmartRuntime(p){
  const buttonIcon=name==="smart_button"?icons.find(icon=>icon.id===p.shapeId):null;
  // Preserve selections when a data-driven category filter temporarily hides records.
  const [gridSelectedIds,setGridSelectedIds]=React.useState([]);
- // Measure the actual inner viewport, not the configured canvas height. Percentage
- // grid tracks can resolve to their min-content size inside an overflow scroller,
- // exposing part of a second row even when the author selects one visible row.
+ // Card Grid / ID Card cards have a fixed size (see gridCardFootprint), so the
+ // grid's own viewport is never measured: resizing the component must not
+ // resize a card, its image, header or fields.
  const gridViewportRef=React.useRef(null);
- const [gridViewportHeight,setGridViewportHeight]=React.useState(0);
- React.useEffect(()=>{
-  if(!isGridKind(name))return;
-  const grid=gridViewportRef.current;
-  if(!grid)return;
-  const measureGridViewport=()=>{
-   // Reserve the Card Grid's 4px inset on both edges so authored card
-   // borders, rounded corners and shadows are not clipped by the scroller.
-   const height=Math.max(0,grid.clientHeight-8);
-   setGridViewportHeight(previous=>previous===height?previous:height);
-  };
-  measureGridViewport();
-  if(typeof ResizeObserver!=="undefined"){
-   const observer=new ResizeObserver(measureGridViewport);
-   observer.observe(grid);
-   return ()=>observer.disconnect();
-  }
-  // Older browsers still update when their window changes size.
-  window.addEventListener("resize",measureGridViewport);
-  return ()=>window.removeEventListener("resize",measureGridViewport);
- },[name]);
  const shadowStyle={boxShadow:p.calendarShadowColor?"0 4px 10px "+p.calendarShadowColor:p.shadow==="large"?"0 8px 20px #0003":p.shadow==="medium"?"0 3px 9px #0003":p.shadow==="small"?"0 1px 4px #0002":"none",borderRadius:number(p.radius,12)};
  const fieldRule=useFieldRule(p,name);
  // A button whose action is still running (a wait, callout, card reader...) shows a spinner
@@ -1299,6 +1281,17 @@ export default function SmartRuntime(p){
    ?number(p.cardBodyHeight,96,24,1200):null;
   const authoredCardWidth=p.cardBodyWidth!==undefined&&p.cardBodyWidth!==null&&p.cardBodyWidth!==''
    ?number(p.cardBodyWidth,180,96,1200):null;
+  // A card's size never follows the component's frame. Resizing the
+  // component in the Page Builder only changes how many cards are in view;
+  // the card body, image, header and fields (positioned by X/Y) stay put.
+  // Without an authored Card height/width, Columns/Rows split the
+  // component's DEFAULT footprint (component.json resize defaults), so a
+  // component at its default size looks exactly as before.
+  const [footprintWidth,footprintHeight]=gridCardFootprint[name];
+  const cardWidth=authoredCardWidth??Math.max(minimumCardWidth,
+   Math.floor((footprintWidth-8-(columns-1)*gap)/columns));
+  const cardHeight=authoredCardHeight??Math.max(minimumCardHeight,
+   Math.floor((footprintHeight-8-(rows-1)*gap)/rows));
   const boundRows=recordsOf(p);
   const selection=p.selectedCardColor||p.focusedCardWidth||p.focusedCardHeight||p.focusedCardBorderColor||p.focusedCardShadow||
    p.focusedTextColor||p.focusedTextBold!==undefined||p.focusedTextSize
@@ -1331,18 +1324,11 @@ export default function SmartRuntime(p){
    // published pages and the Page Builder (all Cards/Rows settings).
    padding:4,scrollPadding:4,
    gap,
-   gridTemplateColumns:authoredCardWidth!==null
-    ?"repeat("+columns+","+authoredCardWidth+"px)"
-    :"repeat("+columns+",minmax("+minimumCardWidth+"px,1fr))",
-   // Keep every authorised record; 'Rows' controls the *visible* viewport only.
-   // A measured pixel row height avoids percentage tracks shrinking to their
-   // min-content size and painting a second row within a one-row viewport.
-   gridAutoRows:"max("+minimumCardHeight+"px, calc((100% - 8px - "+(rows-1)*gap+"px) / "+rows+"))",
-   ...(authoredCardHeight!==null?{gridAutoRows:authoredCardHeight+"px"}:{}),
-   ...(gridViewportHeight>0&&authoredCardHeight===null?{
-    gridAutoRows:Math.max(minimumCardHeight,(gridViewportHeight-(rows-1)*gap)/rows)+"px"
-   }:{}),
-   alignContent:"start",backgroundColor:p.gridBackgroundColor||undefined
+   // Fixed pixel tracks: every authorised record is kept, and any cards that
+   // do not fit the resized component scroll inside it on either axis.
+   gridTemplateColumns:"repeat("+columns+","+cardWidth+"px)",
+   gridAutoRows:cardHeight+"px",
+   alignContent:"start",justifyContent:"start",backgroundColor:p.gridBackgroundColor||undefined
   }}>
    {previewRows.map((r,i)=>{
     // One shared click event handles either the authored card button or the

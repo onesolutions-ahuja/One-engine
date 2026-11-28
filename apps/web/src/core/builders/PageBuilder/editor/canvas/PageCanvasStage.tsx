@@ -167,7 +167,6 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
             </div>;
           })()}
           <div className="page-stage" key={canvasRefreshKey}
-            style={props.editorMode && !editorLayoutLoaded ? { visibility: 'hidden' } : undefined}
             onPointerDownCapture={() => {
               if (previewMode) return;
               // Canvas drag/select calls preventDefault, which otherwise leaves the
@@ -187,7 +186,9 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
             setSelectedId('');setSelectionIds([]);setGroupEditId('');
             setSelectedRegion(null);setRibbonTab('Add Block');setPageSettingsOpen(false);setActivePanel(null);
           }} onDragOver={previewMode ? undefined : (event) => event.preventDefault()}
-             onDrop={previewMode ? undefined : (event) => handleDrop(event)}>
+             onDrop={previewMode ? undefined : (event) => handleDrop(event)}
+             // Blank until the editor has this page's layout, so another layout never flashes.
+             style={props.editorMode && !editorLayoutLoaded ? { visibility: 'hidden' } : undefined}>
             {previewMode && page.pageType !== 'Record Page' ? <div className="page-builder-live-runtime" aria-label="Compiled runtime preview of current draft">
               {previewBar}
               {/* Phone/Tablet Preview runs inside a device-sized screen that scrolls

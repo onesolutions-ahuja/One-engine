@@ -6,7 +6,7 @@ import type {FlowRuntime} from '../system-files/flow-runtime.js';
 import {authenticated,wrap,api} from './ApiAuthenticationGuard.js';
 import {PageRuntime} from '../system-files/page-runtime.js';
 import {pageLayoutVariant} from '../system-files/page-layout-version-runtime.js';
-import {isSharedWiringProperty} from '../system-files/page-layout-device-inheritance.js';
+import {shareWiringWithDesktop as shareDeviceWiring} from '../system-support/page-wiring-share.js';
 import {assertMetadataPackageEditable} from '../system-support/metadata-package-service.js';
 import {registerPageDetailsController} from './PageDetailsController.js';
 import {inventoryWorkbook,inventoryCsvFromWorkbook} from '../system-support/page-inventory-xlsx.js';
@@ -20,36 +20,9 @@ import {listPageCodeVersions,readPageCodeFile} from '../page-compiler/source/pag
 import {saveEditedPageCode,restorePageCodeVersion} from '../page-compiler/source/editedPageCode.js';
 export function registerPageApiController(app:Express,db:SqlPersistence,rbac:RbacEngine){
   const pages=new PageRuntime(db);
-  /** A device layout (Tablet/Mobile/Custom) stores only its look; actions, data bindings and
-   * formulas live on Desktop and every device inherits them. A CSV row that changes wiring on a
-   * device layout is therefore written to Desktop too, otherwise the change would be dropped
-   * silently on save. Only components that exist on Desktop are shared; device-only ones keep
-   * their own wiring. Returns the saved Desktop page, or null when nothing needed sharing. */
   const shareWiringWithDesktop=async(tenant:string,pageapi:string,
-    variant:ReturnType<typeof pageLayoutVariant>,edited:InventoryPage,actor:string)=>{
-    if(variant==='Desktop')return null;
-    const desktop=await pages.editor(tenant,pageapi,'Desktop') as unknown as InventoryPage;
-    if(!(desktop.draftRevision??0)||!Array.isArray(desktop.components))return null;
-    const sharedRows=await db.query<{property_key:string}>(`SELECT property_key
-      FROM md_builder_shared_properties WHERE tab IN ('Data','Actions') AND scope='component'`);
-    const shared=new Set(sharedRows.rows.map(row=>row.property_key));
-    const byId=new Map(edited.components.map(component=>[component.id,component]));
-    let changed=0;
-    const components=desktop.components.map(component=>{
-      const device=byId.get(component.id);
-      if(!device)return component;
-      const props={...(component.properties??{})} as Record<string,unknown>;
-      for(const [key,value] of Object.entries(device.properties??{})){
-        if(!isSharedWiringProperty(key,shared))continue;
-        if(JSON.stringify(props[key])===JSON.stringify(value))continue;
-        props[key]=value;changed++;
-      }
-      return {...component,properties:props};
-    });
-    if(!changed)return null;
-    return await pages.saveLayoutDraft(tenant,pageapi,'Desktop',
-      {...desktop,components},actor) as unknown as InventoryPage;
-  };
+    variant:ReturnType<typeof pageLayoutVariant>,edited:InventoryPage,actor:string)=>
+    await shareDeviceWiring(db,pages,tenant,pageapi,variant,edited,actor) as InventoryPage|null;
   const preflightInventory=async(tenant:string,variant:ReturnType<typeof pageLayoutVariant>,
     result:ReturnType<typeof applyInventoryCsv>)=>{
     if(!result.valid||!result.changes)return result;

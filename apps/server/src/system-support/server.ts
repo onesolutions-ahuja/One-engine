@@ -109,6 +109,7 @@ import {OpenApiExternalService,registerOpenApiExternalServiceRoutes} from './ope
 
 import { ComponentRuntime } from '../system-files/component-runtime.js';
 import { PageRuntime } from '../system-files/page-runtime.js';
+import { shareWiringWithDesktop } from './page-wiring-share.js';
 import {pageLayoutVariant,runtimeLayoutVariant} from '../system-files/page-layout-version-runtime.js';
 import { FlowRuntime } from '../system-files/flow-runtime.js';
 import {flowRunHistory} from '../system-files/flow-run-history.js';
@@ -2070,7 +2071,13 @@ export function createSystemServer(db:SqlPersistence) {
     await assertMetadataPackageEditable(db,actor.tenant_id,'page',req.params.apiName);
     const variant=pageLayoutVariant(req.params.variant);
     res.setHeader('Cache-Control','private, no-store');
-    res.json({page:await pages.saveLayoutDraft(actor.tenant_id,req.params.apiName,variant,req.body,actor.user_id)});
+    const page=await db.transaction(async()=>{
+      const saved=await pages.saveLayoutDraft(actor.tenant_id,req.params.apiName,variant,req.body,actor.user_id);
+      // Actions/formulas edited on Tablet/Mobile/Custom live on Desktop: save them there too.
+      await shareWiringWithDesktop(db,pages,actor.tenant_id,req.params.apiName,variant,req.body,actor.user_id);
+      return variant==='Desktop'?saved:await pages.editor(actor.tenant_id,req.params.apiName,variant);
+    });
+    res.json({page});
   }));
   app.post('/api/metadata/pages/:apiName/layouts/:variant/publish',route(async(req,res)=>{
     const actor=req.actor!;

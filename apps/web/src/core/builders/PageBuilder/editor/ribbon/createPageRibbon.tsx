@@ -176,7 +176,8 @@ export function createPageRibbon(
         aria-label={undoStack.length?'Save (unsaved changes)':'Save'}
         title={(props.appModeId?'Save all changed pages of the app':'Save page')+(undoStack.length?': you have unsaved changes':'')}
         disabled={saving} onClick={()=>void saveCurrent()}><Save size={17}/></button>;
-      case 'activate':return page.status==='Active'&&!props.appModeId?null:<button className="office-ribbon-icon-button"
+      // App, popup and home pages are published with their whole app (App Studio), never one by one.
+      case 'activate':return (page.status==='Active'||['App Page','In-Screen Page','Home Page'].includes(page.pageType))&&!props.appModeId?null:<button className="office-ribbon-icon-button"
         aria-label={props.appModeId?'Publish app':'Activate'} title={props.appModeId?'Publish all changed pages of the app':'Activate page'}
         disabled={saving||switchingLayout}
         onClick={()=>void publishCurrentLayout()}><Check size={17}/></button>;
@@ -481,7 +482,8 @@ export function createPageRibbon(
               onCopy:()=>{if(layoutCopySource)void copyLayoutFrom(layoutCopySource);}
             }}
             assignment={{
-              enabled:page.pageType==='Record Page'||page.pageType==='Home Page',
+              // App Studio pages belong to their app: no assignment is set by hand there.
+              enabled:page.pageType==='Record Page'||(page.pageType==='Home Page'&&!props.appModeId),
               assigned:(page.activationAssignments??[]).length>0,
               isDefault:(page.activationAssignments??[]).some(item=>item.scope===
                 (page.pageType==='Record Page'?'Org Default':'App Default')),

@@ -320,7 +320,7 @@ export default function AppManager({
   const steps = [
     {id:'app-basics',name:'Basics'},
     {id:'app-navigation',name:'Navigation'},
-    {id:'app-home',name:'Home Page'},
+    {id:'app-home',name:embedded?'Start page & access':'Home Page'},
     // Saved versions of an existing app (Page Builder Save); publish one from here.
     ...(!creating&&request&&draft.apiName?[{id:'app-versions',name:'Versions'}]:[]),
     {id:'app-review',name:'Review & Save'}

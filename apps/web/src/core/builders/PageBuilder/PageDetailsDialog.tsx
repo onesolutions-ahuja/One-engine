@@ -75,7 +75,8 @@ export default function PageDetailsDialog({page,apps,profiles,recordTypes,disabl
  const [apiName,setApiName]=useState(page.apiName);
  const apiNameValid=apiName===page.apiName||/^[a-z][a-z0-9_]{0,127}$/.test(apiName);
  const existing=resolvePageActivationApp(apps,page)??'';
- const [appApiName,setAppApiName]=useState(existing);
+ // App Studio: an App page belongs to the app it is built in (shown, never re-assigned by hand).
+ const appApiName=existing;
  const [devices,setDevices]=useState<LightningPageMetadata['devices']>([...page.devices]);
  const deviceOptions=[{value:'Desktop',label:'Desktop enabled'},
   {value:'Tablet',label:'Tablet enabled'},{value:'Phone',label:'Mobile enabled'}] as const;
@@ -106,7 +107,7 @@ export default function PageDetailsDialog({page,apps,profiles,recordTypes,disabl
  const [showArchived,setShowArchived]=useState(false);
  const [preview,setPreview]=useState<{version:number;page:LightningPageMetadata}|null>(null);
  const valid=Boolean(apiNameValid&&label.trim()&&label.trim().length<=128&&devices.length>0&&
-  !assignmentError&&(page.pageType!=='App Page'||apps.some(a=>a.apiName===appApiName)));
+  !assignmentError);
  const base=`/metadata/pages/${encodeURIComponent(page.apiName)}/layouts/${variant}`;
  useEffect(()=>{
   let active=true;
@@ -127,7 +128,7 @@ export default function PageDetailsDialog({page,apps,profiles,recordTypes,disabl
     onReload(saved);
    }
    const succeeded=await onSave(page.apiName,label.trim(),
-    page.pageType==='App Page'?appApiName:null,page.label,apiName,devices,page.devices);
+    page.pageType==='App Page'&&appApiName?appApiName:null,page.label,apiName,devices,page.devices);
    if(succeeded)onClose();
    else setError('Could not save page details. Review the message and retry.');
   }catch(e){setError(e instanceof Error?e.message:'Unable to update page');}
@@ -248,22 +249,15 @@ export default function PageDetailsDialog({page,apps,profiles,recordTypes,disabl
      </div>
      <aside className="page-details-side">
       <section className="page-details-section" aria-label="Application Assignment">
-       <h3>Application Assignment</h3>
-       {page.pageType==='App Page'?<label className="form-label">Application
-        <select className="form-control" aria-label="Assign page to app" value={appApiName}
-         onChange={e=>setAppApiName(e.target.value)}>
-         <option value="">Select installed app…</option>
-         {apps.map(app=><option key={app.apiName} value={app.apiName}>{app.label} ({app.apiName})</option>)}
-        </select>
-       </label>:page.pageType==='Record Page'||page.pageType==='Home Page'
+       <h3>App</h3>
+       {page.pageType==='App Page'||page.pageType==='In-Screen Page'
+        ?<p>{appApiName?<>Belongs to <strong>{apps.find(app=>app.apiName===appApiName)?.label??appApiName}</strong>.</>:'Built in App Studio.'}{' '}
+          Pages are added, deleted and published with their app in App Studio.</p>
+        :page.pageType==='Record Page'||page.pageType==='Home Page'
         ?<PageDetailsAssignmentEditor page={page} apps={apps} profiles={profiles}
           recordTypes={recordTypes} assignments={assignments} onChange={setAssignments}
           disabled={disabled||busy}/>
         :<p>Activation is not configured for this page type.</p>}
-       {page.pageType==='App Page'&&<small>
-        {page.status==='Active'?'An active page appears in the selected app navigation.':
-         'A draft page is assigned now; activate it to show it in the app navigation.'}
-       </small>}
       </section>
       <section className="page-details-section" aria-label="Page Display and Activation">
        <h3>Display &amp; Activation</h3>

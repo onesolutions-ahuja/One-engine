@@ -211,6 +211,18 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
   WHERE a.tenant_id=$1 AND a.app_api=$2 AND a.version=$3 AND (p.id IS NULL OR p.enabled=false)`,[tenant,app,version]);
  if(hidden.rowCount)throw new Error('This version uses deleted pages ('+hidden.rows.map(row=>row.page_api).join(', ')
   +'). Restore it first, save, then publish.');
+ // App Studio: a page belongs to the app it is built in; nothing is assigned by hand. Every App
+ // page and popup of the version is made the app's own (App Default, every device) if it is not yet.
+ await db.query(`INSERT INTO md_lightning_page_activation
+   (tenant_id,page_id,assignment_id,scope,app_api,desktop,phone,tablet,custom,sort_order)
+  SELECT p.tenant_id,p.id,'app-studio-'||$2,'App Default',$2,true,true,true,true,
+   COALESCE((SELECT MAX(x.sort_order)+1 FROM md_lightning_page_activation x WHERE x.tenant_id=p.tenant_id AND x.page_id=p.id),0)
+  FROM md_page_definitions p
+  JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
+  WHERE p.tenant_id=$1 AND p.enabled=true AND d.page_type IN ('App Page','In-Screen Page')
+   AND p.api_name IN (SELECT page_api FROM md_app_version_pages WHERE tenant_id=$1 AND app_api=$2 AND version=$3)
+   AND NOT EXISTS(SELECT 1 FROM md_lightning_page_activation a WHERE a.tenant_id=p.tenant_id AND a.page_id=p.id AND a.app_api=$2)
+  ON CONFLICT DO NOTHING`,[tenant,app,version]);
  for(const row of rows){
   if(row.published_version===row.page_version&&row.draft_version===row.page_version)continue;
   const variant=pageLayoutVariant(row.layout_variant);

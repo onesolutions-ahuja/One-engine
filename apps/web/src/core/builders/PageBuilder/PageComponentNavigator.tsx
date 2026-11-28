@@ -5,7 +5,8 @@ import type {LibraryComponentMetadata, PageComponentMetadata} from '../../metada
 import {libraryComponentLabel} from '../../components/Registry/componentLibraryDiscovery';
 import {buildPageNavigatorEntries, filterPageNavigatorEntries} from './pageComponentNavigatorModel.mjs';
 import {componentInstanceNames} from '../../../../../server/src/system-support/page-component-names';
-import {unusedHiddenComponents} from './multiPageBuilder';
+import {isMultiPageTab, unusedHiddenComponents} from './multiPageBuilder';
+import {rawLayoutParentId} from '../../pages/TemplatePageRuntime/pageComponentLayout';
 import type {CanvasSelectMode} from './canvasSelectionInteractions';
 import './PageComponentNavigator.css';
 
@@ -46,10 +47,27 @@ export default function PageComponentNavigator({
     // Display exactly the same per-page identity as CSV export, including legacy
     // components whose name has not yet been persisted to metadata.
     const names=componentInstanceNames(components);
+    // A MultiPage tab is a page of the MultiPage (like VBA "Page1 Page"), not a container:
+    // it is listed by its tab name, and paths show the tab name too.
+    const byId=new Map(components.map(item=>[item.id,item]));
+    const tabName=(id:string)=>isMultiPageTab(components,id)?byId.get(id)?.label:undefined;
+    const shownName=(id:string)=>tabName(id)??names.get(id)??byId.get(id)?.label??id;
+    const pathOf=(item:PageComponentMetadata,fallback:string)=>{
+      const parts:string[]=[];const seen=new Set<string>();
+      for(let up=byId.get(rawLayoutParentId(item)??'');up&&!seen.has(up.id);up=byId.get(rawLayoutParentId(up)??'')){
+        seen.add(up.id);parts.unshift(shownName(up.id));
+      }
+      return parts.length?[fallback.split(' / ')[0],...parts].join(' / '):fallback;
+    };
     return buildPageNavigatorEntries(components,labels).map(entry=>{
+      const item=byId.get(entry.id);
+      const tab=tabName(entry.id);
       const name=names.get(entry.id)??entry.name;
-      return {...entry,name,baseName:name,customName:true,
-        searchText:entry.searchText+' '+name.toLocaleLowerCase()};
+      const shown=tab??name;
+      const path=item?pathOf(item,entry.path):entry.path;
+      return {...entry,name:shown,baseName:shown,customName:true,path,
+        ...(tab!==undefined?{type:'Page',isTab:true}:{}),
+        searchText:entry.searchText+' '+shown.toLocaleLowerCase()+' '+name.toLocaleLowerCase()+' '+path.toLocaleLowerCase()};
     });
   },[components,labels]);
   const types=React.useMemo(()=>[...new Set(entries.map(item=>item.type))].sort(),[entries]);
@@ -198,8 +216,8 @@ export default function PageComponentNavigator({
               {item.locked && <LockKeyhole size={13} aria-label="Locked" />}
             </button>
             <button type="button" className="page-navigator-rename-button"
-              aria-label={'Rename '+item.name+' in navigator'} title="Rename component (unique within the page layout)"
-              disabled={item.locked} onClick={()=>startRename(item)}><Pencil size={13}/></button>
+              aria-label={'Rename '+item.name+' in navigator'} title={item.isTab?'Rename tabs in the MultiPage bar under the canvas':'Rename component (unique within the page layout)'}
+              disabled={item.locked||item.isTab} onClick={()=>startRename(item)}><Pencil size={13}/></button>
           </>}
         </div>)}
         {!matches.length && <div className="page-navigator-empty" role="status">No matching components. Try another name, field or type.</div>}

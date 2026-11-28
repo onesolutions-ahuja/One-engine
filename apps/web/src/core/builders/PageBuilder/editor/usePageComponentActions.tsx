@@ -10,7 +10,7 @@ import { reachableMoveArea, translateCanvasSelection } from '../canvasSelectionI
 import { copyComponentTree, copyComponentSelection, cloneComponentTree, assignTabOnReparent, removePageComponentSelection, withDescendants } from '../pageComponentTree';
 import { isLayoutContainer, rawLayoutParentId } from '../../../pages/TemplatePageRuntime/pageComponentLayout';
 import { canvasAreaOf } from './canvas/canvasArea';
-import { MULTIPAGE_TYPE, multiPageInsertParent, nextTabId, nextTabName, keepTabIds, renameMultiPageTab, stampAllTabIds, stampTabIds } from '../multiPageBuilder';
+import { MULTIPAGE_TYPE, isMultiPageTab, multiPageInsertParent, nextTabId, nextTabName, keepTabIds, renameMultiPageTab, stampAllTabIds, stampTabIds } from '../multiPageBuilder';
 import { findRegisteredComponent } from '../../../components/Registry/componentRegistryLookup';
 import { addRecentPageBlock } from '../pageBuilderUx';
 import {
@@ -343,6 +343,11 @@ export function usePageComponentActions(
       onNotify('Select a component to remove');
       return;
     }
+    // MultiPage tabs are added, renamed and deleted only from the MultiPage bar under the canvas.
+    if (deleteTargets.some(item => isMultiPageTab(page.components, item.id))) {
+      onNotify('Tabs are deleted from the MultiPage bar under the canvas (the × on the tab). Nothing was removed.');
+      return;
+    }
     // Deleting a container, tab or MultiPage deletes what is inside it too (left behind, a tab's
     // contents became new tabs and hidden leftovers). One Undo brings everything back.
     const result = removePageComponentSelection(page.components, withDescendants(page.components, deleteTargetIds));
@@ -355,9 +360,15 @@ export function usePageComponentActions(
     // No blocking "Are you sure?" box: this only changes the unsaved draft and one
     // Undo (Ctrl+Z) brings the whole selection back.
     // The tabs left keep their SCREEN numbers (tab ids), not their new positions.
-    applyPage({ ...page, components: keepTabIds(page.components, result.components) });
-    setSelectionIds([]);
-    setSelectedId('');
+    const remaining = keepTabIds(page.components, result.components);
+    applyPage({ ...page, components: remaining });
+    // Stay where you were: select the nearest container left (keeps the same MultiPage tab open).
+    const left = new Set(remaining.map(item => item.id));
+    const byId = new Map(page.components.map(item => [item.id, item]));
+    let stay = deleteTargets[0] ? rawLayoutParentId(deleteTargets[0]) : null;
+    while (stay && !left.has(stay)) stay = byId.get(stay) ? rawLayoutParentId(byId.get(stay)!) : null;
+    setSelectionIds(stay ? [stay] : []);
+    setSelectedId(stay ?? '');
     setSelectedRegion(null);
     setComponentMenuId('');
     onNotify((plural ? result.removed+' components' : 'Component "'+deleteTargets[0].label+'"')+
@@ -461,6 +472,10 @@ export function usePageComponentActions(
     const locked = copied.map(tree => page.components.find(item => item.id === tree.rootId)!).filter(isCanvasLocked);
     if (locked.length) {
       onNotify('Unlock all ' + locked.length + ' locked selected component(s) before cutting. Nothing was cut.');
+      return;
+    }
+    if (copied.some(tree => isMultiPageTab(page.components, tree.rootId))) {
+      onNotify('Tabs are deleted from the MultiPage bar under the canvas (the × on the tab). Nothing was cut.');
       return;
     }
     setComponentClipboard(copied);

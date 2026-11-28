@@ -103,6 +103,9 @@ test('component finder: open tab of the MultiPage; hidden components no formula 
  assert.deepEqual([...page.ids].sort(),['junk','mp','uP'],'page selected: only top-level components, MultiPage but not its contents');
  assert.equal(page.label,'Page');
  assert.deepEqual([...multiPageNavigatorScope(list,'uP')!.ids].sort(),['junk','mp','uP'],'top-level component selected: page list');
+ assert.deepEqual([...multiPageNavigatorScope(list,'mp')!.ids].sort(),['junk','mp','uP'],'MultiPage itself selected: page list');
+ const wrapped=[c('main','Custom:smart_container'),c('mp2','Custom:smart_multipage','main'),c('t','Custom:smart_container','mp2'),c('in','Custom:smart_button','t'),c('dock','Custom:smart_dock','main')] as never[];
+ assert.deepEqual([...multiPageNavigatorScope(wrapped,'mp2')!.ids].sort(),['dock','main','mp2'],'page inside a Main container: not the MultiPage contents');
  const names=new Map((list as {id:string}[]).map(x=>[x.id,x.id]));
  assert.deepEqual([...unusedHiddenComponents(list,names)],['junk'],'uP is read by a formula, junk is not');
 });

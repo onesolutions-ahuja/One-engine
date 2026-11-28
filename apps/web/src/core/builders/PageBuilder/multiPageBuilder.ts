@@ -158,20 +158,27 @@ export function moveMultiPageTab(components: Components, tabId: string, directio
   return next;
 }
 
-/** What the component finder lists by default. Selection inside a MultiPage: that MultiPage and
- * everything on its open tab. Page selected (nothing selected, or a component outside any MultiPage):
- * only the page's own top-level components (a MultiPage is listed, not what is inside it).
+/** What the component finder lists by default. Selection inside a MultiPage tab: that MultiPage and
+ * everything on its open tab. Page, or a MultiPage itself, selected: every component that is not
+ * inside a MultiPage (MultiPages are listed, not what is inside them).
  * Undefined when the page has no MultiPage. */
 export function multiPageNavigatorScope(components: Components, selectedId?: string | null,
   remembered: Readonly<Record<string, string>> = {}): {label: string; ids: Set<string>} | undefined {
   if (!components.some(isMultiPage)) return undefined;
-  const multiPage = selectedMultiPage(components, selectedId);
+  const byId = new Map(components.map(item => [item.id, item]));
+  const parentOf = (item: PageComponentMetadata) => byId.get(rawLayoutParentId(item) ?? '');
+  const selected = selectedId ? byId.get(selectedId) : undefined;
+  const multiPage = selected ? selectedMultiPage(components, parentOf(selected)?.id) : undefined;
   if (!multiPage) {
-    const ids = new Set(components.filter(item => {
-      const parent = rawLayoutParentId(item);
-      return !parent || !components.some(other => other.id === parent);
-    }).map(item => item.id));
-    return {label: 'Page', ids};
+    const outside = (item: PageComponentMetadata) => {
+      const seen = new Set<string>();
+      for (let up = parentOf(item); up && !seen.has(up.id); up = parentOf(up)) {
+        seen.add(up.id);
+        if (isMultiPage(up)) return false;
+      }
+      return true;
+    };
+    return {label: 'Page', ids: new Set(components.filter(outside).map(item => item.id))};
   }
   const tab = openMultiPageTab(components, multiPage.id, selectedId, remembered[multiPage.id]);
   const kids = new Map<string, string[]>();

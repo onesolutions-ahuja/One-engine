@@ -7,8 +7,9 @@ import { isBuilderApi, builderDefaults } from '../builderPropertyInventory';
 import { isLayoutType } from '../../../pages/TemplatePageRuntime/pageComponentLayout';
 import { isCanvasLocked, alignCanvasComponents, distributeCanvasComponents } from '../canvasInteractions';
 import { reachableMoveArea, translateCanvasSelection } from '../canvasSelectionInteractions';
-import { copyComponentTree, copyComponentSelection, cloneComponentTree, assignTabOnReparent, removePageComponentSelection } from '../pageComponentTree';
-import { containerCanvasSize, isLayoutContainer, rawLayoutParentId } from '../../../pages/TemplatePageRuntime/pageComponentLayout';
+import { copyComponentTree, copyComponentSelection, cloneComponentTree, assignTabOnReparent, removePageComponentSelection, withDescendants } from '../pageComponentTree';
+import { isLayoutContainer, rawLayoutParentId } from '../../../pages/TemplatePageRuntime/pageComponentLayout';
+import { canvasAreaOf } from './canvas/canvasArea';
 import { MULTIPAGE_TYPE, multiPageInsertParent, nextTabId, nextTabName, keepTabIds, renameMultiPageTab, stampAllTabIds, stampTabIds } from '../multiPageBuilder';
 import { findRegisteredComponent } from '../../../components/Registry/componentRegistryLookup';
 import { addRecentPageBlock } from '../pageBuilderUx';
@@ -69,7 +70,7 @@ export function usePageComponentActions(
   const addComponent = async (type: string, position = page.components.length, region: 'header' | 'main' | 'sidebar' = 'main', canvasPosition?: PageComponentMetadata['position'], requestedParentId: string | null = null,
     options: {label?: string; asNewTab?: boolean} = {}) => {
     // Inserting into a MultiPage goes into its open tab; only "Add tab" makes a new tab.
-    const parentId = multiPageInsertParent(page.components, requestedParentId, openBuilderTabs, options.asNewTab);
+    let parentId = multiPageInsertParent(page.components, requestedParentId, openBuilderTabs, options.asNewTab);
     const customApiName = type.startsWith('Custom:') ? type.slice('Custom:'.length) : '';
     const custom = findRegisteredComponent(libraryComponents, customApiName, 'page');
     const dynamicFormComponent = type === 'Field Section' && page.pageType === 'Record Page';
@@ -95,10 +96,46 @@ export function usePageComponentActions(
     componentNameHighWaterRef.current[stem]=Math.max(parsed,componentNameHighWaterRef.current[stem]??0);
     const id = `${type.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${crypto.randomUUID()}`;
     const components = [...page.components];
+    // A MultiPage's direct children are its tabs. A new MultiPage gets its first tab at once, and a
+    // component put into a MultiPage that has no tab yet goes into a new first tab — otherwise the
+    // component itself became a "tab": stretched over the whole MultiPage, not movable or resizable.
+    const containerDefinition = findRegisteredComponent(libraryComponents, 'smart_container', 'page');
+    const addFirstTab = async (multiPageId: string, size: {width: number; height: number}) => {
+      if (!containerDefinition) return null;
+      const tabStem = componentNameStem('Custom:smart_container');
+      let tabHistory = 0;
+      try {
+        const response = await request<{last:number}>(`/metadata/pages/${encodeURIComponent(page.apiName)}/component-name-history?stem=${encodeURIComponent(tabStem)}`);
+        tabHistory = Number.isSafeInteger(response.last) ? response.last : 0;
+      } catch { /* names stay unique within the page anyway */ }
+      const tabName = nextComponentInstanceName(components, 'Custom:smart_container',
+        Math.max(tabHistory, componentNameHighWaterRef.current[tabStem] ?? 0));
+      componentNameHighWaterRef.current[tabStem] = Math.max(Number(tabName.slice(tabStem.length)) || 0, componentNameHighWaterRef.current[tabStem] ?? 0);
+      const tabIdValue = nextTabId(components, multiPageId);
+      const tab: PageComponentMetadata = {
+        id: `custom-smart-container-${crypto.randomUUID()}`, type: 'Custom:smart_container',
+        label: nextTabName(components, multiPageId), visible: true, region,
+        properties: {
+          navigatorName: tabName, libraryComponentId: 'smart_container',
+          ...(isBuilderApi('smart_container', ribbonCatalog?.components ?? []) ? builderDefaults('smart_container', ribbonCatalog?.properties ?? []) : {}),
+          layoutContainer: true, layoutParentId: multiPageId, pageIndex: tabIdValue,
+          backgroundColor: 'transparent', radius: 0, shadow: 'none'
+        },
+        ...(page.layoutMode === 'free-canvas' ? {position: {x: 0, y: 0, width: size.width, height: size.height}} : {})
+      };
+      components.push(tab);
+      const host = components.findIndex(item => item.id === multiPageId);
+      if (host >= 0) components[host] = {...components[host], properties: {...components[host].properties, multiPageNextTab: tabIdValue + 1}};
+      return tab.id;
+    };
+    if (parentId && !options.asNewTab && components.find(item => item.id === parentId)?.type === MULTIPAGE_TYPE) {
+      const host = components.find(item => item.id === parentId)!;
+      const tabId = await addFirstTab(parentId, {width: host.position?.width ?? 320, height: host.position?.height ?? 180});
+      if (tabId) parentId = tabId;
+    }
     // Inside a container, place in the container's own area (its coordinates), never
     // at page coordinates where the new component would sit outside its frame.
-    const area = parentId ? containerCanvasSize(page.components, parentId)
-      : {width: page.canvasWidth, height: page.canvasHeight};
+    const area = canvasAreaOf(components, parentId, page, pagePreviewAreaRef.current);
     const defaultWidth = Math.min(area.width, custom?.resize?.defaultWidth ?? 320);
     const defaultHeight = Math.min(area.height, custom?.resize?.defaultHeight ?? 180);
     // An inserted component is an independent sibling, not an invisible child
@@ -172,6 +209,8 @@ export function usePageComponentActions(
     inserted.properties = isLayoutType(type)
       ? {...inserted.properties,visualStyle:{...authored,borderWidth:1,borderColor:'#000000'}}
       : {...inserted.properties,borderWidth:1,borderColor:'#000000'};
+    // A new MultiPage starts with its first tab, so what is put into it next goes onto that tab.
+    if (type === MULTIPAGE_TYPE) await addFirstTab(id, inserted.position ?? {width: 320, height: 180});
     pendingInsertedRef.current=page.layoutMode==='free-canvas'?id:null;
     applyPage({ ...page, components: assignTabOnReparent(
       components,id,parentId,parentId ? openBuilderTabs[parentId] : undefined) });
@@ -304,7 +343,9 @@ export function usePageComponentActions(
       onNotify('Select a component to remove');
       return;
     }
-    const result = removePageComponentSelection(page.components, deleteTargetIds);
+    // Deleting a container, tab or MultiPage deletes what is inside it too (left behind, a tab's
+    // contents became new tabs and hidden leftovers). One Undo brings everything back.
+    const result = removePageComponentSelection(page.components, withDescendants(page.components, deleteTargetIds));
     if (result.locked.length) {
       onNotify('Unlock all '+result.locked.length+' locked selected component(s) before deleting. Nothing was removed.');
       return;
@@ -332,6 +373,17 @@ export function usePageComponentActions(
     }
     void addComponent('Custom:smart_container', page.components.length, multiPage.region ?? 'main', undefined,
       multiPageId, {label: nextTabName(page.components, multiPageId), asNewTab: true});
+  };
+  /** MultiPage bar red ×: delete one tab and everything on it (the bar asked first). One Undo brings it back. */
+  const deleteTab = (tabId: string) => {
+    const tab = page.components.find(item => item.id === tabId);
+    if (!tab) return;
+    const result = removePageComponentSelection(page.components, withDescendants(page.components, [tabId]));
+    if (result.locked.length) { onNotify('Unlock the tab before deleting it'); return; }
+    if (!result.removed) return;
+    applyPage({ ...page, components: keepTabIds(page.components, result.components) });
+    setSelectionIds([]); setSelectedId(''); setSelectedRegion(null); setComponentMenuId('');
+    onNotify('Tab "' + tab.label + '" deleted. Undo (Ctrl+Z) brings it back; Save keeps the change.');
   };
   /** Rename a MultiPage tab in place. */
   const renameTab = (tabId: string, name: string) => {
@@ -455,7 +507,7 @@ export function usePageComponentActions(
       cloned: cloneComponentTree(tree,parentId,undefined,0)
     })).map(entry=>({...entry,root:entry.cloned.components.find(item=>item.id===entry.cloned.rootId)!}));
     const {dx,dy}=pasteOffset(clones,parentId);
-    const area = parentId ? containerCanvasSize(page.components, parentId) : {width: page.canvasWidth, height: page.canvasHeight};
+    const area = canvasAreaOf(page.components, parentId, page, pagePreviewAreaRef.current);
     // Old page-layer numbers are dropped on paste (layers were replaced by MultiPage tabs).
     const layerProps=(item:PageComponentMetadata)=>parentId?item.properties
       :Object.fromEntries(Object.entries(item.properties).filter(([key])=>key!=='pageLayer'));
@@ -607,7 +659,7 @@ export function usePageComponentActions(
         // Nudge inside the component's own container (or the page), from where it is now.
         const first=page.components.find(item=>ids.includes(item.id)&&item.position);
         const parentId=first?rawLayoutParentId(first):null;
-        const area=parentId?containerCanvasSize(page.components,parentId):{width:page.canvasWidth,height:page.canvasHeight};
+        const area=canvasAreaOf(page.components,parentId,page,pagePreviewAreaRef.current);
         const level=page.components.filter(item=>ids.includes(item.id)&&item.position&&rawLayoutParentId(item)===parentId);
         const next=translateCanvasSelection(page.components,ids,dx,dy,level.reduce(
           (limit,item)=>reachableMoveArea(limit,item.position!),area));
@@ -627,6 +679,6 @@ export function usePageComponentActions(
     recordPageActionVisibility, recordPageLinks, recordPageRelatedSettings, updateRecordPageRelatedList,
     deleteTargets, deleteBlockedByLock, removeSelected, addRecordAssignment, addHomeAssignment,
     removePageAssignment, copySelected, cutSelected, pasteComponent, duplicateSelected, alignSelected,
-    distributeSelected, moveSelected, undo, redo, addMultiPageTab, renameTab,
+    distributeSelected, moveSelected, undo, redo, addMultiPageTab, renameTab, deleteTab,
   };
 }

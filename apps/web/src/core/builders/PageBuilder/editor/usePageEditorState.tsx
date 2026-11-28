@@ -293,6 +293,12 @@ export function usePageEditorState(
     limits?:{width:number;height:number};nested?:boolean;
     /** Set once the pointer has travelled a few pixels: a click never nudges a shape. */
     dragging?:boolean;
+    /** Screen offset of the pointer inside the grabbed shape (to place it where it is dropped). */
+    grabX?:number;grabY?:number;
+    /** Container under the pointer ('' = the page) when it is not the shape's own: drop moves it in. */
+    dropTarget?:string|null;dropElement?:HTMLElement|null;
+    /** What was under the pointer when the drag began: a nudge there never re-parents. */
+    startTarget?:string|null;
   }|null>(null);
   const [showLayers, setShowLayers] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<'Design' | 'Data & Actions' | 'Visibility' | 'Position'>('Design');

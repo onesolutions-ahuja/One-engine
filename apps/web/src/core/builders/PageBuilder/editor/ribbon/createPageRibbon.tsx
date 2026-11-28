@@ -1,4 +1,5 @@
 import { componentInstanceNames } from '../../../../../../../server/src/system-support/page-component-names';
+import { multiPageNavigatorScope } from '../../multiPageBuilder';
 import { componentStateName } from '../../../../../../../server/src/expression-engine/FormulaComponentState';
 import * as React from 'react';
 import {
@@ -64,7 +65,7 @@ export function createPageRibbon(
     setGroupEditId, setSelectionIds, setSelectedId, setSelectedRegion, setPageSettingsOpen,
     pagePreviewAreaRef, setFitCanvas, setFitFullPage, fitCanvas, fitFullPage, setCanvasZoom,
     canvasZoom, fitScale, advancedEditor, setRibbonPropertyHost, layoutSummaries, layoutCopySource,
-    setLayoutCopySource, setPageDetailsApi, setInlineActionEvent, fetchLayoutSummaries,
+    setLayoutCopySource, setPageDetailsApi, setInlineActionEvent, fetchLayoutSummaries, openBuilderTabs,
   } = editorState;
   const {
     safeBackToPages, restoreLayoutVersion, loadLayoutHistory, placeSelectedLayer,
@@ -330,6 +331,9 @@ export function createPageRibbon(
     <PageComponentNavigator components={page.components} libraryComponents={libraryComponents}
               pageKey={page.apiName+':'+(page.layoutVariant??'Desktop')}
               selectedId={selectedId} selectionIds={selectionIds}
+              scope={multiPageNavigatorScope(page.components,selectedId,openBuilderTabs)}
+              onSelectMany={ids=>{setGroupEditId('');setSelectionIds(ids);setSelectedId(ids[0]??'');setSelectedRegion(null);setPageSettingsOpen(false);
+                onNotify(ids.length+' selected. Press Delete to remove them (Undo brings them back).');}}
               onSelect={(id,mode)=>{
                 const next=selectCanvasIds(page.components,selectionIds,id,mode,selectedId);
                 setGroupEditId(mode==='member'?id:'');

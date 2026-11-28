@@ -1,5 +1,5 @@
 import type {PageComponentMetadata} from '../../metadata/Definitions/metadata';
-import {childrenOf, isLayoutContainer, multiPageKey, multiPageTabId, rawLayoutParentId} from '../../pages/TemplatePageRuntime/pageComponentLayout';
+import {childrenOf, isLayoutContainer, multiPageKey, multiPageName, multiPageTabId, rawLayoutParentId} from '../../pages/TemplatePageRuntime/pageComponentLayout';
 
 /**
  * Page Builder rules for Smart MultiPage (any app). Each direct child of a MultiPage is one
@@ -155,5 +155,127 @@ export function moveMultiPageTab(components: Components, tabId: string, directio
   const from = components.indexOf(tab), to = components.indexOf(other);
   const next = [...components];
   [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}
+
+/** What the component finder lists by default: the MultiPage around the selection (else the page's
+ * first MultiPage) and everything on its open tab. Undefined when the page has no MultiPage. */
+export function multiPageNavigatorScope(components: Components, selectedId?: string | null,
+  remembered: Readonly<Record<string, string>> = {}): {label: string; ids: Set<string>} | undefined {
+  const multiPage = selectedMultiPage(components, selectedId) ?? components.find(isMultiPage);
+  if (!multiPage) return undefined;
+  const tab = openMultiPageTab(components, multiPage.id, selectedId, remembered[multiPage.id]);
+  const kids = new Map<string, string[]>();
+  for (const item of components) {
+    const parent = rawLayoutParentId(item);
+    if (parent) kids.set(parent, [...(kids.get(parent) ?? []), item.id]);
+  }
+  const ids = new Set<string>([multiPage.id]);
+  const queue = tab ? [tab.id] : [];
+  while (queue.length) {
+    const id = queue.pop()!;
+    if (ids.has(id)) continue;
+    ids.add(id);
+    queue.push(...(kids.get(id) ?? []));
+  }
+  return {label: tab ? 'Tab "' + tab.label + '"' : multiPageName(multiPage), ids};
+}
+
+/** Hidden components no formula or setting names (e.g. leftovers). Hidden value holders that a
+ * formula reads (like @ThisPage.uP.Value) are NOT listed. Uses each component's page name. */
+export function unusedHiddenComponents(components: Components, names: ReadonlyMap<string, string>): Set<string> {
+  // Every setting and formula on the page, without the names themselves.
+  const text = components.map(item => JSON.stringify({...(item.properties ?? {}), navigatorName: undefined, libraryComponentId: undefined})).join('\n');
+  const out = new Set<string>();
+  for (const item of components) {
+    if (item.visible !== false) continue;
+    if (childrenOf(components, item.id).length) continue;
+    const name = names.get(item.id) ?? '';
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (name && new RegExp('(^|[^A-Za-z0-9_])' + escaped + '([^A-Za-z0-9_]|$)').test(text)) continue;
+    out.add(item.id);
+  }
+  return out;
+}
+
+/** Components still on an old page layer (layers were replaced by MultiPage tabs). */
+export function layeredComponents(components: Components): Components {
+  return components.filter(item => typeof item.properties?.pageLayer === 'number');
+}
+
+/** Old SCREEN(thisPage, n) (n = layer 0-9) → SCREEN(thisPage, Screens, n). Other SCREEN calls are kept. */
+export function rewriteLayerScreens(text: string, pageApi: string, multiPage: string): string {
+  if (!/SCREEN\s*\(/i.test(text)) return text;
+  const page = pageApi.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(new RegExp('(SCREEN\\s*\\(\\s*["\']?' + page + '["\']?\\s*)((?:,[^,()]*){0,4})\\)', 'gi'), (whole, head: string, rest: string) => {
+    const args = rest.split(',').slice(1);
+    const at = args.findIndex(arg => /^\s*["']?\d["']?\s*$/.test(arg));
+    if (at < 0 || args.some(arg => arg.trim() === multiPage)) return whole;
+    args[at] = ' ' + multiPage + ', ' + args[at].trim().replace(/["']/g, '');
+    return head + ',' + args.join(',') + ')';
+  });
+}
+
+/** Turn a page built with old layers into one MultiPage ("Screens", tab bar hidden) with one tab per
+ * layer, same numbers (layer 2 → tab 2), positions kept. Hidden value holders stay on the page.
+ * The page's own SCREEN(page, n) formulas become SCREEN(page, Screens, n). */
+export function convertLayersToMultiPage(components: Components, page: {apiName: string; canvasWidth: number; canvasHeight: number},
+  names: {multiPage: string; tab: (layer: number) => string}): Components {
+  const layered = layeredComponents(components);
+  if (!layered.length) return components;
+  const layers = [...new Set(layered.map(item => Number(item.properties.pageLayer)))].sort((a, b) => a - b);
+  const size = {x: 0, y: 0, width: page.canvasWidth, height: page.canvasHeight};
+  const multiPageId = 'custom-smart-multipage-' + crypto.randomUUID();
+  const tabIds = new Map(layers.map(layer => [layer, 'custom-smart-container-' + crypto.randomUUID()]));
+  const multiPage: PageComponentMetadata = {id: multiPageId, type: MULTIPAGE_TYPE, label: names.multiPage, visible: true, region: 'main',
+    position: {...size}, properties: {navigatorName: names.multiPage, libraryComponentId: 'smart_multipage', multiPageTabBar: false,
+      backgroundColor: 'transparent', radius: 0, multiPageNextTab: Math.max(...layers) + 1}};
+  const tabs: Components = layers.map(layer => ({id: tabIds.get(layer)!, type: 'Custom:smart_container', label: 'Screen ' + layer,
+    visible: true, region: 'main', position: {...size}, properties: {navigatorName: names.tab(layer), libraryComponentId: 'smart_container',
+      layoutContainer: true, layoutParentId: multiPageId, pageIndex: layer, backgroundColor: 'transparent', radius: 0, shadow: 'none'}}));
+  const rewrite = (value: unknown): unknown => typeof value === 'string' ? rewriteLayerScreens(value, page.apiName, names.multiPage)
+    : Array.isArray(value) ? value.map(rewrite)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item)])) : value;
+  const hasChildren = new Set(components.map(rawLayoutParentId).filter(Boolean));
+  const moved = components.map(item => {
+    const {pageLayer, ...rest} = item.properties ?? {};
+    const properties = rewrite(rest) as Record<string, unknown>;
+    const topLevel = !rawLayoutParentId(item);
+    // A hidden value holder (no children) stays on the page; everything else goes onto its layer's tab.
+    const stays = item.visible === false && !hasChildren.has(item.id);
+    if (typeof pageLayer === 'number' && topLevel && !stays) properties.layoutParentId = tabIds.get(pageLayer)!;
+    return {...item, properties};
+  });
+  return [multiPage, ...tabs, ...moved];
+}
+
+/** Components put straight into a MultiPage that are not containers (older inserts into a MultiPage
+ * with no tab): each became a "tab" stretched over the MultiPage, not movable or resizable. */
+export function looseMultiPageTabs(components: Components): Components {
+  const multiPages = new Set(components.filter(isMultiPage).map(item => item.id));
+  return components.filter(item => multiPages.has(rawLayoutParentId(item) ?? '') && !isLayoutContainer(item));
+}
+
+/** Give each loose one its own proper tab (same tab id and name); it sits inside at the top-left. */
+export function repairLooseMultiPageTabs(components: Components, tabName: (index: number) => string): Components {
+  const loose = looseMultiPageTabs(components);
+  if (!loose.length) return components;
+  let next = stampAllTabIds(components);
+  loose.forEach((item, index) => {
+    const multiPage = next.find(entry => entry.id === rawLayoutParentId(item))!;
+    const current = next.find(entry => entry.id === item.id)!;
+    const size = {width: multiPage.position?.width ?? 320, height: multiPage.position?.height ?? 180};
+    const tab: PageComponentMetadata = {id: 'custom-smart-container-' + crypto.randomUUID(), type: 'Custom:smart_container',
+      label: current.label, visible: current.visible, region: current.region ?? 'main', position: {x: 0, y: 0, ...size},
+      properties: {navigatorName: tabName(index), libraryComponentId: 'smart_container', layoutContainer: true,
+        layoutParentId: multiPage.id, pageIndex: current.properties.pageIndex,
+        ...(typeof current.properties.pageKey === 'string' ? {pageKey: current.properties.pageKey} : {}),
+        backgroundColor: 'transparent', radius: 0, shadow: 'none'}};
+    const {pageIndex: _index, pageKey: _key, ...rest} = current.properties;
+    const inner: PageComponentMetadata = {...current, visible: true, properties: {...rest, layoutParentId: tab.id},
+      position: {x: 0, y: 0, width: Math.min(current.position?.width ?? 320, size.width), height: Math.min(current.position?.height ?? 180, size.height)}};
+    // The tab takes the component's place (tab order kept); the component goes inside it.
+    next = next.flatMap(entry => entry.id === item.id ? [tab, inner] : [entry]);
+  });
   return next;
 }

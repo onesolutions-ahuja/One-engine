@@ -13,6 +13,8 @@ import { Grid2X2, Move, Plus } from 'lucide-react';
 import { childrenOf } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
 import PreviewDeviceFrame from '../../PreviewDeviceFrame';
 import MultiPageBar from './MultiPageBar';
+import { convertLayersToMultiPage, layeredComponents, looseMultiPageTabs, repairLooseMultiPageTabs } from '../../multiPageBuilder';
+import { componentInstanceNames } from '../../../../../../../server/src/system-support/page-component-names';
 import AppPageBar from './AppPageBar';
 
 import type { createPageRibbon } from '../ribbon/createPageRibbon';
@@ -33,7 +35,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
   canvasGestures: ReturnType<typeof useCanvasGestures>;
   canvasRenderer: ReturnType<typeof createPageCanvasRenderer>;
   componentProperties: ReturnType<typeof usePageComponentProperties>;
-  componentActions: { addMultiPageTab: (multiPageId: string) => void; renameTab: (tabId: string, name: string) => boolean };
+  componentActions: { addMultiPageTab: (multiPageId: string) => void; renameTab: (tabId: string, name: string) => boolean; deleteTab: (tabId: string) => void };
   /** Switch to another page of the app (asks before discarding unsaved edits). */
   onSwitchPage?: (apiName: string) => void;
   /** Add an App page or a Popup to the app (bottom bar +). */
@@ -49,7 +51,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     previewPageDefinitionCache, device, fitCanvas, fitScale, canvasZoom, canvasSnap,
     marqueeOverlayRef, selected, openAddBlocks, canvasGuideXRef, canvasGuideYRef, targetObject,
     previewRecordId, previewRecord, setPreviewRecordId, previewRecords, fields, previewFieldValue,
-    stringList, template, openBuilderTabs, setOpenBuilderTabs, selectedId,
+    stringList, template, openBuilderTabs, setOpenBuilderTabs, selectedId, applyPage,
   } = editorState;
   const { handleDrop } = placement;
   const { page, apps, objects, pages, reports, libraryComponents, flows, onLaunchFlow } = props;
@@ -59,7 +61,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     endCanvasGroupGesture, startCanvasGroupGesture,
   } = canvasGestures;
   const { renderPageComponent, renderRegion } = canvasRenderer;
-  const { addMultiPageTab, renameTab } = componentActions;
+  const { addMultiPageTab, renameTab, deleteTab } = componentActions;
   const { selectedGroupBounds, selectedGroupMembers } = componentProperties;
   // Preview runs the compiled page: compiled once per opened draft, not per component.
   const designBars = !previewMode;
@@ -129,6 +131,38 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
           </div>
         </aside>}
         <div className="page-preview-area" ref={pagePreviewAreaRef}>
+          {!previewMode && page.layoutMode === 'free-canvas' && (() => {
+            // Pages built with the old layers: every layer is drawn on top of the others now that
+            // layers are gone. One click turns them into MultiPage tabs (layer n → tab n); Undo reverts.
+            const loose = looseMultiPageTabs(page.components);
+            const takenNames = () => new Set([...componentInstanceNames(page.components).values()].map(name => name.toLowerCase()));
+            if (loose.length && !layeredComponents(page.components).length) {
+              const taken = takenNames();
+              const free = (base: string) => { let name = base; for (let n = 1; taken.has(name.toLowerCase()); n++) name = base.replace(/\d*$/, '') + n; taken.add(name.toLowerCase()); return name; };
+              return <div className="page-layers-notice" role="alert">
+                <span><strong>{loose.length} component{loose.length === 1 ? ' was' : 's were'} put straight into a MultiPage</strong> ({loose.map(item => item.label).join(', ')}), so {loose.length === 1 ? 'it fills' : 'they fill'} it and cannot be moved or resized.</span>
+                <button type="button" className="btn btn-brand" onClick={() => {
+                  applyPage({ ...page, components: repairLooseMultiPageTabs(page.components, () => free('smartcontainer1')) });
+                  setSelectedId(''); setSelectionIds([]);
+                }}>Fix: give each its own tab</button>
+              </div>;
+            }
+            const layered = layeredComponents(page.components);
+            if (!layered.length) return null;
+            const count = new Set(layered.map(item => item.properties.pageLayer)).size;
+            const taken = new Set([...componentInstanceNames(page.components).values()].map(name => name.toLowerCase()));
+            const free = (base: string) => { let name = base; for (let n = 2; taken.has(name.toLowerCase()); n++) name = base + n; taken.add(name.toLowerCase()); return name; };
+            return <div className="page-layers-notice" role="alert">
+              <span><strong>This page still uses {count} old layers.</strong> They are all drawn on top of each other, so moving and clicking pick the wrong item.</span>
+              <button type="button" className="btn btn-brand" onClick={() => {
+                const multiPage = free('Screens');
+                applyPage({ ...page, components: convertLayersToMultiPage(page.components, page,
+                  { multiPage, tab: layer => free('Screen' + layer) }) });
+                setSelectedId(''); setSelectionIds([]);
+              }}>Convert to MultiPage tabs</button>
+              <small>Layer 2 becomes tab 2 of "Screens"; SCREEN(page, 2) becomes SCREEN(page, Screens, 2). Undo brings it back; Save keeps it.</small>
+            </div>;
+          })()}
           <div className="page-stage" key={canvasRefreshKey}
             onPointerDownCapture={() => {
               if (previewMode) return;
@@ -255,7 +289,8 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                 setGroupEditId(''); setSelectionIds([tabId]); setSelectedRegion(null); setSelectedId(tabId);
               }}
               onAdd={multiPageId => addMultiPageTab(multiPageId)}
-              onRename={(tabId, name) => renameTab(tabId, name)} />}
+              onRename={(tabId, name) => renameTab(tabId, name)}
+              onDelete={tabId => deleteTab(tabId)} />}
             {onSwitchPage && ['App Page', 'Home Page', 'In-Screen Page'].includes(page.pageType) && (() => {
               const app = apps.find(item => item.apiName === builderAppApiName)
                 ?? apps.find(item => item.navigationPageApiNames?.includes(page.apiName));

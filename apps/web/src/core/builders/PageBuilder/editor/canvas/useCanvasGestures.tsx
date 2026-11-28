@@ -2,10 +2,12 @@ import * as React from 'react';
 import { isCanvasLocked, snapCanvasPosition } from '../../canvasInteractions';
 import { canvasGroupKey, canvasGroupMembers, canvasGroupBounds } from '../../canvasLayerGroups';
 import { constrainCanvasRect } from '../../canvasPointerInteractions';
-import { marqueeCanvasIds, reachableMoveArea, translateCanvasSelection } from '../../canvasSelectionInteractions';
+import { marqueeCanvasIds, moveIntoContainer, reachableMoveArea, translateCanvasSelection } from '../../canvasSelectionInteractions';
+import { MULTIPAGE_TYPE, openMultiPageTab } from '../../multiPageBuilder';
 import { startTransition } from 'react';
 import { useCanvasGroupGestures } from '../../useCanvasGroupGestures';
-import { containerCanvasSize, rawLayoutParentId } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
+import { canNestComponent, isDescendantOf, isLayoutContainer, rawLayoutParentId } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
+import { canvasAreaOf } from './canvasArea';
 import { findRegisteredComponent } from '../../../../components/Registry/componentRegistryLookup';
 import { canvasBoundPosition, canvasUnitsFromScreenDelta } from '../../../../pages/PageRuntime/pageCanvas';
 import { type PageComponentMetadata } from '../../../../metadata/Definitions/metadata';
@@ -24,12 +26,40 @@ export function useCanvasGestures(
     previewMode, canvasMoveStart, canvasResizeStart, pagePreviewAreaRef, selectionIds, groupEditId,
     setSelectedRegion, setSelectedId, setSelectionIds, setPageSettingsOpen, fitCanvas, fitScale,
     canvasZoom, canvasSnap, canvasGuideXRef, canvasGuideYRef, suppressCanvasClickRef, applyPage,
-    marqueeStartRef, marqueeOverlayRef, setGroupEditId,
+    marqueeStartRef, marqueeOverlayRef, setGroupEditId, openBuilderTabs,
   } = editorState;
   const { page, libraryComponents } = props;
   const { selectedGroupMembers, selectedGroupBounds } = componentProperties;
 
+  const canvasNode=(id:string)=>Array.from(pagePreviewAreaRef.current?.querySelectorAll<HTMLElement>(
+    '.free-canvas-component[data-component-id]')??[]).find(node=>node.dataset.componentId===id)??null;
+  /** The container under the pointer a dragged shape would go into: the deepest container (a
+   * MultiPage means its open tab), never the shape itself or anything inside it. null = the page,
+   * undefined = not over the canvas. */
+  const dropContainerAt=(x:number,y:number,start:NonNullable<typeof canvasMoveStart.current>):string|null|undefined=>{
+    const stage=pagePreviewAreaRef.current?.querySelector<HTMLElement>('.free-canvas-stage');
+    if(!stage||typeof document.elementsFromPoint!=='function')return undefined;
+    const box=stage.getBoundingClientRect();
+    if(x<box.left||x>box.right||y<box.top||y>box.bottom)return undefined;
+    const moving=page.components.find(item=>item.id===start.id);
+    if(!moving)return undefined;
+    for(const node of document.elementsFromPoint(x,y)){
+      const host=node instanceof Element?node.closest<HTMLElement>('.free-canvas-component[data-component-id]'):null;
+      const id=host?.dataset.componentId;
+      if(!id||id===start.id||isDescendantOf(page.components,id,start.id))continue;
+      const item=page.components.find(entry=>entry.id===id);
+      if(!item)continue;
+      if(item.type===MULTIPAGE_TYPE){
+        const tab=openMultiPageTab(page.components,item.id,null,openBuilderTabs[item.id]);
+        if(tab&&isLayoutContainer(tab))return tab.id;
+        continue;
+      }
+      if(isLayoutContainer(item)&&canNestComponent(page.components,start.id,item.id))return item.id;
+    }
+    return null;
+  };
   // Move selected shapes as one block; style updates stay off React's hot path.
+
   const startCanvasMove = (event: React.PointerEvent<HTMLElement>, component: PageComponentMetadata) => {
     if(previewMode||!component.position||isCanvasLocked(component)||event.button!==0
       ||event.shiftKey||event.ctrlKey||event.metaKey||event.altKey||canvasMoveStart.current||canvasResizeStart.current)return;
@@ -41,7 +71,12 @@ export function useCanvasGestures(
       ??(portalGrip?Array.from(pagePreviewAreaRef.current?.querySelectorAll<HTMLElement>(
         '.free-canvas-component[data-component-id]')??[])
         .find(node=>node.dataset.componentId===component.id)??null:null);
-    if(!element||(!portalGrip&&hit.closest('[data-component-id]')!==element))return;
+    // A MultiPage is also dragged by the empty space of its open tab (the tab itself fills it and
+    // cannot move on its own); pressing a component on the tab still moves that component.
+    const hitHost=hit.closest<HTMLElement>('[data-component-id]');
+    const viaOwnTab=component.type===MULTIPAGE_TYPE&&hitHost!==null&&hitHost!==element&&element?.contains(hitHost)
+      &&page.components.some(item=>item.id===hitHost.dataset.componentId&&rawLayoutParentId(item)===component.id);
+    if(!element||(!portalGrip&&hitHost!==element&&!viaOwnTab))return;
     if(!hit.closest('.free-canvas-move-edge,.canvas-move-grip')&&
       hit.closest('input,select,textarea,[contenteditable="true"],.free-canvas-resize-handle,.canvas-element-actions'))return;
     const memberIds=selectionIds.includes(component.id)?selectionIds:
@@ -51,7 +86,7 @@ export function useCanvasGestures(
     const parentId=rawLayoutParentId(component);
     const moving=page.components.filter(item=>memberIds.includes(item.id)
       &&item.position&&rawLayoutParentId(item)===parentId&&!isCanvasLocked(item));
-    const area=parentId?containerCanvasSize(page.components,parentId):{width:page.canvasWidth,height:page.canvasHeight};
+    const area=canvasAreaOf(page.components,parentId,page,pagePreviewAreaRef.current);
     if(!moving.length||moving.some(item=>canvasGroupKey(item)&&groupEditId!==item.id
       &&canvasGroupMembers(page.components,item).some(member=>
         !memberIds.includes(member.id)||isCanvasLocked(member))))return;
@@ -67,12 +102,15 @@ export function useCanvasGestures(
     const limits=reachableMoveArea(area,bounds);
     event.preventDefault();event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
+    const grabbed=element.getBoundingClientRect();
     canvasMoveStart.current={
       id:component.id,pointerId:event.pointerId,pointerX:event.clientX,pointerY:event.clientY,
       original:{...bounds},element,x:bounds.x,y:bounds.y,
       members:members.map(member=>({...member,element:member.element!})),
-      limits,nested:Boolean(parentId)
+      limits,nested:Boolean(parentId),grabX:event.clientX-grabbed.left,grabY:event.clientY-grabbed.top,
+      dropTarget:undefined,dropElement:null
     };
+    canvasMoveStart.current.startTarget=dropContainerAt(event.clientX,event.clientY,canvasMoveStart.current);
     // Selecting re-draws the whole designer; as a transition it never holds up the move.
     startTransition(()=>{
       setSelectedRegion(null);setSelectedId(component.id);setSelectionIds(memberIds);
@@ -103,6 +141,27 @@ export function useCanvasGestures(
     start.x=next.position.x;start.y=next.position.y;
     const dx=start.x-start.original.x,dy=start.y-start.original.y;
     start.members.forEach(member=>{member.element.style.translate=`${dx}px ${dy}px`;});
+    // One shape dragged over another container (or out of its own): show where it will go.
+    if(start.members.length===1){
+      const target=dropContainerAt(event.clientX,event.clientY,start);
+      const current=rawLayoutParentId(page.components.find(item=>item.id===start.id)!);
+      // Only when the pointer reached a different container than where the drag began, and the
+      // shape fits inside it: small nudges over a background container never move it in.
+      const fits=(id:string|null)=>{
+        if(!id)return true;
+        const host=canvasNode(id)?.getBoundingClientRect(),box=start.element.getBoundingClientRect();
+        return Boolean(host)&&box.width<=host!.width+1&&box.height<=host!.height+1;
+      };
+      const changed=target!==undefined&&target!==current&&target!==start.startTarget&&fits(target);
+      const node=changed&&target?canvasNode(target):null;
+      if(start.dropElement!==node){
+        start.dropElement?.classList.remove('canvas-move-drop-target');
+        node?.classList.add('canvas-move-drop-target');
+        start.dropElement=node;
+      }
+      start.dropTarget=changed?target:undefined;
+      start.element.classList.toggle('canvas-move-leaving',changed&&!target);
+    }
     // Guides are drawn in page units: not shown while moving inside a container.
     if(start.nested)next.guides={x:false,y:false};
     if(canvasGuideXRef.current){
@@ -131,6 +190,24 @@ export function useCanvasGestures(
     });
     if(canvasGuideXRef.current)canvasGuideXRef.current.style.display='none';
     if(canvasGuideYRef.current)canvasGuideYRef.current.style.display='none';
+    start.dropElement?.classList.remove('canvas-move-drop-target');
+    start.element.classList.remove('canvas-move-leaving');
+    if(!cancelled&&start.dragging&&start.dropTarget!==undefined&&start.members.length===1){
+      // Dropped into another container (or out onto the page): it moves there, under the pointer.
+      const target=start.dropTarget;
+      const host=target?canvasNode(target):pagePreviewAreaRef.current?.querySelector<HTMLElement>('.free-canvas-stage');
+      if(host){
+        const rect=host.getBoundingClientRect();
+        const scale=fitCanvas?fitScale:canvasZoom/100;
+        const at={x:canvasUnitsFromScreenDelta(event.clientX-(start.grabX??0)-rect.left,scale),
+          y:canvasUnitsFromScreenDelta(event.clientY-(start.grabY??0)-rect.top,scale)};
+        const area=canvasAreaOf(page.components,target,page,pagePreviewAreaRef.current);
+        suppressCanvasClickRef.current=true;
+        window.requestAnimationFrame(()=>{suppressCanvasClickRef.current=false;});
+        applyPage({...page,components:moveIntoContainer(page.components,start.id,target,at,area)});
+        return;
+      }
+    }
     if(changed){
       suppressCanvasClickRef.current=true;
       window.requestAnimationFrame(()=>{suppressCanvasClickRef.current=false;});
@@ -248,8 +325,7 @@ export function useCanvasGestures(
     let x = start.x, y = start.y, width = start.width, height = start.height;
     // Inside a container the container is the limit, not the page.
     const parentId = rawLayoutParentId(component);
-    const area = reachableMoveArea(parentId ? containerCanvasSize(page.components, parentId)
-      : { width: page.canvasWidth, height: page.canvasHeight }, start);
+    const area = reachableMoveArea(canvasAreaOf(page.components, parentId, page, pagePreviewAreaRef.current), start);
     if (east) width = Math.max(Math.min(minWidth,area.width-start.x), Math.min(area.width - start.x, start.width + dx));
     if (south) height = Math.max(Math.min(minHeight,area.height-start.y), Math.min(area.height - start.y, start.height + dy));
     if (west) { x = Math.max(0, Math.min(start.x + start.width - minWidth, start.x + dx)); width = start.width + start.x - x; }
@@ -291,7 +367,10 @@ export function useCanvasGestures(
     const changed = !cancelled && (size.x !== start.x || size.y !== start.y || size.width !== start.width || size.height !== start.height);
     if (changed) {
       // Commit integer dimensions without flashing the original box on release.
-      const position = constrainCanvasRect(size,{width:page.canvasWidth,height:page.canvasHeight});
+      // Inside a container the container is the limit (as while dragging), not the page.
+      const owner=page.components.find(item=>item.id===start.id);
+      const limit=reachableMoveArea(canvasAreaOf(page.components,owner?rawLayoutParentId(owner):null,page,pagePreviewAreaRef.current),start);
+      const position = constrainCanvasRect(size,limit);
       Object.assign(start.element.style, { left: `${position.x}px`, top: `${position.y}px`,
         width: `${position.width}px`, height: `${position.height}px` });
       applyPage({...page,

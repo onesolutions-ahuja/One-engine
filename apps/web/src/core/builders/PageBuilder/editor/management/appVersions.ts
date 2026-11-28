@@ -22,9 +22,11 @@ export function appPageNames(appId:string,apps:readonly LightningAppMetadata[],p
 }
 
 /** Broken links on every page of the app. Pages being edited are checked as they are now; the
- * others as saved (Desktop holds a page's actions and formulas for every layout). */
+ * others as saved, in the layout the page opens in (its default layout, e.g. Custom for Smart Till;
+ * an unused Desktop copy must not block Publish). `layoutOf` defaults to Desktop. */
 export async function appBrokenLinks(request:Request,names:readonly string[],pages:readonly LightningPageMetadata[],
- edited:ReadonlyMap<string,readonly PageComponentMetadata[]>):Promise<AppLinkError[]>{
+ edited:ReadonlyMap<string,readonly PageComponentMetadata[]>,
+ layoutOf:(name:string)=>string=()=>'Desktop'):Promise<AppLinkError[]>{
  const label=(name:string)=>pages.find(page=>page.apiName===name)?.label||name;
  const errors:AppLinkError[]=[];
  const queue=[...names];
@@ -33,7 +35,7 @@ export async function appBrokenLinks(request:Request,names:readonly string[],pag
    let components=edited.get(name);
    if(!components){
     const result=await request<{page:LightningPageMetadata}>(
-     '/metadata/pages/'+encodeURIComponent(name)+'/layouts/Desktop/editor').catch(()=>null);
+     `/metadata/pages/${encodeURIComponent(name)}/layouts/${encodeURIComponent(layoutOf(name))}/editor`).catch(()=>null);
     components=result?.page.components??[];
    }
    for(const link of brokenPageLinks(components,pages))

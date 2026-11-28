@@ -5,6 +5,7 @@ import type {LibraryComponentMetadata, PageComponentMetadata} from '../../metada
 import {libraryComponentLabel} from '../../components/Registry/componentLibraryDiscovery';
 import {buildPageNavigatorEntries, filterPageNavigatorEntries} from './pageComponentNavigatorModel.mjs';
 import {componentInstanceNames} from '../../../../../server/src/system-support/page-component-names';
+import {unusedHiddenComponents} from './multiPageBuilder';
 import type {CanvasSelectMode} from './canvasSelectionInteractions';
 import './PageComponentNavigator.css';
 
@@ -17,11 +18,17 @@ type Props = {
   pageKey: string;
   onSelect: (id: string, mode:CanvasSelectMode) => void;
   onRename: (id: string, name: string) => void;
+  /** The open MultiPage tab: listed by default instead of the whole page. */
+  scope?: {label: string; ids: ReadonlySet<string>};
+  /** Select many at once (the "Select all" of a filter). */
+  onSelectMany?: (ids: string[]) => void;
 };
 
 export default function PageComponentNavigator({
-  components, libraryComponents, selectedId, selectionIds, pageKey, onSelect, onRename
+  components, libraryComponents, selectedId, selectionIds, pageKey, onSelect, onRename, scope, onSelectMany
 }: Props) {
+  // 'tab' = the open MultiPage tab, 'page' = everything, 'unused' = hidden components no formula uses.
+  const [show,setShow]=React.useState<'tab'|'page'|'unused'>('tab');
   const [query,setQuery]=React.useState('');
   const [open,setOpen]=React.useState(false);
   const [typeFilter,setTypeFilter]=React.useState('');
@@ -46,8 +53,12 @@ export default function PageComponentNavigator({
     });
   },[components,labels]);
   const types=React.useMemo(()=>[...new Set(entries.map(item=>item.type))].sort(),[entries]);
+  // Worked out only while the list is open (it reads every formula on the page).
+  const unusedHidden=React.useMemo(()=>open?unusedHiddenComponents(components,componentInstanceNames(components)):undefined,[open,components]);
+  const shown=React.useMemo(()=>show==='unused'?entries.filter(item=>unusedHidden?.has(item.id))
+    :show==='tab'&&scope?entries.filter(item=>scope.ids.has(item.id)):entries,[entries,show,scope,unusedHidden]);
   const matches=React.useMemo(
-    ()=>filterPageNavigatorEntries(entries,query,typeFilter),[entries,query,typeFilter]);
+    ()=>filterPageNavigatorEntries(shown,query,typeFilter),[shown,query,typeFilter]);
   const selected=entries.find(item=>item.id===selectedId);
   const active=matches[Math.min(activeIndex,matches.length-1)];
 
@@ -143,12 +154,21 @@ export default function PageComponentNavigator({
         <button type="button" aria-label="Close component navigator" onClick={()=>setOpen(false)}><X size={15}/></button>
       </div>
       <div className="page-navigator-filters">
+        <label>Show <select aria-label="Which components to list" value={show==='tab'&&!scope?'page':show}
+          onChange={event=>setShow(event.target.value as 'tab'|'page'|'unused')}>
+          {scope&&<option value="tab">{scope.label} ({scope.ids.size})</option>}
+          <option value="page">Whole page ({entries.length})</option>
+          <option value="unused">Hidden, not used by any formula ({unusedHidden?.size??0})</option>
+        </select></label>
         <label>Type <select aria-label="Filter components by type" value={typeFilter}
           onChange={event=>setTypeFilter(event.target.value)}>
-          <option value="">All components ({entries.length})</option>
-          {types.map(type=><option key={type} value={type}>{type} ({entries.filter(row=>row.type===type).length})</option>)}
+          <option value="">All types ({shown.length})</option>
+          {types.map(type=><option key={type} value={type}>{type} ({shown.filter(row=>row.type===type).length})</option>)}
         </select></label>
         <span>{matches.length} found</span>
+        {show==='unused'&&matches.length>0&&<button type="button" className="page-navigator-select-all"
+          title="Selects them on the canvas: check, then press Delete (Undo brings them back)"
+          onClick={()=>{onSelectMany?.(matches.map(item=>item.id));setOpen(false);}}>Select all {matches.length}</button>}
       </div>
       <div id="page-component-navigator-results" ref={listRef}
         className="page-navigator-list" role="listbox" aria-multiselectable="true" aria-label="Page component results">

@@ -94,6 +94,8 @@ class ComponentRenderBoundary extends React.Component<{ children: ReactNode }, C
 
 // Only server-trusted bundled components reach this cache; untrusted tenant JSX
 // continues through its isolated sandbox, never the host compiler.
+const inertOn=(element:HTMLElement|null)=>{if(element)element.inert=true;};
+const inertOff=(element:HTMLElement|null)=>{if(element)element.inert=false;};
 const trustedModules=new Map<string,ReturnType<typeof compileComponentModule>>();
 function resolveTrustedModule(source:string){
  const cached=trustedModules.get(source);
@@ -107,14 +109,16 @@ function RegisteredComponentBody({ definition, props, appearanceProps, layoutTra
   const Component = useMemo(() => resolveTrustedModule(definition.compiledJs), [definition.compiledJs]);
   useSharedRendererStyle(definition.scopedCss);
 
-  const disabled=!props.builderPreview&&!props.designMode&&(props.disabled===true||disabledWhen(props,props.record??{}));
+  // Disable when runs once, here; the component gets the answer (__formulaDisabled) instead of running it again.
+  const formulaDisabled=!props.builderPreview&&!props.designMode&&disabledWhen(props,props.record??{});
+  const disabled=!props.builderPreview&&!props.designMode&&(props.disabled===true||formulaDisabled);
   const appearanceStyle = registeredComponentAppearance(appearanceProps);
   const appearanceClass = registeredComponentAppearanceClasses(appearanceProps);
   return <div className={`registered-component metadrive-component-${definition.apiName.toLowerCase()} ${appearanceClass}`}
-    ref={element=>{if(element)element.inert=disabled;}} aria-disabled={disabled||undefined}
+    ref={disabled?inertOn:inertOff} aria-disabled={disabled||undefined}
     style={layoutTransparent?{...appearanceStyle,display:'contents'}:appearanceStyle}>
     {typeof document==='undefined'&&definition.scopedCss&&<style>{definition.scopedCss}</style>}
-    <Component {...props} {...((definition as LibraryComponentMetadata & {sharedSmartRuntime?:boolean}).sharedSmartRuntime===true
+    <Component {...props} __formulaDisabled={formulaDisabled} {...((definition as LibraryComponentMetadata & {sharedSmartRuntime?:boolean}).sharedSmartRuntime===true
       ?{kind:definition.apiName}:{})} />
   </div>;
 }

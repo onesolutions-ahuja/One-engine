@@ -1,4 +1,5 @@
 import {componentFormula} from "./formulaCodeLookup.js";
+import {pageFormulaTruth} from "../../../../server/src/expression-engine/FormulaParser.js";
 
 /** "Show when" (visibleFormula) for renderers that do not go through SmartRuntime.
  * Blank always shows; FALSE, 0 or blank text hides at runtime. The builder always shows it. */
@@ -6,7 +7,7 @@ export function hiddenByShowWhen(p,row={}){
  const formula=p.visibleFormula;
  if(formula===undefined||formula===null||p.builderPreview||p.designMode)return false;
  // Page code may already have run it (a total such as COUNTIFS): then it is TRUE/FALSE/0.
- if(typeof formula!=="string")return formula===false||formula===0;
+ if(typeof formula!=="string")return !pageFormulaTruth(formula);
  if(!formula.trim())return false;
  let shown;
  try{
@@ -17,8 +18,8 @@ export function hiddenByShowWhen(p,row={}){
   // A total still loading: keep showing until it arrives.
   return error&&error.notHeld===true?false:true;
  }
- return shown===false||shown===0||shown===null||shown===undefined||String(shown).trim()===""
-  ||String(shown).toUpperCase()==="FALSE"||String(shown)==="0"||shown==="FORMULAERROR";
+ // One truth rule for IF, Show when and Disable when (pageFormulaTruth).
+ return !pageFormulaTruth(shown);
 }
 
 export function disabledWhen(p,row={},key='disabledFormula'){
@@ -26,6 +27,7 @@ export function disabledWhen(p,row={},key='disabledFormula'){
  if(p.builderPreview||p.designMode||formula==null||formula==='')return false;
  try{
   const value=typeof formula==='string'?(componentFormula(p,formula)?.(row)??formula):formula;
-  return value===true||value===1||String(value).toUpperCase()==='TRUE'||value==='FORMULAERROR';
+  // A total still loading (or a formula that fails) keeps it disabled: fail closed.
+  return value==='FORMULAERROR'||pageFormulaTruth(value);
  }catch{return true;}
 }

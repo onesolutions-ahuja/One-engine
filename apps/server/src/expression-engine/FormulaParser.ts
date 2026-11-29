@@ -115,6 +115,18 @@ const formulaNumber=(value:unknown):number=>{
 };
 const formulaText=(value:unknown):string=>value===null||value===undefined?'':String(value);
 export const formulaTruth=(value:unknown):boolean=>value===true||value===1||value==='true';
+/**
+ * Page formula truth: ONE rule for IF / AND / OR / NOT, Show when and Disable when on a page.
+ * FALSE, 0, blank, "FALSE" (any case), "0" and a formula error are false; anything else
+ * (TRUE, 5, "Yes", a name) is true, so IF(@Product.Qty, ...) is true when Qty is 5.
+ */
+export const pageFormulaTruth=(value:unknown):boolean=>{
+  if(value===true)return true;
+  if(value===false||value===null||value===undefined)return false;
+  if(typeof value==='number')return value!==0&&!Number.isNaN(value);
+  const text=String(value).trim();
+  return text!==''&&text!=='0'&&text.toUpperCase()!=='FALSE'&&text!=='FORMULAERROR';
+};
 const compareFormulaValues=(left:unknown,right:unknown):number|null=>{
   if(typeof left==='number'&&typeof right==='number'){
     finite(left);finite(right);

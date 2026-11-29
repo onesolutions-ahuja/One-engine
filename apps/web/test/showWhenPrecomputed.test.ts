@@ -15,7 +15,9 @@ test('Show when already run by page code (TRUE/FALSE/0) hides or shows the compo
 
 test('every Smart renderer applies Show when, including precomputed values',()=>{
  const runtime=readFileSync(new URL('../src/component-libraries/smart/shared/SmartRuntime.jsx',import.meta.url),'utf8');
- assert.match(runtime,/typeof showWhen==="string"\?scopedExpression\(p,"visibleFormula",showWhen,record\):showWhen/);
+ // A text formula runs as page code; a value page code already worked out is used as it is.
+ assert.match(runtime,/const ruleResult=\(key,source\)=>typeof source!=="string"\?\{value:source\}/);
+ assert.match(runtime,/ruleResult\("visibleFormula",showWhen\)/);
  for(const kind of ['smart_table','smart_chart','smart_qr','smart_icon'])
   assert.match(readFileSync(new URL('../src/component-libraries/'+kind+'/SmartComponent.jsx',import.meta.url),'utf8'),/hiddenByShowWhen\(p\)/,kind);
 });

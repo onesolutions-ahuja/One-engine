@@ -29,12 +29,12 @@ const ribbonFunctions=new Set([
   'COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS','VERIFYPIN','CONNECTED','SUBSTITUTE'
 ]);
 const numberFunctions=new Set([
-  'VALUE','LEN','COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS','SUM',
+  'ABS','INT','FLOOR','CEILING','MOD','VALUE','LEN','COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS','SUM',
   'ROUND','ROUNDUP','ROUNDDOWN','MIN','MAX','DAY','MONTH','YEAR',
   'HOUR','MINUTE','SECOND','WEEKDAY','DISTANCE'
 ]);
 const textFunctions=new Set([
-  'TEXT','FORMAT','LEFT','RIGHT','LOWER','UPPER','PROPER','CHAR','SUBSTITUTE'
+  'MID','TRIM','LPAD','RPAD','CONCAT','CONCATENATE','TEXT','FORMAT','LEFT','RIGHT','LOWER','UPPER','PROPER','CHAR','SUBSTITUTE'
 ]);
 const checkboxFunctions=new Set([
   'AND','OR','NOT','ISBLANK','ISNULL','ISNUMBER','CONTAINS','BEGINS',
@@ -44,7 +44,9 @@ const explicitParameters=new Map<string,FormulaValueKind[]>([
   ['COLLECTION',['Text','Any']],['TABLE',['Collection','Any']],['SUM',['Collection']],['IF',['Checkbox','Any','Any']],['IFERROR',['Any','Any']],['NOT',['Checkbox']],
   ['AND',['Checkbox']],['OR',['Checkbox']],['VALUE',['Text']],
   ['FORMAT',['Any','Text']],['LEN',['Text']],['CHAR',['Number']],['LEFT',['Text','Number']],['RIGHT',['Text','Number']],
-  ['FIND',['Text','Text','Number']],
+  ['FIND',['Text','Text','Number']],['MID',['Text','Number','Number']],['TRIM',['Text']],
+  ['LPAD',['Text','Number','Text']],['RPAD',['Text','Number','Text']],
+  ['ABS',['Number']],['INT',['Number']],['FLOOR',['Number']],['CEILING',['Number']],['MOD',['Number','Number']],
   ['SUBSTITUTE',['Text','Text','Text']],
   
   ['CONTAINS',['Text','Text']],['BEGINS',['Text','Text']],['ISPICKVAL',['Picklist','Text']],
@@ -77,6 +79,12 @@ const inputs:DefinitionInput[]=[
   ['FIND',2,3],
   // Page formulas and actions (compiled page code has it): SUBSTITUTE(text, old, new).
   ['SUBSTITUTE',3,3,['ribbon_binding']],
+  // Page formulas and actions only (page code has them; Flows and validation rules do not).
+  ['MID',3,3,['ribbon_binding']],['TRIM',1,1,['ribbon_binding']],
+  ['LPAD',2,3,['ribbon_binding']],['RPAD',2,3,['ribbon_binding']],
+  ['CONCAT',1,20,['ribbon_binding']],['CONCATENATE',1,20,['ribbon_binding']],
+  ['ABS',1,1,['ribbon_binding']],['INT',1,1,['ribbon_binding']],['FLOOR',1,1,['ribbon_binding']],
+  ['CEILING',1,1,['ribbon_binding']],['MOD',2,2,['ribbon_binding']],
   ['CONTAINS',2,2],['BEGINS',2,2],['ISPICKVAL',2,2],['INCLUDES',2,2],
 
   ['ROUND',1,2],['ROUNDUP',1,2],['ROUNDDOWN',1,2],
@@ -103,6 +111,11 @@ const inputs:DefinitionInput[]=[
   ['PRIORVALUE',1,1,['validation_rule']]
 ];
 
+/** Page formulas (ribbon_binding) accept fewer arguments for these: IF(test, then) gives
+ * FALSE when the test is false, as the page converter has always run it. Flows and
+ * validation rules keep the full form. */
+const pageMinimumArguments:ReadonlyMap<string,number>=new Map([['IF',2]]);
+export const pageMinimumArgumentsFor=(name:string):number|undefined=>pageMinimumArguments.get(name);
 const definitions=new Map<string,FormulaFunctionDefinition>();
 for(const [name,minimumArguments,maximumArguments,contextOverride] of inputs){
   const allowedContexts=contextOverride??serverContexts;
@@ -148,7 +161,9 @@ export function validateFormulaFunctions(expression:Expression,context:FormulaEx
         throw new Error('Formula function '+node.name+' is not available in '+context.replaceAll('_',' ')+
           ' context; supported contexts: '+allowed);
       }
-      const {minimumArguments,maximumArguments}=definition.signature;
+      const {maximumArguments}=definition.signature;
+      const minimumArguments=context==='ribbon_binding'
+        ?pageMinimumArguments.get(node.name)??definition.signature.minimumArguments:definition.signature.minimumArguments;
       if(node.args.length<minimumArguments||node.args.length>maximumArguments)
         throw new Error('Invalid argument count for '+node.name+
           ' (expected '+minimumArguments+'-'+maximumArguments+')');

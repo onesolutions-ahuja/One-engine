@@ -10,7 +10,7 @@
  * browser (display formulas, instant taps) and on the server (actions), so a
  * formula gives the same value in both places.
  */
-import {evaluateFormulaBinary,evaluateFormulaUnary,formulaTruth} from '../../expression-engine/FormulaParser.js';
+import {evaluateFormulaBinary,evaluateFormulaUnary,pageFormulaTruth} from '../../expression-engine/FormulaParser.js';
 import {roundFormulaNumber} from '../../expression-engine/FormulaNumeric.js';
 import {formulaFormat} from '../../expression-engine/FormulaFormat.js';
 import {matchesExcelWildcard,hasExcelWildcardCriteria} from '../../expression-engine/FormulaWildcard.js';
@@ -18,7 +18,7 @@ import {
  evaluateFormulaDateBinary,formulaAddDays,formulaAddMonths,formulaDateParts,formulaDateText,
  formulaDateTimeParts,formulaNowIsoDateTime,formulaTimeText,formulaWeekday,isFormulaDate,parseFormulaDateTime
 } from '../../expression-engine/FormulaDate.js';
-import {createNamedFormulaCollection,sumFormulaCollection} from '../../expression-engine/FormulaCollection.js';
+import {createNamedFormulaCollection,sumFormulaCollection,validFormulaCollectionName} from '../../expression-engine/FormulaCollection.js';
 
 /** What a time-aware function needs from the page (clock and the user's time zone). */
 export type FormulaClock={now():Date;timeZone():string};
@@ -38,11 +38,22 @@ const finite=(value:number):number=>{
  return value;
 };
 const isBlank=(value:unknown):boolean=>value===null||value===undefined||value==='';
+/** Errors IFERROR must not hide: a total still loading, a device step or a server-only step
+ * the action pauses for. The fallback would otherwise show (or save) a wrong value. */
+const passesIfError=(error:unknown):boolean=>Boolean(error&&typeof error==='object'
+ &&((error as {notHeld?:unknown}).notHeld===true||(error as {passThrough?:unknown}).passThrough===true));
+/** A date-time as its day in the business time zone (a Date stays as it is; blank stays blank). */
+function businessDay(value:unknown,timeZone:string):string{
+ const raw=value instanceof Date?value.toISOString():text(value);
+ if(!raw||isFormulaDate(raw))return raw;
+ try{return formulaDateText(formulaDateParts(parseFormulaDateTime(raw,timeZone),timeZone));}
+ catch{return raw.slice(0,10);}
+}
 
 /** Operators used by generated code. */
 export const O={
- /** Formula truth: TRUE, 1 and "true" are true. */
- t:(value:unknown):boolean=>formulaTruth(value),
+ /** Formula truth (one rule on the page): FALSE, 0, blank and "FALSE" are false, anything else true. */
+ t:(value:unknown):boolean=>pageFormulaTruth(value),
  /** Binary operator. `wildcard` is set when the left side is a record field, so
   * @Product.Name = "*cola*" matches like Excel. Dates compare and add as dates. */
  b(operator:string,left:unknown,right:unknown,wildcard=false,timeZone='UTC'):unknown{
@@ -51,18 +62,51 @@ export const O={
   return evaluateFormulaBinary(operator,left,right,wildcard);
  },
  u:(operator:string,value:unknown):unknown=>evaluateFormulaUnary(operator,value),
- /** Text join (&). */
- s:(value:unknown):string=>text(value),
+ /** Text join (&): blank is "", TRUE/FALSE as TEXT() writes them. */
+ s:(value:unknown):string=>formulaText(value),
+ /** a / b: dividing by zero is the #DIV/0! error (never Infinity). */
+ div(left:number,right:number):number{
+  if(right===0)throw Error('#DIV/0! (divided by zero)');
+  return finite(left/right);
+ },
+ /** A date-time compared with a day: its day in the business time zone. */
+ day:(value:unknown,timeZone:string):string=>businessDay(value,timeZone),
  blank:isBlank,
  nul:(value:unknown):boolean=>value===null||value===undefined,
  /** IFERROR: the second value when the first throws. */
- tryOr<T>(first:()=>T,second:()=>T):T{try{return first();}catch{return second();}},
- async tryOrAsync<T>(first:()=>Promise<T>,second:()=>Promise<T>):Promise<T>{try{return await first();}catch{return second();}},
+ tryOr<T>(first:()=>T,second:()=>T):T{try{return first();}catch(error){if(passesIfError(error))throw error;return second();}},
+ async tryOrAsync<T>(first:()=>Promise<T>,second:()=>Promise<T>):Promise<T>{
+  try{return await first();}catch(error){if(passesIfError(error))throw error;return second();}
+ },
  /** FOREACH over COLLECTION()/TABLE(): its items. */
  items(collection:unknown):unknown[]{
   if(Array.isArray(collection))return collection;
   const items=(collection as {items?:unknown}|null)?.items;
   return Array.isArray(items)?items:[];
+ },
+ /** SUM over the rows a list shows (a cart summary). Only a complete, bounded set (at most
+  * 200 rows) is summed, so a partial page never shows a misleading total. */
+ sumRows(rows:unknown,value:(row:Record<string,unknown>)=>unknown):number{
+  const partial=rows as {partial?:unknown;loaded?:unknown;total?:unknown}|null;
+  if(partial&&typeof partial==='object'&&partial.partial===true)
+   throw Error('SUM over the list needs all its rows: '+String(partial.loaded)+' of '+String(partial.total)+' are loaded');
+  if(!Array.isArray(rows))throw Object.assign(Error('SUM over the list\'s rows: the rows are not here yet'),{notHeld:true});
+  if(rows.length>200)throw Error('SUM over a list adds at most 200 rows; this list has '+rows.length);
+  let sum=0;
+  for(const row of rows){
+   const item=value((row??{}) as Record<string,unknown>);
+   if(isBlank(item))continue;
+   const amount=typeof item==='number'?item:typeof item==='string'&&item.trim()?Number(item):NaN;
+   if(!Number.isFinite(amount))throw Error('SUM needs numbers; one row gives '+JSON.stringify(item));
+   sum+=amount;
+  }
+  return Math.round(finite(sum)*1e9)/1e9;
+ },
+ /** LOOP(times, …): a whole number from 0 to 500 (a clear error above, never a silent cut). */
+ times(value:unknown):number{
+  const count=Math.trunc(num(value));
+  if(count<0||count>500)throw Error('LOOP runs from 0 to 500 times (asked for '+count+')');
+  return count;
  },
  /** A finished formula value: numbers must be finite. */
  out(value:unknown):unknown{if(typeof value==='number')finite(value);return value;}
@@ -240,7 +284,13 @@ export const F={
   if(which==='mi')return km/1.609344;
   throw Error('DISTANCE unit must be km or mi');
  },
- COLLECTION:(name:unknown,...values:unknown[])=>createNamedFormulaCollection(name,values),
+ // A blank item (an empty page value) is no item; a collection of only blanks is empty.
+ COLLECTION(name:unknown,...values:unknown[]){
+  const given=values.filter(value=>!(isBlank(value)||typeof value==='string'&&!value.trim()));
+  if(given.length)return createNamedFormulaCollection(name,given);
+  if(!validFormulaCollectionName(name))return createNamedFormulaCollection(name,[]);
+  return {name,items:[]};
+ },
  SUM:(collection:unknown)=>sumFormulaCollection(collection,{})
 };
 export type FormulaFunctions=typeof F;

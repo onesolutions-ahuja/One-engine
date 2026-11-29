@@ -8,12 +8,12 @@
  * apply exactly as for any other save. If any step fails, nothing is saved.
  */
 import type {GuestAccessService} from './guest-access-service.js';
-import {SHOWN_ROWS} from '../page-compiler/code/generateCode.js';
+import {SHOWN_ROWS,compileActionNode,parseFormula} from '../page-compiler/code/generateCode.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RecordEngine} from '../system-files/record-engine.js';
 import type {RecordFilter} from '../object-engine/QueryBuilder.js';
 import {hasExcelWildcardCriteria} from '../expression-engine/FormulaWildcard.js';
-import {aggregateRows,fieldValue,rowMatches,toPairs} from '../page-compiler/code/formulaLibrary.js';
+import {F,O,aggregateRows,fieldValue,rowMatches,toPairs} from '../page-compiler/code/formulaLibrary.js';
 import {readComponentState} from '../expression-engine/FormulaComponentState.js';
 import {COMPONENT_VALUES} from '../expression-engine/PageReferences.js';
 import {COMPONENT_PROPERTIES,readComponentProperty,uiProperty,uiPropertyValue,withComponentProperties} from '../expression-engine/FormulaComponentState.js';
@@ -26,7 +26,6 @@ import {withRecordReadScope} from './record-read-scope.js';
 import {randomUUID} from 'node:crypto';
 import {recordCashMovement} from './cash-movement-service.js';
 import {ScheduledActionService} from './scheduled-action-service.js';
-import {compileActionPlan} from '../expression-engine/ActionFormulas.js';
 import {sendActionCommunication,type CommunicationChannel} from './action-formula-communication-service.js';
 import {FlowRecordQuery} from '../system-files/flow-record-query.js';
 import {runActionCallout} from './action-formula-callout-service.js';
@@ -63,9 +62,26 @@ export type PageCodeRequest={
 };
 /** The action needs a device step from the browser; nothing was saved. */
 export class DeviceStepNeeded extends Error{
+ readonly passThrough=true;
  constructor(readonly step:{name:string;args:unknown[];key:string}){super(step.name+' needs the device');}
 }
 export const deviceStepKey=(name:string,args:readonly unknown[])=>name+':'+JSON.stringify(args);
+/**
+ * A step that must not run inside the action's transaction: a connector CALLOUT (external
+ * HTTP) or a REPEAT pause. The transaction is rolled back (nothing saved, the page lock is
+ * let go), the step runs OUTSIDE it, then the action runs again from the start with that
+ * answer: prepare -> call -> commit, as a person writes it. No DB connection or page lock
+ * is held while a connector answers or REPEAT waits.
+ */
+export class OutsideStepNeeded extends Error{
+ /** IFERROR never hides it (the action pauses, it did not fail). */
+ readonly passThrough=true;
+ constructor(readonly key:string,readonly run:()=>Promise<unknown>){super(key.split('#')[0]+' runs outside the save');}
+}
+/** Answers of outside steps for one tap, kept across the runs of that tap. */
+type OutsideAnswers={answers:Map<string,unknown>;slept:number};
+/** Most outside steps in one tap (callouts plus REPEAT pauses). */
+const MAX_OUTSIDE_STEPS=250;
 export type RecordChange={objectApiName:string;operation:'create'|'update'|'delete';record:Row};
 export type PageCodeResult={
  ok:boolean;error?:string;
@@ -145,9 +161,14 @@ class ServerScope{
   private readonly identity:TrustedFormulaSession|null,private readonly connections:ConnectionSnapshot|null,
   private readonly verify:((pin:unknown,userId?:unknown)=>Promise<boolean>)|null,
   private readonly services:{db?:SqlPersistence;rbac?:RbacEngine;namedCredentials?:NamedCredentialService;
-   guests?:Pick<GuestAccessService,'link'>}={}){}
- /** Seconds REPEAT has waited in this action. */
- private slept=0;
+   guests?:Pick<GuestAccessService,'link'>;pdf?:(template:unknown,recordId:unknown)=>Promise<unknown>}={}){}
+ /** AS(x) results an earlier part of the action made (the steps after a WAIT start with them). */
+ carriedValues:Record<string,unknown>={};
+ carried(){return {...this.carriedValues};}
+ /** Callout answers and REPEAT waits of this tap (shared by its runs). */
+ outside:OutsideAnswers={answers:new Map(),slept:0};
+ /** Outside steps reached in this run, in order (the n-th CALLOUT/pause has the same key each run). */
+ private outsideSeen=0;
  /** The signed-in company, for hand-written SQL ($.sql): `WHERE tenant_id = $1` with $.tenantId. */
  get tenantId():string{return this.actor.tenant_id;}
  get userId():string{return this.actor.user_id;}
@@ -494,18 +515,18 @@ class ServerScope{
  async service(name:string,args:unknown[]=[],variables?:Record<string,unknown>){
   await this.flush();
   if(name==='WAIT'){
-   const [minutes,seconds,ordinal,formula]=args;
-   if(typeof formula!=='string'||!formula)throw Error('WAIT is unavailable');
-   // The n-th WAIT of the formula: the scheduled action resumes at the step after it.
-   const steps=compileActionPlan(formula);
-   let seen=-1,index=-1;
-   for(const [i,step] of steps.entries())if(step.name==='WAIT'&&++seen===ordinal){index=i;break;}
-   if(index<0)throw Error('WAIT step not found');
-   if(index===steps.length-1)return {};
+   // WAIT(minutes, seconds): the steps after it (page code formula, made by the converter) are
+   // saved as a scheduled job in this same transaction and run later on the server.
+   const [minutes,seconds,later]=args;
    const total=Number(minutes)*60+Number(seconds);
-   await new ScheduledActionService(this.services.db!).schedule(this.actor.tenant_id,this.actor.user_id,{
-    formula,nextStep:index+1,seconds:total,scope:{...this.eventRecord,sessionId:this.request.sessionId},
-    variables:{...(variables??{})},sessionId:this.request.sessionId});
+   if(!Number.isInteger(Number(minutes))||!Number.isInteger(Number(seconds))||Number(minutes)<0||Number(seconds)<0
+    ||Number(seconds)>=60||total<1||total>31536000)throw Error('WAIT needs whole minutes and seconds (0-59), at least 1 second');
+   if(typeof later!=='string'||!later)return {};
+   if(!this.services.db)throw Error('WAIT is unavailable');
+   await new ScheduledActionService(this.services.db).scheduleCode(this.actor.tenant_id,this.actor.user_id,{
+    formula:later,seconds:total,variables:{...(variables??{})},sessionId:this.request.sessionId,
+    scope:{rowObject:this.request.rowObject,recordId:this.request.event.recordId??'',
+     timeZone:this.timeZone(),state:this.request.state}});
    return {};
   }
   if(name==='EMAIL'||name==='WHATSAPP'||name==='SMS'){
@@ -537,19 +558,32 @@ class ServerScope{
    const {db,rbac,namedCredentials}=this.services;
    if(!db||!rbac||!namedCredentials)throw Error('CALLOUT is unavailable');
    const [operation,values]=args;
-   // Missing connector, Named Credential or default device: fails here, before any wait.
-   return runActionCallout({db,rbac,query:new FlowRecordQuery(db,rbac),
+   const step='CALLOUT#'+(this.outsideSeen++)+':'+JSON.stringify(args);
+   if(this.outside.answers.has(step))return this.outside.answers.get(step);
+   // Missing connector, Named Credential or default device: fails there, before any wait.
+   throw new OutsideStepNeeded(step,()=>runActionCallout({db,rbac,query:new FlowRecordQuery(db,rbac),
     callout:(tenantId,userId,config,variables,calloutKey)=>namedCredentials.callout(tenantId,userId,config,variables,calloutKey)},
-   this.actor.tenant_id,this.actor.user_id,operation,values,randomUUID());
+   this.actor.tenant_id,this.actor.user_id,operation,values,randomUUID()));
   }
   if(name==='SLEEP'){
    // REPEAT pauses: at most 55 seconds of waiting in one action (under the web timeout);
    // then REPEAT stops and the formula sees the last reply (e.g. Result "Pending").
+   // The wait happens outside the transaction: no DB connection and no page lock is held.
    const seconds=Math.max(0,Math.min(30,Number(args[0])||0));
-   if(this.slept+seconds>55)return {timeUp:true};
-   this.slept+=seconds;
-   await new Promise(resolve=>setTimeout(resolve,seconds*1000));
-   return {timeUp:false};
+   const step='SLEEP#'+(this.outsideSeen++);
+   if(this.outside.answers.has(step))return this.outside.answers.get(step);
+   if(this.outside.slept+seconds>55)return {timeUp:true};
+   const outside=this.outside;
+   throw new OutsideStepNeeded(step,async()=>{
+    await new Promise(resolve=>setTimeout(resolve,seconds*1000));
+    outside.slept+=seconds;
+    return {timeUp:false};
+   });
+  }
+  if(name==='CREATEPDF'&&this.services.pdf){
+   // After a WAIT (no device): the server draws the PDF from the Print Template.
+   const [template,recordId]=args;
+   return this.services.pdf(template,recordId);
   }
   if(name==='LOCATION'||name==='CREATEPDF'){
    const key=deviceStepKey(name,args);
@@ -601,7 +635,9 @@ async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<
 }
 
 type Deps={db:Sql;records:Records;verifyPin?:(actor:Actor,pin:unknown,userId?:unknown)=>Promise<boolean>;
- rbac?:RbacEngine;namedCredentials?:NamedCredentialService;guests?:Pick<GuestAccessService,'link'>};
+ rbac?:RbacEngine;namedCredentials?:NamedCredentialService;guests?:Pick<GuestAccessService,'link'>;
+ /** Background runs (the steps after a WAIT): CREATEPDF is drawn on the server. */
+ pdf?:(actor:Actor,template:unknown,recordId:unknown)=>Promise<unknown>};
 /** A value by name, ignoring case ('' when absent). */
 function namedValue(values:Record<string,unknown>|undefined,name:string,group:string):unknown{
  if(!values)throw Error('Unknown tenant value @ThisTenant.'+group+'.'+name);
@@ -616,7 +652,8 @@ async function scopeFor(deps:Deps,actor:Actor,request:PageCodeRequest,needs:{ide
   needs.connections?loadConnectionSnapshot(deps.db,actor.tenant_id):Promise.resolve(null)]);
  const scope=new ServerScope(deps.records,actor,request,identity,connections as ConnectionSnapshot|null,
   deps.verifyPin?(pin,userId)=>deps.verifyPin!(actor,pin,userId):null,
-  {db:deps.db as SqlPersistence,rbac:deps.rbac,namedCredentials:deps.namedCredentials,guests:deps.guests});
+  {db:deps.db as SqlPersistence,rbac:deps.rbac,namedCredentials:deps.namedCredentials,guests:deps.guests,
+   ...(deps.pdf?{pdf:(template:unknown,recordId:unknown)=>deps.pdf!(actor,template,recordId)}:{})});
  if(needs.permissions?.length){
   if(!deps.rbac)throw Error('Permissions are unavailable for this action');
   const allowed=await deps.rbac.allowedMany(actor.tenant_id,actor.user_id,
@@ -723,26 +760,46 @@ export function actionTurnKey(actor:Actor,request:Pick<PageCodeRequest,'sessionI
  return own?'page-action:'+actor.tenant_id+':'+own:'';
 }
 export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPageCode,actionKey:string,
- request:PageCodeRequest,source:string):Promise<PageCodeResult>{
+ request:PageCodeRequest,source:string,options:{carried?:Record<string,unknown>}={}):Promise<PageCodeResult>{
  const action=code.actions[actionKey];
  if(!action)return {ok:false,error:'This action is not part of the published page',changes:[],state:{},effects:[],sets:{}};
- // The source is the generated action code: user/company values appear as $.session("user.…"),
- // $.session("tenant.id") or $.tenant(…), not as @ThisTenant mentions.
- const scope=await scopeFor(deps,actor,request,{identity:needsIdentity(source)||setsNeedIdentity(code),
-  connections:/\bCONNECTED\s*\(/i.test(source),permissions:permissionNames(source)});
- try{
-  const result=await deps.db.transaction(()=>withRecordReadScope(async()=>{
-   // One page's taps save one at a time, in the order they arrive: a tap reads what the tap
-   // before it saved (fast taps on +1 never lose one). Other pages and devices run alongside.
-   const turn=actionTurnKey(actor,request);
-   if(turn)await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[turn]);
-   await scope.loadEventRecord();
-   await action.run(scope);
-   await scope.flush();
-   // All held sets: roll-ups and triggers can change Objects the action did not write.
-   const sets=scope.written.size?await loadSets(scope,code):{};
-   return {ok:true,changes:scope.changes,state:{...scope.stateChanges},effects:scope.effects,sets};
-  }));
+ const outside:OutsideAnswers={answers:new Map(),slept:0};
+ const carried=options.carried??{};
+ for(let steps=0;;steps++){
+  // The source is the generated action code: user/company values appear as $.session("user.…"),
+  // $.session("tenant.id") or $.tenant(…), not as @ThisTenant mentions.
+  const scope=await scopeFor(deps,actor,request,{identity:needsIdentity(source)||setsNeedIdentity(code),
+   connections:/\bCONNECTED\s*\(/i.test(source),permissions:permissionNames(source)});
+  scope.outside=outside;
+  scope.carriedValues=carried;
+  let result:PageCodeResult;
+  try{
+   result=await deps.db.transaction(()=>withRecordReadScope(async()=>{
+    // One page's taps save one at a time, in the order they arrive: a tap reads what the tap
+    // before it saved (fast taps on +1 never lose one). Other pages and devices run alongside.
+    const turn=actionTurnKey(actor,request);
+    if(turn)await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[turn]);
+    await scope.loadEventRecord();
+    await action.run(scope);
+    await scope.flush();
+    // All held sets: roll-ups and triggers can change Objects the action did not write.
+    const sets=scope.written.size?await loadSets(scope,code):{};
+    return {ok:true,changes:scope.changes,state:{...scope.stateChanges},effects:scope.effects,sets};
+   })) as PageCodeResult;
+  }catch(error){
+   if(error instanceof DeviceStepNeeded)return {ok:false,needs:error.step,changes:[],state:{},effects:[],sets:{}};
+   if(error instanceof OutsideStepNeeded){
+    // Rolled back, lock released: run the callout / pause now, then the action again with its answer.
+    if(steps>=MAX_OUTSIDE_STEPS)return {ok:false,error:'This action calls out or waits too many times; nothing was saved',
+     changes:[],state:{},effects:[],sets:{}};
+    try{outside.answers.set(error.key,await error.run());}
+    catch(failed){return {ok:false,error:failed instanceof Error?failed.message:'The callout failed; nothing was saved',
+     changes:[],state:{},effects:[],sets:{}};}
+    continue;
+   }
+   return {ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
+    changes:[],state:{},effects:[],sets:{}};
+  }
   // EMAIL/SMS/WHATSAPP after the save committed, in order (same delivery service as before).
   // A failed message does not undo the committed save; it is reported with the result.
   const failed:string[]=[];
@@ -753,11 +810,7 @@ export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPag
      message.channel,message.credential,message.values,randomUUID());
    }catch(error){failed.push(message.channel+': '+(error instanceof Error?error.message:'not sent'));}
   }
-  return failed.length?{...result as PageCodeResult,error:'Saved, but not sent - '+failed.join('; ')}:result as PageCodeResult;
- }catch(error){
-  if(error instanceof DeviceStepNeeded)return {ok:false,needs:error.step,changes:[],state:{},effects:[],sets:{}};
-  return {ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
-   changes:[],state:{},effects:[],sets:{}};
+  return failed.length?{...result,error:'Saved, but not sent - '+failed.join('; ')}:result;
  }
 }
 const AGGREGATE_KINDS=new Set(['SUMIFS','COUNTIFS','AVERAGEIFS','MAXIFS','MINIFS']);
@@ -789,4 +842,30 @@ export async function loadPageRecordSets(deps:Deps,actor:Actor,code:ServerPageCo
  if(!code.recordSets.length)return {};
  const scope=await scopeFor(deps,actor,request,{identity:setsNeedIdentity(code),connections:false});
  return deps.db.transaction(()=>withRecordReadScope(()=>loadSets(scope,code)));
+}
+
+/**
+ * The steps after a WAIT, when the scheduled job runs: the saved continuation formula is
+ * converted by the same page converter into one action function and run like a tap (one
+ * transaction, callouts outside it, messages after commit). No other formula engine.
+ */
+export async function runPageCodeContinuation(deps:Deps&{flow?:(actor:Actor,name:string)=>Promise<void>},actor:Actor,job:{
+ formula:string;variables:Record<string,unknown>;sessionId:string;
+ scope:{rowObject?:unknown;recordId?:unknown;timeZone?:unknown;state?:unknown}}):Promise<PageCodeResult>{
+ const rowObject=typeof job.scope.rowObject==='string'&&key.test(job.scope.rowObject)?job.scope.rowObject:'';
+ const code=compileActionNode(parseFormula(job.formula),rowObject,'',null,{carried:Object.keys(job.variables)});
+ // Built here from the saved formula by the converter (names checked, literals JSON-encoded).
+ // eslint-disable-next-line @typescript-eslint/no-implied-eval
+ const run=new Function('F','O','return '+code.js)(F,O) as (scope:unknown)=>Promise<void>;
+ const server:ServerPageCode={actions:{resume:{data:true,reads:code.reads,writes:code.writes,ui:code.ui,run}},recordSets:[]};
+ const request=parsePageCodeRequest({sessionId:job.sessionId,state:job.scope.state,
+  event:{recordId:job.scope.recordId},rowObject,timeZone:job.scope.timeZone});
+ const result=await executePageCodeAction(deps,actor,server,'resume',request,code.js,{carried:job.variables});
+ if(!result.ok)return result;
+ // FLOW after a WAIT: an Autolaunched Flow, run after the save (as the button would).
+ for(const effect of result.effects){
+  if(effect.name==='FLOW'&&deps.flow)await deps.flow(actor,String(effect.args[0]??''));
+  else if(effect.name!=='FLOW')throw Error(effect.name+' cannot run after WAIT');
+ }
+ return result;
 }

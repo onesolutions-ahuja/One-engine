@@ -11,6 +11,8 @@ import {formulaTruth,type Expression} from '../expression-engine/FormulaParser.j
 import {evaluateFlowFormula} from '../system-files/flow-formula-runtime.js';
 import {sendActionCommunication} from './action-formula-communication-service.js';
 import {BackendPrintTemplatePdfService} from './backend-print-template-pdf-service.js';
+import {compileActionNode,parseFormula} from '../page-compiler/code/generateCode.js';
+import {runPageCodeContinuation} from './page-code-runtime.js';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const reserved=/(?:password|secret|token|cookie|authorization|credentialkey)/i;
@@ -111,14 +113,34 @@ export class ScheduledActionService {
     !Number.isInteger(seconds)||minutes<0||seconds<0||seconds>=60||
     minutes*60+seconds!==options.seconds)
    throw Error('WAIT duration does not match the formula');
-  const sessionId=typeof options.sessionId==='string'&&options.sessionId.length<=128
-   ?options.sessionId:null;
+  return this.insert(tenantId,userId,options.formula,options.nextStep,options.seconds,scope,variables,options.sessionId);
+ }
+ /**
+  * WAIT in page code: the steps after it (a formula the page converter wrote) run later as
+  * page code. Saved with next_step 0, which marks a page code continuation.
+  */
+ async scheduleCode(tenantId:string,userId:string,options:{
+  formula:string;seconds:number;scope:unknown;variables:unknown;sessionId?:unknown
+ }){
+  if(typeof options.formula!=='string'||!options.formula.trim()||options.formula.length>32768)
+   throw Error('Invalid WAIT continuation');
+  if(!Number.isInteger(options.seconds)||options.seconds<1||options.seconds>31536000)
+   throw Error('WAIT duration is outside the supported range');
+  const scope=safeSnapshot(options.scope),variables=safeSnapshot(options.variables);
+  // Converted now, so a continuation that cannot run is an error at the tap, not hours later.
+  compileActionNode(parseFormula(options.formula),typeof scope.rowObject==='string'?scope.rowObject:'','',null,
+   {carried:Object.keys(variables)});
+  return this.insert(tenantId,userId,options.formula,0,options.seconds,scope,variables,options.sessionId);
+ }
+ private async insert(tenantId:string,userId:string,formula:string,nextStep:number,seconds:number,
+  scope:Record<string,unknown>,variables:Record<string,unknown>,session:unknown){
+  const sessionId=typeof session==='string'&&session.length<=128?session:null;
   return this.db.transaction(async client=>{
    const {rows:actors}=await client.query(
     "SELECT 1 FROM md_users u JOIN md_tenants t ON t.id=u.tenant_id WHERE u.tenant_id=$1 AND u.id=$2 AND u.enabled=true AND t.status='ACTIVE'",
     [tenantId,userId]);
    if(!actors.length)throw Error('Scheduling user is no longer active');
-   const scheduledAt=new Date(Date.now()+options.seconds*1000);
+   const scheduledAt=new Date(Date.now()+seconds*1000);
    const id=await this.jobs.enqueue(tenantId,'scheduled.action',{
     actorUserId:userId,scheduledAt,maxAttempts:1
    },client);
@@ -126,7 +148,7 @@ export class ScheduledActionService {
     INSERT INTO md_scheduled_actions(tenant_id,job_id,scheduled_by,origin_session_id,
       action_formula,next_step,input_snapshot,result_snapshot,execute_at)
     VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9) RETURNING id
-   `,[tenantId,id,userId,sessionId,options.formula,options.nextStep,
+   `,[tenantId,id,userId,sessionId,formula,nextStep,
     JSON.stringify(scope),JSON.stringify(variables),scheduledAt]);
    await client.query(`INSERT INTO md_scheduled_action_history
       (tenant_id,scheduled_action_id,event_type,actor_user_id,detail_code)
@@ -228,11 +250,36 @@ export function registerScheduledActionWorker(worker:DurableJobWorker,db:SqlPers
   if(!rows.length)return false;
   return !!await service.load(job);
  };
+ const runFlow=async(tenantId:string,userId:string,flow:string)=>{
+  const {rows:active}=await db.query<{flow_type:string}>(`
+   SELECT flow_type FROM md_flow_definitions
+   WHERE tenant_id=$1 AND api_name=$2 AND active=true AND archived=false
+   ORDER BY version DESC LIMIT 1`,[tenantId,flow]);
+  if(active[0]?.flow_type!=='Autolaunched Flow')throw Error('Only Autolaunched Flows can resume in background');
+  await flows.execute(tenantId,flow,userId,{});
+ };
  worker.register('scheduled.action',async job=>{
   const row=await service.load(job);
   if(!row)throw Error('ScheduledAction unavailable');
   await service.start(row);
   const scope=safeSnapshot(row.input_snapshot),variables=safeSnapshot(row.result_snapshot);
+  if(row.next_step===0){
+   // Page code continuation (the steps after a WAIT, converted by the page converter).
+   try{
+    const actor={tenant_id:row.tenant_id,user_id:row.scheduled_by};
+    const result=await runPageCodeContinuation({db,records,rbac,namedCredentials:credentials,
+     pdf:(who,template,recordId)=>pdfService.create(who.tenant_id,who.user_id,String(template??''),String(recordId??'')),
+     flow:(who,name)=>runFlow(who.tenant_id,who.user_id,name)},actor,
+    {formula:row.action_formula,variables,sessionId:row.origin_session_id??'',scope});
+    if(!result.ok)throw Error(result.error??'failed');
+    await service.terminal(row,'Completed');
+   }catch{
+    await service.terminal(row,'Failed','ACTION_EXECUTION_FAILED');
+    throw Error('ScheduledAction execution failed');
+   }
+   return;
+  }
+  // Jobs scheduled before page code continuations (next_step >= 1): finished the old way, once.
   const steps=compileActionPlan(row.action_formula);
   try{
    for(let i=row.next_step;i<steps.length;i++){
@@ -266,12 +313,7 @@ export function registerScheduledActionWorker(worker:DurableJobWorker,db:SqlPers
      continue;
     }
     if(step.name==='FLOW'){
-     const {rows:active}=await db.query<{flow_type:string}>(`
-      SELECT flow_type FROM md_flow_definitions
-      WHERE tenant_id=$1 AND api_name=$2 AND active=true AND archived=false
-      ORDER BY version DESC LIMIT 1`,[row.tenant_id,step.object]);
-     if(active[0]?.flow_type!=='Autolaunched Flow')throw Error('Only Autolaunched Flows can resume in background');
-     await flows.execute(row.tenant_id,step.object,row.scheduled_by,{});
+     await runFlow(row.tenant_id,row.scheduled_by,step.object);
      await service.progress(row,i+1,variables,step.name);
      continue;
     }

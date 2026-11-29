@@ -1,7 +1,7 @@
 import {disabledWhen} from "../../shared/showWhen.js";
 import {convertedFormula,formulaConverter} from "../../shared/formulaCodeLookup.js";
 import {buildCollectionSource} from "../../shared/collectionSource.js";
-import {withRowTotals} from "../../shared/rowTotals.js";
+import {hasRowTotals} from "../../shared/rowTotals.js";
 import SmartCart from "../../smart_cart/SmartCart.jsx";
 import SmartNumpad from "../../smart_numpad/SmartNumpad.jsx";
 import SmartScheduleCalendar from "../../smart_calendar/SmartScheduleCalendar.jsx";
@@ -18,9 +18,12 @@ import {useTenantImageSource} from "../../shared/TenantImage.jsx";
 import SmartIdCardFields from "../../smart_id_card/SmartIdCardFields.jsx";
 import {getTenantBrand,subscribeTenantBrand} from "../../shared/TenantBrand.js";
 import {openKeypad,closeKeypad} from "./smartKeypadPopover.js";
+import {pageFormulaTruth} from "../../../../../server/src/expression-engine/FormulaParser.js";
 // Smart ID Card is a Card Grid whose cards carry up to ten metadata fields: it reuses
 // the same grid, records, selection, image, title, badge and events (no second engine).
 const isGridKind=kind=>kind==="smart_card_grid"||kind==="smart_id_card";
+// Stable ref callbacks (a new arrow per render would detach and re-attach on every render).
+const inertOn=node=>{if(node)node.inert=true;};
 // Default component footprint (component.json resize.defaultWidth/Height).
 // Unsized cards are derived from this, never from the resized frame.
 const gridCardFootprint={smart_card_grid:[600,350],smart_id_card:[720,420]};
@@ -1024,34 +1027,52 @@ export default function SmartRuntime(p){
   if(!run)return undefined;
   try{return {value:run(record||{})};}
   catch(error){
-   if(error&&error.notHeld===true)return {value:""};
+   // A total still loading: blank for display; Show when / Disable when see `loading`.
+   if(error&&error.notHeld===true)return {value:"",loading:true};
    return {value:"",error:error instanceof Error?error.message:"Formula failed"};
   }
  }:undefined;
- if(lookup&&converter)lookup.rowTotals=(v,rows,record)=>{
+ // SUM over the list's own rows (a cart summary): the converted function takes the rows
+ // (made at publish, or once per formula text): nothing is converted again per render.
+ if(lookup)lookup.rowTotals=(v,rows,record)=>{
+  if(!hasRowTotals(v))return undefined;
   try{
-   const run=withRowTotals(v,rows,node=>converter.compileNode(node));
-   return run?{value:run(record||{})}:undefined;
-  }catch(error){return {value:"",error:error instanceof Error?error.message:"Formula failed"};}
+   const run=(code?convertedFormula(code,v):null)??(compile?compile(v):null);
+   return run?{value:run(record||{},rows)}:undefined;
+  }catch(error){
+   if(error&&error.notHeld===true)return {value:"",loading:true};
+   return {value:"",error:error instanceof Error?error.message:"Formula failed"};
+  }
  };
  p={...p,__codeLookup:lookup};
  // Re-render when the tenant brand arrives so @ThisTenant.Company.Name / .Logo show without a reload.
  React.useSyncExternalStore(subscribeTenantBrand,getTenantBrand,getTenantBrand);
  const name=p.kind||"smart_text",record=recordOf(p),label=scopedExpression(p,"label",p.label||"",record);
  // Show when / Disable when (Data): formulas such as  @ThisPage.Total.Value = 0.
- // A formula that cannot run hides (Show when) or disables (Disable when): fail closed.
+ // One truth rule (pageFormulaTruth), the same as IF. A formula that cannot run hides
+ // (Show when) or disables (Disable when): fail closed. While a total is still loading,
+ // Disable when keeps the component disabled (a Pay button is never live on a total that
+ // is not there yet) and Show when keeps what it showed last (shown at first): no pop-in.
  const live=!p.builderPreview&&!p.designMode;
  const blankFormula=v=>v===undefined||v===null||(typeof v==="string"&&!v.trim());
- const formulaTrue=v=>!(v===false||v===0||v===null||v===undefined||String(v).trim()===""
-  ||String(v).toUpperCase()==="FALSE"||String(v)==="0"||v==="FORMULAERROR");
+ const ruleResult=(key,source)=>typeof source!=="string"?{value:source}
+  :fieldAllows(p,key,record)?expressionResult(source,record,p.pageState,p.objectApiName,p.formulaCollectionSources,
+   p.namedCollections,undefined,p.sessionId,p.readComponent,p.objects,p.__codeLookup,p.builderPreview===true):{value:""};
+ const shownBefore=React.useRef(true);
  const showWhen=p.visibleFormula;
- const hiddenNow=live&&!blankFormula(showWhen)
-  &&!formulaTrue(typeof showWhen==="string"?scopedExpression(p,"visibleFormula",showWhen,record):showWhen);
- const disableWhen=p.disabledFormula;
- const disabledByFormula=live&&!blankFormula(disableWhen)&&(()=>{
-  const result=typeof disableWhen==="string"?scopedExpression(p,"disabledFormula",disableWhen,record):disableWhen;
-  return result==="FORMULAERROR"||formulaTrue(result);
+ const hiddenNow=live&&!blankFormula(showWhen)&&(()=>{
+  const result=ruleResult("visibleFormula",showWhen);
+  if(result.loading)return !shownBefore.current;
+  const shown=!result.error&&pageFormulaTruth(result.value);
+  shownBefore.current=shown;
+  return !shown;
  })();
+ const disableWhen=p.disabledFormula;
+ // The page frame (RegisteredComponent) already worked it out: use that, never run it twice.
+ const disabledByFormula=live&&!blankFormula(disableWhen)&&(typeof p.__formulaDisabled==="boolean"?p.__formulaDisabled:(()=>{
+  const result=ruleResult("disabledFormula",disableWhen);
+  return Boolean(result.loading||result.error)||pageFormulaTruth(result.value);
+ })());
  const isDisabled=live&&(p.disabled===true||disabledByFormula);
  // Formulas elsewhere can read @ThisPage.<Name>.Disabled / .Visible / .Caption: the page is told
  // only when one of them changes, and only formulas naming this component redraw.
@@ -1358,7 +1379,7 @@ export default function SmartRuntime(p){
       onSelect={!legacyWrapper&&(selectable||!hasButton&&hasCustomButton&&actionable)?selectRecord:null}
       onButtonClick={actionable?selectRecord:null}
       onCustomButton={key=>fire(key,{record:r,recordId})}/>;
-    if(disabledWhen(p,r,"itemDisabledWhen"))return <div key={recordKey??i} ref={node=>{if(node)node.inert=true;}} aria-disabled="true" style={{opacity:0.5,pointerEvents:"none"}}>{card}</div>;
+    if(disabledWhen(p,r,"itemDisabledWhen"))return <div key={recordKey??i} ref={inertOn} aria-disabled="true" style={{opacity:0.5,pointerEvents:"none"}}>{card}</div>;
     return legacyWrapper
       ?<button key={r?.Id??r?.id??i} type="button" className="smart-grid-action"
         aria-label={"Select "+text(r?.Name??r?.name??r?.label??"product")}
@@ -1378,7 +1399,8 @@ export default function SmartRuntime(p){
   const pagination=p.recordPagination;
   const complete=!pagination||(pagination.offset===0&&pagination.total<=rows.length);
   return expression(formula,row,p.pageState,p.objectApiName,p.formulaCollectionSources,p.namedCollections,
-   complete&&rows.length<=200?rows:undefined,p.sessionId,p.readComponent,p.objects,p.__codeLookup,p.builderPreview===true);
+   // A SUM over the lines needs all of them: a partial page is a clear error, never a partial total.
+   complete?rows:{partial:true,loaded:rows.length,total:pagination?.total},p.sessionId,p.readComponent,p.objects,p.__codeLookup,p.builderPreview===true);
  }} resolveImage={(row)=>boundImage(p,row)}
     fieldAllowed={(key,row)=>fieldAllows(p,key,row)} fire={fire}/>;
  else if(name==="smart_calendar")content=<SmartScheduleCalendar p={p} fire={fire}

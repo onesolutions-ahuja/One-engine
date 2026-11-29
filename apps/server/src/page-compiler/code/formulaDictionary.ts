@@ -97,7 +97,7 @@ export const FORMULA_DICTIONARY:Readonly<Record<string,FormulaEntry>>=Object.fre
  COLLECTION:pure(2,20,'COLLECTION(name, item, ...)'),SUM:pure(1,1,'SUM(collection)'),
 
  /* ---------- Record aggregates: held rows in the browser, one SQL query on the server ---------- */
- COUNTIFS:aggregate('COUNTIFS(Object, Field, value, ...)',3),
+ COUNTIFS:{...aggregate('COUNTIFS(Object, Field, value, ...)',3),max:41},
  SUMIFS:aggregate('SUMIFS(Object, ValueField, Field, value, ...)',2),
  AVERAGEIFS:aggregate('AVERAGEIFS(Object, ValueField, Field, value, ...)',2),
  MINIFS:aggregate('MINIFS(Object, ValueField, Field, value, ...)',2),
@@ -131,6 +131,8 @@ export const FORMULA_DICTIONARY:Readonly<Record<string,FormulaEntry>>=Object.fre
  LOCATION:action(1,1,'LOCATION(AS(x)): device position'),
  CASHMOVE:action(4,5,'CASHMOVE("IN"|"OUT", Amount, Reason, TillSession, [AS(x)]): cash in/out of the till drawer'),
  CALLOUT:action(1,83,"CALLOUT('Connector.Operation', 'Field', value, ..., AS(x)): server; stops at once when the connector, credential or device is missing"),
+ LOOP:action(3,3,'LOOP(times, AS(i), step): run the step that many times (at most 500); i.Index is 1, 2, 3...'),
+ DEVICE:action(2,3,'DEVICE(type, command, [text]): DEVICE("Receipt Printer", "Print", text), DEVICE("Cash Drawer", "Open"); runs on this device after the save'),
  REPEAT:action(2,4,'REPEAT(step, until, [everySeconds], [maxTimes]): server; waits at most 55 seconds in all'),
  AS:action(1,1,'AS(name): name the result of GETRECORD/CREATERECORD/FOREACH')
 });

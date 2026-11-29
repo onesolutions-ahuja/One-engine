@@ -57,6 +57,8 @@ type Scope={
  aliasCode?:Map<string,string>;
  /** AS(x) name -> the Object its row is (GETRECORD, FOREACH, CREATERECORD), for field types. */
  aliasObjects?:Map<string,string>;
+ /** A display formula sums the list's rows: its function takes them as a third argument. */
+ rowsUsed?:boolean;
 };
 
 /* ---------------- field types: plain JavaScript where the type is known ---------------- */
@@ -124,12 +126,13 @@ function wanted(code:string,kind:ValueKind,want:Want,blankable:boolean):string{
  }
  return blankable?'('+code+' ?? "")':code;
 }
-const NUMBER_FUNCTIONS=new Set(['ROUND','ROUNDUP','ROUNDDOWN','ABS','MAX','MIN','VALUE','LEN','INT','MOD','CEILING','FLOOR',
- 'SUM','HOUR','MINUTE','SECOND','DAY','MONTH','YEAR','WEEKDAY','FIND','SQRT','POWER','EXP','LN','LOG','LOG10','TRUNC']);
-const DATE_FUNCTIONS=new Set(['TODAY','DATE','DATEVALUE']);
-const DATETIME_FUNCTIONS=new Set(['NOW','DATETIMEVALUE']);
+/** Kind hints: every name here is in the formula dictionary (pageCode.test.ts checks it). */
+export const NUMBER_FUNCTIONS:ReadonlySet<string>=new Set(['ROUND','ROUNDUP','ROUNDDOWN','ABS','MAX','MIN','VALUE','LEN','INT','MOD','CEILING','FLOOR',
+ 'SUM','HOUR','MINUTE','SECOND','DAY','MONTH','YEAR','WEEKDAY','FIND','DISTANCE']);
+export const DATE_FUNCTIONS:ReadonlySet<string>=new Set(['TODAY','DATE','DATEVALUE']);
+export const DATETIME_FUNCTIONS:ReadonlySet<string>=new Set(['NOW']);
 const isDate=(kind:ValueKind)=>kind==='date'||kind==='datetime';
-const BOOLEAN_FUNCTIONS=/^(IS[A-Z]+|CONTAINS|BEGINS|ENDS|STARTSWITH|ENDSWITH|INCLUDES)$/;
+const BOOLEAN_FUNCTIONS=/^(IS[A-Z]+|CONTAINS|BEGINS|INCLUDES|CONNECTED)$/;
 /** What an expression gives, when the converter can know it. */
 function kindOf(node:Expression,scope:Scope):ValueKind{
  switch(node.kind){
@@ -170,7 +173,8 @@ function kindOf(node:Expression,scope:Scope):ValueKind{
  }
 }
 /** A test (IF, AND, OR, NOT) as plain JavaScript: true/false values as they are; a Checkbox
- * field is `x === true`; anything else is true for true, 1 or "true" (formula truth). */
+ * field is `x === true`; anything else goes through O.t() (the page's one truth rule:
+ * FALSE, 0 and blank are false, any other value is true). */
 function condition(node:Expression,scope:Scope):string{
  if(node.kind==='reference'){
   const field=fieldOf(node.value,scope);
@@ -179,7 +183,7 @@ function condition(node:Expression,scope:Scope):string{
   const code=expression(node,scope);
   return isBooleanCode(code)||node.kind==='literal'?code:asBoolean('('+code+' === true)');
  }
- return asBoolean('[true, 1, "true"].includes('+expression(node,scope)+')');
+ return asBoolean('O.t('+expression(node,scope)+')');
 }
 
 
@@ -469,8 +473,9 @@ export function expression(node:Expression,scope:Scope,want:Want='value'):string
    if(node.operator==='OR')return asBoolean('('+condition(node.left,scope)+' || '+condition(node.right,scope)+')');
    if(node.operator==='&'){
     const left=expression(node.left,scope),right=expression(node.right,scope);
+    // Each side as text: blank -> "", TRUE/FALSE as TEXT() writes them (never "null" or "false").
     const textual=(n:Expression,code:string)=>asText(n,code)===code||kindOf(n,scope)==='text';
-    return '('+(textual(node.left,left)||textual(node.right,right)?left:'String('+left+')')+' + '+right+')';
+    return '('+(textual(node.left,left)?left:'O.s('+left+')')+' + '+(textual(node.right,right)?right:'O.s('+right+')')+')';
    }
    const kl=kindOf(node.left,scope),kr=kindOf(node.right,scope);
    // "*cola*" matching applies only to = / <> on a record field.
@@ -492,9 +497,10 @@ export function expression(node:Expression,scope:Scope,want:Want='value'):string
      return 'F.ADDDAYS($, '+expression(node.left,scope)+', '+(node.operator==='-'?'-'+days:days)+')';
     }
     if(COMPARISONS.has(node.operator)){
+     // A date-time against a day: its day in the business time zone (as DAY() and TODAY() see it).
      const day=(n:Expression,k:ValueKind,other:ValueKind)=>{
       const code=expression(n,scope);
-      return k==='datetime'&&other==='date'?'String('+code+').slice(0, 10)':code;
+      return k==='datetime'&&other==='date'?'O.day('+code+', $.timeZone())':code;
      };
      const op=node.operator==='='||node.operator==='=='?'===':node.operator==='<>'||node.operator==='!='?'!==':node.operator;
      return asBoolean('('+day(node.left,kl,kr)+' '+op+' '+day(node.right,kr,kl)+')');
@@ -505,8 +511,11 @@ export function expression(node:Expression,scope:Scope,want:Want='value'):string
     const op=node.operator==='='||node.operator==='=='?' === ':' !== ';
     const filled=(n:Expression)=>plainValue(n)&&!(n.kind==='literal'&&n.value==='');
     // Against a plain value (a number, true/false, text that is not a date, no * ? ~): as it is.
-    if(filled(node.right))return asBoolean('('+expression(node.left,scope,'raw')+op+expression(node.right,scope)+')');
-    if(filled(node.left))return asBoolean('('+expression(node.left,scope)+op+expression(node.right,scope,'raw')+')');
+    // A number field against a number: blank counts as 0, the same as in < > and maths.
+    const side=(n:Expression,other:Expression,k:ValueKind):Want=>
+     k==='number'&&other.kind==='literal'&&typeof other.value==='number'?'number':'raw';
+    if(filled(node.right))return asBoolean('('+expression(node.left,scope,side(node.left,node.right,kl))+op+expression(node.right,scope)+')');
+    if(filled(node.left))return asBoolean('('+expression(node.left,scope)+op+expression(node.right,scope,side(node.right,node.left,kr))+')');
     const w:Want=kl==='number'&&kr==='number'?'number':'value';
     return asBoolean('('+expression(node.left,scope,w)+op+expression(node.right,scope,w)+')');
    }
@@ -515,13 +524,17 @@ export function expression(node:Expression,scope:Scope,want:Want='value'):string
     const w:Want=kl==='number'||kr==='number'?'number':'value';
     return asBoolean('('+expression(node.left,scope,w)+' '+node.operator+' '+expression(node.right,scope,w)+')');
    }
-   const ops:Record<string,string>={'+':'+','-':'-','*':'*','/':'/','%':'%','^':'**'};
+   // Division by zero is the #DIV/0! error, never Infinity.
+   if(node.operator==='/')
+    return 'O.div('+expression(node.left,scope,'number')+', '+expression(node.right,scope,'number')+')';
+   const ops:Record<string,string>={'+':'+','-':'-','*':'*','%':'%','^':'**'};
    if(ops[node.operator])
     return '('+expression(node.left,scope,'number')+' '+ops[node.operator]+' '+expression(node.right,scope,'number')+')';
    return helper();
   }
   case 'call':{
    const entry=formulaEntry(node.name);
+   if(!entry&&node.name==='TABLE')return fail('TABLE(...) is a list\'s data source (the Data source of a Table, Selector, Tabs or Card Grid), not a value; for a total use SUMIFS or COUNTIFS');
    if(!entry)return fail(node.name+' is not in the formula dictionary');
    const plain=plainCall(node,scope,want);
    if(plain!==null){scope.functions.add(node.name);return plain;}
@@ -538,10 +551,24 @@ export function expression(node:Expression,scope:Scope,want:Want='value'):string
   }
  }
 }
+/** A part that reads the list's row (@CartLine.Price): not a page value, not a nested SUM.
+ * The same rule the list uses to decide a formula sums its rows (shared/rowTotals.js). */
+export function readsListRow(node:Expression):boolean{
+ if(node.kind==='reference')return !/^This(?:Page|Tenant)\./.test(node.value)&&node.value.includes('.');
+ if(node.kind==='unary')return readsListRow(node.value);
+ if(node.kind==='binary')return readsListRow(node.left)||readsListRow(node.right);
+ return node.kind==='call'&&node.name!=='SUM'&&node.args.some(readsListRow);
+}
 /** IF / AND / OR / NOT / ISBLANK / BLANKVALUE as plain JavaScript (null when not one of them). */
 function plainCall(node:Extract<Expression,{kind:'call'}>,scope:Scope,want:Want):string|null{
  const args=node.args;
  switch(node.name){
+  case 'SUM':
+   // SUM(@CartLine.Price * @CartLine.Quantity) in a list: the list's own rows, summed by plain
+   // code at publish (`rows` is the list's rows): nothing is converted while the page runs.
+   if(args.length!==1||scope.row!=='row'||!readsListRow(args[0]))return null;
+   scope.rowsUsed=true;
+   return 'O.sumRows(rows, (row) => '+expression(args[0],scope)+')';
   case 'IF':
    if(args.length<2||args.length>3)return null;
    return '('+condition(args[0],scope)+' ? '+expression(args[1],scope,want)+' : '
@@ -550,6 +577,8 @@ function plainCall(node:Extract<Expression,{kind:'call'}>,scope:Scope,want:Want)
    if(!args.length)return null;
    return asBoolean('('+args.map(arg=>condition(arg,scope)).join(node.name==='AND'?' && ':' || ')+')');
   case 'NOT':return args.length===1?asBoolean('(!'+condition(args[0],scope)+')'):null;
+  // ISNULL reads the value as it is (a blank field is null, not "").
+  case 'ISNULL':return args.length===1?asBoolean('('+expression(args[0],scope,'raw')+' == null)'):null;
   case 'MAX':case 'MIN':
    // Numbers only: Math.max / Math.min (blank numbers count as 0).
    if(!args.length||args.some(arg=>kindOf(arg,scope)!=='number'))return null;
@@ -602,12 +631,36 @@ export function compileDisplayFormula(source:string,rowObject=''):CompiledFormul
 export function compileDisplayNode(node:Expression,rowObject=''):CompiledFormulaCode{
  const scope:Scope={rowObject,row:'row',aliases:new Set(),async:false,functions:new Set(),references:new Set(),sets:[],reads:new Set()};
  const body=expression(node,scope);
- return {js:'(row, $) => '+body,functions:[...scope.functions],references:[...scope.references],
+ return {js:(scope.rowsUsed?'(row, $, rows) => ':'(row, $) => ')+body,functions:[...scope.functions],references:[...scope.references],
   sets:scope.sets,reads:[...scope.reads]};
 }
 
 /* ======================= Action formulas ======================= */
+/** Steps that can run after a WAIT (on the server, with no screen). */
+const WAIT_CONTINUATION_STEPS:ReadonlySet<string>=new Set(['WAIT','FLOW','CREATEPDF']);
+/** A parsed formula written back as formula text (the steps after a WAIT are saved as text). */
+export function formulaSource(node:Expression):string{
+ switch(node.kind){
+  case 'literal':{
+   const value=node.value;
+   if(value===null||value===undefined)return 'NULL';
+   if(typeof value==='boolean')return value?'TRUE':'FALSE';
+   if(typeof value==='number'){
+    const text=String(value);
+    if(!/^\d+(?:\.\d+)?$/.test(text))return fail('The number '+text+' cannot be saved after WAIT');
+    return text;
+   }
+   return '"'+String(value).replace(/\\/g,'\\\\').replace(/"/g,'""')+'"';
+  }
+  case 'reference':return '@'+node.value;
+  case 'unary':return node.operator==='NOT'?'NOT('+formulaSource(node.value)+')':'('+node.operator+formulaSource(node.value)+')';
+  case 'binary':return '('+formulaSource(node.left)+' '+node.operator+' '+formulaSource(node.right)+')';
+  case 'call':return node.name+'('+node.args.map(formulaSource).join(', ')+')';
+ }
+}
 type ActionScope=Scope&{writes:Set<string>;ui:Set<string>;data:boolean;loop:boolean;aliasesMutable:Set<string>;
+ /** The steps after the current one, innermost ACTIONS first (a WAIT continues with them). */
+ after?:Expression[][];
  /** CONFIRMSCREEN/INFOSCREEN inside the action: their Yes/No/OK steps run as separate actions. */
  boxes:MessageBox[]};
 /** A message box inside an action. Its answer steps run after the tap, as action
@@ -665,11 +718,23 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
  const args=[...node.args];
  const value=(arg:Expression)=>expression(arg,scope);
  switch(node.name){
-  case 'ACTIONS':
+  case 'ACTIONS':{
    // A box's Yes/No/OK steps run after the tap: steps written after it would run first.
    if(args.slice(0,-1).some(hasAnsweredBox))
     fail('Put the steps that should wait for the answer inside the box (its Yes/No/OK actions), or move the box to the end');
-   return args.flatMap(arg=>stepCode(arg,scope));
+   // The steps after each step (innermost ACTIONS first): what a WAIT continues with.
+   const before=scope.after??[];
+   const lines:string[]=[];
+   try{
+    for(const [index,arg] of args.entries()){
+     scope.after=[args.slice(index+1),...before];
+     lines.push(...stepCode(arg,scope));
+     // WAIT ends this run: the steps after it are its continuation (run later), not code here.
+     if(lines.at(-1)==='return;')break;
+    }
+   }finally{scope.after=before;}
+   return lines;
+  }
   // Values belong to components, as in VB: `@ThisPage.CashBox.Value = …` replaces STATE.
   case 'STATE':
    return fail('STATE is no longer used. Give the value to a component instead, e.g. @ThisPage.CashBox.Value = '
@@ -734,6 +799,21 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    if(batched)return batched;
    return ['for (const item of await $.list('+q(object)+', '+criteria+')) {',
     '  v['+q(alias)+'] = item;',...indent(stepCode(body,inner)),'}'];
+  }
+  // LOOP(times, AS(i), step): a plain for loop; i.Index is 1, 2, 3...
+  case 'LOOP':{
+   if(scope.loop)return fail('LOOP cannot be nested inside FOREACH, LOOP or REPEAT');
+   const alias=takeAlias(args[1],scope,'LOOP needs AS(item) after the number of times');
+   scope.aliasObjects?.delete(alias);
+   const inner:ActionScope={...scope,loop:true};
+   const body=stepCode(args[2],inner);
+   return ['for (let index = 1, most = O.times('+value(args[0])+'); index <= most; index++) {',
+    '  v['+q(alias)+'] = {Index: index};',...indent(body),'}'];
+  }
+  // DEVICE(type, command, [text]): the default Named Device of that type, on this device after the save.
+  case 'DEVICE':{
+   scope.ui.add('DEVICE');
+   return ['await $.ui("DEVICE", '+args.map(value).join(', ')+');'];
   }
   case 'SCREEN':{
    const page=literalName(args[0],'SCREEN page');
@@ -808,11 +888,21 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
   // WAIT: the steps after it are saved as a scheduled action (durable server job) in the
   // same transaction, and run later; this run stops here.
   case 'WAIT':{
-   if(scope.loop)return fail('WAIT cannot run inside FOREACH');
+   if(scope.loop)return fail('WAIT cannot run inside FOREACH, LOOP or REPEAT');
    if(args.length!==2)return fail('WAIT needs minutes and seconds');
    scope.data=true;scope.ui.add('WAIT');
-   const ordinal=(scope as {waits?:number}).waits??0;(scope as {waits?:number}).waits=ordinal+1;
-   return ['await $.service("WAIT", ['+args.map(value).join(', ')+', '+ordinal+', '+q((scope as {source?:string}).source??'')+'], v);','return;'];
+   // The steps after WAIT are page code too: their formula is saved with the scheduled job
+   // and converted by this same converter when it runs (never another engine).
+   const rest=(scope.after??[]).flat();
+   let later='';
+   if(rest.length){
+    later=formulaSource({kind:'call',name:'ACTIONS',args:rest});
+    const code=compileActionNode(parseFormula(later),scope.rowObject,'',null,{carried:[...scope.aliases]});
+    const screenOnly=code.ui.find(step=>!WAIT_CONTINUATION_STEPS.has(step));
+    if(screenOnly||code.boxes.length)fail((screenOnly??'INFOSCREEN')
+     +' must run before WAIT: the steps after WAIT run later on the server, with no screen');
+   }
+   return ['await $.service("WAIT", ['+args.map(value).join(', ')+', '+q(later)+'], v);','return;'];
   }
   // Device steps: the server asks the browser (GPS, PDF drawn from the print template)
   // and runs the action again with the answer; nothing is saved until every step is done.
@@ -903,7 +993,7 @@ export function compileActionFormula(source:string,rowObject=''):CompiledActionC
  return compileActionNode(root,rowObject,source,assignment);
 }
 /** Names generated code itself uses: an AS(...) name like these stays in the v map. */
-const TAKEN=new Set(['$','F','O','v','row','rows','item','given','value','result','Object','Math','Date','String','Number','JSON','Array','Promise','Boolean','Symbol','Error']);
+const TAKEN=new Set(['$','F','O','v','row','rows','item','given','value','result','index','most','tries','Object','Math','Date','String','Number','JSON','Array','Promise','Boolean','Symbol','Error']);
 /** AS(name) results as plain local variables (`let sc;` … `sc = await $.getRecord(…)`), as a
  * person writes them. An action that WAITs keeps them in the v map (the wait resumes it). */
 function localAliases(lines:string[],aliases:ReadonlySet<string>):string[]{
@@ -914,10 +1004,13 @@ function localAliases(lines:string[],aliases:ReadonlySet<string>):string[]{
  const out=lines.map(line=>used.reduce((text,name)=>text.split('v['+q(name)+']').join(name),line));
  return ['let '+used.join(', ')+';',...out];
 }
-/** An already parsed action (also a message box's Yes/No/OK steps) -> one async function. */
+/** An already parsed action (also a message box's Yes/No/OK steps) -> one async function.
+ * `carried`: AS(x) names an earlier part of the action made (the steps after a WAIT): the
+ * function starts with them ($.carried()). */
 export function compileActionNode(root:Expression,rowObject='',source='',
- assignment:ReturnType<typeof parseActionFormulaAssignment>=null):CompiledActionCode{
- const aliases=new Set<string>();
+ assignment:ReturnType<typeof parseActionFormulaAssignment>=null,options:{carried?:readonly string[]}={}):CompiledActionCode{
+ const carried=(options.carried??[]).filter(alias=>name.test(alias)&&!reserved.has(alias));
+ const aliases=new Set<string>(carried);
  const scope:ActionScope={rowObject,row:'$.row',aliases,aliasesMutable:aliases,async:true,functions:new Set(),
   references:new Set(),sets:[],reads:new Set(),writes:new Set(),ui:new Set(),data:false,loop:false,aliasSets:new Map(),aliasObjects:new Map(),boxes:[]};
  (scope as {source?:string}).source=source;
@@ -928,9 +1021,11 @@ export function compileActionNode(root:Expression,rowObject='',source='',
   node.args.forEach(collect);
  };
  collect(root);
- const lines=localAliases(assignment?assignmentCode(assignment,scope):stepCode(root,scope),aliases);
- const usesMap=lines.some(line=>/(^|[^A-Za-z0-9_$.])v\[/.test(line));
- return {js:'async ($) => {\n'+(usesMap?'  const v = Object.create(null);\n':'')+indent(lines).join('\n')+(lines.length?'\n':'')+'}',
+ const body=assignment?assignmentCode(assignment,scope):stepCode(root,scope);
+ const lines=carried.length?body:localAliases(body,aliases);
+ const usesMap=carried.length>0||lines.some(line=>/(^|[^A-Za-z0-9_$.])v\[/.test(line));
+ const start=carried.length?'  const v = Object.assign(Object.create(null), $.carried());\n':usesMap?'  const v = Object.create(null);\n':'';
+ return {js:'async ($) => {\n'+start+indent(lines).join('\n')+(lines.length?'\n':'')+'}',
   reads:[...scope.reads],writes:[...scope.writes],ui:[...scope.ui],data:scope.data,sets:scope.sets,
   functions:[...scope.functions],references:[...scope.references],boxes:scope.boxes};
 }

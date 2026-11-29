@@ -22,7 +22,7 @@ import {USER_FIELDS,type PageReference} from '../../../../../server/src/expressi
 import {optimisticIdPrefix} from '../PageRuntime/optimisticIds';
 import {startTap} from './pageTimings';
 import {noteOwnBatch} from './liveChanges';
-import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,sessionValue,tenantValue,permissionValue} from './formulaText';
+import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,permissionValue} from './formulaText';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
 import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,openerMirrorKey,subscribeDeviceTill,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 
@@ -162,6 +162,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  const listeners=new Set<()=>void>();
  let version=0;
  const changed=()=>{version++;listeners.forEach(listener=>listener());};
+ // A formula text that was not converted at publish redraws once the converter has loaded.
+ onFormulaCompilerReady(changed);
  const byKey=new Map(code.recordSets.map(set=>[set.key,set]));
  /** Objects whose shown rows have record sets held for them (option groups of shown products). */
  const shownObjects=[...new Set(code.recordSets.map(set=>set.parent?.key??'').filter(key=>key.startsWith(SHOWN_ROWS))
@@ -205,7 +207,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   if(any)changed();
  },15_000);
  const askAggregates=async()=>{
-  const items=[...asked.entries()].slice(0,100);
+  // One request for the whole batch: the server turns it into a few statements.
+  const items=[...asked.entries()].slice(0,500);
   if(!items.length)return;
   try{
    const answer=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,
@@ -236,12 +239,17 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    return;
   }
   // Only the totals over these Objects (a live change), else all of them.
-  const keys=[...aggregates.keys()].filter(key=>!objects||objects.has(String(JSON.parse(key)[1]).toLowerCase())).slice(0,100);
+  // All of them (in batches of 500), not just the first 100.
+  const keys=[...aggregates.keys()].filter(key=>!objects||objects.has(String(JSON.parse(key)[1]).toLowerCase()));
   if(!keys.length)return;
   refreshingTotals=true;
   try{
    const items=keys.map(key=>{const [kind,object,field,criteria]=JSON.parse(key) as [string,string,string,Criteria];return {kind,object,field,criteria};});
-   const answer=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,request:requestFor({},''),items});
+   const answer:{values:unknown[]}={values:[]};
+   for(let start=0;start<items.length;start+=500){
+    const part=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,request:requestFor({},''),items:items.slice(start,start+500)});
+    answer.values.push(...(part.values??[]));
+   }
    let any=false;
    keys.forEach((key,index)=>{
     const value=totalValue(items[index].kind,items[index].object,answer.values?.[index]);
@@ -261,11 +269,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   }
  };
  /** A save of these Objects: their server totals are read again. */
+ /** A save of these Objects: their totals are read again, and the old values stay on screen
+  * until the new ones arrive (they used to go blank after every save). */
  const forgetAggregates=(objects:Iterable<string>)=>{
-  const names=new Set(objects);
-  let any=false;
-  for(const key of [...aggregates.keys()])if(names.has(JSON.parse(key)[1])){aggregates.delete(key);any=true;}
-  if(any)changed();
+  const names=new Set([...objects].map(name=>name.toLowerCase()));
+  if(!names.size||![...aggregates.keys()].some(key=>names.has(String(JSON.parse(key)[1]).toLowerCase())))return;
+  void refreshTotals(names);
  };
 
  /** One `$` for display formulas and taps. `overlay`: simulated writes of a tap. */

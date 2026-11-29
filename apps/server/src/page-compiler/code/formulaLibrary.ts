@@ -149,9 +149,16 @@ export function fieldValue(row:Readonly<Record<string,unknown>>|null|undefined,f
  return undefined;
 }
 /** Numeric aggregate over rows: SUMIFS, AVERAGEIFS, MINIFS, MAXIFS, COUNTIFS. */
-export function aggregateRows(kind:string,rows:ReadonlyArray<Readonly<Record<string,unknown>>>,valueField:string):number{
+export function aggregateRows(kind:string,rows:ReadonlyArray<Readonly<Record<string,unknown>>>,valueField:string):number|string{
  if(kind==='COUNTIFS')return rows.length;
- const values=rows.map(row=>fieldValue(row,valueField)).filter(value=>!isBlank(value)).map(num);
+ const raw=rows.map(row=>fieldValue(row,valueField)).filter(value=>!isBlank(value));
+ // MINIFS/MAXIFS of dates: the earliest/latest date itself (same answer as the database).
+ if((kind==='MINIFS'||kind==='MAXIFS')&&raw.length&&raw.every(value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}/.test(value))){
+  const sorted=(raw as string[]).map(value=>({value,at:Date.parse(value.length===10?value+'T00:00:00Z':value)})).sort((a,b)=>a.at-b.at);
+  const pick=kind==='MINIFS'?sorted[0]!:sorted.at(-1)!;
+  return pick.value.length===10?pick.value:new Date(pick.at).toISOString();
+ }
+ const values=raw.map(num);
  if(kind==='SUMIFS')return finite(values.reduce((sum,value)=>sum+value,0));
  if(!values.length)return 0;
  if(kind==='AVERAGEIFS')return finite(values.reduce((sum,value)=>sum+value,0)/values.length);

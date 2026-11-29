@@ -249,11 +249,8 @@ export function recordScope(type:string,properties:Readonly<Record<string,unknow
 }
 /** True when a record filter picks rows by the device this screen mirrors
  * (@ThisPage.Device.MirrorKey). A till's own cart (@ThisPage.Device.Key) keeps its session scope. */
-export function filtersByDevice(filters:unknown):boolean{
- if(filters===undefined||filters===null)return false;
- const text=typeof filters==='string'?filters:JSON.stringify(filters);
- return /@ThisPage\.Device\.MirrorKey\b/i.test(text);
-}
+import {filtersByDevice} from './runtimeHelpers.js';
+export {filtersByDevice};
 export function usesCollections(properties:Readonly<Record<string,unknown>>,formulas:readonly CompiledFormula[]):boolean{
  return Boolean(typeof properties.collectionFormula==='string'&&properties.collectionFormula.trim()
   ||formulas.some(f=>f.functions.includes('COLLECTION')||f.functions.includes('TABLE')||f.functions.includes('SUM'))
@@ -305,6 +302,8 @@ export type CompileOptions={
 };
 /** The Objects a page was compiled with: the page code uses their field types (plain JavaScript). */
 export const COMPILED_OBJECTS=new WeakMap<CompiledPage,readonly CompilerObject[]>();
+/** The saved page each compiled page came from (its component properties, for publish-time conversion). */
+export const COMPILED_SOURCE=new WeakMap<CompiledPage,CompilerPage>();
 export function compilePage(page:CompilerPage,objects:readonly CompilerObject[],options:CompileOptions={}):CompiledPage{
  const diagnostics:CompiledPage['diagnostics']=[];
  const aggregateFound=new Map<string,{node:Expression;uses:number}>();
@@ -414,6 +413,7 @@ export function compilePage(page:CompilerPage,objects:readonly CompilerObject[],
    dataSources:dataSources.length,
    componentsWithData:dataSources.reduce((n,source)=>n+source.components.length,0)}};
  COMPILED_OBJECTS.set(compiledPage,objects);
+ COMPILED_SOURCE.set(compiledPage,page);
  return compiledPage;
 }
 

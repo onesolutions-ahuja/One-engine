@@ -1,5 +1,4 @@
 import './messageScreen';
-import {parseScreenAction} from '../../../../../server/src/expression-engine/ActionFormulas.js';
 import {resolvePageActionRoute,type PageActionRoutingContext,type PageActionRoute} from './pageActionRouting';
 import {appRoutePath} from '../../workspace/Navigation/appRouting';
 import {tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
@@ -12,10 +11,20 @@ export type PopupScreen={page:string;sessionId:string;recordId:string;instance:s
  * @ThisPage.Cart2.recordId) is evaluated by the caller's resolveRecord with the
  * page's own formula context; the popup reads it as @ThisPage.Input.recordId. The
  * popup shares the session (@ThisPage.Session.Id) and gets its own page values. */
-export function openFormulaScreen(source:string,context:PageActionRoutingContext,
+/** Where a SCREEN goes, as the published page code gives it (already converted, nothing to read). */
+export type ScreenTarget={page:string;mode:string;modeGiven?:boolean;record?:string;multiPage?:string;tab?:number;seconds?:number};
+/** SCREEN text (record pages, older screens): read it, then open it. The reader is loaded only
+ * here: a published page's SCREEN steps come converted (openScreen), with nothing to read. */
+export async function openFormulaScreen(source:string,context:PageActionRoutingContext,
  onNavigate:(route:PageActionRoute)=>void,parentKey:string,sessionId:string,recordId:string,
  resolveRecord?:(formula:string)=>unknown){
- const parsed=parseScreenAction(source);
+ const {parseScreenAction}=await import('../../../../../server/src/expression-engine/ActionFormulas.js');
+ return openScreen(parseScreenAction(source),context,onNavigate,parentKey,sessionId,recordId,resolveRecord);
+}
+/** Open a page: popup, this window, a new window, the second screen, or a MultiPage tab. */
+export function openScreen(parsed:ScreenTarget,context:PageActionRoutingContext,
+ onNavigate:(route:PageActionRoute)=>void,parentKey:string,sessionId:string,recordId:string,
+ resolveRecord?:(formula:string)=>unknown){
  const {mode,record}=parsed;
  // Page API names are lowercase; formulas may keep the label's casing.
  const page=context.pages.find(item=>item.apiName===parsed.page)?.apiName

@@ -110,11 +110,33 @@ export default function SmartTable({p,records,expression,fieldAllowed,fire}){
  const showColumn=showMatch?columns.find(col=>col.key===showMatch[1]):null;
  const allowedValues=showMatch?new Set(showMatch[2].split("|").map(v=>v.trim().toLowerCase())):null;
  const visibleRows=showColumn&&!preview?rows.filter(row=>allowedValues.has(value(row,showColumn).trim().toLowerCase())):rows;
- // Sort (optional): "InStock asc" orders the loaded rows by that column's shown value
- // (numbers as numbers). Works for formula columns, which the server cannot sort by.
- const [sortKey,sortDir]=plain(p.tableSort).trim().split(/\s+/);
+ // Sort: a click on a column header (asc, then desc), else Sort (optional) "InStock asc".
+ // A STORED field sorts on the server (the list is read again in that order, over every row);
+ // a formula column orders the loaded rows by its shown value (numbers as numbers).
+ const [headerSort,setHeaderSort]=React.useState(null);
+ const [savedKey,savedDir]=plain(p.tableSort).trim().split(/\s+/);
+ const sortKey=headerSort?.key??savedKey,sortDir=headerSort?.dir??savedDir;
  const sortColumn=sortKey?columns.find(col=>col.key===sortKey):null;
- const sortedRows=sortColumn&&!preview?[...visibleRows].map(row=>({row,shown:value(row,sortColumn)}))
+ const storedField=column=>{
+  if(!column||column.override)return false;
+  const field=fields.find(item=>item.apiName===column.key);
+  return Boolean(field)&&!/^formula/i.test(String(field.dataType??""));
+ };
+ const serverSort=Boolean(sortColumn)&&!preview&&!p.dataCollection&&typeof p.setListView==="function"&&storedField(sortColumn);
+ const setListView=React.useRef(p.setListView);
+ setListView.current=p.setListView;
+ const serverSortKey=serverSort?sortColumn.key+" "+(sortDir==="desc"?"desc":"asc"):"";
+ React.useEffect(()=>{
+  if(typeof setListView.current!=="function"||preview||p.dataCollection)return;
+  const [field,direction]=serverSortKey.split(" ");
+  void Promise.resolve(setListView.current(field?{sortField:field,sortDirection:direction}:{})).catch(()=>{});
+ },[serverSortKey]);
+ const clientSort=Boolean(sortColumn)&&!serverSort;
+ const sortBy=column=>{
+  if(preview||p.builderPreview)return;
+  setHeaderSort(sortKey===column.key?{key:column.key,dir:sortDir==="desc"?"asc":"desc"}:{key:column.key,dir:"asc"});
+ };
+ const sortedRows=clientSort&&!preview?[...visibleRows].map(row=>({row,shown:value(row,sortColumn)}))
   .sort((a,b)=>{
    // UK dates (DD/MM/YYYY HH:mm or DD/MM HH:mm) sort by date, not as text.
    const when=text=>{const m=/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?:\s+(\d{1,2}):(\d{2}))?$/.exec(text.trim());
@@ -155,8 +177,8 @@ export default function SmartTable({p,records,expression,fieldAllowed,fire}){
  const total=showColumn&&!partial?visibleRows.length:all;
  const shown=showColumn?visibleRows.length:realRows.length;
  const footerText=showColumn&&partial
-  ?shown+" matching in the first "+realRows.length+" of "+all+" records"+(sortColumn?", sorted among them":"")
-  :sortColumn&&partial?realRows.length+" of "+all+" records, sorted among the "+realRows.length+" loaded"
+  ?shown+" matching in the first "+realRows.length+" of "+all+" records"+(clientSort?", sorted among them":"")
+  :clientSort&&partial?realRows.length+" of "+all+" records, sorted among the "+realRows.length+" loaded"
   :total>shown?shown+" of "+total+" records":total===1?"1 record":total+" records";
  const footerStyle={
   backgroundColor:colour(p.footerBackgroundColor??p.summaryBackgroundColor,ios?"#f9f9fb":"#f5f7fa"),
@@ -195,7 +217,9 @@ export default function SmartTable({p,records,expression,fieldAllowed,fire}){
       {columns.map(col=><th scope="col" key={col.key}
       data-md-bind={p.builderPreview&&(listed||col.index>0&&col.index<5)?"column"+(col.index+1)+"Source":undefined}
       data-md-bind-titles={p.builderPreview?(col.label+" column value"):undefined}
-      style={col.align?{...headingStyle,textAlign:col.align}:headingStyle}>{col.label}</th>)}
+      aria-sort={sortColumn?.key===col.key?(sortDir==="desc"?"descending":"ascending"):undefined}
+      style={{...(col.align?{...headingStyle,textAlign:col.align}:headingStyle),...(preview||p.builderPreview?{}:{cursor:"pointer"})}}
+      onClick={()=>sortBy(col)}>{col.label}{sortColumn?.key===col.key&&<span aria-hidden="true">{sortDir==="desc"?" ▼":" ▲"}</span>}</th>)}
       {endActions.length>0&&<th scope="col" style={headingStyle}><span className="smart-table-sr">Actions</span></th>}
     </tr></thead>
     <tbody>{sortedRows.map((row,index)=>{

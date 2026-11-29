@@ -152,7 +152,14 @@ function kindOf(node:Expression,scope:Scope):ValueKind{
   }
   case 'call':{
    const entry=formulaEntry(node.name);
-   if(entry?.kind==='aggregate')return 'number';
+   if(entry?.kind==='aggregate'){
+    // MINIFS/MAXIFS of a Date (or Date/Time) field give that date, not a number.
+    if((node.name==='MINIFS'||node.name==='MAXIFS')&&node.args[0]?.kind==='reference'&&node.args[1]?.kind==='reference'){
+     const kind=fieldKind(node.args[0].value,node.args[1].value);
+     if(isDate(kind))return kind;
+    }
+    return 'number';
+   }
    if(TEXT_FUNCTIONS.has(node.name))return 'text';
    if(NUMBER_FUNCTIONS.has(node.name))return 'number';
    if(DATE_FUNCTIONS.has(node.name))return 'date';

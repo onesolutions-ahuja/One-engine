@@ -38,7 +38,9 @@ export type RecordSetCriterion={field:string;js:string};
 /** Rows the page loads once so taps and totals need no server trip: every row
  * of `object` matching these page-known criteria, and (with `parent`) whose
  * `parent.field` is the Id of a row in the parent set (Cart lines of the open cart). */
-export type RecordSetNeed={key:string;object:string;criteria:RecordSetCriterion[];parent?:{key:string;field:string}};
+export type RecordSetNeed={key:string;object:string;criteria:RecordSetCriterion[];parent?:{key:string;field:string};
+ /** The fields the page code can read from these rows (only these are sent). */
+ fields?:string[]};
 
 type Scope={
  /** Object of the row a display formula is drawn for (@Product.Name in a Card Grid). */

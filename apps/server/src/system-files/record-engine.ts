@@ -99,7 +99,11 @@ const contextValue=(source:object|null|undefined,key:string):unknown=>{
 type FormulaBatch={shared?:Promise<{rows:unknown[];tenants:Array<{id:string;name:string}>;
   currencyRates:Record<string,number>;actor:{id:string;email:string;display_name:string;time_zone:string;locale:string;
   user_currency_iso_code:string|null;profile_id:string|null;profile_name:string|null;profile_api:string|null};
-  fields:Record<string,boolean>;permissions:Record<string,boolean>}>;visible:Map<string,boolean>};
+  fields:Record<string,boolean>;permissions:Record<string,boolean>}>;visible:Map<string,boolean>;
+  /** The records of one list read: a related field a formula needs is read for ALL of them at once. */
+  records?:ReadonlyArray<Record<string,unknown>>;
+  /** Related values read for the list: "Object.Field" -> record Id -> value. */
+  cross?:Map<string,Promise<Map<string,unknown>>>};
 export class RecordEngine {
   private recordTrigger?:RecordTriggerHandler;
   private get declarativeRules(){return new DeclarativeRules(this.rbac);}
@@ -440,7 +444,7 @@ export class RecordEngine {
       const relationship=definitions.find(field=>field.data_type==='reference'
         &&field.related_object===targetObject);
       const recordId=relationship?record[relationship.api_name]:undefined;
-      if(!relationship||typeof recordId!=='string'
+      if(!relationship||typeof recordId!=='string'||!uuid.test(recordId)
         ||!await canRead(objectApi,relationship.api_name)||!await canRead(targetObject,fieldApi)){
         referenceCache.set(key,null);return;
       }
@@ -450,10 +454,11 @@ export class RecordEngine {
         relatedMetaCache.set(targetObject,metaPromise);
       }
       const meta=await metaPromise;
-      const result=await (client??this.db).query<{
-        value_text:string|null;reference_record_id:string|null;data_type:string|null;
-        value_date:string|null;value_datetime:Date|string|null;rollup_source_data_type:string|null;
-      }>(`SELECT v.value_text,v.reference_record_id,f.data_type,v.value_date::text AS value_date,
+      type CrossRow={record_id:string;value_text:string|null;reference_record_id:string|null;data_type:string|null;
+        value_date:string|null;value_datetime:Date|string|null;rollup_source_data_type:string|null};
+      // One read for every record of the list (it was one read per record per related field).
+      const read=async(ids:readonly string[])=>{
+        const result=await (client??this.db).query<CrossRow>(`SELECT r.id::text AS record_id,v.value_text,v.reference_record_id,f.data_type,v.value_date::text AS value_date,
           v.value_datetime,
           (SELECT source.data_type FROM md_field_definitions summary
            JOIN md_field_definitions source ON source.tenant_id=summary.tenant_id
@@ -465,19 +470,36 @@ export class RecordEngine {
         ${readNativeValueRows(meta,'r')} AND v.field_api=$4
         LEFT JOIN md_field_definitions f ON f.tenant_id=r.tenant_id AND f.object_api=r.object_api
           AND f.api_name=v.field_api AND f.deleted_at IS NULL
-        WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.id=$3 AND r.is_deleted=false
+        WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.id=ANY($3::uuid[]) AND r.is_deleted=false
           AND ${migrationMode?'true':"md_record_access($1,$5,r.id,'read')"}`,
-      migrationMode?[tenantId,targetObject,recordId,fieldApi]:
-        [tenantId,targetObject,recordId,fieldApi,userId]);
-      const row=result.rows[0];
-      const value=!row||row.data_type==='encryptedtext'?null:
-        row.data_type==='rollup'&&row.rollup_source_data_type==='date'?row.value_date:
-        row.data_type==='rollup'&&row.rollup_source_data_type==='datetime'?
-          row.value_datetime===null?null:new Date(row.value_datetime).toISOString():
-        row.reference_record_id??row.value_text;
-      referenceCache.set(key,value===null?null:
-        ['number','currency','percent'].includes(String(row?.data_type))?Number(value):
-          row?.data_type==='boolean'?value==='true':value);
+        migrationMode?[tenantId,targetObject,ids,fieldApi]:[tenantId,targetObject,ids,fieldApi,userId]);
+        const values=new Map<string,unknown>();
+        for(const row of result.rows){
+          const value=row.data_type==='encryptedtext'?null:
+            row.data_type==='rollup'&&row.rollup_source_data_type==='date'?row.value_date:
+            row.data_type==='rollup'&&row.rollup_source_data_type==='datetime'?
+              row.value_datetime===null?null:new Date(row.value_datetime).toISOString():
+            row.reference_record_id??row.value_text;
+          values.set(row.record_id,value===null?null:
+            ['number','currency','percent'].includes(String(row.data_type))?Number(value):
+              row.data_type==='boolean'?value==='true':value);
+        }
+        return values;
+      };
+      let values:Map<string,unknown>;
+      if(batch?.records&&batch.cross){
+        let held=batch.cross.get(key);
+        if(!held){
+          const ids=[...new Set(batch.records.map(item=>item[relationship.api_name])
+            .filter((id):id is string=>typeof id==='string'&&uuid.test(id)))];
+          held=read(ids.length?ids:[recordId]);
+          batch.cross.set(key,held);
+        }
+        values=await held;
+        if(!values.has(recordId)&&!batch.records.some(item=>item[relationship.api_name]===recordId))
+          values=await read([recordId]);
+      }else values=await read([recordId]);
+      referenceCache.set(key,values.has(recordId)?values.get(recordId):null);
     };
     const calculate=async(field:FieldDefinition):Promise<unknown>=>{
       if(calculated.has(field.api_name))return calculated.get(field.api_name);
@@ -1924,7 +1946,7 @@ export class RecordEngine {
     const records=[...collected.values()];
     if(definitions.some(field=>field.data_type==='formula')){
       const formulaNow=new Date();
-      const batch:FormulaBatch={visible:new Map()};
+      const batch:FormulaBatch={visible:new Map(),records,cross:new Map()};
       for(const record of records){
         const formulaContext=await this.formulaContext(
           tenantId,userId,objectApi,record,definitions,undefined,formulaNow,batch);

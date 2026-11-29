@@ -67,6 +67,16 @@ export default function AppVersions({appApiName,request,onRestore,pageLabel}:{
        {onRestore&&<button type="button" className="btn btn-small" disabled={busy>0}
         title="Put this version back in the builder (deleted pages come back). It is not made live."
         onClick={()=>setConfirm({version:item.version,what:'restore'})}>{busy===item.version?'Working…':'Restore'}</button>}
+       <button type="button" className="btn btn-small" disabled={busy>0}
+        title="Download every page of this version as one CSV (edit it and send it back with Upload)"
+        onClick={()=>void run(item.version,async()=>{
+         const {csv}=await request<{csv:string}>('/metadata/apps/'+encodeURIComponent(appApiName)+'/versions/'+item.version+'/inventory');
+         const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+         const link=document.createElement('a');
+         link.href=url;link.download=appApiName+'_v'+item.version+'.csv';
+         document.body.append(link);link.click();link.remove();
+         setTimeout(()=>URL.revokeObjectURL(url),1000);
+        })}>CSV</button>
        <button type="button" className="btn btn-small" disabled={item.published||item.errorCount>0||busy>0}
         title={item.errorCount?'Has broken links: fix them, save, then publish the new version':item.published?'Already live':'Make this version live'}
         onClick={()=>setConfirm({version:item.version,what:'publish'})}>Publish</button>

@@ -143,6 +143,20 @@ export default function PageDetailsDialog({page,apps,profiles,recordTypes,disabl
   }catch(e){setError(e instanceof Error?e.message:'Unable to open version')}
   finally{setBusy(false)}
  };
+ /** One saved version as a page CSV (same columns as Upload CSV accepts). */
+ const downloadVersionCsv=async(version:number)=>{
+  setBusy(true);setError('');
+  try{
+   const {csv}=await request<{csv:string}>('/metadata/pages/'+encodeURIComponent(page.apiName)
+    +'/inventory?variant='+variant+'&version='+version);
+   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+   const link=document.createElement('a');
+   link.href=url;link.download=page.apiName+'_'+variant+'_v'+version+'.csv';
+   document.body.append(link);link.click();link.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(e){setError(e instanceof Error?e.message:'Unable to download this version')}
+  finally{setBusy(false)}
+ };
  const restoreVersion=async(version:number)=>{
   if(busy||disabled||!window.confirm(
    'Restore version '+version+' to the editable draft? The published page stays unchanged until you publish.'))return;
@@ -301,6 +315,9 @@ export default function PageDetailsDialog({page,apps,profiles,recordTypes,disabl
         <td>
          <div className="page-details-row-actions">
           <button type="button" className="btn btn-small" disabled={busy} onClick={()=>void viewVersion(v.version)}>View</button>
+          <button type="button" className="btn btn-small" disabled={busy}
+           title="Download this version as a CSV (edit and send back with Upload)"
+           onClick={()=>void downloadVersionCsv(v.version)}>Download CSV</button>
           <button type="button" className="btn btn-small" disabled={busy||disabled||v.archived}
            title="Create a new editable revision from this historical layout"
            onClick={()=>void copyVersion(v.version)}>Copy as New Version</button>

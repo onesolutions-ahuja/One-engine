@@ -128,7 +128,11 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
     if(!api.test(name))throw new Error('Invalid Page API name');
     await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','read');
     const variant=pageLayoutVariant(req.query.variant??'Desktop');
-    const page=await pages.editor(actor.tenant_id,name,variant) as unknown as InventoryPage;
+    // ?version=N: the CSV of one saved version (Page properties > Versions). No version = current draft.
+    const version=req.query.version===undefined?undefined:Number(req.query.version);
+    if(version!==undefined&&(!Number.isSafeInteger(version)||version<1))throw new Error('Invalid page revision');
+    const page=(version?await pages.version(actor.tenant_id,name,variant,version)
+      :await pages.editor(actor.tenant_id,name,variant)) as unknown as InventoryPage;
     const definitions=await inventoryDefinitions(db,actor.tenant_id,page.components,variant);
     res.setHeader('Cache-Control','private, no-store');
     // ?only=formulas: the rows "Download all formulas" needs (upload upserts them back).

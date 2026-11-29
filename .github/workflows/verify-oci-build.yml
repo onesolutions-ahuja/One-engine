@@ -77,6 +77,11 @@ jobs:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
           SEARCH_BUDGET_MS: '150'
         run: node --import tsx apps/server/scripts/search-10k-probe.mjs
+      - name: Server lists, chart groups by day/week/month, sort and calendar range on 12k rows (PostgreSQL)
+        env:
+          METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
+          LISTS_BUDGET_MS: '800'
+        run: node --import tsx apps/server/scripts/server-lists-sql-probe.mjs
       - name: Live changes, live for everything and page-open reads speed (PostgreSQL)
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test

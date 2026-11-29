@@ -3,6 +3,7 @@ import {notePageRows} from './pageTimings';
 import {noteOwnWrites} from './liveChanges';
 import {applySavedRecordMutations,movedSessionParent,withDependentObjects,type PageMutationDetail,type SessionParentFilter} from '../PageRuntime/pageMutationScope';
 import {applyPageSelection,changedPageStateNames,type PageStateDependencies} from '../PageRuntime/pageStateDependencies';
+import type {ListView,ViewedSource} from './compiledSourceLoader';
 import {withComponentProperties} from '../../../../../server/src/expression-engine/FormulaComponentState.js';
 
 /**
@@ -158,7 +159,9 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
  const requests=new Map<string,number>();
  // Sources re-reading right now. Refreshing is silent: subscribers redraw only if the rows really change.
  const refreshing=new Set<string>();
- const sources=new Map(compiled.dataSources.map(source=>[source.id,source]));
+ // A source as read now: its compiled definition plus the view a component asked for (setView).
+ const baseSources=new Map(compiled.dataSources.map(source=>[source.id,source]));
+ const sources=new Map<string,ViewedSource>(baseSources);
  const componentReads=new Map(compiled.components.map(item=>[item.id,item.objectReads]));
  let loads=0;
  const sameRows=(a:readonly Record<string,unknown>[],b:readonly Record<string,unknown>[]):boolean=>{
@@ -285,6 +288,20 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   /** Load every source once, in parallel. */
   start:():Promise<void>=>Promise.all([...sources.keys()].map(id=>{void fromLocal(id);return reload(id);})).then(()=>undefined),
   reload,loadMore,
+  /** The source as it is read now (with its view). */
+  source:(id:string):ViewedSource|undefined=>sources.get(id),
+  /** A component's view of its list, run by the server: a sort (table header) or a range
+   * (calendar's visible week/month). The list is read again only when the view changes. */
+  setView(id:string,view:ListView):Promise<void>{
+   const base=baseSources.get(id);
+   if(!base)return Promise.resolve();
+   const next:ViewedSource={...base,
+    ...(view.sortField?{sortField:view.sortField,sortDirection:view.sortDirection==='desc'?'desc' as const:'asc' as const}:{}),
+    ...(view.rangeFilters?.filters.length?{rangeFilters:view.rangeFilters}:{})};
+   if(JSON.stringify(next)===JSON.stringify(sources.get(id)))return Promise.resolve();
+   sources.set(id,next);
+   return reload(id);
+  },
   /** Only sources whose filter reads a changed state key reload. */
   stateChanged(keys:readonly string[]):Promise<void>{
    const changed=new Set(keys.map(key=>key.toLowerCase()));
@@ -329,7 +346,8 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
     // A sorted list keeps the server's order: after a real save, a new row or a row whose
     // sort value changed is placed by a fresh read (the database decides ties and collation).
     // A prediction still shows at once; the real save that follows puts it in its place.
-    if(patched&&!detail.optimistic&&source.sortField&&movesInSort(current!.records,patched.records,source.sortField)){
+    const sortField=sources.get(source.id)?.sortField;
+    if(patched&&!detail.optimistic&&sortField&&movesInSort(current!.records,patched.records,sortField)){
      work.push(reload(source.id,Boolean(detail.live)));
      continue;
     }

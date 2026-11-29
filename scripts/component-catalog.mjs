@@ -65,7 +65,8 @@ export async function buildBundledComponent(definition) {
       });
     }
   };
-  const options = { bundle: true, write: false, logLevel: 'silent', metafile: true, plugins: [boundary] };
+  // Minified: about a third smaller to download and faster to parse (no licence comments).
+  const options = { bundle: true, write: false, logLevel: 'silent', metafile: true, plugins: [boundary], minify: true, legalComments: 'none' };
   const [jsx, css] = await Promise.all([
     build({ ...options, entryPoints: [path.resolve(webSourceRoot, definition.jsxFile)], format: 'cjs', platform: 'browser', jsx: 'transform', jsxFactory: 'React.createElement', jsxFragment: 'React.Fragment', tsconfigRaw: { compilerOptions: { jsx: 'react' } } }),
     build({ ...options, entryPoints: [path.resolve(webSourceRoot, definition.cssFile)] })

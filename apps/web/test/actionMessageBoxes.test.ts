@@ -20,7 +20,7 @@ test('INFOSCREEN inside IF: shown after the save, no STATE needed for an error m
   {sessionId:'s',state:{},rowObject:'Cart',event:{}},'');
  const shown=await run();
  assert.equal(shown.ok,true,shown.error);
- assert.deepEqual(shown.effects,[{name:'INFO',args:['Cash received is less than the amount due','','','','']}]);
+ assert.deepEqual(shown.effects,[{name:'INFO',args:['Cash received is less than the amount due','','','','','','']}]);
  assert.equal(cart.Status,'Open');
  cart.Total=3;
  const paid=await run();
@@ -35,9 +35,18 @@ test('INFOSCREEN with steps after OK inside IF: the OK steps become their own ac
  assert.match(code.actions.find(action=>action.key==='btn:click')!.js,/\$\.ui\("INFO", "Sale cleared", "btn:click__box1__yes"/);
 });
 
-test('CONFIRMSCREEN was removed: a popup page asks instead',()=>{
- assert.match(page('=CONFIRMSCREEN("Clear?", CLOSESCREEN())').issues[0]?.error??'',/removed|Unknown|not/i);
- assert.match(page('=IF(TRUE, CONFIRMSCREEN("Clear?", CLOSESCREEN()), "")').issues[0]?.error??'',/removed|Unknown|not/i);
+test('CONFIRMSCREEN is back: Yes and No steps are their own actions, style and size at the end',()=>{
+ const code=page('=CONFIRMSCREEN("Clear this sale?", UPDATERECORD(Cart, "'+cartId+'", Status, "Cleared"), CLOSESCREEN(), "danger", "large")');
+ assert.deepEqual(code.issues,[]);
+ assert.deepEqual(code.actions.map(action=>action.key).sort(),['btn:click','btn:click__no','btn:click__yes']);
+ assert.match(code.actions.find(action=>action.key==='btn:click')!.js,/\$\.ui\("CONFIRM", .*"Clear this sale\?".*"btn:click__yes", "btn:click__no", "", "", .*"danger".*"large"/);
+ const inside=page('=IF(TRUE, CONFIRMSCREEN("Clear?", CLOSESCREEN(), "", "danger"), "")');
+ assert.deepEqual(inside.issues,[]);
+ assert.match(inside.actions.find(action=>action.key==='btn:click')!.js,/\$\.ui\("CONFIRM", "Clear\?", "btn:click__box1__yes", "", "", "", "danger", ""\)/);
+ const info=page('=INFOSCREEN("Done", "", "", "small")');
+ assert.deepEqual(info.issues,[]);
+ assert.match(info.actions.find(action=>action.key==='btn:click')!.js,/"INFO", .*"Done".*, "", "", "", "", .*"small"/);
+ assert.match(page('=CONFIRMSCREEN("a", "", "", "", "", "x")').issues[0]?.error??'',/CONFIRMSCREEN needs/);
 });
 
 test('clear errors instead of surprises',()=>{

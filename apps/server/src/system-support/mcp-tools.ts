@@ -180,7 +180,7 @@ export async function callMcpTool(s:McpServices,a:McpActor,name:string,input:unk
  if(name==='publish_page_draft'){
   const p=schemas.publish_page_draft.parse(input);
   await s.rbac.require(t,u,'PageDefinition','manage');
-  return s.pages.publishLayout(t,p.page,p.variant,p.expectedRevision,u);
+  return s.pages.publishLayoutChecked(t,p.page,p.variant,p.expectedRevision,u);
  }
  if(name==='server_operation'){
   const p=schemas.server_operation.parse(input);

@@ -1,3 +1,4 @@
+import { reportPageError } from '../../pages/PageRuntime/pageErrorReporter';
 import {disabledWhen} from '../../../component-libraries/shared/showWhen.js';
 import {usePageFormulaScope,useFormulaDependencyVersion,PublishedFormulaProperties} from './PageFormulaScope';
 import {useSharedRendererStyle} from './sharedRendererStyle';
@@ -6,7 +7,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { LibraryComponentMetadata } from '../../metadata/Definitions/metadata';
 import ComponentSandbox from '../ComponentSandbox/ComponentSandbox';
 import {availableComponentSettings,type PropertyDevice,resolveComponentSettings,validateComponentDefinitions,validateComponentSettings} from '../Properties/componentSettingDefinitions';
-import {compileComponentModule} from './componentRuntimeModule';
+import {compileComponentModule,isRendererModulePath,loadRendererModule} from './componentRuntimeModule';
 import {loadBundledRenderer,peekBundledRenderer} from './bundledAssetCache';
 import {applyRecordViewAdapter} from '../../records/RecordWorkspace/recordViewAdapterRegistry';
 import {registeredComponentAppearance, registeredComponentAppearanceClasses} from './registeredComponentAppearance';
@@ -56,7 +57,13 @@ function rendererRequest(definition:LibraryComponentMetadata){
    if(entry.sharedSmartRuntime===true){
     if(!assetApiName.startsWith('smart_')||entry.compiledJs!=='')
      throw Error('Invalid shared Smart renderer');
-    entry.compiledJs=await loadSharedSmartRenderer(entry.sharedRuntimePath,import.meta.env.BASE_URL);
+    const shared=await loadSharedSmartRenderer(entry.sharedRuntimePath,import.meta.env.BASE_URL);
+    entry.compiledJs=shared.compiledJs;
+    // The Smart stylesheet comes once, with the runtime.
+    if(entry.sharedRuntimeCss===true)entry.scopedCss=shared.scopedCss;
+   }else if(isRendererModulePath(entry.modulePath)){
+    // The renderer is a real ES module (hashed .js): import(), no new Function.
+    entry.compiledJs=await loadRendererModule(entry.modulePath,import.meta.env.BASE_URL,React);
    }else if(!entry.compiledJs)throw Error('Bundled renderer revision mismatch');
    if(entry.defaultProps!==undefined&&(!entry.defaultProps||
      typeof entry.defaultProps!=='object'||Array.isArray(entry.defaultProps)))
@@ -84,6 +91,7 @@ class ComponentRenderBoundary extends React.Component<{ children: ReactNode }, C
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('Registered component render failed', error, info.componentStack);
+    reportPageError({ message: 'Component failed to draw', detail: String(info.componentStack ?? '').slice(0, 4000) }, error);
   }
 
   render() {

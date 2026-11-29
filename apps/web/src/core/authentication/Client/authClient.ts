@@ -2,7 +2,7 @@ import { currentFormFactor } from '../../workspace/Responsive/useFormFactor';
 import {guestSessionHeaders} from '../GuestAccess/guestAccess';
 import {createRecordBatcher} from './recordBatch';
 import {createRecordPageCoalescer} from './recordPageCoalescer';
-import {invalidatePageMediaAssets} from '../../pages/PageRuntime/pageMediaAssetCoalescer';
+import {invalidatePageMediaAssets,setPageMediaBlobReader} from '../../pages/PageRuntime/pageMediaAssetCoalescer';
 import {setAuthenticatedFormulaBindingContext} from '../../components/RegisteredComponent/fieldExpressionRuntime';
 import {setLocalRecordSetProvider} from '../../../component-libraries/shared/localRecordSets.js';
 import {rememberCompleteRecordSet,recordSetGeneration,rowsForFilters,applyRecordSetMutation,heldRowById,
@@ -269,6 +269,8 @@ const pageCoalescer=createRecordPageCoalescer<Record<string,unknown>>();
 export type FlowScreenRecordPageOptions={
   limit?:number;
   offset?:number;
+  /** Keyset paging: the nextCursor of the previous page (offset is then ignored). */
+  cursor?:string;
   filter?:{field:string;value:string;related:boolean};
   filters?:Array<{field:string;operator:string;value:string|string[]}>;
   filterLogic?:string;
@@ -283,11 +285,13 @@ export type FlowScreenRecordPageOptions={
 };
 export async function loadFlowScreenRecordPage(
   objectApiName:string,options:FlowScreenRecordPageOptions={}
-):Promise<{records:Record<string,unknown>[];total:number}> {
-  const limit=options.limit??100,offset=options.offset??0;
+):Promise<{records:Record<string,unknown>[];total:number;nextCursor?:string}> {
+  const cursor=typeof options.cursor==='string'&&options.cursor&&options.cursor.length<=2048?options.cursor:'';
+  const limit=options.limit??100,offset=cursor?0:options.offset??0;
   if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0||offset>1000000)
     throw new Error('Invalid record page request');
   const params=new URLSearchParams({offset:String(offset)});
+  if(cursor)params.set('cursor',cursor);
   if(options.search!==undefined){
     if(typeof options.search!=='string'||options.search.length>256)throw new Error('Invalid record search');
     params.set('search',options.search);
@@ -311,12 +315,12 @@ export async function loadFlowScreenRecordPage(
   // A short-lived successful page cache avoids remount refetches; a write
   // changes recordReadGeneration, so the old generation is never reused.
   const key=JSON.stringify([accessToken??null,recordReadGeneration,objectApiName,params.toString()]);
-  const setFilters=offset===0?recordSetFilters(options):null;
+  const setFilters=offset===0&&!cursor?recordSetFilters(options):null;
   const readScope=accessToken,setGeneration=recordSetGeneration(accessToken);
   const page=await pageCoalescer(key,limit,combinedLimit=>{
    const query=new URLSearchParams(params);
    query.set('limit',String(combinedLimit));
-   return batchedRecordRead<{records:Record<string,unknown>[];total:number}>(objectApiName,query.toString());
+   return batchedRecordRead<{records:Record<string,unknown>[];total:number;nextCursor?:string}>(objectApiName,query.toString());
   },options.forceRefresh===true);
   if(setFilters&&Array.isArray(page?.records)&&typeof page.total==='number')
    rememberCompleteRecordSet(readScope,objectApiName,setFilters,page.records,page.total,setGeneration);
@@ -436,3 +440,6 @@ export function takeLandingPrefetch<T>(): Promise<T | undefined> | undefined {
   landingPrefetch = undefined;
   return prefetched;
 }
+
+// Tenant images come as bytes (GET /media-assets/:id/raw, browser-cached), not base64 inside JSON.
+setPageMediaBlobReader(path=>apiDownload(path));

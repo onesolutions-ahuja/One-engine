@@ -78,6 +78,23 @@ export class TenantMediaService {
       contentBase64:asset.content.toString('base64')};
   }
 
+  /** The image bytes themselves (no base64): for GET /api/media-assets/:id/raw. */
+  async readRaw(tenantId:string,userId:string,id:string){
+    await this.rbac.require(tenantId,userId,'Files','read');
+    if(!uuid.test(id))throw new Error('Invalid media asset ID');
+    const {rows}=await this.db.query<{
+      content_type:string;byte_size:number;checksum:string;content:Buffer
+    }>('SELECT content_type,byte_size,checksum,content FROM md_tenant_media_assets WHERE tenant_id=$1 AND id=$2',
+      [tenantId,id]);
+    const asset=rows[0];
+    if(!asset)throw new Error('Media asset not found');
+    if(!Buffer.isBuffer(asset.content)||asset.content.length!==asset.byte_size
+      ||createHash('sha256').update(asset.content).digest('hex')!==asset.checksum)
+      throw new Error('Media asset integrity check failed');
+    fileContent(asset.content_type,asset.content.toString('base64'));
+    return {contentType:asset.content_type,checksum:asset.checksum,content:asset.content};
+  }
+
   async remove(tenantId:string,userId:string,id:string){
     await this.rbac.require(tenantId,userId,'Files','delete');
     if(!uuid.test(id))throw new Error('Invalid media asset ID');

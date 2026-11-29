@@ -8,12 +8,14 @@ import type {SourceLoad} from './compiledPageStore';
 import {EMPTY_FILTER_VALUE} from '../PageRuntime/recordFilterFormula';
 import {followsMirroredSale} from './mirrorLiveRefresh';
 
-type RecordPageLoader=(objectApiName:string,options:{limit:number;offset:number;
+/** Rows read for a filter the server cannot run, before it is filtered here. */
+const CLIENT_FILTER_ROWS=1000;
+type RecordPageLoader=(objectApiName:string,options:{limit:number;offset:number;cursor?:string;
  filter?:{field:string;value:string;related:boolean};
  filters?:Array<{field:string;operator:string;value:string}>;filterLogic?:string;
  sortField?:string;sortDirection?:'asc'|'desc';
  search?:string;searchPrefix?:boolean;forceRefresh?:boolean})=>
- Promise<{records:Record<string,unknown>[];total:number}>;
+ Promise<{records:Record<string,unknown>[];total:number;nextCursor?:string}>;
 type Scope={blocked:boolean;filter?:PageQueryFilter;field:string;parentId:unknown;
  /** The list belongs to this session's parent (or waits for one): a new parent made by a tap moves it. */
  parent?:SessionParent;waiting?:boolean};
@@ -69,7 +71,7 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
  const predictable=(query:{serverFilterable?:boolean;filterLogic?:string;filters?:ReadonlyArray<{operator:string}>})=>Boolean(query.serverFilterable
   &&(!query.filterLogic||!/\b(?:OR|NOT)\b/i.test(query.filterLogic))
   &&(query.filters??[]).every(filter=>filter.operator==='eq'||filter.operator==='isBlank'));
- const load=async(source:CompiledDataSource,state:State,window:{offset:number;limit:number;fresh?:boolean})=>{
+ const load=async(source:CompiledDataSource,state:State,window:{offset:number;limit:number;fresh?:boolean;cursor?:string})=>{
   const {sessionId,recordId}=context();
   const fields=objects.find(object=>object.apiName===source.objectApiName)?.fields??[];
   const query=pageComponentRecordQuery(source.filters,fields,{pageState:state,sessionId,recordId},
@@ -85,16 +87,32 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
   if(related.blocked&&related.waiting&&related.parent)return {records:[],total:0,serverFilters:query.filters,
    relatedFilter:{field:related.field,value:'',related:true,parent:related.parent},paged:true,predictable:predictable(query)};
   if(related.blocked)return null;
-  // Server-filtered queries page; a browser-side filter needs one bounded read.
+  // Server-filtered queries page (by keyset cursor: no OFFSET re-scan). A filter that cannot
+  // run on the server reads at most CLIENT_FILTER_ROWS rows; when there are more, the list says
+  // it is cut (total = all rows read from), never a silent 100.
   const paged=Boolean(query.filters)||!source.filters||(Array.isArray(source.filters)&&source.filters.length===0);
-  const page=await loadPage(source.objectApiName,{limit:paged?window.limit:100,offset:paged?window.offset:0,
-   filter:related.filter??(query.serverFilterable?query.filter:undefined),
+  const common={filter:related.filter??(query.serverFilterable?query.filter:undefined),
    filters:query.filters,filterLogic:query.filterLogic,...(window.fresh?{forceRefresh:true}:{}),
-   ...(source.sortField?{sortField:source.sortField,sortDirection:source.sortDirection??'asc'}:{})});
+   ...(source.sortField?{sortField:source.sortField,sortDirection:source.sortDirection??'asc' as const}:{})};
+  let page:{records:Record<string,unknown>[];total:number;nextCursor?:string};
+  if(paged)page=await loadPage(source.objectApiName,{limit:window.limit,offset:window.cursor?0:window.offset,
+   ...(window.cursor?{cursor:window.cursor}:{}),...common});
+  else{
+   page={records:[],total:0};
+   let cursor:string|undefined;
+   for(let round=0;round<CLIENT_FILTER_ROWS/100;round++){
+    const next=await loadPage(source.objectApiName,{limit:100,offset:cursor?0:page.records.length,...(cursor?{cursor}:{}),...common});
+    page={records:[...page.records,...next.records],total:next.total,nextCursor:next.nextCursor};
+    if(next.records.length<100||page.records.length>=next.total||!next.nextCursor)break;
+    cursor=next.nextCursor;
+   }
+  }
   const filtered=paged?page.records:filterPageComponentRecords(page.records,source.filters,fields,
    {pageState:state,recordId,sessionId},source.filterLogic);
   const records=related.field?filterRelatedRecords(filtered,related.parentId,related.field):filtered;
-  return {records,total:paged?page.total:records.length,
+  const cut=!paged&&page.records.length<page.total;
+  return {records,total:paged||cut?page.total:records.length,
+   ...(paged&&page.nextCursor?{nextCursor:page.nextCursor}:{}),
    serverFilters:query.filters,
    relatedFilter:related.filter?{...related.filter,...(related.parent?{parent:related.parent}:{})}:undefined,paged,
    predictable:predictable(query)};

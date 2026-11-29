@@ -70,20 +70,43 @@ export function escPosRaster(bits:Uint8Array,bytesPerRow:number,height:number,ba
  return new Uint8Array(out);
 }
 
-async function listDevices(request:Request,kind:string):Promise<Device|undefined>{
- const filters=[{field:'DeviceType',operator:'eq',value:kind},{field:'Active',operator:'eq',value:'true'}];
- const result=await request<{records?:Device[]}>('/records/NamedDevice?limit=20&filters='+encodeURIComponent(JSON.stringify(filters)));
- const devices=result.records??[];
+/** This till's own Named Device id (set by the browser once it knows which till it is), or ''. */
+export function currentTillId():string{
+ const id=(globalThis as {__uneTillId?:unknown}).__uneTillId;
+ return typeof id==='string'?id:'';
+}
+/** The device to use: the one attached to THIS till; else the tenant default; else the only one. */
+export function pickDevice(devices:readonly Device[],tillId=currentTillId()):Device|undefined{
+ if(tillId){
+  const own=devices.filter(item=>(item as {AttachedTill?:unknown}).AttachedTill===tillId);
+  if(own.length)return own.find(item=>item.IsDefault===true)??own[0];
+ }
  return devices.find(item=>item.IsDefault===true)??(devices.length===1?devices[0]:undefined);
 }
-/** The default active Named Device of a type, or undefined when there is none. */
+// Devices change rarely: one read per type per 30 s, not one per print (a till prints a lot).
+const deviceCache=new Map<string,{at:number;devices:Promise<Device[]>}>();
+export function clearDeviceCache(){deviceCache.clear();}
+async function listDevices(request:Request,kind:string):Promise<Device|undefined>{
+ const now=Date.now();
+ let held=deviceCache.get(kind);
+ if(!held||now-held.at>30_000){
+  const filters=[{field:'DeviceType',operator:'eq',value:kind},{field:'Active',operator:'eq',value:'true'}];
+  const devices=request<{records?:Device[]}>('/records/NamedDevice?limit=100&filters='+encodeURIComponent(JSON.stringify(filters)))
+   .then(result=>result.records??[]);
+  held={at:now,devices};
+  deviceCache.set(kind,held);
+  devices.catch(()=>deviceCache.delete(kind));
+ }
+ return pickDevice(await held.devices);
+}
+/** The active Named Device of a type for this till (or the tenant default), or undefined. */
 export async function findDefaultDevice(request:Request,type:string):Promise<Device|undefined>{
  return listDevices(request,type);
 }
 async function findDevice(request:Request,type:string):Promise<Device>{
  // A cash drawer normally hangs off the receipt printer (RJ11 kick port).
  const device=await listDevices(request,type)??(type==='Cash Drawer'?await listDevices(request,'Receipt Printer'):undefined);
- if(!device)throw Error('Add a default '+type+' in Setup → Named Devices');
+ if(!device)throw Error('No '+type+' for this till. In Setup → Named Devices attach one to this till, or make one the default.');
  return device;
 }
 
@@ -96,7 +119,22 @@ type BtDevice={id:string;gatt?:{connected:boolean;connect():Promise<{getPrimaryS
 const nav=()=>(globalThis as {navigator?:{usb?:{getDevices():Promise<UsbDevice[]>};serial?:{getPorts():Promise<SerialPort[]>};bluetooth?:{getDevices?():Promise<BtDevice[]>}}}).navigator;
 const hex=(value:number|undefined)=>(value??0).toString(16).padStart(4,'0');
 
-async function sendUsb(address:string,bytes:Uint8Array){
+function withTimeout<T>(work:Promise<T>,ms:number,message:string):Promise<T>{
+ let timer:ReturnType<typeof setTimeout>|undefined;
+ return Promise.race([work,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),ms);})])
+  .finally(()=>clearTimeout(timer));
+}
+/** One job at a time per device: two prints at once used to collide on the same port. */
+const deviceQueues=new Map<string,Promise<unknown>>();
+function oneAtATime<T>(address:string,job:()=>Promise<T>):Promise<T>{
+ const before=deviceQueues.get(address)??Promise.resolve();
+ const next=before.catch(()=>undefined).then(job);
+ deviceQueues.set(address,next);
+ void next.catch(()=>undefined).finally(()=>{if(deviceQueues.get(address)===next)deviceQueues.delete(address);});
+ return next;
+}
+async function sendUsb(address:string,bytes:Uint8Array){return oneAtATime(address,()=>sendUsbNow(address,bytes));}
+async function sendUsbNow(address:string,bytes:Uint8Array){
  const usb=nav()?.usb;
  if(!usb)throw Error('This browser cannot reach USB devices. Use Chrome or Edge.');
  const [,vendor,product]=address.split(':');
@@ -106,20 +144,31 @@ async function sendUsb(address:string,bytes:Uint8Array){
  if(!device.configuration)await device.selectConfiguration(1);
  const iface=device.configuration!.interfaces.find(item=>item.alternate.endpoints.some(e=>e.direction==='out'&&e.type==='bulk'));
  if(!iface)throw Error('This USB device has no printer output');
- await device.claimInterface(iface.interfaceNumber).catch(()=>undefined);
+ // Already claimed by this page: fine. Claimed by another program (or the OS printer driver): say so.
+ await device.claimInterface(iface.interfaceNumber).catch((error:unknown)=>{
+  if((error as {name?:string})?.name==='InvalidStateError')return;
+  throw Error('The USB printer is in use by another program (or its Windows driver). Close it, or use the printer as Serial/Network.');
+ });
  const endpoint=iface.alternate.endpoints.find(e=>e.direction==='out'&&e.type==='bulk')!;
  // Receipt images are large: send them in pieces the printer's USB buffer accepts.
  for(let i=0;i<bytes.length;i+=16384)
-  await device.transferOut(endpoint.endpointNumber,bytes.subarray(i,i+16384));
+  await withTimeout(device.transferOut(endpoint.endpointNumber,bytes.subarray(i,i+16384)),15000,
+   'The USB printer did not answer. Check it is on, has paper and is plugged in.');
 }
-async function sendSerial(address:string,bytes:Uint8Array,baud=9600){
+async function sendSerial(address:string,bytes:Uint8Array,baud=9600){return oneAtATime(address,()=>sendSerialNow(address,bytes,baud));}
+async function sendSerialNow(address:string,bytes:Uint8Array,baud=9600){
  const serial=nav()?.serial;
  if(!serial)throw Error('This browser cannot reach serial devices. Use Chrome or Edge.');
  const port=pickSerialPort(await serial.getPorts(),address);
  if(!port)throw Error('Device not allowed in this browser. Open Setup → Named Devices → Find device once on this till.');
- await port.open({baudRate:baud}).catch(()=>undefined);
+ // Already open (InvalidStateError) is fine; anything else is a real failure.
+ await port.open({baudRate:baud}).catch((error:unknown)=>{
+  if((error as {name?:string})?.name==='InvalidStateError')return;
+  throw Error('The serial port could not be opened (in use by another program, or unplugged).');
+ });
  const writer=port.writable.getWriter();
- try{await writer.write(bytes);}finally{writer.releaseLock();await port.close().catch(()=>undefined);}
+ try{await withTimeout(writer.write(bytes),15000,'The serial printer did not answer. Check it is on and the speed (baud rate) is right.');}
+ finally{writer.releaseLock();await port.close().catch(()=>undefined);}
 }
 async function sendBluetooth(address:string,bytes:Uint8Array){
  const bt=nav()?.bluetooth;

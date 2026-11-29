@@ -1,3 +1,4 @@
+import {reportPageError,reportedAs,installPageErrorReporter} from '../PageRuntime/pageErrorReporter';
 import type {CompiledDataSource} from './compilePage';
 
 /**
@@ -110,11 +111,11 @@ export function startMirrorLiveRefresh(sources:readonly CompiledDataSource[],cod
   last=Date.now();
   busy=true;
   try{
-   await target.followSale?.().catch(()=>undefined);
+   await target.followSale?.().catch(reportedAs('Display could not follow the sale'));
    await Promise.all([
-    ...mirrored.map(source=>target.reload(source.id,true).catch(()=>undefined)),
-    ...(codeMirrors&&target.loadSets?[target.loadSets().catch(()=>undefined)]:[]),
-    ...(codeMirrors&&target.refreshTotals?[Promise.resolve(target.refreshTotals()).catch(()=>undefined)]:[])
+    ...mirrored.map(source=>target.reload(source.id,true).catch(reportedAs('Display list reload failed'))),
+    ...(codeMirrors&&target.loadSets?[target.loadSets().catch(reportedAs('Display record sets did not load'))]:[]),
+    ...(codeMirrors&&target.refreshTotals?[Promise.resolve(target.refreshTotals()).catch(reportedAs('Display totals refresh failed'))]:[])
    ]);
   }finally{busy=false;}
  };
@@ -133,7 +134,7 @@ export function startMirrorLiveRefresh(sources:readonly CompiledDataSource[],cod
  const follow=async()=>{
   if(stopped||following)return;
   following=true;
-  try{await target.followSale?.().catch(()=>undefined);}finally{following=false;}
+  try{await target.followSale?.().catch(reportedAs('Display could not follow the sale'));}finally{following=false;}
  };
  const unsubscribeLive=target.subscribeLive?.(kind=>{if(kind==='screen'&&target.followSale)void follow();else tick();});
  return ()=>{stopped=true;if(retry)clearTimeout(retry);clock.clearInterval(timer);unlisten();unsubscribe?.();unsubscribeLive?.();};

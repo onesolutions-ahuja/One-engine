@@ -2,7 +2,11 @@ import {genie} from './FormulaScreenDialog';
 
 /** CONFIRMSCREEN / INFOSCREEN: a small reusable box, like Excel's MsgBox.
  * Resolves true for Yes/OK, false for No/Escape. The box always closes itself. */
-export type MessageScreen={kind:'confirm'|'info';message:string;yesLabel?:string;noLabel?:string};
+export type MessageScreen={kind:'confirm'|'info';message:string;yesLabel?:string;noLabel?:string;
+ /** "danger": the OK/Yes button is red. */
+ style?:string;
+ /** "small" 320px / 14px, "medium" 380px / 15px (default), "large" 520px / 17px with 52px buttons. */
+ size?:string};
 
 const styles=`dialog.une-message-screen{padding:0;border:0;border-radius:12px;width:min(380px,92vw);
  box-shadow:0 18px 50px rgba(0,0,0,.28);background:#fff;color:#1d1d1f;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -12,9 +16,18 @@ dialog.une-message-screen::backdrop{background:rgba(15,23,42,.35)}
 .une-message-screen button{flex:1;min-height:44px;border:0;background:transparent;color:#007aff;font:inherit;font-size:15px;cursor:pointer}
 .une-message-screen button+button{border-left:1px solid rgba(60,60,67,.18)}
 .une-message-screen button.is-primary{font-weight:600}
-.une-message-screen button:hover,.une-message-screen button:focus-visible{background:rgba(0,122,255,.08);outline:none}`;
+.une-message-screen button:hover,.une-message-screen button:focus-visible{background:rgba(0,122,255,.08);outline:none}
+dialog.une-message-screen.is-danger button.is-primary{color:#fff;background:#ff3b30}
+dialog.une-message-screen.is-danger button.is-primary:hover,dialog.une-message-screen.is-danger button.is-primary:focus-visible{background:#d70015}
+dialog.une-message-screen.is-small{width:min(320px,92vw)}
+dialog.une-message-screen.is-small p{font-size:14px;padding:16px 16px 12px}
+dialog.une-message-screen.is-small button{font-size:14px}
+dialog.une-message-screen.is-large{width:min(520px,92vw)}
+dialog.une-message-screen.is-large p{font-size:17px;padding:24px 24px 20px}
+dialog.une-message-screen.is-large button{font-size:17px;min-height:52px}`;
+const sizes=new Set(['small','medium','large']);
 
-export function showMessageScreen({kind,message,yesLabel,noLabel}:MessageScreen):Promise<boolean>{
+export function showMessageScreen({kind,message,yesLabel,noLabel,style,size}:MessageScreen):Promise<boolean>{
  return new Promise(resolve=>{
   if(typeof document==='undefined'){resolve(kind==='info');return;}
   if(!document.getElementById('une-message-screen-styles')){
@@ -23,7 +36,9 @@ export function showMessageScreen({kind,message,yesLabel,noLabel}:MessageScreen)
    document.head.appendChild(style);
   }
   const dialog=document.createElement('dialog');
-  dialog.className='une-message-screen';
+  const look=String(size??'').trim().toLowerCase();
+  dialog.className='une-message-screen'+(String(style??'').trim().toLowerCase()==='danger'?' is-danger':'')
+   +(sizes.has(look)?' is-'+look:'');
   dialog.setAttribute('aria-modal','true');
   dialog.setAttribute('role',kind==='confirm'?'alertdialog':'dialog');
   const text=document.createElement('p');

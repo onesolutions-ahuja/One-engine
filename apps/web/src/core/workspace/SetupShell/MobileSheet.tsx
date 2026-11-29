@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {createPortal} from 'react-dom';
-import {X} from 'lucide-react';
+import {SheetCloseButton,useSwipeToClose} from '../../pages/PageRuntime/sheetChrome';
 import './MobileAppLauncher.css';
 import './MobileSheet.css';
 
@@ -9,12 +9,14 @@ import './MobileSheet.css';
 export function MobileSheet({title,onClose,children,footer}:{
  title:string;onClose:()=>void;children:React.ReactNode;footer?:React.ReactNode;
 }){
- const root=React.useRef<HTMLElement>(null),closeRef=React.useRef<HTMLButtonElement>(null);
- const drag=React.useRef<{y:number;id:number}|null>(null);
+ const root=React.useRef<HTMLElement>(null),closeRef=React.useRef<HTMLElement|null>(null);
+ // iPadOS sheet: swipe down anywhere (content at its top) to close; round X at the top-left.
+ useSwipeToClose(root,onClose);
  React.useEffect(()=>{
   const previous=document.activeElement as HTMLElement|null;
   const overflow=document.body.style.overflow;
   document.body.style.overflow='hidden';
+  closeRef.current=root.current?.querySelector<HTMLElement>('.une-sheet-close')??null;
   closeRef.current?.focus();
   const onKey=(event:KeyboardEvent)=>{
    if(event.key==='Escape'){event.preventDefault();onClose();return;}
@@ -30,16 +32,10 @@ export function MobileSheet({title,onClose,children,footer}:{
   return ()=>{document.body.style.overflow=overflow;document.removeEventListener('keydown',onKey);previous?.focus?.();};
  },[onClose]);
  return createPortal(<div className="md-mobile-sheet-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
-  <section ref={root} className="md-mobile-sheet" role="dialog" aria-modal="true" aria-label={title}>
-   <header style={{touchAction:'pan-y'}} onPointerDown={e=>{
-      if((e.target as HTMLElement).closest('button'))return;
-      drag.current={y:e.clientY,id:e.pointerId};
-    }} onPointerUp={e=>{
-      if(drag.current?.id===e.pointerId && e.clientY-drag.current.y>80)onClose();
-      drag.current=null;
-    }} onPointerCancel={()=>{drag.current=null;}}>
+  <section ref={root} className="md-mobile-sheet" style={{position:"relative"}} role="dialog" aria-modal="true" aria-label={title}>
+   <SheetCloseButton onClose={onClose} label={'Close '+title}/>
+   <header>
     <span className="md-mobile-sheet-grabber" aria-hidden="true"/><strong>{title}</strong>
-    <button type="button" ref={closeRef} aria-label={'Close '+title} onClick={onClose}><X size={20}/></button>
    </header>
    <div className="md-mobile-sheet-content">{children}</div>
    {footer&&<footer className="md-mobile-sheet-footer">{footer}</footer>}

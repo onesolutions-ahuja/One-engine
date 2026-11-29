@@ -99,7 +99,7 @@ function SmartPicture({src,alt,loadAsset,style,initials=false}){
  React.useEffect(()=>setFailed(false),[src]);
  // No picture (none set, or it failed to load): the same grey stripes the Page Builder
  // shows, so an empty image area reads as "no image" instead of a blank box.
- return source&&!failed?<img src={source} alt={alt} style={style} onError={()=>setFailed(true)}/>
+ return source&&!failed?<img loading="lazy" decoding="async" src={source} alt={alt} style={style} onError={()=>setFailed(true)}/>
   :initials&&initialsOf(alt)
    ?<div className="smart-image-initials" role="img" aria-label={alt}
      style={{...style,objectFit:undefined,display:"grid",placeItems:"center"}}>
@@ -763,7 +763,6 @@ function SmartTabs({p,record,fire}){
   :tabs.length?Math.max(0,Math.min(active,tabs.length-1)):-1;
  const autoSelected=React.useRef(null);
  const userPickedTab=React.useRef(false);
- const selectedTabRef=React.useRef(null);
  const selectTab=(index,initialisingDefault=false)=>{
   setActive(index);
   if(hasCollection){
@@ -814,13 +813,9 @@ function SmartTabs({p,record,fire}){
   selectTab(defaultTabIndex,true);
  },[indexForSelection,defaultItemId,defaultTabIndex,tabs.length,p.loading,p.previewOnly,p.builderPreview,
    p.pageSessionKey,p.componentId,p.onAction,hasCollection,stateKey,p.dataCollection?.name,heldOtherValue,hasDefaultCaption,givenSelection]);
- // Focus the actual selected initial tab only if no other control owns focus.
- React.useEffect(()=>{
-  if(selectedTabIndex<0||!tabs.length||p.loading||
-   p.previewOnly||p.builderPreview||typeof document==="undefined"||
-   document.activeElement!==document.body)return;
-  selectedTabRef.current?.focus({preventScroll:true});
- },[selectedTabIndex,tabs.length,p.loading,p.previewOnly,p.builderPreview]);
+ // No automatic focus on load: a focused tab draws the focus ring, and when the
+ // value later changes (e.g. to "*" = all) the ring stayed on an unselected tab.
+ // Keyboard users still reach the selected tab first (tabIndex 0 below).
  React.useEffect(()=>{
   if(tabs.length&&active>=tabs.length)setActive(defaultTabIndex);
  },[active,tabs.length,defaultTabIndex]);
@@ -863,7 +858,7 @@ function SmartTabs({p,record,fire}){
     flexDirection:vertical?"column":"row",flexWrap:vertical?"nowrap":"wrap",
     alignItems:vertical?"stretch":undefined,alignContent:vertical?"flex-start":"stretch",
     overflowY:vertical?"auto":undefined,overflowX:vertical?"hidden":undefined}}>
-   {tabs.map((tab,index)=><button data-md-bind={p.builderPreview?(dynamic||hasCollection?"textSource":"tabCaptionFormula"):undefined} data-md-bind-titles={p.builderPreview?"Tab caption":undefined} data-md-bind-index={p.builderPreview&&!(dynamic||hasCollection)?index:undefined} data-md-bind-item={p.builderPreview&&typeof tab?.id==="string"?tab.id:undefined} key={tab?.id??index} ref={index===selectedTabIndex?selectedTabRef:null} type="button" role="tab" disabled={disabledWhen(p,tab?.record??tab,"itemDisabledWhen")}
+   {tabs.map((tab,index)=><button data-md-bind={p.builderPreview?(dynamic||hasCollection?"textSource":"tabCaptionFormula"):undefined} data-md-bind-titles={p.builderPreview?"Tab caption":undefined} data-md-bind-index={p.builderPreview&&!(dynamic||hasCollection)?index:undefined} data-md-bind-item={p.builderPreview&&typeof tab?.id==="string"?tab.id:undefined} key={tab?.id??index} type="button" role="tab" disabled={disabledWhen(p,tab?.record??tab,"itemDisabledWhen")}
     aria-selected={selectedTabIndex===index} style={{height:number(p.tabHeight,44),
      maxHeight:vertical?undefined:"100%",minHeight:vertical?number(p.tabHeight,44):0,
      flex:vertical?"0 0 auto":"1 1 auto",

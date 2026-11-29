@@ -228,7 +228,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
   <header data-design-area={p.builderPreview?"Header":undefined} className="smart-cart-header" style={{
    ...smartPartOffsetStyle(p,"header"),
    backgroundColor:p.headerBodyColor??"#255d9d",
-   borderRadius:n(p.headerRadius,n(p.radius,12),0,600),
+   borderRadius:n(p.headerRadius,12,0,600),
    height:n(p.headerBoxHeight,52,24),minHeight:n(p.headerBoxHeight,52,24),
    width:p.headerBoxWidth!==undefined&&p.headerBoxWidth!==null&&p.headerBoxWidth!==''
     ?Math.min(10000,Math.max(0,Number(p.headerBoxWidth)))+'px':undefined,maxWidth:'100%',

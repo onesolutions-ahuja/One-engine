@@ -1,3 +1,4 @@
+import {logPageError} from '../system-support/page-error-log.js';
 import type {Express,Request,Response} from 'express';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RecordEngine} from '../system-files/record-engine.js';
@@ -225,6 +226,14 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
    // @ThisPage.Device.Ip / Agent: what the server itself saw, never what the browser says.
    const result=await executePageCodeAction(deps,actor,build.serverCode,key,request,source);
    res.setHeader('Server-Timing','action;dur='+(performance.now()-started).toFixed(1));
+   // A failed action is kept in the page error log (with the request's correlation id).
+   if(!result.ok&&!result.needs&&result.error){
+    const at=key.lastIndexOf(':');
+    void logPageError(deps.db,{tenantId:actor.tenant_id,userId:actor.user_id,source:'server',
+     app:appParam?String(req.params.appId):'',page:String((build as {compiled?:{apiName?:unknown}}).compiled?.apiName??''),component:at>0?key.slice(0,at):key,action:key,
+     message:result.error,correlationId:String(req.get('x-correlation-id')??res.getHeader('x-correlation-id')??''),
+     deviceKey:request.deviceKey??''});
+   }
    res.json(result);
    // The answer replaces the prediction there (saved rows, or ok false: it is taken back).
    // A device step (result.needs) is not an answer yet: the browser sends the action again.

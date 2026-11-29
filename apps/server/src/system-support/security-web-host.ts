@@ -1,5 +1,5 @@
-import {resolve} from 'node:path';
-import {existsSync} from 'node:fs';
+import {resolve,extname,sep} from 'node:path';
+import {existsSync,statSync} from 'node:fs';
 import {isIP} from 'node:net';
 import express,{type Express} from 'express';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
@@ -20,19 +20,54 @@ export function registerSecurityWebHost(app:Express,db:SqlPersistence,folder:str
  // deployed frontend when its index exists, falling back to the configured root.
  const liveRoot='/var/www/metadrive-frontend/current';
  const root=()=>existsSync(resolve(liveRoot,'index.html'))?liveRoot:configuredRoot;
+ // The domain's tenant and its security headers, kept 60 s: every file request used to read SQL first.
+ const domains=new Map<string,{at:number;headers:Promise<Record<string,string>|null>}>();
+ const headersFor=(host:string)=>{
+  const held=domains.get(host);
+  if(held&&Date.now()-held.at<60_000)return held.headers;
+  const headers=db.query<{tenant_id:string}>('SELECT tenant_id FROM md_tenant_domains WHERE domain=$1',[host])
+   .then(async domain=>domain.rows[0]?browserSecurityHeaders(await readSessionPolicy(db,domain.rows[0].tenant_id)) as Record<string,string>:null);
+  domains.set(host,{at:Date.now(),headers});
+  headers.catch(()=>domains.delete(host));
+  if(domains.size>500)domains.delete(domains.keys().next().value!);
+  return headers;
+ };
  app.use(async(req,res,next)=>{
   if(req.method!=='GET'||req.path.startsWith('/api/')||req.path.startsWith('/services/')){next();return;}
   try{
-   const domain=await db.query<{tenant_id:string}>('SELECT tenant_id FROM md_tenant_domains WHERE domain=$1',[req.hostname.toLowerCase()]);
-   if(!domain.rows[0]){res.status(404).end();return;}
-   res.set(browserSecurityHeaders(await readSessionPolicy(db,domain.rows[0].tenant_id)));
+   const headers=await headersFor(req.hostname.toLowerCase());
+   if(!headers){res.status(404).end();return;}
+   res.set(headers);
    next();
   }catch(error){next(error);}
  });
  // PERFORMANCE FIX: files whose name contains a content hash never change, so browsers may keep
  // them for a year. Everything else (index, catalog-index.json, old-style component files) is
  // still re-checked with its ETag on each visit.
- const hashedFile=/\/(?:assets\/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+|component-library\/components\/[A-Za-z][A-Za-z0-9_]*\.[0-9a-f]{16}\.json)$/;
+ const hashedFile=/\/(?:assets\/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+|component-library\/components\/[A-Za-z][A-Za-z0-9_]*\.[0-9a-f]{16}\.(?:json|js))$/;
+ // The build writes .br/.gz copies next to the component files: send those as they are
+ // (no compressing again on each first request).
+ const TYPES:Record<string,string>={'.json':'application/json; charset=utf-8','.js':'text/javascript; charset=utf-8'};
+ app.use((req,res,next)=>{
+  if(req.method!=='GET'||!req.path.startsWith('/component-library/')||req.path.includes('..')){next();return;}
+  const type=TYPES[extname(req.path)];
+  if(!type){next();return;}
+  const accepts=String(req.get('accept-encoding')??'');
+  const base=resolve(root(),'.'+req.path);
+  if(!base.startsWith(resolve(root())+sep)){next();return;}
+  for(const [encoding,suffix] of [['br','.br'],['gzip','.gz']] as const){
+   if(!new RegExp('\\b'+encoding+'\\b').test(accepts))continue;
+   const file=base+suffix;
+   try{if(!statSync(file).isFile())continue;}catch{continue;}
+   res.setHeader('Content-Encoding',encoding);
+   res.setHeader('Vary','Accept-Encoding');
+   res.setHeader('Content-Type',type);
+   res.setHeader('Cache-Control',hashedFile.test(req.path)?'public, max-age=31536000, immutable':'no-cache');
+   res.sendFile(file,{headers:{'Content-Type':type}},error=>{if(error)next(error);});
+   return;
+  }
+  next();
+ });
  app.use((req,res,next)=>express.static(root(),{index:false,redirect:false,
   setHeaders:(response,filePath)=>{
    if(hashedFile.test(filePath.replace(/\\/g,'/')))

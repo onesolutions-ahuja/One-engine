@@ -1,3 +1,4 @@
+import {registerPageErrorRoutes} from './page-error-log.js';
 import {receiptSettings,receiptValue} from '../expression-engine/ReceiptSettings.js';
 import {loadCompanyValues,companyRecord} from './tenant-formula-values.js';
 import {PROFILE_TO_COMPANY_FIELD} from '../app-seeders/core-company.js';
@@ -2090,10 +2091,12 @@ export function createSystemServer(db:SqlPersistence) {
     const expected=req.body?.draftRevision;
     if(expected!==undefined&&(!Number.isInteger(expected)||expected<1))throw new Error('Invalid draft revision');
     res.setHeader('Cache-Control','private, no-store');
-    res.json({page:await pages.publishLayout(actor.tenant_id,req.params.apiName,variant,expected,actor.user_id)});
+    res.json({page:await pages.publishLayoutChecked(actor.tenant_id,req.params.apiName,variant,expected,actor.user_id)});
   }));
   // App versions (Save = a new version of the whole app, Publish = make one version live).
   registerAppVersionRoutes(app,db,rbac,pages);
+  // Page runtime errors: browser reports in, Setup list out.
+  registerPageErrorRoutes(app,db,rbac);
   // The layout a page opens in (Page settings > Default layout). Stored as the page's creation layout.
   app.put('/api/metadata/pages/:apiName/default-layout/:variant',route(async(req,res)=>{
     const actor=req.actor!;
@@ -3211,6 +3214,19 @@ export function createSystemServer(db:SqlPersistence) {
     // PERFORMANCE FIX: images may be kept by the user's own browser for 10 minutes (was no-store).
     res.setHeader('Cache-Control','private, max-age=600');
     res.json(await tenantMedia.read(actor.tenant_id,actor.user_id,req.params.id));
+  }));
+  // The image bytes (not base64 in JSON): a third smaller, cached by the user's browser for a
+  // day, and a 304 when it has not changed (the checksum is the version).
+  app.get('/api/media-assets/:id/raw',route(async(req,res)=>{
+    const actor=req.actor!;
+    const asset=await tenantMedia.readRaw(actor.tenant_id,actor.user_id,req.params.id);
+    const etag='"'+asset.checksum.slice(0,32)+'"';
+    res.setHeader('Cache-Control','private, max-age=86400');
+    res.setHeader('ETag',etag);
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Content-Disposition','inline');
+    if(req.get('if-none-match')===etag){res.status(304).end();return;}
+    res.type(asset.contentType).send(asset.content);
   }));
   app.delete('/api/media-assets/:id',route(async(req,res)=>{
     const actor=req.actor!;

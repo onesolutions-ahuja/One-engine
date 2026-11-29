@@ -57,7 +57,7 @@ export function normalizeFlowCalls(node:Expression):Expression {
 
 export const actionFunctionNames:readonly string[]=[...actionFormulaFunctions].filter(name=>name!=='AS');
 export const isActionPlan=(source:string):boolean=>{
- if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|STATE|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS)\s*\(/i.test(source))return true;
+ if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|STATE|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS)\s*\(/i.test(source))return true;
  if(!/^\s*=?\s*IF\s*\(/i.test(source))return false;
  try{
   const root=new Parser(tokenize(source,PAGE_FORMULA_LIMITS),PAGE_FORMULA_LIMITS.tokens).parse();
@@ -136,15 +136,24 @@ export function compileActionPlan(source:string):ActionStep[] {
    steps.push({name:node.name,object:second?'second':'',fields:new Map(),guards});
    return;
   }
-  // A Yes/No question is the builder's own popup page: SCREEN(page, popup).
-  if(node.name==='CONFIRMSCREEN')throw Error('CONFIRMSCREEN was removed: open your own popup page with SCREEN(page, popup)');
-  if(node.name==='INFOSCREEN'){
-   // INFOSCREEN(Message, [ActionsAfterOk]): a message with OK. The box closes itself.
-   if(args.length<1||args.length>2)throw Error('INFOSCREEN requires a message and optional actions after OK');
+  // INFOSCREEN(Message, [AfterOk], [Style], [Size]) / CONFIRMSCREEN(Message, [AfterYes], [AfterNo], [Style], [Size]).
+  // Style: "danger" (red OK/Yes) or blank. Size: "small" | "medium" | "large" or blank. The box closes itself.
+  if(node.name==='INFOSCREEN'||node.name==='CONFIRMSCREEN'){
+   const confirm=node.name==='CONFIRMSCREEN';
+   if(args.length<1||args.length>(confirm?5:4))throw Error(confirm
+    ?'CONFIRMSCREEN requires a message, then optional actions after Yes, actions after No, style and size'
+    :'INFOSCREEN requires a message, then optional actions after OK, style and size');
    validateFormulaFunctions(args[0],'ribbon_binding');
-   const body:ActionStep[]=[];
+   const look=args.slice(confirm?3:2);
+   look.forEach(arg=>validateFormulaFunctions(arg,'ribbon_binding'));
+   const literal=(arg:Expression|undefined)=>arg?.kind==='literal'?String(arg.value??'').trim().toLowerCase():null;
+   const style=literal(look[0]),size=literal(look[1]);
+   if(style!==null&&style!==''&&style!=='danger')throw Error(node.name+' style must be "danger" or blank');
+   if(size!==null&&size!==''&&!['small','medium','large'].includes(size))throw Error(node.name+' size must be "small", "medium" or "large"');
+   const body:ActionStep[]=[],elseBody:ActionStep[]=[];
    if(args[1])add(body,args[1],[],loop);
-   steps.push({name:node.name,object:'',values:[args[0]],fields:new Map(),guards,body,elseBody:[]});
+   if(confirm&&args[2])add(elseBody,args[2],[],loop);
+   steps.push({name:node.name,object:'',values:[args[0],...look],fields:new Map(),guards,body,elseBody});
    return;
   }
   if(node.name==='WAIT'){

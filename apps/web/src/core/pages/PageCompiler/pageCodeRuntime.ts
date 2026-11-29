@@ -1,3 +1,4 @@
+import {reportPageError,reportedAs} from '../PageRuntime/pageErrorReporter';
 import {formulaShape} from '../../../component-libraries/shared/formulaCodeLookup.js';
 /**
  * Browser side of the page code (v2): runs the page's generated functions.
@@ -44,6 +45,8 @@ export class NotHeld extends Error {
  readonly notHeld=true;
  constructor(message:string,readonly object='',readonly criteria?:unknown){super(message);}
 }
+/** A total the server could not give (shown as an error, never as 0). */
+class TotalFailed{constructor(readonly message:string){}}
 const notHeld=(why:string,object='',criteria?:unknown):never=>{throw new NotHeld(why,object,criteria);};
 /** One row's values of a set-based loop step (a value may await, as in the loop it replaces). */
 const rowPairs=async(fields:Array<[string,(row:Record<string,unknown>)=>unknown]>,row:Record<string,unknown>)=>{
@@ -173,7 +176,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  let askTimer:ReturnType<typeof setTimeout>|undefined;
  const serverAggregate=(kind:string,object:string,field:string,criteria:Criteria):unknown=>{
   const key=JSON.stringify([kind,object,field,criteria]);
-  if(aggregates.has(key))return aggregates.get(key);
+  if(aggregates.has(key)){
+   const held=aggregates.get(key);
+   // A total that could not be read shows as an error (FORMULAERROR), never as 0.
+   if(held instanceof TotalFailed)throw Error(held.message);
+   return held;
+  }
   if(!asked.has(key)){
    asked.set(key,{kind,object,field,criteria});
    askTimer??=setTimeout(()=>{askTimer=undefined;void askAggregates();},5);
@@ -184,6 +192,18 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  };
  /** Empty answer: a count or sum of no rows is 0 (as in Excel); other totals stay blank. */
  const emptyTotal=(kind:string)=>/^(?:COUNT|SUM)/i.test(kind)?0:'';
+ /** The server's answer for one total: its value, 0/blank for none, or a failure. */
+ const totalValue=(kind:string,object:string,value:unknown)=>{
+  if(value&&typeof value==='object'&&!Array.isArray(value)&&typeof (value as {error?:unknown}).error==='string')
+   return new TotalFailed(kind+' over '+object+' could not be read: '+(value as {error:string}).error);
+  return value===undefined||value===null||value===''?emptyTotal(kind):value;
+ };
+ /** Failed totals are asked again after a while (the server may be back). */
+ const retryFailed=()=>setTimeout(()=>{
+  let any=false;
+  for(const [key,value] of [...aggregates])if(value instanceof TotalFailed){aggregates.delete(key);any=true;}
+  if(any)changed();
+ },15_000);
  const askAggregates=async()=>{
   const items=[...asked.entries()].slice(0,100);
   if(!items.length)return;
@@ -192,11 +212,15 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     request:requestFor({},''),items:items.map(([,item])=>item)});
    items.forEach(([key,item],index)=>{
     // No answer (e.g. a blank criterion such as no customer picked yet): same as no rows.
-    const value=answer.values?.[index];
-    aggregates.set(key,value===undefined||value===null||value===''?emptyTotal(item.kind):value);
+    aggregates.set(key,totalValue(item.kind,item.object,answer.values?.[index]));
     asked.delete(key);
    });
-  }catch{items.forEach(([key,item])=>{aggregates.set(key,emptyTotal(item.kind));asked.delete(key);});}
+  }catch(error){
+   const reason=error instanceof Error?error.message:'no answer';
+   items.forEach(([key,item])=>{aggregates.set(key,new TotalFailed(item.kind+' over '+item.object+' could not be read: '+reason));asked.delete(key);});
+   console.warn('[PageCode] totals:',reason);
+  }
+  if([...aggregates.values()].some(value=>value instanceof TotalFailed))retryFailed();
   changed();
   if(asked.size)void askAggregates();
  };
@@ -220,12 +244,16 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    const answer=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,request:requestFor({},''),items});
    let any=false;
    keys.forEach((key,index)=>{
-    const raw=answer.values?.[index];
-    const value=raw===undefined||raw===null||raw===''?emptyTotal(items[index].kind):raw;
+    const value=totalValue(items[index].kind,items[index].object,answer.values?.[index]);
     if(aggregates.has(key)&&JSON.stringify(aggregates.get(key))!==JSON.stringify(value)){aggregates.set(key,value);any=true;}
    });
    if(any)changed();
-  }catch{/* keep the last totals; the next refresh tries again */}
+  }catch(error){
+   // The totals on screen may now be out of date: shown as errors until a read works again.
+   const reason=error instanceof Error?error.message:'no answer';
+   for(const key of keys)aggregates.set(key,new TotalFailed('Total could not be refreshed: '+reason));
+   changed();retryFailed();
+  }
   finally{
    refreshingTotals=false;
    const again=totalsAgain;totalsAgain=null;
@@ -626,7 +654,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
      const ids=now[parent.slice(SHOWN_ROWS.length)]??[],had=shownCoverage.get(set.key);
      return Boolean(had)&&ids.every(id=>had!.has(id));
     });
-    if(!same)void api.loadSets().catch(()=>undefined);
+    if(!same)void api.loadSets().catch(reportedAs('Record sets did not load'));
    },120);
   },
   setsFor:(key:string)=>sets.get(key),
@@ -655,7 +683,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     const held=sets.get(set.key);
     if(!held)continue;
     let criteria:Criteria;
-    try{criteria=toPairs(set.criteria(scope));}catch{continue;}
+    try{criteria=toPairs(set.criteria(scope));}catch(error){reportPageError('Record set criteria failed: '+set.key,error);continue;}
     const parentIds=set.parent?.key.startsWith(SHOWN_ROWS)?shownCoverage.get(set.key)
      :set.parent?new Set((sets.get(set.parent.key)?.rows??[]).map(row=>String(row.Id??''))):null;
     const belongs=(row:Row)=>rowMatches(row,criteria)&&(!set.parent||Boolean(parentIds?.has(String(row[set.parent.field]??''))));
@@ -734,7 +762,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     applyOverlay(tap);changed();
     io.show({changes:tap.changes,state:{...tap.stateChanges},optimistic:batch});
     timing.shown(true);
-    if(early.length)void io.effects(early).catch(()=>undefined);
+    if(early.length)void io.effects(early).catch(reportedAs('Popup did not open'));
    }
    release();
    let result:ServerResult;

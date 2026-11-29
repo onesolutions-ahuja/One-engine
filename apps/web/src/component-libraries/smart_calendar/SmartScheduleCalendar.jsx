@@ -47,6 +47,32 @@ const asDateTime=(record,key,formula,resolve)=>{
  return "";
 };
 
+/** The visible range on the server: rows that overlap it (start < its end AND end >= its start;
+ * with no end field, start within it). One day of margin each side for time zones; the days
+ * drawn still come from each row's own time. Null when the start is not a Date/Date-Time field. */
+const typeOf=field=>String(field?.dataType??"").toLowerCase().replace(/\(.*$/,"").replace(/[^a-z]/g,"");
+const fieldOf=(source,names,fields)=>{
+ const formula=String(source??"").trim().replace(/^=\s*/,"");
+ const named=/^@([A-Za-z][A-Za-z0-9_]*)$/.exec(formula)?.[1];
+ if(formula&&!named)return null;
+ const field=named?fields.find(item=>item.apiName===named):names.map(name=>fields.find(item=>item.apiName===name)).find(Boolean);
+ return field&&["date","datetime"].includes(typeOf(field))?field:null;
+};
+export function calendarRangeFilters(p,fields,from,to){
+ const start=fieldOf(p.calendarStartSource,["StartAt","StartDateTime","StartTime","AppointmentStart"],fields);
+ if(!start)return null;
+ const end=fieldOf(p.calendarEndSource,["EndAt","EndDateTime","EndTime","AppointmentEnd"],fields);
+ if(String(p.calendarEndSource??"").trim()&&!end)return null;
+ const day=(date,shift)=>iso(dayDate(date.getFullYear(),date.getMonth(),date.getDate()+shift));
+ const value=(field,date,shift)=>typeOf(field)==="date"?day(date,shift):day(date,shift)+"T00:00:00.000Z";
+ if(!end)return {filters:[{field:start.apiName,operator:"gte",value:value(start,from,-1)},
+  {field:start.apiName,operator:"lt",value:value(start,to,1)}],logic:"1 AND 2"};
+ return {filters:[{field:start.apiName,operator:"lt",value:value(start,to,1)},
+  {field:end.apiName,operator:"gte",value:value(end,from,-1)},
+  {field:end.apiName,operator:"isBlank",value:""},
+  {field:start.apiName,operator:"gte",value:value(start,from,-1)}],logic:"1 AND (2 OR (3 AND 4))"};
+}
+
 /** Presentation-only calendar. Appointments come from the authorised Page Runtime rows. */
 const companyZone=()=>{try{return String(tenantCompanyValue("Timezone")||"");}catch{return "";}};
 export default function SmartScheduleCalendar({p,fire,records,resolve}){
@@ -130,6 +156,20 @@ export default function SmartScheduleCalendar({p,fire,records,resolve}){
  const shownDays=view==="day"?[selected]:week.filter(day=>showDays.has(weekdays[day.getDay()]));
  const dateStrip=p.calendarShowDateStrip!==false&&view!=="month"
   ?week.filter(day=>showDays.has(weekdays[day.getDay()])):[];
+ // Only the visible week / month is read from the server (re-read when it changes).
+ const rangeFrom=view==="month"?monthStart:view==="day"?selected:week[0];
+ const rangeTo=view==="month"?dayDate(selected.getFullYear(),selected.getMonth()+1,1)
+  :dayDate(rangeFrom.getFullYear(),rangeFrom.getMonth(),rangeFrom.getDate()+(view==="day"?1:7));
+ const calendarFields=(Array.isArray(p.objects)?p.objects.find(item=>item.apiName===p.objectApiName)?.fields:null)??[];
+ const range=typeof p.setListView==="function"&&!p.builderPreview&&!p.previewOnly
+  ?calendarRangeFilters(p,calendarFields,rangeFrom,rangeTo):null;
+ const rangeKey=range?JSON.stringify(range):"";
+ const setListView=React.useRef(p.setListView);
+ setListView.current=p.setListView;
+ React.useEffect(()=>{
+  if(!rangeKey||typeof setListView.current!=="function")return;
+  void Promise.resolve(setListView.current({rangeFilters:JSON.parse(rangeKey)})).catch(()=>{});
+ },[rangeKey]);
  const currentPeriod=view==="month"
   ?selected.toLocaleString("en-GB",{month:"long",year:"numeric"})
   :view==="day"

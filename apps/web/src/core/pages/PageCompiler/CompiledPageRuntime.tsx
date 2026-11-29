@@ -36,7 +36,7 @@ import {resolveFlowOutputBindings,resolveStructuredFlowInput} from '../../automa
 import {useFlowStateChannel} from '../../automation/FlowScreen/useFlowStateChannel';
 import type {CompiledPage,CompiledComponent} from './compilePage';
 import {createCompiledPageStore,createCompiledDataLayer,SOURCE_PAGE_SIZE,type CompiledPageStore,type CompiledDataLayer} from './compiledPageStore';
-import {compiledSourceLoader} from './compiledSourceLoader';
+import {compiledSourceLoader,type GroupsAnswer,type GroupsRequest,type ListView} from './compiledSourceLoader';
 import {showMirroredTabs} from '../PageRuntime/multiPageScreens';
 import {isLiveConnected,subscribeLiveChanges} from './liveChanges';
 import {connectPageLive,drawOwnTap,newTapLedger,waitingFor,type TapLedger} from './pageLiveWiring';
@@ -77,6 +77,8 @@ type Runtime={compiled:CompiledPage;byId:ReadonlyMap<string,CompiledComponent>;s
  /** This screen's own taps still waiting for their answers (drawn in order, never stepping back). */
  ownTaps:TapLedger;
  searchRecords(sourceId:string,query:string):Promise<Record<string,unknown>[]>;
+ /** A chart's totals per bar by the database, over all rows its list matches. */
+ groups(sourceId:string,request:GroupsRequest):Promise<GroupsAnswer>;
  /** Remember what the user picked/typed/toggled in a component, under its page
   * name, so any formula, filter or action reads @ThisPage.Name.Selected.Id / Value / Text. */
  publishState(componentId:string,value:unknown,settled?:boolean):void;
@@ -132,7 +134,15 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const store=createCompiledPageStore(compiled,
    carriedPageState(carried.current,pageSessionKey+'\n'+sessionId,initialState),pageStateDependencies(components));
   carried.current={session:()=>pageSessionKey+'\n'+sessionId,state:store.get};
-  const sourceLoader=compiledSourceLoader(objects,()=>({sessionId,recordId}),loadFlowScreenRecordPage);
+  const sourceLoader=compiledSourceLoader(objects,()=>({sessionId,recordId}),loadFlowScreenRecordPage,
+   // Chart groups need the page's server build (published app or Preview); without it: none.
+   async(object,body)=>{
+    if(!endpoint||!script)throw Error('Server groups are not available on this page');
+    const answer=await request<{ok?:boolean;groups?:GroupsAnswer['groups'];cut?:boolean}>(endpoint+'/page-code/groups',{method:'POST',
+     body:JSON.stringify({...(script.app?{buildId:script.app.buildId}:{previewId:script.previewId}),object,...body})});
+    if(!answer?.ok||!Array.isArray(answer.groups))throw Error('Server groups are not available');
+    return {groups:answer.groups,cut:answer.cut===true};
+   });
   // Local copy: last rows drawn at once on open (per user; session and followed till in the key).
   const localContext=()=>[sessionId,mirrorDeviceKey(),tillDeviceKey()];
   const data=createCompiledDataLayer(compiled,sourceLoader,store.get,objects,
@@ -223,6 +233,11 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     const source=compiled.dataSources.find(item=>item.id===sourceId);
     if(!source)throw Error('Search Box has no configured Object data source');
     return sourceLoader.search(source,store.get(),query);
+   },
+   groups:async(sourceId:string,request:GroupsRequest)=>{
+    const source=data.source(sourceId);
+    if(!source)throw Error('This chart has no Object data source');
+    return sourceLoader.groups(source,store.get(),request);
    },
    pageSessionKey,recordId,ownTaps:newTapLedger(),
    sessionId:()=>sessionId,
@@ -1003,6 +1018,9 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    fieldAccess:(objectApi:string)=>loadFieldAccess(runtime.request as never,objectApi),
    registerRequired:(box:Parameters<typeof registerRequiredBox>[2])=>registerRequiredBox(runtime.pageSessionKey,component.id,box),
    editingRecord:Boolean(runtime.recordId||runtime.store.get().recordId),
+   // Lists run on the server: chart totals per bar, a table's header sort, a calendar's range.
+   ...(compiled.dataSourceId&&!dataCollectionRows?{loadGroups:(request:GroupsRequest)=>runtime.groups(compiled.dataSourceId!,request),
+    setListView:(view:ListView)=>runtime.data.setView(compiled.dataSourceId!,view)}:{}),
    searchRecords:(query:string)=>compiled.dataSourceId
     ?runtime.searchRecords(compiled.dataSourceId,query)
     :Promise.reject(new Error('Search Box requires an Object data source')),

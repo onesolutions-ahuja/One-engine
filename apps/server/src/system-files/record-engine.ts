@@ -61,7 +61,17 @@ export type RecordListOptions={sortField?:string;sortDirection?:'asc'|'desc';sea
       /** Totals instead of rows: one SQL statement over the same rows (same filters and record access). */
       aggregates?:RecordAggregate[];
       /** With aggregates: one total per value of this field (e.g. per Product), for the given values only. */
-      aggregateGroupBy?:string};
+      aggregateGroupBy?:string;
+      /** With aggregateGroupBy on a Date or Date/Time field: one total per day / week (Monday) / month,
+       * keyed YYYY-MM-DD (the first day). Date/Times are cut in aggregateTimeZone (IANA, default UTC). */
+      aggregateBucket?:RecordAggregateBucket;aggregateTimeZone?:string};
+export type RecordAggregateBucket='day'|'week'|'month';
+export const RECORD_AGGREGATE_BUCKETS:readonly RecordAggregateBucket[]=['day','week','month'];
+/** A valid IANA time zone name (e.g. Europe/London), as Intl knows it. */
+export function validAggregateTimeZone(zone:unknown):zone is string{
+  if(typeof zone!=='string'||!/^[A-Za-z][A-Za-z0-9_+\-]*(?:\/[A-Za-z0-9_+\-]+){0,2}$/.test(zone)||zone.length>64)return false;
+  try{new Intl.DateTimeFormat('en-GB',{timeZone:zone});return true;}catch{return false;}
+}
 /** COUNTIFS / SUMIFS / AVERAGEIFS / MINIFS / MAXIFS done by the database. */
 export type RecordAggregate={kind:'COUNT'|'SUM'|'AVG'|'MIN'|'MAX';field?:string};
 /** Numbers as numbers (exact database maths), dates as YYYY-MM-DD, date/times as ISO; no match: 0 or ''. */
@@ -1474,7 +1484,20 @@ export class RecordEngine {
       types.push(value.type);
     }
     let group='';
-    if(options.aggregateGroupBy==='Id')group='r.id::text';
+    if(options.aggregateBucket!==undefined){
+      // Per day / week / month of a date: date_trunc in SQL (week = ISO week, from Monday).
+      if(!RECORD_AGGREGATE_BUCKETS.includes(options.aggregateBucket)||!options.aggregateGroupBy)
+        throw new Error('Invalid totals grouping');
+      if(options.aggregateTimeZone!==undefined&&!validAggregateTimeZone(options.aggregateTimeZone))
+        throw new Error('Invalid time zone');
+      const value=await valueOf(options.aggregateGroupBy);
+      if(value.type!=='date'&&value.type!=='datetime')
+        throw new Error('A date bucket needs a Date or Date/Time field: '+options.aggregateGroupBy+' is not');
+      const local=value.type==='date'?`(${value.sql})::timestamp`
+        :`(${value.sql}) AT TIME ZONE ${bind(options.aggregateTimeZone??'UTC')}::text`;
+      group=`to_char(date_trunc('${options.aggregateBucket}',${local}),'YYYY-MM-DD')`;
+    }
+    else if(options.aggregateGroupBy==='Id')group='r.id::text';
     else if(options.aggregateGroupBy!==undefined){
       const name=options.aggregateGroupBy;
       const field=byApi.get(name);

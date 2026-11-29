@@ -76,7 +76,7 @@ type Runtime={compiled:CompiledPage;byId:ReadonlyMap<string,CompiledComponent>;s
  searchRecords(sourceId:string,query:string):Promise<Record<string,unknown>[]>;
  /** Remember what the user picked/typed/toggled in a component, under its page
   * name, so any formula, filter or action reads @ThisPage.Name.Selected.Id / Value / Text. */
- publishState(componentId:string,value:unknown):void;
+ publishState(componentId:string,value:unknown,settled?:boolean):void;
  /** `@ThisPage.Name.Value = …`: set what that component holds and shows. Changed state names. */
  giveValue(name:string,value:unknown):string[];
  /** The component's value set by an action (shown instead of its own value until typed over). */
@@ -154,7 +154,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const idsByName=new Map([...stateNames].filter(([,name])=>name).map(([id,name])=>[String(name).toLowerCase(),id]));
   const givenKey=(name:string)=>COMPONENT_VALUES+'.'+name.toLowerCase();
   return {
-   publishState(componentId:string,value:unknown){
+   publishState(componentId:string,value:unknown,settled=false){
     const name=stateNames.get(componentId);
     const next=name?componentStateFromEvent(value):null;
     if(!name||!next)return;
@@ -163,9 +163,11 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     window.clearTimeout(typing.get(componentId));
     // The value is held at once (a button tapped right after typing reads it);
     // typed text (Search Box) reloads lists after a short pause, once, not per key.
+    // A Search Box already waited for the last key (`settled`): lists reload now, not 250 ms later.
     if(typeof value==='string'){
      const changed=store.select('collection',name,next);
-     if(changed.length)typing.set(componentId,window.setTimeout(()=>void data.stateChanged(changed),250));
+     if(changed.length&&settled)void data.stateChanged(changed);
+     else if(changed.length)typing.set(componentId,window.setTimeout(()=>void data.stateChanged(changed),250));
     }
     else publish(name,next);
    },
@@ -637,7 +639,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   if(validation)throw Error(validation);
   // Tabs, Navigation, Toggle, Search Box, Lookup, grids… publish their value
   // first, so an action and any reader of @ThisPage.Name.Selected.* see the new pick.
-  if(['change','select','click','longPress'].includes(action.event))runtime.publishState(component.id,action.value);
+  if(['change','select','click','longPress'].includes(action.event))
+   runtime.publishState(component.id,action.value,component.type==='Custom:smart_search');
   window.dispatchEvent(new CustomEvent('metadrive:in-screen-action',{
    detail:{pageSessionKey:runtime.pageSessionKey,componentId:component.id,event:action.event,value:action.value}}));
   // Page interactions (show/hide/set another component) are applied by the page layout.

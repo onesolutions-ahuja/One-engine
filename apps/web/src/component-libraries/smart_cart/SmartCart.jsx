@@ -19,6 +19,19 @@ const numericType=/^(Number|Currency|Percent|Integer|Decimal|Double|Float|Long|S
 // A direct field is @Field or @Object.Field (not a relationship path or formula).
 const directField=source=>/^=?\s*@(?:[A-Za-z][A-Za-z0-9_]*\.)?([A-Za-z][A-Za-z0-9_]*)$/.exec(typeof source==="string"?source.trim():"")?.[1]??null;
 const display=value=>value===null||value===undefined||value===""?"—":String(value);
+/** One currency formatter per currency (building Intl.NumberFormat per amount per render is slow). */
+const formatters=new Map();
+function currencyFormatter(code){
+ let format=formatters.get(code);
+ if(!format){
+  try{format=new Intl.NumberFormat("en-GB",{style:"currency",currency:code});}
+  catch{format=new Intl.NumberFormat("en-GB",{style:"currency",currency:"GBP"});}
+  formatters.set(code,format);
+ }
+ return format;
+}
+/** Most cart lines shown; a longer cart says so (never a silent cut). */
+const MAX_LINES=200;
 
 export default function SmartCart({p,records,Picture,expression,resolveImage,fieldAllowed,fire}){
  const allows=(key,row)=>typeof fieldAllowed!=='function'||fieldAllowed(key,row);
@@ -35,8 +48,12 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
 
  // Group the full authorised collection before limiting the visible rows.
  // Preserve the source records: row actions still use their real record IDs.
- const rows=demo?Array.from({length:3},(_,i)=>({id:"preview-"+i,Quantity:1,__preview:true}))
-   :groupCartRows(records,{quantityField:directField(p.column3Source)||'Quantity'}).slice(0,200);
+ // Grouped once per change of the lines (not on every render).
+ const groupQuantityField=directField(p.column3Source)||'Quantity';
+ const grouped=React.useMemo(()=>demo?Array.from({length:3},(_,i)=>({id:"preview-"+i,Quantity:1,__preview:true}))
+   :groupCartRows(records,{quantityField:groupQuantityField}),[demo,records,groupQuantityField]);
+ const rows=grouped.length>MAX_LINES?grouped.slice(0,MAX_LINES):grouped;
+ const hiddenLines=grouped.length-rows.length;
 
  // Select the most recently appended item by default. Preserve a manually
  // selected row until it is removed, and automatically follow newly added rows.
@@ -92,9 +109,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
   if(value===null||value===undefined||value==="")return null;
   const amount=Number(value);
   if(!Number.isFinite(amount))return null;
-  try{return new Intl.NumberFormat("en-GB",{style:"currency",currency:
-   /^[A-Z]{3}$/.test(p.currencyCode||"")?p.currencyCode:"GBP"}).format(amount);}
-  catch{return new Intl.NumberFormat("en-GB",{style:"currency",currency:"GBP"}).format(amount);}
+  return currencyFormatter(/^[A-Z]{3}$/.test(p.currencyCode||"")?p.currencyCode:"GBP").format(amount);
  };
 
  // The same existing ribbon expression evaluator resolves @Field, formulas,
@@ -266,6 +281,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
      {rows.length===0&&!demo&&!p.builderPreview&&<SmartEmptyState className="smart-cart-empty" icon="bag"
       title={String(displayFormula('emptyText',p.emptyText,'No items yet')||'No items yet')}
       subtitle={String(displayFormula('emptySubtitle',p.emptySubtitle,'Tap a product to add it to the sale.')??'')}/>}
+     {hiddenLines>0&&<div className="smart-cart-cut" role="status">{"Showing "+rows.length+" of "+grouped.length+" lines"}</div>}
      {rows.map((record,i)=>{
       const name=demo?"Sample item "+(i+1):(p.textSource?fieldExpression('textSource',p.textSource,record):"Product "+(i+1));
       const src=p.imageSource?(typeof resolveImage==='function'?resolveImage(record):fieldExpression('imageSource',p.imageSource,record)):"";

@@ -517,6 +517,8 @@ function SmartSelector({p,fire}){
  const rows=sourced?recordsOf(p)
   :picklistItems??formulaItems??(Array.isArray(p.options)&&p.options.length?p.options
    :Array.isArray(p.items)&&p.items.length?p.items:recordsOf(p));
+ // At most 200 options; a longer list says so (never a silent cut).
+ const cut=rows.length>200?rows.length:0;
  const options=rows.slice(0,200).map((raw,index)=>{
   const row=raw&&typeof raw==="object"&&!Array.isArray(raw)?raw:{Name:raw,__collectionValue:raw};
   const caption=p.textSource?scopedExpression(p,"textSource",p.textSource,row):"";
@@ -558,6 +560,7 @@ function SmartSelector({p,fire}){
     fire("change",{index,value:item.value,label:item.label,record:item.record});
    }}>
    {selected<0&&<option value="" disabled>{options.length?placeholder:"No options"}</option>}
+   {cut?<option value="__cut" disabled>{"Only the first 200 of "+cut+" are listed: narrow the list"}</option>:null}
    {options.map(item=><option disabled={item.disabled} value={String(item.index)} key={item.index}>{item.label}</option>)}
   </select>
  </div>;
@@ -1184,6 +1187,8 @@ export default function SmartRuntime(p){
       aria-label={caption||"Value"} aria-readonly={!editable}
       tabIndex={editable?0:undefined} contentEditable={editable}
       suppressContentEditableWarning={editable}
+      // Editable: what is typed is the component's value (@ThisPage.<Name>.Value), like Smart Text.
+      onInput={editable?event=>fire("change",event.currentTarget.textContent??""):undefined}
       title={valueResult.error?"Formula error: "+valueResult.error:undefined}
       style={{color:valueResult.error?formulaDisplayErrorColor:p.supportingTextColor||p.headerTextColor||"#1e293b",
        fontWeight:p.supportingBold===true||p.headerBold===true?700:400,
@@ -1285,7 +1290,8 @@ export default function SmartRuntime(p){
     width:"100%",height:"100%",minHeight:0,color:p.labelColor||undefined,fontSize:number(p.textSize,16)}}/>;
  else if(name==="smart_image")content=<SmartCard p={p} record={
    (p.imageSourceMode==="field"||typeof p.imageSource==="string"&&p.imageSource.startsWith("@"))&&Array.isArray(p.records)
-   ?(p.records.find(r=>boundImage(p,r))??record):record
+   // The first of the first 20 rows that has an image (the image formula never runs over a whole list).
+   ?(p.records.slice(0,20).find(r=>boundImage(p,r))??record):record
  }/>;
  else if(isGridKind(name)){
   const rows=Math.max(1,Math.floor(number(p.cardsPerColumn,3,1,40)));

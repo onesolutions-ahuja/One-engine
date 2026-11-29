@@ -8,10 +8,12 @@ import {hiddenByShowWhen} from "../shared/showWhen.js";
  * one window event, so this component holds no API code. */
 const EVENT="metadrive:paired-screens";
 const ask=(action,payload={})=>new Promise((resolve,reject)=>{
- window.dispatchEvent(new CustomEvent(EVENT,{detail:{action,...payload,
-  reply:answer=>answer&&answer.ok?resolve(answer.value):reject(new Error(answer?.error||"Screens are unavailable"))}}));
  // No Core listener (e.g. the Page Builder canvas): say so instead of waiting forever.
- setTimeout(()=>reject(new Error("Open this page in the app to manage screens")),15000);
+ // The timer is cleared as soon as Core answers (no timer left behind per request).
+ const timer=setTimeout(()=>reject(new Error("Open this page in the app to manage screens")),15000);
+ window.dispatchEvent(new CustomEvent(EVENT,{detail:{action,...payload,
+  reply:answer=>{clearTimeout(timer);
+   if(answer&&answer.ok)resolve(answer.value);else reject(new Error(answer?.error||"Screens are unavailable"));}}}));
 });
 const ago=iso=>{
  if(!iso)return "Not opened yet";
@@ -44,11 +46,15 @@ export default function SmartComponent(p){
   if(preview)return;
   ask("list").then(list=>setScreens(Array.isArray(list)?list:[]),error=>setMessage(error.message));
  },[preview]);
+ // Every 15 s while the page is visible; at once when it becomes visible again (no polling in a hidden tab).
  React.useEffect(()=>{
   refresh();
   if(preview)return undefined;
-  const timer=setInterval(refresh,15000);
-  return ()=>clearInterval(timer);
+  const hidden=()=>typeof document!=="undefined"&&document.visibilityState==="hidden";
+  const timer=setInterval(()=>{if(!hidden())refresh();},15000);
+  const shown=()=>{if(!hidden())refresh();};
+  if(typeof document!=="undefined")document.addEventListener("visibilitychange",shown);
+  return ()=>{clearInterval(timer);if(typeof document!=="undefined")document.removeEventListener("visibilitychange",shown);};
  },[refresh,preview]);
  if(hiddenByShowWhen(p))return <span data-smart-hidden="true" hidden/>;
  const act=async(work,done)=>{

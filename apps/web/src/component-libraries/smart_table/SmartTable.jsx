@@ -148,11 +148,16 @@ export default function SmartTable({p,records,expression,fieldAllowed,fire}){
     </button>;
    })}
   </td>;
- const total=showColumn?visibleRows.length:typeof p.recordPagination?.total==="number"
-  ?p.recordPagination.total:realRows.length;
+ // Show only / Sort work on the rows this page loaded. When the list has more rows than that,
+ // the footer says so: never a filtered count or an order presented as the whole list.
+ const all=typeof p.recordPagination?.total==="number"?Math.max(p.recordPagination.total,realRows.length):realRows.length;
+ const partial=all>realRows.length;
+ const total=showColumn&&!partial?visibleRows.length:all;
  const shown=showColumn?visibleRows.length:realRows.length;
- const footerText=total>shown
-  ?shown+" of "+total+" records":total===1?"1 record":total+" records";
+ const footerText=showColumn&&partial
+  ?shown+" matching in the first "+realRows.length+" of "+all+" records"+(sortColumn?", sorted among them":"")
+  :sortColumn&&partial?realRows.length+" of "+all+" records, sorted among the "+realRows.length+" loaded"
+  :total>shown?shown+" of "+total+" records":total===1?"1 record":total+" records";
  const footerStyle={
   backgroundColor:colour(p.footerBackgroundColor??p.summaryBackgroundColor,ios?"#f9f9fb":"#f5f7fa"),
   color:colour(p.footerTextColor??p.summaryTextColor,ios?"#8e8e93":"#33445d"),

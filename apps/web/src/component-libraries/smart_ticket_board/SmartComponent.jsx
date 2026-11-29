@@ -60,8 +60,6 @@ export default function SmartComponent(p){
   observer.observe(el);setWidth(el.clientWidth);
   return ()=>{observer.disconnect();clearTimeout(holdRef.current?.timer);};
  },[]);
- if(hiddenByShowWhen(p))return <span data-smart-hidden="true" hidden/>;
- const disabled=Boolean(p.disabled||disabledWhen(p));
  const buttons=["customButton1","customButton2"].filter(key=>p[key+"Visible"]!==false&&
   (builder||Boolean(p.actionFlows?.[key])||String(p[key+"Label"]??"").trim()!==""));
 
@@ -69,7 +67,9 @@ export default function SmartComponent(p){
  // no line left is not shown. Ticket values still read the ticket's first line.
  const lineFilter=String(p.ticketLineVisible??"").trim();
  const shows=row=>!lineFilter||lineVisible(runComponentFormula(p,lineFilter,row).value);
- const tickets=rows.length||!builder?sortTickets(groupTickets(rows,p.ticketGroupField).map(group=>{
+ // The tickets (about 8 formulas per line) are worked out when the rows or settings change,
+ // not on the 15 s clock tick: only the age labels change then.
+ const tickets=React.useMemo(()=>rows.length||!builder?sortTickets(groupTickets(rows,p.ticketGroupField).map(group=>{
   const first=group.rows[0];
   const lines=group.rows.filter(shows).map(row=>({id:String(row.Id??""),row,text:read("textSource",row),qty:read("column2Source",row),
    note:read("rowSupportingSource",row),state:lineState(read("column3Source",row)),tag:read("column4Source",row),
@@ -80,7 +80,11 @@ export default function SmartComponent(p){
    labels:Object.fromEntries(buttons.map(key=>[key,read(key+"Label",first)]))};
  }).filter(ticket=>ticket.lines.length>0)):SAMPLE.map(sample=>({...sample,rows:[],first:{},time:now-sample.age,
   lines:sample.lines.map(line=>({...line,state:lineState(line.state),row:{Id:line.id}})),
-  labels:Object.fromEntries(buttons.map((key,i)=>[key,String(p[key+"Label"]??"")||(i?"Print":"Complete")]))}));
+  labels:Object.fromEntries(buttons.map((key,i)=>[key,String(p[key+"Label"]??"")||(i?"Print":"Complete")]))})),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [rows,p,builder?now:0]);
+ if(hiddenByShowWhen(p))return <span data-smart-hidden="true" hidden/>;
+ const disabled=Boolean(p.disabled||disabledWhen(p));
 
  const fixedHeight=num(p.ticketCardHeight,0,0,2000);
  const linesOnCard=num(p.ticketLinesOnCard,0,0,50);

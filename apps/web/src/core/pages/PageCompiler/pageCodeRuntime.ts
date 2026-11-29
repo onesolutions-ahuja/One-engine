@@ -269,11 +269,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   }
  };
  /** A save of these Objects: their server totals are read again. */
+ /** A save of these Objects: their totals are read again, and the old values stay on screen
+  * until the new ones arrive (they used to go blank after every save). */
  const forgetAggregates=(objects:Iterable<string>)=>{
-  const names=new Set(objects);
-  let any=false;
-  for(const key of [...aggregates.keys()])if(names.has(JSON.parse(key)[1])){aggregates.delete(key);any=true;}
-  if(any)changed();
+  const names=new Set([...objects].map(name=>name.toLowerCase()));
+  if(!names.size||![...aggregates.keys()].some(key=>names.has(String(JSON.parse(key)[1]).toLowerCase())))return;
+  void refreshTotals(names);
  };
 
  /** One `$` for display formulas and taps. `overlay`: simulated writes of a tap. */

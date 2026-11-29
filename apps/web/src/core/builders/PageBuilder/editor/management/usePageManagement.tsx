@@ -7,6 +7,7 @@ import { generateMetadataApiName, metadataNameConflictExcept, suggestMetadataApi
 import { reconcileNavigationOrder } from '../../../../workspace/Navigation/appNavigation';
 import { useEffect, useMemo } from 'react';
 import { duplicatePageComponentId } from '../../componentIdentity';
+import { fixDuplicateTabIds, renumberedTabsMessage } from '../../multiPageBuilder';
 import { remapComponentInteractionTargets } from '../../pageComponentTree';
 import { findRegisteredComponent } from '../../../../components/Registry/componentRegistryLookup';
 import { type LightningPageMetadata, type PageLayoutVariant } from '../../../../metadata/Definitions/metadata';
@@ -64,7 +65,11 @@ export function usePageManagement(
         for (const variant of ['Desktop', 'Tablet', 'Mobile', 'Custom'] as const) dropAppDraft(appModeId, apiName, variant);
       } catch (error) { failed.push(apiName + ' (not deleted: ' + (error instanceof Error ? error.message : 'error') + ')'); }
     }
-    for (const { page: draft } of kept) {
+    for (const { page: stored } of kept) {
+      // Pages saved before tab ids were checked can hold two tabs with one id: renumber the later one.
+      const tabIds = fixDuplicateTabIds(stored.components);
+      if (tabIds.renumbered.length) onNotify(stored.label + ': ' + renumberedTabsMessage(tabIds.renumbered));
+      const draft = tabIds.renumbered.length ? { ...stored, components: tabIds.components } : stored;
       const variant = draft.layoutVariant ?? 'Desktop';
       const duplicateId = duplicatePageComponentId(draft.components);
       if (duplicateId) { failed.push(draft.label + ': ' + duplicateId); continue; }
@@ -79,6 +84,9 @@ export function usePageManagement(
   };
   const savePage = async (status?: 'Active' | 'Draft', candidate: LightningPageMetadata = page,
     returnToList = false, listActivation = false) => {
+    // Pages saved before tab ids were checked can hold two tabs with one id: renumber the later one.
+    const tabIds=fixDuplicateTabIds(candidate.components);
+    if(tabIds.renumbered.length){candidate={...candidate,components:tabIds.components};onNotify(renumberedTabsMessage(tabIds.renumbered));}
     const duplicateId=duplicatePageComponentId(candidate.components);
     if(duplicateId){onNotify(duplicateId);return;}
     const propertyIssues=candidate.components.flatMap(c=>{

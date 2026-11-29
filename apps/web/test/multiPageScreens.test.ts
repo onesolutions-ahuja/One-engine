@@ -70,3 +70,19 @@ test('deleting a tab keeps the ids of the tabs left',async()=>{
  const after=keepTabIds(before,before.filter((item:{id:string})=>item.id!=='a'));
  assert.deepEqual(after.filter((item:{id:string})=>item.id!=='mp').map((item:{properties:{pageIndex:number}})=>item.properties.pageIndex),[1,2]);
 });
+
+test('two tabs never keep the same id: the later one gets a new id',async()=>{
+ const {fixDuplicateTabIds}=await import('../src/core/builders/PageBuilder/multiPageBuilder.ts');
+ const {duplicateMultiPageTabId}=await import('../../server/src/system-support/multipage-tab-ids.ts');
+ const host={...mp,properties:{...mp.properties,multiPageNextTab:9}};
+ const list=[host,tab('a','Till',0),tab('b','Cash Count',7),tab('c','Settings',8),tab('d','Reports',7)];
+ assert.match(String(duplicateMultiPageTabId(list)),/"Cash Count" and "Reports" .* both have id 7/);
+ const fixed=fixDuplicateTabIds(list);
+ assert.deepEqual(fixed.renumbered,[{multiPage:'ReportsPages',tab:'Reports',from:7,to:9}]);
+ const ids=Object.fromEntries(fixed.components.map(item=>[item.id,item.properties.pageIndex]));
+ assert.deepEqual([ids.a,ids.b,ids.c,ids.d],[0,7,8,9]);
+ assert.equal(fixed.components[0].properties.multiPageNextTab,10);
+ assert.equal(duplicateMultiPageTabId(fixed.components),null);
+ // No clash: same list back, nothing renumbered.
+ assert.equal(fixDuplicateTabIds(fixed.components).components,fixed.components);
+});

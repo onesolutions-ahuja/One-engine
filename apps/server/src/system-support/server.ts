@@ -7,6 +7,7 @@ import {registerMcpRoutes} from './mcp-routes.js';
 import {TillPinService} from './till-pin-service.js';
 import {TillDeviceService,TILL_DEVICE_EXPIRED} from './till-device-service.js';
 import {ScreenPairingService,SCREEN_GONE,UserActionError} from './screen-pairing-service.js';
+import {duplicateMultiPageTabId} from './multipage-tab-ids.js';
 import {GuestAccessService,GUEST_LINK_GONE,GUEST_ACCESS_OFF} from './guest-access-service.js';
 import {withAuditContext,auditContext,setAuditActor} from './audit-context.js';
 import {ConnectedAppService} from './connected-app-service.js';
@@ -2070,6 +2071,8 @@ export function createSystemServer(db:SqlPersistence) {
     await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
     await assertMetadataPackageEditable(db,actor.tenant_id,'page',req.params.apiName);
     const variant=pageLayoutVariant(req.params.variant);
+    const tabClash=duplicateMultiPageTabId(req.body?.components);
+    if(tabClash)throw new UserActionError(tabClash);
     res.setHeader('Cache-Control','private, no-store');
     const page=await db.transaction(async()=>{
       const saved=await pages.saveLayoutDraft(actor.tenant_id,req.params.apiName,variant,req.body,actor.user_id);

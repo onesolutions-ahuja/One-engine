@@ -94,6 +94,41 @@ export function stampTabIds(components: Components, multiPageId: string): Compon
     ? {...item, properties: {...item.properties, pageIndex: ids.get(item.id)}} : item);
 }
 
+/** A tab that had the same id as an earlier tab of its MultiPage and was given a new one. */
+export type RenumberedTab = {multiPage: string; tab: string; from: number; to: number};
+
+/** Two tabs of one MultiPage must never share an id (SCREEN(page, Pages, 7) would be ambiguous).
+ * The first tab (in tab order) keeps the id; each later copy gets a new, never-used id. */
+export function fixDuplicateTabIds(components: Components): {components: Components; renumbered: RenumberedTab[]} {
+  const renumbered: RenumberedTab[] = [];
+  let next = components;
+  for (const multiPage of components.filter(isMultiPage)) {
+    const tabs = multiPageTabs(next, multiPage.id);
+    const seen = new Set<number>();
+    const clashes: PageComponentMetadata[] = [];
+    for (const tab of tabs) {
+      const id = multiPageTabId(tab, tabs);
+      if (seen.has(id)) clashes.push(tab); else seen.add(id);
+    }
+    if (!clashes.length) continue;
+    next = stampTabIds(next, multiPage.id);
+    for (const clash of clashes) {
+      const from = Number(next.find(item => item.id === clash.id)?.properties?.pageIndex);
+      const to = nextTabId(next, multiPage.id);
+      next = next.map(item => item.id === clash.id ? {...item, properties: {...item.properties, pageIndex: to}}
+        : item.id === multiPage.id ? {...item, properties: {...item.properties, multiPageNextTab: to + 1}} : item);
+      renumbered.push({multiPage: multiPageName(multiPage), tab: clash.label, from, to});
+    }
+  }
+  return {components: next, renumbered};
+}
+
+/** "Tab "Reports" of BillingPages had id 7 like another tab: it is now tab 9." */
+export function renumberedTabsMessage(renumbered: readonly RenumberedTab[]): string {
+  return renumbered.map(item => `Tab "${item.tab}" of ${item.multiPage} had id ${item.from} like another tab: it is now tab ${item.to}.`)
+    .join(' ') + ' Check SCREEN formulas that open it.';
+}
+
 /** Write down the ids of every MultiPage's tabs (before a delete, cut or new tab changes positions). */
 export function stampAllTabIds(components: Components): Components {
   return components.filter(isMultiPage).reduce((list, multiPage) => stampTabIds(list, multiPage.id), components);

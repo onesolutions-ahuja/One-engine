@@ -18,7 +18,7 @@ import { standardPageComponents } from '../../../components/Catalog/index';
 import { findRegisteredComponent } from '../../../components/Registry/componentRegistryLookup';
 import { canvasOrientation } from '../../../pages/PageRuntime/pageCanvas';
 import { pageBuilderPaletteCategories } from '../pageBuilderPalette';
-import { multiPageTabsHolding } from '../multiPageBuilder';
+import { fixDuplicateTabIds, multiPageTabsHolding, renumberedTabsMessage } from '../multiPageBuilder';
 import { loadRecentPageBlocks } from '../pageBuilderUx';
 import {
 type PageActivationAssignmentMetadata, type LightningPageTemplate, type LightningPageMetadata,
@@ -466,6 +466,9 @@ export function usePageEditorState(
     // same normal metadata save path. UUID ids continue to identify runtime nodes.
     try{nextPage={...nextPage,components:ensureComponentInstanceNames(nextPage.components)};}
     catch(error){onNotify(error instanceof Error?error.message:'Duplicate component name');return;}
+    // Every edit (paste, move, drag into a MultiPage...) keeps tab ids unique within each MultiPage.
+    const tabIds=fixDuplicateTabIds(nextPage.components);
+    if(tabIds.renumbered.length){nextPage={...nextPage,components:tabIds.components};onNotify(renumberedTabsMessage(tabIds.renumbered));}
     if (JSON.stringify(page) === JSON.stringify(nextPage)) return;
     setUndoStack((current) => [...current.slice(-49), page]);
     setRedoStack([]);

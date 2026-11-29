@@ -20,7 +20,8 @@ import {showScreenPairing,installPairedScreensBridge,autoOpenCustomerDisplay} fr
 import {ensureTenantBrand} from '../../branding/tenantBrandLoader';
 import {adjustNumberRecord,type AdjustNumberBinding} from '../PageRuntime/adjustNumberRecord';
 import {executeOpenPageActionNode} from '../PageRuntime/OpenPageActionNode';
-import {previewPrintTemplate,openFormulaScreen,closeFormulaScreen,closeSecondScreen} from '../PageRuntime/screenFormula';
+import {previewPrintTemplate,openScreen,closeFormulaScreen,closeSecondScreen} from '../PageRuntime/screenFormula';
+import {SCREEN_MODES} from '../../../../../server/src/expression-engine/screenTarget.js';
 import {lockTillScreen} from '../../authentication/TillDevice/tillDevice';
 import {runSequenceFlow} from '../PageRuntime/formulaFlowSequence';
 import {runtimeComponentLabel} from '../PageRuntime/smartComponentLabel';
@@ -825,9 +826,17 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
     for(const effect of effects){
      const [first,second,third,fourth,fifth,sixth]=effect.args.map(value=>value===null||value===undefined?'':String(value));
      // SCREEN effect: page, mode, record, MultiPage, tab, seconds (the record goes in separately below).
-     if(effect.name==='SCREEN')await openFormulaScreen('SCREEN('+first+(second?','+second:'')+(fourth?','+fourth+','+(fifth||'0'):'')
-      +(fourth&&sixth?','+sixth:'')+')',navigationContext,
-      onNavigate as never,runtime.pageSessionKey,session,third||String(payload.recordId??runtime.store.get().recordId??record?.Id??''));
+     // The converted SCREEN step gives page, mode, record, MultiPage, tab and seconds as values:
+     // the screen opens straight from them (no SCREEN text is read on the device).
+     if(effect.name==='SCREEN'){
+      const mode=second.toLowerCase();
+      const tab=fourth?Number(fifth||0):undefined;
+      const seconds=fourth&&sixth?Number(sixth):undefined;
+      await openScreen({page:first,mode:SCREEN_MODES.includes(mode as never)?mode:'current',modeGiven:Boolean(mode),
+       ...(fourth?{multiPage:fourth,tab:Number.isInteger(tab)?tab:0}:{}),
+       ...(seconds!==undefined&&Number.isInteger(seconds)?{seconds}:{})},navigationContext,
+       onNavigate as never,runtime.pageSessionKey,session,third||String(payload.recordId??runtime.store.get().recordId??record?.Id??''));
+     }
      else if(effect.name==='CLOSESCREEN'&&first==='second')closeSecondScreen();
      else if(effect.name==='CLOSESCREEN')await closeFormulaScreen(runtime.pageSessionKey);
      else if(effect.name==='LOCKSCREEN')await lockTillScreen();

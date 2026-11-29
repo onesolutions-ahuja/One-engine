@@ -104,7 +104,8 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
 }){
  const inFrame=frameDevice==='Phone'||frameDevice==='Tablet';
  // On a phone (or the Phone Preview screen) a popup is a page you go Back from.
- const [fullPage]=React.useState(()=>frameDevice==='Phone'||(!inFrame&&phoneWidth()));
+ const locked=Boolean(screen.locked);
+ const [fullPage]=React.useState(()=>locked||frameDevice==='Phone'||(!inFrame&&phoneWidth()));
  const ref=React.useRef<HTMLDialogElement>(null);
  const frameRef=React.useRef<HTMLDivElement>(null);
  const closing=React.useRef(false);
@@ -126,7 +127,7 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
  // iPadOS sheet: swipe the popup down to close it (not the full-page phone view or a print render).
  const swipeBox=React.useRef<HTMLElement|null>(null);
  React.useLayoutEffect(()=>{swipeBox.current=popupBox()??null;});
- useSwipeToClose(swipeBox,()=>close.current(),!fullPage&&!screen.print);
+ useSwipeToClose(swipeBox,()=>close.current(),!fullPage&&!screen.print&&!locked);
  React.useEffect(()=>{if(!fullPage&&!screen.print)genie(popupBox(),false);},[]);
  React.useEffect(()=>{
   if(fullPage||screen.print)return;
@@ -146,7 +147,7 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
   // Inside the Preview screen there is no native dialog: Escape closes it here.
   if(!inFrame||screen.print)return;
   const key=(event:KeyboardEvent)=>{
-   if(event.key!=='Escape')return;
+   if(event.key!=='Escape'||locked)return;
    // Only the top (last opened) popup closes.
    const open=document.querySelectorAll('[data-formula-screen-frame]');
    if(open[open.length-1]!==frameRef.current)return;
@@ -155,6 +156,14 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
   window.addEventListener('keydown',key);
   return ()=>window.removeEventListener('keydown',key);
  },[inFrame,screen.print]);
+ React.useEffect(()=>{
+  // A locked screen ignores the browser Back button: Back is pushed straight forward again.
+  if(!locked)return;
+  const hold=()=>window.history.pushState({uneLocked:screen.instance},'');
+  hold();
+  window.addEventListener('popstate',hold);
+  return ()=>window.removeEventListener('popstate',hold);
+ },[locked,screen.instance]);
  React.useEffect(()=>{
   // CLOSESCREEN() inside the popup page targets this popup by its runtime instance.
   const closeRequest=(event:Event)=>{
@@ -179,9 +188,10 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
  const back=<div className="formula-screen-bar">
   <button type="button" aria-label="Back" onClick={()=>close.current()}><span aria-hidden="true">‹</span> Back</button>
  </div>;
+ const bar=locked?null:back;
  if(inFrame)return fullPage
   ?<div ref={frameRef} data-formula-screen-frame="" className="formula-screen-frame formula-screen-page" role="dialog" aria-modal="true" aria-label={screen.page}>
-    <style>{modalStyles}</style>{back}<div className="formula-screen-body">{children}</div>
+    <style>{modalStyles}</style>{bar}<div className="formula-screen-body">{children}</div>
    </div>
   :<div ref={frameRef} data-formula-screen-frame="" className="formula-screen-frame-backdrop" role="presentation">
     <style>{modalStyles}</style>
@@ -194,9 +204,9 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
  return <dialog ref={ref} className={'formula-screen-modal'+(fullPage?' formula-screen-page':'')}
   aria-label={screen.page} aria-modal="true"
   style={fullPage?undefined:{width:formulaScreenWidth(canvas)}}
-  onCancel={event=>{event.preventDefault();close.current();}}>
+  onCancel={event=>{event.preventDefault();if(!locked)close.current();}}>
   <style>{modalStyles}</style>
-  {fullPage?<>{back}<div className="formula-screen-body">{children}</div></>:<>
+  {fullPage?<>{bar}<div className="formula-screen-body">{children}</div></>:<>
    <SheetCloseButton onClose={()=>close.current()}/>
    <div className="formula-screen-scroll">{children}</div></>}
  </dialog>;

@@ -2,7 +2,8 @@ import {LEGACY_REFERENCE} from './PageReferences.js';
 export type Token={kind:'number'|'string'|'identifier'|'reference'|'operator'|'punctuation';value:string};
 const LEGACY_ERROR='Old $ references are no longer used. Type @ and pick from ThisPage, ThisTenant or an Object.';
 /** Page action / page formulas are compiled to code, so they get a larger budget than SQL, flow and validation formulas. */
-export const PAGE_FORMULA_LIMITS={tokens:1024,characters:8000} as const;
+// Read-time safety caps only: the page code converted from a formula has no such limit. Excel allows 8192 characters.
+export const PAGE_FORMULA_LIMITS={tokens:4096,characters:8192} as const;
 export const DEFAULT_FORMULA_LIMITS={tokens:512,characters:4000} as const;
 export type FormulaLimits={tokens:number;characters:number};
 export function tokenize(source:string,limits:FormulaLimits=DEFAULT_FORMULA_LIMITS):Token[] {

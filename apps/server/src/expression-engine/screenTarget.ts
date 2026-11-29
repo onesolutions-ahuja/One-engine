@@ -1,6 +1,7 @@
 import type {Expression} from './FormulaParser.js';
 
-export const SCREEN_MODES=['current','popup','newwindow','second'] as const;
+/** fullscreen: a popup over the whole screen with no X, no swipe, no Escape and no Back (e.g. a till lock); only CLOSESCREEN() inside it closes it. */
+export const SCREEN_MODES=['current','popup','fullscreen','newwindow','second'] as const;
 
 const modeOf=(node:Expression)=>{
  const text=node.kind==='reference'||node.kind==='literal'&&typeof node.value==='string'?String(node.value).toLowerCase():'';
@@ -52,7 +53,7 @@ export function screenArguments(args:readonly Expression[]):{mode:string;modeGiv
    continue;
   }
   if(wholeNumber(arg)!==null)throw Error('SCREEN needs the MultiPage name before the tab number, e.g. SCREEN(Page, MyPages, 1)');
-  if(record)throw Error('SCREEN has two records: use current, popup, newwindow or second for the mode');
+  if(record)throw Error('SCREEN has two records: use current, popup, fullscreen, newwindow or second for the mode');
   record=arg;
  }
  if(seconds!==undefined&&(mode&&mode!=='current'))throw Error('SCREEN seconds only switch a tab where the page shows');

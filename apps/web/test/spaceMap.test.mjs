@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import {build} from 'esbuild';
 import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
 import {disabledWhen} from '../src/component-libraries/shared/showWhen.js';
 
 test('Disabled and Item disabled when evaluate the current record',()=>{
@@ -16,7 +17,7 @@ test('Disabled and Item disabled when evaluate the current record',()=>{
 test('Space Map renders records and writes snapped positions on drag',async()=>{
  const output=await build({entryPoints:[new URL('../src/component-libraries/smart_spacemap/SmartComponent.jsx',import.meta.url).pathname.replace(/^\/(\w:)/,'$1')],bundle:true,format:'cjs',write:false});
  const module={exports:{}};
- const hooks={...React,useRef:current=>({current}),useEffect:()=>{},useState:initial=>[initial,()=>{}]};
+ const hooks={...React,useRef:current=>({current}),useEffect:()=>{},useState:initial=>[initial,()=>{}],useMemo:make=>make()};
  new Function('module','exports','React','require',output.outputFiles[0].text)(module,module.exports,hooks,createRequire(import.meta.url));
  const writes=[],events=[];
  const row={Id:'slot',Name:'Bay 2',PosX:20,PosY:30};
@@ -37,4 +38,10 @@ test('Space Map renders records and writes snapped positions on drag',async()=>{
  await new Promise(resolve=>setTimeout(resolve,0));
  assert.deepEqual(writes,[['PUT','slot',{PosX:40,PosY:60}]]);
  assert.equal(events[0].event,'change');
+});
+
+test('Space Map adds and deletes inside the map: no blocking browser prompt or confirm',()=>{
+ const source=readFileSync(new URL('../src/component-libraries/smart_spacemap/SmartComponent.jsx',import.meta.url),'utf8');
+ assert.doesNotMatch(source,/window\.(prompt|confirm)/);
+ assert.match(source,/requestAnimationFrame/,'one redraw per frame while dragging');
 });

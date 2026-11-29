@@ -86,6 +86,15 @@ export function chartAxisMax(points){
  return step*power;
 }
 
+/** Signed axis: 0..max, or min..max when a value is below 0 (a refund day). `zero` is where 0
+ * sits as a fraction of the axis (0 = the bottom); `at(v)` is a value's place on it. */
+export function chartAxis(points){
+ const max=chartAxisMax(points);
+ const lowest=Math.min(0,...points.map(point=>point.value));
+ const min=lowest<0?-chartAxisMax(points.map(point=>({value:-point.value}))):0;
+ const range=max-min||1;
+ return {max,min,zero:min<0?-min/range:0,at:value=>(value-min)/range,size:value=>Math.abs(value)/range};
+}
 /** Donut arcs as fractions of the whole, for an SVG stroke-dasharray. */
 export function donutSegments(points){
  const total=points.reduce((sum,point)=>sum+Math.max(0,point.value),0);

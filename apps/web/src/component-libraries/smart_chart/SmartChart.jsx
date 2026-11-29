@@ -1,5 +1,17 @@
-import {chartSettings,chartPoints,formatChartValue,chartAxisMax,donutSegments,CHART_PREVIEW_ROWS}
+import {chartSettings,chartPoints,formatChartValue,chartAxis,donutSegments,CHART_PREVIEW_ROWS}
  from "./chartData.mjs";
+import {tenantCompanyValue} from "../shared/TenantBrand.js";
+
+/** Today in the business's time zone (Company Settings), as the day labels of formulas use. */
+function businessToday(){
+ let zone="";
+ try{zone=String(tenantCompanyValue("Timezone")||"");}catch{zone="";}
+ try{
+  const [y,m,d]=new Intl.DateTimeFormat("en-CA",{timeZone:zone||undefined,year:"numeric",month:"2-digit",day:"2-digit"})
+   .format(new Date()).split("-").map(Number);
+  return new Date(y,m-1,d);
+ }catch{return new Date();}
+}
 
 /** Smart Chart is presentation-only: records, filters, formulas and permissions
  * come from the shared Page Runtime. Every look-and-feel value is an SQL ribbon
@@ -12,15 +24,15 @@ const shadow=value=>value==="large"?"0 8px 20px #0003":
 const colour=(value,fallback)=>typeof value==="string"&&value?value:fallback;
 const border=value=>value?"1px solid "+value:"1px solid transparent";
 
-function BarChart({points,settings,axisMax,text,barRadius,gap,valueStyle}){
+function BarChart({points,settings,axis,text,barRadius,gap,valueStyle}){
  return <div className="smart-chart-bars" style={{gap}}>
   {points.map(point=><div className="smart-chart-bar-column" key={point.label}>
    <div className="smart-chart-bar-track">
     <div className="smart-chart-bar" title={point.label+": "+formatChartValue(point.value,settings)}
-     style={{height:Math.max(0,point.value)/axisMax*100+"%",background:point.colour,
-      borderRadius:barRadius+"px "+barRadius+"px 2px 2px"}}/>
+     style={{bottom:(point.value<0?axis.at(point.value):axis.zero)*100+"%",height:axis.size(point.value)*100+"%",
+      background:point.colour,borderRadius:point.value<0?"2px 2px "+barRadius+"px "+barRadius+"px":barRadius+"px "+barRadius+"px 2px 2px"}}/>
     {settings.showValues&&<span className="smart-chart-value"
-     style={{...valueStyle,bottom:"calc("+Math.max(0,point.value)/axisMax*100+"% + 4px)"}}>
+     style={{...valueStyle,bottom:"calc("+Math.max(axis.zero,axis.at(point.value))*100+"% + 4px)"}}>
      {formatChartValue(point.value,settings)}</span>}
    </div>
    <span className="smart-chart-axis-label" style={text}>{point.label}</span>
@@ -28,13 +40,14 @@ function BarChart({points,settings,axisMax,text,barRadius,gap,valueStyle}){
  </div>;
 }
 
-function HorizontalChart({points,settings,axisMax,text,barRadius,gap,valueStyle}){
+function HorizontalChart({points,settings,axis,text,barRadius,gap,valueStyle}){
  return <div className="smart-chart-rows" style={{gap}}>
   {points.map(point=><div className="smart-chart-row" key={point.label}>
    <span className="smart-chart-row-label" style={text}>{point.label}</span>
    <div className="smart-chart-row-track">
     <div className="smart-chart-row-bar" title={point.label+": "+formatChartValue(point.value,settings)}
-     style={{width:Math.max(0,point.value)/axisMax*100+"%",background:point.colour,borderRadius:barRadius}}/>
+     style={{marginLeft:(point.value<0?axis.at(point.value):axis.zero)*100+"%",width:axis.size(point.value)*100+"%",
+      background:point.colour,borderRadius:barRadius}}/>
    </div>
    {settings.showValues&&<span className="smart-chart-row-value" style={valueStyle}>
     {formatChartValue(point.value,settings)}</span>}
@@ -42,9 +55,9 @@ function HorizontalChart({points,settings,axisMax,text,barRadius,gap,valueStyle}
  </div>;
 }
 
-function LineChart({points,settings,axisMax,text}){
+function LineChart({points,settings,axis,text}){
  const step=points.length>1?100/(points.length-1):0;
- const xy=points.map((point,i)=>[points.length>1?i*step:50,100-Math.max(0,point.value)/axisMax*100]);
+ const xy=points.map((point,i)=>[points.length>1?i*step:50,100-axis.at(point.value)*100]);
  const line=xy.map(([x,y])=>x+","+y).join(" ");
  const stroke=settings.colours[0];
  return <div className="smart-chart-line">
@@ -89,12 +102,14 @@ export default function SmartChart({p,records,labelOf,valueOf}){
  const settings=chartSettings(p);
  const points=preview
   ?chartPoints(CHART_PREVIEW_ROWS,row=>row.Label,row=>row.Value,settings)
-  :chartPoints(real,labelOf,valueOf,settings);
- const axisMax=chartAxisMax(points);
+  :chartPoints(real,labelOf,valueOf,settings,settings.days>0?businessToday():undefined);
+ // Signed axis: values below 0 (refunds) draw below the 0 line, never as 0.
+ const axis=chartAxis(points);
+ const negatives=points.some(point=>point.value<0);
  const text={color:colour(p.labelColor,"#8e8e93"),fontSize:finite(p.textSize,12,8,48)};
  const valueStyle={color:colour(p.summaryTextColor,"#1d1d1f"),fontSize:finite(p.summaryTextSize,12,8,72),
   fontWeight:p.summaryTextWeight===false?500:600};
- const props={points,settings,axisMax,text,valueStyle,
+ const props={points,settings,axis,text,valueStyle,
   barRadius:finite(p.rowRadius,6,0,60),gap:finite(p.gap,10,0,80)};
  const title=typeof p.label==="string"?p.label:"";
  return <section className="smart-chart-root" aria-label={title||"Smart Chart"}
@@ -111,11 +126,13 @@ export default function SmartChart({p,records,labelOf,valueOf}){
    {settings.showGrid&&(settings.type==="bar"||settings.type==="line")&&
     <div className="smart-chart-grid" aria-hidden="true">{[1,0.5,0].map(f=>
      <div key={f} className="smart-chart-grid-line" style={{bottom:f*100+"%"}}>
-      <span style={text}>{formatChartValue(axisMax*f,settings)}</span></div>)}</div>}
+      <span style={text}>{formatChartValue(axis.min+(axis.max-axis.min)*f,settings)}</span></div>)}</div>}
    {points.length===0?<p className="smart-chart-empty" style={text}>No data to chart</p>:
     settings.type==="horizontal"?<HorizontalChart {...props}/>:
     settings.type==="line"?<LineChart {...props}/>:
     settings.type==="donut"?<DonutChart {...props}/>:<BarChart {...props}/>}
+   {settings.type==="donut"&&negatives&&<p className="smart-chart-note" role="status" style={text}>
+    Values below 0 are not part of a donut; use a bar chart to see them</p>}
   </div>
  </section>;
 }

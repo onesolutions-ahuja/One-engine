@@ -1,3 +1,4 @@
+import {tenantCompanyValue} from "../shared/TenantBrand.js";
 const n=(value,fallback,min,max)=>{
  const parsed=Number(value);
  return Number.isFinite(parsed)?Math.max(min,Math.min(max,Math.trunc(parsed))):fallback;
@@ -47,6 +48,7 @@ const asDateTime=(record,key,formula,resolve)=>{
 };
 
 /** Presentation-only calendar. Appointments come from the authorised Page Runtime rows. */
+const companyZone=()=>{try{return String(tenantCompanyValue("Timezone")||"");}catch{return "";}};
 export default function SmartScheduleCalendar({p,fire,records,resolve}){
  const dateSource=p.selectedDate??p.defaultValue;
  const fromSource=typeof dateSource==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(dateSource)
@@ -59,7 +61,8 @@ export default function SmartScheduleCalendar({p,fire,records,resolve}){
  const showDays=new Set(allowed.map(value=>String(value).toLowerCase()));
  const selectedIso=iso(selected);
  const todayIso=iso(new Date());
- const timeZone=String(p.calendarTimeZone??Intl.DateTimeFormat().resolvedOptions().timeZone??"UTC");
+ // The business's time zone (Company Settings), as every formula uses; then the device's.
+ const timeZone=String(p.calendarTimeZone||companyZone()||Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC");
  const startHour=n(p.calendarStartHour,8,0,23);
  const endHour=n(p.calendarEndHour,18,startHour+1,24);
  const slotMinutes=[15,30,60].includes(Number(p.calendarSlotMinutes))?Number(p.calendarSlotMinutes):30;
@@ -75,7 +78,13 @@ export default function SmartScheduleCalendar({p,fire,records,resolve}){
   else next.setDate(next.getDate()+direction*(view==="week"?7:1));
   setDate(next);
  };
- const events=(Array.isArray(records)?records:[]).slice(0,500).flatMap((record,index)=>{
+ const given=Array.isArray(records)?records:[];
+ // Appointments the calendar was not given (more than 500, or a list still paging) are said,
+ // never silently missing.
+ const pagination=p.recordPagination;
+ const totalRows=Math.max(given.length,Number(pagination?.total)||0);
+ const shownRows=Math.min(500,given.length);
+ const events=given.slice(0,500).flatMap((record,index)=>{
   if(!record||typeof record!=="object"||Array.isArray(record))return [];
   const start=parseEventTime(asDateTime(record,"calendarStartSource",p.calendarStartSource,resolve),timeZone);
   if(!start)return [];
@@ -93,6 +102,9 @@ export default function SmartScheduleCalendar({p,fire,records,resolve}){
   return [{day:start.day,minute:start.minute,duration:Math.max(slotMinutes,Math.min(1440,duration)),
    title:String(title??""),status:String(status??""),record,id:record.Id??record.id??index}];
  });
+ // Grouped by day once (not searched again for every day cell).
+ const eventsByDay=new Map();
+ for(const event of events){const list=eventsByDay.get(event.day);if(list)list.push(event);else eventsByDay.set(event.day,[event]);}
  const appointmentColor=p.calendarEventColor||"#2563eb";
  const blockedColor=p.calendarBlockedColor||"#64748b";
  const freeColor=p.calendarFreeColor||"#f8fbff";
@@ -131,6 +143,7 @@ export default function SmartScheduleCalendar({p,fire,records,resolve}){
    <button type="button" aria-label="Next calendar period" onClick={()=>step(1)}>›</button>
    <button type="button" className="smart-calendar-today" onClick={()=>setDate(new Date())}>Today</button>
   </header>}
+  {totalRows>shownRows&&<p className="smart-calendar-cut" role="status">{"Showing "+shownRows+" of "+totalRows+" appointments"}</p>}
   {dateStrip.length>0&&<nav className="smart-calendar-date-strip" aria-label="Choose calendar date">
    {dateStrip.map(date=><button type="button" key={iso(date)}
      aria-label={"Select "+iso(date)} aria-pressed={iso(date)===selectedIso}
@@ -150,7 +163,7 @@ export default function SmartScheduleCalendar({p,fire,records,resolve}){
     const cell=weekIndex+"-"+dayIndex;
     if(day<1||day>daysInMonth)return <span key={cell} className="smart-calendar-empty"/>;
     const date=dayDate(selected.getFullYear(),selected.getMonth(),day),key=iso(date);
-    const count=events.filter(item=>item.day===key).length;
+    const count=eventsByDay.get(key)?.length??0;
     const chosen=key===selectedIso;
     const isToday=key===todayIso;
     return <button type="button" key={cell} className={[chosen?"smart-calendar-selected-day":"",
@@ -173,7 +186,7 @@ export default function SmartScheduleCalendar({p,fire,records,resolve}){
      {slots.map(minute=><div key={minute} className="smart-calendar-time-label">{timeLabel(minute)}</div>)}
     </div>
     {shownDays.map(day=>{
-     const key=iso(day),dayEvents=events.filter(event=>event.day===key);
+     const key=iso(day),dayEvents=eventsByDay.get(key)??[];
      return <div className="smart-calendar-day-column" key={key}>
       <div className="smart-calendar-day-heading">{day.toLocaleString("en-GB",{weekday:"short",day:"numeric"})}</div>
       <div className="smart-calendar-day-slots" style={{height:slots.length*34}}>

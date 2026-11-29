@@ -243,10 +243,10 @@ class ServerScope{
    if(parts[0]!==this.request.rowObject||parts.length<3||parts.some(part=>!key.test(part)))continue;
    let object=parts[0]!,current:Row|undefined=row;
    for(const hop of parts.slice(1,-1)){
-    const id=current?.[hop];
-    const next=await related(object,hop);
+    const id:unknown=current?.[hop];
+    const next:string=await related(object,hop);
     if(!next||typeof id!=='string'||!uuid.test(id)){current=undefined;break;}
-    current=await this.cached(next,'id:'+id,async()=>{
+    current=await this.cached<Row>(next,'id:'+id,async():Promise<Row>=>{
      try{return await this.records.get(this.actor.tenant_id,this.actor.user_id,next,id) as Row;}
      catch(error){if(error instanceof Error&&/not found/i.test(error.message))return {} as Row;throw error;}
     });

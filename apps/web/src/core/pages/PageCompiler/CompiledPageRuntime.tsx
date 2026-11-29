@@ -486,14 +486,14 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  const [actionError,setActionError]=useState('');
  // Page code: this component's formulas as plain functions; redraw when held rows change.
  const codeVersion=useSyncExternalStore(listener=>runtime.code?runtime.code.subscribe(listener):()=>{},
-  ()=>runtime.code?.version()??0,()=>runtime.code?.version()??0);
+  ()=>runtime.code?.versionFor(component.id)??0,()=>runtime.code?.versionFor(component.id)??0);
  const formulaCode=useMemo(()=>{
   const code=runtime.code;
   if(!code)return null;
   // A formula text not in the page file (given at run time) is converted by the same converter.
   return {functions:code.formulasFor(component.id),version:codeVersion,
-   compile:(text:unknown)=>code.compile(text,objectApiName),
-   compileNode:(node:Expression)=>code.compileNode(node,objectApiName)};
+   compile:(text:unknown)=>code.compile(text,objectApiName,component.id),
+   compileNode:(node:Expression)=>code.compileNode(node,objectApiName,component.id)};
  },[runtime.code,component.id,codeVersion,objectApiName]);
  const properties=useMemo(()=>resolveMetadataProperties({...component.properties,objectApiName},runtime.objects,availableFlows),
   [component.properties,objectApiName,runtime.objects,availableFlows]);
@@ -1087,11 +1087,11 @@ export function PageCodeFormulas({componentId,children}:{componentId:string;
   ...uiPropertyProps(props,runtime?.byId.get(componentId)?.libraryApiName??''),
   ...(runtime?{onFormulaState}:{})};
  const version=useSyncExternalStore(listener=>code?code.subscribe(listener):()=>{},
-  ()=>code?.version()??0,()=>code?.version()??0);
+  ()=>code?.versionFor(componentId)??0,()=>code?.versionFor(componentId)??0);
  const rowObject=runtime?.byId.get(componentId)?.objectApiName??'';
  const formulaCode=useMemo(()=>code?{functions:code.formulasFor(componentId),version,
-  compile:(text:unknown)=>code.compile(text,rowObject),
-  compileNode:(node:Expression)=>code.compileNode(node,rowObject)}:null,[code,componentId,version,rowObject]);
+  compile:(text:unknown)=>code.compile(text,rowObject,componentId),
+  compileNode:(node:Expression)=>code.compileNode(node,rowObject,componentId)}:null,[code,componentId,version,rowObject]);
  return <>{children(formulaCode,given)}</>;
 }
 

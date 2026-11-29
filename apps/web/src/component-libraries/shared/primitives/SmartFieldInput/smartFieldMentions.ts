@@ -272,32 +272,43 @@ export async function resolveCollectionMentionRows(
   if(!paths.length)return [...rows];
   const work=rows.slice(0,100);
   const cache=new Map<string,Promise<DataRecord|undefined>>();
-  // First-hop parents (CartLine -> Product) for every row arrive in ONE authorised
-  // list request per Object (Id IN, max 100), not one request per row. Deeper hops
-  // and any Id the list did not return fall back to the exact-Id loader.
+  // Parents for every row arrive in ONE authorised list request per Object and per hop
+  // (CartLine -> Product -> Category: one read for all Products, then one for all their
+  // Categories), Id IN, 100 at a time; not one request per row. Any Id a list did not
+  // return falls back to the exact-Id loader.
   if(getRecords){
-    const wanted=new Map<string,Set<string>>();
-    for(const path of paths){
-      const step=path.steps[0];
-      if(!step)continue;
-      for(const row of work){
-        const id=row[step.lookupField];
-        if(typeof id!=='string'||!id||id.length>256)continue;
+    let level=paths.flatMap(path=>work.map(record=>({path,record:record as DataRecord|undefined})));
+    const depth=Math.max(0,...paths.map(path=>path.steps.length));
+    for(let hop=0;hop<depth&&level.length;hop++){
+      const wanted=new Map<string,Set<string>>();
+      for(const {path,record} of level){
+        const step=path.steps[hop];
+        const id=step&&record?record[step.lookupField]:undefined;
+        if(!step||typeof id!=='string'||!id||id.length>256)continue;
+        if(cache.has(JSON.stringify([step.target,id])))continue;
         if(!wanted.has(step.target))wanted.set(step.target,new Set());
         wanted.get(step.target)!.add(id);
       }
-    }
-    await Promise.all([...wanted].map(async([objectApiName,idSet])=>{
-      const ids=[...idSet];
-      for(let start=0;start<ids.length;start+=100){
-        const chunk=ids.slice(start,start+100);
-        let found:readonly DataRecord[]=[];
-        try{found=await getRecords(objectApiName,chunk);}catch{found=[];}
-        for(const record of found)
-          if(typeof record?.Id==='string'&&chunk.includes(record.Id))
-            cache.set(JSON.stringify([objectApiName,record.Id]),Promise.resolve(record));
+      await Promise.all([...wanted].map(async([objectApiName,idSet])=>{
+        const ids=[...idSet];
+        for(let start=0;start<ids.length;start+=100){
+          const chunk=ids.slice(start,start+100);
+          let found:readonly DataRecord[]=[];
+          try{found=await getRecords(objectApiName,chunk);}catch{found=[];}
+          for(const record of found)
+            if(typeof record?.Id==='string'&&chunk.includes(record.Id))
+              cache.set(JSON.stringify([objectApiName,record.Id]),Promise.resolve(record));
+        }
+      }));
+      const next:typeof level=[];
+      for(const {path,record} of level){
+        const step=path.steps[hop];
+        const id=step&&record?record[step.lookupField]:undefined;
+        if(!step||typeof id!=='string'||hop+1>=path.steps.length)continue;
+        next.push({path,record:await cache.get(JSON.stringify([step.target,id]))});
       }
-    }));
+      level=next;
+    }
   }
   const cached=async(objectApiName:string,id:string):Promise<DataRecord|undefined>=>{
     if(id.length>256)return undefined;

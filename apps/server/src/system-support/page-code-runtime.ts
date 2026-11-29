@@ -417,6 +417,15 @@ class ServerScope{
   const criteria=toPairs(where);
   await this.flush();
   const filters=criteriaFilters(criteria);
+  // COUNTIFS in an action: one statement gives the count AND the first row, so the usual
+  // IF(COUNTIFS(Cart, ...)=0, CREATERECORD(...)) then GETRECORD(Cart, same filters) is one read.
+  if(kind==='COUNTIFS'){
+   return this.cached(object,'count:'+JSON.stringify(filters),async()=>{
+    const page=await this.records.list(this.actor.tenant_id,this.actor.user_id,object,1,0,{filters}) as {total:number;records:Row[]};
+    this.reads.set(object+'\u0000first:'+JSON.stringify(filters),Promise.resolve(page.records[0]??{}));
+    return page.total;
+   });
+  }
   // One SQL statement in the database (same rows and record access as the list): no rows
   // loaded, no row cap, exact maths, dates stay dates, an unreadable field is an error.
   if(typeof (this.records as {aggregate?:unknown}).aggregate==='function'){
@@ -429,12 +438,6 @@ class ServerScope{
    });
   }
   // (Test doubles without a database.)
-  if(kind==='COUNTIFS'){
-   return this.cached(object,'count:'+JSON.stringify(filters),async()=>{
-    const page=await this.records.list(this.actor.tenant_id,this.actor.user_id,object,1,0,{filters}) as {total:number};
-    return page.total;
-   });
-  }
   const result=await this.rows(object,criteria,5000);
   if(!result.complete)throw Error(kind+' matches more than 5000 records; narrow the criteria');
   return aggregateRows(kind,result.rows.filter(row=>rowMatches(row,criteria)),field);
@@ -709,12 +712,18 @@ async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<
   out[setKey]=await scope.loadSet(set.object,criteria,set.parent&&parentIds?{field:set.parent.field,ids:parentIds}:undefined);
   return out[setKey];
  };
+ // Only the fields the page code reads are sent (an older build without the list: all).
+ const used=(set:typeof code.recordSets[number],rows:Row[])=>{
+  if(!set.fields)return rows;
+  const keep=new Set(set.fields.map(name=>name.toLowerCase()));
+  return rows.map(row=>Object.fromEntries(Object.entries(row).filter(([name])=>keep.has(name.toLowerCase().split(/[^a-z0-9_]/)[0]))));
+ };
  const wanted=code.recordSets.filter(set=>(!onlyKeys||onlyKeys.has(set.key))&&(!only||only.has(set.object)
   ||Boolean(set.parent&&only.has(byKey.get(set.parent.key)?.object??''))));
  // Parents first; independent sets in parallel.
  await Promise.all(wanted.filter(set=>!set.parent).map(set=>load(set.key)));
  for(const set of wanted.filter(set=>set.parent))await load(set.key);
- return out;
+ return Object.fromEntries(Object.entries(out).map(([setKey,value])=>[setKey,{...value,rows:used(byKey.get(setKey)!,value.rows)}]));
 }
 
 type Deps={db:Sql;records:Records;verifyPin?:(actor:Actor,pin:unknown,userId?:unknown)=>Promise<boolean>;

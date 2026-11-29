@@ -161,7 +161,33 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  const mapValue=(value:unknown)=>typeof value==='string'?savedId(value):value;
  const listeners=new Set<()=>void>();
  let version=0;
- const changed=()=>{version++;listeners.forEach(listener=>listener());};
+ /**
+  * Redraw only the components that read what changed. While a component's formula runs, the
+  * Objects it reads (held rows, totals) are noted. A change of some Objects bumps only those
+  * components; any other change (page state, a tap) bumps all, as before. A component that
+  * has not run yet follows every change.
+  */
+ let everything=0;
+ const reads=new Map<string,Set<string>>();
+ const componentChanges=new Map<string,number>();
+ let reading:Set<string>|null=null;
+ const touch=(object:string)=>{reading?.add(object.toLowerCase());};
+ const changed=(objects?:Iterable<string>)=>{
+  version++;
+  if(objects){
+   const names=new Set([...objects].map(name=>name.toLowerCase()));
+   for(const [id,objectsRead] of reads)
+    if([...objectsRead].some(name=>names.has(name)))componentChanges.set(id,(componentChanges.get(id)??0)+1);
+  }else everything++;
+  listeners.forEach(listener=>listener());
+ };
+ /** Run a component's formula noting what it reads. */
+ const tracked=<A extends unknown[],R>(componentId:string,run:(...args:A)=>R)=>(...args:A):R=>{
+  let objectsRead=reads.get(componentId);
+  if(!objectsRead){objectsRead=new Set();reads.set(componentId,objectsRead);}
+  const before=reading;reading=objectsRead;
+  try{return run(...args);}finally{reading=before;}
+ };
  // A formula text that was not converted at publish redraws once the converter has loaded.
  onFormulaCompilerReady(changed);
  const byKey=new Map(code.recordSets.map(set=>[set.key,set]));
@@ -177,6 +203,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  const asked=new Map<string,{kind:string;object:string;field:string;criteria:Criteria}>();
  let askTimer:ReturnType<typeof setTimeout>|undefined;
  const serverAggregate=(kind:string,object:string,field:string,criteria:Criteria):unknown=>{
+  touch(object);
   const key=JSON.stringify([kind,object,field,criteria]);
   if(aggregates.has(key)){
    const held=aggregates.get(key);
@@ -228,7 +255,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    console.warn('[PageCode] totals:',reason);
   }
   if([...aggregates.values()].some(value=>value instanceof TotalFailed))retryFailed();
-  changed();
+  changed(items.map(([,item])=>item.object));
   if(asked.size)void askAggregates();
  };
  /** Read the totals already shown again, keeping the old values on screen until the new
@@ -254,12 +281,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     const part=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,request:requestFor({},''),items:items.slice(start,start+500)});
     answer.values.push(...(part.values??[]));
    }
-   let any=false;
+   const moved=new Set<string>();
    keys.forEach((key,index)=>{
     const value=totalValue(items[index].kind,items[index].object,answer.values?.[index]);
-    if(aggregates.has(key)&&JSON.stringify(aggregates.get(key))!==JSON.stringify(value)){aggregates.set(key,value);any=true;}
+    if(aggregates.has(key)&&JSON.stringify(aggregates.get(key))!==JSON.stringify(value)){aggregates.set(key,value);moved.add(items[index].object);}
    });
-   if(any)changed();
+   if(moved.size)changed(moved);
   }catch(error){
    // The totals on screen may now be out of date: shown as errors until a read works again.
    const reason=error instanceof Error?error.message:'no answer';
@@ -397,6 +424,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   verifyPin():never{return notHeld('VERIFYPIN is checked on the server');}
   /** Rows of `object` matching `criteria`, from a held set that has ALL of them. */
   rows(object:string,where:unknown):Row[]{
+   touch(object);
    const criteria=toPairs(where);
    // By Id: one row, exact if this page holds it anywhere.
    const byId=criteria.find(([field])=>field==='Id');
@@ -453,6 +481,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    map.set(id,row);
   }
   private current(object:string,provisional:string,lookup=false):Row|null{
+   touch(object);
    const id=savedId(provisional);
    const local=this.overlay.get(object)?.get(id);
    if(local===null){if(lookup)return null;notHeld('Deleted');}
@@ -584,6 +613,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   misses:[] as Array<{componentName:string;event:string;reason:string;object?:string;criteria?:unknown}>,
   subscribe(listener:()=>void){listeners.add(listener);return ()=>{listeners.delete(listener);};},
   version:()=>version,
+  /** This component's own version: changes only when something it reads changed. */
+  versionFor:(componentId:string)=>reads.has(componentId)?everything+':'+(componentChanges.get(componentId)??0):'all:'+version,
   /** A compiled display formula for this component property, or null. */
   formula(key:string):((row:Row,rows?:readonly Row[])=>unknown)|null{
    const run=code.formulas[key];
@@ -595,24 +626,27 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   },
   /** A formula text that is not in the page file (given at run time): converted by the same
    * converter and run with this page's `$` (totals over rows not held come from the server). */
-  compile(text:unknown,rowObject=''):((row:Row)=>unknown)|null{
+  compile(text:unknown,rowObject='',componentId=''):((row:Row)=>unknown)|null{
    if(!looksLikeFormula(text))return null;
    const run=formulaFunction(text,rowObject);
-   return (row:Row,rows?:readonly Row[])=>run(row??{},display,rows);
+   const bound=(row:Row,rows?:readonly Row[])=>run(row??{},display,rows);
+   return componentId?tracked(componentId,bound):bound;
   },
   /** A parsed formula part (a value inside a COLLECTION data source), same converter. */
-  compileNode(node:Expression,rowObject=''):(row:Row)=>unknown{
+  compileNode(node:Expression,rowObject='',componentId=''):(row:Row)=>unknown{
    const run=nodeFunction(node,rowObject);
-   return (row:Row)=>run(row??{},display);
+   const bound=(row:Row)=>run(row??{},display);
+   return componentId?tracked(componentId,bound):bound;
   },
   /** Component property -> formula function, keyed by the formula text (what the component holds). */
   formulasFor(componentId:string):Map<string,(row:Row)=>unknown>{
    const map=new Map<string,(row:Row)=>unknown>();
    for(const key of Object.keys(code.formulas))
     if(key.startsWith(componentId+':')){
-     map.set(code.sources[key],this.formula(key)!);
+     const run=tracked(componentId,this.formula(key)!);
+     map.set(code.sources[key],run);
      const shape=formulaShape(code.sources[key]);
-     if(shape)map.set('shape:'+shape,this.formula(key)!);
+     if(shape)map.set('shape:'+shape,run);
     }
    return map;
   },
@@ -648,7 +682,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    catch(error){for(const [key,item] of bundled)asked.set(key,item);throw error;}
    finally{if(setsLoading===sending)setsLoading=null;}
    bundled.forEach(([key,item],index)=>aggregates.set(key,totalValue(item.kind,item.object,answer.values?.[index])));
-   if(bundled.length)changed();
+   if(bundled.length)changed(bundled.map(([,item])=>item.object));
    // The rows this screen already shows (shared by the screen that opened it, or kept from
    // last time) and the server's are the same: nothing to redraw.
    const same=Object.entries(answer.sets??{}).every(([key,value])=>{
@@ -660,7 +694,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     const parent=byKey.get(key)?.parent?.key;
     if(parent?.startsWith(SHOWN_ROWS))shownCoverage.set(key,new Set(request.shown?.[parent.slice(SHOWN_ROWS.length)]??[]));
    }
-   if(!same||!Object.keys(answer.sets??{}).length)changed();
+   if(!Object.keys(answer.sets??{}).length)changed();
+   else if(!same)changed(Object.keys(answer.sets??{}).map(key=>byKey.get(key)?.object??'').filter(Boolean));
    if(localKey)host.local!.write(localKey,{sets:Object.fromEntries(sets),
     coverage:Object.fromEntries([...shownCoverage].map(([key,ids])=>[key,[...ids]]))});
   },
@@ -721,7 +756,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     }
     sets.set(set.key,{...held,rows:[...byId.values()]});
    }
-   if(any)changed();
+   if(any)changed([object]);
   },
   /** The page reads @ThisPage.Device.MirrorKey: it shows another screen's sale. */
   readsMirror:Object.values(code.sources).some(source=>/@ThisPage\.Device\.MirrorKey/i.test(String(source))),

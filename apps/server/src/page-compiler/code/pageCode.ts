@@ -38,6 +38,17 @@ export type PageCode={
 };
 
 /** Drop a held set when another set of the same rows has a subset of its criteria (it already holds them). */
+/**
+ * The fields each held set sends: every name the page code spells (a field, or a part of an
+ * `Object.Field` path), plus Id, the criteria fields and the parent link. Generated code
+ * names fields only as quoted literals, so this is a superset of what it can read.
+ */
+function withUsedFields(sets:RecordSetNeed[],code:string[]):RecordSetNeed[]{
+ const names=new Set<string>();
+ for(const js of code)for(const match of js.matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g))
+  for(const part of match[2].split(/[^A-Za-z0-9_]+/))if(/^[A-Za-z_]\w*$/.test(part))names.add(part);
+ return sets.map(set=>({...set,fields:[...new Set(['Id',...set.criteria.map(c=>c.field),...(set.parent?[set.parent.field]:[]),...names])].sort()}));
+}
 function reduceSets(sets:RecordSetNeed[]):RecordSetNeed[]{
  const covers=(wide:RecordSetNeed,narrow:RecordSetNeed)=>wide!==narrow&&wide.object===narrow.object
   &&JSON.stringify(wide.parent??null)===JSON.stringify(narrow.parent??null)
@@ -197,7 +208,8 @@ function buildPageCodeTyped(compiled:CompiledPage):PageCode{
    }
   }
  }
- return {version:PAGE_CODE_VERSION,formulas,actions,recordSets:reduceSets(sets),issues,texts:pageTexts(compiled)};
+ const texts=pageTexts(compiled);
+ return {version:PAGE_CODE_VERSION,formulas,actions,recordSets:withUsedFields(reduceSets(sets),[...formulas,...actions,...texts].map(f=>f.js)),issues,texts};
 }
 /** Every formula-shaped text in the page's component properties (any depth), converted for the
  * component's Object and for no Object. A text that does not convert is simply left out: it was
@@ -269,6 +281,7 @@ function codeBody(code:PageCode,withFormulas:boolean):string{
  const actions=code.actions.map(a=>'    '+q(a.key)+': {\n      data: '+a.data+', reads: '+q(a.reads)+', writes: '+q(a.writes)+', ui: '+q(a.ui)
   +',\n      run: '+a.js.replace(/\n/g,'\n      ')+'\n    },\n').join('');
  const sets=code.recordSets.map(set=>'    { key: '+q(set.key)+', object: '+q(set.object)+(set.parent?', parent: '+q(set.parent):'')
+  +(set.fields?', fields: '+q(set.fields):'')
   +', criteria: ($) => ['+set.criteria.map(c=>'['+q(c.field)+', '+c.js+']').join(', ')+'] },\n').join('');
  // Formula texts converted at publish (the till never converts one itself).
  const texts=withFormulas?(code.texts??[]).map(t=>'    '+q(t.key)+': '+t.js+',\n').join(''):'';
@@ -292,7 +305,7 @@ export function createCode(F, O) {
 }
 export type ServerPageCode={
  actions:Record<string,{data:boolean;reads:string[];writes:string[];ui:string[];run:(scope:unknown)=>Promise<void>}>;
- recordSets:Array<{key:string;object:string;parent?:{key:string;field:string};criteria:(scope:unknown)=>Array<[string,unknown]>|Record<string,unknown>}>;
+ recordSets:Array<{key:string;object:string;parent?:{key:string;field:string};fields?:string[];criteria:(scope:unknown)=>Array<[string,unknown]>|Record<string,unknown>}>;
 };
 /** The server's own copy of the page code (built from the saved page, never from the browser). */
 export function serverPageCode(code:PageCode):ServerPageCode{

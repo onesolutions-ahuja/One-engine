@@ -63,3 +63,24 @@ test('queued loop saves are saved before anything reads records, in order, then 
  assert.ok(many<read,'saved before the next read: '+calls.join(' | '));
  assert.deepEqual(result.changes.map(change=>change.record.Id),ids,'every saved row is reported, in order');
 });
+
+test('"count, then get" with the same filters is one read (IF(COUNTIFS(...)=0, ...) then GETRECORD)',async()=>{
+ const {executePageCodeAction}=await import('../../server/src/system-support/page-code-runtime.ts');
+ const calls:string[]=[];
+ const cart={Id:'5c18f66b-4386-4446-9cdc-1d9619e903d2',Status:'Open',Name:'Cart 1'};
+ const records={
+  async list(_t:string,_u:string,object:string){calls.push('list '+object);return {records:[cart],total:1};},
+  async get(){calls.push('get');return cart;},
+  async create(){calls.push('create');return cart.Id;},
+  async update(){calls.push('update');},
+  async remove(){calls.push('remove');},
+ };
+ const db={transaction:async(run:()=>Promise<unknown>)=>run()};
+ const compiled=compileActionFormula('=ACTIONS(IF(COUNTIFS(Cart, "Status", "Open")=0, CREATERECORD(Cart, "Status", "Open"), ""), GETRECORD(Cart, "Status", "Open", AS(c)), UPDATERECORD(Cart, c.Id, "Name", "Seen"))','');
+ const run=new Function('return '+compiled.js)() as (scope:unknown)=>Promise<void>;
+ const result=await executePageCodeAction({db,records} as never,{tenant_id:'t',user_id:'u'} as never,
+  {actions:{go:{run}},recordSets:[]} as never,'go',{event:{},rowObject:'',state:{},timeZone:'UTC'} as never,compiled.js);
+ assert.equal(result.ok,true,result.error);
+ // (The list after the update is the save's own read-back.)
+ assert.deepEqual(calls.slice(0,calls.indexOf('update')),['list Cart'],'one read for the count and the row: '+calls.join(', '));
+});

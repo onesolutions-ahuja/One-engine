@@ -640,3 +640,62 @@ test('a tab picked in a MultiPage stays picked when its visible-tabs formula rea
  const after=applyPageSelection(picked,{kind:'collection',key:'ok1',value:{Value:'Y'}},deps);
  assert.equal((after.collectionSelections as Record<string,{Value:string}>).paytabs.Value,'Card');
 });
+
+test('deeper lookups in a list: one read per Object per hop, not one per row',async()=>{
+ const ref=(apiName:string,target:string)=>({apiName,label:apiName,dataType:'reference',required:false,unique:false,
+  relationship:{type:'Lookup',targetObject:target,relationshipName:apiName,childRelationshipName:apiName+'s'}});
+ const plain=(apiName:string)=>({apiName,label:apiName,dataType:'text',required:false,unique:false});
+ const id={apiName:'Id',label:'Id',dataType:'Id',required:true,unique:true};
+ const objects=[
+  {apiName:'CartLine',label:'Cart Line',pluralLabel:'Cart Lines',kind:'Custom Object',description:'',fields:[id,plain('Name'),ref('Product','Product')]},
+  {apiName:'Product',label:'Product',pluralLabel:'Products',kind:'Custom Object',description:'',fields:[id,plain('Name'),ref('Category','Category')]},
+  {apiName:'Category',label:'Category',pluralLabel:'Categories',kind:'Custom Object',description:'',fields:[id,plain('Name')]}
+ ] as unknown as ObjectMetadata[];
+ const lines=Array.from({length:40},(_,n)=>({Id:'l'+n,Name:'Line '+n,Product:'p'+(n%10)}));
+ const lists:string[]=[];let singles=0;
+ const rows=await resolveCollectionMentionRows(objects,'CartLine',lines,{textSource:'@CartLine.Product.Category.Name'},
+  async()=>{singles++;return undefined;},
+  async(object,ids)=>{lists.push(object);return ids.map(item=>object==='Product'?{Id:item,Category:'c'+item.slice(1)}:{Id:item,Name:'Cat '+item});});
+ assert.deepEqual(lists,['Product','Category']);
+ assert.equal(singles,0);
+ assert.equal((rows[13].__mentionValues as Row)['@CartLine.Product.Category.Name'],'Cat c3');
+});
+
+test('a change redraws only the components that read it', async ()=>{
+ type S={rows:(object:string,where:unknown)=>unknown[]};
+ const code:PageCode={
+  formulas:{'cart:label':((_row:unknown,$:S)=>$.rows('Cart',[]).length) as never,
+   'note:label':((_row:unknown,$:S)=>$.rows('Note',[]).length) as never},
+  sources:{'cart:label':'=COUNTIFS(Cart)','note:label':'=COUNTIFS(Note)'},actions:{},
+  recordSets:[{key:'Cart|',object:'Cart',criteria:()=>[]},{key:'Note|',object:'Note',criteria:()=>[]}]};
+ const rt=createPageCodeRuntime(code,{endpoint:'/apps/R',build:{buildId:'b'},sessionId:()=>'s-r',state:()=>({}),
+  request:(async()=>({ok:true,sets:{'Cart|':{rows:[],complete:true},'Note|':{rows:[],complete:true}}})) as never});
+ await rt.loadSets();
+ for(const id of ['cart','note'])[...rt.formulasFor(id).values()][0]({});
+ const before={cart:rt.versionFor('cart'),note:rt.versionFor('note')};
+ rt.applyLiveRows('Cart',[{Id:'c1'}]);
+ assert.notEqual(rt.versionFor('cart'),before.cart);
+ assert.equal(rt.versionFor('note'),before.note);
+});
+
+test('held rows carry only the fields the page code reads', ()=>{
+ const code=buildPageCode(compiledPage as never);
+ const cart=code.recordSets.find(set=>set.object==='Cart');
+ assert.ok(cart?.fields,'Cart set lists its fields');
+ for(const name of ['Id','Total','SessionKey','Status'])assert.ok(cart!.fields!.includes(name),name);
+ assert.ok(!cart!.fields!.includes('CustomerNotes'));
+ assert.match(pageCodeModule(code),/fields: \[/);
+});
+
+import {loadPageRecordSets} from '../../server/src/system-support/page-code-runtime';
+test('the server sends a held set with only its listed fields', async ()=>{
+ const fake=fakeRecords({Cart:[{Id:'c1',SessionKey:'s-1',Status:'Open',Total:5,CustomerNotes:'long text'}]});
+ const db={transaction:async<T>(run:()=>Promise<T>)=>run(),query:async()=>({rows:[]})};
+ const server=serverPageCode(buildPageCode(compiledPage as never));
+ const sets=await loadPageRecordSets({db,records:fake.records} as never,{tenant_id:'t',user_id:'u'},server,
+  parsePageCodeRequest({sessionId:'s-1',state:{}}));
+ const cart=Object.entries(sets).find(([key])=>key.startsWith('Cart'))?.[1];
+ assert.ok(cart?.rows.length);
+ assert.equal(cart!.rows[0].Total,5);
+ assert.equal('CustomerNotes' in cart!.rows[0],false);
+});

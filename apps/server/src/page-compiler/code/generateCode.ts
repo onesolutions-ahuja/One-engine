@@ -773,9 +773,10 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    }
    if(alias)scope.aliasObjects?.set(alias,object);
    scope.data=true;scope.writes.add(object);
-   // Inside FOREACH, a save whose result is not used is queued: the server saves the
-   // loop's saves together (one bulk save) before anything reads records again.
-   const later=scope.loop&&!alias?'Later':'';
+   // A save whose result is not used (no AS) is queued: the server saves the queued saves
+   // together (one bulk save, one read-back per Object) before anything reads or writes
+   // records again, runs a service, or the action ends, so later steps still see them.
+   const later=!alias?'Later':'';
    const call=node.name==='CREATERECORD'
     ?'await $.create'+later+'('+q(object)+', {'+pairs.join(', ')+'})'
     :'await $.update'+later+'('+q(object)+', '+id+', {'+pairs.join(', ')+'})';

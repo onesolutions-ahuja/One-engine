@@ -267,9 +267,13 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
    const build=await codeBuild(actor,appParam?String(req.params.appId):'',body);
    if(!build){res.json({ok:false,stale:true,sets:{}});return;}
    const started=performance.now();
-   const sets=await loadPageRecordSets(deps,actor,build.serverCode,parsePageCodeRequest(body.request));
+   const request=parsePageCodeRequest(body.request);
+   const sets=await loadPageRecordSets(deps,actor,build.serverCode,request,{shownOnly:body.shownOnly===true});
+   // Totals the page asked for while it opened come in the same request (no second round trip).
+   const values=Array.isArray(body.aggregates)&&body.aggregates.length
+    ?await pageCodeAggregates(deps,actor,request,body.aggregates):undefined;
    res.setHeader('Server-Timing','sets;dur='+(performance.now()-started).toFixed(1));
-   res.json({ok:true,sets});
+   res.json({ok:true,sets,...(values?{values}:{})});
   }));
  };
  // Which Till this device is (@ThisPage.Till.*), and setting a device up as a Till.

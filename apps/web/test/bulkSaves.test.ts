@@ -18,10 +18,13 @@ test('FOREACH saves whose result is not used are queued for one bulk save',()=>{
  assert.doesNotMatch(queued,/\$\.updateWhere\(/);
 });
 
-test('saves outside a loop, or whose result is used, stay single saves',()=>{
+test('a save whose result is not used is queued everywhere; one whose result is used saves at once',()=>{
+ // Not used: queued and saved together (one read-back per Object), before anything reads again.
  const single=code('=ACTIONS(CREATERECORD(SaleLine, "Name", "Tea"))');
- assert.match(single,/\$\.create\(/);
- assert.doesNotMatch(single,/createLater/);
+ assert.match(single,/\$\.createLater\(/);
+ const usedOutside=code('=ACTIONS(CREATERECORD(SaleLine, "Name", "Tea", AS(made)), UPDATERECORD(SaleLine, made.Id, "Name", "Tea 2"))');
+ assert.match(usedOutside,/\$\.create\(/);
+ assert.match(usedOutside,/\$\.updateLater\(/);
  const used=code('=ACTIONS(FOREACH(CartLine, "CartId", @ThisRecord.Id, AS(line), CREATERECORD(SaleLine, "Name", line.Name, AS(made))))');
  assert.match(used,/\$\.create\(/);
  assert.doesNotMatch(used,/createLater/);

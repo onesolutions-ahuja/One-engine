@@ -206,7 +206,11 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   for(const [key,value] of [...aggregates])if(value instanceof TotalFailed){aggregates.delete(key);any=true;}
   if(any)changed();
  },15_000);
+ /** A /sets request on its way: totals wait for it (the held rows may answer them, and
+  * totals asked before it left went WITH it). */
+ let setsLoading:Promise<unknown>|null=null;
  const askAggregates=async()=>{
+  if(setsLoading){await setsLoading.catch(()=>undefined);if(askTimer)return;}
   // One request for the whole batch: the server turns it into a few statements.
   const items=[...asked.entries()].slice(0,500);
   if(!items.length)return;
@@ -621,7 +625,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   },
   hasAction:(key:string)=>Object.prototype.hasOwnProperty.call(code.actions,key),
   /** Load every record set for the current state (one request). */
-  async loadSets(rowObject=''){
+  async loadSets(rowObject='',options?:{shownOnly?:boolean}){
    if(!code.recordSets.length)return;
    const localKey=host.local?.key()??null;
    // Page open: the held rows from last time show at once (taps and totals work at once too).
@@ -633,7 +637,18 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
      changed();
     }).catch(()=>undefined);
    const request=requestFor({},rowObject);
-   const answer=await post<{ok:boolean;sets:ServerResult['sets']}>('/page-code/sets',{...host.build,request});
+   // Page open in one request: the totals asked so far go with the record sets.
+   const bundled=[...asked.entries()].slice(0,500);
+   for(const [key] of bundled)asked.delete(key);
+   const sending=post<{ok:boolean;sets:ServerResult['sets'];values?:unknown[]}>('/page-code/sets',{...host.build,request,
+    ...(options?.shownOnly?{shownOnly:true}:{}),...(bundled.length?{aggregates:bundled.map(([,item])=>item)}:{})});
+   setsLoading=sending;
+   let answer:{ok:boolean;sets:ServerResult['sets'];values?:unknown[]};
+   try{answer=await sending;}
+   catch(error){for(const [key,item] of bundled)asked.set(key,item);throw error;}
+   finally{if(setsLoading===sending)setsLoading=null;}
+   bundled.forEach(([key,item],index)=>aggregates.set(key,totalValue(item.kind,item.object,answer.values?.[index])));
+   if(bundled.length)changed();
    // The rows this screen already shows (shared by the screen that opened it, or kept from
    // last time) and the server's are the same: nothing to redraw.
    const same=Object.entries(answer.sets??{}).every(([key,value])=>{
@@ -663,7 +678,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
      const ids=now[parent.slice(SHOWN_ROWS.length)]??[],had=shownCoverage.get(set.key);
      return Boolean(had)&&ids.every(id=>had!.has(id));
     });
-    if(!same)void api.loadSets().catch(reportedAs('Record sets did not load'));
+    // Only the sets held for the rows on screen: the others did not change.
+    if(!same)void api.loadSets('',{shownOnly:true}).catch(reportedAs('Record sets did not load'));
    },120);
   },
   setsFor:(key:string)=>sets.get(key),

@@ -1,3 +1,4 @@
+import {recordWriteListeners} from '../system-support/record-write-listeners.js';
 import {setupObject,setupRecords,changeSetupRecord} from '../system-support/setup-records.js';
 import {randomUUID} from 'node:crypto';
 import {auditContext} from '../system-support/audit-context.js';
@@ -109,6 +110,8 @@ export class RecordEngine {
   constructor(private readonly db:SqlPersistence,private readonly rbac:RbacEngine,
     private readonly encryptedValueVault?:EncryptedValueVault) {}
   private async lockObjectForWrite(client:PoolClient,tenantId:string,objectApi:string) {
+    // Every record write passes here: caches of that Object's records hear of it.
+    for(const listener of recordWriteListeners)listener(tenantId,objectApi);
     // In one page action (one transaction) the Object lock taken first is held to the end.
     const scope=recordReadScope(),lockKey=tenantId+':'+objectApi;
     if(scope?.locked.has(lockKey)&&this.db.inTransaction())return;

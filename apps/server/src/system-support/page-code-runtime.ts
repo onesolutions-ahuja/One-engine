@@ -11,6 +11,7 @@ import type {GuestAccessService} from './guest-access-service.js';
 import {SHOWN_ROWS,compileActionNode,parseFormula} from '../page-compiler/code/generateCode.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RecordEngine} from '../system-files/record-engine.js';
+import {recordWriteListeners} from './record-write-listeners.js';
 import type {RecordFilter} from '../object-engine/QueryBuilder.js';
 import {hasExcelWildcardCriteria} from '../expression-engine/FormulaWildcard.js';
 import {F,O,aggregateRows,fieldValue,rowMatches,toPairs} from '../page-compiler/code/formulaLibrary.js';
@@ -82,6 +83,16 @@ export class OutsideStepNeeded extends Error{
 type OutsideAnswers={answers:Map<string,unknown>;slept:number};
 /** Most outside steps in one tap (callouts plus REPEAT pauses). */
 const MAX_OUTSIDE_STEPS=250;
+/** Device till lookups (loadTill), kept 10 s, per record engine. */
+type TillLookups=Map<string,{at:number;value:Promise<{till:Row|null;mirror:string}>}>;
+const tillLookupsBy=new WeakMap<object,TillLookups>();
+const allTillLookups=new Set<TillLookups>();
+/** Named Devices changed (any save: Setup, a page, a till set-up): every device looks its till up again. */
+export function forgetTillLookups(tenantId?:string){
+ for(const lookups of allTillLookups)
+  for(const key of [...lookups.keys()])if(!tenantId||key.startsWith(tenantId+'|'))lookups.delete(key);
+}
+recordWriteListeners.add((tenantId,objectApi)=>{if(objectApi==='NamedDevice')forgetTillLookups(tenantId);});
 /** Page formula total -> the database total. */
 const AGGREGATE_KIND:Record<string,'COUNT'|'SUM'|'AVG'|'MIN'|'MAX'>={COUNTIFS:'COUNT',SUMIFS:'SUM',AVERAGEIFS:'AVG',MINIFS:'MIN',MAXIFS:'MAX'};
 export type RecordChange={objectApiName:string;operation:'create'|'update'|'delete';record:Row};
@@ -153,7 +164,10 @@ class ServerScope{
   return promise;
  }
  /** Any write may change other Objects too (roll-ups, Flows, triggers): every read is read again. */
- private forget(_object:string){this.reads.clear();}
+ private forget(object:string){
+  this.reads.clear();
+  if(/^NamedDevice$/i.test(object))forgetTillLookups(this.actor.tenant_id);
+ }
  readonly changes:RecordChange[]=[];
  readonly effects:Array<{name:string;args:unknown[]}>=[];
  readonly stateChanges:Record<string,unknown>=Object.create(null);
@@ -205,6 +219,8 @@ class ServerScope{
    try{row=await this.records.get(this.actor.tenant_id,this.actor.user_id,this.request.rowObject,id) as Row;}
    catch(error){if(error instanceof Error&&error.message==='Record not found')return;throw error;}
    this.row=row;this.eventRecord=row;
+   // GETRECORD(X, Id, @recordId) in the action is this same row: no second read.
+   this.reads.set(this.request.rowObject+'\u0000id:'+id,Promise.resolve(row));
   }
  }
  /** @Row.Lookup.Field values of the tapped row, by permission-checked reads (one per hop). */
@@ -269,9 +285,21 @@ class ServerScope{
  /** Read once before the code runs (page values are plain, synchronous reads). */
  async loadTill(){
   await this.flush();
-  this.tillRow=await findDeviceTill(this.records,this.actor,this.request.deviceKey);
-  // A display opened from a till says which till it follows; otherwise look it up.
-  this.mirrorKey=this.request.mirrorKey||await findMirrorKey(this.records,this.actor,this.request.deviceKey);
+  // This device's till and mirror key: 3 reads, once per 10 s per device and user (they were
+  // read again on every tap, list read and total). A save of a Named Device forgets them.
+  const id=this.actor.tenant_id+'|'+this.actor.user_id+'|'+String(this.request.deviceKey)+'|'+this.request.mirrorKey;
+  // Kept per record engine (each server has one; a test's own fake store has its own).
+  let tillLookups=tillLookupsBy.get(this.records);
+  if(!tillLookups){tillLookups=new Map();tillLookupsBy.set(this.records,tillLookups);allTillLookups.add(tillLookups);}
+  const held=tillLookups.get(id);
+  if(held&&Date.now()-held.at<10_000){({till:this.tillRow,mirror:this.mirrorKey}=await held.value);return;}
+  const value=(async()=>({till:await findDeviceTill(this.records,this.actor,this.request.deviceKey),
+   // A display opened from a till says which till it follows; otherwise look it up.
+   mirror:this.request.mirrorKey||await findMirrorKey(this.records,this.actor,this.request.deviceKey)}))();
+  tillLookups.set(id,{at:Date.now(),value});
+  value.catch(()=>tillLookups!.delete(id));
+  if(tillLookups.size>2000)tillLookups.delete(tillLookups.keys().next().value!);
+  ({till:this.tillRow,mirror:this.mirrorKey}=await value);
  }
  private mirrorKey='';
  /** @ThisPage.Till.*: the active POS Terminal whose DeviceId is this device's key ('' when not set up). */
@@ -663,7 +691,7 @@ class ServerScope{
  }
 }
 
-async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<string>){
+async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<string>,onlyKeys?:ReadonlySet<string>){
  const out:PageCodeResult['sets']={};
  const byKey=new Map(code.recordSets.map(set=>[set.key,set]));
  const load=async(setKey:string):Promise<{rows:Row[];complete:boolean}>=>{
@@ -681,8 +709,8 @@ async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<
   out[setKey]=await scope.loadSet(set.object,criteria,set.parent&&parentIds?{field:set.parent.field,ids:parentIds}:undefined);
   return out[setKey];
  };
- const wanted=code.recordSets.filter(set=>!only||only.has(set.object)
-  ||Boolean(set.parent&&only.has(byKey.get(set.parent.key)?.object??'')));
+ const wanted=code.recordSets.filter(set=>(!onlyKeys||onlyKeys.has(set.key))&&(!only||only.has(set.object)
+  ||Boolean(set.parent&&only.has(byKey.get(set.parent.key)?.object??''))));
  // Parents first; independent sets in parallel.
  await Promise.all(wanted.filter(set=>!set.parent).map(set=>load(set.key)));
  for(const set of wanted.filter(set=>set.parent))await load(set.key);
@@ -992,10 +1020,14 @@ export function planTotals(items:ReadonlyArray<TotalItem|null>):TotalPlan[]{
  return plans;
 }
 /** All record sets of a page, for page open (with the page's first state). */
-export async function loadPageRecordSets(deps:Deps,actor:Actor,code:ServerPageCode,request:PageCodeRequest){
+/** `shownOnly`: just the sets held for the rows on screen (another category, a search):
+ * the other sets did not change and are not read again. */
+export async function loadPageRecordSets(deps:Deps,actor:Actor,code:ServerPageCode,request:PageCodeRequest,
+ options:{shownOnly?:boolean}={}){
  if(!code.recordSets.length)return {};
  const scope=await scopeFor(deps,actor,request,{identity:setsNeedIdentity(code),connections:false});
- return deps.db.transaction(()=>withRecordReadScope(()=>loadSets(scope,code)));
+ const onlyKeys=options.shownOnly?new Set(code.recordSets.filter(set=>set.parent?.key.startsWith(SHOWN_ROWS)).map(set=>set.key)):undefined;
+ return deps.db.transaction(()=>withRecordReadScope(()=>loadSets(scope,code,undefined,onlyKeys)));
 }
 
 /**

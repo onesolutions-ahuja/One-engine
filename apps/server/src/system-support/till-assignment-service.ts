@@ -1,7 +1,7 @@
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import {UserActionError} from './screen-pairing-service.js';
 import type {RecordEngine} from '../system-files/record-engine.js';
-import {deviceKeyPattern,findDeviceTill,findMirrorKey,TILL_DEVICE_OBJECT,TILL_DEVICE_TYPE,tillFilters} from './page-code-runtime.js';
+import {deviceKeyPattern,findDeviceTill,findMirrorKey,TILL_DEVICE_OBJECT,TILL_DEVICE_TYPE,tillFilters,forgetTillLookups} from './page-code-runtime.js';
 
 /**
  * Which Till a device is. The device makes its own key (a random UUID kept in the
@@ -65,6 +65,8 @@ export async function setDeviceTill(deps:Deps,actor:Actor,deviceKey:unknown,till
   await deps.records.update(actor.tenant_id,actor.user_id,TILL_DEVICE_OBJECT,tillId,{DeviceId:deviceKey,
    DeviceSetUpAt:new Date().toISOString(),DeviceSetUpBy:actor.user_id,
    DeviceIp:seen.ip?.slice(0,64)??null,DeviceAgent:seen.agent?.slice(0,255)??null});
+  // Pages ask again for this device's till now (not 10 s later).
+  forgetTillLookups(actor.tenant_id);
   const bound=await findDeviceTill(deps.records,actor,deviceKey);
   if(!bound)throw Error('The Till could not be set up for this device');
   return bound;

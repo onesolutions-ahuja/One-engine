@@ -14,7 +14,7 @@ import {smartShapeAppearance} from "./SmartShapeAppearance.js";
 import {smartCustomButtonAppearance} from "./SmartCustomButtonAppearance.js";
 import {smartPartOffsetStyle,smartPartOrderStyle} from "./SmartPartPlacement.js";
 import {isSelectedSqlFormula} from "../../shared/formulaKinds.js";
-import {useTenantImageSource} from "../../shared/TenantImage.jsx";
+import {useTenantImageSource,useTenantImageWidth} from "../../shared/TenantImage.jsx";
 import SmartIdCardFields from "../../smart_id_card/SmartIdCardFields.jsx";
 import {getTenantBrand,subscribeTenantBrand} from "../../shared/TenantBrand.js";
 import {openKeypad,closeKeypad} from "./smartKeypadPopover.js";
@@ -94,17 +94,19 @@ export function readableText(fill,preferred){
 const initialsOf=name=>String(name??"").trim().split(/\s+/).filter(Boolean).slice(0,2)
  .map(word=>word[0].toUpperCase()).join("");
 function SmartPicture({src,alt,loadAsset,style,initials=false}){
- const source=useTenantImageSource(src,loadAsset);
+ // A copy as wide as the picture's box is drawn (not the full-size upload).
+ const [ref,width]=useTenantImageWidth();
+ const source=useTenantImageSource(src,loadAsset,width);
  const [failed,setFailed]=React.useState(false);
  React.useEffect(()=>setFailed(false),[src]);
  // No picture (none set, or it failed to load): the same grey stripes the Page Builder
  // shows, so an empty image area reads as "no image" instead of a blank box.
- return source&&!failed?<img loading="lazy" decoding="async" src={source} alt={alt} style={style} onError={()=>setFailed(true)}/>
+ return source&&!failed?<img ref={ref} loading="lazy" decoding="async" src={source} alt={alt} style={style} onError={()=>setFailed(true)}/>
   :initials&&initialsOf(alt)
-   ?<div className="smart-image-initials" role="img" aria-label={alt}
+   ?<div ref={ref} className="smart-image-initials" role="img" aria-label={alt}
      style={{...style,objectFit:undefined,display:"grid",placeItems:"center"}}>
      <span>{initialsOf(alt)}</span></div>
-  :<div className="smart-image-none" role="img" aria-label={alt?alt+": no image":"No image"}
+  :<div ref={ref} className="smart-image-none" role="img" aria-label={alt?alt+": no image":"No image"}
     style={{...style,objectFit:undefined,minHeight:style?.height===undefined?48:undefined}}/>;
 }
 // Reuse the normal authorised record-filter matcher for independent value

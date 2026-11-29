@@ -698,7 +698,7 @@ export default function MetadataBoundPageComponent({
        pageSessionKey, componentId: component.id,
       device: formFactor, onNavigate, onLaunchFlow, onAction, actionError,
       disabled:behaviorAction(properties,'click',behaviorContext??{formFactor})!=='enabled',
-      loadAsset: (id:string) => requestPageMediaAsset<{contentType:string;contentBase64:string}>(apiRequest,id,getAccessToken()??''),
+      loadAsset: (id:string,width?:number) => requestPageMediaAsset<{contentType:string;contentBase64:string}>(apiRequest,id,getAccessToken()??'',width),
       // Smart Text "Upload image": stores a tenant media asset, returns its asset: URL.
       uploadImage: (file:File) => uploadTenantImageFile(file),
       loadCompanySettings: () => apiRequest('/metadata/currencies'),

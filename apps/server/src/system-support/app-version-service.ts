@@ -7,6 +7,7 @@ import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js'
 import {assertMetadataPackageEditable} from './metadata-package-service.js';
 import {deletePagePermanently} from './page-permanent-delete.js';
 import type {PoolClient} from 'pg';
+import {exportInventoryCsv,inventoryDefinitions,type InventoryPage} from './page-inventory-csv.js';
 
 /**
  * App versions: every Save of an app (from Page Builder) records which saved revision of each
@@ -259,6 +260,34 @@ export function registerAppVersionRoutes(app:Express,db:SqlPersistence,rbac:Rbac
   await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'read');
   res.setHeader('Cache-Control','private, no-store');
   res.json({versions:await listAppVersions(db,actor.tenant_id,name)});
+ }));
+ /** One CSV of the whole app as it was in that version: every page, in the layout it opens in
+  * (its default layout; all saved layouts when none is set). Same columns as Upload CSV. */
+ app.get('/api/metadata/apps/:apiName/versions/:version/inventory',route(async(req,res)=>{
+  const actor=actorOf(req),name=appName(req);
+  await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'read');
+  await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','read');
+  const version=Number(req.params.version);
+  if(!Number.isSafeInteger(version)||version<1)throw new Error('Invalid app version');
+  const {rows}=await db.query<{page_api:string;layout_variant:string;page_version:number;default_layout:string|null}>(`
+   SELECT a.page_api,a.layout_variant,a.page_version,d.creation_layout_variant AS default_layout
+   FROM md_app_version_pages a
+   JOIN md_page_definitions p ON p.tenant_id=a.tenant_id AND p.api_name=a.page_api
+   LEFT JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
+   WHERE a.tenant_id=$1 AND a.app_api=$2 AND a.version=$3
+   ORDER BY a.menu_position NULLS LAST,a.page_api,a.layout_variant`,[actor.tenant_id,name,version]);
+  if(!rows.length)throw new Error('App version not found');
+  let csv='';
+  for(const row of rows.filter(item=>!item.default_layout||item.default_layout===item.layout_variant)){
+   const variant=pageLayoutVariant(row.layout_variant);
+   const page=await pages.version(actor.tenant_id,row.page_api,variant,row.page_version) as unknown as InventoryPage;
+   const part=exportInventoryCsv(page,await inventoryDefinitions(db,actor.tenant_id,page.components,variant),variant)
+    .replace(/\r?\n$/,'');
+   const cut=part.search(/\r?\n/);
+   if(!csv)csv=part;else if(cut>=0)csv+='\r\n'+part.slice(cut).replace(/^\r?\n/,'');
+  }
+  res.setHeader('Cache-Control','private, no-store');
+  res.json({csv:csv+'\r\n'});
  }));
  app.post('/api/metadata/apps/:apiName/versions',route(async(req,res)=>{
   const actor=actorOf(req),name=appName(req);

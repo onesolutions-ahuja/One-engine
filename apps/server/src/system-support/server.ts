@@ -127,6 +127,7 @@ import {NativeTenantRecordReader} from './native-tenant-records.js';
 import {rotateFirstLoginPassword} from './first-login-rotation.js';
 import {registerAppVersionRoutes} from './app-version-service.js';
 import {reconcileBootstrapPassword} from './bootstrap-password-sync.js';
+import {mediaWidthStep,resizeMediaImage} from './media-resize.js';
 
 type Actor={tenant_id:string;user_id:string};
 type AuthenticatedRequest=Request<Record<string,string>> & {actor?:Actor};
@@ -3220,13 +3221,16 @@ export function createSystemServer(db:SqlPersistence) {
   app.get('/api/media-assets/:id/raw',route(async(req,res)=>{
     const actor=req.actor!;
     const asset=await tenantMedia.readRaw(actor.tenant_id,actor.user_id,req.params.id);
-    const etag='"'+asset.checksum.slice(0,32)+'"';
+    // ?w=<width>: a smaller WebP copy (snapped up to fixed steps); no w = the original.
+    const width=mediaWidthStep(req.query.w);
+    const etag='"'+asset.checksum.slice(0,32)+(width?'-w'+width:'')+'"';
     res.setHeader('Cache-Control','private, max-age=86400');
     res.setHeader('ETag',etag);
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Content-Disposition','inline');
     if(req.get('if-none-match')===etag){res.status(304).end();return;}
-    res.type(asset.contentType).send(asset.content);
+    const image=await resizeMediaImage({tenantId:actor.tenant_id,id:req.params.id,checksum:asset.checksum},asset,width);
+    res.type(image.contentType).send(image.content);
   }));
   app.delete('/api/media-assets/:id',route(async(req,res)=>{
     const actor=req.actor!;

@@ -990,7 +990,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    ...(heldProps.Disabled!==undefined?{disabledFormula:''}:{}),
    ...(heldProps.Visible!==undefined?{visibleFormula:heldProps.Visible}:{}),
    onFormulaState:reportProperties,
-   loadAsset:(id:string)=>requestPageMediaAsset<{contentType:string;contentBase64:string}>(runtime.request,id,getAccessToken()??''),
+   loadAsset:(id:string,width?:number)=>requestPageMediaAsset<{contentType:string;contentBase64:string}>(runtime.request,id,getAccessToken()??'',width),
    viewRevision:source.version,
    ...(definition.apiName==='smart_spacemap'?{writeMapRecord:async(method:'POST'|'PUT'|'DELETE',id:string|undefined,values?:Record<string,unknown>)=>{
     if(!objectApiName||method!=='POST'&&!id)throw Error('Select an object and record');

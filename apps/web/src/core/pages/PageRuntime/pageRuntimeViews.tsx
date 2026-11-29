@@ -954,8 +954,8 @@ function MetadataBoundPageComponent({
       disabled:behaviorAction(properties,'click',{formFactor})!=='enabled',
       // Shared, bounded, permission-scoped cache: the same image is fetched once, not once per
       // component per refresh.
-      loadAsset: (id:string) => requestPageMediaAsset<{contentType:string;contentBase64:string}>(
-        apiRequest,id,getAccessToken()??''), viewRevision: revision,
+      loadAsset: (id:string,width?:number) => requestPageMediaAsset<{contentType:string;contentBase64:string}>(
+        apiRequest,id,getAccessToken()??'',width), viewRevision: revision,
       loadCompanySettings: () => apiRequest('/metadata/currencies'),
       uploadImage: (file:File) => uploadTenantImageFile(file),
       // Search is independent of the list's existing 100-row pagination.
@@ -1488,8 +1488,8 @@ function LightningAppRuntime({
             device: layoutDevice, children: nestedChildren,
             // Uploaded pictures (asset:<id>) on components with no data source,
             // e.g. a display's promo image: same tenant media loader as data components.
-            loadAsset: (id:string) => requestPageMediaAsset<{contentType:string;contentBase64:string}>(
-              apiRequest,id,getAccessToken()??''),
+            loadAsset: (id:string,width?:number) => requestPageMediaAsset<{contentType:string;contentBase64:string}>(
+              apiRequest,id,getAccessToken()??'',width),
             ...given
           }} />}</PageCodeFormulas>;
       const rendered = nestedChildren?.length && definition.trustedBundled !== true

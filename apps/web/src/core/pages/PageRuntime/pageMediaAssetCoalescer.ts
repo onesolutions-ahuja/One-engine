@@ -13,9 +13,18 @@ let mediaGeneration=0;
 let blobReader:((path:string)=>Promise<Blob>)|null=null;
 export function setPageMediaBlobReader(reader:((path:string)=>Promise<Blob>)|null){blobReader=reader;}
 const IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp','image/gif']);
+/** Widths the server makes smaller copies at (apps/server/src/system-support/media-resize.ts). */
+export const MEDIA_WIDTHS=[64,128,256,384,512,768,1024,1600] as const;
+/** The allowed width at or above `width` (e.g. CSS width x devicePixelRatio, capped at 1600);
+ * undefined = the original picture. Snapping means small size changes do not refetch. */
+export function mediaWidthStep(width:unknown):number|undefined{
+ const n=Number(width);
+ if(typeof width!=='number'||!Number.isFinite(n)||n<=0)return undefined;
+ return MEDIA_WIDTHS.find(step=>step>=n)??MEDIA_WIDTHS[MEDIA_WIDTHS.length-1];
+}
 /** The image as a blob: URL (33% fewer bytes than base64, cached by the browser for a day). */
-async function readAsBlobUrl(id:string):Promise<{contentType:string;url:string;contentBase64:'';bytes:number}>{
- const blob=await blobReader!('/media-assets/'+id+'/raw');
+async function readAsBlobUrl(id:string,width?:number):Promise<{contentType:string;url:string;contentBase64:'';bytes:number}>{
+ const blob=await blobReader!('/media-assets/'+id+'/raw'+(width?'?w='+width:''));
  const contentType=(blob.type||'').split(';')[0]!.trim().toLowerCase();
  if(!IMAGE_TYPES.has(contentType))throw Error('Media asset is not an image');
  return {contentType,url:URL.createObjectURL(blob),contentBase64:'',bytes:blob.size};
@@ -28,13 +37,16 @@ const releaseLater=(value:unknown)=>{
 };
 const blobTtlMs=10*60_000;
 export function invalidatePageMediaAssets():void {mediaGeneration++;}
+/** `width` (optional): the drawn width in device pixels; the server sends a smaller copy. */
 export function requestPageMediaAsset<T>(
- request:Request,id:string,authorizationIdentity:string
+ request:Request,id:string,authorizationIdentity:string,width?:number
 ):Promise<T>{
  if(!validMediaId.test(id))return Promise.reject(Error('Invalid media asset ID'));
  // An unauthenticated read is never cached.
  if(!authorizationIdentity)return request<T>('/media-assets/'+id);
- const key=mediaGeneration+'|'+authorizationIdentity+'|'+id;
+ // Smaller copies come only from the raw (blob) route; the JSON route is always the original.
+ const step=blobReader?mediaWidthStep(width):undefined;
+ const key=mediaGeneration+'|'+authorizationIdentity+'|'+id+(step?'|w'+step:'');
  let cached=settled.get(request);
  if(!cached){cached=new Map();settled.set(request,cached);}
  const saved=cached.get(key);
@@ -50,7 +62,7 @@ export function requestPageMediaAsset<T>(
  const found=entries.get(key);
  if(found)return found as Promise<T>;
  if(entries.size>=128)return request<T>('/media-assets/'+id);
- const pending=(blobReader?readAsBlobUrl(id):request<T>('/media-assets/'+id)) as Promise<T>;
+ const pending=(blobReader?readAsBlobUrl(id,step):request<T>('/media-assets/'+id)) as Promise<T>;
  entries.set(key,pending);
  void pending.then(value=>{
   // Do not cache an answer whose permission context was invalidated during load.

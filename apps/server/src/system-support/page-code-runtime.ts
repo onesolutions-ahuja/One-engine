@@ -34,7 +34,7 @@ import type {NamedCredentialService} from './named-credential-service.js';
 
 type Actor={tenant_id:string;user_id:string};
 type Row=Record<string,unknown>;
-type Records=Pick<RecordEngine,'list'|'get'|'create'|'update'|'remove'>&Partial<Pick<RecordEngine,'createMany'|'updateMany'>>;
+type Records=Pick<RecordEngine,'list'|'get'|'create'|'update'|'remove'>&Partial<Pick<RecordEngine,'createMany'|'updateMany'|'removeMany'>>;
 type Sql=Pick<SqlPersistence,'transaction'|'query'>;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const key=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
@@ -475,11 +475,17 @@ class ServerScope{
  async removeWhere(object:string,rows:readonly Row[]){
   if(!Array.isArray(rows))return;
   await this.flush();
-  for(const row of rows){
-   const id=String(row.Id??'');
-   if(!uuid.test(id))throw Error('DELETERECORD needs a record Id');
-   await this.remove(object,id);
-  }
+  const ids=rows.map(row=>String(row.Id??''));
+  if(ids.some(id=>!uuid.test(id)))throw Error('DELETERECORD needs a record Id');
+  if(!ids.length)return;
+  // FOREACH(..., DELETERECORD): one delete for all the rows (the record engine falls back to
+  // one by one only when other records or Flows depend on them).
+  this.forget(object);
+  if(this.records.removeMany)await this.records.removeMany(this.actor.tenant_id,this.actor.user_id,object,ids);
+  else for(const id of new Set(ids))await this.records.remove(this.actor.tenant_id,this.actor.user_id,object,id);
+  for(const id of new Set(ids))this.changes.push({objectApiName:object,operation:'delete',record:{Id:id}});
+  this.written.add(object);
+  this.forget(object);
  }
  /** Field values worked out for one row of a set-based loop (field names checked). */
  private async rowValues(fields:Array<[string,(row:Row)=>unknown]>,row:Row):Promise<Row>{

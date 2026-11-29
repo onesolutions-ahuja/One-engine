@@ -1190,10 +1190,51 @@ export class RecordEngine {
   }
   /** Delete many records in one transaction: one at a time (cascades differ per record),
    * sharing the Object lock, setup and permission answers. */
+  /**
+   * Delete many records of one Object.
+   * - Nothing depends on them (no lookup or child field points at this Object, no delete Flow):
+   *   ONE statement deletes all (same record access, recycle bin group and audit per record,
+   *   roll-ups refreshed once). All or none: a record that is gone or not allowed stops them all.
+   * - Otherwise one by one (cascades, cleared lookups and Flows run exactly as for one record).
+   */
   async removeMany(tenantId:string,userId:string,objectApi:string,ids:readonly string[],client?:PoolClient):Promise<void>{
     if(!recordReadScope())return this.soloScope(()=>this.removeMany(tenantId,userId,objectApi,ids,client),false);
-    const run=async(tx:PoolClient)=>{for(const id of ids)await this.remove(tenantId,userId,objectApi,id,tx);};
+    const unique=[...new Set(ids)];
+    const oneByOne=async(tx:PoolClient)=>{for(const id of unique)await this.remove(tenantId,userId,objectApi,id,tx);};
+    const run=async(tx:PoolClient)=>{
+      if(unique.length<2||setupObject(objectApi)||!await this.bulkDeletable(tx,tenantId,objectApi)){await oneByOne(tx);return;}
+      forgetScopedRecords();
+      if(objectApi==='CashLedger')throw Error('CashLedger entries cannot be deleted; post a reversal');
+      if(!/^[A-Za-z][A-Za-z0-9_]*$/.test(objectApi)||unique.some(id=>!uuid.test(id)))throw new Error('Invalid record reference');
+      await this.requireObjectAccess(tenantId,userId,objectApi,'delete',[],tx);
+      const locked=await objectSetup<{label:string}>(tx,'prevent-delete',tenantId,objectApi);
+      if(locked.rows[0])throw Error(locked.rows[0].label+' records can\'t be deleted. Change the Status to Cancelled instead.');
+      await this.lockObjectForWrite(tx,tenantId,objectApi);
+      const parents=await rollupParentsMany(tx,tenantId,objectApi,unique);
+      const {rows}=await tx.query<{id:string;deletion_group_id:string}>(`
+        UPDATE md_records SET is_deleted=true,deleted_at=now(),deleted_by=$4,
+          deletion_group_id=gen_random_uuid(),deletion_root_id=id,updated_at=now()
+        WHERE tenant_id=$1 AND object_api=$2 AND id=ANY($3::uuid[]) AND is_deleted=false
+          AND md_record_access($1,$4,id,'delete')
+        RETURNING id,deletion_group_id`,[tenantId,objectApi,unique,userId]);
+      if(rows.length!==unique.length)throw new Error('Record not found');
+      await tx.query(`INSERT INTO md_record_lifecycle_audit
+        (tenant_id,record_id,object_api,deletion_group_id,actor_id,operation)
+        SELECT $1,deleted.id,$2,deleted.group_id,$3,'delete'
+        FROM unnest($4::uuid[],$5::uuid[]) AS deleted(id,group_id)`,
+        [tenantId,objectApi,userId,rows.map(row=>row.id),rows.map(row=>row.deletion_group_id)]);
+      await this.refreshRollups(tx,tenantId,objectApi,parents);
+      forgetScopedRecords();
+    };
     return client?run(client):this.db.transaction(run);
+  }
+  /** One statement is safe: no reference field points at this Object and no delete Flow runs. */
+  private async bulkDeletable(client:PoolClient,tenantId:string,objectApi:string){
+    if(await this.triggerMayRun(client,tenantId,objectApi,'deleted','after-save'))return false;
+    const {rowCount}=await client.query(`SELECT 1 FROM md_field_definitions
+      WHERE tenant_id=$1 AND data_type='reference' AND related_object=$2 AND deleted_at IS NULL LIMIT 1`,
+      [tenantId,objectApi]);
+    return !rowCount;
   }
   private bulkSavepoints=0;
   /** Try the set-based save; if it fails, undo it completely and save one at a time instead. */

@@ -76,8 +76,8 @@ try{
  const day=i=>new Date(Date.UTC(2026,0,1+(i%300))).toISOString().slice(0,10);
  const exact=values=>Number(values.reduce((sum,v)=>sum+BigInt(Math.round(v*10)),0n))/10;
  const g3=n.filter(i=>i%10===3);
- const timed=async(label,run)=>{const started=performance.now();const value=await run();const ms=performance.now()-started;
-  console.log(label.padEnd(28),Math.round(ms)+' ms');assert.ok(ms<budget,label+' took '+Math.round(ms)+' ms (budget '+budget+')');return value;};
+ const timed=async(label,run,limit=budget)=>{const started=performance.now();const value=await run();const ms=performance.now()-started;
+  console.log(label.padEnd(28),Math.round(ms)+' ms');assert.ok(ms<limit,label+' took '+Math.round(ms)+' ms (budget '+limit+')');return value;};
  const agg=(userId,aggregates,options={})=>records.aggregate(tenant,userId,object,{aggregates,...options});
 
  // 1. Over all 12,000 (was: error past 5,000, shown as 0).
@@ -141,5 +141,24 @@ try{
  assert.equal(answers.slice(3).reduce((a,b)=>a+b,0).toFixed(1),exact(g3.slice(0,50).map(amount)).toFixed(1));
  assert.ok(statements<=3,'53 totals took '+statements+' statements');
  console.log('page: 53 totals in',statements,'statements');
+ // 9. FOREACH(..., DELETERECORD): 1,000 records deleted by ONE statement, each in the recycle bin.
+ const doomed=(await records.list(tenant,admin,object,100,0,{filters:[{field:'Grp',operator:'eq',value:'G7'}]})).records.map(row=>row.Id);
+ let started=performance.now();
+ // (A write: its own budget. The old way, one by one, is timed for comparison.)
+ await timed('delete 100 in one go',()=>records.removeMany(tenant,admin,object,doomed),Number(process.env.DELETE_BUDGET_MS??'2000'));
+ const fastMs=performance.now()-started;
+ const slow=(await records.list(tenant,admin,object,100,0,{filters:[{field:'Grp',operator:'eq',value:'G8'}]})).records.map(row=>row.Id);
+ started=performance.now();
+ await timed('old way: 100 one by one',async()=>{for(const id of slow)await records.remove(tenant,admin,object,id);},600000);
+ const slowMs=performance.now()-started;
+ assert.ok(fastMs*3<slowMs,'one statement should be far faster: '+Math.round(fastMs)+' ms vs '+Math.round(slowMs)+' ms');
+ const left=await agg(admin,[{kind:'COUNT'}],{filters:[{field:'Grp',operator:'eq',value:'G7'}]});
+ assert.equal(left.values[0],COUNT/10-100);
+ const bin=await records.recycleBin(tenant,admin,object,100,0);
+ assert.equal(bin.total,200);
+ const audit=await db.query("SELECT count(*)::int AS n FROM md_record_lifecycle_audit WHERE tenant_id=$1 AND operation='delete'",[tenant]);
+ assert.equal(audit.rows[0].n,200);
+ // A record the user may not delete stops the whole delete (nothing half done).
+ await assert.rejects(records.removeMany(tenant,cashier,object,(await records.list(tenant,admin,object,3,0,{filters})).records.map(row=>row.Id)));
  console.log('Totals in the database: all checks passed');
 }finally{await db.pool.end();}

@@ -13,8 +13,12 @@
  * The code is generated from the page metadata in SQL (the master copy) on save
  * / publish and cached per page revision. The Builder never edits this code.
  */
-import {COMPILED_OBJECTS,type CompiledPage} from '../compilePage.js';
-import {ACTION_KEY_MARK,withFieldTypes,compileActionFormula,compileActionNode,compileDisplayFormula,FormulaCodeError,type RecordSetNeed} from './generateCode.js';
+import {COMPILED_OBJECTS,COMPILED_SOURCE,type CompiledPage} from '../compilePage.js';
+import {modernizeFormula} from '../../expression-engine/PageReferences.js';
+import {looksLikeFormula,bareFieldsOnRow,ROW_FIELDS,pageTextKey,expressionSource} from './formulaTexts.js';
+import {normalizeFlowCalls} from '../../expression-engine/ActionFormulas.js';
+import type {Expression} from '../../expression-engine/FormulaParser.js';
+import {ACTION_KEY_MARK,withFieldTypes,compileActionFormula,compileActionNode,compileDisplayFormula,compileDisplayNode,parseFormula,FormulaCodeError,type RecordSetNeed} from './generateCode.js';
 import {F,O} from './formulaLibrary.js';
 
 export const PAGE_CODE_VERSION=2;
@@ -22,8 +26,13 @@ export type PageCodeAction={key:string;componentId:string;event:string;objectApi
  data:boolean;reads:string[];writes:string[];ui:string[]};
 export type PageCodeFormula={key:string;componentId:string;property:string;source:string;objectApiName:string;js:string};
 export type PageCodeIssue={componentId:string;where:string;source:string;error:string};
+/** A formula text the page shows that is not a "=" property formula (a label with @mentions, a row
+ * text, a column value): converted HERE, at publish, so the till never converts anything itself. */
+export type PageCodeText={key:string;js:string};
 export type PageCode={
  version:number;formulas:PageCodeFormula[];actions:PageCodeAction[];recordSets:RecordSetNeed[];
+ /** Every other formula text of the page, already converted (key: rowObject + "\u0000" + text). */
+ texts?:PageCodeText[];
  /** Formulas/actions the converter could not turn into code (shown in the Builder). */
  issues:PageCodeIssue[];
 };
@@ -188,7 +197,68 @@ function buildPageCodeTyped(compiled:CompiledPage):PageCode{
    }
   }
  }
- return {version:PAGE_CODE_VERSION,formulas,actions,recordSets:reduceSets(sets),issues};
+ return {version:PAGE_CODE_VERSION,formulas,actions,recordSets:reduceSets(sets),issues,texts:pageTexts(compiled)};
+}
+/** Every formula-shaped text in the page's component properties (any depth), converted for the
+ * component's Object and for no Object. A text that does not convert is simply left out: it was
+ * not a formula, or its error is already shown by the Save/Publish check. */
+function pageTexts(compiled:CompiledPage):PageCodeText[]{
+ const page=COMPILED_SOURCE.get(compiled) as {components?:Array<{id?:string;objectApiName?:string;properties?:unknown}>}|undefined;
+ const texts=new Map<string,string>();
+ const objectOf=new Map(compiled.components.map(component=>[component.id,component.objectApiName??'']));
+ const add=(text:string,rowObject:string)=>{
+  const key=pageTextKey(rowObject,text);
+  if(texts.has(key)||texts.size>=4000)return;
+  try{
+   const body=text.trim().startsWith('=')?text.trim():'='+text.trim();
+   const code=compileDisplayFormula(modernizeFormula(body),rowObject);
+   texts.set(key,assertCodeParses(code.js));
+  }catch{/* not convertible: left out */}
+ };
+ // Parts of a formula the page runs one by one (the values inside COLLECTION/TABLE, a FLOW choice).
+ const addNode=(node:Expression,rowObject:string)=>{
+  const key=pageTextKey(rowObject,'='+expressionSource(node));
+  if(texts.has(key)||texts.size>=4000)return;
+  try{texts.set(key,assertCodeParses(compileDisplayNode(node,rowObject).js));}catch{/* left out */}
+ };
+ const addParts=(text:string,rowObject:string)=>{
+  let tree:Expression;
+  try{tree=parseFormula(modernizeFormula(text.trim().replace(/^=\s*/,'')));}catch{return;}
+  const walk=(node:Expression,depth:number)=>{
+   if(depth>8)return;
+   if(node.kind!=='literal'){addNode(node,rowObject);if(rowObject)addNode(node,'');}
+   if(node.kind==='call')node.args.forEach(arg=>walk(arg,depth+1));
+   else if(node.kind==='binary'){walk(node.left,depth+1);walk(node.right,depth+1);}
+   else if(node.kind==='unary')walk(node.value,depth+1);
+  };
+  walk(tree,0);
+ };
+ const visit=(value:unknown,rowObject:string,depth:number)=>{
+  if(depth>6)return;
+  if(typeof value==='string'){
+   if(value.length<=4000&&/\b(?:COLLECTION|TABLE)\s*\(/i.test(value))addParts(value,rowObject);
+   if(value.length>4000||!looksLikeFormula(value))return;
+   // A bare @Object is a data source, not a value.
+   if(/^\s*@[A-Za-z][A-Za-z0-9_]*\s*$/.test(value))return;
+   add(value,rowObject);if(rowObject)add(value,'');
+   // Row texts over plain rows (@Quantity + 1) are run in their bare-field form.
+   if(/@[A-Za-z]/.test(value))add(bareFieldsOnRow(value),ROW_FIELDS);
+   return;
+  }
+  if(Array.isArray(value)){for(const item of value.slice(0,500))visit(item,rowObject,depth+1);return;}
+  if(value&&typeof value==='object')for(const item of Object.values(value).slice(0,500))visit(item,rowObject,depth+1);
+ };
+ for(const component of page?.components??[]){
+  const rowObject=objectOf.get(String(component.id??''))??String(component.objectApiName??'');
+  visit(component.properties,rowObject,0);
+ }
+ // A FLOW(...) choice in an action is worked out on the device: converted here too.
+ for(const component of compiled.components)for(const action of component.actions){
+  const formula=action.formula??'';
+  if(!/\bFLOW\s*\(/i.test(formula))continue;
+  try{addNode(normalizeFlowCalls(parseFormula(modernizeFormula(formula.trim().replace(/^=\s*/,'')))),'');}catch{/* left out */}
+ }
+ return [...texts].map(([key,js])=>({key,js}));
 }
 
 const q=(value:unknown)=>JSON.stringify(value);
@@ -200,7 +270,9 @@ function codeBody(code:PageCode,withFormulas:boolean):string{
   +',\n      run: '+a.js.replace(/\n/g,'\n      ')+'\n    },\n').join('');
  const sets=code.recordSets.map(set=>'    { key: '+q(set.key)+', object: '+q(set.object)+(set.parent?', parent: '+q(set.parent):'')
   +', criteria: ($) => ['+set.criteria.map(c=>'['+q(c.field)+', '+c.js+']').join(', ')+'] },\n').join('');
- return '{\n  formulas: {\n'+formulas+'  },\n  sources: {\n'+sources+'  },\n  actions: {\n'+actions+'  },\n  recordSets: [\n'+sets+'  ]\n}';
+ // Formula texts converted at publish (the till never converts one itself).
+ const texts=withFormulas?(code.texts??[]).map(t=>'    '+q(t.key)+': '+t.js+',\n').join(''):'';
+ return '{\n  formulas: {\n'+formulas+'  },\n  sources: {\n'+sources+'  },\n  texts: {\n'+texts+'  },\n  actions: {\n'+actions+'  },\n  recordSets: [\n'+sets+'  ]\n}';
 }
 /** ES module text for the page file (appended to the page script the browser imports). */
 export function pageCodeModule(code:PageCode):string{

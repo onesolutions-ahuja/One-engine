@@ -1,4 +1,6 @@
 // Load the editor styles in cascade order before any deferred panel mounts.
+import * as formulaCompiler from '../../pages/PageCompiler/formulaCompiler';
+import {setFormulaCompiler} from '../../pages/PageCompiler/formulaText';
 import './MobileBuilderReadMode.css';
 import './CanvasFloatingActions.css';
 import './PageBuilderNoCode.css';
@@ -34,6 +36,8 @@ import './PageInventoryImportDialog.css';
 
 import { createPageBuilder as createWorkspace } from './editor/PageBuilderWorkspace';
 import type { PageBuilderComponents } from './editor/PageBuilderTypes';
+// The Page Builder converts formulas while you build (a published page brings them converted).
+setFormulaCompiler(formulaCompiler);
 
 export function createPageBuilder(
   MetadataComponentProperties: PageBuilderComponents['MetadataComponentProperties'],

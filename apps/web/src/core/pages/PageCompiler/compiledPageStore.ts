@@ -122,13 +122,16 @@ export type SourceSnapshot={records:Record<string,unknown>[];total:number;loadin
  hasMore:boolean;loadingMore:boolean;
  /** Filters as resolved for the last load (used to predict saved rows). */
  serverFilters?:ReadonlyArray<{field:string;operator:string;value:string}>;
- relatedFilter?:SessionParentFilter;predictable:boolean;version:number};
+ relatedFilter?:SessionParentFilter;predictable:boolean;version:number;
+ /** Keyset cursor of the next page (no OFFSET re-scan on the server). */
+ nextCursor?:string};
 export type SourceLoadResult={records:Record<string,unknown>[];total:number;
  serverFilters?:ReadonlyArray<{field:string;operator:string;value:string}>;predictable:boolean;
  relatedFilter?:SessionParentFilter;
  /** The loader could not page (client-side filter): rows are all it will return. */
- paged:boolean};
-export type SourceLoad=((source:CompiledDataSource,state:State,window:{offset:number;limit:number;fresh?:boolean})=>
+ paged:boolean;
+ nextCursor?:string};
+export type SourceLoad=((source:CompiledDataSource,state:State,window:{offset:number;limit:number;fresh?:boolean;cursor?:string})=>
  Promise<SourceLoadResult|null>)&{invalidate?(objectApiNames?:readonly string[]):void};
 
 /** Rows per page while scrolling. */
@@ -197,7 +200,9 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   let merged:SourceLoadResult|null=null;
   for(let offset=0;offset<count;){
    loads++;
-   const page=await load(source,state,{offset,limit:Math.min(API_LIMIT,count-offset),...(fresh?{fresh:true}:{})});
+   const cursor:string|undefined=merged?merged.nextCursor:undefined;
+   const page:SourceLoadResult|null=await load(source,state,{offset,limit:Math.min(API_LIMIT,count-offset),...(fresh?{fresh:true}:{}),
+    ...(cursor?{cursor}:{})});
    if(!page)return null;
    merged=merged?{...page,records:[...merged.records,...page.records]}:page;
    if(!page.paged||page.records.length===0||merged.records.length>=page.total)break;
@@ -225,7 +230,8 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    refreshing.delete(id);
    const next:SourceSnapshot=result
     ?{records:result.records,total:result.total,loading:false,loadingMore:false,error:'',serverFilters:result.serverFilters,relatedFilter:result.relatedFilter,
-      hasMore:result.paged&&result.records.length<result.total,predictable:result.predictable,version:previous.version+1}
+      hasMore:result.paged&&result.records.length<result.total,predictable:result.predictable,version:previous.version+1,
+      ...(result.nextCursor?{nextCursor:result.nextCursor}:{})}
     :{records:[],total:0,loading:false,loadingMore:false,error:'',hasMore:false,predictable:false,version:previous.version+1};
    // Refresh by value: identical rows keep the same snapshot, so nothing redraws.
    const latest=snapshots.get(id);
@@ -249,14 +255,15 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   publish(id,{...current,loadingMore:true});
   try{
    loads++;
-   const page=await load(source,getState(),{offset:current.records.length,limit:SOURCE_PAGE_SIZE});
+   const page=await load(source,getState(),{offset:current.records.length,limit:SOURCE_PAGE_SIZE,
+    ...(current.nextCursor?{cursor:current.nextCursor}:{})});
    // A reload started meanwhile owns the rows now.
    if(requests.get(id)!==request)return;
    const latest=snapshots.get(id)!;
    if(!page){publish(id,{...latest,loadingMore:false,hasMore:false});return;}
    const seen=new Set(latest.records.map(row=>row.Id));
    const records=[...latest.records,...page.records.filter(row=>!seen.has(row.Id))];
-   publish(id,{...latest,records,total:page.total,loadingMore:false,
+   publish(id,{...latest,records,total:page.total,loadingMore:false,nextCursor:page.nextCursor,
     hasMore:page.paged&&page.records.length>0&&records.length<page.total,version:latest.version+1});
   }catch(error){
    const latest=snapshots.get(id)??current;

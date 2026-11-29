@@ -103,7 +103,7 @@ test('every action formula converts (a new action without a row fails here)',()=
   ACTIONS:'=ACTIONS(CLOSESCREEN(), LOCKSCREEN())',GETRECORD:'=GETRECORD(P, Name, "x", AS(p))',
   CREATERECORD:'=CREATERECORD(P, Name, "x")',UPDATERECORD:'=UPDATERECORD(P, @recordId, Name, "x")',
   DELETERECORD:'=DELETERECORD(P, @recordId)',FOREACH:'=FOREACH(P, Name, "x", AS(i), DELETERECORD(P, i.Id))',
-  SCREEN:'=SCREEN(edit, popup)',CLOSESCREEN:'=CLOSESCREEN()',INFOSCREEN:'=INFOSCREEN("Hi")',LOCKSCREEN:'=LOCKSCREEN()',
+  SCREEN:'=SCREEN(edit, popup)',CLOSESCREEN:'=CLOSESCREEN()',INFOSCREEN:'=INFOSCREEN("Hi")',CONFIRMSCREEN:'=CONFIRMSCREEN("Sure?", CLOSESCREEN(), "", "danger", "small")',LOCKSCREEN:'=LOCKSCREEN()',
   PAIRDISPLAY:'=PAIRDISPLAY(Show)',PAIRGUEST:'=PAIRGUEST(App, @recordId)',GUESTLINK:'=GUESTLINK(App, @recordId, AS(g))',
   PRINT:'=PRINT(Receipt, @recordId)',CREATEPDF:'=CREATEPDF(Receipt, @recordId, AS(pdf))',FLOW:'=FLOW(MyFlow)',
   EMAIL:'=EMAIL(M, "a@b.co", "S", "B")',WHATSAPP:'=WHATSAPP(M, "1", "Hi")',SMS:'=SMS(M, "1", "Hi")',

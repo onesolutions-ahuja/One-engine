@@ -6,6 +6,23 @@ import {recordPageCodeVersion,type SqlClient} from './pageCodeVersionStore.js';
 export type PublishedCodeBuilder=(tenantId:string,page:unknown)=>Promise<{pageCode:PageCode;moduleText:string}>;
 let builder:PublishedCodeBuilder|null=null;
 export function setPublishedCodeBuilder(next:PublishedCodeBuilder|null):void{builder=next;}
+/** Every formula problem on a page ("component › where: error"), the full check (set once at start-up). */
+export type PublishFormulaCheck=(tenantId:string,page:unknown)=>Promise<string[]>;
+let formulaCheck:PublishFormulaCheck|null=null;
+export function setPublishFormulaCheck(next:PublishFormulaCheck|null):void{formulaCheck=next;}
+/** Publish is refused while a page has formula errors (unknown function, bad field, does not convert). */
+export class PublishFormulaError extends Error{
+ constructor(readonly issues:string[],page:string){
+  super('Not published: '+page+' has '+issues.length+' formula error'+(issues.length===1?'':'s')+' to fix: '
+   +issues.slice(0,5).join('; ')+(issues.length>5?' …':''));
+  this.name='PublishFormulaError';
+ }
+}
+export async function assertPublishableFormulas(tenantId:string,pageApi:string,page:unknown):Promise<void>{
+ if(!formulaCheck)return;
+ const issues=await formulaCheck(tenantId,page);
+ if(issues.length)throw new PublishFormulaError(issues,pageApi);
+}
 /** Why the last code version of a page could not be stored (shown by the app rebuild). */
 const lastErrors=new Map<string,string>();
 export function publishedPageCodeError(tenantId:string,pageApi:string,variant:string):string{

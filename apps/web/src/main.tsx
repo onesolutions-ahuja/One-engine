@@ -6,11 +6,14 @@ import { UneBrandLogo } from './core/branding/UneBrandLogo';
 import './core/workspace/WorkspaceTheme/bootSplash.css';
 import { registerUniversalShell } from './core/workspace/Bootstrap/universalShell';
 import { installPopoverDismissal } from './component-libraries/shared/popoverDismissal';
+import { installSheetChrome } from './core/pages/PageRuntime/sheetChrome';
 import { installKeyboardInset } from './core/workspace/Responsive/keyboardInset';
 import { isMissingDynamicChunk, recoverMissingDynamicChunk, reloadLatestWorkspace } from './core/workspace/Bootstrap/dynamicChunkRecovery';
 
 registerUniversalShell();
 installPopoverDismissal();
+// Every popup: round grey X at the top-left + swipe down to close (iPadOS sheet).
+installSheetChrome();
 installKeyboardInset();
 // Normalise the dedicated login document's trailing-slash path.
 if (window.location.pathname === '/login/') window.history.replaceState(window.history.state, '', '/login' + window.location.search + window.location.hash);

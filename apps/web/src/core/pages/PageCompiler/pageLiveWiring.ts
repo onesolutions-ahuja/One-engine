@@ -1,3 +1,4 @@
+import {reportPageError,reportedAs,installPageErrorReporter} from '../PageRuntime/pageErrorReporter';
 import type {CompiledDataSource} from './compilePage';
 import type {CompiledDataLayer} from './compiledPageStore';
 import {noteOwnWrites,ownWriteAt,subscribeLiveChanges,type LiveChange,type LiveEvent,type LiveTap,type LiveTapChange} from './liveChanges';
@@ -100,13 +101,13 @@ export function drawLiveChanges(target:PageLiveTarget,changes:readonly Pending[]
    const recordChanges=[...rows.map(record=>({objectApiName:change.object,
     operation:(change.created.has(String(record.Id))?'create':'update') as 'create'|'update',record})),
     ...gone.map(id=>({objectApiName:change.object,operation:'delete' as const,record:{Id:id}}))];
-   work.push(target.data.saved({pageSessionKey:target.pageSessionKey,objectApiNames:[change.object],recordChanges,live:true}).catch(()=>undefined));
+   work.push(target.data.saved({pageSessionKey:target.pageSessionKey,objectApiNames:[change.object],recordChanges,live:true}).catch(reportedAs('Live refresh of a list failed')));
    target.code?.applyLiveRows(change.object,rows,gone);
   }else work.push(target.data.live({object:change.object,ids,count:change.count,
-   operation:change.operation==='mixed'?'update':change.operation}).catch(()=>undefined));
+   operation:change.operation==='mixed'?'update':change.operation}).catch(reportedAs('Live refresh failed')));
  }
  if(target.code)work.push(target.code.liveChanged(changes.map(change=>change.object),
-  changes.filter(change=>!change.rows).map(change=>change.object)).catch(()=>undefined));
+  changes.filter(change=>!change.rows).map(change=>change.object)).catch(reportedAs('Live refresh of totals failed')));
  return Promise.all(work);
 }
 
@@ -185,7 +186,7 @@ export function drawLiveTap(target:PageLiveTarget,kind:'preview'|'settled',tap:L
   const changes=byObject(mapped);
   const created=new Map<string,Set<string>>();
   for(const [object,list] of inOrder(changes)){
-   work.push(target.data.saved({pageSessionKey:session,objectApiNames:[object],recordChanges:list,optimistic:tap.batch,live:true}).catch(()=>undefined));
+   work.push(target.data.saved({pageSessionKey:session,objectApiNames:[object],recordChanges:list,optimistic:tap.batch,live:true}).catch(reportedAs('Live refresh of a list failed')));
    target.code?.applyLiveRows(object,rowsOf(list),deletedOf(list));
    created.set(object,new Set(list.filter(change=>change.operation==='create').map(change=>String(change.record.Id))));
   }
@@ -234,13 +235,13 @@ export function drawLiveTap(target:PageLiveTarget,kind:'preview'|'settled',tap:L
   // A saved row that replaces a provisional one is new to the lists (placed in the same step).
   const recordChanges=[...gone.map(id=>({objectApiName:object,operation:'delete' as const,record:{Id:id}})),
    ...list.map(change=>swapped.has(String(change.record.Id))?{...change,operation:'create' as const}:change)];
-  work.push(target.data.saved({pageSessionKey:session,objectApiNames:[object],recordChanges,replacesOptimistic:tap.batch,live:true}).catch(()=>undefined));
+  work.push(target.data.saved({pageSessionKey:session,objectApiNames:[object],recordChanges,replacesOptimistic:tap.batch,live:true}).catch(reportedAs('Live refresh of a list failed')));
   target.code?.applyLiveRows(object,rowsOf(list),[...gone,...deletedOf(list)]);
  }
  // Server totals over these Objects (display formulas over rows the page does not hold),
  // once the last waiting tap on them has answered.
  const settledObjects=[...objects].filter(object=>!later.objects.has(object.toLowerCase()));
- if(target.code&&settledObjects.length)work.push(target.code.liveChanged(settledObjects,[]).catch(()=>undefined));
+ if(target.code&&settledObjects.length)work.push(target.code.liveChanged(settledObjects,[]).catch(reportedAs('Live refresh of totals failed')));
  return Promise.all(work);
 }
 /**
@@ -293,8 +294,8 @@ export function withoutDrawnSince(changes:readonly Pending[],now=Date.now()):Pen
 /** Read everything the page shows again (the stream was down: anything may have changed). */
 export function resyncPage(target:PageLiveTarget):Promise<unknown>{
  return Promise.all([
-  ...target.dataSources.map(source=>target.data.reload(source.id,true).catch(()=>undefined)),
-  ...(target.code?[target.code.loadSets().catch(()=>undefined),Promise.resolve(target.code.refreshTotals()).catch(()=>undefined)]:[])
+  ...target.dataSources.map(source=>target.data.reload(source.id,true).catch(reportedAs('List reload failed'))),
+  ...(target.code?[target.code.loadSets().catch(reportedAs('Record sets did not load')),Promise.resolve(target.code.refreshTotals()).catch(reportedAs('Totals refresh failed'))]:[])
  ]);
 }
 

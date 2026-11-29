@@ -1,4 +1,5 @@
 import {assignDeviceTill,deviceTillState,loadDeviceTill} from '../../authentication/TillDevice/deviceTill';
+import {attachSwipeToClose,createSheetCloseButton} from './sheetChrome';
 
 /** "Which till is this?": shown once on a device that is not set up as a Till yet, on a
  * page that reads @ThisPage.Till. Picking one sets the device up for everyone who signs
@@ -7,7 +8,8 @@ type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
 const styles=`dialog.une-till-picker{padding:0;border:0;border-radius:12px;width:min(420px,92vw);
  box-shadow:0 18px 50px rgba(0,0,0,.28);background:#fff;color:#1d1d1f;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 dialog.une-till-picker::backdrop{background:rgba(15,23,42,.35)}
-.une-till-picker h2{margin:0;padding:18px 20px 4px;font-size:17px;text-align:center}
+.une-till-picker{position:relative}
+.une-till-picker h2{margin:0;padding:18px 48px 4px;font-size:17px;text-align:center}
 .une-till-picker p{margin:0;padding:0 20px 12px;text-align:center;color:#6e6e73}
 .une-till-picker ul{list-style:none;margin:0;padding:0 12px 12px;max-height:50vh;overflow:auto}
 .une-till-picker li button{width:100%;min-height:44px;margin:4px 0;border:1px solid rgba(60,60,67,.18);border-radius:10px;
@@ -100,7 +102,9 @@ export async function askWhichTill(request:Request):Promise<void>{
   dialog.close();dialog.remove();
  });
  footer.appendChild(later);
- dialog.append(title,help,list,footer);
+ // iPadOS sheet: round X at the top-left and swipe down, both the same as Not now.
+ dialog.append(createSheetCloseButton(()=>later.click()),title,help,list,footer);
+ attachSwipeToClose(dialog,()=>later.click());
  document.body.appendChild(dialog);
  dialog.showModal();
 }

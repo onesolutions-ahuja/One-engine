@@ -22,6 +22,7 @@ import {OBJECT_KIND_DDL} from '../system-files/object-schema-lifecycle.js';
 import {OBJECT_WRITE_LOCK_DDL} from '../system-files/object-save-setup.js';
 import {AUTO_NUMBER_SCOPE_DDL} from '../field-engine/types/AutoNumberScope.js';
 import {DEVICE_JOB_DDL} from './cloudprnt-routes.js';
+import {PAGE_ERROR_DDL} from './page-error-log.js';
 import {applySmartChart} from './smart-chart.js';
 import {applySmartSearch} from './smart-search.js';
 import {applySmartQr} from './smart-qr.js';
@@ -169,6 +170,8 @@ export async function applySystemMigrations(db:SqlPersistence) {
   // Object write lock in one round trip (idempotent).
   await client.query(OBJECT_WRITE_LOCK_DDL);
   await client.query(DEVICE_JOB_DDL);
+  // Page runtime errors (server actions and browser reports), one row per distinct error.
+  await client.query(PAGE_ERROR_DDL);
   // Preserve old receipts for rollback while moving checkout onto a shared order store.
   await client.query(REVOLUT_PAYMENT_DDL);
   await client.query(PAYMENT_ORDER_DDL);

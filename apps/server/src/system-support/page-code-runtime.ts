@@ -832,7 +832,10 @@ export async function pageCodeAggregates(deps:Deps,actor:Actor,request:PageCodeR
      return [pair[0],pair[1]] as [string,unknown];
     });
     values.push(await scope.agg(item.kind,item.object,item.field,criteria));
-   }catch{values.push('');}
+   }catch(error){
+    // Said, never a silent 0: the page shows this total as an error.
+    values.push({error:error instanceof Error?error.message:'Total unavailable'});
+   }
   }
   return values;
  }));

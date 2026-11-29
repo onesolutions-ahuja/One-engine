@@ -61,13 +61,17 @@ function topLevelArguments(source:string,name:string):string[]|null{
  }
  return null;
 }
-/** INFOSCREEN(message, [then]). (CONFIRMSCREEN was removed: a popup page asks instead.) */
+/** INFOSCREEN(message, [then], [style], [size]) / CONFIRMSCREEN(message, [yes], [no], [style], [size]). */
 export function messageScreenParts(source:string){
- if(topLevelArguments(source,'CONFIRMSCREEN'))throw new FormulaCodeError('CONFIRMSCREEN was removed: open your own popup page with SCREEN(page, popup)');
+ const confirm=topLevelArguments(source,'CONFIRMSCREEN');
+ if(confirm){
+  if(confirm.length<1||confirm.length>5)throw new FormulaCodeError('CONFIRMSCREEN needs a message, then optional steps after Yes, steps after No, style and size');
+  return {kind:'CONFIRM',message:confirm[0],yes:confirm[1]??'',no:confirm[2]??'',yesLabel:'',noLabel:'',style:confirm[3]??'',size:confirm[4]??''};
+ }
  const info=topLevelArguments(source,'INFOSCREEN');
  if(info){
-  if(info.length<1||info.length>2)throw new FormulaCodeError('INFOSCREEN needs a message and optional actions after OK');
-  return {kind:'INFO',message:info[0],yes:info[1]??'',no:'',yesLabel:'',noLabel:''};
+  if(info.length<1||info.length>4)throw new FormulaCodeError('INFOSCREEN needs a message, then optional steps after OK, style and size');
+  return {kind:'INFO',message:info[0],yes:info[1]??'',no:'',yesLabel:'',noLabel:'',style:info[2]??'',size:info[3]??''};
  }
  return null;
 }
@@ -151,7 +155,8 @@ function buildPageCodeTyped(compiled:CompiledPage):PageCode{
      // CONFIRMSCREEN/INFOSCREEN: the box is a screen-only action; each answer is its own
      // action (key__yes, key__no), run after the user taps, like any other button.
      const branch=(suffix:string,branchSource:string)=>{
-      if(!branchSource.trim())return '';
+      // A blank answer ("" keeps a later argument in place) has no steps.
+      if(/^\s*(?:""|'')?\s*$/.test(branchSource))return '';
       const code=compileActionFormula(branchSource,object);
       assertCodeParses(code.js);
       actions.push({key:key+suffix,componentId:component.id,event:action.event+suffix,objectApiName:object,
@@ -163,7 +168,7 @@ function buildPageCodeTyped(compiled:CompiledPage):PageCode{
      const text=(part:string)=>part.trim()?'('+compileDisplayFormula(part,object).js+')($.row, $)':'""';
      actions.push({key,componentId:component.id,event:action.event,objectApiName:object,
       js:assertCodeParses('async ($) => {\n  await $.ui('+q(box.kind)+', '+text(box.message)+', '+q(yes)+', '+q(no)+', '
-       +text(box.yesLabel)+', '+text(box.noLabel)+');\n}'),
+       +text(box.yesLabel)+', '+text(box.noLabel)+', '+text(box.style)+', '+text(box.size)+');\n}'),
       data:false,reads:[],writes:[],ui:[box.kind]});
      continue;
     }

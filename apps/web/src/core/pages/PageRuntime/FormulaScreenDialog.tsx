@@ -8,14 +8,16 @@ dialog.formula-print-preview{position:fixed;left:0;top:0;margin:0;padding:0;bord
 .formula-print-preview *{scrollbar-width:none}
 .formula-print-preview *::-webkit-scrollbar{display:none}`;
 import type {PopupScreen} from './screenFormula';
+import {SheetCloseButton,useSwipeToClose} from './sheetChrome';
 
 const modalStyles=`dialog.formula-screen-modal{padding:0;border:0;border-radius:var(--formula-screen-radius,12px);overflow:auto;
  max-width:94vw;max-height:94vh;box-shadow:0 24px 64px rgba(0,0,0,.35);background:#fff}
 dialog.formula-screen-modal::backdrop{background:rgba(15,23,42,.45)}
+/* The popup page scrolls inside, so the round X at the top-left always stays in view. */
+dialog.formula-screen-modal[open]:not(.formula-screen-page),.formula-screen-frame-backdrop>.formula-screen-card{display:flex;flex-direction:column;overflow:hidden}
+.formula-screen-scroll{flex:1 1 auto;min-height:0;overflow:auto;border-radius:inherit}
 dialog.formula-screen-modal.formula-screen-ready::backdrop{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 dialog.formula-screen-modal,.formula-screen-card{will-change:transform,opacity}
-dialog.formula-screen-modal>.formula-screen-close{position:absolute;top:8px;right:8px;z-index:2;width:36px;height:36px;
- border:0;border-radius:50%;background:rgba(15,23,42,.08);font-size:20px;line-height:36px;cursor:pointer}
 dialog.formula-screen-modal.formula-screen-page{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border-radius:0;box-shadow:none}
 dialog.formula-screen-modal.formula-screen-page::backdrop{background:#fff;backdrop-filter:none;-webkit-backdrop-filter:none}
 .formula-screen-page{display:flex;flex-direction:column;background:#fff}
@@ -28,9 +30,7 @@ dialog.formula-screen-modal.formula-screen-page::backdrop{background:#fff;backdr
 .formula-screen-frame-backdrop{position:absolute;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;
  background:rgba(15,23,42,.45)}
 .formula-screen-frame-backdrop>.formula-screen-card{position:relative;max-width:94%;max-height:94%;overflow:auto;
- border-radius:var(--formula-screen-radius,12px);background:#fff;box-shadow:0 24px 64px rgba(0,0,0,.35)}
-.formula-screen-card>.formula-screen-close{position:absolute;top:8px;right:8px;z-index:2;width:36px;height:36px;
- border:0;border-radius:50%;background:rgba(15,23,42,.08);font-size:20px;line-height:36px;cursor:pointer}`;
+ border-radius:var(--formula-screen-radius,12px);background:#fff;box-shadow:0 24px 64px rgba(0,0,0,.35)}`;
 
 /** A Print Template renders at its own canvas width (CSS pixels), never scaled. */
 export function printWidth(canvas?:{canvasWidth?:number}){
@@ -123,6 +123,10 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
  };
  const close=React.useRef(animatedClose);
  close.current=animatedClose;
+ // iPadOS sheet: swipe the popup down to close it (not the full-page phone view or a print render).
+ const swipeBox=React.useRef<HTMLElement|null>(null);
+ React.useLayoutEffect(()=>{swipeBox.current=popupBox()??null;});
+ useSwipeToClose(swipeBox,()=>close.current(),!fullPage&&!screen.print);
  React.useEffect(()=>{if(!fullPage&&!screen.print)genie(popupBox(),false);},[]);
  React.useEffect(()=>{
   if(fullPage||screen.print)return;
@@ -183,8 +187,8 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
     <style>{modalStyles}</style>
     <div className="formula-screen-card" role="dialog" aria-modal="true" aria-label={screen.page}
      style={{width:formulaScreenWidth(canvas)}}>
-     <button type="button" className="formula-screen-close" aria-label="Close" onClick={()=>close.current()}>×</button>
-     {children}
+     <SheetCloseButton onClose={()=>close.current()}/>
+     <div className="formula-screen-scroll">{children}</div>
     </div>
    </div>;
  return <dialog ref={ref} className={'formula-screen-modal'+(fullPage?' formula-screen-page':'')}
@@ -193,7 +197,7 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
   onCancel={event=>{event.preventDefault();close.current();}}>
   <style>{modalStyles}</style>
   {fullPage?<>{back}<div className="formula-screen-body">{children}</div></>:<>
-   <button type="button" className="formula-screen-close" aria-label="Close" onClick={()=>close.current()}>×</button>
-   {children}</>}
+   <SheetCloseButton onClose={()=>close.current()}/>
+   <div className="formula-screen-scroll">{children}</div></>}
  </dialog>;
 }

@@ -134,8 +134,9 @@
 }
 /* The first/last tab can sit against the scrollport edge. Keep the focus ring
    inside its pill so it stays visible in both runtime and builder preview. */
-.smart-runtime.smart_tabs .smart-tabs>button:focus-visible{
- position:relative;z-index:1;outline-offset:-2px;
+.smart-runtime.smart_tabs .smart-tabs>button:focus-visible,
+.smart-runtime.smart_tabs .smart-tabs-shell .smart-tabs>button:focus-visible{
+ position:relative;z-index:1;outline-offset:-3px;
 }
 /* Configured cardsPerColumn determines visible rows. Overflow scrolls inside. */
 .smart-runtime.smart_card_grid>.smart-grid{
@@ -287,3 +288,6 @@
 
 /* Spinner icon (and a button while its action runs). */
 @keyframes smart-spin{to{transform:rotate(360deg)}}
+/* Long card lists: cards off screen are not laid out or painted until scrolled near
+   (the browser keeps each card's real size once drawn). Not in the Page Builder. */
+.smart-runtime:not([data-builder-preview]) .smart-grid>.smart-card{content-visibility:auto;contain-intrinsic-size:auto 240px}

@@ -12,6 +12,10 @@ export function useTenantImageSource(src,loadAsset) {
     const match=imageSource.match(idPattern);
     if(!match||typeof loader.current!=="function")return ()=>{active=false;};
     Promise.resolve().then(()=>loader.current(match[1])).then(asset=>{
+      // Bytes from /media-assets/:id/raw, held as a blob: URL by the host.
+      if(active&&asset&&types.has(asset.contentType)&&typeof asset.url==="string"&&asset.url.startsWith("blob:")){
+        setLoaded({src:imageSource,url:asset.url});return;
+      }
       if(!active||!asset||!types.has(asset.contentType)
         ||typeof asset.contentBase64!=="string"
         ||asset.contentBase64.length>7100000
@@ -29,6 +33,7 @@ export function useTenantImageSource(src,loadAsset) {
 }
 export default function OneTenantImage({src,alt="",loadAsset,...props}){
   const source=useTenantImageSource(src,loadAsset);
-  return source?<img {...props} src={source} alt={alt}/>:
+  // Off-screen pictures wait until scrolled near; decoding does not block the page.
+  return source?<img loading="lazy" decoding="async" {...props} src={source} alt={alt}/>:
     <span className="one-empty" role="status">Image unavailable</span>;
 }

@@ -13,7 +13,7 @@ import { findRegisteredComponent } from '../../../../components/Registry/compone
 import { type LightningPageMetadata, type PageLayoutVariant } from '../../../../metadata/Definitions/metadata';
 import { designedPageLayouts, primaryPageLayout } from '../../pageLayoutSummary';
 import { pageActivationAppCandidates, resolvePageActivationApp, pageAppsWithPopups } from '../../pageAppMembership';
-import { compilePage } from '../../../../pages/PageCompiler/compilePage';
+import { checkPageFormulas } from '../../../../../../../server/src/page-compiler/code/checkPageFormulas.js';
 import { downloadPageCode } from '../../../../pages/AppPackage/pageCodeDownload';
 import { clearAppPageDelete, forgetAppDrafts, dropAppDraft, keepAppDraft, markAppPageDelete, otherAppDrafts, pendingAppPageDeletes } from './appDraftStore';
 import { appBrokenLinks, appPageNames, describeLinkErrors, publishAppVersion, recordAppVersion, type AppLinkError } from './appVersions';
@@ -140,22 +140,27 @@ export function usePageManagement(
         }];
       }
     }
+    // Formula errors (unknown function, bad field, does not convert) never go live: a live
+    // page (or one being activated, or an app page) is not saved until they are fixed.
+    const formulaIssues=checkPageFormulas(nextPage as never,objects as never);
+    const formulaLabel=(id:string)=>{
+      const item=nextPage.components.find(entry=>entry.id===id);
+      const name=item?.properties?.navigatorName;
+      return typeof name==='string'&&name?name:item?.label||id||'Page';
+    };
+    const formulaText=formulaIssues.length?formulaIssues.length+' formula error'+(formulaIssues.length===1?'':'s')+' to fix: '
+      +formulaIssues.slice(0,3).map(entry=>formulaLabel(entry.componentId)+' › '+entry.where+': '+entry.error).join('; ')
+      +(formulaIssues.length>3?' …':''):'';
+    if(formulaIssues.length&&(nextPage.status==='Active'||appModeId)){
+      onNotify('Not saved. '+formulaText);
+      return;
+    }
     setSaving(true);
     try {
       const saved = await onSave(nextPage, previousApiName);
       if (saved) {
-        // Save = compile: formulas, data loads and actions are rebuilt from the saved metadata.
-        const compiled=compilePage(nextPage,objects);
-        const errors=compiled.diagnostics.filter(entry=>entry.level==='error');
-        if(errors.length){
-          const label=(id:string)=>{
-            const item=nextPage.components.find(entry=>entry.id===id);
-            const name=item?.properties?.navigatorName;
-            return typeof name==='string'&&name?name:item?.label||id;
-          };
-          onNotify('Saved. '+errors.length+' formula error'+(errors.length===1?'':'s')+' to fix: '
-            +errors.slice(0,3).map(entry=>label(entry.componentId)+' → '+entry.message).join('; ')+(errors.length>3?' …':''));
-        }
+        // A draft page may be saved with errors; it cannot be published until they are fixed.
+        if(formulaText)onNotify('Saved as draft. '+formulaText);
         // Save already applies active-page edits live. Only the initial
         // activation of a draft page needs a separate publish request.
         if (status === 'Active' && saved.draftRevision !== saved.publishedRevision) {

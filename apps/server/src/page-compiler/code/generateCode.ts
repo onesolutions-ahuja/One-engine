@@ -671,6 +671,7 @@ export const ACTION_KEY_MARK='@@ACTION_KEY@@';
 function hasAnsweredBox(node:Expression):boolean{
  if(node.kind!=='call')return false;
  if(node.name==='INFOSCREEN')return Boolean(node.args[1]&&!blankStep(node.args[1]));
+ if(node.name==='CONFIRMSCREEN')return [node.args[1],node.args[2]].some(arg=>arg&&!blankStep(arg));
  if(node.name==='IF'||node.name==='ACTIONS')return node.args.some(hasAnsweredBox);
  return false;
 }
@@ -854,10 +855,16 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
   }
   // A message box anywhere in an action (e.g. inside IF): shown after the save; its
   // answer steps are separate actions, run when the user taps.
-  case 'CONFIRMSCREEN':return fail('CONFIRMSCREEN was removed: open your own popup page with SCREEN(page, popup)');
+  // INFOSCREEN(Message, [AfterOk], [Style], [Size]) / CONFIRMSCREEN(Message, [AfterYes], [AfterNo], [Style], [Size]).
+  // Style "danger" makes OK/Yes red; Size "small" | "medium" (default) | "large".
+  case 'CONFIRMSCREEN':
   case 'INFOSCREEN':{
    if(scope.loop)fail(node.name+' cannot run inside FOREACH');
-   const confirm=false as boolean;
+   const confirm=node.name==='CONFIRMSCREEN';
+   const max=confirm?5:4;
+   if(args.length<1||args.length>max)fail(confirm
+    ?'CONFIRMSCREEN needs a message, then optional steps after Yes, steps after No, style and size'
+    :'INFOSCREEN needs a message, then optional steps after OK, style and size');
    const yes=args[1]&&!blankStep(args[1])?args[1]:null;
    const no=confirm&&args[2]&&!blankStep(args[2])?args[2]:null;
    const own=(node:Expression,into=new Set<string>()):Set<string>=>{
@@ -874,9 +881,10 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    scope.boxes.push({suffix,yes,no});
    scope.ui.add(confirm?'CONFIRM':'INFO');
    const key=(part:string,branch:Expression|null)=>branch?q(ACTION_KEY_MARK+suffix+part):'""';
-   const label=(arg:Expression|undefined)=>arg&&!blankStep(arg)?value(arg):'""';
+   const look=(arg:Expression|undefined)=>arg&&!blankStep(arg)?value(arg):'""';
+   const style=look(args[confirm?3:2]),size=look(args[confirm?4:3]);
    return ['await $.ui('+q(confirm?'CONFIRM':'INFO')+', '+value(args[0])+', '+key('__yes',yes)+', '+key('__no',no)
-    +', '+(confirm?label(args[3]):'""')+', '+(confirm?label(args[4]):'""')+');'];
+    +', "", "", '+style+', '+size+');'];
   }
   case 'PRINT':{
    scope.ui.add('PRINT');

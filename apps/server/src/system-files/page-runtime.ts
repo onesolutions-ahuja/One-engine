@@ -5,7 +5,7 @@ import {encodeMetadataValue,decodeMetadataValues,type MetadataValueRow} from './
 import {expandAppProperties} from '../system-support/app-page-seeder.js';
 import type { SqlPersistence } from './sql-persistence.js';
 import {PageLayoutVersionRuntime,runtimeLayoutVariant,type PageLayoutVariant} from './page-layout-version-runtime.js';
-import {recordPublishedPageCode} from '../page-compiler/source/publishedPageCode.js';
+import {recordPublishedPageCode,assertPublishableFormulas} from '../page-compiler/source/publishedPageCode.js';
 import {rebuildAppPackage,appsWithPackagedPage,latestAppPackage,type AppPackageResolver} from '../page-compiler/source/appPackage.js';
 import {mirrorPagesSoon,pageCodeRoot} from '../page-compiler/source/pageCodeFolder.js';
 
@@ -166,6 +166,16 @@ export class PageRuntime {
   async saveLayoutDraft(tenantId:string,pageApi:string,variant:PageLayoutVariant,payload:unknown,actor?:string){
     const base=await this.metadata(tenantId,pageApi,variant);
     return this.layouts.saveDraft(tenantId,pageApi,variant,payload,base,actor);
+  }
+  /** Refuses (PublishFormulaError) while the draft, or the given version, has formula errors. */
+  async assertFormulas(tenantId:string,pageApi:string,variant:PageLayoutVariant,version?:number){
+    const page=version?await this.version(tenantId,pageApi,variant,version):await this.editor(tenantId,pageApi,variant);
+    await assertPublishableFormulas(tenantId,pageApi,page);
+  }
+  /** Publish from the Page Builder, App Manager or tools: formula errors block it (seeding and installs do not check). */
+  async publishLayoutChecked(tenantId:string,pageApi:string,variant:PageLayoutVariant,expected?:number,actor?:string){
+    await this.assertFormulas(tenantId,pageApi,variant);
+    return this.publishLayout(tenantId,pageApi,variant,expected,actor);
   }
   async publishLayout(tenantId:string,pageApi:string,variant:PageLayoutVariant,expected?:number,actor?:string){
     // One transaction: the publish and its generated code version commit together.

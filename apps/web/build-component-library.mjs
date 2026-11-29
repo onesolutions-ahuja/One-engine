@@ -13,13 +13,29 @@ await mkdir('dist/component-library/components', { recursive: true });
 // Smart runtime (9 copies on the till). Set METADRIVE_SHARED_SMART_RUNTIME=0 to turn off.
 const sharedSmartEnabled=process.env.METADRIVE_SHARED_SMART_RUNTIME!=='0';
 let sharedRuntimePath='';
+let sharedRuntimeCss='';
+/** The renderer as a real ES module (content-hashed .js, cached for a year): the browser loads it
+ * with import(), so no new Function (works under a strict CSP) and the browser keeps its compiled code. */
+async function writeRendererModule(apiName,compiledJs){
+ const text='export default function(React){const module={exports:{}};const exports=module.exports;\n'
+  +compiledJs+'\n;return module.exports.default;}\n';
+ const name=rendererFileName(apiName,text).replace(/\.json$/,'.js');
+ const target='component-library/components/'+name;
+ const {gzip,brotli}=compressRenderer(text);
+ await Promise.all([writeFile('dist/'+target,text),writeFile('dist/'+target+'.gz',gzip),writeFile('dist/'+target+'.br',brotli)]);
+ return target;
+}
 if(sharedSmartEnabled){
  const source=await buildBundledComponent({
   apiName:'smart_runtime',
   jsxFile:'component-libraries/smart/shared/SmartRuntime.jsx',
   cssFile:'component-libraries/smart_button/SmartComponent.css'
  });
- const serialized=JSON.stringify({compiledJs:source.compiledJs});
+ // The Smart stylesheet is sent once, with the runtime, not again with every Smart kind.
+ sharedRuntimeCss=source.cssSource;
+ const runtimeModulePath=await writeRendererModule('smart_runtime',source.compiledJs);
+ // compiledJs stays in the module only (a browser without import() reads the module's text).
+ const serialized=JSON.stringify({compiledJs:'',scopedCss:sharedRuntimeCss,modulePath:runtimeModulePath});
  const filename=rendererFileName('smart_runtime',serialized);
  sharedRuntimePath='component-library/components/'+filename;
  const {gzip,brotli}=compressRenderer(serialized);
@@ -43,7 +59,13 @@ for (const component of catalog.components) {
    &&(await readFile(path.join(webSourceRoot,component.jsxFile),'utf8'))
      .includes('import SmartRuntime from "'+'../smart/'+'shared/SmartRuntime.jsx"');
   // The ordinary renderer remains the default for *all* tenants.
+  const modulePath=await writeRendererModule(component.apiName,built.compiledJs);
   const asset=JSON.stringify({
+    apiName:component.apiName,version:component.version,
+    compiledJs:'',scopedCss:built.cssSource,defaultProps,modulePath
+  });
+  // Older clients read <apiName>.json with the code inside.
+  const legacyAsset=JSON.stringify({
     apiName:component.apiName,version:component.version,
     compiledJs:built.compiledJs,scopedCss:built.cssSource,defaultProps
   });
@@ -52,7 +74,8 @@ for (const component of catalog.components) {
   const sharedAsset=smartWrapper?JSON.stringify({
     apiName:component.apiName,version:component.version,
     compiledJs:'',sharedSmartRuntime:true,sharedRuntimePath,
-    scopedCss:built.cssSource,defaultProps
+    // Same stylesheet as the runtime's: left out here (the runtime brings it once).
+    ...(built.cssSource===sharedRuntimeCss?{scopedCss:'',sharedRuntimeCss:true}:{scopedCss:built.cssSource}),defaultProps
   }):null;
   const sharedFingerprint=sharedAsset?rendererFileName(component.apiName,sharedAsset):null;
   if(sharedAsset&&sharedFingerprint){
@@ -67,7 +90,7 @@ for (const component of catalog.components) {
   await Promise.all([
     writeFile(assetTarget,asset),writeFile(assetTarget+'.gz',gzip),writeFile(assetTarget+'.br',brotli),
     // Compatibility for older clients; never given immutable cache headers.
-    writeFile(`dist/component-library/components/${component.apiName}.json`,asset)
+    writeFile(`dist/component-library/components/${component.apiName}.json`,legacyAsset)
   ]);
   index.push({
     assetPath:'component-library/components/'+fingerprint,

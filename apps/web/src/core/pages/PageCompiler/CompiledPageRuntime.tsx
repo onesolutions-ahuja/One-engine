@@ -1,3 +1,4 @@
+import {reportPageError,reportedAs,installPageErrorReporter} from '../PageRuntime/pageErrorReporter';
 import {loadFieldAccess,registerRequiredBox,missingRequired,writesRecord} from '../PageRuntime/fieldRules';
 import RuntimeComponentNotices from '../PageRuntime/RuntimeComponentNotices';
 import {startDevicePresence} from '../../authentication/TillDevice/devicePresence';
@@ -53,6 +54,8 @@ import {usePageCollectionFormula,namedCollectionRows} from '../PageRuntime/usePa
 import {resolveMentionProperties,referencedMentionPaths,resolveCollectionMentionRows} from '../../../component-libraries/shared/primitives/SmartFieldInput/smartFieldMentions';
 import {explicitMentionRecordId,useRelationshipMentionContext} from '../../records/RecordFormDialog/useRelationshipMentionContext';
 import {resolveSmartToggleFieldBinding,updateSmartToggleField} from '../PageRuntime/smartToggleFieldBinding';
+// Page runtime errors (window errors, failed loads) go to the server's page error log.
+installPageErrorReporter();
 
 /**
  * Compiled page runtime: runs the page the compiler produced. One provider
@@ -182,7 +185,8 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
      return next?store.select('collection',name,next):[];
     }
     const stateName=stateNames.get(id);
-    if(!stateName)throw Error('There is no component named '+name+' on this page');
+    // The component is on the page but has no value (e.g. a button or a picture).
+    if(!stateName)throw Error(name+' cannot hold a value');
     store.set(givenKey(stateName),{value:plain});
     const changed=next?store.select('collection',stateName,next):[];
     store.redraw([id]);
@@ -196,7 +200,8 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    setProperties(name:string,values:Record<string,unknown>){
     const id=idsByName.get(name.toLowerCase());
     const stateName=id?stateNames.get(id):null;
-    if(!stateName)throw Error('There is no component named '+name+' on this page');
+    if(!id)throw Error('There is no component named '+name+' on this page');
+    if(!stateName)throw Error(name+' cannot hold a value');
     store.setProperties(stateName,id,'set',values);
    },
    heldProperties(componentId:string){
@@ -228,7 +233,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     store.reset({});
     sessionListeners.forEach(listener=>listener());
     void data.start();
-    void code?.loadSets().catch(()=>undefined);
+    void code?.loadSets().catch(reportedAs('Record sets did not load'));
    },
    broadcastState(changes){
     for(const change of changes)window.dispatchEvent(new CustomEvent('metadrive:page-local-state',{
@@ -261,7 +266,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const setStateKeys=new Set((runtime.code?.code.recordSets??[]).flatMap(set=>
    [...String(set.criteria).matchAll(/\$\.state\("([A-Za-z0-9_]+)"\)/g)].map(match=>match[1].toLowerCase())));
   const unsubscribeState=setStateKeys.size?runtime.store.subscribeKeys([...setStateKeys],()=>{
-   void runtime.code?.loadSets().catch(()=>undefined);
+   void runtime.code?.loadSets().catch(reportedAs('Record sets did not load'));
   }):undefined;
   // Flows and screens speak window events: fold them into the one store.
   const onState=(event:Event)=>{
@@ -287,7 +292,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    if(detail.sessionId&&detail.sessionId!==runtime.sessionId()){runtime.resetSession(detail.sessionId);return;}
    void runtime.data.saved(detail);
    // Another page part (a popup, a Flow) saved: the held rows are read again.
-   void runtime.code?.loadSets().catch(()=>undefined);
+   void runtime.code?.loadSets().catch(reportedAs('Record sets did not load'));
   };
   const onSelected=(event:Event)=>{
    const detail=(event as CustomEvent<{pageSessionKey?:string;name?:string;value?:unknown}>).detail;
@@ -303,7 +308,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   // so its paired screens show that sale only (held and old sales drop off).
   const sells=sellsBySession(runtime.compiled.dataSources,Boolean(runtime.code?.readsMirror));
   const reportSale=()=>{if(sells)void runtime.request('/screens/session',{method:'POST',
-   body:JSON.stringify({deviceKey:tillDeviceKey(),sessionId:runtime.sessionId()})}).catch(()=>undefined);};
+   body:JSON.stringify({deviceKey:tillDeviceKey(),sessionId:runtime.sessionId()})}).catch(reportedAs('Page session report failed'));};
   reportSale();
   const unsubscribeSale=runtime.subscribeSession(reportSale);
   // "Customer display on second screen" On for this device: the till opens it as it loads.
@@ -357,6 +362,8 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
 function useComponentState(runtime:Runtime,id:string){
  return useSyncExternalStore(listener=>runtime.store.subscribeComponent(id,listener),runtime.store.get,runtime.store.get);
 }
+/** A list that does not scroll loads batches by itself up to this many rows. */
+const AUTO_LOAD_ROWS=2000;
 const emptySource={records:[] as Record<string,unknown>[],total:0,loading:false,error:'',hasMore:false,loadingMore:false,predictable:false,version:0};
 function useSourceSnapshot(runtime:Runtime,sourceId:string|undefined){
  return useSyncExternalStore(
@@ -416,7 +423,7 @@ function useChannelAccess(request:Request,path:unknown,version:number):ChannelAc
   const load=()=>{
    const id=++request_;
    void request<ChannelAccess>(accessPath).then(value=>{if(active&&id===request_)setAccess(value);})
-    .catch(()=>{if(active&&id===request_)setAccess(noChannelAccess);});
+    .catch(error=>{reportPageError('Channel access check failed',error);if(active&&id===request_)setAccess(noChannelAccess);});
   };
   load();
   const onVisible=()=>{if(document.visibilityState==='visible')load();};
@@ -435,7 +442,7 @@ function useContactChoices(properties:Readonly<Record<string,unknown>>,version:n
   let active=true;
   setRows([]);
   if(!object)return ()=>{active=false;};
-  void loadFlowScreenRecords(object).then(value=>{if(active)setRows(value);}).catch(()=>{if(active)setRows([]);});
+  void loadFlowScreenRecords(object).then(value=>{if(active)setRows(value);}).catch(error=>{reportPageError('Flow screen rows did not load',error);if(active)setRows([]);});
   return ()=>{active=false;};
  },[object,version]);
  if(!object)return null;
@@ -511,7 +518,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
     const rows=parts.flat();
     lastMentionValues.current=new Map(rows.map(row=>[String(row.Id??''),(row as {__mentionValues?:unknown}).__mentionValues]));
     setRowMentions({key:rowMentionKey,rows});
-   }).catch(()=>{if(active)setRowMentions(null)});
+   }).catch(error=>{reportPageError('Row mentions did not load',error);if(active)setRowMentions(null)});
   return()=>{active=false};
   // source.records is read through the key: rows changing only their own fields reuse the values.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -814,12 +821,15 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      // PAIRGUEST(App, RecordId): pair a tablet as that record's guest (shows App's guest page).
      else if(effect.name==='PAIRGUEST')await showScreenPairing(runtime.request,first,'',{recordId:second});
      // Printing code loads only when something is printed.
+     // A failed print says so in a popup (the sale itself is already saved).
      else if(effect.name==='PRINT')await (await import('../PageRuntime/printTemplate')).printTemplate(first,runtime.request as never,
-      ()=>previewPrintTemplate(first,second,runtime.pageSessionKey,session,currentAppId));
+      ()=>previewPrintTemplate(first,second,runtime.pageSessionKey,session,currentAppId))
+      .catch((error:unknown)=>{throw Error('Printing failed: '+(error instanceof Error?error.message:String(error)));});
      else if(effect.name==='FLOW')await runSequenceFlow(first,availableFlows,runtime.request,onLaunchFlow);
      // DEVICE(type, command, text): the default Named Device of that type (printer, cash drawer).
      else if(effect.name==='DEVICE')await (await import('../../../../../server/src/expression-engine/ActionDevices.js'))
-      .runDeviceCommand(runtime.request as never,effect.args[0],effect.args[1],effect.args[2]??'');
+      .runDeviceCommand(runtime.request as never,effect.args[0],effect.args[1],effect.args[2]??'')
+      .catch((error:unknown)=>{throw Error(String(effect.args[0]??'Device')+' failed: '+(error instanceof Error?error.message:String(error)));});
      else if(effect.name==='NAVIGATE')await navigateTo(first,effect.args[1]);
      // A Page Builder navigation (dock, menu) written as code: $.ui("OPEN", {navigation…}).
      else if(effect.name==='OPEN'&&effect.args[0]&&typeof effect.args[0]==='object')
@@ -828,8 +838,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      else if(effect.name==='FILTER')await selectFilter(first,second,second);
      else if(effect.name==='CONFIRM'||effect.name==='INFO'){
       // CONFIRMSCREEN / INFOSCREEN: ask, then run the answer's own action (key__yes / key__no).
-      const [message,yesKey,noKey,yesLabel,noLabel]=effect.args.map(value=>value===null||value===undefined?'':String(value));
-      const yes=await showMessageScreen({kind:effect.name==='CONFIRM'?'confirm':'info',message,yesLabel,noLabel});
+      const [message,yesKey,noKey,yesLabel,noLabel,style,size]=effect.args.map(value=>value===null||value===undefined?'':String(value));
+      const yes=await showMessageScreen({kind:effect.name==='CONFIRM'?'confirm':'info',message,yesLabel,noLabel,style,size});
       const next=yes?yesKey:noKey;
       if(next&&runtime.code?.hasAction(next))await runtime.code.run(next,payload,objectApiName,codeIo);
      }
@@ -890,7 +900,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  useEffect(()=>{
   if(!startKey||started.current===startKey)return;
   started.current=startKey;
-  void actionRef.current({event:'start',value:{}}).catch(()=>{started.current='';});
+  void actionRef.current({event:'start',value:{}}).catch((error:unknown)=>{reportPageError('Start action failed',error);});
  // The page's start action runs once per page session.
  },[startKey]);
  // Live refresh: re-read this component's rows while the page is visible.
@@ -933,6 +943,25 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   const target=event.target as HTMLElement;
   if(target.scrollHeight-target.scrollTop-target.clientHeight<240)void runtime.data.loadMore(compiled.dataSourceId);
  };
+ // Rows that do not fill the box never scroll, so scrolling alone never loaded row 51+
+ // (a big screen, small cards, or a chart/calendar that does not scroll). Load the next
+ // batch while nothing inside overflows, up to AUTO_LOAD_ROWS rows; past that the list says it is cut.
+ const wrapper=useRef<HTMLDivElement|null>(null);
+ useEffect(()=>{
+  if(!compiled.dataSourceId||!source.hasMore||source.loadingMore||source.loading||dataCollectionRows)return;
+  if(source.records.length>=AUTO_LOAD_ROWS)return;
+  const box=wrapper.current;
+  if(!box)return;
+  const frame=requestAnimationFrame(()=>{
+   const scrollers=[box,...Array.from(box.querySelectorAll<HTMLElement>('*')).slice(0,600)].filter(el=>{
+    const style=getComputedStyle(el);
+    return /auto|scroll/.test(style.overflowY+style.overflowX);
+   });
+   const full=scrollers.some(el=>el.scrollHeight>el.clientHeight+240||el.scrollWidth>el.clientWidth+240);
+   if(!full)void runtime.data.loadMore(compiled.dataSourceId!);
+  });
+  return ()=>cancelAnimationFrame(frame);
+ },[compiled.dataSourceId,source.hasMore,source.loadingMore,source.loading,source.records.length,dataCollectionRows]);
  const changeBoundToggle=async(next:boolean)=>{
   if(!toggleBinding||!toggleCanWrite)throw Error('Toggle field is not editable.');
   try{
@@ -944,7 +973,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  return <div style={definition.apiName==='smart_toggle'||(definition.apiName.startsWith('smart_')&&Boolean(component.position))||(definition.apiName==='ui_image'&&Boolean(component.position))
    ?{width:'100%',height:'100%',minHeight:0,minWidth:0}
    :properties.fillRegion===true?{height:'100%',minHeight:0,minWidth:0,display:'flex',flexDirection:'column'}:undefined}
-   data-compiled-component={component.id} onScrollCapture={onScrollCapture}>
+   data-compiled-component={component.id} onScrollCapture={onScrollCapture} ref={wrapper}>
   <RuntimeComponentNotices actionError={actionError} clearActionError={()=>setActionError('')}
    placed={Boolean(component.position)} dataErrors={[source.error,namedSource.error]}/>
   <RegisteredComponent definition={definition} layoutTransparent props={{
@@ -981,7 +1010,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
     runtime.publishState(component.id,value);
     const interactions=pageBehaviors(properties)?.interactions;
     if(actionFlows.change||(Array.isArray(interactions)&&(interactions as Array<{event?:unknown}>).some(item=>item?.event==='change')))
-     void onAction({event:'change',value}).catch(()=>{});
+     void onAction({event:'change',value}).catch(reportedAs('Change action failed'));
    },
    loading,sessionId,stateChannel,
    ...(records.length===1?{record:records[0]}:{}),

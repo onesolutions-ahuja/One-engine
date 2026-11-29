@@ -1,3 +1,4 @@
+import {reportPageError} from '../PageRuntime/pageErrorReporter';
 /**
  * Live changes from the server: one stream per browser window (GET /api/live-changes),
  * shared by every page in it. The server says which Object (and record Ids) was saved,
@@ -124,7 +125,7 @@ export class LiveFrameParser{
  }
 }
 
-const emit=(event:LiveEvent)=>{for(const listener of [...listeners]){try{listener(event);}catch{/* one page's error stays there */}}};
+const emit=(event:LiveEvent)=>{for(const listener of [...listeners]){try{listener(event);}catch(error){reportPageError('Live change listener failed',error);}}};
 
 async function connect():Promise<void>{
  if(controller||!listeners.size)return;
@@ -157,7 +158,7 @@ async function connect():Promise<void>{
     parser.append(decoder.decode(chunk.value,{stream:true}));
    }
   }finally{await reader.cancel().catch(()=>undefined);}
- }catch{/* reconnect below */}
+ }catch(error){console.warn('[live] stream broke, reconnecting:',error instanceof Error?error.message:error);}
  finally{
   if(controller===current)controller=null;
   connected=false;

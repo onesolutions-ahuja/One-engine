@@ -3,6 +3,7 @@ import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import type {PageRuntime} from '../system-files/page-runtime.js';
 import {pageLayoutVariant} from '../system-files/page-layout-version-runtime.js';
+import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
 import {assertMetadataPackageEditable} from './metadata-package-service.js';
 import {deletePagePermanently} from './page-permanent-delete.js';
 import type {PoolClient} from 'pg';
@@ -223,6 +224,14 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
    AND p.api_name IN (SELECT page_api FROM md_app_version_pages WHERE tenant_id=$1 AND app_api=$2 AND version=$3)
    AND NOT EXISTS(SELECT 1 FROM md_lightning_page_activation a WHERE a.tenant_id=p.tenant_id AND a.page_id=p.id AND a.app_api=$2)
   ON CONFLICT DO NOTHING`,[tenant,app,version]);
+ // Formula errors on any page stop the whole publish, before anything goes live.
+ const problems:string[]=[];
+ for(const row of rows){
+  if(row.published_version===row.page_version&&row.draft_version===row.page_version)continue;
+  try{await pages.assertFormulas(tenant,row.page_api,pageLayoutVariant(row.layout_variant),row.page_version);}
+  catch(error){if(error instanceof PublishFormulaError)problems.push(...error.issues.map(issue=>row.page_api+': '+issue));else throw error;}
+ }
+ if(problems.length)throw new PublishFormulaError(problems,'this app version');
  for(const row of rows){
   if(row.published_version===row.page_version&&row.draft_version===row.page_version)continue;
   const variant=pageLayoutVariant(row.layout_variant);

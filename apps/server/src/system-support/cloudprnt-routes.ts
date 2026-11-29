@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS md_device_print_jobs (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS md_device_print_jobs_key ON md_device_print_jobs(key_hash,status,created_at);
-ALTER TABLE md_device_print_jobs ADD COLUMN IF NOT EXISTS media_type text NOT NULL DEFAULT 'text/plain';`;
+ALTER TABLE md_device_print_jobs ADD COLUMN IF NOT EXISTS media_type text NOT NULL DEFAULT 'text/plain';
+ALTER TABLE md_device_print_jobs ADD COLUMN IF NOT EXISTS drawer boolean NOT NULL DEFAULT false;`;
 /** Print Template receipts are queued as PNG images (base64 in content). */
 const MEDIA_TYPES=['text/plain','image/png'];
 const MAX_IMAGE_BASE64=1_500_000;
@@ -34,8 +35,8 @@ export function registerCloudPrntPublicRoutes(app:Express,db:SqlPersistence){
  const route=(fn:(req:Request,res:Response)=>Promise<void>)=>
   (req:Request,res:Response,next:NextFunction)=>{void fn(req,res).catch(next);};
  const next=async(key:string)=>{
-  const {rows}=await db.query<{id:string;content:string;media_type:string}>(`
-   SELECT id,content,media_type FROM md_device_print_jobs
+  const {rows}=await db.query<{id:string;content:string;media_type:string;drawer:boolean}>(`
+   SELECT id,content,media_type,drawer FROM md_device_print_jobs
    WHERE key_hash=$1 AND status IN ('queued','sent') AND created_at>now()-interval '1 day'
    ORDER BY created_at LIMIT 1`,[hash(key)]);
   return rows[0];
@@ -54,6 +55,9 @@ export function registerCloudPrntPublicRoutes(app:Express,db:SqlPersistence){
   const job=await next(key);
   if(!job){res.status(404).end();return;}
   await db.query(`UPDATE md_device_print_jobs SET status='sent',updated_at=now() WHERE id=$1`,[job.id]);
+  // CloudPRNT job options: cut after the receipt; DEVICE("Cash Drawer","Open") kicks the drawer.
+  res.setHeader('X-Star-Cut','full; feed=true');
+  if(job.drawer)res.setHeader('X-Star-CashDrawer','start');
   if(job.media_type==='image/png')res.type('image/png').send(Buffer.from(job.content,'base64'));
   else res.type('text/plain; charset=utf-8').send(job.content);
  }));
@@ -89,8 +93,11 @@ export async function queueDeviceJob(db:SqlPersistence,query:FlowRecordQuery,
  const devices=await query.find(tenantId,userId,'NamedDevice',[
   {field:'DeviceId',operator:'Equals',value:key},{field:'Active',operator:'Equals',value:true}],undefined,{limit:1});
  if(!devices.length)throw Error('Network device not found or inactive');
- // CloudPRNT plain-text jobs print and cut; drawer kicks follow the printer's drawer setting.
- await db.query(`INSERT INTO md_device_print_jobs(tenant_id,key_hash,content,created_by) VALUES($1,$2,$3,$4)`,
-  [tenantId,hash(key),command==='PRINT'?text+'\n\n':'\n',userId]);
+ // A Print Template receipt is the PNG itself (it used to be dropped, so the printer got a
+ // blank text job). OPEN kicks the drawer with the CloudPRNT drawer option; CUT just cuts.
+ const png=command==='PRINT'&&Boolean(image);
+ await db.query(`INSERT INTO md_device_print_jobs(tenant_id,key_hash,content,media_type,drawer,created_by)
+  VALUES($1,$2,$3,$4,$5,$6)`,
+  [tenantId,hash(key),png?image:command==='PRINT'?text+'\n\n':'\n',png?'image/png':'text/plain',command==='OPEN',userId]);
  return {queued:true};
 }

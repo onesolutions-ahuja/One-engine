@@ -9,6 +9,24 @@ const settled=new WeakMap<Request,Map<string,Asset>>();
 const validMediaId=/^[0-9a-f-]{36}$/i;
 const mediaTtlMs=30_000,maxAssets=64,maxBytes=20*1024*1024;
 let mediaGeneration=0;
+/** Reads image bytes with the signed-in token (set by authClient). Without it: the JSON (base64) route. */
+let blobReader:((path:string)=>Promise<Blob>)|null=null;
+export function setPageMediaBlobReader(reader:((path:string)=>Promise<Blob>)|null){blobReader=reader;}
+const IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp','image/gif']);
+/** The image as a blob: URL (33% fewer bytes than base64, cached by the browser for a day). */
+async function readAsBlobUrl(id:string):Promise<{contentType:string;url:string;contentBase64:'';bytes:number}>{
+ const blob=await blobReader!('/media-assets/'+id+'/raw');
+ const contentType=(blob.type||'').split(';')[0]!.trim().toLowerCase();
+ if(!IMAGE_TYPES.has(contentType))throw Error('Media asset is not an image');
+ return {contentType,url:URL.createObjectURL(blob),contentBase64:'',bytes:blob.size};
+}
+/** A cached blob: URL is let go a minute after it leaves the cache (pictures already drawn stay). */
+const releaseLater=(value:unknown)=>{
+ const url=(value as {url?:unknown})?.url;
+ if(typeof url==='string'&&url.startsWith('blob:')&&typeof URL.revokeObjectURL==='function')
+  setTimeout(()=>URL.revokeObjectURL(url),60_000);
+};
+const blobTtlMs=10*60_000;
 export function invalidatePageMediaAssets():void {mediaGeneration++;}
 export function requestPageMediaAsset<T>(
  request:Request,id:string,authorizationIdentity:string
@@ -25,28 +43,30 @@ export function requestPageMediaAsset<T>(
    cached.delete(key);cached.set(key,saved);
    return Promise.resolve(saved.value as T);
   }
-  cached.delete(key);
+  cached.delete(key);releaseLater(saved.value);
  }
  let entries=inFlight.get(request);
  if(!entries){entries=new Map();inFlight.set(request,entries);}
  const found=entries.get(key);
  if(found)return found as Promise<T>;
  if(entries.size>=128)return request<T>('/media-assets/'+id);
- const pending=request<T>('/media-assets/'+id);
+ const pending=(blobReader?readAsBlobUrl(id):request<T>('/media-assets/'+id)) as Promise<T>;
  entries.set(key,pending);
  void pending.then(value=>{
   // Do not cache an answer whose permission context was invalidated during load.
   if(key.startsWith(mediaGeneration+'|')&&value&&typeof value==='object'&&
    typeof (value as {contentBase64?:unknown}).contentBase64==='string'){
-   const bytes=(value as unknown as {contentBase64:string}).contentBase64.length;
+   const blob=typeof (value as {url?:unknown}).url==='string';
+   const bytes=blob?Number((value as {bytes?:unknown}).bytes)||0:(value as unknown as {contentBase64:string}).contentBase64.length;
    if(bytes<=maxBytes){
     cached!.delete(key);
-    cached!.set(key,{value,bytes,expiresAt:Date.now()+mediaTtlMs});
+    cached!.set(key,{value,bytes,expiresAt:Date.now()+(blob?blobTtlMs:mediaTtlMs)});
     let total=[...cached!.values()].reduce((sum,asset)=>sum+asset.bytes,0);
     while(cached!.size>maxAssets||total>maxBytes){
      const first=cached!.keys().next().value;
      if(first===undefined)break;
      total-=cached!.get(first)!.bytes;
+     releaseLater(cached!.get(first)!.value);
      cached!.delete(first);
     }
    }

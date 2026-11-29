@@ -1,5 +1,6 @@
 import {tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 import {ensureTillDialogStyles} from './tillPickerScreen';
+import {attachSwipeToClose,createSheetCloseButton} from './sheetChrome';
 import {ensureSecondScreen,openSecondScreen} from './screenFormula';
 
 /**
@@ -51,9 +52,6 @@ export async function showScreenPairing(request:Request,appId:string,pageApiName
   if(autoBox.checked)void openCustomerDisplay(pageApiName,'');
  });
  const list=make('ul','','une-pair-list');
- const footer=make('footer');
- const close=button('Close');
- footer.append(close);
  const say=(text:string,error=false)=>{help.className=error?'une-till-error':'';help.textContent=text;};
 
  const refresh=async()=>{
@@ -104,9 +102,11 @@ export async function showScreenPairing(request:Request,appId:string,pageApiName
  input.addEventListener('keydown',event=>{if(event.key==='Enter')pair.click();});
  name.addEventListener('keydown',event=>{if(event.key==='Enter')pair.click();});
  const shut=()=>{dialog.close();dialog.remove();};
- close.addEventListener('click',shut);
  dialog.addEventListener('cancel',shut);
- dialog.append(...(guest?[title,help,addRow,list,footer]:[title,help,addRow,auto,list,footer]));
+ // iPadOS sheet: round X at the top-left and swipe down to close.
+ const close=createSheetCloseButton(shut);
+ attachSwipeToClose(dialog,shut);
+ dialog.append(...(guest?[close,title,help,addRow,list]:[close,title,help,addRow,auto,list]));
  document.body.appendChild(dialog);
  dialog.showModal();
  input.focus();

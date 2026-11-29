@@ -46,7 +46,7 @@ import {evaluateFlowFormula,flowFormulaReferences,isFormulaImageResult,validateF
 import {decryptFieldValue,encryptFieldValue,maskEncryptedFieldValue} from './encrypted-field.js';
 import {evaluateResolvedFormulaSql} from '../system-support/formula-sql-runtime.js';
 import {sanitizeRichText} from './rich-text.js';
-import {formulaFieldReferences,compileRecordFilters,type QueryField,type RecordCursor,type RecordFilter} from '../object-engine/QueryBuilder.js';
+import {formulaFieldReferences,compileRecordFilters,numericFormulaSql,type QueryField,type RecordCursor,type RecordFilter} from '../object-engine/QueryBuilder.js';
 import {computeFilteredNumericAggregate} from '../object-engine/FilteredNumericAggregate.js';
 type FieldDefinition=NativeQueryField&{api_name:string;label?:string|null;data_type:string;related_object:string|null;relationship_type:string|null;allow_reparenting:boolean;required:boolean;max_length:number|null;precision:number|null;scale:number|null;is_unique:boolean;external_id:boolean;case_sensitive:boolean;default_value:string|null;auto_number_format:string|null;rollup_child_object?:string|null;rollup_relationship_field?:string|null;rollup_operation?:string|null;rollup_source_field?:string|null;rollup_source_data_type?:string|null;formula_expression?:string|null;formula_return_type?:string|null;picklist_restricted?:boolean;controller_field_api_name?:string|null;global_value_set_api?:string|null;exact_indexed?:boolean};
 type EncryptedValueVault={
@@ -57,7 +57,18 @@ type Storable=RecordStoredValue;
 export type RecordListOptions={sortField?:string;sortDirection?:'asc'|'desc';search?:string;prefixSearch?:boolean;filterField?:string;
       filterValue?:string;filterOperator?:'Equals'|'Includes'|'Excludes';
       relatedField?:string;relatedId?:string;filters?:RecordFilter[];filterLogic?:string;
-      cursor?:RecordCursor;scope?:'my'|'all'|'my_team'|'queue'};
+      cursor?:RecordCursor;scope?:'my'|'all'|'my_team'|'queue';
+      /** Totals instead of rows: one SQL statement over the same rows (same filters and record access). */
+      aggregates?:RecordAggregate[];
+      /** With aggregates: one total per value of this field (e.g. per Product), for the given values only. */
+      aggregateGroupBy?:string};
+/** COUNTIFS / SUMIFS / AVERAGEIFS / MINIFS / MAXIFS done by the database. */
+export type RecordAggregate={kind:'COUNT'|'SUM'|'AVG'|'MIN'|'MAX';field?:string};
+/** Numbers as numbers (exact database maths), dates as YYYY-MM-DD, date/times as ISO; no match: 0 or ''. */
+export type RecordAggregateValue=number|string;
+export type RecordAggregateResult={values:RecordAggregateValue[];groups?:Array<{key:string;values:RecordAggregateValue[]}>};
+/** System date fields usable in filters and totals like any field. */
+const SYSTEM_DATE_FIELDS:Record<string,string>={CreatedDate:'r.created_at',LastModifiedDate:'r.updated_at'};
 type RecordTriggerHandler=(
   client:PoolClient,tenantId:string,userId:string,objectApi:string,
   operation:'created'|'updated'|'deleted',
@@ -1417,6 +1428,96 @@ export class RecordEngine {
     await refreshRollups(client,tenantId,objectApi,parents);
     return rows[0].id;
   }
+  /** The totals statement for listInScope: the same rows (authorized CTE) as the list. */
+  private async aggregateRows(params:unknown[],where:string,definitions:FieldDefinition[],
+    nativeMeta:Awaited<ReturnType<RecordEngine['nativeMeta']>>,byApi:Map<string,FieldDefinition>,
+    canRead:(field:string)=>Promise<boolean>,options:RecordListOptions):Promise<RecordAggregateResult>{
+    const bind=(value:unknown)=>{params.push(value);return '$'+params.length;};
+    const numericTypes=new Set(['number','currency','percent']);
+    const valueOf=async(name:string)=>{
+      if(name in SYSTEM_DATE_FIELDS&&!byApi.has(name))return {sql:SYSTEM_DATE_FIELDS[name]!,type:'datetime'};
+      if(!/^[A-Za-z][A-Za-z0-9_]*$/.test(name))throw new Error('Totals cannot use the field '+name+' (use a field of this Object)');
+      const field=byApi.get(name);
+      if(!field)throw new Error('Unknown field '+name);
+      if(!await canRead(name))throw new Error('Permission error: you cannot read '+name);
+      if(field.data_type==='formula'){
+        if(!field.formula_expression||!numericTypes.has(String(field.formula_return_type).toLowerCase()))
+          throw new Error('Totals cannot use the formula field '+name);
+        for(const source of formulaFieldReferences(field.formula_expression))
+          if(byApi.has(source)&&!await canRead(source))throw new Error('Permission error: you cannot read '+source);
+        const fields=new Map<string,QueryField>(definitions.filter(f=>nativeMeta.fields.has(f.api_name)).map(f=>[f.api_name,
+          {...f,nativeValue:numericTypes.has(f.data_type)?nativeTypedValueSql(nativeMeta,f.api_name,'numeric'):nativeValueSql(nativeMeta,f.api_name)}]));
+        const sql=numericFormulaSql(field.formula_expression,fields,value=>bind(value)+'::numeric');
+        if(!sql)throw new Error('Totals cannot use the formula field '+name);
+        return {sql,type:'number'};
+      }
+      const type=field.data_type==='rollup'?String(field.rollup_source_data_type??'number'):field.data_type;
+      if(!nativeMeta.fields.has(name))throw new Error('Totals cannot use the field '+name);
+      if(numericTypes.has(type)||field.data_type==='rollup')return {sql:nativeTypedValueSql(nativeMeta,name,'numeric'),type:'number'};
+      if(type==='date')return {sql:nativeTypedValueSql(nativeMeta,name,'date'),type:'date'};
+      if(type==='datetime')return {sql:nativeTypedValueSql(nativeMeta,name,'timestamptz'),type:'datetime'};
+      return {sql:nativeValueSql(nativeMeta,name,'nr',true),type:'text'};
+    };
+    const columns:string[]=[],types:string[]=[];
+    for(const item of options.aggregates!){
+      if(item.kind==='COUNT'){columns.push('count(*)::text');types.push('number');continue;}
+      if(!['SUM','AVG','MIN','MAX'].includes(item.kind)||!item.field)throw new Error('Invalid totals request');
+      const value=await valueOf(item.field);
+      if((item.kind==='SUM'||item.kind==='AVG')&&value.type!=='number')
+        throw new Error((item.kind==='SUM'?'SUMIFS':'AVERAGEIFS')+' needs a number field: '+item.field+' is not');
+      if(value.type==='text')throw new Error((item.kind==='MIN'?'MINIFS':'MAXIFS')+' needs a number or date field: '+item.field+' is not');
+      const fn=item.kind.toLowerCase();
+      // No match: 0 for numbers, blank for dates (never NaN, never a number for a date).
+      if(value.type==='number')columns.push(`COALESCE(${fn}(${value.sql}),0)::text`);
+      else if(value.type==='date')columns.push(`COALESCE(${fn}(${value.sql})::text,'')`);
+      else columns.push(`COALESCE(to_char(${fn}(${value.sql}) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'')`);
+      types.push(value.type);
+    }
+    let group='';
+    if(options.aggregateGroupBy==='Id')group='r.id::text';
+    else if(options.aggregateGroupBy!==undefined){
+      const name=options.aggregateGroupBy;
+      const field=byApi.get(name);
+      if(!field||!nativeMeta.fields.has(name)||['formula','geolocation','address','encryptedtext'].includes(field.data_type))
+        throw new Error('Invalid totals grouping');
+      if(!await canRead(name))throw new Error('Permission error: you cannot read '+name);
+      group=nativeValueSql(nativeMeta,name,'nr',true);
+    }
+    const native=Boolean(nativeRecordJoin(definitions));
+    const select=columns.map((sql,index)=>sql+' AS a'+index).join(',');
+    const {rows}=await this.db.query<Record<string,string|null>>(`
+      WITH access_fast AS MATERIALIZED (
+        SELECT md_object_access_fast($1,$3,$2,'read') AS fast
+      ), authorized AS MATERIALIZED (
+        SELECT r.id
+        FROM md_records r ${nativeRecordJoin(definitions)}
+        WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.is_deleted=false${native?' AND nr.is_deleted=false':''}
+          ${where}
+          AND ${fastRecordAccess('$1','$3','read')}
+      )
+      SELECT ${group?group+' AS group_key,':''}${select}
+      FROM authorized a JOIN md_records r ON r.tenant_id=$1 AND r.object_api=$2 AND r.id=a.id
+      ${nativeRecordJoin(definitions)}
+      ${group?'GROUP BY 1':''}`,params);
+    const read=(row:Record<string,string|null>|undefined)=>types.map((type,index)=>{
+      const raw=row?.['a'+index]??null;
+      if(type==='number')return raw===null?0:Number(raw);
+      return raw??'';
+    });
+    if(!group)return {values:read(rows[0])};
+    const empty=read(undefined);
+    return {values:empty,groups:rows.map(row=>({key:String(row.group_key??''),values:read(row)}))};
+  }
+  /** Totals by the database: one statement, no rows loaded, no row cap, the list's record access. */
+  async aggregate(tenantId:string,userId:string,objectApi:string,
+    options:RecordListOptions&{aggregates:RecordAggregate[]}):Promise<RecordAggregateResult>{
+    if(setupObject(objectApi))throw new Error('Totals are not available for '+objectApi);
+    if(!options.aggregates.length||options.aggregates.length>50)throw new Error('Invalid totals request');
+    // Totals have no order, page or search rank (those would leave unused SQL parameters).
+    if(options.cursor||options.search||options.sortField)throw new Error('Invalid totals request');
+    const run=()=>this.listInScope(tenantId,userId,objectApi,1,0,options) as unknown as Promise<RecordAggregateResult>;
+    return recordReadScope()?run():this.soloScope(run,true) as Promise<RecordAggregateResult>;
+  }
   async list(tenantId:string,userId:string,objectApi:string,limit=50,offset=0,
     options:RecordListOptions={}) {
     if(setupObject(objectApi))return setupRecords(this.db,this.rbac,tenantId,userId,objectApi,limit,offset,options);
@@ -1545,11 +1646,15 @@ export class RecordEngine {
       // predicate re-applies record access to the related record.
       const compareAs=(f:{data_type:string;rollup_source_data_type?:string|null})=>({datetime:'timestamptz',date:'date',number:'numeric',currency:'numeric',percent:'numeric',boolean:'boolean'} as Record<string,string>)[String(f.data_type==='rollup'?f.rollup_source_data_type:f.data_type)];
       const filterFields=new Map<string,QueryField>(definitions.map(f=>[f.api_name,{...f,nativeValue:nativeMeta.fields.has(f.api_name)?(compareAs(f)?nativeTypedValueSql(nativeMeta,f.api_name,compareAs(f)!):nativeValueSql(nativeMeta,f.api_name)):undefined,nativeText:nativeMeta.fields.has(f.api_name)?nativeValueSql(nativeMeta,f.api_name,'nr',true):undefined}]));
+      // Created / last modified date: usable in filters like any Date/Time field.
+      for(const [name,column] of Object.entries(SYSTEM_DATE_FIELDS))if(!filterFields.has(name))
+        filterFields.set(name,{api_name:name,data_type:'datetime',nativeValue:column,nativeText:column+'::text'});
       for(const filter of options.filters){
         const path=/^([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)$/.exec(filter.field);
         if(!path){
           // Id is the record's system key; its visibility follows record read access.
-          if(filter.field!=='Id'&&!await canRead(filter.field))throw new Error('Field is not readable');
+          if(filter.field!=='Id'&&!(filter.field in SYSTEM_DATE_FIELDS&&!byApi.has(filter.field))
+            &&!await canRead(filter.field))throw new Error('Field is not readable');
           // A formula filter reads its source fields: each must be readable too.
           const formulaField=byApi.get(filter.field);
           if(formulaField?.data_type==='formula'&&formulaField.formula_expression)
@@ -1660,6 +1765,8 @@ export class RecordEngine {
       }
       pageCursorPredicate=predicates.pop();
     }
+    if(options.aggregates?.length)
+      return this.aggregateRows(params,where,definitions,nativeMeta,byApi,canRead,options) as never;
     params.push(pageSize,start);
     const limitParam=params.length-1,offsetParam=params.length;
     const native=Boolean(nativeRecordJoin(definitions));

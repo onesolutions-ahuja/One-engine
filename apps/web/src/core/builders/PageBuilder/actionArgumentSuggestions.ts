@@ -54,7 +54,7 @@ export function actionArgumentSuggestions(before:string,objects:readonly Source[
   const multiPage=targets.find(item=>item.name.toLowerCase()===previous);
   if(multiPage)return {query:suffix,choices:multiPage.tabs.map(tab=>({apiName:String(tab.id),label:tab.id+' · '+tab.label}))};
   if(/^[@\d]/.test(suffix))return null;
-  return {query:suffix,choices:[...['current','popup','newwindow','second'].map(apiName=>({apiName,label:apiName})),
+  return {query:suffix,choices:[...['current','popup','fullscreen','newwindow','second'].map(apiName=>({apiName,label:apiName})),
    ...targets.map(item=>({apiName:item.name,label:item.name+' (MultiPage)'}))]};
  }
  if(index===0&&['EMAIL','WHATSAPP','SMS'].includes(frame.name))return {query:suffix,choices:credentials};

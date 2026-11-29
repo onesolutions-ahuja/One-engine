@@ -6,7 +6,9 @@ import {SCREEN_TAB_EVENT,rememberRequestedTab,showMultiPageTab} from './multiPag
 
 export type PopupScreen={page:string;sessionId:string;recordId:string;instance:string;inScreen:boolean;
  /** Page session that opened the popup: refreshed when the popup closes. */
- parentKey?:string;print?:boolean;ready?:()=>void;failed?:(reason:Error)=>void};
+ parentKey?:string;print?:boolean;
+ /** SCREEN(page, fullscreen): covers the screen; only CLOSESCREEN() inside it closes it. */
+ locked?:boolean;ready?:()=>void;failed?:(reason:Error)=>void};
 /** SCREEN(Page[,mode[,record]][,MultiPage,tab]). The optional record (for example
  * @ThisPage.Cart2.recordId) is evaluated by the caller's resolveRecord with the
  * page's own formula context; the popup reads it as @ThisPage.Input.recordId. The
@@ -55,11 +57,12 @@ export function openScreen(parsed:ScreenTarget,context:PageActionRoutingContext,
  }
  // A popup or other window opens on that tab.
  if(parsed.multiPage!==undefined)rememberRequestedTab(page,parsed.multiPage,parsed.tab??0);
- const inScreen=mode==='popup'&&context.pages.some(item=>
+ const popupMode=mode==='popup'||mode==='fullscreen';
+ const inScreen=popupMode&&context.pages.some(item=>
   item.apiName===page&&item.pageType==='In-Screen Page'&&item.status==='Active');
  const route=inScreen?null:resolvePageActionRoute({navigationTargetType:'App Page',navigationPageApiName:page},context);
- if(mode==='popup'){
-  const screen:PopupScreen={page,sessionId,recordId,instance:crypto.randomUUID(),inScreen,parentKey};
+ if(popupMode){
+  const screen:PopupScreen={page,sessionId,recordId,instance:crypto.randomUUID(),inScreen,parentKey,...(mode==='fullscreen'?{locked:true}:{})};
   const handled=!window.dispatchEvent(new CustomEvent('metadrive:open-formula-screen',{
    detail:{parentKey,screen},cancelable:true
   }));

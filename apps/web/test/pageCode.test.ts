@@ -347,8 +347,9 @@ test('messages run on the server; device steps stay with the action engine', ()=
  assert.throws(()=>compileActionFormula('=RECORDPAYMENT(@recordId, 10, "Cash")','Invoice'));
  const wait=compileActionFormula('=ACTIONS(@ThisPage.A.Value = 1, WAIT(1, 0), @ThisPage.B.Value = 2)','Cart');
  assert.equal(wait.data,true);
- assert.match(wait.js,/\$\.service\("WAIT", \[1, 0, 0, "=ACTIONS/);
- assert.match(wait.js,/return;/);
+ // The steps after WAIT are its continuation formula (converted again when the job runs).
+ assert.match(wait.js,/\$\.service\("WAIT", \[1, 0, "ACTIONS\(\(@ThisPage\.B\.Value = 2\)\)"\], v\);\n  return;\n\}/);
+ assert.doesNotMatch(wait.js,/setValue\("B"/);
  const pdf=compileActionFormula('=ACTIONS(CREATEPDF(Receipt, @ThisPage.Input.recordId, AS(pdf)), LOCATION(AS(here)))','Cart');
  assert.equal(pdf.data,true);
  assert.match(pdf.js,/\$\.service\("CREATEPDF", \["Receipt", /);
@@ -412,8 +413,7 @@ test('new-style actions: state, filter, navigation, WAIT, LOCATION, CREATEPDF, m
  assert.match(nav.js,/\$\.ui\("NAVIGATE", "list", \$\.state\("listName"\)\)/);
  assert.throws(()=>compileActionFormula('@ThisPage.Session.Id := "x"',''),/session cannot be changed/);
  const wait=compileActionFormula('=ACTIONS(WAIT(1, 0), @ThisPage.B.Value = @ThisPage.Input.recordId)','Cart');
- assert.match(wait.js,/\$\.service\("WAIT", \[1, 0, 0, /);
- assert.match(wait.js,/setValue\("B", \$\.state\("recordId"\)\)/);
+ assert.match(wait.js,/\$\.service\("WAIT", \[1, 0, "ACTIONS\(\(@ThisPage\.B\.Value = @ThisPage\.Input\.recordId\)\)"\], v\)/);
  const pdf=compileActionFormula('=ACTIONS(CREATEPDF(Receipt, @ThisPage.Input.recordId, AS(pdf)), LOCATION(AS(here)))','Cart');
  assert.match(pdf.js,/\$\.service\("CREATEPDF", \["Receipt", \$\.state\("recordId"\)\]\)/);
  assert.match(pdf.js,/let [^;]*\bhere\b[\s\S]*\bhere = await \$\.service\("LOCATION", \[\]\)/);

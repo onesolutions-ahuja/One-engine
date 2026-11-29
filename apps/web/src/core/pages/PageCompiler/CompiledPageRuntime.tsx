@@ -484,8 +484,10 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  const mentionLookups=useMemo(()=>[...new Set(referencedMentionPaths(properties,runtime.objects,objectApiName)
   .map(path=>path.steps[0]?.lookupField).filter((field):field is string=>Boolean(field)))],
   [properties,runtime.objects,objectApiName]);
- const rowMentionKey=JSON.stringify([objectApiName,source.records.map(row=>[row.Id,...mentionLookups.map(field=>row[field]??null)]),
-  Object.entries(properties).filter(([,value])=>typeof value==='string'&&value.includes('@'))]);
+ // Worked out once per change of rows or properties (not on every render).
+ const rowMentionKey=useMemo(()=>JSON.stringify([objectApiName,source.records.map(row=>[row.Id,...mentionLookups.map(field=>row[field]??null)]),
+  Object.entries(properties).filter(([,value])=>typeof value==='string'&&value.includes('@'))]),
+  [objectApiName,source.records,mentionLookups,properties]);
  const [rowMentions,setRowMentions]=useState<{key:string;rows:Record<string,unknown>[]} |null>(null);
  const lastMentionValues=useRef(new Map<string,unknown>());
  useEffect(()=>{
@@ -514,10 +516,12 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
  },[rowMentionKey,runtime,properties,objectApiName]);
  const displayRows=useMemo(()=>{
   const known=lastMentionValues.current;
+  // Related values by row Id (one Map, not a search of every row for every row).
+  const fresh=rowMentions?.key===rowMentionKey
+   ?new Map(rowMentions.rows.map(item=>[item.Id,(item as {__mentionValues?:unknown}).__mentionValues])):null;
   // Fresh row fields + the related values already read for that row.
   return source.records.map(row=>{
-   const values=rowMentions?.key===rowMentionKey
-    ?rowMentions.rows.find(item=>item.Id===row.Id)?.__mentionValues:known.get(String(row.Id??''));
+   const values=fresh?fresh.get(row.Id):known.get(String(row.Id??''));
    return values===undefined?row:{...row,__mentionValues:values};
   });
  },[source.records,rowMentions,rowMentionKey]);
@@ -810,6 +814,9 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      else if(effect.name==='PRINT')await (await import('../PageRuntime/printTemplate')).printTemplate(first,runtime.request as never,
       ()=>previewPrintTemplate(first,second,runtime.pageSessionKey,session,currentAppId));
      else if(effect.name==='FLOW')await runSequenceFlow(first,availableFlows,runtime.request,onLaunchFlow);
+     // DEVICE(type, command, text): the default Named Device of that type (printer, cash drawer).
+     else if(effect.name==='DEVICE')await (await import('../../../../../server/src/expression-engine/ActionDevices.js'))
+      .runDeviceCommand(runtime.request as never,effect.args[0],effect.args[1],effect.args[2]??'');
      else if(effect.name==='NAVIGATE')await navigateTo(first,effect.args[1]);
      // A Page Builder navigation (dock, menu) written as code: $.ui("OPEN", {navigation…}).
      else if(effect.name==='OPEN'&&effect.args[0]&&typeof effect.args[0]==='object')

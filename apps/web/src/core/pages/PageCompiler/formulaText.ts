@@ -20,7 +20,7 @@ import {componentReaderKey} from '../../../component-libraries/shared/formulaKey
 import {deviceTillValue,mirrorDeviceKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 
 type Row=Record<string,unknown>;
-export type FormulaFunction=(row:Row,scope:unknown)=>unknown;
+export type FormulaFunction=(row:Row,scope:unknown,rows?:readonly Row[])=>unknown;
 /** What a formula run outside a page file can read. */
 export type FormulaContext={
  sessionId?:string;
@@ -219,7 +219,7 @@ export function formulaCompilers(context:FormulaContext|(()=>FormulaContext)){
   compile(text:unknown):((row:Row)=>unknown)|null{
    if(!looksLikeFormula(text))return null;
    const run=formulaFunction(text,now().rowObject??'');
-   return (row:Row)=>run(row??{},new StandaloneScope(now()));
+   return (row:Row,rows?:readonly Row[])=>run(row??{},new StandaloneScope(now()),rows);
   },
   compileNode(node:Expression):(row:Row)=>unknown{
    const run=nodeFunction(node,now().rowObject??'');
@@ -253,11 +253,21 @@ export function bareFieldsOnRow(text:string):string{
 // Independently bundled components (Smart renderers) reach the same converter through the page global.
 (globalThis as Record<symbol,unknown>)[Symbol.for('une.formulaCompilers')]=formulaCompilers;
 
+/** Zone names already checked: building an Intl.DateTimeFormat costs ~50 µs, and every clock
+ * function asks for the zone, so each name is checked once per page, not once per call. */
+const checkedZones=new Map<string,string>();
 const validZone=(zone:unknown):string=>{
  const name=String(zone??'').trim();
  if(!name)return '';
- try{new Intl.DateTimeFormat('en-GB',{timeZone:name});return name;}catch{return '';}
+ let valid=checkedZones.get(name);
+ if(valid===undefined){
+  try{new Intl.DateTimeFormat('en-GB',{timeZone:name});valid=name;}catch{valid='';}
+  if(checkedZones.size>50)checkedZones.clear();
+  checkedZones.set(name,valid);
+ }
+ return valid;
 };
+let deviceZone:string|undefined;
 /** Dates and times show in the business's time zone (Company Settings), so a
  * record reads the same on every device, screen and print whatever the device's
  * own clock zone. Falls back to the user's zone, then the device's, then UTC. */
@@ -267,5 +277,5 @@ const companyZone=():unknown=>{
 };
 export function businessTimeZone():string{
  return validZone(companyZone())||validZone(identity()?.user?.TimeZone)
-  ||validZone(typeof Intl!=='undefined'?Intl.DateTimeFormat().resolvedOptions().timeZone:'')||'UTC';
+  ||(deviceZone??=validZone(typeof Intl!=='undefined'?Intl.DateTimeFormat().resolvedOptions().timeZone:''))||'UTC';
 }

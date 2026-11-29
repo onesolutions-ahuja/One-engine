@@ -16,11 +16,23 @@ import {createCriteriaFormulaCollection,deriveFormulaCollection,matchesFormulaCo
  *
  * Returns {value:{name,items}} or {value:null,error}.
  */
+/** Parsed once per formula text: the SAME parts come back every render, so each part's
+ * converted function is found in the converter's cache (never converted again per render). */
+const parsedSources=new Map();
+function parsedSource(source){
+ let node=parsedSources.get(source);
+ if(!node){
+  node=new Parser(tokenize(source)).parse();
+  if(parsedSources.size>500)parsedSources.clear();
+  parsedSources.set(source,node);
+ }
+ return node;
+}
 export function buildCollectionSource(formula,sources={},sourceFields={},value=()=>'',namedCollections={}){
  const source=typeof formula==='string'?formula.trim().replace(/^=\s*/,''):'';
  if(!source)return {value:null,error:'Enter a collection formula'};
  try{
-  const node=new Parser(tokenize(source)).parse();
+  const node=parsedSource(source);
   if(node.kind==='call'&&node.name==='COLLECTION')return {value:collection(node.args,sources,sourceFields,value,namedCollections)};
   if(node.kind==='call'&&node.name==='TABLE')return {value:table(node.args,sources,sourceFields)};
   return {value:null,error:'Collection formula must return a TABLE() or COLLECTION() dataset'};

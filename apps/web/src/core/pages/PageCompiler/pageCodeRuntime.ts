@@ -30,7 +30,7 @@ type Criteria=Array<[string,unknown]>;
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
 export type PageCodeAction={data:boolean;reads:string[];writes:string[];ui:string[];run:(scope:unknown)=>Promise<void>};
 export type PageCodeSet={key:string;object:string;parent?:{key:string;field:string};criteria:(scope:unknown)=>Criteria|Record<string,unknown>};
-export type PageCode={formulas:Record<string,(row:Row,scope:unknown)=>unknown>;sources:Record<string,string>;
+export type PageCode={formulas:Record<string,(row:Row,scope:unknown,rows?:readonly Row[])=>unknown>;sources:Record<string,string>;
  actions:Record<string,PageCodeAction>;recordSets:PageCodeSet[]};
 export type PageCodeModule={codeVersion?:number;createCode?:(f:typeof F,o:typeof O)=>PageCode};
 export type RecordChange={objectApiName:string;operation:'create'|'update'|'delete';record:Row};
@@ -478,7 +478,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  }
 
  const display=new Scope('display');
- const formulaCache=new Map<string,(row:Row)=>unknown>();
+ const formulaCache=new Map<string,(row:Row,rows?:readonly Row[])=>unknown>();
  /** Held rows after a tap's simulated writes. */
  const applyOverlay=(scope:Scope,overlay:Scope['overlay']=scope.overlay)=>{
   for(const set of code.recordSets){
@@ -544,11 +544,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   subscribe(listener:()=>void){listeners.add(listener);return ()=>{listeners.delete(listener);};},
   version:()=>version,
   /** A compiled display formula for this component property, or null. */
-  formula(key:string):((row:Row)=>unknown)|null{
+  formula(key:string):((row:Row,rows?:readonly Row[])=>unknown)|null{
    const run=code.formulas[key];
    if(!run)return null;
    let bound=formulaCache.get(key);
-   if(!bound){bound=(row:Row)=>run(row??{},display);formulaCache.set(key,bound);}
+   // `rows`: a list's own rows, for a formula that sums them (SUM(@CartLine.Price)).
+   if(!bound){bound=(row:Row,rows?:readonly Row[])=>run(row??{},display,rows);formulaCache.set(key,bound);}
    return bound;
   },
   /** A formula text that is not in the page file (given at run time): converted by the same
@@ -556,7 +557,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   compile(text:unknown,rowObject=''):((row:Row)=>unknown)|null{
    if(!looksLikeFormula(text))return null;
    const run=formulaFunction(text,rowObject);
-   return (row:Row)=>run(row??{},display);
+   return (row:Row,rows?:readonly Row[])=>run(row??{},display,rows);
   },
   /** A parsed formula part (a value inside a COLLECTION data source), same converter. */
   compileNode(node:Expression,rowObject=''):(row:Row)=>unknown{

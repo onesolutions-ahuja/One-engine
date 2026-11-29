@@ -205,7 +205,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   if(any)changed();
  },15_000);
  const askAggregates=async()=>{
-  const items=[...asked.entries()].slice(0,100);
+  // One request for the whole batch: the server turns it into a few statements.
+  const items=[...asked.entries()].slice(0,500);
   if(!items.length)return;
   try{
    const answer=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,
@@ -236,12 +237,17 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    return;
   }
   // Only the totals over these Objects (a live change), else all of them.
-  const keys=[...aggregates.keys()].filter(key=>!objects||objects.has(String(JSON.parse(key)[1]).toLowerCase())).slice(0,100);
+  // All of them (in batches of 500), not just the first 100.
+  const keys=[...aggregates.keys()].filter(key=>!objects||objects.has(String(JSON.parse(key)[1]).toLowerCase()));
   if(!keys.length)return;
   refreshingTotals=true;
   try{
    const items=keys.map(key=>{const [kind,object,field,criteria]=JSON.parse(key) as [string,string,string,Criteria];return {kind,object,field,criteria};});
-   const answer=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,request:requestFor({},''),items});
+   const answer:{values:unknown[]}={values:[]};
+   for(let start=0;start<items.length;start+=500){
+    const part=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,request:requestFor({},''),items:items.slice(start,start+500)});
+    answer.values.push(...(part.values??[]));
+   }
    let any=false;
    keys.forEach((key,index)=>{
     const value=totalValue(items[index].kind,items[index].object,answer.values?.[index]);

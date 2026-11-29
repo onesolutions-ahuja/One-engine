@@ -124,7 +124,7 @@ import {StandardRecordList,StandardRichText,StandardFlowLauncher} from './Standa
 import {useViewportWidth} from '../../workspace/Responsive/useViewportWidth';
 import ResponsivePageCanvas from './ResponsivePageCanvas';
 import RuntimeComponentNotices from './RuntimeComponentNotices';
-import { runtimeRightColumnStart, runtimeResponsiveComponentStyle, runtimeVerticalComponentStyle } from './runtimeCanvasSizing';
+import { runtimeRightColumnStart, runtimeResponsiveComponentStyle, runtimeVerticalComponentStyle, runtimeMultiPageChildStyle } from './runtimeCanvasSizing';
 const EmbeddedScreenFlow=React.lazy(()=>import('./EmbeddedScreenFlow'));
 const InScreenFlowHost=React.lazy(()=>import('../../automation/InScreenFlowHost'));
 const StandardApprovals=React.lazy(()=>import('./StandardApprovals'));
@@ -1609,6 +1609,8 @@ function LightningAppRuntime({
         ...(!nested && !isStandaloneRuntime
           ? {...runtimeResponsiveComponentStyle(page, component, runtimeRightColumn),
              ...runtimeVerticalComponentStyle(page, component)} : {}),
+        ...(nested && !isStandaloneRuntime && page.layoutMode === 'free-canvas'
+          ? runtimeMultiPageChildStyle(page, component, rawLayoutParentId) : {}),
         ...(isLayoutType(component.type) ? {} : resolvePageComponentStyle(component.properties, component.type, layoutDevice)),
         ...behaviorAppearance(component.properties,appVisibilityContext),
         // Design > Font: the component's text parts inherit it (parts may have their own).

@@ -167,3 +167,17 @@ test('INFOSCREEN text is not a page link (formulas that only parse step by step)
  const plan="=ACTIONS(CALLOUT('Card.StartPayment', 'Amount', 1), INFOSCREEN(\"No card reader\"), INFOSCREEN(\"Still waiting\"), CLOSESCREEN(), SCREEN(smart_till_customer_display, 2))";
  assert.deepEqual([...screenTargetsIn(plan)],['smart_till_customer_display']);
 });
+
+import {runtimeMultiPageChildStyle} from '../src/core/pages/PageRuntime/runtimeCanvasSizing';
+test('a page that is one MultiPage: its tab\'s cart moves right and the grid widens on a wider screen', ()=>{
+ const c=(id:string,parentId:string|undefined,x:number,y:number,width:number,height:number,type='Custom:smart_x')=>
+  ({id,parentId,type,visible:true,position:{x,y,width,height}}) as never;
+ const page={canvasWidth:1920,canvasHeight:1080,components:[
+  c('mp',undefined,0,0,1920,1080,'Custom:smart_multipage'),c('tab','mp',0,0,1920,1080),
+  c('grid','tab',10,250,1300,680),c('cart','tab',1330,130,560,800),c('dock','tab',300,940,1300,80)]};
+ const parentOf=(item:{parentId?:string})=>item.parentId??null;
+ const find=(id:string)=>(page.components as Array<{id:string}>).find(item=>item.id===id) as never;
+ assert.match(String(runtimeMultiPageChildStyle(page as never,find('cart'),parentOf as never).left),/canvas-extra/);
+ assert.match(String(runtimeMultiPageChildStyle(page as never,find('grid'),parentOf as never).width),/canvas-extra/);
+ assert.deepEqual(runtimeMultiPageChildStyle(page as never,find('tab'),parentOf as never),{});
+});

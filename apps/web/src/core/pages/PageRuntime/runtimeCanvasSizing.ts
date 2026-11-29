@@ -133,3 +133,26 @@ export function runtimeCanvasExtra(canvasWidth: number, canvasHeight: number, sc
   const y = Number.isFinite(availableHeight) && availableHeight > 0 ? Math.floor(availableHeight / scale - canvasHeight) : 0;
   return { x: Math.max(0, x), y: Math.max(0, y) };
 }
+
+/**
+ * A page built as one Smart MultiPage that covers the page: the MultiPage grows with the spare
+ * width/height, so its tab's components follow the same rules as top-level ones, counted inside
+ * the MultiPage (right panels move right, the product grid widens). Without this the tab kept
+ * its saved pixels and a white band showed beside it on a screen of another shape.
+ */
+export function runtimeMultiPageChildStyle(page: CanvasPage, child: PageComponentMetadata,
+  parentOf: (component: PageComponentMetadata) => string | null): CSSProperties {
+  const tabId = parentOf(child);
+  const tab = tabId ? page.components.find(item => item.id === tabId) : undefined;
+  const multiId = tab ? parentOf(tab) : null;
+  const multi = multiId ? page.components.find(item => item.id === multiId) : undefined;
+  const p = multi?.position;
+  if (!tab || !multi || multi.type !== 'Custom:smart_multipage' || parentOf(multi) || !p) return {};
+  if (!('width' in runtimeResponsiveComponentStyle(page, multi, null))) return {};
+  const inner: CanvasPage = {
+    ...page, canvasWidth: p.width, canvasHeight: p.height,
+    components: page.components.filter(item => parentOf(item) === tab.id).map(item => ({ ...item, parentId: undefined })),
+  };
+  const own = { ...child, parentId: undefined };
+  return { ...runtimeResponsiveComponentStyle(inner, own, runtimeRightColumnStart(inner)), ...runtimeVerticalComponentStyle(inner, own) };
+}

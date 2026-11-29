@@ -11,6 +11,7 @@ import type {GuestAccessService} from './guest-access-service.js';
 import {SHOWN_ROWS,compileActionNode,parseFormula} from '../page-compiler/code/generateCode.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RecordEngine} from '../system-files/record-engine.js';
+import {recordWriteListeners} from './record-write-listeners.js';
 import type {RecordFilter} from '../object-engine/QueryBuilder.js';
 import {hasExcelWildcardCriteria} from '../expression-engine/FormulaWildcard.js';
 import {F,O,aggregateRows,fieldValue,rowMatches,toPairs} from '../page-compiler/code/formulaLibrary.js';
@@ -34,7 +35,7 @@ import type {NamedCredentialService} from './named-credential-service.js';
 
 type Actor={tenant_id:string;user_id:string};
 type Row=Record<string,unknown>;
-type Records=Pick<RecordEngine,'list'|'get'|'create'|'update'|'remove'>&Partial<Pick<RecordEngine,'createMany'|'updateMany'>>;
+type Records=Pick<RecordEngine,'list'|'get'|'create'|'update'|'remove'>&Partial<Pick<RecordEngine,'createMany'|'updateMany'|'removeMany'>>;
 type Sql=Pick<SqlPersistence,'transaction'|'query'>;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const key=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
@@ -82,6 +83,18 @@ export class OutsideStepNeeded extends Error{
 type OutsideAnswers={answers:Map<string,unknown>;slept:number};
 /** Most outside steps in one tap (callouts plus REPEAT pauses). */
 const MAX_OUTSIDE_STEPS=250;
+/** Device till lookups (loadTill), kept 10 s, per record engine. */
+type TillLookups=Map<string,{at:number;value:Promise<{till:Row|null;mirror:string}>}>;
+const tillLookupsBy=new WeakMap<object,TillLookups>();
+const allTillLookups=new Set<TillLookups>();
+/** Named Devices changed (any save: Setup, a page, a till set-up): every device looks its till up again. */
+export function forgetTillLookups(tenantId?:string){
+ for(const lookups of allTillLookups)
+  for(const key of [...lookups.keys()])if(!tenantId||key.startsWith(tenantId+'|'))lookups.delete(key);
+}
+recordWriteListeners.add((tenantId,objectApi)=>{if(objectApi==='NamedDevice')forgetTillLookups(tenantId);});
+/** Page formula total -> the database total. */
+const AGGREGATE_KIND:Record<string,'COUNT'|'SUM'|'AVG'|'MIN'|'MAX'>={COUNTIFS:'COUNT',SUMIFS:'SUM',AVERAGEIFS:'AVG',MINIFS:'MIN',MAXIFS:'MAX'};
 export type RecordChange={objectApiName:string;operation:'create'|'update'|'delete';record:Row};
 export type PageCodeResult={
  ok:boolean;error?:string;
@@ -150,7 +163,11 @@ class ServerScope{
   this.reads.set(id,promise);
   return promise;
  }
- private forget(object:string){for(const id of [...this.reads.keys()])if(id.startsWith(object+'\u0000'))this.reads.delete(id);}
+ /** Any write may change other Objects too (roll-ups, Flows, triggers): every read is read again. */
+ private forget(object:string){
+  this.reads.clear();
+  if(/^NamedDevice$/i.test(object))forgetTillLookups(this.actor.tenant_id);
+ }
  readonly changes:RecordChange[]=[];
  readonly effects:Array<{name:string;args:unknown[]}>=[];
  readonly stateChanges:Record<string,unknown>=Object.create(null);
@@ -202,7 +219,43 @@ class ServerScope{
    try{row=await this.records.get(this.actor.tenant_id,this.actor.user_id,this.request.rowObject,id) as Row;}
    catch(error){if(error instanceof Error&&error.message==='Record not found')return;throw error;}
    this.row=row;this.eventRecord=row;
+   // GETRECORD(X, Id, @recordId) in the action is this same row: no second read.
+   this.reads.set(this.request.rowObject+'\u0000id:'+id,Promise.resolve(row));
   }
+ }
+ /** @Row.Lookup.Field values of the tapped row, by permission-checked reads (one per hop). */
+ async loadRowMentions(paths:readonly string[],db:Pick<Sql,'query'>){
+  const row=this.row as Row|null|undefined;
+  if(!paths.length||!row||typeof row!=='object')return;
+  const values:Record<string,unknown>={...((row as {__mentionValues?:Record<string,unknown>}).__mentionValues??{})};
+  const target=new Map<string,string>();
+  const related=async(object:string,field:string)=>{
+   const id=object+'.'+field;
+   if(!target.has(id)){
+    const found=await db.query<{related_object:string|null}>(`SELECT related_object FROM md_field_definitions
+     WHERE tenant_id=$1 AND object_api=$2 AND api_name=$3 AND deleted_at IS NULL`,[this.actor.tenant_id,object,field]);
+    target.set(id,found.rows[0]?.related_object??'');
+   }
+   return target.get(id)!;
+  };
+  for(const path of paths){
+   const parts=path.split('.');
+   if(parts[0]!==this.request.rowObject||parts.length<3||parts.some(part=>!key.test(part)))continue;
+   let object=parts[0]!,current:Row|undefined=row;
+   for(const hop of parts.slice(1,-1)){
+    const id:unknown=current?.[hop];
+    const next:string=await related(object,hop);
+    if(!next||typeof id!=='string'||!uuid.test(id)){current=undefined;break;}
+    current=await this.cached<Row>(next,'id:'+id,async():Promise<Row>=>{
+     try{return await this.records.get(this.actor.tenant_id,this.actor.user_id,next,id) as Row;}
+     catch(error){if(error instanceof Error&&/not found/i.test(error.message))return {} as Row;throw error;}
+    });
+    object=next;
+   }
+   values['@'+path]=current?fieldValue(current,parts.at(-1)!)??'':'';
+  }
+  this.row={...row,__mentionValues:values} as Row;
+  if(this.eventRecord===row)this.eventRecord=this.row as Row;
  }
  now(){return new Date();}
  timeZone(){return this.request.timeZone||this.identity?.user.timeZone||'UTC';}
@@ -232,9 +285,21 @@ class ServerScope{
  /** Read once before the code runs (page values are plain, synchronous reads). */
  async loadTill(){
   await this.flush();
-  this.tillRow=await findDeviceTill(this.records,this.actor,this.request.deviceKey);
-  // A display opened from a till says which till it follows; otherwise look it up.
-  this.mirrorKey=this.request.mirrorKey||await findMirrorKey(this.records,this.actor,this.request.deviceKey);
+  // This device's till and mirror key: 3 reads, once per 10 s per device and user (they were
+  // read again on every tap, list read and total). A save of a Named Device forgets them.
+  const id=this.actor.tenant_id+'|'+this.actor.user_id+'|'+String(this.request.deviceKey)+'|'+this.request.mirrorKey;
+  // Kept per record engine (each server has one; a test's own fake store has its own).
+  let tillLookups=tillLookupsBy.get(this.records);
+  if(!tillLookups){tillLookups=new Map();tillLookupsBy.set(this.records,tillLookups);allTillLookups.add(tillLookups);}
+  const held=tillLookups.get(id);
+  if(held&&Date.now()-held.at<10_000){({till:this.tillRow,mirror:this.mirrorKey}=await held.value);return;}
+  const value=(async()=>({till:await findDeviceTill(this.records,this.actor,this.request.deviceKey),
+   // A display opened from a till says which till it follows; otherwise look it up.
+   mirror:this.request.mirrorKey||await findMirrorKey(this.records,this.actor,this.request.deviceKey)}))();
+  tillLookups.set(id,{at:Date.now(),value});
+  value.catch(()=>tillLookups!.delete(id));
+  if(tillLookups.size>2000)tillLookups.delete(tillLookups.keys().next().value!);
+  ({till:this.tillRow,mirror:this.mirrorKey}=await value);
  }
  private mirrorKey='';
  /** @ThisPage.Till.*: the active POS Terminal whose DeviceId is this device's key ('' when not set up). */
@@ -351,8 +416,20 @@ class ServerScope{
  async agg(kind:string,object:string,field:string,where:unknown){
   const criteria=toPairs(where);
   await this.flush();
+  const filters=criteriaFilters(criteria);
+  // One SQL statement in the database (same rows and record access as the list): no rows
+  // loaded, no row cap, exact maths, dates stay dates, an unreadable field is an error.
+  if(typeof (this.records as {aggregate?:unknown}).aggregate==='function'){
+   const total=AGGREGATE_KIND[kind];
+   if(!total)throw Error('Unknown total '+kind);
+   return this.cached(object,'agg:'+kind+':'+field+':'+JSON.stringify(filters),async()=>{
+    const result=await (this.records as unknown as {aggregate(t:string,u:string,o:string,options:unknown):Promise<{values:unknown[]}>})
+     .aggregate(this.actor.tenant_id,this.actor.user_id,object,{filters,aggregates:[total==='COUNT'?{kind:total}:{kind:total,field}]});
+    return result.values[0];
+   });
+  }
+  // (Test doubles without a database.)
   if(kind==='COUNTIFS'){
-   const filters=criteriaFilters(criteria);
    return this.cached(object,'count:'+JSON.stringify(filters),async()=>{
     const page=await this.records.list(this.actor.tenant_id,this.actor.user_id,object,1,0,{filters}) as {total:number};
     return page.total;
@@ -426,11 +503,17 @@ class ServerScope{
  async removeWhere(object:string,rows:readonly Row[]){
   if(!Array.isArray(rows))return;
   await this.flush();
-  for(const row of rows){
-   const id=String(row.Id??'');
-   if(!uuid.test(id))throw Error('DELETERECORD needs a record Id');
-   await this.remove(object,id);
-  }
+  const ids=rows.map(row=>String(row.Id??''));
+  if(ids.some(id=>!uuid.test(id)))throw Error('DELETERECORD needs a record Id');
+  if(!ids.length)return;
+  // FOREACH(..., DELETERECORD): one delete for all the rows (the record engine falls back to
+  // one by one only when other records or Flows depend on them).
+  this.forget(object);
+  if(this.records.removeMany)await this.records.removeMany(this.actor.tenant_id,this.actor.user_id,object,ids);
+  else for(const id of new Set(ids))await this.records.remove(this.actor.tenant_id,this.actor.user_id,object,id);
+  for(const id of new Set(ids))this.changes.push({objectApiName:object,operation:'delete',record:{Id:id}});
+  this.written.add(object);
+  this.forget(object);
  }
  /** Field values worked out for one row of a set-based loop (field names checked). */
  private async rowValues(fields:Array<[string,(row:Row)=>unknown]>,row:Row):Promise<Row>{
@@ -608,7 +691,7 @@ class ServerScope{
  }
 }
 
-async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<string>){
+async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<string>,onlyKeys?:ReadonlySet<string>){
  const out:PageCodeResult['sets']={};
  const byKey=new Map(code.recordSets.map(set=>[set.key,set]));
  const load=async(setKey:string):Promise<{rows:Row[];complete:boolean}>=>{
@@ -626,8 +709,8 @@ async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<
   out[setKey]=await scope.loadSet(set.object,criteria,set.parent&&parentIds?{field:set.parent.field,ids:parentIds}:undefined);
   return out[setKey];
  };
- const wanted=code.recordSets.filter(set=>!only||only.has(set.object)
-  ||Boolean(set.parent&&only.has(byKey.get(set.parent.key)?.object??'')));
+ const wanted=code.recordSets.filter(set=>(!onlyKeys||onlyKeys.has(set.key))&&(!only||only.has(set.object)
+  ||Boolean(set.parent&&only.has(byKey.get(set.parent.key)?.object??''))));
  // Parents first; independent sets in parallel.
  await Promise.all(wanted.filter(set=>!set.parent).map(set=>load(set.key)));
  for(const set of wanted.filter(set=>set.parent))await load(set.key);
@@ -759,6 +842,10 @@ export function actionTurnKey(actor:Actor,request:Pick<PageCodeRequest,'sessionI
  const own=request.sessionId?'session:'+request.sessionId:request.deviceKey?'device:'+request.deviceKey:'';
  return own?'page-action:'+actor.tenant_id+':'+own:'';
 }
+/** Lookup paths of the tapped row the action reads: $.m($.row, "CartLine.Product.Name"). */
+export function rowMentionPaths(source:string):string[]{
+ return [...new Set([...source.matchAll(/\$\.m\(\$\.row, "([A-Za-z][A-Za-z0-9_.]{0,400})"\)/g)].map(match=>match[1]!))].slice(0,50);
+}
 export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPageCode,actionKey:string,
  request:PageCodeRequest,source:string,options:{carried?:Record<string,unknown>}={}):Promise<PageCodeResult>{
  const action=code.actions[actionKey];
@@ -780,6 +867,9 @@ export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPag
     const turn=actionTurnKey(actor,request);
     if(turn)await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[turn]);
     await scope.loadEventRecord();
+    // Related values of the tapped row (@CartLine.Product.Name) are read here, with the
+    // user's access: they used to be blank on the server (saved blank) while the screen showed them.
+    await scope.loadRowMentions(rowMentionPaths(source),deps.db);
     await action.run(scope);
     await scope.flush();
     // All held sets: roll-ups and triggers can change Objects the action did not write.
@@ -817,34 +907,127 @@ const AGGREGATE_KINDS=new Set(['SUMIFS','COUNTIFS','AVERAGEIFS','MAXIFS','MINIFS
 /** Totals for display formulas over rows the page does not hold: same `$.agg` as actions
  * (Record API, permissions), one read-only transaction for the whole batch. */
 export async function pageCodeAggregates(deps:Deps,actor:Actor,request:PageCodeRequest,items:unknown):Promise<unknown[]>{
- if(!Array.isArray(items)||items.length>100)throw Error('Invalid aggregate request');
+ if(!Array.isArray(items)||items.length>500)throw Error('Invalid aggregate request');
  const scope=await scopeFor(deps,actor,request,{identity:false,connections:false});
  return deps.db.transaction(()=>withRecordReadScope(async()=>{
-  const values:unknown[]=[];
-  for(const raw of items){
+  const values:unknown[]=new Array(items.length).fill(undefined);
+  const parsed:Array<TotalItem|null>=items.map(raw=>{
    const item=(raw&&typeof raw==='object'?raw:{}) as {kind?:unknown;object?:unknown;field?:unknown;criteria?:unknown};
-   try{
-    if(typeof item.kind!=='string'||!AGGREGATE_KINDS.has(item.kind)||typeof item.object!=='string'||!key.test(item.object)
-     ||typeof item.field!=='string'||(item.field!==''&&!key.test(item.field))||!Array.isArray(item.criteria)||item.criteria.length>20)
-     throw Error('Invalid aggregate');
-    const criteria=item.criteria.map(pair=>{
-     if(!Array.isArray(pair)||pair.length!==2||typeof pair[0]!=='string'||!key.test(pair[0]))throw Error('Invalid criteria');
-     return [pair[0],pair[1]] as [string,unknown];
-    });
-    values.push(await scope.agg(item.kind,item.object,item.field,criteria));
-   }catch(error){
-    // Said, never a silent 0: the page shows this total as an error.
-    values.push({error:error instanceof Error?error.message:'Total unavailable'});
+   if(typeof item.kind!=='string'||!AGGREGATE_KINDS.has(item.kind)||typeof item.object!=='string'||!key.test(item.object)
+    ||typeof item.field!=='string'||(item.field!==''&&!key.test(item.field))||!Array.isArray(item.criteria)||item.criteria.length>20)
+    return null;
+   const criteria:Array<[string,unknown]>=[];
+   for(const pair of item.criteria){
+    // A criterion may be a one-level lookup path (Product.Category), as in lists.
+    if(!Array.isArray(pair)||pair.length!==2||typeof pair[0]!=='string'||!criteriaField.test(pair[0]))return null;
+    criteria.push([pair[0],pair[1]]);
    }
+   return {kind:item.kind,object:item.object,field:item.field,criteria};
+  });
+  parsed.forEach((item,index)=>{if(!item)values[index]={error:'Invalid aggregate'};});
+  const aggregate=(deps.records as {aggregate?:unknown}).aggregate;
+  if(typeof aggregate==='function'){
+   // 1000 totals must not be 1000 statements: per-row totals become one GROUP BY each,
+   // totals with the same filters share one statement.
+   for(const plan of planTotals(parsed)){
+    try{
+     const result=await (deps.records as unknown as {aggregate(t:string,u:string,o:string,options:unknown):Promise<{values:unknown[];groups?:Array<{key:string;values:unknown[]}>}>})
+      .aggregate(actor.tenant_id,actor.user_id,plan.object,{filters:plan.filters,aggregates:plan.aggregates,
+       ...(plan.groupBy?{aggregateGroupBy:plan.groupBy}:{})});
+     const groups=new Map((result.groups??[]).map(group=>[group.key.toLowerCase(),group.values]));
+     for(const member of plan.members)
+      values[member.index]=(plan.groupBy?groups.get(member.groupValue!.toLowerCase())??result.values:result.values)[member.column];
+    }catch(error){
+     // Said for each of its totals (shown as an error on the page, never as 0).
+     for(const member of plan.members)values[member.index]={error:error instanceof Error?error.message:'Total unavailable'};
+    }
+   }
+  }
+  // Without a database engine (test doubles): one at a time, as the page code does.
+  for(let index=0;index<parsed.length;index++){
+   const item=parsed[index];
+   if(!item||values[index]!==undefined)continue;
+   try{values[index]=await scope.agg(item.kind,item.object,item.field,item.criteria);}
+   catch(error){values[index]={error:error instanceof Error?error.message:'Total unavailable'};}
   }
   return values;
  }));
 }
+const criteriaField=/^[A-Za-z][A-Za-z0-9_]{0,79}(?:\.[A-Za-z][A-Za-z0-9_]{0,79})?$/;
+type TotalItem={kind:string;object:string;field:string;criteria:Array<[string,unknown]>};
+type TotalPlan={object:string;filters:RecordFilter[];groupBy?:string;
+ aggregates:Array<{kind:'COUNT'|'SUM'|'AVG'|'MIN'|'MAX';field?:string}>;
+ members:Array<{index:number;column:number;groupValue?:string}>};
+/**
+ * The statements for a batch of totals.
+ * - Totals that differ only in one criterion whose values are record Ids (a total per shown
+ *   row, e.g. SUMIFS(InvoiceLine, Quantity, Product, @Product.Id) on 60 cards) are ONE
+ *   GROUP BY over those Ids (100 per statement).
+ * - Totals with the same Object and filters share one statement (one column each).
+ */
+export function planTotals(items:ReadonlyArray<TotalItem|null>):TotalPlan[]{
+ const plans:TotalPlan[]=[];
+ const done=new Set<number>();
+ const column=(plan:TotalPlan,item:TotalItem)=>{
+  const kind=AGGREGATE_KIND[item.kind]!;
+  let at=plan.aggregates.findIndex(entry=>entry.kind===kind&&(kind==='COUNT'||entry.field===item.field));
+  if(at<0){plan.aggregates.push(kind==='COUNT'?{kind}:{kind,field:item.field});at=plan.aggregates.length-1;}
+  return at;
+ };
+ // Per-row families.
+ const families=new Map<string,number[]>();
+ items.forEach((item,index)=>{
+  if(!item)return;
+  item.criteria.forEach(([field,value],position)=>{
+   if(field.includes('.')||typeof value!=='string'||!uuid.test(value))return;
+   const masked=item.criteria.map((pair,at)=>at===position?[pair[0],'*']:pair);
+   const family=JSON.stringify([item.object,position,masked]);
+   families.set(family,[...(families.get(family)??[]),index]);
+  });
+ });
+ for(const [family,indexes] of [...families].sort((a,b)=>b[1].length-a[1].length)){
+  const members=indexes.filter(index=>!done.has(index));
+  if(members.length<3)continue;
+  const position=JSON.parse(family)[1] as number;
+  for(let start=0;start<members.length;start+=100){
+   const chunk=members.slice(start,start+100);
+   const first=items[chunk[0]!]!;
+   const groupBy=first.criteria[position]![0];
+   const ids=[...new Set(chunk.map(index=>String(items[index]!.criteria[position]![1])))];
+   const others=first.criteria.filter((_,at)=>at!==position);
+   const plan:TotalPlan={object:first.object,groupBy,aggregates:[],members:[],
+    filters:[...criteriaFilters(others),{field:groupBy,operator:'in',value:ids}]};
+   for(const index of chunk){
+    const item=items[index]!;
+    plan.members.push({index,column:column(plan,item),groupValue:String(item.criteria[position]![1])});
+    done.add(index);
+   }
+   plans.push(plan);
+  }
+ }
+ // Same Object and filters: one statement.
+ const shared=new Map<string,TotalPlan>();
+ items.forEach((item,index)=>{
+  if(!item||done.has(index))return;
+  let filters:RecordFilter[];
+  try{filters=criteriaFilters(item.criteria);}catch{return;}
+  const id=JSON.stringify([item.object,filters]);
+  let plan=shared.get(id);
+  if(!plan||plan.aggregates.length>=50){plan={object:item.object,filters,aggregates:[],members:[]};shared.set(id,plan);plans.push(plan);}
+  plan.members.push({index,column:column(plan,item)});
+  done.add(index);
+ });
+ return plans;
+}
 /** All record sets of a page, for page open (with the page's first state). */
-export async function loadPageRecordSets(deps:Deps,actor:Actor,code:ServerPageCode,request:PageCodeRequest){
+/** `shownOnly`: just the sets held for the rows on screen (another category, a search):
+ * the other sets did not change and are not read again. */
+export async function loadPageRecordSets(deps:Deps,actor:Actor,code:ServerPageCode,request:PageCodeRequest,
+ options:{shownOnly?:boolean}={}){
  if(!code.recordSets.length)return {};
  const scope=await scopeFor(deps,actor,request,{identity:setsNeedIdentity(code),connections:false});
- return deps.db.transaction(()=>withRecordReadScope(()=>loadSets(scope,code)));
+ const onlyKeys=options.shownOnly?new Set(code.recordSets.filter(set=>set.parent?.key.startsWith(SHOWN_ROWS)).map(set=>set.key)):undefined;
+ return deps.db.transaction(()=>withRecordReadScope(()=>loadSets(scope,code,undefined,onlyKeys)));
 }
 
 /**

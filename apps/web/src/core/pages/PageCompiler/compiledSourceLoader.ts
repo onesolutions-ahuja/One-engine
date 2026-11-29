@@ -22,14 +22,37 @@ type Scope={blocked:boolean;filter?:PageQueryFilter;field:string;parentId:unknow
 /** A list scoped to the session's newest parent: the parent Object and the session. */
 export type SessionParent={object:string;session:string};
 type State=Readonly<Record<string,unknown>>;
+type ServerFilter={field:string;operator:string;value:string|string[]};
+/** What a component asks of its list at run time (compiledPageStore setView): a server sort
+ * (table header) and extra server filters (a calendar's visible range), numbered 1..n in `logic`. */
+export type ListView={sortField?:string;sortDirection?:'asc'|'desc';
+ rangeFilters?:{filters:ServerFilter[];logic?:string}};
+export type ViewedSource=CompiledDataSource&ListView;
+/** Chart totals per bar by the database (POST /page-code/groups). */
+export type GroupsRequest={groupBy:string;bucket?:'day'|'week'|'month';kind:'COUNT'|'SUM'|'AVG'|'MIN'|'MAX';
+ field?:string;timeZone?:string};
+export type GroupsAnswer={groups:Array<{key:string;value:number|string}>;cut?:boolean};
+type GroupsLoader=(objectApiName:string,body:GroupsRequest&{filter?:{field:string;value:string;related:boolean};
+ filters?:ReadonlyArray<ServerFilter>;filterLogic?:string})=>Promise<GroupsAnswer>;
+/** The list's filters AND the view's extra filters (renumbered after the list's own). */
+export function withRangeFilters<F extends ServerFilter>(filters:ReadonlyArray<F>|undefined,logic:string|undefined,
+ range:ListView['rangeFilters']):{filters?:Array<F|ServerFilter>;filterLogic?:string}{
+ if(!range?.filters.length)return {...(filters?{filters:[...filters]}:{}),...(logic?{filterLogic:logic}:{})};
+ const base=filters??[];
+ const own=range.logic?.trim()||range.filters.map((_,i)=>String(i+1)).join(' AND ');
+ const shifted=own.replace(/\d+/g,digits=>String(Number(digits)+base.length));
+ const first=base.length?(logic?.trim()||base.map((_,i)=>String(i+1)).join(' AND ')):'';
+ return {filters:[...base,...range.filters],filterLogic:first?'('+first+') AND ('+shifted+')':shifted};
+}
 
 /** The same permission-checked Record API read, filter and parent-scope rules
  * as the previous runtime, but run once per shared source instead of per
  * component. Session parents (the cart of this page session) are discovered
  * once and remembered until that parent Object is written. */
 export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:()=>{sessionId:string;recordId?:string},
- loadPage:RecordPageLoader):SourceLoad&{invalidate(objectApiNames?:readonly string[]):void;
- search(source:CompiledDataSource,state:State,term:string):Promise<Record<string,unknown>[]>}{
+ loadPage:RecordPageLoader,loadGroups?:GroupsLoader|null):SourceLoad&{invalidate(objectApiNames?:readonly string[]):void;
+ search(source:CompiledDataSource,state:State,term:string):Promise<Record<string,unknown>[]>;
+ groups(source:ViewedSource,state:State,request:GroupsRequest):Promise<GroupsAnswer>}{
  const sessionParents=new Map<string,{parents:string[];scope:Scope}>();
  // fresh: the list is read again because someone saved (a live change): its parent is looked
  // for fresh too. A cached answer from before a new cart (after Clear sale or Hold) would
@@ -71,7 +94,7 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
  const predictable=(query:{serverFilterable?:boolean;filterLogic?:string;filters?:ReadonlyArray<{operator:string}>})=>Boolean(query.serverFilterable
   &&(!query.filterLogic||!/\b(?:OR|NOT)\b/i.test(query.filterLogic))
   &&(query.filters??[]).every(filter=>filter.operator==='eq'||filter.operator==='isBlank'));
- const load=async(source:CompiledDataSource,state:State,window:{offset:number;limit:number;fresh?:boolean;cursor?:string})=>{
+ const load=async(source:ViewedSource,state:State,window:{offset:number;limit:number;fresh?:boolean;cursor?:string})=>{
   const {sessionId,recordId}=context();
   const fields=objects.find(object=>object.apiName===source.objectApiName)?.fields??[];
   const query=pageComponentRecordQuery(source.filters,fields,{pageState:state,sessionId,recordId},
@@ -91,8 +114,10 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
   // run on the server reads at most CLIENT_FILTER_ROWS rows; when there are more, the list says
   // it is cut (total = all rows read from), never a silent 100.
   const paged=Boolean(query.filters)||!source.filters||(Array.isArray(source.filters)&&source.filters.length===0);
+  // A calendar's visible range (and any other view filter) runs on the server with the list's filters.
+  const viewed=withRangeFilters(query.filters,query.filterLogic,source.rangeFilters);
   const common={filter:related.filter??(query.serverFilterable?query.filter:undefined),
-   filters:query.filters,filterLogic:query.filterLogic,...(window.fresh?{forceRefresh:true}:{}),
+   filters:viewed.filters as typeof query.filters,filterLogic:viewed.filterLogic,...(window.fresh?{forceRefresh:true}:{}),
    ...(source.sortField?{sortField:source.sortField,sortDirection:source.sortDirection??'asc' as const}:{})};
   let page:{records:Record<string,unknown>[];total:number;nextCursor?:string};
   if(paged)page=await loadPage(source.objectApiName,{limit:window.limit,offset:window.cursor?0:window.offset,
@@ -115,7 +140,29 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
    ...(paged&&page.nextCursor?{nextCursor:page.nextCursor}:{}),
    serverFilters:query.filters,
    relatedFilter:related.filter?{...related.filter,...(related.parent?{parent:related.parent}:{})}:undefined,paged,
-   predictable:predictable(query)};
+   predictable:predictable(query)&&!source.rangeFilters?.filters.length};
+ };
+ // A chart's totals per bar over ALL rows the list matches (same filters, parent scope and
+ // record access), by the database. Throws when that is not possible (no server route, or a
+ // filter only the browser can run): the chart then groups its loaded rows instead.
+ const groups=async(source:ViewedSource,state:State,request:GroupsRequest):Promise<GroupsAnswer>=>{
+  if(!loadGroups)throw Error('Server groups are not available on this page');
+  const {sessionId,recordId}=context();
+  const fields=objects.find(object=>object.apiName===source.objectApiName)?.fields??[];
+  const query=pageComponentRecordQuery(source.filters,fields,{pageState:state,sessionId,recordId},
+   source.filterLogic,source.filterFormula);
+  if(query.blocked){
+   if(query.error&&query.error!==EMPTY_FILTER_VALUE)throw Error(query.error);
+   return {groups:[]};
+  }
+  const serverOnly=Boolean(query.filters)||!source.filters||(Array.isArray(source.filters)&&source.filters.length===0);
+  if(!serverOnly)throw Error('This list has a filter the server cannot run');
+  const related=await scopeFor(source,fields,state,sessionId);
+  if(related.blocked)return {groups:[]};
+  const viewed=withRangeFilters(query.filters,query.filterLogic,source.rangeFilters);
+  const filter=related.filter??(query.serverFilterable?query.filter:undefined);
+  return loadGroups(source.objectApiName,{...request,...(filter?{filter}:{}),
+   ...(viewed.filters?.length?{filters:viewed.filters}:{}),...(viewed.filterLogic?{filterLogic:viewed.filterLogic}:{})});
  };
  // Search follows the exact same metadata filter and parent-scope rules as the
  // list loader. Never show broader results when a filter cannot run on the server.
@@ -131,7 +178,7 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
    filter:related.filter??query.filter,filters:query.filters,filterLogic:query.filterLogic});
   return page.records;
  };
- return Object.assign(load,{search,invalidate(objectApiNames?:readonly string[]){
+ return Object.assign(load,{search,groups,invalidate(objectApiNames?:readonly string[]){
   for(const [key,entry] of sessionParents)
    if(!objectApiNames||entry.parents.some(name=>objectApiNames.includes(name)))sessionParents.delete(key);
  }});

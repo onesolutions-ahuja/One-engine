@@ -14,6 +14,7 @@ import {compilePage} from '../page-compiler/compilePage.js';
 import {startPageCodeFolder} from '../page-compiler/source/pageCodeFolder.js';
 import type {CompilerObject,CompilerPage} from '../page-compiler/compilePage.js';
 import {executePageCodeAction,pageCodeAggregates,loadPageRecordSets,parsePageCodeRequest} from '../system-support/page-code-runtime.js';
+import {pageCodeGroups} from '../system-support/page-code-groups.js';
 import {deviceTill,setDeviceTill,pairingDevice} from '../system-support/till-assignment-service.js';
 import {readLiveRelay,relayChanges,type LiveRelay} from '../system-support/live-changes.js';
 import type {GuestAccessService} from '../system-support/guest-access-service.js';
@@ -250,6 +251,15 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
    if(!build){res.json({ok:false,stale:true,values:[]});return;}
    res.json({ok:true,values:await pageCodeAggregates(deps,actor,parsePageCodeRequest(body.request),body.items)});
   }));
+  // A chart's totals per bar (per value or per day/week/month) by the database, over all matching rows.
+  app.post(prefix+'/page-code/groups',wrap(async(req,res)=>{
+   const actor=authenticated(req);
+   res.setHeader('Cache-Control','private, no-store');
+   const body=(req.body??{}) as Record<string,unknown>;
+   const build=await codeBuild(actor,appParam?String(req.params.appId):'',body);
+   if(!build){res.json({ok:false,stale:true,groups:[]});return;}
+   res.json({ok:true,...await pageCodeGroups(deps.records,actor,body)});
+  }));
   app.post(prefix+'/page-code/sets',wrap(async(req,res)=>{
    const actor=authenticated(req);
    res.setHeader('Cache-Control','private, no-store');
@@ -257,9 +267,13 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
    const build=await codeBuild(actor,appParam?String(req.params.appId):'',body);
    if(!build){res.json({ok:false,stale:true,sets:{}});return;}
    const started=performance.now();
-   const sets=await loadPageRecordSets(deps,actor,build.serverCode,parsePageCodeRequest(body.request));
+   const request=parsePageCodeRequest(body.request);
+   const sets=await loadPageRecordSets(deps,actor,build.serverCode,request,{shownOnly:body.shownOnly===true});
+   // Totals the page asked for while it opened come in the same request (no second round trip).
+   const values=Array.isArray(body.aggregates)&&body.aggregates.length
+    ?await pageCodeAggregates(deps,actor,request,body.aggregates):undefined;
    res.setHeader('Server-Timing','sets;dur='+(performance.now()-started).toFixed(1));
-   res.json({ok:true,sets});
+   res.json({ok:true,sets,...(values?{values}:{})});
   }));
  };
  // Which Till this device is (@ThisPage.Till.*), and setting a device up as a Till.

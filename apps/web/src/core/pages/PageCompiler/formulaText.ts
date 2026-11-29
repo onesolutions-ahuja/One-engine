@@ -1,18 +1,18 @@
 /**
  * One formula engine for every value a page shows: the page converter's generated code.
  *
- * Formulas saved with a page are converted on save (page code, pageCode.ts) and run
- * from the page file. A formula text that is not in the page file (a value given at
- * run time, a Builder canvas, a Flow choice, a quantity formula) is converted HERE by
- * the very same converter (generateCode.ts + formulaDictionary.ts) into the same plain
- * function, once per text, and run with the same `$`. There is no formula interpreter:
- * a formula the converter cannot turn into code shows its save error, never another engine.
+ * Every formula of a published page is converted when it is published (pageCode.ts): the
+ * property formulas AND every other formula text the page shows (labels with @mentions, row
+ * texts, column values). The page file brings them as plain functions; this file only looks
+ * them up (registerConvertedTexts). The converter itself is NOT in the till's code: it is loaded
+ * by the Page Builder (setFormulaCompiler), or, when a published page meets a text that was not
+ * converted, loaded on demand and the miss is reported (a gap to fix, never a silent value).
  */
-import {compileDisplayFormula,compileDisplayNode,FormulaCodeError} from '../../../../../server/src/page-compiler/code/generateCode.js';
 import {F,O,fieldValue} from '../../../../../server/src/page-compiler/code/formulaLibrary.js';
 import {modernizeFormula} from '../../../../../server/src/expression-engine/PageReferences.js';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
-import {formulaEntry} from '../../../../../server/src/page-compiler/code/formulaDictionary.js';
+import {looksLikeFormula,bareFieldsOnRow,ROW_FIELDS,pageTextKey,expressionSource} from '../../../../../server/src/page-compiler/code/formulaTexts.js';
+export {looksLikeFormula,bareFieldsOnRow,ROW_FIELDS};
 import {readComponentState,readComponentProperty,uiProperty} from '../../../../../server/src/expression-engine/FormulaComponentState.js';
 import {isConnected} from '../../../../../server/src/expression-engine/FormulaConnections.js';
 import {getTenantBrand,tenantCompanyValue} from '../../../component-libraries/shared/TenantBrand.js';
@@ -144,33 +144,65 @@ class StandaloneScope{
  max(object:string):never{return this.agg('MAXIFS',object);}
 }
 
-const cache=new Map<string,FormulaFunction|FormulaCodeError>();
-/** Excel convention: "=" makes a formula; a bare @Object.Field or a formula-shaped text too. */
-export function looksLikeFormula(text:unknown):text is string{
- if(typeof text!=='string')return false;
- const entered=text.trim();
- if(!entered)return false;
- if(entered.startsWith('='))return entered.length>1;
- // Asset URLs, e-mail addresses and plain dates are values.
- if(/^(?:https?:\/\/|asset:|data:image\/)/i.test(entered))return false;
- if(/^[^\s@=(),"&]+@[^\s@]+\.[^\s@]+$/.test(entered))return false;
- if(/^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+Z?)?$/.test(entered))return false;
- // COLLECTION(...) without "=" stays text in display properties (Excel rule).
- if(/^COLLECTION\s*\(/i.test(entered))return false;
- return /^(?:TRUE|FALSE|NULL)$/i.test(entered)||/@[A-Za-z]/.test(entered)
-  ||Boolean(formulaEntry(/^([A-Z][A-Z0-9_]*)\s*\(/.exec(entered)?.[1]??''))
-  ||/^(?:["(]|-?(?:\d+(?:\.\d*)?|\.\d+)\s*[+\-*/&<>=])/.test(entered);
+type Compiler={compileDisplayFormula(source:string,rowObject:string):{js:string};
+ compileDisplayNode(node:Expression,rowObject:string):{js:string}};
+/** Set by the Page Builder (it converts while you build), or loaded on demand. */
+let compiler:Compiler|null=null;
+let compilerLoading:Promise<void>|null=null;
+const compilerReady=new Set<()=>void>();
+export function setFormulaCompiler(next:Compiler){compiler=next;}
+/** In Node (server-side render, tests) the converter is loaded at once; a browser never does this. */
+function nodeCompiler():Compiler|null{
+ try{
+  const node=(globalThis as {process?:{getBuiltinModule?:(name:string)=>unknown}}).process;
+  const loader=node?.getBuiltinModule?.('node:module') as {createRequire?:(url:string)=>(id:string)=>unknown}|undefined;
+  if(!loader?.createRequire||typeof window!=='undefined')return null;
+  return loader.createRequire(import.meta.url)('./formulaCompiler.ts') as Compiler;
+ }catch{return null;}
 }
-/** Formula text -> its converted function (cached per text). Throws the converter's error. */
+/** Screens that are not published page code (record pages, Setup) load the converter when they open. */
+export function preloadFormulaCompiler():Promise<void>{return compiler?Promise.resolve():loadCompiler();}
+export const formulaCompilerLoaded=()=>Boolean(compiler);
+/** Redraw when the converter arrives (only after a text that was not converted at publish). */
+export function onFormulaCompilerReady(listener:()=>void){compilerReady.add(listener);return ()=>{compilerReady.delete(listener);};}
+function loadCompiler(){
+ compilerLoading??=import('./formulaCompiler').then(module=>{compiler=module;for(const listener of [...compilerReady])listener();})
+  .catch(error=>{compilerLoading=null;console.warn('[formula] converter did not load',error);});
+ return compilerLoading;
+}
+/** Converted at publish: rowObject + "\u0000" + text -> function (from the page file). */
+const converted=new Map<string,FormulaFunction>();
+export function registerConvertedTexts(texts:Record<string,unknown>|undefined){
+ if(!texts||typeof texts!=='object')return;
+ for(const [key,run] of Object.entries(texts))if(typeof run==='function')converted.set(key,run as FormulaFunction);
+}
+const missed=new Set<string>();
+/** A text the till must convert itself: not in the page file. Loads the converter and says so. */
+function notConverted(text:string,rowObject:string):never{
+ void loadCompiler();
+ const id=rowObject+'|'+text;
+ // Only a published page (it brought converted texts) reports a miss: other screens
+ // (record pages, Setup) are not published code and may convert here.
+ if(converted.size&&!missed.has(id)&&missed.size<200){
+  missed.add(id);
+  void import('../PageRuntime/pageErrorReporter').then(({reportPageError})=>
+   reportPageError('Formula text not converted at publish (converted on this device): '+text.slice(0,200))).catch(()=>undefined);
+ }
+ throw new FormulaNotHere('Formula is loading');
+}
+const cache=new Map<string,FormulaFunction|Error>();
+/** Formula text -> its converted function. Throws the converter's error. */
 export function formulaFunction(text:string,rowObject=''):FormulaFunction{
  const key=rowObject+'\u0000'+text;
- let found=cache.get(key);
+ let found=cache.get(key)??converted.get(pageTextKey(rowObject,text));
  if(!found){
+  compiler??=nodeCompiler();
+  if(!compiler)notConverted(text,rowObject);
   try{
    const body=text.trim().startsWith('=')?text.trim():'='+text.trim();
    // eslint-disable-next-line @typescript-eslint/no-implied-eval
-   found=new Function('F','O','return '+compileDisplayFormula(modernizeFormula(body),rowObject).js)(F,O) as FormulaFunction;
-  }catch(error){found=error instanceof FormulaCodeError?error:new FormulaCodeError(error instanceof Error?error.message:String(error));}
+   found=new Function('F','O','return '+compiler!.compileDisplayFormula(modernizeFormula(body),rowObject).js)(F,O) as FormulaFunction;
+  }catch(error){found=error instanceof Error?error:new Error(String(error));}
   if(cache.size>2000)cache.clear();
   cache.set(key,found);
  }
@@ -178,14 +210,22 @@ export function formulaFunction(text:string,rowObject=''):FormulaFunction{
  return found;
 }
 const nodeCache=new WeakMap<Expression,Map<string,FormulaFunction>>();
-/** A parsed formula part -> its converted function. */
+/** A parsed formula part -> its converted function (parts are converted with their page;
+ * one met only here loads the converter, like a text). */
 export function nodeFunction(node:Expression,rowObject=''):FormulaFunction{
  let byRow=nodeCache.get(node);
  if(!byRow){byRow=new Map();nodeCache.set(node,byRow);}
  let found=byRow.get(rowObject);
  if(!found){
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
-  found=new Function('F','O','return '+compileDisplayNode(node,rowObject).js)(F,O) as FormulaFunction;
+  const text=expressionSource(node);
+  const published=text?converted.get(pageTextKey(rowObject,'='+text)):undefined;
+  if(published)found=published;
+  else{
+   compiler??=nodeCompiler();
+   if(!compiler)notConverted(text||'(formula part)',rowObject);
+   // eslint-disable-next-line @typescript-eslint/no-implied-eval
+   found=new Function('F','O','return '+compiler!.compileDisplayNode(node,rowObject).js)(F,O) as FormulaFunction;
+  }
   byRow.set(rowObject,found);
  }
  return found;
@@ -227,29 +267,6 @@ export function formulaCompilers(context:FormulaContext|(()=>FormulaContext)){
   }
  };
 }
-/** Row Object name used for formulas over plain rows written with bare @Field. */
-export const ROW_FIELDS='__Row';
-/** `@Quantity + 1` over a plain row -> `@__Row.Quantity + 1` (quoted text is kept as written).
- * Run it with rowObject ROW_FIELDS: each bare @Field reads that row's own field. */
-export function bareFieldsOnRow(text:string):string{
- const events=new Set(['recordId','value','index','label']);
- const rewrite=(code:string)=>code.replace(/@([A-Za-z][A-Za-z0-9_]*)(?![A-Za-z0-9_.])/g,
-  (whole,name:string)=>events.has(name)||/^This(?:Page|Tenant)$/.test(name)?whole:'@'+ROW_FIELDS+'.'+name);
- let out='',current='';
- for(let i=0;i<text.length;i++){
-  const char=text[i];
-  if(char!=='"'&&char!=="'"){current+=char;continue;}
-  out+=rewrite(current);current='';
-  let literal=char;
-  for(i++;i<text.length;i++){
-   literal+=text[i];
-   if(text[i]===char){if(text[i+1]===char){literal+=text[++i];continue;}break;}
-  }
-  out+=literal;
- }
- return out+rewrite(current);
-}
-
 // Independently bundled components (Smart renderers) reach the same converter through the page global.
 (globalThis as Record<symbol,unknown>)[Symbol.for('une.formulaCompilers')]=formulaCompilers;
 

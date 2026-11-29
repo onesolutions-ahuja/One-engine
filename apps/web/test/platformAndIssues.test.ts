@@ -58,5 +58,5 @@ test('Totals: a failed read shows an error, never 0',()=>{
  const runtime=read('../src/core/pages/PageCompiler/pageCodeRuntime.ts');
  assert.match(runtime,/class TotalFailed/);
  assert.doesNotMatch(runtime,/catch\{items\.forEach\(\(\[key,item\]\)=>\{aggregates\.set\(key,emptyTotal/);
- assert.match(read('../../server/src/system-support/page-code-runtime.ts'),/values\.push\(\{error:/);
+ assert.match(read('../../server/src/system-support/page-code-runtime.ts'),/values\[(member\.)?index\]=\{error:/);
 });

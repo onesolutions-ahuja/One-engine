@@ -6,7 +6,7 @@ import {showMessageScreen} from '../PageRuntime/messageScreen';
 import * as React from 'react';
 import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import RegisteredComponent from '../../components/RegisteredComponent/RegisteredComponent';
-import {readDeviceLocation} from '../../../../../server/src/expression-engine/ActionFormulas.js';
+import {readDeviceLocation} from '../../../../../server/src/expression-engine/deviceLocation.js';
 import {createTemplatePdf} from '../PageRuntime/createTemplatePdf';
 import type {LibraryComponentMetadata,ObjectMetadata,PageComponentMetadata,LightningAppMetadata,LightningPageMetadata,FlowDefinitionMetadata} from '../../metadata/Definitions/metadata';
 import {resolveMetadataProperties} from '../../metadata/Definitions/metadataReferences';
@@ -20,7 +20,8 @@ import {showScreenPairing,installPairedScreensBridge,autoOpenCustomerDisplay} fr
 import {ensureTenantBrand} from '../../branding/tenantBrandLoader';
 import {adjustNumberRecord,type AdjustNumberBinding} from '../PageRuntime/adjustNumberRecord';
 import {executeOpenPageActionNode} from '../PageRuntime/OpenPageActionNode';
-import {previewPrintTemplate,openFormulaScreen,closeFormulaScreen,closeSecondScreen} from '../PageRuntime/screenFormula';
+import {previewPrintTemplate,openScreen,closeFormulaScreen,closeSecondScreen} from '../PageRuntime/screenFormula';
+import {SCREEN_MODES} from '../../../../../server/src/expression-engine/screenTarget.js';
 import {lockTillScreen} from '../../authentication/TillDevice/tillDevice';
 import {runSequenceFlow} from '../PageRuntime/formulaFlowSequence';
 import {runtimeComponentLabel} from '../PageRuntime/smartComponentLabel';
@@ -36,13 +37,13 @@ import {resolveFlowOutputBindings,resolveStructuredFlowInput} from '../../automa
 import {useFlowStateChannel} from '../../automation/FlowScreen/useFlowStateChannel';
 import type {CompiledPage,CompiledComponent} from './compilePage';
 import {createCompiledPageStore,createCompiledDataLayer,SOURCE_PAGE_SIZE,type CompiledPageStore,type CompiledDataLayer} from './compiledPageStore';
-import {compiledSourceLoader} from './compiledSourceLoader';
+import {compiledSourceLoader,type GroupsAnswer,type GroupsRequest,type ListView} from './compiledSourceLoader';
 import {showMirroredTabs} from '../PageRuntime/multiPageScreens';
 import {isLiveConnected,subscribeLiveChanges} from './liveChanges';
 import {connectPageLive,drawOwnTap,newTapLedger,waitingFor,type TapLedger} from './pageLiveWiring';
 import {startMirrorLiveRefresh,followMirroredSale,openedWithScreenSession,sellsBySession,mirrorSources,setFollowingSale} from './mirrorLiveRefresh';
 import {subscribeDeviceTill,mirrorDeviceKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
-import {PURE_ACTION_FUNCTIONS} from './generatePageScript';
+import {PURE_ACTION_FUNCTIONS} from '../../../../../server/src/page-compiler/runtimeHelpers.js';
 import {isCompiledStateReference,declarativeSource,COMPONENT_VALUES} from '../../../../../server/src/expression-engine/PageReferences.js';
 import type {LoadedPageScript} from './serverPageScript';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
@@ -77,6 +78,8 @@ type Runtime={compiled:CompiledPage;byId:ReadonlyMap<string,CompiledComponent>;s
  /** This screen's own taps still waiting for their answers (drawn in order, never stepping back). */
  ownTaps:TapLedger;
  searchRecords(sourceId:string,query:string):Promise<Record<string,unknown>[]>;
+ /** A chart's totals per bar by the database, over all rows its list matches. */
+ groups(sourceId:string,request:GroupsRequest):Promise<GroupsAnswer>;
  /** Remember what the user picked/typed/toggled in a component, under its page
   * name, so any formula, filter or action reads @ThisPage.Name.Selected.Id / Value / Text. */
  publishState(componentId:string,value:unknown,settled?:boolean):void;
@@ -132,7 +135,15 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const store=createCompiledPageStore(compiled,
    carriedPageState(carried.current,pageSessionKey+'\n'+sessionId,initialState),pageStateDependencies(components));
   carried.current={session:()=>pageSessionKey+'\n'+sessionId,state:store.get};
-  const sourceLoader=compiledSourceLoader(objects,()=>({sessionId,recordId}),loadFlowScreenRecordPage);
+  const sourceLoader=compiledSourceLoader(objects,()=>({sessionId,recordId}),loadFlowScreenRecordPage,
+   // Chart groups need the page's server build (published app or Preview); without it: none.
+   async(object,body)=>{
+    if(!endpoint||!script)throw Error('Server groups are not available on this page');
+    const answer=await request<{ok?:boolean;groups?:GroupsAnswer['groups'];cut?:boolean}>(endpoint+'/page-code/groups',{method:'POST',
+     body:JSON.stringify({...(script.app?{buildId:script.app.buildId}:{previewId:script.previewId}),object,...body})});
+    if(!answer?.ok||!Array.isArray(answer.groups))throw Error('Server groups are not available');
+    return {groups:answer.groups,cut:answer.cut===true};
+   });
   // Local copy: last rows drawn at once on open (per user; session and followed till in the key).
   const localContext=()=>[sessionId,mirrorDeviceKey(),tillDeviceKey()];
   const data=createCompiledDataLayer(compiled,sourceLoader,store.get,objects,
@@ -223,6 +234,11 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     const source=compiled.dataSources.find(item=>item.id===sourceId);
     if(!source)throw Error('Search Box has no configured Object data source');
     return sourceLoader.search(source,store.get(),query);
+   },
+   groups:async(sourceId:string,request:GroupsRequest)=>{
+    const source=data.source(sourceId);
+    if(!source)throw Error('This chart has no Object data source');
+    return sourceLoader.groups(source,store.get(),request);
    },
    pageSessionKey,recordId,ownTaps:newTapLedger(),
    sessionId:()=>sessionId,
@@ -810,9 +826,17 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
     for(const effect of effects){
      const [first,second,third,fourth,fifth,sixth]=effect.args.map(value=>value===null||value===undefined?'':String(value));
      // SCREEN effect: page, mode, record, MultiPage, tab, seconds (the record goes in separately below).
-     if(effect.name==='SCREEN')await openFormulaScreen('SCREEN('+first+(second?','+second:'')+(fourth?','+fourth+','+(fifth||'0'):'')
-      +(fourth&&sixth?','+sixth:'')+')',navigationContext,
-      onNavigate as never,runtime.pageSessionKey,session,third||String(payload.recordId??runtime.store.get().recordId??record?.Id??''));
+     // The converted SCREEN step gives page, mode, record, MultiPage, tab and seconds as values:
+     // the screen opens straight from them (no SCREEN text is read on the device).
+     if(effect.name==='SCREEN'){
+      const mode=second.toLowerCase();
+      const tab=fourth?Number(fifth||0):undefined;
+      const seconds=fourth&&sixth?Number(sixth):undefined;
+      await openScreen({page:first,mode:SCREEN_MODES.includes(mode as never)?mode:'current',modeGiven:Boolean(mode),
+       ...(fourth?{multiPage:fourth,tab:Number.isInteger(tab)?tab:0}:{}),
+       ...(seconds!==undefined&&Number.isInteger(seconds)?{seconds}:{})},navigationContext,
+       onNavigate as never,runtime.pageSessionKey,session,third||String(payload.recordId??runtime.store.get().recordId??record?.Id??''));
+     }
      else if(effect.name==='CLOSESCREEN'&&first==='second')closeSecondScreen();
      else if(effect.name==='CLOSESCREEN')await closeFormulaScreen(runtime.pageSessionKey);
      else if(effect.name==='LOCKSCREEN')await lockTillScreen();
@@ -990,7 +1014,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    ...(heldProps.Disabled!==undefined?{disabledFormula:''}:{}),
    ...(heldProps.Visible!==undefined?{visibleFormula:heldProps.Visible}:{}),
    onFormulaState:reportProperties,
-   loadAsset:(id:string)=>requestPageMediaAsset<{contentType:string;contentBase64:string}>(runtime.request,id,getAccessToken()??''),
+   loadAsset:(id:string,width?:number)=>requestPageMediaAsset<{contentType:string;contentBase64:string}>(runtime.request,id,getAccessToken()??'',width),
    viewRevision:source.version,
    ...(definition.apiName==='smart_spacemap'?{writeMapRecord:async(method:'POST'|'PUT'|'DELETE',id:string|undefined,values?:Record<string,unknown>)=>{
     if(!objectApiName||method!=='POST'&&!id)throw Error('Select an object and record');
@@ -1003,6 +1027,9 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    fieldAccess:(objectApi:string)=>loadFieldAccess(runtime.request as never,objectApi),
    registerRequired:(box:Parameters<typeof registerRequiredBox>[2])=>registerRequiredBox(runtime.pageSessionKey,component.id,box),
    editingRecord:Boolean(runtime.recordId||runtime.store.get().recordId),
+   // Lists run on the server: chart totals per bar, a table's header sort, a calendar's range.
+   ...(compiled.dataSourceId&&!dataCollectionRows?{loadGroups:(request:GroupsRequest)=>runtime.groups(compiled.dataSourceId!,request),
+    setListView:(view:ListView)=>runtime.data.setView(compiled.dataSourceId!,view)}:{}),
    searchRecords:(query:string)=>compiled.dataSourceId
     ?runtime.searchRecords(compiled.dataSourceId,query)
     :Promise.reject(new Error('Search Box requires an Object data source')),

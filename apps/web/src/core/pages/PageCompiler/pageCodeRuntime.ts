@@ -22,7 +22,7 @@ import {USER_FIELDS,type PageReference} from '../../../../../server/src/expressi
 import {optimisticIdPrefix} from '../PageRuntime/optimisticIds';
 import {startTap} from './pageTimings';
 import {noteOwnBatch} from './liveChanges';
-import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,sessionValue,tenantValue,permissionValue} from './formulaText';
+import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,permissionValue} from './formulaText';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
 import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,openerMirrorKey,subscribeDeviceTill,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 
@@ -162,6 +162,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  const listeners=new Set<()=>void>();
  let version=0;
  const changed=()=>{version++;listeners.forEach(listener=>listener());};
+ // A formula text that was not converted at publish redraws once the converter has loaded.
+ onFormulaCompilerReady(changed);
  const byKey=new Map(code.recordSets.map(set=>[set.key,set]));
  /** Objects whose shown rows have record sets held for them (option groups of shown products). */
  const shownObjects=[...new Set(code.recordSets.map(set=>set.parent?.key??'').filter(key=>key.startsWith(SHOWN_ROWS))
@@ -204,8 +206,13 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   for(const [key,value] of [...aggregates])if(value instanceof TotalFailed){aggregates.delete(key);any=true;}
   if(any)changed();
  },15_000);
+ /** A /sets request on its way: totals wait for it (the held rows may answer them, and
+  * totals asked before it left went WITH it). */
+ let setsLoading:Promise<unknown>|null=null;
  const askAggregates=async()=>{
-  const items=[...asked.entries()].slice(0,100);
+  if(setsLoading){await setsLoading.catch(()=>undefined);if(askTimer)return;}
+  // One request for the whole batch: the server turns it into a few statements.
+  const items=[...asked.entries()].slice(0,500);
   if(!items.length)return;
   try{
    const answer=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,
@@ -236,12 +243,17 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    return;
   }
   // Only the totals over these Objects (a live change), else all of them.
-  const keys=[...aggregates.keys()].filter(key=>!objects||objects.has(String(JSON.parse(key)[1]).toLowerCase())).slice(0,100);
+  // All of them (in batches of 500), not just the first 100.
+  const keys=[...aggregates.keys()].filter(key=>!objects||objects.has(String(JSON.parse(key)[1]).toLowerCase()));
   if(!keys.length)return;
   refreshingTotals=true;
   try{
    const items=keys.map(key=>{const [kind,object,field,criteria]=JSON.parse(key) as [string,string,string,Criteria];return {kind,object,field,criteria};});
-   const answer=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,request:requestFor({},''),items});
+   const answer:{values:unknown[]}={values:[]};
+   for(let start=0;start<items.length;start+=500){
+    const part=await post<{values?:unknown[]}>('/page-code/aggregates',{...host.build,request:requestFor({},''),items:items.slice(start,start+500)});
+    answer.values.push(...(part.values??[]));
+   }
    let any=false;
    keys.forEach((key,index)=>{
     const value=totalValue(items[index].kind,items[index].object,answer.values?.[index]);
@@ -261,11 +273,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   }
  };
  /** A save of these Objects: their server totals are read again. */
+ /** A save of these Objects: their totals are read again, and the old values stay on screen
+  * until the new ones arrive (they used to go blank after every save). */
  const forgetAggregates=(objects:Iterable<string>)=>{
-  const names=new Set(objects);
-  let any=false;
-  for(const key of [...aggregates.keys()])if(names.has(JSON.parse(key)[1])){aggregates.delete(key);any=true;}
-  if(any)changed();
+  const names=new Set([...objects].map(name=>name.toLowerCase()));
+  if(!names.size||![...aggregates.keys()].some(key=>names.has(String(JSON.parse(key)[1]).toLowerCase())))return;
+  void refreshTotals(names);
  };
 
  /** One `$` for display formulas and taps. `overlay`: simulated writes of a tap. */
@@ -612,7 +625,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   },
   hasAction:(key:string)=>Object.prototype.hasOwnProperty.call(code.actions,key),
   /** Load every record set for the current state (one request). */
-  async loadSets(rowObject=''){
+  async loadSets(rowObject='',options?:{shownOnly?:boolean}){
    if(!code.recordSets.length)return;
    const localKey=host.local?.key()??null;
    // Page open: the held rows from last time show at once (taps and totals work at once too).
@@ -624,7 +637,18 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
      changed();
     }).catch(()=>undefined);
    const request=requestFor({},rowObject);
-   const answer=await post<{ok:boolean;sets:ServerResult['sets']}>('/page-code/sets',{...host.build,request});
+   // Page open in one request: the totals asked so far go with the record sets.
+   const bundled=[...asked.entries()].slice(0,500);
+   for(const [key] of bundled)asked.delete(key);
+   const sending=post<{ok:boolean;sets:ServerResult['sets'];values?:unknown[]}>('/page-code/sets',{...host.build,request,
+    ...(options?.shownOnly?{shownOnly:true}:{}),...(bundled.length?{aggregates:bundled.map(([,item])=>item)}:{})});
+   setsLoading=sending;
+   let answer:{ok:boolean;sets:ServerResult['sets'];values?:unknown[]};
+   try{answer=await sending;}
+   catch(error){for(const [key,item] of bundled)asked.set(key,item);throw error;}
+   finally{if(setsLoading===sending)setsLoading=null;}
+   bundled.forEach(([key,item],index)=>aggregates.set(key,totalValue(item.kind,item.object,answer.values?.[index])));
+   if(bundled.length)changed();
    // The rows this screen already shows (shared by the screen that opened it, or kept from
    // last time) and the server's are the same: nothing to redraw.
    const same=Object.entries(answer.sets??{}).every(([key,value])=>{
@@ -654,7 +678,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
      const ids=now[parent.slice(SHOWN_ROWS.length)]??[],had=shownCoverage.get(set.key);
      return Boolean(had)&&ids.every(id=>had!.has(id));
     });
-    if(!same)void api.loadSets().catch(reportedAs('Record sets did not load'));
+    // Only the sets held for the rows on screen: the others did not change.
+    if(!same)void api.loadSets('',{shownOnly:true}).catch(reportedAs('Record sets did not load'));
    },120);
   },
   setsFor:(key:string)=>sets.get(key),

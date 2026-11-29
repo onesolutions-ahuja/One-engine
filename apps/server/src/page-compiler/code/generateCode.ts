@@ -152,7 +152,14 @@ function kindOf(node:Expression,scope:Scope):ValueKind{
   }
   case 'call':{
    const entry=formulaEntry(node.name);
-   if(entry?.kind==='aggregate')return 'number';
+   if(entry?.kind==='aggregate'){
+    // MINIFS/MAXIFS of a Date (or Date/Time) field give that date, not a number.
+    if((node.name==='MINIFS'||node.name==='MAXIFS')&&node.args[0]?.kind==='reference'&&node.args[1]?.kind==='reference'){
+     const kind=fieldKind(node.args[0].value,node.args[1].value);
+     if(isDate(kind))return kind;
+    }
+    return 'number';
+   }
    if(TEXT_FUNCTIONS.has(node.name))return 'text';
    if(NUMBER_FUNCTIONS.has(node.name))return 'number';
    if(DATE_FUNCTIONS.has(node.name))return 'date';
@@ -766,9 +773,10 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    }
    if(alias)scope.aliasObjects?.set(alias,object);
    scope.data=true;scope.writes.add(object);
-   // Inside FOREACH, a save whose result is not used is queued: the server saves the
-   // loop's saves together (one bulk save) before anything reads records again.
-   const later=scope.loop&&!alias?'Later':'';
+   // A save whose result is not used (no AS) is queued: the server saves the queued saves
+   // together (one bulk save, one read-back per Object) before anything reads or writes
+   // records again, runs a service, or the action ends, so later steps still see them.
+   const later=!alias?'Later':'';
    const call=node.name==='CREATERECORD'
     ?'await $.create'+later+'('+q(object)+', {'+pairs.join(', ')+'})'
     :'await $.update'+later+'('+q(object)+', '+id+', {'+pairs.join(', ')+'})';

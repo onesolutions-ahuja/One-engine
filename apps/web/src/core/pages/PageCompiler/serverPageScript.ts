@@ -1,3 +1,4 @@
+import {registerConvertedTexts} from './formulaText';
 import {apiBase} from '../../authentication/Client/authClient';
 import type {CompiledPage} from './compilePage';
 import {scriptFormulaLibrary,scriptFormulaOperators} from './pageScriptHost';
@@ -27,8 +28,12 @@ export type LoadedPageScript={apiName:string;variant:string;revision:number;plan
  /** The page as real code (v2): formula functions, action functions, record sets. */
  code?:PageCode};
 /** The page code part of a loaded page file (older files have none). */
-const pageCodeOf=(module:Partial<PageScriptModule>):PageCode|undefined=>
- typeof module.createCode==='function'&&module.codeVersion===2?module.createCode(F,O):undefined;
+const pageCodeOf=(module:Partial<PageScriptModule>):PageCode|undefined=>{
+ const code=typeof module.createCode==='function'&&module.codeVersion===2?module.createCode(F,O):undefined;
+ // Every formula text of the page, converted at publish: the till never converts one itself.
+ registerConvertedTexts((code as {texts?:Record<string,unknown>}|undefined)?.texts);
+ return code;
+};
 
 const ticketPattern=/^[A-Za-z0-9_-]{43}$/;
 async function scriptUrl(request:Request,apiName:string,variant:string):Promise<string>{

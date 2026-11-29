@@ -94,15 +94,20 @@ class FakeServer{
   return {records:rows.slice(options.offset,options.offset+options.limit).map(row=>({...row})),total:rows.length};
  };
  /** Page code routes (POST /apps/:id/page-code/sets | aggregates). */
+ posts:Array<{path:string;aggregates:number}>=[];
  request=async<T>(path:string,init?:RequestInit):Promise<T>=>{
   await tick(1);
   const body=JSON.parse(String(init?.body??'{}'));
+  this.posts.push({path,aggregates:Array.isArray(body.aggregates)?body.aggregates.length:Array.isArray(body.items)?body.items.length:0});
   if(path.endsWith('/page-code/sets')){
    const sets:Record<string,{rows:Row[];complete:boolean}>={};
    const scope={sessionId:body.request.sessionId,state:()=>'',device:()=>TILL_KEY};
    for(const code of this.codes)for(const set of code.recordSets)
     sets[set.key]={rows:this.table(set.object).filter(row=>rowMatches(row,set.criteria(scope))).map(row=>({...row})),complete:true};
-   return {ok:true,sets} as T;
+   // Totals asked while the page opened come back with the sets (one request).
+   const values=Array.isArray(body.aggregates)?body.aggregates.map((item:{kind:string;object:string;field:string;criteria:Criteria})=>
+    aggregateRows(item.kind,this.table(item.object).filter(row=>rowMatches(row,item.criteria)),item.field)):undefined;
+   return {ok:true,sets,...(values?{values}:{})} as T;
   }
   if(path.endsWith('/page-code/aggregates'))
    return {values:body.items.map((item:{kind:string;object:string;field:string;criteria:Criteria})=>
@@ -284,4 +289,23 @@ test('merged changes keep each row\'s own operation and fold deletes in exactly'
  assert.deepEqual([...merged.ids],['a','b','c'],'c: named without a row = gone');
  merged=mergeLiveChange(merged,{object:'CartLine',ids:['d'],count:40,operation:'update'});
  assert.equal(merged.rows,null,'a bulk save: re-read instead');
+});
+
+test('page open: the totals asked while it opens go WITH the record sets (one request, no second round trip)',async()=>{
+ const server=new FakeServer();
+ live.setLiveStreamOpener(server.open);
+ server.rows.set('CartLine',[line(server,{Name:'Tea',Product:'p-tea',LineTotal:3})]);
+ const page=openPage(server,tillPage);
+ await page.data.start();
+ server.posts.length=0;
+ // The first render asks for its totals, then the page loads its sets.
+ for(const name of ['held','total','count','due'])page.shown(name);
+ await page.runtime.loadSets();
+ await tick(30);
+ const sets=server.posts.filter(post=>post.path.endsWith('/page-code/sets'));
+ const totals=server.posts.filter(post=>post.path.endsWith('/page-code/aggregates'));
+ assert.equal(sets.length,1);
+ assert.equal(totals.length,0,'no separate totals request: '+JSON.stringify(server.posts));
+ for(const name of ['held','total','count'])assert.notEqual(page.shown(name),undefined,name+' shows a value');
+ page.stop();
 });

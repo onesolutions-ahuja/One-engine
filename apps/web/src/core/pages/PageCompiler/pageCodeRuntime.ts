@@ -614,7 +614,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   subscribe(listener:()=>void){listeners.add(listener);return ()=>{listeners.delete(listener);};},
   version:()=>version,
   /** This component's own version: changes only when something it reads changed. */
-  versionFor:(componentId:string)=>reads.has(componentId)?everything+':'+(componentChanges.get(componentId)??0):'all:'+version,
+  // Both counts only grow, so their sum changes whenever either does (negative: never equal to version).
+  versionFor:(componentId:string)=>reads.has(componentId)?-(1+everything+(componentChanges.get(componentId)??0)):version,
   /** A compiled display formula for this component property, or null. */
   formula(key:string):((row:Row,rows?:readonly Row[])=>unknown)|null{
    const run=code.formulas[key];

@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import type {FieldMetadata,ObjectMetadata} from '../../metadata/Definitions/metadata';
-import {filtersByDevice} from '../PageCompiler/compilePage';
+import {filtersByDevice} from '../../../../../server/src/page-compiler/runtimeHelpers.js';
 import {pageComponentSessionRelatedQuery,SESSION_PARENT_LIMIT,pageComponentRelatedQuery,
  pageComponentActiveRecordQuery,hasPageActiveRecordSelection,
  type PageQueryFilter} from './pageComponentBindings';

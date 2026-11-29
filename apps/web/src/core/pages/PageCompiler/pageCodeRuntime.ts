@@ -22,7 +22,7 @@ import {USER_FIELDS,type PageReference} from '../../../../../server/src/expressi
 import {optimisticIdPrefix} from '../PageRuntime/optimisticIds';
 import {startTap} from './pageTimings';
 import {noteOwnBatch} from './liveChanges';
-import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,sessionValue,tenantValue,permissionValue} from './formulaText';
+import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,permissionValue} from './formulaText';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
 import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,openerMirrorKey,subscribeDeviceTill,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 
@@ -162,6 +162,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  const listeners=new Set<()=>void>();
  let version=0;
  const changed=()=>{version++;listeners.forEach(listener=>listener());};
+ // A formula text that was not converted at publish redraws once the converter has loaded.
+ onFormulaCompilerReady(changed);
  const byKey=new Map(code.recordSets.map(set=>[set.key,set]));
  /** Objects whose shown rows have record sets held for them (option groups of shown products). */
  const shownObjects=[...new Set(code.recordSets.map(set=>set.parent?.key??'').filter(key=>key.startsWith(SHOWN_ROWS))

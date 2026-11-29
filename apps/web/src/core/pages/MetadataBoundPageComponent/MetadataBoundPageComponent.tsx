@@ -2,7 +2,7 @@ import {declarativeSource,modernizeReferences} from '../../../../../server/src/e
 import {beginOptimisticNumberChange} from '../PageRuntime/optimisticPageNumbers';
 import {runSerializedPageAction,planReadWriteObjects} from '../PageRuntime/pageActionCoordinator';
 import {runSequenceFlow} from '../PageRuntime/formulaFlowSequence';
-import {runFormulaText} from '../PageCompiler/formulaText';
+import {runFormulaText,preloadFormulaCompiler,formulaCompilerLoaded} from '../PageCompiler/formulaText';
 import {shouldInvalidatePageComponent,pageComponentReadObjectNames,applyCompleteRecordMutation,type PageMutationDetail} from '../PageRuntime/pageMutationScope';
 import {isActionPlan,isScreenAction,PartialActionError} from '../../../../../server/src/expression-engine/ActionFormulas.js';
 import {previewPrintTemplate,openFormulaScreen,closeFormulaScreen} from '../PageRuntime/screenFormula';
@@ -66,6 +66,10 @@ export default function MetadataBoundPageComponent({
 }) {
   // @ThisTenant.Company.Name / .Logo formulas: load the signed-in tenant's brand once.
   useEffect(()=>{void ensureTenantBrand();},[]);
+  // Not published page code (a record page): it converts its formulas here, so the converter
+  // is loaded when it opens and the component draws again once it is there.
+  const [,converterReady]=useState(formulaCompilerLoaded);
+  useEffect(()=>{if(!formulaCompilerLoaded())void preloadFormulaCompiler().then(()=>converterReady(true));},[]);
   const properties = resolveMetadataProperties({...component.properties,objectApiName:component.properties.objectApiName||defaultObjectApiName},objects,availableFlows);
   const objectApiName = String(properties.objectApiName || defaultObjectApiName || '');
   const mentionRootObjectApiName = defaultObjectApiName || objectApiName;

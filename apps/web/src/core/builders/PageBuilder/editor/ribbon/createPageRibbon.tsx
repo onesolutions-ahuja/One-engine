@@ -364,6 +364,8 @@ export function createPageRibbon(
   </div>);
   /** Page type, default layout, start page and versions (left rail > Page settings). */
   const pageSettingsPanel = (<div className="page-settings-ribbon">
+            <label className="page-settings-ribbon-field"><span>API name</span>
+              <input className="form-control" aria-label="Selected page API name" value={page.apiName} readOnly title="Fixed: formulas, CSV and links use it"/></label>
             <label className="page-settings-ribbon-field"><span>Page type</span>
               <select aria-label="Page type" value={page.pageType}
                 disabled={page.pageType!=='App Page'&&page.pageType!=='In-Screen Page'}

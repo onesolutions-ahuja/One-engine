@@ -72,7 +72,7 @@ export default function PageDetailsDialog({page,apps,profiles,recordTypes,disabl
   else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
  };
  const [label,setLabel]=useState(page.label);
- const [apiName,setApiName]=useState(page.apiName);
+ const [apiName]=useState(page.apiName);
  const apiNameValid=apiName===page.apiName||/^[a-z][a-z0-9_]{0,127}$/.test(apiName);
  const existing=resolvePageActivationApp(apps,page)??'';
  // App Studio: an App page belongs to the app it is built in (shown, never re-assigned by hand).
@@ -240,10 +240,8 @@ export default function PageDetailsDialog({page,apps,profiles,recordTypes,disabl
          maxLength={128} onChange={e=>setLabel(e.target.value)} autoFocus/>
        </label>
        <label className="form-label">API Name
-        <input className="form-control" aria-label="Page API name" value={apiName}
-          maxLength={128} onChange={e=>setApiName(e.target.value.toLowerCase())}/>
-        <small><LockKeyhole size={12}/> Lowercase only. Changing an existing identifier runs a tenant-scoped reference check; referenced pages cannot be renamed until dependencies are resolved.</small>
-        {!apiNameValid&&<small role="alert">Use lowercase letters, numbers and underscores, starting with a letter.</small>}
+        <input className="form-control" aria-label="Page API name" value={apiName} readOnly/>
+        <small><LockKeyhole size={12}/> Fixed once the page is made (formulas, CSV and links use it). Only the Page Name can change.</small>
        </label>
       </section>
       <section className="page-details-section" aria-label="Page Behaviour">

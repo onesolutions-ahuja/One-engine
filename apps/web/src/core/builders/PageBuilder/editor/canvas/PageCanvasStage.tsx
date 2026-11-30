@@ -9,13 +9,12 @@ import { standaloneTemplateCanvasStyle } from '../../standaloneTemplateCanvasSty
 import BuilderTemplatePreviewLayout from '../../../TemplatePreview/BuilderTemplatePreviewLayout';
 import { formatRecordValue } from '../../../../records/RecordWorkspace/recordCsvUtils';
 import { appRoutePath, type AppRoute } from '../../../../workspace/Navigation/appRouting';
-import { Grid2X2, Move, Plus } from 'lucide-react';
+import { FileCog, FileText, Grid2X2, Maximize, Minus, Move, MoveHorizontal, Plus, Puzzle } from 'lucide-react';
 import { childrenOf } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
 import PreviewDeviceFrame from '../../PreviewDeviceFrame';
-import MultiPageBar from './MultiPageBar';
 import { convertLayersToMultiPage, layeredComponents, looseMultiPageTabs, repairLooseMultiPageTabs } from '../../multiPageBuilder';
 import { componentInstanceNames } from '../../../../../../../server/src/system-support/page-component-names';
-import AppPageBar from './AppPageBar';
+import PageStructurePanel from '../structure/PageStructurePanel';
 
 import type { createPageRibbon } from '../ribbon/createPageRibbon';
 import type { usePageEditorState } from '../usePageEditorState';
@@ -56,13 +55,24 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     marqueeOverlayRef, selected, openAddBlocks, canvasGuideXRef, canvasGuideYRef, targetObject,
     previewRecordId, previewRecord, setPreviewRecordId, previewRecords, fields, previewFieldValue,
     stringList, template, openBuilderTabs, setOpenBuilderTabs, selectedId, applyPage, editorLayoutLoaded,
-    appVersionsOpen, setAppVersionsOpen,
+    appVersionsOpen, setAppVersionsOpen, selectionIds, ribbonTab, setFitCanvas, setFitFullPage, setCanvasZoom,
   } = editorState;
+  // Left panel: Page structure (pages + components), Insert (blocks) or Page settings.
+  const [leftPanel, setLeftPanel] = useState<'pages' | 'insert' | 'settings'>('pages');
+  // Right panel: Design / Data / Visibility show parts of the same Design editor; Actions is its own tab.
+  const [rightView, setRightView] = useState<'Design' | 'Data' | 'Visibility'>('Design');
+  const showComponentPanel = () => {
+    if (ribbonTab !== 'Component Design 2' && ribbonTab !== 'Component Action') setRibbonTab('Component Design 2');
+  };
   const { handleDrop } = placement;
   // Restoring a page marked for deletion only changes the app draft store: redraw the page bar.
   const [, setRestoredTick] = useState(0);
   const { page, apps, objects, pages, reports, libraryComponents, flows, onLaunchFlow } = props;
   const { LightningAppRuntime } = components;
+  // The app whose pages Page structure lists (as the old page bar under the canvas did).
+  const structureApp = onSwitchPage && ['App Page', 'Home Page', 'In-Screen Page'].includes(page.pageType)
+    ? apps.find(item => item.apiName === builderAppApiName) ?? apps.find(item => item.navigationPageApiNames?.includes(page.apiName))
+    : undefined;
   const {
     startCanvasMarquee, moveCanvasMarquee, endCanvasMarquee, moveCanvasGroupGesture,
     endCanvasGroupGesture, startCanvasGroupGesture,
@@ -124,17 +134,51 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
   }, [fitCanvas, fitFullPage, page.layoutMode, page.canvasWidth, page.canvasHeight]);
 
   return <>
-{designInPanel && <aside className="page-builder-design-dock" aria-label="Page Builder panel">
-          {/* Insert / Design / Actions / Page settings: an icon rail down the left of the panel. */}
-          <div className="page-builder-design-dock-rail">{ribbonNavigation}</div>
-          <div className="page-builder-design-dock-main">
-            <div className="page-builder-design-dock-header">
-              {ribbonComponentSelector}
-            </div>
-            {/* Reuse the shared ribbon editor and SQL-backed Design 2 slot matrix in the left dock. */}
-            <section className="office-builder-ribbon page-builder-design-dock-ribbon" aria-label="Page Builder panel controls">
-              {renderRibbonPanel()}
-            </section>
+{designInPanel && <aside className="page-builder-left-dock" aria-label="Pages and blocks">
+          <nav className="page-builder-left-rail" role="tablist" aria-label="Left panel">
+            {([['pages','Pages',FileText],['insert','Insert',Puzzle],['settings','Page settings',FileCog]] as const).map(([key,label,Icon])=>
+              <button key={key} type="button" role="tab" aria-selected={leftPanel===key}
+                className={leftPanel===key?'active':''} title={label}
+                onClick={()=>setLeftPanel(key)}><Icon size={19} aria-hidden="true"/><span>{label}</span></button>)}
+          </nav>
+          <div className="page-builder-left-content">
+            {leftPanel==='pages'&&<PageStructurePanel app={structureApp} pages={pages} page={page}
+              components={page.components} libraryComponents={libraryComponents}
+              selectedId={selectedId} selectionIds={selectionIds} openTabs={openBuilderTabs}
+              onPickPage={structureApp ? onSwitchPage : undefined}
+              onRenamePage={structureApp ? (apiName, label) => {
+                // The page name lives on the page itself (like Page Properties), not in the layout draft:
+                // saved now, as the old page bar did. Unsaved layout edits stay.
+                const saved = pages.find(item => item.apiName === apiName)?.label ?? (apiName === page.apiName ? page.label : undefined);
+                void props.onUpdatePageDetails(apiName, label, undefined, saved);
+              } : undefined}
+              onDeletePage={structureApp ? onDeletePage : undefined} onAddPage={structureApp ? onAddPage : undefined}
+              deletingPages={props.appModeId ? pendingAppPageDeletes(props.appModeId) : undefined}
+              onRestorePage={apiName => {
+                if (!props.appModeId) return;
+                restoreAppPage(props.appModeId, apiName);
+                setRestoredTick(tick => tick + 1);
+              }}
+              onSelect={(id, mode) => { ribbon.selectComponent(id, mode); showComponentPanel(); }}
+              onRenameComponent={ribbon.renameComponent}
+              onDeleteSelected={ribbon.removeSelected}
+              deleteDisabled={!selected || ribbon.deleteBlockedByLock}
+              onOpenTab={(multiPageId, tabId) => {
+                setOpenBuilderTabs(old => ({ ...old, [multiPageId]: tabId }));
+                setGroupEditId(''); setSelectionIds([tabId]); setSelectedRegion(null); setSelectedId(tabId);
+                showComponentPanel();
+              }}
+              onAddTab={multiPageId => addMultiPageTab(multiPageId)}
+              onRenameTab={(tabId, name) => renameTab(tabId, name)}
+              onDeleteTab={tabId => deleteTab(tabId)} />}
+            {/* Insert and Page settings keep their dock styling (same tiles and fields as before). */}
+            {leftPanel!=='pages'&&<div className="page-builder-design-dock page-builder-left-host">
+              <section className="office-builder-ribbon page-builder-design-dock-ribbon" aria-label={leftPanel==='insert'?'Insert':'Page settings'}>
+                <div className="office-ribbon-content page-builder-left-tab-content">
+                  {leftPanel==='insert'?ribbon.insertRibbon:ribbon.pageSettingsPanel}
+                </div>
+              </section>
+            </div>}
           </div>
         </aside>}
         <div className="page-preview-area" ref={pagePreviewAreaRef}>
@@ -259,7 +303,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                     onPointerCancel={event=>endCanvasGroupGesture(event,true)}
                     onClick={event=>event.stopPropagation()}/>)}
                 </div>}
-                {!page.components.length && <div className="free-canvas-empty builder-empty-start"><strong>Your page is ready to design</strong><span>Choose a block or drag one from the library.</span><button type="button" className="btn btn-brand" onClick={() => openAddBlocks()}><Plus size={15}/> Add a block</button></div>}
+                {!page.components.length && <div className="free-canvas-empty builder-empty-start"><strong>Your page is ready to design</strong><span>Choose a block or drag one from the library.</span><button type="button" className="btn btn-brand" onClick={() => { openAddBlocks(); setLeftPanel('insert'); }}><Plus size={15}/> Add a block</button></div>}
                 {!previewMode && <><div ref={canvasGuideXRef} className="canvas-magnet-guide canvas-magnet-guide-x" aria-hidden="true" />
                   <div ref={canvasGuideYRef} className="canvas-magnet-guide canvas-magnet-guide-y" aria-hidden="true" /></>}
               </div> : <>
@@ -290,35 +334,50 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
               </>}
             </div>)}
           </div>
-          <div className="page-builder-bottom-bars">
-            {designBars && <MultiPageBar components={page.components} selectedId={selectedId} remembered={openBuilderTabs}
-              layouts={ribbon.layoutTabs}
-              onOpen={(multiPageId, tabId) => {
-                setOpenBuilderTabs(old => ({ ...old, [multiPageId]: tabId }));
-                setGroupEditId(''); setSelectionIds([tabId]); setSelectedRegion(null); setSelectedId(tabId);
-              }}
-              onAdd={multiPageId => addMultiPageTab(multiPageId)}
-              onRename={(tabId, name) => renameTab(tabId, name)}
-              onDelete={tabId => deleteTab(tabId)} />}
-            {onSwitchPage && ['App Page', 'Home Page', 'In-Screen Page'].includes(page.pageType) && (() => {
-              const app = apps.find(item => item.apiName === builderAppApiName)
-                ?? apps.find(item => item.navigationPageApiNames?.includes(page.apiName));
-              return app ? <AppPageBar app={app} pages={pages} current={page.apiName} onPick={onSwitchPage} onAdd={onAddPage}
-                onRename={label => {
-                  // The page name lives on the page itself (like Page Properties), not in the layout draft:
-                  // save it now so the bar and the app show the new name. Unsaved layout edits stay.
-                  const saved = pages.find(item => item.apiName === page.apiName)?.label ?? page.label;
-                  void props.onUpdatePageDetails(page.apiName, label, undefined, saved);
-                }} onDelete={onDeletePage}
-                deleting={pendingAppPageDeletes(props.appModeId)}
-                onRestore={apiName => {
-                  if (!props.appModeId) return;
-                  restoreAppPage(props.appModeId, apiName);
-                  setRestoredTick(tick => tick + 1);
-                }} /> : null;
-            })()}
-          </div>
+          {designBars && page.layoutMode === 'free-canvas' && <div className="page-builder-zoom-bar" role="group" aria-label="Zoom">
+            <button type="button" aria-label="Zoom out" title="Zoom out"
+              onClick={() => { const now = fitCanvas ? Math.round(fitScale * 100) : canvasZoom; setFitCanvas(false); setCanvasZoom(Math.max(20, now - 10)); }}><Minus size={15} /></button>
+            <span className="page-builder-zoom-value">{fitCanvas ? Math.round(fitScale * 100) : canvasZoom}%</span>
+            <button type="button" aria-label="Zoom in" title="Zoom in"
+              onClick={() => { const now = fitCanvas ? Math.round(fitScale * 100) : canvasZoom; setFitCanvas(false); setCanvasZoom(Math.min(200, now + 10)); }}><Plus size={15} /></button>
+            <i className="page-builder-zoom-sep" />
+            <button type="button" aria-pressed={fitCanvas && fitFullPage} onClick={() => { setFitCanvas(true); setFitFullPage(true); }}><Maximize size={14} />Fit to screen</button>
+            <button type="button" aria-pressed={fitCanvas && !fitFullPage} onClick={() => { setFitCanvas(true); setFitFullPage(false); }}><MoveHorizontal size={14} />Fit width</button>
+          </div>}
         </div>
+        {designInPanel && <aside className="page-builder-design-dock page-builder-right-dock" aria-label="Properties">
+          {(() => {
+            const name = selected ? componentInstanceNames(page.components).get(selected.id) ?? selected.label : '';
+            const type = selected ? (selected.type.startsWith('Custom:')
+              ? libraryComponents.find(item => item.apiName === selected.type.slice(7))?.label ?? selected.type.slice(7).replace(/^smart_/, '').replace(/_/g, ' ')
+              : selected.type) : '';
+            const isActions = ribbonTab === 'Component Action';
+            const onComponent = ribbonTab === 'Component Design 2' || isActions;
+            const view = isActions ? 'Actions' : rightView;
+            return <>
+              <div className="page-builder-right-head">
+                {selected ? <><strong title={name}>{name}{selectionIds.length > 1 ? ' +' + (selectionIds.length - 1) : ''}</strong><small>{type}</small></>
+                  : <><strong>{page.label}</strong><small>Select a component to edit it</small></>}
+              </div>
+              <div className="page-builder-right-tabs" role="tablist" aria-label="Property groups">
+                {(['Design', 'Data', 'Actions', 'Visibility'] as const).map(tab =>
+                  <button key={tab} type="button" role="tab" aria-selected={selected ? view === tab : false}
+                    disabled={!selected}
+                    onClick={() => {
+                      if (tab === 'Actions') setRibbonTab('Component Action');
+                      else { setRightView(tab); if (ribbonTab !== 'Component Design 2') setRibbonTab('Component Design 2'); }
+                    }}>{tab}</button>)}
+              </div>
+              <div className="page-builder-design-dock-main" data-property-view={selected && onComponent ? view : 'None'}>
+                {selected && onComponent
+                  ? <section className="office-builder-ribbon page-builder-design-dock-ribbon" aria-label="Page Builder panel controls">
+                      {renderRibbonPanel()}
+                    </section>
+                  : <div className="page-builder-right-empty">Click a component on the canvas or in Page structure to see its properties.</div>}
+              </div>
+            </>;
+          })()}
+        </aside>}
     {appVersionsOpen && props.appModeId && <div className="modal-backdrop" role="presentation"
       onMouseDown={event => { if (event.target === event.currentTarget) setAppVersionsOpen(false); }}>
       <div className="modal app-versions-dialog" role="dialog" aria-modal="true" aria-labelledby="app-versions-dialog-title">

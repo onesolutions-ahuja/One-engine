@@ -345,7 +345,7 @@ export function usePageComponentActions(
     }
     // MultiPage tabs are added, renamed and deleted only from the MultiPage bar under the canvas.
     if (deleteTargets.some(item => isMultiPageTab(page.components, item.id))) {
-      onNotify('Tabs are deleted from the MultiPage bar under the canvas (the × on the tab). Nothing was removed.');
+      onNotify('Tabs are deleted from Page structure on the left (the bin on the tab). Nothing was removed.');
       return;
     }
     // Deleting a container, tab or MultiPage deletes what is inside it too (left behind, a tab's

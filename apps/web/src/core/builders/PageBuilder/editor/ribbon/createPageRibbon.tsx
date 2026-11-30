@@ -144,10 +144,10 @@ export function createPageRibbon(
       </div>;
       case 'preview':return <button type="button" className="office-ribbon-icon-button"
         aria-label="Preview page" title="Preview page" disabled={previewMode}
-        onClick={enterInteractivePreview}><Eye size={17}/></button>;
+        onClick={enterInteractivePreview}><Eye size={17}/><span className="office-ribbon-quick-text">Preview</span></button>;
       case 'exitPreview':return <button type="button" className="office-ribbon-icon-button"
         aria-label="Exit preview" title="Exit preview" disabled={!previewMode}
-        onClick={exitInteractivePreview}><EyeOff size={17}/></button>;
+        onClick={exitInteractivePreview}><EyeOff size={17}/><span className="office-ribbon-quick-text">Exit preview</span></button>;
       case 'resetIcon':return <button type="button" aria-label="Reset component" title="Reset component"
         disabled={!selectedBuilderComponent||!selected} onClick={()=>{
           if(!selected||!ribbonCatalog||!isBuilderApi(selected.type.slice(7),ribbonCatalog.components))return;
@@ -175,12 +175,12 @@ export function createPageRibbon(
       case 'save':return <button className={'office-ribbon-icon-button'+(undoStack.length?' has-unsaved-changes':'')}
         aria-label={undoStack.length?'Save (unsaved changes)':'Save'}
         title={(props.appModeId?'Save all changed pages of the app':'Save page')+(undoStack.length?': you have unsaved changes':'')}
-        disabled={saving} onClick={()=>void saveCurrent()}><Save size={17}/></button>;
+        disabled={saving} onClick={()=>void saveCurrent()}><Save size={17}/><span className="office-ribbon-quick-text">Save</span></button>;
       // App, popup and home pages are published with their whole app (App Studio), never one by one.
       case 'activate':return (page.status==='Active'||['App Page','In-Screen Page','Home Page'].includes(page.pageType))&&!props.appModeId?null:<button className="office-ribbon-icon-button"
         aria-label={props.appModeId?'Publish app':'Activate'} title={props.appModeId?'Publish all changed pages of the app':'Activate page'}
         disabled={saving||switchingLayout}
-        onClick={()=>void publishCurrentLayout()}><Check size={17}/></button>;
+        onClick={()=>void publishCurrentLayout()}><Check size={17}/><span className="office-ribbon-quick-text">{props.appModeId?'Publish':'Activate'}</span></button>;
       default:return null;
     }
   };
@@ -230,7 +230,9 @@ export function createPageRibbon(
         {width:page.canvasWidth,height:page.canvasHeight})});
     }
   };
-  const quickAccessOrder=['save','activate','preview','exitPreview','resetIcon','undo','redo','cut','copy','paste','delete'] as const;
+  // Top bar: Undo/Redo, Preview, Save, Publish. Cut/Copy/Paste keep their keyboard shortcuts; Delete is the bin
+  // on the selected row of Page structure (and the Delete key).
+  const quickAccessOrder=['undo','redo','preview','exitPreview','save','activate'] as const;
   const journeyTabs: Array<typeof ribbonTab> = // Advanced and View controls live in Actions and Design.
   ['Add Block','Component Design 2','Component Action','Page Settings'];
   const ribbonTabsVisible: Array<typeof ribbonTab> = [...journeyTabs];
@@ -329,6 +331,27 @@ export function createPageRibbon(
             items={paletteComponents}
             onInsert={addPaletteComponent}
             renderIcon={renderPaletteIcon}/>);
+  /** Select a component (component picker and Page structure): selects it and scrolls it into view. */
+  const selectComponent=(id:string,mode:Parameters<typeof selectCanvasIds>[3])=>{
+    const next=selectCanvasIds(page.components,selectionIds,id,mode,selectedId);
+    setGroupEditId(mode==='member'?id:'');
+    setSelectionIds(next);
+    setSelectedId(next.includes(id)?id:(next[0]??''));
+    setSelectedRegion(null);setPageSettingsOpen(false);
+    if(next.includes(id))window.requestAnimationFrame(()=>{
+      const nodes=pagePreviewAreaRef.current?.querySelectorAll<HTMLElement>('[data-component-id]');
+      Array.from(nodes??[]).find(node=>node.dataset.componentId===id)
+        ?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});
+    });
+  };
+  const renameComponent=(id:string,name:string)=>{
+    const component=page.components.find(item=>item.id===id);
+    if(!component)return;
+    const proposed=name.trim();
+    const error=validateInstanceName(id,proposed);
+    if(error){onNotify(error);return;}
+    updateComponent(id,{properties:{...component.properties,navigatorName:proposed}});
+  };
   const ribbonComponentSelector = (!previewMode && <div className="office-builder-ribbon page-builder-global-selector" aria-label="Selected page component">
     <PageComponentNavigator components={page.components} libraryComponents={libraryComponents}
               pageKey={page.apiName+':'+(page.layoutVariant??'Desktop')}
@@ -336,69 +359,11 @@ export function createPageRibbon(
               scope={multiPageNavigatorScope(page.components,selectedId,openBuilderTabs)}
               onSelectMany={ids=>{setGroupEditId('');setSelectionIds(ids);setSelectedId(ids[0]??'');setSelectedRegion(null);setPageSettingsOpen(false);
                 onNotify(ids.length+' selected. Press Delete to remove them (Undo brings them back).');}}
-              onSelect={(id,mode)=>{
-                const next=selectCanvasIds(page.components,selectionIds,id,mode,selectedId);
-                setGroupEditId(mode==='member'?id:'');
-                setSelectionIds(next);
-                setSelectedId(next.includes(id)?id:(next[0]??''));
-                setSelectedRegion(null);setPageSettingsOpen(false);
-                if(next.includes(id))window.requestAnimationFrame(()=>{
-                  const nodes=pagePreviewAreaRef.current?.querySelectorAll<HTMLElement>('[data-component-id]');
-                  Array.from(nodes??[]).find(node=>node.dataset.componentId===id)
-                    ?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'});
-                });
-              }}
-              onRename={(id,name)=>{
-                const component=page.components.find(item=>item.id===id);
-                if(!component)return;
-                const proposed=name.trim();
-                const error=validateInstanceName(id,proposed);
-                if(error){onNotify(error);return;}
-                updateComponent(id,{properties:{...component.properties,navigatorName:proposed}});
-              }}/>
+              onSelect={selectComponent}
+              onRename={renameComponent}/>
   </div>);
-  const designInPanel = !previewMode;
-  const ribbonNavigation = (<nav className="office-ribbon-tabs" role="tablist" aria-label="Page Builder tabs">
-              {ribbonTabsVisible.map((tab,index) => {
-                const Icon = {
-                  'Add Block': Puzzle,
-                  'Component Data': Database,
-                  'Component Content': Type,
-                  'Component Design 2': SlidersHorizontal,
-
-                  Arrange: Layers3, Advanced: SlidersHorizontal,
-                  'Component Style': Type,
-                  'Component Responsive': Smartphone,
-                  'Component Layout': Layers3,
-                  'Component Action': Workflow,
-                  Preview: Eye, Filters: Filter, Source: Database, 'Page Settings': FileCog
-                }[tab];
-                const label = {
-                  'Add Block': 'Insert',
-                  'Component Data': 'Data',
-                  'Component Content': 'Content',
-                  'Component Design 2': 'Design',
-
-                  Arrange: 'Arrange', Advanced: 'Advanced',
-                  'Component Style': 'Format',
-                  'Component Responsive': 'Responsive',
-                  'Component Layout': 'Layout',
-                  'Component Action': 'Actions',
-                  Preview: 'View', Filters: 'Filters', Source: 'Source', 'Page Settings': 'Page settings'
-                }[tab];
-                return <button key={tab} id={`page-builder-tab-${index}`} type="button"
-                  role="tab" tabIndex={ribbonTab===tab?0:-1} aria-selected={ribbonTab === tab}
-                  aria-controls="page-builder-tab-content"
-                  className={ribbonTab===tab?'active':''} disabled={!selected && (tab.startsWith('Component ') && tab!=='Component Layout')} title={!selected && (tab.startsWith('Component ') && tab!=='Component Layout' )?'Select a component to edit its settings':label} onClick={() => selectRibbonTab(tab)}>
-                  <Icon size={16} aria-hidden="true"/><span>{label}</span>
-                </button>;
-              })}
-            </nav>);
-  const renderRibbonPanel = () => (<div id="page-builder-tab-content" ref={ribbonStripRef}
-          className="office-ribbon-content" role="tabpanel" aria-hidden={previewMode} aria-label={ribbonTab}
-          aria-labelledby={`page-builder-tab-${Math.max(0,ribbonTabsVisible.indexOf(ribbonTab))}`}>
-          {ribbonTab==='Add Block' && insertRibbon}
-          {ribbonTab==='Page Settings' && <div className="page-settings-ribbon">
+  /** Page type, default layout, start page and versions (left rail > Page settings). */
+  const pageSettingsPanel = (<div className="page-settings-ribbon">
             <label className="page-settings-ribbon-field"><span>Page type</span>
               <select aria-label="Page type" value={page.pageType}
                 disabled={page.pageType!=='App Page'&&page.pageType!=='In-Screen Page'}
@@ -440,7 +405,49 @@ export function createPageRibbon(
                   App versions…</button>
               </>;
             })()}
-          </div>}
+          </div>);
+  const designInPanel = !previewMode;
+  const ribbonNavigation = (<nav className="office-ribbon-tabs" role="tablist" aria-label="Page Builder tabs">
+              {ribbonTabsVisible.map((tab,index) => {
+                const Icon = {
+                  'Add Block': Puzzle,
+                  'Component Data': Database,
+                  'Component Content': Type,
+                  'Component Design 2': SlidersHorizontal,
+
+                  Arrange: Layers3, Advanced: SlidersHorizontal,
+                  'Component Style': Type,
+                  'Component Responsive': Smartphone,
+                  'Component Layout': Layers3,
+                  'Component Action': Workflow,
+                  Preview: Eye, Filters: Filter, Source: Database, 'Page Settings': FileCog
+                }[tab];
+                const label = {
+                  'Add Block': 'Insert',
+                  'Component Data': 'Data',
+                  'Component Content': 'Content',
+                  'Component Design 2': 'Design',
+
+                  Arrange: 'Arrange', Advanced: 'Advanced',
+                  'Component Style': 'Format',
+                  'Component Responsive': 'Responsive',
+                  'Component Layout': 'Layout',
+                  'Component Action': 'Actions',
+                  Preview: 'View', Filters: 'Filters', Source: 'Source', 'Page Settings': 'Page settings'
+                }[tab];
+                return <button key={tab} id={`page-builder-tab-${index}`} type="button"
+                  role="tab" tabIndex={ribbonTab===tab?0:-1} aria-selected={ribbonTab === tab}
+                  aria-controls="page-builder-tab-content"
+                  className={ribbonTab===tab?'active':''} disabled={!selected && (tab.startsWith('Component ') && tab!=='Component Layout')} title={!selected && (tab.startsWith('Component ') && tab!=='Component Layout' )?'Select a component to edit its settings':label} onClick={() => selectRibbonTab(tab)}>
+                  <Icon size={16} aria-hidden="true"/><span>{label}</span>
+                </button>;
+              })}
+            </nav>);
+  const renderRibbonPanel = () => (<div id="page-builder-tab-content" ref={ribbonStripRef}
+          className="office-ribbon-content" role="tabpanel" aria-hidden={previewMode} aria-label={ribbonTab}
+          aria-labelledby={`page-builder-tab-${Math.max(0,ribbonTabsVisible.indexOf(ribbonTab))}`}>
+          {ribbonTab==='Add Block' && insertRibbon}
+          {ribbonTab==='Page Settings' && pageSettingsPanel}
           {page.pageType==='Print Template'&&page.layoutMode==='template'&&selected&&ribbonTab==='Component Layout'&&
             <label><input type="checkbox" checked={selected.properties.printBreakBefore===true} onChange={event=>
               updateComponent(selected.id,{properties:{...selected.properties,printBreakBefore:event.target.checked}})}/>Page break before component</label>}
@@ -608,5 +615,6 @@ export function createPageRibbon(
   return {
     selectedRelatedLists, componentRelatedListOptions, homeValue, quickAccessOrder, dataRibbon,
     designInPanel, ribbonComponentSelector, ribbonNavigation, renderRibbonPanel, layoutTabs,
+    insertRibbon, pageSettingsPanel, selectComponent, renameComponent, removeSelected, deleteTargets, deleteBlockedByLock,
   };
 }

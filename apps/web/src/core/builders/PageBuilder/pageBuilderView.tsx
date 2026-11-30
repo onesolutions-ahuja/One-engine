@@ -33,6 +33,7 @@ import './PageBuilderDesignDock.css';
 import './PageBuilderTopbarFormula.css';
 import './PageDetailsDialog.css';
 import './PageInventoryImportDialog.css';
+import './PageBuilderShell.css';
 
 import { createPageBuilder as createWorkspace } from './editor/PageBuilderWorkspace';
 import type { PageBuilderComponents } from './editor/PageBuilderTypes';

@@ -117,24 +117,28 @@ export class ConnectedAppService{
  }
  async exchange(input:unknown,context:LoginContext={}){
   const parsed=z.object({grant_type:z.literal('authorization_code'),client_id:uuid,client_secret:z.string().max(200).optional(),code:z.string().regex(/^[\w-]{43}$/),
-   resource:z.string().max(2000).optional(),redirect_uri:z.string().max(2000),code_verifier:z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/)}).strict().safeParse(input);
-  if(!parsed.success)throw Error('Invalid OAuth grant');const v=parsed.data,p=await this.client(v.client_id,v.client_secret);
+   resource:z.string().max(2000).optional(),redirect_uri:z.string().max(2000),code_verifier:z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/)}).passthrough().safeParse(input);
+  if(!parsed.success)throw Error('Invalid OAuth grant: bad fields '+parsed.error.issues.map(i=>i.path.join('.')).join(','));const v=parsed.data,p=await this.client(v.client_id,v.client_secret);
   const grant=await this.db.transaction(async c=>{
    const {rows}=await c.query<{consent_id:string;user_id:string;redirect_uri:string;challenge:string;mfa_verified:boolean;resource:string|null}>(`SELECT x.consent_id,g.user_id,x.redirect_uri,x.challenge,x.mfa_verified,g.resource FROM md_oauth_codes x JOIN md_oauth_consents g ON g.tenant_id=x.tenant_id AND g.id=x.consent_id
     JOIN md_oauth_client_users a ON a.tenant_id=g.tenant_id AND a.client_id=g.client_id AND a.user_id=g.user_id
     WHERE x.code_hash=$1 AND x.tenant_id=$2 AND g.client_id=$3 AND x.consumed_at IS NULL AND x.expires_at>now() AND g.revoked_at IS NULL FOR UPDATE OF x`,[hash(v.code),p.tenant_id,p.id]);
-   const g=rows[0];if(!g||(g.resource??undefined)!==v.resource||g.redirect_uri!==v.redirect_uri||createHash('sha256').update(v.code_verifier).digest('base64url')!==g.challenge)throw Error('Invalid OAuth grant');
+   const g=rows[0];
+   if(!g)throw Error('Invalid OAuth grant: code unknown, used or expired');
+   if(v.resource!==undefined&&(g.resource??undefined)!==v.resource)throw Error('Invalid OAuth grant: resource differs');
+   if(g.redirect_uri!==v.redirect_uri)throw Error('Invalid OAuth grant: redirect_uri differs');
+   if(createHash('sha256').update(v.code_verifier).digest('base64url')!==g.challenge)throw Error('Invalid OAuth grant: PKCE verifier');
    await c.query('UPDATE md_oauth_codes SET consumed_at=now() WHERE code_hash=$1',[hash(v.code)]);return g;
   });await this.rbac.require(p.tenant_id,grant.user_id,'API','execute');
   const session=grant.mfa_verified?await this.auth.issueMfaSession(p.tenant_id,grant.user_id,context):await this.auth.issuePasswordSession(p.tenant_id,grant.user_id,context);
   return this.bind(p.tenant_id,grant.consent_id,session);
  }
  async refresh(input:unknown,context:LoginContext={}){
-  const parsed=z.object({grant_type:z.literal('refresh_token'),client_id:uuid,client_secret:z.string().max(200).optional(),refresh_token:z.string().regex(/^[\w-]{43}$/),resource:z.string().max(2000).optional()}).strict().safeParse(input);
+  const parsed=z.object({grant_type:z.literal('refresh_token'),client_id:uuid,client_secret:z.string().max(200).optional(),refresh_token:z.string().regex(/^[\w-]{43}$/),resource:z.string().max(2000).optional()}).passthrough().safeParse(input);
   if(!parsed.success)throw Error('Invalid OAuth grant');const v=parsed.data,p=await this.client(v.client_id,v.client_secret);
   const {rows}=await this.db.query<{consent_id:string;revoked_at:Date|null;resource:string|null}>(`SELECT b.consent_id,s.revoked_at,c.resource FROM md_oauth_tokens b JOIN md_oauth_consents c ON c.tenant_id=b.tenant_id AND c.id=b.consent_id
    JOIN md_refresh_sessions s ON s.token_hash=b.token_hash WHERE b.token_hash=$1 AND b.kind='refresh' AND b.tenant_id=$2 AND c.client_id=$3 AND c.revoked_at IS NULL`,[hash(v.refresh_token),p.tenant_id,p.id]);
-  const g=rows[0];if(!g||(g.resource??undefined)!==v.resource)throw Error('Invalid OAuth grant');
+  const g=rows[0];if(!g||(v.resource!==undefined&&(g.resource??undefined)!==v.resource))throw Error('Invalid OAuth grant');
   if(g.revoked_at){await this.revokeConsent(p.tenant_id,g.consent_id);throw Error('Invalid OAuth grant: refresh replay');}
   let session;
   try{session=await this.auth.refresh(v.refresh_token,{...context,oauthClientId:p.id});}

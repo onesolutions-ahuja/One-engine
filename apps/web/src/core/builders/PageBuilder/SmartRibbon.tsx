@@ -1,4 +1,4 @@
-import {useState,useRef,useEffect,useLayoutEffect,type ChangeEvent,type CSSProperties,type ReactNode,type ComponentType} from 'react';
+import {useState,useRef,useEffect,useLayoutEffect,type ChangeEvent,type CSSProperties,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {AlignLeft,AlignCenter,AlignRight,Bold,WrapText,ArrowLeftRight,ArrowUpDown,ImagePlus,SlidersHorizontal,Eye,EyeOff,ChevronDown,Plus,X,
   PaintBucket,SquareDashed,Copy,Shapes,PanelTop,Baseline,ALargeSmall,MoveHorizontal,MoveVertical,Scan,Columns2,Image as ImageIcon,Crop,LayoutGrid,Hash,Star} from 'lucide-react';
@@ -961,26 +961,26 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
  // Button N icon / shows (were in Others) belong to the Button part.
  const buttonExtras=(n:number)=>design2AreaExtraProperties.filter(property=>
    property.id==='customButton'+n+'Icon'||property.id==='customButton'+n+'Display');
- const placeholderCell=(label:string,key:string,Icon?:ComponentType<{size?:number}>)=><div className="smart-compact-cell is-unused" key={key}>
-   <span className="smart-compact-label">{Icon&&<span className="smart-compact-icon" aria-hidden="true"><Icon size={15}/></span>}{label}</span>
+ const placeholderCell=(label:string,key:string,icon?:ReactNode)=><div className="smart-compact-cell is-unused" key={key}>
+   <span className="smart-compact-label">{icon&&<span className="smart-compact-icon" aria-hidden="true">{icon}</span>}{label}</span>
    <span className="smart-compact-empty" aria-hidden="true">—</span></div>;
  // Short label + icon per slot, as in the approved panel (same controls underneath).
- type Glyph=ComponentType<{size?:number}>;
- const slotLook:Record<string,[string,Glyph]>={
-   fill:['Fill',PaintBucket],border:['Border',SquareDashed],radius:['Radius',()=><RibbonCornerRadiusIcon/>],
-   shadow:['Shadow',Copy],shape:['Shape',Shapes],shapeFill:['Shape fill',PaintBucket],orientation:['Placement',PanelTop],
-   text:['Colour',Baseline],size:['Size',ALargeSmall],alignment:['Align',AlignLeft],bold:['Bold',Bold],wrap:['Wrap',WrapText],
-   width:['Width',MoveHorizontal],height:['Height',MoveVertical],placement:['Place',ImageIcon],imageFill:['Fit',Crop]
+ // Icons are ready-made elements (15px), so any icon component type fits.
+ const slotLook:Record<string,[string,ReactNode]>={
+   fill:['Fill',<PaintBucket size={15}/>],border:['Border',<SquareDashed size={15}/>],radius:['Radius',<RibbonCornerRadiusIcon/>],
+   shadow:['Shadow',<Copy size={15}/>],shape:['Shape',<Shapes size={15}/>],shapeFill:['Shape fill',<PaintBucket size={15}/>],orientation:['Placement',<PanelTop size={15}/>],
+   text:['Colour',<Baseline size={15}/>],size:['Size',<ALargeSmall size={15}/>],alignment:['Align',<AlignLeft size={15}/>],bold:['Bold',<Bold size={15}/>],wrap:['Wrap',<WrapText size={15}/>],
+   width:['Width',<MoveHorizontal size={15}/>],height:['Height',<MoveVertical size={15}/>],placement:['Place',<ImageIcon size={15}/>],imageFill:['Fit',<Crop size={15}/>]
  };
- const compactCell=(property:BuilderRibbonProperty,label?:string,Icon?:Glyph)=>{
+ const compactCell=(property:BuilderRibbonProperty,label?:string,icon?:ReactNode)=>{
    const look=tab==='Design2'&&!label?slotLook[slotOf(property)]:undefined;
    const shown=label??look?.[0]??property.label;
-   const Mark=Icon??look?.[1];
+   const mark=icon??look?.[1];
    return <div className="smart-compact-cell"
      key={property.id+':'+(property.designRow??'')+':'+(property.designOrder??'')}
      data-others-property={property.id} data-kind={property.kind}>
      <span className="smart-compact-label" title={property.label}>
-       {Mark&&<span className="smart-compact-icon" aria-hidden="true"><Mark size={15}/></span>}{shown}</span>{controls(property)}</div>;
+       {mark&&<span className="smart-compact-icon" aria-hidden="true">{mark}</span>}{shown}</span>{controls(property)}</div>;
  };
  const fixedSection=(title:string,body:ReactNode,key=title)=>{
    const open=!foldedSections[key];
@@ -1124,8 +1124,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
         </div>
         <div className="smart-compact-grid">
           {(()=>{const extras=activePart.base==='Button'?buttonExtras(activeNumber||1):[];
-            return extras.length?extras.map(property=>property.id.endsWith('Icon')?compactCell(property,'Icon',Star):compactCell(property,'Shows',Eye))
-              :[placeholderCell('Icon','icon',Star),placeholderCell('Shows','shows',Eye)];})()}
+            return extras.length?extras.map(property=>property.id.endsWith('Icon')?compactCell(property,'Icon',<Star size={15}/>):compactCell(property,'Shows',<Eye size={15}/>))
+              :[placeholderCell('Icon','icon',<Star size={15}/>),placeholderCell('Shows','shows',<Eye size={15}/>)];})()}
         </div>
       </>,'Part')}
       {fixedSection('Appearance',<div className="smart-compact-grid">
@@ -1174,7 +1174,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
         <div className="smart-compact-cell" data-others-property="padding"><span className="smart-compact-label">
           <span className="smart-compact-icon" aria-hidden="true"><Scan size={15}/></span>Padding</span>{design2PaddingEditor}</div>
         {(()=>{const gap=design2OtherProperties.find(property=>property.id==='gap');
-          return gap?compactCell(gap,'Gap',Columns2):placeholderCell('Gap','gap',Columns2);})()}
+          return gap?compactCell(gap,'Gap',<Columns2 size={15}/>):placeholderCell('Gap','gap',<Columns2 size={15}/>);})()}
       </div>)}
       {fixedSection('Image',<div className="smart-compact-grid">
         {partSlot('placement','imageFill').map(property=>compactCell(property))}

@@ -46,7 +46,8 @@ export function registerMcpRoutes(app:Express,s:McpServices,authorize:RequestHan
   const error=(code:number,message:string)=>res.json({jsonrpc:'2.0',id:b?.id??null,error:{code,message}});
   if(!b||Array.isArray(b)||b.jsonrpc!=='2.0'||typeof b.method!=='string'||(b.id!==undefined&&typeof b.id!=='string'&&typeof b.id!=='number')){error(-32600,'Invalid request');return;}
   if(b.id===undefined){
-   if(['notifications/initialized','notifications/cancelled'].includes(b.method))res.status(202).end();else res.status(400).end();return;
+   // Every notification is accepted (newer clients send more kinds); none needs an answer.
+   res.status(202).end();return;
   }
   const result=(value:unknown)=>res.json({jsonrpc:'2.0',id:b.id,result:value});
   if(b.method==='initialize'){

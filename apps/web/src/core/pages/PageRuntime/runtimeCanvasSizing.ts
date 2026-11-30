@@ -86,7 +86,9 @@ export function runtimeResponsiveComponentStyle(
     && p.x + p.width >= rightColumnStart - Math.max(64, w * .06);
   const extra = 'var(--md-runtime-canvas-extra, 0px)';
   if (rightSide) return { left: `calc(${p.x}px + ${extra})` };
-  if (coversPage || fillsLeft) return { width: `calc(${p.width}px + ${extra})` };
+  // --md-grow-x tells the component how much wider it got, so content with fixed-size items
+  // (card grid cards) can share the extra room instead of leaving an empty band.
+  if (coversPage || fillsLeft) return { width: `calc(${p.width}px + ${extra})`, '--md-grow-x': extra } as CSSProperties;
   return {};
 }
 
@@ -105,7 +107,7 @@ export function runtimeVerticalComponentStyle(
   const bottomGap = h - (p.y + p.height);
   const extra = 'var(--md-runtime-canvas-extra-y, 0px)';
   const tall = p.y <= h * .2 && p.height >= h * .5 && bottomGap <= h * .15;
-  if (tall) return { height: `calc(${p.height}px + ${extra})` };
+  if (tall) return { height: `calc(${p.height}px + ${extra})`, '--md-grow-y': extra } as CSSProperties;
   const bottomBar = p.y >= h * .55 && p.height <= h * .45 && bottomGap <= h * .12;
   if (bottomBar) return { top: `calc(${p.y}px + ${extra})` };
   return {};

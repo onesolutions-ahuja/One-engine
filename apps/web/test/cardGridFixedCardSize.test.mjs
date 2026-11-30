@@ -9,7 +9,8 @@ test('Card Grid and ID Card cards never follow the resized component frame',()=>
  // No measured viewport and no fr / percentage tracks: a card body (and so its
  // image, header and X/Y-placed fields) keeps its size when the component is resized.
  assert.doesNotMatch(runtime,/gridViewportHeight|measureGridViewport/);
- assert.match(runtime,/gridTemplateColumns:"repeat\("\+columns\+","\+cardWidth\+"px\)"/);
+ // Fixed card size; only the runtime's extra screen width (--md-grow-x, 0 in the builder) is shared out.
+ assert.match(runtime,/gridTemplateColumns:"repeat\("\+columns\+",calc\("\+cardWidth\+"px \+ var\(--md-grow-x, 0px\) \/ "\+columns\+"\)\)"/);
  assert.match(runtime,/gridAutoRows:cardHeight\+"px"/);
  const grid=runtime.slice(runtime.indexOf('else if(isGridKind(name)){'),runtime.indexOf('{previewRows.map('));
  assert.doesNotMatch(grid,/1fr|calc\(\(100%/);

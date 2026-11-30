@@ -1606,6 +1606,9 @@ function LightningAppRuntime({
             }),
         // Grow large left-hand surfaces and anchor right-side panels on wider
         // monitors; do not enlarge text, icons, buttons or saved component sizes.
+        // Each component states its own growth (0 unless the runtime widened it), so a
+        // component inside a widened one never inherits its parent's extra room.
+        ...({ '--md-grow-x': '0px', '--md-grow-y': '0px' } as React.CSSProperties),
         ...(!nested && !isStandaloneRuntime
           ? {...runtimeResponsiveComponentStyle(page, component, runtimeRightColumn),
              ...runtimeVerticalComponentStyle(page, component)} : {}),

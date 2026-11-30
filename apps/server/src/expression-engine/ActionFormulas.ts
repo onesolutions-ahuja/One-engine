@@ -57,7 +57,7 @@ export function normalizeFlowCalls(node:Expression):Expression {
 
 export const actionFunctionNames:readonly string[]=[...actionFormulaFunctions].filter(name=>name!=='AS');
 export const isActionPlan=(source:string):boolean=>{
- if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|STATE|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS)\s*\(/i.test(source))return true;
+ if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|STATE|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|SIGNIN|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS)\s*\(/i.test(source))return true;
  if(!/^\s*=?\s*IF\s*\(/i.test(source))return false;
  try{
   const root=new Parser(tokenize(source,PAGE_FORMULA_LIMITS),PAGE_FORMULA_LIMITS.tokens).parse();
@@ -127,6 +127,14 @@ export function compileActionPlan(source:string):ActionStep[] {
   if(args.length!==2)throw Error('PAIRGUEST needs the app and the record');
   validateFormulaFunctions(args[1],'ribbon_binding');
   steps.push({name:node.name,object:nameOf(args[0],'PAIRGUEST app'),values:[args[1]],fields:new Map(),guards});
+  return;
+ }
+ if(node.name==='SIGNIN'){
+  // SIGNIN(UserId, PinOrPassword): switch this device to another person of the same shop
+  // (staff sign-in on a lock page). Checked on the server; the secret is never stored.
+  if(args.length!==2)throw Error('SIGNIN needs the person and their PIN or password');
+  args.forEach(arg=>validateFormulaFunctions(arg,'ribbon_binding'));
+  steps.push({name:node.name,object:'',values:[args[0]!,args[1]!],fields:new Map(),guards});
   return;
  }
  if(node.name==='CLOSESCREEN'||node.name==='LOCKSCREEN'){

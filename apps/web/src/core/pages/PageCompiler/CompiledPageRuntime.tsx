@@ -840,6 +840,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      else if(effect.name==='CLOSESCREEN'&&first==='second')closeSecondScreen();
      else if(effect.name==='CLOSESCREEN')await closeFormulaScreen(runtime.pageSessionKey);
      else if(effect.name==='LOCKSCREEN')await lockTillScreen();
+     // SIGNIN(UserId, PinOrPassword): staff sign-in on this device; reloads as that person.
+     else if(effect.name==='SIGNIN')await (await import('../../authentication/TillDevice/staffSignIn')).staffSignIn(first,second);
      // PAIRDISPLAY(Page): pair a /display screen to show Page of this app.
      else if(effect.name==='PAIRDISPLAY')await showScreenPairing(runtime.request,currentAppId,first);
      // PAIRGUEST(App, RecordId): pair a tablet as that record's guest (shows App's guest page).

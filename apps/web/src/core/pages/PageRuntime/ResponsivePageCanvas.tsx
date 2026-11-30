@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,useState,type CSSProperties,type ReactNode} from 'react';
 import type {LightningPageMetadata} from '../../metadata/Definitions/metadata';
 import {isStandalonePagePresentation,pageCanvasPresentationStyle} from './pageRuntimePresentation';
-import {runtimeCanvasWidthScale,runtimeCanvasExtraWidth,settleCanvasWidth,runtimeAppScreenScale,runtimeCanvasExtra} from './runtimeCanvasSizing';
+import {runtimeCanvasWidthScale,runtimeCanvasExtraWidth,settleCanvasWidth,runtimeAppScreenScale} from './runtimeCanvasSizing';
 import {flowPrintCanvas} from './printTemplateFlow';
 import {openerMirrorKey} from '../../authentication/TillDevice/deviceTill';
 import {onPairedScreenPage} from '../../authentication/PairedScreen/pairedScreen';
@@ -98,7 +98,8 @@ export default function ResponsivePageCanvas({
   const heightFitted=!fillsScreen&&scale<widthScale;
   // App screen: whatever is left over on either side becomes part of the page (see
   // runtimeResponsiveComponentStyle / runtimeVerticalComponentStyle), never a grey band.
-  const fill=fillsScreen?runtimeCanvasExtra(page.canvasWidth,canvasHeight,scale,availableWidth,availableHeight):{x:0,y:0};
+  // App screens fit like a slide (see runtimeAppScreenScale): nothing stretches, spare space is a margin.
+  const fill={x:0,y:0};
   const extra=fillsScreen?fill.x:standalone||heightFitted?0:runtimeCanvasExtraWidth(page.canvasWidth,availableWidth);
   const shownHeight=canvasHeight+fill.y;
   const canvasStyle: CSSProperties & { '--md-runtime-canvas-extra': string; '--md-runtime-canvas-extra-y': string }={
@@ -108,10 +109,10 @@ export default function ResponsivePageCanvas({
       :!standalone && extra > 0 ? {width:'100%'} : {}),
     '--md-runtime-canvas-extra':extra+'px',
     '--md-runtime-canvas-extra-y':fill.y+'px',
-    transform:scale<1?`scale(${scale})`:undefined,
+    transform:scale!==1?`scale(${scale})`:undefined,
     transformOrigin:'top left',
     // Fitted to a screen's height: centre the page across the spare width.
-    ...(heightFitted?{marginLeft:Math.max(0,Math.floor((availableWidth-page.canvasWidth*scale)/2))}:{})
+    ...(heightFitted||fillsScreen?{marginLeft:Math.max(0,Math.floor((availableWidth-page.canvasWidth*scale)/2))}:{})
   };
 
   return <div ref={frame} className="page-responsive-canvas-frame" style={{

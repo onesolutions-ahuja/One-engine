@@ -114,19 +114,22 @@ export function runtimeVerticalComponentStyle(
 }
 
 /**
- * Scale for an app screen. Width-first as before; a screen only a little shorter than the page
- * (browser bars, a 16:10 vs 16:9 panel) fits the height too instead of scrolling by a few
- * pixels. A page much taller than the screen (long forms) still scrolls.
+ * Scale for an app screen, like a PowerPoint slide: the whole page fits the screen (width and
+ * height), larger or smaller, and is never stretched, so it looks the same on every screen.
+ * Spare space is a plain margin. A page much taller than the screen (long forms) fits the width
+ * (never enlarged) and scrolls.
  */
-export const HEIGHT_FIT_LIMIT = .8;
 /** Most spare height (share of the page height) given to tall surfaces on a taller screen. */
 export const MAX_EXTRA_HEIGHT = .25;
+export const LONG_PAGE_LIMIT = .45;
 export function runtimeAppScreenScale(canvasWidth: number, canvasHeight: number,
   availableWidth: number, availableHeight: number): number {
-  const byWidth = runtimeCanvasWidthScale(canvasWidth, availableWidth);
-  if (!Number.isFinite(availableHeight) || availableHeight <= 0 || !Number.isFinite(canvasHeight) || canvasHeight <= 0) return byWidth;
-  const byHeight = availableHeight / canvasHeight;
-  return byHeight < byWidth && byHeight >= byWidth * HEIGHT_FIT_LIMIT ? byHeight : byWidth;
+  const byWidthCapped = runtimeCanvasWidthScale(canvasWidth, availableWidth);
+  if (!Number.isFinite(availableHeight) || availableHeight <= 0 || !Number.isFinite(canvasHeight) || canvasHeight <= 0) return byWidthCapped;
+  if (!Number.isFinite(canvasWidth) || canvasWidth <= 0 || !Number.isFinite(availableWidth) || availableWidth <= 0) return 1;
+  const byWidth = availableWidth / canvasWidth, byHeight = availableHeight / canvasHeight;
+  if (byHeight < byWidth * LONG_PAGE_LIMIT) return byWidthCapped;
+  return Math.max(.01, Math.min(byWidth, byHeight));
 }
 
 /** Canvas pixels left over on each side once the page is scaled to the screen (never negative). */

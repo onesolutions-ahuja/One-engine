@@ -21,7 +21,7 @@ export function registerMcpRoutes(app:Express,s:McpServices,authorize:RequestHan
    authorization_endpoint:origin+'/api/oauth/authorize',token_endpoint:origin+'/api/oauth/token',
    revocation_endpoint:origin+'/api/oauth/revoke',response_types_supported:['code'],
    grant_types_supported:['authorization_code','refresh_token'],code_challenge_methods_supported:['S256'],
-   token_endpoint_auth_methods_supported:['none','client_secret_post'],scopes_supported:scopes})).catch(next);});
+   token_endpoint_auth_methods_supported:['none','client_secret_post','client_secret_basic'],scopes_supported:scopes})).catch(next);});
  app.all('/api/mcp',(req,res,next)=>{
   res.setHeader('Cache-Control','no-store');
   res.setHeader('WWW-Authenticate',`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp"`);

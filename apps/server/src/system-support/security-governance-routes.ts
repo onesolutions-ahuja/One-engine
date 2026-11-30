@@ -16,7 +16,17 @@ export function registerConnectedPublicRoutes(app:Express,connected:ConnectedApp
  }));
  app.post('/api/oauth/token',route(async(req,res)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('Pragma','no-cache');
-  try{res.json(req.body?.grant_type==='refresh_token'?await connected.refresh(req.body,{ip:req.ip}):await connected.exchange(req.body,{ip:req.ip}));}
+  // client_secret_basic: client id and secret in the Authorization header (RFC 6749 2.3.1).
+  let body=req.body&&typeof req.body==='object'?{...req.body}:req.body;
+  const basic=/^Basic ([A-Za-z0-9+/=]+)$/.exec(req.get('authorization')??'');
+  if(basic&&body&&typeof body==='object'){
+   const raw=Buffer.from(basic[1],'base64').toString('utf8'),at=raw.indexOf(':');
+   if(at>0){
+    const id=decodeURIComponent(raw.slice(0,at).replace(/\+/g,' ')),secret=decodeURIComponent(raw.slice(at+1).replace(/\+/g,' '));
+    if(body.client_id===undefined||body.client_id===id){body={...body,client_id:id,client_secret:secret};}
+   }
+  }
+  try{res.json(body?.grant_type==='refresh_token'?await connected.refresh(body,{ip:req.ip}):await connected.exchange(body,{ip:req.ip}));}
   catch(error){if(error instanceof Error&&/^(Invalid|Forbidden|MFA|Login)/.test(error.message)){
    // The reason goes to the API log only (never to the client): shows why a connector cannot sign in.
    console.warn('OAuth token refused:',error.message);res.status(400).json({error:'invalid_grant'});}else throw error;}

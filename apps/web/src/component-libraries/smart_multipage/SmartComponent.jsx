@@ -28,13 +28,19 @@ export default function SmartComponent(p){
  const builder=p.builderPreview===true;
  const shown=shownPages(pages,p.multiPageVisible,builder);
  const formulaActive=String(p.multiPageActive??"").trim();
- const [picked,setPicked]=React.useState(null);
- // A new Active tab value (e.g. the other split row tapped) takes over from a tapped tab.
- React.useEffect(()=>setPicked(null),[formulaActive]);
  // SCREEN(page, MultiPage, n) opens that tab; a later tap or a newer SCREEN wins.
  const requested=pages.find(page=>page.requested);
  const requestKey=requested?requested.requested+":"+requested.key:"";
- React.useEffect(()=>{if(requested&&!builder)setPicked(requested.key);},[requestKey]);
+ // Start on the asked-for tab in the first paint (no flash of tab 1).
+ const [picked,setPicked]=React.useState(()=>requested&&!builder?requested.key:null);
+ // A new Active tab value (e.g. the other split row tapped) takes over from a tapped tab; not on first paint.
+ const mounted=React.useRef(false);
+ React.useEffect(()=>{if(mounted.current)setPicked(null);},[formulaActive]);
+ const firstRequest=React.useRef(requestKey);
+ React.useEffect(()=>{
+  if(!mounted.current){mounted.current=true;if(requestKey===firstRequest.current)return;}
+  if(requested&&!builder)setPicked(requested.key);
+ },[requestKey]);
  const selected=builder?shown.find(page=>page.selected)?.key:undefined;
  const open=activePage(shown,{picked,active:formulaActive,selected});
  const tabBar=p.multiPageTabBar!==false&&p.multiPageTabBar!=="false";

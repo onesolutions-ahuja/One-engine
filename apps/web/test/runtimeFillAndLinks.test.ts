@@ -30,9 +30,12 @@ const at=(id:string,x:number,y:number,width:number,height:number):PageComponentM
  ({id,type:'Custom:smart_label',label:id,visible:true,properties:{},position:{x,y,width,height}});
 const page={canvasWidth:1920,canvasHeight:1080,components:[] as PageComponentMetadata[]};
 
-test('a screen a little shorter than the page fits it; a much taller page still scrolls',()=>{
+test('app screens fit like a slide (never stretched); a much taller page still scrolls',()=>{
  assert.equal(runtimeAppScreenScale(1920,1080,1920,1080),1);
- assert.equal(runtimeAppScreenScale(1920,1080,1920,1000),1000/1080);
+ assert.equal(runtimeAppScreenScale(1920,1080,1920,890),890/1080);
+ assert.equal(runtimeAppScreenScale(1920,1080,1920,600),600/1080);
+ assert.equal(runtimeAppScreenScale(1920,1080,768,1024),768/1920);
+ assert.equal(runtimeAppScreenScale(1920,1080,2560,1440),2560/1920);
  assert.equal(runtimeAppScreenScale(1440,3000,1440,900),1);
  assert.deepEqual(runtimeCanvasExtra(1920,1080,1,1920,1200),{x:0,y:120});
  assert.deepEqual(runtimeCanvasExtra(1920,1080,1000/1080,1920,1000),{x:153,y:0});

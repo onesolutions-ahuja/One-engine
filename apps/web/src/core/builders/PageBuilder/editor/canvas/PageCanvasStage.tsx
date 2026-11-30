@@ -150,7 +150,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                 // The page name lives on the page itself (like Page Properties), not in the layout draft:
                 // saved now, as the old page bar did. Unsaved layout edits stay.
                 const saved = pages.find(item => item.apiName === apiName)?.label ?? (apiName === page.apiName ? page.label : undefined);
-                void props.onUpdatePageDetails(apiName, label, undefined, saved);
+                void props.onUpdatePageDetails(apiName, label, undefined, saved ?? label);
               } : undefined}
               onDeletePage={structureApp ? onDeletePage : undefined} onAddPage={structureApp ? onAddPage : undefined}
               deletingPages={props.appModeId ? pendingAppPageDeletes(props.appModeId) : undefined}

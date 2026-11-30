@@ -96,7 +96,7 @@ export default function PageStructurePanel({
         if (!text.includes(q)) continue;
         for (let up: PageComponentMetadata | undefined = item, guard = 0; up && guard < 50; guard++) {
           keep.add(up.id);
-          const parent = typeof up.properties?.layoutParentId === 'string' ? up.properties.layoutParentId : '';
+          const parent: string = typeof up.properties?.layoutParentId === 'string' ? up.properties.layoutParentId : '';
           up = parent ? byId.get(parent) : undefined;
         }
       }

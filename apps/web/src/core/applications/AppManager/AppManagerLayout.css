@@ -137,3 +137,28 @@
 .app-manager-form-section .app-manager-readiness{margin-top:12px}
 .app-manager-workspace .app-manager-actions{border-top:1px solid var(--md-border,#e0e5eb)}
 .app-manager-workspace .app-manager-actions .app-manager-delete{margin-right:auto}
+
+/* App settings: one page of cards in the App Studio style (no step journey, no app dropdown). */
+.app-settings{display:flex;flex-direction:column;gap:16px;max-width:1180px;margin:0 auto;width:100%}
+.app-settings-title{display:flex;align-items:center;gap:12px}
+.app-settings-title h2{margin:0;font-size:20px;font-weight:650;line-height:1.2}
+.app-settings-title small{color:var(--md-muted,#64748b);font-size:12px}
+.app-settings-dot{width:14px;height:14px;border-radius:4px;background:var(--app-colour);flex:none}
+.app-settings-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));align-items:start}
+.app-settings-card{display:flex;flex-direction:column;gap:10px;min-width:0;padding:18px 18px 16px;
+  background:var(--md-surface,#fff);border:1px solid var(--md-border,#dce2ec);border-radius:14px}
+.app-settings-card h3{margin:0 0 2px;font-size:15px;font-weight:650}
+.app-settings-card .form-label{margin:0;font-size:13px;gap:5px}
+.app-settings-card .permission-help{margin:0;font-size:12px;line-height:1.45}
+.app-settings-card>summary{cursor:pointer;font-size:15px;font-weight:650}
+.app-settings-wide{grid-column:1/-1}
+.app-settings-check{display:flex!important;flex-direction:row!important;align-items:center;gap:8px!important}
+.app-settings-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.app-settings-inline{display:flex;flex-wrap:wrap;gap:14px;margin:0;padding:8px 0 0;border:0;border-top:1px solid #eef1f6;font-size:13px}
+.app-settings-inline legend{float:left;margin-right:6px;padding:0;font-weight:600}
+.app-settings-inline label{display:inline-flex;align-items:center;gap:6px}
+.app-settings-actions{position:sticky;bottom:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;
+  padding:10px 0;background:linear-gradient(transparent,var(--md-bg,#f6f7f9) 35%)}
+.app-settings-actions .form-error,.app-settings-actions .form-success{margin:0 auto 0 0}
+.app-settings-actions .app-manager-delete{margin-right:auto}
+@media (max-width:640px){.app-settings-grid{grid-template-columns:1fr}.app-settings-pair{grid-template-columns:1fr}}

@@ -380,6 +380,25 @@ export function inventoryCsvPageGroups(text:string,defaultVariant:PageLayoutVari
   originalLines:group.originalLines,firstRow:group.firstRow
  })),issues};
 }
+/**
+ * Partial upload: the same page group without the rows that had errors (issue rows are the
+ * group's own line numbers). Returns null when no row is left.
+ */
+export function withoutInventoryRows(group:InventoryCsvPageGroup,issues:readonly InventoryIssue[]):InventoryCsvPageGroup|null{
+ const starts=Object.keys(group.originalLines).map(Number).sort((a,b)=>a-b);
+ const startOf=(row:number)=>starts.filter(line=>line<=row).pop();
+ const drop=new Set(issues.map(issue=>startOf(issue.row)).filter((line):line is number=>line!==undefined));
+ const parsed=parseCsv(group.csv);
+ const kept=parsed.rows.filter(row=>!drop.has(row.line));
+ if(!kept.length||kept.length===parsed.rows.length)return null;
+ const originalLines:Record<number,number>={};
+ let next=2;
+ for(const row of kept){
+  originalLines[next]=group.originalLines[row.line]??group.firstRow;
+  next+=(inventoryCsv([row.cells]).match(/\r\n|\r|\n/g)??[]).length;
+ }
+ return {...group,csv:inventoryCsv([parsed.header,...kept.map(row=>row.cells)]),originalLines};
+}
 export function originalInventoryIssue(group:InventoryCsvPageGroup,issue:InventoryIssue):InventoryIssue{
  const candidate=Object.keys(group.originalLines).map(Number)
   .filter(line=>line<=issue.row).sort((a,b)=>b-a)[0];

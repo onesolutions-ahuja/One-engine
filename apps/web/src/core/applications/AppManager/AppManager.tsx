@@ -1,16 +1,16 @@
 import {generateMetadataApiName} from '../../metadata/Definitions/metadataApiNames';
 import AppVersions from './AppVersions';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowDown, ArrowLeft, ArrowUp, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react';
 import AppManagerList from '../AppManagerList/AppManagerList';
 import AppPagesExcelDialog from '../AppPagesExcel/AppPagesExcelDialog';
 import AppPublishDialog from '../AppPublishDialog/AppPublishDialog';
 import { cloneAppConfiguration } from './appCloneConfiguration';
-import ChecklistMultiSelect, { type ChecklistChoice } from '../../../component-libraries/shared/primitives/ChecklistMultiSelect/ChecklistMultiSelect';
+import { appPagesOf } from '../../builders/PageBuilder/editor/canvas/AppPageBar';
 import './AppManagerLayout.css';
 import AppSetupGuide from '../AppSetupGuide/AppSetupGuide';
 import { suggestAppApiName, type SetupDestination } from '../AppSetupGuide/appSetupReadiness';
-import { moveNavigationEntry, reconcileNavigationOrder } from '../../workspace/Navigation/appNavigation';
+import { reconcileNavigationOrder } from '../../workspace/Navigation/appNavigation';
 import {PlatformPageSlot} from '../../platform/Workspace/PlatformPageSlot';
 import {appManagerFieldDefinitions,validateAppManagerField,type AppManagerFieldKey} from './adminAppFieldMetadata';
 import AdminPropertyControl from '../../builders/AdminPropertyControl/AdminPropertyControl';
@@ -90,7 +90,6 @@ export default function AppManager({
   const [draft, setDraft] = useState<AppDraft>(initialApp ? appDraftFromMetadata(initialApp) : emptyApp());
   const [creating, setCreating] = useState(linkedAppApiName==='new');
   const [view, setView] = useState<'list' | 'form'>(embedded||Boolean(linkedAppApiName)?'form':'list');
-  const [activeStep,setActiveStep] = useState('app-basics');
   const updateEditorRoute=(apiName:string|null,push=false)=>{
     if(embedded)return;
     const url=new URL(window.location.href);
@@ -125,9 +124,6 @@ export default function AppManager({
     if(event.shiftKey&&document.activeElement===focusables[0]){event.preventDefault();focusables[focusables.length-1].focus();}
     else if(!event.shiftKey&&document.activeElement===focusables[focusables.length-1]){event.preventDefault();focusables[0].focus();}
   };
-  const assignedPages = pages.filter((page) => page.status === 'Active'
-    && (page.activationAssignments ?? []).some((assignment) => assignment.appId === selectedApiName));
-
   useEffect(() => {
     if (creating) return;
     const selected = apps.find((app) => app.apiName === selectedApiName) ?? apps[0];
@@ -149,54 +145,7 @@ export default function AppManager({
     setNotice('');
   };
 
-  const toggleNavigation = (type: 'Object' | 'App Page', apiName: string, checked: boolean) => {
-    setDraft((current) => {
-      const key = type === 'Object' ? 'navigationItems' : 'navigationPageApiNames';
-      const selected = checked
-        ? [...new Set([...current[key], apiName])]
-        : current[key].filter((item) => item !== apiName);
-      const next: AppDraft = { ...current,
-        navigationItems: type === 'Object' ? selected : current.navigationItems,
-        navigationPageApiNames: type === 'App Page' ? selected : current.navigationPageApiNames
-      };
-      next.navigationOrder = reconcileNavigationOrder(next.navigationItems, next.navigationPageApiNames, current.navigationOrder);
-      return next;
-    });
-    setError('');
-    setNotice('');
-  };
-  const moveNavigation = (from: number, to: number) => {
-    setDraft((current) => ({
-      ...current,
-      navigationOrder: moveNavigationEntry(
-        reconcileNavigationOrder(current.navigationItems, current.navigationPageApiNames, current.navigationOrder),
-        from, to
-      )
-    }));
-    setNotice('');
-  };
   const navigationOrder = reconcileNavigationOrder(draft.navigationItems, draft.navigationPageApiNames, draft.navigationOrder);
-  // Objects only: the app's pages are ordered in Page Builder, never here.
-  const objectOrder = navigationOrder.map((item,index)=>({item,index})).filter(entry=>entry.item.type==='Object');
-  const setNavigationSelection = (type: 'Object' | 'App Page', selected: string[]) => {
-    setDraft(current => {
-      const navigationItems = type === 'Object' ? selected : current.navigationItems;
-      const navigationPageApiNames = type === 'App Page' ? selected : current.navigationPageApiNames;
-      return {...current, navigationItems, navigationPageApiNames,
-        navigationOrder: reconcileNavigationOrder(navigationItems, navigationPageApiNames, current.navigationOrder)};
-    });
-    setError(''); setNotice('');
-  };
-  const objectChoices: ChecklistChoice[] = objects.map(object => ({
-    value: object.apiName, label: object.pluralLabel,
-    meta: object.kind + (objects.some(other => other.apiName !== object.apiName && other.label === object.label)
-      ? ' · Same label' : '')
-  }));
-  const displayObjectNames = draft.navigationItems.map(name =>
-    objects.find(item => item.apiName === name)?.pluralLabel ?? name);
-  const displayPageNames = draft.navigationPageApiNames.map(name =>
-    pages.find(item => item.apiName === name)?.label ?? name);
-
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -216,7 +165,6 @@ export default function AppManager({
         const validation = validateAppManagerField(key,key==='apiName'?apiName:key==='label'?label:draft[key]);
         if (validation) throw new Error(validation);
       }
-      if (!draft.navigationItems.length && !draft.navigationPageApiNames.length) throw new Error('Select at least one object or active App Page.');
       await onSave({ ...draft, apiName, label, navigationOrder, homePageApiName: homePage }, !creating);
       setCreating(false);
       setSelectedApiName(apiName);
@@ -261,7 +209,7 @@ export default function AppManager({
   const startNewApp = () => {
     const original = apps.find(app => app.apiName === selectedApiName);
     if (original && JSON.stringify(appDraftFromMetadata(original)) !== JSON.stringify(draft)) {setConfirmDiscard(true);return;}
-    setCreating(true); setView('form'); setSelectedApiName(''); setDraft(emptyApp());setActiveStep('app-basics');
+    setCreating(true); setView('form'); setSelectedApiName(''); setDraft(emptyApp());
     updateEditorRoute('new',true);
     setError(''); setNotice('');
   };
@@ -269,7 +217,7 @@ export default function AppManager({
     setCreating(false);
     setSelectedApiName(app.apiName);
     setDraft(appDraftFromMetadata(app));
-    setView('form');setActiveStep('app-basics');
+    setView('form');
     updateEditorRoute(app.apiName,true);
     setError(''); setNotice('');
   };
@@ -289,7 +237,7 @@ export default function AppManager({
     setDraft(appDraftFromMetadata(copy));
     setSelectedApiName('');
     setCreating(true);
-    setView('form');setActiveStep('app-basics');
+    setView('form');
     updateEditorRoute('new',true);
     setError('');
     setNotice('Review the copied settings and select Create App to save this clone.');
@@ -317,32 +265,12 @@ export default function AppManager({
     if (unsaved) {setError('Save or Cancel your changes before leaving App Manager.');return;}
     onOpenWorkspace?.(destination);
   };
-  const steps = [
-    {id:'app-basics',name:'Basics'},
-    {id:'app-navigation',name:'Navigation'},
-    {id:'app-home',name:embedded?'Start page & access':'Home Page'},
-    // Saved versions of an existing app (Page Builder Save); publish one from here.
-    ...(!creating&&request&&draft.apiName?[{id:'app-versions',name:'Versions'}]:[]),
-    {id:'app-review',name:'Review & Save'}
-  ];
-  const stepIndex=Math.max(0,steps.findIndex(step=>step.id===activeStep));
-  // The Home Page choices are the app's own App Pages, in navigation order.
-  const homeChoices=navigationOrder.filter(item=>item.type==='App Page').map(item=>item.apiName);
+  // Start page choices: the app's own screens (popups excluded).
+  const homeChoices=appPagesOf({...draft,apiName:selectedApiName||draft.apiName},pages)
+    .filter(page=>page.pageType!=='In-Screen Page').map(page=>page.apiName);
   const lock=draft.lockScreen??{enabled:false,idleMinutes:5};
   const guest=draft.guestAccess??{enabled:false,pageApiName:'',profile:'',objectApiName:''};
   const homePage=homeChoices.includes(draft.homePageApiName??'')?draft.homePageApiName??'':homeChoices[0]??'';
-  const homeLabel=pages.find(page=>page.apiName===homePage)?.label??homePage;
-  const stepError=(index:number)=>{
-    if(index>=1&&!draft.label.trim())return 'Enter an App Label.';
-    if(index>=2&&!draft.navigationItems.length&&!draft.navigationPageApiNames.length)
-      return 'Select at least one object or active App Page.';
-    return '';
-  };
-  const goToStep=(index:number)=>{
-    const problem=index>stepIndex?stepError(index):'';
-    if(problem){setError(problem);return;}
-    setError('');setActiveStep(steps[index].id);
-  };
 
   return <div className="home-content app-manager-workspace">
     {(confirmDelete||confirmDiscard) && <div className="app-manager-confirm-overlay" role="presentation">
@@ -363,7 +291,7 @@ export default function AppManager({
       <div>
         <div className="eyebrow">{embedded ? 'App Builder' : 'Platform Tools'}</div>
         <h1>{embedded ? 'App Settings' : 'App Manager'}</h1>
-        <p>Create and configure applications using the existing Objects, Pages and navigation.</p>
+        <p>{embedded ? 'Start page, lock screen, guest access and versions of this app.' : 'Create and configure applications.'}</p>
       </div>
       {embedded
         ? <button className="btn" type="button" onClick={onClose}>{closeLabel}</button>
@@ -383,34 +311,14 @@ export default function AppManager({
         onClose={() => setPagesExcelApp('')} onOpenPage={onOpenPage}/>}
       {publishing && request && <AppPublishDialog appApiName={publishing} request={request} onClose={() => setPublishing('')}/>}
     </> : <>
-    <ol className="app-manager-stepper" aria-label="Application setup steps">
-      {steps.map((step,index)=><li key={step.id} className="app-manager-step-item">
-        <button type="button" className={'app-manager-step'+(index<stepIndex?' is-done':'')}
-          aria-current={activeStep===step.id?'step':undefined}
-          aria-label={'Step '+(index+1)+' of '+steps.length+': '+step.name}
-          onClick={()=>goToStep(index)}>
-          <span className="app-manager-step-number">{index+1}</span>
-          <strong>{step.name}</strong>
-        </button>
-      </li>)}
-    </ol>
-
-    <section className="surface permission-section app-manager app-manager-form-card" aria-label="App configuration">
-      {!creating && embedded && <label className="form-label app-manager-switcher">App
-        <select className="form-control" aria-label="Select app to edit" value={selectedApiName}
-          onChange={event => {
-            const original = apps.find(app => app.apiName === selectedApiName);
-            if (original && JSON.stringify(appDraftFromMetadata(original)) !== JSON.stringify(draft)) {setConfirmDiscard(true);return;}
-            setSelectedApiName(event.target.value); setError(''); setNotice('');
-          }}>
-          {apps.map(app => <option key={app.apiName} value={app.apiName}>{app.label}</option>)}
-        </select>
-      </label>}
-      <form onSubmit={event => {
-        if(stepIndex<steps.length-1){event.preventDefault();goToStep(stepIndex+1);return;}
-        void save(event);
-      }}>
-        {activeStep==='app-basics' && <div id="app-basics" className="app-manager-form-section">
+    <form className="app-settings" onSubmit={event => void save(event)} aria-label="App settings">
+      {embedded && <div className="app-settings-title" style={{ ['--app-colour' as string]: draft.brandColor || '#2453d6' }}>
+        <span className="app-settings-dot" aria-hidden="true"/>
+        <div><h2>{draft.label || 'App'}</h2><small>{draft.apiName}</small></div>
+      </div>}
+      <div className="app-settings-grid">
+        <section className="app-settings-card" aria-labelledby="app-set-name">
+          <h3 id="app-set-name">Name and colour</h3>
           <PlatformPageSlot slotKey="identity">
             <div className="app-manager-identity-grid">
               {appManagerFieldDefinitions.map(definition => {
@@ -433,72 +341,48 @@ export default function AppManager({
               })}
             </div>
           </PlatformPageSlot>
-        </div>}
+        </section>
 
-        {activeStep==='app-navigation' && <div id="app-navigation" className="app-manager-form-section">
-          <div className="app-manager-selectors">
-            {/* App pages are added, removed, renamed and ordered in Page Builder (the app's page bar). */}
-            <PlatformPageSlot slotKey="navigation-items">
-              <ChecklistMultiSelect label="Objects (records)" choices={objectChoices}
-                values={draft.navigationItems} onChange={values => setNavigationSelection('Object',values)}
-                placeholder="Select objects…" searchPlaceholder="Search Objects…"/>
-            </PlatformPageSlot>
-          </div>
-          <PlatformPageSlot slotKey="navigation-order"><fieldset className="app-manager-fieldset">
-            <legend>Order</legend>
-            <ol className="app-manager-navigation-order">
-              {objectOrder.map(({item,index},position) => {
-                const label = objects.find(object => object.apiName === item.apiName)?.pluralLabel ?? item.apiName;
-                return <li key={item.type + ':' + item.apiName}>
-                  <span className="app-manager-navigation-label"><strong>{label}</strong><small>{item.type}</small></span>
-                  <div className="app-manager-order-controls">
-                    <button type="button" className="btn btn-small" aria-label={'Move ' + label + ' up'}
-                      disabled={position === 0 || busy} onClick={() => moveNavigation(index,objectOrder[position - 1].index)}><ArrowUp size={14}/></button>
-                    <button type="button" className="btn btn-small" aria-label={'Move ' + label + ' down'}
-                      disabled={position === objectOrder.length - 1 || busy} onClick={() => moveNavigation(index,objectOrder[position + 1].index)}><ArrowDown size={14}/></button>
-                    <button type="button" className="btn btn-small" disabled={busy}
-                      aria-label={'Remove ' + label + ' from navigation'} onClick={() => toggleNavigation(item.type,item.apiName,false)}><Trash2 size={14}/></button>
-                  </div>
-                </li>;
-              })}
-            </ol>
-            {!objectOrder.length && <span className="permission-help">No objects yet. App pages are managed in Page Builder.</span>}
-          </fieldset></PlatformPageSlot>
-        </div>}
-
-        {activeStep==='app-home' && <div id="app-home" className="app-manager-form-section">
-          <label className="form-label" htmlFor="app-home-page">Home Page
+        <section className="app-settings-card" aria-labelledby="app-set-start">
+          <h3 id="app-set-start">Start page</h3>
+          <label className="form-label" htmlFor="app-home-page">Opens first
             <select id="app-home-page" className="form-control" value={homePage} disabled={!homeChoices.length}
               onChange={event=>update('homePageApiName',event.target.value)}>
               {homeChoices.map(name=><option key={name} value={name}>{pages.find(page=>page.apiName===name)?.label??name}</option>)}
             </select>
           </label>
           <p className="permission-help">{homeChoices.length
-            ?'Users land on this page when they open the app. It defaults to the first App Page.'
-            :'Add an App Page in Navigation to choose a Home Page.'}</p>
-          {assignedPages.some(page=>page.pageType==='Home Page') && <p className="permission-help">
-            A Home Page assigned in Page Builder ({assignedPages.filter(page=>page.pageType==='Home Page').map(page=>page.label).join(', ')}) still takes priority.</p>}
-          <fieldset className="app-manager-lock">
-            <legend>Lock screen</legend>
-            <label className="form-label"><input type="checkbox" checked={lock.enabled}
-              onChange={event=>update('lockScreen',{...lock,enabled:event.target.checked})}/> Lock this app's pages (PIN sign-in for saved users)</label>
-            <label className="form-label" htmlFor="app-lock-idle">Lock after idle (minutes, 0 = only on LOCKSCREEN() or the Lock button)
-              <input id="app-lock-idle" className="form-control" type="number" min={0} max={240} step={1}
-                disabled={!lock.enabled} value={lock.idleMinutes}
-                onChange={event=>update('lockScreen',{...lock,idleMinutes:Math.min(240,Math.max(0,Math.round(Number(event.target.value)||0)))})}/>
-            </label>
-            <p className="permission-help">Only this app's pages lock. Page Builder, Setup and other apps never lock.</p>
+            ?'Users land on this page when they open the app. Pages link to each other with their own buttons.'
+            :'Add a page to the app in the builder first.'}</p>
+          <label className="form-label app-settings-check"><input type="checkbox" checked={draft.runPublishedCode===true}
+            onChange={event=>update('runPublishedCode',event.target.checked)}/> Run from published code (faster: screens kept on the device)</label>
+        </section>
+
+        <section className="app-settings-card" aria-labelledby="app-set-lock">
+          <h3 id="app-set-lock">Lock screen</h3>
+          <label className="form-label app-settings-check"><input type="checkbox" checked={lock.enabled}
+            onChange={event=>update('lockScreen',{...lock,enabled:event.target.checked})}/> Lock this app (PIN sign-in)</label>
+          <label className="form-label" htmlFor="app-lock-idle">Lock after idle (minutes, 0 = only by LOCKSCREEN())
+            <input id="app-lock-idle" className="form-control" type="number" min={0} max={240} step={1}
+              disabled={!lock.enabled} value={lock.idleMinutes}
+              onChange={event=>update('lockScreen',{...lock,idleMinutes:Math.min(240,Math.max(0,Math.round(Number(event.target.value)||0)))})}/>
+          </label>
+          <fieldset className="app-settings-inline">
+            <legend>Utility bar</legend>
+            {(['Notes','History'] as const).map(item => <label key={item} htmlFor={'app-utility-'+item.toLowerCase()}>
+              <input id={'app-utility-'+item.toLowerCase()} name="app-utility-items" type="checkbox" checked={draft.utilityItems.includes(item)}
+                onChange={event => update('utilityItems',event.target.checked
+                  ? [...draft.utilityItems,item]
+                  : draft.utilityItems.filter(utility => utility !== item))}/>{item}
+            </label>)}
           </fieldset>
-          <fieldset className="app-manager-lock">
-            <legend>Published code</legend>
-            <label className="form-label"><input type="checkbox" checked={draft.runPublishedCode===true}
-              onChange={event=>update('runPublishedCode',event.target.checked)}/> Run app from published code</label>
-            <p className="permission-help">Screens open from the code published for this app and kept on the device: no page request when a screen opens. Off keeps the current page loading.</p>
-          </fieldset>
-          <fieldset className="app-manager-lock">
-            <legend>Guest access</legend>
-            <label className="form-label"><input type="checkbox" checked={guest.enabled}
-              onChange={event=>update('guestAccess',{...guest,enabled:event.target.checked})}/> Guests can open this app with no sign-in (QR links and table tablets)</label>
+        </section>
+
+        <section className="app-settings-card" aria-labelledby="app-set-guest">
+          <h3 id="app-set-guest">Guest access</h3>
+          <label className="form-label app-settings-check"><input type="checkbox" checked={guest.enabled}
+            onChange={event=>update('guestAccess',{...guest,enabled:event.target.checked})}/> Guests open the app with no sign-in (QR links, table tablets)</label>
+          <div className="app-settings-pair">
             <label className="form-label" htmlFor="app-guest-page">Guest page
               <select id="app-guest-page" className="form-control" value={guest.pageApiName} disabled={!guest.enabled}
                 onChange={event=>update('guestAccess',{...guest,pageApiName:event.target.value})}>
@@ -513,61 +397,41 @@ export default function AppManager({
                 {objects.map(object=><option key={object.apiName} value={object.apiName}>{object.label}</option>)}
               </select>
             </label>
-            <label className="form-label" htmlFor="app-guest-profile">Guest profile (API name)
-              <input id="app-guest-profile" className="form-control" placeholder="e.g. SelfOrder" maxLength={80}
-                disabled={!guest.enabled} value={guest.profile}
-                onChange={event=>update('guestAccess',{...guest,profile:event.target.value.trim()})}/>
-            </label>
-            <p className="permission-help">Each record (e.g. each table) gets its own link with GUESTLINK({draft.apiName||'App'}, @recordId, AS(g)) and its tablets with PAIRGUEST({draft.apiName||'App'}, @recordId). Turning this off stops every link and tablet at once.</p>
-          </fieldset>
-        </div>}
+          </div>
+          <label className="form-label" htmlFor="app-guest-profile">Guest profile (API name)
+            <input id="app-guest-profile" className="form-control" placeholder="e.g. SelfOrder" maxLength={80}
+              disabled={!guest.enabled} value={guest.profile}
+              onChange={event=>update('guestAccess',{...guest,profile:event.target.value.trim()})}/>
+          </label>
+          <p className="permission-help">Links: GUESTLINK({draft.apiName||'App'}, @recordId, AS(g)). Tablets: PAIRGUEST({draft.apiName||'App'}, @recordId).</p>
+        </section>
 
-        {activeStep==='app-versions' && request && draft.apiName && <div id="app-versions" className="app-manager-form-section">
-          <AppVersions appApiName={draft.apiName} request={request}/>
-        </div>}
-        {activeStep==='app-review' && <div id="app-review" className="app-manager-form-section">
-          <dl className="app-manager-review">
-            <div><dt>App</dt><dd>{draft.label||'—'} <small>{draft.apiName}</small></dd></div>
-            <div><dt>App Pages</dt><dd>{displayPageNames.join(', ')||'None'}</dd></div>
-            <div><dt>Objects</dt><dd>{displayObjectNames.join(', ')||'None'}</dd></div>
-            <div><dt>Home Page</dt><dd>{homeLabel||'None'}</dd></div>
-          </dl>
-          <PlatformPageSlot slotKey="utility"><fieldset className="app-manager-fieldset">
-            <legend>Utility Bar</legend>
-            <div className="app-manager-checks">
-              {(['Notes','History'] as const).map(item => <label key={item} htmlFor={'app-utility-'+item.toLowerCase()}>
-                <input id={'app-utility-'+item.toLowerCase()} name="app-utility-items" type="checkbox" checked={draft.utilityItems.includes(item)}
-                  onChange={event => update('utilityItems',event.target.checked
-                    ? [...draft.utilityItems,item]
-                    : draft.utilityItems.filter(utility => utility !== item))}/>{item}
-              </label>)}
-            </div>
-          </fieldset></PlatformPageSlot>
-          <details className="app-manager-readiness">
-            <summary>Setup checks</summary>
-            <AppSetupGuide app={draft} apps={apps} objects={objects} pages={pages}
-              flows={flows} libraryComponents={libraryComponents} reports={reports} dashboards={dashboards}
-              creating={creating} request={request} onOpenWorkspace={openSetupWorkspace}/>
-          </details>
-        </div>}
+        {!creating && request && draft.apiName && <section className="app-settings-card app-settings-wide" aria-labelledby="app-set-versions">
+          <h3 id="app-set-versions">Versions</h3>
+          <AppVersions appApiName={draft.apiName} request={request}
+            pageLabel={apiName=>pages.find(page=>page.apiName===apiName)?.label??apiName}/>
+        </section>}
 
+        {!embedded && <details className="app-settings-card app-settings-wide app-manager-readiness">
+          <summary>Setup checks</summary>
+          <AppSetupGuide app={draft} apps={apps} objects={objects} pages={pages}
+            flows={flows} libraryComponents={libraryComponents} reports={reports} dashboards={dashboards}
+            creating={creating} request={request} onOpenWorkspace={openSetupWorkspace}/>
+        </details>}
+      </div>
+
+      <PlatformPageSlot slotKey="actions"><div className="app-settings-actions">
         {error && <p className="form-error" role="alert">{error}</p>}
         {notice && <p className="form-success" role="status">{notice}</p>}
-        <PlatformPageSlot slotKey="actions"><div className="app-manager-actions">
-          {!creating && <button className="btn app-manager-delete" type="button" disabled={busy || apps.length <= 1}
-            ref={deleteTrigger} onClick={() => setConfirmDelete(true)}><Trash2 size={14}/>Delete</button>}
-          {!embedded && <button className="btn" type="button" disabled={busy} onClick={returnToList}>Cancel</button>}
-          {stepIndex>0 && <button className="btn" type="button" disabled={busy} onClick={()=>goToStep(stepIndex-1)}>Back</button>}
-          {stepIndex<steps.length-1
-            ? <button className="btn btn-brand" type="submit" disabled={busy}>Next</button>
-            : <button className="btn btn-brand" type="submit"
-                disabled={busy || (!draft.navigationItems.length && !draft.navigationPageApiNames.length)}>
-                {busy ? 'Saving…' : creating ? 'Create App' : 'Save Changes'}
-                {!busy && <Save size={14}/>}
-              </button>}
-        </div></PlatformPageSlot>
-      </form>
-    </section>
+        {!creating && !embedded && <button className="btn app-manager-delete" type="button" disabled={busy || apps.length <= 1}
+          ref={deleteTrigger} onClick={() => setConfirmDelete(true)}><Trash2 size={14}/>Delete</button>}
+        {!embedded && <button className="btn" type="button" disabled={busy} onClick={returnToList}>Cancel</button>}
+        <button className="btn btn-brand" type="submit" disabled={busy}>
+          {busy ? 'Saving…' : creating ? 'Create App' : 'Save'}
+          {!busy && <Save size={14}/>}
+        </button>
+      </div></PlatformPageSlot>
+    </form>
     </>}
   </div>;
 }

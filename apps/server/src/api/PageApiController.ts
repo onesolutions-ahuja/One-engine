@@ -10,7 +10,8 @@ import {shareWiringWithDesktop as shareDeviceWiring} from '../system-support/pag
 import {assertMetadataPackageEditable} from '../system-support/metadata-package-service.js';
 import {registerPageDetailsController} from './PageDetailsController.js';
 import {inventoryWorkbook,inventoryCsvFromWorkbook} from '../system-support/page-inventory-xlsx.js';
-import {applyInventoryCsv,exportInventoryCsv,inventoryDefinitions,inventoryRequestedTypes,inventoryCsvPageGroups,originalInventoryIssue,type InventoryPage,type InventoryCsvPageGroup,type InventoryIssue} from '../system-support/page-inventory-csv.js';
+import {applyInventoryCsv,exportInventoryCsv,inventoryDefinitions,inventoryRequestedTypes,inventoryCsvPageGroups,originalInventoryIssue,withoutInventoryRows,type InventoryPage,type InventoryCsvPageGroup,type InventoryIssue} from '../system-support/page-inventory-csv.js';
+import {appPackagePageApis,resolveAppId} from '../page-compiler/source/appPackage.js';
 import {validateExplicitComponentNames} from '../system-support/page-component-names.js';
 import {requirePagePropertyContract} from '../system-support/page-property-contract.js';
 import {validatePageComponentContracts} from '../system-support/component-contract-store.js';
@@ -150,16 +151,26 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
    * All groups are preflighted before an outer transaction writes any page.
    */
   const prepareInventoryBatch=async(tenant:string,csv:string,
-    defaultVariant:ReturnType<typeof pageLayoutVariant>='Desktop')=>{
+    defaultVariant:ReturnType<typeof pageLayoutVariant>='Desktop',appApi='')=>{
     // The CSV Layout column selects each page's layout draft; blank cells use the default.
     const {groups,issues}=inventoryCsvPageGroups(csv,defaultVariant);
     const draftRevisions:Record<string,number>={};
-    const prepared:Array<{group:InventoryCsvPageGroup;page:InventoryPage;
-      result:ReturnType<typeof applyInventoryCsv>}>=[];
+    type Prepared={group:InventoryCsvPageGroup;page:InventoryPage;result:ReturnType<typeof applyInventoryCsv>};
+    const prepared:Prepared[]=[];
+    /** Pages that pass once their failing rows are left out (applied only when asked: partial). */
+    const partial:Prepared[]=[];
     let changes=0,skipped=0;
     if(!groups.length&&!issues.length)issues.push({
       row:1,component_name:'',component_property:'pageapi',remark:'CSV has no page rows'});
-    if(issues.length)return {groups,prepared,issues,changes,skipped,draftRevisions};
+    // Bad rows (no page, bad layout) are reported; the other pages still validate (partial upload).
+    if(!groups.length)return {groups,prepared,partial,issues,changes,skipped,draftRevisions,validChanges:0};
+    // App upload: only this app's pages are accepted.
+    const appPages=appApi?await (async()=>{
+      if(!api.test(appApi))throw new Error('Invalid App API name');
+      const appId=await resolveAppId(db,tenant,appApi);
+      if(!appId)throw new Error('App not found: '+appApi);
+      return new Set(await appPackagePageApis(db,tenant,appId,appApi));
+    })():null;
     const existing=await db.query<{api_name:string}>(`
       SELECT p.api_name FROM md_page_definitions p
       JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
@@ -172,6 +183,11 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
           component_property:'pageapi',remark:'Page API not found: '+group.pageapi});
         continue;
       }
+      if(appPages&&!appPages.has(group.pageapi)){
+        issues.push({row:group.firstRow,pageapi:group.pageapi,component_name:'',
+          component_property:'pageapi',remark:'Page '+group.pageapi+' is not a page of app '+appApi});
+        continue;
+      }
       try{
         await assertMetadataPackageEditable(db,tenant,'page',group.pageapi);
         const page=await pages.editor(tenant,group.pageapi,group.variant) as unknown as InventoryPage;
@@ -182,34 +198,53 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
         draftRevisions[group.key]=page.draftRevision??0;
         changes+=result.changes;skipped+=result.skipped;
         for(const issue of result.issues)issues.push(originalInventoryIssue(group,issue));
-        if(result.valid)prepared.push({group,page,result});
+        if(result.valid){prepared.push({group,page,result});continue;}
+        // Partial upload: the same page without its failing rows (repeat while new rows fail).
+        let rest:InventoryCsvPageGroup|null=group,last=result;
+        for(let attempt=0;attempt<5&&rest&&!last.valid;attempt++){
+          rest=withoutInventoryRows(rest,last.issues);
+          if(!rest)break;
+          const partDefinitions=await inventoryDefinitions(db,tenant,page.components,group.variant,
+            inventoryRequestedTypes(rest.csv));
+          last=await preflightInventory(tenant,group.variant,applyInventoryCsv(page,rest.csv,partDefinitions,group.variant));
+          if(!last.valid)for(const issue of last.issues)issues.push(originalInventoryIssue(rest,issue));
+        }
+        if(rest&&last.valid&&last.changes)partial.push({group:rest,page,result:last});
       }catch(error){
         issues.push({row:group.firstRow,pageapi:group.pageapi,component_name:'',
           component_property:'pageapi',
           remark:error instanceof Error?error.message:'Page could not be validated'});
       }
     }
-    return {groups,prepared,issues,changes,skipped,draftRevisions};
+    // Issues of one row are reported once.
+    const seen=new Set<string>();
+    const unique=issues.filter(issue=>{const key=JSON.stringify(issue);if(seen.has(key))return false;seen.add(key);return true;});
+    const validChanges=[...prepared,...partial].reduce((sum,item)=>sum+item.result.changes,0);
+    return {groups,prepared,partial,issues:unique,changes,skipped,draftRevisions,validChanges};
   };
   app.post('/api/metadata/pages/inventory/batch/validate',wrap(async(req,res)=>{
     const actor=authenticated(req);
     await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
     const variant=pageLayoutVariant(req.body?.variant??'Desktop');
     const csv=typeof req.body?.csv==='string'?req.body.csv:'';
-    const batch=await prepareInventoryBatch(actor.tenant_id,csv,variant);
+    const appApi=typeof req.body?.appApi==='string'?req.body.appApi:'';
+    const batch=await prepareInventoryBatch(actor.tenant_id,csv,variant,appApi);
     res.setHeader('Cache-Control','private, no-store');
     res.json({valid:batch.issues.length===0,issues:batch.issues,changes:batch.changes,
       skipped:batch.skipped,draftRevisions:batch.draftRevisions,
-      pageCount:batch.groups.length});
+      pageCount:batch.groups.length,validChanges:batch.validChanges});
   }));
   app.post('/api/metadata/pages/inventory/batch/apply',wrap(async(req,res)=>{
     const actor=authenticated(req);
     await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
     const variant=pageLayoutVariant(req.body?.variant??'Desktop');
     const csv=typeof req.body?.csv==='string'?req.body.csv:'';
-    const batch=await prepareInventoryBatch(actor.tenant_id,csv,variant);
+    const appApi=typeof req.body?.appApi==='string'?req.body.appApi:'';
+    // partial: apply the rows that pass and skip the rows with errors.
+    const partialUpload=req.body?.partial===true;
+    const batch=await prepareInventoryBatch(actor.tenant_id,csv,variant,appApi);
     res.setHeader('Cache-Control','private, no-store');
-    if(batch.issues.length){
+    if(batch.issues.length&&(!partialUpload||!batch.validChanges)){
       res.json({valid:false,issues:batch.issues,changes:0,skipped:batch.skipped,
         draftRevisions:batch.draftRevisions,pageCount:batch.groups.length});
       return;
@@ -217,7 +252,8 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
     const expected=req.body?.expectedDraftRevisions;
     if(!expected||typeof expected!=='object'||Array.isArray(expected))
       throw Error('Validate the CSV before applying changes');
-    for(const group of batch.groups){
+    const toApply=partialUpload?[...batch.prepared,...batch.partial]:batch.prepared;
+    for(const {group} of toApply){
       const number=(expected as Record<string,unknown>)[group.key];
       if(!Number.isSafeInteger(number)||number!==batch.draftRevisions[group.key])
         throw Error('Page layout '+group.pageapi+' ('+group.variant+') changed since CSV validation. Validate again.');
@@ -226,7 +262,7 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
     // SqlPersistence uses one ambient transaction across nested saveLayoutDraft
     // calls. Any failed revision/permission/contract write rolls back ALL pages.
     await db.transaction(async()=>{
-      for(const {group,page,result} of batch.prepared){
+      for(const {group,page,result} of toApply){
         const latest=await pages.editor(actor.tenant_id,group.pageapi,group.variant) as unknown as InventoryPage;
         if((latest.draftRevision??0)!==page.draftRevision)
           throw Error('Page layout '+group.pageapi+' changed during import. Validate again.');
@@ -239,7 +275,8 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
         if(desktop)updatedPages.push(desktop);
       }
     });
-    res.json({valid:true,issues:[] as InventoryIssue[],changes:batch.changes,
+    res.json({valid:true,issues:partialUpload?batch.issues:[] as InventoryIssue[],
+      changes:partialUpload?batch.validChanges:batch.changes,
       skipped:batch.skipped,pageCount:batch.groups.length,updatedPages,
       draftRevisions:batch.draftRevisions});
   }));

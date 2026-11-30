@@ -1,5 +1,6 @@
 import {Fragment,useEffect,useState} from 'react';
 import {deleteAppVersion,listAppVersions,publishAppVersion,type AppVersion} from '../../builders/PageBuilder/editor/management/appVersions';
+import PageInventoryImportDialog from '../../builders/PageBuilder/PageInventoryImportDialog';
 import './AppVersions.css';
 
 /** Versions of one app: every Save is a version of the whole app (the last 10 are kept, and always
@@ -17,6 +18,8 @@ export default function AppVersions({appApiName,request,onRestore,pageLabel}:{
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(0);
  const [open,setOpen]=useState<{version:number;what:'errors'|'pages'}|null>(null);
+ const [uploading,setUploading]=useState(false);
+ const [notice,setNotice]=useState('');
  const [confirm,setConfirm]=useState<{version:number;what:'delete'|'publish'|'restore'}|null>(null);
  useEffect(()=>{
   let active=true;
@@ -39,6 +42,14 @@ export default function AppVersions({appApiName,request,onRestore,pageLabel}:{
  return <div className="app-versions">
   <p className="permission-help">Every Save is a version of the whole app. The last 10 are kept, and always the live one.
    {live?' Users see version '+live.version+'.':' No version is live yet: users see what each page last published.'}</p>
+  <div className="app-versions-upload">
+   <button type="button" className="btn btn-small" disabled={busy>0} onClick={()=>{setNotice('');setUploading(true);}}
+    title="Upload a version CSV (from the CSV button) after editing it. Only this app's pages are accepted.">Upload CSV</button>
+   <small>Download a version with CSV, edit it, upload it here. Then Save the app in the builder to keep it as a new version.</small>
+  </div>
+  {uploading&&<PageInventoryImportDialog request={request} appApiName={appApiName} onClose={()=>setUploading(false)}
+   onApplied={(pages,changes)=>{setUploading(false);setNotice(changes+' change(s) saved to '+pages.length+' page draft(s). Save the app in the builder to make a version.');}}/>}
+  {notice&&<p className="form-success" role="status">{notice}</p>}
   {error&&<p className="form-error" role="alert">{error}</p>}
   {!versions.length?<p className="permission-help">No versions yet. Save the app in the builder to create one.</p>:
   <table className="app-versions-table">

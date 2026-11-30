@@ -46,6 +46,7 @@ const checks=[
   // Only live consumers block: a disabled page (e.g. left by a retired app) or a trigger of an
   // inactive/archived Flow no longer runs, so it cannot break when the Object goes.
   {kind:'Custom record pages',sql:`SELECT count(*)::int AS count FROM md_lightning_page_details d JOIN md_page_definitions p ON p.tenant_id=d.tenant_id AND p.id=d.page_id WHERE d.tenant_id=$1 AND d.target_object=$2 AND p.enabled=true AND p.api_name NOT IN ('Record_'||substr(md5($1::text||':'||$2),1,20)||'_View','Record_'||substr(md5($1::text||':'||$2),1,20)||'_Edit')`},
+  {kind:'Installed apps',sql:`SELECT count(DISTINCT app_id)::int AS count FROM md_app_field_locks WHERE tenant_id=$1 AND object_api=$2`},
   {kind:'App navigation',sql:`SELECT count(*)::int AS count FROM md_tenant_app_navigation WHERE tenant_id=$1 AND entry_type='Object' AND api_name=$2`},
   {kind:'Flow triggers',sql:`SELECT count(*)::int AS count FROM md_flow_trigger_subscriptions s JOIN md_flow_definitions f ON f.tenant_id=s.tenant_id AND f.id=s.flow_id WHERE s.tenant_id=$1 AND s.trigger_key=$2 AND s.active=true AND f.active=true AND f.archived=false`},
   {kind:'Metadata packages',sql:`SELECT count(*)::int AS count FROM md_metadata_package_components WHERE tenant_id=$1 AND component_type='object' AND component_api=$2 AND component_state<>'Disabled'`},

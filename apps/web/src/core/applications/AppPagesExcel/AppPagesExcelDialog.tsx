@@ -46,7 +46,7 @@ export default function AppPagesExcelDialog({ app, pages, request, onClose, onOp
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to download the pages.'); }
     finally { setBusy(false); }
   };
-  if (uploading) return <PageInventoryImportDialog request={request} onClose={() => setUploading(false)}
+  if (uploading) return <PageInventoryImportDialog request={request} appApiName={app.apiName} onClose={() => setUploading(false)}
     onApplied={(updated, changes) => { setUploading(false); setMessage(changes + ' change(s) applied to ' + updated.length + ' page(s).'); onApplied?.(updated, changes); }} />;
   return <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <section className="modal app-pages-excel" role="dialog" aria-modal="true" aria-labelledby="app-pages-excel-title">

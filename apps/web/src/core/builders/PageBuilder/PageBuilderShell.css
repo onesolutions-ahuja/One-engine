@@ -372,3 +372,31 @@
 .page-builder-right-dock #page-builder-tab-content .smart-compact-strip-item .office-ribbon-colour-underline{position:absolute!important;inset:4px!important;width:auto!important;height:auto!important;border-radius:3px!important}
 /* Hide the old ribbon captions that still render under sections */
 .page-builder-right-dock #page-builder-tab-content .smart-ribbon-caption{display:none!important}
+/* ---- Approved panel look: heading with chevron, icon + label left, control right ---- */
+.page-builder-right-dock #page-builder-tab-content button.smart-fixed-heading{
+  display:flex!important;align-items:center!important;justify-content:space-between!important;width:100%!important;height:40px!important;
+  padding:0 14px!important;border:0!important;background:#fff!important;cursor:pointer;
+  font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif!important;color:#111827!important;
+}
+.page-builder-right-dock #page-builder-tab-content button.smart-fixed-heading>svg{color:#6b7280;transition:transform .15s}
+.page-builder-right-dock #page-builder-tab-content button.smart-fixed-heading[aria-expanded="false"]>svg{transform:rotate(-90deg)}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-label{display:inline-flex!important;align-items:center!important;gap:7px!important;font-size:13px!important}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-icon{display:inline-flex;flex:none;color:#6b7280}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-icon svg{width:15px!important;height:15px!important}
+.page-builder-right-dock #page-builder-tab-content :is(.smart-compact-cell,.smart-compact-row){min-height:34px!important}
+.page-builder-right-dock #page-builder-tab-content .smart-style-controls{display:flex;gap:4px;align-items:center}
+.page-builder-right-dock #page-builder-tab-content .smart-style-controls .smart-property{width:auto!important;display:inline-flex!important}
+.page-builder-right-dock #page-builder-tab-content .smart-style-controls .smart-property>.smart-label{display:none!important}
+.page-builder-right-dock #page-builder-tab-content .smart-style-controls :is(.smart-icon-dropdown-trigger,.smart-icon-toggle){
+  min-width:30px!important;height:28px!important;padding:0 6px!important;border:1px solid #d1d5db!important;border-radius:6px!important;background:#fff!important;
+  display:inline-flex!important;align-items:center!important;justify-content:center!important;color:#374151!important;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-style-controls .smart-icon-toggle[aria-pressed="true"]{background:#eff6ff!important;border-color:#93c5fd!important;color:#1d4ed8!important}
+.page-builder-right-dock #page-builder-tab-content .smart-style-controls .smart-property.disabled{opacity:.45}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-row.smart-style-row:not(:has(.smart-property:not(.disabled)))>.smart-compact-label{color:#b6bcc6}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-cell:has(.smart-property.disabled) .smart-compact-icon,
+.page-builder-right-dock #page-builder-tab-content .is-unused .smart-compact-icon{color:#d1d5db}
+/* Layout: X / Y boxes with a small letter inside, like the mock */
+.page-builder-right-dock #page-builder-tab-content .smart-design2-dimensions .smart-property[data-property="x"] .smart-numeric::before{content:"X";font:600 11px system-ui;color:#6b7280;margin-right:2px}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-dimensions .smart-property[data-property="y"] .smart-numeric::before{content:"Y";font:600 11px system-ui;color:#6b7280;margin-right:2px}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-dimensions .smart-property-glyph{display:none!important}

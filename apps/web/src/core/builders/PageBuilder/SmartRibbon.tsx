@@ -1,6 +1,7 @@
-import {useState,useRef,useEffect,useLayoutEffect,type ChangeEvent,type CSSProperties,type ReactNode} from 'react';
+import {useState,useRef,useEffect,useLayoutEffect,type ChangeEvent,type CSSProperties,type ReactNode,type ComponentType} from 'react';
 import {createPortal} from 'react-dom';
-import {AlignLeft,AlignCenter,AlignRight,Bold,WrapText,ArrowLeftRight,ArrowUpDown,ImagePlus,SlidersHorizontal,Eye,EyeOff,ChevronDown,Plus,X} from 'lucide-react';
+import {AlignLeft,AlignCenter,AlignRight,Bold,WrapText,ArrowLeftRight,ArrowUpDown,ImagePlus,SlidersHorizontal,Eye,EyeOff,ChevronDown,Plus,X,
+  PaintBucket,SquareDashed,Copy,Shapes,PanelTop,Baseline,ALargeSmall,MoveHorizontal,MoveVertical,Scan,Columns2,Image as ImageIcon,Crop,LayoutGrid,Hash,Star} from 'lucide-react';
 import {RibbonTextSizeIcon,RibbonCornerRadiusIcon} from './SmartRibbonIcons';
 import {FONT_CHOICES,isTextArea,partFonts} from '../../components/Properties/fontChoices';
 import type {ObjectMetadata} from '../../metadata/Definitions/metadata';
@@ -121,6 +122,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
  const [countKey,setCountKey]=useState('cardsPerRow');
  // More properties: which number is picked in each numbered set (Button 1–5…). View state only.
  const [numberedPick,setNumberedPick]=useState<Record<string,number>>({});
+ // Fixed panel sections start open; the chevron folds one away (view state only).
+ const [foldedSections,setFoldedSections]=useState<Record<string,boolean>>({});
  const [filtersOpen,setFiltersOpen]=useState(false);
  const [filterTarget,setFilterTarget]=useState('Record');
  const [filterFieldId,setFilterFieldId]=useState<string|null>(null);
@@ -956,16 +959,35 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
  // Button N icon / shows (were in Others) belong to the Button part.
  const buttonExtras=(n:number)=>design2AreaExtraProperties.filter(property=>
    property.id==='customButton'+n+'Icon'||property.id==='customButton'+n+'Display');
- const placeholderCell=(label:string,key:string)=><div className="smart-compact-cell is-unused" key={key}>
-   <span className="smart-compact-label">{label}</span><span className="smart-compact-empty" aria-hidden="true">—</span></div>;
- const compactCell=(property:BuilderRibbonProperty)=><div className="smart-compact-cell"
-   key={property.id+':'+(property.designRow??'')+':'+(property.designOrder??'')}
-   data-others-property={property.id} data-kind={property.kind}>
-   <span className="smart-compact-label" title={property.label}>{property.label}</span>{controls(property)}</div>;
- const fixedSection=(title:string,body:ReactNode,key=title)=><section
-   className="smart-inspector-section smart-fixed-section" data-fixed-section={key} key={key}>
-   <div className="smart-fixed-heading">{title}</div>
-   <div className="smart-inspector-section-content">{body}</div></section>;
+ const placeholderCell=(label:string,key:string,Icon?:ComponentType<{size?:number}>)=><div className="smart-compact-cell is-unused" key={key}>
+   <span className="smart-compact-label">{Icon&&<span className="smart-compact-icon" aria-hidden="true"><Icon size={15}/></span>}{label}</span>
+   <span className="smart-compact-empty" aria-hidden="true">—</span></div>;
+ // Short label + icon per slot, as in the approved panel (same controls underneath).
+ type Glyph=ComponentType<{size?:number}>;
+ const slotLook:Record<string,[string,Glyph]>={
+   fill:['Fill',PaintBucket],border:['Border',SquareDashed],radius:['Radius',()=><RibbonCornerRadiusIcon/>],
+   shadow:['Shadow',Copy],shape:['Shape',Shapes],shapeFill:['Shape fill',PaintBucket],orientation:['Placement',PanelTop],
+   text:['Colour',Baseline],size:['Size',ALargeSmall],alignment:['Align',AlignLeft],bold:['Bold',Bold],wrap:['Wrap',WrapText],
+   width:['Width',MoveHorizontal],height:['Height',MoveVertical],placement:['Place',ImageIcon],imageFill:['Fit',Crop]
+ };
+ const compactCell=(property:BuilderRibbonProperty,label?:string,Icon?:Glyph)=>{
+   const look=tab==='Design2'&&!label?slotLook[slotOf(property)]:undefined;
+   const shown=label??look?.[0]??property.label;
+   const Mark=Icon??look?.[1];
+   return <div className="smart-compact-cell"
+     key={property.id+':'+(property.designRow??'')+':'+(property.designOrder??'')}
+     data-others-property={property.id} data-kind={property.kind}>
+     <span className="smart-compact-label" title={property.label}>
+       {Mark&&<span className="smart-compact-icon" aria-hidden="true"><Mark size={15}/></span>}{shown}</span>{controls(property)}</div>;
+ };
+ const fixedSection=(title:string,body:ReactNode,key=title)=>{
+   const open=!foldedSections[key];
+   return <section className="smart-inspector-section smart-fixed-section" data-fixed-section={key} key={key}>
+     <button type="button" className="smart-fixed-heading" aria-expanded={open}
+       onClick={()=>setFoldedSections(old=>({...old,[key]:open}))}>
+       <span>{title}</span><ChevronDown size={15} aria-hidden="true"/></button>
+     {open&&<div className="smart-inspector-section-content">{body}</div>}</section>;
+ };
  // More properties: numbered sets, Show (on/off), Settings, Formulas. Same controls as before.
  const renderCompactProperties=(list:BuilderRibbonProperty[],extra?:ReactNode)=>{
    const sets=new Map<string,Map<number,BuilderRibbonProperty[]>>();
@@ -999,16 +1021,16 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
            {all.map(([n])=><button type="button" key={n} role="radio" aria-checked={n===picked}
              className={n===picked?'is-on':''} onClick={()=>setNumberedPick(old=>({...old,[base]:n}))}>{n}</button>)}
          </div>
-         <div className="smart-compact-grid">{(numbers.get(picked)??[]).map(property=>compactCell(
-           {...property,label:property.label.replace(/^.*?\d+\s*/,'')||property.label}))}</div>
+         <div className="smart-compact-grid">{(numbers.get(picked)??[]).map(property=>compactCell(property,
+           property.label.replace(/^.*?\d+\s*/,'')||property.label))}</div>
        </div>;
      })}
      {(shows.length>0)&&<div className="smart-compact-group"><div className="smart-compact-heading">Show</div>
-       <div className="smart-compact-grid">{shows.map(compactCell)}</div></div>}
+       <div className="smart-compact-grid">{shows.map(property=>compactCell(property,property.label))}</div></div>}
      {(settings.length>0||extra)&&<div className="smart-compact-group"><div className="smart-compact-heading">Settings</div>
-       <div className="smart-compact-grid">{extra}{settings.map(compactCell)}</div></div>}
+       <div className="smart-compact-grid">{extra}{settings.map(property=>compactCell(property,property.label))}</div></div>}
      {formulas.length>0&&<div className="smart-compact-group"><div className="smart-compact-heading">Formulas</div>
-       <div className="smart-compact-grid is-wide">{formulas.map(compactCell)}</div></div>}
+       <div className="smart-compact-grid is-wide">{formulas.map(property=>compactCell(property,property.label))}</div></div>}
    </div>;
  };
  // These sections follow Conditional Visibility in the parent editor, not Others.
@@ -1041,11 +1063,11 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
     <div className="smart-design2-workbench">
       <section className="smart-inspector-section smart-design2-dimensions-section">
         <button type="button" className="smart-inspector-section-toggle"
-          aria-expanded={designSectionOpen('Dimensions & Alignment')}
-          onClick={()=>toggleDesignSection('Dimensions & Alignment')}>
+          aria-expanded={!foldedSections.Layout}
+          onClick={()=>setFoldedSections(old=>({...old,Layout:!old.Layout}))}>
           <ChevronDown size={15} aria-hidden="true"/>Layout
         </button>
-        {designSectionOpen('Dimensions & Alignment')&&<div className="smart-inspector-section-content">
+        {!foldedSections.Layout&&<div className="smart-inspector-section-content">
       <div className="smart-design2-context" data-design-row={0}>
         <div className="smart-design2-dimensions" role="group" aria-label="Dimensions">
         {(()=>{
@@ -1084,14 +1106,14 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
       <div className="smart-fixed-panel" data-design-area={activeDesign2Area}>
       {fixedSection('Part',<>
         <div className="smart-compact-row">
-          <span className="smart-compact-label">Part</span>
+          <span className="smart-compact-label"><span className="smart-compact-icon" aria-hidden="true"><LayoutGrid size={15}/></span>Part</span>
           <select className="smart-part-select" aria-label="Part" title="Part of the component to design (or click it on the canvas)"
             value={activePart.base} onChange={event=>pickPart(event.target.value)}>
             {partBases.map(base=><option key={base} value={base}>{base==='Cart columns'?'Column':base}</option>)}
           </select>
         </div>
         <div className={'smart-compact-row'+(numbered?'':' is-unused')}>
-          <span className="smart-compact-label">Number</span>
+          <span className="smart-compact-label"><span className="smart-compact-icon" aria-hidden="true"><Hash size={15}/></span>Number</span>
           <div className="smart-number-chips" role="radiogroup" aria-label="Part number">
             {(numbered?partNumbers:[1,2,3,4,5]).map(n=><button type="button" key={n} role="radio"
               aria-checked={numbered&&n===activeNumber} disabled={!numbered}
@@ -1100,15 +1122,20 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
         </div>
         <div className="smart-compact-grid">
           {(()=>{const extras=activePart.base==='Button'?buttonExtras(activeNumber||1):[];
-            return extras.length?extras.map(property=>compactCell({...property,
-              label:property.id.endsWith('Icon')?'Icon':'Shows'})):[placeholderCell('Icon','icon'),placeholderCell('Shows','shows')];})()}
+            return extras.length?extras.map(property=>property.id.endsWith('Icon')?compactCell(property,'Icon',Star):compactCell(property,'Shows',Eye))
+              :[placeholderCell('Icon','icon',Star),placeholderCell('Shows','shows',Eye)];})()}
         </div>
       </>,'Part')}
       {fixedSection('Appearance',<div className="smart-compact-grid">
-        {partSlot('fill','border','radius','shadow','shape','shapeFill','orientation').map(compactCell)}
+        {partSlot('fill','border','radius','shadow','shape','shapeFill','orientation').map(property=>compactCell(property))}
       </div>)}
       {fixedSection('Text',<>
-        <div className="smart-compact-grid">{partSlot('text','size','alignment','bold','wrap').map(compactCell)}</div>
+        <div className="smart-compact-grid">{partSlot('text','size').map(property=>compactCell(property))}</div>
+        <div className="smart-compact-row smart-style-row">
+          <span className="smart-compact-label"><span className="smart-compact-icon" aria-hidden="true"><AlignLeft size={15}/></span>Style</span>
+          <div className="smart-style-controls">{partSlot('bold','alignment','wrap').map(property=>
+            <span key={property.id+':'+property.designOrder} data-others-property={property.id} title={property.label}>{controls(property)}</span>)}</div>
+        </div>
           {isTextArea(activeDesign2Area)&&(()=>{
             // Font of the part being designed (Body = the whole component; other parts inherit it).
             const body=activeDesign2Area==='Body';
@@ -1140,13 +1167,14 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
           })()}
       </>)}
       {fixedSection('Size & spacing',<div className="smart-compact-grid">
-        {partSlot('width','height').map(compactCell)}
-        <div className="smart-compact-cell" data-others-property="padding"><span className="smart-compact-label">Padding</span>{design2PaddingEditor}</div>
+        {partSlot('width','height').map(property=>compactCell(property))}
+        <div className="smart-compact-cell" data-others-property="padding"><span className="smart-compact-label">
+          <span className="smart-compact-icon" aria-hidden="true"><Scan size={15}/></span>Padding</span>{design2PaddingEditor}</div>
         {(()=>{const gap=design2OtherProperties.find(property=>property.id==='gap');
-          return gap?compactCell({...gap,label:'Gap'}):placeholderCell('Gap','gap');})()}
+          return gap?compactCell(gap,'Gap',Columns2):placeholderCell('Gap','gap',Columns2);})()}
       </div>)}
       {fixedSection('Image',<div className="smart-compact-grid">
-        {partSlot('placement','imageFill').map(compactCell)}
+        {partSlot('placement','imageFill').map(property=>compactCell(property))}
       </div>)}
       {activeDesign2Area==='Cart columns'&&selectedCartColumn&&
             <div className="smart-design2-supplemental" role="group"
@@ -1165,8 +1193,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
       </div>
       {/* Focused (selected row / item): same compact two-per-row cells as every part. */}
       {design2Areas.includes('Focused')&&fixedSection('Focused',<div className="smart-compact-grid">
-        {[1,2,3].flatMap(row=>sectionRow('Focused',row)).map(compactCell)}
-        {design2AreaExtraProperties.filter(property=>property.group==='Focused').map(compactCell)}
+        {[1,2,3].flatMap(row=>sectionRow('Focused',row)).map(property=>compactCell(property))}
+        {design2AreaExtraProperties.filter(property=>property.group==='Focused').map(property=>compactCell(property,property.label))}
       </div>)}
       <section className="smart-inspector-section smart-design2-area-section smart-design2-others-section" data-design-area="Others">
         <button type="button" className="smart-inspector-section-toggle"

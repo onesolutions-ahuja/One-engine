@@ -17,7 +17,9 @@ export function registerConnectedPublicRoutes(app:Express,connected:ConnectedApp
  app.post('/api/oauth/token',route(async(req,res)=>{
   res.setHeader('Cache-Control','no-store');res.setHeader('Pragma','no-cache');
   try{res.json(req.body?.grant_type==='refresh_token'?await connected.refresh(req.body,{ip:req.ip}):await connected.exchange(req.body,{ip:req.ip}));}
-  catch(error){if(error instanceof Error&&/^(Invalid|Forbidden|MFA|Login)/.test(error.message))res.status(400).json({error:'invalid_grant'});else throw error;}
+  catch(error){if(error instanceof Error&&/^(Invalid|Forbidden|MFA|Login)/.test(error.message)){
+   // The reason goes to the API log only (never to the client): shows why a connector cannot sign in.
+   console.warn('OAuth token refused:',error.message);res.status(400).json({error:'invalid_grant'});}else throw error;}
  }));
  app.post('/api/oauth/revoke',route(async(req,res)=>{res.setHeader('Cache-Control','no-store');await connected.revoke(req.body);res.json({});}));
 }

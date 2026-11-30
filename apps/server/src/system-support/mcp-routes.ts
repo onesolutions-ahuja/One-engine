@@ -26,7 +26,9 @@ export function registerMcpRoutes(app:Express,s:McpServices,authorize:RequestHan
   res.setHeader('Cache-Control','no-store');
   res.setHeader('WWW-Authenticate',`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp"`);
   const version=req.get('MCP-Protocol-Version');
-  if(version&&!versions.includes(version)){res.status(400).json({error:'Unsupported MCP protocol version'});return;}
+  // A newer client version is not refused: initialize answers with a version this server speaks
+  // (refusing it blocked Claude from connecting once Claude moved to a newer MCP version).
+  void version;
   next();
  },authorize,(req:Req,res:Response,next:NextFunction)=>{void (async()=>{
   const token=(req.get('authorization')??'').slice(7),a=req.actor!;

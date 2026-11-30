@@ -16,7 +16,7 @@ export default function PageEditorToolbar({ editorState, ribbon, props, componen
     previewMode, saving, setPageDetailsApi, selected, fields, targetObject, ribbonTab,
     pageSettingsDialogOpen, setPageSettingsDialogOpen, setRibbonPropertyHost,
   } = editorState;
-  const { homeValue, dataRibbon, quickAccessOrder, layoutTabs } = ribbon;
+  const { homeValue, dataRibbon, quickAccessOrder } = ribbon;
   const { page, profiles, apps } = props;
   const appLabel = props.appModeId ? apps.find(item => item.apiName === props.appModeId)?.label ?? props.appModeId : '';
   const {
@@ -35,18 +35,8 @@ export default function PageEditorToolbar({ editorState, ribbon, props, componen
             {appLabel&&<><span>{appLabel}</span><ChevronRight size={14} aria-hidden="true"/></>}
             <strong>{page.label}</strong>
           </nav>
-          {/* Desktop / Tablet / Mobile / Custom (was under the canvas). */}
-          <div className="office-ribbon-topbar-layouts">{layoutTabs}</div>
-          <div className="office-ribbon-quick-access" role="group" aria-label="Quick Access Toolbar">
-            {quickAccessOrder.map(key=><span key={key} className={'office-ribbon-quick-action office-ribbon-quick-'+key}>
-              {homeValue(key)}
-            </span>)}
-          </div>
-        </div>
-        {/* Always-on Formula Bar (filter, image upload, ƒx and the formula) for the
-            selected component's data bindings; disabled when nothing is bindable. */}
-        <div className="office-ribbon-formula-row">
-          {ribbon.ribbonComponentSelector}
+          {/* Formula Bar (filter, image upload, ƒx and the formula) for the selected
+              component's data bindings; disabled when nothing is bindable. One top bar. */}
           <div className="office-ribbon-topbar-formula" role="group" aria-label="Formula Bar">
             {!previewMode&&dataRibbon('formulaBar')||<div className="smart-data-formula-bar is-empty" aria-label="Formula Bar">
               <span className="smart-data-fx-prefix" aria-hidden="true">ƒx</span>
@@ -54,6 +44,11 @@ export default function PageEditorToolbar({ editorState, ribbon, props, componen
                 aria-label="Formula (select a component with data first)"
                 placeholder={selected?'No data bindings for this component':'Select a component'}/></div>
             </div>}
+          </div>
+          <div className="office-ribbon-quick-access" role="group" aria-label="Quick Access Toolbar">
+            {quickAccessOrder.map(key=><span key={key} className={'office-ribbon-quick-action office-ribbon-quick-'+key}>
+              {homeValue(key)}
+            </span>)}
           </div>
         </div>
       </section>

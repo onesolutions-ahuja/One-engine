@@ -18,23 +18,8 @@
 }
 .office-builder-ribbon .office-ribbon-crumb strong{color:#111827;font-weight:600;overflow:hidden;text-overflow:ellipsis}
 .office-builder-ribbon .office-ribbon-crumb svg{flex:none;color:#9ca3af}
-.office-builder-ribbon .office-ribbon-topbar-layouts{flex:1 1 auto;display:flex;justify-content:center;min-width:0}
-.office-builder-ribbon .office-ribbon-topbar-layouts .page-layout-tabs{
-  display:inline-flex;gap:2px;padding:3px;border-radius:8px;background:#f3f4f6;
-}
-.office-builder-ribbon .office-ribbon-topbar-layouts .page-layout-tab{
-  display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:0;border-radius:6px;
-  background:transparent;color:#4b5563;font:500 13px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;cursor:pointer;
-}
-.office-builder-ribbon .office-ribbon-topbar-layouts .page-layout-tab.is-current{
-  background:#fff;color:var(--md-primary,#1d4ed8);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12);
-}
-.office-builder-ribbon .office-ribbon-topbar-layouts .page-layout-tab:disabled{opacity:.55;cursor:default}
 .office-builder-ribbon .office-ribbon-quick-access{display:flex!important;align-items:center!important;gap:6px!important;margin-left:0!important;flex:none!important}
 .office-builder-ribbon .office-ribbon-quick-access .office-ribbon-quick-action:empty{display:none}
-.office-builder-ribbon .office-ribbon-quick-access .office-ribbon-quick-preview,
-.office-builder-ribbon .office-ribbon-quick-access .office-ribbon-quick-exitPreview{margin-left:6px;padding-left:8px;border-left:1px solid #e5e7eb}
-.office-builder-ribbon .office-ribbon-quick-access .office-ribbon-quick-exitPreview{margin-left:0;padding-left:0;border-left:0}
 .office-builder-ribbon .office-ribbon-quick-access button:has(.office-ribbon-quick-text){
   display:inline-flex!important;align-items:center!important;gap:6px!important;width:auto!important;min-width:0!important;
   height:32px!important;padding:0 12px!important;border:1px solid #e5e7eb!important;border-radius:6px!important;
@@ -48,20 +33,22 @@
 }
 .office-builder-ribbon .office-ribbon-quick-text{white-space:nowrap}
 
-/* Second row: component picker + Formula Bar */
-.builder-editor-mode .office-builder-ribbon .office-ribbon-formula-row{
-  display:flex;align-items:center;gap:8px;height:42px;padding:0 12px;background:#fff;
+/* Formula Bar fills the middle of the one top bar, before Preview. */
+.builder-editor-mode .office-builder-ribbon .office-ribbon-topbar .office-ribbon-topbar-formula{
+  flex:1 1 auto!important;max-width:none!important;min-width:200px!important;margin:0 8px!important;
 }
-.builder-editor-mode .office-builder-ribbon .office-ribbon-formula-row>.page-builder-global-selector{
-  flex:0 0 240px;width:240px;min-width:0;height:30px;padding:0!important;border:0!important;background:transparent!important;
+
+/* Preview / Save / Publish: full-size labelled buttons (were squeezed by the old icon-button width). */
+.builder-editor-mode .office-builder-ribbon .office-ribbon-topbar .office-ribbon-quick-access .office-ribbon-quick-action{
+  display:inline-flex!important;width:auto!important;min-width:0!important;max-width:none!important;flex:none!important;overflow:visible!important;
 }
-.builder-editor-mode .office-builder-ribbon .office-ribbon-formula-row .office-ribbon-topbar-formula{
-  flex:1 1 auto!important;max-width:none!important;margin:0!important;
+.builder-editor-mode .office-builder-ribbon .office-ribbon-topbar .office-ribbon-quick-access .office-ribbon-quick-action>button{
+  width:auto!important;min-width:max-content!important;max-width:none!important;overflow:visible!important;white-space:nowrap!important;
 }
 
 /* ---------- Three columns: left dock | canvas | properties ---------- */
 .builder-page .page-builder-layout.canvas-unified-builder.has-design-dock{
-  display:flex!important;align-items:stretch!important;height:calc(100vh - 91px)!important;min-height:0!important;overflow:hidden!important;
+  display:flex!important;align-items:stretch!important;height:calc(100vh - 49px)!important;min-height:0!important;overflow:hidden!important;
 }
 .page-builder-left-dock{
   display:flex;flex:0 0 336px;width:336px;min-height:0;height:100%;background:#fff;border-right:1px solid #e5e7eb;
@@ -112,6 +99,13 @@
 }
 .page-builder-zoom-bar button:hover{background:#f3f4f6}
 .page-builder-zoom-bar button[aria-pressed="true"]{color:var(--md-primary,#1d4ed8);background:#eff6ff}
+.page-builder-zoom-layouts .page-layout-tabs{display:inline-flex;gap:2px;padding:2px;border-radius:7px;background:#f3f4f6}
+.page-builder-zoom-layouts .page-layout-tab{
+  display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:0;border-radius:5px;
+  background:transparent;color:#4b5563;font:500 12.5px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;cursor:pointer;
+}
+.page-builder-zoom-layouts .page-layout-tab.is-current{background:#fff;color:var(--md-primary,#1d4ed8);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.page-builder-zoom-layouts .page-layout-tab:disabled{opacity:.55;cursor:default}
 .page-builder-zoom-value{min-width:44px;text-align:center;font-weight:600}
 .page-builder-zoom-sep{width:1px;height:20px;margin:0 4px;background:#e5e7eb}
 
@@ -137,10 +131,10 @@
 .page-builder-right-empty{padding:28px 18px;color:#6b7280;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;text-align:center}
 
 /* Design / Data / Visibility show parts of the one Design editor (nothing is removed, only placed). */
-.page-builder-right-dock [data-property-view="Design"] #page-builder-tab-content>:is(.smart-design-source,.page-builder-conditional-section){display:none!important}
-.page-builder-right-dock [data-property-view="Data"] #page-builder-tab-content>:not(.smart-design-source){display:none!important}
-.page-builder-right-dock [data-property-view="Visibility"] #page-builder-tab-content>:not(.page-builder-conditional-section){display:none!important}
-.page-builder-right-dock [data-property-view="Data"] #page-builder-tab-content:not(:has(>.smart-design-source))::before{
+.page-builder-right-dock [data-property-view="Design"] #page-builder-tab-content#page-builder-tab-content>:is(.smart-design-source,.page-builder-conditional-section){display:none!important}
+.page-builder-right-dock [data-property-view="Data"] #page-builder-tab-content#page-builder-tab-content>:not(.smart-design-source){display:none!important}
+.page-builder-right-dock [data-property-view="Visibility"] #page-builder-tab-content#page-builder-tab-content>:not(.page-builder-conditional-section){display:none!important}
+.page-builder-right-dock [data-property-view="Data"] #page-builder-tab-content#page-builder-tab-content:not(:has(>.smart-design-source))::before{
   content:"This component has no data source. Its formulas are in the Formula Bar at the top.";
   display:block;padding:28px 18px;color:#6b7280;font:13px/1.5 -apple-system,"Segoe UI",sans-serif;text-align:center;
 }
@@ -199,3 +193,50 @@
 .page-builder-right-dock #page-builder-tab-content .smart-design2-supplemental,
 .page-builder-right-dock #page-builder-tab-content .smart-others-groups,
 .page-builder-right-dock #page-builder-tab-content .page-builder-dock-section-body{padding-left:14px!important;padding-right:14px!important}
+
+/* ---------- Fixed property panel: Part, Appearance, Text, Size & spacing, Image ---------- */
+.page-builder-right-dock #page-builder-tab-content .smart-fixed-panel{display:block}
+.page-builder-right-dock #page-builder-tab-content .smart-fixed-section{border-bottom:1px solid #eef0f3!important;background:#fff!important}
+.page-builder-right-dock #page-builder-tab-content .smart-fixed-heading{
+  display:flex;align-items:center;height:34px;padding:0 14px;font:600 12.5px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#111827;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-fixed-section>.smart-inspector-section-content{display:block!important;padding:0 14px 10px!important}
+.page-builder-right-dock #page-builder-tab-content :is(.smart-compact-grid,.smart-compact-groups .smart-compact-grid){
+  display:grid!important;grid-template-columns:1fr 1fr!important;gap:4px 12px!important;align-items:center!important;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-grid.is-wide{grid-template-columns:1fr!important}
+.page-builder-right-dock #page-builder-tab-content :is(.smart-compact-cell,.smart-compact-row){
+  display:flex!important;align-items:center!important;justify-content:space-between!important;gap:6px!important;min-height:30px!important;min-width:0!important;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-label{
+  flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font:400 12.5px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#374151;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-cell>.smart-property{
+  display:flex!important;align-items:center!important;flex:0 0 auto!important;width:auto!important;margin:0!important;position:static!important;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-cell>.smart-property>.smart-label{display:none!important}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-cell :is(input[type="number"],.smart-office-number){width:56px!important;max-width:56px!important}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-cell select{max-width:96px!important}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-grid.is-wide .smart-compact-cell>.smart-property{flex:1 1 auto!important;max-width:70%!important}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-cell:has(.smart-property.disabled)>.smart-compact-label,
+.page-builder-right-dock #page-builder-tab-content :is(.smart-compact-cell,.smart-compact-row).is-unused>.smart-compact-label{color:#b6bcc6}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-empty{color:#c3c8cf;padding-right:8px}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-cell .smart-design2-padding>select{display:none!important}
+.page-builder-right-dock #page-builder-tab-content .smart-part-select{
+  height:28px;min-width:150px;padding:0 8px;border:1px solid #d1d5db;border-radius:6px;background:#fff;font:600 12.5px system-ui,sans-serif;color:var(--md-primary,#1d4ed8);
+}
+.page-builder-right-dock #page-builder-tab-content .smart-number-chips{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.page-builder-right-dock #page-builder-tab-content .smart-number-chips>button{
+  min-width:26px;height:24px;padding:0 6px;border:1px solid #d1d5db;border-radius:6px;background:#fff;color:#374151;font:600 12px system-ui,sans-serif;cursor:pointer;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-number-chips>button.is-on{background:var(--md-primary,#1d4ed8);border-color:var(--md-primary,#1d4ed8);color:#fff}
+.page-builder-right-dock #page-builder-tab-content .smart-number-chips>button:disabled{opacity:.4;cursor:default}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-group{margin:2px 0 8px}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-heading{
+  margin:8px 0 4px;font:700 10.5px system-ui,sans-serif;letter-spacing:.05em;text-transform:uppercase;color:#6b7280;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-strip{display:flex;flex-wrap:wrap;gap:6px}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-strip-item{display:flex;flex-direction:column;align-items:center;gap:1px}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-strip-item>.smart-property>.smart-label{display:none!important}
+.page-builder-right-dock #page-builder-tab-content .smart-compact-strip-item small{font-size:10px;color:#9ca3af}

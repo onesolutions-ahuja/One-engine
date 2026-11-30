@@ -1163,28 +1163,11 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
                 </div>)}
             </div>}
       </div>
-      {design2Areas.includes('Focused')&&<section className="smart-inspector-section smart-design2-area-section smart-design2-focused-section" data-design-area="Focused">
-        <button type="button" className="smart-inspector-section-toggle"
-          aria-expanded={designSectionOpen('Focused')} onClick={()=>toggleDesignSection('Focused')}>
-          <ChevronDown size={15} aria-hidden="true"/>Focused
-        </button>
-        {designSectionOpen('Focused')&&<div className="smart-inspector-section-content">
-          <div className="smart-ribbon-items">
-            {[1,2,3].map(row=><div key={row} className="smart-ribbon-row"
-              data-design-row={row} style={{gridTemplateColumns:design2GridColumns(row)}}>
-              {sectionRow('Focused',row).map(controls)}
-            </div>)}
-          </div>
-          {design2AreaExtraProperties.some(property=>property.group==='Focused')&&
-            <div className="smart-design2-supplemental" role="group" aria-label="Focused settings">
-              {design2AreaExtraProperties.filter(property=>property.group==='Focused').map(property=>
-                <div className="smart-design2-supplemental-setting" key={property.id}>
-                  <span className="smart-design2-supplemental-label" title={property.label}>{property.label}</span>
-                  {controls(property)}
-                </div>)}
-            </div>}
-        </div>}
-      </section>}
+      {/* Focused (selected row / item): same compact two-per-row cells as every part. */}
+      {design2Areas.includes('Focused')&&fixedSection('Focused',<div className="smart-compact-grid">
+        {[1,2,3].flatMap(row=>sectionRow('Focused',row)).map(compactCell)}
+        {design2AreaExtraProperties.filter(property=>property.group==='Focused').map(compactCell)}
+      </div>)}
       <section className="smart-inspector-section smart-design2-area-section smart-design2-others-section" data-design-area="Others">
         <button type="button" className="smart-inspector-section-toggle"
           aria-expanded={designSectionOpen('Others')} onClick={()=>toggleDesignSection('Others')}>

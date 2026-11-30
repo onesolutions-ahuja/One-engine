@@ -45,13 +45,13 @@ test('wide desktops anchor the cart right while expanding left surfaces',()=>{
     left:'calc(1070px + var(--md-runtime-canvas-extra, 0px))'
   });
   assert.deepEqual(runtimeResponsiveComponentStyle(page,products,column),{
-    width:'calc(772px + var(--md-runtime-canvas-extra, 0px))'
+    width:'calc(772px + var(--md-runtime-canvas-extra, 0px))','--md-grow-x':'var(--md-runtime-canvas-extra, 0px)'
   });
   assert.deepEqual(runtimeResponsiveComponentStyle(page,dock,column),{
-    width:'calc(772px + var(--md-runtime-canvas-extra, 0px))'
+    width:'calc(772px + var(--md-runtime-canvas-extra, 0px))','--md-grow-x':'var(--md-runtime-canvas-extra, 0px)'
   });
   assert.deepEqual(runtimeResponsiveComponentStyle(page,background,column),{
-    width:'calc(1400px + var(--md-runtime-canvas-extra, 0px))'
+    width:'calc(1400px + var(--md-runtime-canvas-extra, 0px))','--md-grow-x':'var(--md-runtime-canvas-extra, 0px)'
   });
 });
 

@@ -42,7 +42,7 @@ test('extra height moves bottom bars down and grows tall surfaces only',()=>{
  assert.deepEqual(runtimeVerticalComponentStyle(page,at('dock',360,975,1100,85)),
   {top:'calc(975px + var(--md-runtime-canvas-extra-y, 0px))'});
  assert.deepEqual(runtimeVerticalComponentStyle(page,at('grid',10,150,1200,790)),
-  {height:'calc(790px + var(--md-runtime-canvas-extra-y, 0px))'});
+  {height:'calc(790px + var(--md-runtime-canvas-extra-y, 0px))','--md-grow-y':'var(--md-runtime-canvas-extra-y, 0px)'});
  assert.deepEqual(runtimeVerticalComponentStyle(page,at('tabs',20,85,1190,50)),{});
  assert.deepEqual(runtimeVerticalComponentStyle(page,{...at('nested',0,975,10,10),parentId:'x'}),{});
 });
@@ -168,6 +168,7 @@ test('INFOSCREEN text is not a page link (formulas that only parse step by step)
  assert.deepEqual([...screenTargetsIn(plan)],['smart_till_customer_display']);
 });
 
+import {runtimeResponsiveComponentStyle} from '../src/core/pages/PageRuntime/runtimeCanvasSizing';
 import {runtimeMultiPageChildStyle} from '../src/core/pages/PageRuntime/runtimeCanvasSizing';
 test('a page that is one MultiPage: its tab\'s cart moves right and the grid widens on a wider screen', ()=>{
  const c=(id:string,parentId:string|undefined,x:number,y:number,width:number,height:number,type='Custom:smart_x')=>
@@ -180,4 +181,12 @@ test('a page that is one MultiPage: its tab\'s cart moves right and the grid wid
  assert.match(String(runtimeMultiPageChildStyle(page as never,find('cart'),parentOf as never).left),/canvas-extra/);
  assert.match(String(runtimeMultiPageChildStyle(page as never,find('grid'),parentOf as never).width),/canvas-extra/);
  assert.deepEqual(runtimeMultiPageChildStyle(page as never,find('tab'),parentOf as never),{});
+});
+
+test('a widened grid is told how much it grew, so its cards can fill the extra width', ()=>{
+ const page={canvasWidth:1920,canvasHeight:1080,components:[]} as never;
+ const grid={id:'g',type:'Custom:smart_card_grid',visible:true,position:{x:10,y:250,width:1880,height:680}} as never;
+ const style=runtimeResponsiveComponentStyle(page,grid,null) as Record<string,string>;
+ assert.match(String(style.width),/canvas-extra/);
+ assert.match(String(style['--md-grow-x']),/canvas-extra/);
 });

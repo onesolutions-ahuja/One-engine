@@ -1352,7 +1352,10 @@ export default function SmartRuntime(p){
    gap,
    // Fixed pixel tracks: every authorised record is kept, and any cards that
    // do not fit the resized component scroll inside it on either axis.
-   gridTemplateColumns:"repeat("+columns+","+cardWidth+"px)",
+   // When the app screen is wider than the page and the runtime widened this grid
+   // (--md-grow-x, 0 in the Page Builder), each column takes an equal share of the
+   // extra width, so the cards fill the grid instead of leaving an empty band.
+   gridTemplateColumns:"repeat("+columns+",calc("+cardWidth+"px + var(--md-grow-x, 0px) / "+columns+"))",
    gridAutoRows:cardHeight+"px",
    alignContent:"start",justifyContent:"start",backgroundColor:p.gridBackgroundColor||undefined
   }}>

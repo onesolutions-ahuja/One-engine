@@ -906,6 +906,8 @@ function SmartToggle({p,fire}){
 }
 // An editable Smart Input stays focused while its authorised formula/default
 // value changes asynchronously. Do not key/remount the native input on changes.
+/** Mask input (PINs, passwords): typed characters show as dots. */
+const masked=p=>p.maskInput===true||p.maskInput==="true";
 function SmartReactiveInput({value,onValueChange,rows=1,type="text",uploadImage=null,keypad="",...props}){
  const [draft,setDraft]=React.useState(value);
  const draftRef=React.useRef(value);
@@ -1256,7 +1258,7 @@ export default function SmartRuntime(p){
      borderColor:contentResult.error&&p.builderPreview?formulaDisplayErrorColor:p.borderColor||"transparent"}}>{text(contentValue)||(name==="smart_label"&&p.builderPreview?"Label":"")}</div>
    :fieldRule.hidden?null:(fieldRule.seen(inputContentValue),fieldRule.wrap(<SmartReactiveInput value={inputContentValue} readOnly={fieldRule.locked||undefined} aria-required={fieldRule.required||undefined} aria-invalid={fieldRule.missing||undefined}
   title={inputResult.error?"Formula error: "+inputResult.error:fieldRule.locked?"You don't have permission to edit "+fieldRule.label:fieldRule.missing?fieldRule.label+" is required":undefined} data-md-bind={p.builderPreview?inputKey:undefined} data-md-bind-titles={p.builderPreview?"Input value":undefined} className="smart-input-box" type={p.maskInput===true&&inputRows<=1?"password":"text"}
-  autoComplete={p.maskInput===true?"off":undefined} spellCheck={p.maskInput===true?false:undefined}
+  autoComplete={masked(p)?"off":undefined} spellCheck={masked(p)?false:undefined} type={masked(p)?"password":undefined}
   aria-label={label||text(p.placeholder||"Input")}
   placeholder={p.builderPreview===true&&![p.placeholder,p.textSource,p.defaultValue,p.value].some(v=>v!==undefined&&v!==null&&v!=="")
     &&!(p.properties&&Object.prototype.hasOwnProperty.call(p.properties,"label"))

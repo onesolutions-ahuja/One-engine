@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {createPortal} from 'react-dom';
-import type {PopupScreen} from './screenFormula';
+import {lockedScreen,type PopupScreen} from './screenFormula';
 import {FormulaScreenDialog} from './FormulaScreenDialog';
 
 type Request={appId:string;screen:PopupScreen};
@@ -9,7 +9,8 @@ type RenderRequest=Request&{frameDevice?:string};
 /** Size of the popup's page canvas, so a popup is as wide as the page it shows (not 85% of the screen). */
 type CanvasOf=(page:string)=>{canvasWidth?:number;canvasHeight?:number}|undefined;
 export default function WorkspaceFormulaScreen({render,canvasOf}:{render:(request:RenderRequest)=>React.ReactNode;canvasOf?:CanvasOf}){
- const [requests,setRequests]=React.useState<Request[]>([]);
+ // A till locked with SCREEN(page, fullscreen) stays locked after a refresh.
+ const [requests,setRequests]=React.useState<Request[]>(()=>{const lock=lockedScreen();return lock?[lock]:[];});
  React.useEffect(()=>{
   const open=(event:Event)=>{
    const detail=(event as CustomEvent<Request>).detail;

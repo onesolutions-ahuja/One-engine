@@ -36,6 +36,8 @@ test('a screen a little shorter than the page fits it; a much taller page still 
  assert.equal(runtimeAppScreenScale(1440,3000,1440,900),1);
  assert.deepEqual(runtimeCanvasExtra(1920,1080,1,1920,1200),{x:0,y:120});
  assert.deepEqual(runtimeCanvasExtra(1920,1080,1000/1080,1920,1000),{x:153,y:0});
+ // Portrait tablet: spare height is capped so the grid is not several screens long.
+ assert.deepEqual(runtimeCanvasExtra(1920,1080,820/1920,820,1100),{x:0,y:270});
 });
 
 test('extra height moves bottom bars down and grows tall surfaces only',()=>{

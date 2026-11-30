@@ -119,6 +119,8 @@ export function runtimeVerticalComponentStyle(
  * pixels. A page much taller than the screen (long forms) still scrolls.
  */
 export const HEIGHT_FIT_LIMIT = .8;
+/** Most spare height (share of the page height) given to tall surfaces on a taller screen. */
+export const MAX_EXTRA_HEIGHT = .25;
 export function runtimeAppScreenScale(canvasWidth: number, canvasHeight: number,
   availableWidth: number, availableHeight: number): number {
   const byWidth = runtimeCanvasWidthScale(canvasWidth, availableWidth);
@@ -133,7 +135,9 @@ export function runtimeCanvasExtra(canvasWidth: number, canvasHeight: number, sc
   if (!(scale > 0)) return { x: 0, y: 0 };
   const x = Number.isFinite(availableWidth) ? Math.floor(availableWidth / scale - canvasWidth) : 0;
   const y = Number.isFinite(availableHeight) && availableHeight > 0 ? Math.floor(availableHeight / scale - canvasHeight) : 0;
-  return { x: Math.max(0, x), y: Math.max(0, y) };
+  // A much taller screen (tablet in portrait) gave all its spare height to the product grid,
+  // which became several screens long. Grow at most a quarter of the page; the rest stays below.
+  return { x: Math.max(0, x), y: Math.min(Math.max(0, y), Math.floor(canvasHeight * MAX_EXTRA_HEIGHT)) };
 }
 
 /**

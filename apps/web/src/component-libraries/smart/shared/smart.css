@@ -10,6 +10,9 @@
 .smart-calendar-grid b,.smart-calendar-grid span,.smart-calendar-grid button{text-align:center;padding:7px 3px;border-radius:4px}.smart-calendar-grid span,.smart-calendar-grid button{background:#f5f8fc}.smart-calendar-grid button{border:1px solid transparent;color:inherit;font:inherit;cursor:pointer}.smart-calendar-grid button:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
 .smart-tabs,.smart-navigation{display:flex;flex-wrap:wrap;gap:2px}.smart-navigation-item{display:inline-flex;align-items:center;gap:6px}.smart-tabs button,.smart-navigation button{cursor:pointer;border:1px solid #c9d7e5;padding:8px 12px;background:white;border-radius:4px}
 .smart-container{display:flex;flex-direction:column;min-height:0;max-height:100%;width:100%;height:100%;position:relative;overflow:auto}
+/* Touch-till style: a container still scrolls (touch, wheel) but never shows scrollbars, so a child 1px past the edge does not draw bars. */
+.smart-container{scrollbar-width:none}
+.smart-container::-webkit-scrollbar{display:none}
 
 .smart-calendar-grid .smart-calendar-empty{background:transparent}
 .smart-lookup{position:relative}.smart-lookup-menu{position:absolute;z-index:15;top:100%;left:0;right:0;

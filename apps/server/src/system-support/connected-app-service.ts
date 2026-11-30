@@ -65,9 +65,11 @@ export class ConnectedAppService{
  private async client(id:unknown,secret?:unknown){
   if(!uuid.safeParse(id).success)throw Error('Invalid OAuth client');
   const {rows}=await this.db.query<Client>('SELECT * FROM md_oauth_clients WHERE id=$1 AND enabled=true',[id]);const p=rows[0];
-  if(!p)throw Error('Invalid OAuth client');
-  if(secret!==undefined||p.client_type==='confidential'){
-   if(typeof secret!=='string'||!p.secret_hash||!timingSafeEqual(Buffer.from(hash(secret),'hex'),Buffer.from(p.secret_hash,'hex')))throw Error('Invalid OAuth client');
+  if(!p)throw Error('Invalid OAuth client: unknown or disabled client');
+  // A public client has no secret: a secret sent anyway (some clients always send one) is ignored.
+  if(p.client_type==='confidential'||(secret!==undefined&&p.secret_hash)){
+   if(typeof secret!=='string')throw Error('Invalid OAuth client: client secret not sent');
+   if(!p.secret_hash||!timingSafeEqual(Buffer.from(hash(secret),'hex'),Buffer.from(p.secret_hash,'hex')))throw Error('Invalid OAuth client: client secret does not match (rotated?)');
   }return p;
  }
  async rotateSecret(tenant:string,user:string,id:unknown){

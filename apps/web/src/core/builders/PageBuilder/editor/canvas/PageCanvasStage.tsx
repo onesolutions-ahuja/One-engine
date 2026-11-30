@@ -143,7 +143,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
           </nav>
           <div className="page-builder-left-content">
             {leftPanel==='pages'&&<PageStructurePanel app={structureApp} pages={pages} page={page}
-              components={page.components} libraryComponents={libraryComponents}
+              components={page.components} libraryComponents={libraryComponents} renderIcon={ribbon.renderPaletteIcon}
               selectedId={selectedId} selectionIds={selectionIds} openTabs={openBuilderTabs}
               onPickPage={structureApp ? onSwitchPage : undefined}
               onRenamePage={structureApp ? (apiName, label) => {
@@ -334,7 +334,11 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
               </>}
             </div>)}
           </div>
-          {designBars && page.layoutMode === 'free-canvas' && <div className="page-builder-zoom-bar" role="group" aria-label="Zoom">
+          {designBars && <div className="page-builder-zoom-bar" role="group" aria-label="Layout and zoom">
+            {/* Desktop / Tablet / Mobile / Custom (same layout tabs as before). */}
+            <div className="page-builder-zoom-layouts">{ribbon.layoutTabs}</div>
+            {page.layoutMode === 'free-canvas' && <>
+            <i className="page-builder-zoom-sep" />
             <button type="button" aria-label="Zoom out" title="Zoom out"
               onClick={() => { const now = fitCanvas ? Math.round(fitScale * 100) : canvasZoom; setFitCanvas(false); setCanvasZoom(Math.max(20, now - 10)); }}><Minus size={15} /></button>
             <span className="page-builder-zoom-value">{fitCanvas ? Math.round(fitScale * 100) : canvasZoom}%</span>
@@ -343,6 +347,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
             <i className="page-builder-zoom-sep" />
             <button type="button" aria-pressed={fitCanvas && fitFullPage} onClick={() => { setFitCanvas(true); setFitFullPage(true); }}><Maximize size={14} />Fit to screen</button>
             <button type="button" aria-pressed={fitCanvas && !fitFullPage} onClick={() => { setFitCanvas(true); setFitFullPage(false); }}><MoveHorizontal size={14} />Fit width</button>
+            </>}
           </div>}
         </div>
         {designInPanel && <aside className="page-builder-design-dock page-builder-right-dock" aria-label="Properties">

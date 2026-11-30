@@ -14,6 +14,7 @@
 .page-structure-panel .ps-chevron{display:inline-flex;align-items:center;justify-content:center;width:14px;flex:none;color:#6b7280}
 .page-structure-panel .ps-icon{display:inline-flex;flex:none;color:#6b7280}
 .page-structure-panel .ps-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.page-structure-panel .ps-api{color:var(--md-text-2,#6e6e73);font-size:.85em}
 .page-structure-panel .ps-tag{flex:none;padding:1px 5px;border-radius:4px;background:#f3f4f6;color:#6b7280;font-size:10.5px;font-weight:500}
 .page-structure-panel .ps-page{font-weight:600}
 .page-structure-panel .ps-page.is-current{background:#f1f5ff}

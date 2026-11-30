@@ -221,7 +221,7 @@ export default function PageStructurePanel({
         {isRenaming ? renameInput(item.label, next => {
           setRenaming(null);
           if (next?.trim() && next.trim() !== item.label) onRenamePage?.(item.apiName, next.trim());
-        }) : <span className="ps-name">{item.label}</span>}
+        }) : <span className="ps-name">{item.label} <small className="ps-api" title="Page API name (fixed)">({item.apiName})</small></span>}
         {popup && <span className="ps-tag">Popup</span>}
         {current && !isRenaming && <span className="ps-actions">
           {onRenamePage && <button type="button" aria-label={'Rename ' + item.label} title="Rename page"

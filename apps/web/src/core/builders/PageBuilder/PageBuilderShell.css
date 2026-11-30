@@ -240,3 +240,104 @@
 .page-builder-right-dock #page-builder-tab-content .smart-compact-strip-item{display:flex;flex-direction:column;align-items:center;gap:1px}
 .page-builder-right-dock #page-builder-tab-content .smart-compact-strip-item>.smart-property>.smart-label{display:none!important}
 .page-builder-right-dock #page-builder-tab-content .smart-compact-strip-item small{font-size:10px;color:#9ca3af}
+
+/* ---------- Same clean style for every tab (no old ribbon look) ---------- */
+/* Shared field look */
+.page-builder-right-dock #page-builder-tab-content :is(select,input[type="text"],input[type="number"]):not(.smart-formula input){
+  height:28px!important;border:1px solid #d1d5db!important;border-radius:6px!important;background:#fff!important;
+  font:12.5px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif!important;color:#111827!important;box-shadow:none!important;
+}
+.page-builder-right-dock #page-builder-tab-content :is(select,input):disabled{background:#f9fafb!important;color:#b6bcc6!important;border-color:#e5e7eb!important}
+.page-builder-right-dock #page-builder-tab-content .page-builder-dock-section-body{padding:2px 14px 12px!important;background:#fff!important}
+
+/* Layout: eye + X/Y on one row, then Align / Arrange / Size icon rows with a label */
+.page-builder-right-dock #page-builder-tab-content .smart-design2-context{
+  display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:8px!important;padding:2px 14px 10px!important;height:auto!important;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-dimensions{display:flex!important;align-items:center!important;gap:8px!important;height:auto!important}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-dimensions .smart-design2-r0-gap{display:none!important}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-arrange-actions{
+  display:flex!important;flex-wrap:wrap!important;align-items:center!important;gap:4px!important;height:auto!important;width:auto!important;margin:0!important;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-arrange-actions::before{
+  flex:0 0 72px;font:400 12.5px system-ui,sans-serif;color:#374151;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-arrange-actions[aria-label="Alignment"]::before{content:"Align"}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-arrange-actions[aria-label="Arrangement"]::before{content:"Arrange"}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-arrange-actions:not([aria-label="Alignment"]):not([aria-label="Arrangement"])::before{content:"Size"}
+.page-builder-right-dock #page-builder-tab-content :is(.smart-design2-arrange-action,.smart-design2-visibility){
+  width:30px!important;height:28px!important;min-width:30px!important;padding:0!important;border:1px solid #e5e7eb!important;border-radius:6px!important;
+  background:#fff!important;color:#4b5563!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;
+}
+.page-builder-right-dock #page-builder-tab-content :is(.smart-design2-arrange-action,.smart-design2-visibility):hover:not(:disabled){background:#f3f4f6!important}
+.page-builder-right-dock #page-builder-tab-content :is(.smart-design2-arrange-action,.smart-design2-visibility):disabled{opacity:.4}
+
+/* Focused: same 2-per-row compact grid, no old row headings */
+.page-builder-right-dock #page-builder-tab-content .smart-design2-focused-section .smart-ribbon-items{padding:0 14px 8px!important}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-focused-section .smart-ribbon-row[data-design-row]{
+  display:grid!important;grid-template-columns:1fr 1fr!important;gap:4px 12px!important;margin:0!important;padding:0!important;
+}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-focused-section .smart-ribbon-row[data-design-row]::before{content:none!important;display:none!important}
+.page-builder-right-dock #page-builder-tab-content .smart-design2-focused-section .smart-ribbon-row[data-design-row]>.smart-property{width:auto!important}
+
+/* Canvas: width / height / fill on one row; zoom is in the bar under the canvas */
+.page-builder-right-dock #page-builder-tab-content .page-builder-canvas-zoom{display:none!important}
+.page-builder-right-dock #page-builder-tab-content .page-builder-canvas-fields{display:flex!important;flex-wrap:wrap!important;gap:8px!important;align-items:center!important}
+
+/* Visibility */
+.page-builder-right-dock #page-builder-tab-content .page-builder-visibility-controls{display:flex!important;align-items:center!important;gap:8px!important}
+.page-builder-right-dock #page-builder-tab-content .page-builder-visibility-controls>button:not(.office-ribbon-icon-button){
+  height:30px;padding:0 14px;border:1px solid #d1d5db;border-radius:6px;background:#fff;color:#111827;font:500 12.5px system-ui,sans-serif;cursor:pointer;
+}
+
+/* Data: Object Source rows */
+.page-builder-right-dock #page-builder-tab-content .smart-source-entries{display:flex!important;flex-direction:column!important;gap:6px!important;padding:0 14px!important}
+.page-builder-right-dock #page-builder-tab-content .smart-source-entry{display:flex!important;align-items:center!important;gap:6px!important}
+.page-builder-right-dock #page-builder-tab-content .smart-source-entry>.smart-property{flex:1 1 auto!important;width:auto!important;display:flex!important;align-items:center!important;justify-content:space-between!important}
+.page-builder-right-dock #page-builder-tab-content .smart-source-add-label{
+  margin:8px 14px 12px!important;height:28px;padding:0 10px;border:1px dashed #cbd5e1;border-radius:6px;background:#fff;color:var(--md-primary,#1d4ed8);
+  display:inline-flex;align-items:center;gap:6px;font:500 12.5px system-ui,sans-serif;
+}
+
+/* Actions: Event, Formula, Component Custom, Other events stacked as clean sections */
+.page-builder-right-dock #page-builder-tab-content#page-builder-tab-content[aria-label="Component Action"]{
+  display:block!important;height:auto!important;max-height:none!important;overflow:visible!important;padding:0!important;
+}
+.page-builder-right-dock #page-builder-tab-content .page-action-compact-workspace{
+  display:flex!important;flex-direction:column!important;gap:0!important;width:auto!important;height:auto!important;max-height:none!important;
+  padding:0!important;overflow:visible!important;background:#fff!important;
+}
+.page-builder-right-dock #page-builder-tab-content :is(.page-action-compact-event,.page-action-compact-group){
+  display:flex!important;flex-direction:column!important;width:auto!important;height:auto!important;max-width:none!important;
+  padding:10px 14px 12px!important;border:0!important;border-bottom:1px solid #eef0f3!important;background:#fff!important;
+}
+.page-builder-right-dock #page-builder-tab-content .page-action-section-caption{
+  order:-1;position:static!important;display:block!important;margin:0 0 8px!important;padding:0!important;border:0!important;
+  font:600 12.5px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif!important;color:#111827!important;text-align:left!important;
+}
+.page-builder-right-dock #page-builder-tab-content :is(.page-action-compact-event-rows,.page-action-compact-custom-grid,.page-action-compact-rows){
+  display:flex!important;flex-direction:column!important;gap:6px!important;height:auto!important;width:auto!important;
+  grid-template-rows:none!important;grid-template-columns:none!important;
+}
+.page-builder-right-dock #page-builder-tab-content :is(.page-action-slot,.page-action-compact-mapping){
+  display:grid!important;grid-template-columns:104px minmax(0,1fr) auto auto!important;align-items:center!important;gap:6px!important;
+  width:auto!important;height:auto!important;min-height:30px!important;padding:2px 4px!important;margin:0!important;border-radius:6px!important;
+}
+.page-builder-right-dock #page-builder-tab-content .page-action-slot.is-selected{background:#eff6ff!important}
+.page-builder-right-dock #page-builder-tab-content :is(.page-action-slot,.page-action-compact-mapping)>:is(label,span){
+  font:400 12.5px system-ui,sans-serif!important;color:#374151!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.page-builder-right-dock #page-builder-tab-content :is(.page-action-slot,.page-action-compact-mapping) select{width:100%!important;max-width:none!important}
+.page-builder-right-dock #page-builder-tab-content :is(.page-action-visibility-toggle,.page-action-icon-remove){
+  width:28px!important;height:28px!important;border:1px solid #e5e7eb!important;border-radius:6px!important;background:#fff!important;
+  display:inline-flex!important;align-items:center!important;justify-content:center!important;color:#4b5563!important;
+}
+.page-builder-right-dock #page-builder-tab-content .page-action-icon-remove{color:#dc2626!important}
+.page-builder-right-dock #page-builder-tab-content .page-action-compact-main{display:flex!important;flex-direction:column!important;width:auto!important;height:auto!important}
+.page-builder-right-dock #page-builder-tab-content .page-action-formula-bar{
+  display:flex!important;align-items:center!important;gap:6px!important;width:auto!important;height:auto!important;
+  padding:10px 14px!important;border-bottom:1px solid #eef0f3!important;background:#fff!important;
+}
+.page-builder-right-dock #page-builder-tab-content .page-action-formula-bar::before{content:"Formula";font:600 12.5px system-ui,sans-serif;color:#111827;margin-right:4px}
+.page-builder-right-dock #page-builder-tab-content .page-action-formula-bar .smart-formula{flex:1 1 auto!important;min-width:0!important}
+.page-builder-right-dock #page-builder-tab-content .page-action-compact-sections{display:flex!important;flex-direction:column!important;width:auto!important;height:auto!important}

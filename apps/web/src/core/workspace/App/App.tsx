@@ -340,7 +340,8 @@ function App() {
   if (authState === 'restoring') return <div className="auth-loading" role="status">Restoring session…</div>;
   if (showTillLock) return <TillLockScreen onUseEmail={()=>setTillMode('email')}
     onUnlocked={session=>loginSuccess({kind:'login',startedAt:performance.now(),authenticatedAt:performance.now(),landingAppApi:session.landingAppApi})}/>;
-  if (authState === 'anonymous' && !standaloneEntry && window.location.pathname!=='/login' && !(tillHere&&tillMode==='email'&&tillPeople().length>0)) return <div role="status">Opening login…</div>;
+  // /oauth/authorize (Metadrive / connected-app sign-in) shows the login form here and returns to the consent.
+  if (authState === 'anonymous' && !standaloneEntry && window.location.pathname!=='/login' && window.location.pathname!=='/oauth/authorize' && !(tillHere&&tillMode==='email'&&tillPeople().length>0)) return <div role="status">Opening login…</div>;
   if (authState === 'anonymous') return <Login branding={standaloneEntry??undefined} onStart={cancelRestore} onSuccess={loginSuccess}
     tillDefault={tillHere&&(tillPeople().length>0||lockedWithoutPin)} lockedWithoutPin={tillHere&&lockedWithoutPin} onBackToTill={tillHere&&tillPeople().length?()=>setTillMode('lock'):undefined} />;
   if (authState === 'error') return <Login branding={standaloneEntry??undefined} error={authError} onStart={cancelRestore} onSuccess={loginSuccess} onRetry={() => { setAuthError(''); setAuthState('anonymous'); void restoreSession(); }} />;

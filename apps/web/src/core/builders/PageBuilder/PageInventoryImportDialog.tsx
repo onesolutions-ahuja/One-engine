@@ -5,12 +5,16 @@ import {pageCsvFromFile} from './pageInventoryExcel';
 
 type Issue={row:number;pageapi?:string;component_type?:string;component_name:string;component_property:string;value?:string;remark:string};
 type Preview={valid:boolean;issues:Issue[];changes:number;skipped:number;
- draftRevisions:Record<string,number>;pageCount:number};
+ draftRevisions:Record<string,number>;pageCount:number;
+ /** Changes in the rows that passed (applied by "Apply valid rows only" when some rows fail). */
+ validChanges?:number};
 type ApplyResult=Preview&{updatedPages:LightningPageMetadata[]};
 type Props={
  request:<T>(path:string,init?:RequestInit)=>Promise<T>;
  onClose:()=>void;
  onApplied:(pages:LightningPageMetadata[],changes:number)=>void;
+ /** App upload: only this app's pages are accepted; other pages are rejected. */
+ appApiName?:string;
 };
 const csvEscape=(value:unknown)=>{
  const s=String(value??'');
@@ -25,7 +29,7 @@ function downloadErrors(issues:Issue[],name:string){
  anchor.href=url;anchor.download=name+'_inventory_errors.csv';document.body.append(anchor);
  anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-export default function PageInventoryImportDialog({request,onClose,onApplied}:Props){
+export default function PageInventoryImportDialog({request,onClose,onApplied,appApiName}:Props){
  const [fileName,setFileName]=useState('');
  const [csv,setCsv]=useState('');
  const [preview,setPreview]=useState<Preview|null>(null);
@@ -34,7 +38,7 @@ export default function PageInventoryImportDialog({request,onClose,onApplied}:Pr
  const loadFile=async(file:File|undefined)=>{
   setCsv('');setFileName(file?.name??'');setPreview(null);setError('');
   if(!file)return;
-  if(!/\.(xlsx|csv)$/i.test(file.name)){setError('Choose an Excel (.xlsx) file.');return;}
+  if(!/\.(xlsx|csv)$/i.test(file.name)){setError("Choose an .xlsx or .csv file.");return;}
   if(file.size>6000000){setError('Files must be smaller than 6 MB.');return;}
   try{setCsv(await pageCsvFromFile(request,file));}
   catch(failure){setError(failure instanceof Error?failure.message:'Unable to read the Excel file.');}
@@ -45,19 +49,21 @@ export default function PageInventoryImportDialog({request,onClose,onApplied}:Pr
   try{
    const result=await request<Preview>(
     '/metadata/pages/inventory/batch/validate',
-    {method:'POST',body:JSON.stringify({variant:'Desktop',csv})});
+    {method:'POST',body:JSON.stringify({variant:'Desktop',csv,appApi:appApiName})});
    setPreview(result);
   }catch(failure){setError(failure instanceof Error?failure.message:'Unable to validate the file.');}
   finally{setBusy(false);}
  };
+ const partial=!!preview&&!preview.valid&&(preview.validChanges??0)>0;
  const apply=async()=>{
-  if(!csv||!preview?.valid||!preview.changes||busy)return;
+  if(!csv||!preview||busy||!(preview.valid?preview.changes:partial))return;
   setBusy(true);setError('');
   try{
    const result=await request<ApplyResult>(
     '/metadata/pages/inventory/batch/apply',
-    {method:'POST',body:JSON.stringify({variant:'Desktop',csv,expectedDraftRevisions:preview.draftRevisions})});
-   if(!result.valid){setPreview(result);return;}
+    {method:'POST',body:JSON.stringify({variant:'Desktop',csv,appApi:appApiName,partial,
+     expectedDraftRevisions:preview.draftRevisions})});
+   if(!result.valid&&!partial){setPreview(result);return;}
    if(!Array.isArray(result.updatedPages))throw Error('Server did not return the updated page drafts');
    onApplied(result.updatedPages,result.changes);
   }catch(failure){
@@ -74,13 +80,14 @@ export default function PageInventoryImportDialog({request,onClose,onApplied}:Pr
     <h2 id="page-inventory-import-title">Upload page Excel</h2>
     <button className="btn btn-small" type="button" onClick={onClose} disabled={busy}>Close</button>
    </div>
+   {appApiName&&<p className="page-inventory-help"><strong>Only pages of app {appApiName} are accepted.</strong></p>}
    <p className="modal-copy">The Pages sheet's pageapi column selects each existing page automatically, including multiple pages in one upload.
     Missing pages cause a validation error and are never created. Existing component names update their properties;
     missing component names create instances of installed component types. All pages validate before any change is saved.</p>
    <div className="page-inventory-import-fields">
     <div className="page-inventory-file">
      <p className="page-inventory-help"><strong>Layout column picks Desktop, Tablet, Mobile or Custom drafts · Multiple existing pages supported</strong></p>
-     <label className="form-label" htmlFor="page-inventory-csv">Choose Excel file (.xlsx)</label>
+     <label className="form-label" htmlFor="page-inventory-csv">Choose file (.xlsx or .csv)</label>
      <input id="page-inventory-csv" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.csv" disabled={busy}
       onChange={e=>void loadFile(e.target.files?.[0])}/>
      <p className="page-inventory-file-name">{fileName||'No file selected'}</p>
@@ -100,7 +107,7 @@ export default function PageInventoryImportDialog({request,onClose,onApplied}:Pr
     </p>
     {preview.issues.length>0&&<>
      <div className="page-inventory-issue-heading">
-      <strong>Errors — no changes saved</strong>
+      <strong>{partial?'Rows with errors are skipped if you apply the valid rows':'Errors — no changes saved'}</strong>
       <button className="btn btn-small" type="button" onClick={()=>downloadErrors(preview.issues,'multipage')}>
        Download error report CSV
       </button>
@@ -121,7 +128,8 @@ export default function PageInventoryImportDialog({request,onClose,onApplied}:Pr
     <button className="btn" type="button" onClick={()=>void validate()}
      disabled={busy||!csv}>{busy?'Checking…':'Validate'}</button>
     <button className="btn btn-brand" type="button" onClick={()=>void apply()}
-     disabled={busy||!preview?.valid||!preview.changes}>Apply validated upsert</button>
+     disabled={busy||!(preview?.valid?preview.changes:partial)}>
+     {partial?'Apply '+preview?.validChanges+' valid change(s), skip errors':'Apply validated upsert'}</button>
    </div>
   </section>
  </div>;

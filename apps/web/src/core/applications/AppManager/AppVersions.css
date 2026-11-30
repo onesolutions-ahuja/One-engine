@@ -33,3 +33,6 @@
 .app-versions-dialog{width:min(1040px,94vw);max-height:86vh;overflow:auto;padding:20px 22px}
 .app-versions-dialog-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
 .app-versions-dialog-head h2{margin:0;font-size:19px}
+
+.app-versions-upload{display:flex;align-items:center;gap:10px;margin:0 0 10px}
+.app-versions-upload small{color:var(--md-muted,#64748b);font-size:12px}

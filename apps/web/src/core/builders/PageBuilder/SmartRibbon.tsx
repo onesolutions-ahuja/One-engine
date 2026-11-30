@@ -246,7 +246,9 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
  // Focused/Others/Extras are not places on the canvas; they live in Others.
  const nonCanvasDesign2Areas=new Set(['Focused','Others','Extras']);
  const canvasDesign2Areas=design2Areas.filter(area=>!nonCanvasDesign2Areas.has(area));
- const activeDesign2Area=expandedInspector&&canvasDesign2Areas.includes(expandedInspector)?expandedInspector:'Body';
+ // Focused is chosen from the Part list like Body/Header (it is not a place on the canvas).
+ const activeDesign2Area=expandedInspector&&(canvasDesign2Areas.includes(expandedInspector)||
+   (expandedInspector==='Focused'&&design2Areas.includes('Focused')))?expandedInspector:'Body';
  const approvedMatrixAreas=new Set(design2SlotRules.map(rule=>rule.area));
  // A SINGLE, fixed Design scaffold for all sections and selected components.
  // Image placement and fill participate in the shared Position/Typography rows.
@@ -939,7 +941,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    const match=/^(Button|Field|Summary)(?: (\d+))?$/.exec(area);
    return match?{base:match[1],n:Number(match[2]??1)}:{base:area,n:0};
  };
- const partBases=[...new Set(canvasDesign2Areas.map(area=>partName(area).base))];
+ const partBases=[...new Set([...canvasDesign2Areas,...(design2Areas.includes('Focused')?['Focused']:[])].map(area=>partName(area).base))];
  const activePart=partName(activeDesign2Area);
  const partNumbers=activePart.base==='Column'?[1,2,3,4,5]
    :canvasDesign2Areas.filter(area=>partName(area).base===activePart.base&&partName(area).n>0)
@@ -949,7 +951,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
  const areaFor=(base:string,n:number)=>canvasDesign2Areas.find(area=>partName(area).base===base&&partName(area).n===n)??base;
  const pickPart=(base:string)=>{
    if(base==='Column'){onInspectorSectionChange?.('Cart columns');onSelectCartColumn?.(selectedCartColumn??1);return;}
-   const area=canvasDesign2Areas.find(item=>partName(item).base===base);
+   const area=base==='Focused'?'Focused':canvasDesign2Areas.find(item=>partName(item).base===base);
    if(area)onInspectorSectionChange?.(area);
  };
  const pickNumber=(n:number)=>{
@@ -1128,6 +1130,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
       </>,'Part')}
       {fixedSection('Appearance',<div className="smart-compact-grid">
         {partSlot('fill','border','radius','shadow','shape','shapeFill','orientation').map(property=>compactCell(property))}
+        {activeDesign2Area==='Focused'&&design2AreaExtraProperties.filter(property=>property.group==='Focused').map(property=>compactCell(property,property.label))}
       </div>)}
       {fixedSection('Text',<>
         <div className="smart-compact-grid">{partSlot('text','size').map(property=>compactCell(property))}</div>
@@ -1191,11 +1194,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
                 </div>)}
             </div>}
       </div>
-      {/* Focused (selected row / item): same compact two-per-row cells as every part. */}
-      {design2Areas.includes('Focused')&&fixedSection('Focused',<div className="smart-compact-grid">
-        {[1,2,3].flatMap(row=>sectionRow('Focused',row)).map(property=>compactCell(property))}
-        {design2AreaExtraProperties.filter(property=>property.group==='Focused').map(property=>compactCell(property,property.label))}
-      </div>)}
+
       <section className="smart-inspector-section smart-design2-area-section smart-design2-others-section" data-design-area="Others">
         <button type="button" className="smart-inspector-section-toggle"
           aria-expanded={designSectionOpen('Others')} onClick={()=>toggleDesignSection('Others')}>

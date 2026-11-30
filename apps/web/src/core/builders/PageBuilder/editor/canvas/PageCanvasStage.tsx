@@ -56,6 +56,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     previewRecordId, previewRecord, setPreviewRecordId, previewRecords, fields, previewFieldValue,
     stringList, template, openBuilderTabs, setOpenBuilderTabs, selectedId, applyPage, editorLayoutLoaded,
     appVersionsOpen, setAppVersionsOpen, selectionIds, ribbonTab, setFitCanvas, setFitFullPage, setCanvasZoom,
+    openDesignSection, toggleDesignSection,
   } = editorState;
   // Left panel: Page structure (pages + components), Insert (blocks) or Page settings.
   const [leftPanel, setLeftPanel] = useState<'pages' | 'insert' | 'settings'>('pages');
@@ -370,7 +371,13 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                     disabled={!selected}
                     onClick={() => {
                       if (tab === 'Actions') setRibbonTab('Component Action');
-                      else { setRightView(tab); if (ribbonTab !== 'Component Design 2') setRibbonTab('Component Design 2'); }
+                      else {
+                        setRightView(tab);
+                        if (ribbonTab !== 'Component Design 2') setRibbonTab('Component Design 2');
+                        // Data and Visibility each show one section: open it so its fields are there.
+                        const section = tab === 'Data' ? 'Object Source' : tab === 'Visibility' ? 'Conditional Visibility' : '';
+                        if (section && openDesignSection !== section) toggleDesignSection(section);
+                      }
                     }}>{tab}</button>)}
               </div>
               <div className="page-builder-design-dock-main" data-property-view={selected && onComponent ? view : 'None'}>

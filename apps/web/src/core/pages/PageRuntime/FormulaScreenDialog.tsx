@@ -7,7 +7,7 @@ dialog.formula-print-preview{position:fixed;left:0;top:0;margin:0;padding:0;bord
  overflow:visible;opacity:0;pointer-events:none;z-index:-1;background:#fff}
 .formula-print-preview *{scrollbar-width:none}
 .formula-print-preview *::-webkit-scrollbar{display:none}`;
-import type {PopupScreen} from './screenFormula';
+import {forgetLockedScreen,type PopupScreen} from './screenFormula';
 import {SheetCloseButton,useSwipeToClose} from './sheetChrome';
 
 const modalStyles=`dialog.formula-screen-modal{padding:0;border:0;border-radius:var(--formula-screen-radius,12px);overflow:auto;
@@ -170,6 +170,7 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
    const detail=(event as CustomEvent<{pageSessionKey?:string}>).detail;
    if(detail?.pageSessionKey!==screen.instance)return;
    event.preventDefault();
+   if(locked)forgetLockedScreen();
    close.current();
   };
   window.addEventListener('metadrive:close-formula-screen',closeRequest);

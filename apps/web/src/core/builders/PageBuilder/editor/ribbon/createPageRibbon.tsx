@@ -60,7 +60,7 @@ export function createPageRibbon(
     componentClipboard, undoStack, redoStack, switchingLayout, setInspectorTab, setActivePanel,
     selectionIds, ribbonTab, selectedId, paletteInsertRegion, setPaletteInsertRegion,
     inspectorSection, setInspectorSection, openDesignSection, toggleDesignSection,
-    selectedCartColumn,
+    selectedCartColumn, setSelectedCartColumn,
     canvasBinding, selectRibbonTab, ribbonStripRef,
     setGroupEditId, setSelectionIds, setSelectedId, setSelectedRegion, setPageSettingsOpen,
     pagePreviewAreaRef, setFitCanvas, setFitFullPage, fitCanvas, fitFullPage, setCanvasZoom,
@@ -230,9 +230,9 @@ export function createPageRibbon(
         {width:page.canvasWidth,height:page.canvasHeight})});
     }
   };
-  // Top bar: Undo/Redo, Preview, Save, Publish. Cut/Copy/Paste keep their keyboard shortcuts; Delete is the bin
-  // on the selected row of Page structure (and the Delete key).
-  const quickAccessOrder=['undo','redo','preview','exitPreview','save','activate'] as const;
+  // Top bar: Preview, Save, Publish. Undo/Redo/Cut/Copy/Paste keep their keyboard shortcuts; Delete is the
+  // bin on the selected row of Page structure (and the Delete key).
+  const quickAccessOrder=['preview','exitPreview','save','activate'] as const;
   const journeyTabs: Array<typeof ribbonTab> = // Advanced and View controls live in Actions and Design.
   ['Add Block','Component Design 2','Component Action','Page Settings'];
   const ribbonTabsVisible: Array<typeof ribbonTab> = [...journeyTabs];
@@ -284,7 +284,7 @@ export function createPageRibbon(
                 design2Arrange={canvasArrangeProps}
                 inspectorSection={inspectorSection} onInspectorSectionChange={setInspectorSection}
                 openDesignSection={openDesignSection} onToggleDesignSection={toggleDesignSection}
-                selectedCartColumn={selectedCartColumn}
+                selectedCartColumn={selectedCartColumn} onSelectCartColumn={column=>setSelectedCartColumn(column)}
                 properties={selected.properties} objects={objects} pageObjectApiName={page.targetObject}
                 componentId={selected.id} pageComponents={page.components}
                 canvasBinding={canvasBinding}
@@ -615,6 +615,6 @@ export function createPageRibbon(
   return {
     selectedRelatedLists, componentRelatedListOptions, homeValue, quickAccessOrder, dataRibbon,
     designInPanel, ribbonComponentSelector, ribbonNavigation, renderRibbonPanel, layoutTabs,
-    insertRibbon, pageSettingsPanel, selectComponent, renameComponent, removeSelected, deleteTargets, deleteBlockedByLock,
+    insertRibbon, pageSettingsPanel, renderPaletteIcon, selectComponent, renameComponent, removeSelected, deleteTargets, deleteBlockedByLock,
   };
 }

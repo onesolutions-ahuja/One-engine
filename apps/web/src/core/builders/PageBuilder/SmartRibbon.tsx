@@ -1,4 +1,4 @@
-import {useState,useRef,useEffect,useLayoutEffect,type ChangeEvent,type CSSProperties} from 'react';
+import {useState,useRef,useEffect,useLayoutEffect,type ChangeEvent,type CSSProperties,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {AlignLeft,AlignCenter,AlignRight,Bold,WrapText,ArrowLeftRight,ArrowUpDown,ImagePlus,SlidersHorizontal,Eye,EyeOff,ChevronDown,Plus,X} from 'lucide-react';
 import {RibbonTextSizeIcon,RibbonCornerRadiusIcon} from './SmartRibbonIcons';
@@ -45,6 +45,8 @@ type Props={tab:BuilderTab;api:string;definitions:readonly BuilderRibbonProperty
  onInspectorSectionChange?:(section:string|null)=>void;
  openDesignSection?:string|null;onToggleDesignSection?:(section:string)=>void;
  selectedCartColumn?:number|null;
+ /** Pick a Cart column from the Part > Number chips (same state a canvas column click sets). */
+ onSelectCartColumn?:(column:number|null)=>void;
  /** Data only: 'formulaBar' renders just the Formula Bar (topbar); 'source' just the
   * Source object selectors (end of Design). Both reuse this single Data engine. */
  part?:'formulaBar'|'source'|'designTail';};
@@ -69,7 +71,7 @@ export function usesShapeGallery(p:{id:string;choices?:unknown}):boolean{
  return choices.length>0&&choices.every(choice=>choice.startsWith('shape:'));
 }
 
-export default function SmartRibbon({tab,api,definitions,properties,onChange,objects,pageObjectApiName='',position,onPositionChange,layoutMode,sharedPropertyIds,mixedPropertyIds,selectedApis,pageComponents=[],componentId='',canvasBinding=null,design2Slots=[],design2SlotRules=[],componentVisible=true,onVisibleChange,design2Arrange,inspectorSection,onInspectorSectionChange,openDesignSection,onToggleDesignSection,selectedCartColumn=null,part}:Props){
+export default function SmartRibbon({tab,api,definitions,properties,onChange,objects,pageObjectApiName='',position,onPositionChange,layoutMode,sharedPropertyIds,mixedPropertyIds,selectedApis,pageComponents=[],componentId='',canvasBinding=null,design2Slots=[],design2SlotRules=[],componentVisible=true,onVisibleChange,design2Arrange,inspectorSection,onInspectorSectionChange,openDesignSection,onToggleDesignSection,selectedCartColumn=null,onSelectCartColumn,part}:Props){
  const uploadInput=useRef<HTMLInputElement>(null);
  const [uploadBusy,setUploadBusy]=useState(false);
  const [uploadError,setUploadError]=useState('');
@@ -117,6 +119,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
  const designSectionOpen=(section:string)=>openDesignSection===section;
  const toggleDesignSection=(section:string)=>onToggleDesignSection?.(section);
  const [countKey,setCountKey]=useState('cardsPerRow');
+ // More properties: which number is picked in each numbered set (Button 1–5…). View state only.
+ const [numberedPick,setNumberedPick]=useState<Record<string,number>>({});
  const [filtersOpen,setFiltersOpen]=useState(false);
  const [filterTarget,setFilterTarget]=useState('Record');
  const [filterFieldId,setFilterFieldId]=useState<string|null>(null);
@@ -920,6 +924,93 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      {columnProperties.length>0&&<div className="smart-column-groups">{renderCartColumnGroups(columnProperties)}</div>}
    </div>;
  };
+ // ---- Fixed property panel (Nov 2026): same sections, same order for every part. ----
+ // Which slot (fill, border, size…) a Design property sits in, from its fixed row/column.
+ const slotOf=(property:BuilderRibbonProperty)=>design2TemplateSlots.find(slot=>
+   slot.row===property.designRow&&slot.order===property.designOrder)?.slotKey??'';
+ const partProperties=tab==='Design2'?[1,2,3].flatMap(row=>sectionRow(activeDesign2Area,row)):[];
+ const partSlot=(...keys:string[])=>keys.flatMap(key=>partProperties.filter(property=>slotOf(property)===key));
+ // Numbered parts share one Part entry: Button 1–5, Field 1–10, Summary 1–2, Column 1–5.
+ const partName=(area:string)=>{
+   if(area==='Cart columns')return {base:'Column',n:0};
+   const match=/^(Button|Field|Summary)(?: (\d+))?$/.exec(area);
+   return match?{base:match[1],n:Number(match[2]??1)}:{base:area,n:0};
+ };
+ const partBases=[...new Set(canvasDesign2Areas.map(area=>partName(area).base))];
+ const activePart=partName(activeDesign2Area);
+ const partNumbers=activePart.base==='Column'?[1,2,3,4,5]
+   :canvasDesign2Areas.filter(area=>partName(area).base===activePart.base&&partName(area).n>0)
+     .map(area=>partName(area).n).sort((a,b)=>a-b);
+ const numbered=partNumbers.length>1;
+ const activeNumber=activePart.base==='Column'?selectedCartColumn??0:activePart.n;
+ const areaFor=(base:string,n:number)=>canvasDesign2Areas.find(area=>partName(area).base===base&&partName(area).n===n)??base;
+ const pickPart=(base:string)=>{
+   if(base==='Column'){onInspectorSectionChange?.('Cart columns');onSelectCartColumn?.(selectedCartColumn??1);return;}
+   const area=canvasDesign2Areas.find(item=>partName(item).base===base);
+   if(area)onInspectorSectionChange?.(area);
+ };
+ const pickNumber=(n:number)=>{
+   if(activePart.base==='Column'){onSelectCartColumn?.(n);return;}
+   onInspectorSectionChange?.(areaFor(activePart.base,n));
+ };
+ // Button N icon / shows (were in Others) belong to the Button part.
+ const buttonExtras=(n:number)=>design2AreaExtraProperties.filter(property=>
+   property.id==='customButton'+n+'Icon'||property.id==='customButton'+n+'Display');
+ const placeholderCell=(label:string,key:string)=><div className="smart-compact-cell is-unused" key={key}>
+   <span className="smart-compact-label">{label}</span><span className="smart-compact-empty" aria-hidden="true">—</span></div>;
+ const compactCell=(property:BuilderRibbonProperty)=><div className="smart-compact-cell"
+   key={property.id+':'+(property.designRow??'')+':'+(property.designOrder??'')}
+   data-others-property={property.id} data-kind={property.kind}>
+   <span className="smart-compact-label" title={property.label}>{property.label}</span>{controls(property)}</div>;
+ const fixedSection=(title:string,body:ReactNode,key=title)=><section
+   className="smart-inspector-section smart-fixed-section" data-fixed-section={key} key={key}>
+   <div className="smart-fixed-heading">{title}</div>
+   <div className="smart-inspector-section-content">{body}</div></section>;
+ // More properties: numbered sets, Show (on/off), Settings, Formulas. Same controls as before.
+ const renderCompactProperties=(list:BuilderRibbonProperty[],extra?:ReactNode)=>{
+   const sets=new Map<string,Map<number,BuilderRibbonProperty[]>>();
+   const rest:BuilderRibbonProperty[]=[];
+   for(const property of list){
+     const match=/^(.*?)\s*(\d+)(?:\s+(.+))?$/.exec(property.label);
+     if(!match||!match[1]){rest.push(property);continue;}
+     const base=match[1].trim();
+     const numbers=sets.get(base)??new Map<number,BuilderRibbonProperty[]>();
+     numbers.set(Number(match[2]),[...(numbers.get(Number(match[2]))??[]),property]);
+     sets.set(base,numbers);
+   }
+   for(const [base,numbers] of [...sets]){
+     if(numbers.size<2){rest.push(...[...numbers.values()].flat());sets.delete(base);}
+   }
+   const shows=rest.filter(property=>property.kind==='boolean');
+   const formulas=rest.filter(property=>property.kind==='expression');
+   const settings=rest.filter(property=>property.kind!=='boolean'&&property.kind!=='expression');
+   return <div className="smart-compact-groups">
+     {[...sets].map(([base,numbers])=>{
+       const all=[...numbers.entries()].sort((a,b)=>a[0]-b[0]);
+       if(all.every(([,items])=>items.length===1))return <div className="smart-compact-group" key={base}>
+         <div className="smart-compact-heading">{base}{all[0][1][0].label.replace(/^.*?\d+\s*/,'')?' '+all[0][1][0].label.replace(/^.*?\d+\s*/,''):''}</div>
+         <div className="smart-compact-strip">{all.map(([n,items])=><div className="smart-compact-strip-item" key={n}
+           data-others-property={items[0].id} title={items[0].label}>{controls(items[0])}<small>{n}</small></div>)}</div>
+       </div>;
+       const picked=numbers.has(numberedPick[base]??0)?numberedPick[base]:all[0][0];
+       return <div className="smart-compact-group" key={base}>
+         <div className="smart-compact-heading">{base}</div>
+         <div className="smart-number-chips" role="radiogroup" aria-label={base+' number'}>
+           {all.map(([n])=><button type="button" key={n} role="radio" aria-checked={n===picked}
+             className={n===picked?'is-on':''} onClick={()=>setNumberedPick(old=>({...old,[base]:n}))}>{n}</button>)}
+         </div>
+         <div className="smart-compact-grid">{(numbers.get(picked)??[]).map(property=>compactCell(
+           {...property,label:property.label.replace(/^.*?\d+\s*/,'')||property.label}))}</div>
+       </div>;
+     })}
+     {(shows.length>0)&&<div className="smart-compact-group"><div className="smart-compact-heading">Show</div>
+       <div className="smart-compact-grid">{shows.map(compactCell)}</div></div>}
+     {(settings.length>0||extra)&&<div className="smart-compact-group"><div className="smart-compact-heading">Settings</div>
+       <div className="smart-compact-grid">{extra}{settings.map(compactCell)}</div></div>}
+     {formulas.length>0&&<div className="smart-compact-group"><div className="smart-compact-heading">Formulas</div>
+       <div className="smart-compact-grid is-wide">{formulas.map(compactCell)}</div></div>}
+   </div>;
+ };
  // These sections follow Conditional Visibility in the parent editor, not Others.
  if(tab==='Design2'&&part==='designTail')return <div
      className="smart-ribbon smart-design2-ribbon smart-design2-tail"
@@ -932,7 +1023,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
          <ChevronDown size={15} aria-hidden="true"/>{group}
        </button>
        {designSectionOpen(group)&&<div className="smart-inspector-section-content">
-         {renderDesignGroup(group,false)}
+         {renderCompactProperties(design2OtherProperties.filter(property=>designOtherCategory(property.id)===group))}
        </div>}
      </section>)}
  </div>;
@@ -952,7 +1043,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
         <button type="button" className="smart-inspector-section-toggle"
           aria-expanded={designSectionOpen('Dimensions & Alignment')}
           onClick={()=>toggleDesignSection('Dimensions & Alignment')}>
-          <ChevronDown size={15} aria-hidden="true"/>Dimensions & Alignment
+          <ChevronDown size={15} aria-hidden="true"/>Layout
         </button>
         {designSectionOpen('Dimensions & Alignment')&&<div className="smart-inspector-section-content">
       <div className="smart-design2-context" data-design-row={0}>
@@ -988,23 +1079,36 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
         </div>}
       </section>
       <div className="smart-design2-area-list">
-      <section className="smart-inspector-section smart-design2-area-section smart-design2-properties-section" data-design-area={activeDesign2Area}>
-        <button type="button" className="smart-inspector-section-toggle"
-          aria-expanded={designSectionOpen('Properties')} onClick={()=>toggleDesignSection('Properties')}>
-          <ChevronDown size={15} aria-hidden="true"/>Properties
-          <span className="smart-design2-active-area" title="Click a part of the component on the canvas to edit it">
-            {api==='smart_cart'&&selectedCartColumn
-              ?`Column ${selectedCartColumn} — ${['Product','Unit price','Quantity','Total','Discount'][selectedCartColumn-1]}`
-              :activeDesign2Area}
-          </span>
-        </button>
-        {designSectionOpen('Properties')&&<div className="smart-inspector-section-content">
-          <div className="smart-ribbon-items">
-            {[1,2,3].map(row=><div key={row} className="smart-ribbon-row"
-              data-design-row={row} style={{gridTemplateColumns:design2GridColumns(row)}}>
-              {sectionRow(activeDesign2Area,row).map(controls)}
-            </div>)}
+      {/* Fixed panel: Part, Appearance, Text, Size & spacing, Image. Always shown, always this
+          order; choosing a part only enables/disables controls (SQL rules decide, as before). */}
+      <div className="smart-fixed-panel" data-design-area={activeDesign2Area}>
+      {fixedSection('Part',<>
+        <div className="smart-compact-row">
+          <span className="smart-compact-label">Part</span>
+          <select className="smart-part-select" aria-label="Part" title="Part of the component to design (or click it on the canvas)"
+            value={activePart.base} onChange={event=>pickPart(event.target.value)}>
+            {partBases.map(base=><option key={base} value={base}>{base==='Cart columns'?'Column':base}</option>)}
+          </select>
+        </div>
+        <div className={'smart-compact-row'+(numbered?'':' is-unused')}>
+          <span className="smart-compact-label">Number</span>
+          <div className="smart-number-chips" role="radiogroup" aria-label="Part number">
+            {(numbered?partNumbers:[1,2,3,4,5]).map(n=><button type="button" key={n} role="radio"
+              aria-checked={numbered&&n===activeNumber} disabled={!numbered}
+              className={numbered&&n===activeNumber?'is-on':''} onClick={()=>pickNumber(n)}>{n}</button>)}
           </div>
+        </div>
+        <div className="smart-compact-grid">
+          {(()=>{const extras=activePart.base==='Button'?buttonExtras(activeNumber||1):[];
+            return extras.length?extras.map(property=>compactCell({...property,
+              label:property.id.endsWith('Icon')?'Icon':'Shows'})):[placeholderCell('Icon','icon'),placeholderCell('Shows','shows')];})()}
+        </div>
+      </>,'Part')}
+      {fixedSection('Appearance',<div className="smart-compact-grid">
+        {partSlot('fill','border','radius','shadow','shape','shapeFill','orientation').map(compactCell)}
+      </div>)}
+      {fixedSection('Text',<>
+        <div className="smart-compact-grid">{partSlot('text','size','alignment','bold','wrap').map(compactCell)}</div>
           {isTextArea(activeDesign2Area)&&(()=>{
             // Font of the part being designed (Body = the whole component; other parts inherit it).
             const body=activeDesign2Area==='Body';
@@ -1034,7 +1138,17 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
               </div>
             </div>;
           })()}
-          {activeDesign2Area==='Cart columns'&&selectedCartColumn&&
+      </>)}
+      {fixedSection('Size & spacing',<div className="smart-compact-grid">
+        {partSlot('width','height').map(compactCell)}
+        <div className="smart-compact-cell" data-others-property="padding"><span className="smart-compact-label">Padding</span>{design2PaddingEditor}</div>
+        {(()=>{const gap=design2OtherProperties.find(property=>property.id==='gap');
+          return gap?compactCell({...gap,label:'Gap'}):placeholderCell('Gap','gap');})()}
+      </div>)}
+      {fixedSection('Image',<div className="smart-compact-grid">
+        {partSlot('placement','imageFill').map(compactCell)}
+      </div>)}
+      {activeDesign2Area==='Cart columns'&&selectedCartColumn&&
             <div className="smart-design2-supplemental" role="group"
               aria-label={`Column ${selectedCartColumn} properties`}>
               {renderCartColumnGroups(design2AreaExtraProperties.filter(property=>
@@ -1048,8 +1162,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
                   {controls(property)}
                 </div>)}
             </div>}
-        </div>}
-      </section>
+      </div>
       {design2Areas.includes('Focused')&&<section className="smart-inspector-section smart-design2-area-section smart-design2-focused-section" data-design-area="Focused">
         <button type="button" className="smart-inspector-section-toggle"
           aria-expanded={designSectionOpen('Focused')} onClick={()=>toggleDesignSection('Focused')}>
@@ -1075,11 +1188,15 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
       <section className="smart-inspector-section smart-design2-area-section smart-design2-others-section" data-design-area="Others">
         <button type="button" className="smart-inspector-section-toggle"
           aria-expanded={designSectionOpen('Others')} onClick={()=>toggleDesignSection('Others')}>
-          <ChevronDown size={15} aria-hidden="true"/>Others
+          <ChevronDown size={15} aria-hidden="true"/>More properties
         </button>
         {designSectionOpen('Others')&&<div className="smart-inspector-section-content">
           <div className="smart-others-groups">
-            {['General','Spacing','Input & Text'].map(group=>renderDesignGroup(group,true))}
+            {renderCompactProperties(design2OtherProperties.filter(property=>
+              ['General','Input & Text'].includes(designOtherCategory(property.id))&&
+              cartColumnNumber(property.id)===0&&
+              !(canvasDesign2Areas.some(area=>partName(area).base==='Button')&&/^customButton\d+(Icon|Display)$/.test(property.id))),
+              design2CountEditor)}
           </div>
         </div>}
       </section>

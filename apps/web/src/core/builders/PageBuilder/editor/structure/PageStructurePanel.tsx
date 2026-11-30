@@ -20,7 +20,7 @@ type AddType = 'App Page' | 'In-Screen Page';
  *  tree, and a MultiPage's tabs with their fixed ids (the old MultiPage bar). It only calls the same
  *  actions the bars and the component picker used: open page, select, rename, add, delete. */
 export default function PageStructurePanel({
-  app, pages, page, components, libraryComponents, selectedId, selectionIds, openTabs,
+  app, pages, page, components, libraryComponents, renderIcon, selectedId, selectionIds, openTabs,
   onPickPage, onAddPage, onRenamePage, onDeletePage, deletingPages, onRestorePage,
   onSelect, onRenameComponent, onDeleteSelected, deleteDisabled,
   onOpenTab, onAddTab, onRenameTab, onDeleteTab,
@@ -30,6 +30,8 @@ export default function PageStructurePanel({
   page: LightningPageMetadata;
   components: Components;
   libraryComponents: LibraryComponentMetadata[];
+  /** Same icon as the component's Insert tile (Button, Card Grid…). */
+  renderIcon?: (component: { type: string; label: string }) => React.ReactNode;
   selectedId: string;
   selectionIds: string[];
   openTabs: Readonly<Record<string, string>>;
@@ -158,7 +160,7 @@ export default function PageStructurePanel({
       }}
       onDoubleClick={() => { if (current) setRenaming({ kind: 'component', id: item.id }); }}>
       {chevron(pageApi + ':' + item.id, hasKids, open)}
-      <span className="ps-icon">{tag ? <Copy size={14} /> : <Square size={13} />}</span>
+      <span className="ps-icon">{renderIcon ? renderIcon({ type: item.type, label: typeLabel(item) }) : tag ? <Copy size={14} /> : <Square size={13} />}</span>
       {isRenaming ? renameInput(name, next => { setRenaming(null); if (next?.trim() && next.trim() !== name) onRenameComponent(item.id, next.trim()); })
         : <span className="ps-name">{name}</span>}
       {tag && <span className="ps-tag">{tag}</span>}

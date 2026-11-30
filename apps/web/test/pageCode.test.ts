@@ -277,6 +277,14 @@ test('PAIRGUEST pairs a tablet as a record\'s guest (browser step); PAIRDISPLAY 
  assert.doesNotThrow(()=>compileActionPlan('=ACTIONS(GUESTLINK(SelfOrder, @recordId, AS(g)), UPDATERECORD(ServicePoint, @recordId, Name, g.Url))'));
 });
 
+test('SIGNIN is a browser step with the person and the PIN or password', ()=>{
+ const code=compileActionFormula('=SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value)');
+ assert.match(code.js,/\$\.ui\("SIGNIN", /);
+ assert.throws(()=>compileActionFormula('=SIGNIN(@ThisPage.Staff.Value)'),/SIGNIN/);
+ assert.doesNotThrow(()=>compileActionPlan('=SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value)'));
+ assert.throws(()=>compileActionPlan('=SIGNIN("x")'),/SIGNIN/);
+});
+
 test('a save reloads held sets whose criteria read the signed-in user (a guest\'s table)', async ()=>{
  const tableId='66666666-6666-4666-8666-666666666666';
  const fake=fakeRecords({ServicePoint:[{Id:tableId,Name:'Table 3'}],CartLine:[]});

@@ -2438,6 +2438,55 @@ export function createSystemServer(db:SqlPersistence) {
     await new TillPinService(db).set(actor.tenant_id,actor.user_id,pin);
     res.status(204).end();
   }));
+  // SIGNIN(UserId, PinOrPassword): another person of the same shop takes over this device
+  // (a Page Builder lock page). Needs a signed-in session of the shop (the first layer), then
+  // that person's PIN (4-8 digits; scrypt + lockout in TillPinService) or password (5 wrong
+  // tries = 15 minutes). Nothing is stored or echoed; every try is a security event.
+  const staffPasswordFails=new Map<string,{count:number;until:number}>();
+  app.post('/api/me/staff-signin',route(async(req,res)=>{
+    const actor=req.actor!;
+    res.setHeader('Cache-Control','no-store');
+    if(req.get('x-une-guest')==='1'){res.status(403).json({error:'Guest screens cannot sign staff in'});return;}
+    const userId=req.body?.userId,secret=req.body?.secret;
+    if(typeof userId!=='string'||!/^[0-9a-f-]{36}$/i.test(userId)||typeof secret!=='string'||!secret||secret.length>200){
+      res.status(401).json({error:'Wrong PIN or password'});return;
+    }
+    const {rows}=await db.query<{password_hash:string;till_pin_locked_until:Date|null}>(
+      'SELECT password_hash,till_pin_locked_until FROM md_users WHERE tenant_id=$1 AND id=$2 AND enabled=true',
+      [actor.tenant_id,userId]);
+    const person=rows[0];
+    if(!person){res.status(401).json({error:'Wrong PIN or password'});return;}
+    const failKey=actor.tenant_id+':'+userId,now=Date.now();
+    let session:{accessToken:string;refreshToken:string;expiresIn:number};
+    try{
+      if(/^\d{4,8}$/.test(secret)){
+        if(person.till_pin_locked_until&&new Date(person.till_pin_locked_until).getTime()>now){res.status(423).json({error:'Locked'});return;}
+        if(!await new TillPinService(db).verify(actor.tenant_id,userId,secret,actor.user_id)){res.status(401).json({error:'Wrong PIN or password'});return;}
+        session=await auth.issueTrustedDeviceSession(actor.tenant_id,userId,false,{ip:req.ip});
+      }else{
+        const fails=staffPasswordFails.get(failKey);
+        if(fails&&fails.until>now){res.status(423).json({error:'Locked'});return;}
+        const ok=await auth.verifyPassword(secret,person.password_hash);
+        await db.query('INSERT INTO md_security_events(tenant_id,actor_user_id,subject_user_id,action) VALUES($1,$2,$3,$4)',
+          [actor.tenant_id,actor.user_id,userId,ok?'StaffPasswordVerified':'StaffPasswordRejected']);
+        if(!ok){
+          const count=(fails&&fails.until===0?fails.count:0)+1;
+          if(staffPasswordFails.size>10000)staffPasswordFails.clear();
+          staffPasswordFails.set(failKey,{count:count>=5?0:count,until:count>=5?now+15*60_000:0});
+          res.status(401).json({error:'Wrong PIN or password'});return;
+        }
+        staffPasswordFails.delete(failKey);
+        session=await auth.issuePasswordSession(actor.tenant_id,userId,{ip:req.ip});
+      }
+    }catch(error){
+      const message=error instanceof Error?error.message:'';
+      if(message==='MFA required'){res.status(403).json({error:'This person needs to sign in with email (two-step check)'});return;}
+      if(message==='Invalid credentials'){res.status(401).json({error:'Wrong PIN or password'});return;}
+      throw error;
+    }
+    res.setHeader('Set-Cookie',`${tokenCookie}=${session.refreshToken}; ${cookieOptions(req)}`);
+    res.json({access_token:session.accessToken,expires_in:session.expiresIn});
+  }));
   app.post('/api/flows/:apiName/execute',route(async(req,res)=>{
     const actor=req.actor!;
     const inputs=req.body?.inputs??req.body??{};

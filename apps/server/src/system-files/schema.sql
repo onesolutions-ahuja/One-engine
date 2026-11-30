@@ -2922,3 +2922,52 @@ CREATE TABLE IF NOT EXISTS md_app_packages(
  PRIMARY KEY(tenant_id,app_api,layout_variant,hash));
 CREATE INDEX IF NOT EXISTS md_app_packages_recent
  ON md_app_packages(tenant_id,app_api,layout_variant,created_at DESC);
+-- App field seeder: fields each AppExchange app needs, locked while it is installed (app-required-fields.ts).
+ALTER TABLE md_app_package_manifests ADD COLUMN IF NOT EXISTS required_fields jsonb NOT NULL DEFAULT '[]'::jsonb;
+CREATE TABLE IF NOT EXISTS md_app_field_locks(
+ tenant_id uuid NOT NULL, app_id uuid NOT NULL, object_api text NOT NULL, field_api text NOT NULL DEFAULT '',
+ PRIMARY KEY(tenant_id,app_id,object_api,field_api),
+ FOREIGN KEY(tenant_id,app_id) REFERENCES md_app_installations(tenant_id,app_id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS md_app_field_locks_field ON md_app_field_locks(tenant_id,object_api,field_api);
+CREATE OR REPLACE FUNCTION md_app_lock_holder(t uuid,o text,f text) RETURNS text LANGUAGE sql STABLE AS $lock$
+ SELECT COALESCE(m.label,a.label,a.api_name) FROM md_app_field_locks l
+ JOIN md_apps a ON a.id=l.app_id
+ LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=l.tenant_id AND m.app_id=l.app_id
+ WHERE l.tenant_id=t AND l.object_api=o AND l.field_api=f ORDER BY 1 LIMIT 1
+$lock$;
+CREATE OR REPLACE FUNCTION md_protect_app_fields() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE holder text;
+BEGIN
+ IF TG_OP='UPDATE' AND OLD.deleted_at IS NULL AND NEW.deleted_at IS NULL
+  AND NEW.api_name IS NOT DISTINCT FROM OLD.api_name AND NEW.object_api IS NOT DISTINCT FROM OLD.object_api
+  AND NEW.data_type IS NOT DISTINCT FROM OLD.data_type THEN RETURN NEW; END IF;
+ IF TG_OP='UPDATE' AND OLD.deleted_at IS NOT NULL THEN RETURN NEW; END IF;
+ IF TG_OP='DELETE' AND OLD.deleted_at IS NOT NULL THEN RETURN OLD; END IF;
+ holder:=md_app_lock_holder(OLD.tenant_id,OLD.object_api,OLD.api_name);
+ IF holder IS NOT NULL THEN
+  RAISE EXCEPTION 'Field %.% is used by the installed app %. Uninstall the app first.',OLD.object_api,OLD.api_name,holder
+   USING ERRCODE='check_violation';
+ END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER IF EXISTS md_protect_app_fields ON md_field_definitions;
+CREATE TRIGGER md_protect_app_fields BEFORE UPDATE OR DELETE ON md_field_definitions
+ FOR EACH ROW EXECUTE FUNCTION md_protect_app_fields();
+CREATE OR REPLACE FUNCTION md_protect_app_objects() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE holder text;
+BEGIN
+ IF TG_OP='UPDATE' AND (OLD.deleted_at IS NOT NULL OR (NEW.deleted_at IS NULL
+  AND NEW.api_name IS NOT DISTINCT FROM OLD.api_name)) THEN RETURN NEW; END IF;
+ IF TG_OP='DELETE' AND OLD.deleted_at IS NOT NULL THEN RETURN OLD; END IF;
+ holder:=md_app_lock_holder(OLD.tenant_id,OLD.api_name,'');
+ IF holder IS NOT NULL THEN
+  RAISE EXCEPTION 'Object % is used by the installed app %. Uninstall the app first.',OLD.api_name,holder
+   USING ERRCODE='check_violation';
+ END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER IF EXISTS md_protect_app_objects ON md_object_definitions;
+CREATE TRIGGER md_protect_app_objects BEFORE UPDATE OR DELETE ON md_object_definitions
+ FOR EACH ROW EXECUTE FUNCTION md_protect_app_objects();

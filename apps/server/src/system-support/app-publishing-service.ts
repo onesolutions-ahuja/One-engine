@@ -10,6 +10,8 @@ import {PlatformTenantService} from '../system-files/platform-tenant-service.js'
 import {connectorApps} from '../app-seeders/connector-apps.js';
 import {connectionKey} from '../expression-engine/FormulaConnections.js';
 import {loadConnectionSnapshot,systemConnectorKeys,connectorAppForKey} from './tenant-connections.js';
+import {collectAppRequiredFields,ensureAppRequiredFields,lockAppRequiredFields,parseRequiredObjects,
+ requiredFieldsPlan,type SourceObject} from './app-required-fields.js';
 import {detectAppPrerequisites,parsePrerequisites,connectorInstallNeeded,
  type AppPrerequisite,type ConnectorPrerequisite} from './app-prerequisites.js';
 
@@ -155,6 +157,9 @@ export class AppPublishingService{
    apiName:packageApi,label:app.label,version,type:'Unlocked',...selection
   },{portablePages:true});
   const prerequisites=await this.detectPrerequisites(actor.tenant_id,manifest.contents);
+  // App field seeder: every Object and field the packaged pages and flows use (design only).
+  const requiredFields=collectAppRequiredFields({pages:manifest.contents.pages,flows:manifest.contents.flows},
+   await this.definitions.list(actor.tenant_id) as unknown as SourceObject[]);
   return this.db.transaction(async client=>{
    let appId=existing?.app_id;
    if(!appId){
@@ -173,17 +178,18 @@ export class AppPublishingService{
     [appId,version,n.entry_type,n.api_name,n.sort_order]);
    // Home pages are packaged pages, applied after install (not legacy page templates).
    await client.query(`INSERT INTO md_app_package_manifests
-    (app_id,version,metadata_package,activate_flows,home_pages,published_by,prerequisites)
-    VALUES($1,$2,$3::jsonb,$4::text[],$5::jsonb,$6,$7::jsonb)`,[appId,version,JSON.stringify(manifest),
+    (app_id,version,metadata_package,activate_flows,home_pages,published_by,prerequisites,required_fields)
+    VALUES($1,$2,$3::jsonb,$4::text[],$5::jsonb,$6,$7::jsonb,$8::jsonb)`,[appId,version,JSON.stringify(manifest),
     activeFlows.rows.map(r=>r.api_name),
     JSON.stringify(homes.rows.map(h=>({pageApi:h.api_name,formFactor:h.form_factor}))),actor.user_id,
-    JSON.stringify(prerequisites)]);
+    JSON.stringify(prerequisites),JSON.stringify(requiredFields)]);
    await client.query(`INSERT INTO md_security_events(tenant_id,actor_user_id,action,details)
     VALUES($1,$2,'app-exchange.published',$3::jsonb)`,[actor.tenant_id,actor.user_id,JSON.stringify({
      app:app.api_name,version,packageApi,digest:manifest.digest,
      counts:Object.fromEntries(KEYS.map(k=>[k,selection[k].length]))})]);
    return {appExchangeApiName:app.api_name,version,packageApi,digest:manifest.digest,
-    activateFlows:activeFlows.rows.map(r=>r.api_name),prerequisites};
+    activateFlows:activeFlows.rows.map(r=>r.api_name),prerequisites,
+    requiredFields:requiredFields.reduce((n,o)=>n+o.fields.length,0)};
   });
  }
 
@@ -191,8 +197,10 @@ export class AppPublishingService{
  private async manifest(tenant:string,appApi:string){
   if(!API.test(appApi))throw new Error('Invalid app');
   const {rows}=await this.db.query<{app_id:string;version:number;metadata_package:MetadataPackage;
-   activate_flows:string[];home_pages:Array<{pageApi:string;formFactor:string}>;prerequisites:unknown}>(`
-   SELECT a.id AS app_id,v.version,mf.metadata_package,mf.activate_flows,mf.home_pages,mf.prerequisites FROM md_apps a
+   activate_flows:string[];home_pages:Array<{pageApi:string;formFactor:string}>;prerequisites:unknown;
+   required_fields:unknown}>(`
+   SELECT a.id AS app_id,v.version,mf.metadata_package,mf.activate_flows,mf.home_pages,mf.prerequisites,
+    mf.required_fields FROM md_apps a
    LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=$1 AND m.app_id=a.id
    JOIN LATERAL (SELECT version FROM md_app_package_versions
     WHERE app_id=a.id AND published=true ORDER BY version DESC LIMIT 1) v ON true
@@ -326,13 +334,18 @@ export class AppPublishingService{
   const create=(type:string,names:string[])=>names.filter(n=>!owned.has(type+':'+n));
   const c=pkg.contents;
   const prerequisitesBlock=prerequisites.items.some(item=>item.blocking);
+  const fields=requiredFieldsPlan(parseRequiredObjects(found.required_fields),
+   await this.definitions.list(actor.tenant_id) as unknown as SourceObject[]);
+  const packageFields=new Set(preview?.addedFields??[]);
   return {packaged:true as const,version:found.version,upToDate,
-   canInstall:!prerequisitesBlock&&(upToDate||!!preview&&missingDependencies.length===0&&preview.conflicts.length===0),
+   canInstall:!prerequisitesBlock&&fields.conflicts.length===0
+    &&(upToDate||!!preview&&missingDependencies.length===0&&preview.conflicts.length===0),
    create:{objects:create('object',c.objects.map(o=>o.apiName)),pages:create('page',c.pages.map(p=>p.apiName)),
     components:create('component',c.components.map(x=>x.apiName)),flows:create('flow',(c.flows??[]).map(f=>f.apiName)),
     permissionSets:create('permission-set',(c.permissionSets??[]).map(p=>p.apiName))},
-   reused:preview?.reused??[],addedFields:preview?.addedFields??[],
-   missingDependencies,conflicts:preview?.conflicts??[],
+   reused:preview?.reused??[],
+   addedFields:[...packageFields,...fields.addFields.filter(name=>!packageFields.has(name))],
+   missingDependencies,conflicts:[...(preview?.conflicts??[]),...fields.conflicts],
    activateFlows:found.activate_flows,
    prerequisites:prerequisites.items.map(({credentialNames:_names,licensed:_licensed,...item})=>item)};
  }
@@ -378,7 +391,12 @@ export class AppPublishingService{
    if(!(await this.packageCurrent(actor.tenant_id,pkg)))
     result=await this.packages.install(actor.tenant_id,actor.user_id,pkg,
      {credentialAliases:prerequisites.aliases}) as unknown as Record<string,unknown>;
+   // App field seeder: missing Objects / fields are created, existing ones left as they are.
+   const required=parseRequiredObjects(found.required_fields);
+   const seeded=await ensureAppRequiredFields(this.definitions,actor.tenant_id,required);
    await this.apps.install(actor.tenant_id,appApi,seed);
+   // Locked while the app is installed; uninstall removes the locks.
+   await lockAppRequiredFields(this.db,actor.tenant_id,found.app_id,required);
    // Keep a home page the tenant already chose; otherwise use the publisher's.
    for(const home of found.home_pages)await this.db.query(`
     INSERT INTO md_app_home_pages(tenant_id,app_id,form_factor,page_id)
@@ -397,7 +415,7 @@ export class AppPublishingService{
     }
    }
    return {packaged:true,version:found.version,reused:result?.reused??[],
-    addedFields:result?.addedFields??[],flowWarnings,
+    addedFields:[...new Set([...(result?.addedFields as string[]??[]),...seeded.addedFields])],flowWarnings,
     installedConnectors:pending.map(item=>item.label),
     needsKeys:prerequisites.items.filter(item=>item.status==='needs-keys').map(item=>item.label)};
   });

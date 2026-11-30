@@ -18,6 +18,7 @@ import {LIVE_CHANGES_DDL} from './live-changes.js';
 import {PAGE_CODE_VERSION_DDL} from '../page-compiler/source/pageCodeVersionDdl.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {APP_VERSION_DDL} from './app-version-ddl.js';
+import {APP_FIELD_LOCK_DDL} from './app-required-fields.js';
 import {OBJECT_KIND_DDL} from '../system-files/object-schema-lifecycle.js';
 import {OBJECT_WRITE_LOCK_DDL} from '../system-files/object-save-setup.js';
 import {AUTO_NUMBER_SCOPE_DDL} from '../field-engine/types/AutoNumberScope.js';
@@ -204,6 +205,8 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
   // App prerequisites (connectors / tenant callouts) detected at publish time.
   await client.query(`ALTER TABLE md_app_package_manifests
     ADD COLUMN IF NOT EXISTS prerequisites jsonb NOT NULL DEFAULT '[]'::jsonb`);
+  // App field seeder: fields each AppExchange app needs, locked while it is installed.
+  await client.query(APP_FIELD_LOCK_DDL);
   // App lock screen (any app): lock after idle minutes on that app's pages only.
   await client.query(`ALTER TABLE md_tenant_app_metadata
     ADD COLUMN IF NOT EXISTS lock_enabled boolean NOT NULL DEFAULT false,

@@ -56,10 +56,12 @@ export function showMultiPageTab(page:string,multiPage:string,tab:number,mirror=
 }
 /** The tabs SCREEN asked a running page to show: starts from the address and follows showMultiPageTab. */
 export function useScreenTabs(pageApiName:string|undefined):ScreenTabRequests{
- const [tabs,setTabs]=useState<ScreenTabRequests>({});
+ // Read the asked-for tab before the first paint: a popup opened on tab n never shows tab 1 first.
+ const [first]=useState(()=>({page:pageApiName,tabs:pageApiName?requestedTabs(pageApiName):{}}));
+ const [tabs,setTabs]=useState<ScreenTabRequests>(first.tabs);
  useEffect(()=>{
   if(!pageApiName)return;
-  setTabs(requestedTabs(pageApiName));
+  if(pageApiName!==first.page)setTabs(requestedTabs(pageApiName));
   const name=pageApiName.toLowerCase();
   const take=(detail:{page?:unknown;multiPage?:unknown;tab?:unknown;mirror?:unknown}|null|undefined)=>{
    if(String(detail?.page??'').toLowerCase()!==name||typeof detail?.multiPage!=='string')return false;

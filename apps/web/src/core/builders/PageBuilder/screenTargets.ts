@@ -1,5 +1,5 @@
 import type {PageComponentMetadata} from '../../metadata/Definitions/metadata';
-import {childrenOf, multiPageName, multiPageTabId} from '../../pages/TemplatePageRuntime/pageComponentLayout';
+import {childrenOf, multiPageName, multiPageTabId, rawLayoutParentId} from '../../pages/TemplatePageRuntime/pageComponentLayout';
 import type {ScreenTarget} from './actionArgumentSuggestions';
 import type {PageLayoutSummary} from './pageLayoutSummary';
 import {MULTIPAGE_TYPE} from './multiPageBuilder';
@@ -7,9 +7,26 @@ import {MULTIPAGE_TYPE} from './multiPageBuilder';
 /** The MultiPages of one page's components, with their tabs (id = the tab's own number). */
 export function screenTargetsOf(components:readonly PageComponentMetadata[]):ScreenTarget[]{
  const all=[...components];
+ const byId=new Map(all.map(item=>[item.id,item]));
+ // The tab of another MultiPage this one sits in (nearest), if any.
+ const parentOf=(multiPage:PageComponentMetadata):ScreenTarget['parent']=>{
+  const seen=new Set<string>();
+  let inner:PageComponentMetadata|undefined=multiPage;
+  while(inner&&!seen.has(inner.id)){
+   seen.add(inner.id);
+   const parentId=rawLayoutParentId(inner);
+   const parent=parentId?byId.get(parentId):undefined;
+   const hostId=parent?rawLayoutParentId(parent):null;
+   const host=hostId?byId.get(hostId):undefined;
+   if(parent&&host?.type===MULTIPAGE_TYPE)return {name:multiPageName(host),tab:multiPageTabId(parent,childrenOf(all,host.id))};
+   inner=parent;
+  }
+  return undefined;
+ };
  return all.filter(item=>item.type===MULTIPAGE_TYPE).map(multiPage=>{
   const tabs=childrenOf(all,multiPage.id);
-  return {name:multiPageName(multiPage),tabs:tabs.map(tab=>({id:multiPageTabId(tab,tabs),label:tab.label}))};
+  const parent=parentOf(multiPage);
+  return {name:multiPageName(multiPage),tabs:tabs.map(tab=>({id:multiPageTabId(tab,tabs),label:tab.label})),...(parent?{parent}:{})};
  });
 }
 /** SCREEN(page, ...) suggestions: the MultiPages of every layout of that page that has a design
@@ -26,7 +43,8 @@ export async function loadScreenTargets(request:<T>(path:string)=>Promise<T>,pag
    const old=found.get(target.name.toLowerCase());
    const tabs=new Map((old?.tabs??[]).map(tab=>[tab.id,tab]));
    for(const tab of target.tabs)if(!tabs.has(tab.id))tabs.set(tab.id,tab);
-   found.set(target.name.toLowerCase(),{name:old?.name??target.name,tabs:[...tabs.values()].sort((a,b)=>a.id-b.id)});
+   const parent=old?.parent??target.parent;
+   found.set(target.name.toLowerCase(),{name:old?.name??target.name,tabs:[...tabs.values()].sort((a,b)=>a.id-b.id),...(parent?{parent}:{})});
   }
  }
  return [...found.values()];

@@ -86,3 +86,36 @@ test('two tabs never keep the same id: the later one gets a new id',async()=>{
  // No clash: same list back, nothing renumbered.
  assert.equal(fixDuplicateTabIds(fixed.components).components,fixed.components);
 });
+
+test('SCREEN(page, Kitchen_mp, 2) also opens the BillingPages tab that holds Kitchen_mp',async()=>{
+ const {withParentTabs}=await import('../src/core/pages/PageRuntime/multiPageParents.ts');
+ const box=(id:string,type:string,parent:string|null,props:Record<string,unknown>={})=>
+  ({id,type,label:id,visible:true,properties:{...(parent?{layoutParentId:parent}:{}),...props}});
+ const page=[
+  box('billing','Custom:smart_multipage',null,{navigatorName:'BillingPages'}),
+  box('till','Custom:smart_container','billing',{pageIndex:0}),
+  box('kitchen','Custom:smart_container','billing',{pageIndex:10}),
+  box('kmp','Custom:smart_multipage','kitchen',{navigatorName:'Kitchen_mp'}),
+  box('orders','Custom:smart_container','kmp',{pageIndex:1}),
+  box('ready','Custom:smart_container','kmp',{pageIndex:2}),
+ ] as never[];
+ assert.deepEqual(withParentTabs(page,{kitchen_mp:{tab:2,n:5}}),
+  {kitchen_mp:{tab:2,n:5},billingpages:{tab:10,n:5}});
+ // A newer SCREEN for BillingPages itself wins over the older nested one.
+ assert.deepEqual(withParentTabs(page,{kitchen_mp:{tab:2,n:5},billingpages:{tab:0,n:6}}).billingpages,{tab:0,n:6});
+ // A top-level MultiPage: nothing added, same object back.
+ const top={billingpages:{tab:0,n:1}};
+ assert.equal(withParentTabs(page,top),top);
+});
+
+test('two SCREENs before the page opens: both tabs are remembered',async()=>{
+ const store=new Map<string,string>();
+ (globalThis as {window?:unknown}).window={sessionStorage:{getItem:(k:string)=>store.get(k)??null,
+  setItem:(k:string,v:string)=>void store.set(k,v),removeItem:(k:string)=>void store.delete(k)},location:{pathname:'/x',search:''}};
+ const {rememberRequestedTab,requestedTabs}=await import('../src/core/pages/PageRuntime/multiPageScreens.ts');
+ rememberRequestedTab('Till','BillingPages',10);
+ rememberRequestedTab('Till','Kitchen_mp',2);
+ const tabs=requestedTabs('till');
+ assert.equal(tabs.billingpages.tab,10);assert.equal(tabs.kitchen_mp.tab,2);
+ delete (globalThis as {window?:unknown}).window;
+});

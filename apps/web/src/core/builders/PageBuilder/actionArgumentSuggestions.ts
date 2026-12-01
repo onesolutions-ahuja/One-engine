@@ -3,7 +3,9 @@ import {tokenize} from '../../../../../server/src/expression-engine/FormulaToken
 type Choice={apiName:string;label:string};
 type Source=Choice&{fields:readonly Choice[]};
 /** A MultiPage on a page and its tabs (id = the tab's own number), for SCREEN(page, MultiPage, id). */
-export type ScreenTarget={name:string;tabs:readonly {id:number;label:string}[]};
+export type ScreenTarget={name:string;tabs:readonly {id:number;label:string}[];
+ /** Set when this MultiPage sits inside a tab of another MultiPage (the picker shows it there). */
+ parent?:{name:string;tab:number}};
 
 /** Inspect complete tokens before the caret, including nested call frames. */
 export function actionArgumentSuggestions(before:string,objects:readonly Source[],flows:readonly Choice[],

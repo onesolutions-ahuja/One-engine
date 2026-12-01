@@ -34,6 +34,8 @@ import type { PageBuilderProps } from '../PageBuilderTypes';
 import type { usePageComponentProperties } from '../inspector/usePageComponentProperties';
 import type { usePageComponentActions } from '../usePageComponentActions';
 import type { usePageManagement } from '../management/usePageManagement';
+import { pageAppsWithPopups } from '../../pageAppMembership';
+import type { ScreenPickerApps } from '../../screenPickerTree';
 /** Smart Dock items 1..count with their plain labels (formula labels are not shown). */
 const dockItemChoices=(properties:Record<string,unknown>)=>{
  const raw=Math.trunc(Number(properties.dockItemCount));
@@ -446,7 +448,13 @@ export function createPageRibbon(
                 </button>;
               })}
             </nav>);
-  const actionRibbonElement = (<PageBuilderActionRibbon objects={objects} pages={pages} request={request}
+  // SCREEN picker: pages grouped by app, this app first (worked out only when the picker opens).
+  const screenApps=():ScreenPickerApps=>{
+    const pageApps=pageAppsWithPopups(props.apps,pages);
+    return {current:props.appModeId||pageApps.get(page.apiName)?.[0],
+      apps:props.apps.map(app=>({apiName:app.apiName,label:app.label})),pageApps};
+  };
+  const actionRibbonElement = (<PageBuilderActionRibbon objects={objects} pages={pages} request={request} screenApps={screenApps}
               api={selected?.type.startsWith('Custom:')?selected.type.slice(7):selected?.type??''}
               selectedApis={actionMembers.map(item=>item.type.startsWith('Custom:')?item.type.slice(7):item.type)}
               actions={selectedActions} mixedEventIds={mixedActionEventIds}

@@ -61,3 +61,23 @@ export function placeScreenArgs(text:string,caret:number,args:string):{text:stri
  const inserted=lead+'SCREEN('+args+')';
  return {text:before+inserted+after,caret:before.length+inserted.length};
 }
+
+/** Which app each page belongs to, for the picker (built only when the picker opens). */
+export type ScreenPickerApps={current?:string;apps:readonly {apiName:string;label:string}[];pageApps:ReadonlyMap<string,readonly string[]>};
+export type ScreenPickerGroup<P>={key:string;label:string;pages:P[]};
+
+/** This app's pages first (open), then each other app, then pages in no app (both start closed). */
+export function screenPickerGroups<P extends {apiName:string}>(pages:readonly P[],apps?:ScreenPickerApps):
+ {current:ScreenPickerGroup<P>|null;others:ScreenPickerGroup<P>[]}{
+ if(!apps)return {current:{key:'all',label:'Pages',pages:[...pages]},others:[]};
+ const appsOf=(page:P)=>apps.pageApps.get(page.apiName)??[];
+ const labelOf=(key:string)=>apps.apps.find(app=>app.apiName===key)?.label??key;
+ const current=apps.current?{key:apps.current,label:labelOf(apps.current),pages:pages.filter(page=>appsOf(page).includes(apps.current!))}:null;
+ const others=[...apps.apps].filter(app=>app.apiName!==apps.current)
+  .sort((a,b)=>a.label.localeCompare(b.label))
+  .map(app=>({key:app.apiName,label:app.label,pages:pages.filter(page=>appsOf(page).includes(app.apiName))}))
+  .filter(group=>group.pages.length);
+ const loose=pages.filter(page=>!appsOf(page).length);
+ if(loose.length)others.push({key:'none',label:'No app',pages:loose});
+ return {current,others};
+}

@@ -43,3 +43,16 @@ test('picked arguments go inside the SCREEN( at the caret, else a new SCREEN()',
  // A quoted ")" does not end the call.
  assert.equal(screenCallAt('=SCREEN(a, ")")',9)?.end,14);
 });
+
+test('picker groups pages by app: this app first, others and "No app" after',async()=>{
+ const {screenPickerGroups}=await import('../src/core/builders/PageBuilder/screenPickerTree.ts');
+ const pages=[{apiName:'till'},{apiName:'pay_popup'},{apiName:'kitchen_screen'},{apiName:'loose'}];
+ const apps={current:'POS',apps:[{apiName:'POS',label:'Till'},{apiName:'KDS',label:'Kitchen'}],
+  pageApps:new Map([['till',['POS']],['pay_popup',['POS','KDS']],['kitchen_screen',['KDS']]])};
+ const groups=screenPickerGroups(pages,apps);
+ assert.deepEqual(groups.current?.pages.map(p=>p.apiName),['till','pay_popup']);
+ assert.deepEqual(groups.others.map(g=>[g.label,g.pages.map(p=>p.apiName)]),
+  [['Kitchen',['pay_popup','kitchen_screen']],['No app',['loose']]]);
+ // No app info: one flat group, as before.
+ assert.equal(screenPickerGroups(pages).current?.pages.length,4);
+});

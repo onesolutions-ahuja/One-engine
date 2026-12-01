@@ -1,4 +1,5 @@
 import {loadScreenTargets} from './screenTargets';
+import type {ScreenPickerApps} from './screenPickerTree';
 import {modernizeFormula} from '../../../../../server/src/expression-engine/PageReferences.js';
 import {isActionPlan} from '../../../../../server/src/expression-engine/ActionFormulas.js';
 import {useState,useEffect} from 'react';
@@ -99,7 +100,7 @@ const sameJson=(a:unknown,b:unknown)=>a===b||JSON.stringify(a)===JSON.stringify(
 export default function PageBuilderActionRibbon({
  actions,eventDefinitions,flows,selectedEvent:parentEvent,onSelectEvent,onChange,
  api='',selectedApis,mixedEventIds=[],mixedButtonVisibilityKeys=[],objects=[],pages=[],request,dataFields=[],disabled=false,
- buttonVisibility,onButtonVisibilityChange,stateOptions=[],ownerName='',dockItems=[]
+ buttonVisibility,onButtonVisibilityChange,stateOptions=[],ownerName='',dockItems=[],screenApps
 }:{
  actions:Binding;eventDefinitions:EventOption[];flows:FlowDefinitionMetadata[];
  selectedEvent:string;onSelectEvent:(name:string)=>void;
@@ -107,6 +108,8 @@ export default function PageBuilderActionRibbon({
  mixedEventIds?:readonly string[];mixedButtonVisibilityKeys?:readonly string[];
  pages?:readonly {apiName:string;label:string;pageType:string;status:string}[];
  request?:<T>(path:string)=>Promise<T>;
+ /** SCREEN picker: which app each page is in (this app first). */
+ screenApps?:()=>ScreenPickerApps;
  objects?:readonly ObjectMetadata[];
  dataFields?:Array<{apiName:string;label:string;dataType:string}>;disabled?:boolean;
  stateOptions?:readonly PageStateChoice[];
@@ -298,7 +301,7 @@ export default function PageBuilderActionRibbon({
        <span className="pa-fx" aria-hidden="true"
          title={'Formula: @CartLine.Quantity + 1; @ThisPage.'+(ownerName||'Button1')+'.key := @event.value; @filter.key := @event.value; @navigate.page := "App/Page"; IF(@ThisPage.Cart1.Total > 500, FLOW(ApplePay), FLOW(CardMachine))'}>ƒx</span>
        <SmartFormulaField label="Selected action formula" rows={8} fields={formulaFields} objects={objects} actionPages={pages} actionCredentials={credentials} actionCallouts={callouts}
-         loadScreenTargets={request?page=>loadScreenTargets(request,page):undefined}
+         loadScreenTargets={request?page=>loadScreenTargets(request,page):undefined} screenApps={screenApps}
          stateOptions={stateOptions}
          flowReferences={availableFlows.map(flow=>({apiName:flow.apiName,label:flow.label}))}
          validate={value=>!isActionPlan(value)&&isFlowActionFormula(value)?validateFlowActionFormula(value,flows):null}

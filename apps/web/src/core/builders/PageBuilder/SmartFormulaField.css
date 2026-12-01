@@ -70,3 +70,10 @@ button.screen-picker-row:hover{background:#eef5ff}
 .screen-picker-row small{margin-left:auto;color:#64748b;font-size:11px}
 .screen-picker-id{min-width:20px;padding:0 5px;border-radius:4px;background:#f1f5f9;color:#475569;font:12px Consolas,monospace;text-align:center}
 .screen-picker-note{padding:6px 30px;color:#64748b;font-size:12px}
+.screen-picker-app+.screen-picker-app{margin-top:2px;border-top:1px solid #eef2f7;padding-top:2px}
+.screen-picker-app-head{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:3px 6px;border:0;border-radius:5px;background:none;color:#1f2d3d;font:inherit;text-align:left;cursor:pointer}
+.screen-picker-app-head:hover{background:#f1f5f9}
+.screen-picker-app-head small{color:#64748b;font-size:11px}
+.screen-picker-app-head .screen-picker-count{margin-left:auto;min-width:18px;padding:0 5px;border-radius:9px;background:#f1f5f9;text-align:center}
+.screen-picker-caret{width:12px;color:#64748b}
+.screen-picker-app-pages{padding-left:12px}

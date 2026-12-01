@@ -35,6 +35,17 @@ export class AppRuntime {
   async listMetadata(tenantId:string) {
     return resolveTenantAppMetadata(this.db,tenantId);
   }
+  /** True when the page is an active App Page assigned to this app (App Default). */
+  private async isOwnAppPage(tenantId:string,app:string,page:string):Promise<boolean>{
+    if(!/^[A-Za-z][A-Za-z0-9_]*$/.test(page))return false;
+    const {rowCount}=await this.db.query(`SELECT 1 FROM md_page_definitions p
+      JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
+      JOIN md_lightning_page_activation a ON a.tenant_id=p.tenant_id AND a.page_id=p.id
+       AND a.scope='App Default' AND a.app_api=$2
+      WHERE p.tenant_id=$1 AND p.api_name=$3 AND p.enabled=true AND d.page_type='App Page' LIMIT 1`,
+      [tenantId,app,page]);
+    return Boolean(rowCount);
+  }
   /** Tenant-owned app authoring; catalog identity, licence and installation remain separate. */
   async saveMetadata(tenantId:string,apiName:string,raw:unknown,updating:boolean) {
     if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid App metadata');
@@ -58,7 +69,9 @@ export class AppRuntime {
     // Home Page: the chosen App Page, else the first App Page in navigation order.
     const firstPage=order.find(item=>item.type==='App Page')?.apiName??'';
     const homePageApiName=String(p.homePageApiName??'')||firstPage;
-    if(homePageApiName&&!pages.includes(homePageApiName))
+    // A start page may be any App Page of this app: one in the menu, or one built in the app
+    // (App Default assignment, e.g. a PIN login page that is not in the menu).
+    if(homePageApiName&&!pages.includes(homePageApiName)&&!await this.isOwnAppPage(tenantId,apiName,homePageApiName))
       throw new Error('Home Page must be one of the app\'s App Pages');
     if(guest?.enabled&&!pages.includes(guest.pageApiName))
       throw new Error('The guest page must be one of the app\'s App Pages');

@@ -15,6 +15,7 @@ import PreviewDeviceFrame from '../../PreviewDeviceFrame';
 import { convertLayersToMultiPage, layeredComponents, looseMultiPageTabs, repairLooseMultiPageTabs } from '../../multiPageBuilder';
 import { componentInstanceNames } from '../../../../../../../server/src/system-support/page-component-names';
 import PageStructurePanel from '../structure/PageStructurePanel';
+import PropertyPanel, { type PanelTab } from '../properties/PropertyPanel';
 
 import type { createPageRibbon } from '../ribbon/createPageRibbon';
 import type { usePageEditorState } from '../usePageEditorState';
@@ -61,7 +62,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
   // Left panel: Page structure (pages + components), Insert (blocks) or Page settings.
   const [leftPanel, setLeftPanel] = useState<'pages' | 'insert' | 'settings'>('pages');
   // Right panel: Design / Data / Visibility show parts of the same Design editor; Actions is its own tab.
-  const [rightView, setRightView] = useState<'Design' | 'Data' | 'Visibility'>('Design');
+  const [rightView, setRightView] = useState<Exclude<PanelTab, 'Actions'>>('Design');
   const showComponentPanel = () => {
     if (ribbonTab !== 'Component Design 2' && ribbonTab !== 'Component Action') setRibbonTab('Component Design 2');
   };
@@ -351,43 +352,23 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
             </>}
           </div>}
         </div>
-        {designInPanel && <aside className="page-builder-design-dock page-builder-right-dock" aria-label="Properties">
+        {designInPanel && <aside className="pp-dock" aria-label="Properties">
           {(() => {
-            const name = selected ? componentInstanceNames(page.components).get(selected.id) ?? selected.label : '';
+            const name = selected ? componentInstanceNames(page.components).get(selected.id) ?? selected.label ?? '' : page.label;
             const type = selected ? (selected.type.startsWith('Custom:')
               ? libraryComponents.find(item => item.apiName === selected.type.slice(7))?.label ?? selected.type.slice(7).replace(/^smart_/, '').replace(/_/g, ' ')
-              : selected.type) : '';
-            const isActions = ribbonTab === 'Component Action';
-            const onComponent = ribbonTab === 'Component Design 2' || isActions;
-            const view = isActions ? 'Actions' : rightView;
-            return <>
-              <div className="page-builder-right-head">
-                {selected ? <><strong title={name}>{name}{selectionIds.length > 1 ? ' +' + (selectionIds.length - 1) : ''}</strong><small>{type}</small></>
-                  : <><strong>{page.label}</strong><small>Select a component to edit it</small></>}
-              </div>
-              <div className="page-builder-right-tabs" role="tablist" aria-label="Property groups">
-                {(['Design', 'Data', 'Actions', 'Visibility'] as const).map(tab =>
-                  <button key={tab} type="button" role="tab" aria-selected={selected ? view === tab : false}
-                    disabled={!selected}
-                    onClick={() => {
-                      if (tab === 'Actions') setRibbonTab('Component Action');
-                      else {
-                        setRightView(tab);
-                        if (ribbonTab !== 'Component Design 2') setRibbonTab('Component Design 2');
-                        // Data and Visibility each show one section: open it so its fields are there.
-                        const section = tab === 'Data' ? 'Object Source' : tab === 'Visibility' ? 'Conditional Visibility' : '';
-                        if (section && openDesignSection !== section) toggleDesignSection(section);
-                      }
-                    }}>{tab}</button>)}
-              </div>
-              <div className="page-builder-design-dock-main" data-property-view={selected && onComponent ? view : 'None'}>
-                {selected && onComponent
-                  ? <section className="office-builder-ribbon page-builder-design-dock-ribbon" aria-label="Page Builder panel controls">
-                      {renderRibbonPanel()}
-                    </section>
-                  : <div className="page-builder-right-empty">Click a component on the canvas or in Page structure to see its properties.</div>}
-              </div>
-            </>;
+              : selected.type) : 'Select a component to edit it';
+            const parts = ribbon.propertyPanelParts;
+            const tab: PanelTab = ribbonTab === 'Component Action' ? 'Actions' : rightView;
+            return <PropertyPanel name={name + (selected && selectionIds.length > 1 ? ' +' + (selectionIds.length - 1) : '')}
+              type={type} tab={tab}
+              onTab={next => {
+                if (next === 'Actions') { setRibbonTab('Component Action'); return; }
+                setRightView(next);
+                if (ribbonTab !== 'Component Design 2') setRibbonTab('Component Design 2');
+              }}
+              design={parts.design} source={parts.source} actions={parts.actions}
+              info={parts.info} iconPicker={parts.iconPicker} />;
           })()}
         </aside>}
     {appVersionsOpen && props.appModeId && <div className="modal-backdrop" role="presentation"

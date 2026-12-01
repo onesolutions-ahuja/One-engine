@@ -50,7 +50,28 @@ type Props={tab:BuilderTab;api:string;definitions:readonly BuilderRibbonProperty
  onSelectCartColumn?:(column:number|null)=>void;
  /** Data only: 'formulaBar' renders just the Formula Bar (topbar); 'source' just the
   * Source object selectors (end of Design). Both reuse this single Data engine. */
- part?:'formulaBar'|'source'|'designTail';};
+ part?:'formulaBar'|'source'|'designTail';
+ /** New property panel: SmartRibbon supplies only the property data (values, writes,
+  * enabled rules, parts); the panel draws everything itself. */
+ renderPanel?:(model:PropertyPanelModel)=>ReactNode;};
+export type PropertyState={id:string;label:string;kind:string;enabled:boolean;value:unknown;
+ options:readonly string[];write:(value:unknown)=>void;min?:number;max?:number};
+export type PropertyPanelModel={
+ kind:'design';api:string;
+ parts:string[];activePart:string;choosePart:(area:string)=>void;
+ cartColumn:number|null;chooseCartColumn:(column:number)=>void;
+ slot:(area:string,slotKey:string)=>PropertyState|null;
+ areaExtras:(area:string)=>PropertyState[];
+ more:PropertyState[];featureGroups:{name:string;items:PropertyState[]}[];
+ padding:PropertyState|null;gap:PropertyState|null;count:{options:{key:string;label:string}[];key:string;choose:(key:string)=>void;state:PropertyState|null};
+ font:{show:boolean;value:string;choose:(key:string)=>void};
+ position:{x?:number;y?:number;width?:number;height?:number;set?:(field:'x'|'y'|'width'|'height',value:number)=>void};
+ visible:{shown:boolean;set?:(shown:boolean)=>void};
+ arrange?:ArrangeRibbonProps;
+}|{
+ kind:'source';api:string;objects:readonly ObjectMetadata[];
+ entries:{index:number;state:PropertyState}[];canAdd:boolean;add:()=>void;remove:(index:number)=>void;
+};
 const weekdays=[['sun','Sun'],['mon','Mon'],['tue','Tue'],['wed','Wed'],['thu','Thu'],['fri','Fri'],['sat','Sat']] as const;
 const fallback=(value:unknown)=>typeof value==='string'?value:'';
 const cartSummaryLabels:Record<string,{key:string;slot:string}>={
@@ -72,7 +93,7 @@ export function usesShapeGallery(p:{id:string;choices?:unknown}):boolean{
  return choices.length>0&&choices.every(choice=>choice.startsWith('shape:'));
 }
 
-export default function SmartRibbon({tab,api,definitions,properties,onChange,objects,pageObjectApiName='',position,onPositionChange,layoutMode,sharedPropertyIds,mixedPropertyIds,selectedApis,pageComponents=[],componentId='',canvasBinding=null,design2Slots=[],design2SlotRules=[],componentVisible=true,onVisibleChange,design2Arrange,inspectorSection,onInspectorSectionChange,openDesignSection,onToggleDesignSection,selectedCartColumn=null,onSelectCartColumn,part}:Props){
+export default function SmartRibbon({tab,api,definitions,properties,onChange,objects,pageObjectApiName='',position,onPositionChange,layoutMode,sharedPropertyIds,mixedPropertyIds,selectedApis,pageComponents=[],componentId='',canvasBinding=null,design2Slots=[],design2SlotRules=[],componentVisible=true,onVisibleChange,design2Arrange,inspectorSection,onInspectorSectionChange,openDesignSection,onToggleDesignSection,selectedCartColumn=null,onSelectCartColumn,part,renderPanel}:Props){
  const uploadInput=useRef<HTMLInputElement>(null);
  const [uploadBusy,setUploadBusy]=useState(false);
  const [uploadError,setUploadError]=useState('');
@@ -479,6 +500,54 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    }))+15,
    group.length*5.5+16
  ));
+ // Property state for the new panel: same value / write / enabled rules as controls().
+ const propertyState=(property:BuilderRibbonProperty):PropertyState=>{
+   const slotPlacement=tab==='Design2'?design2RenderedSlots.find(slot=>
+     slot.area===property.group&&slot.row===property.designRow&&slot.order===property.designOrder):undefined;
+   const sharedKey=tab==='Data'&&/^objectApiName(?:[4-9]|[1-9][0-9]+)$/.test(property.id)
+    ?'objectApiName2':property.id;
+   const supported=property.components.includes(api)&&(!sharedPropertyIds||
+     sharedPropertyIds.includes(property.id)||sharedPropertyIds.includes(sharedKey));
+   const cartColumnNumber=/^cartColumn([1-5])(?:Width|HeaderFill|HeaderTextColor|CellFill|CellTextColor|TextSize|Bold|Alignment)$/.exec(property.id);
+   const kind=api==='smart_calendar'&&property.id==='shadow'
+     ? 'shadow' : property.kindOverrides?.[api]??property.kind;
+   const key=api==='smart_calendar'&&property.id==='shadow'?'shadow':property.valueKeys?.[api]??property.id;
+   const isSize=property.id==='width'||property.id==='height';
+   const useCanvasPosition=layoutMode==='free-canvas'&&Boolean(position&&onPositionChange);
+   const condition=property.enabledWhenOverrides?.[api]??property.enabledWhen;
+   const conditionValue=condition?properties[condition.property]??(
+     definitions.find(p=>p.id===condition.property)?.defaultsOverrides?.[api]??
+     definitions.find(p=>p.id===condition.property)?.default
+   ):undefined;
+   const primaryOptions=property.choicesOverrides?.[api]??property.choices??[];
+   const options=selectedApis&&selectedApis.length>1
+     ?primaryOptions.filter(option=>selectedApis.every(member=>{
+       const choices=property.choicesOverrides?.[member]??property.choices??[];
+       return choices.length===0||choices.includes(option);
+     })):primaryOptions;
+   const enabled=supported&&(!cartColumnNumber||Number(cartColumnNumber[1])===selectedCartColumn)&&
+     (kind!=='position'||isSize||useCanvasPosition)&&
+     (!condition||condition.in.includes(String(conditionValue??'')))&&
+     (kind!=='choice'||!sharedPropertyIds||options.length>0);
+   // Components saved before Style existed render Classic; show that, not the new-insert default.
+   // Legacy Key Gap values remain readable for pages not yet edited with shared Gap.
+   const legacyGap=property.id==='gap'&&
+     ['smart_numpad','smart_keyboard','smart_dock'].includes(api)
+       ?properties.numpadGap:undefined;
+   const canvasValue=kind==='position'&&useCanvasPosition&&position&&
+      (property.id==='x'||property.id==='y'||property.id==='width'||property.id==='height')
+      ?position[property.id as keyof Position]:undefined;
+    const value=mixedPropertyIds?.includes(property.id)?'':canvasValue??properties[key]??legacyGap??
+    (property.id==='visualStyle'?'Classic':property.defaultsOverrides?.[api]??property.default??'');
+   const write=(v:unknown)=>{
+    if(!enabled)return;
+    if(kind==='position'&&useCanvasPosition&&position&&onPositionChange&&typeof v==='number'){
+     onPositionChange({...position,[property.id]:v},[property.id as keyof Position]);
+    }else if(kind==='position'&&isSize&&typeof v==='number')update(key,v);
+    else if(kind!=='position')update(key,v);
+   };
+   return {id:property.id,label:property.label,kind,enabled,value,options,write,min:property.min,max:property.max};
+ };
  // clean: the new property panel. Same value, same write, same enabled rules; only a
  // simpler control (colour square, number box, select, small icon buttons).
  const controls=(property:BuilderRibbonProperty,clean=false)=>{
@@ -1075,6 +1144,78 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    </div>;
  };
  // These sections follow Conditional Visibility in the parent editor, not Others.
+ if(renderPanel&&tab==='Data'&&part==='source'){
+   return <>{renderPanel({kind:'source',api,objects,canAdd:canAddSources&&sourceCount<100,
+     add:()=>updateSourceCount(sourceCount+1),remove:removeSource,
+     entries:sourceBaseProperty?Array.from({length:sourceCount},(_,i)=>{
+       const index=i+1;
+       const declared=definitions.find(item=>item.id===sourceKey(index)&&item.tab==='Data');
+       return {index,state:propertyState({...(declared??sourceBaseProperty),id:sourceKey(index),
+         components:declared?.components??(index>3&&canAddSources?sourceBaseProperty.components:[]),
+         label:'Object '+index,default:'',valueKeys:undefined,defaultsOverrides:undefined})};
+     }):[]})}</>;
+ }
+ if(renderPanel&&tab==='Design2'){
+   const parts=[...canvasDesign2Areas,...(design2Areas.includes('Focused')?['Focused']:[])];
+   const slotState=(area:string,slotKey:string)=>{
+     const property=[1,2,3].flatMap(row=>sectionRow(area,row)).find(item=>slotOf(item)===slotKey);
+     return property?propertyState(property):null;
+   };
+   const paddingKey=api==='smart_cart'?'tableSidePadding':api==='smart_card_grid'||api==='smart_id_card'?'cardPadding':'numpadPadding';
+   const paddingDefinition=definitions.find(item=>item.id===paddingKey);
+   const gapDefinition=design2OtherProperties.find(item=>item.id==='gap');
+   const countOptions=api==='smart_card_grid'
+     ?[{key:'cardsPerRow',label:'Columns'},{key:'cardsPerColumn',label:'Rows'}]:
+     api==='smart_id_card'
+     ?[{key:'cardsPerRow',label:'Columns'},{key:'cardsPerColumn',label:'Rows'},
+       {key:'idCardFieldCount',label:'Fields'},{key:'idCardFieldColumns',label:'Field columns'}]:
+     api==='smart_tabs'?[{key:'tabCount',label:'Count'},{key:'tabIndex',label:'Default tab'}]:
+     api==='smart_cart'?[{key:'cardsPerRow',label:'Count'}]:
+     api==='smart_dock'?[{key:'dockItemCount',label:'Count'}]:[];
+   const countKeyNow=countOptions.some(option=>option.key===countKey)?countKey:(countOptions[0]?.key??'');
+   const countDefinition=definitions.find(item=>item.id===countKeyNow);
+   const bodyFont=activeDesign2Area==='Body';
+   const fontParts=partFonts(properties);
+   const isButtonPart=(area:string)=>/^Button(?: \d+)?$/.test(area);
+   const buttonNumber=(area:string)=>Number(/^Button (\d+)$/.exec(area)?.[1]??1);
+   const more=design2OtherProperties.filter(property=>
+     ['General','Input & Text'].includes(designOtherCategory(property.id))&&cartColumnNumber(property.id)===0&&
+     !(canvasDesign2Areas.some(isButtonPart)&&/^customButton\d+(Icon|Display)$/.test(property.id)));
+   return <>{renderPanel({kind:'design',api,parts,activePart:activeDesign2Area,
+     choosePart:area=>onInspectorSectionChange?.(area),
+     cartColumn:selectedCartColumn,chooseCartColumn:column=>onSelectCartColumn?.(column),
+     slot:slotState,
+     areaExtras:area=>{
+       const extras=design2AreaExtraProperties.filter(item=>item.group===area&&item.id!=='tableSidePadding');
+       const columns=area==='Cart columns'?design2OtherProperties.filter(item=>cartColumnNumber(item.id)>0):[];
+       const buttons=isButtonPart(area)?design2AreaExtraProperties.filter(item=>
+         item.id==='customButton'+buttonNumber(area)+'Icon'||item.id==='customButton'+buttonNumber(area)+'Display'):[];
+       const seen=new Set<string>();
+       return [...buttons,...extras,...columns].filter(item=>!seen.has(item.id)&&Boolean(seen.add(item.id))).map(propertyState);
+     },
+     more:more.map(propertyState),
+     featureGroups:['Calendar','Keyboard','Dock','Chart'].map(name=>({name,
+       items:design2OtherProperties.filter(item=>designOtherCategory(item.id)===name).map(propertyState)}))
+       .filter(group=>group.items.length>0),
+     padding:paddingDefinition?propertyState({...paddingDefinition,label:'Padding'}):null,
+     gap:gapDefinition?propertyState({...gapDefinition,label:'Gap'}):null,
+     count:{options:countOptions,key:countKeyNow,choose:setCountKey,
+       state:countDefinition?propertyState({...countDefinition,label:countOptions.find(o=>o.key===countKeyNow)?.label??countDefinition.label}):null},
+     font:{show:isTextArea(activeDesign2Area),
+       value:bodyFont?(typeof properties.fontFamily==='string'?properties.fontFamily:''):fontParts[activeDesign2Area]??'',
+       choose:key=>{
+         if(bodyFont){const next={...properties};if(key)next.fontFamily=key;else delete next.fontFamily;onChange(next,['fontFamily']);return;}
+         const nextParts={...fontParts};
+         if(key)nextParts[activeDesign2Area]=key;else delete nextParts[activeDesign2Area];
+         const next={...properties};
+         if(Object.keys(nextParts).length)next.partFonts=nextParts;else delete next.partFonts;
+         onChange(next,['partFonts']);
+       }},
+     position:{...position,set:layoutMode==='free-canvas'&&position&&onPositionChange
+       ?(field,value)=>onPositionChange({...position,[field]:value},[field]):undefined},
+     visible:{shown:componentVisible,set:onVisibleChange},
+     arrange:design2Arrange})}</>;
+ }
  if(tab==='Design2'&&part==='designTail')return <div
      className="smart-ribbon smart-design2-ribbon smart-design2-tail"
      data-smart-tab={tab} data-smart-api={api} data-smart-part={part}>

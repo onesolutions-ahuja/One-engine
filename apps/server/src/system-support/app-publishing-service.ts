@@ -362,7 +362,7 @@ export class AppPublishingService{
  async install(actor:Actor,appApi:string,seed?:Parameters<AppRuntime['install']>[2],
   options:{installPrerequisites?:boolean}={}){
   const found=await this.manifest(actor.tenant_id,appApi);
-  if(!found){await this.apps.install(actor.tenant_id,appApi,seed);return {packaged:false,flowWarnings:[]};}
+  if(!found){await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);return {packaged:false,flowWarnings:[]};}
   return this.db.transaction(async()=>{
    const pkg=found.metadata_package;
    const items=parsePrerequisites(found.prerequisites);
@@ -394,7 +394,7 @@ export class AppPublishingService{
    // App field seeder: missing Objects / fields are created, existing ones left as they are.
    const required=parseRequiredObjects(found.required_fields);
    const seeded=await ensureAppRequiredFields(this.definitions,actor.tenant_id,required);
-   await this.apps.install(actor.tenant_id,appApi,seed);
+   await this.apps.install(actor.tenant_id,appApi,seed,actor.user_id);
    // Locked while the app is installed; uninstall removes the locks.
    await lockAppRequiredFields(this.db,actor.tenant_id,found.app_id,required);
    // Keep a home page the tenant already chose; otherwise use the publisher's.

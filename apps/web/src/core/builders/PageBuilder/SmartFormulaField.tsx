@@ -1,6 +1,6 @@
 import {actionArgumentSuggestions,type ScreenTarget} from './actionArgumentSuggestions';
 import ScreenPicker from './ScreenPicker';
-import {placeScreenArgs} from './screenPickerTree';
+import {placeScreenArgs,type ScreenPickerApps} from './screenPickerTree';
 import {isScreenAction,parseScreenAction,compileActionPlan,isActionPlan,normalizeFlowCalls} from '../../../../../server/src/expression-engine/ActionFormulas.js';
 import {usePageFormulaScope} from '../../components/RegisteredComponent/PageFormulaScope';
 import {useState,useRef,useEffect,useLayoutEffect,useId,type KeyboardEvent} from 'react';
@@ -35,7 +35,7 @@ export function splitSmartFormula(value:string){
 function tokenEndsInComponentPrefix(source:string){
  return /@This(?:Page|Tenant)(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.$/i.test(source);
 }
-export default function SmartFormulaField({value,onChange,fields,disabled,label,objects=[],rootObjectApiName='',singleFieldOnly=false,selectedSourceObjects,mentionKind='text',validate,stateOptions=[],flowReferences,actionPages=[],actionCredentials=[],actionCallouts=[],loadScreenTargets,rows=1}:{
+export default function SmartFormulaField({value,onChange,fields,disabled,label,objects=[],rootObjectApiName='',singleFieldOnly=false,selectedSourceObjects,mentionKind='text',validate,stateOptions=[],flowReferences,actionPages=[],actionCredentials=[],actionCallouts=[],loadScreenTargets,screenApps,rows=1}:{
  value:string;onChange:(next:string)=>void;fields:readonly FieldMetadata[];disabled:boolean;label:string;
  objects?:readonly ObjectMetadata[];rootObjectApiName?:string;singleFieldOnly?:boolean;selectedSourceObjects?:readonly ObjectMetadata[];mentionKind?:MentionKind;
  validate?:(formula:string)=>string|null;
@@ -48,6 +48,8 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
  flowReferences?:readonly {apiName:string;label:string}[];
  /** SCREEN(page, ...): the MultiPages of that page and their tabs, for the suggestion list. */
  loadScreenTargets?:(page:string)=>Promise<readonly ScreenTarget[]>
+ /** SCREEN picker: which app each page is in (this app first). */
+ screenApps?:()=>ScreenPickerApps
  /** More than 1: a taller box whose long formulas wrap onto several lines (Actions panel). */
  rows?:number
 }){
@@ -291,7 +293,7 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
  return <div className={'smart-formula'+(multiline?' smart-formula-multiline':'')} title={singleFieldOnly?'Select a Boolean field, e.g. @Product.IsActive':'Formula: @Object.Field, + - * / and &; quoted symbols are text'}>
   <div ref={highlight} className="smart-formula-highlight" aria-hidden="true">{splitSmartFormula(draft).map((part,i)=>
     <span key={i} className={'smart-formula-'+part.kind}>{part.value}</span>)}</div>
-  {flowReferences&&loadScreenTargets&&<ScreenPicker pages={actionPages} loadTargets={loadScreenTargets} disabled={disabled}
+  {flowReferences&&loadScreenTargets&&<ScreenPicker pages={actionPages} apps={screenApps} loadTargets={loadScreenTargets} disabled={disabled}
     onPick={args=>{
      // Inside SCREEN(...): its arguments are replaced; elsewhere a new SCREEN(...) goes in at the caret.
      const placed=placeScreenArgs(draft,Math.min(caret,draft.length),args);

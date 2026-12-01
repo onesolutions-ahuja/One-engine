@@ -1,16 +1,20 @@
-import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
-import {Network,FileText,LayoutPanelTop,X} from 'lucide-react';
+import {Network,FileText,LayoutPanelTop,AppWindow,X} from 'lucide-react';
 import type {ScreenTarget} from './actionArgumentSuggestions';
-import {SCREEN_PICKER_MODES,screenArgs,screenTree,type ScreenPickerMode,type ScreenTreeMultiPage} from './screenPickerTree';
+import {SCREEN_PICKER_MODES,screenArgs,screenTree,screenPickerGroups,type ScreenPickerApps,type ScreenPickerGroup,
+ type ScreenPickerMode,type ScreenTreeMultiPage} from './screenPickerTree';
 
 type PickerPage={apiName:string;label:string;pageType:string;status:string};
 const modeLabels:Record<ScreenPickerMode,string>={'':'Switch only',current:'Current',popup:'Popup',fullscreen:'Full screen'};
 
-/** The tree icon in the Actions formula: pick a page, a MultiPage tab (any depth) and the mode;
- * it writes SCREEN(page, [mode], MultiPage, tabId). Tabs are written by id, never by name. */
-export default function ScreenPicker({pages,loadTargets,onPick,disabled}:{
+/** The tree icon in the Actions formula: app > page > MultiPage > tab (MultiPages inside tabs, any depth)
+ * and the mode; it writes SCREEN(page, [mode], MultiPage, tabId). Tabs are written by id, never by name.
+ * This app's pages come first and open; other apps and "No app" start closed. */
+export default function ScreenPicker({pages,apps,loadTargets,onPick,disabled}:{
  pages:readonly PickerPage[];
+ /** Which app each page is in; read only when the picker opens. */
+ apps?:()=>ScreenPickerApps;
  loadTargets:(page:string)=>Promise<readonly ScreenTarget[]>;
  onPick:(args:string)=>void;disabled?:boolean;
 }){
@@ -23,6 +27,7 @@ export default function ScreenPicker({pages,loadTargets,onPick,disabled}:{
  const [expanded,setExpanded]=useState<Record<string,boolean>>({});
  const [targets,setTargets]=useState<Record<string,readonly ScreenTarget[]|'loading'>>({});
  const screens=pages.filter(page=>page.status==='Active'&&['App Page','In-Screen Page'].includes(page.pageType));
+ const groups=useMemo(()=>open?screenPickerGroups(screens,apps?.()):null,[open]); // eslint-disable-line react-hooks/exhaustive-deps
  useLayoutEffect(()=>{
   if(!open||!button.current)return;
   const rect=button.current.getBoundingClientRect();
@@ -71,6 +76,46 @@ export default function ScreenPicker({pages,loadTargets,onPick,disabled}:{
     {tab.inside.map(inner=>multiPageRows(page,inner,depth+2))}
    </div>)}
   </div>;
+ const pageRows=(page:PickerPage):ReactNode=>{
+  const key=page.apiName.toLowerCase();
+  const found=targets[key];
+  const tree=Array.isArray(found)?screenTree(found):[];
+  const pageHit=!q||(page.apiName+' '+page.label).toLowerCase().includes(q);
+  const shownTree=q&&!pageHit?tree.filter(tabMatches):tree;
+  if(q&&!pageHit&&!shownTree.length)return null;
+  const isOpen=Boolean(q)||expanded[key];
+  return <div key={page.apiName}>
+   <div className="screen-picker-page">
+    <button type="button" className="screen-picker-toggle" aria-label={(isOpen?'Hide':'Show')+' tabs of '+page.label}
+     onClick={()=>{setExpanded(old=>({...old,[key]:!old[key]}));load(page.apiName);}}>{isOpen?'▾':'▸'}</button>
+    <button type="button" className="screen-picker-row is-page" onClick={()=>pick(page)}
+     title={'SCREEN('+screenArgs(page.apiName,mode)+')'}>
+     <FileText size={14} aria-hidden="true"/><span>{page.apiName}</span>
+     {page.pageType==='In-Screen Page'&&<small>popup</small>}
+    </button>
+   </div>
+   {isOpen&&(found==='loading'?<div className="screen-picker-note">Loading…</div>
+    :shownTree.map(multiPage=>multiPageRows(page,multiPage,1)))}
+  </div>;
+ };
+ // An app: its pages under it. This app starts open; others start closed (open while searching).
+ const groupRows=(group:ScreenPickerGroup<PickerPage>,mine:boolean):ReactNode=>{
+  const key='app:'+group.key;
+  const isOpen=Boolean(q)||(mine?expanded[key]!==false:expanded[key]===true);
+  const rows=isOpen?group.pages.map(pageRows).filter(Boolean):[];
+  if(q&&!rows.length)return null;
+  return <div key={key} className="screen-picker-app" role="group" aria-label={group.label}>
+   <button type="button" className="screen-picker-app-head" aria-expanded={isOpen}
+    onClick={()=>setExpanded(old=>({...old,[key]:!isOpen}))}>
+    <span className="screen-picker-caret" aria-hidden="true">{isOpen?'▾':'▸'}</span>
+    <AppWindow size={14} aria-hidden="true"/><strong>{group.label}</strong>
+    {mine&&group.key!=='all'&&<small>this app</small>}<small className="screen-picker-count">{group.pages.length}</small>
+   </button>
+   {isOpen&&<div className="screen-picker-app-pages">
+    {rows}{!group.pages.length&&<div className="screen-picker-note">No published pages in this app</div>}
+   </div>}
+  </div>;
+ };
  return <>
   <button ref={button} type="button" className="screen-picker-button" disabled={disabled}
    aria-label="Pick a page or tab for SCREEN" title="Pick a page or tab for SCREEN" aria-expanded={open}
@@ -88,28 +133,8 @@ export default function ScreenPicker({pages,loadTargets,onPick,disabled}:{
      className={mode===item?'is-on':''} onClick={()=>setMode(item)}>{modeLabels[item]}</button>)}
    </div>
    <div className="screen-picker-tree">
-    {screens.map(page=>{
-     const key=page.apiName.toLowerCase();
-     const found=targets[key];
-     const tree=Array.isArray(found)?screenTree(found):[];
-     const pageHit=!q||(page.apiName+' '+page.label).toLowerCase().includes(q);
-     const shownTree=q&&!pageHit?tree.filter(tabMatches):tree;
-     if(q&&!pageHit&&!shownTree.length)return null;
-     const isOpen=Boolean(q)||expanded[key];
-     return <div key={page.apiName}>
-      <div className="screen-picker-page">
-       <button type="button" className="screen-picker-toggle" aria-label={(isOpen?'Hide':'Show')+' tabs of '+page.label}
-        onClick={()=>{setExpanded(old=>({...old,[key]:!old[key]}));load(page.apiName);}}>{isOpen?'▾':'▸'}</button>
-       <button type="button" className="screen-picker-row is-page" onClick={()=>pick(page)}
-        title={'SCREEN('+screenArgs(page.apiName,mode)+')'}>
-        <FileText size={14} aria-hidden="true"/><span>{page.apiName}</span>
-        {page.pageType==='In-Screen Page'&&<small>popup</small>}
-       </button>
-      </div>
-      {isOpen&&(found==='loading'?<div className="screen-picker-note">Loading…</div>
-       :shownTree.map(multiPage=>multiPageRows(page,multiPage,1)))}
-     </div>;
-    })}
+    {groups?.current&&groupRows(groups.current,true)}
+    {groups?.others.map(group=>groupRows(group,false))}
     {!screens.length&&<div className="screen-picker-note">No published pages yet</div>}
    </div>
   </div>,document.body)}

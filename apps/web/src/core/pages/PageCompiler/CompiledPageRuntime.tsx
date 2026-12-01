@@ -17,7 +17,7 @@ import {notConvertedAction} from './notConverted';
 import {carriedPageState,pageStartKey,type CarriedPageState} from './pageStartAction';
 import {askWhichTill} from '../PageRuntime/tillPickerScreen';
 import {showScreenPairing,installPairedScreensBridge,autoOpenCustomerDisplay} from '../PageRuntime/displayPairingScreen';
-import {ensureTenantBrand} from '../../branding/tenantBrandLoader';
+import {ensureTenantBrand,refreshTenantBrand} from '../../branding/tenantBrandLoader';
 import {adjustNumberRecord,type AdjustNumberBinding} from '../PageRuntime/adjustNumberRecord';
 import {executeOpenPageActionNode} from '../PageRuntime/OpenPageActionNode';
 import {previewPrintTemplate,openScreen,closeFormulaScreen,closeSecondScreen} from '../PageRuntime/screenFormula';
@@ -271,6 +271,10 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   installPairedScreensBridge(runtime.request);
   // @ThisTenant.Company.Logo / Name: compiled pages load the brand themselves.
   void ensureTenantBrand();
+  // Company settings saved (here, on another till or in Setup): @ThisTenant.Company reads the new values.
+  const stopBrand=subscribeLiveChanges(event=>{
+   if(event.kind==='change'&&event.change.object==='Company')void refreshTenantBrand();
+  });
   // Rows for instant taps and totals: one request with the first data.
   void runtime.code?.loadSets().catch(error=>console.warn('[PageCode] record sets:',error instanceof Error?error.message:error));
   // Held rows for the rows the page shows (option groups of the products on screen)
@@ -362,6 +366,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    }:undefined},undefined,undefined,runtime.ownTaps);
   return ()=>{
    stopLive();
+   stopBrand();
    unsubscribeShown.forEach(stop=>stop());
    stopMirror();unsubscribeSale();
    unsubscribeState?.();

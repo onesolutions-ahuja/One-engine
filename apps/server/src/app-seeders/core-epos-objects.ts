@@ -157,7 +157,7 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'KitchenStatus',type:'picklist',choices:['New','Done','Void','Short','Completed']},
   {name:'Options',type:'text',length:500},
   {name:'MadeQty',type:'number'},
- ]},,
+ ]},
  // Staff of an email user (share its login and permissions). Pin is hashed on save (never stored on the
  // record); SIGNIN(StaffMemberId, PIN) marks who is working (@ThisTenant.User.StaffName).
  {name:'StaffMember',existing:false,fields:[

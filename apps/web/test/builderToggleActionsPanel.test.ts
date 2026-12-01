@@ -16,7 +16,7 @@ test('Actions formula box is 8 lines tall and wraps; Enter still finishes',()=>{
  const ribbon=read('../src/core/builders/PageBuilder/PageBuilderActionRibbon.tsx');
  assert.match(ribbon,/label="Selected action formula" rows=\{8\}/);
  const field=read('../src/core/builders/PageBuilder/SmartFormulaField.tsx');
- assert.match(field,/const Box=\(multiline\?'textarea':'input'\)/);
+ assert.match(field,/\?<textarea ref=\{input\} rows=\{rows\}/);
  assert.match(field,/if\(multiline\)event\.preventDefault\(\);/);
  const css=read('../src/core/builders/PageBuilder/SmartFormulaField.css');
  assert.match(css,/\.smart-formula-multiline>textarea\{[^}]*white-space:pre-wrap/);

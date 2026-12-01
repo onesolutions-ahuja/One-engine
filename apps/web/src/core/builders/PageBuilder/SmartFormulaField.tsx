@@ -250,7 +250,7 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
   if(error&&isFormulaDraft(draft.trim()))setConfirmIncomplete(true);
   else if(error&&draft!==value)setConfirmIncomplete(true);
  };
- const keyDown=(event:KeyboardEvent<HTMLInputElement>)=>{
+ const keyDown=(event:KeyboardEvent<HTMLInputElement|HTMLTextAreaElement>)=>{
   const options=functionMatch?functionSuggestions:matches?filtered:[];
   if(event.key==='Escape'){
    if(!functionMatch&&!matches)return;
@@ -274,23 +274,25 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
   }
  };
  // One box either way: an input, or a textarea (rows > 1) whose highlight scrolls with it.
- const Box=(multiline?'textarea':'input') as unknown as 'input';
- const boxProps=multiline?{rows,onScroll:(event:{currentTarget:HTMLTextAreaElement})=>{
-   if(highlight.current)highlight.current.scrollTop=event.currentTarget.scrollTop;}}:{type:'text'};
+ type Box=HTMLInputElement|HTMLTextAreaElement;
+ const caretAt=(e:{currentTarget:Box})=>setCaret(e.currentTarget.selectionStart??draft.length);
+ const box={role:'combobox','aria-label':label,'aria-autocomplete':'list' as const,
+   'aria-expanded':Boolean(popup&&((functionMatch&&functionSuggestions.length)||(matches&&filtered.length))),
+   'aria-controls':suggestionListId,
+   'aria-activedescendant':popup&&((functionMatch&&functionSuggestions.length)||(matches&&filtered.length))?suggestionListId+'-option-'+activeSuggestion:undefined,
+   value:draft,spellCheck:false,autoComplete:'off',
+   placeholder:singleFieldOnly?'@Object.BooleanField':'@Object.Field & "text"',disabled,onKeyDown:keyDown,
+   onFocus:(e:{currentTarget:Box})=>{setFocused(true);caretAt(e);},
+   onClick:caretAt,onKeyUp:caretAt,
+   onBlur:()=>{setMatches(null);setFunctionMatch(null);setFocused(false);finishEdit();},
+   onChange:(e:{currentTarget:Box})=>update(e.currentTarget.value,e.currentTarget.selectionStart??e.currentTarget.value.length)};
  return <div className={'smart-formula'+(multiline?' smart-formula-multiline':'')} title={singleFieldOnly?'Select a Boolean field, e.g. @Product.IsActive':'Formula: @Object.Field, + - * / and &; quoted symbols are text'}>
   <div ref={highlight} className="smart-formula-highlight" aria-hidden="true">{splitSmartFormula(draft).map((part,i)=>
     <span key={i} className={'smart-formula-'+part.kind}>{part.value}</span>)}</div>
-  <Box ref={input} {...boxProps} role="combobox" aria-label={label} aria-autocomplete="list"
-   aria-expanded={Boolean(popup&&((functionMatch&&functionSuggestions.length)||(matches&&filtered.length)))}
-   aria-controls={suggestionListId}
-   aria-activedescendant={popup&&((functionMatch&&functionSuggestions.length)||(matches&&filtered.length))?suggestionListId+'-option-'+activeSuggestion:undefined}
-   value={draft} spellCheck={false} autoComplete="off"
-   placeholder={singleFieldOnly?'@Object.BooleanField':'@Object.Field & "text"'} disabled={disabled} onKeyDown={keyDown}
-   onFocus={e=>{setFocused(true);setCaret(e.currentTarget.selectionStart??draft.length)}}
-   onClick={e=>setCaret(e.currentTarget.selectionStart??draft.length)}
-   onKeyUp={e=>setCaret(e.currentTarget.selectionStart??draft.length)}
-   onBlur={()=>{setMatches(null);setFunctionMatch(null);setFocused(false);finishEdit();}}
-   onChange={e=>update(e.currentTarget.value,e.currentTarget.selectionStart??e.currentTarget.value.length)}/>
+  {multiline
+   ?<textarea ref={input} rows={rows} {...box}
+     onScroll={e=>{if(highlight.current)highlight.current.scrollTop=e.currentTarget.scrollTop;}}/>
+   :<input ref={input} type="text" {...box}/>}
 
   {hint&&hintPosition&&!suggestionsOpen&&createPortal(<div
     className="smart-formula-signature" role="status" aria-label="Formula argument help"

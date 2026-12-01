@@ -174,6 +174,8 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'StaffMember',type:'reference',target:'StaffMember'},
   {name:'ClockIn',type:'datetime'},
   {name:'ClockOut',type:'datetime'},
+  // In while working, Out after clock out (finds the open entry without blank checks).
+  {name:'Status',type:'picklist',choices:['In','Out']},
   {name:'Hours',type:'number'},
   {name:'Location',type:'reference',target:'Location'},
   {name:'Till',type:'reference',target:'NamedDevice'},

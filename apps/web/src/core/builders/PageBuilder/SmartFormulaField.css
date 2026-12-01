@@ -35,3 +35,15 @@
 .smart-formula-list .smart-formula-group{padding:4px 8px 2px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#6b7280;pointer-events:none}
 .smart-formula-list button.is-page-value{background:#fff8d6}
 .smart-formula-list button.is-page-value.is-active{background:#ffe98a}
+/* Tall formula box (Actions panel): long formulas wrap onto 8 lines; text and its colouring line up. */
+.smart-formula.smart-formula-multiline{height:auto!important;min-height:0!important;width:100%!important;border:0!important;background:none!important;overflow:visible}
+.smart-formula.smart-formula-multiline>textarea{position:relative!important;inset:auto!important;display:block!important;box-sizing:border-box!important;
+ width:100%!important;height:auto!important;min-height:0!important;margin:0!important;padding:6px 9px!important;
+ border:1px solid #d1d5db!important;border-radius:8px!important;background:#fff!important;
+ font:12.5px/18px Consolas,"Cascadia Mono",monospace!important;white-space:pre-wrap!important;overflow-wrap:anywhere!important;
+ color:transparent!important;caret-color:#1d3556;resize:vertical;overflow-y:auto}
+.smart-formula.smart-formula-multiline>.smart-formula-highlight{inset:0!important;z-index:1;box-sizing:border-box!important;
+ padding:7px 10px!important;font:12.5px/18px Consolas,"Cascadia Mono",monospace!important;
+ white-space:pre-wrap!important;overflow-wrap:anywhere!important;overflow:hidden!important}
+.smart-formula.smart-formula-multiline>textarea:disabled{background:#f8fafc!important}
+.smart-formula.smart-formula-multiline>:is(textarea,.smart-formula-highlight){scrollbar-gutter:stable}

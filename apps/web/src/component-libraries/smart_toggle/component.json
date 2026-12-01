@@ -13,10 +13,10 @@
   "jsxFile": "component-libraries/smart_toggle/SmartComponent.jsx",
   "cssFile": "component-libraries/smart_toggle/SmartComponent.css",
   "resize": {
-    "defaultWidth": 160,
-    "defaultHeight": 48,
-    "minWidth": 96,
-    "minHeight": 40
+    "defaultWidth": 64,
+    "defaultHeight": 40,
+    "minWidth": 40,
+    "minHeight": 24
   },
   "propertyDefinitions": [],
   "eventDefinitions": [

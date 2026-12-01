@@ -33,7 +33,7 @@ export function splitSmartFormula(value:string){
 function tokenEndsInComponentPrefix(source:string){
  return /@This(?:Page|Tenant)(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.$/i.test(source);
 }
-export default function SmartFormulaField({value,onChange,fields,disabled,label,objects=[],rootObjectApiName='',singleFieldOnly=false,selectedSourceObjects,mentionKind='text',validate,stateOptions=[],flowReferences,actionPages=[],actionCredentials=[],actionCallouts=[],loadScreenTargets}:{
+export default function SmartFormulaField({value,onChange,fields,disabled,label,objects=[],rootObjectApiName='',singleFieldOnly=false,selectedSourceObjects,mentionKind='text',validate,stateOptions=[],flowReferences,actionPages=[],actionCredentials=[],actionCallouts=[],loadScreenTargets,rows=1}:{
  value:string;onChange:(next:string)=>void;fields:readonly FieldMetadata[];disabled:boolean;label:string;
  objects?:readonly ObjectMetadata[];rootObjectApiName?:string;singleFieldOnly?:boolean;selectedSourceObjects?:readonly ObjectMetadata[];mentionKind?:MentionKind;
  validate?:(formula:string)=>string|null;
@@ -46,9 +46,13 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
  flowReferences?:readonly {apiName:string;label:string}[];
  /** SCREEN(page, ...): the MultiPages of that page and their tabs, for the suggestion list. */
  loadScreenTargets?:(page:string)=>Promise<readonly ScreenTarget[]>
+ /** More than 1: a taller box whose long formulas wrap onto several lines (Actions panel). */
+ rows?:number
 }){
  const scope=usePageFormulaScope();
- const input=useRef<HTMLInputElement>(null);
+ const input=useRef<HTMLInputElement&HTMLTextAreaElement>(null);
+ const highlight=useRef<HTMLDivElement>(null);
+ const multiline=rows>1;
  const [draft,setDraft]=useState(value);
  const [validationError,setValidationError]=useState<string|null>(null);
  useEffect(()=>{setDraft(value);setValidationError(null)},[value]);
@@ -263,12 +267,20 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
    else if(matches)insert(filtered[Math.min(activeSuggestion,filtered.length-1)].reference);
    return;
   }
-  if(event.key==='Enter')finishEdit();
+  if(event.key==='Enter'){
+   // The tall box wraps one formula; Enter still means "done", never a new line.
+   if(multiline)event.preventDefault();
+   finishEdit();
+  }
  };
- return <div className="smart-formula" title={singleFieldOnly?'Select a Boolean field, e.g. @Product.IsActive':'Formula: @Object.Field, + - * / and &; quoted symbols are text'}>
-  <div className="smart-formula-highlight" aria-hidden="true">{splitSmartFormula(draft).map((part,i)=>
+ // One box either way: an input, or a textarea (rows > 1) whose highlight scrolls with it.
+ const Box=(multiline?'textarea':'input') as unknown as 'input';
+ const boxProps=multiline?{rows,onScroll:(event:{currentTarget:HTMLTextAreaElement})=>{
+   if(highlight.current)highlight.current.scrollTop=event.currentTarget.scrollTop;}}:{type:'text'};
+ return <div className={'smart-formula'+(multiline?' smart-formula-multiline':'')} title={singleFieldOnly?'Select a Boolean field, e.g. @Product.IsActive':'Formula: @Object.Field, + - * / and &; quoted symbols are text'}>
+  <div ref={highlight} className="smart-formula-highlight" aria-hidden="true">{splitSmartFormula(draft).map((part,i)=>
     <span key={i} className={'smart-formula-'+part.kind}>{part.value}</span>)}</div>
-  <input ref={input} type="text" role="combobox" aria-label={label} aria-autocomplete="list"
+  <Box ref={input} {...boxProps} role="combobox" aria-label={label} aria-autocomplete="list"
    aria-expanded={Boolean(popup&&((functionMatch&&functionSuggestions.length)||(matches&&filtered.length)))}
    aria-controls={suggestionListId}
    aria-activedescendant={popup&&((functionMatch&&functionSuggestions.length)||(matches&&filtered.length))?suggestionListId+'-option-'+activeSuggestion:undefined}

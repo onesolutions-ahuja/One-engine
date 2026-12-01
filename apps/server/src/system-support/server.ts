@@ -1673,8 +1673,10 @@ export function createSystemServer(db:SqlPersistence) {
       customHome?.apiName
         ?pages.load(actor.tenant_id,customHome.apiName,'Custom').then(result=>result.page)
         :Promise.resolve(null),
+      // The start page opens on every device: a layout it has, when this one is missing.
       assigned?.apiName
-        ?pages.load(actor.tenant_id,assigned.apiName,runtimeLayoutVariant(factor))
+        ?apps.homeLayoutVariant(actor.tenant_id,assigned.apiName,runtimeLayoutVariant(factor))
+          .then(variant=>pages.load(actor.tenant_id,assigned.apiName,variant))
           .then(result=>({page:result.page,error:null as unknown}))
           .catch(error=>({page:null,error}))
         :Promise.resolve({page:null,error:null as unknown})

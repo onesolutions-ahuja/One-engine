@@ -779,7 +779,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
        aria-label={title} title={title} disabled={!enabled} value={enabled?String(value):''} onChange={e=>write(e.target.value)}>
        <option value="">{enabled?'Select':'—'}</option>
        {options.map(s=><option value={s} key={s}>{s.replaceAll('-',' ')}</option>)}</select>;
-     else if(kind==='text'||kind==='expression'||kind==='object'){/* keep the existing editor */}
+     // text, expression and object keep their existing editor.
      return <span key={property.id+':'+(property.designOrder??'')} className={'cc-control'+(!enabled?' is-disabled':'')}
        data-property={property.id} data-kind={kind}
        title={!enabled?'Applies to: '+property.components.map(api=>api.replace(/^smart_/,'' )).join(', '):title}>{editor}</span>;
@@ -1341,8 +1341,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      style={compactDesign?{'--smart-section-width':sectionWidth(section)+'px'} as CSSProperties:undefined}>
    <div className="smart-ribbon-items">
      {compactDesign?<>{[1,2,3].map(row=><div className="smart-ribbon-row" key={row}
-       data-design-row={row}>{sectionRow(section,row).map(controls)}</div>)}</>:
-       visible.filter(p=>p.group===section).map(controls)}
+       data-design-row={row}>{sectionRow(section,row).map(property=>controls(property))}</div>)}</>:
+       visible.filter(p=>p.group===section).map(property=>controls(property))}
    </div>
    <span className="smart-ribbon-caption">{section}</span>
   </section>)}

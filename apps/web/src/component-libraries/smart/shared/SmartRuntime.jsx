@@ -880,9 +880,14 @@ function SmartTabs({p,record,fire}){
 }
 function SmartToggle({p,fire}){
  const asBoolean=v=>v===true||v==="true"||v==="True";
- const [checked,setChecked]=React.useState(()=>asBoolean(p.value??p.defaultCheck??p.defaultValue??false));
+ // Default value may be a formula (=@ThisTenant.Company.ReceiptShowVat): the toggle shows its answer.
+ const formulaDefault=typeof p.defaultValue==="string"&&/^\s*=/.test(p.defaultValue)
+  ?scopedExpression(p,"defaultValue",p.defaultValue,recordOf(p)):undefined;
+ const shown=p.value!==undefined&&p.value!==null&&p.value!==""?p.value
+  :formulaDefault!==undefined?formulaDefault:p.defaultCheck??p.defaultValue??false;
+ const [checked,setChecked]=React.useState(()=>asBoolean(shown));
  const [saving,setSaving]=React.useState(false);
- React.useEffect(()=>setChecked(asBoolean(p.value??p.defaultCheck??p.defaultValue??false)),[p.value,p.defaultCheck,p.defaultValue]);
+ React.useEffect(()=>setChecked(asBoolean(shown)),[shown]);
  const bound=p.toggleFieldBound===true;
  const disabled=bound&&(p.toggleFieldReady!==true||saving);
  const change=e=>{

@@ -812,7 +812,7 @@ export class RecordEngine {
     const writeAllowed=new Map(writable.map((key,index)=>[key,index]));
     const writeDecisions=await this.rbac.allowedMany(tenantId,userId,
       writable.map(key=>({resource:objectApi+'.'+key,action:creating?'create':'edit'})));
-    for(const [key,value] of Object.entries(inputValues)) {
+    for(let [key,value] of Object.entries(inputValues)) {
       if(key==='OwnerId'){
         if(typeof value!=='string'||!uuid.test(value))throw Error('Invalid record owner');
         await this.rbac.require(tenantId,userId,objectApi+'.OwnerId',creating?'create':'edit');
@@ -840,6 +840,9 @@ export class RecordEngine {
       if(!writeDecisions[writeAllowed.get(key)!])
         throw Error("You don't have permission to "+(creating?'set ':'edit ')+(field.label||key)+' (Permission denied)');
       const metadata={is_unique:requiresUniqueValue(field),case_sensitive:field.case_sensitive};
+      // An emptied box (number, date, time, Yes/No, lookup) clears the field instead of failing.
+      if(value===''&&['currency','percent','number','boolean','date','datetime','time','reference'].includes(field.data_type))
+        value=null;
       if(value===null) {
         if(field.required&&!deferRequired)throw new Error((field.label||key)+' is required (Required field cannot be null: '+key+')');
         prepared.set(key,{value_text:null,reference_record_id:null,

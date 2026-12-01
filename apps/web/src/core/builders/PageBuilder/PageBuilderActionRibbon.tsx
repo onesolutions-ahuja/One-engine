@@ -2,7 +2,7 @@ import {loadScreenTargets} from './screenTargets';
 import {modernizeFormula} from '../../../../../server/src/expression-engine/PageReferences.js';
 import {isActionPlan} from '../../../../../server/src/expression-engine/ActionFormulas.js';
 import {useState,useEffect} from 'react';
-import {Trash2, SlidersHorizontal, Eye, EyeOff} from 'lucide-react';
+import {Trash2, Eye, EyeOff} from 'lucide-react';
 import type {FlowDefinitionMetadata,ObjectMetadata} from '../../metadata/Definitions/metadata';
 import {metadataReference,metadataSelection} from '../../metadata/Definitions/metadataReferences';
 import {supportsSmartActionEvent,dockItemEvents} from './SmartEventActionsRibbon';
@@ -226,11 +226,10 @@ export default function PageBuilderActionRibbon({
    const selectedValue=mixedEventIds.includes(slot.key)?'':savedValue;
    const available=supports(slot.key)&&!disabled;
    const isSelected=selectedEvent===slot.key;
-   return <div key={slot.key} className={'page-action-slot'+(isSelected?' is-selected':'')}
-     data-action-event={slot.key} data-design-row={slot.key==='click'||slot.key==='qtyIncrease'||slot.key==='customButton1'?1:
-       slot.key==='change'||slot.key==='qtyDecrease'||slot.key==='customButton2'?2:3}>
-     <label htmlFor={'page-action-'+slot.key}>{slot.label}</label>
-     <select id={'page-action-'+slot.key} aria-label={slot.label+' action'}
+   return <div key={slot.key} className={'pa-row page-action-slot'+(isSelected?' is-selected':'')+(available?'':' is-disabled')}
+     data-action-event={slot.key}>
+     <label className="pa-label" htmlFor={'page-action-'+slot.key}>{slot.label}</label>
+     <select className="pa-select" id={'page-action-'+slot.key} aria-label={slot.label+' action'}
        value={selectedValue} disabled={!available}
        onFocus={()=>{if(saved.actionType)onSelectEvent(slot.key);}}
        onChange={event=>choose(slot.key,event.target.value)}>
@@ -245,7 +244,7 @@ export default function PageBuilderActionRibbon({
          <option value={'flow:'+flowName}>{flowName} (saved/unavailable)</option>}
      </select>
      {(isCartSelection||hasCustomButtons&&slot.key.startsWith('customButton'))&&componentSlots.some(item=>item.key===slot.key)&&
-       <button type="button" className="page-action-visibility-toggle"
+       <button type="button" className="pa-icon page-action-visibility-toggle"
          aria-label={(mixedButtonVisibilityKeys.includes(slot.key)||
            buttonVisibility?.[slot.key as CartButtonKey]===false?'Show ':'Hide ')+slot.label}
          aria-pressed={mixedButtonVisibilityKeys.includes(slot.key)?'mixed':
@@ -258,20 +257,22 @@ export default function PageBuilderActionRibbon({
              buttonVisibility?.[slot.key as CartButtonKey]===false)}>
          {buttonVisibility?.[slot.key as CartButtonKey]===false?<EyeOff size={15}/>:<Eye size={15}/>}
        </button>}
-     {isSelected&&active&&<button className="page-action-icon-remove" type="button"
+     {isSelected&&active&&<button className="pa-icon pa-remove page-action-icon-remove" type="button"
        aria-label={'Remove '+slot.label+' action'} title={'Remove '+slot.label+' action'}
        disabled={disabled} onClick={()=>{
          const next={...actions};delete next[slot.key];emit(next,slot.key);onSelectEvent('');
        }}><Trash2 size={15}/></button>}
    </div>;
  };
- return <div className="page-action-ribbon-workspace page-action-compact-workspace"
-   aria-label="Actions ribbon workspace">
-   <section className="page-action-compact-event" aria-label="Event">
+ // Same panel style as Design: a heading per section, one row per event (label left,
+ // action on the right), the formula for the selected event in its own section.
+ return <div className="pa-panel page-action-ribbon-workspace" aria-label="Actions">
+   <section className="pa-section" aria-label="Events">
+     <div className="pa-heading">Events</div>
      <div className="page-action-compact-event-rows">
-       {isDock&&<div className="page-action-slot page-action-dock-item" data-action-event="dockItem">
-         <label htmlFor="page-action-dock-item">Dock item</label>
-         <select id="page-action-dock-item" aria-label="Dock item" disabled={disabled} value={dockEvent}
+       {isDock&&<div className="pa-row page-action-dock-item" data-action-event="dockItem">
+         <label className="pa-label" htmlFor="page-action-dock-item">Dock item</label>
+         <select className="pa-select" id="page-action-dock-item" aria-label="Dock item" disabled={disabled} value={dockEvent}
            onChange={event=>{setDockChoice(event.target.value);onSelectEvent(event.target.value);}}>
            <option value="click">Any item{actions.click?' ✓':''}</option>
            {(dockItems.length?dockItems:[1,2,3,4].map(index=>({index,label:''}))).map(item=>{
@@ -284,12 +285,11 @@ export default function PageBuilderActionRibbon({
        {eventSlots.map(slot=>isDock&&slot.key==='click'
          ?slotPicker({key:dockEvent,label:'On Click'}):slotPicker(slot))}
      </div>
-     <span className="page-action-section-caption">Event</span>
    </section>
-   <div className="page-action-compact-main">
-     <div className="page-action-formula-bar" role="group" aria-label="Actions formula bar">
-       <span className="page-action-formula-menu" aria-hidden="true"><SlidersHorizontal size={15}/></span>
-       <span className="page-action-formula-symbol" aria-hidden="true"
+   <section className="pa-section" aria-label="Formula">
+     <div className="pa-heading">Formula<small>{selectedEvent?(eventLabels.get(selectedEvent)??selectedEvent):'pick an event'}</small></div>
+     <div className="pa-formula" role="group" aria-label="Actions formula bar">
+       <span className="pa-fx" aria-hidden="true"
          title={'Formula: @CartLine.Quantity + 1; @ThisPage.'+(ownerName||'Button1')+'.key := @event.value; @filter.key := @event.value; @navigate.page := "App/Page"; IF(@ThisPage.Cart1.Total > 500, FLOW(ApplePay), FLOW(CardMachine))'}>ƒx</span>
        <SmartFormulaField label="Selected action formula" fields={formulaFields} objects={objects} actionPages={pages} actionCredentials={credentials} actionCallouts={callouts}
          loadScreenTargets={request?page=>loadScreenTargets(request,page):undefined}
@@ -304,26 +304,26 @@ export default function PageBuilderActionRibbon({
            patch(selected.actionType==='Formula'?{formula:value}:{actionType:'Formula',formula:value});
          }}/>
      </div>
-     <div className="page-action-compact-sections">
-       <section className="page-action-compact-group page-action-compact-custom" aria-label="Component Custom">
-         <div className="page-action-compact-custom-grid">
-           {componentSlots.map(slot=>slotPicker(slot))}
-         </div>
-         <span className="page-action-section-caption">Component Custom</span>
-       </section>
-       {otherEvents.length>0&&<section className="page-action-compact-group page-action-compact-extra" aria-label="Other events">
-         <div className="page-action-compact-rows">
-           <label className="page-action-compact-mapping">
-             <span>Event</span><select aria-label="Other supported event" disabled={disabled}
-               value={selectedOther} onChange={event=>{setOtherEvent(event.target.value);onSelectEvent(event.target.value);}}>
-               {otherEvents.map(key=><option key={key} value={key}>{eventLabels.get(key)??key}</option>)}
-             </select>
-           </label>
-           {selectedOther&&slotPicker({key:selectedOther,label:'Action'})}
-         </div>
-         <span className="page-action-section-caption">Other events</span>
-       </section>}
+   </section>
+   {/* Hidden by the stylesheet when the component has no buttons of its own. */}
+   <section className="pa-section pa-section-custom" aria-label="Component buttons" data-empty={componentSlots.length===0?'true':undefined}>
+     <div className="pa-heading">Component buttons</div>
+     <div className="page-action-compact-custom-grid">
+       {componentSlots.map(slot=>slotPicker(slot))}
      </div>
-   </div>
+   </section>
+   {otherEvents.length>0&&<section className="pa-section" aria-label="Other events">
+     <div className="pa-heading">Other events</div>
+     <div className="pa-rows">
+       <div className="pa-row">
+         <label className="pa-label" htmlFor="page-action-other-event">Event</label>
+         <select className="pa-select" id="page-action-other-event" aria-label="Other supported event" disabled={disabled}
+           value={selectedOther} onChange={event=>{setOtherEvent(event.target.value);onSelectEvent(event.target.value);}}>
+           {otherEvents.map(key=><option key={key} value={key}>{eventLabels.get(key)??key}</option>)}
+         </select>
+       </div>
+       {selectedOther&&slotPicker({key:selectedOther,label:'Action'})}
+     </div>
+   </section>}
  </div>;
 }

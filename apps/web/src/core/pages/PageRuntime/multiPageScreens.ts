@@ -20,7 +20,13 @@ let counter=0;
 const next=()=>++counter;
 /** SCREEN(page, MultiPage, n) that opens page here: the page starts on that tab. */
 export function rememberRequestedTab(page:string,multiPage:string,tab:number){
- try{window.sessionStorage.setItem(PENDING+page.toLowerCase(),JSON.stringify({[multiPage.toLowerCase()]:tab}));}catch{/* private window */}
+ // Kept with the tabs asked for before it: two SCREENs before the page opens both count.
+ try{
+  const key=PENDING+page.toLowerCase();
+  const old=JSON.parse(window.sessionStorage.getItem(key)??'{}') as unknown;
+  const kept=old&&typeof old==='object'&&!Array.isArray(old)?old as Record<string,unknown>:{};
+  window.sessionStorage.setItem(key,JSON.stringify({...kept,[multiPage.toLowerCase()]:tab}));
+ }catch{/* private window */}
 }
 /** True when the address bar is this page (/…/pages/<page>), or no page is named. */
 export function addressShowsPage(page:string,path=window.location.pathname):boolean{

@@ -1,4 +1,6 @@
 import {actionArgumentSuggestions,type ScreenTarget} from './actionArgumentSuggestions';
+import ScreenPicker from './ScreenPicker';
+import {placeScreenArgs} from './screenPickerTree';
 import {isScreenAction,parseScreenAction,compileActionPlan,isActionPlan,normalizeFlowCalls} from '../../../../../server/src/expression-engine/ActionFormulas.js';
 import {usePageFormulaScope} from '../../components/RegisteredComponent/PageFormulaScope';
 import {useState,useRef,useEffect,useLayoutEffect,useId,type KeyboardEvent} from 'react';
@@ -289,6 +291,13 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
  return <div className={'smart-formula'+(multiline?' smart-formula-multiline':'')} title={singleFieldOnly?'Select a Boolean field, e.g. @Product.IsActive':'Formula: @Object.Field, + - * / and &; quoted symbols are text'}>
   <div ref={highlight} className="smart-formula-highlight" aria-hidden="true">{splitSmartFormula(draft).map((part,i)=>
     <span key={i} className={'smart-formula-'+part.kind}>{part.value}</span>)}</div>
+  {flowReferences&&loadScreenTargets&&<ScreenPicker pages={actionPages} loadTargets={loadScreenTargets} disabled={disabled}
+    onPick={args=>{
+     // Inside SCREEN(...): its arguments are replaced; elsewhere a new SCREEN(...) goes in at the caret.
+     const placed=placeScreenArgs(draft,Math.min(caret,draft.length),args);
+     update(placed.text,placed.caret);setMatches(null);setFunctionMatch(null);
+     requestAnimationFrame(()=>{input.current?.focus();input.current?.setSelectionRange(placed.caret,placed.caret)});
+    }}/>}
   {multiline
    ?<textarea ref={input} rows={rows} {...box}
      onScroll={e=>{if(highlight.current)highlight.current.scrollTop=e.currentTarget.scrollTop;}}/>

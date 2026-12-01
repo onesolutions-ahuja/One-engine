@@ -5,6 +5,7 @@ import {nestedCanvasStyle} from '../TemplatePageRuntime/pageComponentLayout';
 import {declarativeSource} from '../../../../../server/src/expression-engine/PageReferences.js';
 import {readLocal,writeLocal} from '../PageCompiler/localCopy';
 import {useScreenTabs} from './multiPageScreens';
+import {withParentTabs} from './multiPageParents';
 import {adjustNumberRecord,type AdjustNumberBinding} from '../PageRuntime/adjustNumberRecord';
 import {runtimeComponentLabel} from './smartComponentLabel';
 import {notConvertedAction} from '../PageCompiler/notConverted';
@@ -1383,7 +1384,9 @@ function LightningAppRuntime({
     setActiveTabs({});
   }, [page?.apiName]);
   // MultiPage tabs asked for by SCREEN(page, MultiPage, n) or ?tab=MultiPage:n.
-  const screenTabs=useScreenTabs(page?.apiName);
+  // A nested MultiPage's tab also opens the tab of each MultiPage it sits in (withParentTabs).
+  const askedTabs=useScreenTabs(page?.apiName);
+  const screenTabs=useMemo(()=>withParentTabs(page?.components??[],askedTabs),[page?.components,askedTabs]);
   // Once this page runs, get the pages it can open ready in the background.
   const pageReady=Boolean(page)&&appScript.status!=='loading';
   useEffect(()=>{

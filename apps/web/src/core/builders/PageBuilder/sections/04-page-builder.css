@@ -555,8 +555,7 @@
   color:#fff;background:#2c6097;
 }
 .office-builder-ribbon .office-ribbon-tabs>button[role=tab]:focus-visible,
-.office-builder-ribbon .office-ribbon-stepper button:focus-visible,
-.office-builder-ribbon .office-ribbon-quick-save:focus-visible {
+.office-builder-ribbon .office-ribbon-stepper button:focus-visible {
   outline:2px solid #9dccff;outline-offset:1px;
 }
 .office-builder-ribbon .office-ribbon-stepper {
@@ -589,15 +588,6 @@
 .office-builder-ribbon .office-ribbon-header-status {
   margin-left:0;padding:4px 7px;color:#eef5ff;font-size:12px;font-weight:500;
 }
-.office-builder-ribbon .office-ribbon-quick-save {
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  min-height:30px;padding:5px 10px;color:#184878;background:#fff;
-  border:1px solid #d4dfed;border-radius:4px;font-size:12px;font-weight:600;
-}
-.office-builder-ribbon .office-ribbon-quick-save:hover:not(:disabled) {
-  background:#f0f6ff;border-color:#a9c5e6;
-}
-.office-builder-ribbon .office-ribbon-quick-save:disabled {opacity:.65;cursor:wait}
 @media(max-width:900px) {
   .office-builder-ribbon .office-ribbon-navigation,
   .office-builder-ribbon .office-ribbon-header-tools {flex-basis:100%;width:100%}

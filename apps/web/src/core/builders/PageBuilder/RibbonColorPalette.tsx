@@ -19,7 +19,7 @@ const standard=['#c00000','#ff0000','#ffc000','#ffff00','#92d050','#00b050','#00
 
 export default function RibbonColorPalette({kind,label,value,onChange,variant='icon',iconVariant,disabled=false}:{
   kind:ColourKind;label:string;value:string;onChange:(color:string)=>void;
-  variant?:'icon'|'capability'|'property';iconVariant?:'shape'|'focus';disabled?:boolean;
+  variant?:'icon'|'capability'|'property'|'swatch';iconVariant?:'shape'|'focus';disabled?:boolean;
 }){
   const [open,setOpen]=useState(false);
   const [customHex,setCustomHex]=useState(value);
@@ -74,12 +74,18 @@ export default function RibbonColorPalette({kind,label,value,onChange,variant='i
       onClick={()=>choose(colour)}/>
   );
   return <>
+    {/* swatch: the clean property panel shows only a colour square; same palette opens. */}
+    {variant==='swatch'?<button ref={trigger} type="button" disabled={disabled} className="cc-swatch"
+      title={disabled?'Not supported by selected component':label+(value?' ('+value+')':' (not set)')} aria-label={label+' colour palette'}
+      aria-expanded={open} aria-haspopup="dialog" onClick={toggle}>
+      <span className={'cc-swatch-fill'+(value?'':' is-unset')} style={value?{background:value}:undefined}/>
+    </button>:
     <button ref={trigger} type="button" disabled={disabled} className={variant==='capability'?'office-ribbon-capability-icon office-ribbon-direct-colour':variant==='property'?'office-ribbon-colour-property':'office-ribbon-icon-button office-ribbon-colour-command'}
       title={disabled?'Not supported by selected component':label+(value?' ('+value+')':' (not set)')} aria-label={label+' colour palette'} aria-expanded={open} aria-haspopup="dialog"
       onClick={toggle}>
       <span className="office-ribbon-command-glyph">{icon}<span className={'office-ribbon-colour-underline'+(value?'':' is-unset')} style={value?{background:value}:undefined}/></span>
       {variant==='capability'?<span className="office-ribbon-command-label">{label}</span>:<ChevronDown size={11}/>}
-    </button>
+    </button>}
     {open&&createPortal(<div ref={popup} className="office-ribbon-colour-palette" role="dialog"
       aria-label={label+' colour palette'} style={{top:position.top,left:position.left}}>
       <div className="office-ribbon-palette-heading">Theme colours</div>

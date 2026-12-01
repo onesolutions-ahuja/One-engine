@@ -479,7 +479,9 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    }))+15,
    group.length*5.5+16
  ));
- const controls=(property:BuilderRibbonProperty)=>{
+ // clean: the new property panel. Same value, same write, same enabled rules; only a
+ // simpler control (colour square, number box, select, small icon buttons).
+ const controls=(property:BuilderRibbonProperty,clean=false)=>{
    const slotPlacement=tab==='Design2'?design2RenderedSlots.find(slot=>
      slot.area===property.group&&slot.row===property.designRow&&slot.order===property.designOrder):undefined;
    const sharedKey=tab==='Data'&&/^objectApiName(?:[4-9]|[1-9][0-9]+)$/.test(property.id)
@@ -745,6 +747,43 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      title={value?title+': '+String(value):title} disabled={!enabled}
      value={String(value)} onChange={e=>write(e.target.value)}><option value="">Select</option>
      {options.map(s=><option value={s} key={s}>{s.replaceAll('-',' ')}</option>)}</select>;
+   if(clean){
+     if(kind==='color')editor=<RibbonColorPalette variant="swatch"
+       kind={/border/i.test(property.id)?'border':property.id==='iconFillColor'||/label|text|value/i.test(property.id)?'text':'fill'}
+       label={title} value={String(value)} disabled={!enabled} onChange={write}/>;
+     else if(kind==='number'||kind==='position')editor=<BuilderNumberInput key={componentId+':'+property.id}
+       className="cc-number" aria-label={title} disabled={!enabled}
+       min={property.min??0} max={property.max} step={isTabIndex?1:undefined} integer={isTabIndex}
+       placeholder={numberShown===''&&enabled?String(renderedPartNumber(componentId,property.group,property.id)??''):'—'}
+       value={enabled?numberShown:''}
+       onValueChange={n=>write(isTabIndex?Math.max(0,Math.trunc(n)):n)}/>;
+     else if(kind==='shadow')editor=<select className="cc-select" aria-label={title} disabled={!enabled}
+       value={enabled?String(value||'none'):''} onChange={event=>write(event.target.value)}>
+       {!enabled&&<option value="">—</option>}
+       {['none','small','medium','large'].map(level=><option key={level} value={level}>{level[0].toUpperCase()+level.slice(1)}</option>)}
+     </select>;
+     else if(kind==='align')editor=<span className="cc-seg" role="group" aria-label={title}>
+       {([['left',AlignLeft],['center',AlignCenter],['right',AlignRight]] as const).map(([opt,Icon])=>
+         <button type="button" key={opt} disabled={!enabled} title={title+': '+opt}
+           aria-label={title+' '+opt} aria-pressed={enabled&&value===opt} onClick={()=>write(opt)}><Icon size={14}/></button>)}
+     </span>;
+     else if(kind==='boolean'&&/^(bold|wrapText)$|(Bold|TextWeight|WrapText)$/.test(property.id)){
+       const Icon=/wrap/i.test(property.id)?WrapText:Bold;
+       editor=<button className="cc-icon" type="button" disabled={!enabled}
+         aria-label={title} title={title} aria-pressed={enabled&&value===true} onClick={()=>write(value!==true)}><Icon size={14}/></button>;
+     }
+     else if(kind==='boolean')editor=<button type="button" role="switch" className="cc-switch" aria-label={title} title={title}
+       disabled={!enabled} aria-checked={enabled&&(value===true||value==='true')}
+       onClick={()=>write(!(value===true||value==='true'))}><span aria-hidden="true"/></button>;
+     else if(kind==='choice'&&!Array.isArray(value)&&property.id!=='shapeId')editor=<select className="cc-select"
+       aria-label={title} title={title} disabled={!enabled} value={enabled?String(value):''} onChange={e=>write(e.target.value)}>
+       <option value="">{enabled?'Select':'—'}</option>
+       {options.map(s=><option value={s} key={s}>{s.replaceAll('-',' ')}</option>)}</select>;
+     else if(kind==='text'||kind==='expression'||kind==='object'){/* keep the existing editor */}
+     return <span key={property.id+':'+(property.designOrder??'')} className={'cc-control'+(!enabled?' is-disabled':'')}
+       data-property={property.id} data-kind={kind}
+       title={!enabled?'Applies to: '+property.components.map(api=>api.replace(/^smart_/,'' )).join(', '):title}>{editor}</span>;
+   }
    return <div key={slotPlacement?slotPlacement.area+':'+slotPlacement.slotKey:property.id}
        className={'smart-property'+(!enabled?' disabled':'')} data-property={property.id}
        data-design-slot={slotPlacement?.slotKey}
@@ -893,7 +932,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      return items.length?<div className="smart-column-cell" data-column-cell={label}>
        {label&&<span className="smart-column-cell-label">{label}</span>}
        <div className="smart-column-cell-controls">{items.map(item=>
-         <div className="smart-column-control" key={item.id} data-others-property={item.id}>{controls(item)}</div>)}</div>
+         <div className="smart-column-control" key={item.id} data-others-property={item.id}>{controls(item,true)}</div>)}</div>
      </div>:null;
    };
    return columns.map(column=><div className="smart-column-group" key={column} role="group"
@@ -980,7 +1019,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      key={property.id+':'+(property.designRow??'')+':'+(property.designOrder??'')}
      data-others-property={property.id} data-kind={property.kind}>
      <span className="smart-compact-label" title={property.label}>
-       {mark&&<span className="smart-compact-icon" aria-hidden="true">{mark}</span>}{shown}</span>{controls(property)}</div>;
+       {mark&&<span className="smart-compact-icon" aria-hidden="true">{mark}</span>}{shown}</span>{controls(property,true)}</div>;
  };
  const fixedSection=(title:string,body:ReactNode,key=title)=>{
    const open=!foldedSections[key];
@@ -1014,7 +1053,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
        if(all.every(([,items])=>items.length===1))return <div className="smart-compact-group" key={base}>
          <div className="smart-compact-heading">{base}{all[0][1][0].label.replace(/^.*?\d+\s*/,'')?' '+all[0][1][0].label.replace(/^.*?\d+\s*/,''):''}</div>
          <div className="smart-compact-strip">{all.map(([n,items])=><div className="smart-compact-strip-item" key={n}
-           data-others-property={items[0].id} title={items[0].label}>{controls(items[0])}<small>{n}</small></div>)}</div>
+           data-others-property={items[0].id} title={items[0].label}>{controls(items[0],true)}<small>{n}</small></div>)}</div>
        </div>;
        const picked=numbers.has(numberedPick[base]??0)?numberedPick[base]:all[0][0];
        return <div className="smart-compact-group" key={base}>
@@ -1071,34 +1110,35 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
         </button>
         {!foldedSections.Layout&&<div className="smart-inspector-section-content">
       <div className="smart-design2-context" data-design-row={0}>
-        <div className="smart-design2-dimensions" role="group" aria-label="Dimensions">
+        {/* X, Y, W, H boxes (same canvas position as before) and the show/hide eye. */}
+        <div className="smart-design2-dimensions cc-xywh" role="group" aria-label="Dimensions">
+        {(['x','y','width','height'] as const).map(id=>{
+          const property=definitions.find(entry=>entry.id===id);
+          const letter={x:'X',y:'Y',width:'W',height:'H'}[id];
+          return <label key={id} className="cc-box">
+            <span className="cc-box-letter">{letter}</span>
+            {property&&property.components.includes(api)
+              ?controls({...property,tab:'Design2',group:'Position',designRow:0,designOrder:id==='x'?3:id==='y'?4:5,
+                  designWidth:80,designHeight:26,designCaptionWidth:0},true)
+              :<span className="cc-box-empty">—</span>}
+          </label>;
+        })}
         {(()=>{
           const shown=componentVisible;
           const toggle=onVisibleChange?()=>onVisibleChange(!componentVisible):undefined;
-          return <button type="button" className="smart-icon-toggle smart-design2-visibility"
-            aria-label="Component visibility" title="Component visibility"
+          return <button type="button" className="cc-icon smart-design2-visibility"
+            aria-label="Component visibility" title="Show / hide component"
             aria-pressed={shown} disabled={!toggle} onClick={toggle}>
-            {shown?<Eye size={17}/>:<EyeOff size={17}/>}
+            {shown?<Eye size={14}/>:<EyeOff size={14}/>}
           </button>;
         })()}
-        {(['x','y'] as const).map((id,index)=>{
-          // Row 0 C3/C4 edits the SAME canvas position used by Layout.
-          // No duplicate instance properties or separate position state.
-          const property=definitions.find(entry=>entry.id===id);
-          return property&&property.components.includes(api)
-            ?controls({...property,tab:'Design2',group:'Position',
-                designRow:0,designOrder:index+3,designWidth:80,designHeight:26,
-                designCaptionWidth:0})
-            :<span key={id} className="smart-design2-empty-position"
-               data-design-row="0" data-design-column={index+3}
-               aria-hidden="true"/>;
-        })}
-        <span className="smart-design2-r0-gap" data-design-column="5" aria-hidden="true"/>
-        <span className="smart-design2-r0-gap" data-design-column="6" aria-hidden="true"/>
         </div>
-        <Design2CanvasActions area={activeDesign2Area} arrange={design2Arrange} section="alignment"/>
-        <Design2CanvasActions area={activeDesign2Area} arrange={design2Arrange} section="arrangement"/>
-        <Design2CanvasActions area={activeDesign2Area} arrange={design2Arrange} section="dimensions"/>
+        {([['alignment','Align',<AlignLeft size={15}/>],['arrangement','Arrange',<Copy size={15}/>],
+          ['dimensions','Size',<MoveHorizontal size={15}/>]] as const).map(([section,label,icon])=>
+          <div className="smart-compact-row cc-actions-row" key={section}>
+            <span className="smart-compact-label"><span className="smart-compact-icon" aria-hidden="true">{icon}</span>{label}</span>
+            <Design2CanvasActions area={activeDesign2Area} arrange={design2Arrange} section={section}/>
+          </div>)}
       </div>
         </div>}
       </section>
@@ -1109,7 +1149,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
       {fixedSection('Part',<>
         <div className="smart-compact-row">
           <span className="smart-compact-label"><span className="smart-compact-icon" aria-hidden="true"><LayoutGrid size={15}/></span>Part</span>
-          <select className="smart-part-select" aria-label="Part" title="Part of the component to design (or click it on the canvas)"
+          <select className="cc-select smart-part-select" aria-label="Part" title="Part of the component to design (or click it on the canvas)"
             value={activePart.base} onChange={event=>pickPart(event.target.value)}>
             {partBases.map(base=><option key={base} value={base}>{base==='Cart columns'?'Column':base}</option>)}
           </select>
@@ -1137,7 +1177,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
         <div className="smart-compact-row smart-style-row">
           <span className="smart-compact-label"><span className="smart-compact-icon" aria-hidden="true"><AlignLeft size={15}/></span>Style</span>
           <div className="smart-style-controls">{partSlot('bold','alignment','wrap').map(property=>
-            <span key={property.id+':'+property.designOrder} data-others-property={property.id} title={property.label}>{controls(property)}</span>)}</div>
+            <span key={property.id+':'+property.designOrder} data-others-property={property.id} title={property.label}>{controls(property,true)}</span>)}</div>
         </div>
           {isTextArea(activeDesign2Area)&&(()=>{
             // Font of the part being designed (Body = the whole component; other parts inherit it).
@@ -1187,11 +1227,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
             </div>}
           {activeDesign2Area==='Table'&&design2AreaExtraProperties.some(property=>property.group==='Table'&&property.id!=='tableSidePadding')&&
             <div className="smart-design2-supplemental" role="group" aria-label="Table properties">
-              {design2AreaExtraProperties.filter(property=>property.group==='Table'&&property.id!=='tableSidePadding').map(property=>
-                <div className="smart-design2-supplemental-setting" key={property.id}>
-                  <span className="smart-design2-supplemental-label" title={property.label}>{property.label}</span>
-                  {controls(property)}
-                </div>)}
+              <div className="smart-compact-grid">{design2AreaExtraProperties.filter(property=>property.group==='Table'&&property.id!=='tableSidePadding')
+                .map(property=>compactCell(property,property.label))}</div>
             </div>}
       </div>
 
@@ -1231,8 +1268,9 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
                 label:'Object '+index,designCaption:'Object '+index,
                 designWidth:150,designCaptionWidth:52,default:'',
                 valueKeys:undefined,defaultsOverrides:undefined};
-              return <div className="smart-source-entry" key={index}>
-                {controls(objectProperty)}
+              return <div className="smart-source-entry smart-compact-cell" key={index}>
+                <span className="smart-compact-label">Object {index}</span>
+                {controls(objectProperty,true)}
                 {index>1&&<button type="button" className="smart-source-remove"
                   title={'Remove Object '+index} aria-label={'Remove Object '+index}
                   onClick={()=>removeSource(index)}><X size={14} aria-hidden="true"/></button>}

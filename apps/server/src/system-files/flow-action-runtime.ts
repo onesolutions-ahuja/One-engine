@@ -1,3 +1,4 @@
+import {permissionCheck} from './rbac-engine.js';
 import {randomInt} from 'node:crypto';
 import {executeCustomActionBridgeNode} from './nodes/CustomActionBridgeNode.js';
 import {template,uuid,scalar,type ActionContext} from './nodes/ActionNodeShared.js';
@@ -83,9 +84,7 @@ export async function loadFlowUserResource(client:SqlExecutor,tenantId:string,us
  let permissionSnapshot:Record<string,boolean>|undefined;
  if(permissionNames.length){
   if(!rbac)throw new Error('Custom permission context is unavailable for this Flow');
-  const decisions=await rbac.allowedMany(tenantId,userId,permissionNames.map(name=>({
-   resource:'CustomPermission:'+name,action:'read'
-  })));
+  const decisions=await rbac.allowedMany(tenantId,userId,permissionNames.map(name=>permissionCheck(name)));
   permissionSnapshot=Object.fromEntries(permissionNames.map((name,index)=>[name,decisions[index]]));
   variables.$Permission=permissionSnapshot;
  }

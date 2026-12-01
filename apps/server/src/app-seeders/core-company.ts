@@ -37,7 +37,9 @@ export const COMPANY_OBJECT={object:'Company',label:'Company',fields:[
  {api:'CardSurchargeOn',label:'Card surcharge',type:'boolean',profile:'cardSurchargeOn'},
  {api:'CardSurchargePercent',label:'Card surcharge (%)',type:'number',profile:'cardSurchargePercent'},
  {api:'CashRoundingOn',label:'Round cash totals',type:'boolean',profile:'cashRoundingOn'},
- {api:'CashRoundingStep',label:'Round cash to (e.g. 0.05)',type:'number',profile:'cashRoundingStep'}
+ {api:'CashRoundingStep',label:'Round cash to (e.g. 0.05)',type:'number',profile:'cashRoundingStep'},
+ // HH:MM: a scheduled task closes the till day at this time (counted = expected, marked Auto).
+ {api:'AutoCloseTime',label:'Auto close day at (HH:MM)',type:'text',profile:'autoCloseTime'}
 ]} as const;
 /** Company Settings profile key -> Company field (the Setup form keeps its keys). */
 export const PROFILE_TO_COMPANY_FIELD:ReadonlyMap<string,string>=new Map<string,string>([...COMPANY_OBJECT.fields.map(f=>[f.profile,f.api] as const),...receiptSettings.map(f=>[f.key,f.field] as const)]);

@@ -2971,3 +2971,10 @@ END $guard$;
 DROP TRIGGER IF EXISTS md_protect_app_objects ON md_object_definitions;
 CREATE TRIGGER md_protect_app_objects BEFORE UPDATE OR DELETE ON md_object_definitions
  FOR EACH ROW EXECUTE FUNCTION md_protect_app_objects();
+
+-- Staff Members: PIN hashes and who is working on a signed-in device (session family).
+CREATE TABLE IF NOT EXISTS md_staff_pins(tenant_id uuid NOT NULL REFERENCES md_tenants(id), staff_member_id uuid NOT NULL,
+ pin_hash text NOT NULL, failures integer NOT NULL DEFAULT 0, locked_until timestamptz, PRIMARY KEY(tenant_id,staff_member_id));
+CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES md_tenants(id), family_id uuid NOT NULL,
+ staff_member_id uuid NOT NULL, staff_name text NOT NULL DEFAULT '', signed_in_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,family_id));

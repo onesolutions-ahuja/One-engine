@@ -3,6 +3,19 @@ import {auditContext} from '../system-support/audit-context.js';
 import {readRbac} from '../system-support/rbac-description.js';
 import {recordReadScope} from '../system-support/record-read-scope.js';
 export type PermissionCheck={resource:string;action:string};
+/**
+ * @ThisTenant.Permission.<Name>: what the name asks.
+ * <Object>.Create / .Read / .Edit / .Delete = the user's own right on that Object
+ * (the same RBAC check the server makes when the record is saved), e.g. Product.Create.
+ * Any other name is a Custom Permission (Till.Refund).
+ */
+const OBJECT_RIGHT=/^([A-Za-z][A-Za-z0-9_]{0,199})\.(create|read|edit|delete)$/i;
+export function permissionCheck(name:string):PermissionCheck{
+ const right=OBJECT_RIGHT.exec(name);
+ return right?{resource:right[1],action:right[2].toLowerCase()}:{resource:'CustomPermission:'+name,action:'read'};
+}
+export const OBJECT_RIGHTS=['Create','Read','Edit','Delete'] as const;
+
 /** One central SQL RBAC evaluator. OneEngine is an ordinary configurable permission set. */
 export class RbacEngine{
  constructor(private readonly db:SqlPersistence){}

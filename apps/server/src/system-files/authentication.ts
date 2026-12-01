@@ -163,7 +163,7 @@ export class AuthenticationService {
     return { ...identity,accessToken:nextAccess,refreshToken:nextRefresh };
   }
   async authenticate(token:string,context:LoginContext={}) {
-    const {rows}=await this.db.query<{tenant_id:string;user_id:string}>(`WITH active AS (
+    const {rows}=await this.db.query<{tenant_id:string;user_id:string;staff_id:string|null;staff_name:string|null}>(`WITH active AS (
       SELECT s.tenant_id,s.user_id,s.family_id,
              s.last_seen_at<now()-interval '5 seconds' AS stale
       FROM md_sessions s
@@ -194,11 +194,20 @@ export class AuthenticationService {
       UPDATE md_refresh_sessions r SET last_seen_at=now() FROM active a
       WHERE a.stale AND r.family_id=a.family_id AND r.tenant_id=a.tenant_id AND r.user_id=a.user_id
        AND r.revoked_at IS NULL AND r.expires_at>now() RETURNING r.id
-    ) SELECT tenant_id,user_id FROM active`,[fingerprint(token),normalizedLoginIp(context.ip),context.path??'',context.method??'']);
+    ) SELECT a.tenant_id,a.user_id,st.staff_member_id AS staff_id,st.staff_name FROM active a
+      -- Staff Member signed in on this device (SIGNIN with a staff PIN): kept for the session family.
+      LEFT JOIN md_session_staff st ON st.tenant_id=a.tenant_id AND st.family_id=a.family_id`,[fingerprint(token),normalizedLoginIp(context.ip),context.path??'',context.method??'']);
     if(!rows[0])throw Error('Invalid session');
     return rows[0];
   }
 
+  /** Session family of an access token (staff sign-in is kept per family, so it survives token refresh). */
+  async sessionFamily(tenantId:string,userId:string,token:string):Promise<string|null>{
+    const {rows}=await this.db.query<{family_id:string}>(
+      'SELECT family_id FROM md_sessions WHERE tenant_id=$1 AND user_id=$2 AND token_hash=$3 AND revoked_at IS NULL',
+      [tenantId,userId,fingerprint(token)]);
+    return rows[0]?.family_id??null;
+  }
   async activeSessions(tenantId:string,userId:string){
     const {rows}=await this.db.query<{id:string;expires_at:Date|string;mfa_verified:boolean}>(
       'SELECT id,expires_at,mfa_verified FROM md_refresh_sessions WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now() ORDER BY expires_at DESC LIMIT 100',

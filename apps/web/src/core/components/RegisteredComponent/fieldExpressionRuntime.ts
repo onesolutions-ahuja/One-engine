@@ -85,6 +85,8 @@ export function setAuthenticatedFormulaBindingContext(user:unknown):void {
       Locale:session.locale,CurrencyIsoCode:session.currencyIsoCode??null,
       Manager:typeof session.managerId==='string'?session.managerId:'',
       ManagerName:typeof session.managerName==='string'?session.managerName:'',
+      StaffId:typeof session.staffId==='string'?session.staffId:'',
+      StaffName:typeof session.staffName==='string'?session.staffName:'',
       Fields:scalars(session.customFields)
     }),
     profile:Object.freeze({

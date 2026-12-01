@@ -1,5 +1,5 @@
 import type {SqlPersistence} from './sql-persistence.js';
-import {RbacEngine, type PermissionCheck} from './rbac-engine.js';
+import {RbacEngine, type PermissionCheck, OBJECT_RIGHTS, permissionCheck} from './rbac-engine.js';
 import {systemPermissionBindings} from '../system-support/permission-resource-map.js';
 import {loadConnectionSnapshot} from '../system-support/tenant-connections.js';
 import {loadUserCustomFields} from '../system-support/tenant-formula-values.js';
@@ -11,7 +11,13 @@ async function customPermissionSnapshot(db:SqlPersistence,rbac:RbacEngine,tenant
   const names=rows.map(row=>row.name).filter(name=>/^[A-Za-z_][A-Za-z0-9_.]{0,79}$/.test(name));
   const allowed=await rbac.allowedMany(tenantId,userId,names
     .map(name=>({resource:'CustomPermission:'+name,action:'read'})));
-  return names.filter((_,i)=>allowed[i]===true);
+  const custom=names.filter((_,i)=>allowed[i]===true);
+  // @ThisTenant.Permission.Product.Create (and .Read / .Edit / .Delete): the user's own Object rights.
+  const objects=await db.query<{api_name:string}>(
+    'SELECT api_name FROM md_object_definitions WHERE tenant_id=$1 AND deleted_at IS NULL ORDER BY 1',[tenantId]);
+  const rights=objects.rows.flatMap(row=>OBJECT_RIGHTS.map(right=>row.api_name+'.'+right));
+  const granted=await rbac.allowedMany(tenantId,userId,rights.map(name=>permissionCheck(name)));
+  return [...custom,...rights.filter((_,i)=>granted[i]===true)];
 }
 
 /** Session capabilities are derived exclusively from the shared OneEngine RBAC evaluator. */
@@ -30,7 +36,8 @@ const capabilities:readonly (PermissionCheck&{capability:string})[]=[
     .filter(([token])=>token.startsWith('setup:'))
     .map(([capability,[resource,action]])=>({resource,action,capability}))
 ];
-export async function sessionMetadata(db:SqlPersistence,tenantId:string,userId:string) {
+export async function sessionMetadata(db:SqlPersistence,tenantId:string,userId:string,
+  staff?:{staff_id?:string|null;staff_name?:string|null}) {
   const rbac=new RbacEngine(db);
   const [profile,fields,types,landing,tenant,identity]=await Promise.all([
     db.query<{profile_id:string;profile_name:string|null;profile_api:string|null}>(`
@@ -88,6 +95,7 @@ export async function sessionMetadata(db:SqlPersistence,tenantId:string,userId:s
     currencyIsoCode:sessionUser.currency_iso_code,
     // @ThisTenant.User.Manager / ManagerName: the user's manager (Reports To).
     managerId:sessionUser.manager_id??'',managerName:sessionUser.manager_name??'',
+    staffId:staff?.staff_id??'',staffName:staff?.staff_name??'',
     landingAppApi:landing.rows[0]?.landing_app_api??'Setup',permissions,fieldAccess,recordTypeAccess,
     connections,customFields,customPermissions
   }};

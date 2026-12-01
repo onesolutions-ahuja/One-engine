@@ -1,3 +1,4 @@
+import {StaffPinService} from '../system-support/till-pin-service.js';
 import {recordWriteListeners} from '../system-support/record-write-listeners.js';
 import {setupObject,setupRecords,changeSetupRecord} from '../system-support/setup-records.js';
 import {randomUUID} from 'node:crypto';
@@ -104,6 +105,15 @@ type FormulaBatch={shared?:Promise<{rows:unknown[];tenants:Array<{id:string;name
   records?:ReadonlyArray<Record<string,unknown>>;
   /** Related values read for the list: "Object.Field" -> record Id -> value. */
   cross?:Map<string,Promise<Map<string,unknown>>>};
+/** StaffMember.Pin is never stored on the record: it is split off (and PinSet ticked when a PIN is given). */
+function takeStaffPin(objectApi:string,values:Record<string,unknown>):{rest:Record<string,unknown>;pin?:string}{
+  if(objectApi!=='StaffMember'||!Object.prototype.hasOwnProperty.call(values,'Pin'))return {rest:values};
+  const {Pin,...rest}=values;
+  const pin=String(Pin??'').trim();
+  if(!pin)return {rest};
+  return {rest:{...rest,PinSet:true},pin};
+}
+
 export class RecordEngine {
   private recordTrigger?:RecordTriggerHandler;
   private get declarativeRules(){return new DeclarativeRules(this.rbac);}
@@ -1049,7 +1059,10 @@ export class RecordEngine {
     return prepared;
   }
   async create(tenantId:string,userId:string,objectApi:string,values:Record<string,unknown>) {
-    return this.createRecord(tenantId,userId,objectApi,values,false);
+    const {rest,pin}=takeStaffPin(objectApi,values);
+    const id=await this.createRecord(tenantId,userId,objectApi,rest,false);
+    if(pin!==undefined)await new StaffPinService(this.db).set(tenantId,id,pin);
+    return id;
   }
   private async createRecord(tenantId:string,userId:string,objectApi:string,
     values:Record<string,unknown>,isClone:boolean,existingClient?:PoolClient):Promise<string> {
@@ -2126,6 +2139,13 @@ export class RecordEngine {
     forgetScopedRecords();
     if(!uuid.test(id))throw new Error('Invalid record ID');
     if(objectApi==='CashLedger')throw new Error('CashLedger entries are immutable; post a reversal');
+    // StaffMember.Pin: hashed into md_staff_pins, never kept on the record (PinSet shows it is set).
+    const staffPin=takeStaffPin(objectApi,values);
+    if(staffPin.pin!==undefined){
+      await this.requireObjectAccess(tenantId,userId,objectApi,'edit',Object.keys(staffPin.rest),client);
+      await new StaffPinService(this.db).set(tenantId,id,staffPin.pin);
+      values=staffPin.rest;
+    }
     const checkDate=ifUnmodifiedSince?new Date(ifUnmodifiedSince):null;
     if(checkDate&&!Number.isFinite(checkDate.getTime()))throw new Error('Invalid record modification precondition');
     await this.requireObjectAccess(tenantId,userId,objectApi,'edit',Object.keys(values),client);

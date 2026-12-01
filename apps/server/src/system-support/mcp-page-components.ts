@@ -171,14 +171,17 @@ export async function updatePageComponents(pages:PagesApi,tenant:string,actor:st
  const results:Array<{variant:PageLayoutVariant;matched:string[];draftRevision?:number;publishedRevision?:number;saved:boolean}>=[];
  const everMatched=new Set<string>();
  let desktopSaved=false;
+ // A page built only in a device layout (e.g. Smart Till's Custom, with an empty Desktop) holds its
+ // components there: new ones go into that layout, never onto the empty Desktop.
+ const desktopHolds=(desktop.components?.length??0)>0||variants.every(variant=>variant==='Desktop');
  for(const variant of variants){
   const snapshot=variant==='Desktop'?desktop:(await pages.editor(tenant,input.page,variant)) as Snapshot;
-  const applied=applyComponentChanges(snapshot.components??[],input.changes,
-   // New components are wired on Desktop; inheriting layouts receive them from there.
-   variant==='Desktop'||!snapshot.inheritsDesktop?input.add??[]:[]);
+  // New components are wired on Desktop; inheriting layouts receive them from there.
+  const addHere=desktopHolds?variant==='Desktop'||!snapshot.inheritsDesktop:variant!=='Desktop';
+  const applied=applyComponentChanges(snapshot.components??[],input.changes,addHere?input.add??[]:[]);
   applied.matched.forEach(name=>everMatched.add(name));
   const rebase=variant!=='Desktop'&&snapshot.inheritsDesktop&&desktopSaved;
-  const changed=applied.matched.length>0||Boolean(input.add?.length&&(variant==='Desktop'||!snapshot.inheritsDesktop));
+  const changed=applied.matched.length>0||Boolean(input.add?.length&&addHere);
   if(!changed&&!rebase){results.push({variant,matched:[],saved:false});continue;}
   const saved=(await pages.saveLayoutDraft(tenant,input.page,variant,
    {...snapshot,components:applied.components},actor)) as Snapshot;

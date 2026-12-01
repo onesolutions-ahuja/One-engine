@@ -88,3 +88,18 @@ test('a standalone device layout is edited directly; Desktop without the compone
  assert.deepEqual(saved,['Custom']);
  assert.equal(result.variants.find(v=>v.variant==='Desktop')!.saved,false);
 });
+
+test('a page built only in an inheriting Custom layout (empty Desktop) gets new components in Custom', async()=>{
+ const saved:Record<string,PageComponent[]>={};
+ const pages={
+  editor:async(_t:string,_p:string,v:string)=>({devices:['Custom'],draftRevision:5,components:v==='Desktop'?[]:page(),inheritsDesktop:v!=='Desktop'}),
+  metadata:async()=>({devices:['Custom']}),
+  saveLayoutDraft:async(_t:string,_p:string,v:string,layout:{components:PageComponent[]})=>{saved[v]=layout.components;return {draftRevision:6};},
+  publishLayout:async()=>({publishedRevision:6})
+ };
+ const result=await updatePageComponents(pages,'t','u',{page:'p',publish:false,changes:[],
+  add:[{id:'n1',type:'Custom:smart_label',properties:{navigatorName:'MoveLabel'}}]});
+ assert.equal('Desktop' in saved,false,'the empty Desktop is not touched');
+ assert.deepEqual(saved.Custom.map(c=>c.id),['c1','c2','c3','n1']);
+ assert.equal(result.variants.find(v=>v.variant==='Custom')!.saved,true);
+});

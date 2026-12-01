@@ -9,6 +9,7 @@ import { design2CanvasActionList } from '../../Design2CanvasActions';
 import RibbonColorPalette from '../../RibbonColorPalette';
 import BuilderNumberInput from '../../BuilderNumberInput';
 import { RibbonCornerRadiusIcon } from '../../SmartRibbonIcons';
+import SmartIconGallery from '../../SmartIconGallery';
 import { FONT_CHOICES } from '../../../../components/Properties/fontChoices';
 import './PropertyPanel.css';
 
@@ -97,6 +98,10 @@ function Control({ state, title }: { state: PropertyState; title: string }) {
         onChange={event => state.write(event.target.checked ? [...picked, option] : picked.filter(item => item !== option))} />
         {label(option)}</label>)}</span>;
   }
+  // An icon from the library (choices ["icons"]): the same icon gallery as the ribbon.
+  if (kind === 'choice' && state.options.includes('icons'))
+    return <SmartIconGallery value={state.enabled ? String(state.value ?? '') : ''} disabled={!state.enabled}
+      allowIcons onChange={state.write} />;
   if (kind === 'choice') return <Choice state={state} title={title} />;
   if (kind === 'weekdays') {
     const days = Array.isArray(state.value) ? state.value.map(String) : [];

@@ -22,6 +22,7 @@ const rowDisplayProperties:Readonly<Record<string,ReadonlySet<string>>>={
  smart_card_grid:new Set(['itemDisabledWhen','textSource','imageSource','badgeText','cardDescription','cardValue',
   'cardButtonText','customButton1Label','customButton2Label']),
  smart_id_card:new Set(['textSource','imageSource','badgeText',...ID_CARD_ROW_PROPERTIES]),
+ smart_profile_grid:new Set(['itemDisabledWhen','textSource','imageSource','badgeText','cardDescription']),
  smart_cart:new Set(['textSource','imageSource','rowSupportingSource','column2Source',
   'column3Source','column4Source','column5Source','customButton1Label','customButton2Label']),
  smart_tabs:new Set(['itemDisabledWhen','textSource']),

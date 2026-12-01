@@ -1,0 +1,32 @@
+{
+  "apiName": "smart_profile_grid",
+  "label": "Smart Profile Grid",
+  "category": "Data",
+  "description": "Repeating profile cards: a photo in a shape (circle by default) with a centred icon when there is no photo, and two lines of text.",
+  "surfaces": [
+    "page",
+    "dashboard",
+    "flow"
+  ],
+  "version": 1,
+  "scope": "platform-core",
+  "jsxFile": "component-libraries/smart_profile_grid/SmartComponent.jsx",
+  "cssFile": "component-libraries/smart_profile_grid/SmartComponent.css",
+  "resize": {
+    "defaultWidth": 600,
+    "defaultHeight": 350,
+    "minWidth": 96,
+    "minHeight": 40
+  },
+  "propertyDefinitions": [],
+  "eventDefinitions": [
+    {
+      "apiName": "change",
+      "label": "Change"
+    },
+    {
+      "apiName": "click",
+      "label": "When a card is selected"
+    }
+  ]
+}

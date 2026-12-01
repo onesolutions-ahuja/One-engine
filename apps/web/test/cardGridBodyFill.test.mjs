@@ -11,6 +11,6 @@ test('Card Body fill colours each card, never the Grid background between cards'
  for(const key of ['background','stroke','border','shadow','radius']){
   const rule=`[data-page-appearance="collection"][data-page-style~="${key}"] .registered-component`;
   assert.ok(!css.includes(rule+' .smart-grid,'),key+' still paints every .smart-grid');
-  assert.ok(css.includes(rule+':not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) .smart-grid,'),key);
+  assert.ok(css.includes(rule+':not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) .smart-grid,'),key);
  }
 });

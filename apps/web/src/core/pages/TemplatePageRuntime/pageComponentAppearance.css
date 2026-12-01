@@ -66,7 +66,7 @@
 [data-page-appearance="badge"][data-page-style~="radius"] .registered-component .smart-badge,
 [data-page-appearance="text"][data-page-style~="radius"] .registered-component .smart-text,
 [data-page-appearance="surface"][data-page-style~="radius"] .registered-component .smart-container,
-[data-page-appearance="collection"][data-page-style~="radius"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) .smart-grid,
+[data-page-appearance="collection"][data-page-style~="radius"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) .smart-grid,
 [data-page-appearance="table"][data-page-style~="radius"] .registered-component .smart-table,
 [data-page-appearance="calendar"][data-page-style~="radius"] .registered-component .smart-calendar,
 [data-page-appearance="layout"][data-page-style~="radius"] .registered-component .smart-container,
@@ -156,7 +156,7 @@
 [data-page-appearance="badge"][data-page-style~="border"] .registered-component .smart-badge,
 [data-page-appearance="text"][data-page-style~="border"] .registered-component .smart-text,
 [data-page-appearance="surface"][data-page-style~="border"] .registered-component .smart-container,
-[data-page-appearance="collection"][data-page-style~="border"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) .smart-grid,
+[data-page-appearance="collection"][data-page-style~="border"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) .smart-grid,
 [data-page-appearance="table"][data-page-style~="border"] .registered-component .smart-table,
 [data-page-appearance="calendar"][data-page-style~="border"] .registered-component .smart-calendar,
 [data-page-appearance="layout"][data-page-style~="border"] .registered-component .smart-container,
@@ -202,7 +202,7 @@
 [data-page-appearance="badge"][data-page-style~="stroke"] .registered-component .smart-badge,
 [data-page-appearance="text"][data-page-style~="stroke"] .registered-component .smart-text,
 [data-page-appearance="surface"][data-page-style~="stroke"] .registered-component .smart-container,
-[data-page-appearance="collection"][data-page-style~="stroke"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) .smart-grid,
+[data-page-appearance="collection"][data-page-style~="stroke"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) .smart-grid,
 [data-page-appearance="table"][data-page-style~="stroke"] .registered-component .smart-table,
 [data-page-appearance="calendar"][data-page-style~="stroke"] .registered-component .smart-calendar,
 [data-page-appearance="layout"][data-page-style~="stroke"] .registered-component .smart-container,
@@ -247,7 +247,7 @@
 [data-page-appearance="badge"][data-page-style~="background"] .registered-component .smart-badge,
 [data-page-appearance="text"][data-page-style~="background"] .registered-component .smart-text,
 [data-page-appearance="surface"][data-page-style~="background"] .registered-component .smart-container,
-[data-page-appearance="collection"][data-page-style~="background"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) .smart-grid,
+[data-page-appearance="collection"][data-page-style~="background"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) .smart-grid,
 [data-page-appearance="table"][data-page-style~="background"] .registered-component .smart-table,
 [data-page-appearance="calendar"][data-page-style~="background"] .registered-component .smart-calendar,
 [data-page-appearance="layout"][data-page-style~="background"] .registered-component .smart-container,
@@ -339,7 +339,7 @@
 [data-page-appearance="badge"][data-page-style~="shadow"] .registered-component .smart-badge,
 [data-page-appearance="text"][data-page-style~="shadow"] .registered-component .smart-text,
 [data-page-appearance="surface"][data-page-style~="shadow"] .registered-component .smart-container,
-[data-page-appearance="collection"][data-page-style~="shadow"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) .smart-grid,
+[data-page-appearance="collection"][data-page-style~="shadow"] .registered-component:not(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) .smart-grid,
 [data-page-appearance="table"][data-page-style~="shadow"] .registered-component .smart-table,
 [data-page-appearance="calendar"][data-page-style~="shadow"] .registered-component .smart-calendar,
 [data-page-appearance="layout"][data-page-style~="shadow"] .registered-component .smart-container,
@@ -660,17 +660,17 @@
  * settings. In particular, never let page tokens override card metadata.
  * Only opt-in authored page styles are painted. */
 [data-page-appearance="collection"][data-page-style~="background"]
-.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) > section {
+.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) > section {
   background-color: var(--md-page-background) !important;
 }
 [data-page-appearance="collection"][data-page-style~="stroke"]
-.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) > section {
+.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) > section {
   border-style: solid !important;
   border-width: var(--md-page-border-width, 1px) !important;
   border-color: var(--md-page-border-color) !important;
 }
 [data-page-appearance="collection"][data-page-style~="border"]
-.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) > section {
+.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) > section {
   border-style: solid !important;
   border-width: var(--md-page-border-width) !important;
 }
@@ -694,11 +694,11 @@
    Surface radius/padding affect the collection section, while cardRadius and
    cardPadding remain on individual cards. Never override per-card inline style. */
 [data-page-appearance="collection"][data-page-style~="radius"]
-.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) > section {
+.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) > section {
   border-radius:var(--md-page-radius)!important;
 }
 [data-page-appearance="collection"][data-page-style~="padding"]
-.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card) > section {
+.registered-component:is(.metadrive-component-smart_card_grid,.metadrive-component-smart_id_card,.metadrive-component-smart_profile_grid) > section {
   padding:var(--md-page-padding)!important;
 }
 

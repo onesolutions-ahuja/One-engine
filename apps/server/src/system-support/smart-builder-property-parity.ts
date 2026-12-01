@@ -43,7 +43,8 @@ export const BUILDER_SMART_APIS=[
  'smart_selector','smart_tabs','smart_text','smart_textbox','smart_label',
  'smart_card_grid','smart_image','smart_calendar','smart_navigation','smart_container',
  'smart_cart','smart_icon','smart_table','smart_keyboard','smart_dock','smart_chart',
- 'smart_qr','smart_video','smart_line_items','smart_id_card','smart_paired_screens','smart_multipage'
+ 'smart_qr','smart_video','smart_line_items','smart_id_card','smart_paired_screens','smart_multipage',
+ 'smart_profile_grid'
 ] as const;
 type Mapping=[string,string,string,string];
 const map=(api:string,area:string,slot:string,key:string):Mapping=>[api,area,slot,key];
@@ -62,7 +63,7 @@ const body=standard.flatMap(api=>[
 const geometry=BUILDER_SMART_APIS.flatMap(api=>[
  map(api,'Body','width','width'),map(api,'Body','height','height')
 ]);
-const grid=['smart_card_grid','smart_id_card'].flatMap(api=>[
+const grid=['smart_card_grid','smart_id_card','smart_profile_grid'].flatMap(api=>[
  map(api,'Body','fill','gridBackgroundColor'),map(api,'Body','border','gridBorderColor'),
  map(api,'Body','radius','gridRadius'),map(api,'Body','shadow','gridShadow'),
  ...part(api,'Image','image',[
@@ -170,6 +171,8 @@ const special:Mapping[]=[
 const mappings=[...new Map([...body,...geometry,...grid,...actions,...special]
  .filter(item=>!(item[0]==='smart_id_card'&&
    (item[1]==='Header Supporting'||item[1]==='Footer')))
+ // Profile Grid draws no footer (no value, no buttons).
+ .filter(item=>!(item[0]==='smart_profile_grid'&&item[1]==='Footer'))
  .map(item=>[item.slice(0,3).join(':'),item] as const)).values()];
 const rows=(values:readonly (readonly string[])[])=>values.map(row=>
  '('+row.map(v=>"'"+v.replaceAll("'","''")+"'").join(',')+')').join(',\n');
@@ -217,7 +220,7 @@ export async function applySmartBuilderPropertyParity(client:Query){
   WHERE component_api='smart_cart' AND area='Button 3'`);
  await client.query(`INSERT INTO md_builder_ribbon_component_rules(component_api,property_key,enabled)
   SELECT c.api,p.property_key,true FROM
-   (VALUES ('smart_id_card'),('smart_card_grid')) c(api)
+   (VALUES ('smart_id_card'),('smart_card_grid'),('smart_profile_grid')) c(api)
   CROSS JOIN (VALUES ('cardBodyHeight'),('cardBodyWidth')) v(property_key)
   JOIN md_builder_shared_properties p ON p.property_key=v.property_key
   ON CONFLICT(component_api,property_key) DO UPDATE SET enabled=true`);

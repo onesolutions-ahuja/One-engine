@@ -31,6 +31,13 @@ export const PART_SNAP_RULES:Readonly<Record<string,Readonly<Record<string,PartS
   ...Object.fromEntries(Array.from({length:10},(_,i)=>
    ['Field '+(i+1),rule('field'+(i+1)+'Alignment','align','field'+(i+1))]))
  },
+ // Profile Grid: drag the photo, name, second line or badge (all cards move together).
+ smart_profile_grid:{
+  Badge:rule('badgeAlignment','badge','badge'),
+  Image:rule('imagePlacement','edges','image'),
+  Header:rule('headerAlignment','align','header'),
+  'Header Supporting':rule('supportingAlignment','align','supporting')
+ },
  smart_image:{
   Badge:rule('badgeAlignment','badge','badge'),
   Image:rule('imagePlacement','edges','image'),

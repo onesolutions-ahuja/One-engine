@@ -21,12 +21,12 @@ import {openKeypad,closeKeypad} from "./smartKeypadPopover.js";
 import {pageFormulaTruth} from "../../../../../server/src/expression-engine/FormulaParser.js";
 // Smart ID Card is a Card Grid whose cards carry up to ten metadata fields: it reuses
 // the same grid, records, selection, image, title, badge and events (no second engine).
-const isGridKind=kind=>kind==="smart_card_grid"||kind==="smart_id_card";
+const isGridKind=kind=>kind==="smart_card_grid"||kind==="smart_id_card"||kind==="smart_profile_grid";
 // Stable ref callbacks (a new arrow per render would detach and re-attach on every render).
 const inertOn=node=>{if(node)node.inert=true;};
 // Default component footprint (component.json resize.defaultWidth/Height).
 // Unsized cards are derived from this, never from the resized frame.
-const gridCardFootprint={smart_card_grid:[600,350],smart_id_card:[720,420]};
+const gridCardFootprint={smart_card_grid:[600,350],smart_id_card:[720,420],smart_profile_grid:[600,350]};
 const number=(v,f,min=0,max=2000)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):f;
 const text=(v)=>v===null||v===undefined?"":String(v);
 const formulaSourceFields=objects=>Array.isArray(objects)?Object.fromEntries(objects
@@ -318,6 +318,21 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
        ?headerPaddingY+"px "+(cardPadding===null?10:cardPadding)+"px"
        :cardPadding===null?"4px 10px":cardPadding+"px"
    }} data-design-area={p.builderPreview?"Header":undefined}>{header}</div>;
+ // Image Shape (Profile Grid; any grid card when set): the image area is a fixed box in that
+ // shape (circle, rounded…), centred beside or above the text. Unset: no change to the card.
+ const shaped=grid&&typeof p.imageShape==="string"&&p.imageShape.startsWith("shape:");
+ const shapeWidth=horizontal?(imageWidth??120):(imageWidth??(hasImageHeight?imageHeight:120));
+ const shapeHeight=horizontal?(hasImageHeight?imageHeight:shapeWidth):(hasImageHeight?imageHeight:shapeWidth);
+ const shapeGap=cardPadding===null?10:cardPadding;
+ const shapedImageStyle=shaped?{flex:"0 0 auto",width:shapeWidth,height:shapeHeight,maxWidth:"100%",maxHeight:"100%",
+  alignSelf:"center",...(horizontal?{marginLeft:shapeGap,marginRight:shapeGap}:{marginTop:shapeGap,marginBottom:shapeGap}),
+  ...smartShapeAppearance(p.imageShape,number(p.imageRadius,12,0,600))}:{};
+ // Image Icon: with no photo the image area shows this library icon in its centre (Profile Grid:
+ // a person). Icon size is in px (blank: half the area); a photo always replaces it.
+ const imageIconId=grid&&typeof p.imageIcon==="string"&&!p.imageIcon.startsWith("shape:")?p.imageIcon.trim():"";
+ const showImageIcon=Boolean(imageIconId)&&!imageError&&!image;
+ const imageIconSize=p.imageIconSize!==undefined&&p.imageIconSize!==null&&p.imageIconSize!==""
+  ?number(p.imageIconSize,48,4,1200):"50%";
  return <article className="smart-card"
   data-design-area={p.builderPreview&&grid?"Card Body":undefined}
   onClick={onSelect?event=>{if(event.target.closest("button"))return;onSelect();}:undefined}
@@ -360,7 +375,8 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
     ...(grid?{overflow:"hidden",maxHeight:horizontal?undefined:imageHeight,
       backgroundColor:p.imageBackgroundColor||undefined}:{} ),
     borderRadius:p.imageRadius!==undefined?number(p.imageRadius,0,0,600):undefined,
-    boxShadow:p.imageShadow==="large"?"0 8px 20px #0003":p.imageShadow==="medium"?"0 3px 9px #0003":p.imageShadow==="small"?"0 1px 4px #0002":undefined}}>
+    boxShadow:p.imageShadow==="large"?"0 8px 20px #0003":p.imageShadow==="medium"?"0 3px 9px #0003":p.imageShadow==="small"?"0 1px 4px #0002":undefined,
+    ...shapedImageStyle}}>
    {imageError?<span role="alert" style={{color:formulaDisplayErrorColor,padding:8}}>FORMULAERROR</span>
     :single&&p.builderPreview&&!image
      ?<div className="smart-image-empty smart-editor-image-placeholder" aria-label={missingImageLabel}
@@ -370,6 +386,12 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
       </div>
      // Builder only: an unbound image keeps a visible "Image Here" box on real
      // rows too, so its Data Source icon stays reachable after an object is chosen.
+     :showImageIcon
+    ?<div className="smart-card-image-icon" aria-hidden="true" style={{height:"100%",width:"100%",
+       display:"grid",placeItems:"center",minHeight:0}}>
+       <span style={{width:imageIconSize,height:imageIconSize,maxWidth:"100%",maxHeight:"100%",
+         ...smartIconPaint(imageIconId,p.imageIconColor||"#FFFFFF")}}/>
+     </div>
      :grid&&preview&&!image&&(sample||p.builderPreview!==true||!String(p.imageSource??p.src??"").trim())
     ?<div className="smart-card-image-placeholder" aria-hidden="true" style={{
        height:"100%",minHeight:0,display:"grid",placeItems:"center",
@@ -1470,7 +1492,7 @@ export default function SmartRuntime(p){
  if(hiddenNow)return <span data-smart-hidden="true" hidden/>;
  // Geometry-only technical host; the native Smart surface owns all visible styling.
  // An ID card is a Card Grid surface too: it shares the grid sizing/scroll CSS.
- return <div className={"smart-runtime "+name+(name==="smart_id_card"?" smart_card_grid":"")+(ios?" smart-ios":"")+((name==="smart_tabs"||name==="smart_navigation")&&p.wrapText===true?" smart-wrap-text":"")}
+ return <div className={"smart-runtime "+name+(name==="smart_id_card"||name==="smart_profile_grid"?" smart_card_grid":"")+(ios?" smart-ios":"")+((name==="smart_tabs"||name==="smart_navigation")&&p.wrapText===true?" smart-wrap-text":"")}
   data-builder-preview={p.builderPreview?"true":undefined} style={{
    display:"flex",flexDirection:"column",boxSizing:"border-box",border:0,
    background:"transparent",boxShadow:"none",padding:0,margin:0,

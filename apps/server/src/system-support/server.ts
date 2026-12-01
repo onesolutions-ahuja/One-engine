@@ -728,8 +728,19 @@ export function createSystemServer(db:SqlPersistence) {
   registerCloudPrntPublicRoutes(app,db);
   // Compiled page scripts: the script fetch carries a one-time ticket instead of a bearer token.
   const pageScriptDeps={db,rbac,records,pages,definitions,namedCredentials,scripts:new PageScriptService(),screens,guests,
-    verifyPin:(actor:{tenant_id:string;user_id:string},pin:unknown,userId?:unknown)=>tillPins.verify(actor.tenant_id,
-      typeof userId==='string'&&/^[0-9a-f-]{36}$/i.test(userId)?userId:actor.user_id,pin,actor.user_id)};
+    verifyPin:async(actor:{tenant_id:string;user_id:string},pin:unknown,userId?:unknown)=>{
+      const id=typeof userId==='string'&&/^[0-9a-f-]{36}$/i.test(userId)?userId:actor.user_id;
+      // VERIFYPIN(StaffMemberId, PIN): a Staff Member of this email user (e.g. clock in / out).
+      const user=await db.query('SELECT 1 FROM md_users WHERE tenant_id=$1 AND id=$2',[actor.tenant_id,id]);
+      if(!user.rowCount){
+        let staff:Record<string,unknown>|null=null;
+        try{staff=await records.get(actor.tenant_id,actor.user_id,'StaffMember',id) as Record<string,unknown>;}catch{staff=null;}
+        const owner=staff?String((staff.User as {id?:unknown}|undefined)?.id??staff.User??''):'';
+        if(!staff||staff.Active===false||owner!==actor.user_id)return false;
+        return await new StaffPinService(db).verify(actor.tenant_id,id,pin,actor.user_id)==='ok';
+      }
+      return tillPins.verify(actor.tenant_id,id,pin,actor.user_id);
+    }};
   registerPageScriptPublicRoute(app,pageScriptDeps);
   app.use('/api',authorize);
   registerPageScriptRoutes(app,pageScriptDeps);

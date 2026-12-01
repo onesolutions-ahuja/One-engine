@@ -61,12 +61,8 @@ export function renderSetupShell(ctx: any) {
     }
     const selectedApp = apps.find((item: LightningAppMetadata) => item.apiName === value);
     if (!selectedApp) return;
-    const firstPage = selectedApp.navigationOrder.find((item: any) => item.type === 'App Page' &&
-      selectedApp.navigationPageApiNames.includes(item.apiName) &&
-      pages.some((page: LightningPageMetadata) => page.apiName === item.apiName && page.pageType === 'App Page' && page.status === 'Active'
-        && appPageOpensOn(page, runtimeFormFactor)));
-    navigateRoute(firstPage ? { kind: 'app-page', appId: selectedApp.apiName, pageApiName: firstPage.apiName }
-      : { kind: 'app-home', appId: selectedApp.apiName });
+    // Open the app's start page ("Opens first" in App Manager): the server picks it, on any device.
+    navigateRoute({ kind: 'app-home', appId: selectedApp.apiName });
   };
   const invokePageAction = (action: { componentId: string; event: string }) => {
     window.dispatchEvent(new CustomEvent('metadrive:page-toolbar-action', {

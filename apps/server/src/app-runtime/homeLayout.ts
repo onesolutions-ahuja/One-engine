@@ -1,9 +1,19 @@
 export type HomeLayout='Desktop'|'Tablet'|'Mobile'|'Custom';
-/** Start page layout: the one asked for if published, else the page's default layout, else any
- * published one. No published layouts (older pages): the one asked for (it reads the base layout). */
-export function pickHomeLayout(published:readonly string[],defaultLayout:string|null,wanted:HomeLayout):HomeLayout{
-  const has=(v:string|null):v is HomeLayout=>Boolean(v)&&published.includes(v as string);
-  if(has(wanted)||!published.length)return wanted;
-  if(has(defaultLayout))return defaultLayout;
-  return (['Desktop','Tablet','Mobile','Custom'] as const).find(v=>published.includes(v))??wanted;
+const ORDER:readonly HomeLayout[]=['Desktop','Tablet','Mobile','Custom'];
+/** A page's device ('Phone' in page settings) as its layout name ('Mobile'). */
+const layoutOf=(device:string):HomeLayout|undefined=>
+  device==='Phone'?'Mobile':ORDER.find(layout=>layout===device);
+/** Start page layout, only among the layouts the page is built for (page settings > devices; a
+ * Custom-only page has an empty Desktop layout): the one asked for, else the page's default
+ * layout, else the first one it has. Published layouts win over unpublished ones. */
+export function pickHomeLayout(published:readonly string[],defaultLayout:string|null,wanted:HomeLayout,
+  devices:readonly string[]=[]):HomeLayout{
+  const built=devices.map(layoutOf).filter((layout):layout is HomeLayout=>Boolean(layout));
+  const pool=built.length?built:[...ORDER];
+  const live=pool.filter(layout=>published.includes(layout));
+  const usable=live.length?live:pool;
+  if(usable.includes(wanted))return wanted;
+  const fallback=defaultLayout?layoutOf(defaultLayout):undefined;
+  if(fallback&&usable.includes(fallback))return fallback;
+  return ORDER.find(layout=>usable.includes(layout))??wanted;
 }

@@ -853,11 +853,13 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    return ['await $.ui("PAIRGUEST", '+q(literalName(args[0],'PAIRGUEST app'))+', '+value(args[1])+');'];
   }
   case 'SIGNIN':{
-   // SIGNIN(UserId, PinOrPassword): staff sign-in on this device; the browser asks the server.
-   if(args.length!==2)fail('SIGNIN needs the person and their PIN or password, e.g. SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value)');
+   // SIGNIN(UserId, PinOrPassword, [Page]): staff sign-in on this device; the browser asks the server.
+   // With Page, a correct PIN opens that page of this app (a login start page would reload itself).
+   if(args.length!==2&&args.length!==3)fail('SIGNIN needs the person and their PIN or password, e.g. SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value, TillPage)');
    if(scope.loop)fail('SIGNIN cannot run inside FOREACH');
    scope.ui.add('SIGNIN');
-   return ['await $.ui("SIGNIN", '+value(args[0])+', '+value(args[1])+');'];
+   return ['await $.ui("SIGNIN", '+value(args[0])+', '+value(args[1])
+    +(args.length===3?', '+q(literalName(args[2],'SIGNIN page')):'')+');'];
   }
   case 'CLOSESCREEN':case 'LOCKSCREEN':{
    scope.ui.add(node.name);

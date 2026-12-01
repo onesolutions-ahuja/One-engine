@@ -132,9 +132,10 @@ export function compileActionPlan(source:string):ActionStep[] {
  if(node.name==='SIGNIN'){
   // SIGNIN(UserId, PinOrPassword): switch this device to another person of the same shop
   // (staff sign-in on a lock page). Checked on the server; the secret is never stored.
-  if(args.length!==2)throw Error('SIGNIN needs the person and their PIN or password');
-  args.forEach(arg=>validateFormulaFunctions(arg,'ribbon_binding'));
-  steps.push({name:node.name,object:'',values:[args[0]!,args[1]!],fields:new Map(),guards});
+  // A third argument is the page of this app a correct PIN opens.
+  if(args.length!==2&&args.length!==3)throw Error('SIGNIN needs the person and their PIN or password');
+  args.slice(0,2).forEach(arg=>validateFormulaFunctions(arg,'ribbon_binding'));
+  steps.push({name:node.name,object:args.length===3?nameOf(args[2],'SIGNIN page'):'',values:[args[0]!,args[1]!],fields:new Map(),guards});
   return;
  }
  if(node.name==='CLOSESCREEN'||node.name==='LOCKSCREEN'){

@@ -28,7 +28,7 @@ export const ACTION_FORMULA_DECLARATIONS=[
  {name:'LOCKSCREEN',parameters:[]},
  {name:'PAIRDISPLAY',parameters:['Page']},
  {name:'PAIRGUEST',parameters:['App','RecordId']},
- {name:'SIGNIN',parameters:['UserId','PinOrPassword']},
+ {name:'SIGNIN',parameters:['UserId','PinOrPassword','Page']},
  {name:'AS',parameters:['variable']}
 ] as const;
 export const ACTION_FORMULA_FUNCTIONS:ReadonlySet<string>=

@@ -281,6 +281,10 @@ test('SIGNIN is a browser step with the person and the PIN or password', ()=>{
  const code=compileActionFormula('=SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value)');
  assert.match(code.js,/\$\.ui\("SIGNIN", /);
  assert.throws(()=>compileActionFormula('=SIGNIN(@ThisPage.Staff.Value)'),/SIGNIN/);
+ // A third argument: the page a correct PIN opens (a login start page would reload itself).
+ const opens=compileActionFormula('=SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value, smart_till_billing_mp)');
+ assert.match(opens.js,/\$\.ui\("SIGNIN", .*, "smart_till_billing_mp"\);/);
+ assert.throws(()=>compileActionFormula('=SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value, "not a page")'),/SIGNIN page/);
  assert.doesNotThrow(()=>compileActionPlan('=SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value)'));
  assert.throws(()=>compileActionPlan('=SIGNIN("x")'),/SIGNIN/);
 });

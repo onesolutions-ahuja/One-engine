@@ -330,7 +330,8 @@ export type InventoryCsvPageGroup={
 /** Draft-revision key of one page layout in a batch. Desktop keeps the plain page API. */
 export const inventoryGroupKey=(pageapi:string,variant:PageLayoutVariant)=>
  variant==='Desktop'?pageapi:pageapi+'|'+variant;
-export function inventoryCsvPageGroups(text:string,defaultVariant:PageLayoutVariant='Desktop'):{
+export function inventoryCsvPageGroups(text:string,
+ defaultVariant:PageLayoutVariant|((pageapi:string)=>PageLayoutVariant)='Desktop'):{
  groups:InventoryCsvPageGroup[];issues:InventoryIssue[]
 }{
  const parsed=parseCsv(text);
@@ -350,7 +351,9 @@ export function inventoryCsvPageGroups(text:string,defaultVariant:PageLayoutVari
     remark:pageapi?'Invalid Page API name':'Page API is required'});
    continue;
   }
-  const variant=inventoryLayout(layoutIndex<0?'':row.cells[layoutIndex],defaultVariant);
+  // No Layout cell: the page's own default layout (Page settings > Default layout).
+  const variant=inventoryLayout(layoutIndex<0?'':row.cells[layoutIndex],
+   typeof defaultVariant==='function'?defaultVariant(pageapi):defaultVariant);
   if(!variant){
    issues.push({row:row.line,pageapi,component_type:row.cells[1]??'',component_name:row.cells[2]??'',
     component_property:row.cells[3]??'',value:row.cells[layoutIndex]??'',

@@ -153,7 +153,11 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
   const prepareInventoryBatch=async(tenant:string,csv:string,
     defaultVariant:ReturnType<typeof pageLayoutVariant>='Desktop',appApi='')=>{
     // The CSV Layout column selects each page's layout draft; blank cells use the default.
-    const {groups,issues}=inventoryCsvPageGroups(csv,defaultVariant);
+    // Rows without a Layout cell go to each page's default layout, not always Desktop.
+    const names=[...new Set(inventoryCsvPageGroups(csv,defaultVariant).groups.map(group=>group.pageapi))];
+    const primary=new Map((names.length?await loadPageLayoutSummaries(db,tenant,names):[])
+      .map(summary=>[summary.apiName.toLowerCase(),summary.primary]));
+    const {groups,issues}=inventoryCsvPageGroups(csv,pageapi=>primary.get(pageapi.toLowerCase())??defaultVariant);
     const draftRevisions:Record<string,number>={};
     type Prepared={group:InventoryCsvPageGroup;page:InventoryPage;result:ReturnType<typeof applyInventoryCsv>};
     const prepared:Prepared[]=[];

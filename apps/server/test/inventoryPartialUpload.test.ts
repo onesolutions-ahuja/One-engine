@@ -16,3 +16,11 @@ test('partial upload drops only the rows with errors and keeps the original row 
  assert.equal(withoutInventoryRows(rest,[{row:2,component_name:'',component_property:'',remark:''},
   {row:3,component_name:'',component_property:'',remark:''}]),null);
 });
+
+test('rows without a Layout cell go to the page default layout',()=>{
+ const csv='pageapi,component_type,component_name,propertyid,value\r\n'
+  +'till,smart_button,Pay,label,Pay\r\n'
+  +'other,smart_button,Pay,label,Pay\r\n';
+ const {groups}=inventoryCsvPageGroups(csv,page=>page==='till'?'Custom':'Desktop');
+ assert.deepEqual(groups.map(g=>g.pageapi+':'+g.variant).sort(),['other:Desktop','till:Custom']);
+});

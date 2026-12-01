@@ -66,6 +66,11 @@
  .smart-runtime.smart_toggle .smart-switch-track{min-height:28px}
 .smart-runtime.smart_toggle .smart-switch-track{display:flex;align-items:center;justify-content:flex-start;
   padding:3px;width:100%;height:100%;max-width:none;max-height:none}
+/* iOS look at any box size: the switch keeps the iOS shape (51 × 31) and sits in the middle
+   of its box instead of stretching into a long oval. */
+.smart-runtime.smart_toggle>.smart-switch{container-type:size;align-items:center;justify-content:center}
+.smart-runtime.smart_toggle .smart-switch-track{width:min(100cqw,100cqh * 51 / 31);height:min(100cqh,100cqw * 31 / 51);
+  min-height:0;padding:2px;box-sizing:border-box}
 .smart-runtime.smart_toggle .smart-switch-thumb{position:relative;left:auto;top:auto;
   width:auto;height:100%;max-height:none;aspect-ratio:1;flex:none}
 .smart-runtime.smart_toggle .smart-switch>input:checked+.smart-switch-track{justify-content:flex-end}

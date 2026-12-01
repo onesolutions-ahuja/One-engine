@@ -176,6 +176,12 @@ export default function PageBuilderActionRibbon({
  const [otherEvent,setOtherEvent]=useState('');
  const selectedOther=otherEvents.includes(selectedEvent)?selectedEvent:
    otherEvents.includes(otherEvent)?otherEvent:otherEvents[0]??'';
+ // Component buttons: the one being edited, else the first with an action, else the first this component has.
+ const [buttonChoice,setButtonChoice]=useState('');
+ const chosenButton=componentSlots.find(slot=>slot.key===selectedEvent)
+   ??componentSlots.find(slot=>slot.key===buttonChoice)
+   ??componentSlots.find(slot=>actions[slot.key])
+   ??componentSlots.find(slot=>supports(slot.key))??componentSlots[0];
  const emit=(next:Binding,event:string)=>onChange(next,[event]);
  const patch=(change:Binding)=>{
    if(disabled||!active)return;
@@ -291,7 +297,7 @@ export default function PageBuilderActionRibbon({
      <div className="pa-formula" role="group" aria-label="Actions formula bar">
        <span className="pa-fx" aria-hidden="true"
          title={'Formula: @CartLine.Quantity + 1; @ThisPage.'+(ownerName||'Button1')+'.key := @event.value; @filter.key := @event.value; @navigate.page := "App/Page"; IF(@ThisPage.Cart1.Total > 500, FLOW(ApplePay), FLOW(CardMachine))'}>ƒx</span>
-       <SmartFormulaField label="Selected action formula" fields={formulaFields} objects={objects} actionPages={pages} actionCredentials={credentials} actionCallouts={callouts}
+       <SmartFormulaField label="Selected action formula" rows={8} fields={formulaFields} objects={objects} actionPages={pages} actionCredentials={credentials} actionCallouts={callouts}
          loadScreenTargets={request?page=>loadScreenTargets(request,page):undefined}
          stateOptions={stateOptions}
          flowReferences={availableFlows.map(flow=>({apiName:flow.apiName,label:flow.label}))}
@@ -309,7 +315,18 @@ export default function PageBuilderActionRibbon({
    <section className="pa-section pa-section-custom" aria-label="Component buttons">
      <div className="pa-heading">Component buttons</div>
      <div className="page-action-compact-custom-grid">
-       {componentSlots.map(slot=>slotPicker(slot))}
+       {/* One picker for the six buttons, then the chosen button's action (Formula / Flow, hide, remove). */}
+       <div className="pa-row page-action-button-choice">
+         <label className="pa-label" htmlFor="page-action-component-button">Button</label>
+         <select className="pa-select" id="page-action-component-button" aria-label="Choose component button"
+           disabled={disabled} value={chosenButton.key}
+           onChange={event=>{setButtonChoice(event.target.value);
+             if(actions[event.target.value])onSelectEvent(event.target.value);}}>
+           {componentSlots.map(slot=><option key={slot.key} value={slot.key} disabled={!supports(slot.key)}>
+             {slot.label+(actions[slot.key]?' ✓':'')}</option>)}
+         </select>
+       </div>
+       {slotPicker(chosenButton)}
      </div>
    </section>
    {otherEvents.length>0&&<section className="pa-section" aria-label="Other events">

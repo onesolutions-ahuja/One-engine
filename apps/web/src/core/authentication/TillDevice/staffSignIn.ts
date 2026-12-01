@@ -9,7 +9,8 @@ import {restoreTillWork,setActiveTillUser,setTillLocked,stashTillWork} from './t
  * of the person before is put aside for them, the new person's own work comes back, and the
  * page reloads so everything runs with the new person's permissions.
  */
-export async function staffSignIn(userId:string,secret:string):Promise<void>{
+/** next: the page to open after a correct PIN (SIGNIN's Page); else this page reloads. */
+export async function staffSignIn(userId:string,secret:string,next?:string):Promise<void>{
  if(!userId)throw Error('Pick a person first');
  if(!secret)throw Error('Enter the PIN or password');
  let session:{access_token?:string;staff?:{id:string;name:string}};
@@ -24,7 +25,7 @@ export async function staffSignIn(userId:string,secret:string):Promise<void>{
  }
  // A Staff Member: the device stays signed in as the same email user; only who is working changes.
  if(session.staff){
-  setTillLocked(false);forgetLockedScreen();window.location.reload();return;
+  setTillLocked(false);forgetLockedScreen();openAfterSignIn(next);return;
  }
  if(!session.access_token)throw Error('Sign-in failed');
  const before=currentSessionUserId();
@@ -32,5 +33,11 @@ export async function staffSignIn(userId:string,secret:string):Promise<void>{
  setAccessToken(session.access_token);setSessionUserId(userId);
  restoreTillWork(userId);setActiveTillUser(userId);setTillLocked(false);
  forgetLockedScreen();
- window.location.reload();
+ openAfterSignIn(next);
+}
+
+/** Only a path on this site (/…): never another site. */
+function openAfterSignIn(next?:string):void{
+ if(next&&next.startsWith('/')&&!next.startsWith('//'))window.location.assign(next);
+ else window.location.reload();
 }

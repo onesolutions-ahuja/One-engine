@@ -55,6 +55,7 @@ import {usePageCollectionFormula,namedCollectionRows} from '../PageRuntime/usePa
 import {resolveMentionProperties,referencedMentionPaths,resolveCollectionMentionRows} from '../../../component-libraries/shared/primitives/SmartFieldInput/smartFieldMentions';
 import {explicitMentionRecordId,useRelationshipMentionContext} from '../../records/RecordFormDialog/useRelationshipMentionContext';
 import {resolveSmartToggleFieldBinding,updateSmartToggleField} from '../PageRuntime/smartToggleFieldBinding';
+import {appRoutePath} from '../../workspace/Navigation/appRouting';
 // Page runtime errors (window errors, failed loads) go to the server's page error log.
 installPageErrorReporter();
 
@@ -845,8 +846,10 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      else if(effect.name==='CLOSESCREEN'&&first==='second')closeSecondScreen();
      else if(effect.name==='CLOSESCREEN')await closeFormulaScreen(runtime.pageSessionKey);
      else if(effect.name==='LOCKSCREEN')await lockTillScreen();
-     // SIGNIN(UserId, PinOrPassword): staff sign-in on this device; reloads as that person.
-     else if(effect.name==='SIGNIN')await (await import('../../authentication/TillDevice/staffSignIn')).staffSignIn(first,second);
+     // SIGNIN(UserId, PinOrPassword, [Page]): staff sign-in on this device; reloads as that person,
+     // or opens Page of this app (a login start page would only reload itself).
+     else if(effect.name==='SIGNIN')await (await import('../../authentication/TillDevice/staffSignIn')).staffSignIn(first,second,
+      third&&currentAppId?appRoutePath({kind:'app-page',appId:currentAppId,pageApiName:third}):undefined);
      // PAIRDISPLAY(Page): pair a /display screen to show Page of this app.
      else if(effect.name==='PAIRDISPLAY')await showScreenPairing(runtime.request,currentAppId,first);
      // PAIRGUEST(App, RecordId): pair a tablet as that record's guest (shows App's guest page).

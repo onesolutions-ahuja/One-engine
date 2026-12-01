@@ -305,8 +305,8 @@ export default function PageBuilderActionRibbon({
          }}/>
      </div>
    </section>
-   {/* Hidden by the stylesheet when the component has no buttons of its own. */}
-   <section className="pa-section pa-section-custom" aria-label="Component buttons" data-empty={componentSlots.length===0?'true':undefined}>
+   {/* Buttons a component does not have stay listed, disabled. */}
+   <section className="pa-section pa-section-custom" aria-label="Component buttons">
      <div className="pa-heading">Component buttons</div>
      <div className="page-action-compact-custom-grid">
        {componentSlots.map(slot=>slotPicker(slot))}

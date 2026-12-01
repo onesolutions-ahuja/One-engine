@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import {
 CalendarDays, Grid2X2, Type, Square, Image as ImageIcon, MousePointer2, BarChart3, QrCode, Film, FormInput,
 ToggleRight, List, Puzzle, Search, Star, Layers3, ShoppingCart, PanelsTopLeft, MessageCircle,
-BadgeCheck, Table2, Menu, Repeat, Keyboard, PanelBottom, PanelTop, Columns3
+BadgeCheck, Table2, Menu, Repeat, Keyboard, PanelBottom, PanelTop, Columns3, Users
 } from 'lucide-react';
 import { isBuilderApi } from '../../builderPropertyInventory';
 import { layoutTypes } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
@@ -57,7 +57,7 @@ export function usePagePalette(
       &&component.status!=='Draft').map(component=>({
       id:'Custom:'+component.apiName,
       type:'Custom:'+component.apiName,
-      label:component.apiName==='smart_textbox'?'Smart Textbox':component.apiName==='smart_card_grid'?'Card Grid':component.apiName==='smart_id_card'?'ID Card':component.apiName==='smart_lookup'?'Lookup Record':
+      label:component.apiName==='smart_textbox'?'Smart Textbox':component.apiName==='smart_card_grid'?'Card Grid':component.apiName==='smart_id_card'?'ID Card':component.apiName==='smart_profile_grid'?'Profile Grid':component.apiName==='smart_lookup'?'Lookup Record':
         component.apiName==='smart_text'?'Input Box':component.apiName==='smart_navigation'?'Navigation Bar':
         component.apiName.startsWith('smart_')?component.apiName.slice(6).split('_').map(word=>word[0].toUpperCase()+word.slice(1)).join(' '):component.label,
       description:component.description,
@@ -91,6 +91,7 @@ export function usePagePalette(
       case 'Custom:smart_line_items':return <List size={15}/>;
       case 'Custom:smart_ticket_board':return <Columns3 size={15}/>;
       case 'Custom:smart_id_card':return <Grid2X2 size={15}/>;
+      case 'Custom:smart_profile_grid':return <Users size={15}/>;
     }
     const name = `${component.label} ${component.type}`.toLowerCase();
     if (/\b(text|heading|paragraph|rich text|label)\b/.test(name)) return <Type size={15} />;

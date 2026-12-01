@@ -34,6 +34,7 @@ import {applySmartSelectorMulti} from './smart-selector-multi.js';
 import {applySmartVisibleFormula} from './smart-visible-formula.js';
 import {applySmartDisabledFormula,applySmartNumpadDateMode,applySmartCartSummaryVisible,applySmartTextKeypad,applySmartInputFieldRules,applySmartTableColumns,applySmartChartDays,applySmartTableFooterVisible,applySmartTableShowWhen} from './smart-disabled-formula.js';
 import {applySmartIdCard} from './smart-id-card.js';
+import {applySmartProfileGrid} from './smart-profile-grid.js';
 import {applySmartPairedScreens} from './smart-paired-screens.js';
 import {applySmartBuilderPropertyParity} from './smart-builder-property-parity.js';
 import {applySupportedRibbonProperties} from './smart-ribbon-supported-properties.js';
@@ -911,6 +912,8 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   await applySmartTableShowWhen(client);
   // Smart ID Card reuses the Card Grid rules, so it runs after every Card Grid step.
   await applySmartIdCard(client);
+  // Smart Profile Grid reuses the Card Grid rules too (after the ID card, before the parity pass).
+  await applySmartProfileGrid(client);
   await applySmartPairedScreens(client);
   // Last writer: reconcile the visible Design 2 cells with the real rendered parts.
   await applySmartBuilderPropertyParity(client);

@@ -79,6 +79,8 @@ const bindingLabels:Record<string,Record<string,string>>={
  smart_id_card:{collectionFormula:'Card records source',textSource:'Card title',imageSource:'Card image',
   badgeText:'Badge text',...Object.fromEntries(Array.from({length:10},(_,i)=>[
    ['field'+(i+1)+'Label','Field '+(i+1)+' caption'],['field'+(i+1)+'Source','Field '+(i+1)+' value']]).flat())},
+ smart_profile_grid:{collectionFormula:'Profile records source',textSource:'Profile name',imageSource:'Profile photo',
+  cardDescription:'Second line',badgeText:'Badge text'},
  smart_table:{textSource:'Table data source'},
  smart_navigation:{collectionFormula:'Navigation items source',textSource:'Item caption'}
 };

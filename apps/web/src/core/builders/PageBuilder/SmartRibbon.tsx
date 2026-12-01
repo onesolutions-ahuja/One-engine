@@ -261,7 +261,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    .sort((a,b)=>a[1]-b[1]).map(([area])=>area);
  // Keep the shared area declaration stable; Card Body is an additional
  // selectable card-shell area, not a replacement for Body.
- if(['smart_card_grid','smart_id_card'].includes(api)&&design2Areas.includes('Body')&&!design2Areas.includes('Card Body')){
+ if(['smart_card_grid','smart_id_card','smart_profile_grid'].includes(api)&&design2Areas.includes('Body')&&!design2Areas.includes('Card Body')){
    design2Areas.splice(design2Areas.indexOf('Body')+1,0,'Card Body');
  }
  // Focused/Others/Extras are not places on the canvas; they live in Others.
@@ -297,11 +297,11 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
   const areaSlots=design2Slots.filter(slot=>slot.area===area);
   return design2TemplateSlots.map(template=>{
    const actual=areaSlots.find(slot=>slot.slotKey===template.slotKey);
-   const cardBodyKey=area==='Card Body'&&['smart_card_grid','smart_id_card'].includes(api)
+   const cardBodyKey=area==='Card Body'&&['smart_card_grid','smart_id_card','smart_profile_grid'].includes(api)
      ?({fill:'backgroundColor',border:'borderColor',radius:'radius',shadow:'shadow',height:'cardBodyHeight',width:'cardBodyWidth'} as Record<string,string>)[template.slotKey]
      :undefined;
    const bodyImagePlacement=area==='Body'&&template.slotKey==='placement'&&
-    ['smart_card_grid','smart_id_card','smart_image','smart_cart'].includes(api);
+    ['smart_card_grid','smart_id_card','smart_profile_grid','smart_image','smart_cart'].includes(api);
    return {...template,area,
     propertyKey:cardBodyKey??(area==='Card Body'?null:bodyImagePlacement?'imagePlacement':actual?.propertyKey??null),
     fallbackKey:actual?.fallbackKey??template.fallbackKey};
@@ -313,7 +313,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
        rule.componentApi===api&&rule.area===slot.area&&rule.slotKey===slot.slotKey);
      // In specified areas ONLY the explicit Yes cells may be enabled.
      // A missing Yes rule leaves an inert glyph occupying the SAME R/C position.
-     const imageApi=['smart_card_grid','smart_id_card','smart_image','smart_cart'].includes(api);
+     const imageApi=['smart_card_grid','smart_id_card','smart_profile_grid','smart_image','smart_cart'].includes(api);
      const migratedBodyKey=slot.area==='Body'&&api==='smart_tabs'&&
        (slot.slotKey==='width'||slot.slotKey==='height')
          ?(slot.slotKey==='width'?'tabWidth':'tabHeight'):
@@ -321,7 +321,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
        slot.area==='Image'&&imageApi&&slot.slotKey==='height'?'imageHeight':
         slot.area==='Image'&&imageApi&&slot.slotKey==='width'?'imageWidth':
        slot.area==='Image'&&imageApi&&slot.slotKey==='placement'?'imagePlacement':
-       slot.area==='Image'&&['smart_card_grid','smart_id_card','smart_image','smart_cart','smart_navigation'].includes(api)&&
+       slot.area==='Image'&&['smart_card_grid','smart_id_card','smart_profile_grid','smart_image','smart_cart','smart_navigation'].includes(api)&&
          slot.slotKey==='imageFill'?'imageFill':
        slot.area==='Header'&&imageApi&&slot.slotKey==='height'?'headerBoxHeight':
        slot.area==='Header Supporting'&&api==='smart_cart'&&slot.slotKey==='height'?'supportingBoxHeight':null;
@@ -639,7 +639,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    if(/^dockItem(?:[1-9]|1[0-2])Icon$/.test(property.id))editor=<SmartIconGallery value={String(value||'house')}
      disabled={!enabled} allowIcons onChange={write}/>;
    // MultiPage tab icon (on each tab/page): any library icon.
-   else if(property.id==='pageIcon')editor=<SmartIconGallery value={String(value||'')}
+   // MultiPage tab icon, and a card's Image Icon (shown when there is no photo): any library icon.
+   else if(property.id==='pageIcon'||property.id==='imageIcon')editor=<SmartIconGallery value={String(value||'')}
      disabled={!enabled} allowIcons onChange={write}/>;
    else if(property.id==='shapeId'||property.id==='numpadKeyShape'||(tab==='Design2'&&property.id==='footerShape'))editor=<SmartIconGallery value={String(value||'shape:rectangle')}
      disabled={!enabled} allowIcons={property.id==='footerShape'?false:(selectedApis?.length?selectedApis:[api]).every(member=>
@@ -870,7 +871,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
           <div className="smart-design2-extras-cell">
             {(()=>{
             // Select existing persisted property keys; no duplicate count state.
-            const options=api==='smart_card_grid'
+            const options=api==='smart_card_grid'||api==='smart_profile_grid'
             ?[{key:'cardsPerRow',label:'Columns'},{key:'cardsPerColumn',label:'Rows'}]:
             api==='smart_id_card'
             ?[{key:'cardsPerRow',label:'Columns'},{key:'cardsPerColumn',label:'Rows'},
@@ -946,7 +947,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
             const basePaddingKey=api==='smart_card_grid'?'cardPadding':'numpadPadding';
             // Cart: Padding is the item table's left/right inset (header and rows).
             // ID Card reuses the Card Grid's Card Padding.
-            const paddingKey=api==='smart_cart'?'tableSidePadding':basePaddingKey==='numpadPadding'&&api==='smart_id_card'?'cardPadding':basePaddingKey;
+            const paddingKey=api==='smart_cart'?'tableSidePadding':basePaddingKey==='numpadPadding'&&(api==='smart_id_card'||api==='smart_profile_grid')?'cardPadding':basePaddingKey;
             const property=definitions.find(p=>p.id===paddingKey);
             const enabled=Boolean(property?.components.includes(api))&&
             (!sharedPropertyIds||sharedPropertyIds.includes(paddingKey));
@@ -1161,10 +1162,10 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      const property=[1,2,3].flatMap(row=>sectionRow(area,row)).find(item=>slotOf(item)===slotKey);
      return property?propertyState(property):null;
    };
-   const paddingKey=api==='smart_cart'?'tableSidePadding':api==='smart_card_grid'||api==='smart_id_card'?'cardPadding':'numpadPadding';
+   const paddingKey=api==='smart_cart'?'tableSidePadding':api==='smart_card_grid'||api==='smart_id_card'||api==='smart_profile_grid'?'cardPadding':'numpadPadding';
    const paddingDefinition=definitions.find(item=>item.id===paddingKey);
    const gapDefinition=design2OtherProperties.find(item=>item.id==='gap');
-   const countOptions=api==='smart_card_grid'
+   const countOptions=api==='smart_card_grid'||api==='smart_profile_grid'
      ?[{key:'cardsPerRow',label:'Columns'},{key:'cardsPerColumn',label:'Rows'}]:
      api==='smart_id_card'
      ?[{key:'cardsPerRow',label:'Columns'},{key:'cardsPerColumn',label:'Rows'},

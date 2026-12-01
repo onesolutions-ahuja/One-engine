@@ -240,8 +240,11 @@ const CARD_PART_CELLS:[area:string,slot:string,property:string][]=[
  ['Header Supporting','size','supportingTextSize']
 ];
 const CARD_COMPONENTS=['smart_card_grid','smart_id_card','smart_image'];
-export const CARD_PART_SLOTS:Slot[]=CARD_COMPONENTS.flatMap(api=>
- CARD_PART_CELLS.map(([area,slot,property]):Slot=>[api,area,slot,property]));
+export const CARD_PART_SLOTS:Slot[]=[...CARD_COMPONENTS.flatMap(api=>
+ CARD_PART_CELLS.map(([area,slot,property]):Slot=>[api,area,slot,property])),
+ // Profile Grid: its second text line (Header Supporting); it draws no footer.
+ ...CARD_PART_CELLS.filter(([area])=>area==='Header Supporting')
+  .map(([area,slot,property]):Slot=>['smart_profile_grid',area,slot,property])];
 
 export async function applySupportedRibbonProperties(client:Query){
  // New part properties copy an existing one of the same kind (control, limits, icon size).

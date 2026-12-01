@@ -205,14 +205,15 @@ export async function seedEposObjects(client:PoolClient,tenantId:string){
  }
  for(const object of EPOS_OBJECTS){
   if(!object.existing)await client.query(`INSERT INTO md_object_definitions(tenant_id,api_name,label,is_system)
-   VALUES($1,$2,$3,$4) ON CONFLICT(tenant_id,api_name) DO NOTHING`,
+   VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
    [tenantId,object.name,object.name.replace(/([a-z])([A-Z])/g,'$1 $2'),['CustomPermission','PermissionSetCustomPermission','UserPermissionSet'].includes(object.name)]);
  }
  for(const object of EPOS_OBJECTS)for(const field of object.fields){
   const inserted=await client.query(`INSERT INTO md_field_definitions(tenant_id,object_api,api_name,label,data_type,related_object,max_length,is_unique,required,formula_expression,formula_return_type,rollup_child_object,rollup_relationship_field,rollup_operation,rollup_source_field,auto_number_format)
    SELECT $1,$2,$3,$4,$5,$6,$7,$8,false,$9,$10,$11,$12,$13,$14,$15 WHERE EXISTS
    (SELECT 1 FROM md_object_definitions WHERE tenant_id=$1 AND api_name=$2 AND deleted_at IS NULL)
-   ON CONFLICT(tenant_id,object_api,api_name) DO NOTHING RETURNING id`,
+   -- Any unique key: a field already there in other letter case (md_fields_api_name_ci_uq) is kept as it is.
+   ON CONFLICT DO NOTHING RETURNING id`,
    [tenantId,object.name,field.name,field.name.replace(/([a-z])([A-Z])/g,'$1 $2'),field.type,field.target??null,field.length??null,field.unique??false,field.formula??null,field.formula?'number':null,field.summary?.child??null,field.summary?.relationship??null,field.summary?'SUM':null,field.summary?.source??null,field.format??null]);
   if(inserted.rowCount&&field.summary?.filters){
    for(const [order,[key,value]] of field.summary.filters.entries())await client.query(`INSERT INTO md_field_rollup_filters

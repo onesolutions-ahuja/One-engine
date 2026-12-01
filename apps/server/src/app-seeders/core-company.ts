@@ -59,7 +59,7 @@ export async function seedCompanyObject(client:PoolClient,tenantId:string):Promi
  const added=receiptSettings.filter(s=>!COMPANY_OBJECT.fields.some(f=>f.api===s.field)).map(s=>({api:s.field,label:s.label,type:s.kind==='number'||s.kind==='boolean'?s.kind:'text'}));
  for(const field of [...COMPANY_OBJECT.fields,...added])await client.query(`INSERT INTO md_field_definitions
   (tenant_id,object_api,api_name,label,data_type,related_object,is_unique,required)
-  VALUES($1,$2,$3,$4,$5,NULL,false,false) ON CONFLICT(tenant_id,object_api,api_name) DO NOTHING`,
+  VALUES($1,$2,$3,$4,$5,NULL,false,false) ON CONFLICT DO NOTHING`,
   [tenantId,COMPANY_OBJECT.object,field.api,field.label,field.type]);
  // The one Company record can't be deleted.
  await client.query(`UPDATE md_object_definitions SET prevent_delete=true WHERE tenant_id=$1 AND api_name='Company'`,[tenantId]);

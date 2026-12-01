@@ -6,7 +6,7 @@ import type {PoolClient} from 'pg';
  */
 /** Run within the installer's existing SQL transaction and licence checks. */
 export async function seedInstalledAppMetadata(
- client:PoolClient,tenantId:string,appApiName:string
+ client:PoolClient,tenantId:string,appApiName:string,installerUserId?:string
 ):Promise<void>{
  // AppExchange has already checked the tenant's licence and installation.
  const {isConnectorApp,installConnectorApp}=await import('./connector-apps.js');
@@ -14,4 +14,9 @@ export async function seedInstalledAppMetadata(
  // An app that brings Invoice/Cart gets its numbering fields now, not at the next server start.
  const {seedTillNumberingMetadata}=await import('./core-till-numbering.js');
  await seedTillNumberingMetadata(client,tenantId);
+ // A till app's PIN sign-in needs someone to pick: the installer becomes staff member "Owner".
+ if(!isConnectorApp(appApiName)&&installerUserId){
+  const {seedOwnerStaff}=await import('./owner-staff.js');
+  await seedOwnerStaff(client,tenantId,installerUserId);
+ }
 }

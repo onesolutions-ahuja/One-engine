@@ -180,7 +180,8 @@ export class AppRuntime {
   }
 
   /** Install one published SQL manifest, never all catalog apps or their executable code. */
-  async install(tenantId:string,appApi:string,seed?:import('../system-support/app-page-seeder.js').AppPageSeed) {
+  /** installerUserId: who installs (the app's first staff member, Owner, is linked to them). */
+  async install(tenantId:string,appApi:string,seed?:import('../system-support/app-page-seeder.js').AppPageSeed,installerUserId?:string) {
     await this.db.transaction(async client=>{
       // Serialize tenant install/uninstall so dependency checks cannot race removal.
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[tenantId+':app-lifecycle']);
@@ -244,7 +245,7 @@ export class AppRuntime {
       // Install app-owned metadata in the same transaction as licensing and package
       // materialisation. The generic hook resolves optional seeder modules lazily.
       const {seedInstalledAppMetadata}=await import('../app-seeders/installed-app-seeders.js');
-      await seedInstalledAppMetadata(client,tenantId,app.api_name);
+      await seedInstalledAppMetadata(client,tenantId,app.api_name,installerUserId);
       if(seed){
         const {seedAppPage}=await import('../system-support/app-page-seeder.js');
         await seedAppPage(client,tenantId,app.id,seed);

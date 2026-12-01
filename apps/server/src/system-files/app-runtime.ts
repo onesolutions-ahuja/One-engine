@@ -3,6 +3,7 @@ import {validateAppNavigation} from '../app-runtime/AppNavigationRegistry.js';
 import {resolveTenantAppMetadata} from '../app-runtime/AppMetadataResolver.js';
 import type {SqlPersistence} from './sql-persistence.js';
 import {endGuestSessions} from '../system-support/guest-access-service.js';
+import {pickHomeLayout,type HomeLayout} from '../app-runtime/homeLayout.js';
 /** Reuse shared published App Page variants while retaining existing form-factor data. */
 export function appHomeFormFactor(variant:string):'desktop'|'tablet'|'phone'|'custom' {
   return variant==='Phone'||variant==='Mobile'?'phone':variant==='Tablet'?'tablet':variant==='Custom'?'custom':'desktop';
@@ -340,36 +341,47 @@ export class AppRuntime {
         [tenantId,target.id]);
     });
   }
+  /**
+   * The page an app opens first. Same answer on every device and layout:
+   *  1. the start page chosen for the app (App Manager "Opens first");
+   *  2. else an active page assigned to the app (Home Page type first, the user's
+   *     profile before App Default, then menu order);
+   *  3. else the first App Page in the menu.
+   * A page with no layout for this device still opens (homeLayoutVariant picks one it has).
+   */
   async homePage(tenantId:string,appApi:string,formFactor:string,profileId='') {
     const {rows}=await this.db.query<{api_name:string|null}>(`
-      SELECT COALESCE(home.api_name,
-        CASE WHEN home_detail.page_id IS NULL OR
-          (CASE $3 WHEN 'desktop' THEN 'Desktop'
-            WHEN 'tablet' THEN 'Tablet' WHEN 'phone' THEN 'Phone'
-            WHEN 'custom' THEN 'Custom' ELSE '' END)=ANY(home_detail.devices)
-        THEN p.api_name ELSE NULL END,first_page.api_name) AS api_name FROM md_apps a
+      SELECT COALESCE(chosen.api_name,assigned.api_name,first_page.api_name) AS api_name FROM md_apps a
       JOIN md_app_installations i ON i.app_id=a.id AND i.tenant_id=$1
       JOIN md_app_entitlements e ON e.app_id=a.id AND e.tenant_id=$1
       LEFT JOIN md_tenant_app_metadata m ON m.app_id=a.id AND m.tenant_id=$1
-      LEFT JOIN md_app_home_pages h ON h.tenant_id=$1 AND h.app_id=a.id AND h.form_factor=$3
-      LEFT JOIN md_page_definitions p ON p.id=h.page_id AND p.tenant_id=$1 AND p.enabled=true
-      LEFT JOIN md_lightning_page_details home_detail ON home_detail.tenant_id=p.tenant_id
-        AND home_detail.page_id=p.id
+      -- 1. The chosen start page: this device's row, else any row (older saves kept one device).
+      LEFT JOIN LATERAL (
+        SELECT p.api_name FROM md_app_home_pages h
+        JOIN md_page_definitions p ON p.id=h.page_id AND p.tenant_id=h.tenant_id AND p.enabled=true
+        WHERE h.tenant_id=$1 AND h.app_id=a.id
+        ORDER BY (h.form_factor=$3) DESC,
+          CASE h.form_factor WHEN 'desktop' THEN 1 WHEN 'tablet' THEN 2 WHEN 'phone' THEN 3 ELSE 4 END
+        LIMIT 1
+      ) chosen ON true
+      -- 2. Any active page assigned to this app, on any device.
       LEFT JOIN LATERAL (
         SELECT hp.api_name FROM md_lightning_page_activation x
         JOIN md_lightning_page_details d ON d.tenant_id=x.tenant_id AND d.page_id=x.page_id
         JOIN md_page_definitions hp ON hp.tenant_id=d.tenant_id AND hp.id=d.page_id
+        LEFT JOIN md_tenant_app_navigation n ON n.tenant_id=x.tenant_id AND n.app_id=a.id
+          AND n.entry_type='App Page' AND n.api_name=hp.api_name
         WHERE x.tenant_id=$1 AND x.app_api=$2 AND d.status='Active'
-          AND d.page_type='Home Page' AND hp.enabled=true
-          AND (CASE $3 WHEN 'desktop' THEN 'Desktop'
-            WHEN 'tablet' THEN 'Tablet' WHEN 'phone' THEN 'Phone'
-            WHEN 'custom' THEN 'Custom' ELSE '' END)=ANY(d.devices)
+          AND d.page_type IN ('Home Page','App Page') AND hp.enabled=true
           AND ((x.scope='App Default') OR (x.scope='App and Profile' AND x.profile_id=$4))
-          AND (($3='desktop' AND x.desktop) OR ($3='tablet' AND x.tablet) OR ($3='phone' AND x.phone) OR ($3='custom' AND x.custom))
-        ORDER BY CASE x.scope WHEN 'App and Profile' THEN 2 ELSE 1 END DESC,
-          d.updated_at DESC LIMIT 1
-      ) home ON true
-      -- No Home Page assigned: open the app's first App Page in navigation order.
+        ORDER BY (d.page_type='Home Page') DESC,
+          (x.scope='App and Profile') DESC,
+          (($3='desktop' AND x.desktop) OR ($3='tablet' AND x.tablet)
+            OR ($3='phone' AND x.phone) OR ($3='custom' AND x.custom)) DESC,
+          n.sort_order ASC NULLS LAST,d.updated_at DESC,hp.api_name ASC
+        LIMIT 1
+      ) assigned ON true
+      -- 3. Nothing assigned: the app's first App Page in navigation order.
       LEFT JOIN LATERAL (
         SELECT np.api_name FROM md_tenant_app_navigation n
         JOIN md_page_definitions np ON np.tenant_id=n.tenant_id AND np.api_name=n.api_name AND np.enabled=true
@@ -382,6 +394,19 @@ export class AppRuntime {
     `,[tenantId,appApi,formFactor,profileId]);
     if(!rows.length)throw new Error('Permission denied');
     return rows[0].api_name?{apiName:rows[0].api_name}:null;
+  }
+  /**
+   * Layout to show the start page in: the one asked for when the page has it published,
+   * else the page's default layout, else any published layout (Desktop, Tablet, Mobile, Custom).
+   */
+  async homeLayoutVariant(tenantId:string,pageApi:string,wanted:HomeLayout):Promise<HomeLayout>{
+    const {rows}=await this.db.query<{variant:string;default_layout:string|null}>(`
+      SELECT h.variant,d.creation_layout_variant AS default_layout FROM md_page_definitions p
+      JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
+      JOIN md_page_layout_heads h ON h.tenant_id=p.tenant_id AND h.page_id=p.id
+      WHERE p.tenant_id=$1 AND p.api_name=$2 AND p.enabled=true AND h.published_version IS NOT NULL`,
+      [tenantId,pageApi]);
+    return pickHomeLayout(rows.map(row=>row.variant),rows[0]?.default_layout??null,wanted);
   }
   async marketplace(tenantId:string) {
     const {rows}=await this.db.query<{

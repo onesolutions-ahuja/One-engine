@@ -12,9 +12,9 @@ import {restoreTillWork,setActiveTillUser,setTillLocked,stashTillWork} from './t
 export async function staffSignIn(userId:string,secret:string):Promise<void>{
  if(!userId)throw Error('Pick a person first');
  if(!secret)throw Error('Enter the PIN or password');
- let session:{access_token:string};
+ let session:{access_token?:string;staff?:{id:string;name:string}};
  try{
-  session=await apiRequest<{access_token:string}>('/me/staff-signin',
+  session=await apiRequest<{access_token?:string;staff?:{id:string;name:string}}>('/me/staff-signin',
    {method:'POST',body:JSON.stringify({userId,secret})});
  }catch(error){
   if(error instanceof ApiRequestError&&error.status===401)throw Error('Wrong PIN or password');
@@ -22,6 +22,11 @@ export async function staffSignIn(userId:string,secret:string):Promise<void>{
   if(error instanceof ApiRequestError&&error.status===403)throw Error(error.message||'This person cannot sign in here');
   throw error;
  }
+ // A Staff Member: the device stays signed in as the same email user; only who is working changes.
+ if(session.staff){
+  setTillLocked(false);forgetLockedScreen();window.location.reload();return;
+ }
+ if(!session.access_token)throw Error('Sign-in failed');
  const before=currentSessionUserId();
  if(before&&before!==userId)stashTillWork(before);
  setAccessToken(session.access_token);setSessionUserId(userId);

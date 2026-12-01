@@ -1,3 +1,4 @@
+import {permissionCheck} from '../system-files/rbac-engine.js';
 /**
  * Server side of the page code: runs a page's generated action function on SQL
  * in ONE transaction, and loads the page's record sets.
@@ -269,6 +270,7 @@ class ServerScope{
   const map:Record<string,unknown>={'user.id':user?.id,'user.name':user?.name,'user.email':user?.email,
    'user.timeZone':user?.timeZone,'user.locale':user?.locale,'user.currencyIsoCode':user?.currencyIsoCode,
    'user.managerId':user?.managerId,'user.managerName':user?.managerName,
+   'user.staffId':user?.staffId,'user.staffName':user?.staffName,
    'tenant.id':tenant?.id,'tenant.name':tenant?.name,'tenant.logo':tenant?.logo};
   if(path==='cartId'){const id=this.state('activeCartId');return typeof id==='string'&&uuid.test(id)?id:'';}
   // @ThisTenant.User.RefundLimit: the user's own value from SQL (a limit the server enforces).
@@ -749,7 +751,7 @@ async function scopeFor(deps:Deps,actor:Actor,request:PageCodeRequest,needs:{ide
  if(needs.permissions?.length){
   if(!deps.rbac)throw Error('Permissions are unavailable for this action');
   const allowed=await deps.rbac.allowedMany(actor.tenant_id,actor.user_id,
-   needs.permissions.map(name=>({resource:'CustomPermission:'+name,action:'read'})));
+   needs.permissions.map(name=>permissionCheck(name)));
   needs.permissions.forEach((name,i)=>scope.permissions.set(name.toLowerCase(),allowed[i]===true));
  }
  // Only a request from a page that reads @ThisPage.Till/Device carries a device key.

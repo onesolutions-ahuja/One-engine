@@ -207,6 +207,12 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
     ADD COLUMN IF NOT EXISTS prerequisites jsonb NOT NULL DEFAULT '[]'::jsonb`);
   // App field seeder: fields each AppExchange app needs, locked while it is installed.
   await client.query(APP_FIELD_LOCK_DDL);
+  // Staff Members: PIN hashes, and who is working on a signed-in device (per session family).
+  await client.query(`CREATE TABLE IF NOT EXISTS md_staff_pins(tenant_id uuid NOT NULL REFERENCES md_tenants(id), staff_member_id uuid NOT NULL,
+ pin_hash text NOT NULL, failures integer NOT NULL DEFAULT 0, locked_until timestamptz, PRIMARY KEY(tenant_id,staff_member_id));
+CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES md_tenants(id), family_id uuid NOT NULL,
+ staff_member_id uuid NOT NULL, staff_name text NOT NULL DEFAULT '', signed_in_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,family_id));`);
   // App lock screen (any app): lock after idle minutes on that app's pages only.
   await client.query(`ALTER TABLE md_tenant_app_metadata
     ADD COLUMN IF NOT EXISTS lock_enabled boolean NOT NULL DEFAULT false,

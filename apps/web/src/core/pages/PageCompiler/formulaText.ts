@@ -40,7 +40,7 @@ const identityKey=Symbol.for('une.authenticatedFormulaIdentity');
 const identity=()=>(globalThis as Record<symbol,unknown>)[identityKey] as undefined|{
  user?:Row;organization?:Row;connections?:unknown;customPermissions?:{names:Record<string,boolean>;others:boolean}|null};
 const sessionUser:Record<string,string>={id:'Id',name:'Name',email:'Email',timeZone:'TimeZone',locale:'Locale',
- currencyIsoCode:'CurrencyIsoCode',managerId:'Manager',managerName:'ManagerName'};
+ currencyIsoCode:'CurrencyIsoCode',managerId:'Manager',managerName:'ManagerName',staffId:'StaffId',staffName:'StaffName'};
 /** @ThisTenant / signed-in user values, read the same way by page code and here. */
 export function sessionValue(path:string,state:Readonly<Row>):unknown{
  if(path==='cartId'){const id=state.activeCartId;return typeof id==='string'?id:'';}

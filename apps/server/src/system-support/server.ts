@@ -5,7 +5,7 @@ import {PROFILE_TO_COMPANY_FIELD} from '../app-seeders/core-company.js';
 import {registerRevolutCheckoutRoutes} from './revolut-checkout-service.js';
 import {FlowRecordQuery} from '../system-files/flow-record-query.js';
 import {registerMcpRoutes} from './mcp-routes.js';
-import {TillPinService} from './till-pin-service.js';
+import {TillPinService,StaffPinService} from './till-pin-service.js';
 import {TillDeviceService,TILL_DEVICE_EXPIRED} from './till-device-service.js';
 import {ScreenPairingService,SCREEN_GONE,UserActionError} from './screen-pairing-service.js';
 import {duplicateMultiPageTabId} from './multipage-tab-ids.js';
@@ -728,8 +728,19 @@ export function createSystemServer(db:SqlPersistence) {
   registerCloudPrntPublicRoutes(app,db);
   // Compiled page scripts: the script fetch carries a one-time ticket instead of a bearer token.
   const pageScriptDeps={db,rbac,records,pages,definitions,namedCredentials,scripts:new PageScriptService(),screens,guests,
-    verifyPin:(actor:{tenant_id:string;user_id:string},pin:unknown,userId?:unknown)=>tillPins.verify(actor.tenant_id,
-      typeof userId==='string'&&/^[0-9a-f-]{36}$/i.test(userId)?userId:actor.user_id,pin,actor.user_id)};
+    verifyPin:async(actor:{tenant_id:string;user_id:string},pin:unknown,userId?:unknown)=>{
+      const id=typeof userId==='string'&&/^[0-9a-f-]{36}$/i.test(userId)?userId:actor.user_id;
+      // VERIFYPIN(StaffMemberId, PIN): a Staff Member of this email user (e.g. clock in / out).
+      const user=await db.query('SELECT 1 FROM md_users WHERE tenant_id=$1 AND id=$2',[actor.tenant_id,id]);
+      if(!user.rowCount){
+        let staff:Record<string,unknown>|null=null;
+        try{staff=await records.get(actor.tenant_id,actor.user_id,'StaffMember',id) as Record<string,unknown>;}catch{staff=null;}
+        const owner=staff?String((staff.User as {id?:unknown}|undefined)?.id??staff.User??''):'';
+        if(!staff||staff.Active===false||owner!==actor.user_id)return false;
+        return await new StaffPinService(db).verify(actor.tenant_id,id,pin,actor.user_id)==='ok';
+      }
+      return tillPins.verify(actor.tenant_id,id,pin,actor.user_id);
+    }};
   registerPageScriptPublicRoute(app,pageScriptDeps);
   app.use('/api',authorize);
   registerPageScriptRoutes(app,pageScriptDeps);
@@ -1011,7 +1022,7 @@ export function createSystemServer(db:SqlPersistence) {
     res.status(204).end();
   }));
   app.get('/api/auth/me',route(async(req,res)=>{
-    res.json(await sessionMetadata(db,req.actor!.tenant_id,req.actor!.user_id));
+    res.json(await sessionMetadata(db,req.actor!.tenant_id,req.actor!.user_id,req.actor as {staff_id?:string|null;staff_name?:string|null}));
   }));
   app.post('/api/auth/logout',route(async(req,res)=>{
     const cookie=sessionCookie(req);
@@ -1645,7 +1656,7 @@ export function createSystemServer(db:SqlPersistence) {
     // Run them concurrently; do not serialise the home-page request on both.
     const [,session]=await Promise.all([
       rbac.require(actor.tenant_id,actor.user_id,'App:'+req.params.appId,'read'),
-      sessionMetadata(db,actor.tenant_id,actor.user_id)
+      sessionMetadata(db,actor.tenant_id,actor.user_id,actor as {staff_id?:string|null;staff_name?:string|null})
     ]);
     const probeCustom=factor!=='Custom'&&Number.isInteger(viewportWidth)
       &&viewportWidth>=320&&viewportWidth<=10000;
@@ -2455,7 +2466,23 @@ export function createSystemServer(db:SqlPersistence) {
       'SELECT password_hash,till_pin_locked_until FROM md_users WHERE tenant_id=$1 AND id=$2 AND enabled=true',
       [actor.tenant_id,userId]);
     const person=rows[0];
-    if(!person){res.status(401).json({error:'Wrong PIN or password'});return;}
+    if(!person){
+      // A Staff Member of this email user: the device stays signed in as the user; the staff member
+      // is marked as working on this session family (@ThisTenant.User.StaffName / StaffId).
+      let staff:Record<string,unknown>|null=null;
+      try{staff=await records.get(actor.tenant_id,actor.user_id,'StaffMember',userId) as Record<string,unknown>;}catch{staff=null;}
+      const owner=staff?String((staff.User as {id?:unknown}|undefined)?.id??staff.User??''):'';
+      if(!staff||staff.Active===false||owner!==actor.user_id||!/^\d{4,8}$/.test(secret)){res.status(401).json({error:'Wrong PIN or password'});return;}
+      const checked=await new StaffPinService(db).verify(actor.tenant_id,userId,secret,actor.user_id);
+      if(checked==='locked'){res.status(423).json({error:'Locked'});return;}
+      if(checked!=='ok'){res.status(401).json({error:'Wrong PIN or password'});return;}
+      const family=await auth.sessionFamily(actor.tenant_id,actor.user_id,(req.get('authorization')??'').slice(7));
+      if(!family){res.status(401).json({error:'Invalid session'});return;}
+      await db.query(`INSERT INTO md_session_staff(tenant_id,family_id,staff_member_id,staff_name) VALUES($1,$2,$3,$4)
+        ON CONFLICT(tenant_id,family_id) DO UPDATE SET staff_member_id=EXCLUDED.staff_member_id,staff_name=EXCLUDED.staff_name,signed_in_at=now()`,
+        [actor.tenant_id,family,userId,String(staff.Name??'')]);
+      res.json({staff:{id:userId,name:String(staff.Name??'')}});return;
+    }
     const failKey=actor.tenant_id+':'+userId,now=Date.now();
     let session:{accessToken:string;refreshToken:string;expiresIn:number};
     try{

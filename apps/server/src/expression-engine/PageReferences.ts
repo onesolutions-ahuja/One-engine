@@ -27,7 +27,9 @@ export const RESERVED_COMPONENT_NAMES=['Session','Input','Selected',THIS_PAGE,TH
 export const USER_FIELDS={
  Id:'id',Email:'email',Name:'name',Locale:'locale',TimeZone:'timeZone',CurrencyIsoCode:'currencyIsoCode',
  // The user's manager in the user hierarchy (Reports To): approvals such as a refund PIN.
- Manager:'managerId',ManagerName:'managerName'
+ Manager:'managerId',ManagerName:'managerName',
+ // The Staff Member working on this device (SIGNIN with a staff PIN): who made a sale, clocked in.
+ StaffId:'staffId',StaffName:'staffName'
 } as const;
 export type UserField=keyof typeof USER_FIELDS;
 /** Company values builders can pick: fields of the Company record (one per tenant) plus Logo,

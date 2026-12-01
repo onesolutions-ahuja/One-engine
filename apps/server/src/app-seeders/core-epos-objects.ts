@@ -25,6 +25,9 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'GuestOf',type:'text',length:36},
  ]},
  {name:'Product',existing:true,fields:[
+  {name:'VatRate',type:'picklist',choices:['20','5','0']},
+  // Deposit Return Scheme: deposit added as its own line (no VAT) when the product is sold.
+  {name:'DepositAmount',type:'number'},
   {name:'ComponentCost',type:'rollup',summary:{child:'ProductBOM',relationship:'Product',source:'LineCost'}},
   {name:'PopupNote',type:'text',length:255},
   {name:'VariablePrice',type:'boolean'},
@@ -65,6 +68,9 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'Invoice',type:'reference',target:'Invoice'},
  ]},
  {name:'ServicePoint',existing:false,fields:[
+  // Table lock: the staff member who has the table open (cleared on leave / pay / 5 idle minutes).
+  {name:'LockedBy',type:'reference',target:'StaffMember'},
+  {name:'LockedAt',type:'datetime'},
   {name:'Name',type:'text'},
   {name:'Type',type:'picklist',choices:['Table','Room','Chair','Bay','Seat','Desk','Takeaway']},
   {name:'Area',type:'text',length:80},
@@ -82,6 +88,12 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'Active',type:'boolean'},
  ]},
  {name:'Customer',existing:true,fields:[
+  {name:'Title',type:'picklist',choices:['Mr','Mrs','Ms','Miss','Dr','Mx']},
+  {name:'FirstName',type:'text',length:80},
+  {name:'LastName',type:'text',length:80},
+  {name:'DateOfBirth',type:'date'},
+  {name:'Phone2',type:'text',length:40},
+  {name:'Notes',type:'text',length:2000},
   {name:'CreditLimit',type:'number'},
   {name:'AccountOnHold',type:'boolean'},
  ]},
@@ -90,6 +102,8 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'Reason',type:'picklist',choices:['Petty cash','Bank drop','Float top-up','Supplier paid','No sale','Other']},
  ]},
  {name:'InvoiceLine',existing:true,fields:[
+  // VAT rate % copied at sale: End of Day totals VAT by rate.
+  {name:'VatRate',type:'number'},
   {name:'RefundReason',type:'picklist',choices:['Damaged','Wrong item','Changed mind','Not as described','Other']},
   {name:'ReturnToStock',type:'boolean'},
  ]},
@@ -100,6 +114,8 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'KitchenStatus',type:'picklist',choices:['Not sent','Sent','Done','Served','Void']},
  ]},
  {name:'Cart',existing:true,fields:[
+  // Tables merged into this bill (shown on the table).
+  {name:'MergedTables',type:'text',length:255},
   {name:'OrderType',type:'picklist',choices:['Eat in','Take away','Delivery','Collection']},
   {name:'Covers',type:'number'},
   {name:'ServicePoint',type:'reference',target:'ServicePoint'},
@@ -110,6 +126,8 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'KitchenSection',type:'reference',target:'KitchenSection'},
  ]},
  {name:'Order',existing:false,fields:[
+  // Online collection / delivery slot.
+  {name:'SlotTime',type:'datetime'},
   {name:'Name',type:'text',length:80},
   {name:'Cart',type:'reference',target:'Cart'},
   {name:'Customer',type:'reference',target:'Customer'},
@@ -126,6 +144,8 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'OrderNumber',type:'autonumber',format:'{0}',unique:true},
  ]},
  {name:'OrderLine',existing:false,fields:[
+  // Moved to another kitchen station (else the product's / category's section).
+  {name:'KitchenSection',type:'reference',target:'KitchenSection'},
   {name:'Name',type:'text',length:255},
   {name:'Order',type:'reference',target:'Order'},
   {name:'Product',type:'reference',target:'Product'},
@@ -138,6 +158,29 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'Options',type:'text',length:500},
   {name:'MadeQty',type:'number'},
  ]},
+ // Staff of an email user (share its login and permissions). Pin is hashed on save (never stored on the
+ // record); SIGNIN(StaffMemberId, PIN) marks who is working (@ThisTenant.User.StaffName).
+ {name:'StaffMember',existing:false,fields:[
+  {name:'Name',type:'text',length:80},
+  {name:'User',type:'reference',target:'User'},
+  {name:'Role',type:'text',length:80},
+  {name:'Active',type:'boolean'},
+  {name:'Pin',type:'text',length:8},
+  {name:'PinSet',type:'boolean'},
+ ]},
+ // Clock in / out (timesheet).
+ {name:'TimeEntry',existing:false,fields:[
+  {name:'Name',type:'text',length:80},
+  {name:'StaffMember',type:'reference',target:'StaffMember'},
+  {name:'ClockIn',type:'datetime'},
+  {name:'ClockOut',type:'datetime'},
+  // In while working, Out after clock out (finds the open entry without blank checks).
+  {name:'Status',type:'picklist',choices:['In','Out']},
+  {name:'Hours',type:'number'},
+  {name:'Location',type:'reference',target:'Location'},
+  {name:'Till',type:'reference',target:'NamedDevice'},
+  {name:'Notes',type:'text',length:255},
+ ]}
 ];
 const cashier=['Till_Hold','Till_MiscProduct','Till_Tables','Till_ItemDiscount','Customer_Select','Customer_List'];
 const supervisor=[...cashier,'Till_PettyCash','Till_FloatAdjust','Till_NoSale','Till_Void','Till_Delete','Till_Clear',

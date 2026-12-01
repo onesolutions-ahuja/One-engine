@@ -12,9 +12,9 @@ type Props={area:string;arrange?:ArrangeRibbonProps;section?:'dimensions'|'align
  * implementation of every operation. Only the Body area enables actions.
  * A command that cannot apply to the current selection stays visible/disabled.
  */
-export default function Design2CanvasActions(props:Props){
- const body=props.area==='Body';
- const arrange=props.arrange;
+/** The canvas commands (align, arrange, size) as data, for any panel to draw. */
+export function design2CanvasActionList(area:string,arrange?:ArrangeRibbonProps){
+ const body=area==='Body';
  const movable=body&&arrange?.freeCanvas&&arrange?.hasSelection&&!arrange?.locked;
  const hasThree=body&&arrange?.freeCanvas&&(arrange?.selectedCount??0)>=3;
  const actions=[
@@ -49,6 +49,12 @@ export default function Design2CanvasActions(props:Props){
   {label:'Fill canvas',Icon:Maximize,enabled:movable&&arrange?.canFitToCanvas,
    action:()=>arrange?.onFitToCanvas()}
  ];
+ return actions;
+}
+
+export default function Design2CanvasActions(props:Props){
+ const arrange=props.arrange;
+ const actions=design2CanvasActionList(props.area,arrange);
  const indices=props.section==='alignment'?[0,1,2,3,4,5]:
   props.section==='arrangement'?[6,7,8,9,10,11]:
   props.section==='dimensions'?[12,13,14]:actions.map((_,i)=>i);

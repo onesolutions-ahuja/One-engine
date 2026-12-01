@@ -11,7 +11,8 @@ import RibbonColorPalette from '../../RibbonColorPalette';
 import PageComponentNavigator from '../../PageComponentNavigator';
 import PageBuilderActionRibbon from '../../PageBuilderActionRibbon';
 import { pageStateChoices } from '../../pageStateChoices';
-import SmartRibbon from '../../SmartRibbon';
+import SmartRibbon, { type PropertyPanelModel } from '../../SmartRibbon';
+import type { PanelComponentInfo } from '../properties/PropertyPanel';
 import BuilderNumberInput from '../../BuilderNumberInput';
 import SmartInsertRibbon from '../../SmartInsertRibbon';
 import type { ArrangeRibbonProps } from '../../ArrangeRibbon';
@@ -253,9 +254,9 @@ export function createPageRibbon(
   // property grants still decide whether an Object selector and the + action are
   // enabled; unsupported components show the same collapsed, disabled controls.
   // The Formula Bar remains conditional on real data-binding capabilities.
-  const dataRibbon = (part:'formulaBar'|'source') => selected && ribbonCatalog &&
+  const dataRibbon = (part:'formulaBar'|'source',renderPanel?:(model:PropertyPanelModel)=>React.ReactNode) => selected && ribbonCatalog &&
     (part==='source'||selectedHasDataRibbon) ? (
-    <SmartRibbon key={'smart-data-'+part} tab="Data" part={part} api={selectedRibbonApi}
+    <SmartRibbon key={'smart-data-'+part} tab="Data" part={part} api={selectedRibbonApi} renderPanel={renderPanel}
       inspectorSection={inspectorSection} onInspectorSectionChange={setInspectorSection}
       openDesignSection={openDesignSection} onToggleDesignSection={toggleDesignSection}
       definitions={ribbonCatalog.properties}
@@ -272,10 +273,10 @@ export function createPageRibbon(
       }}
       position={selected.position} layoutMode={page.layoutMode}/>
   ) : null;
-  const renderSmartRibbon = (part?:'designTail') => (selected && ribbonCatalog && ((selectedBuilderComponent && (ribbonTab==='Component Design 2'||ribbonTab==='Component Layout')) ||(!selectedBuilderComponent && ribbonTab==='Component Design 2'))) ? (<>
-              {part!=='designTail'&&ribbonTab==='Component Design 2'&&dataRibbon('source')}
-              <SmartRibbon part={part}
-                tab={ribbonTab==='Component Layout'?'Layout':
+  const renderSmartRibbon = (part?:'designTail',renderPanel?:(model:PropertyPanelModel)=>React.ReactNode) => (selected && ribbonCatalog && ((selectedBuilderComponent && (Boolean(renderPanel)||ribbonTab==='Component Design 2'||ribbonTab==='Component Layout')) ||(!selectedBuilderComponent && (Boolean(renderPanel)||ribbonTab==='Component Design 2')))) ? (<>
+              {!renderPanel&&part!=='designTail'&&ribbonTab==='Component Design 2'&&dataRibbon('source')}
+              <SmartRibbon part={part} renderPanel={renderPanel}
+                tab={renderPanel?'Design2':ribbonTab==='Component Layout'?'Layout':
                   ribbonTab==='Component Design 2'?'Design2':'Design'}
                 api={selected.type.startsWith('Custom:')?selected.type.slice(7):selected.type}
                 definitions={ribbonCatalog.properties}
@@ -445,16 +446,7 @@ export function createPageRibbon(
                 </button>;
               })}
             </nav>);
-  const renderRibbonPanel = () => (<div id="page-builder-tab-content" ref={ribbonStripRef}
-          className="office-ribbon-content" role="tabpanel" aria-hidden={previewMode} aria-label={ribbonTab}
-          aria-labelledby={`page-builder-tab-${Math.max(0,ribbonTabsVisible.indexOf(ribbonTab))}`}>
-          {ribbonTab==='Add Block' && insertRibbon}
-          {ribbonTab==='Page Settings' && pageSettingsPanel}
-          {page.pageType==='Print Template'&&page.layoutMode==='template'&&selected&&ribbonTab==='Component Layout'&&
-            <label><input type="checkbox" checked={selected.properties.printBreakBefore===true} onChange={event=>
-              updateComponent(selected.id,{properties:{...selected.properties,printBreakBefore:event.target.checked}})}/>Page break before component</label>}
-          {ribbonTab==='Component Action' &&
-            <PageBuilderActionRibbon objects={objects} pages={pages} request={request}
+  const actionRibbonElement = (<PageBuilderActionRibbon objects={objects} pages={pages} request={request}
               api={selected?.type.startsWith('Custom:')?selected.type.slice(7):selected?.type??''}
               selectedApis={actionMembers.map(item=>item.type.startsWith('Custom:')?item.type.slice(7):item.type)}
               actions={selectedActions} mixedEventIds={mixedActionEventIds}
@@ -477,10 +469,9 @@ export function createPageRibbon(
                   return [key,table?flag===true||(flag!==false&&Boolean((selected?.properties.actionFlows as Record<string,unknown>|undefined)?.[key])):flag!==false];
                 }))
               }}
-              onButtonVisibilityChange={applyCartButtonVisibility}/>}
-          {ribbonTab==='Component Action' && <PageBuilderAdvancedSections
-            section={advancedEditor} onInspectorHost={setRibbonPropertyHost}
-            layout={{
+              onButtonVisibilityChange={applyCartButtonVisibility}/>);
+  const advancedProps: Omit<React.ComponentProps<typeof PageBuilderAdvancedSections>,'section'|'onInspectorHost'> = {
+            layout:{
               current:page.layoutVariant??'Desktop',
               options:PAGE_LAYOUT_ORDER.map(variant=>({value:variant,
                 label:pageLayoutOptionLabel(variant,layoutSummaries[page.apiName])})),
@@ -489,16 +480,16 @@ export function createPageRibbon(
               copySource:layoutCopySource,
               onCopySource:variant=>setLayoutCopySource(variant as PageLayoutVariant|''),
               onCopy:()=>{if(layoutCopySource)void copyLayoutFrom(layoutCopySource);}
-            }}
-            assignment={{
+            },
+            assignment:{
               // App Studio pages belong to their app: no assignment is set by hand there.
               enabled:page.pageType==='Record Page'||(page.pageType==='Home Page'&&!props.appModeId),
               assigned:(page.activationAssignments??[]).length>0,
               isDefault:(page.activationAssignments??[]).some(item=>item.scope===
                 (page.pageType==='Record Page'?'Org Default':'App Default')),
               onAdd:()=>setPageDetailsApi(page.apiName)
-            }}
-            properties={{
+            },
+            properties:{
               selected:!!selected,nameEditable:!!selected&&!isCanvasLocked(selected),
               apiName:selected?.type.startsWith('Custom:')?selected.type.slice(7):selected?.type??'',
               instanceName:selected?componentInstanceNames(page.components).get(selected.id)??'':'',
@@ -522,8 +513,8 @@ export function createPageRibbon(
                   ?{...selected.properties,readonly:value}
                   :{...selected.properties,readOnlyOnLayout:value,requiredOnLayout:false}});
               }
-            }}
-            nesting={{
+            },
+            nesting:{
               accepted:!!selected&&isLayoutContainer(selected),
               canChange:!!selected&&(!!selectedCustomDefinition||isLayoutContainer(selected)),
               onAccepted:value=>{
@@ -533,7 +524,58 @@ export function createPageRibbon(
                 }
                 updateComponent(selected.id,{properties:{...selected.properties,layoutContainer:value}});
               }
-            }}/>}
+            }
+  };
+  // New property panel (right side): data + actions only; it draws its own UI.
+  const panelInfo: PanelComponentInfo | null = selected ? {
+    apiName: advancedProps.properties.apiName,
+    name: advancedProps.properties.instanceName,
+    nameEditable: advancedProps.properties.nameEditable,
+    validateName: value => advancedProps.properties.validateInstanceName(value),
+    setName: value => advancedProps.properties.onInstanceName(value),
+    visible: advancedProps.properties.visible,
+    setVisible: value => advancedProps.properties.onVisible(value),
+    readOnly: advancedProps.properties.readOnly,
+    canReadOnly: advancedProps.properties.canReadOnly,
+    setReadOnly: value => advancedProps.properties.onReadOnly(value),
+    nestingAccepted: advancedProps.nesting.accepted,
+    nestingCanChange: advancedProps.nesting.canChange,
+    setNesting: value => advancedProps.nesting.onAccepted(value),
+    editConditions: openVisibilityEditor,
+    layout: advancedProps.layout ? {
+      current: advancedProps.layout.current, options: advancedProps.layout.options, busy: advancedProps.layout.busy,
+      switchTo: advancedProps.layout.onSwitch, copySource: advancedProps.layout.copySource,
+      setCopySource: advancedProps.layout.onCopySource, copy: advancedProps.layout.onCopy,
+    } : undefined,
+    assignment: { enabled: advancedProps.assignment.enabled, assigned: advancedProps.assignment.assigned,
+      isDefault: advancedProps.assignment.isDefault, edit: advancedProps.assignment.onAdd },
+  } : null;
+  const propertyPanelParts = {
+    design: (render: (model: PropertyPanelModel) => React.ReactNode) => renderSmartRibbon(undefined, render),
+    source: (render: (model: PropertyPanelModel) => React.ReactNode) => dataRibbon('source', render),
+    actions: actionRibbonElement,
+    info: panelInfo,
+    iconPicker: selected?.type==='Custom:smart_icon'
+      ? <SmartIconGallery value={String(selected.properties.iconId??'house')}
+          disabled={ribbonSelectedMembers.some(item=>item.type!=='Custom:smart_icon'||isCanvasLocked(item))}
+          onChange={iconId=>{
+            if(ribbonSelectedMembers.length>1){
+              const ids=new Set(ribbonSelectedMembers.map(item=>item.id));
+              applyPage({...page,components:page.components.map(item=>ids.has(item.id)
+                ?{...item,properties:{...item.properties,iconId}}:item)});
+            }else updateComponent(selected.id,{properties:{...selected.properties,iconId}});
+          }}/> : undefined,
+  };
+  const renderRibbonPanel = () => (<div id="page-builder-tab-content" ref={ribbonStripRef}
+          className="office-ribbon-content" role="tabpanel" aria-hidden={previewMode} aria-label={ribbonTab}
+          aria-labelledby={`page-builder-tab-${Math.max(0,ribbonTabsVisible.indexOf(ribbonTab))}`}>
+          {ribbonTab==='Add Block' && insertRibbon}
+          {ribbonTab==='Page Settings' && pageSettingsPanel}
+          {page.pageType==='Print Template'&&page.layoutMode==='template'&&selected&&ribbonTab==='Component Layout'&&
+            <label><input type="checkbox" checked={selected.properties.printBreakBefore===true} onChange={event=>
+              updateComponent(selected.id,{properties:{...selected.properties,printBreakBefore:event.target.checked}})}/>Page break before component</label>}
+          {ribbonTab==='Component Action' && actionRibbonElement}
+          {ribbonTab==='Component Action' && <PageBuilderAdvancedSections section={advancedEditor} onInspectorHost={setRibbonPropertyHost} {...advancedProps}/>}
           {selected?.type==='Custom:smart_icon' && ribbonTab==='Component Design 2' &&
             <SmartIconGallery value={String(selected.properties.iconId??'house')}
               disabled={ribbonSelectedMembers.some(item=>item.type!=='Custom:smart_icon'||isCanvasLocked(item))}
@@ -617,6 +659,6 @@ export function createPageRibbon(
   return {
     selectedRelatedLists, componentRelatedListOptions, homeValue, quickAccessOrder, dataRibbon,
     designInPanel, ribbonComponentSelector, ribbonNavigation, renderRibbonPanel, layoutTabs,
-    insertRibbon, pageSettingsPanel, renderPaletteIcon, selectComponent, renameComponent, removeSelected, deleteTargets, deleteBlockedByLock,
+    insertRibbon, pageSettingsPanel, renderPaletteIcon, propertyPanelParts, selectComponent, renameComponent, removeSelected, deleteTargets, deleteBlockedByLock,
   };
 }

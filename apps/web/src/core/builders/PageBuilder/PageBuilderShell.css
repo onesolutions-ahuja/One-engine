@@ -514,3 +514,8 @@
 .page-builder-right-dock #page-builder-tab-content .page-builder-canvas-section .page-builder-dock-section-body{display:flex!important;flex-direction:column!important;gap:6px!important}
 .page-builder-right-dock #page-builder-tab-content .page-builder-canvas-section label{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;min-height:34px!important;font:400 13px system-ui,sans-serif!important;color:#111827!important}
 .page-builder-right-dock #page-builder-tab-content .page-builder-visibility-controls>button:not(.office-ribbon-icon-button){height:30px!important;border-radius:7px!important}
+
+/* New property panel host (right). */
+.builder-page .page-builder-layout.canvas-unified-builder.has-design-dock>.pp-dock{
+  display:flex!important;flex:0 0 384px!important;width:384px!important;height:100%!important;min-height:0!important;
+  border-left:1px solid #e5e7eb!important;background:#fff!important;overflow:hidden!important;position:relative!important}

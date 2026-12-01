@@ -401,13 +401,15 @@ export class AppRuntime {
    * else the page's default layout, else any published layout (Desktop, Tablet, Mobile, Custom).
    */
   async homeLayoutVariant(tenantId:string,pageApi:string,wanted:HomeLayout):Promise<HomeLayout>{
-    const {rows}=await this.db.query<{variant:string;default_layout:string|null}>(`
-      SELECT h.variant,d.creation_layout_variant AS default_layout FROM md_page_definitions p
+    const {rows}=await this.db.query<{devices:string[]|null;default_layout:string|null;published:string[]|null}>(`
+      SELECT d.devices,d.creation_layout_variant AS default_layout,
+        ARRAY(SELECT h.variant FROM md_page_layout_heads h WHERE h.tenant_id=p.tenant_id AND h.page_id=p.id
+          AND h.published_version IS NOT NULL) AS published
+      FROM md_page_definitions p
       JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
-      JOIN md_page_layout_heads h ON h.tenant_id=p.tenant_id AND h.page_id=p.id
-      WHERE p.tenant_id=$1 AND p.api_name=$2 AND p.enabled=true AND h.published_version IS NOT NULL`,
-      [tenantId,pageApi]);
-    return pickHomeLayout(rows.map(row=>row.variant),rows[0]?.default_layout??null,wanted);
+      WHERE p.tenant_id=$1 AND p.api_name=$2 AND p.enabled=true`,[tenantId,pageApi]);
+    const row=rows[0];
+    return pickHomeLayout(row?.published??[],row?.default_layout??null,wanted,row?.devices??[]);
   }
   async marketplace(tenantId:string) {
     const {rows}=await this.db.query<{

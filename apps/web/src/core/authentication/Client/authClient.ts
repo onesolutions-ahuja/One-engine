@@ -172,14 +172,16 @@ async function performApiRequest<T>(path: string, init?: RequestInit): Promise<T
   if (!(response.headers.get('content-type')??'').toLowerCase().includes('application/json'))
     throw new ApiRequestError(`API ${path} returned non-JSON (HTTP ${response.status}); verify API deployment and routing`,
       {path},response.status);
-  const payload = await response.json() as T & { error?: string; details?: unknown };
+  const payload = await response.json() as T & { error?: string; details?: unknown; detail?: unknown };
   if (!response.ok) {
-    const details = Array.isArray(payload.details)
-      ? payload.details.map(String).join('; ')
-      : typeof payload.details === 'string'
-        ? payload.details
-        : payload.details
-          ? JSON.stringify(payload.details)
+    // `detail`: the database's own message, sent to page builders with "SQL service unavailable".
+    const raw = payload.details ?? payload.detail;
+    const details = Array.isArray(raw)
+      ? raw.map(String).join('; ')
+      : typeof raw === 'string'
+        ? raw
+        : raw
+          ? JSON.stringify(raw)
           : '';
     throw new ApiRequestError(
       `${payload.error ?? `Request failed (${response.status})`}${details ? `: ${details}` : ''}`,

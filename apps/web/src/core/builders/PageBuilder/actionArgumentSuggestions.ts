@@ -46,9 +46,10 @@ export function actionArgumentSuggestions(before:string,objects:readonly Source[
   const source=objects.find(object=>object.apiName===aliases.get(alias));
   return source?{query:suffix,choices:source.fields.map(item=>({...item,apiName:alias+'.'+item.apiName}))}:null;
  }
- if(index===0&&['SCREEN','PRINT','CREATEPDF'].includes(frame.name))
-  return {query:suffix,choices:pages.filter(item=>item.status==='Active'&&(['PRINT','CREATEPDF'].includes(frame.name)
-   ?item.pageType==='Print Template':['App Page','In-Screen Page'].includes(item.pageType)))};
+ // SCREEN's page is chosen with the page/tab picker (tree icon), not a list under the box.
+ if(index===0&&frame.name==='SCREEN')return null;
+ if(index===0&&['PRINT','CREATEPDF'].includes(frame.name))
+  return {query:suffix,choices:pages.filter(item=>item.status==='Active'&&item.pageType==='Print Template')};
  if(index>=1&&frame.name==='SCREEN'){
   // SCREEN(page, MultiPage, id): after a MultiPage name come its tabs, else the modes and the page's MultiPages.
   const targets=screenTargets(frame.args[0].join(''))??[];

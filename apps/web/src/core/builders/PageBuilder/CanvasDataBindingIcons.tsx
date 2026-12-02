@@ -9,6 +9,7 @@ type Target=Pick<CanvasBindingTarget,'propertyKey'|'itemIndex'|'itemId'>;
 type BindingEntry=Target&{key:string;label:string};
 type IconPosition=BindingEntry&{x:number;y:number};
 type OverflowPosition={x:number;y:number;viewportWidth:number;viewportHeight:number};
+type Clip={left:number;top:number;right:number;bottom:number};
 type Rect={left:number;top:number;right:number;bottom:number;width:number;height:number};
 const ICON_SIZE=22;
 const SPACING=4;
@@ -50,15 +51,12 @@ function textRect(element:HTMLElement):Rect|null{
  }
  return null;
 }
-type Box={w:number;h:number};
-/** Positions are computed in the host's own (unscaled) CSS pixels so icons
- * stay on their field at every canvas zoom level. */
-function local(anchor:Rect,host:Rect,sx:number,sy:number):Rect{
- const left=(anchor.left-host.left)/sx,top=(anchor.top-host.top)/sy;
- const width=anchor.width/sx,height=anchor.height/sy;
- return {left,top,right:left+width,bottom:top+height,width,height};
-}
-function spot(box:Box,a:Rect,propertyKey:string,index:number,caption:boolean,used:IconPosition[]){
+type Box={left:number;top:number;right:number;bottom:number};
+/** Inside the editor area, with room for the whole icon. */
+const inView=(c:{x:number;y:number},view:Box)=>c.x>=view.left+2&&c.y>=view.top+2&&
+ c.x+ICON_SIZE<=view.right-2&&c.y+ICON_SIZE<=view.bottom-2;
+/** All positions are screen pixels: icons keep their 22px size at every canvas zoom. */
+function spot(box:Box,a:Rect,propertyKey:string,index:number,caption:boolean,used:IconPosition[],view:Box){
  const step=index*(ICON_SIZE+SPACING);
  const middle=a.top+(a.height-ICON_SIZE)/2;
  const centreX=a.left+(a.width-ICON_SIZE)/2;
@@ -75,8 +73,8 @@ function spot(box:Box,a:Rect,propertyKey:string,index:number,caption:boolean,use
   :large
   ?[{x:centreX+step,y:middle},{x:centreX-step,y:middle}]
   :[{x:a.right-ICON_SIZE-4-step,y:middle},{x:a.right+SPACING+step,y:middle}];
- const fits=(c:{x:number;y:number})=>c.x>=2&&c.y>=2&&
-  c.x+ICON_SIZE<=box.w-2&&c.y+ICON_SIZE<=box.h-2;
+ const fits=(c:{x:number;y:number})=>c.x>=box.left+2&&c.y>=box.top+2&&
+  c.x+ICON_SIZE<=box.right-2&&c.y+ICON_SIZE<=box.bottom-2&&inView(c,view);
  for(const candidate of candidates){
   if(!fits(candidate))continue;
   if(used.some(other=>overlaps(other,candidate)))continue;
@@ -85,11 +83,25 @@ function spot(box:Box,a:Rect,propertyKey:string,index:number,caption:boolean,use
  // Still anchored to the field: clamp its first spot inside the component.
  const first=candidates[0];
  if(first){
-  const clamped={x:Math.min(Math.max(2,first.x),box.w-ICON_SIZE-2),
-   y:Math.min(Math.max(2,first.y),box.h-ICON_SIZE-2)};
+  const clamped={x:Math.min(Math.max(box.left+2,first.x),box.right-ICON_SIZE-2),
+   y:Math.min(Math.max(box.top+2,first.y),box.bottom-ICON_SIZE-2)};
   if(fits(clamped)&&!used.some(other=>overlaps(other,clamped)))return clamped;
  }
  return null; // Never manufacture a grid of unanchored fallback icons.
+}
+/** A small shape: the icon goes just outside it, level with its field (right side first,
+ * then left), clear of the resize grips, so the shape itself stays free to grab. */
+function outside(box:Box,a:Rect,view:Box,used:IconPosition[]){
+ const y=Math.min(Math.max(a.top+(a.height-ICON_SIZE)/2,box.top-ICON_SIZE/2),box.bottom-ICON_SIZE/2);
+ for(let n=0;n<6;n++){
+  const step=n*(ICON_SIZE+SPACING);
+  for(const candidate of [{x:box.right+12+step,y},{x:box.left-12-ICON_SIZE-step,y}]){
+   if(!inView(candidate,view))continue;
+   if(used.some(other=>overlaps(other,candidate)))continue;
+   return candidate;
+  }
+ }
+ return null;
 }
 /** Builder-only overlay. Metadata selects eligible properties; visible runtime
  * field anchors select their actual positions. No icon exists without a field. */
@@ -103,6 +115,8 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
  const [icons,setIcons]=useState<IconPosition[]>([]);
  const [overflow,setOverflow]=useState<BindingEntry[]>([]);
  const [overflowPosition,setOverflowPosition]=useState<OverflowPosition|null>(null);
+ // Icons are drawn in a page-level layer (screen pixels), clipped to the editor area.
+ const [clip,setClip]=useState<Clip|null>(null);
  const [expanded,setExpanded]=useState(false);
  const [query,setQuery]=useState('');
  const overflowButton=useRef<HTMLButtonElement>(null);
@@ -171,12 +185,23 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
   let frame=0;
   const position=()=>{
    frame=0;
+   // While a shape is moved or resized, wait for the release (no per-frame re-measuring).
+   if(document.body.dataset.canvasMoving||document.body.dataset.canvasResizing)return;
    const hostRect=host.getBoundingClientRect();
-   if(!validRect(hostRect)){setIcons([]);return;}
-   // Canvas zoom scales the host with a transform; undo it for positioning.
-   const sx=host.offsetWidth>0?hostRect.width/host.offsetWidth:1;
-   const sy=host.offsetHeight>0?hostRect.height/host.offsetHeight:1;
-   const box={w:host.offsetWidth||hostRect.width,h:host.offsetHeight||hostRect.height};
+   if(!validRect(hostRect)){setIcons([]);setOverflowPosition(null);return;}
+   // Icons are drawn in screen pixels in a page-level layer: the same 22px at every canvas
+   // zoom, never hidden under another layer or clipped by a container, and cut off only
+   // at the edge of the editor area (like the resize grips).
+   const area=host.closest<HTMLElement>('.page-preview-area')?.getBoundingClientRect();
+   const view:Clip={left:Math.max(0,area?.left??0),top:Math.max(0,area?.top??0),
+    right:Math.min(window.innerWidth,area?.right??window.innerWidth),
+    bottom:Math.min(window.innerHeight,area?.bottom??window.innerHeight)};
+   const withinViewport=hostRect.right>view.left&&hostRect.bottom>view.top&&
+    hostRect.left<view.right&&hostRect.top<view.bottom;
+   // A small shape (short label, low zoom) has no room for icons inside: they go just
+   // outside its right edge, so they never cover the shape that is being dragged.
+   const small=hostRect.height<ICON_SIZE+6||hostRect.width<ICON_SIZE*2+8;
+   const box:Clip={left:hostRect.left,top:hostRect.top,right:hostRect.right,bottom:hostRect.bottom};
    const watched=new Set<Element>();
    const clips:ClipCache=new Map();
    const next:IconPosition[]=[];
@@ -189,14 +214,14 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
     if(propertyKey!=='tabCaptionFormula')
      available.set(propertyKey+':shared',{key:propertyKey+':shared',propertyKey,label});
    }
-   for(const element of host.querySelectorAll<HTMLElement>('[data-md-bind]')){
+   if(withinViewport)for(const element of host.querySelectorAll<HTMLElement>('[data-md-bind]')){
     // Nested components manage their own bindings when selected.
     if(element.closest('[data-component-id]')!==host)continue;
     watched.add(element);
     const clipped=clipRect(element,host,clips);
     const caption=clipped?textRect(element):null;
     const isCaption=element.dataset.mdBind!=='tabCaptionFormula'&&Boolean(caption&&validRect(caption));
-    const anchor=clipped?local(isCaption?caption!:clipped,hostRect,sx,sy):null;
+    const anchor=clipped?(isCaption?caption!:clipped):null;
     const properties=(element.dataset.mdBind??'').trim().split(/\s+/).filter(Boolean);
     const titles=(element.dataset.mdBindTitles??'').split('|');
     properties.forEach((propertyKey,index)=>{
@@ -214,7 +239,7 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
      available.set(key,{key,propertyKey,label:displayLabel,
       ...(perItem?{itemIndex:Number.isFinite(itemIndex)?itemIndex:undefined,itemId}: {})});
      if(selected.has(key)||!anchor)return;
-     const pos=spot(box,anchor,propertyKey,index,isCaption,next);
+     const pos=small?outside(box,anchor,view,next):spot(box,anchor,propertyKey,index,isCaption,next,view);
      // Try the next visible row/card if this one has no room for the icon.
      if(!pos)return;
      selected.add(key);
@@ -222,27 +247,18 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
       ...(perItem?{itemIndex:Number.isFinite(itemIndex)?itemIndex:undefined,itemId}: {})});
     });
    }
-   let remaining=[...available.values()].filter(target=>!selected.has(target.key));
-   // Reserve the upper-right corner for the always-hittable overflow button.
-   // This is especially important for 20px-high text and dense Cart layouts.
-   if(remaining.length){
-    const displaced=next.filter(icon=>icon.x>box.w-46&&icon.y<38);
-    for(const icon of displaced)selected.delete(icon.key);
-    for(const icon of displaced){
-     const index=next.findIndex(entry=>entry.key===icon.key);
-     if(index>=0)next.splice(index,1);
-    }
-    remaining=[...available.values()].filter(target=>!selected.has(target.key));
-   }
+   const remaining=[...available.values()].filter(target=>!selected.has(target.key));
    // Fields that load or resize later (images, async records) re-position.
    for(const element of watched)if(!observedFields.has(element)){observedFields.add(element);resize.observe(element);}
    setIcons(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);
    setOverflow(old=>JSON.stringify(old)===JSON.stringify(remaining)?old:remaining);
-   const withinViewport=hostRect.right>0&&hostRect.bottom>0&&
-    hostRect.left<window.innerWidth&&hostRect.top<window.innerHeight;
+   setClip(old=>old&&old.left===view.left&&old.top===view.top&&old.right===view.right&&old.bottom===view.bottom?old:view);
+   // The "more fields" button sits just OUTSIDE the shape: beside its top-right corner, or
+   // above it for a small shape (whose side holds the icons) or one at the editor's right edge.
+   const roomRight=!small&&hostRect.right+44<=view.right;
    setOverflowPosition(remaining.length&&withinViewport?{
-    x:Math.max(8,Math.min(window.innerWidth-34,hostRect.right-30)),
-    y:Math.max(8,Math.min(window.innerHeight-34,hostRect.top+3)),
+    x:Math.max(view.left+4,Math.min(view.right-30,roomRight?hostRect.right+12:hostRect.right-26)),
+    y:Math.max(view.top+4,Math.min(view.bottom-30,roomRight?hostRect.top-4:hostRect.top-36)),
     viewportWidth:window.innerWidth,viewportHeight:window.innerHeight
    }:null);
   };
@@ -264,6 +280,13 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
   window.addEventListener('resize',schedule);
   // The canvas scroll container is often an ancestor, not the selected host.
   window.addEventListener('scroll',schedule,true);
+  // Positions were frozen while moving/resizing: redraw once the pointer is released.
+  window.addEventListener('pointerup',schedule,true);
+  window.addEventListener('pointercancel',schedule,true);
+  // Zooming the canvas changes the stage's scale, not the host's own attributes.
+  const stage=host.closest('.free-canvas-stage');
+  const zoom=new MutationObserver(schedule);
+  if(stage)zoom.observe(stage,{attributes:true,attributeFilter:['style']});
   schedule();
   return ()=>{
    if(frame)cancelAnimationFrame(frame);
@@ -272,6 +295,9 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
    host.removeEventListener('load',schedule,true);
    window.removeEventListener('resize',schedule);
    window.removeEventListener('scroll',schedule,true);
+   window.removeEventListener('pointerup',schedule,true);
+   window.removeEventListener('pointercancel',schedule,true);
+   zoom.disconnect();
   };
  },[componentId,api,definitions]);
  const menuWidth=overflowPosition?Math.min(340,overflowPosition.viewportWidth-16):340;
@@ -286,7 +312,10 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
  const filtered=overflow.filter(target=>(
   labelFor(target)+' '+target.label+' '+target.propertyKey+' '+sourceFor(target.propertyKey)
  ).toLowerCase().includes(query.trim().toLowerCase()));
- return <><div ref={root} className="canvas-data-bindings" role="group" aria-label="Selected component data bindings">
+ return <><div ref={root} className="canvas-data-bindings" aria-hidden="true"/>
+ {clip&&icons.length>0&&typeof document!=='undefined'&&createPortal(
+  <div className="canvas-data-icon-layer" role="group" aria-label="Selected component data bindings"
+   style={{clipPath:`inset(${clip.top}px ${Math.max(0,window.innerWidth-clip.right)}px ${Math.max(0,window.innerHeight-clip.bottom)}px ${clip.left}px)`}}>
   {icons.map(icon=><button key={icon.key} type="button"
    className={'canvas-data-icon-button'+(active?.componentId===componentId&&
     active.propertyKey===icon.propertyKey&&(active.itemId??null)===(icon.itemId??null)&&
@@ -304,7 +333,7 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
     onChoose({propertyKey:icon.propertyKey,itemIndex:icon.itemIndex,itemId:icon.itemId,displayLabel:icon.label});}}>
    <Database aria-hidden="true" size={14}/>
   </button>)}
- </div>
+  </div>,document.body)}
  {overflowPosition&&overflow.length>0&&typeof document!=='undefined'&&createPortal(
   <>
    <button ref={overflowButton} type="button" className="canvas-data-overflow-trigger"

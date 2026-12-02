@@ -404,9 +404,10 @@ export function usePageManagement(
   // also belongs to every app whose pages open it with SCREEN(page, ...).
   const pageAppIdMap = useMemo(()=>pageAppsWithPopups(apps,pages),[apps,pages]);
   const pageAppIds = (item: LightningPageMetadata): string[] => pageAppIdMap.get(item.apiName) ?? pageActivationAppCandidates(apps,item);
-  const pageAppTabs = [...apps].sort((a,b) => a.label.localeCompare(b.label));
+  const pageAppTabs = useMemo(() => [...apps].sort((a,b) => a.label.localeCompare(b.label)), [apps]);
   const pageTabType = (item: LightningPageMetadata) => item.pageType;
-  const visiblePages = pages.filter(item => (recordPageContext
+  // The page list only changes with the pages or the list filters: not on every click in the canvas.
+  const visiblePages = useMemo(() => pages.filter(item => (recordPageContext
     ? item.pageType === 'Record Page' && item.targetObject === recordPageContext
     : (PAGE_LIST_TYPES as readonly string[]).includes(item.pageType)) && (recordPageContext || pageListAppTab === 'all' || (pageListAppTab === 'other'
       ? pageAppIds(item).length === 0 : pageAppIds(item).includes(pageListAppTab)))
@@ -421,7 +422,8 @@ export function usePageManagement(
         pageListSort==='status'?a.status.localeCompare(b.status):
         pageListSort==='apiName'?a.apiName.localeCompare(b.apiName):a.label.localeCompare(b.label);
       return pageListSortDescending?-result:result;
-    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }), [pages, apps, pageAppIdMap, recordPageContext, pageListAppTab, pageListTypeTab, pageListDeviceTab, pageListObject, pageListSearch, pageListSort, pageListSortDescending]);
   const showRelatedObjectColumn=visiblePages.some(item=>Boolean(item.targetObject));
   const pageListPageCount=Math.max(1,Math.ceil(visiblePages.length/50));
   const safePageListPage=Math.min(pageListPage,pageListPageCount);

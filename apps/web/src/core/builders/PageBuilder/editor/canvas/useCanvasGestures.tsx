@@ -108,7 +108,8 @@ export function useCanvasGestures(
       original:{...bounds},element,x:bounds.x,y:bounds.y,
       members:members.map(member=>({...member,element:member.element!})),
       limits,nested:Boolean(parentId),grabX:event.clientX-grabbed.left,grabY:event.clientY-grabbed.top,
-      dropTarget:undefined,dropElement:null
+      dropTarget:undefined,dropElement:null,
+      grabbedWidth:grabbed.width,grabbedHeight:grabbed.height,nodes:new Map()
     };
     canvasMoveStart.current.startTarget=dropContainerAt(event.clientX,event.clientY,canvasMoveStart.current);
     // Selecting re-draws the whole designer; as a transition it never holds up the move.
@@ -120,6 +121,7 @@ export function useCanvasGestures(
     // The floating toolbar fades out while moving (it would jump above/below the shape).
     document.body.dataset.canvasMoving='true';
   };
+  // Pointer events can arrive several times per frame: keep the latest and draw once per frame.
   const moveCanvasPointer=(event:React.PointerEvent<HTMLElement>)=>{
     const start=canvasMoveStart.current;
     if(!start||start.pointerId!==event.pointerId)return;
@@ -127,9 +129,24 @@ export function useCanvasGestures(
       if(Math.hypot(event.clientX-start.pointerX,event.clientY-start.pointerY)<4)return;
       start.dragging=true;
     }
+    start.lastX=event.clientX;start.lastY=event.clientY;
+    if(!start.frame)start.frame=window.requestAnimationFrame(()=>{
+      const live=canvasMoveStart.current;
+      if(live!==start)return;
+      start.frame=0;
+      drawCanvasMove(start,start.lastX!,start.lastY!);
+    });
+  };
+  /** A canvas node by id, found once per drag. */
+  const dragNode=(start:NonNullable<typeof canvasMoveStart.current>,id:string)=>{
+    if(!start.nodes)return canvasNode(id);
+    if(!start.nodes.has(id))start.nodes.set(id,canvasNode(id));
+    return start.nodes.get(id)??null;
+  };
+  const drawCanvasMove=(start:NonNullable<typeof canvasMoveStart.current>,clientX:number,clientY:number)=>{
     const scale=fitCanvas?fitScale:canvasZoom/100;
-    const x=start.original.x+canvasUnitsFromScreenDelta(event.clientX-start.pointerX,scale);
-    const y=start.original.y+canvasUnitsFromScreenDelta(event.clientY-start.pointerY,scale);
+    const x=start.original.x+canvasUnitsFromScreenDelta(clientX-start.pointerX,scale);
+    const y=start.original.y+canvasUnitsFromScreenDelta(clientY-start.pointerY,scale);
     const movingIds=new Set(start.members.map(member=>member.id));
     const bounds=start.limits??{width:page.canvasWidth,height:page.canvasHeight};
     const parentId=page.components.find(item=>item.id===start.id);
@@ -140,27 +157,38 @@ export function useCanvasGestures(
       {position:canvasBoundPosition({...start.original,x,y},bounds,false),guides:{x:false,y:false}};
     start.x=next.position.x;start.y=next.position.y;
     const dx=start.x-start.original.x,dy=start.y-start.original.y;
-    start.members.forEach(member=>{member.element.style.translate=`${dx}px ${dy}px`;});
-    // One shape dragged over another container (or out of its own): show where it will go.
+    // Read the layout (what is under the pointer) BEFORE moving anything: reading after a style
+    // write forces the browser to lay out the page again on every frame.
+    let dropTargetNow:string|null|undefined;
+    let dropNodeNow:HTMLElement|null=null;
+    let leaving=false;
     if(start.members.length===1){
-      const target=dropContainerAt(event.clientX,event.clientY,start);
+      const target=dropContainerAt(clientX,clientY,start);
       const current=rawLayoutParentId(page.components.find(item=>item.id===start.id)!);
       // Only when the pointer reached a different container than where the drag began, and the
       // shape fits inside it: small nudges over a background container never move it in.
       const fits=(id:string|null)=>{
         if(!id)return true;
-        const host=canvasNode(id)?.getBoundingClientRect(),box=start.element.getBoundingClientRect();
-        return Boolean(host)&&box.width<=host!.width+1&&box.height<=host!.height+1;
+        const host=dragNode(start,id)?.getBoundingClientRect();
+        const width=start.grabbedWidth??0,height=start.grabbedHeight??0;
+        return Boolean(host)&&width<=host!.width+1&&height<=host!.height+1;
       };
       const changed=target!==undefined&&target!==current&&target!==start.startTarget&&fits(target);
-      const node=changed&&target?canvasNode(target):null;
+      dropTargetNow=changed?target:undefined;
+      dropNodeNow=changed&&target?dragNode(start,target):null;
+      leaving=changed&&!target;
+    }
+    start.members.forEach(member=>{member.element.style.translate=`${dx}px ${dy}px`;});
+    // One shape dragged over another container (or out of its own): show where it will go.
+    if(start.members.length===1){
+      const node=dropNodeNow;
       if(start.dropElement!==node){
         start.dropElement?.classList.remove('canvas-move-drop-target');
         node?.classList.add('canvas-move-drop-target');
         start.dropElement=node;
       }
-      start.dropTarget=changed?target:undefined;
-      start.element.classList.toggle('canvas-move-leaving',changed&&!target);
+      start.dropTarget=dropTargetNow;
+      start.element.classList.toggle('canvas-move-leaving',leaving);
     }
     // Guides are drawn in page units: not shown while moving inside a container.
     if(start.nested)next.guides={x:false,y:false};
@@ -176,6 +204,9 @@ export function useCanvasGestures(
   const endCanvasMove=(event:React.PointerEvent<HTMLElement>,cancelled=false)=>{
     const start=canvasMoveStart.current;
     if(!start||start.pointerId!==event.pointerId)return;
+    // Draw the last pointer position before saving, so the drop is exactly where the pointer is.
+    if(start.frame){window.cancelAnimationFrame(start.frame);start.frame=0;}
+    if(!cancelled&&start.dragging)drawCanvasMove(start,event.clientX,event.clientY);
     canvasMoveStart.current=null;
     delete document.body.dataset.canvasMoving;
     const dx=cancelled?0:start.x-start.original.x;
@@ -281,7 +312,7 @@ export function useCanvasGestures(
   const {start:startCanvasGroupGesture,move:moveCanvasGroupGesture,end:endCanvasGroupGesture}
     = useCanvasGroupGestures({
       members:selectedGroupMembers,bounds:selectedGroupBounds,width:page.canvasWidth,height:page.canvasHeight,
-      scale:fitCanvas?fitScale:1,enabled:!previewMode,
+      scale:fitCanvas?fitScale:canvasZoom/100,enabled:!previewMode,
       onCommit:positions=>applyPage({...page,components:page.components.map(item=>{
         const position=positions.get(item.id);
         return position?{...item,position}:item;
@@ -307,6 +338,32 @@ export function useCanvasGestures(
     setSelectedId(component.id);
     setSelectionIds([component.id]);
     setSelectedRegion(null);
+    // The grip can unmount mid-drag (re-render, scroll, small item). Window
+    // listeners make sure the resize always finishes; otherwise the box keeps
+    // a preview size the model never saved and every later move/resize is blocked.
+    const pointerId=event.pointerId;
+    const onWindowMove=(e:PointerEvent)=>{
+      const start=canvasResizeStart.current;
+      if(!start||e.pointerId!==pointerId||(e.target as Element|null)?.closest?.('.free-canvas-resize-handle'))return;
+      start.lastX=e.clientX;start.lastY=e.clientY;start.dragged=true;
+      updateCanvasResizePreview(start,e.clientX,e.clientY);
+    };
+    const onWindowEnd=(e:PointerEvent)=>{
+      if(e.pointerId!==pointerId)return;
+      detach();
+      finishCanvasResize(pointerId,e.type==='pointercancel');
+    };
+    const detach=()=>{
+      window.removeEventListener('pointermove',onWindowMove,true);
+      window.removeEventListener('pointerup',onWindowEnd,true);
+      window.removeEventListener('pointercancel',onWindowEnd,true);
+    };
+    window.addEventListener('pointermove',onWindowMove,true);
+    window.addEventListener('pointerup',onWindowEnd,true);
+    window.addEventListener('pointercancel',onWindowEnd,true);
+    canvasResizeStart.current.detach=detach;
+    // Data icons wait for the release instead of re-measuring the component every frame.
+    document.body.dataset.canvasResizing='true';
   };
   // Drive resize from the pointer AND the editor scroll displacement.
   // An offscreen bottom can be gripped from inside the viewport; auto-scroll
@@ -359,9 +416,17 @@ export function useCanvasGestures(
       start.autoScrollFrame=window.requestAnimationFrame(autoScrollCanvasResize);
   };
   const endCanvasResize = (event: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
+    // Losing capture because the grip re-rendered is not a cancel: the window
+    // pointerup listener finishes that gesture.
+    if (cancelled && event.type === 'lostpointercapture') return;
+    finishCanvasResize(event.pointerId, cancelled);
+  };
+  const finishCanvasResize = (pointerId: number, cancelled = false) => {
     const start = canvasResizeStart.current;
-    if (!start || start.pointerId !== event.pointerId) return;
+    if (!start || start.pointerId !== pointerId) return;
     canvasResizeStart.current = null;
+    start.detach?.();
+    delete document.body.dataset.canvasResizing;
     if(start.autoScrollFrame)window.cancelAnimationFrame(start.autoScrollFrame);
     const size = start.current;
     const changed = !cancelled && (size.x !== start.x || size.y !== start.y || size.width !== start.width || size.height !== start.height);

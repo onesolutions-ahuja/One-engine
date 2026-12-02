@@ -273,8 +273,10 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                   height: page.canvasHeight,
                    backgroundColor:page.canvasFillColor??'#ffffff',
                    transform: (fitCanvas || canvasZoom!==100) ? `scale(${fitCanvas?fitScale:canvasZoom/100})` : undefined,
-                  transformOrigin: 'top left'
-                }}
+                  transformOrigin: 'top left',
+                  // Editor chrome (move edges, selection frame) keeps its screen size at any zoom.
+                  '--canvas-inverse-scale': String(1/Math.max(0.05,fitCanvas?fitScale:canvasZoom/100))
+                } as React.CSSProperties}
                 onPointerDown={!previewMode?startCanvasMarquee:undefined}
                 onPointerMove={!previewMode?moveCanvasMarquee:undefined}
                 onPointerUp={!previewMode?event=>endCanvasMarquee(event):undefined}

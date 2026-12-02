@@ -84,3 +84,26 @@
 .builder-page .record-component.selected [data-canvas-binding-hover="true"]{
  outline:2px solid #2563eb;outline-offset:2px;border-radius:2px
 }
+
+/* Data icons of the selected component, drawn above the whole canvas in screen pixels:
+ * the same 22px at every canvas zoom, never under another layer or inside a container's
+ * clipping, and cut off only at the edge of the editor area (clip-path set by the component). */
+.canvas-data-icon-layer{position:fixed;inset:0;z-index:14010;pointer-events:none}
+.canvas-data-icon-layer .canvas-data-icon-button{
+ position:fixed;display:inline-flex;align-items:center;justify-content:center;
+ width:22px;height:22px;min-width:22px;min-height:22px;padding:0;margin:0;
+ border:1px solid #c89104;border-radius:5px;
+ background:#ffdc58;color:#263446;box-shadow:0 1px 3px #0002;
+ pointer-events:auto;cursor:pointer!important;touch-action:manipulation;
+ user-select:none;-webkit-user-drag:none;
+}
+.canvas-data-icon-layer .canvas-data-icon-button *{cursor:pointer!important;pointer-events:none}
+.canvas-data-icon-layer .canvas-data-icon-button:hover,
+.canvas-data-icon-layer .canvas-data-icon-button:focus-visible{
+ background:#ffc92b;border-color:#9c7200;outline:2px solid #fff;outline-offset:1px;
+}
+.canvas-data-icon-layer .canvas-data-icon-button.is-active,
+.canvas-data-icon-layer .canvas-data-icon-button.is-active:hover{
+ background:#22c55e;border-color:#15803d;color:#fff;outline:2px solid #fff;outline-offset:1px;
+ box-shadow:0 0 0 3px #22c55e55;
+}

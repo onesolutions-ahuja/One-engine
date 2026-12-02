@@ -35,19 +35,25 @@ export default function CanvasFloatingResizeHandles({componentId,componentLabel,
   };
   const schedule=()=>{if(!frame)frame=window.requestAnimationFrame(reposition);};
   // Hovering cannot move the anchor; only a pressed pointer (move/resize) can.
-  const whilePressed=(event:PointerEvent)=>{if(event.buttons)schedule();};
+  // While a shape is moved the grips are hidden (they would only chase it): redraw on release.
+  const whilePressed=(event:PointerEvent)=>{if(event.buttons&&!document.body.dataset.canvasMoving)schedule();};
+  const released=()=>schedule();
   reposition();
   const observer=new ResizeObserver(schedule);
   observer.observe(anchor);observer.observe(viewport);
   window.addEventListener('scroll',schedule,true);
   window.addEventListener('resize',schedule);
   window.addEventListener('pointermove',whilePressed,true);
+  window.addEventListener('pointerup',released,true);
+  window.addEventListener('pointercancel',released,true);
   return()=>{
    if(frame)window.cancelAnimationFrame(frame);
    observer.disconnect();
    window.removeEventListener('scroll',schedule,true);
    window.removeEventListener('resize',schedule);
    window.removeEventListener('pointermove',whilePressed,true);
+  window.removeEventListener('pointerup',released,true);
+  window.removeEventListener('pointercancel',released,true);
   };
  },[componentId,viewportRef]);
  if(typeof document==='undefined')return null;

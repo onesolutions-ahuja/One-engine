@@ -6,7 +6,18 @@ type SourceComponent={id:string;type?:string;properties:Record<string,unknown>};
 export type PageStateChoice={source:'PageState'|'CollectionState';key:string;label:string;owner?:string};
 /** List metadata-declared page values, not arbitrary strings or object data.
  * Stable names survive component renames and are scoped to the current page. */
+// Builder ribbons ask for this on every draw (several times per click) with the same
+// components array: work it out once per array. One collator is much faster than localeCompare.
+const cache=new WeakMap<readonly SourceComponent[],PageStateChoice[]>();
+const collator=new Intl.Collator();
 export function pageStateChoices(components:readonly SourceComponent[]):PageStateChoice[]{
+ const cached=cache.get(components);
+ if(cached)return cached;
+ const result=buildPageStateChoices(components);
+ cache.set(components,result);
+ return result;
+}
+function buildPageStateChoices(components:readonly SourceComponent[]):PageStateChoice[]{
  const entries=new Map<string,PageStateChoice>();
  const add=(item:PageStateChoice)=>entries.set(item.source+':'+item.key,item);
  const owners=pageValueOwners(components);
@@ -23,5 +34,5 @@ export function pageStateChoices(components:readonly SourceComponent[]):PageStat
   if(name)for(const field of ['Id','Value','Name','Text'])
    add({source:'CollectionState',key:name+'.state.'+field,owner:name,label:'@ThisPage.'+name+'.Selected.'+field});
  }
- return [...entries.values()].sort((a,b)=>a.label.localeCompare(b.label));
+ return [...entries.values()].sort((a,b)=>collator.compare(a.label,b.label));
 }

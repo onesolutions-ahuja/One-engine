@@ -93,6 +93,35 @@ export function usesShapeGallery(p:{id:string;choices?:unknown}):boolean{
  return choices.length>0&&choices.every(choice=>choice.startsWith('shape:'));
 }
 
+/** Collection names on the page, worked out once per components array (the ribbon draws
+ * several times per click; scanning every property of every component each time was slow). */
+type PageCollectionIndex={ownName:Map<string,string|undefined>;any:boolean};
+const pageCollectionIndexes=new WeakMap<readonly unknown[],PageCollectionIndex>();
+function pageCollectionIndex(components:readonly {id:string;properties:Record<string,unknown>}[]):PageCollectionIndex{
+ const cached=pageCollectionIndexes.get(components);
+ if(cached)return cached;
+ const ownName=new Map<string,string|undefined>();
+ let any=false;
+ for(const item of components){
+  ownName.set(item.id,namedCollectionName(item.properties.collectionFormula));
+  if(!any&&Object.values(item.properties).some(value=>namedCollectionNames(value).length>0))any=true;
+ }
+ const result={ownName,any};
+ pageCollectionIndexes.set(components,result);
+ return result;
+}
+/** First definition per id (same result as definitions.find(p=>p.id===id)), built once per list. */
+const definitionIndexes=new WeakMap<readonly BuilderRibbonProperty[],Map<unknown,BuilderRibbonProperty>>();
+function definitionById(definitions:readonly BuilderRibbonProperty[]):Map<unknown,BuilderRibbonProperty>{
+ let index=definitionIndexes.get(definitions);
+ if(!index){
+  index=new Map();
+  for(const item of definitions)if(!index.has(item.id))index.set(item.id,item);
+  definitionIndexes.set(definitions,index);
+ }
+ return index;
+}
+
 export default function SmartRibbon({tab,api,definitions,properties,onChange,objects,pageObjectApiName='',position,onPositionChange,layoutMode,sharedPropertyIds,mixedPropertyIds,selectedApis,pageComponents=[],componentId='',canvasBinding=null,design2Slots=[],design2SlotRules=[],componentVisible=true,onVisibleChange,design2Arrange,inspectorSection,onInspectorSectionChange,openDesignSection,onToggleDesignSection,selectedCartColumn=null,onSelectCartColumn,part,renderPanel}:Props){
  const uploadInput=useRef<HTMLInputElement>(null);
  const [uploadBusy,setUploadBusy]=useState(false);
@@ -110,11 +139,13 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    }finally{setUploadBusy(false);}
  };
  const stateOptions=pageStateChoices(pageComponents);
+ const definitionIndex=definitionById(definitions);
+ const pageCollections=pageCollectionIndex(pageComponents);
  const duplicateCollectionName=(()=>{
   const name=namedCollectionName(properties.collectionFormula);
   if(!name)return '';
   return pageComponents.some(item=>item.id!==componentId
-   &&namedCollectionName(item.properties.collectionFormula)?.toLowerCase()===name.toLowerCase())
+   &&pageCollections.ownName.get(item.id)?.toLowerCase()===name.toLowerCase())
     ?'Duplicate collection name on this page: '+name:'';
  })();
  const validateCollection=(next:string):string|null=>{
@@ -225,8 +256,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
   .sort((a,b)=>sourceObjectNames.indexOf(a.apiName)-sourceObjectNames.indexOf(b.apiName));
  const objectName=sourceObjectNames[0]??'';
  const object=objects.find(o=>o.apiName===objectName);
- const canFilterSessionCollection=pageComponents.some(item=>Object.values(item.properties)
-  .some(value=>namedCollectionNames(value).length>0));
+ const canFilterSessionCollection=pageCollections.any;
  const availableFilterFields=object?.fields??(canFilterSessionCollection?[...sessionCollectionFields]:[]);
  const update=(key:string,value:unknown)=>onChange({...properties,[key]:value},[key]);
  // Filter target comes from the originating button, not a second modal selector.
@@ -327,8 +357,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
        slot.area==='Header Supporting'&&api==='smart_cart'&&slot.slotKey==='height'?'supportingBoxHeight':null;
      const propertyKey=slot.area==='Card Body'?slot.propertyKey:migratedBodyKey??(approvedMatrixAreas.has(slot.area)
        ?approved?.propertyKey:slot.propertyKey);
-     const assigned=propertyKey?definitions.find(p=>p.id===propertyKey):undefined;
-     const fallbackDefinition=definitions.find(p=>p.id===slot.fallbackKey);
+     const assigned=propertyKey?definitionIndex.get(propertyKey):undefined;
+     const fallbackDefinition=definitionIndex.get(slot.fallbackKey);
      const fallbackKind:BuilderRibbonProperty['kind']=
        ['fill','border','focused','text','shapeFill','shape_fill'].includes(slot.slotKey)?'color':
        slot.slotKey==='alignment'?'align':
@@ -359,7 +389,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      const rule=design2SlotRules.find(item=>item.componentApi===api&&
        item.area===slot.area&&item.slotKey===slot.slotKey)??
        design2SlotRules.find(item=>item.area===slot.area&&item.slotKey===slot.slotKey);
-     const property=definitions.find(item=>item.id===rule?.propertyKey);
+     const property=definitionIndex.get(rule?.propertyKey);
      // Always listed; controls() disables it when this component lacks it.
      return property?[{...property,
        tab:'Design2' as const,group:'Extras',designRow:slot.row,designOrder:slot.order,
@@ -375,7 +405,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
        item.area===slot.area&&item.slotKey===slot.slotKey)??
        design2SlotRules.find(item=>item.area===slot.area&&item.slotKey===slot.slotKey);
      const fixed=slot.area==='Others'||slot.slotKey.startsWith('extra_calendar');
-     const property=definitions.find(item=>item.id===(fixed?slot.propertyKey:rule?.propertyKey));
+     const property=definitionIndex.get((fixed?slot.propertyKey:rule?.propertyKey));
      // Fixed Body/Header/Focused/Others rows persist for every component selection.
      // SQL property rules decide the enabled/disabled state, never row visibility.
      // Always listed for every selection; controls() enables/disables it.
@@ -516,8 +546,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    const useCanvasPosition=layoutMode==='free-canvas'&&Boolean(position&&onPositionChange);
    const condition=property.enabledWhenOverrides?.[api]??property.enabledWhen;
    const conditionValue=condition?properties[condition.property]??(
-     definitions.find(p=>p.id===condition.property)?.defaultsOverrides?.[api]??
-     definitions.find(p=>p.id===condition.property)?.default
+     definitionIndex.get(condition.property)?.defaultsOverrides?.[api]??
+     definitionIndex.get(condition.property)?.default
    ):undefined;
    const primaryOptions=property.choicesOverrides?.[api]??property.choices??[];
    const options=selectedApis&&selectedApis.length>1
@@ -565,8 +595,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    const useCanvasPosition=layoutMode==='free-canvas'&&Boolean(position&&onPositionChange);
    const condition=property.enabledWhenOverrides?.[api]??property.enabledWhen;
    const conditionValue=condition?properties[condition.property]??(
-     definitions.find(p=>p.id===condition.property)?.defaultsOverrides?.[api]??
-     definitions.find(p=>p.id===condition.property)?.default
+     definitionIndex.get(condition.property)?.defaultsOverrides?.[api]??
+     definitionIndex.get(condition.property)?.default
    ):undefined;
    const primaryOptions=property.choicesOverrides?.[api]??property.choices??[];
    const options=selectedApis&&selectedApis.length>1
@@ -881,7 +911,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
             api==='smart_cart'?[{key:'cardsPerRow',label:'Count'}]:
             api==='smart_dock'?[{key:'dockItemCount',label:'Count'}]:[];
             const key=options.some(option=>option.key===countKey)?countKey:(options[0]?.key??'');
-            const property=definitions.find(p=>p.id===key);
+            const property=definitionIndex.get(key);
             const supported=Boolean(property?.components.includes(api)&&
             (!sharedPropertyIds||sharedPropertyIds.includes(key)));
             const sourceBound=api==='smart_tabs'&&key==='tabCount'&&smartTabsHaveDataSource(properties);
@@ -948,7 +978,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
             // Cart: Padding is the item table's left/right inset (header and rows).
             // ID Card reuses the Card Grid's Card Padding.
             const paddingKey=api==='smart_cart'?'tableSidePadding':basePaddingKey==='numpadPadding'&&(api==='smart_id_card'||api==='smart_profile_grid')?'cardPadding':basePaddingKey;
-            const property=definitions.find(p=>p.id===paddingKey);
+            const property=definitionIndex.get(paddingKey);
             const enabled=Boolean(property?.components.includes(api))&&
             (!sharedPropertyIds||sharedPropertyIds.includes(paddingKey));
             const raw=properties[paddingKey]??property?.defaultsOverrides?.[api]??property?.default;
@@ -1163,7 +1193,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      return property?propertyState(property):null;
    };
    const paddingKey=api==='smart_cart'?'tableSidePadding':api==='smart_card_grid'||api==='smart_id_card'||api==='smart_profile_grid'?'cardPadding':'numpadPadding';
-   const paddingDefinition=definitions.find(item=>item.id===paddingKey);
+   const paddingDefinition=definitionIndex.get(paddingKey);
    const gapDefinition=design2OtherProperties.find(item=>item.id==='gap');
    const countOptions=api==='smart_card_grid'||api==='smart_profile_grid'
      ?[{key:'cardsPerRow',label:'Columns'},{key:'cardsPerColumn',label:'Rows'}]:
@@ -1174,7 +1204,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      api==='smart_cart'?[{key:'cardsPerRow',label:'Count'}]:
      api==='smart_dock'?[{key:'dockItemCount',label:'Count'}]:[];
    const countKeyNow=countOptions.some(option=>option.key===countKey)?countKey:(countOptions[0]?.key??'');
-   const countDefinition=definitions.find(item=>item.id===countKeyNow);
+   const countDefinition=definitionIndex.get(countKeyNow);
    const bodyFont=activeDesign2Area==='Body';
    const fontParts=partFonts(properties);
    const isButtonPart=(area:string)=>/^Button(?: \d+)?$/.test(area);
@@ -1255,7 +1285,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
         {/* X, Y, W, H boxes (same canvas position as before) and the show/hide eye. */}
         <div className="smart-design2-dimensions cc-xywh" role="group" aria-label="Dimensions">
         {(['x','y','width','height'] as const).map(id=>{
-          const property=definitions.find(entry=>entry.id===id);
+          const property=definitionIndex.get(id);
           const letter={x:'X',y:'Y',width:'W',height:'H'}[id];
           return <label key={id} className="cc-box">
             <span className="cc-box-letter">{letter}</span>

@@ -284,7 +284,7 @@ export function usePageEditorState(
   const [redoStack, setRedoStack] = useState<LightningPageMetadata[]>([]);
   const [selectionUndoStack, setSelectionUndoStack] = useState<CanvasSelectionSnapshot[]>([]);
   const [selectionRedoStack, setSelectionRedoStack] = useState<CanvasSelectionSnapshot[]>([]);
-  const canvasResizeStart = useRef<{ id: string; pointerId: number; pointerX: number; pointerY: number; x: number; y: number; width: number; height: number; edge: ResizeEdge; element: HTMLElement; current: { x: number; y: number; width: number; height: number }; viewport: HTMLDivElement | null; scrollStart: number; lastX: number; lastY: number; dragged: boolean; autoScrollFrame: number } | null>(null);
+  const canvasResizeStart = useRef<{ id: string; pointerId: number; pointerX: number; pointerY: number; x: number; y: number; width: number; height: number; edge: ResizeEdge; element: HTMLElement; current: { x: number; y: number; width: number; height: number }; viewport: HTMLDivElement | null; scrollStart: number; lastX: number; lastY: number; dragged: boolean; autoScrollFrame: number; detach?: () => void } | null>(null);
   const canvasGuideXRef = useRef<HTMLDivElement | null>(null);
   const canvasGuideYRef = useRef<HTMLDivElement | null>(null);
   const canvasSnap = false;

@@ -48,16 +48,20 @@
  user-select:none;
 }
 .builder-editor-mode .modern-canvas-builder .free-canvas-component.selected .move-edge-n{
- top:-5px;left:18px;right:18px;height:10px;
+ top:calc(-5px * var(--canvas-inverse-scale,1));height:calc(10px * var(--canvas-inverse-scale,1));
+ left:min(calc(18px * var(--canvas-inverse-scale,1)),25%);right:min(calc(18px * var(--canvas-inverse-scale,1)),25%);
 }
 .builder-editor-mode .modern-canvas-builder .free-canvas-component.selected .move-edge-s{
- bottom:-5px;left:18px;right:18px;height:10px;
+ bottom:calc(-5px * var(--canvas-inverse-scale,1));height:calc(10px * var(--canvas-inverse-scale,1));
+ left:min(calc(18px * var(--canvas-inverse-scale,1)),25%);right:min(calc(18px * var(--canvas-inverse-scale,1)),25%);
 }
 .builder-editor-mode .modern-canvas-builder .free-canvas-component.selected .move-edge-e{
- top:18px;bottom:18px;right:-5px;width:10px;
+ right:calc(-5px * var(--canvas-inverse-scale,1));width:calc(10px * var(--canvas-inverse-scale,1));
+ top:min(calc(18px * var(--canvas-inverse-scale,1)),25%);bottom:min(calc(18px * var(--canvas-inverse-scale,1)),25%);
 }
 .builder-editor-mode .modern-canvas-builder .free-canvas-component.selected .move-edge-w{
- top:18px;bottom:18px;left:-5px;width:10px;
+ left:calc(-5px * var(--canvas-inverse-scale,1));width:calc(10px * var(--canvas-inverse-scale,1));
+ top:min(calc(18px * var(--canvas-inverse-scale,1)),25%);bottom:min(calc(18px * var(--canvas-inverse-scale,1)),25%);
 }
 .builder-editor-mode .modern-canvas-builder .free-canvas-component.selected .free-canvas-move-edge:focus-visible{
  outline:2px solid #2563eb;outline-offset:1px;
@@ -149,7 +153,7 @@
    This is not authored border metadata and never appears in Preview/runtime. */
 .builder-editor-mode .modern-canvas-builder .free-canvas-component.selected::after{
  content:"";position:absolute;inset:0;box-sizing:border-box;
- border:1px solid var(--canvas-selection-outline,#2563eb);
+ border:calc(1px * var(--canvas-inverse-scale,1)) solid var(--canvas-selection-outline,#2563eb);
  border-radius:inherit;pointer-events:none;z-index:161;
 }
 /* Template components also show their bounds only while selected. */

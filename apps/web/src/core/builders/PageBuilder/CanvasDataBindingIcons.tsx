@@ -240,9 +240,12 @@ export default function CanvasDataBindingIcons({componentId,api,definitions,prop
    setOverflow(old=>JSON.stringify(old)===JSON.stringify(remaining)?old:remaining);
    const withinViewport=hostRect.right>0&&hostRect.bottom>0&&
     hostRect.left<window.innerWidth&&hostRect.top<window.innerHeight;
+   // Sit just OUTSIDE the top-right corner so the button never covers the
+   // item, its move edges or its resize grips. No room on the right: go above.
+   const roomRight=hostRect.right+44<=window.innerWidth;
    setOverflowPosition(remaining.length&&withinViewport?{
-    x:Math.max(8,Math.min(window.innerWidth-34,hostRect.right-30)),
-    y:Math.max(8,Math.min(window.innerHeight-34,hostRect.top+3)),
+    x:Math.max(8,Math.min(window.innerWidth-34,roomRight?hostRect.right+12:hostRect.right-26)),
+    y:Math.max(8,Math.min(window.innerHeight-34,roomRight?hostRect.top-4:hostRect.top-36)),
     viewportWidth:window.innerWidth,viewportHeight:window.innerHeight
    }:null);
   };

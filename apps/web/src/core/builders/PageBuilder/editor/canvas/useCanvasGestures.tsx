@@ -307,6 +307,30 @@ export function useCanvasGestures(
     setSelectedId(component.id);
     setSelectionIds([component.id]);
     setSelectedRegion(null);
+    // The grip can unmount mid-drag (re-render, scroll, small item). Window
+    // listeners make sure the resize always finishes; otherwise the box keeps
+    // a preview size the model never saved and every later move/resize is blocked.
+    const pointerId=event.pointerId;
+    const onWindowMove=(e:PointerEvent)=>{
+      const start=canvasResizeStart.current;
+      if(!start||e.pointerId!==pointerId||(e.target as Element|null)?.closest?.('.free-canvas-resize-handle'))return;
+      start.lastX=e.clientX;start.lastY=e.clientY;start.dragged=true;
+      updateCanvasResizePreview(start,e.clientX,e.clientY);
+    };
+    const onWindowEnd=(e:PointerEvent)=>{
+      if(e.pointerId!==pointerId)return;
+      detach();
+      finishCanvasResize(pointerId,e.type==='pointercancel');
+    };
+    const detach=()=>{
+      window.removeEventListener('pointermove',onWindowMove,true);
+      window.removeEventListener('pointerup',onWindowEnd,true);
+      window.removeEventListener('pointercancel',onWindowEnd,true);
+    };
+    window.addEventListener('pointermove',onWindowMove,true);
+    window.addEventListener('pointerup',onWindowEnd,true);
+    window.addEventListener('pointercancel',onWindowEnd,true);
+    canvasResizeStart.current.detach=detach;
   };
   // Drive resize from the pointer AND the editor scroll displacement.
   // An offscreen bottom can be gripped from inside the viewport; auto-scroll
@@ -359,9 +383,16 @@ export function useCanvasGestures(
       start.autoScrollFrame=window.requestAnimationFrame(autoScrollCanvasResize);
   };
   const endCanvasResize = (event: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
+    // Losing capture because the grip re-rendered is not a cancel: the window
+    // pointerup listener finishes that gesture.
+    if (cancelled && event.type === 'lostpointercapture') return;
+    finishCanvasResize(event.pointerId, cancelled);
+  };
+  const finishCanvasResize = (pointerId: number, cancelled = false) => {
     const start = canvasResizeStart.current;
-    if (!start || start.pointerId !== event.pointerId) return;
+    if (!start || start.pointerId !== pointerId) return;
     canvasResizeStart.current = null;
+    start.detach?.();
     if(start.autoScrollFrame)window.cancelAnimationFrame(start.autoScrollFrame);
     const size = start.current;
     const changed = !cancelled && (size.x !== start.x || size.y !== start.y || size.width !== start.width || size.height !== start.height);

@@ -17,10 +17,16 @@ export function canvasResizeOverlayGeometry(
   right:clamp(viewport.right,0,screen.width),bottom:clamp(viewport.bottom,0,screen.height)};
  const visible={left:Math.max(box.left,clip.left),top:Math.max(box.top,clip.top),
   right:Math.min(box.right,clip.right),bottom:Math.min(box.bottom,clip.bottom)};
- if(visible.right-visible.left<20||visible.bottom-visible.top<20)
+ // Only hide grips when the item is fully out of view. A small item (short
+ // label, low zoom) still needs them, or it can never be resized again.
+ if(visible.right-visible.left<=0||visible.bottom-visible.top<=0)
   return {points:[],clip};
+ // On a tiny box the middle grips would sit on top of the corners: drop them,
+ // the corners still resize both ways.
+ const tooShort=box.height<36,tooNarrow=box.width<36;
  const points:OverlayPoint[]=[];
  for(const edge of edges){
+  if((tooShort&&(edge==='e'||edge==='w'))||(tooNarrow&&(edge==='n'||edge==='s')))continue;
   const x=box.left+box.width*xRatio[edge];
   const y=box.top+box.height*yRatio[edge];
   // A PowerPoint-style grip always represents the actual component edge.

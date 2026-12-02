@@ -288,7 +288,13 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
    placeholder:singleFieldOnly?'@Object.BooleanField':'@Object.Field & "text"',disabled,onKeyDown:keyDown,
    onFocus:(e:{currentTarget:Box})=>{setFocused(true);caretAt(e);},
    onClick:caretAt,onKeyUp:caretAt,
-   onBlur:()=>{setMatches(null);setFunctionMatch(null);setFocused(false);finishEdit();},
+   onBlur:(event:{relatedTarget:EventTarget|null})=>{
+    setMatches(null);setFunctionMatch(null);setFocused(false);
+    // Opening the page/tab picker moves focus into it: the formula is still being written
+    // (e.g. "=SCREEN(" waiting for the pick), so it is not checked yet.
+    if(event.relatedTarget instanceof Element&&event.relatedTarget.closest('.screen-picker,.screen-picker-button'))return;
+    finishEdit();
+   },
    onChange:(e:{currentTarget:Box})=>update(e.currentTarget.value,e.currentTarget.selectionStart??e.currentTarget.value.length)};
  return <div className={'smart-formula'+(multiline?' smart-formula-multiline':'')} title={singleFieldOnly?'Select a Boolean field, e.g. @Product.IsActive':'Formula: @Object.Field, + - * / and &; quoted symbols are text'}>
   <div ref={highlight} className="smart-formula-highlight" aria-hidden="true">{splitSmartFormula(draft).map((part,i)=>
@@ -299,7 +305,12 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
      const placed=placeScreenArgs(draft,Math.min(caret,draft.length),args);
      update(placed.text,placed.caret);setMatches(null);setFunctionMatch(null);
      requestAnimationFrame(()=>{input.current?.focus();input.current?.setSelectionRange(placed.caret,placed.caret)});
-    }}/>}
+    }}
+    onClose={reason=>requestAnimationFrame(()=>{
+     // Closed with Esc / ×: back to the formula. A click elsewhere: the edit ends, so check it now.
+     if(reason==='cancel')input.current?.focus();
+     else if(document.activeElement!==input.current)finishEdit();
+    })}/>}
   {multiline
    ?<textarea ref={input} rows={rows} {...box}
      onScroll={e=>{if(highlight.current)highlight.current.scrollTop=e.currentTarget.scrollTop;}}/>

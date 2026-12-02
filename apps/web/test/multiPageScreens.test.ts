@@ -119,3 +119,11 @@ test('two SCREENs before the page opens: both tabs are remembered',async()=>{
  assert.equal(tabs.billingpages.tab,10);assert.equal(tabs.kitchen_mp.tab,2);
  delete (globalThis as {window?:unknown}).window;
 });
+
+test('SCREEN( shows no page list (the tree picker chooses the page); PRINT( still lists print templates',()=>{
+ const pages=[{apiName:'till',label:'Till',pageType:'App Page',status:'Active'},
+  {apiName:'receipt',label:'Receipt',pageType:'Print Template',status:'Active'}];
+ assert.equal(actionArgumentSuggestions('=SCREEN(',[],[],pages),null);
+ assert.equal(actionArgumentSuggestions('=SCREEN(ti',[],[],pages),null);
+ assert.deepEqual(actionArgumentSuggestions('=PRINT(',[],[],pages)?.choices.map(item=>item.apiName),['receipt']);
+});

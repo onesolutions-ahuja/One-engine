@@ -11,16 +11,21 @@ const modeLabels:Record<ScreenPickerMode,string>={'':'Switch only',current:'Curr
 /** The tree icon in the Actions formula: app > page > MultiPage > tab (MultiPages inside tabs, any depth)
  * and the mode; it writes SCREEN(page, [mode], MultiPage, tabId). Tabs are written by id, never by name.
  * This app's pages come first and open; other apps and "No app" start closed. */
-export default function ScreenPicker({pages,apps,loadTargets,onPick,disabled}:{
+export default function ScreenPicker({pages,apps,loadTargets,onPick,onClose,disabled}:{
  pages:readonly PickerPage[];
  /** Which app each page is in; read only when the picker opens. */
  apps?:()=>ScreenPickerApps;
  loadTargets:(page:string)=>Promise<readonly ScreenTarget[]>;
- onPick:(args:string)=>void;disabled?:boolean;
+ onPick:(args:string)=>void;
+ /** Closed without a pick: 'cancel' (Esc, ×, the tree icon again) or 'outside' (a click elsewhere). */
+ onClose?:(reason:'cancel'|'outside')=>void;
+ disabled?:boolean;
 }){
  const button=useRef<HTMLButtonElement>(null);
  const panel=useRef<HTMLDivElement>(null);
- const [open,setOpen]=useState(false);
+ const [open,setOpenState]=useState(false);
+ const closeRef=useRef(onClose);closeRef.current=onClose;
+ const close=(reason:'cancel'|'outside')=>{setOpenState(false);closeRef.current?.(reason);};
  const [place,setPlace]=useState<{top:number;left:number}|null>(null);
  const [query,setQuery]=useState('');
  const [mode,setMode]=useState<ScreenPickerMode>('');
@@ -35,14 +40,14 @@ export default function ScreenPicker({pages,apps,loadTargets,onPick,disabled}:{
  },[open]);
  useEffect(()=>{
   if(!open)return;
-  const close=(event:MouseEvent)=>{
+  const outside=(event:MouseEvent)=>{
    const target=event.target as Node;
-   if(!panel.current?.contains(target)&&!button.current?.contains(target))setOpen(false);
+   if(!panel.current?.contains(target)&&!button.current?.contains(target))close('outside');
   };
-  const escape=(event:KeyboardEvent)=>{if(event.key==='Escape')setOpen(false);};
-  document.addEventListener('mousedown',close);document.addEventListener('keydown',escape);
-  return ()=>{document.removeEventListener('mousedown',close);document.removeEventListener('keydown',escape);};
- },[open]);
+  const escape=(event:KeyboardEvent)=>{if(event.key==='Escape')close('cancel');};
+  document.addEventListener('mousedown',outside);document.addEventListener('keydown',escape);
+  return ()=>{document.removeEventListener('mousedown',outside);document.removeEventListener('keydown',escape);};
+ },[open]); // eslint-disable-line react-hooks/exhaustive-deps
  const load=(page:string)=>{
   const key=page.toLowerCase();
   if(targets[key])return;
@@ -56,7 +61,7 @@ export default function ScreenPicker({pages,apps,loadTargets,onPick,disabled}:{
   // An In-Screen Page only opens as a popup.
   const chosen:ScreenPickerMode=page.pageType==='In-Screen Page'&&mode!=='popup'&&mode!=='fullscreen'?'popup':mode;
   onPick(screenArgs(page.apiName,chosen,multiPage,tab));
-  setOpen(false);
+  setOpenState(false);
  };
  const q=query.trim().toLowerCase();
  const tabMatches=(multiPage:ScreenTreeMultiPage):boolean=>multiPage.name.toLowerCase().includes(q)
@@ -119,14 +124,14 @@ export default function ScreenPicker({pages,apps,loadTargets,onPick,disabled}:{
  return <>
   <button ref={button} type="button" className="screen-picker-button" disabled={disabled}
    aria-label="Pick a page or tab for SCREEN" title="Pick a page or tab for SCREEN" aria-expanded={open}
-   onMouseDown={event=>event.preventDefault()} onClick={()=>setOpen(value=>!value)}>
+   onMouseDown={event=>event.preventDefault()} onClick={()=>open?close('cancel'):setOpenState(true)}>
    <Network size={14} aria-hidden="true"/>
   </button>
   {open&&place&&createPortal(<div ref={panel} className="screen-picker" role="dialog" aria-label="Pick a page or tab"
     style={{position:'fixed',top:place.top,left:place.left,zIndex:6300}}>
    <div className="screen-picker-head">
     <input autoFocus value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search pages or tabs" aria-label="Search pages or tabs"/>
-    <button type="button" className="screen-picker-close" aria-label="Close" onClick={()=>setOpen(false)}><X size={14}/></button>
+    <button type="button" className="screen-picker-close" aria-label="Close" onClick={()=>close('cancel')}><X size={14}/></button>
    </div>
    <div className="screen-picker-modes" role="radiogroup" aria-label="Mode">
     {SCREEN_PICKER_MODES.map(item=><button key={item||'switch'} type="button" role="radio" aria-checked={mode===item}

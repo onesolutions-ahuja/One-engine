@@ -9,8 +9,13 @@ import {restoreTillWork,setActiveTillUser,setTillLocked,stashTillWork} from './t
  * of the person before is put aside for them, the new person's own work comes back, and the
  * page reloads so everything runs with the new person's permissions.
  */
-/** next: the page to open after a correct PIN (SIGNIN's Page); else this page reloads. */
-export async function staffSignIn(userId:string,secret:string,next?:string):Promise<void>{
+/**
+ * next: the page to open after a correct PIN (SIGNIN's Page); else this page reloads.
+ * opensNext: the caller opens `next` itself (in-app, no reload). A Staff Member PIN keeps the same
+ * session (only who is working changes), so then nothing reloads: the signed-in details
+ * (@ThisTenant.User.StaffName) are read again and 'staff' is returned. Anything else reloads.
+ */
+export async function staffSignIn(userId:string,secret:string,next?:string,opensNext=false):Promise<'staff'|'reloading'>{
  if(!userId)throw Error('Pick a person first');
  if(!secret)throw Error('Enter the PIN or password');
  let session:{access_token?:string;staff?:{id:string;name:string}};
@@ -25,7 +30,12 @@ export async function staffSignIn(userId:string,secret:string,next?:string):Prom
  }
  // A Staff Member: the device stays signed in as the same email user; only who is working changes.
  if(session.staff){
-  setTillLocked(false);forgetLockedScreen();openAfterSignIn(next);return;
+  setTillLocked(false);forgetLockedScreen();
+  if(opensNext){
+   // Same token: a full reload ("Restoring session…") would only re-read what /auth/me gives here.
+   try{await apiRequest('/auth/me');return 'staff';}catch{/* reload below */}
+  }
+  openAfterSignIn(next);return 'reloading';
  }
  if(!session.access_token)throw Error('Sign-in failed');
  const before=currentSessionUserId();
@@ -33,7 +43,9 @@ export async function staffSignIn(userId:string,secret:string,next?:string):Prom
  setAccessToken(session.access_token);setSessionUserId(userId);
  restoreTillWork(userId);setActiveTillUser(userId);setTillLocked(false);
  forgetLockedScreen();
+ // Another person: their permissions, menus and data load fresh.
  openAfterSignIn(next);
+ return 'reloading';
 }
 
 /** Only a path on this site (/…): never another site. */

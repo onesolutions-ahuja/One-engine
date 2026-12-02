@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {brokenPageLinks,linkedPages,screenTargetsIn} from '../src/core/builders/PageBuilder/pageLinkCheck';
+import {brokenPageLinks,linkedPages,pagesExcept,screenTargetsIn} from '../src/core/builders/PageBuilder/pageLinkCheck';
 import {runtimeAppScreenScale,runtimeCanvasExtra,runtimeVerticalComponentStyle} from '../src/core/pages/PageRuntime/runtimeCanvasSizing';
 import type {PageComponentMetadata} from '../src/core/metadata/Definitions/metadata';
 
@@ -29,6 +29,27 @@ test('only links to pages that no longer exist are broken (any letter case)',()=
 const at=(id:string,x:number,y:number,width:number,height:number):PageComponentMetadata=>
  ({id,type:'Custom:smart_label',label:id,visible:true,properties:{},position:{x,y,width,height}});
 const page={canvasWidth:1920,canvasHeight:1080,components:[] as PageComponentMetadata[]};
+
+test('a page deleted with the page bar × (not saved yet) counts as gone: its links are broken',()=>{
+ const pages=[{apiName:'Till'},{apiName:'Reports'}];
+ const deleting=new Set(['reports']);
+ const left=pagesExcept(pages,deleting);
+ assert.deepEqual(left.map(page=>page.apiName),['Till']);
+ assert.equal(pagesExcept(pages,deleting),left,'same list back, so the canvas check stays cached');
+ assert.equal(pagesExcept(pages,new Set()),pages);
+ const button={id:'b',label:'Reports button',type:'Button',properties:{onClick:'=SCREEN(Reports)'}} as PageComponentMetadata;
+ assert.deepEqual(brokenPageLinks([button],pages),[]);
+ assert.equal(brokenPageLinks([button],left)[0]?.page,'Reports');
+});
+
+test('SIGNIN and PAIRDISPLAY page names are checked too (not INFOSCREEN text)',()=>{
+ assert.deepEqual([...screenTargetsIn('=SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value, TillPage)')],['TillPage']);
+ assert.deepEqual([...screenTargetsIn('=PAIRDISPLAY(CustomerDisplay)')],['CustomerDisplay']);
+ assert.deepEqual([...screenTargetsIn('=SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value)')],[]);
+ // Action plans (several steps) are read without the parser.
+ assert.deepEqual([...screenTargetsIn('=ACTIONS(SIGNIN(@ThisPage.Staff.Value, @ThisPage.Pin.Value, TillPage); @x := 1)')].sort(),['TillPage']);
+ assert.deepEqual([...screenTargetsIn('=ACTIONS(PAIRDISPLAY(Shown); INFOSCREEN("Card reader"); @x := 1)')],['Shown']);
+});
 
 test('app screens fit like a slide (never stretched); a much taller page still scrolls',()=>{
  assert.equal(runtimeAppScreenScale(1920,1080,1920,1080),1);

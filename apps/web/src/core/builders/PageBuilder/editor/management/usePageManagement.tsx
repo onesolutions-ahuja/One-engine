@@ -17,7 +17,7 @@ import { checkPageFormulas } from '../../../../../../../server/src/page-compiler
 import { downloadPageCode } from '../../../../pages/AppPackage/pageCodeDownload';
 import { clearAppPageDelete, forgetAppDrafts, dropAppDraft, keepAppDraft, markAppPageDelete, otherAppDrafts, pendingAppPageDeletes } from './appDraftStore';
 import { appBrokenLinks, appPageNames, describeLinkErrors, publishAppVersion, recordAppVersion, type AppLinkError } from './appVersions';
-import { brokenPageLinks } from '../../pageLinkCheck';
+import { brokenPageLinks, pagesExcept } from '../../pageLinkCheck';
 import { PAGE_LIST_TYPES } from '../../pageBuilderUx';
 
 import type { PageBuilderProps } from '../PageBuilderTypes';
@@ -220,22 +220,26 @@ export function usePageManagement(
       onNotify(error instanceof Error?error.message:'Unable to load the page layout for activation');
     }finally{setSaving(false);}
   };
-  /** The whole app as it is now: its pages and the broken links on any of them. */
-  const checkApp=async(appId:string,current:LightningPageMetadata)=>{
-    const kept=otherAppDrafts(appId,{apiName:current.apiName,variant:current.layoutVariant??'Desktop'});
+  /** The whole app as it is now: its pages and the broken links on any of them. Pages deleted with
+   *  the page bar × count as gone: links to them are broken (Save keeps the work, Publish is blocked). */
+  const checkApp=async(appId:string,current:LightningPageMetadata,deleted:ReadonlySet<string>)=>{
+    const known=pagesExcept(pages,deleted);
+    const kept=otherAppDrafts(appId,{apiName:current.apiName,variant:current.layoutVariant??'Desktop'})
+      .filter(item=>!deleted.has(item.page.apiName));
     const edited=new Map<string,LightningPageMetadata['components']>([[current.apiName,current.components]]);
     for(const {page:draft} of kept)if((draft.layoutVariant??'Desktop')==='Desktop'||!edited.has(draft.apiName))
       edited.set(draft.apiName,draft.components);
-    const names=appPageNames(appId,apps,pages,[current.apiName,...kept.map(item=>item.page.apiName)]);
+    const names=appPageNames(appId,apps,known,[current.apiName,...kept.map(item=>item.page.apiName)])
+      .filter(name=>!deleted.has(name));
     // Check each page in the layout it opens in (Smart Till pages use Custom; their Desktop may be an old copy).
     const summaries=new Map((await fetchLayoutSummaries(names).catch(()=>[])).map(row=>[row.apiName,row]));
-    return {names,errors:await appBrokenLinks(request,names,pages,edited,
+    return {names,errors:await appBrokenLinks(request,names,known,edited,
       name=>primaryPageLayout(summaries.get(name)??layoutSummaries[name]))};
   };
   /** Save = a new version of the app (the last 10 are kept, see App Manager > Versions). */
   const recordVersion=async(appId:string,current:LightningPageMetadata,deleted:ReadonlySet<string>=new Set())=>{
-    const checked=await checkApp(appId,current);
-    const names=checked.names.filter(name=>!deleted.has(name));
+    const checked=await checkApp(appId,current,deleted);
+    const names=checked.names;
     const errors=checked.errors;
     // The version also keeps the app's menu order and start page (Restore puts them back).
     const app=apps.find(item=>item.apiName===appId);

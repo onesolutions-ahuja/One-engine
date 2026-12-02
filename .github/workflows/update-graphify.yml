@@ -1,0 +1,33 @@
+name: Update Graphify Knowledge Graph
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'graphify-out/**'
+      - '**.md'
+
+permissions:
+  contents: write
+
+jobs:
+  update-graph:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install graphifyy
+        run: pip install graphifyy
+      - name: Rebuild code graph
+        run: |
+          graphify extract . --code-only
+          graphify cluster-only .
+      - name: Commit updated graph
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@://github.com"
+          git add graphify-out/GRAPH_REPORT.md graphify-out/graph.json
+          git diff --staged --quiet || git commit -m "chore: auto-update graphify graph [skip ci]"
+          git push

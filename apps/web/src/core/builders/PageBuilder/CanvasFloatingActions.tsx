@@ -57,7 +57,9 @@ export default function CanvasFloatingActions({componentId,viewportRef,children,
       frame=window.requestAnimationFrame(reposition);
     };
     // Hovering cannot move the anchor; only a pressed pointer (move/resize) can.
-    const whilePressed=(event:PointerEvent)=>{if(event.buttons)schedule();};
+    // While a shape is moved it is hidden (it would only chase the shape): redraw once on release.
+    const whilePressed=(event:PointerEvent)=>{if(event.buttons&&!document.body.dataset.canvasMoving)schedule();};
+    const released=()=>schedule();
     reposition();
     const observer=new ResizeObserver(schedule);
     observer.observe(anchor);
@@ -68,12 +70,16 @@ export default function CanvasFloatingActions({componentId,viewportRef,children,
     window.addEventListener('scroll',schedule,true);
     // Keep the toolbar attached while a selected component is moved/resized.
     window.addEventListener('pointermove',whilePressed,true);
+    window.addEventListener('pointerup',released,true);
+    window.addEventListener('pointercancel',released,true);
     return()=>{
       if(frame)window.cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener('resize',schedule);
       window.removeEventListener('scroll',schedule,true);
       window.removeEventListener('pointermove',whilePressed,true);
+    window.removeEventListener('pointerup',released,true);
+    window.removeEventListener('pointercancel',released,true);
     };
   },[componentId,viewportRef,enabled]);
   if(!enabled)return <>{children}</>;

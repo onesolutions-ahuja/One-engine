@@ -3,7 +3,7 @@ import { nextPartOffset, partOffsetKeys, partSnapLabel, partSnapRule, snapPartVa
 
 /** Builder controls drawn inside a component keep their own pointer handling. */
 const EDITOR_CONTROLS='.canvas-element-actions,.canvas-drop-zone,.free-canvas-resize-handle,'+
- '.template-component-resize-handle,.template-placement-handle,.canvas-data-bindings,.canvas-move-grip';
+ '.template-component-resize-handle,.template-placement-handle,.canvas-data-bindings,.canvas-data-icon-layer,.canvas-move-grip';
 
 /** The component's own Design part under the pointer (not one of a nested component). */
 export function partUnderPointer(host:HTMLElement,x:number,y:number):HTMLElement|undefined{

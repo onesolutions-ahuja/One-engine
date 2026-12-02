@@ -1,7 +1,7 @@
 import ComponentPartFonts from '../../../../components/Properties/ComponentPartFonts';
 import { componentFontStyle } from '../../../../components/Properties/fontChoices';
 import {multiPageChildren} from '../../../../pages/PageRuntime/multiPageChildren';
-import {nestedCanvasStyle} from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
+import {nestedCanvasStyle, isSelfOrDescendant} from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
 import { loadCanvasAsset } from './canvasAssetCache';
 import CanvasFloatingResizeHandles from '../../CanvasFloatingResizeHandles';
 import MultiPageTabRename from '../../MultiPageTabRename';
@@ -150,9 +150,16 @@ export function createPageCanvasRenderer(
     // tab last opened (clicked), else the first.
     const openTab = isMultiPage && !libraryPreview
       ? openMultiPageTab(page.components, component.id, selectedId, openBuilderTabs[component.id]) : undefined;
+    // Designer: a MultiPage shows only its open tab, so only that tab's components are drawn
+    // (drawing every tab of a big page made each click and drag start slow). The other tabs keep
+    // their wrapper (name, icon) so the tab bar still lists them.
+    const shownTabId = isMultiPage && !libraryPreview && !previewMode
+      ? nestedKids.find(child => selectedId && isSelfOrDescendant(page.components, child.id, selectedId))?.id ?? openTab?.id
+      : undefined;
     const nestedChildren = isLayoutContainer(component) && (!libraryPreview || interactivePreview)
       ? multiPageChildren(component, nestedKids, nestedKids.map((child) =>
-          renderPageComponent(child, page.components.findIndex((item) => item.id === child.id), libraryPreview, interactivePreview)),
+          shownTabId && child.id !== shownTabId ? null
+            : renderPageComponent(child, page.components.findIndex((item) => item.id === child.id), libraryPreview, interactivePreview)),
           page.components, selectedId, openTab?.id)
       : undefined;
     // A MultiPage designer control (tab, "+", scroll arrow) under the pointer, if any.
@@ -334,7 +341,7 @@ export function createPageCanvasRenderer(
             const hit=event.target as HTMLElement;
             // Nested components select themselves. The builder's own toolbar,
             // resize handles and drop zones must retain their editing controls.
-            if(hit.closest('.canvas-data-bindings'))return;
+            if(hit.closest('.canvas-data-bindings,.canvas-data-icon-layer'))return;
             if(hit.closest('[data-component-id]')!==event.currentTarget
               ||hit===event.currentTarget
               ||hit.closest('.canvas-element-actions,.canvas-drop-zone,.free-canvas-resize-handle,.template-component-resize-handle,.template-placement-handle'))return;

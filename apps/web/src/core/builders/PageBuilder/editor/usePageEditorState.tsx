@@ -304,6 +304,12 @@ export function usePageEditorState(
     dropTarget?:string|null;dropElement?:HTMLElement|null;
     /** What was under the pointer when the drag began: a nudge there never re-parents. */
     startTarget?:string|null;
+    /** Latest pointer position, drawn once per frame (pointermove can fire 2-4x per frame). */
+    lastX?:number;lastY?:number;frame?:number;
+    /** Size of the grabbed shape on screen (fixed while moving: never re-measured per frame). */
+    grabbedWidth?:number;grabbedHeight?:number;
+    /** Canvas nodes by id, looked up once per drag instead of a DOM search per frame. */
+    nodes?:Map<string,HTMLElement|null>;
   }|null>(null);
   const [showLayers, setShowLayers] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<'Design' | 'Data & Actions' | 'Visibility' | 'Position'>('Design');

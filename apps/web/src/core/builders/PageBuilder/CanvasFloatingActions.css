@@ -59,6 +59,8 @@
 }
 /* While a shape is being moved the toolbar fades out instead of jumping around. */
 body[data-canvas-moving="true"] .canvas-floating-actions-host{opacity:0;transition:opacity .08s}
+/* Grips and data buttons hide while a shape is moved (no per-frame redraw); they return on drop. */
+body[data-canvas-moving="true"] :is(.canvas-floating-resize-overlay,.canvas-data-overflow-trigger,.canvas-data-icon-layer){visibility:hidden}
 /* The More menu never runs off the window: it scrolls instead. */
 .canvas-floating-actions-host .canvas-action-menu{max-height:var(--canvas-menu-room,420px);overflow-y:auto;overscroll-behavior:contain}
 .canvas-floating-actions-host[data-menu-up="true"] .canvas-element-actions .canvas-action-menu{top:auto!important;bottom:calc(100% + 5px)!important}

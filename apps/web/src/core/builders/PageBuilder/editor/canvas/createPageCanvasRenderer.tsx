@@ -6,7 +6,8 @@ import { loadCanvasAsset } from './canvasAssetCache';
 import CanvasFloatingResizeHandles from '../../CanvasFloatingResizeHandles';
 import MultiPageTabRename from '../../MultiPageTabRename';
 import { builderBindingMemo } from '../../builderBindingMemo';
-import { brokenLinkIds } from '../../pageLinkCheck';
+import { brokenLinkIds, pagesExcept } from '../../pageLinkCheck';
+import { pendingAppPageDeletes } from '../management/appDraftStore';
 import './canvasBrokenLink.css';
 import './canvasMoveDrop.css';
 import { MULTIPAGE_TYPE, isMultiPageTab, moveMultiPageTab, multiPageTabs, openMultiPageTab } from '../../multiPageBuilder';
@@ -125,8 +126,9 @@ export function createPageCanvasRenderer(
     contentMemo.entries.set(key, { deps, element });
     return element;
   };
-  // Components that open a page which no longer exists: marked red; Publish is blocked until fixed.
-  const brokenLinks = brokenLinkIds(page.components, pages);
+  // Components that open a page which no longer exists (or is deleted on the next Save): marked red;
+  // Publish is blocked until fixed.
+  const brokenLinks = brokenLinkIds(page.components, pagesExcept(pages, pendingAppPageDeletes(props.appModeId)));
 
   const renderPageComponent = (component: LightningPageMetadata['components'][number], index: number, libraryPreview = false, interactivePreview = false) => {
     const showHiddenSelection = ribbonTab === 'Preview' && !previewMode && !libraryPreview && Boolean(selectedId) && (selectedId === component.id || isDescendantOf(page.components,selectedId,component.id));

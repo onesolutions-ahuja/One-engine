@@ -4,7 +4,8 @@ import {tokenize} from '../../../../../server/src/expression-engine/FormulaToken
 /**
  * Broken links: a component that opens a page which no longer exists (deleted or renamed).
  * Looks at every saved property of a component, at any depth: Navigate actions
- * (navigationPageApiName), SCREEN(page, ...) in any formula, and @navigate.page := "app/page".
+ * (navigationPageApiName), SCREEN(page, ...), SIGNIN(user, pin, page), PAIRDISPLAY(page) in any
+ * formula, and @navigate.page := "app/page".
  * Used to mark the component red on the canvas and to stop Publish until it is fixed.
  */
 type Component={id:string;label?:string;properties:Readonly<Record<string,unknown>>};
@@ -12,17 +13,20 @@ type KnownPage={apiName:string};
 export type BrokenLink={componentId:string;component:string;page:string;message:string};
 
 const parsedTargets=new Map<string,readonly string[]>();
-/** Page names a formula opens with SCREEN(...) (only fixed names: a computed one cannot be checked). */
+/** The argument of each page-opening function that names the page. */
+const pageArgument:Readonly<Record<string,number>>={SCREEN:0,PAIRDISPLAY:0,SIGNIN:2};
+/** Page names a formula opens with SCREEN / SIGNIN / PAIRDISPLAY (only fixed names: a computed one cannot be checked). */
 export function screenTargetsIn(formula:string):readonly string[]{
- if(!/SCREEN\s*\(/i.test(formula))return [];
+ if(!/(?:SCREEN|SIGNIN|PAIRDISPLAY)\s*\(/i.test(formula))return [];
  const cached=parsedTargets.get(formula);
  if(cached)return cached;
  const found=new Set<string>();
  const visit=(node:Expression|undefined):void=>{
   if(!node)return;
   if(node.kind==='call'){
-   if(node.name.toUpperCase()==='SCREEN'){
-    const first=node.args[0];
+   const at=pageArgument[node.name.toUpperCase()];
+   if(at!==undefined){
+    const first=node.args[at];
     const name=first?.kind==='reference'||first?.kind==='literal'?String(first.value??''):'';
     if(/^[A-Za-z][A-Za-z0-9_]*$/.test(name))found.add(name);
    }
@@ -34,7 +38,9 @@ export function screenTargetsIn(formula:string):readonly string[]{
  catch{
   // Action plans (several steps, := assignments) do not parse as one formula: read each SCREEN(name.
   // Only SCREEN itself: INFOSCREEN("No card reader…") / CLOSESCREEN() are not page links.
-  for(const match of formula.matchAll(/(?<![A-Za-z0-9_])SCREEN\s*\(\s*["']?([A-Za-z][A-Za-z0-9_]*)/gi))found.add(match[1]);
+  for(const match of formula.matchAll(/(?<![A-Za-z0-9_])(?:SCREEN|PAIRDISPLAY)\s*\(\s*["']?([A-Za-z][A-Za-z0-9_]*)/gi))found.add(match[1]);
+  // SIGNIN(user, pin, page): only simple arguments (no brackets) can be read this way.
+  for(const match of formula.matchAll(/(?<![A-Za-z0-9_])SIGNIN\s*\([^(),]*,[^(),]*,\s*["']?([A-Za-z][A-Za-z0-9_]*)["']?\s*\)/gi))found.add(match[1]);
  }
  const result=[...found];
  if(parsedTargets.size>2000)parsedTargets.clear();
@@ -65,6 +71,20 @@ export function linkedPages(properties:Readonly<Record<string,unknown>>):string[
  };
  visit(properties,0);
  return [...found];
+}
+
+const prunedPages=new WeakMap<readonly KnownPage[],{key:string;list:readonly KnownPage[]}>();
+/** The pages left once `removed` are gone (pages deleted with the page bar ×, not saved yet):
+ * links to them count as broken. Same list back for the same input, so results stay cached. */
+export function pagesExcept<T extends KnownPage>(pages:readonly T[],removed:ReadonlySet<string>):readonly T[]{
+ if(!removed.size)return pages;
+ const gone=new Set([...removed].map(name=>name.toLowerCase()));
+ const key=[...gone].sort().join('|');
+ const hit=prunedPages.get(pages);
+ if(hit&&hit.key===key)return hit.list as readonly T[];
+ const list=pages.filter(page=>!gone.has(page.apiName.toLowerCase()));
+ prunedPages.set(pages,{key,list});
+ return list;
 }
 
 const resultCache=new WeakMap<readonly Component[],{pages:readonly KnownPage[];links:BrokenLink[]}>();

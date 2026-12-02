@@ -43,6 +43,14 @@ test('browser formulas show company values, user limits and permissions',()=>{
  setAuthenticatedFormulaBindingContext(null);
 });
 
+test('@ThisTenant.User.StaffName shows the Staff Member signed in with SIGNIN (staff PIN)',()=>{
+ setAuthenticatedFormulaBindingContext({id:'u1',displayName:'Shop',email:'s@x.io',timeZone:'Europe/London',locale:'en-GB',
+  tenantId:'t1',tenantName:'Corner Shop',staffId:'sm1',staffName:'Priya'});
+ assert.equal(runFormulaText('=@ThisTenant.User.StaffName',{}).value,'Priya');
+ assert.equal(runFormulaText('=@ThisTenant.User.StaffId',{}).value,'sm1');
+ setAuthenticatedFormulaBindingContext(null);
+});
+
 test('Company Settings keys map onto the one Company object',()=>{
  assert.equal(PROFILE_TO_COMPANY_FIELD.get('tradingName'),'Name');
  assert.equal(PROFILE_TO_COMPANY_FIELD.get('vatNumber'),'VatNumber');

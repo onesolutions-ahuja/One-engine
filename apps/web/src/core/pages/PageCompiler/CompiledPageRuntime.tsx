@@ -847,9 +847,17 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      else if(effect.name==='CLOSESCREEN')await closeFormulaScreen(runtime.pageSessionKey);
      else if(effect.name==='LOCKSCREEN')await lockTillScreen();
      // SIGNIN(UserId, PinOrPassword, [Page]): staff sign-in on this device; reloads as that person,
-     // or opens Page of this app (a login start page would only reload itself).
-     else if(effect.name==='SIGNIN')await (await import('../../authentication/TillDevice/staffSignIn')).staffSignIn(first,second,
-      third&&currentAppId?appRoutePath({kind:'app-page',appId:currentAppId,pageApiName:third}):undefined);
+     // or opens Page of this app (a login start page would only reload itself). A Staff Member PIN
+     // with a Page to open (not this one) opens it in-app: no reload, no "Restoring session…".
+     else if(effect.name==='SIGNIN'){
+      const next=third&&currentAppId?appRoutePath({kind:'app-page',appId:currentAppId,pageApiName:third}):undefined;
+      const inApp=Boolean(next&&next!==window.location.pathname);
+      const result=await (await import('../../authentication/TillDevice/staffSignIn')).staffSignIn(first,second,next,inApp);
+      if(result==='staff'){
+       try{closeFormulaScreen(runtime.pageSessionKey);}catch{/* not inside a popup */}
+       await navigateTo('page',currentAppId+'/'+third);
+      }
+     }
      // PAIRDISPLAY(Page): pair a /display screen to show Page of this app.
      else if(effect.name==='PAIRDISPLAY')await showScreenPairing(runtime.request,currentAppId,first);
      // PAIRGUEST(App, RecordId): pair a tablet as that record's guest (shows App's guest page).

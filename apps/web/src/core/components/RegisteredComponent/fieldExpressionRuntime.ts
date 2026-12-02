@@ -53,6 +53,8 @@ function setAuthenticatedFormulaSession(context:FormulaBindingContext|null):void
     ?Object.freeze({user:Object.freeze({Id:user.Id,Name:user.Name,Email:user.Email,
         TimeZone:user.TimeZone,Locale:user.Locale,CurrencyIsoCode:user.CurrencyIsoCode,
         Manager:user.Manager??'',ManagerName:user.ManagerName??'',
+        // @ThisTenant.User.StaffId / StaffName: the Staff Member working on this device (SIGNIN with a staff PIN).
+        StaffId:user.StaffId??'',StaffName:user.StaffName??'',
         // Custom User fields (@ThisTenant.User.RefundLimit): numbers, text and Yes/No only.
         Fields:Object.freeze(scalars(user.Fields))}),
       organization:Object.freeze({Id:organization.Id,Name:organization.Name}),

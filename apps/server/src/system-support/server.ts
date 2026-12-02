@@ -3420,6 +3420,9 @@ export function createSystemServer(db:SqlPersistence) {
       res.status(400).json({error:err.message});
     // A formula on the page is wrong (e.g. an old SCREEN form): say so, never "SQL service unavailable".
     else if(/^SCREEN /.test(err.message))res.status(400).json({error:'A formula on this page needs fixing: '+err.message});
+    // App publish stopped for a reason the builder can fix (broken links, deleted pages, formula errors).
+    else if(/^(Fix the \d+ broken link|This version uses deleted pages|Not published: )/.test(err.message))
+      res.status(400).json({error:err.message});
     else if(/^(Administrator email must differ|Tenant developer email is required|Offline briefcase cannot|Flow service user must be|Logo file content does not match)/.test(err.message))
       res.status(400).json({error:err.message});
     else if(err.message==='Tenant login base domain is not configured')

@@ -10,6 +10,8 @@ import {execFile} from 'node:child_process';
 import {createConnection} from 'node:net';
 import {promisify} from 'node:util';
 import {readPageComponents,updatePageComponents,type PageComponent} from './mcp-page-components.js';
+import {assertMetadataPackageEditable} from './metadata-package-service.js';
+import {flowFormulaReferences} from '../system-files/flow-formula-runtime.js';
 const execute=promisify(execFile);
 export async function brokerOperation(request:{action:string;service:string;release?:string}):Promise<{output:string}>{
  const socketPath=process.env.METADRIVE_MCP_BROKER_SOCKET;
@@ -64,6 +66,11 @@ const schemas={
    position:z.object({x:z.number().optional(),y:z.number().optional(),width:z.number().positive().optional(),height:z.number().positive().optional()}).strict().optional(),
    visible:z.boolean().optional(),label:z.string().max(200).optional(),remove:z.boolean().optional()}).strict()).max(100).default([]),
   add:z.array(values).max(50).optional(),publish:z.boolean().default(false)}).strict(),
+ // Metadata (Object Manager): a field object is the same shape the Object Manager sends
+ // ({apiName, dataType, label, relatedObject, picklistValues, length, required, unique, formula...}).
+ create_object:z.object({object:identifier,label:z.string().min(1).max(200),fields:z.array(values).max(100).default([])}).strict(),
+ create_field:z.object({object:identifier,field:values}).strict(),
+ update_field:z.object({object:identifier,field:identifier,changes:values}).strict(),
  server_operation:z.object({action:z.enum(['status','logs','restart','activate_release','mail_diagnostic']),service:z.enum(['api','worker']).default('api'),release:z.string().regex(/^[a-f0-9]{40}$/).optional()}).strict()
 };
 const descriptions:Record<keyof typeof schemas,string>={
@@ -83,11 +90,14 @@ const descriptions:Record<keyof typeof schemas,string>={
  publish_page_draft:'Publish the named Page Builder draft only if its revision still matches. Requires Page manage permission.',
  get_page_components:'Compact Page Builder read: without components or search it lists every component (id, navigator name, type, parent, position); with them it returns only the matching components and their properties. Defaults to the page\'s main device layout, published view.',
  update_page_components:'Change named components on a Page Builder page without sending the whole layout: set or unset properties (dot paths such as actionFlows.click.formula), move, show or hide, rename, remove or add components. Edits Desktop (which holds formulas and data) and every device layout the page uses, re-basing inheriting layouts; each save is a versioned draft, publish=true publishes them with the revision check.',
+ create_object:'Object Manager: create a new Object (API name, label) with optional fields. Needs the right to create Objects. New fields are readable only by roles that are given them (FieldAccess).',
+ create_field:'Object Manager: add one field to an Object. field = {apiName, dataType (text, number, currency, percent, boolean, date, datetime, picklist, multipicklist, reference, formula, rollup, autonumber, email, phone, url, textarea...), label, relatedObject (reference), picklistValues (picklist), length, required, unique, formula: {expression, returnType}}.',
+ update_field:'Object Manager: change a field (label, picklist values, required, help text...) the same way the Object Manager does; changes = the field properties to change.',
  server_operation:'Platform administrators: inspect service status or logs, restart API/worker, or activate an already built immutable API release. Requires the installed operations helper. Does not build or fetch code.'
 };
 // JSON schemas are derived from the same Zod validators used for execution.
 import {zodToJsonSchema} from 'zod-to-json-schema';
-export const mcpTools=Object.entries(schemas).map(([name,schema])=>({name,description:descriptions[name as keyof typeof schemas],inputSchema:zodToJsonSchema(schema,{$refStrategy:'none'}),annotations:{readOnlyHint:['list_records','get_record','list_objects','describe_object','get_page_layout','get_page_components','get_flow_definition'].includes(name),destructiveHint:!['list_records','get_record','list_objects','describe_object','get_page_layout','get_page_components','get_flow_definition','create_record','create_page','save_page_draft','create_flow_draft'].includes(name),openWorldHint:name==='run_flow'}}));
+export const mcpTools=Object.entries(schemas).map(([name,schema])=>({name,description:descriptions[name as keyof typeof schemas],inputSchema:zodToJsonSchema(schema,{$refStrategy:'none'}),annotations:{readOnlyHint:['list_records','get_record','list_objects','describe_object','get_page_layout','get_page_components','get_flow_definition'].includes(name),destructiveHint:!['list_records','get_record','list_objects','describe_object','get_page_layout','get_page_components','get_flow_definition','create_record','create_page','save_page_draft','create_flow_draft','create_object','create_field'].includes(name),openWorldHint:name==='run_flow'}}));
 /** Scope choices are permission alternatives, not implicit RBAC grants.
  * All tools still run under the caller's tenant, user and OneEngine rules. */
 export function mcpToolScopes(name:string):readonly string[]{
@@ -98,6 +108,7 @@ export function mcpToolScopes(name:string):readonly string[]{
  if(name==='get_flow_definition')return ['metadata:read','flows:read'];
  if(name==='create_page'||name==='save_page_draft'||name==='publish_page_draft'||name==='update_page_components')return ['metadata:write','pages:manage'];
  if(name==='create_flow_draft')return ['metadata:write','flows:manage'];
+ if(name==='create_object'||name==='create_field'||name==='update_field')return ['metadata:write'];
  if(name==='run_flow')return ['flows:execute'];
  if(name==='server_operation')return ['operations:manage','operations:read'];
  throw Error('Unknown MCP tool');
@@ -114,6 +125,27 @@ export function mcpToolAllowed(name:string,scopes:ReadonlySet<string>,input?:unk
  return true;
 }
 
+/** A formula field may only name fields its creator can read (same rule as the Object Manager). */
+async function authorizeFieldFormula(rbac:RbacEngine,tenant:string,user:string,field:Record<string,unknown>){
+ const formula=field.formula as {expression?:unknown}|undefined;
+ const expression=formula&&typeof formula==='object'&&typeof formula.expression==='string'?formula.expression
+  :typeof field.formulaExpression==='string'?field.formulaExpression:'';
+ if(!expression)return;
+ for(const reference of flowFormulaReferences(expression)){
+  const match=/^([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)$/.exec(reference);
+  if(!match)throw Error('Formula references must use Object.Field names');
+  await rbac.require(tenant,user,match[1],'read');
+  await rbac.require(tenant,user,match[1]+'.'+match[2],'read');
+ }
+}
+/** The Object as describe_object shows it, after a metadata change. */
+async function describeCreated(s:McpServices,tenant:string,user:string,object:string){
+ const definition=await s.definitions.get(tenant,object);
+ const fields=[];
+ for(const field of definition.fields)if(await s.rbac.allowed(tenant,user,object+'.'+field.apiName,'read'))
+  fields.push({apiName:field.apiName,label:field.label,dataType:field.dataType,required:field.required});
+ return {apiName:definition.apiName,label:definition.label,fields};
+}
 export async function callMcpTool(s:McpServices,a:McpActor,name:string,input:unknown){
  const t=a.tenant_id,u=a.user_id;
  if(name==='list_records'){const p=schemas.list_records.parse(input);return s.records.list(t,u,p.object,p.limit,p.offset,{search:p.search});}
@@ -181,6 +213,35 @@ export async function callMcpTool(s:McpServices,a:McpActor,name:string,input:unk
   const p=schemas.publish_page_draft.parse(input);
   await s.rbac.require(t,u,'PageDefinition','manage');
   return s.pages.publishLayoutChecked(t,p.page,p.variant,p.expectedRevision,u);
+ }
+ if(name==='create_object'){
+  const p=schemas.create_object.parse(input);
+  await s.rbac.require(t,u,'ObjectDefinition','create');
+  for(const field of p.fields)await authorizeFieldFormula(s.rbac,t,u,field);
+  await s.definitions.create(t,p.object,p.label,p.fields);
+  return describeCreated(s,t,u,p.object);
+ }
+ if(name==='create_field'){
+  const p=schemas.create_field.parse(input);
+  await assertMetadataPackageEditable(s.db,t,'object',p.object);
+  await s.rbac.require(t,u,'FieldDefinition','create');
+  const field=p.field;
+  if(typeof field.apiName!=='string'||typeof field.dataType!=='string')throw Error('field needs apiName and dataType');
+  const related=field.relatedObject??(field.relationship as {targetObject?:unknown}|undefined)?.targetObject;
+  if(related!==undefined&&typeof related!=='string')throw Error('relatedObject must be an Object API name');
+  await authorizeFieldFormula(s.rbac,t,u,field);
+  await s.definitions.addField(t,p.object,field.apiName,field.dataType,related as string|undefined,
+   typeof field.label==='string'?field.label:undefined,field);
+  return describeCreated(s,t,u,p.object);
+ }
+ if(name==='update_field'){
+  const p=schemas.update_field.parse(input);
+  await assertMetadataPackageEditable(s.db,t,'object',p.object);
+  await s.rbac.require(t,u,'FieldDefinition','manage');
+  await s.rbac.require(t,u,p.object,'edit');
+  await authorizeFieldFormula(s.rbac,t,u,p.changes);
+  await s.definitions.updateField(t,p.object,p.field,p.changes,u);
+  return describeCreated(s,t,u,p.object);
  }
  if(name==='server_operation'){
   const p=schemas.server_operation.parse(input);

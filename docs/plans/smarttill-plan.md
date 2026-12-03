@@ -239,15 +239,17 @@ Receipt printer ✅ · Drawer ✅ · Scanner ✅ · Card reader ✅ · Customer 
 
 # Build plan: 3 phases
 
-## Phase 1: Code (one PR)
-| # | What | Why |
+## Phase 1: Code (one PR): done in this PR
+| # | What | How |
 |---|---|---|
-| 1 | **Permissions push + local cache.** The server sends "permissions changed" on the live stream; the app reloads its permissions at once. The 5-minute refresh stays as a backup. | Restrictions take effect at once |
-| 2 | **Field access on every component.** Read only = looks normal, can't type. No read = `••••` + lock, never hidden. The server marks hidden fields (not blank), so a list shows `••••`, never £0.00. Images: normal empty look. Whole object hidden = "No access". Buttons: lock + manager PIN. | Agreed design |
-| 3 | **Role access as records.** Two new system objects: `ObjectAccess` (role, object, read/create/edit/delete) and `FieldAccess` (role, object.field, read/edit). Any app's page can read them and toggle with UPDATERECORD. Only "Manage Users" may change them. | Roles tab toggle grid |
-| 4 | **MCP can build metadata:** create objects, fields, picklist values and custom permissions; edit roll-up and formula fields. | Phase 2 is done via MCP. Today those are read-only. |
-| 5 | **`RANDBETWEEN(min, max)`** formula (server side) | Gift card PIN and random codes |
-| 6 | **Unique field option** (if missing) | Gift card code must never repeat |
+| 1 | **Permissions push + cache** | A database trigger on the role tables announces "permissions" on the live stream. Open pages reload this user's permissions (GET /auth/me) and, only if they changed for this user, read their rows again. Backup check every 5 minutes. Kept in memory: the server checks every save. |
+| 2 | **Field access look** | Display formulas that read a field the user may not read show `••••` (never blank or £0.00). Pictures show the normal "no image". Field-linked boxes (text, text area, toggle, selector, lookup): read only = normal look, no taps, small lock; no read = `••••` + lock in the same place. Pages must be **republished** once so their code carries the row Object. |
+| 3 | **Role access as records** | New setup Objects `ObjectAccess` (role, Object, Read/Create/Edit/Delete) and `FieldAccess` (role, Object, Field, Read/Edit). Shows what the role really gives (wildcards and denies included). `UPDATERECORD(ObjectAccess, id, Read, TRUE)` toggles; only Manage Users; nobody gives a right they don't have; reserved roles protected. `CREATERECORD(CustomPermission, Name, "Till_PriceOverride")` adds a till permission (Security manage). |
+| 4 | **MCP metadata tools** | `create_object`, `create_field`, `update_field` (same rules as the Object Manager). Phase 2 uses them. |
+| 5 | **`RANDBETWEEN(low, high)`** | Secure random whole number (gift card PIN). |
+| 6 | Unique field option | Already exists (`GiftCard.Code` is unique). Nothing to do. |
+
+Not in this PR: buttons that need a permission keep using Disabled / Visible formulas with `@ThisTenant.Permission.X` and `VERIFYPIN` for a manager override.
 
 ## Phase 2: Fields and objects (via MCP, after the PR)
 Rule: generic, so any app can use it. No till-only objects.
@@ -272,7 +274,6 @@ Rule: generic, so any app can use it. No till-only objects.
 | cash_count__c | Till (lookup), StaffMember (till__c text kept until moved) |
 | Cart, Order | StaffMember, Location (Order) |
 | GiftCard | Pin, Location, StaffMember, Batch (bulk), Promo (free card), RecipientName, RecipientEmail, Status + "Pending" |
-| Customer | Balance (ledger roll-up, like GiftCard) → **replaces typed AccountBalance** |
 | Product | ReturnedQty roll-up (SRN lines with "back to stock" ticked); SoldQty counts INV only. Stock = Opening + Purchased − Sold + Returned + Adjusted. |
 | Company | MiscButton1-8, CartRowDiscount1-4, CartDiscount1-4, ItemDiscountLimitOn/%, CartDiscountLimitOn/%, GiftCardMaxBalance, RefundWithoutReceipt |
 
@@ -283,7 +284,7 @@ One list on the existing `Choice` object (ChoiceGroup = Refund, Discount, Pay ou
 Till_PriceOverride, Till_RefundNoReceipt, Till_PayInOut, Till_VoidSale, Till_XReport, Till_Reports, GiftCard_Issue, GiftCard_Bulk, Stock_Count, Stock_Transfer, Store_Manage, Role_Manage
 
 ### Clean up (after the pages stop using them)
-SoldByWeight (keep SellByWeight), EatOutTaxRate (keep EatOutVatRate), Cart DiscountPercent (keep discount__c), Customer.AccountBalance, StaffMember.Role
+SoldByWeight (keep SellByWeight), EatOutTaxRate (keep EatOutVatRate), Cart DiscountPercent (keep discount__c), StaffMember.Role. (Customer.AccountBalance stays: decided earlier, the duplicate ledger balance was retired.)
 
 ## Phase 3: Pages and formulas (via MCP)
 Rule: no new pages. Lists go in main-page tabs, forms in the small or medium popup, Yes/No in confirm.

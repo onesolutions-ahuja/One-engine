@@ -65,10 +65,10 @@ export async function applySmartTextKeypad(client:Query){
   ON CONFLICT(component_api,property_key) DO NOTHING`);
 }
 
-/** Input box "Field" + "Required". Field links the box to an Object field (Customer.Email):
+/** Input boxes "Field" + "Required" (Required is enforced on text boxes). Field links the box to an Object field (Customer.Email):
  * the Object Manager's Required always applies and cannot be switched off here, and the
- * user's field access decides hidden / locked. "Required" can only make a box stricter. */
-export const FIELD_RULE_COMPONENTS=['smart_text'] as const;
+ * user's field access decides locked (read only) or •••• (no read). "Required" can only make a box stricter. */
+export const FIELD_RULE_COMPONENTS=['smart_text','smart_textbox','smart_toggle','smart_selector','smart_lookup'] as const;
 export async function applySmartInputFieldRules(client:Query){
  for(const [key,label,kind,def,row,order,width] of [
   ['boundField','Field','choice','""',4,1,190],
@@ -86,7 +86,7 @@ export async function applySmartInputFieldRules(client:Query){
    INSERT INTO md_builder_ribbon_component_rules(component_api,property_key,enabled,default_value_override)
    SELECT c.component_api,$1,true,NULL FROM md_builder_ribbon_components c
    WHERE c.component_api=ANY($2::text[])
-   ON CONFLICT(component_api,property_key) DO NOTHING`,[key,[...FIELD_RULE_COMPONENTS]]);
+   ON CONFLICT(component_api,property_key) DO NOTHING`,[key,key==='mandatory'?['smart_text']:[...FIELD_RULE_COMPONENTS]]);
  }
 }
 

@@ -29,7 +29,7 @@ const ribbonFunctions=new Set([
   'COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS','VERIFYPIN','CONNECTED','SUBSTITUTE'
 ]);
 const numberFunctions=new Set([
-  'ABS','INT','FLOOR','CEILING','MOD','VALUE','LEN','COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS','SUM',
+  'ABS','INT','FLOOR','CEILING','MOD','RANDBETWEEN','VALUE','LEN','COUNTIFS','SUMIFS','AVERAGEIFS','MINIFS','MAXIFS','SUM',
   'ROUND','ROUNDUP','ROUNDDOWN','MIN','MAX','DAY','MONTH','YEAR',
   'HOUR','MINUTE','SECOND','WEEKDAY','DISTANCE'
 ]);
@@ -46,7 +46,7 @@ const explicitParameters=new Map<string,FormulaValueKind[]>([
   ['FORMAT',['Any','Text']],['LEN',['Text']],['CHAR',['Number']],['LEFT',['Text','Number']],['RIGHT',['Text','Number']],
   ['FIND',['Text','Text','Number']],['MID',['Text','Number','Number']],['TRIM',['Text']],
   ['LPAD',['Text','Number','Text']],['RPAD',['Text','Number','Text']],
-  ['ABS',['Number']],['INT',['Number']],['FLOOR',['Number']],['CEILING',['Number']],['MOD',['Number','Number']],
+  ['ABS',['Number']],['INT',['Number']],['FLOOR',['Number']],['CEILING',['Number']],['MOD',['Number','Number']],['RANDBETWEEN',['Number','Number']],
   ['SUBSTITUTE',['Text','Text','Text']],
   
   ['CONTAINS',['Text','Text']],['BEGINS',['Text','Text']],['ISPICKVAL',['Picklist','Text']],
@@ -85,6 +85,8 @@ const inputs:DefinitionInput[]=[
   ['CONCAT',1,20,['ribbon_binding']],['CONCATENATE',1,20,['ribbon_binding']],
   ['ABS',1,1,['ribbon_binding']],['INT',1,1,['ribbon_binding']],['FLOOR',1,1,['ribbon_binding']],
   ['CEILING',1,1,['ribbon_binding']],['MOD',2,2,['ribbon_binding']],
+  // Page formulas and actions: a random whole number (gift card PIN, codes).
+  ['RANDBETWEEN',2,2,['ribbon_binding']],
   ['CONTAINS',2,2],['BEGINS',2,2],['ISPICKVAL',2,2],['INCLUDES',2,2],
 
   ['ROUND',1,2],['ROUNDUP',1,2],['ROUNDDOWN',1,2],

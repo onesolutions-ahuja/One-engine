@@ -96,6 +96,8 @@ const initialsOf=name=>String(name??"").trim().split(/\s+/).filter(Boolean).slic
 function SmartPicture({src,alt,loadAsset,style,initials=false}){
  // A copy as wide as the picture's box is drawn (not the full-size upload).
  const [ref,width]=useTenantImageWidth();
+ // A picture field this user may not read (••••) draws the normal "no image" look.
+ if(src==="••••")src="";
  const source=useTenantImageSource(src,loadAsset,width);
  const [failed,setFailed]=React.useState(false);
  React.useEffect(()=>setFailed(false),[src]);
@@ -1004,8 +1006,25 @@ function SmartReactiveInput({value,onValueChange,rows=1,type="text",uploadImage=
 }
 // Field rules (Property "Field" + "Required"): the Object Manager's Required always applies,
 // the box's own Required can only add to it; field access hides or locks the box.
+// Boxes that can be linked to an Object field (Property "Field"): the user's field access
+// decides how they look. Edit allowed: normal. Read only: looks normal but cannot be changed
+// (not greyed). No read: stays in its place showing •••• with a lock (never hidden, so a custom
+// layout keeps its shape). Same list as FIELD_RULE_COMPONENTS on the server.
+const FIELD_RULE_COMPONENTS=new Set(["smart_text","smart_textbox","smart_toggle","smart_selector","smart_lookup"]);
+/** Permissions reloaded (roles changed): field boxes read their access again. */
+function usePermissionVersion(){
+ const [version,setVersion]=React.useState(0);
+ React.useEffect(()=>{
+  if(typeof window==="undefined")return;
+  const changed=()=>setVersion(value=>value+1);
+  window.addEventListener("une:permissions-changed",changed);
+  return ()=>window.removeEventListener("une:permissions-changed",changed);
+ },[]);
+ return version;
+}
 function useFieldRule(p,name){
- const bound=name==="smart_text"&&!p.builderPreview&&typeof p.boundField==="string"?p.boundField:"";
+ const bound=FIELD_RULE_COMPONENTS.has(name)&&!p.builderPreview&&typeof p.boundField==="string"?p.boundField:"";
+ const permissionVersion=usePermissionVersion();
  const [objectApi="",fieldApi=""]=bound.split(".");
  const [access,setAccess]=React.useState(null);
  const [missing,setMissing]=React.useState(false);
@@ -1018,7 +1037,7 @@ function useFieldRule(p,name){
   let live=true;
   p.fieldAccess(objectApi).then(fields=>{if(live)setAccess(fields?.[fieldApi]??null);}).catch(()=>{});
   return ()=>{live=false;};
- },[objectApi,fieldApi,p.fieldAccess]);
+ },[objectApi,fieldApi,p.fieldAccess,permissionVersion]);
  const hidden=Boolean(access)&&!access.read;
  const locked=Boolean(access)&&!hidden&&!(p.editingRecord?access.edit:access.create);
  const required=name==="smart_text"&&!p.builderPreview&&!hidden&&!locked&&(p.mandatory===true||Boolean(access?.required));
@@ -1033,12 +1052,15 @@ function useFieldRule(p,name){
  const seen=value=>{if(seenRef.current!==value){seenRef.current=value;valueRef.current=value;}};
  const typed=value=>{valueRef.current=value;if(missing&&String(value??"").trim())setMissing(false);};
  const wrap=field=>{
-  if(!required&&!locked&&!bound)return field;
-  return <div ref={boxRef} className={"smart-field-rule"+(missing?" is-missing":"")+(locked?" is-locked":"")}
+  if(!required&&!locked&&!hidden&&!bound)return field;
+  const blocked=locked||hidden;
+  return <div ref={boxRef} className={"smart-field-rule"+(missing?" is-missing":"")+(blocked?" is-locked":"")}
+   title={hidden?"You don't have access to "+label:locked?"You don't have permission to edit "+label:undefined}
    style={{position:"relative",width:"100%",height:"100%"}}>
-   {field}
+   {/* Read only / no read: the box keeps its normal look, taps do nothing. */}
+   <div style={{width:"100%",height:"100%",pointerEvents:blocked?"none":undefined}} aria-disabled={blocked||undefined}>{field}</div>
    {required?<span className="smart-required-mark" aria-hidden="true">*</span>:null}
-   {locked?<span className="smart-locked-mark" aria-hidden="true">🔒</span>:null}
+   {blocked?<span className="smart-locked-mark" aria-hidden="true">🔒</span>:null}
   </div>;
  };
  return {hidden,locked,required,missing,label,boxRef,seen,typed,wrap};
@@ -1058,6 +1080,7 @@ export default function SmartRuntime(p){
   catch(error){
    // A total still loading: blank for display; Show when / Disable when see `loading`.
    if(error&&error.notHeld===true)return {value:"",loading:true};
+   if(error&&error.hidden===true)return {value:"••••",hidden:true};
    return {value:"",error:error instanceof Error?error.message:"Formula failed"};
   }
  }:undefined;
@@ -1070,6 +1093,7 @@ export default function SmartRuntime(p){
    return run?{value:run(record||{},rows)}:undefined;
   }catch(error){
    if(error&&error.notHeld===true)return {value:"",loading:true};
+   if(error&&error.hidden===true)return {value:"••••",hidden:true};
    return {value:"",error:error instanceof Error?error.message:"Formula failed"};
   }
  };
@@ -1283,7 +1307,7 @@ export default function SmartRuntime(p){
      borderStyle:"solid",borderWidth:p.borderWidth===undefined||p.borderWidth===null||p.borderWidth===""
        ?(p.borderColor||(p.builderPreview&&contentResult.error)?1:0):number(p.borderWidth,0,0,24),
      borderColor:contentResult.error&&p.builderPreview?formulaDisplayErrorColor:p.borderColor||"transparent"}}>{text(contentValue)||(name==="smart_label"&&p.builderPreview?"Label":"")}</div>
-   :fieldRule.hidden?null:(fieldRule.seen(inputContentValue),fieldRule.wrap(<SmartReactiveInput value={inputContentValue} readOnly={fieldRule.locked||undefined} aria-required={fieldRule.required||undefined} aria-invalid={fieldRule.missing||undefined}
+   :(fieldRule.seen(fieldRule.hidden?"":inputContentValue),fieldRule.wrap(<SmartReactiveInput value={fieldRule.hidden?"••••":inputContentValue} readOnly={fieldRule.locked||fieldRule.hidden||undefined} aria-required={fieldRule.required||undefined} aria-invalid={fieldRule.missing||undefined}
   title={inputResult.error?"Formula error: "+inputResult.error:fieldRule.locked?"You don't have permission to edit "+fieldRule.label:fieldRule.missing?fieldRule.label+" is required":undefined} data-md-bind={p.builderPreview?inputKey:undefined} data-md-bind-titles={p.builderPreview?"Input value":undefined} className="smart-input-box" type={p.maskInput===true&&inputRows<=1?"password":"text"}
   autoComplete={masked(p)?"off":undefined} spellCheck={masked(p)?false:undefined} type={masked(p)?"password":undefined}
   aria-label={label||text(p.placeholder||"Input")}
@@ -1485,6 +1509,14 @@ export default function SmartRuntime(p){
     border:p.borderColor?"1px solid "+p.borderColor:0,
     borderRadius:number(p.radius,12),...shadowStyle,...smartShapeAppearance(p.shapeId,number(p.radius,12))
  }}>{p.children||(p.builderPreview?<span className="smart-editor-container-placeholder">Drop components here</span>:null)}</div>;
+ // Toggle, selector, lookup, text area linked to a field: read only keeps the look but takes no
+ // taps; no read shows •••• in the same place (a custom layout never gets a hole).
+ if(name!=="smart_text"&&FIELD_RULE_COMPONENTS.has(name)&&(fieldRule.hidden||fieldRule.locked)){
+  content=fieldRule.wrap(fieldRule.hidden?<div className="smart-field-masked" role="img" aria-label={"No access to "+fieldRule.label}
+   style={{width:"100%",height:"100%",display:"flex",alignItems:"center",boxSizing:"border-box",padding:"0 12px",
+    borderRadius:number(p.radius,12),background:p.backgroundColor||(ios?"#f2f2f7":"#fff"),
+    color:p.labelColor||"#1d1d1f",fontSize:number(p.textSize,16),letterSpacing:2}}>••••</div>:content);
+ }
  // Show when (Data): a formula such as COUNTIFS(Cart, ..., PaymentStatus, "Card") > 0.
  // Blank always shows; FALSE, 0 or blank text hides at runtime. The builder always shows it.
  // Page code may already have run it (a total such as COUNTIFS): then it arrives as TRUE/FALSE/0.

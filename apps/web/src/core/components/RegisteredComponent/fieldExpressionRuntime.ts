@@ -2,6 +2,7 @@ import {hasPageValue,withoutPageValues} from '../../../../../server/src/expressi
 import {tokenize} from '../../../../../server/src/expression-engine/FormulaTokenizer.js';
 import {isSelectedSqlFormula} from '../../../component-libraries/shared/formulaKinds.js';
 import {looksLikeFormula,runFormulaText} from '../../pages/PageCompiler/formulaText';
+import {isHiddenValue,MASKED_VALUE} from '../../pages/PageCompiler/hiddenFields';
 
 /** A formula given at run time is converted by the page converter (formulaText.ts); this error
  * is what a component shows when it cannot be converted or run. */
@@ -18,6 +19,8 @@ export type FormulaBindingContext={
   connections?:{systemAvailable:readonly string[];systemConnected:readonly string[];customConnected:readonly string[]}|null;
   recordType?:Record<string,unknown>;permissions?:Readonly<Record<string,boolean>>;
   customPermissions?:Readonly<{names:Readonly<Record<string,boolean>>;others:boolean}>|null;
+  /** Object.Field names the user may not read (display shows •••• for them). */
+  hiddenFields?:Readonly<Record<string,true>>;
   rootObjectApiName?:string;
   /** The page's converter for a formula given at run time (page code `$`: totals come from the server). */
   compile?:(text:unknown)=>((row:Record<string,unknown>)=>unknown)|null;
@@ -60,6 +63,7 @@ function setAuthenticatedFormulaSession(context:FormulaBindingContext|null):void
       organization:Object.freeze({Id:organization.Id,Name:organization.Name}),
       // @ThisTenant.Permission.<Name>: TRUE/FALSE per name, `others` for names no rule mentions.
       customPermissions:context?.customPermissions??null,
+      hiddenFields:context?.hiddenFields??Object.freeze(Object.create(null)),
       connections:connections?Object.freeze({systemAvailable:names(connections.systemAvailable),
         systemConnected:names(connections.systemConnected),customConnected:names(connections.customConnected)}):null}):null;
 }
@@ -97,9 +101,19 @@ export function setAuthenticatedFormulaBindingContext(user:unknown):void {
     }),
     organization:Object.freeze({Id:session.tenantId,Name:session.tenantName}),
     connections:sessionConnections(session.connections),
-    customPermissions:sessionPermissions(session.customPermissions)
+    customPermissions:sessionPermissions(session.customPermissions),
+    hiddenFields:sessionHiddenFields(session.fieldAccess)
   });
   setAuthenticatedFormulaSession(authenticatedFormulaBindingContext);
+}
+/** Fields the session says this user may not read ({"Product.Cost":{read:false}}). */
+function sessionHiddenFields(value:unknown):Readonly<Record<string,true>>{
+  const hidden:Record<string,true>=Object.create(null);
+  if(value&&typeof value==='object'&&!Array.isArray(value))
+    for(const [key,access] of Object.entries(value))
+      if(/^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$/.test(key)&&access&&typeof access==='object'
+        &&(access as {read?:unknown}).read===false)hidden[key]=true;
+  return Object.freeze(hidden);
 }
 /** Connector names from the session for CONNECTED(); names only, never secrets. */
 function sessionConnections(value:unknown):FormulaBindingContext['connections']{
@@ -147,6 +161,7 @@ export function resolveFieldText(
     try{return {value:page(source)};}
     catch(error){
       if(error&&typeof error==='object'&&(error as {notHeld?:unknown}).notHeld===true)return {value:''};
+      if(isHiddenValue(error))return {value:MASKED_VALUE};
       return {value:'',error:error instanceof Error?error.message:'Formula failed'};
     }
   })():runFormulaText(expression,source,{pageState:context?.pageState,sessionId:context?.sessionId,

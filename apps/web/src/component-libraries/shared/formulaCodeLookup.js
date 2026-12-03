@@ -56,6 +56,8 @@ export function runComponentFormula(p,text,row){
   return {value:run(row||{})};
  }catch(error){
   if(error&&error.notHeld===true)return {value:''};
+  // A field this user may not read: shown as •••• (never blank or 0 that looks real).
+  if(error&&error.hidden===true)return {value:'••••',hidden:true};
   return {value:'',error:error instanceof Error?error.message:'Formula failed'};
  }
 }

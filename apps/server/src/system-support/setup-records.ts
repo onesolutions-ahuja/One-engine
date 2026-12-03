@@ -1,4 +1,5 @@
 import {holdsReservedPermissionSet} from '../system-files/platform-tenant-service.js';
+import {assertMetadataPackageEditable} from './metadata-package-service.js';
 import {compileRecordFilters} from '../object-engine/QueryBuilder.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
@@ -11,6 +12,14 @@ const recordId=(key:string)=>`overlay(overlay(md5(${key}) placing '8' from 13 fo
 const customId=recordId("tenant_id::text||':permission:'||name");
 const assignmentId=recordId("tenant_id::text||':assignment:'||user_id::text||permission_set_id::text");
 const grantId=recordId("tenant_id::text||':grant:'||permission_set_id::text||resource");
+const objectAccessId=recordId("s.tenant_id::text||':object-access:'||s.id::text||':'||o.api_name");
+const fieldAccessId=recordId("s.tenant_id::text||':field-access:'||s.id::text||':'||f.object_api||'.'||f.api_name");
+/** A role's right on a resource, as the evaluator decides it for that role alone: an allow
+ * (exact or *) and no deny. The toggle grid shows what the role really gives. */
+const right=(resource:string,action:string)=>`(EXISTS(SELECT 1 FROM md_permission_rules r WHERE r.tenant_id=s.tenant_id
+  AND r.permission_set_id=s.id AND r.resource IN(${resource},'*') AND r.action IN('${action}','*') AND r.effect='allow')
+ AND NOT EXISTS(SELECT 1 FROM md_permission_rules r WHERE r.tenant_id=s.tenant_id
+  AND r.permission_set_id=s.id AND r.resource IN(${resource},'*') AND r.action IN('${action}','*') AND r.effect='deny'))`;
 const names=`SELECT name FROM md_custom_permission_definitions WHERE tenant_id=$1
  UNION SELECT substr(resource,18) FROM md_permission_rules WHERE tenant_id=$1 AND resource LIKE 'CustomPermission:%'`;
 const sources={
@@ -22,14 +31,38 @@ const sources={
   FROM md_permission_assignments WHERE tenant_id=$1`,
  PermissionSetCustomPermission:`SELECT ${grantId} AS "Id",permission_set_id AS "PermissionSet",${customId} AS "CustomPermission"
   FROM (SELECT *,substr(resource,18) AS name FROM md_permission_rules WHERE tenant_id=$1 AND resource LIKE 'CustomPermission:%'
-  AND action='read' AND effect='allow') r`
+  AND action='read' AND effect='allow') r`,
+ // One row per role and Object: Read / Create / Edit / Delete (toggle grids in any app).
+ ObjectAccess:`SELECT ${objectAccessId} AS "Id",s.id AS "PermissionSet",o.api_name AS "Object",
+  ${right('o.api_name','read')} AS "Read",${right('o.api_name','create')} AS "Create",
+  ${right('o.api_name','edit')} AS "Edit",${right('o.api_name','delete')} AS "Delete"
+  FROM md_permission_sets s JOIN md_object_definitions o ON o.tenant_id=s.tenant_id AND o.deleted_at IS NULL
+  WHERE s.tenant_id=$1`,
+ // One row per role and field: Read / Edit.
+ FieldAccess:`SELECT ${fieldAccessId} AS "Id",s.id AS "PermissionSet",f.object_api AS "Object",f.api_name AS "Field",
+  ${right("f.object_api||'.'||f.api_name",'read')} AS "Read",${right("f.object_api||'.'||f.api_name",'edit')} AS "Edit"
+  FROM md_permission_sets s JOIN md_field_definitions f ON f.tenant_id=s.tenant_id AND f.deleted_at IS NULL
+  WHERE s.tenant_id=$1`
+};
+/** Each setup Object's fields and kinds (filters compare with the right type). */
+const shapes:Record<string,Record<string,'text'|'reference'|'boolean'>>={
+ PermissionSet:{Id:'text',Name:'text',Label:'text',Description:'text'},
+ CustomPermission:{Id:'text',Name:'text',Label:'text'},
+ UserPermissionSet:{Id:'text',User:'reference',PermissionSet:'reference'},
+ PermissionSetCustomPermission:{Id:'text',PermissionSet:'reference',CustomPermission:'reference'},
+ ObjectAccess:{Id:'text',PermissionSet:'reference',Object:'text',Read:'boolean',Create:'boolean',Edit:'boolean',Delete:'boolean'},
+ FieldAccess:{Id:'text',PermissionSet:'reference',Object:'text',Field:'text',Read:'boolean',Edit:'boolean'}
+};
+/** The rights each access Object toggles, and the rule action each one writes. */
+const ACCESS_RIGHTS:Record<'ObjectAccess'|'FieldAccess',Record<string,string>>={
+ ObjectAccess:{Read:'read',Create:'create',Edit:'edit',Delete:'delete'},
+ FieldAccess:{Read:'read',Edit:'edit'}
 };
 type ObjectName=keyof typeof sources;
 export const setupObject=(name:string):name is ObjectName=>Object.hasOwn(sources,name);
 export async function setupRecords(db:Pick<SqlPersistence,'query'>,rbac:RbacEngine,tenant:string,user:string,name:ObjectName,limit:number,offset:number,options:RecordListOptions={},id?:string){
  await rbac.require(tenant,user,name,'read');
- const fields=name==='PermissionSet'?['Id','Name','Label','Description']:name==='CustomPermission'?['Id','Name','Label']:
-  name==='UserPermissionSet'?['Id','User','PermissionSet']:['Id','PermissionSet','CustomPermission'];
+ const fields=Object.keys(shapes[name]);
  const allowed=await rbac.allowedMany(tenant,user,fields.map(f=>({resource:name+'.'+f,action:'read'})));
  const readable=fields.filter((f,i)=>f==='Id'||allowed[i]);
  const column=(key:string)=>{if(!readable.includes(key))throw Error('Invalid setup record field');return '"'+key+'"';};
@@ -40,7 +73,7 @@ export async function setupRecords(db:Pick<SqlPersistence,'query'>,rbac:RbacEngi
  if(options.filterField)conditions.push(column(options.filterField)+'::text='+param(options.filterValue));
  if(options.search){const search=param('%'+options.search+'%');conditions.push('('+readable.map(f=>column(f)+'::text ILIKE '+search).join(' OR ')+')');}
  if(options.filters?.length){
-  const metadata=new Map(readable.map(f=>[f,{api_name:f,data_type:['User','PermissionSet','CustomPermission'].includes(f)?'reference':'text',
+  const metadata=new Map(readable.map(f=>[f,{api_name:f,data_type:shapes[name][f],
    nativeValue:'r.'+column(f),nativeText:'r.'+column(f)+'::text'}]));
   const built=compileRecordFilters(options.filters,options.filterLogic,metadata,args.length+1);
   conditions.push(built.predicate.replace(/\br\.id\b/g,'r."Id"'));args.push(...built.parameters);
@@ -64,6 +97,7 @@ export async function setupRecords(db:Pick<SqlPersistence,'query'>,rbac:RbacEngi
  return {nextCursor,records:rows.map(({total,...row})=>row),total:Number(rows[0]?.total??0)};
 }
 export async function changeSetupRecord(db:SqlPersistence,rbac:RbacEngine,tenant:string,user:string,name:ObjectName,values:Record<string,unknown>|null,id?:string){
+ if(name==='CustomPermission'&&values)return createCustomPermission(db,rbac,tenant,user,values);
  if(name!=='UserPermissionSet'&&name!=='PermissionSetCustomPermission')throw Error('Read-only setup object');
  return db.transaction(async client=>{
   await client.query('SELECT id FROM md_tenants WHERE id=$1 FOR UPDATE',[tenant]);
@@ -114,5 +148,74 @@ export async function changeSetupRecord(db:SqlPersistence,rbac:RbacEngine,tenant
   await client.query('INSERT INTO md_rbac_revisions(tenant_id,revision) VALUES($1,1) ON CONFLICT(tenant_id) DO UPDATE SET revision=md_rbac_revisions.revision+1',[tenant]);
   await client.query("INSERT INTO md_security_events(tenant_id,actor_user_id,subject_user_id,action,details) VALUES($1,$2,$3,'rbac.policies.update',$4)",[tenant,user,link.User??null,JSON.stringify({object:name,operation:values?'assign':'revoke',permissionSetId:link.PermissionSet,customPermissionId:link.CustomPermission})]);
   return String(result.rows[0].id);
+ });
+}
+
+const permissionName=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
+/** A new Custom Permission (Till_Refund...): any app's pages check it with
+ * @ThisTenant.Permission.<Name>; roles get it through PermissionSetCustomPermission. */
+async function createCustomPermission(db:SqlPersistence,rbac:RbacEngine,tenant:string,user:string,values:Record<string,unknown>){
+ const keys=Object.keys(values).filter(key=>key!=='Label');
+ if(keys.length!==1||keys[0]!=='Name'||typeof values.Name!=='string'||!permissionName.test(values.Name))
+  throw Error('A custom permission needs a Name: letters, digits and _ (e.g. Till_Refund)');
+ return db.transaction(async client=>{
+  resetRecordReadScope();clearRequestRbacMemo();
+  await rbac.require(tenant,user,'Security','manage');
+  const added=await client.query(`INSERT INTO md_custom_permission_definitions(tenant_id,name) VALUES($1,$2)
+   ON CONFLICT DO NOTHING RETURNING name`,[tenant,values.Name]);
+  if(!added.rowCount)throw Error('That custom permission already exists');
+  await client.query("INSERT INTO md_security_events(tenant_id,actor_user_id,action,details) VALUES($1,$2,'rbac.custom-permission.create',$3)",
+   [tenant,user,JSON.stringify({name:values.Name})]);
+  const {rows}=await client.query(`SELECT "Id" FROM (${sources.CustomPermission}) c WHERE "Name"=$2`,[tenant,values.Name]);
+  return String(rows[0].Id);
+ });
+}
+
+/** The setup Objects whose rows can be edited (toggled) with UPDATERECORD. */
+export const editableSetupObject=(name:string):name is 'ObjectAccess'|'FieldAccess'=>name==='ObjectAccess'||name==='FieldAccess';
+/**
+ * Toggle a role's rights: UPDATERECORD(ObjectAccess, id, Read, TRUE, Edit, FALSE) or
+ * UPDATERECORD(FieldAccess, id, Read, FALSE). On = an allow rule (a deny on it is removed);
+ * off = its allow rule is removed, and a deny is added when a wider rule (*) would still allow it.
+ * Only users with Manage Users may do it, never on their own reserved roles, and nobody can
+ * give a right they do not have themselves.
+ */
+export async function updateSetupAccess(db:SqlPersistence,rbac:RbacEngine,tenant:string,user:string,
+ name:'ObjectAccess'|'FieldAccess',id:string,values:Record<string,unknown>){
+ const rights=ACCESS_RIGHTS[name];
+ const changes=Object.entries(values);
+ if(!changes.length||changes.some(([key,value])=>!Object.hasOwn(rights,key)||typeof value!=='boolean'))
+  throw Error(name+' changes only '+Object.keys(rights).join(', ')+' (TRUE or FALSE)');
+ return db.transaction(async client=>{
+  await client.query('SELECT id FROM md_tenants WHERE id=$1 FOR UPDATE',[tenant]);
+  resetRecordReadScope();clearRequestRbacMemo();
+  await rbac.require(tenant,user,'SystemPermission:ManageUsers','read');
+  const row=(await client.query('SELECT * FROM ('+sources[name]+') access WHERE "Id"=$2',[tenant,id])).rows[0];
+  if(!row)throw Error('Setup record not found');
+  const set=(await client.query('SELECT api_name FROM md_permission_sets WHERE tenant_id=$1 AND id=$2',[tenant,row.PermissionSet])).rows[0];
+  if(!set)throw Error('Unknown permission set');
+  if((set.api_name==='OneEngine'||set.api_name==='PlatformDeveloper')&&!await holdsReservedPermissionSet(client,tenant,user,set.api_name))
+   throw Error('Reserved permission set');
+  await assertMetadataPackageEditable(db,tenant,'permission-set',String(set.api_name));
+  const resource=name==='ObjectAccess'?String(row.Object):String(row.Object)+'.'+String(row.Field);
+  for(const [key,on] of changes){
+   const action=rights[key];
+   // Nobody gives a right they do not have themselves.
+   if(on)await rbac.require(tenant,user,resource,action);
+   await client.query(`DELETE FROM md_permission_rules WHERE tenant_id=$1 AND permission_set_id=$2 AND resource=$3 AND action=$4`,
+    [tenant,row.PermissionSet,resource,action]);
+   if(on)await client.query(`INSERT INTO md_permission_rules(tenant_id,permission_set_id,resource,action,effect) VALUES($1,$2,$3,$4,'allow')`,
+    [tenant,row.PermissionSet,resource,action]);
+   else{
+    const wider=await client.query(`SELECT 1 FROM md_permission_rules WHERE tenant_id=$1 AND permission_set_id=$2
+     AND resource IN($3,'*') AND action IN($4,'*') AND effect='allow' LIMIT 1`,[tenant,row.PermissionSet,resource,action]);
+    if(wider.rowCount)await client.query(`INSERT INTO md_permission_rules(tenant_id,permission_set_id,resource,action,effect) VALUES($1,$2,$3,$4,'deny')`,
+     [tenant,row.PermissionSet,resource,action]);
+   }
+  }
+  resetRecordReadScope();clearRequestRbacMemo();
+  await client.query('INSERT INTO md_rbac_revisions(tenant_id,revision) VALUES($1,1) ON CONFLICT(tenant_id) DO UPDATE SET revision=md_rbac_revisions.revision+1',[tenant]);
+  await client.query("INSERT INTO md_security_events(tenant_id,actor_user_id,action,details) VALUES($1,$2,'rbac.policies.update',$3)",
+   [tenant,user,JSON.stringify({object:name,operation:'toggle',permissionSetId:row.PermissionSet,resource,changes:values})]);
  });
 }

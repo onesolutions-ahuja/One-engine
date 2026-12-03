@@ -15,6 +15,12 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
  {name:'CustomPermission',existing:false,fields:[{name:'Name',type:'text'},{name:'Label',type:'text'}]},
  {name:'PermissionSetCustomPermission',existing:false,fields:[{name:'PermissionSet',type:'reference',target:'PermissionSet'},{name:'CustomPermission',type:'reference',target:'CustomPermission'}]},
  {name:'UserPermissionSet',existing:false,fields:[{name:'PermissionSet',type:'reference',target:'PermissionSet'},{name:'User',type:'reference',target:'User'}]},
+ // A role's rights per Object and per field, as rows any app can show as a toggle grid and change
+ // with UPDATERECORD (setup-records.ts). Only users with Manage Users may change them.
+ {name:'ObjectAccess',existing:false,fields:[{name:'PermissionSet',type:'reference',target:'PermissionSet'},{name:'Object',type:'text',length:200},
+  {name:'Read',type:'boolean'},{name:'Create',type:'boolean'},{name:'Edit',type:'boolean'},{name:'Delete',type:'boolean'}]},
+ {name:'FieldAccess',existing:false,fields:[{name:'PermissionSet',type:'reference',target:'PermissionSet'},{name:'Object',type:'text',length:200},
+  {name:'Field',type:'text',length:200},{name:'Read',type:'boolean'},{name:'Edit',type:'boolean'}]},
  {name:'User',existing:true,fields:[
   {name:'RefundLimit',type:'number'},
   {name:'DiscountLimitAmount',type:'number'},
@@ -206,7 +212,7 @@ export async function seedEposObjects(client:PoolClient,tenantId:string){
  for(const object of EPOS_OBJECTS){
   if(!object.existing)await client.query(`INSERT INTO md_object_definitions(tenant_id,api_name,label,is_system)
    VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
-   [tenantId,object.name,object.name.replace(/([a-z])([A-Z])/g,'$1 $2'),['CustomPermission','PermissionSetCustomPermission','UserPermissionSet'].includes(object.name)]);
+   [tenantId,object.name,object.name.replace(/([a-z])([A-Z])/g,'$1 $2'),['CustomPermission','PermissionSetCustomPermission','UserPermissionSet','ObjectAccess','FieldAccess'].includes(object.name)]);
  }
  for(const object of EPOS_OBJECTS)for(const field of object.fields){
   const inserted=await client.query(`INSERT INTO md_field_definitions(tenant_id,object_api,api_name,label,data_type,related_object,max_length,is_unique,required,formula_expression,formula_return_type,rollup_child_object,rollup_relationship_field,rollup_operation,rollup_source_field,auto_number_format)

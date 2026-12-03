@@ -14,6 +14,7 @@ import {formulaShape} from '../../../component-libraries/shared/formulaCodeLooku
  * There is no formula interpreter here: every formula is already JavaScript.
  */
 import {F,O,aggregateRows,fieldValue,rowMatches,toPairs} from '../../../../../server/src/page-compiler/code/formulaLibrary.js';
+import {fieldHidden,relatedHidden,HiddenValue} from './hiddenFields';
 import {readComponentState,readComponentProperty,uiProperty,uiPropertyValue,withComponentProperties,COMPONENT_PROPERTIES} from '../../../../../server/src/expression-engine/FormulaComponentState.js';
 import {COMPONENT_VALUES} from '../../../../../server/src/expression-engine/PageReferences.js';
 import {isConnected} from '../../../../../server/src/expression-engine/FormulaConnections.js';
@@ -383,12 +384,15 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    const value=this.ev[name];
    return value===undefined||value===null?'':value;
   }
-  f(row:unknown,field:string){
+  f(row:unknown,field:string,object?:string){
+   // Display: a field this user may not read shows •••• (actions are checked on the server).
+   if(this.mode==='display'&&fieldHidden(object,field))throw new HiddenValue(field);
    const value=fieldValue(row as Row,field);
    return value===undefined||value===null?'':value;
   }
   /** Related value the page read for this row (@Product.ImageUrl on a cart line). */
   m(row:unknown,path:string){
+   if(this.mode==='display'&&relatedHidden(path))throw new HiddenValue(path);
    const found=this.related(row,path);
    if(found!==''||!/^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(path))return found;
    // @Cart.Total on a component with no rows of its own, in a screen opened for a record

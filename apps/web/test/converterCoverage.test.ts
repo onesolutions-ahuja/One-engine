@@ -73,7 +73,7 @@ const VALUE_CASES:Record<string,Array<[string,unknown]>>={
  ISPICKVAL:[['=ISPICKVAL("x", "x")',true]],INCLUDES:[['=INCLUDES("a;b", "b")',true]],ISNUMBER:[['=ISNUMBER("1")',true]],
  ISBLANK:[['=ISBLANK(@P.Name)',true]],ISNULL:[['=ISNULL(@P.Missing)',true]],ROUND:[['=ROUND(2.345, 2)',2.35]],
  ROUNDUP:[['=ROUNDUP(2.341, 2)',2.35]],ROUNDDOWN:[['=ROUNDDOWN(2.349, 2)',2.34]],ABS:[['=ABS(-2)',2]],INT:[['=INT(2.7)',2]],
- FLOOR:[['=FLOOR(2.7)',2]],CEILING:[['=CEILING(2.1)',3]],MOD:[['=MOD(7, 3)',1]],MIN:[['=MIN(3, 1, 2)',1]],MAX:[['=MAX(3, 1, 2)',3]],
+ FLOOR:[['=FLOOR(2.7)',2]],CEILING:[['=CEILING(2.1)',3]],MOD:[['=MOD(7, 3)',1]],RANDBETWEEN:[['=RANDBETWEEN(4, 4)',4]],MIN:[['=MIN(3, 1, 2)',1]],MAX:[['=MAX(3, 1, 2)',3]],
  DATE:[['=DATE(2026, 1, 31)','2026-01-31']],DATEVALUE:[['=DATEVALUE("2026-01-31")','2026-01-31']],TODAY:[['=TODAY()','2026-06-30']],
  NOW:[['=LEFT(NOW(), 10)','2026-06-30']],TIMENOW:[['=LEFT(TIMENOW(), 5)','23:30']],DAY:[['=DAY("2026-06-30")',30]],
  MONTH:[['=MONTH("2026-06-30")',6]],YEAR:[['=YEAR("2026-06-30")',2026]],HOUR:[['=HOUR("2026-06-30T23:30:00Z")',23]],

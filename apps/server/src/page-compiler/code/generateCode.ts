@@ -129,7 +129,7 @@ function wanted(code:string,kind:ValueKind,want:Want,blankable:boolean):string{
  return blankable?'('+code+' ?? "")':code;
 }
 /** Kind hints: every name here is in the formula dictionary (pageCode.test.ts checks it). */
-export const NUMBER_FUNCTIONS:ReadonlySet<string>=new Set(['ROUND','ROUNDUP','ROUNDDOWN','ABS','MAX','MIN','VALUE','LEN','INT','MOD','CEILING','FLOOR',
+export const NUMBER_FUNCTIONS:ReadonlySet<string>=new Set(['ROUND','ROUNDUP','ROUNDDOWN','ABS','MAX','MIN','VALUE','LEN','INT','MOD','RANDBETWEEN','CEILING','FLOOR',
  'SUM','HOUR','MINUTE','SECOND','DAY','MONTH','YEAR','WEEKDAY','FIND','DISTANCE']);
 export const DATE_FUNCTIONS:ReadonlySet<string>=new Set(['TODAY','DATE','DATEVALUE']);
 export const DATETIME_FUNCTIONS:ReadonlySet<string>=new Set(['NOW']);
@@ -284,7 +284,8 @@ function reference(path:string,scope:Scope):string{
   return '$.f(v['+q(parts[0])+'], '+q(parts.slice(1).join('.'))+')';
  }
  if(parts.length===1)fail('Bare @'+path+' is not supported; use @Object.Field');
- if(parts[0]===scope.rowObject&&parts.length===2)return '$.f('+scope.row+', '+q(parts[1])+')';
+ // The Object goes with the field: a screen shows •••• for a field its user may not read.
+ if(parts[0]===scope.rowObject&&parts.length===2)return '$.f('+scope.row+', '+q(parts[1])+', '+q(parts[0])+')';
  // A lookup value of this row, up to MAX_LOOKUP_HOPS steps (@OrderLine.Product.Category.Name):
  // the same depth the page reads for each row (smartFieldMentions MAX_HOPS).
  if(parts[0]===scope.rowObject&&parts.length>=3&&parts.length<=MAX_LOOKUP_HOPS+2)return '$.m('+scope.row+', '+q(path)+')';

@@ -3,6 +3,7 @@ import type {CompiledDataSource} from './compilePage';
 import type {CompiledDataLayer} from './compiledPageStore';
 import {noteOwnWrites,ownWriteAt,subscribeLiveChanges,type LiveChange,type LiveEvent,type LiveTap,type LiveTapChange} from './liveChanges';
 import {noteLiveDrawn,timingNow} from './pageTimings';
+import {onPermissionsChanged,refreshPermissions} from '../PageRuntime/permissionRefresh';
 
 /**
  * Live changes for one open page (any app: till, kiosk, display, back office).
@@ -329,6 +330,9 @@ export function connectPageLive(target:PageLiveTarget,
  };
  const stop=subscribe(event=>{
   if(event.kind==='resync'){ledger.waiting.clear();ledger.real.clear();void resyncPage(target);return;}
+  // Roles or permissions changed: read this user's permissions again; when they did change
+  // for this user, the page reads its rows again (onPermissionsChanged below).
+  if(event.kind==='permissions'){void refreshPermissions(true);return;}
   if(event.kind==='preview'||event.kind==='settled'){
    // The device this display follows tapped on a sale the display is not on yet (a new
    // sale): it moves to that sale first, then the tap draws there.
@@ -347,5 +351,7 @@ export function connectPageLive(target:PageLiveTarget,
   if(!timer)received=timingNow();
   timer??=setTimeout(flush,mergeMs);
  });
- return ()=>{stop();if(timer)clearTimeout(timer);timer=null;pending.clear();};
+ // This user's permissions changed: rows (and hidden fields) may differ now, read them again.
+ const stopPermissions=onPermissionsChanged(()=>{void resyncPage(target);});
+ return ()=>{stop();stopPermissions();if(timer)clearTimeout(timer);timer=null;pending.clear();};
 }

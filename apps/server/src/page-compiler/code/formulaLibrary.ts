@@ -237,6 +237,18 @@ export const F={
   if(by===0)throw Error('Formula modulo by zero');
   return finite(num(value)%by);
  },
+ /** A random whole number from low to high (both included), from the secure random source. */
+ RANDBETWEEN(low:unknown,high:unknown){
+  const a=Math.ceil(num(low)),b=Math.floor(num(high));
+  if(!Number.isFinite(a)||!Number.isFinite(b)||b<a)throw Error('RANDBETWEEN needs low <= high');
+  const span=b-a+1;
+  if(span>2**32)throw Error('RANDBETWEEN range is too large');
+  const buffer=new Uint32Array(1);
+  // Reject the top sliver so every number is equally likely.
+  const limit=Math.floor(2**32/span)*span;
+  do globalThis.crypto.getRandomValues(buffer);while(buffer[0]>=limit);
+  return a+buffer[0]%span;
+ },
  MIN:(...values:unknown[])=>Math.min(...values.map(num)),
  MAX:(...values:unknown[])=>Math.max(...values.map(num)),
  DATE(year:unknown,month:unknown,day:unknown){

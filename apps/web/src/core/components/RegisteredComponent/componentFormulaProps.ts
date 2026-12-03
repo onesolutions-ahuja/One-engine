@@ -70,7 +70,7 @@ export function resolveComponentFormulaProps(
   if(!run&&!isSelectedSqlFormula(source))continue;
   if(run){
    try{result[key]=run(sqlRecord??{})??'';}
-   catch(error){result[key]=(error as {notHeld?:boolean})?.notHeld?'':'FORMULAERROR';}
+   catch(error){result[key]=(error as {notHeld?:boolean})?.notHeld?'':(error as {hidden?:boolean})?.hidden?'••••':'FORMULAERROR';}
    continue;
   }
   if(typeof configuredProps.fieldAllowed==='function'&&

@@ -1,6 +1,7 @@
 /** Field rules for input boxes linked to an Object field (Property "Field", e.g. Customer.Email).
  *  - Object Manager "Required" always applies; the box's own "Required" can only add to it.
- *  - Field access: no read → hidden; no create/edit → shown locked, never "type then fail".
+ *  - Field access: no read → •••• with a lock (never hidden); no create/edit → looks normal but
+ *    is locked (not greyed), never "type then fail". Reloaded when permissions change.
  *  - Saving (an action that creates or updates a record) first checks every required box on
  *    that screen and stops with "Fill in: Email" instead of sending an incomplete record.
  * The server still enforces both rules; this is what makes them visible before saving. */

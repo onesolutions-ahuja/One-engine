@@ -1,6 +1,6 @@
 import {StaffPinService} from '../system-support/till-pin-service.js';
 import {recordWriteListeners} from '../system-support/record-write-listeners.js';
-import {setupObject,setupRecords,changeSetupRecord} from '../system-support/setup-records.js';
+import {setupObject,setupRecords,changeSetupRecord,editableSetupObject,updateSetupAccess} from '../system-support/setup-records.js';
 import {randomUUID} from 'node:crypto';
 import {auditContext} from '../system-support/audit-context.js';
 import {scopedMetadata} from '../system-support/record-read-scope.js';
@@ -2136,7 +2136,15 @@ export class RecordEngine {
   }
   async update(tenantId:string,userId:string,objectApi:string,id:string,values:Record<string,unknown>,
     ifUnmodifiedSince?:string,client?:PoolClient,runTriggers=false):Promise<void> {
-    if(setupObject(objectApi))throw Error("Read-only setup fields");
+    if(setupObject(objectApi)){
+      // A role's Object / field rights are toggled here (UPDATERECORD(ObjectAccess, id, Read, TRUE)).
+      if(editableSetupObject(objectApi)){
+        if(!uuid.test(id))throw new Error('Invalid record ID');
+        await updateSetupAccess(this.db,this.rbac,tenantId,userId,objectApi,id,values);
+        return;
+      }
+      throw Error("Read-only setup fields");
+    }
     if(!recordReadScope())return this.soloScope(()=>
       this.update(tenantId,userId,objectApi,id,values,ifUnmodifiedSince,client,runTriggers),false);
     forgetScopedRecords();

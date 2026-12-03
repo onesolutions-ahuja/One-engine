@@ -3,7 +3,7 @@ import {resolvePrintValue} from '../src/system-support/backend-print-template-pd
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {seedEposObjects,EPOS_OBJECTS} from '../src/app-seeders/core-epos-objects.js';
-import {changeSetupRecord,setupRecords} from '../src/system-support/setup-records.js';
+import {changeSetupRecord,setupRecords,updateSetupAccess} from '../src/system-support/setup-records.js';
 import {receiptSettings,receiptValue} from '../src/expression-engine/ReceiptSettings.js';
 
 test('page permissions retain the first fifty distinct names',()=>{
@@ -80,5 +80,29 @@ test('Postgres seeds preserve tenant edits and setup record grants round-trip',{
    assert.ok(!(await read(name)).records.some(r=>r.Id===id));
   }
   assert.equal((await client.query("SELECT count(*) FROM md_security_events")).rows[0].count,"4");
+  // A role's Object rights as rows: toggled with UPDATERECORD, written as rules.
+  await client.query(`CREATE TEMP TABLE md_metadata_package_components(tenant_id uuid,package_api text,component_type text,component_api text,component_state text);
+   CREATE TEMP TABLE md_metadata_package_installations(tenant_id uuid,package_api text,active boolean,package_type text);`);
+  await client.query("UPDATE md_object_definitions SET deleted_at=NULL");
+  const productRow=async()=>(await read('ObjectAccess')).records.find(r=>r.PermissionSet===set&&r.Object==='Product')!;
+  const row=await productRow();
+  assert.equal(row.Read,false);
+  await updateSetupAccess(db as never,rbac as never,tenant,user,'ObjectAccess',String(row.Id),{Read:true,Edit:true});
+  assert.deepEqual([(await productRow()).Read,(await productRow()).Edit,(await productRow()).Delete],[true,true,false]);
+  await updateSetupAccess(db as never,rbac as never,tenant,user,'ObjectAccess',String(row.Id),{Edit:false});
+  assert.equal((await productRow()).Edit,false);
+  // A wider rule (*) still allows it: switching off adds a deny, so the toggle really is off.
+  await client.query(`INSERT INTO md_permission_rules VALUES($1,$2,'*','delete','allow')`,[tenant,set]);
+  assert.equal((await productRow()).Delete,true);
+  await updateSetupAccess(db as never,rbac as never,tenant,user,'ObjectAccess',String(row.Id),{Delete:false});
+  assert.equal((await productRow()).Delete,false);
+  await assert.rejects(updateSetupAccess(db as never,rbac as never,tenant,user,'ObjectAccess',String(row.Id),{Owner:true}),/changes only/);
+  // Nobody gives a right they do not have.
+  const noEdit={...rbac,require:async(_t:string,_u:string,resource:string,action:string)=>{if(resource==='Product'&&action==='edit')throw Error('Permission denied');}};
+  await assert.rejects(updateSetupAccess(db as never,noEdit as never,tenant,user,'ObjectAccess',String(row.Id),{Edit:true}),/Permission denied/);
+  // New till permissions are records too.
+  const created=await changeSetupRecord(db as never,rbac as never,tenant,user,'CustomPermission',{Name:'Till_PriceOverride'});
+  assert.ok((await read('CustomPermission')).records.some(r=>r.Id===created&&r.Name==='Till_PriceOverride'));
+  await assert.rejects(changeSetupRecord(db as never,rbac as never,tenant,user,'CustomPermission',{Name:'Till PriceOverride'}),/custom permission needs a Name/);
  }finally{client.release();await pool.end();}
 });

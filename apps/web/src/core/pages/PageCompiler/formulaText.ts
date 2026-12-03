@@ -8,6 +8,7 @@
  * by the Page Builder (setFormulaCompiler), or, when a published page meets a text that was not
  * converted, loaded on demand and the miss is reported (a gap to fix, never a silent value).
  */
+import {fieldHidden,relatedHidden,HiddenValue,isHiddenValue,MASKED_VALUE} from './hiddenFields';
 import {F,O,fieldValue} from '../../../../../server/src/page-compiler/code/formulaLibrary.js';
 import {modernizeFormula} from '../../../../../server/src/expression-engine/PageReferences.js';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
@@ -113,13 +114,16 @@ class StandaloneScope{
   const value=ev[name];
   return value===undefined||value===null?'':value;
  }
- f(row:unknown,field:string){
+ f(row:unknown,field:string,object?:string){
+  // A field this user may not read shows •••• (its value never reached this screen).
+  if(fieldHidden(object??this.ctx.rowObject,field))throw new HiddenValue(field);
   let value=fieldValue(row as Row,field);
   // A related value the page read for this row (@Product.Customer.Name).
   if(value===undefined&&field.includes('.')&&this.ctx.rowObject)value=this.m(row,this.ctx.rowObject+'.'+field);
   return value===undefined||value===null?'':value;
  }
  m(row:unknown,path:string){
+  if(relatedHidden(path))throw new HiddenValue(path);
   const values=(row as {__mentionValues?:Row}|null)?.__mentionValues;
   if(!values||typeof values!=='object')return '';
   const exact='@'+path;
@@ -238,6 +242,7 @@ const outcome=(run:()=>unknown):FormulaResult=>{
  catch(error){
   // A total still loading or over rows not on this page: blank, not an error.
   if(error&&typeof error==='object'&&(error as {notHeld?:unknown}).notHeld===true)return {value:''};
+  if(isHiddenValue(error))return {value:MASKED_VALUE};
   return {value:'',error:error instanceof Error?error.message:'Formula failed'};
  }
 };

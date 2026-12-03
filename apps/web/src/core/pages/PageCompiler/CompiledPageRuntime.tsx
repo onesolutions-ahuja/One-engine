@@ -40,6 +40,7 @@ import {createCompiledPageStore,createCompiledDataLayer,SOURCE_PAGE_SIZE,type Co
 import {compiledSourceLoader,type GroupsAnswer,type GroupsRequest,type ListView} from './compiledSourceLoader';
 import {showMirroredTabs} from '../PageRuntime/multiPageScreens';
 import {isLiveConnected,subscribeLiveChanges} from './liveChanges';
+import {startPermissionRefresh} from '../PageRuntime/permissionRefresh';
 import {connectPageLive,drawOwnTap,newTapLedger,waitingFor,type TapLedger} from './pageLiveWiring';
 import {startMirrorLiveRefresh,followMirroredSale,openedWithScreenSession,sellsBySession,mirrorSources,setFollowingSale} from './mirrorLiveRefresh';
 import {subscribeDeviceTill,mirrorDeviceKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
@@ -276,6 +277,8 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const stopBrand=subscribeLiveChanges(event=>{
    if(event.kind==='change'&&event.change.object==='Company')void refreshTenantBrand();
   });
+  // Permissions: reloaded at once when roles change (live notice), and checked every 5 minutes.
+  const stopPermissionRefresh=startPermissionRefresh();
   // Rows for instant taps and totals: one request with the first data.
   void runtime.code?.loadSets().catch(error=>console.warn('[PageCode] record sets:',error instanceof Error?error.message:error));
   // Held rows for the rows the page shows (option groups of the products on screen)
@@ -367,7 +370,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    }:undefined},undefined,undefined,runtime.ownTaps);
   return ()=>{
    stopLive();
-   stopBrand();
+   stopBrand();stopPermissionRefresh();
    unsubscribeShown.forEach(stop=>stop());
    stopMirror();unsubscribeSale();
    unsubscribeState?.();

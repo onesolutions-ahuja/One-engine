@@ -51,6 +51,28 @@ DROP TRIGGER IF EXISTS md_live_page_layout ON md_page_layout_heads;
 CREATE TRIGGER md_live_page_layout AFTER INSERT OR UPDATE OF draft_version,published_version ON md_page_layout_heads
  FOR EACH ROW EXECUTE FUNCTION md_live_page_changes();
 ALTER TABLE md_screen_devices ADD COLUMN IF NOT EXISTS page_tabs jsonb;
+-- Permissions changed (a role's rules, who has which role, profiles, groups): the tenant's open
+-- screens reload their permissions at once. Postgres sends one notice per tenant per commit
+-- (identical notices in one transaction are folded into one).
+CREATE OR REPLACE FUNCTION md_live_rbac_changes() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+ PERFORM pg_notify('md_live_changes',json_build_object('k','rbac','t',
+  CASE WHEN TG_OP='DELETE' THEN OLD.tenant_id ELSE NEW.tenant_id END)::text);
+ RETURN NULL;
+END $fn$;
+DO $rbac$
+DECLARE name text;
+BEGIN
+ FOREACH name IN ARRAY ARRAY['md_permission_rules','md_permission_assignments','md_profile_permission_sets',
+  'md_user_profiles','md_permission_group_sets','md_user_permission_groups','md_permission_group_mutes',
+  'md_role_permission_sets','md_user_roles','md_rbac_revisions','md_custom_permission_definitions'] LOOP
+  IF to_regclass(name) IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns
+   WHERE table_schema=current_schema() AND table_name=name AND column_name='tenant_id') THEN
+   EXECUTE format('DROP TRIGGER IF EXISTS md_live_rbac ON %I',name);
+   EXECUTE format('CREATE TRIGGER md_live_rbac AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION md_live_rbac_changes()',name);
+  END IF;
+ END LOOP;
+END $rbac$;
 DROP TRIGGER IF EXISTS md_live_screen_device ON md_screen_devices;
 CREATE TRIGGER md_live_screen_device AFTER INSERT OR UPDATE OF session_key,page_tabs ON md_screen_devices
  FOR EACH ROW EXECUTE FUNCTION md_live_screen_changes();
@@ -58,7 +80,7 @@ CREATE TRIGGER md_live_screen_device AFTER INSERT OR UPDATE OF session_key,page_
 
 type Actor={tenant_id:string;user_id:string};
 export type LiveMessage={k:'record';t:string;o:string;n:number;ids:string[];op:string}|{k:'screen';t:string;d:string}
- |{k:'page';t:string;a:string|null;v:string;d:number|null;p:number|null};
+ |{k:'page';t:string;a:string|null;v:string;d:number|null;p:number|null}|{k:'rbac';t:string};
 /** `send` returns false (or throws) when the screen is gone: it is dropped at once. */
 type Send=(event:string,data:unknown)=>boolean|void;
 type Subscriber={userId:string;send:Send;readable:Map<string,{ok:boolean;at:number}>;closed:boolean;drop:()=>void};
@@ -188,6 +210,12 @@ export class LiveChangeHub{
   if(!subscribers?.size)return;
   if(message.k==='screen'){
    for(const subscriber of [...subscribers])this.deliver(subscriber,'screen',{device:message.d});
+   return;
+  }
+  if(message.k==='rbac'){
+   // Permissions changed: forget what each screen may read, and tell every screen of the
+   // tenant to reload its own permissions (each reloads as its own user; nothing is sent here).
+   for(const subscriber of [...subscribers]){subscriber.readable.clear();this.deliver(subscriber,'permissions',{});}
    return;
   }
   if(message.k==='page'){

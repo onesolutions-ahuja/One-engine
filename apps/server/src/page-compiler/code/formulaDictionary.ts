@@ -81,6 +81,7 @@ export const FORMULA_DICTIONARY:Readonly<Record<string,FormulaEntry>>=Object.fre
  ROUND:pure(1,2,'ROUND(number, digits)'),ROUNDUP:pure(1,2,'ROUNDUP(number, digits)'),
  ROUNDDOWN:pure(1,2,'ROUNDDOWN(number, digits)'),ABS:pure(1,1,'ABS(number)'),INT:pure(1,1,'INT(number)'),
  FLOOR:pure(1,1,'FLOOR(number)'),CEILING:pure(1,1,'CEILING(number)'),MOD:pure(2,2,'MOD(number, divisor)'),
+ RANDBETWEEN:pure(2,2,'RANDBETWEEN(low, high): a random whole number from low to high, e.g. a 4-digit PIN RANDBETWEEN(1000, 9999)'),
  MIN:pure(1,20,'MIN(a, b, ...)'),MAX:pure(1,20,'MAX(a, b, ...)'),
 
  /* ---------- Dates and times (page clock and the user's time zone) ---------- */

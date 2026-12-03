@@ -22,7 +22,9 @@ export type LiveTap={batch:string;ok:boolean;changes:LiveTapChange[];
  /** The tapping screen's device key and page session (its sale), when it has them. */
  device?:string;session?:string};
 export type LiveEvent={kind:'change';change:LiveChange}|{kind:'screen';device:string}|{kind:'page';page:LivePage}
- |{kind:'page-edit';edit:LivePageEdit}|{kind:'preview';tap:LiveTap}|{kind:'settled';tap:LiveTap}|{kind:'resync'};
+ |{kind:'page-edit';edit:LivePageEdit}|{kind:'preview';tap:LiveTap}|{kind:'settled';tap:LiveTap}|{kind:'resync'}
+ /** Someone changed roles or permissions: reload this user's permissions. */
+ |{kind:'permissions'};
 type Listener=(event:LiveEvent)=>void;
 
 const listeners=new Set<Listener>();
@@ -101,6 +103,7 @@ export class LiveFrameParser{
    try{data=text?JSON.parse(text):{};}catch{continue;}
    if(name==='ready')this.push({kind:'ready'});
    else if(name==='resync')this.push({kind:'resync'});
+   else if(name==='permissions')this.push({kind:'permissions'});
    else if(name==='screen'&&typeof data.device==='string')this.push({kind:'screen',device:data.device});
    else if(name==='page-edit'&&typeof data.page==='string'&&typeof data.clientId==='string'){
     const ops=(data.ops??{}) as {upsert?:unknown;remove?:unknown};

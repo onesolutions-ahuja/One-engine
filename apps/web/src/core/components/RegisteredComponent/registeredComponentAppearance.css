@@ -53,7 +53,10 @@
 }
 
 /* Only explicit border-width overrides reach the visible primitive, never the
-   metadata host. Unconfigured published controls retain their current styles. */
+   metadata host. Unconfigured published controls retain their current styles.
+   Smart Search's inner input is not the visible primitive (its .smart-search-box
+   frame is), so it stays borderless: a border there drew a second box inside. */
 .registered-component.md-component-appearance[style*="--md-border-width"] :is(
-  .one-btn,.one-control,.one-badge,.one-item,input:not([type="checkbox"]):not([type="radio"]),textarea,select
+  .one-btn,.one-control,.one-badge,.one-item,
+  input:not([type="checkbox"]):not([type="radio"]):not(.smart-search-input),textarea,select
 ) { border-width:var(--md-border-width); border-style:solid; }

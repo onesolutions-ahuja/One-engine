@@ -1709,6 +1709,12 @@ export function createSystemServer(db:SqlPersistence) {
       if(page)break;
       page=await pages.resolveAppPage(actor.tenant_id,appId,pageApiName,fallback);
     }
+    // Still none (e.g. a page built only in Custom opened on a Desktop): the page's default
+    // layout, else any layout it has, the same rule as the start page.
+    if(!page){
+      const layout=await apps.homeLayoutVariant(actor.tenant_id,pageApiName,runtimeLayoutVariant(factor));
+      page=await pages.resolveAppPage(actor.tenant_id,appId,pageApiName,layout==='Mobile'?'Phone':layout);
+    }
     if(!page)throw new Error('Page not found');
     const script=await withPageScript({query,actor},appId,page.page);
     return script?{page:page.page,script}:{page:page.page};

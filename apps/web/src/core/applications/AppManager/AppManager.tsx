@@ -13,7 +13,6 @@ import { suggestAppApiName, type SetupDestination } from '../AppSetupGuide/appSe
 import { reconcileNavigationOrder } from '../../workspace/Navigation/appNavigation';
 import {PlatformPageSlot} from '../../platform/Workspace/PlatformPageSlot';
 import {appManagerFieldDefinitions,validateAppManagerField,type AppManagerFieldKey} from './adminAppFieldMetadata';
-import AdminPropertyControl from '../../builders/AdminPropertyControl/AdminPropertyControl';
 import type { DashboardMetadata, FlowDefinitionMetadata, LibraryComponentMetadata, LightningAppMetadata, LightningPageMetadata, ObjectMetadata, ReportMetadata } from '../../metadata/Definitions/metadata';
 
 type AppDraft = LightningAppMetadata;
@@ -158,7 +157,7 @@ export default function AppManager({
         ? (draft.apiName.trim().toLowerCase() || generateMetadataApiName(label))
         : draft.apiName;
       if (creating && apps.some((app) => app.apiName.toLowerCase() === apiName.toLowerCase())) {
-        throw new Error('This Developer Name is already in use. Choose another name.');
+        throw new Error('This URL path is already in use. Choose another name.');
       }
       for (const field of appManagerFieldDefinitions) {
         const key = field.propertyKey as AppManagerFieldKey;
@@ -270,6 +269,7 @@ export default function AppManager({
     .filter(page=>page.pageType!=='In-Screen Page').map(page=>page.apiName);
   const lock=draft.lockScreen??{enabled:false,idleMinutes:5};
   const guest=draft.guestAccess??{enabled:false,pageApiName:'',profile:'',objectApiName:''};
+  const pathTaken=creating&&apps.some(app=>app.apiName.toLowerCase()===draft.apiName.toLowerCase());
   const homePage=homeChoices.includes(draft.homePageApiName??'')?draft.homePageApiName??'':homeChoices[0]??'';
 
   return <div className="home-content app-manager-workspace">
@@ -291,7 +291,7 @@ export default function AppManager({
       <div>
         <div className="eyebrow">{embedded ? 'App Builder' : 'Platform Tools'}</div>
         <h1>{embedded ? 'App Settings' : 'App Manager'}</h1>
-        <p>{embedded ? 'Start page, lock screen, guest access and versions of this app.' : 'Create and configure applications.'}</p>
+        <p>{embedded ? (draft.label || 'App') + ' · name, start page, lock and guest access' : 'Create and configure applications.'}</p>
       </div>
       {embedded
         ? <button className="btn" type="button" onClick={onClose}>{closeLabel}</button>
@@ -312,39 +312,37 @@ export default function AppManager({
       {publishing && request && <AppPublishDialog appApiName={publishing} request={request} onClose={() => setPublishing('')}/>}
     </> : <>
     <form className="app-settings" onSubmit={event => void save(event)} aria-label="App settings">
-      {embedded && <div className="app-settings-title" style={{ ['--app-colour' as string]: draft.brandColor || '#2453d6' }}>
-        <span className="app-settings-dot" aria-hidden="true"/>
-        <div><h2>{draft.label || 'App'}</h2><small>{draft.apiName}</small></div>
-      </div>}
-      <div className="app-settings-grid">
-        <section className="app-settings-card" aria-labelledby="app-set-name">
-          <h3 id="app-set-name">Name and colour</h3>
-          <PlatformPageSlot slotKey="identity">
-            <div className="app-manager-identity-grid">
-              {appManagerFieldDefinitions.map(definition => {
-                const field = definition.propertyKey as AppManagerFieldKey;
-                const disabled = field === 'apiName' && !creating;
-                const change = (next: string) => {
-                  if (field === 'label') {
-                    setDraft(current => ({
-                      ...current, label: next,
-                      apiName: creating && (!current.apiName || current.apiName === suggestAppApiName(current.label, apps))
-                        ? suggestAppApiName(next, apps) : current.apiName
-                    }));
-                    setError(''); setNotice('');
-                  } else update(field,field==='apiName'&&creating?next.toLowerCase():next);
-                };
-                return <div className={'app-manager-identity-' + field} key={field}>
-                  <AdminPropertyControl definition={definition} value={draft[field]}
-                    disabled={disabled} onChange={change}/>
-                </div>;
-              })}
+      <div className="app-settings-main">
+        <section className="app-settings-col app-settings-col-app" aria-labelledby="app-set-app">
+          <h3 id="app-set-app">App</h3>
+          <div className="app-settings-pair">
+            <label className="form-label" htmlFor="app-label">App name
+              <input id="app-label" className="form-control" maxLength={80} required value={draft.label}
+                onChange={event => {
+                  const next = event.target.value;
+                  setDraft(current => ({
+                    ...current, label: next,
+                    apiName: creating && (!current.apiName || current.apiName === suggestAppApiName(current.label, apps))
+                      ? suggestAppApiName(next, apps) : current.apiName
+                  }));
+                  setError(''); setNotice('');
+                }}/>
+            </label>
+            <div className="form-label">
+              <span>URL path</span>
+              <div className="app-settings-path" aria-live="polite">
+                <span className="app-settings-path-base">/une/apps/</span>
+                {creating
+                  ? <input aria-label="URL path" className="app-settings-path-input" maxLength={80} value={draft.apiName.toLowerCase()}
+                      onChange={event => update('apiName', event.target.value.replace(/[^A-Za-z0-9_]/g, '').toLowerCase())}/>
+                  : <span className="app-settings-path-name">{draft.apiName}</span>}
+                {creating && draft.apiName && (pathTaken
+                  ? <span className="app-settings-path-bad">In use</span>
+                  : <span className="app-settings-path-ok">✓ Available</span>)}
+              </div>
+              <p className="permission-help">{creating ? 'Made from the app name. Locked after the app is created.' : 'Locked: links and formulas use it.'}</p>
             </div>
-          </PlatformPageSlot>
-        </section>
-
-        <section className="app-settings-card" aria-labelledby="app-set-start">
-          <h3 id="app-set-start">Start page</h3>
+          </div>
           <label className="form-label" htmlFor="app-home-page">Opens first
             <select id="app-home-page" className="form-control" value={homePage} disabled={!homeChoices.length}
               onChange={event=>update('homePageApiName',event.target.value)}>
@@ -352,60 +350,39 @@ export default function AppManager({
             </select>
           </label>
           <p className="permission-help">{homeChoices.length
-            ?'Users land on this page when they open the app. Pages link to each other with their own buttons.'
+            ?'Lists this app\'s pages. Users land here when they open the app.'
             :'Add a page to the app in the builder first.'}</p>
-          <label className="form-label app-settings-check"><input type="checkbox" checked={draft.runPublishedCode===true}
-            onChange={event=>update('runPublishedCode',event.target.checked)}/> Run from published code (faster: screens kept on the device)</label>
         </section>
 
-        <section className="app-settings-card" aria-labelledby="app-set-lock">
+        <section className="app-settings-col" aria-labelledby="app-set-lock">
           <h3 id="app-set-lock">Lock screen</h3>
           <label className="form-label app-settings-check"><input type="checkbox" checked={lock.enabled}
             onChange={event=>update('lockScreen',{...lock,enabled:event.target.checked})}/> Lock this app (PIN sign-in)</label>
-          <label className="form-label" htmlFor="app-lock-idle">Lock after idle (minutes, 0 = only by LOCKSCREEN())
-            <input id="app-lock-idle" className="form-control" type="number" min={0} max={240} step={1}
+          <label className="form-label" htmlFor="app-lock-idle">Lock after idle (minutes)
+            <input id="app-lock-idle" className="form-control app-settings-narrow" type="number" min={0} max={240} step={1}
               disabled={!lock.enabled} value={lock.idleMinutes}
               onChange={event=>update('lockScreen',{...lock,idleMinutes:Math.min(240,Math.max(0,Math.round(Number(event.target.value)||0)))})}/>
           </label>
-          <fieldset className="app-settings-inline">
-            <legend>Utility bar</legend>
-            {(['Notes','History'] as const).map(item => <label key={item} htmlFor={'app-utility-'+item.toLowerCase()}>
-              <input id={'app-utility-'+item.toLowerCase()} name="app-utility-items" type="checkbox" checked={draft.utilityItems.includes(item)}
-                onChange={event => update('utilityItems',event.target.checked
-                  ? [...draft.utilityItems,item]
-                  : draft.utilityItems.filter(utility => utility !== item))}/>{item}
-            </label>)}
-          </fieldset>
+          <p className="permission-help">0 = only by LOCKSCREEN()</p>
         </section>
 
-        <section className="app-settings-card" aria-labelledby="app-set-guest">
+        <section className="app-settings-col" aria-labelledby="app-set-guest">
           <h3 id="app-set-guest">Guest access</h3>
           <label className="form-label app-settings-check"><input type="checkbox" checked={guest.enabled}
-            onChange={event=>update('guestAccess',{...guest,enabled:event.target.checked})}/> Guests open the app with no sign-in (QR links, table tablets)</label>
-          <div className="app-settings-pair">
-            <label className="form-label" htmlFor="app-guest-page">Guest page
-              <select id="app-guest-page" className="form-control" value={guest.pageApiName} disabled={!guest.enabled}
-                onChange={event=>update('guestAccess',{...guest,pageApiName:event.target.value})}>
-                <option value="">Choose…</option>
-                {homeChoices.map(name=><option key={name} value={name}>{pages.find(page=>page.apiName===name)?.label??name}</option>)}
-              </select>
-            </label>
-            <label className="form-label" htmlFor="app-guest-object">A guest belongs to
-              <select id="app-guest-object" className="form-control" value={guest.objectApiName} disabled={!guest.enabled}
-                onChange={event=>update('guestAccess',{...guest,objectApiName:event.target.value})}>
-                <option value="">Choose…</option>
-                {objects.map(object=><option key={object.apiName} value={object.apiName}>{object.label}</option>)}
-              </select>
-            </label>
-          </div>
-          <label className="form-label" htmlFor="app-guest-profile">Guest profile (API name)
-            <input id="app-guest-profile" className="form-control" placeholder="e.g. SelfOrder" maxLength={80}
-              disabled={!guest.enabled} value={guest.profile}
-              onChange={event=>update('guestAccess',{...guest,profile:event.target.value.trim()})}/>
+            onChange={event=>update('guestAccess',{...guest,enabled:event.target.checked})}/> Guests open with no sign-in (table QR, table tablets)</label>
+          <label className="form-label" htmlFor="app-guest-page">Guest page
+            <select id="app-guest-page" className="form-control" value={guest.pageApiName} disabled={!guest.enabled}
+              onChange={event=>update('guestAccess',{...guest,pageApiName:event.target.value})}>
+              <option value="">Choose…</option>
+              {homeChoices.map(name=><option key={name} value={name}>{pages.find(page=>page.apiName===name)?.label??name}</option>)}
+            </select>
           </label>
-          <p className="permission-help">Links: GUESTLINK({draft.apiName||'App'}, @recordId, AS(g)). Tablets: PAIRGUEST({draft.apiName||'App'}, @recordId).</p>
+          <p className="permission-help">Profile: <strong>{guest.profile || (draft.apiName || 'App') + '_Guest'}</strong> (made automatically)<br/>
+            Each table gets its own link: GUESTLINK({draft.apiName||'App'}, @recordId, AS(g))</p>
         </section>
+      </div>
 
+      <div className="app-settings-grid">
         {!creating && request && draft.apiName && <section className="app-settings-card app-settings-wide" aria-labelledby="app-set-versions">
           <h3 id="app-set-versions">Versions</h3>
           <AppVersions appApiName={draft.apiName} request={request}

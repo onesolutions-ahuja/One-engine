@@ -1,6 +1,8 @@
-import {useEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
+import {useDeferredValue,useEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {Bug,Database,Pencil,Save,Trash2,X} from 'lucide-react';
+import {Bug,Database,Pencil,Save,Search,Trash2,X} from 'lucide-react';
+import {CodeLine} from './vbHighlight';
+import {codeEdit,findAll} from './codeKeys';
 import ScreenPicker from '../ScreenPicker';
 import {placeScreenArgs,type ScreenPickerApps} from '../screenPickerTree';
 import type {ScreenTarget} from '../actionArgumentSuggestions';
@@ -19,7 +21,6 @@ type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
 /** A module opened from Code > Modules: "__module:<Name>". */
 export const MODULE_PREFIX='__module:';
 const isModuleId=(id:string)=>id.startsWith(MODULE_PREFIX);
-const LINE_HEIGHT=20;
 
 /**
  * The Code Editor, like a VB6 code window: the WHOLE code of one page (its (General) Subs and
@@ -76,7 +77,10 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  /** The modules with what is typed in them now (Debug and conversion use these). */
  const typedModules:CodeModule[]=modules.map(item=>({name:item.name,code:moduleDrafts[item.name]??item.code}));
  const dirtyModules=modules.filter(item=>moduleDrafts[item.name]!==undefined&&moduleDrafts[item.name]!==item.code);
- const pageDirty=pageDraft!==undefined&&pageDraft!==savedPageText;
+ // An empty event Sub (added by a double click, nothing typed yet) is not a change.
+ const emptySubs=(text:string)=>text.replace(/^[ \t]*Private Sub \w+\(\)[ \t]*\n(?:[ \t]*\n)*[ \t]*End Sub[ \t]*(?:\n|$)/gim,'').replace(/\s+$/,'');
+ const deferredDraft=useDeferredValue(pageDraft);
+ const pageDirty=deferredDraft!==undefined&&emptySubs(deferredDraft)!==emptySubs(savedPageText);
  const dirtyCount=dirtyModules.length+(pageDirty?1:0);
  // The left panel asks before a click leaves unsaved code.
  useEffect(()=>{document.body.dataset.codeUnsaved=dirtyCount?'1':'';},[dirtyCount]);
@@ -90,6 +94,23 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  const layer=useRef<HTMLPreElement>(null);
  const gutter=useRef<HTMLDivElement>(null);
  const [caret,setCaret]=useState(0);
+ // Line height and letter width as the browser draws them (zoom, fonts): the typing list and
+ // scrolling use these, so nothing drifts when the page is zoomed.
+ const [metrics,setMetrics]=useState({line:20,char:7.8});
+ useEffect(()=>{
+  const measure=()=>{
+   const box=area.current;if(!box)return;
+   const style=window.getComputedStyle(box);
+   const context=document.createElement('canvas').getContext('2d');
+   if(context)context.font=style.font||(style.fontSize+' '+style.fontFamily);
+   const char=context?context.measureText('M'.repeat(50)).width/50:7.8;
+   const line=Number.parseFloat(style.lineHeight)||20;
+   setMetrics(old=>old.line===line&&Math.abs(old.char-char)<0.01?old:{line,char});
+  };
+  measure();
+  window.addEventListener('resize',measure);
+  return ()=>window.removeEventListener('resize',measure);
+ },[]);
  const edit=(next:string,at?:number)=>{
   if(isModule)setModuleDrafts(old=>({...old,[moduleName]:next}));else setPageDraft(next);
   setIssues(null);setNote('');
@@ -106,12 +127,14 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   requestAnimationFrame(()=>{
    const box=area.current;if(!box)return;
    box.focus();box.setSelectionRange(at,at);setCaret(at);
-   box.scrollTop=Math.max(0,(line-3)*LINE_HEIGHT);scrolled();
+   box.scrollTop=Math.max(0,(line-3)*metrics.line);scrolled();
   });
  };
 
  // Where each event / Sub is in the page text, and which one the caret is in.
- const parsed=useMemo(()=>isModule?null:parsePageCode(pageText,page,eventDefinitions),[isModule,pageText,page,eventDefinitions]);
+ // Read again a moment after typing stops (React's deferred value), not on every key.
+ const deferredText=useDeferredValue(pageText);
+ const parsed=useMemo(()=>isModule?null:parsePageCode(deferredText,page,eventDefinitions),[isModule,deferredText,page,eventDefinitions]);
  const events=useMemo(()=>pageEvents(page,eventDefinitions),[page,eventDefinitions]);
  const caretLine=code.slice(0,caret).split('\n').length;
  const caretPlace=parsed?.places.find(place=>caretLine>=place.start&&caretLine<=place.end);
@@ -123,7 +146,10 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   const own=events.filter(item=>item.componentId===componentId);
   const wanted=(event?own.find(item=>item.event===event):own.find(item=>item.event==='click'))??own[0];
   if(!wanted)return;
-  const found=parsePageCode(text,page,eventDefinitions).places.find(place=>place.key===componentId+'|'+wanted.event);
+  const places=parsePageCode(text,page,eventDefinitions).places;
+  // Its default event when it has code, else any event of it that has code, else a new empty default.
+  const found=places.find(place=>place.key===componentId+'|'+wanted.event)
+   ??(event?undefined:places.find(place=>place.key.startsWith(componentId+'|')));
   if(found){goTo(found.start+1,text,2);return;}
   const base=text.replace(/\s+$/,'');
   const next=(base?base+'\n\n':'')+eventStub(wanted.name)+'\n';
@@ -168,9 +194,11 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  };
  const save=async()=>{
   if(saving)return;
-  if(!dirtyCount){setNote('Nothing to save');return;}
+  // What is typed right now (not the value read a moment after typing).
+  const pageChanged=pageDraft!==undefined&&emptySubs(pageDraft)!==emptySubs(savedPageText);
+  if(!pageChanged&&!dirtyModules.length){setNote('Nothing to save');return;}
   // The page text must split into its Subs first: a line outside every Sub would be lost.
-  const split=pageDirty?parsePageCode(pageText,page,eventDefinitions):null;
+  const split=pageChanged?parsePageCode(pageText,page,eventDefinitions):null;
   if(split?.issues.length){
    setIssues(split.issues.map(issue=>({line:issue.line,message:issue.message})));
    setNote('Fix these first, then Save');
@@ -285,36 +313,76 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
    if(e.key==='Escape'){e.preventDefault();setMention(null);return;}
   }
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();void save();return;}
-  if(e.key==='Tab'&&!e.shiftKey){
+  if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==='f'||e.key.toLowerCase()==='h')){
    e.preventDefault();
-   const begin=e.currentTarget.selectionStart,end=e.currentTarget.selectionEnd;
-   edit(code.slice(0,begin)+'  '+code.slice(end),begin+2);
+   const selected=code.slice(e.currentTarget.selectionStart,e.currentTarget.selectionEnd);
+   setFind(old=>({...old,open:true,replaceOpen:old.replaceOpen||e.key.toLowerCase()==='h',
+    text:selected&&!selected.includes('\n')?selected:old.text}));
+   requestAnimationFrame(()=>findInput.current?.select());
+   return;
   }
-  if(e.key==='Escape'){e.preventDefault();close();}
+  // Enter keeps the indent and closes the block (End If, Next, Loop, End Sub); Tab / Shift+Tab
+  // move the line (or every selected line) right or left.
+  const change=codeEdit(code,e.currentTarget.selectionStart,e.currentTarget.selectionEnd,
+   e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey?'enter':e.key==='Tab'?(e.shiftKey?'outdent':'indent'):null);
+  if(change){
+   e.preventDefault();
+   edit(change.text,change.caret);
+   if(change.selectEnd!==undefined)requestAnimationFrame(()=>area.current?.setSelectionRange(change.caret,change.selectEnd!));
+   return;
+  }
+  if(e.key==='Escape'){e.preventDefault();if(find.open){setFind(old=>({...old,open:false}));return;}close();}
  };
  const lines=code.split('\n');
  const byLine=new Map<number,DebugIssue[]>();
  for(const issue of issues??[])byLine.set(issue.line,[...(byLine.get(issue.line)??[]),issue]);
- const markLine=(text:string,line:number)=>{
-  const found=byLine.get(line);
-  if(!found)return text||' ';
-  const mark=found.map(issue=>issue.mark).find(value=>value&&text.includes(value));
-  if(!mark)return text||' ';
-  const at=text.indexOf(mark);
-  return <>{text.slice(0,at)}<mark>{mark}</mark>{text.slice(at+mark.length)}</>;
- };
+ const markOf=(text:string,line:number)=>byLine.get(line)?.map(issue=>issue.mark).find(value=>value&&text.includes(value));
  function scrolled(){
   if(layer.current&&area.current){layer.current.scrollTop=area.current.scrollTop;layer.current.scrollLeft=area.current.scrollLeft;}
   if(gutter.current&&area.current)gutter.current.scrollTop=area.current.scrollTop;
  }
+ // Find / Replace (Ctrl+F, Ctrl+H), as in VB6's Edit menu.
+ const [find,setFind]=useState({open:false,replaceOpen:false,text:'',with:''});
+ const findInput=useRef<HTMLInputElement>(null);
+ const matches=find.open&&find.text?findAll(code,find.text):[];
+ const currentMatch=matches.findIndex(at=>at>=caret);
+ const selectMatch=(at:number)=>{
+  const line=code.slice(0,at).split('\n').length;
+  requestAnimationFrame(()=>{
+   const box=area.current;if(!box)return;
+   box.setSelectionRange(at,at+find.text.length);setCaret(at);
+   box.scrollTop=Math.max(0,(line-3)*metrics.line);scrolled();
+  });
+ };
+ const findNext=(back=false)=>{
+  if(!matches.length)return;
+  const from=area.current?.selectionStart??caret;
+  const at=back?[...matches].reverse().find(item=>item<from)??matches[matches.length-1]
+   :matches.find(item=>item>from)??matches[0];
+  selectMatch(at);
+ };
+ const replaceOne=()=>{
+  const box=area.current;if(!box||!find.text)return;
+  const start=box.selectionStart,end=box.selectionEnd;
+  if(code.slice(start,end).toLowerCase()!==find.text.toLowerCase()){findNext();return;}
+  const next=code.slice(0,start)+find.with+code.slice(end);
+  edit(next,start+find.with.length);
+ };
+ const replaceAll=()=>{
+  if(!matches.length)return;
+  let next='',last=0;
+  for(const at of matches){next+=code.slice(last,at)+find.with;last=at+find.text.length;}
+  edit(next+code.slice(last));
+  setNote(matches.length+' replaced');
+ };
  const [dataOpen,setDataOpen]=useState(false);
  const dataButton=useRef<HTMLButtonElement>(null);
  // Where the typing list shows: under the line being typed (monospace, 20px lines).
  const caretLines=code.slice(0,caret).split('\n');
  const listPlace=mention&&area.current?(()=>{
   const rect=area.current.getBoundingClientRect();
-  return {top:rect.top+8+caretLines.length*LINE_HEIGHT-area.current.scrollTop+2,
-   left:Math.min(rect.left+12+(caretLines.at(-1)?.length??0)*7.8-area.current.scrollLeft,window.innerWidth-300)};
+  return {top:rect.top+8+caretLines.length*metrics.line-area.current.scrollTop+2,
+   left:Math.min(rect.left+12+(caretLines.at(-1)?.length??0)*metrics.char-area.current.scrollLeft,window.innerWidth-300)};
  })():null;
 
  // The two boxes (VB6): Component and Event of the page, or the module's Subs.
@@ -385,6 +453,8 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
       if(/SCREEN\s*\([^()]*$/i.test(code.slice(0,at))){const placed=placeScreenArgs(code,at,args);edit(placed.text,placed.caret);}
       else insertAt(args);
      }} onClose={()=>requestAnimationFrame(()=>area.current?.focus())}/></span>}
+    <button type="button" onClick={()=>{setFind(old=>({...old,open:true}));requestAnimationFrame(()=>findInput.current?.select());}}
+     title="Find and replace (Ctrl+F, Ctrl+H)"><Search size={15}/><span>Find</span></button>
     <button ref={dataButton} type="button" aria-expanded={dataOpen} onMouseDown={event=>event.preventDefault()}
      onClick={()=>setDataOpen(open=>!open)} title="Pick an Object or field"><Database size={15}/><span>Data</span></button>
     {isModule&&module&&<>
@@ -394,14 +464,32 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
     <span className="code-editor-note" role="status">{moduleError||loadError?<b className="code-editor-error">{moduleError||loadError}</b>:null}
      {note}{dirtyCount?(note?' · ':'')+'not saved':''}</span>
    </div>
+   {find.open&&<div className="code-editor-find" role="search" aria-label="Find and replace">
+    <Search size={14} aria-hidden="true"/>
+    <input ref={findInput} autoFocus value={find.text} placeholder="Find" aria-label="Find"
+     onChange={event=>setFind(old=>({...old,text:event.target.value}))}
+     onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();findNext(event.shiftKey);}
+      if(event.key==='Escape'){event.preventDefault();setFind(old=>({...old,open:false}));area.current?.focus();}}}/>
+    <span className="code-editor-find-count">{find.text?(matches.length?(currentMatch<0?matches.length:currentMatch+1)+' of '+matches.length:'No match'):''}</span>
+    <button type="button" onClick={()=>findNext(true)} title="Previous (Shift+Enter)">↑</button>
+    <button type="button" onClick={()=>findNext()} title="Next (Enter)">↓</button>
+    <button type="button" onClick={()=>setFind(old=>({...old,replaceOpen:!old.replaceOpen}))} aria-expanded={find.replaceOpen}>Replace…</button>
+    {find.replaceOpen&&<>
+     <input value={find.with} placeholder="Replace with" aria-label="Replace with" onChange={event=>setFind(old=>({...old,with:event.target.value}))}
+      onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();replaceOne();}}}/>
+     <button type="button" onClick={replaceOne}>Replace</button>
+     <button type="button" onClick={replaceAll}>Replace all</button>
+    </>}
+    <button type="button" className="code-editor-find-close" aria-label="Close find" onClick={()=>{setFind(old=>({...old,open:false}));area.current?.focus();}}><X size={14}/></button>
+   </div>}
    <div className={'code-editor-body'+(issues?.length?' has-issues':'')}>
     <div ref={gutter} className="code-editor-gutter" aria-hidden="true">
      {lines.map((_,index)=><div key={index} className={byLine.has(index+1)?'is-error':''}>{index+1}</div>)}
     </div>
     <div className="code-editor-text">
      <pre ref={layer} className="code-editor-layer" aria-hidden="true">
-      {lines.map((text,index)=><div key={index} className={byLine.has(index+1)?'is-error':''}
-       title={byLine.get(index+1)?.map(issue=>issue.message).join('\n')}>{markLine(text,index+1)}</div>)}
+      {lines.map((text,index)=><CodeLine key={index} text={text} error={byLine.has(index+1)}
+       title={byLine.get(index+1)?.map(issue=>issue.message).join('\n')} mark={markOf(text,index+1)}/>)}
      </pre>
      <textarea ref={area} value={code} spellCheck={false} autoComplete="off" wrap="off" aria-label="Code"
       disabled={isModule&&!module}

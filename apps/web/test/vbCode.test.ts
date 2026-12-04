@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {vbCodeToFormula,formulaToVbCode,generalSubs,splitEventCode} from '../../server/src/expression-engine/VbCode';
+import {vbCodeToFormula,formulaToVbCode,readableCode,generalSubs,splitEventCode} from '../../server/src/expression-engine/VbCode';
 import {buildPageCode} from '../../server/src/page-compiler/code/pageCode';
 import {isActionPlan,compileActionPlan} from '../../server/src/expression-engine/ActionFormulas';
 
@@ -50,9 +50,12 @@ test('For Each and For … To become FOREACH and LOOP; the counter reads .Index'
  assert.deepEqual(page('='+loop.formula).issues,[]);
 });
 
-test('FORMULA(...) keeps an old formula exactly, also over several lines',()=>{
+test('an old formula opens as VB lines (FORMULA(...) only when lines would change it), and converts back the same',()=>{
  const old='ACTIONS(GETRECORD(Cart, Id, "1", AS(sc)), IF(sc.Total > 5, INFOSCREEN("Short"), UPDATERECORD(Cart, sc.Id, Status, "Paid")))';
- assert.equal(formulaToVbCode('='+old),'FORMULA('+old+')');
+ assert.equal(formulaToVbCode('='+old),'Dim sc = GETRECORD(Cart, Id, "1")\nIf sc.Total > 5 Then\n  MsgBox "Short"\nElse\n  UPDATERECORD(Cart, sc.Id, Status, "Paid")\nEnd If');
+ assert.equal(readableCode('FORMULA('+old+')'),formulaToVbCode('='+old));
+  // Exit For needs a loop around it: outside one the formula stays FORMULA(…).
+ assert.equal(formulaToVbCode('=ACTIONS(FLOW(A), EXITLOOP())'),'FORMULA(ACTIONS(FLOW(A), EXITLOOP()))');
  assert.equal(vbCodeToFormula('FORMULA(ACTIONS(\n  FLOW(A),\n  FLOW(B)\n))').formula,'ACTIONS( FLOW(A), FLOW(B) )');
  assert.equal(vbCodeToFormula(formulaToVbCode('='+old)).formula,old);
  assert.equal(formulaToVbCode('=FLOW(Approve)'),'FLOW(Approve)');

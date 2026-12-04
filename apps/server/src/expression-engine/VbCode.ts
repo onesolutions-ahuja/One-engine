@@ -635,11 +635,98 @@ export function vbCodeToFormula(code:string,options:{subs?:readonly VbSub[];
  return {formula,issues,steps};
 }
 
-/** The code an action shows when it has none yet: its formula as FORMULA(…), a Flow as FLOW(…). */
+/** The code an action shows when it has none yet: a Flow as FLOW(…), any other formula as VB lines
+ * (If … End If, For Each … Next, Dim …), or as FORMULA(…) when it cannot be written as lines. */
 export function formulaToVbCode(formula:string):string{
  const text=stepText(formula);
  if(!text)return '';
  const flow=/^FLOW\s*\(\s*([A-Za-z][A-Za-z0-9_]*)\s*\)$/i.exec(text);
  if(flow)return 'FLOW('+flow[1]+')';
- return 'FORMULA('+text+')';
+ return formulaAsLines(text)??'FORMULA('+text+')';
+}
+/** Code saved as one FORMULA(…) line (old actions): shown as VB lines when they mean the same. */
+export function readableCode(code:string):string{
+ const inside=formulaWrapper(code.trim());
+ return inside!==null&&!code.trim().includes('\n')?formulaAsLines(stepText(inside))??code:code;
+}
+const ACTION_STEP=/^(?:ACTIONS|IF|FOREACH|LOOP|WHILE|LET|GETRECORD|CREATERECORD|UPDATERECORD|DELETERECORD|SCREEN|FLOW|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PRINT|CREATEPDF|EMAIL|WHATSAPP|SMS|WAIT|EXITLOOP|EXITSUB|REPEAT|DEVICE|CALLOUT|CASHMOVE|LOCATION|GUESTLINK|PAIRDISPLAY|PAIRGUEST|SIGNIN|PAGEVALUE|RUNONPAGE|STATE)\s*\(/i;
+/** NAME(args) -> [NAME, args] when the whole text is that one call. */
+function oneCall(text:string):[string,string[]]|null{
+ const head=/^([A-Za-z]+)\s*\(/.exec(text);
+ if(!head)return null;
+ let close=-1;
+ scan(text,(char,index,depth)=>{if(char===')'&&depth===1){close=index;return true;}return undefined;});
+ if(close!==text.length-1)return null;
+ return [head[1].toUpperCase(),topParts(text.slice(head[0].length,close))];
+}
+/** A formula as VB lines; null when that is not certain to mean the same (checked by converting back). */
+function formulaAsLines(text:string):string|null{
+ const lines:string[]=[];
+ const declared=new Set<string>();
+ const isAction=(part:string)=>ACTION_STEP.test(part)||/^@?[A-Za-z_][\w.]*\s*=(?!=)/.test(part)||part==='""';
+ const write=(part:string,depth:number,loop:'for'|'do'|''):boolean=>{
+  const pad='  '.repeat(depth);
+  const call=oneCall(part);
+  const name=call?.[0]??'';
+  const args=call?.[1]??[];
+  if(part==='""')return true;
+  if(name==='ACTIONS')return args.every(arg=>write(arg,depth,loop));
+  if(name==='IF'&&args.length===3&&isAction(args[1])&&isAction(args[2])){
+   lines.push(pad+'If '+args[0]+' Then');
+   if(!write(args[1],depth+1,loop))return false;
+   let otherwise=args[2];
+   // IF(a, x, IF(b, y, z)) reads as ElseIf.
+   for(let nested=oneCall(otherwise);nested?.[0]==='IF'&&nested[1].length===3&&isAction(nested[1][1])&&isAction(nested[1][2]);nested=oneCall(otherwise)){
+    lines.push(pad+'ElseIf '+nested[1][0]+' Then');
+    if(!write(nested[1][1],depth+1,loop))return false;
+    otherwise=nested[1][2];
+   }
+   if(otherwise!=='""'){lines.push(pad+'Else');if(!write(otherwise,depth+1,loop))return false;}
+   lines.push(pad+'End If');
+   return true;
+  }
+  const as=(arg:string|undefined)=>/^AS\s*\(\s*([A-Za-z]\w*)\s*\)$/i.exec(arg??'')?.[1];
+  if(name==='FOREACH'&&args.length>=3&&as(args[args.length-2])){
+   lines.push(pad+'For Each '+as(args[args.length-2])+' In '+args.slice(0,-2).join(', '));
+   if(!write(args[args.length-1],depth+1,'for'))return false;
+   lines.push(pad+'Next');return true;
+  }
+  if(name==='LOOP'&&args.length===3&&as(args[1])){
+   const counter=as(args[1])!;
+   const body=args[2].replace(new RegExp('(^|[^A-Za-z0-9_@.$])'+counter+'\\.Index\\b','g'),'$1'+counter);
+   lines.push(pad+'For '+counter+' = 1 To '+args[0]);
+   if(!write(body,depth+1,'for'))return false;
+   lines.push(pad+'Next');return true;
+  }
+  if(name==='WHILE'&&args.length===2){
+   const not=oneCall(args[0]);
+   lines.push(pad+(not?.[0]==='NOT'&&not[1].length===1?'Do Until '+not[1][0]:'Do While '+args[0]));
+   if(!write(args[1],depth+1,'do'))return false;
+   lines.push(pad+'Loop');return true;
+  }
+  if(name==='LET'&&args.length===2&&/^[A-Za-z]\w*$/.test(args[0])){
+   const known=declared.has(args[0].toLowerCase());
+   declared.add(args[0].toLowerCase());
+   lines.push(pad+(known?'':'Dim ')+args[0]+' = '+args[1]);return true;
+  }
+  if((name==='GETRECORD'||name==='CREATERECORD'||name==='UPDATERECORD')&&as(args.at(-1))){
+   const alias=as(args.at(-1))!;
+   if(declared.has(alias.toLowerCase()))return false;
+   declared.add(alias.toLowerCase());
+   lines.push(pad+'Dim '+alias+' = '+name+'('+args.slice(0,-1).join(', ')+')');return true;
+  }
+  if(name==='EXITLOOP'&&!args.length){if(!loop)return false;lines.push(pad+(loop==='do'?'Exit Do':'Exit For'));return true;}
+  if(name==='EXITSUB'&&!args.length){lines.push(pad+'Exit Sub');return true;}
+  if(name==='INFOSCREEN'&&args.length===1){lines.push(pad+'MsgBox '+args[0]);return true;}
+  lines.push(pad+part);
+  return true;
+ };
+ try{
+  if(!write(text,0,''))return null;
+ }catch{return null;}
+ const code=lines.join('\n');
+ // Only when it converts back to the same steps: otherwise FORMULA(…) keeps it exactly.
+ const same=(a:string)=>a.replace(/\s+/g,'');
+ const back=vbCodeToFormula(code);
+ return !back.issues.length&&same(back.formula)===same(text)?code:null;
 }

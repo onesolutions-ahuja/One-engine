@@ -18,6 +18,7 @@ import PageStructurePanel from '../structure/PageStructurePanel';
 import PropertyPanel, { type PanelTab } from '../properties/PropertyPanel';
 import CodeProjectPanel from '../../codeEditor/CodeProjectPanel';
 import { addAppModule, useAppModules } from '../../codeEditor/appModules';
+import { openCodeOnPage } from '../../codeEditor/codeOpen';
 import { appPagesOf } from './AppPageBar';
 
 import type { createPageRibbon } from '../ribbon/createPageRibbon';
@@ -95,7 +96,10 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     if (apiName !== page.apiName) {
       if (document.body.dataset.codeUnsaved === '1' && !window.confirm('Code not saved. Leave without saving?')) return;
       if (!onSwitchPage) return;
+      // The other page loads afresh: its code opens as soon as it is there.
+      openCodeOnPage(apiName, { componentId: '__general' });
       onSwitchPage(apiName);
+      return;
     }
     editorState.setCodeEditorTarget({ componentId: '__general' });
   };
@@ -167,11 +171,8 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
               components={page.components} libraryComponents={libraryComponents} renderIcon={ribbon.renderPaletteIcon}
               selectedId={selectedId} selectionIds={selectionIds} openTabs={openBuilderTabs}
               onPickPage={structureApp && onSwitchPage ? apiName => {
-                // Single click on a page = design that page (the code editor closes).
-                if (editorState.codeEditorTarget) {
-                  if (document.body.dataset.codeUnsaved === '1' && !window.confirm('Code not saved. Leave without saving?')) return;
-                  editorState.setCodeEditorTarget(null);
-                }
+                // In Code, another page opens in Code too (its code window); in Design, its design.
+                if (editorState.codeEditorTarget) { openPageCode(apiName); return; }
                 onSwitchPage(apiName);
               } : undefined}
               onRenamePage={structureApp ? (apiName, label) => {
@@ -188,10 +189,11 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                 setRestoredTick(tick => tick + 1);
               }}
               onSelect={(id, mode) => {
-                // Single click = design: the code editor closes and the canvas shows (double click opens code).
-                if (editorState.codeEditorTarget) {
-                  if (document.body.dataset.codeUnsaved === '1' && !window.confirm('Code not saved. Leave without saving?')) return;
-                  editorState.setCodeEditorTarget(null);
+                // In Code, a click on a component goes to its code (VB6); in Design it selects it.
+                if (editorState.codeEditorTarget && !editorState.codeEditorTarget.componentId.startsWith('__module:')) {
+                  setSelectedId(id); setSelectionIds([id]);
+                  editorState.setCodeEditorTarget({ componentId: id });
+                  return;
                 }
                 ribbon.selectComponent(id, mode); showComponentPanel();
               }}

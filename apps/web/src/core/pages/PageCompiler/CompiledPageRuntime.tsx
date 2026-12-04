@@ -39,11 +39,12 @@ import type {CompiledPage,CompiledComponent} from './compilePage';
 import {createCompiledPageStore,createCompiledDataLayer,SOURCE_PAGE_SIZE,type CompiledPageStore,type CompiledDataLayer} from './compiledPageStore';
 import {compiledSourceLoader,type GroupsAnswer,type GroupsRequest,type ListView} from './compiledSourceLoader';
 import {showMirroredTabs} from '../PageRuntime/multiPageScreens';
+import {listenPageMessages,mirroredPageApplier,sendPageValue,runOnPage,PAGE_RUN_EVENT,type PageValueMessage} from '../PageRuntime/pageRemote';
 import {isLiveConnected,subscribeLiveChanges} from './liveChanges';
 import {startPermissionRefresh} from '../PageRuntime/permissionRefresh';
 import {connectPageLive,drawOwnTap,newTapLedger,waitingFor,type TapLedger} from './pageLiveWiring';
 import {startMirrorLiveRefresh,followMirroredSale,openedWithScreenSession,sellsBySession,mirrorSources,setFollowingSale} from './mirrorLiveRefresh';
-import {subscribeDeviceTill,mirrorDeviceKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
+import {subscribeDeviceTill,mirrorDeviceKey,openerMirrorKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 import {PURE_ACTION_FUNCTIONS} from '../../../../../server/src/page-compiler/runtimeHelpers.js';
 import {isCompiledStateReference,declarativeSource,COMPONENT_VALUES} from '../../../../../server/src/expression-engine/PageReferences.js';
 import type {LoadedPageScript} from './serverPageScript';
@@ -51,7 +52,7 @@ import type {Expression} from '../../../../../server/src/expression-engine/Formu
 import {createPageCodeRuntime,type PageCodeRuntime,type Effect} from './pageCodeRuntime';
 import {pageStateDependencies} from '../PageRuntime/pageStateDependencies';
 import {componentInstanceNames} from '../../../../../server/src/system-support/page-component-names';
-import {componentStateFromEvent,componentStateName,setComponentProperty,uiPropertyProps,UI_PROPERTIES,TEXT_UI_PROPERTIES,COMPONENT_PROPERTIES,type ComponentState,type UiProperty} from '../../../../../server/src/expression-engine/FormulaComponentState';
+import {componentStateFromEvent,componentStateName,setComponentProperty,uiPropertyProps,uiProperty,uiPropertyValue,UI_PROPERTIES,TEXT_UI_PROPERTIES,COMPONENT_PROPERTIES,type ComponentState,type UiProperty} from '../../../../../server/src/expression-engine/FormulaComponentState';
 import {usePageCollectionFormula,namedCollectionRows} from '../PageRuntime/usePageCollectionFormula';
 import {resolveMentionProperties,referencedMentionPaths,resolveCollectionMentionRows} from '../../../component-libraries/shared/primitives/SmartFieldInput/smartFieldMentions';
 import {explicitMentionRecordId,useRelationshipMentionContext} from '../../records/RecordFormDialog/useRelationshipMentionContext';
@@ -337,6 +338,24 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   const unsubscribeSale=runtime.subscribeSession(reportSale);
   // "Customer display on second screen" On for this device: the till opens it as it loads.
   if(sells)autoOpenCustomerDisplay(runtime.sessionId());
+  // Another page drives this one (@Pages.ThisPage.Component.Value = …, @Pages.ThisPage.SubName):
+  // from this window, the till that opened it, or (paired screens) the device it follows.
+  const takeValue=(message:PageValueMessage)=>{
+   try{
+    if(/^(?:value|text)$/i.test(message.property)){
+     const changed=runtime.giveValue(message.component,message.value);
+     if(changed.length)void runtime.data.stateChanged(changed);
+     return;
+    }
+    const prop=uiProperty(message.property);
+    if(!prop)throw Error('Unknown component property '+message.property);
+    runtime.setProperties(message.component,{[prop]:uiPropertyValue(prop,message.value)});
+   }catch(error){reportPageError('Value from another page not shown',error);}
+  };
+  // The page's Public Sub runs on the component that keeps the page code (its action "sub_<Name>").
+  const takeRun=(sub:string)=>{window.dispatchEvent(new CustomEvent(PAGE_RUN_EVENT+':'+runtime.pageSessionKey,{detail:{sub}}));};
+  const stopPageMessages=listenPageMessages(runtime.compiled.apiName,takeValue,takeRun);
+  const applyMirrored=mirroredPageApplier(runtime.compiled.apiName,takeValue,takeRun);
   // A customer display follows the Till's sale live: nobody taps the display itself.
   const stopMirror=startMirrorLiveRefresh(runtime.compiled.dataSources,Boolean(runtime.code?.readsMirror),{
    reload:(id,fresh)=>runtime.data.reload(id,fresh),
@@ -344,7 +363,9 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    followSale:()=>followMirroredSale({mirrorKey:mirrorDeviceKey(),request:runtime.request,
     sessionId:runtime.sessionId,resetSession:runtime.resetSession,openedWithSession:openedWithScreenSession(),
     // SCREEN(this page, MultiPage, n) on the till: this screen opens that tab.
-    onTabs:tabs=>showMirroredTabs(runtime.compiled.apiName,tabs)}),
+    onTabs:tabs=>showMirroredTabs(runtime.compiled.apiName,tabs),
+    // @Pages.<this page>.… run on the till: values and Subs for this screen.
+    onPages:(values,runs)=>applyMirrored(values,runs)}),
    loadSets:runtime.code?()=>runtime.code!.loadSets():undefined,
    refreshTotals:runtime.code?()=>runtime.code!.refreshTotals():undefined,
    subscribeDevice:subscribeDeviceTill,
@@ -353,7 +374,8 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     if(event.kind==='resync')listener('resync');
     else if(event.kind==='screen'&&event.device===mirrorDeviceKey())listener('screen');
    }),
-   tapsWaiting:()=>waitingFor(runtime.ownTaps).ids.size>0});
+   tapsWaiting:()=>waitingFor(runtime.ownTaps).ids.size>0,
+   paired:Boolean(openerMirrorKey())});
   // Live changes: records saved anywhere (another till, a display's till, a Flow, another
   // user) show here at once. Only the lists and totals over those Objects are read again.
   // A display (it reads @ThisPage.Device.MirrorKey) moves to the followed device's sale as
@@ -372,7 +394,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    stopLive();
    stopBrand();stopPermissionRefresh();
    unsubscribeShown.forEach(stop=>stop());
-   stopMirror();unsubscribeSale();
+   stopMirror();stopPageMessages();unsubscribeSale();
    unsubscribeState?.();
    window.removeEventListener('metadrive:page-local-state',onState);
    window.removeEventListener('metadrive:page-component-interaction',onInteraction);
@@ -881,6 +903,9 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
       await executeOpenPageActionNode({binding:{...effect.args[0] as Record<string,unknown>,actionType:'Navigate'},
        context:navigationContext,onNavigate:onNavigate as never});
      else if(effect.name==='FILTER')await selectFilter(first,second,second);
+     // @Pages.Page.Component.Value = x / @Pages.Page.SubName: where that page shows (pageRemote).
+     else if(effect.name==='PAGEVALUE')await sendPageValue({page:first,component:second,property:third,value:effect.args[3]},runtime.request);
+     else if(effect.name==='RUNONPAGE')await runOnPage({page:first,sub:second},runtime.request);
      else if(effect.name==='CONFIRM'||effect.name==='INFO'){
       // CONFIRMSCREEN / INFOSCREEN: ask, then run the answer's own action (key__yes / key__no).
       const [message,yesKey,noKey,yesLabel,noLabel,style,size]=effect.args.map(value=>value===null||value===undefined?'':String(value));
@@ -956,6 +981,20 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   loaded.current=true;
   void actionRef.current({event:'pageLoad',value:{}}).catch((error:unknown)=>{reportPageError('Page Load failed',error);});
  },[loadReady]);
+ // @Pages.<this page>.SubName from another page or the followed till: the page's Public Sub
+ // (kept as action "sub_<Name>" on this component, the one that holds the page code) runs here.
+ useEffect(()=>{
+  const subs=Object.keys(actionFlows).filter(key=>/^sub_[A-Za-z]/.test(key));
+  if(!subs.length)return;
+  const onRun=(event:Event)=>{
+   const wanted=String((event as CustomEvent<{sub?:unknown}>).detail?.sub??'').toLowerCase();
+   const key=subs.find(item=>item.slice(4).toLowerCase()===wanted);
+   if(key)void actionRef.current({event:key,value:{}}).catch((error:unknown)=>{reportPageError('Sub '+key.slice(4)+' failed',error);});
+  };
+  const name=PAGE_RUN_EVENT+':'+runtime.pageSessionKey;
+  window.addEventListener(name,onRun);
+  return ()=>window.removeEventListener(name,onRun);
+ },[actionFlows,runtime.pageSessionKey]);
  // Live refresh: re-read this component's rows while the page is visible.
  useEffect(()=>{
   if(properties.liveRefreshEnabled!==true||!compiled.dataSourceId)return;

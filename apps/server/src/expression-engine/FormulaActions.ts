@@ -32,6 +32,8 @@ export const ACTION_FORMULA_DECLARATIONS=[
  {name:'LOCKSCREEN',parameters:[]},
  {name:'PAIRDISPLAY',parameters:['Page']},
  {name:'PAIRGUEST',parameters:['App','RecordId']},
+ {name:'PAGEVALUE',parameters:['Page','Component','Property','Value']},
+ {name:'RUNONPAGE',parameters:['Page','SubName']},
  {name:'SIGNIN',parameters:['UserId','PinOrPassword','Page']},
  {name:'AS',parameters:['variable']}
 ] as const;

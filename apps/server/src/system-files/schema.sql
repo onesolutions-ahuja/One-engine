@@ -2891,6 +2891,17 @@ CREATE TABLE IF NOT EXISTS md_page_code_version_files(
  PRIMARY KEY(tenant_id,page_api,layout_variant,version,path),
  FOREIGN KEY(tenant_id,page_api,layout_variant,version)
   REFERENCES md_page_code_versions(tenant_id,page_api,layout_variant,version) ON DELETE CASCADE);
+-- App Modules: an app's shared Subs and Functions, like VB6 .bas files (app-code-modules.ts).
+CREATE TABLE IF NOT EXISTS md_app_code_modules(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ app_api text NOT NULL,
+ name text NOT NULL CHECK (name ~ '^[A-Za-z][A-Za-z0-9_]{0,59}$'),
+ code text NOT NULL DEFAULT '' CHECK (length(code)<=200000),
+ version integer NOT NULL DEFAULT 1 CHECK (version>=1),
+ updated_by uuid,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,app_api,name));
+CREATE UNIQUE INDEX IF NOT EXISTS md_app_code_modules_name ON md_app_code_modules(tenant_id,app_api,lower(name));
 -- App versions: the last 10 saves of each app; one is published (app-version-ddl.ts).
 CREATE TABLE IF NOT EXISTS md_app_versions(
  tenant_id uuid NOT NULL REFERENCES md_tenants(id),

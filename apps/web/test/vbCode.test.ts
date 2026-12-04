@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {vbCodeToFormula,formulaToVbCode,generalSubs} from '../../server/src/expression-engine/VbCode';
+import {vbCodeToFormula,formulaToVbCode,generalSubs,splitEventCode} from '../../server/src/expression-engine/VbCode';
 import {buildPageCode} from '../../server/src/page-compiler/code/pageCode';
 import {isActionPlan,compileActionPlan} from '../../server/src/expression-engine/ActionFormulas';
 
@@ -129,4 +129,79 @@ test('Subs of the General code are used by name',()=>{
  assert.deepEqual(generalSubs('FLOW(A)\nSub X()').issues,[{line:1,message:'Put this line inside a Sub … End Sub'},{line:2,message:'Sub X has no End Sub'}]);
  const self=generalSubs('Sub Again()\nAgain\nEnd Sub');
  assert.deepEqual(vbCodeToFormula('Again',{subs:self.subs}).issues,[{line:1,message:'Sub Again calls itself'}]);
+});
+
+/* ---------- Subs and Functions with inputs, App Modules, other pages ---------- */
+const general=generalSubs([
+ 'Public Sub AddLine(qty, Optional note = "x")','  Dim total = qty * 2','  @ThisPage.Box.Value = total & note','End Sub',
+ 'Function Double(n)','  Double = n * 2','End Function'].join('\n')).subs;
+const payments=generalSubs(['Public Sub OpenTill()','  SCREEN(Till)','  Helper','End Sub',
+ 'Private Sub Helper()','  FLOW(Log)','End Sub'].join('\n'),'Payments').subs;
+const subs=[...general,...payments];
+
+test('a Sub takes inputs: Dim input = value, then its steps; names the event uses get a new name',()=>{
+ const result=vbCodeToFormula('Dim total = 1\nAddLine 3',{subs});
+ assert.deepEqual(result.issues,[]);
+ assert.equal(result.formula,'ACTIONS(LET(total, 1), LET(qty, 3), LET(note, "x"), LET(total_2, qty * 2), @ThisPage.Box.Value = total_2 & note)');
+ assert.equal(vbCodeToFormula('Call AddLine(5, "y")',{subs}).formula,
+  'ACTIONS(LET(qty, 5), LET(note, "y"), LET(total, qty * 2), @ThisPage.Box.Value = total & note)');
+ assert.deepEqual(vbCodeToFormula('AddLine',{subs}).issues,[{line:1,message:'AddLine needs qty'}]);
+ assert.deepEqual(vbCodeToFormula('AddLine 1, 2, 3',{subs}).issues,[{line:1,message:'AddLine takes 2 inputs, not 3'}]);
+});
+
+test('a Function gives its answer: its steps run first, the call becomes the answer',()=>{
+ const result=vbCodeToFormula('Dim x = Double(4) + 1\nIf Double(x) > 3 Then\n  SCREEN(A)\nEnd If',{subs});
+ assert.deepEqual(result.issues,[]);
+ assert.equal(result.formula,'ACTIONS(LET(Double_r, ""), LET(n, 4), LET(Double_r, n * 2), LET(x, Double_r + 1), '
+  +'LET(Double_r_2, ""), LET(n_2, x), LET(Double_r_2, n_2 * 2), IF(Double_r_2 > 3, SCREEN(A), ""))');
+ assert.match(vbCodeToFormula('Do While Double(1) < 3\nLoop',{subs}).issues[0].message,/Dim before this line/);
+ const page=buildPageCode({apiName:'pay',components:[{id:'btn',objectApiName:'Cart',formulas:[],
+  actions:[{event:'click',kind:'Formula',formula:'='+result.formula}]}]} as never);
+ assert.deepEqual(page.issues,[]);
+});
+
+test('App Modules: Public Subs by name or Module.Name; Private only inside the module',()=>{
+ assert.equal(vbCodeToFormula('OpenTill',{subs}).formula,'ACTIONS(SCREEN(Till), FLOW(Log))');
+ assert.equal(vbCodeToFormula('Payments.OpenTill',{subs}).formula,'ACTIONS(SCREEN(Till), FLOW(Log))');
+ assert.match(vbCodeToFormula('Helper',{subs}).issues[0].message,/Private/);
+ assert.match(vbCodeToFormula('Payments.Helper',{subs}).issues[0].message,/Private/);
+ const stock=generalSubs('Public Sub OpenTill()\n  SCREEN(Stock)\nEnd Sub','Stock').subs;
+ assert.match(vbCodeToFormula('OpenTill',{subs:[...payments,...stock]}).issues[0].message,/write Payments\.OpenTill/);
+ assert.equal(vbCodeToFormula('Stock.OpenTill',{subs:[...payments,...stock]}).formula,'SCREEN(Stock)');
+ // A page's own Sub wins over a module's (the more local one, as in VB).
+ const own=generalSubs('Sub OpenTill()\n  SCREEN(Mine)\nEnd Sub').subs;
+ assert.equal(vbCodeToFormula('OpenTill',{subs:[...own,...payments]}).formula,'SCREEN(Mine)');
+});
+
+test('Exit Sub inside a called Sub would stop the whole event: Debug says so',()=>{
+ const stop=generalSubs('Sub Stop()\n  If 1 = 1 Then Exit Sub\nEnd Sub').subs;
+ assert.match(vbCodeToFormula('Stop',{subs:stop}).issues[0].message,/would stop this whole event/);
+});
+
+test('headings: inputs, Optional, Private, names already taken',()=>{
+ const parsed=generalSubs(['Private Sub A(ByVal x As Integer, Optional y = 2)','End Sub',
+  'Sub If()','End Sub','Function F(a, a)','End Function','Sub G(Optional a, b)','End Sub'].join('\n'));
+ assert.deepEqual(parsed.subs[0].params,[{name:'x',optional:false},{name:'y',optional:true,fallback:'2'}]);
+ assert.equal(parsed.subs[0].isPublic,false);
+ assert.deepEqual(parsed.issues.map(issue=>issue.line),[3,5,7]);
+});
+
+test('other pages: @Pages.Page.Component.Property = value and @Pages.Page.Sub',()=>{
+ const result=vbCodeToFormula('@Pages.CustomerDisplay.Cart.Value = @ThisPage.Cart1.Total\n@Pages.Promo.PlayLoop');
+ assert.deepEqual(result.issues,[]);
+ assert.equal(result.formula,'ACTIONS(PAGEVALUE(CustomerDisplay, Cart, Value, @ThisPage.Cart1.Total), RUNONPAGE(Promo, PlayLoop))');
+ assert.doesNotThrow(()=>compileActionPlan(result.formula));
+ const page=buildPageCode({apiName:'pay',components:[{id:'btn',objectApiName:'Cart',formulas:[],
+  actions:[{event:'click',kind:'Formula',formula:'='+result.formula}]}]} as never);
+ assert.deepEqual(page.issues,[]);
+ assert.match(page.actions[0].js,/\$\.ui\("PAGEVALUE", "CustomerDisplay", "Cart", "Value", /);
+ assert.match(page.actions[0].js,/\$\.ui\("RUNONPAGE", "Promo", "PlayLoop"\)/);
+ assert.match(vbCodeToFormula('@Pages.X').issues[0].message,/@Pages\.Page\.SubName/);
+});
+
+test('Subs written under an event move to (General); the event wrapper stays',()=>{
+ assert.deepEqual(splitEventCode('SCREEN(A)\nPublic Sub X(a)\n  FLOW(B)\nEnd Sub','Pay_Click'),
+  {body:'SCREEN(A)',extracted:'Public Sub X(a)\n  FLOW(B)\nEnd Sub'});
+ const wrapped='Private Sub Pay_Click()\n  SCREEN(A)\nEnd Sub';
+ assert.deepEqual(splitEventCode(wrapped,'Pay_Click'),{body:wrapped,extracted:''});
 });

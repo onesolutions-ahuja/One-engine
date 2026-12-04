@@ -71,6 +71,7 @@ export default function PageDesignSurface({
       editorState.applyPage(next);
       return Boolean(await management.savePage(undefined, next));
     }}
+    app={codeEditorApp?.apiName} appModeId={props.appModeId} request={props.request}
     onClose={() => editorState.setCodeEditorTarget(null)} /></React.Suspense> : undefined;
   return <>
         {externalPreviewTarget && createPortal(

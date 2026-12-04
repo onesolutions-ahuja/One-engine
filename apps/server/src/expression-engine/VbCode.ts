@@ -18,7 +18,10 @@
  *   MsgBox "text"                                 ->  INFOSCREEN("text")
  *   If MsgBox("Sure?", vbYesNo) = vbYes Then … Else … End If  ->  CONFIRMSCREEN("Sure?", …, …)
  *   UCase(…), LCase(…), CStr(…), Val(…), Replace(…), IsEmpty(…), Now, True …  ->  UPPER, LOWER, TEXT, VALUE, SUBSTITUTE, ISBLANK, NOW(), TRUE
- *   MySub / Call MySub  (a Sub of the page's General code)  ->  that Sub's steps, in place
+ *   MySub / Call MySub / MySub a, b / Call MySub(a, b)  (a Sub of the page's General code or of an
+ *     App Module; Module.MySub picks the module)  ->  Dim input = value for each input, then
+ *     that Sub's steps, in place (its own names get a new name when the event already uses them)
+ *   Dim x = MyFunction(a)  ->  that Function's steps first (Name = value is its answer), then the line
  *   ' comment, Sub / End Sub lines              ->  ignored
  * Several steps in one block run in order: ACTIONS(step1, step2, …).
  */
@@ -165,48 +168,268 @@ function msgBoxParts(args:string):{message:string;style:string}{
 const MSGBOX_LINE=/^MsgBox\s*(?:\((.*)\)|\s(.*))$/i;
 const MSGBOX_TEST=/^MsgBox\s*\((.*)\)\s*=\s*(vbYes|vbNo|vbOK|vbCancel)$/i;
 
-export type VbSub={name:string;line:number;body:string;bodyLine:number};
-/** Subs of the page's General code: Public Sub Name() … End Sub (Private works the same on this page). */
-export function generalSubs(general:string):{subs:VbSub[];issues:VbIssue[]}{
+/** One input of a Sub or Function: `ByVal qty As Integer`, `Optional note = ""`. */
+export type VbParam={name:string;optional:boolean;fallback?:string};
+/**
+ * A Sub or Function written in code (VB style):
+ *  - in a page's (General) code (module undefined): that page can call it;
+ *  - in an App Module (module = its name, like a VB6 .bas file): every page of the app can
+ *    call a Public one; a Private one only the code of the same module can call.
+ */
+export type VbSub={name:string;line:number;body:string;bodyLine:number;
+ kind?:'sub'|'function';params?:readonly VbParam[];isPublic?:boolean;module?:string};
+
+/** Names a Sub or Function may not take (statements and engine steps). */
+const RESERVED_SUB_NAMES=/^(?:If|Else|ElseIf|End|For|Each|Next|Dim|Do|Loop|While|Wend|Exit|Sub|Function|Call|Private|Public|Select|Case|MsgBox|FORMULA|FLOW|SCREEN|LET|ACTIONS|ThisPage|ThisTenant|Pages|Me|True|False|Now)$/i;
+const SUB_HEAD=/^(?:(Public|Private)\s+)?(Sub|Function)\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:\((.*)\))?(?:\s+As\s+[A-Za-z]\w*)?$/i;
+const PARAM=/^(Optional\s+)?(?:(?:ByVal|ByRef)\s+)?([A-Za-z][A-Za-z0-9_]*)(?:\s+As\s+[A-Za-z]\w*)?(?:\s*=\s*(.+))?$/i;
+
+/** The inputs written in a Sub or Function heading: `(ByVal a As Integer, Optional b = 1)`. */
+function subParams(text:string|undefined,line:number,issues:VbIssue[]):VbParam[]{
+ const params:VbParam[]=[];
+ for(const part of topParts(text??'')){
+  const match=PARAM.exec(part);
+  if(!match){issues.push({line,message:'This input is not valid: '+part});continue;}
+  const [,optional,name,fallback]=match;
+  if(params.some(param=>param.name.toLowerCase()===name.toLowerCase())){issues.push({line,message:'Two inputs are called '+name});continue;}
+  if(params.some(param=>param.optional)&&!optional)issues.push({line,message:'Put Optional inputs last: '+name});
+  params.push({name,optional:Boolean(optional||fallback!==undefined),...(fallback!==undefined?{fallback:fallback.trim()}:{})});
+ }
+ return params;
+}
+
+/**
+ * The Subs and Functions of a code box: a page's (General) code, or an App Module (pass its name).
+ * `Public Sub Name(inputs) … End Sub`, `Function Name(inputs) … Name = value … End Function`.
+ * No word before Sub means Public, as in VB.
+ */
+export function generalSubs(general:string,module?:string):{subs:VbSub[];issues:VbIssue[]}{
  const subs:VbSub[]=[];const issues:VbIssue[]=[];
  const lines=general.replace(/\r\n?/g,'\n').split('\n');
- let open=null as {name:string;line:number;start:number}|null;
+ let open=null as {name:string;line:number;start:number;kind:'sub'|'function';params:VbParam[];isPublic:boolean}|null;
+ const word=(kind:'sub'|'function')=>kind==='sub'?'Sub':'Function';
  for(const [index,text] of lines.entries()){
   const trimmed=text.trim();
-  const head=/^(?:(?:Public|Private)\s+)?Sub\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:\(\s*\))?$/i.exec(trimmed);
+  const head=SUB_HEAD.exec(trimmed);
   if(head){
-   if(open)issues.push({line:open.line,message:'Sub '+open.name+' has no End Sub'});
-   if(subs.some(sub=>sub.name.toLowerCase()===head[1].toLowerCase()))issues.push({line:index+1,message:'There is already a Sub called '+head[1]});
-   open={name:head[1],line:index+1,start:index+1};continue;
+   const kind=head[2].toLowerCase() as 'sub'|'function';
+   if(open)issues.push({line:open.line,message:word(open.kind)+' '+open.name+' has no End '+word(open.kind)});
+   if(RESERVED_SUB_NAMES.test(head[3])||KNOWN_CALLS.test(head[3].toUpperCase()))
+    issues.push({line:index+1,message:head[3]+' is a word the code already uses: give the '+word(kind)+' another name'});
+   if(subs.some(sub=>sub.name.toLowerCase()===head[3].toLowerCase()))issues.push({line:index+1,message:'There is already a Sub or Function called '+head[3]});
+   open={name:head[3],line:index+1,start:index+1,kind,params:subParams(head[4],index+1,issues),isPublic:!/^Private$/i.test(head[1]??'')};
+   continue;
   }
-  if(/^End\s+Sub$/i.test(trimmed)){
-   if(!open){issues.push({line:index+1,message:'End Sub without a Sub above it'});continue;}
-   subs.push({name:open.name,line:open.line,body:lines.slice(open.start,index).join('\n'),bodyLine:open.start+1});
+  const end=/^End\s+(Sub|Function)$/i.exec(trimmed);
+  if(end){
+   const kind=end[1].toLowerCase() as 'sub'|'function';
+   if(!open){issues.push({line:index+1,message:'End '+word(kind)+' without a '+word(kind)+' above it'});continue;}
+   if(open.kind!==kind)issues.push({line:index+1,message:word(open.kind)+' '+open.name+' ends with End '+word(open.kind)});
+   subs.push({name:open.name,line:open.line,body:lines.slice(open.start,index).join('\n'),bodyLine:open.start+1,
+    kind:open.kind,params:open.params,isPublic:open.isPublic,...(module?{module}:{})});
    open=null;continue;
   }
-  if(!open&&trimmed&&!trimmed.startsWith("'"))issues.push({line:index+1,message:'Put this line inside a Sub … End Sub'});
+  if(!open&&trimmed&&!trimmed.startsWith("'")&&!/^Option\s+Explicit$/i.test(trimmed))
+   issues.push({line:index+1,message:'Put this line inside a Sub … End Sub'});
  }
- if(open)issues.push({line:open.line,message:'Sub '+open.name+' has no End Sub'});
+ if(open)issues.push({line:open.line,message:word(open.kind)+' '+open.name+' has no End '+word(open.kind)});
  return {subs,issues};
 }
 
-export function vbCodeToFormula(code:string,options:{subs?:readonly VbSub[]}={}):VbResult{
+/**
+ * Event code may hold whole Subs and Functions written under the event's own steps (as in a
+ * VB6 code window). They belong to the page's (General) code: `extracted` is their text, to be
+ * added there; `body` is what is left for the event. The event's own wrapper
+ * (`Private Sub Pay_Click()` … `End Sub`, named `eventSub`) is not taken out.
+ */
+export function splitEventCode(code:string,eventSub=''):{body:string;extracted:string}{
+ const lines=code.replace(/\r\n?/g,'\n').split('\n');
+ const keep:string[]=[];const taken:string[]=[];
+ let open:{name:string;lines:string[]}|null=null;
+ for(const text of lines){
+  const trimmed=text.trim();
+  const head=SUB_HEAD.exec(trimmed);
+  if(head&&!open){
+   if(head[3].toLowerCase()===eventSub.toLowerCase()&&eventSub){keep.push(text);continue;}
+   open={name:head[3],lines:[text]};continue;
+  }
+  if(open){
+   open.lines.push(text);
+   if(/^End\s+(Sub|Function)$/i.test(trimmed)){taken.push(open.lines.join('\n'));open=null;}
+   continue;
+  }
+  keep.push(text);
+ }
+ // A Sub left open is not taken out: Debug shows it as it is.
+ if(open)keep.push(...open.lines);
+ // Only Subs written beside steps (or beside each other) are taken out; one wrapper alone stays.
+ if(!taken.length)return {body:code,extracted:''};
+ const body=keep.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+ return {body,extracted:taken.join('\n\n')};
+}
+
+/** Names a block of code makes for itself: Dim x, For Each x, For x = … */
+function localNames(lines:readonly Line[]):string[]{
+ const names:string[]=[];
+ for(const {text} of lines){
+  const match=/^(?:Dim\s+|For\s+Each\s+|For\s+)([A-Za-z]\w*)/i.exec(text);
+  if(match)names.push(match[1]);
+ }
+ return names;
+}
+/** The words of the map replaced by their new names (outside quotes; never @x, a.x or x.y parts after a dot). */
+function renameWords(text:string,rename:ReadonlyMap<string,string>):string{
+ if(!rename.size)return text;
+ let out='',last=0;
+ scan(text,(char,index)=>{
+  if(!/[A-Za-z]/.test(char)||/[A-Za-z0-9_@.$]/.test(text[index-1]??''))return undefined;
+  const word=/^[A-Za-z][A-Za-z0-9_]*/.exec(text.slice(index))![0];
+  const next=rename.get(word.toLowerCase());
+  if(next){out+=text.slice(last,index)+next;last=index+word.length;}
+  return undefined;
+ });
+ return out+text.slice(last);
+}
+const LOOP_TEST=/^(?:Else\s*If|Loop|Wend|Do\s+(?:While|Until)|While)\b/i;
+
+export function vbCodeToFormula(code:string,options:{subs?:readonly VbSub[];
+ /** The App Module this code is in (its Private Subs can be called too). */
+ module?:string}={}):VbResult{
  const read=logicalLines(code);
  const issues=read.issues;
- // A line naming a Sub of the General code is replaced by that Sub's lines (shown on the calling line).
- const subs=new Map((options.subs??[]).map(sub=>[sub.name.toLowerCase(),sub]));
- const lines:Line[]=[];
- const expand=(source:Line[],at:number|null,trail:string[])=>{
-  for(const item of source){
-   const call=/^(?:Call\s+)?([A-Za-z][A-Za-z0-9_]*)\s*(?:\(\s*\))?$/i.exec(item.text);
-   const sub=call?subs.get(call[1].toLowerCase()):undefined;
-   const line=at??item.line;
-   if(!sub){lines.push({line,text:item.text});continue;}
-   if(trail.includes(sub.name.toLowerCase())){issues.push({line,message:'Sub '+sub.name+' calls itself'});continue;}
-   expand(logicalLines(sub.body).lines,line,[...trail,sub.name.toLowerCase()]);
+ // A line calling a Sub is replaced by that Sub's lines (shown on the calling line); a
+ // Function's lines run just before the line that uses its answer.
+ const all=options.subs??[];
+ const moduleNames=new Set(all.filter(sub=>sub.module).map(sub=>sub.module!.toLowerCase()));
+ /** The Sub or Function a name means here: this page's own first, then a module's (VB rules). */
+ const resolve=(name:string,from:string|undefined,line:number):VbSub|null=>{
+  const dot=name.indexOf('.');
+  const sameModule=(sub:VbSub)=>sub.module&&from&&sub.module.toLowerCase()===from.toLowerCase();
+  if(dot>0){
+   const module=name.slice(0,dot).toLowerCase(),wanted=name.slice(dot+1).toLowerCase();
+   if(!moduleNames.has(module))return null;
+   const found=all.find(sub=>sub.module?.toLowerCase()===module&&sub.name.toLowerCase()===wanted)??null;
+   if(found&&!found.isPublic&&!sameModule(found)){
+    issues.push({line,message:found.module+'.'+found.name+' is Private: only code in module '+found.module+' can call it'});
+    return null;
+   }
+   return found;
   }
+  const lower=name.toLowerCase();
+  const named=all.filter(sub=>sub.name.toLowerCase()===lower);
+  if(!named.length)return null;
+  // Code of a module sees its own Subs first; a page sees its (General) Subs first.
+  const own=from?named.find(sameModule):named.find(sub=>!sub.module);
+  if(own)return own;
+  const shared=named.filter(sub=>sub.module&&sub.isPublic!==false);
+  if(shared.length>1){
+   issues.push({line,message:name+' is in '+shared.map(sub=>sub.module).join(' and ')+': write '+shared[0].module+'.'+name});
+   return null;
+  }
+  if(!shared.length&&named.some(sub=>sub.module)){
+   const found=named.find(sub=>sub.module)!;
+   issues.push({line,message:found.module+'.'+found.name+' is Private: only code in module '+found.module+' can call it'});
+   return null;
+  }
+  return shared[0]??null;
  };
- expand(read.lines,null,[]);
+ // Names already in use in this event: a called Sub's inputs and Dims never overwrite them.
+ const used=new Set(localNames(read.lines).map(name=>name.toLowerCase()));
+ const fresh=(name:string)=>{
+  let next=name;
+  for(let n=2;used.has(next.toLowerCase());n++)next=name+'_'+n;
+  used.add(next.toLowerCase());
+  return next;
+ };
+ const lines:Line[]=[];
+ type Context={module?:string;rename:ReadonlyMap<string,string>};
+ /** The lines of a called Sub/Function in place: inputs first (Dim input = value), then its body. */
+ const inline=(sub:VbSub,args:string[],line:number,trail:string[],result?:string)=>{
+  const key=(sub.module?sub.module+'.':'')+sub.name.toLowerCase();
+  if(trail.includes(key)){issues.push({line,message:(sub.kind==='function'?'Function ':'Sub ')+sub.name+' calls itself'});return;}
+  const params=sub.params??[];
+  if(args.length>params.length){
+   issues.push({line,message:sub.name+' takes '+(params.length||'no')+' input'+(params.length===1?'':'s')+', not '+args.length});return;
+  }
+  const missing=params.slice(args.length).find(param=>!param.optional);
+  if(missing){issues.push({line,message:sub.name+' needs '+missing.name});return;}
+  const body=logicalLines(sub.body).lines;
+  if(body.some(item=>/(?:^|\s)Exit\s+(?:Sub|Function)(?:\s|$)/i.test(item.text.replace(/"(?:[^"]|"")*"/g,'""')))){
+   issues.push({line,message:'Exit '+(sub.kind==='function'?'Function':'Sub')+' in '+sub.name+' would stop this whole event: use If … End If inside '+sub.name});
+   return;
+  }
+  const rename=new Map<string,string>();
+  const inputs:Line[]=[];
+  for(const [index,param] of params.entries()){
+   const name=fresh(param.name);
+   if(name!==param.name)rename.set(param.name.toLowerCase(),name);
+   inputs.push({line,text:'Dim '+name+' = '+(args[index]??param.fallback??'""')});
+  }
+  for(const local of localNames(body)){
+   if(rename.has(local.toLowerCase()))continue;
+   const name=fresh(local);
+   if(name!==local)rename.set(local.toLowerCase(),name);
+  }
+  // Inside a Function its own name is its answer (Total = …): that is the result variable.
+  if(result)rename.set(sub.name.toLowerCase(),result);
+  // The inputs are worked out in the caller (they may use the caller's names and Functions).
+  expand(inputs,line,trail,{module:currentModule,rename:new Map()},true);
+  expand(body,line,[...trail,key],{module:sub.module,rename});
+ };
+ let currentModule=options.module;
+ /** Calls of Functions in this line: their lines go first, the call becomes the answer. */
+ const hoist=(item:Line,ctx:Context,trail:string[]):string=>{
+  let text=item.text;
+  for(let guard=0;guard<50;guard++){
+   let found:{start:number;end:number;sub:VbSub;args:string[]}|null=null;
+   scan(text,(char,index)=>{
+    if(!/[A-Za-z]/.test(char)||/[A-Za-z0-9_@.$]/.test(text[index-1]??''))return undefined;
+    const name=/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?/.exec(text.slice(index))![0];
+    const open=index+name.length+(/^\s*/.exec(text.slice(index+name.length))![0].length);
+    if(text[open]!=='(')return undefined;
+    const sub=resolve(name,ctx.module,item.line);
+    if(!sub||sub.kind!=='function')return undefined;
+    let close=-1;
+    scan(text.slice(open),(c,at,depth)=>{if(c===')'&&depth===1){close=open+at;return true;}return undefined;});
+    if(close<0)return undefined;
+    found={start:index,end:close+1,sub,args:topParts(text.slice(open+1,close))};
+    return true;
+   });
+   if(!found)return text;
+   const call=found as {start:number;end:number;sub:VbSub;args:string[]};
+   if(LOOP_TEST.test(text)){
+    issues.push({line:item.line,message:'Put the answer of '+call.sub.name+'(…) in a Dim before this line, then use that name here'});
+    return text;
+   }
+   const result=fresh(call.sub.name+'_r');
+   lines.push({line:item.line,text:'Dim '+result+' = ""'});
+   inline(call.sub,call.args,item.line,trail,result);
+   text=text.slice(0,call.start)+result+text.slice(call.end);
+  }
+  return text;
+ };
+ const expand=(source:Line[],at:number|null,trail:string[],ctx:Context,renamed=false)=>{
+  const outer=currentModule;
+  currentModule=ctx.module;
+  try{
+   for(const original of source){
+    const line=at??original.line;
+    const item={line,text:renamed?original.text:renameWords(original.text,ctx.rename)};
+    // A statement call: Name / Call Name / Name a, b / Call Name(a, b) / Module.Name …
+    const call=/^(?:Call\s+)?([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?)(?:\s*\(([\s\S]*)\)|\s+(?![\s=:])([\s\S]+))?$/i.exec(item.text);
+    const sub=call&&!(call[2]!==undefined&&scan(call[2],()=>undefined).depth!==0)?resolve(call[1],ctx.module,line):null;
+    if(sub&&call){
+     // A Function called on its own line runs too; its answer is not used.
+     let result:string|undefined;
+     if(sub.kind==='function'){result=fresh(sub.name+'_r');lines.push({line,text:'Dim '+result+' = ""'});}
+     inline(sub,topParts(call[2]??call[3]??''),line,trail,result);
+     continue;
+    }
+    lines.push({line,text:hoist(item,ctx,trail)});
+   }
+  }finally{currentModule=outer;}
+ };
+ expand(read.lines,null,[],{module:options.module,rename:new Map()});
  const root:Node[]=[];
  type Open={node:Node&{kind:'if'|'foreach'|'loop'|'while'};body:Node[]};
  const stack:Open[]=[];
@@ -229,6 +452,13 @@ export function vbCodeToFormula(code:string,options:{subs?:readonly VbSub[]}={})
   }
   const wrapped=formulaWrapper(text);
   if(wrapped!==null)return wrapped?{kind:'step',line,formula:stepText(wrapped)}:null;
+  // Another page (a paired display): @Pages.CustomerDisplay.Cart.Value = x sets a component there;
+  // @Pages.CustomerDisplay.PlayLoop runs that page's Public Sub on the screen that shows it.
+  if((match=/^@Pages\.([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z]+)\s*=(?!=)\s*(.+)$/i.exec(text)))
+   return {kind:'step',line,formula:'PAGEVALUE('+match[1]+', '+match[2]+', '+match[3]+', '+stepText(match[4])+')'};
+  if((match=/^(?:Call\s+)?@Pages\.([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)\s*(?:\(\s*\))?$/i.exec(text)))
+   return {kind:'step',line,formula:'RUNONPAGE('+match[1]+', '+match[2]+')'};
+  if(/^@Pages\./i.test(text)){issue(line,'Write @Pages.Page.Component.Value = … or @Pages.Page.SubName');return null;}
   const plain=/^([A-Za-z][A-Za-z0-9_]*)\s*=(?!=)\s*(.+)$/.exec(text);
   if(plain&&dims.has(plain[1].toLowerCase())){
    if(records.has(plain[1].toLowerCase())){issue(line,plain[1]+' holds a record; give it a new name with Dim');return null;}

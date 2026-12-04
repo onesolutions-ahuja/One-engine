@@ -859,6 +859,21 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    return ['await $.ui("SCREEN", '+q(page)+', '+q(modeGiven||!target?mode:'')+(record||target?', '+(record?value(record):'""'):'')
     +(target?', '+q(multiPage!)+', '+q(String(tab)):'')+(seconds!==undefined?', '+q(String(seconds)):'')+');'];
   }
+  case 'PAGEVALUE':{
+   // PAGEVALUE(Page, Component, Property, Value) (@Pages.Page.Component.Value = … in code): the
+   // screens showing that page (paired displays, the second screen) set it; see CompiledPageRuntime.
+   const page=literalName(args[0],'PAGEVALUE page'),component=literalName(args[1],'PAGEVALUE component');
+   const property=literalName(args[2],'PAGEVALUE property');
+   if(!/^(?:value|text)$/i.test(property)&&!uiProperty(property))
+    fail(property+' cannot be set on another page: use Value, Caption, Visible, Disabled or a colour');
+   scope.ui.add('PAGEVALUE');
+   return ['await $.ui("PAGEVALUE", '+q(page)+', '+q(component)+', '+q(property)+', '+value(args[3])+');'];
+  }
+  case 'RUNONPAGE':{
+   // RUNONPAGE(Page, Sub) (@Pages.Page.SubName in code): that page's Public Sub runs on its screens.
+   scope.ui.add('RUNONPAGE');
+   return ['await $.ui("RUNONPAGE", '+q(literalName(args[0],'RUNONPAGE page'))+', '+q(literalName(args[1],'RUNONPAGE Sub'))+');'];
+  }
   case 'PAIRDISPLAY':{
    // PAIRDISPLAY(Page): pair a /display screen with this device; it shows Page of this app.
    if(args.length!==1)fail('PAIRDISPLAY needs the page the screen shows, e.g. PAIRDISPLAY(CustomerDisplay)');

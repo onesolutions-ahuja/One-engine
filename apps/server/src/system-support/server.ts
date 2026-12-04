@@ -101,6 +101,7 @@ import {registerInboundWebhookRoutes} from './inbound-webhook-routes.js';
 import {registerCloudPrntPublicRoutes,queueDeviceJob} from './cloudprnt-routes.js';
 import {sendActionCommunication} from './action-formula-communication-service.js';
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
+import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
 import {registerPlatformDeploymentRoutes} from './platform-deployment-routes.js';
@@ -744,6 +745,7 @@ export function createSystemServer(db:SqlPersistence) {
   registerPageScriptPublicRoute(app,pageScriptDeps);
   app.use('/api',authorize);
   registerPageScriptRoutes(app,pageScriptDeps);
+  registerAppCodeModuleRoutes(app,{db,rbac});
   registerRevolutCheckoutRoutes(app,db,records,namedCredentials,rbac,integrationActivityWriter);
   registerGovernanceRoutes(app,db,rbac,auth,connected,securityMonitor);
   registerIdentityAdminRoutes(app,{sessions:sessionPolicies,federation,passkeys,backups});

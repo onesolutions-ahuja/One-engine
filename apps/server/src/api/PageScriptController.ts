@@ -372,6 +372,19 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
   const body=(req.body??{}) as Record<string,unknown>;
   res.json(await screens().showTab(actor,body.deviceKey,body.page,body.multiPage,body.tab));
  }));
+ // @Pages.Page.Component.Value = x / @Pages.Page.SubName: the screens following this device that show page.
+ app.post('/api/screens/value',wrap(async(req,res)=>{
+  const actor=authenticated(req);
+  res.setHeader('Cache-Control','private, no-store');
+  const body=(req.body??{}) as Record<string,unknown>;
+  res.json(await screens().showValue(actor,body.deviceKey,body.page,body.component,body.property,body.value));
+ }));
+ app.post('/api/screens/run',wrap(async(req,res)=>{
+  const actor=authenticated(req);
+  res.setHeader('Cache-Control','private, no-store');
+  const body=(req.body??{}) as Record<string,unknown>;
+  res.json(await screens().runSub(actor,body.deviceKey,body.page,body.sub));
+ }));
  app.post('/api/screens/corner',wrap(async(req,res)=>{
   const actor=authenticated(req);
   res.setHeader('Cache-Control','private, no-store');

@@ -125,6 +125,8 @@ export const FORMULA_DICTIONARY:Readonly<Record<string,FormulaEntry>>=Object.fre
  LOCKSCREEN:action(0,0,'LOCKSCREEN(): lock the till'),
  PAIRDISPLAY:action(1,1,'PAIRDISPLAY(page): pair a screen showing /display (type its 4-digit code); it then shows that page of this app'),
  PAIRGUEST:action(2,2,'PAIRGUEST(app, recordId): pair a tablet showing /display (type its 4-digit code) as that record\'s guest, e.g. a table\'s tablet; it shows the app\'s guest page (App Manager > Guest access)'),
+ PAGEVALUE:action(4,4,'PAGEVALUE(page, component, property, value): set a component on another page where it shows (a paired customer display, the second screen); @Pages.Page.Component.Value = value in code'),
+ RUNONPAGE:action(2,2,'RUNONPAGE(page, sub): run a Public Sub of another page on the screens that show it (a paired display); @Pages.Page.SubName in code'),
  SIGNIN:action(2,3,'SIGNIN(userId, pinOrPassword, [page]): staff sign-in on this device (e.g. a lock page). Only people of this shop; a 4-8 digit value is their till PIN, anything else their password. Wrong tries lock the person out for 15 minutes. The PIN or password is checked on the server and never saved. On success the page reloads as that person, or opens page (a page of this app) when given'),
  GUESTLINK:action(3,3,'GUESTLINK(app, recordId, AS(x)): server; the record\'s guest link (x.Url, print it as a QR code). It opens the app\'s guest page with no sign-in (App Manager > Guest access). The old link for the record stops'),
  PRINT:action(2,2,'PRINT(template, recordId)'),CREATEPDF:action(2,3,'CREATEPDF(template, recordId, [AS(x)])'),

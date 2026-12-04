@@ -40,13 +40,17 @@ export function openedWithScreenSession():boolean{
 export async function followMirroredSale(deps:{mirrorKey:string;openedWithSession:boolean;
  request:<T>(path:string,init?:RequestInit)=>Promise<T>;sessionId():string;resetSession(next?:string):void;
  /** SCREEN(page, MultiPage, n) run on the mirrored device: the tab each page's MultiPage shows ("page|multipage", lower case). */
- onTabs?(tabs:Record<string,number>):void}):Promise<void>{
+ onTabs?(tabs:Record<string,number>):void;
+ /** @Pages.<page>.… run on the mirrored device: component values and Sub runs for the pages it drives. */
+ onPages?(values:Record<string,unknown>,runs:Record<string,unknown>):void}):Promise<void>{
  if(!deps.mirrorKey){setFollowingSale(deps.openedWithSession);return;}
- const {sessionId,tabs}=await deps.request<{sessionId:string;tabs?:Record<string,number>}>('/screens/current-session',
+ const {sessionId,tabs,values,runs}=await deps.request<{sessionId:string;tabs?:Record<string,number>;
+  values?:Record<string,unknown>;runs?:Record<string,unknown>}>('/screens/current-session',
   {method:'POST',body:JSON.stringify({mirrorKey:deps.mirrorKey})});
  // No sale reported yet: a window opened by the till already shares its sale.
  setFollowingSale(Boolean(sessionId)||deps.openedWithSession);
  if(tabs&&typeof tabs==='object')deps.onTabs?.(tabs);
+ if(values&&typeof values==='object'||runs&&typeof runs==='object')deps.onPages?.(values??{},runs??{});
  if(sessionId&&sessionId!==deps.sessionId())deps.resetSession(sessionId);
 }
 /** Data sources that show another device's rows: their filter reads MirrorKey, or, on a
@@ -73,6 +77,9 @@ type Target={
  /** Taps are on their way (predicted, not answered yet): a re-read now would draw an older
   * saved value over them, so it waits until they are answered. */
  tapsWaiting?():boolean;
+ /** This screen is paired with a device (it follows it even with no mirrored rows: that
+  * device may drive it with @Pages.<page>.…). */
+ paired?:boolean;
 };
 /** How soon a re-read that waited for taps is tried again. */
 export const TAPS_RETRY_MS=150;
@@ -93,7 +100,7 @@ const browserClock=():Clock=>({
 /** Start the display's refresh loop; returns stop. Does nothing for a page that mirrors nothing. */
 export function startMirrorLiveRefresh(sources:readonly CompiledDataSource[],codeMirrors:boolean,target:Target,
  clock:Clock=browserClock(),intervalMs=MIRROR_REFRESH_MS):()=>void{
- const display=codeMirrors||mirrorSources(sources).length>0;
+ const display=codeMirrors||mirrorSources(sources).length>0||target.paired===true;
  if(!display)return ()=>undefined;
  const mirrored=mirrorSources(sources,true);
  let busy=false,stopped=false;

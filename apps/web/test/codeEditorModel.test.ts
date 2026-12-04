@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {eventsFor,actionToCode,codeToAction,debugCode,subName,pageWithCode,applyCodeChanges,upgradePageActions,mentionChoices,pageCodeHost,PAGE_ID,GENERAL_ID,PAGE_LOAD} from '../src/core/builders/PageBuilder/codeEditor/codeEditorModel';
+import {eventsFor,actionToCode,codeToAction,debugCode,subName,pageWithCode,applyCodeChanges,upgradePageActions,mentionChoices,pageCodeHost,dotChoices,codeSubs,codeHelpItems,PAGE_ID,GENERAL_ID,PAGE_LOAD} from '../src/core/builders/PageBuilder/codeEditor/codeEditorModel';
 
 const button={id:'b1',type:'Custom:smart_button',label:'Pay',properties:{navigatorName:'Pay',
  actionFlows:{click:{actionType:'Flow',flowApiName:'Approve'}}}};
@@ -122,4 +122,49 @@ test('Debug: @ThisPage.Till, system fields like Id, and the right line in a form
   'SCREEN(Orders),','SCREEN(Ordrs)))'].join('\n');
  assert.deepEqual(debugCode(code,context),[{line:5,message:'Page not found: Ordrs',mark:'Ordrs'}]);
  assert.deepEqual(debugCode('@ThisPage.Pay.Value = @Cart.Id & @ThisPage.Device.Key & @ThisPage.Session.Id',context),[]);
+});
+
+/* ---------- Modules, Subs under events, page Subs other pages run, typing help ---------- */
+const modules=[{name:'Payments',code:'Public Sub OpenTill(n)\n  SCREEN(Orders)\nEnd Sub\nPublic Function WithVat(a)\n  WithVat = a * 1.2\nEnd Function'}];
+
+test('Save: a Sub typed under an event moves to (General); module Subs are used',()=>{
+ const components=applyCodeChanges(page,{'b1|click':'OpenTill 1\nHelloAll\nPublic Sub HelloAll()\n  FLOW(Approve)\nEnd Sub'},undefined,modules);
+ const host=pageCodeHost({...page,components})!;
+ assert.match(String(host.properties.generalCode),/Public Sub HelloAll\(\)\n  FLOW\(Approve\)\nEnd Sub/);
+ const click=(components[0].properties.actionFlows as Record<string,{formula:string;code:string}>).click;
+ assert.equal(click.code,'OpenTill 1\nHelloAll');
+ assert.equal(click.formula,'ACTIONS(LET(n, 1), SCREEN(Orders), FLOW(Approve))');
+});
+
+test('a page\'s Public Subs become actions sub_<Name> of the code host (other pages run them); hidden from Events',()=>{
+ const components=applyCodeChanges(page,{},'Public Sub PlayLoop()\n  SCREEN(Orders)\nEnd Sub\nPrivate Sub Inner()\nEnd Sub\nSub Needs(x)\nEnd Sub');
+ const host=components.find(item=>item.properties.pageCodeHost===true)!;
+ const actions=host.properties.actionFlows as Record<string,{formula:string}>;
+ assert.deepEqual(Object.keys(actions).filter(key=>key.startsWith('sub_')),['sub_PlayLoop']);
+ assert.equal(actions.sub_PlayLoop.formula,'SCREEN(Orders)');
+ assert.ok(!eventsFor(host).some(item=>item.key.startsWith('sub_')));
+ // The Sub removed: its action goes too.
+ const again=applyCodeChanges({...page,components},{},'');
+ assert.ok(!Object.keys(again.find(item=>item.id===host.id)!.properties.actionFlows as object).some(key=>key.startsWith('sub_')));
+});
+
+test('Debug: modules, other pages and module code itself',()=>{
+ assert.deepEqual(debugCode('Dim t = WithVat(10)\nOpenTill t',{...context,modules}),[]);
+ assert.deepEqual(debugCode('@Pages.Nope.Box.Value = 1',{...context,modules}),[{line:1,message:'Page not found: Nope',mark:'Nope'}]);
+ assert.deepEqual(debugCode('@Pages.Orders.Box.Value = 1\n@Pages.Orders.PlayLoop',{...context,modules}),[]);
+ const moduleIssues=debugCode('Public Sub A(x)\n  SCREEN(Ordrs)\nEnd Sub\nLoose line',{...context,componentId:GENERAL_ID,modules,module:'Payments'});
+ assert.deepEqual(moduleIssues.map(issue=>[issue.line,issue.message]),[[2,'Page not found: Ordrs'],[4,'Put this line inside a Sub … End Sub']]);
+});
+
+test('typing help: Name. lists the component, Module. lists its Subs, @Pages. lists pages',()=>{
+ assert.deepEqual(dotChoices('cart1','Vi',['Pay','Cart1'],[]),[{insert:'@ThisPage.Cart1.Visible',text:'Cart1.Visible',label:'TRUE/FALSE'}]);
+ const subs=codeSubs('',modules);
+ assert.deepEqual(dotChoices('Payments','',[],subs).map(item=>item.insert),['Payments.OpenTill','Payments.WithVat(']);
+ assert.deepEqual(mentionChoices('Pages.Cu',[],[],[{apiName:'CustomerDisplay',label:'Customer display'}]),
+  [{text:'Pages.CustomerDisplay.',label:'Customer display'}]);
+ assert.ok(mentionChoices('ThisPage.Cart1.Back',[],['Cart1']).some(item=>item.text==='ThisPage.Cart1.BackgroundColor'));
+ const help=codeHelpItems(subs,{LEN:{kind:'pure',help:'LEN(text)'},SCREEN:{kind:'action',help:'SCREEN(page)'}});
+ assert.ok(help.some(item=>item.name==='Payments.OpenTill(n)'&&item.group==='Module Payments'));
+ assert.ok(help.some(item=>item.name==='LEN'&&item.group==='Functions'));
+ assert.ok(help.some(item=>item.name==='SCREEN'&&item.group==='Steps'));
 });

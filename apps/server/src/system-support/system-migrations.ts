@@ -16,6 +16,7 @@ import {SCREEN_PAIRING_DDL} from './screen-pairing-service.js';
 import {GUEST_ACCESS_DDL} from './guest-access-service.js';
 import {LIVE_CHANGES_DDL} from './live-changes.js';
 import {PAGE_CODE_VERSION_DDL} from '../page-compiler/source/pageCodeVersionDdl.js';
+import {APP_CODE_MODULE_DDL} from './app-code-modules.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {APP_VERSION_DDL} from './app-version-ddl.js';
 import {APP_FIELD_LOCK_DDL} from './app-required-fields.js';
@@ -163,6 +164,7 @@ export async function applySystemMigrations(db:SqlPersistence) {
   await client.query(LIVE_CHANGES_DDL);
   // Publish to code: last 10 generated code versions per page layout (idempotent).
   await client.query(PAGE_CODE_VERSION_DDL);
+  await client.query(APP_CODE_MODULE_DDL);
   // Run app from published code: per-tenant switch + the one-file app package (idempotent).
   await client.query(APP_PACKAGE_DDL);
   // App versions: the last 10 saves of each app and which one is published (idempotent).

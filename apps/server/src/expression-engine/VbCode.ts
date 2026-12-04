@@ -9,6 +9,9 @@
  *   For Each x In <what FOREACH takes> … Next   ->  FOREACH(<what>, AS(x), …)
  *   For i = 1 To n … Next                       ->  LOOP(n, AS(i), …)   (i is i.Index inside)
  *   Dim x = GETRECORD(…) / CREATERECORD(…)      ->  GETRECORD(…, AS(x))
+ *   Dim x = value / x = value                    ->  LET(x, value)
+ *   Do While c … Loop / Do Until c … Loop        ->  WHILE(c, …) / WHILE(NOT(c), …)
+ *   Do … Loop While c / Loop Until c, While c … Wend  (same, the Do … Loop forms run once first)
  *   FORMULA(<any action formula>)               ->  that formula, unchanged
  *   any other line (FLOW(…), SCREEN(…), @ThisPage.Box.Value = …)  ->  that step
  *   ' comment, Sub / End Sub lines              ->  ignored
@@ -24,12 +27,14 @@ type Node=
  |{kind:'step';line:number;formula:string}
  |{kind:'if';line:number;branches:{cond:string;line:number;body:Node[]}[];otherwise:Node[]|null}
  |{kind:'foreach';line:number;alias:string;source:string;body:Node[]}
- |{kind:'loop';line:number;alias:string;times:string;body:Node[]};
+ |{kind:'loop';line:number;alias:string;times:string;body:Node[]}
+ |{kind:'while';line:number;cond:string|null;until:boolean;after:boolean;wend?:boolean;body:Node[]};
 
 const NAME=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
 const DIM_CALLS=new Set(['GETRECORD','CREATERECORD','UPDATERECORD']);
 const STATEMENT=/^(?:If|Else\s*If|Else|End|Next|For|Dim|Do|Loop|While|Wend|Exit|Sub|Function|Private|Public|Select|Case)(?:\s|$)/i;
-const NOT_YET=/^(Do|Loop|While|Wend|Exit|Select|Case|End\s+Select|GoTo|ReDim|Set)\b/i;
+const NOT_YET=/^(Exit|Select|Case|End\s+Select|GoTo|ReDim|Set)\b/i;
+const NUMBER_TYPES=/^(Integer|Long|Single|Double|Currency|Decimal|Byte|Number)$/i;
 
 /** Walk text outside "…" and '…' strings: calls visit(char, index, depth) for code characters. */
 function scan(text:string,visit:(char:string,index:number,depth:number)=>boolean|void):{depth:number;open:boolean}{
@@ -117,18 +122,20 @@ const stepText=(text:string)=>text.replace(/^=\s*/,'').trim();
 export function vbCodeToFormula(code:string):VbResult{
  const {lines,issues}=logicalLines(code);
  const root:Node[]=[];
- type Open={node:Node&{kind:'if'|'foreach'|'loop'};body:Node[]};
+ type Open={node:Node&{kind:'if'|'foreach'|'loop'|'while'};body:Node[]};
+ const inLoop=()=>stack.some(open=>open.node.kind!=='if');
  const stack:Open[]=[];
  const body=()=>stack.length?stack[stack.length-1].body:root;
  const dims=new Set<string>();
+ const records=new Set<string>();
  const issue=(line:number,message:string)=>{issues.push({line,message});};
  const step=(line:number,text:string):Node|null=>{
   const wrapped=formulaWrapper(text);
   if(wrapped!==null)return wrapped?{kind:'step',line,formula:stepText(wrapped)}:null;
   const plain=/^([A-Za-z][A-Za-z0-9_]*)\s*=(?!=)\s*(.+)$/.exec(text);
   if(plain&&dims.has(plain[1].toLowerCase())){
-   issue(line,'Changing '+plain[1]+' is not supported yet. Keep a value on a component: @ThisPage.Box1.Value = …');
-   return null;
+   if(records.has(plain[1].toLowerCase())){issue(line,plain[1]+' holds a record; give it a new name with Dim');return null;}
+   return {kind:'step',line,formula:'LET('+plain[1]+', '+stepText(plain[2])+')'};
   }
   const formula=stepText(text);
   return formula?{kind:'step',line,formula}:null;
@@ -163,39 +170,65 @@ export function vbCodeToFormula(code:string):VbResult{
    stack.pop();continue;
   }
   if((match=/^For\s+Each\s+([A-Za-z]\w*)\s+In\s+(.+)$/i.exec(text))){
-   if(stack.some(open=>open.node.kind!=='if'))issue(line,'A loop inside another loop is not supported');
+   if(inLoop())issue(line,'A loop inside another loop is not supported');
    const node={kind:'foreach' as const,line,alias:match[1],source:stepText(match[2]),body:[] as Node[]};
    body().push(node);stack.push({node,body:node.body});continue;
   }
   if((match=/^For\s+([A-Za-z]\w*)\s*=\s*(.+?)\s+To\s+(.+)$/i.exec(text))){
    if(match[2].trim()!=='1')issue(line,'For … = … To … must start at 1, e.g. For i = 1 To 5');
-   if(stack.some(open=>open.node.kind!=='if'))issue(line,'A loop inside another loop is not supported');
+   if(inLoop())issue(line,'A loop inside another loop is not supported');
    const node={kind:'loop' as const,line,alias:match[1],times:stepText(match[3]),body:[] as Node[]};
    body().push(node);stack.push({node,body:node.body});continue;
   }
   if(/^Next(?:\s+[A-Za-z]\w*)?$/i.test(text)){
    const open=stack[stack.length-1];
-   if(!open||open.node.kind==='if'){issue(line,'Next without a For above it');continue;}
+   if(!open||(open.node.kind!=='foreach'&&open.node.kind!=='loop')){issue(line,'Next without a For above it');continue;}
    stack.pop();continue;
   }
-  if((match=/^Dim\s+([A-Za-z]\w*)(?:\s+As\s+[A-Za-z]\w*)?(?:\s*=\s*(.+))?$/i.exec(text))){
-   const [,alias,value]=match;
+  if((match=/^Dim\s+([A-Za-z]\w*)(?:\s+As\s+([A-Za-z]\w*))?(?:\s*=\s*(.+))?$/i.exec(text))){
+   const [,alias,type,value]=match;
    dims.add(alias.toLowerCase());
    if(!NAME.test(alias)){issue(line,'Invalid name '+alias);continue;}
    const call=value?/^=?\s*([A-Za-z]+)\s*\(([\s\S]*)\)$/.exec(value.trim()):null;
-   if(!call||!DIM_CALLS.has(call[1].toUpperCase())){
-    issue(line,'Dim takes a record: Dim '+alias+' = GETRECORD(Object, Field, value). Plain values are not supported yet');
+   if(call&&DIM_CALLS.has(call[1].toUpperCase())&&scan(call[2],()=>undefined).depth===0){
+    // A record: the step names its result (AS), as GETRECORD always did.
+    records.add(alias.toLowerCase());
+    body().push({kind:'step',line,formula:call[1].toUpperCase()+'('+call[2].trim()+', AS('+alias+'))'});
     continue;
    }
-   body().push({kind:'step',line,formula:call[1].toUpperCase()+'('+call[2].trim()+', AS('+alias+'))'});
+   const start=value?stepText(value):type&&NUMBER_TYPES.test(type)?'0':'""';
+   body().push({kind:'step',line,formula:'LET('+alias+', '+start+')'});
    continue;
+  }
+  if((match=/^(?:Do\s+(While|Until)|While)\s+(.+)$/i.exec(text))){
+   if(inLoop())issue(line,'A loop inside another loop is not supported');
+   const node={kind:'while' as const,line,cond:match[2],until:/^Until$/i.test(match[1]??''),after:false,
+    wend:!match[1],body:[] as Node[]};
+   body().push(node);stack.push({node,body:node.body});continue;
+  }
+  if(/^Do$/i.test(text)){
+   if(inLoop())issue(line,'A loop inside another loop is not supported');
+   const node={kind:'while' as const,line,cond:null,until:false,after:true,body:[] as Node[]};
+   body().push(node);stack.push({node,body:node.body});continue;
+  }
+  if((match=/^(Loop|Wend)(?:\s+(While|Until)\s+(.+))?$/i.exec(text))){
+   const open=stack[stack.length-1];
+   const word=match[1].toLowerCase();
+   if(open?.node.kind!=='while'||(word==='wend')!==Boolean((open.node as {wend?:boolean}).wend)){
+    issue(line,word==='wend'?'Wend without a While above it':'Loop without a Do above it');continue;
+   }
+   if(match[2]){
+    if(open.node.cond!==null)issue(line,'Put the condition on the Do line or on the Loop line, not both');
+    else{open.node.cond=match[3];open.node.until=/^Until$/i.test(match[2]);}
+   }else if(open.node.cond===null)issue(open.node.line,'This Do loop has no While or Until, so it never stops');
+   stack.pop();continue;
   }
   if(NOT_YET.test(text)){issue(line,text.split(/\s+/)[0]+' is not supported yet');continue;}
   const node=step(line,text);
   if(node)body().push(node);
  }
  for(const open of stack)issue(open.node.line,
-  open.node.kind==='if'?'This If has no End If':'This For has no Next');
+  open.node.kind==='if'?'This If has no End If':open.node.kind==='while'?'This loop has no Loop (or Wend) at its end':'This For has no Next');
  const steps:VbStep[]=[];
  const block=(nodes:Node[],counter?:string):string=>{
   const parts=nodes.map(node=>emit(node,counter)).filter(Boolean);
@@ -212,6 +245,14 @@ export function vbCodeToFormula(code:string):VbResult{
    return 'FOREACH('+read(node.source)+', AS('+node.alias+'), '+block(node.body,counter)+')';
   if(node.kind==='loop')
    return 'LOOP('+read(node.times)+', AS('+node.alias+'), '+block(node.body,node.alias)+')';
+  if(node.kind==='while'){
+   const cond=read(stepText(node.cond??'FALSE'));
+   const test=node.until?'NOT('+cond+')':cond;
+   if(!node.after)return 'WHILE('+test+', '+block(node.body,counter)+')';
+   // Do … Loop While/Until: the steps run once, then again while the test holds.
+   const once=block(node.body,counter);
+   return 'ACTIONS('+once+', WHILE('+test+', '+block(node.body,counter)+'))';
+  }
   let formula=node.otherwise?block(node.otherwise,counter):'""';
   for(const branch of [...node.branches].reverse())
    formula='IF('+read(branch.cond)+', '+block(branch.body,counter)+', '+formula+')';

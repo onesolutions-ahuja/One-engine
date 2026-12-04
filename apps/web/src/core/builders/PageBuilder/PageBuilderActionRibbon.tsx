@@ -1,15 +1,10 @@
-import {loadScreenTargets} from './screenTargets';
 import type {ScreenPickerApps} from './screenPickerTree';
-import {isActionPlan} from '../../../../../server/src/expression-engine/ActionFormulas.js';
 import {useState,useEffect} from 'react';
 import {Trash2, Eye, EyeOff} from 'lucide-react';
 import type {FlowDefinitionMetadata,ObjectMetadata} from '../../metadata/Definitions/metadata';
-import {metadataReference,metadataSelection} from '../../metadata/Definitions/metadataReferences';
+import {metadataSelection} from '../../metadata/Definitions/metadataReferences';
 import {supportsSmartActionEvent,dockItemEvents} from './SmartEventActionsRibbon';
-import SmartFormulaField from './SmartFormulaField';
 import type {PageStateChoice} from './pageStateChoices';
-import {isFlowActionFormula,validateFlowActionFormula} from '../../pages/PageRuntime/actionFlowFormula';
-import {legacyFormula} from './codeEditor/codeEditorModel';
 
 type Binding=Record<string,unknown>;
 type EventOption={apiName:string;label:string};
@@ -39,23 +34,11 @@ const legacyLabels:Record<string,string>={
  * Flow declarations belong to Flow Builder; existing action bindings remain intact.
  */
 
-type CalloutChoice={apiName:string;label:string;fields?:string[];outputs?:string[]};
-const ACTION_LIST_TTL=60_000;
-const actionLists=new Map<string,{at:number;value:Promise<unknown[]>;settled?:unknown[]}>();
-function cachedActionList<T>(path:string):T[]|undefined{
- const entry=actionLists.get(path);
- return entry&&Date.now()-entry.at<ACTION_LIST_TTL?entry.settled as T[]|undefined:undefined;
-}
-function loadActionList<T>(request:<R>(path:string)=>Promise<R>,path:string):Promise<T[]>{
- const entry=actionLists.get(path);
- if(entry&&Date.now()-entry.at<ACTION_LIST_TTL)return entry.value as Promise<T[]>;
- const value=request<unknown>(path).then(items=>Array.isArray(items)?items:[]).catch(()=>{actionLists.delete(path);return [];});
- const next={at:Date.now(),value} as {at:number;value:Promise<unknown[]>;settled?:unknown[]};
- void value.then(items=>{next.settled=items;});
- actionLists.set(path,next);
- return value as Promise<T[]>;
-}
-const sameJson=(a:unknown,b:unknown)=>a===b||JSON.stringify(a)===JSON.stringify(b);
+/** One short line of an event's code for its row (the first step). */
+const codeSummary=(code:string)=>{
+ const first=code.split('\n').map(line=>line.trim()).find(line=>line&&!line.startsWith("'"))??'';
+ return first.length>34?first.slice(0,33)+'…':first||'Code';
+};
 
 export default function PageBuilderActionRibbon({
  actions,eventDefinitions,flows,selectedEvent:parentEvent,onSelectEvent,onChange,
@@ -94,37 +77,6 @@ export default function PageBuilderActionRibbon({
  const dockEvent=dockChoice||(dockKeys.includes(parentEvent)||parentEvent==='click'?parentEvent:'dockItem1');
  const selectedEvent=isDock?dockEvent:parentEvent;
  const active=Boolean(selectedEvent&&Object.prototype.hasOwnProperty.call(actions,selectedEvent));
- // Fetched once per minute, not every time the Actions tab opens: each answer used to
- // arrive after the tab was drawn and redraw the whole Page Builder again.
- const [credentials,setCredentials]=useState<Array<{apiName:string;label:string}>>(()=>cachedActionList('/action-formulas/credentials')??[]);
- const [callouts,setCallouts]=useState<CalloutChoice[]>(()=>cachedActionList('/action-formulas/callouts')??[]);
- useEffect(()=>{
-  let active=true;
-  // Installed connector operations for CALLOUT('Connector.Operation', ...): names, blanks and reply fields.
-  if(request)void loadActionList<{apiName:string;label:string}>(request,'/action-formulas/credentials')
-   .then(items=>{if(active)setCredentials(current=>sameJson(current,items)?current:items);});
-  if(request)void loadActionList<CalloutChoice>(request,'/action-formulas/callouts')
-   .then(items=>{if(active)setCallouts(current=>sameJson(current,items)?current:items);});
-  return ()=>{active=false;};
- },[request]);
- const selected=asBinding(actions[selectedEvent]);
- const numericFields=dataFields.filter(field=>
-  /^(Number|Currency|Percent|Integer|Decimal|Double|Float|Long|Short|Int)(\(|$)/i.test(field.dataType));
- const formulaFields=numericFields.map(field=>({...field,required:false,unique:false}));
- // The Flow dropdown and the formula bar are one action: a chosen Flow shows as
- // FLOW(ApiName), and editing it (e.g. IF(..., FLOW(A), FLOW(B))) makes it a Formula.
- const selectedFlow=active&&selected.actionType==='Flow'?metadataSelection(flows,selected.flowApiName):undefined;
- const selectedFlowName=String(selectedFlow?.apiName??(active&&selected.actionType==='Flow'?selected.flowApiName??'':''));
- // Show a blank editor for mixed values: selecting the primary's existing
- // Formula or Flow must still be a deliberate bulk change.
- const formulaValue=!active||mixedEventIds.includes(selectedEvent)?'':
-   selected.actionType==='Formula'?String(selected.formula??'')
-  :selected.actionType==='Flow'&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(selectedFlowName)?'=FLOW('+selectedFlowName+')':'';
- // A dock item with no action yet: typing in the bar gives it a Formula.
- const formulaEditable=active&&(selected.actionType==='Formula'||selected.actionType==='Flow')||
-   isDock&&!active&&Boolean(selectedEvent)&&!disabled;
- const availableFlows=flows.filter(flow=>flow.status==='Active'&&
-  ['Autolaunched Flow','Screen Flow','In-Screen Flow'].includes(flow.flowType));
  const eventLabels=new Map(eventDefinitions.map(item=>[item.apiName,item.label]));
  const members=selectedApis?.length?selectedApis:[api];
  const isCartSelection=members.length>0&&members.every(member=>member==='smart_cart');
@@ -148,72 +100,25 @@ export default function PageBuilderActionRibbon({
    ??componentSlots.find(slot=>actions[slot.key])
    ??componentSlots.find(slot=>supports(slot.key))??componentSlots[0];
  const emit=(next:Binding,event:string)=>onChange(next,[event]);
- const patch=(change:Binding)=>{
-   if(disabled||!active)return;
-   emit({...actions,[selectedEvent]:{...selected,...change}},selectedEvent);
- };
- const choose=(key:string,option:string)=>{
-   if(disabled||!supports(key))return;
-   const saved=asBinding(actions[key]??(
-    (key==='qtyIncrease'||key==='qtyDecrease')?actions.qtyIcon:undefined));
-   // Switching to Formula/Flow drops the old "Open another page" settings (they are now the formula).
-   const previous=Object.fromEntries(Object.entries(saved).filter(([name])=>!/^navigation/.test(name)));
-   if(!option){
-     const next={...actions};delete next[key];
-     emit(next,key);onSelectEvent(key);return;
-   }
-   if(option==='formula'){
-     const preferred=numericFields.find(field=>/^(Quantity|Qty)$/i.test(field.apiName))??numericFields[0];
-     const field=String(previous.fieldApiName??preferred?.apiName??'');
-     const previousFormula=legacyFormula(saved,key,field,ownerName);
-     const formula=previousFormula||(
-       (key==='qtyDecrease'||key==='qtyIncrease')&&field
-        ?'@'+field+(key==='qtyDecrease'?' - 1':' + 1'):'');
-     emit({...actions,[key]:{...previous,actionType:'Formula',formula,
-       ...(field&&(key==='qtyIncrease'||key==='qtyDecrease')?{fieldApiName:field}:{}),
-       ...(key==='qtyDecrease'||key==='qtyIncrease'?{
-         deltaSource:'$event.delta',minValue:previous.minValue??0,
-         deleteOnZero:previous.deleteOnZero??true
-       }:{})}},key);
-   }else if(option==='flow'){
-     emit({...actions,[key]:{...previous,actionType:'Flow',
-       flowApiName:'',inputs:asBinding(previous.inputs)}},key);
-   }else if(option.startsWith('flow:')){
-     const flow=availableFlows.find(item=>item.apiName===option.slice(5));
-     if(!flow)return;
-     emit({...actions,[key]:{...previous,actionType:'Flow',
-       flowApiName:flow.id?metadataReference(flow.id):flow.apiName,
-       flowType:flow.flowType,inputs:asBinding(previous.inputs)}},key);
-   }else return;
-   onSelectEvent(key);
- };
  const slotPicker=(slot:{key:string;label:string})=>{
    const saved=asBinding(actions[slot.key]);
    const type=String(saved.actionType??(saved.flowApiName?'Flow':''));
    const flow=metadataSelection(flows,saved.flowApiName);
    const flowName=String(flow?.apiName??saved.flowApiName??'');
-   const savedValue=type==='Flow'?(flowName?'flow:'+flowName:'flow')
-     :type==='Formula'?'formula':type?'legacy:'+type:'';
-   const selectedValue=mixedEventIds.includes(slot.key)?'':savedValue;
    const available=supports(slot.key)&&!disabled;
    const isSelected=selectedEvent===slot.key;
    return <div key={slot.key} className={'pa-row page-action-slot'+(isSelected?' is-selected':'')+(available?'':' is-disabled')}
      data-action-event={slot.key}>
      <label className="pa-label" htmlFor={'page-action-'+slot.key}>{slot.label}</label>
-     <select className="pa-select" id={'page-action-'+slot.key} aria-label={slot.label+' action'}
-       value={selectedValue} disabled={!available}
-       onFocus={()=>{if(saved.actionType)onSelectEvent(slot.key);}}
-       onChange={event=>choose(slot.key,event.target.value)}>
-       <option value="">Choose action…</option>
-       <option value="formula">Formula</option>
-       <option value="flow">Flow</option>
-       {availableFlows.map(flow=><option key={flow.apiName} value={'flow:'+flow.apiName}>
-         {flow.label}</option>)}
-       {type&&type!=='Formula'&&type!=='Flow'&&
-         <option value={'legacy:'+type}>Existing: {legacyLabels[type]??type}</option>}
-       {type==='Flow'&&flowName&&!availableFlows.some(item=>item.apiName===flowName)&&
-         <option value={'flow:'+flowName}>{flowName} (saved/unavailable)</option>}
-     </select>
+     {/* Actions are written in the Code Editor; the row shows what the event does and opens it. */}
+     <button type="button" className="pa-select pa-code-button" id={'page-action-'+slot.key}
+       aria-label={slot.label+' code'} disabled={!available||!onOpenCode}
+       title={!onOpenCode?'Select one component to edit its code':available?'Open the Code Editor on '+slot.label:'Not supported by this component'}
+       onClick={()=>{onSelectEvent(slot.key);onOpenCode?.(slot.key);}}>
+       {mixedEventIds.includes(slot.key)?'Mixed':!type?'Add code…':
+        typeof saved.code==='string'?codeSummary(saved.code):
+        type==='Flow'&&flowName?'FLOW('+flowName+')':type==='Formula'?codeSummary(String(saved.formula??'')):(legacyLabels[type]??type)}
+     </button>
      {(isCartSelection||hasCustomButtons&&slot.key.startsWith('customButton'))&&componentSlots.some(item=>item.key===slot.key)&&
        <button type="button" className="pa-icon page-action-visibility-toggle"
          aria-label={(mixedButtonVisibilityKeys.includes(slot.key)||
@@ -235,11 +140,11 @@ export default function PageBuilderActionRibbon({
        }}><Trash2 size={15}/></button>}
    </div>;
  };
- // Same panel style as Design: a heading per section, one row per event (label left,
- // action on the right), the formula for the selected event in its own section.
+ // Same panel style as Design: a heading per section, one row per event (label left, what it
+ // does on the right). Its code is written in the Code Editor (a row's button, or double-click).
  return <div className="pa-panel page-action-ribbon-workspace" aria-label="Actions">
    <section className="pa-section" aria-label="Events">
-     <div className="pa-heading">Events</div>
+     <div className="pa-heading">Events<small>double-click a component to open its code</small></div>
      <div className="page-action-compact-event-rows">
        {isDock&&<div className="pa-row page-action-dock-item" data-action-event="dockItem">
          <label className="pa-label" htmlFor="page-action-dock-item">Dock item</label>
@@ -255,27 +160,6 @@ export default function PageBuilderActionRibbon({
        </div>}
        {eventSlots.map(slot=>isDock&&slot.key==='click'
          ?slotPicker({key:dockEvent,label:'On Click'}):slotPicker(slot))}
-     </div>
-   </section>
-   <section className="pa-section" aria-label="Formula">
-     <div className="pa-heading">Formula<small>{selectedEvent?(eventLabels.get(selectedEvent)??selectedEvent):'pick an event'}</small>
-       {onOpenCode&&<button type="button" className="pa-open-code" disabled={disabled}
-         title="Open the Code Editor (or double-click the component)" onClick={()=>onOpenCode(selectedEvent)}>Code…</button>}</div>
-     <div className="pa-formula" role="group" aria-label="Actions formula bar">
-       <span className="pa-fx" aria-hidden="true"
-         title={'Formula: @CartLine.Quantity + 1; @ThisPage.'+(ownerName||'Button1')+'.key := @event.value; @filter.key := @event.value; @navigate.page := "App/Page"; IF(@ThisPage.Cart1.Total > 500, FLOW(ApplePay), FLOW(CardMachine))'}>ƒx</span>
-       <SmartFormulaField label="Selected action formula" rows={8} fields={formulaFields} objects={objects} actionPages={pages} actionCredentials={credentials} actionCallouts={callouts}
-         loadScreenTargets={request?page=>loadScreenTargets(request,page):undefined} screenApps={screenApps}
-         stateOptions={stateOptions}
-         flowReferences={availableFlows.map(flow=>({apiName:flow.apiName,label:flow.label}))}
-         validate={value=>!isActionPlan(value)&&isFlowActionFormula(value)?validateFlowActionFormula(value,flows):null}
-         disabled={disabled||!formulaEditable}
-         value={formulaValue}
-         onChange={value=>{
-           if(value===formulaValue)return;
-           if(isDock&&!active){if(value.trim())emit({...actions,[selectedEvent]:{actionType:'Formula',formula:value}},selectedEvent);return;}
-           patch(selected.actionType==='Formula'?{formula:value}:{actionType:'Formula',formula:value});
-         }}/>
      </div>
    </section>
    {/* Buttons a component does not have stay listed, disabled. */}

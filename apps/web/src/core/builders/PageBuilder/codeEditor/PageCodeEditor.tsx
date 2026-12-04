@@ -89,7 +89,7 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
     const actions={...actionsOf(component)};
     for(const draftKey of mine){
      const name=draftKey.slice(component.id.length+1);
-     const next=codeToAction(actions[name],drafts[draftKey]);
+     const next=codeToAction(actions[name],drafts[draftKey],name);
      if(next)actions[name]=next;else delete actions[name];
     }
     return {...component,properties:{...component.properties,actionFlows:actions}};

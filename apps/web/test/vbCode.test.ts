@@ -66,16 +66,27 @@ test('made formulas are action plans the old checks accept',()=>{
 });
 
 test('mistakes are reported on their line',()=>{
- const result=vbCodeToFormula('If @ThisPage.A.Value > 1 Then\n  SCREEN(Orders\nNext\nDo While x\nDim total = 5');
+ const result=vbCodeToFormula('If @ThisPage.A.Value > 1 Then\n  SCREEN(Orders\nNext\nLoop\nDo\nFLOW(A)\nLoop\nExit Sub');
  assert.deepEqual(result.issues,[
   {line:1,message:'This If has no End If'},
   {line:2,message:'A bracket ( is not closed'},
   {line:3,message:'Next without a For above it'},
-  {line:4,message:'Do is not supported yet'},
-  {line:5,message:'Dim takes a record: Dim total = GETRECORD(Object, Field, value). Plain values are not supported yet'}]);
+  {line:4,message:'Loop without a Do above it'},
+  {line:5,message:'This Do loop has no While or Until, so it never stops'},
+  {line:8,message:'Exit is not supported yet'}]);
 });
 
-test('loops inside loops are refused, as the engine does',()=>{
- const result=vbCodeToFormula('For i = 1 To 2\nFor j = 1 To 2\nFLOW(A)\nNext\nNext');
- assert.deepEqual(result.issues,[{line:2,message:'A loop inside another loop is not supported'}]);
+test('Dim values and x = … become LET; Do loops become WHILE',()=>{
+ assert.equal(vbCodeToFormula('Dim total As Integer\ntotal = total + 2').formula,'ACTIONS(LET(total, 0), LET(total, total + 2))');
+ assert.equal(vbCodeToFormula('Dim name = "Ann"').formula,'LET(name, "Ann")');
+ assert.equal(vbCodeToFormula('Dim n = 0\nDo While n < 3\n  n = n + 1\nLoop').formula,
+  'ACTIONS(LET(n, 0), WHILE(n < 3, LET(n, n + 1)))');
+ assert.equal(vbCodeToFormula('Dim n = 0\nDo Until n >= 3\n  n = n + 1\nLoop').formula,
+  'ACTIONS(LET(n, 0), WHILE(NOT(n >= 3), LET(n, n + 1)))');
+ assert.equal(vbCodeToFormula('Dim n = 0\nDo\n  n = n + 1\nLoop While n < 3').formula,
+  'ACTIONS(LET(n, 0), ACTIONS(LET(n, n + 1), WHILE(n < 3, LET(n, n + 1))))');
+ assert.equal(vbCodeToFormula('Dim n = 0\nWhile n < 3\n  n = n + 1\nWend').formula,
+  'ACTIONS(LET(n, 0), WHILE(n < 3, LET(n, n + 1)))');
+ assert.deepEqual(vbCodeToFormula('Dim c = GETRECORD(Cart, Id, "1")\nc = 5').issues,
+  [{line:2,message:'c holds a record; give it a new name with Dim'}]);
 });

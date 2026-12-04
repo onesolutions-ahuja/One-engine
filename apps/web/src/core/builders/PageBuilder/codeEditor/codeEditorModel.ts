@@ -136,11 +136,14 @@ export function actionToCode(raw:unknown,event:string,owner:string,options:{
 }
 
 /** What Save writes for one event: null removes the event (no code left). */
-export function codeToAction(raw:unknown,code:string):Binding|null{
+export function codeToAction(raw:unknown,code:string,event=''):Binding|null{
  if(!code.trim())return null;
  const previous=Object.fromEntries(Object.entries(asBinding(raw)).filter(([key])=>
   !/^navigation/.test(key)&&!['flowApiName','flowType','stateKey','filterKey','value','incrementFormula','decrementFormula'].includes(key)));
- return {...previous,actionType:'Formula',formula:vbCodeToFormula(code).formula,code};
+ // Cart + / − icons: the runtime reads how much the tap changes and when the line goes (as before).
+ const quantity=event==='qtyIncrease'||event==='qtyDecrease'
+  ?{deltaSource:previous.deltaSource??'$event.delta',minValue:previous.minValue??0,deleteOnZero:previous.deleteOnZero??true}:{};
+ return {...previous,...quantity,actionType:'Formula',formula:vbCodeToFormula(code).formula,code};
 }
 
 /** A page with the edited code of one event put in (for the real page check). */
@@ -148,7 +151,7 @@ export function pageWithCode(page:CodePage,componentId:string,event:string,code:
  return {...page,components:page.components.map(component=>{
   if(component.id!==componentId)return component;
   const actions={...actionsOf(component)};
-  const next=codeToAction(actions[event],code);
+  const next=codeToAction(actions[event],code,event);
   if(next)actions[event]=next;else delete actions[event];
   return {...component,properties:{...component.properties,actionFlows:actions}};
  })};

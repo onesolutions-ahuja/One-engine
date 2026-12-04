@@ -1,5 +1,7 @@
 /* Code Editor: shown where the canvas is (like the VB code window); the canvas comes back when it closes. */
-.page-code-host{position:relative;flex:1;display:flex;min-height:0;height:100%;padding:6px}
+/* The canvas area centres the page; the editor takes its whole width and height instead. */
+.page-preview-area>.page-code-host{position:relative;display:flex;align-self:stretch!important;width:100%;max-width:none;
+ flex:1 1 auto;min-height:calc(100vh - 250px);padding:8px;box-sizing:border-box}
 .code-editor-host{display:flex;flex:1;min-width:0;min-height:0}
 .code-editor{display:flex;flex-direction:column;flex:1;min-width:0;min-height:480px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;font-size:13px;color:#0f172a}
 /* The hidden canvas keeps no floating handles, move bars or data icons on screen. */

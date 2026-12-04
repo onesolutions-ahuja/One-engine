@@ -1,142 +1,97 @@
 import {useEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {Bug,Database,Pencil,Save,Sigma,Trash2,X} from 'lucide-react';
-import {FORMULA_DICTIONARY} from '../../../../../../server/src/page-compiler/code/formulaDictionary.js';
+import {Bug,Database,Pencil,Save,Trash2,X} from 'lucide-react';
 import ScreenPicker from '../ScreenPicker';
 import {placeScreenArgs,type ScreenPickerApps} from '../screenPickerTree';
 import type {ScreenTarget} from '../actionArgumentSuggestions';
-import {actionToCode,actionsOf,applyCodeChanges,codeHelpItems,codeSubs,componentNames,debugCode,dotChoices,eventsFor,generalCodeOf,mentionChoices,
- pageCodeHost,subName,GENERAL_ID,PAGE_ID,PAGE_LOAD,type CodeHelpItem,
- type CodeComponent,type CodeEvent,type CodeFlow,type CodeModule,type CodeObject,type DebugIssue} from './codeEditorModel';
+import {applyCodeChanges,codeSubs,componentNames,debugCode,debugPageCode,dotChoices,eventStub,eventsFor,generalCodeOf,
+ mentionChoices,pageCodeHost,pageCodeText,pageEvents,parsePageCode,savedEventCode,GENERAL_ID,PAGE_ID,
+ type CodeComponent,type CodeFlow,type CodeModule,type CodeObject,type DebugIssue} from './codeEditorModel';
+import {codeBlocks} from '../../../../../../server/src/expression-engine/VbCode.js';
+import {MODULE_NAME,modulesPath,setAppModules,useAppModules,type SavedModule} from './appModules';
 import {appDraftFor,keepAppDraft} from '../editor/management/appDraftStore';
 import type {LightningPageMetadata} from '../../../metadata/Definitions/metadata';
 import './PageCodeEditor.css';
 
 type EditorPage={apiName:string;label:string;pageType:string;status:string;components:readonly CodeComponent[]};
 type EventDefinitions=(component:CodeComponent)=>ReadonlyArray<{apiName:string;label:string}>;
-const DECLARATIONS='declarations';
-/** App Modules in the Component box: "__module:<Name>" (like a VB6 project's .bas files). */
-const MODULE_PREFIX='__module:';
-const NEW_MODULE='__newmodule';
-const isModuleId=(id:string)=>id.startsWith(MODULE_PREFIX);
-const moduleNameOf=(id:string)=>id.slice(MODULE_PREFIX.length);
-const MODULE_NAME=/^[A-Za-z][A-Za-z0-9_]{0,59}$/;
-type SavedModule=CodeModule&{version:number};
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
-const modulesPath=(app:string,name?:string)=>'/metadata/apps/'+encodeURIComponent(app)+'/code-modules'+(name?'/'+encodeURIComponent(name):'');
+/** A module opened from Code > Modules: "__module:<Name>". */
+export const MODULE_PREFIX='__module:';
+const isModuleId=(id:string)=>id.startsWith(MODULE_PREFIX);
+const LINE_HEIGHT=20;
 
 /**
- * The Code Editor (like the VB6 code window): Page, Component and Event at the top; Save,
- * Debug, the page picker and the data picker below; then the code of that one event.
- * (Page) has Load (runs each time the page opens); (General) holds Subs every event can call.
- * In an app, Module <Name> boxes hold Subs and Functions every page of the app can call.
- * Nothing is saved until Save. Save writes every event changed here on this page, and the modules
- * changed here; the app's other pages are then converted again (their code calls the modules).
+ * The Code Editor, like a VB6 code window: the WHOLE code of one page (its (General) Subs and
+ * Functions, Page_Load and every event, each as `Private Sub Name_Event() … End Sub`) or of one App
+ * Module. The Component and Event boxes jump to an event, or add it when it has no code yet.
+ * Pages and modules are opened from the Code tree on the left. Nothing is saved until Save: Save
+ * writes this page's events and the modules changed here; when a module changed, the app's other
+ * pages are converted again (their code calls it).
  */
 export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eventDefinitions,start,
- onSelectComponent,loadScreenTargets,screenApps,homePageOf,onSwitchPage,onSave,onClose,app,appModeId,request}:{
+ onSelectComponent,loadScreenTargets,screenApps,homePageOf,onSave,onClose,onOpen,app,appModeId,request}:{
  page:EditorPage;
- /** Every page (page picker, SCREEN checks). */
+ /** Every page (page picker, SCREEN and @Pages checks). */
  pages:readonly {apiName:string;label:string;pageType:string;status:string}[];
- /** The pages the Page box lists (this app's pages, or just this page). */
+ /** This app's pages (converted again when a module changes). */
  pageChoices:readonly {apiName:string;label:string}[];
  objects:readonly CodeObject[];
  flows:readonly CodeFlow[];
  eventDefinitions:EventDefinitions;
+ /** What to show: a component (its event, or its first one), (Page), (General) or __module:<Name>. */
  start:{componentId:string;event?:string};
- /** A component picked in the Component box is also picked in Page structure. */
+ /** The component the caret is in is also picked in Page structure. */
  onSelectComponent?:(id:string)=>void;
  loadScreenTargets?:(page:string)=>Promise<readonly ScreenTarget[]>;
  screenApps?:()=>ScreenPickerApps;
  homePageOf?:(app:string)=>string|undefined;
- onSwitchPage?:(apiName:string)=>void;
  /** Writes the page with the new code (the page's normal Save). */
  onSave:(components:CodeComponent[])=>Promise<boolean>;
  onClose:()=>void;
+ /** Show something else here (after a module is renamed or deleted). */
+ onOpen?:(target:{componentId:string;event?:string})=>void;
  /** The app whose modules this page can use (App Builder); none: no modules. */
  app?:string;
  /** App Builder: unsaved pages of the app are kept here (their module code is updated there). */
  appModeId?:string;
  request?:Request;
 }){
- // App Modules: loaded once per app; the code typed in them is in drafts until Save.
- const requestRef=useRef(request);
- requestRef.current=request;
- const [modules,setModules]=useState<SavedModule[]>([]);
+ const {modules,error:loadError}=useAppModules(app,request);
  const [moduleError,setModuleError]=useState('');
- useEffect(()=>{
-  const load=requestRef.current;
-  if(!app||!load){setModules([]);return;}
-  let live=true;
-  load<{modules:SavedModule[]}>(modulesPath(app)).then(result=>{if(live)setModules(result.modules??[]);})
-   .catch(error=>{if(live)setModuleError('Modules did not load: '+(error instanceof Error?error.message:String(error)));});
-  return ()=>{live=false;};
- // Loaded once per app (the request function may be a new one on every render).
- },[app]); // eslint-disable-line react-hooks/exhaustive-deps
  const names=useMemo(()=>componentNames(page),[page]);
- const host=pageCodeHost(page);
- const choices=useMemo(()=>{
-  const list:Array<{id:string;label:string;events:CodeEvent[]}>=[];
-  if(host){
-   list.push({id:PAGE_ID,label:'(Page)',events:[{key:PAGE_LOAD,label:'Load',hasCode:Boolean(actionsOf(host)[PAGE_LOAD])}]});
-   list.push({id:GENERAL_ID,label:'(General)',events:[{key:DECLARATIONS,label:'(Declarations)',hasCode:Boolean(generalCodeOf(page).trim())}]});
-  }
-  for(const component of page.components){
-   const events=eventsFor(component,eventDefinitions(component));
-   if(events.length)list.push({id:component.id,label:names.get(component.id)??component.label??component.id,events});
-  }
-  for(const module of modules)list.push({id:MODULE_PREFIX+module.name,label:'Module '+module.name,
-   events:[{key:DECLARATIONS,label:'(Declarations)',hasCode:Boolean(module.code.trim())}]});
-  return list;
- },[page,eventDefinitions,names,host,modules]);
- const [componentId,setComponentId]=useState(start.componentId);
- // Double-clicking another component (canvas or left) shows its code here.
- useEffect(()=>{setComponentId(start.componentId);if(start.event)setEvent(start.event);},[start]); // eslint-disable-line react-hooks/exhaustive-deps
- const current=choices.find(item=>item.id===componentId)??choices.find(item=>item.id!==PAGE_ID&&item.id!==GENERAL_ID)??choices[0];
- const [event,setEvent]=useState(start.event??'');
- const events=current?.events??[];
- const chosenEvent=events.find(item=>item.key===event)?.key
-  ??events.find(item=>item.hasCode)?.key??events[0]?.key??'';
- // Unsaved code per component and event (this page only).
- const [drafts,setDrafts]=useState<Record<string,string>>({});
+ const moduleName=isModuleId(start.componentId)?start.componentId.slice(MODULE_PREFIX.length):'';
+ const module=moduleName?modules.find(item=>item.name===moduleName):undefined;
+ const isModule=Boolean(moduleName);
+ // Unsaved text: the page's whole code, and each module's.
+ const [pageDraft,setPageDraft]=useState<string|undefined>(undefined);
+ const [moduleDrafts,setModuleDrafts]=useState<Record<string,string>>({});
  const [saving,setSaving]=useState(false);
  const [note,setNote]=useState('');
  const [issues,setIssues]=useState<DebugIssue[]|null>(null);
- const savedCodeOf=(id:string,name:string):string=>{
-  if(id===GENERAL_ID)return generalCodeOf(page);
-  if(isModuleId(id))return modules.find(module=>module.name===moduleNameOf(id))?.code??'';
-  const component=id===PAGE_ID?host:page.components.find(item=>item.id===id);
-  if(!component)return '';
-  return actionToCode(actionsOf(component)[name],name,names.get(component.id)??'',{flows,homePageOf});
- };
- const key=(current?.id??'')+'|'+chosenEvent;
- const isModule=Boolean(current&&isModuleId(current.id));
- const isGeneral=current?.id===GENERAL_ID||isModule;
+ const options={flows,homePageOf};
+ const savedPageText=useMemo(()=>pageCodeText(page,eventDefinitions,options),[page,eventDefinitions,flows]); // eslint-disable-line react-hooks/exhaustive-deps
+ const pageText=pageDraft??savedPageText;
+ const code=isModule?moduleDrafts[moduleName]??module?.code??'':pageText;
  /** The modules with what is typed in them now (Debug and conversion use these). */
- const typedModules:CodeModule[]=modules.map(module=>{
-  const typed=drafts[MODULE_PREFIX+module.name+'|'+DECLARATIONS];
-  return {name:module.name,code:typed??module.code};
- });
- const code=drafts[key]??(current&&chosenEvent?savedCodeOf(current.id,chosenEvent):'');
- const dirtyKeys=Object.keys(drafts).filter(draftKey=>{
-  const at=draftKey.indexOf('|');
-  return drafts[draftKey]!==savedCodeOf(draftKey.slice(0,at),draftKey.slice(at+1));
- });
- // The left panel asks before a single click leaves unsaved code.
- useEffect(()=>{document.body.dataset.codeUnsaved=dirtyKeys.length?'1':'';},[dirtyKeys.length]);
+ const typedModules:CodeModule[]=modules.map(item=>({name:item.name,code:moduleDrafts[item.name]??item.code}));
+ const dirtyModules=modules.filter(item=>moduleDrafts[item.name]!==undefined&&moduleDrafts[item.name]!==item.code);
+ const pageDirty=pageDraft!==undefined&&pageDraft!==savedPageText;
+ const dirtyCount=dirtyModules.length+(pageDirty?1:0);
+ // The left panel asks before a click leaves unsaved code.
+ useEffect(()=>{document.body.dataset.codeUnsaved=dirtyCount?'1':'';},[dirtyCount]);
  useEffect(()=>()=>{delete document.body.dataset.codeUnsaved;},[]);
- // Another page: its own components (unsaved code here was confirmed away first).
- useEffect(()=>{setDrafts({});setIssues(null);setNote('');},[page.apiName]);
- useEffect(()=>{if(!choices.some(item=>item.id===componentId)&&current)setComponentId(current.id);},[choices,componentId,current]);
-
+ // Another page: its own code (unsaved code here was confirmed away first).
+ useEffect(()=>{setPageDraft(undefined);setIssues(null);setNote('');},[page.apiName]);
  // While the editor is open the canvas is hidden: its floating handles and data icons are hidden too.
  useEffect(()=>{document.body.classList.add('code-editor-open');return ()=>document.body.classList.remove('code-editor-open');},[]);
+
  const area=useRef<HTMLTextAreaElement>(null);
  const layer=useRef<HTMLPreElement>(null);
  const gutter=useRef<HTMLDivElement>(null);
  const [caret,setCaret]=useState(0);
  const edit=(next:string,at?:number)=>{
-  setDrafts(old=>({...old,[key]:next}));
+  if(isModule)setModuleDrafts(old=>({...old,[moduleName]:next}));else setPageDraft(next);
   setIssues(null);setNote('');
   if(at!==undefined)requestAnimationFrame(()=>{area.current?.focus();area.current?.setSelectionRange(at,at);setCaret(at);});
  };
@@ -144,9 +99,47 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   const at=Math.min(caret,code.length);
   edit(code.slice(0,at)+text+code.slice(at),at+text.length);
  };
- const confirmLeave=()=>!dirtyKeys.length||window.confirm('Code not saved. Leave without saving?');
+ const lineStart=(text:string,line:number)=>text.split('\n').slice(0,line-1).reduce((sum,item)=>sum+item.length+1,0);
+ /** Put the caret on a line and scroll it near the top (VB6 jumps to the procedure). */
+ const goTo=(line:number,text=code,column=0)=>{
+  const at=lineStart(text,line)+column;
+  requestAnimationFrame(()=>{
+   const box=area.current;if(!box)return;
+   box.focus();box.setSelectionRange(at,at);setCaret(at);
+   box.scrollTop=Math.max(0,(line-3)*LINE_HEIGHT);scrolled();
+  });
+ };
+
+ // Where each event / Sub is in the page text, and which one the caret is in.
+ const parsed=useMemo(()=>isModule?null:parsePageCode(pageText,page,eventDefinitions),[isModule,pageText,page,eventDefinitions]);
+ const events=useMemo(()=>pageEvents(page,eventDefinitions),[page,eventDefinitions]);
+ const caretLine=code.slice(0,caret).split('\n').length;
+ const caretPlace=parsed?.places.find(place=>caretLine>=place.start&&caretLine<=place.end);
+ /** Show one event: jump to its Sub, or add an empty one at the end (VB6 does the same). */
+ const showEvent=(componentId:string,event?:string)=>{
+  if(isModule)return;
+  const text=pageText;
+  // No event named (a double click, as in VB6): the component's default event, Click when it has one.
+  const own=events.filter(item=>item.componentId===componentId);
+  const wanted=(event?own.find(item=>item.event===event):own.find(item=>item.event==='click'))??own[0];
+  if(!wanted)return;
+  const found=parsePageCode(text,page,eventDefinitions).places.find(place=>place.key===componentId+'|'+wanted.event);
+  if(found){goTo(found.start+1,text,2);return;}
+  const base=text.replace(/\s+$/,'');
+  const next=(base?base+'\n\n':'')+eventStub(wanted.name)+'\n';
+  const line=next.split('\n').length-2;
+  setPageDraft(next);
+  goTo(line,next,2);
+ };
+ // Opened (or double-clicked again) on a component: go to its event.
+ useEffect(()=>{
+  if(isModule||start.componentId===GENERAL_ID||!start.componentId)return;
+  showEvent(start.componentId,start.event);
+ },[start,page.apiName]); // eslint-disable-line react-hooks/exhaustive-deps
+
+ const confirmLeave=()=>!dirtyCount||window.confirm('Code not saved. Leave without saving?');
  const close=()=>{if(confirmLeave())onClose();};
- const generalDraft=(GENERAL_ID+'|'+DECLARATIONS) in drafts?drafts[GENERAL_ID+'|'+DECLARATIONS]:undefined;
+
  /** The app's other pages: their code is converted again with the saved modules. A page kept
   * unsaved in this App Builder is updated there (its Save writes it); any other is saved as a draft. */
  const convertAppPages=async(next:readonly CodeModule[]):Promise<string[]>=>{
@@ -174,89 +167,92 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   return updated;
  };
  const save=async()=>{
-  if(saving||!dirtyKeys.length){setNote(dirtyKeys.length?'':'Nothing to save');return;}
+  if(saving)return;
+  if(!dirtyCount){setNote('Nothing to save');return;}
+  // The page text must split into its Subs first: a line outside every Sub would be lost.
+  const split=pageDirty?parsePageCode(pageText,page,eventDefinitions):null;
+  if(split?.issues.length){
+   setIssues(split.issues.map(issue=>({line:issue.line,message:issue.message})));
+   setNote('Fix these first, then Save');
+   return;
+  }
   setSaving(true);setModuleError('');
   try{
    // 1. Modules typed here (the server keeps each one's version: a newer one is never overwritten).
-   const moduleKeys=dirtyKeys.filter(draftKey=>isModuleId(draftKey.slice(0,draftKey.indexOf('|'))));
    let next=modules;
-   for(const draftKey of moduleKeys){
-    const name=moduleNameOf(draftKey.slice(0,draftKey.indexOf('|')));
-    const old=modules.find(module=>module.name===name);
-    const {module}=await request!<{module:SavedModule}>(modulesPath(app!,name),{method:'PUT',
-     body:JSON.stringify({code:drafts[draftKey],expectedVersion:old?.version??0})});
-    next=next.map(item=>item.name===name?module:item);
+   for(const item of dirtyModules){
+    const {module:saved}=await request!<{module:SavedModule}>(modulesPath(app!,item.name),{method:'PUT',
+     body:JSON.stringify({code:moduleDrafts[item.name],expectedVersion:item.version})});
+    next=next.map(old=>old.name===item.name?saved:old);
    }
-   if(moduleKeys.length)setModules(next);
-   // 2. This page: its events, its (General) code, and every event that calls a module.
-   const eventDrafts=Object.fromEntries(dirtyKeys.filter(draftKey=>!draftKey.startsWith(GENERAL_ID+'|')
-    &&!isModuleId(draftKey.slice(0,draftKey.indexOf('|')))).map(draftKey=>[draftKey,drafts[draftKey]]));
-   const components=applyCodeChanges(page,eventDrafts,generalDraft,next);
+   if(dirtyModules.length)setAppModules(app!,()=>next);
+   // 2. This page: the events that changed (a deleted Sub removes its event), its (General) code,
+   //    and every event that calls a module.
+   const drafts:Record<string,string>={};
+   let general:string|undefined;
+   if(split){
+    for(const [key,text] of Object.entries(split.events)){
+     const at=key.indexOf('|');
+     if(text.trim()!==savedEventCode(page,key.slice(0,at),key.slice(at+1),options).trim())drafts[key]=text;
+    }
+    if(split.general.trim()!==generalCodeOf(page).trim())general=split.general;
+   }
+   const components=applyCodeChanges(page,drafts,general,next);
    const changed=components.some((item,index)=>item!==page.components[index]);
    const ok=changed?await onSave(components):true;
    // 3. The app's other pages (only when a module changed).
-   const others=moduleKeys.length?await convertAppPages(next):[];
+   const others=dirtyModules.length?await convertAppPages(next):[];
    if(ok){
-    setDrafts({});
+    setPageDraft(undefined);setModuleDrafts({});
     setNote(others.length?'Saved · also updated '+others.join(', ')+' (Publish to make them live)':'Saved');
    }
   }catch(error){
    setModuleError(error instanceof Error?error.message:String(error));
   }finally{setSaving(false);}
  };
- /** + New module: like Project > Add Module in VB6. */
- const addModule=()=>{
-  const name=(window.prompt('Name of the new module (letters, digits and _), e.g. Payments')??'').trim();
-  if(!name)return;
-  if(!MODULE_NAME.test(name)){setModuleError('A module name starts with a letter and has only letters, digits and _');return;}
-  if(modules.some(module=>module.name.toLowerCase()===name.toLowerCase())){setModuleError('There is already a module called '+name);return;}
-  setModules(old=>[...old,{name,code:'',version:0}]);
-  setComponentId(MODULE_PREFIX+name);setEvent(DECLARATIONS);setModuleError('');
- };
  const renameModule=async()=>{
-  if(!current||!isModuleId(current.id)||!request||!app)return;
-  const name=moduleNameOf(current.id);
-  const to=(window.prompt('New name for module '+name,name)??'').trim();
-  if(!to||to===name)return;
+  if(!module||!request||!app)return;
+  const to=(window.prompt('New name for module '+module.name,module.name)??'').trim();
+  if(!to||to===module.name)return;
   if(!MODULE_NAME.test(to)){setModuleError('A module name starts with a letter and has only letters, digits and _');return;}
   try{
-   const saved=modules.find(module=>module.name===name);
-   const renamed=saved&&saved.version>0
-    ?(await request<{module:SavedModule}>(modulesPath(app,name),{method:'PUT',body:JSON.stringify({renameTo:to})})).module
+   const renamed=module.version>0
+    ?(await request<{module:SavedModule}>(modulesPath(app,module.name),{method:'PUT',body:JSON.stringify({renameTo:to})})).module
     :{name:to,code:'',version:0};
-   setModules(old=>old.map(module=>module.name===name?renamed:module));
-   setDrafts(old=>Object.fromEntries(Object.entries(old).map(([draftKey,value])=>
-    [draftKey.startsWith(MODULE_PREFIX+name+'|')?MODULE_PREFIX+to+draftKey.slice(MODULE_PREFIX.length+name.length):draftKey,value])));
-   setComponentId(MODULE_PREFIX+to);
-   setNote('Module renamed: code that writes '+name+'.Sub must now write '+to+'.Sub');
+   setAppModules(app,list=>list.map(item=>item.name===module.name?renamed:item));
+   setModuleDrafts(old=>{const {[module.name]:typed,...rest}=old;return typed===undefined?rest:{...rest,[to]:typed};});
+   onOpen?.({componentId:MODULE_PREFIX+to});
+   setNote('Module renamed: code that writes '+module.name+'.Sub must now write '+to+'.Sub');
   }catch(error){setModuleError(error instanceof Error?error.message:String(error));}
  };
  const deleteModule=async()=>{
-  if(!current||!isModuleId(current.id)||!request||!app)return;
-  const name=moduleNameOf(current.id);
-  if(!window.confirm('Delete module '+name+'? Pages that call its Subs will show a problem in Debug.'))return;
+  if(!module||!request||!app)return;
+  if(!window.confirm('Delete module '+module.name+'? Pages that call its Subs will show a problem in Debug.'))return;
   try{
-   if(modules.find(module=>module.name===name)?.version)await request(modulesPath(app,name),{method:'DELETE'});
-   setModules(old=>old.filter(module=>module.name!==name));
-   setDrafts(old=>Object.fromEntries(Object.entries(old).filter(([draftKey])=>!draftKey.startsWith(MODULE_PREFIX+name+'|'))));
-   setComponentId(GENERAL_ID);setNote('Module '+name+' deleted');
+   if(module.version)await request(modulesPath(app,module.name),{method:'DELETE'});
+   setAppModules(app,list=>list.filter(item=>item.name!==module.name));
+   setModuleDrafts(old=>{const {[module.name]:_gone,...rest}=old;return rest;});
+   onOpen?.({componentId:GENERAL_ID});
+   setNote('Module '+module.name+' deleted');
   }catch(error){setModuleError(error instanceof Error?error.message:String(error));}
  };
  const debug=()=>{
-  if(!current)return;
-  const found=debugCode(code,{page,componentId:isModule?GENERAL_ID:current.id,event:chosenEvent,objects,pages,flows,general:generalDraft,
-   modules:typedModules,...(isModule?{module:moduleNameOf(current.id)}:{})});
+  const found=isModule
+   ?debugCode(code,{page,componentId:GENERAL_ID,event:'',objects,pages,flows,modules:typedModules,module:moduleName})
+   :debugPageCode(code,{page,objects,pages,flows,modules:typedModules,definitions:eventDefinitions});
   setIssues(found);
   setNote(found.length?found.length+' problem'+(found.length>1?'s':''):'No problems found');
  };
+
  // Typing help: after @ (ThisPage components, Pages, ThisTenant, Objects and fields), and after a
  // plain name and a dot as in VB (Cart1. -> its properties, Payments. -> the module's Subs).
  type Mention={start:number;end:number;query:string;kind:'at'|'dot';name?:string};
  const [mention,setMention]=useState<Mention|null>(null);
  const [active,setActive]=useState(0);
  const componentList=useMemo(()=>[...names.values()],[names]);
- const allSubs=useMemo(()=>codeSubs(generalDraft??generalCodeOf(page),typedModules),
-  [generalDraft,page,typedModules.map(module=>module.name+'\u0000'+module.code).join('\u0001')]); // eslint-disable-line react-hooks/exhaustive-deps
+ const generalNow=parsed?parsed.general:generalCodeOf(page);
+ const allSubs=useMemo(()=>codeSubs(isModule?'':generalNow,typedModules),
+  [isModule,generalNow,typedModules.map(item=>item.name+'\u0000'+item.code).join('\u0001')]); // eslint-disable-line react-hooks/exhaustive-deps
  const mentionList:Array<{insert:string;shown:string;label:string}>=!mention?[]:mention.kind==='at'
   ?mentionChoices(mention.query,objects,componentList,pages).map(item=>({insert:item.text,shown:'@'+item.text,label:item.label}))
   :dotChoices(mention.name??'',mention.query,componentList,allSubs).map(item=>({insert:item.insert,shown:item.text,label:item.label}));
@@ -282,9 +278,6 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   if(text.endsWith('.'))requestAnimationFrame(()=>findMention(next,mention.start+text.length));
   else setMention(null);
  };
- const [helpOpen,setHelpOpen]=useState(false);
- const helpButton=useRef<HTMLButtonElement>(null);
- const helpItems=useMemo(()=>codeHelpItems(allSubs,FORMULA_DICTIONARY),[allSubs]);
  const keyDown=(e:KeyboardEvent<HTMLTextAreaElement>)=>{
   if(mention&&mentionList.length){
    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();setActive(at=>(at+(e.key==='ArrowDown'?1:mentionList.length-1))%mentionList.length);return;}
@@ -294,14 +287,10 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();void save();return;}
   if(e.key==='Tab'&&!e.shiftKey){
    e.preventDefault();
-   const start=e.currentTarget.selectionStart,end=e.currentTarget.selectionEnd;
-   edit(code.slice(0,start)+'  '+code.slice(end),start+2);
+   const begin=e.currentTarget.selectionStart,end=e.currentTarget.selectionEnd;
+   edit(code.slice(0,begin)+'  '+code.slice(end),begin+2);
   }
   if(e.key==='Escape'){e.preventDefault();close();}
- };
- const goTo=(line:number)=>{
-  const at=code.split('\n').slice(0,line-1).reduce((sum,text)=>sum+text.length+1,0);
-  requestAnimationFrame(()=>{area.current?.focus();area.current?.setSelectionRange(at,at);setCaret(at);});
  };
  const lines=code.split('\n');
  const byLine=new Map<number,DebugIssue[]>();
@@ -314,56 +303,80 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   const at=text.indexOf(mark);
   return <>{text.slice(0,at)}<mark>{mark}</mark>{text.slice(at+mark.length)}</>;
  };
- const scrolled=()=>{
+ function scrolled(){
   if(layer.current&&area.current){layer.current.scrollTop=area.current.scrollTop;layer.current.scrollLeft=area.current.scrollLeft;}
   if(gutter.current&&area.current)gutter.current.scrollTop=area.current.scrollTop;
- };
- const choosePage=(apiName:string)=>{
-  if(apiName===page.apiName||!onSwitchPage)return;
-  if(!confirmLeave())return;
-  setDrafts({});onSwitchPage(apiName);
- };
+ }
  const [dataOpen,setDataOpen]=useState(false);
  const dataButton=useRef<HTMLButtonElement>(null);
- // Where the @ list shows: under the line being typed (monospace, 20px lines).
- const caretLine=code.slice(0,caret).split('\n');
+ // Where the typing list shows: under the line being typed (monospace, 20px lines).
+ const caretLines=code.slice(0,caret).split('\n');
  const listPlace=mention&&area.current?(()=>{
   const rect=area.current.getBoundingClientRect();
-  return {top:rect.top+8+caretLine.length*20-area.current.scrollTop+2,
-   left:Math.min(rect.left+12+(caretLine.at(-1)?.length??0)*7.8-area.current.scrollLeft,window.innerWidth-300)};
+  return {top:rect.top+8+caretLines.length*LINE_HEIGHT-area.current.scrollTop+2,
+   left:Math.min(rect.left+12+(caretLines.at(-1)?.length??0)*7.8-area.current.scrollLeft,window.innerWidth-300)};
  })():null;
+
+ // The two boxes (VB6): Component and Event of the page, or the module's Subs.
+ const host=pageCodeHost(page);
+ const components=useMemo(()=>{
+  const list:Array<{id:string;label:string}>=[{id:GENERAL_ID,label:'(General)'}];
+  if(host)list.push({id:PAGE_ID,label:'(Page)'});
+  for(const component of page.components)if(eventsFor(component,eventDefinitions(component)).length)
+   list.push({id:component.id,label:names.get(component.id)??component.label??component.id});
+  return list;
+ },[page,eventDefinitions,names,host]);
+ const has=(key:string)=>Boolean(parsed?.places.some(place=>place.key===key));
+ const [pickedComponent,setPickedComponent]=useState('');
+ const caretComponent=caretPlace?caretPlace.key.slice(0,caretPlace.key.indexOf('|')):'';
+ const shownComponent=pickedComponent||caretComponent||GENERAL_ID;
+ useEffect(()=>{setPickedComponent('');},[caretComponent]);
+ useEffect(()=>{if(caretComponent&&caretComponent!==GENERAL_ID&&caretComponent!==PAGE_ID)onSelectComponent?.(caretComponent);},[caretComponent]); // eslint-disable-line react-hooks/exhaustive-deps
+ const procedures=useMemo(()=>isModule?codeBlocks(code).blocks:[],[isModule,code]);
+ const generalProcedures=parsed?.places.filter(place=>place.key.startsWith(GENERAL_ID+'|'))??[];
 
  return <div className="code-editor-host">
   <section className="code-editor" role="region" aria-label="Code editor">
    <header className="code-editor-title">
-    <strong>Code</strong><span>{page.label||page.apiName}</span>
+    <strong>Code</strong><span>{isModule?'Module '+moduleName:page.label||page.apiName}</span>
     <button type="button" className="code-editor-close" aria-label="Back to design" title="Back to design" onClick={close}><X size={16}/><span>Design</span></button>
    </header>
-   <div className="code-editor-bar" role="group" aria-label="What to edit">
-    <select aria-label="Page" value={page.apiName} disabled={!onSwitchPage||pageChoices.length<2}
-     onChange={event=>choosePage(event.target.value)}>
-     {(pageChoices.some(item=>item.apiName===page.apiName)?pageChoices:[{apiName:page.apiName,label:page.label},...pageChoices])
-      .map(item=><option key={item.apiName} value={item.apiName}>{item.label||item.apiName}</option>)}
-    </select>
-    <select aria-label="Component" value={current?.id??''} onChange={event=>{
-     const id=event.target.value;
-     if(id===NEW_MODULE){addModule();return;}
-     setComponentId(id);setEvent('');setIssues(null);
-     if(id!==PAGE_ID&&id!==GENERAL_ID&&!isModuleId(id))onSelectComponent?.(id);}}>
-     {!choices.length&&<option value="">No components with events</option>}
-     {choices.map(item=><option key={item.id} value={item.id}>
-      {item.label+(item.events.some(e=>e.hasCode)?' ●':'')}</option>)}
-     {app&&request&&<option value={NEW_MODULE}>+ New module…</option>}
-    </select>
-    <select aria-label="Event" value={chosenEvent} disabled={!events.length} onChange={event=>{setEvent(event.target.value);setIssues(null);}}>
-     {events.map(item=><option key={item.key} value={item.key}>{item.label+(item.hasCode?' ●':'')+
-      (dirtyKeys.includes((current?.id??'')+'|'+item.key)?' *':'')}</option>)}
-    </select>
+   <div className="code-editor-bar" role="group" aria-label="Where in the code">
+    {isModule?<>
+     <select aria-label="Object" value="general" disabled><option value="general">(General)</option></select>
+     <select aria-label="Procedure" value={procedures.find(item=>caretLine>=item.start&&caretLine<=item.end)?.name??''}
+      onChange={event=>{const found=procedures.find(item=>item.name===event.target.value);if(found)goTo(found.start+1,code,2);}}>
+      <option value="">(Declarations)</option>
+      {procedures.map(item=><option key={item.name+item.start} value={item.name}>{item.name}</option>)}
+     </select>
+    </>:<>
+     <select aria-label="Component" value={shownComponent} onChange={event=>{
+      const id=event.target.value;
+      setPickedComponent(id);setIssues(null);
+      if(id!==GENERAL_ID)showEvent(id);
+      else if(generalProcedures[0])goTo(generalProcedures[0].start,code);
+     }}>
+      {components.map(item=><option key={item.id} value={item.id}>
+       {item.label+(parsed?.places.some(place=>place.key.startsWith(item.id+'|'))?' ●':'')}</option>)}
+     </select>
+     <select aria-label="Event" value={shownComponent===GENERAL_ID?(caretPlace?.key.slice(GENERAL_ID.length+1)??''):caretPlace?.key.slice(shownComponent.length+1)??''}
+      onChange={event=>{
+       const value=event.target.value;
+       if(shownComponent===GENERAL_ID){const found=generalProcedures.find(place=>place.key===GENERAL_ID+'|'+value);if(found)goTo(found.start+1,code,2);return;}
+       showEvent(shownComponent,value);
+      }}>
+      {shownComponent===GENERAL_ID
+       ?<><option value="">(Declarations)</option>{generalProcedures.map(place=>{const name=place.key.slice(GENERAL_ID.length+1);
+        return <option key={place.key+place.start} value={name}>{name}</option>;})}</>
+       :<><option value="" disabled>Event…</option>{events.filter(item=>item.componentId===shownComponent).map(item=>
+        <option key={item.event} value={item.event}>{item.label+(has(item.componentId+'|'+item.event)?' ●':'')}</option>)}</>}
+     </select>
+    </>}
    </div>
    <div className="code-editor-bar code-editor-tools" role="toolbar" aria-label="Code tools">
     <button type="button" onClick={()=>void save()} disabled={saving} title="Save (Ctrl+S)">
      <Save size={15}/><span>{saving?'Saving…':'Save'}</span></button>
-    <button type="button" onClick={debug} disabled={!current} title="Check this code"><Bug size={15}/><span>Debug</span></button>
+    <button type="button" onClick={debug} title="Check this code"><Bug size={15}/><span>Debug</span></button>
     <span className="code-editor-sep" aria-hidden="true"/>
     {loadScreenTargets&&<span className="code-editor-picker" title="Pick a page or MultiPage">
      <ScreenPicker pages={pages} apps={screenApps} loadTargets={loadScreenTargets} onPick={args=>{
@@ -374,18 +387,13 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
      }} onClose={()=>requestAnimationFrame(()=>area.current?.focus())}/></span>}
     <button ref={dataButton} type="button" aria-expanded={dataOpen} onMouseDown={event=>event.preventDefault()}
      onClick={()=>setDataOpen(open=>!open)} title="Pick an Object or field"><Database size={15}/><span>Data</span></button>
-    <button ref={helpButton} type="button" aria-expanded={helpOpen} onMouseDown={event=>event.preventDefault()}
-     onClick={()=>setHelpOpen(open=>!open)} title="Pick a statement, function or Sub"><Sigma size={15}/><span>ƒx</span></button>
-    {isModule&&<>
+    {isModule&&module&&<>
      <button type="button" onClick={()=>void renameModule()} title="Rename this module"><Pencil size={15}/><span>Rename</span></button>
      <button type="button" onClick={()=>void deleteModule()} title="Delete this module"><Trash2 size={15}/><span>Delete</span></button>
     </>}
-    <span className="code-editor-note" role="status">{moduleError?<b className="code-editor-error">{moduleError}</b>:null}
-     {note}{dirtyKeys.length?(note?' · ':'')+dirtyKeys.length+' not saved':''}</span>
+    <span className="code-editor-note" role="status">{moduleError||loadError?<b className="code-editor-error">{moduleError||loadError}</b>:null}
+     {note}{dirtyCount?(note?' · ':'')+'not saved':''}</span>
    </div>
-   <div className="code-editor-sub">{!current?'Select a component':isModule?"' Module "+moduleNameOf(current.id)+": Public Subs and Functions every page of this app can call (Name or "+moduleNameOf(current.id)+".Name). Private: only this module."
-    :isGeneral?"' Shared code: Public Sub Name(inputs) … End Sub, Function Name(inputs) … Name = value … End Function. Other pages run a Public Sub with @Pages."+page.apiName+".Name."
-    :subName(current.id===PAGE_ID?'':current.label,chosenEvent)}</div>
    <div className={'code-editor-body'+(issues?.length?' has-issues':'')}>
     <div ref={gutter} className="code-editor-gutter" aria-hidden="true">
      {lines.map((_,index)=><div key={index} className={byLine.has(index+1)?'is-error':''}>{index+1}</div>)}
@@ -396,15 +404,14 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
        title={byLine.get(index+1)?.map(issue=>issue.message).join('\n')}>{markLine(text,index+1)}</div>)}
      </pre>
      <textarea ref={area} value={code} spellCheck={false} autoComplete="off" wrap="off" aria-label="Code"
-      disabled={!current||!chosenEvent}
+      disabled={isModule&&!module}
       placeholder={isModule?"Public Sub OpenTill()\n  SCREEN(Till)\nEnd Sub\n\nPublic Function WithVat(amount)\n  WithVat = amount * 1.2\nEnd Function"
-       :isGeneral?"Public Sub OpenPayment()\n  SCREEN(Payment)\nEnd Sub":"' Write the steps for this event, e.g.\nIf @ThisPage.Cart1.Total > 0 Then\n  SCREEN(Payment)\nEnd If"}
+       :"' Pick a component and an event above, or write:\nPrivate Sub PayButton_Click()\n  Payments.OpenTill\nEnd Sub"}
       onChange={event=>{edit(event.target.value);findMention(event.target.value,event.target.selectionStart);setCaret(event.target.selectionStart);}}
       onKeyDown={keyDown} onScroll={scrolled} onBlur={()=>setMention(null)}
       onSelect={event=>setCaret(event.currentTarget.selectionStart)} onClick={event=>{setCaret(event.currentTarget.selectionStart);setMention(null);}}/>
     </div>
    </div>
-   {!isGeneral&&<div className="code-editor-sub">End Sub</div>}
    {issues&&issues.length>0&&<ul className="code-editor-problems" aria-label="Problems">
     {issues.map((issue,index)=><li key={index}><button type="button" onClick={()=>goTo(issue.line)}>
      <b>Line {issue.line}</b> {issue.message}</button></li>)}
@@ -419,8 +426,6 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   </div>,document.body)}
   {dataOpen&&createPortal(<DataPicker anchor={dataButton.current} objects={objects}
    onPick={text=>{insertAt(text);setDataOpen(false);}} onClose={()=>setDataOpen(false)}/>,document.body)}
-  {helpOpen&&createPortal(<FunctionPicker anchor={helpButton.current} items={helpItems}
-   onPick={text=>{insertAt(text);setHelpOpen(false);}} onClose={()=>setHelpOpen(false)}/>,document.body)}
  </div>;
 }
 
@@ -463,36 +468,6 @@ function DataPicker({anchor,objects,onPick,onClose}:{anchor:HTMLElement|null;obj
     </div>;
    })}
    {!rows.length&&<div className="code-editor-data-empty">Nothing found</div>}
-  </div>
- </div>;
-}
-
-/** ƒx: statements, functions (with their help) and the Subs this code can call; a click puts it in. */
-function FunctionPicker({anchor,items,onPick,onClose}:{anchor:HTMLElement|null;items:readonly CodeHelpItem[];
- onPick:(text:string)=>void;onClose:()=>void}){
- const [query,setQuery]=useState('');
- const panel=useRef<HTMLDivElement>(null);
- useEffect(()=>{
-  const outside=(event:MouseEvent)=>{const target=event.target as Node;
-   if(!panel.current?.contains(target)&&!anchor?.contains(target))onClose();};
-  const escape=(event:globalThis.KeyboardEvent)=>{if(event.key==='Escape'){event.stopPropagation();onClose();}};
-  document.addEventListener('mousedown',outside);document.addEventListener('keydown',escape,true);
-  return ()=>{document.removeEventListener('mousedown',outside);document.removeEventListener('keydown',escape,true);};
- },[anchor,onClose]);
- const rect=anchor?.getBoundingClientRect();
- const q=query.trim().toLowerCase();
- const shown=items.filter(item=>!q||(item.name+' '+item.help+' '+item.group).toLowerCase().includes(q)).slice(0,300);
- const groups=[...new Set(shown.map(item=>item.group))];
- return <div ref={panel} className="code-editor-data" role="dialog" aria-label="Pick a statement, function or Sub"
-  style={{top:(rect?.bottom??80)+4,left:Math.max(6,Math.min(rect?.left??80,window.innerWidth-330))}}>
-  <input autoFocus value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search functions and Subs" aria-label="Search functions and Subs"/>
-  <div className="code-editor-data-list">
-   {groups.map(group=><div key={group} role="group" aria-label={group}>
-    <div className="code-editor-data-object"><b>{group}</b></div>
-    {shown.filter(item=>item.group===group).map(item=><button key={group+item.name} type="button" className="code-editor-data-field"
-     title={item.help} onClick={()=>onPick(item.insert)}><span>{item.name}</span><small>{item.help}</small></button>)}
-   </div>)}
-   {!shown.length&&<div className="code-editor-data-empty">Nothing found</div>}
   </div>
  </div>;
 }

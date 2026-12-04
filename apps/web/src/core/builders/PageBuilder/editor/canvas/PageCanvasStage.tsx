@@ -9,13 +9,16 @@ import { standaloneTemplateCanvasStyle } from '../../standaloneTemplateCanvasSty
 import BuilderTemplatePreviewLayout from '../../../TemplatePreview/BuilderTemplatePreviewLayout';
 import { formatRecordValue } from '../../../../records/RecordWorkspace/recordCsvUtils';
 import { appRoutePath, type AppRoute } from '../../../../workspace/Navigation/appRouting';
-import { FileCog, FileText, Grid2X2, Maximize, Minus, Move, MoveHorizontal, Plus, Puzzle } from 'lucide-react';
+import { Code2, FileCog, FileText, Grid2X2, Maximize, Minus, Move, MoveHorizontal, Plus, Puzzle } from 'lucide-react';
 import { childrenOf } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
 import PreviewDeviceFrame from '../../PreviewDeviceFrame';
 import { convertLayersToMultiPage, layeredComponents, looseMultiPageTabs, repairLooseMultiPageTabs } from '../../multiPageBuilder';
 import { componentInstanceNames } from '../../../../../../../server/src/system-support/page-component-names';
 import PageStructurePanel from '../structure/PageStructurePanel';
 import PropertyPanel, { type PanelTab } from '../properties/PropertyPanel';
+import CodeProjectPanel from '../../codeEditor/CodeProjectPanel';
+import { addAppModule, useAppModules } from '../../codeEditor/appModules';
+import { appPagesOf } from './AppPageBar';
 
 import type { createPageRibbon } from '../ribbon/createPageRibbon';
 import type { usePageEditorState } from '../usePageEditorState';
@@ -61,12 +64,12 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     appVersionsOpen, setAppVersionsOpen, selectionIds, ribbonTab, setFitCanvas, setFitFullPage, setCanvasZoom,
     openDesignSection, toggleDesignSection,
   } = editorState;
-  // Left panel: Page structure (pages + components), Insert (blocks) or Page settings.
-  const [leftPanel, setLeftPanel] = useState<'pages' | 'insert' | 'settings'>('pages');
-  // Right panel: Design / Data / Visibility show parts of the same Design editor; Actions is its own tab.
-  const [rightView, setRightView] = useState<Exclude<PanelTab, 'Actions'>>('Design');
+  // Left panel: Page structure (pages + components), Insert (blocks), Page settings or Code (VBA's Project window).
+  const [leftPanel, setLeftPanel] = useState<'pages' | 'insert' | 'settings' | 'code'>('pages');
+  // Right panel: Design / Data / Visibility show parts of the same Design editor (actions are code now).
+  const [rightView, setRightView] = useState<PanelTab>('Design');
   const showComponentPanel = () => {
-    if (ribbonTab !== 'Component Design 2' && ribbonTab !== 'Component Action') setRibbonTab('Component Design 2');
+    if (ribbonTab !== 'Component Design 2') setRibbonTab('Component Design 2');
   };
   const { handleDrop } = placement;
   // Restoring a page marked for deletion only changes the app draft store: redraw the page bar.
@@ -82,6 +85,20 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     endCanvasGroupGesture, startCanvasGroupGesture,
   } = canvasGestures;
   const { renderPageComponent, renderRegion } = canvasRenderer;
+  // Code: the app's pages and modules (modules belong to an app: none for a record page).
+  const codeApp = structureApp?.apiName;
+  const { modules: codeModules } = useAppModules(codeApp, props.request);
+  const codeTarget = editorState.codeEditorTarget;
+  const codeOpen = !codeTarget ? '' : codeTarget.componentId.startsWith('__module:')
+    ? 'module:' + codeTarget.componentId.slice('__module:'.length) : 'page:' + page.apiName;
+  const openPageCode = (apiName: string) => {
+    if (apiName !== page.apiName) {
+      if (document.body.dataset.codeUnsaved === '1' && !window.confirm('Code not saved. Leave without saving?')) return;
+      if (!onSwitchPage) return;
+      onSwitchPage(apiName);
+    }
+    editorState.setCodeEditorTarget({ componentId: '__general' });
+  };
   const { addMultiPageTab, renameTab, deleteTab } = componentActions;
   const { selectedGroupBounds, selectedGroupMembers } = componentProperties;
   // Preview runs the compiled page: compiled once per opened draft, not per component.
@@ -140,7 +157,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
   return <>
 {designInPanel && <aside className="page-builder-left-dock" aria-label="Pages and blocks">
           <nav className="page-builder-left-rail" role="tablist" aria-label="Left panel">
-            {([['pages','Pages',FileText],['insert','Insert',Puzzle],['settings','Page settings',FileCog]] as const).map(([key,label,Icon])=>
+            {([['pages','Pages',FileText],['insert','Insert',Puzzle],['settings','Page settings',FileCog],['code','Code',Code2]] as const).map(([key,label,Icon])=>
               <button key={key} type="button" role="tab" aria-selected={leftPanel===key}
                 className={leftPanel===key?'active':''} title={label}
                 onClick={()=>setLeftPanel(key)}><Icon size={19} aria-hidden="true"/><span>{label}</span></button>)}
@@ -190,8 +207,14 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
               onRenameTab={(tabId, name) => renameTab(tabId, name)}
               onDeleteTab={tabId => deleteTab(tabId)}
               onOpenCode={previewMode ? undefined : id => { setSelectedId(id); setSelectionIds([id]); editorState.setCodeEditorTarget({ componentId: id }); }} />}
+            {leftPanel==='code'&&<CodeProjectPanel title={structureApp?.label || page.label || page.apiName}
+              pages={structureApp ? appPagesOf(structureApp, pages) : [page]} open={codeOpen}
+              onOpenPage={openPageCode}
+              modules={codeApp ? codeModules : undefined}
+              onOpenModule={name => editorState.setCodeEditorTarget({ componentId: '__module:' + name })}
+              onAddModule={codeApp ? () => { const name = addAppModule(codeApp); if (name) editorState.setCodeEditorTarget({ componentId: '__module:' + name }); } : undefined} />}
             {/* Insert and Page settings keep their dock styling (same tiles and fields as before). */}
-            {leftPanel!=='pages'&&<div className="page-builder-design-dock page-builder-left-host">
+            {(leftPanel==='insert'||leftPanel==='settings')&&<div className="page-builder-design-dock page-builder-left-host">
               <section className="office-builder-ribbon page-builder-design-dock-ribbon" aria-label={leftPanel==='insert'?'Insert':'Page settings'}>
                 <div className="office-ribbon-content page-builder-left-tab-content">
                   {leftPanel==='insert'?ribbon.insertRibbon:ribbon.pageSettingsPanel}
@@ -372,22 +395,21 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
             </>}
           </div>}
         </div>
-        {designInPanel && <aside className="pp-dock" aria-label="Properties">
+        {/* Code mode: no property panel (the code gets the room); it comes back in Design. */}
+        {designInPanel && !codeEditor && <aside className="pp-dock" aria-label="Properties">
           {(() => {
             const name = selected ? componentInstanceNames(page.components).get(selected.id) ?? selected.label ?? '' : page.label;
             const type = selected ? (selected.type.startsWith('Custom:')
               ? libraryComponents.find(item => item.apiName === selected.type.slice(7))?.label ?? selected.type.slice(7).replace(/^smart_/, '').replace(/_/g, ' ')
               : selected.type) : 'Select a component to edit it';
             const parts = ribbon.propertyPanelParts;
-            const tab: PanelTab = ribbonTab === 'Component Action' ? 'Actions' : rightView;
             return <PropertyPanel name={name + (selected && selectionIds.length > 1 ? ' +' + (selectionIds.length - 1) : '')}
-              type={type} tab={tab}
+              type={type} tab={rightView}
               onTab={next => {
-                if (next === 'Actions') { setRibbonTab('Component Action'); return; }
                 setRightView(next);
                 if (ribbonTab !== 'Component Design 2') setRibbonTab('Component Design 2');
               }}
-              design={parts.design} source={parts.source} actions={parts.actions}
+              design={parts.design} source={parts.source}
               info={parts.info} iconPicker={parts.iconPicker} />;
           })()}
         </aside>}

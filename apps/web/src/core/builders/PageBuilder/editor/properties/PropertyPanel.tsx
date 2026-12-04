@@ -19,7 +19,7 @@ import './PropertyPanel.css';
 
 type DesignModel = Extract<PropertyPanelModel, { kind: 'design' }>;
 type SourceModel = Extract<PropertyPanelModel, { kind: 'source' }>;
-export type PanelTab = 'Design' | 'Data' | 'Actions' | 'Visibility';
+export type PanelTab = 'Design' | 'Data' | 'Visibility';
 export type PanelComponentInfo = {
   apiName: string; name: string; nameEditable: boolean; validateName: (value: string) => string | null;
   setName: (value: string) => void; visible: boolean; setVisible: (value: boolean) => void;
@@ -398,11 +398,11 @@ function VisibilityView({ info }: { info: PanelComponentInfo }) {
 }
 
 /** The whole right panel: header, tabs and the view of the chosen tab. */
-export default function PropertyPanel({ name, type, tab, onTab, design, source, actions, info, iconPicker }: {
+export default function PropertyPanel({ name, type, tab, onTab, design, source, info, iconPicker }: {
   name: string; type: string; tab: PanelTab; onTab: (tab: PanelTab) => void;
   design: (render: (model: PropertyPanelModel) => ReactNode) => ReactNode;
   source: (render: (model: PropertyPanelModel) => ReactNode) => ReactNode;
-  actions: ReactNode; info: PanelComponentInfo | null; iconPicker?: ReactNode;
+  info: PanelComponentInfo | null; iconPicker?: ReactNode;
 }) {
   const selected = Boolean(info);
   return <div className="pp-panel">
@@ -411,7 +411,8 @@ export default function PropertyPanel({ name, type, tab, onTab, design, source, 
       <small>{type}</small>
     </header>
     <nav className="pp-tabs" role="tablist" aria-label="Property groups">
-      {(['Design', 'Data', 'Actions', 'Visibility'] as const).map(item =>
+      {/* No Actions tab: a component's actions are written in the Code Editor (double click it). */}
+      {(['Design', 'Data', 'Visibility'] as const).map(item =>
         <button key={item} type="button" role="tab" aria-selected={selected && tab === item} disabled={!selected}
           onClick={() => onTab(item)}>{item}</button>)}
     </nav>
@@ -422,7 +423,6 @@ export default function PropertyPanel({ name, type, tab, onTab, design, source, 
         {design(model => model.kind === 'design' ? <DesignView model={model} /> : null)}
       </>}
       {selected && tab === 'Data' && source(model => model.kind === 'source' ? <SourceView model={model} /> : null)}
-      {selected && tab === 'Actions' && <div className="pp-actions">{actions}</div>}
       {selected && tab === 'Visibility' && info && <VisibilityView info={info} />}
     </div>
   </div>;

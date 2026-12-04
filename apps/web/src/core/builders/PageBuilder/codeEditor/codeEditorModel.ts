@@ -6,7 +6,7 @@
  */
 import {modernizeFormula,parsePageReference} from '../../../../../../server/src/expression-engine/PageReferences.js';
 import {isSystemRecordField} from '../../../../../../server/src/object-engine/SystemFields.js';
-import {vbCodeToFormula,formulaToVbCode,generalSubs,splitEventCode,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
+import {vbCodeToFormula,formulaToVbCode,generalSubs,splitEventCode,codeBlocks,dedent,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
 import {Parser,type Expression} from '../../../../../../server/src/expression-engine/FormulaParser.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../../../../../server/src/expression-engine/FormulaTokenizer.js';
 import {checkPageFormulas} from '../../../../../../server/src/page-compiler/code/checkPageFormulas.js';
@@ -501,29 +501,99 @@ export function dotChoices(name:string,typed:string,components:readonly string[]
   text:sub.module+'.'+sub.name,label:(sub.kind==='function'?'Function':'Sub')+'('+(sub.params??[]).map(param=>param.name).join(', ')+')'}));
 }
 
-export type CodeHelpItem={name:string;insert:string;group:string;help:string};
-const STATEMENTS:ReadonlyArray<[string,string,string]>=[
- ['If … Then','If  Then\n  \nEnd If','If test Then … ElseIf … Else … End If'],
- ['For Each … Next','For Each item In \n  \nNext','For Each x In Object, Field, value … Next'],
- ['For … To … Next','For i = 1 To \n  \nNext','For i = 1 To n … Next (i.Index inside)'],
- ['Do While … Loop','Do While \n  \nLoop','Do While / Do Until … Loop'],
- ['Dim','Dim ','Dim x = value, Dim c = GETRECORD(…)'],
- ['MsgBox','MsgBox ','MsgBox "text" / If MsgBox("Sure?", vbYesNo) = vbYes Then …'],
- ['Exit Sub','Exit Sub','stop this event here'],
- ['Sub … End Sub','Public Sub Name()\n  \nEnd Sub','a Sub (in (General) or a module)'],
- ['Function … End Function','Public Function Name(value)\n  Name = value\nEnd Function','a Function: Name = … is its answer']];
-/** The ƒx list: VB statements, every engine function (with its help), then the Subs and Functions this code can call. */
-export function codeHelpItems(subs:readonly VbSub[],dictionary:Readonly<Record<string,{kind:string;help:string}>>):CodeHelpItem[]{
- const out:CodeHelpItem[]=STATEMENTS.map(([name,insert,help])=>({name,insert,group:'Statements',help}));
- for(const sub of subs){
-  const call=(sub.module?sub.module+'.':'')+sub.name;
-  const params=(sub.params??[]).map(param=>param.name);
-  out.push({name:call+'('+params.join(', ')+')',insert:sub.kind==='function'?call+'(':call+(params.length?' ':''),
-   group:sub.module?'Module '+sub.module:'This page',help:(sub.kind==='function'?'Function':'Sub')+(sub.isPublic===false?' (Private)':'')});
- }
- for(const [name,entry] of Object.entries(dictionary)){
-  if(name==='AS'||name==='STATE')continue;
-  out.push({name,insert:name+'(',group:entry.kind==='action'?'Steps':'Functions',help:entry.help});
- }
+/* ---------- The page's whole code in one window (VB6: a form's code window) ---------- */
+type EventDefs=(component:CodeComponent)=>ReadonlyArray<{apiName:string;label:string}>;
+/** One event's place in the page code: its Sub heading and the component and event it is. */
+export type PageCodeEvent={componentId:string;event:string;name:string;label:string};
+const subOnly=(header:string)=>/^Private Sub (\w+)\(\)$/.exec(header)?.[1]??'';
+/** Every event the page has (with or without code), by its Sub name: Page_Load, Pay_Click, … */
+export function pageEvents(page:CodePage,definitions:EventDefs=()=>[]):PageCodeEvent[]{
+ const names=componentNames(page);
+ const out:PageCodeEvent[]=[];
+ if(pageCodeHost(page))out.push({componentId:PAGE_ID,event:PAGE_LOAD,name:subOnly(subName('',PAGE_LOAD)),label:'Load'});
+ for(const component of page.components)for(const event of eventsFor(component,definitions(component)))
+  out.push({componentId:component.id,event:event.key,name:subOnly(subName(names.get(component.id)??'',event.key)),label:event.label});
  return out;
 }
+const indentBody=(code:string)=>code.split('\n').map(line=>line?'  '+line:line).join('\n');
+/** The saved code of one event (old actions shown as code, as the event box did). */
+export function savedEventCode(page:CodePage,componentId:string,event:string,options:{flows?:readonly CodeFlow[];homePageOf?:(app:string)=>string|undefined}={}):string{
+ const component=componentId===PAGE_ID?pageCodeHost(page):page.components.find(item=>item.id===componentId);
+ if(!component)return '';
+ return actionToCode(actionsOf(component)[componentId===PAGE_ID?PAGE_LOAD:event],event,componentNames(page).get(component.id)??'',options);
+}
+/**
+ * The page's code as one text: its (General) Subs and Functions first (as VB6 keeps declarations
+ * on top), then Page_Load, then each component's events with code, in page order.
+ */
+export function pageCodeText(page:CodePage,definitions:EventDefs=()=>[],options:{flows?:readonly CodeFlow[];homePageOf?:(app:string)=>string|undefined}={}):string{
+ const parts:string[]=[];
+ const general=generalCodeOf(page).trim();
+ if(general)parts.push(general);
+ for(const item of pageEvents(page,definitions)){
+  const code=savedEventCode(page,item.componentId,item.event,options).trim();
+  if(code)parts.push('Private Sub '+item.name+'()\n'+indentBody(code)+'\nEnd Sub');
+ }
+ return parts.join('\n\n')+(parts.length?'\n':'');
+}
+/**
+ * The page's code text back into its parts: each event Sub (named like Pay_Click, no inputs) is that
+ * event's code; every other Sub and Function is (General). An event whose Sub was deleted is left
+ * with no code (its action goes at Save).
+ */
+export function parsePageCode(text:string,page:CodePage,definitions:EventDefs=()=>[]):{
+ events:Record<string,string>;general:string;issues:VbIssue[];
+ /** Where each part is in the text (for Debug and for the Component / Event boxes). */
+ places:Array<{key:string;start:number;end:number}>}{
+ const byName=new Map(pageEvents(page,definitions).map(item=>[item.name.toLowerCase(),item]));
+ const {blocks,loose,issues}=codeBlocks(text);
+ const events:Record<string,string>={};const general:string[]=[];
+ const places:Array<{key:string;start:number;end:number}>=[];
+ for(const item of loose)if(item.text.trim()&&!/^\s*'/.test(item.text)&&!/^\s*Option\s+Explicit\s*$/i.test(item.text))
+  issues.push({line:item.line,message:'Put this line inside a Sub … End Sub'});
+ // Comments above the first Sub stay with (General).
+ const head=loose.filter(item=>item.line<(blocks[0]?.start??Infinity)&&/^\s*'/.test(item.text)).map(item=>item.text.trim());
+ if(head.length)general.push(head.join('\n'));
+ for(const block of blocks){
+  const found=!block.params?byName.get(block.name.toLowerCase()):undefined;
+  if(found){
+   const key=found.componentId+'|'+found.event;
+   if(key in events){issues.push({line:block.start,message:'There is already a Sub '+block.name});continue;}
+   events[key]=dedent(block.body);
+   places.push({key,start:block.start,end:block.end});
+  }else{
+   general.push(block.text.trim());
+   places.push({key:GENERAL_ID+'|'+block.name,start:block.start,end:block.end});
+  }
+ }
+ // Every event with saved code that is no longer in the text: removed.
+ for(const item of pageEvents(page,definitions)){
+  const key=item.componentId+'|'+item.event;
+  if(!(key in events)&&savedEventCode(page,item.componentId,item.event).trim())events[key]='';
+ }
+ return {events,general:general.join('\n\n'),issues:issues.sort((a,b)=>a.line-b.line),places};
+}
+/** Debug of the whole page text: each event Sub and each (General) Sub checked, lines as in the text. */
+export function debugPageCode(text:string,context:Omit<Parameters<typeof debugCode>[1],'componentId'|'event'|'general'>&{
+ definitions?:EventDefs}):DebugIssue[]{
+ const parsed=parsePageCode(text,context.page,context.definitions);
+ const out:DebugIssue[]=parsed.issues.map(issue=>({line:issue.line,message:issue.message}));
+ const lines=text.replace(/\r\n?/g,'\n').split('\n');
+ for(const place of parsed.places){
+  const at=place.key.indexOf('|');
+  const componentId=place.key.slice(0,at),event=place.key.slice(at+1);
+  if(componentId===GENERAL_ID){
+   const block=lines.slice(place.start-1,place.end).join('\n');
+   for(const issue of debugCode(block,{...context,componentId:GENERAL_ID,event:'',general:parsed.general}))
+    out.push({...issue,line:issue.line+place.start-1});
+  }else{
+   // The body as written (indent kept): its line 1 is the line after the heading.
+   const body=lines.slice(place.start,place.end-1).join('\n');
+   for(const issue of debugCode(body,{...context,componentId,event,general:parsed.general}))
+    out.push({...issue,line:issue.line+place.start});
+  }
+ }
+ return out.sort((a,b)=>a.line-b.line);
+}
+/** Text for a new event Sub (VB6: picking an event that has no code yet). */
+export const eventStub=(name:string)=>'Private Sub '+name+'()\n  \nEnd Sub';

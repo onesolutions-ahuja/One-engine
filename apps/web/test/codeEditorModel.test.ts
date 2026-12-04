@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {eventsFor,actionToCode,codeToAction,debugCode,subName,pageWithCode,applyCodeChanges,upgradePageActions,mentionChoices,pageCodeHost,dotChoices,codeSubs,codeHelpItems,PAGE_ID,GENERAL_ID,PAGE_LOAD} from '../src/core/builders/PageBuilder/codeEditor/codeEditorModel';
+import {eventsFor,actionToCode,codeToAction,debugCode,subName,pageWithCode,applyCodeChanges,upgradePageActions,mentionChoices,pageCodeHost,dotChoices,codeSubs,pageCodeText,parsePageCode,debugPageCode,pageEvents,eventStub,PAGE_ID,GENERAL_ID,PAGE_LOAD} from '../src/core/builders/PageBuilder/codeEditor/codeEditorModel';
 
 const button={id:'b1',type:'Custom:smart_button',label:'Pay',properties:{navigatorName:'Pay',
  actionFlows:{click:{actionType:'Flow',flowApiName:'Approve'}}}};
@@ -163,8 +163,33 @@ test('typing help: Name. lists the component, Module. lists its Subs, @Pages. li
  assert.deepEqual(mentionChoices('Pages.Cu',[],[],[{apiName:'CustomerDisplay',label:'Customer display'}]),
   [{text:'Pages.CustomerDisplay.',label:'Customer display'}]);
  assert.ok(mentionChoices('ThisPage.Cart1.Back',[],['Cart1']).some(item=>item.text==='ThisPage.Cart1.BackgroundColor'));
- const help=codeHelpItems(subs,{LEN:{kind:'pure',help:'LEN(text)'},SCREEN:{kind:'action',help:'SCREEN(page)'}});
- assert.ok(help.some(item=>item.name==='Payments.OpenTill(n)'&&item.group==='Module Payments'));
- assert.ok(help.some(item=>item.name==='LEN'&&item.group==='Functions'));
- assert.ok(help.some(item=>item.name==='SCREEN'&&item.group==='Steps'));
+});
+
+/* ---------- One window per page (VB6 code window) ---------- */
+test('the page code is one text: (General) Subs, then every event with code as Private Sub Name_Event()',()=>{
+ const withGeneral={...page,components:page.components.map((item,index)=>index===0
+  ?{...item,properties:{...item.properties,generalCode:'Public Sub Hi()\n  FLOW(Approve)\nEnd Sub',pageCodeHost:true}}:item)};
+ assert.equal(pageCodeText(withGeneral),'Public Sub Hi()\n  FLOW(Approve)\nEnd Sub\n\nPrivate Sub Pay_Click()\n  FLOW(Approve)\nEnd Sub\n');
+ assert.ok(pageEvents(page).some(item=>item.name==='Cart1_QtyIncrease'));
+ assert.equal(eventStub('Pay_Click'),'Private Sub Pay_Click()\n  \nEnd Sub');
+});
+
+test('the page text goes back into its events and (General); a deleted event Sub removes the event',()=>{
+ const text=["' shared","Public Sub Hi(x)","  FLOW(Approve)","End Sub","",
+  "Private Sub Cart1_QtyIncrease()","  If 1 = 1 Then","    SCREEN(Orders)","  End If","End Sub"].join('\n');
+ const parsed=parsePageCode(text,page);
+ assert.deepEqual(parsed.issues,[]);
+ assert.equal(parsed.general,"' shared\n\nPublic Sub Hi(x)\n  FLOW(Approve)\nEnd Sub");
+ assert.equal(parsed.events['c1|qtyIncrease'],'If 1 = 1 Then\n  SCREEN(Orders)\nEnd If');
+ assert.equal(parsed.events['b1|click'],'');
+ const components=applyCodeChanges(page,{'c1|qtyIncrease':parsed.events['c1|qtyIncrease'],'b1|click':''},parsed.general);
+ assert.equal((components[0].properties.actionFlows as Record<string,unknown>).click,undefined);
+ assert.equal((components[1].properties.actionFlows as Record<string,{formula:string}>).qtyIncrease.formula,'IF(1 = 1, SCREEN(Orders), "")');
+ assert.deepEqual(parsePageCode('SCREEN(Orders)\nPrivate Sub Pay_Click()\n',page).issues.map(issue=>issue.line),[1,2]);
+});
+
+test('Debug of the whole page points at the line in the page text',()=>{
+ const text=['Private Sub Pay_Click()','  FLOW(Approve)','  SCREEN(Ordrs)','End Sub','','Sub Help()','  FLOW(Nope)','End Sub'].join('\n');
+ assert.deepEqual(debugPageCode(text,{page,objects,pages:context.pages,flows:context.flows}).map(issue=>[issue.line,issue.message]),
+  [[3,'Page not found: Ordrs'],[7,'Active Flow not found: Nope']]);
 });

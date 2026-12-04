@@ -170,22 +170,22 @@ export type VbSub={name:string;line:number;body:string;bodyLine:number};
 export function generalSubs(general:string):{subs:VbSub[];issues:VbIssue[]}{
  const subs:VbSub[]=[];const issues:VbIssue[]=[];
  const lines=general.replace(/\r\n?/g,'\n').split('\n');
- let open:{name:string;line:number;start:number}|null=null;
- lines.forEach((text,index)=>{
+ let open=null as {name:string;line:number;start:number}|null;
+ for(const [index,text] of lines.entries()){
   const trimmed=text.trim();
   const head=/^(?:(?:Public|Private)\s+)?Sub\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:\(\s*\))?$/i.exec(trimmed);
   if(head){
    if(open)issues.push({line:open.line,message:'Sub '+open.name+' has no End Sub'});
    if(subs.some(sub=>sub.name.toLowerCase()===head[1].toLowerCase()))issues.push({line:index+1,message:'There is already a Sub called '+head[1]});
-   open={name:head[1],line:index+1,start:index+1};return;
+   open={name:head[1],line:index+1,start:index+1};continue;
   }
   if(/^End\s+Sub$/i.test(trimmed)){
-   if(!open){issues.push({line:index+1,message:'End Sub without a Sub above it'});return;}
+   if(!open){issues.push({line:index+1,message:'End Sub without a Sub above it'});continue;}
    subs.push({name:open.name,line:open.line,body:lines.slice(open.start,index).join('\n'),bodyLine:open.start+1});
-   open=null;return;
+   open=null;continue;
   }
   if(!open&&trimmed&&!trimmed.startsWith("'"))issues.push({line:index+1,message:'Put this line inside a Sub … End Sub'});
- });
+ }
  if(open)issues.push({line:open.line,message:'Sub '+open.name+' has no End Sub'});
  return {subs,issues};
 }

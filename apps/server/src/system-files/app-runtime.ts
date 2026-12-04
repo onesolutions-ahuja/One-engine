@@ -26,8 +26,8 @@ export function readGuestAccess(raw:unknown):{enabled:boolean;pageApiName:string
   const name=(value:unknown)=>typeof value==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(value)?value:'';
   if(typeof raw!=='object'||Array.isArray(raw)||typeof v.enabled!=='boolean')throw new Error('Invalid App guest access');
   const out={enabled:v.enabled,pageApiName:name(v.pageApiName),profile:name(v.profile),objectApiName:name(v.objectApiName)};
-  if(out.enabled&&(!out.pageApiName||!out.profile||!out.objectApiName))
-    throw new Error('Guest access needs the guest page, the guest profile and what a guest belongs to (e.g. Service Point)');
+  // The profile is made automatically (<App>Guest) and a guest's object comes from its record.
+  if(out.enabled&&!out.pageApiName)throw new Error('Guest access needs the guest page');
   return out;
 }
 export class AppRuntime {
@@ -64,8 +64,10 @@ export class AppRuntime {
       throw new Error('Invalid App metadata');
     const lock=readLockScreen(p.lockScreen);
     const guest=readGuestAccess(p.guestAccess);
-    // null = leave as it is (like the lock screen flags); true/false sets the switch.
-    const runPublishedCode=typeof p.runPublishedCode==='boolean'?p.runPublishedCode:null;
+    // Apps always run from their published code (the switch is gone).
+    const runPublishedCode=true;
+    // Guest access on with no profile named: use the app's own guest profile.
+    if(guest?.enabled&&!guest.profile)guest.profile=(apiName+'_Guest').slice(0,80);
     const {objects,pages,order,utilityItems}=validateAppNavigation(p);
     // Home Page: the chosen App Page, else the first App Page in navigation order.
     const firstPage=order.find(item=>item.type==='App Page')?.apiName??'';
@@ -128,6 +130,8 @@ export class AppRuntime {
           [tenantId,pageApi]);
         if(!found.rowCount)throw new Error('Unknown App Page: '+pageApi);
       }
+      if(guest?.enabled)await client.query(`INSERT INTO md_profiles(tenant_id,api_name,label) VALUES($1,$2,$3)
+        ON CONFLICT(tenant_id,api_name) DO NOTHING`,[tenantId,guest.profile,(p.label+' Guest').slice(0,200)]);
       await client.query(`
         INSERT INTO md_tenant_app_metadata(tenant_id,app_id,api_name,label,description,brand_color,revision,lock_enabled,lock_idle_minutes,guest_enabled,guest_page,guest_profile,guest_object,run_published_code)
         VALUES($1,$2,$3,$4,$5,$6,1,COALESCE($7::boolean,false),COALESCE($8::integer,5),COALESCE($9::boolean,false),$10,$11,$12,COALESCE($13::boolean,false))

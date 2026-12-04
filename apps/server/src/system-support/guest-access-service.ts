@@ -124,7 +124,8 @@ export class GuestAccessService{
   const kind=await client.query<{object_api:string}>('SELECT object_api FROM md_records WHERE tenant_id=$1 AND id=$2 AND is_deleted=false',
    [actor.tenant_id,recordId]);
   if(!kind.rows[0])throw Error('Record not found');
-  if(kind.rows[0].object_api!==settings.objectApiName)
+  // Older apps named the guest's object; new ones take it from the record.
+  if(settings.objectApiName&&kind.rows[0].object_api!==settings.objectApiName)
    throw Error(appId+' guests belong to a '+settings.objectApiName+', not a '+kind.rows[0].object_api);
   const row=await this.records.get(actor.tenant_id,actor.user_id,kind.rows[0].object_api,recordId);
   const name=typeof row.Name==='string'&&row.Name?row.Name:recordId;

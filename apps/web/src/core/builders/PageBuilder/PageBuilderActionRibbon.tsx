@@ -1,6 +1,5 @@
 import {loadScreenTargets} from './screenTargets';
 import type {ScreenPickerApps} from './screenPickerTree';
-import {modernizeFormula} from '../../../../../server/src/expression-engine/PageReferences.js';
 import {isActionPlan} from '../../../../../server/src/expression-engine/ActionFormulas.js';
 import {useState,useEffect} from 'react';
 import {Trash2, Eye, EyeOff} from 'lucide-react';
@@ -10,6 +9,7 @@ import {supportsSmartActionEvent,dockItemEvents} from './SmartEventActionsRibbon
 import SmartFormulaField from './SmartFormulaField';
 import type {PageStateChoice} from './pageStateChoices';
 import {isFlowActionFormula,validateFlowActionFormula} from '../../pages/PageRuntime/actionFlowFormula';
+import {legacyFormula} from './codeEditor/codeEditorModel';
 
 type Binding=Record<string,unknown>;
 type EventOption={apiName:string;label:string};
@@ -33,46 +33,6 @@ const legacyLabels:Record<string,string>={
  Navigate:'Open another page',SetFilter:'Filter a list',
  PageState:'Update page value',AdjustNumber:'Change number'
 };
-/** Convert legacy settings only when a user explicitly changes that event to
- * Formula. No migration runs on load, so published metadata remains stable. */
-const legacyFormula=(binding:Binding,eventName:string,field:string,owner:string):string=>{
- const type=String(binding.actionType??'');
- const quoted=(value:string)=>JSON.stringify(value);
- if(type==='SetFilter'){
-   const key=String(binding.filterKey??'category');
-   return /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key)
-     ?'@filter.'+key+' := @event.value':'';
- }
- if(type==='PageState'){
-   const key=String(binding.stateKey??'');
-   const original=String(binding.value??'$event.value');
-   const expression=original==='$session'?'@ThisPage.Session.Id':
-     original==='$event'?'@event.value':
-     original.startsWith('$event.')?'@event.'+original.slice(7):
-     original.startsWith('$')?modernizeFormula(original,()=>owner):quoted(original);
-   // The value is saved by (and read from) this component: @ThisPage.<Me>.<key>.
-   return /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key)&&owner
-     ?'@ThisPage.'+owner+'.'+key+' := '+expression:'';
- }
- if(type==='Navigate'){
-   const mode=String(binding.navigationTargetType??'Record List');
-   const app=String(binding.navigationAppId??'');
-   const page=String(binding.navigationPageApiName??'');
-   const object=String(binding.navigationObjectApiName??'');
-   if(mode==='App Page'&&app&&page)
-     return '@navigate.page := '+quoted(app+'/'+page);
-   if(mode==='App Home'&&app)return '@navigate.home := '+quoted(app);
-   if(mode==='Record List'&&object)return '@navigate.list := '+quoted(object);
-   return '';
- }
- if(type==='AdjustNumber'||eventName==='qtyIncrease'||eventName==='qtyDecrease'){
-   return String(binding.formula??
-     (eventName==='qtyDecrease'?binding.decrementFormula:binding.incrementFormula)??
-     (field?'@'+field+(eventName==='qtyDecrease'?' - 1':' + 1'):''));
- }
- return String(binding.formula??'');
-};
-
 /** One metadata-driven no-code action selector. Formulas and Flows are the only
  * choices for NEW actions. Legacy actions are retained and remain executable
  * until a user deliberately converts them; no business metadata is deleted.
@@ -100,7 +60,7 @@ const sameJson=(a:unknown,b:unknown)=>a===b||JSON.stringify(a)===JSON.stringify(
 export default function PageBuilderActionRibbon({
  actions,eventDefinitions,flows,selectedEvent:parentEvent,onSelectEvent,onChange,
  api='',selectedApis,mixedEventIds=[],mixedButtonVisibilityKeys=[],objects=[],pages=[],request,dataFields=[],disabled=false,
- buttonVisibility,onButtonVisibilityChange,stateOptions=[],ownerName='',dockItems=[],screenApps
+ buttonVisibility,onButtonVisibilityChange,stateOptions=[],ownerName='',dockItems=[],screenApps,onOpenCode
 }:{
  actions:Binding;eventDefinitions:EventOption[];flows:FlowDefinitionMetadata[];
  selectedEvent:string;onSelectEvent:(name:string)=>void;
@@ -119,6 +79,8 @@ export default function PageBuilderActionRibbon({
  dockItems?:readonly {index:number;label:string}[];
  buttonVisibility?:Partial<Record<CartButtonKey,boolean>>;
  onButtonVisibilityChange?:(key:CartButtonKey,visible:boolean)=>void;
+ /** Opens the Code Editor on this event (the same as double-clicking the component). */
+ onOpenCode?:(event:string)=>void;
  // Deprecated parameters remain optional for existing Page Builder integrations.
  showDetails?:boolean;onToggleDetails?:()=>void;
 }) {
@@ -296,7 +258,9 @@ export default function PageBuilderActionRibbon({
      </div>
    </section>
    <section className="pa-section" aria-label="Formula">
-     <div className="pa-heading">Formula<small>{selectedEvent?(eventLabels.get(selectedEvent)??selectedEvent):'pick an event'}</small></div>
+     <div className="pa-heading">Formula<small>{selectedEvent?(eventLabels.get(selectedEvent)??selectedEvent):'pick an event'}</small>
+       {onOpenCode&&<button type="button" className="pa-open-code" disabled={disabled}
+         title="Open the Code Editor (or double-click the component)" onClick={()=>onOpenCode(selectedEvent)}>Code…</button>}</div>
      <div className="pa-formula" role="group" aria-label="Actions formula bar">
        <span className="pa-fx" aria-hidden="true"
          title={'Formula: @CartLine.Quantity + 1; @ThisPage.'+(ownerName||'Button1')+'.key := @event.value; @filter.key := @event.value; @navigate.page := "App/Page"; IF(@ThisPage.Cart1.Total > 500, FLOW(ApplePay), FLOW(CardMachine))'}>ƒx</span>

@@ -477,7 +477,8 @@ export function createPageRibbon(
                   return [key,table?flag===true||(flag!==false&&Boolean((selected?.properties.actionFlows as Record<string,unknown>|undefined)?.[key])):flag!==false];
                 }))
               }}
-              onButtonVisibilityChange={applyCartButtonVisibility}/>);
+              onButtonVisibilityChange={applyCartButtonVisibility}
+              onOpenCode={selected&&actionMembers.length<2?event=>editorState.setCodeEditorTarget({componentId:selected.id,event:event||undefined}):undefined}/>);
   const advancedProps: Omit<React.ComponentProps<typeof PageBuilderAdvancedSections>,'section'|'onInspectorHost'> = {
             layout:{
               current:page.layoutVariant??'Desktop',

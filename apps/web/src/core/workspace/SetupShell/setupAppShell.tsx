@@ -1065,6 +1065,12 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
         }catch(error){
           setPage(current=>current.apiName===previousApiName?payload.page:current);
           pageDefinitionCache.current.clear();
+          // Formula errors or broken page links: the work is saved; the live page stays as it was.
+          if(error instanceof Error&&/^Not published:/.test(error.message)){
+            setPages(current=>current.map(item=>item.apiName===previousApiName?payload.page:item));
+            notify('Saved, not live. '+error.message.replace(/^Not published:\s*/,''));
+            return payload.page;
+          }
           notify('Page draft saved, but the live update failed: '+
             (error instanceof Error?error.message:'Unable to publish page layout'));
           return false;

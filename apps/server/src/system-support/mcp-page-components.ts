@@ -30,7 +30,8 @@ type PagesApi={
  editor(tenant:string,page:string,variant:PageLayoutVariant):Promise<unknown>;
  metadata(tenant:string,page:string,variant:PageLayoutVariant):Promise<unknown>;
  saveLayoutDraft(tenant:string,page:string,variant:PageLayoutVariant,payload:unknown,actor?:string):Promise<unknown>;
- publishLayout(tenant:string,page:string,variant:PageLayoutVariant,expected?:number,actor?:string):Promise<unknown>;
+ /** The checked publish (formula errors and broken page links refuse it), as the Page Builder uses. */
+ publishLayoutChecked(tenant:string,page:string,variant:PageLayoutVariant,expected?:number,actor?:string):Promise<unknown>;
 };
 type Snapshot=Json&{components?:PageComponent[];devices?:string[];draftRevision?:number;publishedRevision?:number;
  inheritsDesktop?:boolean;desktopDraftRevision?:number};
@@ -193,7 +194,7 @@ export async function updatePageComponents(pages:PagesApi,tenant:string,actor:st
   throw Error('No component found for: '+unmatched.join(', '));
  if(input.publish)for(const result of results){
   if(!result.saved||!result.draftRevision)continue;
-  const published=(await pages.publishLayout(tenant,input.page,result.variant,result.draftRevision,actor)) as Snapshot;
+  const published=(await pages.publishLayoutChecked(tenant,input.page,result.variant,result.draftRevision,actor)) as Snapshot;
   result.publishedRevision=published.publishedRevision;
  }
  return {page:input.page,published:input.publish,unmatched,variants:results};

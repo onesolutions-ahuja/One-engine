@@ -7,6 +7,7 @@ import CanvasFloatingResizeHandles from '../../CanvasFloatingResizeHandles';
 import MultiPageTabRename from '../../MultiPageTabRename';
 import { builderBindingMemo } from '../../builderBindingMemo';
 import { brokenLinkIds, pagesExcept } from '../../pageLinkCheck';
+import { formulaIssueIds, mergeMarks } from '../../formulaIssueMarks';
 import { pendingAppPageDeletes } from '../management/appDraftStore';
 import './canvasBrokenLink.css';
 import './canvasMoveDrop.css';
@@ -128,7 +129,9 @@ export function createPageCanvasRenderer(
   };
   // Components that open a page which no longer exists (or is deleted on the next Save): marked red;
   // Publish is blocked until fixed.
-  const brokenLinks = brokenLinkIds(page.components, pagesExcept(pages, pendingAppPageDeletes(props.appModeId)));
+  // Formula errors are marked the same way: Save keeps them, Publish refuses them.
+  const brokenLinks = mergeMarks(brokenLinkIds(page.components, pagesExcept(pages, pendingAppPageDeletes(props.appModeId))),
+    formulaIssueIds(page, objects));
 
   const renderPageComponent = (component: LightningPageMetadata['components'][number], index: number, libraryPreview = false, interactivePreview = false) => {
     const showHiddenSelection = ribbonTab === 'Preview' && !previewMode && !libraryPreview && Boolean(selectedId) && (selectedId === component.id || isDescendantOf(page.components,selectedId,component.id));

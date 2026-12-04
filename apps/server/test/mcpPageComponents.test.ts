@@ -66,7 +66,7 @@ test('update edits Desktop, re-bases an inheriting device layout and publishes b
    drafts[v]={...drafts[v],components:p.components,draftRevision:drafts[v].draftRevision+1};
    return {draftRevision:drafts[v].draftRevision,publishedRevision:0};
   },
-  publishLayout:async(_t:string,_p:string,v:string,expected?:number)=>{calls.push(`publish ${v} ${expected}`);return {publishedRevision:expected};}
+  publishLayoutChecked:async(_t:string,_p:string,v:string,expected?:number)=>{calls.push(`publish ${v} ${expected}`);return {publishedRevision:expected};}
  };
  const result=await updatePageComponents(pages,'t','u',{page:'p',publish:true,
   changes:[{component:'SaleSearch',set:{textSource:'@Invoice.DocumentNumber'}}]});
@@ -82,7 +82,7 @@ test('a standalone device layout is edited directly; Desktop without the compone
   editor:async(_t:string,_p:string,v:string)=>({devices:['Custom'],draftRevision:5,components:v==='Desktop'?[]:page(),inheritsDesktop:false}),
   metadata:async()=>({devices:['Custom']}),
   saveLayoutDraft:async(_t:string,_p:string,v:string)=>{saved.push(v);return {draftRevision:6};},
-  publishLayout:async()=>({publishedRevision:6})
+  publishLayoutChecked:async()=>({publishedRevision:6})
  };
  const result=await updatePageComponents(pages,'t','u',{page:'p',publish:false,changes:[{component:'Footer',set:{label:'=2'}}]});
  assert.deepEqual(saved,['Custom']);
@@ -95,7 +95,7 @@ test('a page built only in an inheriting Custom layout (empty Desktop) gets new 
   editor:async(_t:string,_p:string,v:string)=>({devices:['Custom'],draftRevision:5,components:v==='Desktop'?[]:page(),inheritsDesktop:v!=='Desktop'}),
   metadata:async()=>({devices:['Custom']}),
   saveLayoutDraft:async(_t:string,_p:string,v:string,layout:{components:PageComponent[]})=>{saved[v]=layout.components;return {draftRevision:6};},
-  publishLayout:async()=>({publishedRevision:6})
+  publishLayoutChecked:async()=>({publishedRevision:6})
  };
  const result=await updatePageComponents(pages,'t','u',{page:'p',publish:false,changes:[],
   add:[{id:'n1',type:'Custom:smart_label',properties:{navigatorName:'MoveLabel'}}]});

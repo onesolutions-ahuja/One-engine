@@ -5,7 +5,8 @@ import {encodeMetadataValue,decodeMetadataValues,type MetadataValueRow} from './
 import {expandAppProperties} from '../system-support/app-page-seeder.js';
 import type { SqlPersistence } from './sql-persistence.js';
 import {PageLayoutVersionRuntime,runtimeLayoutVariant,type PageLayoutVariant} from './page-layout-version-runtime.js';
-import {recordPublishedPageCode,assertPublishableFormulas} from '../page-compiler/source/publishedPageCode.js';
+import {recordPublishedPageCode,assertPublishableFormulas,PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
+import {pageLinkIssues} from '../page-compiler/source/pageLinkGate.js';
 import {rebuildAppPackage,appsWithPackagedPage,latestAppPackage,type AppPackageResolver} from '../page-compiler/source/appPackage.js';
 import {mirrorPagesSoon,pageCodeRoot} from '../page-compiler/source/pageCodeFolder.js';
 
@@ -172,9 +173,20 @@ export class PageRuntime {
     const page=version?await this.version(tenantId,pageApi,variant,version):await this.editor(tenantId,pageApi,variant);
     await assertPublishableFormulas(tenantId,pageApi,page);
   }
+  /** Refuses (PublishFormulaError) while the draft opens a page that does not exist, or opens an
+   * In-Screen page / Print Template with SCREEN(page) or SCREEN(page, current). */
+  async assertPageLinks(tenantId:string,pageApi:string,variant:PageLayoutVariant){
+    const page=await this.editor(tenantId,pageApi,variant) as {components?:Array<{id?:string;label?:string;properties?:Record<string,unknown>}>};
+    const {rows}=await this.db.query<{api_name:string;page_type:string|null}>(`SELECT p.api_name,d.page_type
+      FROM md_page_definitions p LEFT JOIN md_lightning_page_details d ON d.tenant_id=p.tenant_id AND d.page_id=p.id
+      WHERE p.tenant_id=$1 AND p.enabled=true`,[tenantId]);
+    const issues=pageLinkIssues(page.components??[],rows.map(row=>({apiName:row.api_name,pageType:row.page_type??''})));
+    if(issues.length)throw new PublishFormulaError(issues,pageApi);
+  }
   /** Publish from the Page Builder, App Manager or tools: formula errors block it (seeding and installs do not check). */
   async publishLayoutChecked(tenantId:string,pageApi:string,variant:PageLayoutVariant,expected?:number,actor?:string){
     await this.assertFormulas(tenantId,pageApi,variant);
+    await this.assertPageLinks(tenantId,pageApi,variant);
     return this.publishLayout(tenantId,pageApi,variant,expected,actor);
   }
   async publishLayout(tenantId:string,pageApi:string,variant:PageLayoutVariant,expected?:number,actor?:string){

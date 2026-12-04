@@ -1,3 +1,5 @@
+import { renamePageComponent } from '../componentRename';
+import { componentInstanceNames } from '../../../../../../server/src/system-support/page-component-names';
 import { placeNewCanvasComponent, visibleCanvasBounds } from '../canvasInsertPlacement';
 import { componentNameStem, nextComponentInstanceName } from '../../../../../../server/src/system-support/page-component-names';
 import { libraryComponentLabel } from '../../../components/Registry/componentLibraryDiscovery';
@@ -400,7 +402,12 @@ export function usePageComponentActions(
   const renameTab = (tabId: string, name: string) => {
     const result = renameMultiPageTab(page.components, tabId, name);
     if (result.error) { onNotify(result.error); return false; }
-    if (result.components !== page.components) applyPage({ ...page, components: result.components });
+    // A tab is a component too: code that names it follows the new name.
+    const renamed = result.components !== page.components
+      ? renamePageComponent(result.components, tabId, String(result.components.find(item => item.id === tabId)?.properties.navigatorName ?? name),
+        componentInstanceNames(page.components).get(tabId))
+      : result.components;
+    if (renamed !== page.components) applyPage({ ...page, components: renamed });
     return true;
   };
   const addRecordAssignment = () => {

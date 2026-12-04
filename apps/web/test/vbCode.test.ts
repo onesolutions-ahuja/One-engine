@@ -208,3 +208,10 @@ test('Subs written under an event move to (General); the event wrapper stays',()
  const wrapped='Private Sub Pay_Click()\n  SCREEN(A)\nEnd Sub';
  assert.deepEqual(splitEventCode(wrapped,'Pay_Click'),{body:wrapped,extracted:''});
 });
+
+test('empty actions show as nothing; ACTIONS(x) inside lines is the same steps (no FORMULA left)',()=>{
+ assert.equal(formulaToVbCode('=""'),'');
+ assert.equal(readableCode('FORMULA("")'),'');
+ assert.equal(formulaToVbCode('=ACTIONS(SCREEN(Pay, popup))'),'SCREEN(Pay, popup)');
+ assert.equal(formulaToVbCode('=ACTIONS(FLOW(A), ACTIONS(@ThisPage.Tab.Value = "Made"))'),'FLOW(A)\n@ThisPage.Tab.Value = "Made"');
+});

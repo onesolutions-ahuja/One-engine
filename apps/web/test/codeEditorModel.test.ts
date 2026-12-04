@@ -206,3 +206,14 @@ test('Debug: a Sub named like an event that is not one says so (VB6 keeps it as 
  assert.deepEqual(debugPageCode(text,{page,objects,pages:context.pages,flows:context.flows}).map(issue=>issue.message),
   ['Pay_Clik is not an event of Pay. Did you mean Pay_Click? (it runs only when other code calls it)']);
 });
+
+/* ---------- Found on the real A Till page ---------- */
+test('Debug accepts the event words the converter reads: @recordId, @value, @index, @label, @record.Field',()=>{
+ assert.deepEqual(debugCode('Dim l = GETRECORD(Cart, Id, @recordId)\nDim s = GETRECORD(Cart, Status, @value)\n@ThisPage.Cart1.Value = @record.Status & @index & @label',context),[]);
+});
+
+test('lines outside every Sub are reported (Save keeps them as comments in General)',()=>{
+ const parsed=parsePageCode('FLOW(Approve)\nPrivate Sub Pay_Click()\n  FLOW(Approve)\nEnd Sub',page);
+ assert.deepEqual(parsed.loose,[{line:1,text:'FLOW(Approve)'}]);
+ assert.deepEqual(parsed.issues.map(issue=>issue.message),['Put this line inside a Sub … End Sub']);
+});

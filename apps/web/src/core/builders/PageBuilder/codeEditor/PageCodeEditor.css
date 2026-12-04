@@ -24,13 +24,13 @@ body.code-editor-open .canvas-data-overflow-trigger{display:none!important}
 .code-editor-sub{padding:4px 12px 4px 56px;background:#f1f5f9;color:#1d4ed8;font-family:Consolas,Menlo,monospace;font-size:13px}
 .code-editor-body{position:relative;display:flex;flex:1;min-height:0;font-family:Consolas,Menlo,monospace;font-size:13px;line-height:20px}
 .code-editor-gutter{width:44px;padding:8px 0;overflow:hidden;background:#f8fafc;border-right:1px solid #e2e8f0;color:#94a3b8;text-align:right}
-.code-editor-gutter>div{height:20px;padding-right:8px}
-.code-editor-gutter>div.is-error{color:#b91c1c;font-weight:700;background:#fee2e2}
+.code-editor-gutter>div>div{height:20px;padding-right:8px}
+.code-editor-gutter>div>div.is-error{color:#b91c1c;font-weight:700;background:#fee2e2}
 .code-editor-text{position:relative;flex:1;min-width:0}
 .code-editor-layer,.code-editor-text textarea{position:absolute;inset:0;margin:0;padding:8px 12px;border:0;font:inherit;line-height:20px;white-space:pre;tab-size:2;overflow:auto}
 .code-editor-layer{color:transparent;pointer-events:none;overflow:hidden}
-.code-editor-layer>div{height:20px}
-.code-editor-layer>div.is-error{background:#fee2e2}
+.code-editor-layer>div>div{height:20px}
+.code-editor-layer>div>div.is-error{background:#fee2e2}
 .code-editor-layer mark{background:none;color:transparent;text-decoration:underline wavy #dc2626;text-decoration-thickness:1.5px;text-underline-offset:3px}
 .code-editor-text textarea{width:100%;height:100%;resize:none;outline:none;background:transparent;color:#0f172a;caret-color:#0f172a}
 .code-editor-problems{max-height:120px;margin:0;padding:4px 0;overflow:auto;list-style:none;border-top:1px solid #fecaca;background:#fef2f2}
@@ -83,3 +83,7 @@ body.code-editor-open .canvas-data-overflow-trigger{display:none!important}
 .code-editor-find button:hover{background:#eef5ff}
 .code-editor-find-count{min-width:64px;font-size:12px}
 .code-editor-find-close{margin-left:auto;display:inline-flex;align-items:center}
+
+/* Only the lines on screen are drawn; the wrapper is moved to where the text box scrolled. */
+.code-editor-gutter>div,.code-editor-layer>div{will-change:transform}
+.code-editor-layer{overflow:hidden!important}

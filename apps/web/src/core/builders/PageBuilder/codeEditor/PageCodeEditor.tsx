@@ -1,4 +1,4 @@
-import {useDeferredValue,useEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
+import {useDeferredValue,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {Bug,Database,Pencil,Save,Search,Trash2,X} from 'lucide-react';
 import {CodeLine} from './vbHighlight';
@@ -197,13 +197,13 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   // What is typed right now (not the value read a moment after typing).
   const pageChanged=pageDraft!==undefined&&emptySubs(pageDraft)!==emptySubs(savedPageText);
   if(!pageChanged&&!dirtyModules.length){setNote('Nothing to save');return;}
-  // The page text must split into its Subs first: a line outside every Sub would be lost.
+  // Save always saves, red lines or not (Publish is what refuses real errors). A line outside
+  // every Sub is not lost: it is kept in (General) as a comment, and shown as a problem.
   const split=pageChanged?parsePageCode(pageText,page,eventDefinitions):null;
-  if(split?.issues.length){
-   setIssues(split.issues.map(issue=>({line:issue.line,message:issue.message})));
-   setNote('Fix these first, then Save');
-   return;
-  }
+  if(split?.issues.length)setIssues(split.issues.map(issue=>({line:issue.line,message:issue.message})));
+  const kept=split?.loose.length??0;
+  if(split&&kept)split.general=[split.general,...split.loose.map(item=>"' Not in a Sub (line "+item.line+'): '+item.text.trim())]
+   .filter(Boolean).join('\n');
   setSaving(true);setModuleError('');
   try{
    // 1. Modules typed here (the server keeps each one's version: a newer one is never overwritten).
@@ -232,8 +232,9 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
    const others=dirtyModules.length?await convertAppPages(next):[];
    if(ok){
     setPageDraft(undefined);setModuleDrafts({});
-    setNote(others.length?'Saved · also updated '+others.join(', ')+' (Publish to make them live)':'Saved');
-   }
+    setNote((others.length?'Saved · also updated '+others.join(', ')+' (Publish to make them live)':'Saved')
+     +(kept?' · '+kept+' line'+(kept>1?'s':'')+' outside a Sub kept as comments in (General)':''));
+   }else setNote('Not saved: the page could not be saved (see the message at the top)');
   }catch(error){
    setModuleError(error instanceof Error?error.message:String(error));
   }finally{setSaving(false);}
@@ -331,16 +332,31 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
    if(change.selectEnd!==undefined)requestAnimationFrame(()=>area.current?.setSelectionRange(change.caret,change.selectEnd!));
    return;
   }
-  if(e.key==='Escape'){e.preventDefault();if(find.open){setFind(old=>({...old,open:false}));return;}close();}
+  // Esc never closes the code window (that is the Design button): it only closes Find.
+  if(e.key==='Escape'&&find.open){e.preventDefault();setFind(old=>({...old,open:false}));}
  };
  const lines=code.split('\n');
  const byLine=new Map<number,DebugIssue[]>();
  for(const issue of issues??[])byLine.set(issue.line,[...(byLine.get(issue.line)??[]),issue]);
  const markOf=(text:string,line:number)=>byLine.get(line)?.map(issue=>issue.mark).find(value=>value&&text.includes(value));
+ // Only the lines on screen are drawn (a page can have thousands), placed exactly where the text
+ // box has scrolled to: read from the box after every change, so the colours never drift.
+ const [view,setView]=useState({top:0,left:0,height:600});
  function scrolled(){
-  if(layer.current&&area.current){layer.current.scrollTop=area.current.scrollTop;layer.current.scrollLeft=area.current.scrollLeft;}
-  if(gutter.current&&area.current)gutter.current.scrollTop=area.current.scrollTop;
+  const box=area.current;if(!box)return;
+  setView(old=>old.top===box.scrollTop&&old.left===box.scrollLeft&&old.height===box.clientHeight?old
+   :{top:box.scrollTop,left:box.scrollLeft,height:box.clientHeight});
  }
+ useLayoutEffect(scrolled);
+ useEffect(()=>{
+  const box=area.current;if(!box||typeof ResizeObserver==='undefined')return;
+  const observer=new ResizeObserver(()=>scrolled());
+  observer.observe(box);
+  return ()=>observer.disconnect();
+ },[]); // eslint-disable-line react-hooks/exhaustive-deps
+ const firstLine=Math.max(0,Math.floor(view.top/metrics.line)-10);
+ const lastLine=Math.min(lines.length,firstLine+Math.ceil(view.height/metrics.line)+20);
+ const shift=firstLine*metrics.line-view.top;
  // Find / Replace (Ctrl+F, Ctrl+H), as in VB6's Edit menu.
  const [find,setFind]=useState({open:false,replaceOpen:false,text:'',with:''});
  const findInput=useRef<HTMLInputElement>(null);
@@ -390,8 +406,11 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  const components=useMemo(()=>{
   const list:Array<{id:string;label:string}>=[{id:GENERAL_ID,label:'(General)'}];
   if(host)list.push({id:PAGE_ID,label:'(Page)'});
-  for(const component of page.components)if(eventsFor(component,eventDefinitions(component)).length)
-   list.push({id:component.id,label:names.get(component.id)??component.label??component.id});
+  // Components A–Z, as in VB6's Object box.
+  const named=page.components.filter(component=>eventsFor(component,eventDefinitions(component)).length)
+   .map(component=>({id:component.id,label:names.get(component.id)??component.label??component.id}))
+   .sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true,sensitivity:'base'}));
+  list.push(...named);
   return list;
  },[page,eventDefinitions,names,host]);
  const has=(key:string)=>Boolean(parsed?.places.some(place=>place.key===key));
@@ -484,12 +503,18 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
    </div>}
    <div className={'code-editor-body'+(issues?.length?' has-issues':'')}>
     <div ref={gutter} className="code-editor-gutter" aria-hidden="true">
-     {lines.map((_,index)=><div key={index} className={byLine.has(index+1)?'is-error':''}>{index+1}</div>)}
+     <div style={{transform:'translateY('+shift+'px)'}}>
+      {lines.slice(firstLine,lastLine).map((_,offset)=>{const line=firstLine+offset+1;
+       return <div key={line} className={byLine.has(line)?'is-error':''}>{line}</div>;})}
+     </div>
     </div>
     <div className="code-editor-text">
      <pre ref={layer} className="code-editor-layer" aria-hidden="true">
-      {lines.map((text,index)=><CodeLine key={index} text={text} error={byLine.has(index+1)}
-       title={byLine.get(index+1)?.map(issue=>issue.message).join('\n')} mark={markOf(text,index+1)}/>)}
+      <div style={{transform:'translate('+(-view.left)+'px, '+shift+'px)'}}>
+       {lines.slice(firstLine,lastLine).map((text,offset)=>{const line=firstLine+offset+1;
+        return <CodeLine key={line} text={text} error={byLine.has(line)}
+         title={byLine.get(line)?.map(issue=>issue.message).join('\n')} mark={markOf(text,line)}/>;})}
+      </div>
      </pre>
      <textarea ref={area} value={code} spellCheck={false} autoComplete="off" wrap="off" aria-label="Code"
       disabled={isModule&&!module}

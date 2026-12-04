@@ -1010,6 +1010,39 @@ function SmartReactiveInput({value,onValueChange,rows=1,type="text",uploadImage=
 // decides how they look. Edit allowed: normal. Read only: looks normal but cannot be changed
 // (not greyed). No read: stays in its place showing •••• with a lock (never hidden, so a custom
 // layout keeps its shape). Same list as FIELD_RULE_COMPONENTS on the server.
+/** Smart Image with "Upload image" on: pick, change or remove the photo. The file is saved
+ * as a tenant media asset and its asset: URL becomes the component's value. */
+function SmartImageUpload({p,state,setState,current,onValue,children}){
+ const fileRef=React.useRef(null);
+ const has=Boolean(String(current??"").trim());
+ const pick=async event=>{
+  const file=event.target.files?.[0];
+  event.target.value="";
+  if(!file)return;
+  setState(s=>({...s,busy:true,error:""}));
+  try{
+   const ref=await p.uploadImage(file);
+   setState({value:ref,busy:false,error:""});onValue(ref);
+  }catch(error){setState(s=>({...s,busy:false,error:error instanceof Error?error.message:"Upload failed"}));}
+ };
+ const button={width:40,height:40,border:0,borderRadius:10,cursor:"pointer",fontSize:16,lineHeight:1,
+  boxShadow:"0 1px 4px #0003"};
+ return <div className="smart-image-upload" style={{position:"relative",width:"100%",height:"100%"}}>
+  {children}
+  <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={pick}/>
+  <div style={{position:"absolute",top:8,right:8,display:"flex",gap:6}}>
+   {has?<button type="button" aria-label="Remove photo" title="Remove photo" disabled={state.busy}
+    onClick={()=>{setState({value:"",busy:false,error:""});onValue("");}}
+    style={{...button,background:"#FFEBEA",color:"#FF3B30"}}>✕</button>:null}
+   <button type="button" aria-label={has?"Change photo":"Upload image"} title={state.error||(has?"Change photo":"Upload image")}
+    disabled={state.busy} aria-busy={state.busy||undefined} onClick={()=>fileRef.current?.click()}
+    style={{...button,background:state.error?"#FFEBEA":"#E5F0FF",color:state.error?"#FF3B30":"#007AFF",opacity:state.busy?.6:1}}>
+    {state.busy?"…":"⤒"}</button>
+  </div>
+  {state.error?<p role="alert" style={{position:"absolute",left:8,right:8,bottom:8,margin:0,padding:"6px 10px",borderRadius:8,
+   background:"#FFEBEA",color:"#B42318",fontSize:13}}>{state.error}</p>:null}
+ </div>;
+}
 const FIELD_RULE_COMPONENTS=new Set(["smart_text","smart_textbox","smart_toggle","smart_selector","smart_lookup"]);
 /** Permissions reloaded (roles changed): field boxes read their access again. */
 function usePermissionVersion(){
@@ -1149,6 +1182,8 @@ export default function SmartRuntime(p){
  const gridViewportRef=React.useRef(null);
  const shadowStyle={boxShadow:p.calendarShadowColor?"0 4px 10px "+p.calendarShadowColor:p.shadow==="large"?"0 8px 20px #0003":p.shadow==="medium"?"0 3px 9px #0003":p.shadow==="small"?"0 1px 4px #0002":"none",borderRadius:number(p.radius,12)};
  const fieldRule=useFieldRule(p,name);
+ // Smart Image "Upload image": the photo picked here (null = the bound image).
+ const [imageUpload,setImageUpload]=React.useState({value:null,busy:false,error:""});
  // A button whose action is still running (a wait, callout, card reader...) shows a spinner
  // after a moment and ignores more taps, so a payment can never be started twice.
  const [working,setWorking]=React.useState(false);
@@ -1338,11 +1373,20 @@ export default function SmartRuntime(p){
  else if(name==="smart_lookup")content=<SmartLookup p={p} fire={fire}
    style={{...style,backgroundColor:p.backgroundColor||undefined,borderColor:p.borderColor||undefined,
     width:"100%",height:"100%",minHeight:0,color:p.labelColor||undefined,fontSize:number(p.textSize,16)}}/>;
- else if(name==="smart_image")content=<SmartCard p={p} record={
-   (p.imageSourceMode==="field"||typeof p.imageSource==="string"&&p.imageSource.startsWith("@"))&&Array.isArray(p.records)
+ else if(name==="smart_image"){
+  const imageRecord=(p.imageSourceMode==="field"||typeof p.imageSource==="string"&&p.imageSource.startsWith("@"))&&Array.isArray(p.records)
    // The first of the first 20 rows that has an image (the image formula never runs over a whole list).
-   ?(p.records.slice(0,20).find(r=>boundImage(p,r))??record):record
- }/>;
+   ?(p.records.slice(0,20).find(r=>boundImage(p,r))??record):record;
+  // "Upload image" on: a photo just uploaded (or removed) shows at once, until the page
+  // saves it to the record through @ThisPage.<Name>.Value.
+  const shownP=imageUpload.value===null?p:{...p,imageSource:imageUpload.value,src:imageUpload.value,imageSourceMode:undefined};
+  const card=<SmartCard p={shownP} record={imageRecord}/>;
+  content=p.allowImageUpload===true&&!p.builderPreview&&!p.previewOnly&&typeof p.uploadImage==="function"
+   ?<SmartImageUpload p={p} state={imageUpload} setState={setImageUpload}
+     current={imageUpload.value===null?boundImage(p,imageRecord):imageUpload.value}
+     onValue={value=>fire("change",value)}>{card}</SmartImageUpload>
+   :card;
+ }
  else if(isGridKind(name)){
   const rows=Math.max(1,Math.floor(number(p.cardsPerColumn,3,1,40)));
   const columns=Math.max(1,Math.floor(number(p.cardsPerRow,3,1,12)));

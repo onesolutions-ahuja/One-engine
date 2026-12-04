@@ -65,7 +65,7 @@ export default function PageDesignSurface({
         apps: props.apps.map(app => ({ apiName: app.apiName, label: app.label })), pageApps };
     }}
     homePageOf={app => props.apps.find(item => item.apiName === app)?.homePageApiName}
-    onSwitchPage={codeEditorApp ? layoutActions.selectSavedPage : undefined}
+    onOpen={target => editorState.setCodeEditorTarget(target)}
     onSave={async components => {
       const next = { ...page, components: components as typeof page.components };
       editorState.applyPage(next);

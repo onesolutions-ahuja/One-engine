@@ -268,6 +268,44 @@ export function splitEventCode(code:string,eventSub=''):{body:string;extracted:s
  return {body,extracted:taken.join('\n\n')};
 }
 
+/** One Sub or Function block of a code window: its heading, its lines and where it is (1-based lines). */
+export type VbBlock={name:string;head:string;params:string;start:number;end:number;body:string;text:string};
+/**
+ * A whole code window (VB6: a form's code, or a module) split into its Sub/Function blocks, and the
+ * lines that are outside every block (comments, blanks, or lines Debug should point at).
+ */
+export function codeBlocks(code:string):{blocks:VbBlock[];loose:Array<{line:number;text:string}>;issues:VbIssue[]}{
+ const lines=code.replace(/\r\n?/g,'\n').split('\n');
+ const blocks:VbBlock[]=[];const loose:Array<{line:number;text:string}>=[];const issues:VbIssue[]=[];
+ let open:{name:string;head:string;params:string;start:number}|null=null;
+ for(const [index,text] of lines.entries()){
+  const trimmed=text.trim();
+  const head=SUB_HEAD.exec(trimmed);
+  if(head){
+   if(open)issues.push({line:open.start,message:open.name+' has no End Sub'});
+   open={name:head[3],head:trimmed,params:(head[4]??'').trim(),start:index+1};continue;
+  }
+  if(/^End\s+(?:Sub|Function)$/i.test(trimmed)){
+   if(!open){issues.push({line:index+1,message:'End Sub without a Sub above it'});continue;}
+   blocks.push({...open,end:index+1,body:lines.slice(open.start,index).join('\n'),text:lines.slice(open.start-1,index+1).join('\n')});
+   open=null;continue;
+  }
+  if(!open)loose.push({line:index+1,text});
+ }
+ if(open){
+  issues.push({line:open.start,message:open.name+' has no End Sub'});
+  blocks.push({...open,end:lines.length,body:lines.slice(open.start).join('\n'),text:lines.slice(open.start-1).join('\n')});
+ }
+ return {blocks,loose,issues};
+}
+/** Lines moved left by their common indent (the code inside a Sub is shown indented). */
+export function dedent(text:string):string{
+ const lines=text.split('\n');
+ const indents=lines.filter(line=>line.trim()).map(line=>/^[ \t]*/.exec(line)![0].length);
+ const cut=indents.length?Math.min(...indents):0;
+ return lines.map(line=>line.slice(Math.min(cut,/^[ \t]*/.exec(line)![0].length))).join('\n').replace(/^\n+|\s+$/g,'');
+}
+
 /** Names a block of code makes for itself: Dim x, For Each x, For x = … */
 function localNames(lines:readonly Line[]):string[]{
  const names:string[]=[];

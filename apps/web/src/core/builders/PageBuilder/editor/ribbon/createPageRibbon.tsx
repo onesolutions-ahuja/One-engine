@@ -562,7 +562,6 @@ export function createPageRibbon(
   const propertyPanelParts = {
     design: (render: (model: PropertyPanelModel) => React.ReactNode) => renderSmartRibbon(undefined, render),
     source: (render: (model: PropertyPanelModel) => React.ReactNode) => dataRibbon('source', render),
-    actions: actionRibbonElement,
     info: panelInfo,
     iconPicker: selected?.type==='Custom:smart_icon'
       ? <SmartIconGallery value={String(selected.properties.iconId??'house')}

@@ -53,3 +53,15 @@ body.code-editor-open .canvas-data-overflow-trigger{display:none!important}
 .code-editor-mentions small{color:#64748b;font-family:system-ui,sans-serif}
 
 .code-editor-note .code-editor-error{color:var(--danger-color,#c62828);font-weight:600;margin-right:6px}
+
+/* Left panel > Code: the app's pages and modules, like VBA's Project window. */
+.code-tree{display:flex;flex-direction:column;gap:1px;padding:8px 8px 16px;font:13px system-ui,-apple-system,"Segoe UI",sans-serif;color:#1f2937;overflow:auto}
+.code-tree-title{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#4b5563;padding:6px 6px 8px}
+.code-tree button{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:3px 8px;border:0;border-radius:6px;background:none;
+ color:inherit;font:inherit;text-align:left;cursor:pointer}
+.code-tree button:hover{background:#f3f4f6}
+.code-tree button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.code-tree-folder{font-weight:600;color:#374151}
+.code-tree [role="group"]{padding-left:18px}
+.code-tree-item.is-open{background:#e8f1fd;color:#0b5cc0;font-weight:600}
+.code-tree-add{color:#0b72e7}

@@ -36,8 +36,10 @@ Server `apps/server/src`, web `apps/web/src`. Express + Postgres (SQL is the sou
 - Live changes: `system-support/live-changes.ts` (trigger on `md_records` NOTIFYs at commit; `GET /api/live-changes` SSE,
   RBAC-filtered per user). pg types are hand-declared in `system-support/pg-driver.d.ts`.
 - Components: `apps/web/src/component-libraries/<name>/` (SmartComponent.jsx, component.json).
-- Code Editor (VB style): `expression-engine/VbCode.ts` (code -> action formula; Subs/Functions with inputs are merged
-  into each action at Save), web `builders/PageBuilder/codeEditor/`. App Modules (.bas-like, per app):
+- Code Editor (VB6 style): one window per page with all its events (`pageCodeText`/`parsePageCode` in `codeEditorModel.ts`),
+  opened from the left rail > Code tree (pages + modules, `CodeProjectPanel.tsx`) or a double click (default event).
+  `expression-engine/VbCode.ts` (code -> action formula; Subs/Functions with inputs are merged into each action at Save).
+  No Actions tab in the right panel, and the right panel hides in Code mode. App Modules (.bas-like, per app):
   `system-support/app-code-modules.ts` (SQL `md_app_code_modules`); module Save converts the app's other pages again;
   Publish to code writes `<APP>/modules/<Name>.ts` (`page-compiler/source/moduleSource.ts`). Other pages:
   `@Pages.Page.Comp.Value = x` -> PAGEVALUE, `@Pages.Page.Sub` -> RUNONPAGE (a page's Public Sub = host action `sub_<Name>`),

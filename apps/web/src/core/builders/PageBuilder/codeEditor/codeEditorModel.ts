@@ -6,7 +6,7 @@
  */
 import {modernizeFormula,parsePageReference} from '../../../../../../server/src/expression-engine/PageReferences.js';
 import {isSystemRecordField} from '../../../../../../server/src/object-engine/SystemFields.js';
-import {vbCodeToFormula,formulaToVbCode,generalSubs,splitEventCode,codeBlocks,dedent,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
+import {vbCodeToFormula,formulaToVbCode,readableCode,generalSubs,splitEventCode,codeBlocks,dedent,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
 import {Parser,type Expression} from '../../../../../../server/src/expression-engine/FormulaParser.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../../../../../server/src/expression-engine/FormulaTokenizer.js';
 import {checkPageFormulas} from '../../../../../../server/src/page-compiler/code/checkPageFormulas.js';
@@ -145,7 +145,8 @@ export const subName=(component:string,event:string)=>event===PAGE_LOAD?'Private
 export function actionToCode(raw:unknown,event:string,owner:string,options:{
  flows?:readonly CodeFlow[];homePageOf?:(app:string)=>string|undefined}={}):string{
  const binding=asBinding(raw);
- if(typeof binding.code==='string')return binding.code;
+ // Old actions saved as one FORMULA(…) line show as VB lines when they mean the same.
+ if(typeof binding.code==='string')return readableCode(binding.code);
  const type=String(binding.actionType??(binding.flowApiName?'Flow':''));
  if(!type)return '';
  if(type==='Flow'){
@@ -304,6 +305,12 @@ function mentions(text:string):string[]{
  return [...plain.matchAll(/@([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)/g)].map(match=>match[1]);
 }
 
+/** Names code gives a value to (@ThisPage.Picked.Value = …): a page value needs no component. */
+function pageValueNames(code:string,more?:ReadonlySet<string>):Set<string>{
+ const out=new Set(more);
+ for(const match of code.matchAll(/@ThisPage\.([A-Za-z][A-Za-z0-9_]*)\.(?:Value|Text)\s*=(?!=)/gi))out.add(match[1].toLowerCase());
+ return out;
+}
 /** (General) or a module checked Sub by Sub: each body with its inputs (and a Function's own
  * name, its answer) as names it may use; lines as in the code box. */
 function generalResult(code:string,subs:readonly VbSub[],module?:string):{formula:string;issues:VbIssue[];steps:Array<{line:number;formula:string}>}{
@@ -335,6 +342,10 @@ export function debugCode(code:string,context:{
  modules?:readonly CodeModule[];
  /** Debug of a module's own code: its name. */
  module?:string;
+ /** Names the page gives a value to (@ThisPage.Name.Value = …): page values, not missing components. */
+ pageValues?:ReadonlySet<string>;
+ /** The whole page already checked once (Debug of a page): this event's problems from that check. */
+ pageCheck?:(componentId:string,event:string)=>readonly {error:string}[];
 }):DebugIssue[]{
  const general=context.general??generalCodeOf(context.page);
  const isGeneral=context.componentId===GENERAL_ID||Boolean(context.module);
@@ -396,7 +407,7 @@ export function debugCode(code:string,context:{
     let page:ReturnType<typeof parsePageReference>=null;
     try{page=parsePageReference(mention);}catch{page=null;}
     const named=page&&(page.kind==='component'||page.kind==='selected')?(page as {name:string}).name:null;
-    if(key==='thispage'&&named&&!components.has(named.toLowerCase()))
+    if(key==='thispage'&&named&&!components.has(named.toLowerCase())&&!pageValueNames(code,context.pageValues).has(named.toLowerCase()))
      add('Component not found on this page: '+named,named);
     continue;
    }
@@ -415,10 +426,10 @@ export function debugCode(code:string,context:{
    const event=context.componentId===PAGE_ID?PAGE_LOAD:context.event;
    const withGeneral=context.general!==undefined&&host?{...context.page,components:context.page.components.map(item=>
     item.id===host.id?{...item,properties:{...item.properties,generalCode:context.general}}:item)}:context.page;
-   const page=pageWithCode(withGeneral,componentId,event,code,modules);
-   const found=checkPageFormulas(page as never,context.objects as never)
-    .filter(issue=>issue.componentId===componentId&&
-     (issue.where==='actionFlows.'+event||issue.where.startsWith('actionFlows.'+event+'__')));
+   const found=context.pageCheck?context.pageCheck(componentId,event)
+    :checkPageFormulas(pageWithCode(withGeneral,componentId,event,code,modules) as never,context.objects as never)
+     .filter(issue=>issue.componentId===componentId&&
+      (issue.where==='actionFlows.'+event||issue.where.startsWith('actionFlows.'+event+'__')));
    for(const issue of found){
     // The line it is about: a message box error goes to the MsgBox line, otherwise the step it names.
     const step=(/\bbox\b/i.test(issue.error)?result.steps.find(item=>/^(?:CONFIRMSCREEN|INFOSCREEN)\(/.test(item.formula)):undefined)
@@ -573,23 +584,66 @@ export function parsePageCode(text:string,page:CodePage,definitions:EventDefs=()
  }
  return {events,general:general.join('\n\n'),issues:issues.sort((a,b)=>a.line-b.line),places};
 }
-/** Debug of the whole page text: each event Sub and each (General) Sub checked, lines as in the text. */
-export function debugPageCode(text:string,context:Omit<Parameters<typeof debugCode>[1],'componentId'|'event'|'general'>&{
+/** The closest of `names` to `wanted` (letters that differ), for "Did you mean …?". */
+function closest(wanted:string,names:readonly string[]):string|undefined{
+ const distance=(a:string,b:string)=>{
+  const row=Array.from({length:b.length+1},(_,index)=>index);
+  for(let i=1;i<=a.length;i++){
+   let last=row[0];row[0]=i;
+   for(let j=1;j<=b.length;j++){const keep=row[j];row[j]=Math.min(row[j]+1,row[j-1]+1,last+(a[i-1]===b[j-1]?0:1));last=keep;}
+  }
+  return row[b.length];
+ };
+ let best:string|undefined,score=Infinity;
+ for(const name of names){const d=distance(wanted.toLowerCase(),name.toLowerCase());if(d<score){score=d;best=name;}}
+ return score<=Math.max(2,Math.floor(wanted.length/3))?best:undefined;
+}
+/**
+ * Debug of the whole page text: each event Sub and each (General) Sub checked, lines as in the
+ * text. The page is converted ONCE (as the server will) and each event gets its own problems from
+ * that, so a page with many events checks as fast as one.
+ */
+export function debugPageCode(text:string,context:Omit<Parameters<typeof debugCode>[1],'componentId'|'event'|'general'|'pageCheck'>&{
  definitions?:EventDefs}):DebugIssue[]{
  const parsed=parsePageCode(text,context.page,context.definitions);
  const out:DebugIssue[]=parsed.issues.map(issue=>({line:issue.line,message:issue.message}));
  const lines=text.replace(/\r\n?/g,'\n').split('\n');
+ const pageValues=pageValueNames(text,context.pageValues);
+ // One conversion of the page with every event as written now.
+ let checked:Array<{componentId:string;where:string;error:string}>|null=null;
+ const pageCheck=(componentId:string,event:string)=>{
+  if(!checked){
+   try{
+    const components=applyCodeChanges(context.page,parsed.events,parsed.general,context.modules??[]);
+    checked=checkPageFormulas({...context.page,components} as never,context.objects as never);
+   }catch(error){checked=[{componentId,where:'actionFlows.'+event,error:error instanceof Error?error.message:String(error)}];}
+  }
+  return (checked??[]).filter(issue=>issue.componentId===componentId&&
+   (issue.where==='actionFlows.'+event||issue.where.startsWith('actionFlows.'+event+'__')));
+ };
+ // A Sub named like an event that is not one (Pay_Clik): it runs only when called (as in VB6).
+ const events=pageEvents(context.page,context.definitions);
+ const owners=new Map<string,string>();
+ for(const item of events)owners.set(item.name.slice(0,item.name.lastIndexOf('_')).toLowerCase(),item.name.slice(0,item.name.lastIndexOf('_')));
  for(const place of parsed.places){
   const at=place.key.indexOf('|');
   const componentId=place.key.slice(0,at),event=place.key.slice(at+1);
   if(componentId===GENERAL_ID){
+   const underscore=event.lastIndexOf('_');
+   const owner=underscore>0?owners.get(event.slice(0,underscore).toLowerCase()):undefined;
+   if(owner){
+    const own=events.filter(item=>item.name.toLowerCase().startsWith(owner.toLowerCase()+'_')).map(item=>item.name);
+    const guess=closest(event,own);
+    out.push({line:place.start,message:event+' is not an event of '+owner+(guess?'. Did you mean '+guess+'?':'')
+     +' (it runs only when other code calls it)',mark:event});
+   }
    const block=lines.slice(place.start-1,place.end).join('\n');
-   for(const issue of debugCode(block,{...context,componentId:GENERAL_ID,event:'',general:parsed.general}))
+   for(const issue of debugCode(block,{...context,componentId:GENERAL_ID,event:'',general:parsed.general,pageValues}))
     out.push({...issue,line:issue.line+place.start-1});
   }else{
    // The body as written (indent kept): its line 1 is the line after the heading.
    const body=lines.slice(place.start,place.end-1).join('\n');
-   for(const issue of debugCode(body,{...context,componentId,event,general:parsed.general}))
+   for(const issue of debugCode(body,{...context,componentId,event,general:parsed.general,pageValues,pageCheck}))
     out.push({...issue,line:issue.line+place.start});
   }
  }

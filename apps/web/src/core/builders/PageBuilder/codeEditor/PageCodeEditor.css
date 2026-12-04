@@ -65,3 +65,21 @@ body.code-editor-open .canvas-data-overflow-trigger{display:none!important}
 .code-tree [role="group"]{padding-left:18px}
 .code-tree-item.is-open{background:#e8f1fd;color:#0b5cc0;font-weight:600}
 .code-tree-add{color:#0b72e7}
+
+/* VB6 colours: the text box is see-through and the coloured layer behind it shows the code. */
+.code-editor-layer{color:#0f172a!important}
+.code-editor-layer mark{color:inherit!important}
+.code-editor-text textarea{color:transparent!important;caret-color:#0f172a}
+.code-editor-text textarea::selection{background:rgba(59,130,246,.3);color:transparent}
+.code-editor-text textarea::placeholder{color:#94a3b8}
+.vb-keyword{color:#0000c8}
+.vb-comment{color:#008000}
+.vb-string{color:#a31515}
+.vb-ref{color:#0e7490}
+/* Find / Replace bar */
+.code-editor-find{display:flex;align-items:center;gap:6px;padding:5px 12px;border-bottom:1px solid #e2e8f0;background:#fffbeb;color:#475569}
+.code-editor-find input{width:200px;height:26px;padding:0 8px;border:1px solid #cbd5e1;border-radius:5px;font:inherit}
+.code-editor-find button{height:26px;padding:0 8px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;color:#0f172a;font:inherit;cursor:pointer}
+.code-editor-find button:hover{background:#eef5ff}
+.code-editor-find-count{min-width:64px;font-size:12px}
+.code-editor-find-close{margin-left:auto;display:inline-flex;align-items:center}

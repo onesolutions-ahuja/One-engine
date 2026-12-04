@@ -1,3 +1,4 @@
+import { takeCodeOnPage } from '../codeEditor/codeOpen';
 import { useFormFactor } from '../../../workspace/Responsive/useFormFactor';
 import { partSnapRule } from '../canvasPartSnap';
 import { ensureComponentInstanceNames } from '../../../../../../server/src/system-support/page-component-names';
@@ -115,7 +116,9 @@ export function usePageEditorState(
   // ("edit inside"); a plain drag always moves the whole component.
   const [partEditId,setPartEditId]=useState('');
   // Code Editor (VB style): opened by double-clicking a component, on that component's first event.
-  const [codeEditorTarget,setCodeEditorTarget]=useState<{componentId:string;event?:string}|null>(null);
+  // Picked in the Code tree on another page: the code opens again once that page is loaded.
+  const [codeEditorTarget,setCodeEditorTarget]=useState<{componentId:string;event?:string}|null>(()=>takeCodeOnPage(page.apiName));
+  useEffect(()=>{const target=takeCodeOnPage(page.apiName);if(target)setCodeEditorTarget(target);},[page.apiName]);
   useEffect(()=>{if(partEditId&&partEditId!==selectedId)setPartEditId('');},[selectedId,partEditId]);
   const [previewRecords,setPreviewRecords]=useState<RecordData[]>([]);
   const [previewRecordId,setPreviewRecordId]=useState('');

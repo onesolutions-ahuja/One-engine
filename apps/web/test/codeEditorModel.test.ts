@@ -25,7 +25,7 @@ test('old actions open as code: Flow, Open page, formulas',()=>{
  assert.equal(actionToCode({actionType:'Flow',flowApiName:'Approve'},'click','Pay'),'FLOW(Approve)');
  assert.equal(actionToCode({actionType:'Navigate',navigationTargetType:'App Page',navigationAppId:'Till',navigationPageApiName:'Orders'},'click','Pay'),'SCREEN(Orders)');
  assert.equal(actionToCode({actionType:'Navigate',navigationTargetType:'App Home',navigationAppId:'Till'},'click','Pay',{homePageOf:()=>'Home'}),'SCREEN(Home)');
- assert.equal(actionToCode({actionType:'Navigate',navigationTargetType:'Record List',navigationObjectApiName:'Cart'},'click','Pay'),'FORMULA(@navigate.list := "Cart")');
+ assert.equal(actionToCode({actionType:'Navigate',navigationTargetType:'Record List',navigationObjectApiName:'Cart'},'click','Pay'),'@navigate.list := "Cart"');
  assert.equal(actionToCode({actionType:'Formula',formula:'=FLOW(Approve)'},'click','Pay'),'FLOW(Approve)');
  assert.equal(actionToCode({actionType:'Formula',formula:'=ACTIONS(FLOW(A), FLOW(B))',code:'FLOW(A)\nFLOW(B)'},'click','Pay'),'FLOW(A)\nFLOW(B)');
 });
@@ -51,7 +51,7 @@ test('Debug: missing page, flow, object, field and component are marked on their
   'FLOW(Nope)',
   'CREATERECORD(Carts, Status, "x")',
   'UPDATERECORD(Cart, "1", Colour, "x")',
-  '@ThisPage.Box9.Value = @Cart.Totl'].join('\n'),context);
+  '@ThisPage.Cart1.Value = @ThisPage.Box9.Value & @Cart.Totl'].join('\n'),context);
  assert.deepEqual(issues,[
   {line:1,message:'Page not found: Ordrs',mark:'Ordrs'},
   {line:2,message:'Active Flow not found: Nope',mark:'Nope'},
@@ -192,4 +192,17 @@ test('Debug of the whole page points at the line in the page text',()=>{
  const text=['Private Sub Pay_Click()','  FLOW(Approve)','  SCREEN(Ordrs)','End Sub','','Sub Help()','  FLOW(Nope)','End Sub'].join('\n');
  assert.deepEqual(debugPageCode(text,{page,objects,pages:context.pages,flows:context.flows}).map(issue=>[issue.line,issue.message]),
   [[3,'Page not found: Ordrs'],[7,'Active Flow not found: Nope']]);
+});
+
+test('Debug: a name the page gives a value to is a page value, not a missing component',()=>{
+ assert.deepEqual(debugCode('@ThisPage.PrMsg.Value = "Enter a name"\nFLOW(Approve)',context),[]);
+ const text=['Private Sub Pay_Click()','  @ThisPage.PrName.Value = "x"','End Sub','',
+  'Private Sub Cart1_QtyIncrease()','  @ThisPage.Cart1.Value = @ThisPage.PrName.Value','End Sub'].join('\n');
+ assert.deepEqual(debugPageCode(text,{page,objects,pages:context.pages,flows:context.flows}),[]);
+});
+
+test('Debug: a Sub named like an event that is not one says so (VB6 keeps it as a plain Sub)',()=>{
+ const text=['Private Sub Pay_Clik()','  FLOW(Approve)','End Sub'].join('\n');
+ assert.deepEqual(debugPageCode(text,{page,objects,pages:context.pages,flows:context.flows}).map(issue=>issue.message),
+  ['Pay_Clik is not an event of Pay. Did you mean Pay_Click? (it runs only when other code calls it)']);
 });

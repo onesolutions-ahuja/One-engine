@@ -116,3 +116,10 @@ test('@ typing help lists components, values, Objects and fields',()=>{
  assert.deepEqual(mentionChoices('ThisPage.Cart1.v',objects,['Pay','Cart1']).map(item=>item.text),['ThisPage.Cart1.Value','ThisPage.Cart1.Visible']);
  assert.deepEqual(mentionChoices('Cart.Tot',objects,[]).map(item=>item.text),['Cart.Total']);
 });
+
+test('Debug: @ThisPage.Till, system fields like Id, and the right line in a formula over several lines',()=>{
+ const code=['FORMULA(','IF(','COUNTIFS(Cart, Status, "Open", Id, @ThisPage.Till.Name) = 0,',
+  'SCREEN(Orders),','SCREEN(Ordrs)))'].join('\n');
+ assert.deepEqual(debugCode(code,context),[{line:5,message:'Page not found: Ordrs',mark:'Ordrs'}]);
+ assert.deepEqual(debugCode('@ThisPage.Pay.Value = @Cart.Id & @ThisPage.Device.Key & @ThisPage.Session.Id',context),[]);
+});

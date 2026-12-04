@@ -2112,6 +2112,14 @@ export function createSystemServer(db:SqlPersistence) {
   // Page runtime errors: browser reports in, Setup list out.
   registerPageErrorRoutes(app,db,rbac);
   // The layout a page opens in (Page settings > Default layout). Stored as the page's creation layout.
+  app.put('/api/metadata/pages/:apiName/page-type',route(async(req,res)=>{
+    const actor=req.actor!;
+    await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
+    await assertMetadataPackageEditable(db,actor.tenant_id,'page',req.params.apiName);
+    const pageType=String((req.body as {pageType?:unknown}|undefined)?.pageType??'');
+    res.setHeader('Cache-Control','private, no-store');
+    res.json(await pages.setPageType(actor.tenant_id,req.params.apiName,pageType));
+  }));
   app.put('/api/metadata/pages/:apiName/default-layout/:variant',route(async(req,res)=>{
     const actor=req.actor!;
     await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');

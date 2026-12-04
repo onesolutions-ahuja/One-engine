@@ -173,6 +173,17 @@ export class PageRuntime {
     const page=version?await this.version(tenantId,pageApi,variant,version):await this.editor(tenantId,pageApi,variant);
     await assertPublishableFormulas(tenantId,pageApi,page);
   }
+  /** Page settings > Page type: App Page <-> In-Screen Page only (other types are fixed). Saved at once,
+   * like Default layout: a layout Save never carries the page type. */
+  async setPageType(tenantId:string,pageApi:string,pageType:string){
+    if(!['App Page','In-Screen Page'].includes(pageType))throw new Error('Page type can only be App Page or In-Screen Page');
+    const result=await this.db.query(`UPDATE md_lightning_page_details d SET page_type=$3,revision=d.revision+1,updated_at=now()
+      FROM md_page_definitions p WHERE p.tenant_id=$1 AND p.api_name=$2 AND p.enabled=true
+        AND d.tenant_id=p.tenant_id AND d.page_id=p.id AND d.page_type IN ('App Page','In-Screen Page')`,[tenantId,pageApi,pageType]);
+    if(!result.rowCount)throw new Error('Only an App Page or In-Screen Page can change type');
+    this.invalidatePublishedCache(tenantId,pageApi);
+    return {apiName:pageApi,pageType};
+  }
   /** Refuses (PublishFormulaError) while the draft opens a page that does not exist, or opens an
    * In-Screen page / Print Template with SCREEN(page) or SCREEN(page, current). */
   async assertPageLinks(tenantId:string,pageApi:string,variant:PageLayoutVariant){

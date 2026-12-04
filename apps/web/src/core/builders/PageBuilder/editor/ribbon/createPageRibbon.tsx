@@ -372,7 +372,13 @@ export function createPageRibbon(
             <label className="page-settings-ribbon-field"><span>Page type</span>
               <select aria-label="Page type" value={page.pageType}
                 disabled={page.pageType!=='App Page'&&page.pageType!=='In-Screen Page'}
-                onChange={event=>applyPage({...page,pageType:event.target.value as typeof page.pageType})}>
+                onChange={event=>{
+                  // Saved at once (a layout Save does not carry the page type), like Default layout below.
+                  const pageType=event.target.value as typeof page.pageType;
+                  void request(`/metadata/pages/${encodeURIComponent(page.apiName)}/page-type`,{method:'PUT',body:JSON.stringify({pageType})})
+                    .then(()=>{applyPage({...page,pageType});onNotify('Page type saved: '+pageType);})
+                    .catch((error:unknown)=>onNotify(error instanceof Error?error.message:'Unable to change the page type'));
+                }}>
                 {(page.pageType==='App Page'||page.pageType==='In-Screen Page'
                   ?['App Page','In-Screen Page'] as const:[page.pageType]).map(type=><option key={type} value={type}>{type}</option>)}
               </select></label>

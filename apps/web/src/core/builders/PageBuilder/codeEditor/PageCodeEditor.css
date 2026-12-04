@@ -1,9 +1,14 @@
-/* Code Editor: a window over the Page Builder, like the VB code window. */
-.code-editor-backdrop{position:fixed;inset:0;z-index:6000;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.35)}
-.code-editor{display:flex;flex-direction:column;width:min(960px,calc(100vw - 32px));height:min(680px,calc(100vh - 32px));background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 18px 50px rgba(15,23,42,.3);overflow:hidden;font-size:13px;color:#0f172a}
+/* Code Editor: shown where the canvas is (like the VB code window); the canvas comes back when it closes. */
+.page-code-host{position:relative;flex:1;display:flex;min-height:0;height:100%;padding:6px}
+.code-editor-host{display:flex;flex:1;min-width:0;min-height:0}
+.code-editor{display:flex;flex-direction:column;flex:1;min-width:0;min-height:480px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;font-size:13px;color:#0f172a}
+/* The hidden canvas keeps no floating handles, move bars or data icons on screen. */
+body.code-editor-open .canvas-floating-actions-host,body.code-editor-open .canvas-floating-resize-overlay,
+body.code-editor-open .canvas-data-bindings,body.code-editor-open .canvas-data-icon-layer,
+body.code-editor-open .canvas-data-overflow-trigger{display:none!important}
 .code-editor-title{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #e2e8f0;background:#f8fafc}
 .code-editor-title span{color:#64748b}
-.code-editor-close{margin-left:auto;display:inline-flex;padding:4px;border:0;border-radius:4px;background:none;color:#475569;cursor:pointer}
+.code-editor-close{margin-left:auto;display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;color:#475569;font:inherit;cursor:pointer}
 .code-editor-close:hover{background:#e2e8f0}
 .code-editor-bar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid #e2e8f0}
 .code-editor-bar select{flex:1;min-width:0;height:30px;padding:0 8px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font:inherit}

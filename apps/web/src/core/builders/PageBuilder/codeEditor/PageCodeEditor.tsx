@@ -20,7 +20,7 @@ const DECLARATIONS='declarations';
  * Nothing is saved until Save. Save writes every event changed here on this page.
  */
 export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eventDefinitions,start,
- loadScreenTargets,screenApps,homePageOf,onSwitchPage,onSave,onClose}:{
+ selectedComponentId,onSelectComponent,loadScreenTargets,screenApps,homePageOf,onSwitchPage,onSave,onClose}:{
  page:EditorPage;
  /** Every page (page picker, SCREEN checks). */
  pages:readonly {apiName:string;label:string;pageType:string;status:string}[];
@@ -30,6 +30,10 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  flows:readonly CodeFlow[];
  eventDefinitions:EventDefinitions;
  start:{componentId:string;event?:string};
+ /** The component picked in Page structure (left): the editor shows its code. */
+ selectedComponentId?:string;
+ /** A component picked in the Component box is also picked in Page structure. */
+ onSelectComponent?:(id:string)=>void;
  loadScreenTargets?:(page:string)=>Promise<readonly ScreenTarget[]>;
  screenApps?:()=>ScreenPickerApps;
  homePageOf?:(app:string)=>string|undefined;
@@ -53,6 +57,9 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   return list;
  },[page,eventDefinitions,names,host]);
  const [componentId,setComponentId]=useState(start.componentId);
+ // Picking a component on the left (or double-clicking another one) shows its code here.
+ useEffect(()=>{if(selectedComponentId&&page.components.some(item=>item.id===selectedComponentId)){setComponentId(selectedComponentId);setIssues(null);}},[selectedComponentId]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{setComponentId(start.componentId);if(start.event)setEvent(start.event);},[start]); // eslint-disable-line react-hooks/exhaustive-deps
  const current=choices.find(item=>item.id===componentId)??choices.find(item=>item.id!==PAGE_ID&&item.id!==GENERAL_ID)??choices[0];
  const [event,setEvent]=useState(start.event??'');
  const events=current?.events??[];
@@ -80,6 +87,8 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  useEffect(()=>{setDrafts({});setIssues(null);setNote('');},[page.apiName]);
  useEffect(()=>{if(!choices.some(item=>item.id===componentId)&&current)setComponentId(current.id);},[choices,componentId,current]);
 
+ // While the editor is open the canvas is hidden: its floating handles and data icons are hidden too.
+ useEffect(()=>{document.body.classList.add('code-editor-open');return ()=>document.body.classList.remove('code-editor-open');},[]);
  const area=useRef<HTMLTextAreaElement>(null);
  const layer=useRef<HTMLPreElement>(null);
  const gutter=useRef<HTMLDivElement>(null);
@@ -177,11 +186,11 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
    left:Math.min(rect.left+12+(caretLine.at(-1)?.length??0)*7.8-area.current.scrollLeft,window.innerWidth-300)};
  })():null;
 
- return createPortal(<div className="code-editor-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close();}}>
-  <section className="code-editor" role="dialog" aria-modal="true" aria-label="Code editor">
+ return <div className="code-editor-host">
+  <section className="code-editor" role="region" aria-label="Code editor">
    <header className="code-editor-title">
     <strong>Code</strong><span>{page.label||page.apiName}</span>
-    <button type="button" className="code-editor-close" aria-label="Close code editor" onClick={close}><X size={16}/></button>
+    <button type="button" className="code-editor-close" aria-label="Back to design" title="Back to design" onClick={close}><X size={16}/><span>Design</span></button>
    </header>
    <div className="code-editor-bar" role="group" aria-label="What to edit">
     <select aria-label="Page" value={page.apiName} disabled={!onSwitchPage||pageChoices.length<2}
@@ -189,7 +198,9 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
      {(pageChoices.some(item=>item.apiName===page.apiName)?pageChoices:[{apiName:page.apiName,label:page.label},...pageChoices])
       .map(item=><option key={item.apiName} value={item.apiName}>{item.label||item.apiName}</option>)}
     </select>
-    <select aria-label="Component" value={current?.id??''} onChange={event=>{setComponentId(event.target.value);setEvent('');setIssues(null);}}>
+    <select aria-label="Component" value={current?.id??''} onChange={event=>{
+     const id=event.target.value;setComponentId(id);setEvent('');setIssues(null);
+     if(id!==PAGE_ID&&id!==GENERAL_ID)onSelectComponent?.(id);}}>
      {!choices.length&&<option value="">No components with events</option>}
      {choices.map(item=><option key={item.id} value={item.id}>
       {item.label+(item.events.some(e=>e.hasCode)?' ●':'')}</option>)}
@@ -240,16 +251,16 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
      <b>Line {issue.line}</b> {issue.message}</button></li>)}
    </ul>}
   </section>
-  {mention&&mentionList.length>0&&listPlace&&<div className="code-editor-mentions" role="listbox" aria-label="Pick a value"
+  {mention&&mentionList.length>0&&listPlace&&createPortal(<div className="code-editor-mentions" role="listbox" aria-label="Pick a value"
    style={{top:listPlace.top,left:listPlace.left}}>
    {mentionList.map((item,index)=><button key={item.text} type="button" role="option" aria-selected={index===active}
     className={index===active?'is-active':''} onMouseDown={event=>{event.preventDefault();pickMention(item.text);}}
     ref={index===active?node=>node?.scrollIntoView({block:'nearest'}):undefined}>
     <span>@{item.text}</span>{item.label&&<small>{item.label}</small>}</button>)}
-  </div>}
-  {dataOpen&&<DataPicker anchor={dataButton.current} objects={objects}
-   onPick={text=>{insertAt(text);setDataOpen(false);}} onClose={()=>setDataOpen(false)}/>}
- </div>,document.body);
+  </div>,document.body)}
+  {dataOpen&&createPortal(<DataPicker anchor={dataButton.current} objects={objects}
+   onPick={text=>{insertAt(text);setDataOpen(false);}} onClose={()=>setDataOpen(false)}/>,document.body)}
+ </div>;
 }
 
 /** Objects with their fields under them (folded), and a search box: a click puts @Object or @Object.Field in. */

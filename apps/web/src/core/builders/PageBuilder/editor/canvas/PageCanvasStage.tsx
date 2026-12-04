@@ -29,7 +29,7 @@ import type { usePageComponentProperties } from '../inspector/usePageComponentPr
 import { pendingAppPageDeletes, restoreAppPage } from '../management/appDraftStore';
 import type { AppVersion } from '../management/appVersions';
 import AppVersions from '../../../../applications/AppManager/AppVersions';
-export default function PageCanvasStage({ ribbon, editorState, placement, props, components, canvasGestures, canvasRenderer, componentProperties, componentActions, onSwitchPage, onAddPage, onDeletePage, onRestoreAppVersion }: {
+export default function PageCanvasStage({ ribbon, editorState, placement, props, components, canvasGestures, canvasRenderer, componentProperties, componentActions, onSwitchPage, onAddPage, onDeletePage, onRestoreAppVersion, codeEditor }: {
   ribbon: ReturnType<typeof createPageRibbon>;
   editorState: ReturnType<typeof usePageEditorState>;
   placement: ReturnType<typeof usePagePlacement>;
@@ -46,6 +46,8 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
   /** Red X on the page bar: delete the open page permanently. */
   onDeletePage?: (apiName: string, next?: string) => void;
   onRestoreAppVersion?: (version: AppVersion) => Promise<boolean>;
+  /** The Code Editor: shown where the canvas is while it is open (the canvas comes back when it closes). */
+  codeEditor?: React.ReactNode;
 }) {
   const { designInPanel, ribbonComponentSelector, ribbonNavigation, renderRibbonPanel } = ribbon;
   const {
@@ -172,7 +174,8 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
               }}
               onAddTab={multiPageId => addMultiPageTab(multiPageId)}
               onRenameTab={(tabId, name) => renameTab(tabId, name)}
-              onDeleteTab={tabId => deleteTab(tabId)} />}
+              onDeleteTab={tabId => deleteTab(tabId)}
+              onOpenCode={previewMode ? undefined : id => { setSelectedId(id); setSelectionIds([id]); editorState.setCodeEditorTarget({ componentId: id }); }} />}
             {/* Insert and Page settings keep their dock styling (same tiles and fields as before). */}
             {leftPanel!=='pages'&&<div className="page-builder-design-dock page-builder-left-host">
               <section className="office-builder-ribbon page-builder-design-dock-ribbon" aria-label={leftPanel==='insert'?'Insert':'Page settings'}>
@@ -216,6 +219,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
               <small>Layer 2 becomes tab 2 of "Screens"; SCREEN(page, 2) becomes SCREEN(page, Screens, 2). Undo brings it back; Save keeps it.</small>
             </div>;
           })()}
+          {codeEditor && !previewMode && <div className="page-code-host">{codeEditor}</div>}
           <div className="page-stage" key={canvasRefreshKey}
             onPointerDownCapture={() => {
               if (previewMode) return;
@@ -238,7 +242,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
           }} onDragOver={previewMode ? undefined : (event) => event.preventDefault()}
              onDrop={previewMode ? undefined : (event) => handleDrop(event)}
              // Blank until the editor has this page's layout, so another layout never flashes.
-             style={props.editorMode && !editorLayoutLoaded ? { visibility: 'hidden' } : undefined}>
+             style={codeEditor && !previewMode ? { display: 'none' } : props.editorMode && !editorLayoutLoaded ? { visibility: 'hidden' } : undefined}>
             {previewMode && page.pageType !== 'Record Page' ? <div className="page-builder-live-runtime" aria-label="Compiled runtime preview of current draft">
               {previewBar}
               {/* Phone/Tablet Preview runs inside a device-sized screen that scrolls

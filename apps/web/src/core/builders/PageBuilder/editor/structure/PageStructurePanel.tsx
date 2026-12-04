@@ -23,7 +23,7 @@ export default function PageStructurePanel({
   app, pages, page, components, libraryComponents, renderIcon, selectedId, selectionIds, openTabs,
   onPickPage, onAddPage, onRenamePage, onDeletePage, deletingPages, onRestorePage,
   onSelect, onRenameComponent, onDeleteSelected, deleteDisabled,
-  onOpenTab, onAddTab, onRenameTab, onDeleteTab,
+  onOpenTab, onAddTab, onRenameTab, onDeleteTab, onOpenCode,
 }: {
   app?: LightningAppMetadata;
   pages: readonly LightningPageMetadata[];
@@ -42,6 +42,8 @@ export default function PageStructurePanel({
   deletingPages?: ReadonlySet<string>;
   onRestorePage?: (apiName: string) => void;
   onSelect: (id: string, mode: 'replace' | 'toggle') => void;
+  /** Double-click a component: open its code (rename stays on the pencil). */
+  onOpenCode?: (id: string) => void;
   onRenameComponent: (id: string, name: string) => void;
   onDeleteSelected: () => void;
   deleteDisabled: boolean;
@@ -158,7 +160,7 @@ export default function PageStructurePanel({
         if (current) onSelect(item.id, event.ctrlKey || event.metaKey || event.shiftKey ? 'toggle' : 'replace');
         else { pendingSelect.current = { page: pageApi, id: item.id }; onPickPage?.(pageApi); }
       }}
-      onDoubleClick={() => { if (current) setRenaming({ kind: 'component', id: item.id }); }}>
+      onDoubleClick={() => { if (!current) return; if (onOpenCode) onOpenCode(item.id); else setRenaming({ kind: 'component', id: item.id }); }}>
       {chevron(pageApi + ':' + item.id, hasKids, open)}
       <span className="ps-icon">{renderIcon ? renderIcon({ type: item.type, label: typeLabel(item) }) : tag ? <Copy size={14} /> : <Square size={13} />}</span>
       {isRenaming ? renameInput(name, next => { setRenaming(null); if (next?.trim() && next.trim() !== name) onRenameComponent(item.id, next.trim()); })

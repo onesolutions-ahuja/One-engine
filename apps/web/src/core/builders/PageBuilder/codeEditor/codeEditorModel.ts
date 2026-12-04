@@ -4,7 +4,8 @@
  * made from the code (vbCodeToFormula), so the page compiler and runtime are unchanged; the
  * code itself is kept beside it as `code` and is what the editor opens next time.
  */
-import {modernizeFormula} from '../../../../../../server/src/expression-engine/PageReferences.js';
+import {modernizeFormula,parsePageReference} from '../../../../../../server/src/expression-engine/PageReferences.js';
+import {isSystemRecordField} from '../../../../../../server/src/object-engine/SystemFields.js';
 import {vbCodeToFormula,formulaToVbCode,generalSubs,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
 import {Parser,type Expression} from '../../../../../../server/src/expression-engine/FormulaParser.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../../../../../server/src/expression-engine/FormulaTokenizer.js';
@@ -289,7 +290,9 @@ export function debugCode(code:string,context:{
  if(isGeneral)issues.push(...generalSubs(code).issues);
  const byName=new Map([...componentNames(context.page)].map(([id,name])=>[name.toLowerCase(),id]));
  const objects=new Map(context.objects.map(object=>[object.apiName.toLowerCase(),object]));
- const fieldOf=(object:CodeObject,field:string)=>object.fields.some(item=>item.apiName.toLowerCase()===field.toLowerCase());
+ // Every record has Id, CreatedDate, OwnerId … even when the Object's field list does not show them.
+ const fieldOf=(object:CodeObject,field:string)=>isSystemRecordField(field)||
+  object.fields.some(item=>item.apiName.toLowerCase()===field.toLowerCase());
  const components=new Set([...componentNames(context.page).values()].map(name=>name.toLowerCase()));
  const pageNames=new Set(context.pages.map(page=>page.apiName.toLowerCase()));
  const flowNames=new Set(context.flows.filter(flow=>!flow.status||flow.status==='Active').map(flow=>flow.apiName.toLowerCase()));
@@ -332,8 +335,12 @@ export function debugCode(code:string,context:{
    const [root,second]=mention.split('.');
    const key=root.toLowerCase();
    if(ROOTS.has(key)){
-    if(key==='thispage'&&second&&!components.has(second.toLowerCase())&&!['session','input','selected'].includes(second.toLowerCase()))
-     add('Component not found on this page: '+second,second);
+    // Only a component name is checked: Till, Device, Session and Input are the page's own values.
+    let page:ReturnType<typeof parsePageReference>=null;
+    try{page=parsePageReference(mention);}catch{page=null;}
+    const named=page&&(page.kind==='component'||page.kind==='selected')?(page as {name:string}).name:null;
+    if(key==='thispage'&&named&&!components.has(named.toLowerCase()))
+     add('Component not found on this page: '+named,named);
     continue;
    }
    if(aliases.has(key))continue;
@@ -363,7 +370,18 @@ export function debugCode(code:string,context:{
    }
   }catch(error){issues.push({line:result.steps[0]?.line??1,message:error instanceof Error?error.message:String(error)});}
  }
- return issues.sort((a,b)=>a.line-b.line);
+ // A formula over several lines is one step: put each problem on the line that has the marked text.
+ const lines=code.split('\n');
+ for(const issue of issues){
+  if(!issue.mark)continue;
+  for(let at=issue.line-1;at<lines.length;at++){
+   if(lines[at].includes(issue.mark)){issue.line=at+1;break;}
+   if(at>issue.line-1&&/^\s*(?:If|ElseIf|Else|End|Next|For|Dim|Do|Loop|While|Wend)(?:\s|$)/i.test(lines[at]))break;
+  }
+ }
+ const seen=new Set<string>();
+ return issues.filter(issue=>{const key=issue.line+'|'+issue.message;if(seen.has(key))return false;seen.add(key);return true;})
+  .sort((a,b)=>a.line-b.line);
 }
 
 /** Choices while typing @ in the Code Editor: ThisPage components and their values, Objects and their fields. */

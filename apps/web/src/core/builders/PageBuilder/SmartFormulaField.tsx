@@ -59,6 +59,7 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
  const multiline=rows>1;
  const [draft,setDraft]=useState(value);
  const [validationError,setValidationError]=useState<string|null>(null);
+ const [screenOpenKey,setScreenOpenKey]=useState(0);
  useEffect(()=>{setDraft(value);setValidationError(null)},[value]);
  const [matches,setMatches]=useState<{start:number;end:number;query:string;prefix:'@'|''}|null>(null);
  const [popup,setPopup]=useState<{top:number;left:number;width:number;above:boolean}|null>(null);
@@ -156,7 +157,7 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
   if(custom)return custom;
   if(flowReferences&&isScreenAction(next)){
    try{const {page,mode}=parseScreenAction(next);
-    if(!actionPages.some(item=>item.apiName===page&&item.status==='Active'&&(item.pageType==='App Page'||(mode==='popup'||mode==='fullscreen')&&item.pageType==='In-Screen Page')))return 'Choose a published page available for this window mode';
+    if(!actionPages.some(item=>item.apiName===page&&item.status!=='Inactive'&&(item.pageType==='App Page'||(mode==='popup'||mode==='fullscreen')&&item.pageType==='In-Screen Page')))return 'Choose a page available for this window mode (In-Screen pages open as popup or full screen)';
     return null;}catch(error){return error instanceof Error?error.message:'Invalid screen';}
   }
   if(flowReferences&&isActionPlan(next)){
@@ -203,6 +204,9 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
    setFunctionMatch(tablePart||args||!name?null:{start:caret-name.length,end:caret,query:name});
  };
  const update=(next:string,caret:number)=>{
+  // Typing "SCREEN(" opens the page/tab picker straight away (pages made in this session included).
+  if(flowReferences&&loadScreenTargets&&/(?:^|[^A-Za-z0-9_])SCREEN\(\s*$/i.test(next.slice(0,caret))
+   &&next.length>draft.length)setScreenOpenKey(key=>key+1);
   setDraft(next);
   const error=errorFor(next);
   setValidationError(null);
@@ -299,7 +303,7 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
  return <div className={'smart-formula'+(multiline?' smart-formula-multiline':'')} title={singleFieldOnly?'Select a Boolean field, e.g. @Product.IsActive':'Formula: @Object.Field, + - * / and &; quoted symbols are text'}>
   <div ref={highlight} className="smart-formula-highlight" aria-hidden="true">{splitSmartFormula(draft).map((part,i)=>
     <span key={i} className={'smart-formula-'+part.kind}>{part.value}</span>)}</div>
-  {flowReferences&&loadScreenTargets&&<ScreenPicker pages={actionPages} apps={screenApps} loadTargets={loadScreenTargets} disabled={disabled}
+  {flowReferences&&loadScreenTargets&&<ScreenPicker pages={actionPages} apps={screenApps} loadTargets={loadScreenTargets} disabled={disabled} openKey={screenOpenKey}
     onPick={args=>{
      // Inside SCREEN(...): its arguments are replaced; elsewhere a new SCREEN(...) goes in at the caret.
      const placed=placeScreenArgs(draft,Math.min(caret,draft.length),args);

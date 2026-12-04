@@ -151,19 +151,16 @@ export function usePageManagement(
     const formulaText=formulaIssues.length?formulaIssues.length+' formula error'+(formulaIssues.length===1?'':'s')+' to fix: '
       +formulaIssues.slice(0,3).map(entry=>formulaLabel(entry.componentId)+' › '+entry.where+': '+entry.error).join('; ')
       +(formulaIssues.length>3?' …':''):'';
-    if(formulaIssues.length&&(nextPage.status==='Active'||appModeId)){
-      onNotify('Not saved. '+formulaText);
-      return;
-    }
+    // Save always keeps the work (errors are marked red on the canvas); only Publish refuses them.
     setSaving(true);
     try {
       const saved = await onSave(nextPage, previousApiName);
       if (saved) {
-        // A draft page may be saved with errors; it cannot be published until they are fixed.
-        if(formulaText)onNotify('Saved as draft. '+formulaText);
+        // A page may be saved with errors; it cannot be published (go live) until they are fixed.
+        if(formulaText)onNotify('Saved, not live. '+formulaText);
         // Save already applies active-page edits live. Only the initial
         // activation of a draft page needs a separate publish request.
-        if (status === 'Active' && saved.draftRevision !== saved.publishedRevision) {
+        if (status === 'Active' && !formulaIssues.length && saved.draftRevision !== saved.publishedRevision) {
           const published=await onPublish(nextPage.apiName,nextPage.layoutVariant??'Desktop',saved.draftRevision||undefined);
           if(!published)return;
         }

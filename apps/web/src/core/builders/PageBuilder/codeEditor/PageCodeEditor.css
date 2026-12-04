@@ -40,3 +40,7 @@
 .code-editor-data-pick:hover,.code-editor-data-field:hover{background:#eef5ff}
 .code-editor-data small{color:#64748b}
 .code-editor-data-empty{padding:8px 12px;color:#64748b}
+.code-editor-mentions{position:fixed;z-index:6500;min-width:240px;max-width:360px;max-height:220px;overflow:auto;padding:4px 0;background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 10px 30px rgba(15,23,42,.2);font-family:Consolas,Menlo,monospace;font-size:12px}
+.code-editor-mentions button{display:flex;width:100%;align-items:baseline;gap:8px;padding:3px 10px;border:0;background:none;text-align:left;cursor:pointer;font:inherit}
+.code-editor-mentions button.is-active,.code-editor-mentions button:hover{background:#eef5ff}
+.code-editor-mentions small{color:#64748b;font-family:system-ui,sans-serif}

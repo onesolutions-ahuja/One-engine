@@ -23,6 +23,7 @@ import { PAGE_LIST_TYPES } from '../../pageBuilderUx';
 import type { PageBuilderProps } from '../PageBuilderTypes';
 import type { usePageEditorState } from '../usePageEditorState';
 import type { usePageLayoutActions } from './usePageLayoutActions';
+import { upgradePageActions } from '../../codeEditor/codeEditorModel';
 
 export function usePageManagement(
   props: PageBuilderProps,
@@ -32,7 +33,7 @@ export function usePageManagement(
   const {
     page, onNotify, libraryComponents, pages, apps, preparedAppId, onSave, onPublish, onSaveApp,
     onAppLinked, onBackToPages, request, onDeletePage, recordPageContext, editorMode, objects,
-    onPrepareApp, appModeId,
+    onPrepareApp, appModeId, flows,
   } = props;
   const {
     savedPageApiName, builderAppApiName, setSaving, setSavedFeedback, setUndoStack,
@@ -89,6 +90,8 @@ export function usePageManagement(
     if(tabIds.renumbered.length){candidate={...candidate,components:tabIds.components};onNotify(renumberedTabsMessage(tabIds.renumbered));}
     const duplicateId=duplicatePageComponentId(candidate.components);
     if(duplicateId){onNotify(duplicateId);return;}
+    // One-time upgrade: actions with no code yet are saved as code (FLOW(…), SCREEN(…), FORMULA(…)).
+    candidate=upgradePageActions(candidate,{flows,homePageOf:app=>apps.find(item=>item.apiName===app)?.homePageApiName});
     const propertyIssues=candidate.components.flatMap(c=>{
       const definition=c.type.startsWith('Custom:')?findRegisteredComponent(libraryComponents,c.type.slice(7),'page'):undefined;
       const definitions=availableComponentSettings(definition?.propertyDefinitions??[],candidate.layoutVariant??'Desktop',definition?.version);

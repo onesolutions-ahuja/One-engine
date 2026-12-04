@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {vbCodeToFormula,formulaToVbCode} from '../../server/src/expression-engine/VbCode';
+import {vbCodeToFormula,formulaToVbCode,generalSubs} from '../../server/src/expression-engine/VbCode';
 import {buildPageCode} from '../../server/src/page-compiler/code/pageCode';
 import {isActionPlan,compileActionPlan} from '../../server/src/expression-engine/ActionFormulas';
 
@@ -66,14 +66,14 @@ test('made formulas are action plans the old checks accept',()=>{
 });
 
 test('mistakes are reported on their line',()=>{
- const result=vbCodeToFormula('If @ThisPage.A.Value > 1 Then\n  SCREEN(Orders\nNext\nLoop\nDo\nFLOW(A)\nLoop\nExit Sub');
+ const result=vbCodeToFormula('If @ThisPage.A.Value > 1 Then\n  SCREEN(Orders\nNext\nLoop\nDo\nFLOW(A)\nLoop\nExit For');
  assert.deepEqual(result.issues,[
   {line:1,message:'This If has no End If'},
   {line:2,message:'A bracket ( is not closed'},
   {line:3,message:'Next without a For above it'},
   {line:4,message:'Loop without a Do above it'},
   {line:5,message:'This Do loop has no While or Until, so it never stops'},
-  {line:8,message:'Exit is not supported yet'}]);
+  {line:8,message:'Exit For must be inside a For loop'}]);
 });
 
 test('Dim values and x = … become LET; Do loops become WHILE',()=>{
@@ -89,4 +89,44 @@ test('Dim values and x = … become LET; Do loops become WHILE',()=>{
   'ACTIONS(LET(n, 0), WHILE(n < 3, LET(n, n + 1)))');
  assert.deepEqual(vbCodeToFormula('Dim c = GETRECORD(Cart, Id, "1")\nc = 5').issues,
   [{line:2,message:'c holds a record; give it a new name with Dim'}]);
+});
+
+test('loops inside loops, Exit For / Exit Do / Exit Sub',()=>{
+ const nested=vbCodeToFormula('For i = 1 To 2\nFor j = 1 To 3\nCREATERECORD(Seat, Row, i, Number, j)\nIf j = 2 Then Exit For\nNext\nNext\nExit Sub');
+ assert.deepEqual(nested.issues,[]);
+ assert.equal(nested.formula,'ACTIONS(LOOP(2, AS(i), LOOP(3, AS(j), ACTIONS(CREATERECORD(Seat, Row, i.Index, Number, j.Index), IF(j.Index = 2, EXITLOOP(), "")))), EXITSUB())');
+ assert.deepEqual(page('='+nested.formula).issues,[]);
+ const loop=vbCodeToFormula('Dim n = 0\nDo While n < 10\n  n = n + 1\n  If n = 3 Then Exit Do\nLoop');
+ assert.match(page('='+loop.formula).actions[0].js,/break;/);
+ assert.deepEqual(vbCodeToFormula('Exit Do').issues,[{line:1,message:'Exit Do must be inside a Do loop'}]);
+});
+
+test('MsgBox: a message, or a Yes/No question with steps for each answer',()=>{
+ assert.equal(vbCodeToFormula('MsgBox "Saved"').formula,'INFOSCREEN("Saved")');
+ assert.equal(vbCodeToFormula('MsgBox("Stock is low", vbExclamation)').formula,'INFOSCREEN("Stock is low", "", "danger")');
+ const ask=vbCodeToFormula('If MsgBox("Clear this sale?", vbYesNo) = vbYes Then\n  FLOW(Clear)\nElse\n  SCREEN(Till)\nEnd If');
+ assert.equal(ask.formula,'CONFIRMSCREEN("Clear this sale?", FLOW(Clear), SCREEN(Till))');
+ assert.deepEqual(page('='+ask.formula).issues,[]);
+ assert.equal(vbCodeToFormula('If MsgBox("Keep it?", vbYesNo) = vbNo Then FLOW(Drop)').formula,'CONFIRMSCREEN("Keep it?", "", FLOW(Drop))');
+});
+
+test('VB names: UCase, Len, CStr, Replace, True, Now …',()=>{
+ assert.equal(vbCodeToFormula('@ThisPage.Box1.Value = UCase(Trim(@ThisPage.Name1.Value)) & CStr(Len("ab")) & Now').formula,
+  '@ThisPage.Box1.Value = UPPER(TRIM(@ThisPage.Name1.Value)) & TEXT(LEN("ab")) & NOW()');
+ assert.equal(vbCodeToFormula('If @ThisPage.T1.Value = True Then FLOW(A)').formula,'IF(@ThisPage.T1.Value = TRUE, FLOW(A), "")');
+ // Inside quotes and inside @Object.Field names nothing changes.
+ assert.equal(vbCodeToFormula('@ThisPage.Box1.Value = "UCase(x) Now" & @Product.Len').formula,'@ThisPage.Box1.Value = "UCase(x) Now" & @Product.Len');
+});
+
+test('Subs of the General code are used by name',()=>{
+ const general=generalSubs("' shared\nPublic Sub OpenPay()\n  FLOW(Charge)\n  SCREEN(Payment)\nEnd Sub\nPrivate Sub Done\n  MsgBox \"Done\"\nEnd Sub");
+ assert.deepEqual(general.issues,[]);
+ assert.deepEqual(general.subs.map(sub=>sub.name),['OpenPay','Done']);
+ const result=vbCodeToFormula('OpenPay\nCall Done',{subs:general.subs});
+ assert.deepEqual(result.issues,[]);
+ assert.equal(result.formula,'ACTIONS(FLOW(Charge), SCREEN(Payment), INFOSCREEN("Done"))');
+ assert.deepEqual(result.steps.map(step=>step.line),[1,1,2]);
+ assert.deepEqual(generalSubs('FLOW(A)\nSub X()').issues,[{line:1,message:'Put this line inside a Sub … End Sub'},{line:2,message:'Sub X has no End Sub'}]);
+ const self=generalSubs('Sub Again()\nAgain\nEnd Sub');
+ assert.deepEqual(vbCodeToFormula('Again',{subs:self.subs}).issues,[{line:1,message:'Sub Again calls itself'}]);
 });

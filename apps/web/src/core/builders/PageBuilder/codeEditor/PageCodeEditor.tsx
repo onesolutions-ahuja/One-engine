@@ -4,16 +4,19 @@ import {Bug,Database,Save,X} from 'lucide-react';
 import ScreenPicker from '../ScreenPicker';
 import {placeScreenArgs,type ScreenPickerApps} from '../screenPickerTree';
 import type {ScreenTarget} from '../actionArgumentSuggestions';
-import {actionToCode,actionsOf,codeToAction,componentNames,debugCode,eventsFor,subName,
- type CodeComponent,type CodeFlow,type CodeObject,type DebugIssue} from './codeEditorModel';
+import {actionToCode,actionsOf,applyCodeChanges,componentNames,debugCode,eventsFor,generalCodeOf,mentionChoices,
+ pageCodeHost,subName,GENERAL_ID,PAGE_ID,PAGE_LOAD,
+ type CodeComponent,type CodeEvent,type CodeFlow,type CodeObject,type DebugIssue} from './codeEditorModel';
 import './PageCodeEditor.css';
 
 type EditorPage={apiName:string;label:string;pageType:string;status:string;components:readonly CodeComponent[]};
 type EventDefinitions=(component:CodeComponent)=>ReadonlyArray<{apiName:string;label:string}>;
+const DECLARATIONS='declarations';
 
 /**
  * The Code Editor (like the VB6 code window): Page, Component and Event at the top; Save,
  * Debug, the page picker and the data picker below; then the code of that one event.
+ * (Page) has Load (runs each time the page opens); (General) holds Subs every event can call.
  * Nothing is saved until Save. Save writes every event changed here on this page.
  */
 export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eventDefinitions,start,
@@ -36,11 +39,21 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  onClose:()=>void;
 }){
  const names=useMemo(()=>componentNames(page),[page]);
- const withEvents=useMemo(()=>page.components
-  .map(component=>({component,events:eventsFor(component,eventDefinitions(component))}))
-  .filter(item=>item.events.length),[page,eventDefinitions]);
+ const host=pageCodeHost(page);
+ const choices=useMemo(()=>{
+  const list:Array<{id:string;label:string;events:CodeEvent[]}>=[];
+  if(host){
+   list.push({id:PAGE_ID,label:'(Page)',events:[{key:PAGE_LOAD,label:'Load',hasCode:Boolean(actionsOf(host)[PAGE_LOAD])}]});
+   list.push({id:GENERAL_ID,label:'(General)',events:[{key:DECLARATIONS,label:'(Declarations)',hasCode:Boolean(generalCodeOf(page).trim())}]});
+  }
+  for(const component of page.components){
+   const events=eventsFor(component,eventDefinitions(component));
+   if(events.length)list.push({id:component.id,label:names.get(component.id)??component.label??component.id,events});
+  }
+  return list;
+ },[page,eventDefinitions,names,host]);
  const [componentId,setComponentId]=useState(start.componentId);
- const current=withEvents.find(item=>item.component.id===componentId)??withEvents[0];
+ const current=choices.find(item=>item.id===componentId)??choices.find(item=>item.id!==PAGE_ID&&item.id!==GENERAL_ID)??choices[0];
  const [event,setEvent]=useState(start.event??'');
  const events=current?.events??[];
  const chosenEvent=events.find(item=>item.key===event)?.key
@@ -50,19 +63,22 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  const [saving,setSaving]=useState(false);
  const [note,setNote]=useState('');
  const [issues,setIssues]=useState<DebugIssue[]|null>(null);
- const key=(current?.component.id??'')+'|'+chosenEvent;
- const ownerName=current?names.get(current.component.id)??'':'';
- const savedCode=current&&chosenEvent?actionToCode(actionsOf(current.component)[chosenEvent],chosenEvent,ownerName,{flows,homePageOf}):'';
- const code=drafts[key]??savedCode;
+ const savedCodeOf=(id:string,name:string):string=>{
+  if(id===GENERAL_ID)return generalCodeOf(page);
+  const component=id===PAGE_ID?host:page.components.find(item=>item.id===id);
+  if(!component)return '';
+  return actionToCode(actionsOf(component)[name],name,names.get(component.id)??'',{flows,homePageOf});
+ };
+ const key=(current?.id??'')+'|'+chosenEvent;
+ const isGeneral=current?.id===GENERAL_ID;
+ const code=drafts[key]??(current&&chosenEvent?savedCodeOf(current.id,chosenEvent):'');
  const dirtyKeys=Object.keys(drafts).filter(draftKey=>{
-  const [id,name]=draftKey.split('|');
-  const component=page.components.find(item=>item.id===id);
-  return component&&drafts[draftKey]!==actionToCode(actionsOf(component)[name],name,names.get(id)??'',{flows,homePageOf});
+  const at=draftKey.indexOf('|');
+  return drafts[draftKey]!==savedCodeOf(draftKey.slice(0,at),draftKey.slice(at+1));
  });
  // Another page: its own components (unsaved code here was confirmed away first).
  useEffect(()=>{setDrafts({});setIssues(null);setNote('');},[page.apiName]);
- useEffect(()=>{if(!withEvents.some(item=>item.component.id===componentId)&&withEvents[0])setComponentId(withEvents[0].component.id);},
-  [withEvents,componentId]);
+ useEffect(()=>{if(!choices.some(item=>item.id===componentId)&&current)setComponentId(current.id);},[choices,componentId,current]);
 
  const area=useRef<HTMLTextAreaElement>(null);
  const layer=useRef<HTMLPreElement>(null);
@@ -79,31 +95,46 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  };
  const confirmLeave=()=>!dirtyKeys.length||window.confirm('Code not saved. Leave without saving?');
  const close=()=>{if(confirmLeave())onClose();};
+ const generalDraft=(GENERAL_ID+'|'+DECLARATIONS) in drafts?drafts[GENERAL_ID+'|'+DECLARATIONS]:undefined;
  const save=async()=>{
   if(saving||!dirtyKeys.length){setNote(dirtyKeys.length?'':'Nothing to save');return;}
   setSaving(true);
   try{
-   const components=page.components.map(component=>{
-    const mine=dirtyKeys.filter(draftKey=>draftKey.startsWith(component.id+'|'));
-    if(!mine.length)return component;
-    const actions={...actionsOf(component)};
-    for(const draftKey of mine){
-     const name=draftKey.slice(component.id.length+1);
-     const next=codeToAction(actions[name],drafts[draftKey],name);
-     if(next)actions[name]=next;else delete actions[name];
-    }
-    return {...component,properties:{...component.properties,actionFlows:actions}};
-   });
-   if(await onSave(components)){setDrafts({});setNote('Saved');}
+   const eventDrafts=Object.fromEntries(dirtyKeys.filter(draftKey=>!draftKey.startsWith(GENERAL_ID+'|')).map(draftKey=>[draftKey,drafts[draftKey]]));
+   if(await onSave(applyCodeChanges(page,eventDrafts,generalDraft))){setDrafts({});setNote('Saved');}
   }finally{setSaving(false);}
  };
  const debug=()=>{
   if(!current)return;
-  const found=debugCode(code,{page,componentId:current.component.id,event:chosenEvent,objects,pages,flows});
+  const found=debugCode(code,{page,componentId:current.id,event:chosenEvent,objects,pages,flows,general:generalDraft});
   setIssues(found);
   setNote(found.length?found.length+' problem'+(found.length>1?'s':''):'No problems found');
  };
+ // @ typing help: ThisPage components, ThisTenant, Objects and fields.
+ const [mention,setMention]=useState<{start:number;query:string}|null>(null);
+ const [active,setActive]=useState(0);
+ const componentList=useMemo(()=>[...names.values()],[names]);
+ const mentionList=mention?mentionChoices(mention.query,objects,componentList):[];
+ const findMention=(text:string,at:number)=>{
+  const before=text.slice(0,at);
+  const quotes=(before.split('\n').at(-1)?.match(/"/g)??[]).length;
+  const found=quotes%2===0?/@([A-Za-z0-9_.]*)$/.exec(before):null;
+  setMention(found?{start:at-found[1].length,query:found[1]}:null);setActive(0);
+ };
+ const pickMention=(text:string)=>{
+  if(!mention)return;
+  const end=mention.start+mention.query.length;
+  const next=code.slice(0,mention.start)+text+code.slice(end);
+  edit(next,mention.start+text.length);
+  if(text.endsWith('.'))requestAnimationFrame(()=>findMention(next,mention.start+text.length));
+  else setMention(null);
+ };
  const keyDown=(e:KeyboardEvent<HTMLTextAreaElement>)=>{
+  if(mention&&mentionList.length){
+   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();setActive(at=>(at+(e.key==='ArrowDown'?1:mentionList.length-1))%mentionList.length);return;}
+   if(e.key==='Enter'||e.key==='Tab'){e.preventDefault();pickMention(mentionList[Math.min(active,mentionList.length-1)].text);return;}
+   if(e.key==='Escape'){e.preventDefault();setMention(null);return;}
+  }
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();void save();return;}
   if(e.key==='Tab'&&!e.shiftKey){
    e.preventDefault();
@@ -138,6 +169,13 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  };
  const [dataOpen,setDataOpen]=useState(false);
  const dataButton=useRef<HTMLButtonElement>(null);
+ // Where the @ list shows: under the line being typed (monospace, 20px lines).
+ const caretLine=code.slice(0,caret).split('\n');
+ const listPlace=mention&&area.current?(()=>{
+  const rect=area.current.getBoundingClientRect();
+  return {top:rect.top+8+caretLine.length*20-area.current.scrollTop+2,
+   left:Math.min(rect.left+12+(caretLine.at(-1)?.length??0)*7.8-area.current.scrollLeft,window.innerWidth-300)};
+ })():null;
 
  return createPortal(<div className="code-editor-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close();}}>
   <section className="code-editor" role="dialog" aria-modal="true" aria-label="Code editor">
@@ -151,14 +189,14 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
      {(pageChoices.some(item=>item.apiName===page.apiName)?pageChoices:[{apiName:page.apiName,label:page.label},...pageChoices])
       .map(item=><option key={item.apiName} value={item.apiName}>{item.label||item.apiName}</option>)}
     </select>
-    <select aria-label="Component" value={current?.component.id??''} onChange={event=>{setComponentId(event.target.value);setEvent('');setIssues(null);}}>
-     {!withEvents.length&&<option value="">No components with events</option>}
-     {withEvents.map(item=><option key={item.component.id} value={item.component.id}>
-      {(names.get(item.component.id)??item.component.label??item.component.id)+(item.events.some(e=>e.hasCode)?' ●':'')}</option>)}
+    <select aria-label="Component" value={current?.id??''} onChange={event=>{setComponentId(event.target.value);setEvent('');setIssues(null);}}>
+     {!choices.length&&<option value="">No components with events</option>}
+     {choices.map(item=><option key={item.id} value={item.id}>
+      {item.label+(item.events.some(e=>e.hasCode)?' ●':'')}</option>)}
     </select>
     <select aria-label="Event" value={chosenEvent} disabled={!events.length} onChange={event=>{setEvent(event.target.value);setIssues(null);}}>
      {events.map(item=><option key={item.key} value={item.key}>{item.label+(item.hasCode?' ●':'')+
-      (dirtyKeys.includes((current?.component.id??'')+'|'+item.key)?' *':'')}</option>)}
+      (dirtyKeys.includes((current?.id??'')+'|'+item.key)?' *':'')}</option>)}
     </select>
    </div>
    <div className="code-editor-bar code-editor-tools" role="toolbar" aria-label="Code tools">
@@ -177,7 +215,8 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
      onClick={()=>setDataOpen(open=>!open)} title="Pick an Object or field"><Database size={15}/><span>Data</span></button>
     <span className="code-editor-note" role="status">{note}{dirtyKeys.length?(note?' · ':'')+dirtyKeys.length+' not saved':''}</span>
    </div>
-   <div className="code-editor-sub">{current?subName(ownerName,chosenEvent):'Select a component'}</div>
+   <div className="code-editor-sub">{!current?'Select a component':isGeneral?"' Shared code: Public Sub Name() … End Sub. Call it from any event by its name."
+    :subName(current.id===PAGE_ID?'':current.label,chosenEvent)}</div>
    <div className={'code-editor-body'+(issues?.length?' has-issues':'')}>
     <div ref={gutter} className="code-editor-gutter" aria-hidden="true">
      {lines.map((_,index)=><div key={index} className={byLine.has(index+1)?'is-error':''}>{index+1}</div>)}
@@ -188,17 +227,26 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
        title={byLine.get(index+1)?.map(issue=>issue.message).join('\n')}>{markLine(text,index+1)}</div>)}
      </pre>
      <textarea ref={area} value={code} spellCheck={false} autoComplete="off" wrap="off" aria-label="Code"
-      disabled={!current||!chosenEvent} placeholder={"' Write the steps for this event, e.g.\nIf @ThisPage.Cart1.Total > 0 Then\n  SCREEN(Payment)\nEnd If"}
-      onChange={event=>edit(event.target.value)} onKeyDown={keyDown} onScroll={scrolled}
-      onSelect={event=>setCaret(event.currentTarget.selectionStart)} onClick={event=>setCaret(event.currentTarget.selectionStart)}/>
+      disabled={!current||!chosenEvent}
+      placeholder={isGeneral?"Public Sub OpenPayment()\n  SCREEN(Payment)\nEnd Sub":"' Write the steps for this event, e.g.\nIf @ThisPage.Cart1.Total > 0 Then\n  SCREEN(Payment)\nEnd If"}
+      onChange={event=>{edit(event.target.value);findMention(event.target.value,event.target.selectionStart);setCaret(event.target.selectionStart);}}
+      onKeyDown={keyDown} onScroll={scrolled} onBlur={()=>setMention(null)}
+      onSelect={event=>setCaret(event.currentTarget.selectionStart)} onClick={event=>{setCaret(event.currentTarget.selectionStart);setMention(null);}}/>
     </div>
    </div>
-   <div className="code-editor-sub">End Sub</div>
+   {!isGeneral&&<div className="code-editor-sub">End Sub</div>}
    {issues&&issues.length>0&&<ul className="code-editor-problems" aria-label="Problems">
     {issues.map((issue,index)=><li key={index}><button type="button" onClick={()=>goTo(issue.line)}>
      <b>Line {issue.line}</b> {issue.message}</button></li>)}
    </ul>}
   </section>
+  {mention&&mentionList.length>0&&listPlace&&<div className="code-editor-mentions" role="listbox" aria-label="Pick a value"
+   style={{top:listPlace.top,left:listPlace.left}}>
+   {mentionList.map((item,index)=><button key={item.text} type="button" role="option" aria-selected={index===active}
+    className={index===active?'is-active':''} onMouseDown={event=>{event.preventDefault();pickMention(item.text);}}
+    ref={index===active?node=>node?.scrollIntoView({block:'nearest'}):undefined}>
+    <span>@{item.text}</span>{item.label&&<small>{item.label}</small>}</button>)}
+  </div>}
   {dataOpen&&<DataPicker anchor={dataButton.current} objects={objects}
    onPick={text=>{insertAt(text);setDataOpen(false);}} onClose={()=>setDataOpen(false)}/>}
  </div>,document.body);

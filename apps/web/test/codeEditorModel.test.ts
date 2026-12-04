@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {eventsFor,actionToCode,codeToAction,debugCode,subName,pageWithCode} from '../src/core/builders/PageBuilder/codeEditor/codeEditorModel';
+import {eventsFor,actionToCode,codeToAction,debugCode,subName,pageWithCode,applyCodeChanges,upgradePageActions,mentionChoices,pageCodeHost,PAGE_ID,GENERAL_ID,PAGE_LOAD} from '../src/core/builders/PageBuilder/codeEditor/codeEditorModel';
 
 const button={id:'b1',type:'Custom:smart_button',label:'Pay',properties:{navigatorName:'Pay',
  actionFlows:{click:{actionType:'Flow',flowApiName:'Approve'}}}};
@@ -68,7 +68,51 @@ test('Debug: a missing bracket and a broken block',()=>{
 });
 
 test('Debug: errors from the real page conversion come back too',()=>{
- const issues=debugCode('FOREACH(Cart, AS(a), FOREACH(Cart, AS(b), FLOW(Approve)))',context);
+ const issues=debugCode('For i = 1 To 2\n  WAIT(0, 5)\nNext',context);
  assert.equal(issues.length,1);
- assert.match(issues[0].message,/nested/i);
+ assert.match(issues[0].message,/WAIT cannot run inside/i);
+});
+
+test('(Page) Load and (General) Subs are kept on the page code host; a changed Sub reaches every caller',()=>{
+ assert.equal(pageCodeHost(page)?.id,'b1');
+ const first=applyCodeChanges(page,{[PAGE_ID+'|'+PAGE_LOAD]:'SCREEN(Orders)','c1|click':'Pay'},'Sub Pay()\n  FLOW(Approve)\nEnd Sub');
+ const host=first.find(item=>item.id==='b1')!;
+ assert.equal(host.properties.pageCodeHost,true);
+ assert.equal((host.properties.actionFlows as any)[PAGE_LOAD].formula,'SCREEN(Orders)');
+ assert.equal((first.find(item=>item.id==='c1')!.properties.actionFlows as any).click.formula,'FLOW(Approve)');
+ // The Sub changes: the cart's click is made again without being opened.
+ const second=applyCodeChanges({...page,components:first},{},'Sub Pay()\n  FLOW(Approve)\n  SCREEN(Orders)\nEnd Sub');
+ assert.equal((second.find(item=>item.id==='c1')!.properties.actionFlows as any).click.formula,'ACTIONS(FLOW(Approve), SCREEN(Orders))');
+ assert.equal(subName('','pageLoad'),'Private Sub Page_Load()');
+ assert.ok(!eventsFor(second.find(item=>item.id==='b1')!).some(item=>item.key===PAGE_LOAD));
+ assert.deepEqual(debugCode('Sub Pay()\n  SCREEN(Nowhere)\nEnd Sub',{...context,componentId:GENERAL_ID,event:'declarations'}),
+  [{line:2,message:'Page not found: Nowhere',mark:'Nowhere'}]);
+});
+
+test('upgrade on Save: old actions get code; Flow settings stay; what cannot be code stays as it is',()=>{
+ const old={...page,components:[
+  {...button,properties:{...button.properties,actionFlows:{
+   click:{actionType:'Flow',flowApiName:'Approve',inputs:{Amount:'@Cart.Total'}},
+   change:{actionType:'Navigate',navigationTargetType:'App Page',navigationAppId:'Till',navigationPageApiName:'Orders'},
+   start:{actionType:'Other'}}}},cart]};
+ const next=upgradePageActions(old);
+ const flows=next.components[0].properties.actionFlows as any;
+ assert.deepEqual(flows.click,{actionType:'Flow',flowApiName:'Approve',inputs:{Amount:'@Cart.Total'},code:'FLOW(Approve)'});
+ assert.equal(flows.change.code,'SCREEN(Orders)');
+ assert.equal(flows.change.formula,'SCREEN(Orders)');
+ assert.deepEqual(flows.start,{actionType:'Other'});
+ assert.equal(upgradePageActions(next),next);
+});
+
+test('Debug: code may not set a property a formula sets',()=>{
+ const owned={...page,components:[button,{...cart,properties:{...cart.properties,visibleFormula:'=@ThisPage.Pay.Value > 0'}}]};
+ assert.deepEqual(debugCode('@ThisPage.Cart1.Visible = FALSE',{...context,page:owned}),
+  [{line:1,message:'Visible of Cart1 is set by a formula; change a value that formula reads instead',mark:'Visible'}]);
+});
+
+test('@ typing help lists components, values, Objects and fields',()=>{
+ assert.deepEqual(mentionChoices('Th',objects,['Pay','Cart1']).map(item=>item.text),['ThisPage.','ThisTenant.']);
+ assert.deepEqual(mentionChoices('ThisPage.Ca',objects,['Pay','Cart1']).map(item=>item.text),['ThisPage.Cart1.']);
+ assert.deepEqual(mentionChoices('ThisPage.Cart1.v',objects,['Pay','Cart1']).map(item=>item.text),['ThisPage.Cart1.Value','ThisPage.Cart1.Visible']);
+ assert.deepEqual(mentionChoices('Cart.Tot',objects,[]).map(item=>item.text),['Cart.Total']);
 });

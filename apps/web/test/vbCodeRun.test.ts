@@ -30,8 +30,3 @@ test('variables and Do loops run: the server saves what the code worked out',asy
  await run('Dim n = 0\nDo While n < 3\n  n = n + 1\nLoop\nUPDATERECORD(Cart, "c1", Total, n)');
  assert.equal(cart.Total,3);
 });
-
-test('loops inside loops are refused, as the engine does',()=>{
- const result=vbCodeToFormula('For i = 1 To 2\nFor j = 1 To 2\nFLOW(A)\nNext\nNext');
- assert.deepEqual(result.issues,[{line:2,message:'A loop inside another loop is not supported'}]);
-});

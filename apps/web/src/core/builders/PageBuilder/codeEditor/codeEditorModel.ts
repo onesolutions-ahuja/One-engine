@@ -5,7 +5,7 @@
  * code itself is kept beside it as `code` and is what the editor opens next time.
  */
 import {modernizeFormula} from '../../../../../../server/src/expression-engine/PageReferences.js';
-import {vbCodeToFormula,formulaToVbCode,type VbIssue} from '../../../../../../server/src/expression-engine/VbCode.js';
+import {vbCodeToFormula,formulaToVbCode,generalSubs,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
 import {Parser,type Expression} from '../../../../../../server/src/expression-engine/FormulaParser.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../../../../../server/src/expression-engine/FormulaTokenizer.js';
 import {checkPageFormulas} from '../../../../../../server/src/page-compiler/code/checkPageFormulas.js';
@@ -101,12 +101,29 @@ export function eventsFor(component:CodeComponent,declared:readonly EventDefinit
   add({apiName:'start',label:'Session start'});
  }
  // An event saved earlier stays listed even if the component no longer declares it.
- for(const key of Object.keys(actions))add({apiName:key,label:key});
+ // (Page) Load is listed under (Page), not under the component that keeps it.
+ for(const key of Object.keys(actions))if(key!==PAGE_LOAD)add({apiName:key,label:key});
  return list.map(item=>({key:item.apiName,label:item.label.replace(/^On\s+/i,''),hasCode:Boolean(actions[item.apiName])}));
 }
 
-/** VB name of an event: Click, Change, DockItem1, SessionStart. */
-export const subName=(component:string,event:string)=>
+/** (Page) and (General) in the Component box: kept on one component of the page (its "code host"). */
+export const PAGE_ID='__page';
+export const GENERAL_ID='__general';
+/** The event a page's Load code is kept under (on the code host); it runs each time the page opens. */
+export const PAGE_LOAD='pageLoad';
+/** The component that keeps the page's Load and General code: the one marked as host, else the first top-level one. */
+export function pageCodeHost(page:CodePage):CodeComponent|undefined{
+ return page.components.find(item=>item.properties.pageCodeHost===true)
+  ??page.components.find(item=>!(item as {parentId?:string}).parentId)??page.components[0];
+}
+export const generalCodeOf=(page:CodePage)=>{
+ const value=pageCodeHost(page)?.properties.generalCode;
+ return typeof value==='string'?value:'';
+};
+export const subsOf=(general:string):VbSub[]=>generalSubs(general).subs;
+
+/** VB name of an event: Click, Change, DockItem1, SessionStart, Page_Load. */
+export const subName=(component:string,event:string)=>event===PAGE_LOAD?'Private Sub Page_Load()':
  'Private Sub '+(component||'Component')+'_'+(event==='start'?'SessionStart':event.charAt(0).toUpperCase()+event.slice(1))+'()';
 
 /** The code an event shows. Saved code first; otherwise its saved action as code
@@ -136,26 +153,103 @@ export function actionToCode(raw:unknown,event:string,owner:string,options:{
 }
 
 /** What Save writes for one event: null removes the event (no code left). */
-export function codeToAction(raw:unknown,code:string,event=''):Binding|null{
+export function codeToAction(raw:unknown,code:string,event='',subs:readonly VbSub[]=[]):Binding|null{
  if(!code.trim())return null;
- const previous=Object.fromEntries(Object.entries(asBinding(raw)).filter(([key])=>
+ const saved=asBinding(raw);
+ // A Flow left as just FLOW(name) keeps its Flow settings (inputs and outputs) as they are.
+ const flow=/^\s*FLOW\(\s*([A-Za-z][A-Za-z0-9_]*)\s*\)\s*$/i.exec(code);
+ if(flow&&saved.actionType==='Flow'&&String(saved.flowApiName??'').endsWith(flow[1]))return {...saved,code};
+ const previous=Object.fromEntries(Object.entries(saved).filter(([key])=>
   !/^navigation/.test(key)&&!['flowApiName','flowType','stateKey','filterKey','value','incrementFormula','decrementFormula'].includes(key)));
  // Cart + / − icons: the runtime reads how much the tap changes and when the line goes (as before).
  const quantity=event==='qtyIncrease'||event==='qtyDecrease'
   ?{deltaSource:previous.deltaSource??'$event.delta',minValue:previous.minValue??0,deleteOnZero:previous.deleteOnZero??true}:{};
- return {...previous,...quantity,actionType:'Formula',formula:vbCodeToFormula(code).formula,code};
+ return {...previous,...quantity,actionType:'Formula',formula:vbCodeToFormula(code,{subs}).formula,code};
 }
 
 /** A page with the edited code of one event put in (for the real page check). */
 export function pageWithCode(page:CodePage,componentId:string,event:string,code:string):CodePage{
+ const subs=subsOf(generalCodeOf(page));
  return {...page,components:page.components.map(component=>{
   if(component.id!==componentId)return component;
   const actions={...actionsOf(component)};
-  const next=codeToAction(actions[event],code,event);
+  const next=codeToAction(actions[event],code,event,subs);
   if(next)actions[event]=next;else delete actions[event];
   return {...component,properties:{...component.properties,actionFlows:actions}};
  })};
 }
+
+/**
+ * Save: the code typed for each event (key "componentId|event"; (Page) Load and (General) go to the
+ * code host), then every event with code is made again, so a changed General Sub reaches each caller.
+ */
+export function applyCodeChanges(page:CodePage,drafts:Readonly<Record<string,string>>,general?:string):CodeComponent[]{
+ const host=pageCodeHost(page);
+ const subs=subsOf(general??generalCodeOf(page));
+ const edits=new Map<string,Record<string,string>>();
+ for(const [key,code] of Object.entries(drafts)){
+  const at=key.indexOf('|');
+  let id=key.slice(0,at),event=key.slice(at+1);
+  if(id===PAGE_ID){id=host?.id??'';event=PAGE_LOAD;}
+  if(!id||id===GENERAL_ID)continue;
+  edits.set(id,{...edits.get(id),[event]:code});
+ }
+ return page.components.map(component=>{
+  const mine=edits.get(component.id)??{};
+  const isHost=component.id===host?.id;
+  const actions={...actionsOf(component)};
+  let changed=false;
+  for(const [event,raw] of Object.entries(actions)){
+   const saved=asBinding(raw);
+   if(event in mine||typeof saved.code!=='string')continue;
+   const next=codeToAction(saved,saved.code,event,subs);
+   if(next&&JSON.stringify(next)!==JSON.stringify(saved)){actions[event]=next;changed=true;}
+  }
+  for(const [event,code] of Object.entries(mine)){
+   const next=codeToAction(actions[event],code,event,subs);
+   if(next)actions[event]=next;else delete actions[event];
+   changed=true;
+  }
+  const hostChanges=isHost&&general!==undefined?{generalCode:general,pageCodeHost:true}
+   :isHost&&(PAGE_LOAD in mine)?{pageCodeHost:true}:{};
+  if(!changed&&!Object.keys(hostChanges).length)return component;
+  return {...component,properties:{...component.properties,actionFlows:actions,...hostChanges}};
+ });
+}
+
+/**
+ * The one-time upgrade, done when a page is saved: every action that has no code yet gets it
+ * (a Flow as FLOW(…), Open page as SCREEN(…), anything else as FORMULA(…)). Actions that cannot
+ * be shown as code are left exactly as they are.
+ */
+export function upgradePageActions<P extends CodePage>(page:P,options:{flows?:readonly CodeFlow[];homePageOf?:(app:string)=>string|undefined}={}):P{
+ const names=componentNames(page);
+ const subs=subsOf(generalCodeOf(page));
+ let changed=false;
+ const components=page.components.map(component=>{
+  const actions={...actionsOf(component)};
+  let mine=false;
+  for(const [event,raw] of Object.entries(actions)){
+   const saved=asBinding(raw);
+   if(typeof saved.code==='string')continue;
+   const code=actionToCode(saved,event,names.get(component.id)??'',options);
+   if(!code.trim())continue;
+   const next=codeToAction(saved,code,event,subs);
+   if(next){actions[event]=next;mine=true;}
+  }
+  if(!mine)return component;
+  changed=true;
+  return {...component,properties:{...component.properties,actionFlows:actions}};
+ });
+ return changed?{...page,components}:page;
+}
+
+/** Component properties a formula already sets: code may not set them too (Visible = … when Visible has a formula). */
+const FORMULA_OWNED:Record<string,(properties:Record<string,unknown>)=>boolean>={
+ visible:properties=>typeof properties.visibleFormula==='string'&&properties.visibleFormula.trim()!=='',
+ disabled:properties=>typeof properties.disabledFormula==='string'&&properties.disabledFormula.trim()!=='',
+ caption:properties=>typeof properties.label==='string'&&/^\s*=|@[A-Za-z]/.test(properties.label),
+};
 
 export type DebugIssue={line:number;message:string;/** Text on that line to mark (else the whole line). */mark?:string};
 
@@ -185,9 +279,15 @@ function mentions(text:string):string[]{
 export function debugCode(code:string,context:{
  page:CodePage;componentId:string;event:string;objects:readonly CodeObject[];
  pages:readonly {apiName:string}[];flows:readonly CodeFlow[];
+ /** The General code as typed now (unsaved), when it differs from the page's. */
+ general?:string;
 }):DebugIssue[]{
- const result=vbCodeToFormula(code);
+ const general=context.general??generalCodeOf(context.page);
+ const isGeneral=context.componentId===GENERAL_ID;
+ const result=vbCodeToFormula(code,{subs:isGeneral?[]:subsOf(general)});
  const issues:DebugIssue[]=result.issues.map((issue:VbIssue)=>({line:issue.line,message:issue.message}));
+ if(isGeneral)issues.push(...generalSubs(code).issues);
+ const byName=new Map([...componentNames(context.page)].map(([id,name])=>[name.toLowerCase(),id]));
  const objects=new Map(context.objects.map(object=>[object.apiName.toLowerCase(),object]));
  const fieldOf=(object:CodeObject,field:string)=>object.fields.some(item=>item.apiName.toLowerCase()===field.toLowerCase());
  const components=new Set([...componentNames(context.page).values()].map(name=>name.toLowerCase()));
@@ -202,6 +302,14 @@ export function debugCode(code:string,context:{
   if(lineHas.has(step.line))continue;
   const add=(message:string,mark?:string)=>{issues.push({line:step.line,message,mark});lineHas.add(step.line);};
   if(/^@?[A-Za-z_][\w.]*\s*:=/.test(step.formula))continue;
+  // @ThisPage.Box1.Visible = … when Visible already has a formula: the formula decides it.
+  const set=/^@ThisPage\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z]+)\s*=(?!=)/i.exec(step.formula);
+  if(set){
+   const target=context.page.components.find(item=>item.id===byName.get(set[1].toLowerCase()));
+   const owned=FORMULA_OWNED[set[2].toLowerCase()];
+   if(target&&owned?.(target.properties))
+    add(set[2].charAt(0).toUpperCase()+set[2].slice(1).toLowerCase()+' of '+set[1]+' is set by a formula; change a value that formula reads instead',set[2]);
+  }
   let root:Expression;
   try{root=new Parser(tokenize(step.formula,PAGE_FORMULA_LIMITS),PAGE_FORMULA_LIMITS.tokens).parse();}
   catch(error){add(error instanceof Error?error.message:'This line is not a valid formula');continue;}
@@ -236,17 +344,48 @@ export function debugCode(code:string,context:{
  }
  // The real check: the page converted exactly as the server will. Its message goes on the
  // first step it names, or on the first line with code.
- if(!issues.length&&result.formula){
+ if(!issues.length&&result.formula&&!isGeneral){
   try{
-   const page=pageWithCode(context.page,context.componentId,context.event,code);
+   const host=pageCodeHost(context.page);
+   const componentId=context.componentId===PAGE_ID?host?.id??'':context.componentId;
+   const event=context.componentId===PAGE_ID?PAGE_LOAD:context.event;
+   const withGeneral=context.general!==undefined&&host?{...context.page,components:context.page.components.map(item=>
+    item.id===host.id?{...item,properties:{...item.properties,generalCode:context.general}}:item)}:context.page;
+   const page=pageWithCode(withGeneral,componentId,event,code);
    const found=checkPageFormulas(page as never,context.objects as never)
-    .filter(issue=>issue.componentId===context.componentId&&
-     (issue.where==='actionFlows.'+context.event||issue.where.startsWith('actionFlows.'+context.event+'__')));
+    .filter(issue=>issue.componentId===componentId&&
+     (issue.where==='actionFlows.'+event||issue.where.startsWith('actionFlows.'+event+'__')));
    for(const issue of found){
-    const step=result.steps.find(item=>issue.error.includes(item.formula.split('(')[0]))??result.steps[0];
+    // The line it is about: a message box error goes to the MsgBox line, otherwise the step it names.
+    const step=(/\bbox\b/i.test(issue.error)?result.steps.find(item=>/^(?:CONFIRMSCREEN|INFOSCREEN)\(/.test(item.formula)):undefined)
+     ??result.steps.find(item=>issue.error.includes(item.formula.split('(')[0]))??result.steps[0];
     issues.push({line:step?.line??1,message:issue.error});
    }
   }catch(error){issues.push({line:result.steps[0]?.line??1,message:error instanceof Error?error.message:String(error)});}
  }
  return issues.sort((a,b)=>a.line-b.line);
+}
+
+/** Choices while typing @ in the Code Editor: ThisPage components and their values, Objects and their fields. */
+export function mentionChoices(query:string,objects:readonly CodeObject[],components:readonly string[]):Array<{text:string;label:string}>{
+ const parts=query.split('.');
+ const lower=(value:string)=>value.toLowerCase();
+ const starts=(value:string,prefix:string)=>lower(value).startsWith(lower(prefix));
+ if(parts.length===1)return [
+  ...['ThisPage','ThisTenant'].filter(root=>starts(root,parts[0])).map(root=>({text:root+'.',label:root==='ThisPage'?'this page':'user and company'})),
+  ...objects.filter(object=>starts(object.apiName,parts[0])||lower(object.label).includes(lower(parts[0]))).map(object=>({text:object.apiName+'.',label:object.label}))
+ ].slice(0,60);
+ if(lower(parts[0])==='thispage'){
+  if(parts.length===2)return components.filter(name=>starts(name,parts[1])).map(name=>({text:'ThisPage.'+name+'.',label:'component'})).slice(0,60);
+  const component=components.find(name=>lower(name)===lower(parts[1]));
+  if(!component)return [];
+  return ['Value','recordId','Visible','Disabled','Caption','Selected'].filter(key=>starts(key,parts[2]??''))
+   .map(key=>({text:'ThisPage.'+component+'.'+key,label:'value'}));
+ }
+ if(lower(parts[0])==='thistenant'&&parts.length===2)
+  return ['User.','Company.','Permission.'].filter(key=>starts(key,parts[1])).map(key=>({text:'ThisTenant.'+key,label:''}));
+ const object=objects.find(item=>lower(item.apiName)===lower(parts[0]));
+ if(!object||parts.length!==2)return [];
+ return object.fields.filter(field=>starts(field.apiName,parts[1])||lower(field.label).includes(lower(parts[1])))
+  .map(field=>({text:object.apiName+'.'+field.apiName,label:field.label})).slice(0,60);
 }

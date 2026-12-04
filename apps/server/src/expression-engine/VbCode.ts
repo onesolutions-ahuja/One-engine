@@ -14,6 +14,11 @@
  *   Do … Loop While c / Loop Until c, While c … Wend  (same, the Do … Loop forms run once first)
  *   FORMULA(<any action formula>)               ->  that formula, unchanged
  *   any other line (FLOW(…), SCREEN(…), @ThisPage.Box.Value = …)  ->  that step
+ *   Exit For / Exit Do / Exit Sub                ->  EXITLOOP() / EXITSUB()
+ *   MsgBox "text"                                 ->  INFOSCREEN("text")
+ *   If MsgBox("Sure?", vbYesNo) = vbYes Then … Else … End If  ->  CONFIRMSCREEN("Sure?", …, …)
+ *   UCase(…), LCase(…), CStr(…), Val(…), Replace(…), IsEmpty(…), Now, True …  ->  UPPER, LOWER, TEXT, VALUE, SUBSTITUTE, ISBLANK, NOW(), TRUE
+ *   MySub / Call MySub  (a Sub of the page's General code)  ->  that Sub's steps, in place
  *   ' comment, Sub / End Sub lines              ->  ignored
  * Several steps in one block run in order: ACTIONS(step1, step2, …).
  */
@@ -33,7 +38,7 @@ type Node=
 const NAME=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
 const DIM_CALLS=new Set(['GETRECORD','CREATERECORD','UPDATERECORD']);
 const STATEMENT=/^(?:If|Else\s*If|Else|End|Next|For|Dim|Do|Loop|While|Wend|Exit|Sub|Function|Private|Public|Select|Case)(?:\s|$)/i;
-const NOT_YET=/^(Exit|Select|Case|End\s+Select|GoTo|ReDim|Set)\b/i;
+const NOT_YET=/^(Select|Case|End\s+Select|GoTo|ReDim|Set)\b/i;
 const NUMBER_TYPES=/^(Integer|Long|Single|Double|Currency|Decimal|Byte|Number)$/i;
 
 /** Walk text outside "…" and '…' strings: calls visit(char, index, depth) for code characters. */
@@ -119,17 +124,109 @@ function formulaWrapper(text:string):string|null{
 
 const stepText=(text:string)=>text.replace(/^=\s*/,'').trim();
 
-export function vbCodeToFormula(code:string):VbResult{
- const {lines,issues}=logicalLines(code);
+
+/** VB function names -> the engine's (only as calls, outside quotes, never @Object.Field parts). */
+const VB_NAMES:Record<string,string>={UCASE:'UPPER',LCASE:'LOWER',CSTR:'TEXT',CINT:'INT',CLNG:'INT',
+ CDBL:'VALUE',CSNG:'VALUE',CCUR:'VALUE',VAL:'VALUE',REPLACE:'SUBSTITUTE',ISEMPTY:'ISBLANK',ISNUMERIC:'ISNUMBER',
+ LTRIM:'TRIM',RTRIM:'TRIM'};
+const BARE_WORDS:Record<string,string>={TRUE:'TRUE',FALSE:'FALSE',NOW:'NOW()',VBNULLSTRING:'""'};
+export function vbNames(text:string):string{
+ let out='',last=0;
+ scan(text,(char,index)=>{
+  if(!/[A-Za-z]/.test(char)||/[A-Za-z0-9_@.$]/.test(text[index-1]??''))return undefined;
+  const word=/^[A-Za-z][A-Za-z0-9_]*/.exec(text.slice(index))![0];
+  const after=text.slice(index+word.length);
+  const upper=word.toUpperCase();
+  const call=/^\s*\(/.test(after);
+  const next=after[0]??'';
+  const replacement=call?VB_NAMES[upper]??(upper!==word&&KNOWN_CALLS.test(upper)?upper:undefined)
+   :next!=='.'?BARE_WORDS[upper]:undefined;
+  if(replacement!==undefined&&replacement!==word){out+=text.slice(last,index)+replacement;last=index+word.length;}
+  return undefined;
+ });
+ return out+text.slice(last);
+}
+/** Engine functions VB writes in mixed case (Len, Left, Trim, Round …): written in capitals. */
+const KNOWN_CALLS=/^(?:LEN|LEFT|RIGHT|MID|TRIM|ABS|ROUND|INT|FORMAT|DAY|MONTH|YEAR|HOUR|MINUTE|SECOND|WEEKDAY|ISNULL|LOWER|UPPER|TEXT|VALUE|FIND|SUBSTITUTE|MAX|MIN|MOD|IF|AND|OR|NOT|ISBLANK|CONCAT|TODAY|NOW|DATE)$/;
+
+/** The parts of a call's inputs at the top level: "a, (b, c), \"d, e\"" -> 3 parts. */
+function topParts(text:string):string[]{
+ const parts:string[]=[];let start=0;
+ scan(text,(char,index,depth)=>{if(char===','&&depth===0){parts.push(text.slice(start,index).trim());start=index+1;}return undefined;});
+ parts.push(text.slice(start).trim());
+ return parts.filter(part=>part!=='');
+}
+/** MsgBox inputs -> [message, style]: vbCritical/vbExclamation make the box red ("danger"). */
+function msgBoxParts(args:string):{message:string;style:string}{
+ const [message='""',...rest]=topParts(args);
+ const danger=rest.some(part=>/vbCritical|vbExclamation/i.test(part));
+ return {message,style:danger?'"danger"':''};
+}
+const MSGBOX_LINE=/^MsgBox\s*(?:\((.*)\)|\s(.*))$/i;
+const MSGBOX_TEST=/^MsgBox\s*\((.*)\)\s*=\s*(vbYes|vbNo|vbOK|vbCancel)$/i;
+
+export type VbSub={name:string;line:number;body:string;bodyLine:number};
+/** Subs of the page's General code: Public Sub Name() … End Sub (Private works the same on this page). */
+export function generalSubs(general:string):{subs:VbSub[];issues:VbIssue[]}{
+ const subs:VbSub[]=[];const issues:VbIssue[]=[];
+ const lines=general.replace(/\r\n?/g,'\n').split('\n');
+ let open:{name:string;line:number;start:number}|null=null;
+ lines.forEach((text,index)=>{
+  const trimmed=text.trim();
+  const head=/^(?:(?:Public|Private)\s+)?Sub\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:\(\s*\))?$/i.exec(trimmed);
+  if(head){
+   if(open)issues.push({line:open.line,message:'Sub '+open.name+' has no End Sub'});
+   if(subs.some(sub=>sub.name.toLowerCase()===head[1].toLowerCase()))issues.push({line:index+1,message:'There is already a Sub called '+head[1]});
+   open={name:head[1],line:index+1,start:index+1};return;
+  }
+  if(/^End\s+Sub$/i.test(trimmed)){
+   if(!open){issues.push({line:index+1,message:'End Sub without a Sub above it'});return;}
+   subs.push({name:open.name,line:open.line,body:lines.slice(open.start,index).join('\n'),bodyLine:open.start+1});
+   open=null;return;
+  }
+  if(!open&&trimmed&&!trimmed.startsWith("'"))issues.push({line:index+1,message:'Put this line inside a Sub … End Sub'});
+ });
+ if(open)issues.push({line:open.line,message:'Sub '+open.name+' has no End Sub'});
+ return {subs,issues};
+}
+
+export function vbCodeToFormula(code:string,options:{subs?:readonly VbSub[]}={}):VbResult{
+ const read=logicalLines(code);
+ const issues=read.issues;
+ // A line naming a Sub of the General code is replaced by that Sub's lines (shown on the calling line).
+ const subs=new Map((options.subs??[]).map(sub=>[sub.name.toLowerCase(),sub]));
+ const lines:Line[]=[];
+ const expand=(source:Line[],at:number|null,trail:string[])=>{
+  for(const item of source){
+   const call=/^(?:Call\s+)?([A-Za-z][A-Za-z0-9_]*)\s*(?:\(\s*\))?$/i.exec(item.text);
+   const sub=call?subs.get(call[1].toLowerCase()):undefined;
+   const line=at??item.line;
+   if(!sub){lines.push({line,text:item.text});continue;}
+   if(trail.includes(sub.name.toLowerCase())){issues.push({line,message:'Sub '+sub.name+' calls itself'});continue;}
+   expand(logicalLines(sub.body).lines,line,[...trail,sub.name.toLowerCase()]);
+  }
+ };
+ expand(read.lines,null,[]);
  const root:Node[]=[];
  type Open={node:Node&{kind:'if'|'foreach'|'loop'|'while'};body:Node[]};
- const inLoop=()=>stack.some(open=>open.node.kind!=='if');
  const stack:Open[]=[];
  const body=()=>stack.length?stack[stack.length-1].body:root;
  const dims=new Set<string>();
  const records=new Set<string>();
  const issue=(line:number,message:string)=>{issues.push({line,message});};
  const step=(line:number,text:string):Node|null=>{
+  let match:RegExpExecArray|null;
+  if((match=/^Exit\s+(For|Do|Sub|Function)$/i.exec(text))){
+   const kind=match[1].toLowerCase();
+   if(kind==='sub'||kind==='function')return {kind:'step',line,formula:'EXITSUB()'};
+   const want=kind==='for'?['foreach','loop']:['while'];
+   if(!stack.some(open=>want.includes(open.node.kind))){issue(line,'Exit '+match[1]+' must be inside a '+(kind==='for'?'For':'Do')+' loop');return null;}
+   return {kind:'step',line,formula:'EXITLOOP()'};
+  }
+  if((match=MSGBOX_LINE.exec(text))&&!MSGBOX_TEST.test(text)){
+   const {message,style}=msgBoxParts(match[1]??match[2]??'');
+   return {kind:'step',line,formula:'INFOSCREEN('+message+(style?', "", '+style:'')+')'};
+  }
   const wrapped=formulaWrapper(text);
   if(wrapped!==null)return wrapped?{kind:'step',line,formula:stepText(wrapped)}:null;
   const plain=/^([A-Za-z][A-Za-z0-9_]*)\s*=(?!=)\s*(.+)$/.exec(text);
@@ -170,13 +267,11 @@ export function vbCodeToFormula(code:string):VbResult{
    stack.pop();continue;
   }
   if((match=/^For\s+Each\s+([A-Za-z]\w*)\s+In\s+(.+)$/i.exec(text))){
-   if(inLoop())issue(line,'A loop inside another loop is not supported');
    const node={kind:'foreach' as const,line,alias:match[1],source:stepText(match[2]),body:[] as Node[]};
    body().push(node);stack.push({node,body:node.body});continue;
   }
   if((match=/^For\s+([A-Za-z]\w*)\s*=\s*(.+?)\s+To\s+(.+)$/i.exec(text))){
    if(match[2].trim()!=='1')issue(line,'For … = … To … must start at 1, e.g. For i = 1 To 5');
-   if(inLoop())issue(line,'A loop inside another loop is not supported');
    const node={kind:'loop' as const,line,alias:match[1],times:stepText(match[3]),body:[] as Node[]};
    body().push(node);stack.push({node,body:node.body});continue;
   }
@@ -201,13 +296,11 @@ export function vbCodeToFormula(code:string):VbResult{
    continue;
   }
   if((match=/^(?:Do\s+(While|Until)|While)\s+(.+)$/i.exec(text))){
-   if(inLoop())issue(line,'A loop inside another loop is not supported');
    const node={kind:'while' as const,line,cond:match[2],until:/^Until$/i.test(match[1]??''),after:false,
     wend:!match[1],body:[] as Node[]};
    body().push(node);stack.push({node,body:node.body});continue;
   }
   if(/^Do$/i.test(text)){
-   if(inLoop())issue(line,'A loop inside another loop is not supported');
    const node={kind:'while' as const,line,cond:null,until:false,after:true,body:[] as Node[]};
    body().push(node);stack.push({node,body:node.body});continue;
   }
@@ -230,32 +323,43 @@ export function vbCodeToFormula(code:string):VbResult{
  for(const open of stack)issue(open.node.line,
   open.node.kind==='if'?'This If has no End If':open.node.kind==='while'?'This loop has no Loop (or Wend) at its end':'This For has no Next');
  const steps:VbStep[]=[];
- const block=(nodes:Node[],counter?:string):string=>{
-  const parts=nodes.map(node=>emit(node,counter)).filter(Boolean);
+ const block=(nodes:Node[],counters:readonly string[]=[]):string=>{
+  const parts=nodes.map(node=>emit(node,counters)).filter(Boolean);
   return !parts.length?'""':parts.length===1?parts[0]:'ACTIONS('+parts.join(', ')+')';
  };
- const emit=(node:Node,counter?:string):string=>{
-  const read=(text:string)=>counter?counterReads(text,counter):text;
+ const emit=(node:Node,counters:readonly string[]):string=>{
+  const read=(text:string)=>counters.reduce((value,counter)=>counterReads(value,counter),vbNames(text));
   if(node.kind==='step'){
    const formula=read(node.formula);
    steps.push({line:node.line,formula});
    return formula;
   }
   if(node.kind==='foreach')
-   return 'FOREACH('+read(node.source)+', AS('+node.alias+'), '+block(node.body,counter)+')';
+   return 'FOREACH('+read(node.source)+', AS('+node.alias+'), '+block(node.body,counters)+')';
   if(node.kind==='loop')
-   return 'LOOP('+read(node.times)+', AS('+node.alias+'), '+block(node.body,node.alias)+')';
+   return 'LOOP('+read(node.times)+', AS('+node.alias+'), '+block(node.body,[...counters,node.alias])+')';
   if(node.kind==='while'){
    const cond=read(stepText(node.cond??'FALSE'));
    const test=node.until?'NOT('+cond+')':cond;
-   if(!node.after)return 'WHILE('+test+', '+block(node.body,counter)+')';
+   if(!node.after)return 'WHILE('+test+', '+block(node.body,counters)+')';
    // Do … Loop While/Until: the steps run once, then again while the test holds.
-   const once=block(node.body,counter);
-   return 'ACTIONS('+once+', WHILE('+test+', '+block(node.body,counter)+'))';
+   const once=block(node.body,counters);
+   return 'ACTIONS('+once+', WHILE('+test+', '+block(node.body,counters)+'))';
   }
-  let formula=node.otherwise?block(node.otherwise,counter):'""';
+  // If MsgBox("Sure?", vbYesNo) = vbYes Then … Else …: a Yes/No box; each answer runs its steps.
+  const box=MSGBOX_TEST.exec(node.branches[0].cond.trim());
+  if(box){
+   if(node.branches.length>1)issue(node.branches[1].line,'An If with MsgBox takes Else, not ElseIf');
+   const {message,style}=msgBoxParts(box[1]);
+   const yes=block(node.branches[0].body,counters),no=node.otherwise?block(node.otherwise,counters):'""';
+   const [onYes,onNo]=/^vb(No|Cancel)$/i.test(box[2])?[no,yes]:[yes,no];
+   return /^vbOK$/i.test(box[2])
+    ?'INFOSCREEN('+read(message)+', '+onYes+(style?', '+style:'')+')'
+    :'CONFIRMSCREEN('+read(message)+', '+onYes+', '+onNo+(style?', '+style:'')+')';
+  }
+  let formula=node.otherwise?block(node.otherwise,counters):'""';
   for(const branch of [...node.branches].reverse())
-   formula='IF('+read(branch.cond)+', '+block(branch.body,counter)+', '+formula+')';
+   formula='IF('+read(branch.cond)+', '+block(branch.body,counters)+', '+formula+')';
   return formula;
  };
  const formula=root.length?block(root):'';

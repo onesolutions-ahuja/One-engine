@@ -21,6 +21,8 @@ export const ACTION_FORMULA_DECLARATIONS=[
  {name:'LOOP',parameters:['Times','AS(item)','Action']},
  {name:'LET',parameters:['Name','Value']},
  {name:'WHILE',parameters:['Condition','Action']},
+ {name:'EXITLOOP',parameters:[]},
+ {name:'EXITSUB',parameters:[]},
  {name:'REPEAT',parameters:['Action','UntilCondition','EverySeconds','MaxTimes']},
  {name:'DEVICE',parameters:['DeviceType','Command','Text']},
  {name:'CALLOUT',parameters:['Connector.Operation','Field1','Value1','AS(variable)']},

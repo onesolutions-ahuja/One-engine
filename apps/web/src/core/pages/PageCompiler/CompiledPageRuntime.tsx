@@ -948,6 +948,14 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   void actionRef.current({event:'start',value:{}}).catch((error:unknown)=>{reportPageError('Start action failed',error);});
  // The page's start action runs once per page session.
  },[startKey]);
+ // Page Load (the Code Editor's (Page) > Load): runs each time this page opens, after page code has loaded.
+ const loaded=useRef(false);
+ const loadReady=Boolean(actionFlows.pageLoad&&pageStartKey(sessionId,actionFlows.pageLoad,Boolean(runtime.code||runtime.script)));
+ useEffect(()=>{
+  if(!loadReady||loaded.current)return;
+  loaded.current=true;
+  void actionRef.current({event:'pageLoad',value:{}}).catch((error:unknown)=>{reportPageError('Page Load failed',error);});
+ },[loadReady]);
  // Live refresh: re-read this component's rows while the page is visible.
  useEffect(()=>{
   if(properties.liveRefreshEnabled!==true||!compiled.dataSourceId)return;

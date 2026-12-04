@@ -791,7 +791,6 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    return ['await $.remove('+q(object)+', '+value(args[1])+');'];
   }
   case 'FOREACH':{
-   if(scope.loop)fail('FOREACH cannot be nested');
    const body=args.pop()!;
    const alias=takeAlias(args.pop(),scope,'FOREACH needs AS(item) before the step');
    const inner:ActionScope={...scope,loop:true};
@@ -823,15 +822,18 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
   }
   // WHILE(condition, step): Do While / Do Until in code; at most 1000 rounds, then it stops with an error.
   case 'WHILE':{
-   if(scope.loop)return fail('WHILE cannot be nested inside FOREACH, LOOP, WHILE or REPEAT');
    const inner:ActionScope={...scope,loop:true};
    const body=stepCode(args[1],inner);
    return ['for (let rounds = 0; '+condition(args[0],scope)+'; rounds++) {',
     '  if (rounds >= 1000) throw new Error("Do loop stopped after 1000 rounds");',...indent(body),'}'];
   }
+  // EXITLOOP(): Exit For / Exit Do in code: leave the loop it is in. EXITSUB(): Exit Sub: stop here.
+  case 'EXITLOOP':
+   if(!scope.loop)return fail('Exit For / Exit Do must be inside a loop');
+   return ['break;'];
+  case 'EXITSUB':return ['return;'];
   // LOOP(times, AS(i), step): a plain for loop; i.Index is 1, 2, 3...
   case 'LOOP':{
-   if(scope.loop)return fail('LOOP cannot be nested inside FOREACH, LOOP or REPEAT');
    const alias=takeAlias(args[1],scope,'LOOP needs AS(item) after the number of times');
    scope.aliasObjects?.delete(alias);
    const inner:ActionScope={...scope,loop:true};

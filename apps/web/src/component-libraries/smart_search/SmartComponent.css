@@ -8,6 +8,9 @@
  -webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
 .smart-search-input{flex:1 1 auto;min-width:0;height:100%;border:0;outline:0;background:transparent;color:inherit;
  font:inherit;padding:0 .6em;-webkit-appearance:none;appearance:none}
+/* The box draws the one focus ring (:focus-within). App-wide ".lightning input:focus-visible"
+   rings must not also draw round the inner input: that showed a second box while typing. */
+.smart-search-box .smart-search-input:is(:focus,:focus-visible){outline:none;box-shadow:none;border:0}
 .smart-search-input::placeholder{color:var(--smart-placeholder-color,#8e8e93);opacity:1}
 .smart-search-input::-webkit-search-cancel-button{display:none}
 .smart-search-clear{flex:none;display:flex;align-items:center;justify-content:center;width:1.4em;height:1.4em;margin-right:.6em;

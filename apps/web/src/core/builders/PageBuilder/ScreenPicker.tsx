@@ -11,7 +11,7 @@ const modeLabels:Record<ScreenPickerMode,string>={'':'Switch only',current:'Curr
 /** The tree icon in the Actions formula: app > page > MultiPage > tab (MultiPages inside tabs, any depth)
  * and the mode; it writes SCREEN(page, [mode], MultiPage, tabId). Tabs are written by id, never by name.
  * This app's pages come first and open; other apps and "No app" start closed. */
-export default function ScreenPicker({pages,apps,loadTargets,onPick,onClose,disabled}:{
+export default function ScreenPicker({pages,apps,loadTargets,onPick,onClose,disabled,openKey=0}:{
  pages:readonly PickerPage[];
  /** Which app each page is in; read only when the picker opens. */
  apps?:()=>ScreenPickerApps;
@@ -20,6 +20,8 @@ export default function ScreenPicker({pages,apps,loadTargets,onPick,onClose,disa
  /** Closed without a pick: 'cancel' (Esc, ×, the tree icon again) or 'outside' (a click elsewhere). */
  onClose?:(reason:'cancel'|'outside')=>void;
  disabled?:boolean;
+ /** Opens the picker when it changes (the formula field bumps it when "SCREEN(" is typed). */
+ openKey?:number;
 }){
  const button=useRef<HTMLButtonElement>(null);
  const panel=useRef<HTMLDivElement>(null);
@@ -31,7 +33,9 @@ export default function ScreenPicker({pages,apps,loadTargets,onPick,onClose,disa
  const [mode,setMode]=useState<ScreenPickerMode>('');
  const [expanded,setExpanded]=useState<Record<string,boolean>>({});
  const [targets,setTargets]=useState<Record<string,readonly ScreenTarget[]|'loading'>>({});
- const screens=pages.filter(page=>page.status==='Active'&&['App Page','In-Screen Page'].includes(page.pageType));
+ // Draft pages too: pages made in this edit session are saved and published together with this one.
+ const screens=pages.filter(page=>page.status!=='Inactive'&&['App Page','In-Screen Page'].includes(page.pageType));
+ useEffect(()=>{if(openKey>0&&!disabled)setOpenState(true);},[openKey]); // eslint-disable-line react-hooks/exhaustive-deps
  const groups=useMemo(()=>open?screenPickerGroups(screens,apps?.()):null,[open]); // eslint-disable-line react-hooks/exhaustive-deps
  useLayoutEffect(()=>{
   if(!open||!button.current)return;
@@ -96,7 +100,7 @@ export default function ScreenPicker({pages,apps,loadTargets,onPick,onClose,disa
     <button type="button" className="screen-picker-row is-page" onClick={()=>pick(page)}
      title={'SCREEN('+screenArgs(page.apiName,mode)+')'}>
      <FileText size={14} aria-hidden="true"/><span>{page.apiName}</span>
-     {page.pageType==='In-Screen Page'&&<small>popup</small>}
+     {page.pageType==='In-Screen Page'&&<small>popup</small>}{page.status!=='Active'&&<small>draft</small>}
     </button>
    </div>
    {isOpen&&(found==='loading'?<div className="screen-picker-note">Loading…</div>
@@ -117,7 +121,7 @@ export default function ScreenPicker({pages,apps,loadTargets,onPick,onClose,disa
     {mine&&group.key!=='all'&&<small>this app</small>}<small className="screen-picker-count">{group.pages.length}</small>
    </button>
    {isOpen&&<div className="screen-picker-app-pages">
-    {rows}{!group.pages.length&&<div className="screen-picker-note">No published pages in this app</div>}
+    {rows}{!group.pages.length&&<div className="screen-picker-note">No pages in this app</div>}
    </div>}
   </div>;
  };
@@ -140,7 +144,7 @@ export default function ScreenPicker({pages,apps,loadTargets,onPick,onClose,disa
    <div className="screen-picker-tree">
     {groups?.current&&groupRows(groups.current,true)}
     {groups?.others.map(group=>groupRows(group,false))}
-    {!screens.length&&<div className="screen-picker-note">No published pages yet</div>}
+    {!screens.length&&<div className="screen-picker-note">No pages yet</div>}
    </div>
   </div>,document.body)}
  </>;

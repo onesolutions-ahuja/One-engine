@@ -6,7 +6,7 @@
  */
 import {modernizeFormula,parsePageReference} from '../../../../../../server/src/expression-engine/PageReferences.js';
 import {isSystemRecordField} from '../../../../../../server/src/object-engine/SystemFields.js';
-import {vbCodeToFormula,formulaToVbCode,generalSubs,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
+import {vbCodeToFormula,formulaToVbCode,generalSubs,splitEventCode,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
 import {Parser,type Expression} from '../../../../../../server/src/expression-engine/FormulaParser.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../../../../../server/src/expression-engine/FormulaTokenizer.js';
 import {checkPageFormulas} from '../../../../../../server/src/page-compiler/code/checkPageFormulas.js';
@@ -64,6 +64,8 @@ export type CodeEvent={key:string;label:string;hasCode:boolean};
 type EventDefinition={apiName:string;label:string};
 export type CodeObject={apiName:string;label:string;fields:ReadonlyArray<{apiName:string;label:string;dataType?:string}>};
 export type CodeFlow={id?:string;apiName:string;label:string;status?:string};
+/** An App Module (like a VB6 .bas file): Subs and Functions every page of the app can use. */
+export type CodeModule={name:string;code:string};
 
 export const componentApi=(component:CodeComponent)=>component.type.startsWith('Custom:')?component.type.slice(7):component.type;
 export const actionsOf=(component:CodeComponent):Binding=>asBinding(component.properties.actionFlows);
@@ -103,7 +105,7 @@ export function eventsFor(component:CodeComponent,declared:readonly EventDefinit
  }
  // An event saved earlier stays listed even if the component no longer declares it.
  // (Page) Load is listed under (Page), not under the component that keeps it.
- for(const key of Object.keys(actions))if(key!==PAGE_LOAD)add({apiName:key,label:key});
+ for(const key of Object.keys(actions))if(key!==PAGE_LOAD&&!isSubAction(key))add({apiName:key,label:key});
  return list.map(item=>({key:item.apiName,label:item.label.replace(/^On\s+/i,''),hasCode:Boolean(actions[item.apiName])}));
 }
 
@@ -122,6 +124,17 @@ export const generalCodeOf=(page:CodePage)=>{
  return typeof value==='string'?value:'';
 };
 export const subsOf=(general:string):VbSub[]=>generalSubs(general).subs;
+/** Every Sub and Function code on this page can call: its (General) ones, then the app's modules'. */
+export const codeSubs=(general:string,modules:readonly CodeModule[]=[]):VbSub[]=>
+ [...subsOf(general),...modules.flatMap(module=>generalSubs(module.code,module.name).subs)];
+/** A page's Public Sub (no inputs needed) is also an action of the code host, "sub_<Name>": another
+ * page, or the till a display follows, runs it there with @Pages.<Page>.<Name>. */
+export const SUB_ACTION='sub_';
+export const isSubAction=(event:string)=>event.startsWith(SUB_ACTION);
+export function pageSubActions(general:string):string[]{
+ return subsOf(general).filter(sub=>sub.isPublic!==false&&sub.kind!=='function'&&(sub.params??[]).every(param=>param.optional)
+  &&/^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(sub.name)).map(sub=>sub.name);
+}
 
 /** VB name of an event: Click, Change, DockItem1, SessionStart, Page_Load. */
 export const subName=(component:string,event:string)=>event===PAGE_LOAD?'Private Sub Page_Load()':
@@ -169,8 +182,8 @@ export function codeToAction(raw:unknown,code:string,event='',subs:readonly VbSu
 }
 
 /** A page with the edited code of one event put in (for the real page check). */
-export function pageWithCode(page:CodePage,componentId:string,event:string,code:string):CodePage{
- const subs=subsOf(generalCodeOf(page));
+export function pageWithCode(page:CodePage,componentId:string,event:string,code:string,modules:readonly CodeModule[]=[]):CodePage{
+ const subs=codeSubs(generalCodeOf(page),modules);
  return {...page,components:page.components.map(component=>{
   if(component.id!==componentId)return component;
   const actions={...actionsOf(component)};
@@ -184,17 +197,28 @@ export function pageWithCode(page:CodePage,componentId:string,event:string,code:
  * Save: the code typed for each event (key "componentId|event"; (Page) Load and (General) go to the
  * code host), then every event with code is made again, so a changed General Sub reaches each caller.
  */
-export function applyCodeChanges(page:CodePage,drafts:Readonly<Record<string,string>>,general?:string):CodeComponent[]{
+export function applyCodeChanges(page:CodePage,drafts:Readonly<Record<string,string>>,general?:string,
+ modules:readonly CodeModule[]=[]):CodeComponent[]{
  const host=pageCodeHost(page);
- const subs=subsOf(general??generalCodeOf(page));
  const edits=new Map<string,Record<string,string>>();
+ // Subs and Functions typed under an event's steps (as in a VB6 code window) move to (General).
+ const moved:string[]=[];
+ const names=componentNames(page);
  for(const [key,code] of Object.entries(drafts)){
   const at=key.indexOf('|');
   let id=key.slice(0,at),event=key.slice(at+1);
   if(id===PAGE_ID){id=host?.id??'';event=PAGE_LOAD;}
   if(!id||id===GENERAL_ID)continue;
-  edits.set(id,{...edits.get(id),[event]:code});
+  const owner=key.slice(0,at)===PAGE_ID?'':names.get(id)??'';
+  const wrapper=/^Private Sub (\w+)\(\)$/.exec(subName(owner,event))?.[1]??'';
+  const split=splitEventCode(code,wrapper);
+  if(split.extracted)moved.push(split.extracted);
+  edits.set(id,{...edits.get(id),[event]:split.body});
  }
+ if(moved.length)general=[(general??generalCodeOf(page)).trimEnd(),...moved].filter(Boolean).join('\n\n');
+ const subs=codeSubs(general??generalCodeOf(page),modules);
+ // The page's Public Subs other pages can run (@Pages.<Page>.<Sub>): actions on the code host.
+ const subActions=new Map(pageSubActions(general??generalCodeOf(page)).map(name=>[SUB_ACTION+name,'Call '+name]));
  return page.components.map(component=>{
   const mine=edits.get(component.id)??{};
   const isHost=component.id===host?.id;
@@ -211,6 +235,13 @@ export function applyCodeChanges(page:CodePage,drafts:Readonly<Record<string,str
    if(next)actions[event]=next;else delete actions[event];
    changed=true;
   }
+  if(isHost){
+   for(const event of Object.keys(actions))if(isSubAction(event)&&!subActions.has(event)){delete actions[event];changed=true;}
+   for(const [event,code] of subActions){
+    const next=codeToAction(actions[event],code,event,subs);
+    if(next&&JSON.stringify(next)!==JSON.stringify(actions[event])){actions[event]=next;changed=true;}
+   }
+  }
   const hostChanges=isHost&&general!==undefined?{generalCode:general,pageCodeHost:true}
    :isHost&&(PAGE_LOAD in mine)?{pageCodeHost:true}:{};
   if(!changed&&!Object.keys(hostChanges).length)return component;
@@ -223,9 +254,10 @@ export function applyCodeChanges(page:CodePage,drafts:Readonly<Record<string,str
  * (a Flow as FLOW(…), Open page as SCREEN(…), anything else as FORMULA(…)). Actions that cannot
  * be shown as code are left exactly as they are.
  */
-export function upgradePageActions<P extends CodePage>(page:P,options:{flows?:readonly CodeFlow[];homePageOf?:(app:string)=>string|undefined}={}):P{
+export function upgradePageActions<P extends CodePage>(page:P,options:{flows?:readonly CodeFlow[];homePageOf?:(app:string)=>string|undefined;
+ modules?:readonly CodeModule[]}={}):P{
  const names=componentNames(page);
- const subs=subsOf(generalCodeOf(page));
+ const subs=codeSubs(generalCodeOf(page),options.modules);
  let changed=false;
  const components=page.components.map(component=>{
   const actions={...actionsOf(component)};
@@ -254,7 +286,7 @@ const FORMULA_OWNED:Record<string,(properties:Record<string,unknown>)=>boolean>=
 
 export type DebugIssue={line:number;message:string;/** Text on that line to mark (else the whole line). */mark?:string};
 
-const ROOTS=new Set(['thispage','thistenant','event','filter','navigate','state','shown','row','item']);
+const ROOTS=new Set(['thispage','thistenant','pages','event','filter','navigate','state','shown','row','item']);
 const RECORD_STEPS:Record<string,{fieldsFrom:number;step:number}>={
  CREATERECORD:{fieldsFrom:1,step:2},UPDATERECORD:{fieldsFrom:2,step:2},GETRECORD:{fieldsFrom:1,step:2},
  FOREACH:{fieldsFrom:1,step:2},DELETERECORD:{fieldsFrom:99,step:2}};
@@ -272,6 +304,23 @@ function mentions(text:string):string[]{
  return [...plain.matchAll(/@([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)/g)].map(match=>match[1]);
 }
 
+/** (General) or a module checked Sub by Sub: each body with its inputs (and a Function's own
+ * name, its answer) as names it may use; lines as in the code box. */
+function generalResult(code:string,subs:readonly VbSub[],module?:string):{formula:string;issues:VbIssue[];steps:Array<{line:number;formula:string}>}{
+ const parsed=generalSubs(code,module);
+ const issues:VbIssue[]=[...parsed.issues];
+ const steps:Array<{line:number;formula:string}>=[];
+ for(const sub of parsed.subs){
+  const names=[...(sub.params??[]).map(param=>param.name),...(sub.kind==='function'?[sub.name]:[])];
+  const result=vbCodeToFormula([...names.map(name=>'Dim '+name),sub.body].join('\n'),
+   {subs,module});
+  const at=(line:number)=>line<=names.length?sub.line:line-names.length+sub.bodyLine-1;
+  issues.push(...result.issues.map(issue=>({...issue,line:at(issue.line)})));
+  steps.push(...result.steps.filter(step=>step.line>names.length).map(step=>({...step,line:at(step.line)})));
+ }
+ return {formula:'',issues,steps};
+}
+
 /**
  * Debug: every problem in one event's code, on its line. Checks the VB lines, each step's
  * formula, pages (SCREEN), Flows (FLOW), Objects and fields (records and @Object.Field),
@@ -282,12 +331,18 @@ export function debugCode(code:string,context:{
  pages:readonly {apiName:string}[];flows:readonly CodeFlow[];
  /** The General code as typed now (unsaved), when it differs from the page's. */
  general?:string;
+ /** The app's modules (as typed now). */
+ modules?:readonly CodeModule[];
+ /** Debug of a module's own code: its name. */
+ module?:string;
 }):DebugIssue[]{
  const general=context.general??generalCodeOf(context.page);
- const isGeneral=context.componentId===GENERAL_ID;
- const result=vbCodeToFormula(code,{subs:isGeneral?[]:subsOf(general)});
+ const isGeneral=context.componentId===GENERAL_ID||Boolean(context.module);
+ const modules=context.modules??[];
+ // In (General) or a module, each Sub is checked as written (its inputs are names it may use).
+ const subs=context.module?codeSubs('',modules):codeSubs(general,modules);
+ const result=isGeneral?generalResult(code,subs,context.module):vbCodeToFormula(code,{subs});
  const issues:DebugIssue[]=result.issues.map((issue:VbIssue)=>({line:issue.line,message:issue.message}));
- if(isGeneral)issues.push(...generalSubs(code).issues);
  const byName=new Map([...componentNames(context.page)].map(([id,name])=>[name.toLowerCase(),id]));
  const objects=new Map(context.objects.map(object=>[object.apiName.toLowerCase(),object]));
  // Every record has Id, CreatedDate, OwnerId … even when the Object's field list does not show them.
@@ -320,6 +375,7 @@ export function debugCode(code:string,context:{
    const first=nameOf(call.args[0]);
    if(call.name==='SCREEN'&&first&&!pageNames.has(first.toLowerCase()))add('Page not found: '+first,first);
    if(call.name==='FLOW'&&first&&!flowNames.has(first.toLowerCase()))add('Active Flow not found: '+first,first);
+   if((call.name==='PAGEVALUE'||call.name==='RUNONPAGE')&&first&&!pageNames.has(first.toLowerCase()))add('Page not found: '+first,first);
    const record=RECORD_STEPS[call.name];
    if(record&&first&&!(call.name==='FOREACH'&&call.args[0]?.kind==='call')){
     const object=objects.get(first.toLowerCase());
@@ -334,6 +390,7 @@ export function debugCode(code:string,context:{
   for(const mention of mentions(step.formula)){
    const [root,second]=mention.split('.');
    const key=root.toLowerCase();
+   if(key==='pages'){add('Another page can be set (@Pages.Page.Component.Value = …), not read here','@Pages');continue;}
    if(ROOTS.has(key)){
     // Only a component name is checked: Till, Device, Session and Input are the page's own values.
     let page:ReturnType<typeof parsePageReference>=null;
@@ -358,7 +415,7 @@ export function debugCode(code:string,context:{
    const event=context.componentId===PAGE_ID?PAGE_LOAD:context.event;
    const withGeneral=context.general!==undefined&&host?{...context.page,components:context.page.components.map(item=>
     item.id===host.id?{...item,properties:{...item.properties,generalCode:context.general}}:item)}:context.page;
-   const page=pageWithCode(withGeneral,componentId,event,code);
+   const page=pageWithCode(withGeneral,componentId,event,code,modules);
    const found=checkPageFormulas(page as never,context.objects as never)
     .filter(issue=>issue.componentId===componentId&&
      (issue.where==='actionFlows.'+event||issue.where.startsWith('actionFlows.'+event+'__')));
@@ -384,21 +441,41 @@ export function debugCode(code:string,context:{
   .sort((a,b)=>a.line-b.line);
 }
 
-/** Choices while typing @ in the Code Editor: ThisPage components and their values, Objects and their fields. */
-export function mentionChoices(query:string,objects:readonly CodeObject[],components:readonly string[]):Array<{text:string;label:string}>{
+/** What code can read or set on any component (the VB Properties list of a component here). */
+export const COMPONENT_MEMBERS:ReadonlyArray<{name:string;label:string}>=[
+ {name:'Value',label:'what it holds or shows'},{name:'Text',label:'its text'},{name:'recordId',label:'the record it shows'},
+ {name:'Selected',label:'what the user picked (.Id, .Name)'},{name:'Caption',label:'its caption'},
+ {name:'Visible',label:'TRUE/FALSE'},{name:'Disabled',label:'TRUE/FALSE'},
+ {name:'BackgroundColor',label:'colour'},{name:'TextColor',label:'colour'},{name:'BorderColor',label:'colour'},
+ {name:'IconColor',label:'colour'},{name:'Icon',label:'icon name'}];
+/** Properties one page can set on another page's component (@Pages.Page.Component.…). */
+const REMOTE_MEMBERS=COMPONENT_MEMBERS.filter(item=>!['recordId','Selected'].includes(item.name));
+
+/** Choices while typing @ in the Code Editor: ThisPage components and their values, other pages,
+ * Objects and their fields. */
+export function mentionChoices(query:string,objects:readonly CodeObject[],components:readonly string[],
+ pages:readonly {apiName:string;label?:string}[]=[]):Array<{text:string;label:string}>{
  const parts=query.split('.');
  const lower=(value:string)=>value.toLowerCase();
  const starts=(value:string,prefix:string)=>lower(value).startsWith(lower(prefix));
  if(parts.length===1)return [
-  ...['ThisPage','ThisTenant'].filter(root=>starts(root,parts[0])).map(root=>({text:root+'.',label:root==='ThisPage'?'this page':'user and company'})),
+  ...['ThisPage','ThisTenant','Pages'].filter(root=>starts(root,parts[0])).map(root=>({text:root+'.',
+   label:root==='ThisPage'?'this page':root==='Pages'?'another page (a paired display)':'user and company'})),
   ...objects.filter(object=>starts(object.apiName,parts[0])||lower(object.label).includes(lower(parts[0]))).map(object=>({text:object.apiName+'.',label:object.label}))
  ].slice(0,60);
  if(lower(parts[0])==='thispage'){
   if(parts.length===2)return components.filter(name=>starts(name,parts[1])).map(name=>({text:'ThisPage.'+name+'.',label:'component'})).slice(0,60);
   const component=components.find(name=>lower(name)===lower(parts[1]));
-  if(!component)return [];
-  return ['Value','recordId','Visible','Disabled','Caption','Selected'].filter(key=>starts(key,parts[2]??''))
-   .map(key=>({text:'ThisPage.'+component+'.'+key,label:'value'}));
+  if(!component||parts.length!==3)return [];
+  return COMPONENT_MEMBERS.filter(item=>starts(item.name,parts[2]??''))
+   .map(item=>({text:'ThisPage.'+component+'.'+item.name,label:item.label}));
+ }
+ if(lower(parts[0])==='pages'){
+  if(parts.length===2)return pages.filter(page=>starts(page.apiName,parts[1])).map(page=>({text:'Pages.'+page.apiName+'.',label:page.label||'page'})).slice(0,60);
+  // Its components are on that page: type the name, then a dot for what can be set.
+  if(parts.length===4)return REMOTE_MEMBERS.filter(item=>starts(item.name,parts[3]))
+   .map(item=>({text:parts.slice(0,3).join('.')+'.'+item.name+' = ',label:item.label}));
+  return [];
  }
  if(lower(parts[0])==='thistenant'&&parts.length===2)
   return ['User.','Company.','Permission.'].filter(key=>starts(key,parts[1])).map(key=>({text:'ThisTenant.'+key,label:''}));
@@ -406,4 +483,47 @@ export function mentionChoices(query:string,objects:readonly CodeObject[],compon
  if(!object||parts.length!==2)return [];
  return object.fields.filter(field=>starts(field.apiName,parts[1])||lower(field.label).includes(lower(parts[1])))
   .map(field=>({text:object.apiName+'.'+field.apiName,label:field.label})).slice(0,60);
+}
+
+/**
+ * Typing help after a plain name and a dot, as in VB (no @): `Cart1.` lists what the component
+ * has (picked: @ThisPage.Cart1.Value), `Payments.` lists the module's Public Subs and Functions.
+ * `insert` replaces the name, the dot and what was typed after it.
+ */
+export function dotChoices(name:string,typed:string,components:readonly string[],subs:readonly VbSub[]):Array<{insert:string;text:string;label:string}>{
+ const lower=(value:string)=>value.toLowerCase();
+ const starts=(value:string)=>lower(value).startsWith(lower(typed));
+ const component=components.find(item=>lower(item)===lower(name));
+ if(component)return COMPONENT_MEMBERS.filter(item=>starts(item.name))
+  .map(item=>({insert:'@ThisPage.'+component+'.'+item.name,text:component+'.'+item.name,label:item.label}));
+ const inModule=subs.filter(sub=>sub.module&&lower(sub.module)===lower(name)&&sub.isPublic!==false);
+ return inModule.filter(sub=>starts(sub.name)).map(sub=>({insert:sub.module+'.'+sub.name+(sub.kind==='function'?'(':''),
+  text:sub.module+'.'+sub.name,label:(sub.kind==='function'?'Function':'Sub')+'('+(sub.params??[]).map(param=>param.name).join(', ')+')'}));
+}
+
+export type CodeHelpItem={name:string;insert:string;group:string;help:string};
+const STATEMENTS:ReadonlyArray<[string,string,string]>=[
+ ['If … Then','If  Then\n  \nEnd If','If test Then … ElseIf … Else … End If'],
+ ['For Each … Next','For Each item In \n  \nNext','For Each x In Object, Field, value … Next'],
+ ['For … To … Next','For i = 1 To \n  \nNext','For i = 1 To n … Next (i.Index inside)'],
+ ['Do While … Loop','Do While \n  \nLoop','Do While / Do Until … Loop'],
+ ['Dim','Dim ','Dim x = value, Dim c = GETRECORD(…)'],
+ ['MsgBox','MsgBox ','MsgBox "text" / If MsgBox("Sure?", vbYesNo) = vbYes Then …'],
+ ['Exit Sub','Exit Sub','stop this event here'],
+ ['Sub … End Sub','Public Sub Name()\n  \nEnd Sub','a Sub (in (General) or a module)'],
+ ['Function … End Function','Public Function Name(value)\n  Name = value\nEnd Function','a Function: Name = … is its answer']];
+/** The ƒx list: VB statements, every engine function (with its help), then the Subs and Functions this code can call. */
+export function codeHelpItems(subs:readonly VbSub[],dictionary:Readonly<Record<string,{kind:string;help:string}>>):CodeHelpItem[]{
+ const out:CodeHelpItem[]=STATEMENTS.map(([name,insert,help])=>({name,insert,group:'Statements',help}));
+ for(const sub of subs){
+  const call=(sub.module?sub.module+'.':'')+sub.name;
+  const params=(sub.params??[]).map(param=>param.name);
+  out.push({name:call+'('+params.join(', ')+')',insert:sub.kind==='function'?call+'(':call+(params.length?' ':''),
+   group:sub.module?'Module '+sub.module:'This page',help:(sub.kind==='function'?'Function':'Sub')+(sub.isPublic===false?' (Private)':'')});
+ }
+ for(const [name,entry] of Object.entries(dictionary)){
+  if(name==='AS'||name==='STATE')continue;
+  out.push({name,insert:name+'(',group:entry.kind==='action'?'Steps':'Functions',help:entry.help});
+ }
+ return out;
 }

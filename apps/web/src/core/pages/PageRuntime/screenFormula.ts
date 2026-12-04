@@ -166,6 +166,11 @@ export async function ensureSecondScreen(path:string,sessionId:string):Promise<b
  return true;
 }
 /** CLOSESCREEN("second"). */
+/** A message for the page on the second screen this window opened (if it is open). */
+export function postToSecondScreen(message:unknown):void{
+ try{if(secondWindow&&!secondWindow.closed)secondWindow.postMessage(message,window.location.origin);}
+ catch{/* another site is open in it */}
+}
 export function closeSecondScreen(){
  if(secondWindow&&!secondWindow.closed)secondWindow.close();
  else{try{window.open('','une-second-screen')?.close();}catch{/* blocked */}}

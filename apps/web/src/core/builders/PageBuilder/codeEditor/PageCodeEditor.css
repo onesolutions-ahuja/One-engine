@@ -51,3 +51,5 @@ body.code-editor-open .canvas-data-overflow-trigger{display:none!important}
 .code-editor-mentions button{display:flex;width:100%;align-items:baseline;gap:8px;padding:3px 10px;border:0;background:none;text-align:left;cursor:pointer;font:inherit}
 .code-editor-mentions button.is-active,.code-editor-mentions button:hover{background:#eef5ff}
 .code-editor-mentions small{color:#64748b;font-family:system-ui,sans-serif}
+
+.code-editor-note .code-editor-error{color:var(--danger-color,#c62828);font-weight:600;margin-right:6px}

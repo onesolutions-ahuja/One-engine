@@ -57,7 +57,7 @@ export function normalizeFlowCalls(node:Expression):Expression {
 
 export const actionFunctionNames:readonly string[]=[...actionFormulaFunctions].filter(name=>name!=='AS');
 export const isActionPlan=(source:string):boolean=>{
- if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|STATE|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|SIGNIN|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS|LET|WHILE|EXITLOOP|EXITSUB)\s*\(/i.test(source))return true;
+ if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|STATE|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|PAGEVALUE|RUNONPAGE|SIGNIN|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS|LET|WHILE|EXITLOOP|EXITSUB)\s*\(/i.test(source))return true;
  if(!/^\s*=?\s*IF\s*\(/i.test(source))return false;
  try{
   const root=new Parser(tokenize(source,PAGE_FORMULA_LIMITS),PAGE_FORMULA_LIMITS.tokens).parse();
@@ -120,6 +120,15 @@ export function compileActionPlan(source:string):ActionStep[] {
   if(node.name==='PAIRDISPLAY'){
   if(args.length!==1)throw Error('PAIRDISPLAY needs the page the screen shows');
   steps.push({name:node.name,object:nameOf(args[0],'PAIRDISPLAY page'),fields:new Map(),guards});
+  return;
+ }
+ if(node.name==='PAGEVALUE'||node.name==='RUNONPAGE'){
+  // PAGEVALUE(Page, Component, Property, Value) / RUNONPAGE(Page, Sub): another page, on the screens showing it.
+  const value=node.name==='PAGEVALUE';
+  if(args.length!==(value?4:2))throw Error(value?'PAGEVALUE needs the page, component, property and value':'RUNONPAGE needs the page and the Sub');
+  const names=args.slice(0,value?3:2).map((arg,index)=>nameOf(arg,node.name+' '+['page','component','property'][index]));
+  if(value)validateFormulaFunctions(args[3],'ribbon_binding');
+  steps.push({name:node.name,object:names.join('.'),values:value?[args[3]]:[],fields:new Map(),guards});
   return;
  }
  if(node.name==='PAIRGUEST'){

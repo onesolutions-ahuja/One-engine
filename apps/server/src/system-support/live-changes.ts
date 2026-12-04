@@ -74,7 +74,9 @@ BEGIN
  END LOOP;
 END $rbac$;
 DROP TRIGGER IF EXISTS md_live_screen_device ON md_screen_devices;
-CREATE TRIGGER md_live_screen_device AFTER INSERT OR UPDATE OF session_key,page_tabs ON md_screen_devices
+ALTER TABLE md_screen_devices ADD COLUMN IF NOT EXISTS page_values jsonb;
+ALTER TABLE md_screen_devices ADD COLUMN IF NOT EXISTS page_runs jsonb;
+CREATE TRIGGER md_live_screen_device AFTER INSERT OR UPDATE OF session_key,page_tabs,page_values,page_runs ON md_screen_devices
  FOR EACH ROW EXECUTE FUNCTION md_live_screen_changes();
 `;
 

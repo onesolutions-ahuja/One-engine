@@ -36,6 +36,8 @@ function fail(message:string,status=400):never{throw new UserActionError(message
 export const TAKEOVER_CODE_NEEDED='is in use on another device. Type the code shown in the corner of its customer display';
 
 export type ScreenSession={accessToken:string;refreshToken:string;expiresIn:number};
+/** A value one page sets on another page's component (@Pages.Page.Component.Value = x). */
+export type PageValue=string|number|boolean|null;
 export type ScreenTarget={appId:string;pageApiName:string;deviceName:string;mirrorKey:string};
 export type PairedScreen={id:string;name:string;appId:string;pageApiName:string;pairedAt:string;lastSeenAt:string|null;online:boolean};
 type Actor={tenant_id:string;user_id:string};
@@ -220,11 +222,51 @@ export class ScreenPairingService{
  /** The sale the mirrored device is on now ('' = none reported), and the MultiPage tab each
   * page should show on its screens (SCREEN(page, MultiPage, n) run on that device), keyed
   * "page|multipage" (lower case). */
- async currentSession(actor:Actor,mirrorKey:unknown):Promise<{sessionId:string;tabs:Record<string,number>}>{
-  if(typeof mirrorKey!=='string'||!deviceKeyPattern.test(mirrorKey))return {sessionId:'',tabs:{}};
-  const {rows}=await this.db.query<{session_key:string|null;page_tabs:Record<string,number>|null}>(
-   'SELECT session_key,page_tabs FROM md_screen_devices WHERE tenant_id=$1 AND device_key=$2',[actor.tenant_id,mirrorKey]);
-  return {sessionId:rows[0]?.session_key??'',tabs:rows[0]?.page_tabs??{}};
+ async currentSession(actor:Actor,mirrorKey:unknown):Promise<{sessionId:string;tabs:Record<string,number>;
+  values:Record<string,PageValue>;runs:Record<string,number>}>{
+  if(typeof mirrorKey!=='string'||!deviceKeyPattern.test(mirrorKey))return {sessionId:'',tabs:{},values:{},runs:{}};
+  const {rows}=await this.db.query<{session_key:string|null;page_tabs:Record<string,number>|null;
+   page_values:Record<string,PageValue>|null;page_runs:Record<string,number>|null}>(
+   'SELECT session_key,page_tabs,page_values,page_runs FROM md_screen_devices WHERE tenant_id=$1 AND device_key=$2',[actor.tenant_id,mirrorKey]);
+  return {sessionId:rows[0]?.session_key??'',tabs:rows[0]?.page_tabs??{},values:rows[0]?.page_values??{},runs:rows[0]?.page_runs??{}};
+ }
+ /** @Pages.Page.Component.Value = x run on a device: the screens that follow it and show that page
+  * set it (key "page|component|property", lower case). Returns how many paired screens show that page. */
+ async showValue(actor:Actor,deviceKey:unknown,page:unknown,component:unknown,property:unknown,value:unknown):Promise<{screens:number}>{
+  if(typeof deviceKey!=='string'||!deviceKeyPattern.test(deviceKey))fail('This device has no valid device key');
+  if(typeof page!=='string'||!apiName.test(page))fail('Choose the page');
+  if(typeof component!=='string'||!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(component))fail('Choose the component');
+  if(typeof property!=='string'||!/^[A-Za-z]{1,40}$/.test(property))fail('Choose the property');
+  if(value!==null&&value!==undefined&&!['string','number','boolean'].includes(typeof value))fail('A value must be text, a number or TRUE/FALSE');
+  if(typeof value==='string'&&value.length>20_000)fail('This value is too long for another screen');
+  const key=[page,component,property].join('|').toLowerCase();
+  // One row per device: at most 200 values are kept (a new key past that starts the list again),
+  // so code in a loop cannot make it grow without end.
+  await this.db.query(`INSERT INTO md_screen_devices(tenant_id,device_key,page_values) VALUES($1,$2,jsonb_build_object($3::text,$4::jsonb))
+   ON CONFLICT(tenant_id,device_key) DO UPDATE SET page_values=CASE
+    WHEN (SELECT count(*) FROM jsonb_object_keys(COALESCE(md_screen_devices.page_values,'{}'::jsonb)))>=200
+     AND NOT COALESCE(md_screen_devices.page_values,'{}'::jsonb) ? $3::text THEN jsonb_build_object($3::text,$4::jsonb)
+    ELSE COALESCE(md_screen_devices.page_values,'{}'::jsonb)||jsonb_build_object($3::text,$4::jsonb) END`,
+  [actor.tenant_id,deviceKey,key,JSON.stringify(value??'')]);
+  return {screens:await this.screensShowing(actor,deviceKey,page)};
+ }
+ /** @Pages.Page.SubName run on a device: the screens that follow it and show that page run that
+  * Public Sub (key "page|sub", lower case; the number goes up by one each time). */
+ async runSub(actor:Actor,deviceKey:unknown,page:unknown,sub:unknown):Promise<{screens:number}>{
+  if(typeof deviceKey!=='string'||!deviceKeyPattern.test(deviceKey))fail('This device has no valid device key');
+  if(typeof page!=='string'||!apiName.test(page))fail('Choose the page');
+  if(typeof sub!=='string'||!/^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(sub))fail('Choose the Sub');
+  const key=(page+'|'+sub).toLowerCase();
+  await this.db.query(`INSERT INTO md_screen_devices(tenant_id,device_key,page_runs) VALUES($1,$2,jsonb_build_object($3::text,1))
+   ON CONFLICT(tenant_id,device_key) DO UPDATE SET page_runs=COALESCE(md_screen_devices.page_runs,'{}'::jsonb)
+    ||jsonb_build_object($3::text,COALESCE((md_screen_devices.page_runs->>$3::text)::int,0)%1000000+1)`,
+  [actor.tenant_id,deviceKey,key]);
+  return {screens:await this.screensShowing(actor,deviceKey,page)};
+ }
+ private async screensShowing(actor:Actor,deviceKey:string,page:string):Promise<number>{
+  const {rows}=await this.db.query<{count:string}>(`SELECT count(*) AS count FROM md_screen_pairings WHERE tenant_id=$1 AND mirror_key=$2
+   AND lower(page_api_name)=$3 AND revoked_at IS NULL AND approved_at IS NOT NULL`,[actor.tenant_id,deviceKey,page.toLowerCase()]);
+  return Number(rows[0]?.count??0);
  }
  /** SCREEN(page, MultiPage, n) on a device: the screens that follow it and show that page open tab n
   * of that MultiPage. Returns how many paired screens show that page (0: nobody follows it with that page). */
@@ -357,6 +399,8 @@ CREATE TABLE IF NOT EXISTS md_screen_devices (
 );
 ALTER TABLE md_screen_devices ADD COLUMN IF NOT EXISTS page_layers jsonb;
 ALTER TABLE md_screen_devices ADD COLUMN IF NOT EXISTS page_tabs jsonb;
+ALTER TABLE md_screen_devices ADD COLUMN IF NOT EXISTS page_values jsonb;
+ALTER TABLE md_screen_devices ADD COLUMN IF NOT EXISTS page_runs jsonb;
 CREATE INDEX IF NOT EXISTS md_screen_pairings_mirror ON md_screen_pairings(tenant_id,mirror_key) WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS md_screen_pairings_code ON md_screen_pairings(code) WHERE approved_at IS NULL AND revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS md_screen_pairings_device ON md_screen_pairings(tenant_id,device_record_id) WHERE revoked_at IS NULL;

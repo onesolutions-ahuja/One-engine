@@ -57,7 +57,7 @@ export function normalizeFlowCalls(node:Expression):Expression {
 
 export const actionFunctionNames:readonly string[]=[...actionFormulaFunctions].filter(name=>name!=='AS');
 export const isActionPlan=(source:string):boolean=>{
- if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|STATE|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|SIGNIN|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS)\s*\(/i.test(source))return true;
+ if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|STATE|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|SIGNIN|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS|LET|WHILE|EXITLOOP|EXITSUB)\s*\(/i.test(source))return true;
  if(!/^\s*=?\s*IF\s*\(/i.test(source))return false;
  try{
   const root=new Parser(tokenize(source,PAGE_FORMULA_LIMITS),PAGE_FORMULA_LIMITS.tokens).parse();
@@ -211,7 +211,6 @@ export function compileActionPlan(source:string):ActionStep[] {
   }
   if(node.name==='FOREACH'){
    // FOREACH(Object, Field, Value..., AS(item), Action) or FOREACH(TABLE(...), AS(item), Action)
-   if(loop)throw Error('FOREACH cannot be nested');
    const body=args.pop();
    if(!body)throw Error('FOREACH requires an action');
    const alias=takeAlias(args.pop(),'FOREACH requires AS(item) before the action');
@@ -231,9 +230,35 @@ export function compileActionPlan(source:string):ActionStep[] {
    steps.push(step);
    return;
   }
+  if(node.name==='LET'){
+   // LET(name, value): a named value for the next steps; it may be given a new value later.
+   if(args.length!==2)throw Error('LET requires a name and a value');
+   const name=nameOf(args[0],'LET name');
+   if(reservedAliases.includes(name))throw Error('Reserved variable '+name);
+   validateFormulaFunctions(args[1],'ribbon_binding');
+   aliases.add(name);
+   steps.push({name:'LET',object:name,values:[args[1]],fields:new Map(),guards});
+   return;
+  }
+  if(node.name==='EXITLOOP'||node.name==='EXITSUB'){
+   // Exit For / Exit Do (inside a loop) and Exit Sub in code.
+   if(args.length)throw Error(node.name+' takes no inputs');
+   if(node.name==='EXITLOOP'&&!loop)throw Error('Exit For / Exit Do must be inside a loop');
+   steps.push({name:node.name,object:'',fields:new Map(),guards});
+   return;
+  }
+  if(node.name==='WHILE'){
+   // WHILE(Condition, Action): run the action while the condition is TRUE (at most 1000 rounds).
+   if(args.length!==2)throw Error('WHILE requires a condition and an action');
+   validateFormulaFunctions(args[0],'ribbon_binding');
+   const bodySteps:ActionStep[]=[];
+   add(bodySteps,args[1],[],true);
+   if(!bodySteps.length)throw Error('WHILE requires an action');
+   steps.push({name:'WHILE',object:'',values:[args[0]],fields:new Map(),guards,body:bodySteps});
+   return;
+  }
   if(node.name==='LOOP'){
    // LOOP(Times, AS(i), Action): run the action Times times; i.Index is 1, 2, 3...
-   if(loop)throw Error('LOOP cannot be nested inside FOREACH, LOOP or REPEAT');
    if(args.length!==3)throw Error('LOOP requires Times, AS(item) and an action');
    validateFormulaFunctions(args[0],'ribbon_binding');
    const alias=takeAlias(args[1],'LOOP requires AS(item) after Times');

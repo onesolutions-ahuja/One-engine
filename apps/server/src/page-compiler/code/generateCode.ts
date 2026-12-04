@@ -791,7 +791,6 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    return ['await $.remove('+q(object)+', '+value(args[1])+');'];
   }
   case 'FOREACH':{
-   if(scope.loop)fail('FOREACH cannot be nested');
    const body=args.pop()!;
    const alias=takeAlias(args.pop(),scope,'FOREACH needs AS(item) before the step');
    const inner:ActionScope={...scope,loop:true};
@@ -812,9 +811,29 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    return ['for (const item of await $.list('+q(object)+', '+criteria+')) {',
     '  v['+q(alias)+'] = item;',...indent(stepCode(body,inner)),'}'];
   }
+  // LET(name, value): a named value (Dim x = … / x = … in code); later steps read it as x.
+  case 'LET':{
+   const variable=literalName(args[0],'variable name');
+   if(reserved.has(variable))fail('Reserved variable '+variable);
+   scope.aliasesMutable.add(variable);
+   scope.aliasObjects?.delete(variable);
+   scope.aliasSets?.delete(variable);
+   return ['v['+q(variable)+'] = '+value(args[1])+';'];
+  }
+  // WHILE(condition, step): Do While / Do Until in code; at most 1000 rounds, then it stops with an error.
+  case 'WHILE':{
+   const inner:ActionScope={...scope,loop:true};
+   const body=stepCode(args[1],inner);
+   return ['for (let rounds = 0; '+condition(args[0],scope)+'; rounds++) {',
+    '  if (rounds >= 1000) throw new Error("Do loop stopped after 1000 rounds");',...indent(body),'}'];
+  }
+  // EXITLOOP(): Exit For / Exit Do in code: leave the loop it is in. EXITSUB(): Exit Sub: stop here.
+  case 'EXITLOOP':
+   if(!scope.loop)return fail('Exit For / Exit Do must be inside a loop');
+   return ['break;'];
+  case 'EXITSUB':return ['return;'];
   // LOOP(times, AS(i), step): a plain for loop; i.Index is 1, 2, 3...
   case 'LOOP':{
-   if(scope.loop)return fail('LOOP cannot be nested inside FOREACH, LOOP or REPEAT');
    const alias=takeAlias(args[1],scope,'LOOP needs AS(item) after the number of times');
    scope.aliasObjects?.delete(alias);
    const inner:ActionScope={...scope,loop:true};
@@ -1021,7 +1040,7 @@ export function compileActionFormula(source:string,rowObject=''):CompiledActionC
  return compileActionNode(root,rowObject,source,assignment);
 }
 /** Names generated code itself uses: an AS(...) name like these stays in the v map. */
-const TAKEN=new Set(['$','F','O','v','row','rows','item','given','value','result','index','most','tries','Object','Math','Date','String','Number','JSON','Array','Promise','Boolean','Symbol','Error']);
+const TAKEN=new Set(['$','F','O','v','row','rows','item','given','value','result','index','most','tries','rounds','Object','Math','Date','String','Number','JSON','Array','Promise','Boolean','Symbol','Error']);
 /** AS(name) results as plain local variables (`let sc;` … `sc = await $.getRecord(…)`), as a
  * person writes them. An action that WAITs keeps them in the v map (the wait resumes it). */
 function localAliases(lines:string[],aliases:ReadonlySet<string>):string[]{
@@ -1046,6 +1065,7 @@ export function compileActionNode(root:Expression,rowObject='',source='',
  const collect=(node:Expression)=>{
   if(node.kind!=='call')return;
   if(node.name==='AS'&&node.args[0])aliases.add(literalName(node.args[0],'result variable'));
+  if(node.name==='LET'&&node.args[0])aliases.add(literalName(node.args[0],'variable name'));
   node.args.forEach(collect);
  };
  collect(root);

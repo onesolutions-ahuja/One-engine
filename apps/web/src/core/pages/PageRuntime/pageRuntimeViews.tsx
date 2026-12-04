@@ -924,6 +924,13 @@ function MetadataBoundPageComponent({
       window.removeEventListener('metadrive:page-flow-mutated',onMutated);};
   },[pageSessionKey,disableActions,properties.liveFlowRefreshEnabled,
     properties.liveFlowRefreshEvents,properties.liveFlowRefreshIntervalMs]);
+  // Page Load (Code Editor (Page) > Load): each time this page opens.
+  const pageLoaded = useRef(false);
+  useEffect(() => {
+    if (disableActions || !actionFlows.pageLoad || pageLoaded.current) return;
+    pageLoaded.current = true;
+    void onAction({ event: 'pageLoad', value: {} }).catch(() => { pageLoaded.current = false; });
+  }, [disableActions]);
   useEffect(() => {
     if (disableActions || !actionFlows.start || initializedSessions.current.has(sessionId)) return;
     initializedSessions.current.add(sessionId);

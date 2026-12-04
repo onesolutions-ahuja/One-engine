@@ -15,8 +15,13 @@ import type { useCanvasGestures } from './canvas/useCanvasGestures';
 import type { usePageComponentActions } from './usePageComponentActions';
 import type { usePageManagement } from './management/usePageManagement';
 import type { usePagePlacement } from './canvas/usePagePlacement';
+import { findRegisteredComponent } from '../../../components/Registry/componentRegistryLookup';
+import { appPagesOf } from './canvas/AppPageBar';
+import { pageAppsWithPopups } from '../pageAppMembership';
+import { loadScreenTargets } from '../screenTargets';
 
 const PagePropertyInspector = React.lazy(() => import('./inspector/PagePropertyInspector'));
+const PageCodeEditor = React.lazy(() => import('../codeEditor/PageCodeEditor'));
 
 interface PageDesignSurfaceProps {
   props: PageBuilderProps;
@@ -41,6 +46,11 @@ export default function PageDesignSurface({
   const ribbon = createPageRibbon(editorState, layoutActions, props, componentProperties, componentActions, management, palette);
   const { renderPageComponent } = canvasRenderer;
   const { designInPanel } = ribbon;
+  // The Code Editor's Page box lists this app's pages (App Builder), else only this page.
+  const codeEditorApp = ['App Page', 'Home Page', 'In-Screen Page'].includes(page.pageType)
+    ? props.apps.find(item => item.apiName === editorState.builderAppApiName)
+      ?? props.apps.find(item => item.navigationPageApiNames?.includes(page.apiName))
+    : undefined;
   return <>
         {externalPreviewTarget && createPortal(
           <div className="external-page-preview">
@@ -65,6 +75,27 @@ export default function PageDesignSurface({
         <div className={`page-builder-layout canvas-unified-builder reference-builder-layout ${page.layoutMode === 'free-canvas' ? 'modern-canvas-builder' : ''} ${activePanel === null ? 'unified-panel-collapsed' : ''} ${designInPanel ? 'has-design-dock' : ''}`}
           style={{ '--component-panel-width': `${componentPanelWidth}px` } as React.CSSProperties}>
         <PageCanvasStage ribbon={ribbon} editorState={editorState} placement={placement} props={props} components={components} canvasGestures={canvasGestures} canvasRenderer={canvasRenderer} componentProperties={componentProperties} componentActions={componentActions} onSwitchPage={layoutActions.selectSavedPage} onAddPage={management.addAppPage} onDeletePage={management.deletePagePermanently} onRestoreAppVersion={management.restoreAppVersionHere} />
+  {editorState.codeEditorTarget && <React.Suspense fallback={null}><PageCodeEditor
+    key={editorState.codeEditorTarget.componentId}
+    page={page} pages={props.pages} objects={props.objects} flows={props.flows}
+    pageChoices={codeEditorApp ? appPagesOf(codeEditorApp, props.pages) : [page]}
+    eventDefinitions={component => component.type.startsWith('Custom:')
+      ? findRegisteredComponent(props.libraryComponents, component.type.slice(7), 'page')?.eventDefinitions ?? [] : []}
+    start={editorState.codeEditorTarget}
+    loadScreenTargets={name => loadScreenTargets(props.request, name)}
+    screenApps={() => {
+      const pageApps = pageAppsWithPopups(props.apps, props.pages);
+      return { current: props.appModeId || pageApps.get(page.apiName)?.[0],
+        apps: props.apps.map(app => ({ apiName: app.apiName, label: app.label })), pageApps };
+    }}
+    homePageOf={app => props.apps.find(item => item.apiName === app)?.homePageApiName}
+    onSwitchPage={codeEditorApp ? layoutActions.selectSavedPage : undefined}
+    onSave={async components => {
+      const next = { ...page, components: components as typeof page.components };
+      editorState.applyPage(next);
+      return Boolean(await management.savePage(undefined, next));
+    }}
+    onClose={() => editorState.setCodeEditorTarget(null)} /></React.Suspense>}
   {editorState.ribbonPropertyHost && <React.Suspense fallback={null}><PagePropertyInspector editorState={editorState} props={props} placement={placement} components={components} componentProperties={componentProperties} ribbon={ribbon} componentActions={componentActions} /></React.Suspense>}
         </div>
         </>}

@@ -352,8 +352,8 @@ export function MetadataComponentProperties({ properties, objects, apps, pages, 
               onChange={(e) => setBinding({ ...binding, navigationTargetType: e.target.value,
                 navigationAppId: e.target.value === 'Record List' ? 'Records' : currentAppId,
                 navigationPageApiName: '' })}>
-              <option value="Record List">Record list</option>
-              <option value="App Home">App home</option>
+              {/* Record list and App home are retired: open pages with SCREEN(page) in the Code Editor. */}
+              {navigationTargetType!=='App Page'&&<option value={navigationTargetType} disabled>{navigationTargetType==='App Home'?'App home (old)':'Record list (old)'}</option>}
               <option value="App Page">App page</option>
             </select>
           </label>}

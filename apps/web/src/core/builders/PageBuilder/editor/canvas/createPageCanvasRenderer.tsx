@@ -87,7 +87,7 @@ export function createPageCanvasRenderer(
     componentMenuId, componentClipboard, applyPage, fields, previewFieldValue, defaultRelatedLists,
     relatedListOptions, setOpenBuilderTabs, externalPreviewWindowRef, ribbonCatalog, canvasBinding,
     selectCanvasDataBinding, selectedRegion, setActivePanel, openAddBlocks, chooseCanvasDesignArea,
-    updateComponent, renamingTabId, setRenamingTabId, partEditId, setPartEditId, setOpenDesignSection,
+    updateComponent, renamingTabId, setRenamingTabId, partEditId, setPartEditId, setOpenDesignSection, setCodeEditorTarget,
   } = editorState;
   const {
     page, libraryComponents, apps, request, dashboards, reports, objects, flows, pages,
@@ -362,8 +362,10 @@ export function createPageCanvasRenderer(
         if(tabControl)return;
         if(canvasGroupKey(component)){setGroupEditId(component.id);setSelectionIds([component.id]);}
         setSelectedRegion(null);setSelectedId(component.id);selectRibbonTab('Component Design 2');
-        // Double-click = edit inside: its parts (label, icon, badge) can now be dragged.
+        // Double-click = edit inside: its parts (label, icon, badge) can now be dragged,
+        // and the Code Editor opens on this component (like VB).
         setPartEditId(component.id);
+        if(!canvasGroupKey(component))setCodeEditorTarget({componentId:component.id});
       }} : undefined}
       onContextMenu={!libraryPreview && !previewMode ? event => { event.preventDefault(); event.stopPropagation(); setSelectedRegion(null); setSelectedId(component.id); setComponentMenuId(component.id); } : undefined}
       onPointerDownCapture={!previewMode && !libraryPreview && selectedId === component.id && partEditId === component.id && !isCanvasLocked(component)

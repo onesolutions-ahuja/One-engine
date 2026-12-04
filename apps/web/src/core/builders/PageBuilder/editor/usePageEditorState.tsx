@@ -114,6 +114,8 @@ export function usePageEditorState(
   // Dragging a part (label, icon, badge) of a component only after double-click
   // ("edit inside"); a plain drag always moves the whole component.
   const [partEditId,setPartEditId]=useState('');
+  // Code Editor (VB style): opened by double-clicking a component, on that component's first event.
+  const [codeEditorTarget,setCodeEditorTarget]=useState<{componentId:string;event?:string}|null>(null);
   useEffect(()=>{if(partEditId&&partEditId!==selectedId)setPartEditId('');},[selectedId,partEditId]);
   const [previewRecords,setPreviewRecords]=useState<RecordData[]>([]);
   const [previewRecordId,setPreviewRecordId]=useState('');
@@ -553,5 +555,6 @@ export function usePageEditorState(
     setSavedFeedback, fields, pageLayouts, selected, applyPage, updateComponent, openComponentInspector,
     openAddBlocks,
     renamingTabId, setRenamingTabId, partEditId, setPartEditId, setOpenDesignSection,
+    codeEditorTarget, setCodeEditorTarget,
   };
 }

@@ -198,3 +198,4 @@
 .office-builder-ribbon .page-action-compact-sections>.page-action-compact-extra{
   width:290px;min-width:290px
 }
+.pa-heading .pa-open-code{margin-left:auto;padding:1px 8px;border:1px solid #bcd3ee;border-radius:4px;background:#eef5ff;color:#1d5fa8;font-size:11px;cursor:pointer}

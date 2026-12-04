@@ -20,7 +20,7 @@ const DECLARATIONS='declarations';
  * Nothing is saved until Save. Save writes every event changed here on this page.
  */
 export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eventDefinitions,start,
- selectedComponentId,onSelectComponent,loadScreenTargets,screenApps,homePageOf,onSwitchPage,onSave,onClose}:{
+ onSelectComponent,loadScreenTargets,screenApps,homePageOf,onSwitchPage,onSave,onClose}:{
  page:EditorPage;
  /** Every page (page picker, SCREEN checks). */
  pages:readonly {apiName:string;label:string;pageType:string;status:string}[];
@@ -30,8 +30,6 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  flows:readonly CodeFlow[];
  eventDefinitions:EventDefinitions;
  start:{componentId:string;event?:string};
- /** The component picked in Page structure (left): the editor shows its code. */
- selectedComponentId?:string;
  /** A component picked in the Component box is also picked in Page structure. */
  onSelectComponent?:(id:string)=>void;
  loadScreenTargets?:(page:string)=>Promise<readonly ScreenTarget[]>;
@@ -57,8 +55,7 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   return list;
  },[page,eventDefinitions,names,host]);
  const [componentId,setComponentId]=useState(start.componentId);
- // Picking a component on the left (or double-clicking another one) shows its code here.
- useEffect(()=>{if(selectedComponentId&&page.components.some(item=>item.id===selectedComponentId)){setComponentId(selectedComponentId);setIssues(null);}},[selectedComponentId]); // eslint-disable-line react-hooks/exhaustive-deps
+ // Double-clicking another component (canvas or left) shows its code here.
  useEffect(()=>{setComponentId(start.componentId);if(start.event)setEvent(start.event);},[start]); // eslint-disable-line react-hooks/exhaustive-deps
  const current=choices.find(item=>item.id===componentId)??choices.find(item=>item.id!==PAGE_ID&&item.id!==GENERAL_ID)??choices[0];
  const [event,setEvent]=useState(start.event??'');
@@ -83,6 +80,9 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   const at=draftKey.indexOf('|');
   return drafts[draftKey]!==savedCodeOf(draftKey.slice(0,at),draftKey.slice(at+1));
  });
+ // The left panel asks before a single click leaves unsaved code.
+ useEffect(()=>{document.body.dataset.codeUnsaved=dirtyKeys.length?'1':'';},[dirtyKeys.length]);
+ useEffect(()=>()=>{delete document.body.dataset.codeUnsaved;},[]);
  // Another page: its own components (unsaved code here was confirmed away first).
  useEffect(()=>{setDrafts({});setIssues(null);setNote('');},[page.apiName]);
  useEffect(()=>{if(!choices.some(item=>item.id===componentId)&&current)setComponentId(current.id);},[choices,componentId,current]);

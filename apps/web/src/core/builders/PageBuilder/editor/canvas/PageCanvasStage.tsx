@@ -149,7 +149,14 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
             {leftPanel==='pages'&&<PageStructurePanel app={structureApp} pages={pages} page={page}
               components={page.components} libraryComponents={libraryComponents} renderIcon={ribbon.renderPaletteIcon}
               selectedId={selectedId} selectionIds={selectionIds} openTabs={openBuilderTabs}
-              onPickPage={structureApp ? onSwitchPage : undefined}
+              onPickPage={structureApp && onSwitchPage ? apiName => {
+                // Single click on a page = design that page (the code editor closes).
+                if (editorState.codeEditorTarget) {
+                  if (document.body.dataset.codeUnsaved === '1' && !window.confirm('Code not saved. Leave without saving?')) return;
+                  editorState.setCodeEditorTarget(null);
+                }
+                onSwitchPage(apiName);
+              } : undefined}
               onRenamePage={structureApp ? (apiName, label) => {
                 // The page name lives on the page itself (like Page Properties), not in the layout draft:
                 // saved now, as the old page bar did. Unsaved layout edits stay.
@@ -163,7 +170,14 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                 restoreAppPage(props.appModeId, apiName);
                 setRestoredTick(tick => tick + 1);
               }}
-              onSelect={(id, mode) => { ribbon.selectComponent(id, mode); showComponentPanel(); }}
+              onSelect={(id, mode) => {
+                // Single click = design: the code editor closes and the canvas shows (double click opens code).
+                if (editorState.codeEditorTarget) {
+                  if (document.body.dataset.codeUnsaved === '1' && !window.confirm('Code not saved. Leave without saving?')) return;
+                  editorState.setCodeEditorTarget(null);
+                }
+                ribbon.selectComponent(id, mode); showComponentPanel();
+              }}
               onRenameComponent={ribbon.renameComponent}
               onDeleteSelected={ribbon.removeSelected}
               deleteDisabled={!selected || ribbon.deleteBlockedByLock}

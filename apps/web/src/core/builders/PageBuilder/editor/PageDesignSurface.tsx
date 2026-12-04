@@ -57,7 +57,6 @@ export default function PageDesignSurface({
     eventDefinitions={component => component.type.startsWith('Custom:')
       ? findRegisteredComponent(props.libraryComponents, component.type.slice(7), 'page')?.eventDefinitions ?? [] : []}
     start={editorState.codeEditorTarget!}
-    selectedComponentId={editorState.selectedId}
     onSelectComponent={id => { editorState.setSelectedId(id); editorState.setSelectionIds([id]); }}
     loadScreenTargets={name => loadScreenTargets(props.request, name)}
     screenApps={() => {

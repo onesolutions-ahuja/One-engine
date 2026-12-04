@@ -1,3 +1,4 @@
+import { renamePageComponent } from '../../componentRename';
 import { componentInstanceNames } from '../../../../../../../server/src/system-support/page-component-names';
 import { multiPageNavigatorScope } from '../../multiPageBuilder';
 import { componentStateName } from '../../../../../../../server/src/expression-engine/FormulaComponentState';
@@ -353,7 +354,9 @@ export function createPageRibbon(
     const proposed=name.trim();
     const error=validateInstanceName(id,proposed);
     if(error){onNotify(error);return;}
-    updateComponent(id,{properties:{...component.properties,navigatorName:proposed}});
+    // The code and formulas that name it are renamed too (@ThisPage.Old -> @ThisPage.New).
+    const renamed=renamePageComponent(page.components,id,proposed);
+    applyPage({...page,components:renamed.map(item=>item.id===id?{...item,properties:{...item.properties,navigatorName:proposed}}:item)});
   };
   const ribbonComponentSelector = (!previewMode && <div className="office-builder-ribbon page-builder-global-selector" aria-label="Selected page component">
     <PageComponentNavigator components={page.components} libraryComponents={libraryComponents}
@@ -507,7 +510,7 @@ export function createPageRibbon(
                 if(!selected)return;
                 const error=validateInstanceName(selected.id,value);
                 if(error){onNotify(error);return;}
-                updateComponent(selected.id,{properties:{...selected.properties,navigatorName:value.trim()}});
+                applyPage({...page,components:renamePageComponent(page.components,selected.id,value.trim())});
               },
               visible:selected?.visible!==false,
               readOnly:!!selected&&(selectedCustomDefinition?.propertyDefinitions?.some(def=>def.propertyKey==='readonly')

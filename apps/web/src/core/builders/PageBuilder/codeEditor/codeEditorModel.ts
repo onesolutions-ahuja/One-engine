@@ -287,6 +287,8 @@ const FORMULA_OWNED:Record<string,(properties:Record<string,unknown>)=>boolean>=
 
 export type DebugIssue={line:number;message:string;/** Text on that line to mark (else the whole line). */mark?:string};
 
+/** Bare words for the action's event (generateCode reads them as $.event(…)). */
+const EVENT_WORDS=new Set(['recordid','value','index','label']);
 const ROOTS=new Set(['thispage','thistenant','pages','event','filter','navigate','state','shown','row','item']);
 const RECORD_STEPS:Record<string,{fieldsFrom:number;step:number}>={
  CREATERECORD:{fieldsFrom:1,step:2},UPDATERECORD:{fieldsFrom:2,step:2},GETRECORD:{fieldsFrom:1,step:2},
@@ -402,6 +404,8 @@ export function debugCode(code:string,context:{
    const [root,second]=mention.split('.');
    const key=root.toLowerCase();
    if(key==='pages'){add('Another page can be set (@Pages.Page.Component.Value = …), not read here','@Pages');continue;}
+   // The tapped row and its event, as the converter reads them: @recordId, @value, @index, @label, @record.Field.
+   if(!aliases.has(key)&&(EVENT_WORDS.has(key)||key==='record'&&Boolean(second)))continue;
    if(ROOTS.has(key)){
     // Only a component name is checked: Till, Device, Session and Input are the page's own values.
     let page:ReturnType<typeof parsePageReference>=null;
@@ -554,14 +558,16 @@ export function pageCodeText(page:CodePage,definitions:EventDefs=()=>[],options:
  */
 export function parsePageCode(text:string,page:CodePage,definitions:EventDefs=()=>[]):{
  events:Record<string,string>;general:string;issues:VbIssue[];
+ /** Lines outside every Sub (not comments): Save keeps them in (General) as comments. */
+ loose:Array<{line:number;text:string}>;
  /** Where each part is in the text (for Debug and for the Component / Event boxes). */
  places:Array<{key:string;start:number;end:number}>}{
  const byName=new Map(pageEvents(page,definitions).map(item=>[item.name.toLowerCase(),item]));
  const {blocks,loose,issues}=codeBlocks(text);
  const events:Record<string,string>={};const general:string[]=[];
  const places:Array<{key:string;start:number;end:number}>=[];
- for(const item of loose)if(item.text.trim()&&!/^\s*'/.test(item.text)&&!/^\s*Option\s+Explicit\s*$/i.test(item.text))
-  issues.push({line:item.line,message:'Put this line inside a Sub … End Sub'});
+ const outside=loose.filter(item=>item.text.trim()&&!/^\s*'/.test(item.text)&&!/^\s*Option\s+Explicit\s*$/i.test(item.text));
+ for(const item of outside)issues.push({line:item.line,message:'Put this line inside a Sub … End Sub'});
  // Comments above the first Sub stay with (General).
  const head=loose.filter(item=>item.line<(blocks[0]?.start??Infinity)&&/^\s*'/.test(item.text)).map(item=>item.text.trim());
  if(head.length)general.push(head.join('\n'));
@@ -582,7 +588,7 @@ export function parsePageCode(text:string,page:CodePage,definitions:EventDefs=()
   const key=item.componentId+'|'+item.event;
   if(!(key in events)&&savedEventCode(page,item.componentId,item.event).trim())events[key]='';
  }
- return {events,general:general.join('\n\n'),issues:issues.sort((a,b)=>a.line-b.line),places};
+ return {events,general:general.join('\n\n'),issues:issues.sort((a,b)=>a.line-b.line),places,loose:outside};
 }
 /** The closest of `names` to `wanted` (letters that differ), for "Did you mean …?". */
 function closest(wanted:string,names:readonly string[]):string|undefined{

@@ -639,7 +639,8 @@ export function vbCodeToFormula(code:string,options:{subs?:readonly VbSub[];
  * (If … End If, For Each … Next, Dim …), or as FORMULA(…) when it cannot be written as lines. */
 export function formulaToVbCode(formula:string):string{
  const text=stepText(formula);
- if(!text)return '';
+ // An empty action ("" or ACTIONS("")) shows as nothing.
+ if(!text||/^(?:""|ACTIONS\(\s*""\s*\))$/i.test(text))return '';
  const flow=/^FLOW\s*\(\s*([A-Za-z][A-Za-z0-9_]*)\s*\)$/i.exec(text);
  if(flow)return 'FLOW('+flow[1]+')';
  return formulaAsLines(text)??'FORMULA('+text+')';
@@ -647,7 +648,10 @@ export function formulaToVbCode(formula:string):string{
 /** Code saved as one FORMULA(…) line (old actions): shown as VB lines when they mean the same. */
 export function readableCode(code:string):string{
  const inside=formulaWrapper(code.trim());
- return inside!==null&&!code.trim().includes('\n')?formulaAsLines(stepText(inside))??code:code;
+ if(inside===null||code.trim().includes('\n'))return code;
+ const text=stepText(inside);
+ if(!text||text==='""')return '';
+ return formulaAsLines(text)??code;
 }
 const ACTION_STEP=/^(?:ACTIONS|IF|FOREACH|LOOP|WHILE|LET|GETRECORD|CREATERECORD|UPDATERECORD|DELETERECORD|SCREEN|FLOW|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PRINT|CREATEPDF|EMAIL|WHATSAPP|SMS|WAIT|EXITLOOP|EXITSUB|REPEAT|DEVICE|CALLOUT|CASHMOVE|LOCATION|GUESTLINK|PAIRDISPLAY|PAIRGUEST|SIGNIN|PAGEVALUE|RUNONPAGE|STATE)\s*\(/i;
 /** NAME(args) -> [NAME, args] when the whole text is that one call. */
@@ -658,6 +662,18 @@ function oneCall(text:string):[string,string[]]|null{
  scan(text,(char,index,depth)=>{if(char===')'&&depth===1){close=index;return true;}return undefined;});
  if(close!==text.length-1)return null;
  return [head[1].toUpperCase(),topParts(text.slice(head[0].length,close))];
+}
+/** Two action formulas run the same steps: equal text (spaces aside), or equal once every
+ * ACTIONS(…) inside is opened up (ACTIONS(SCREEN(x)) is SCREEN(x)). */
+function sameSteps(a:string,b:string):boolean{
+ const flat=(text:string):string=>{
+  const call=oneCall(text.trim());
+  if(!call)return text.replace(/\s+/g,'');
+  const [name,args]=call;
+  if(name==='ACTIONS')return args.map(flat).filter(part=>part!=='""').join('|');
+  return name+'('+args.map(flat).join(',')+')';
+ };
+ return a.replace(/\s+/g,'')===b.replace(/\s+/g,'')||flat(a)===flat(b);
 }
 /** A formula as VB lines; null when that is not certain to mean the same (checked by converting back). */
 function formulaAsLines(text:string):string|null{
@@ -726,7 +742,6 @@ function formulaAsLines(text:string):string|null{
  }catch{return null;}
  const code=lines.join('\n');
  // Only when it converts back to the same steps: otherwise FORMULA(…) keeps it exactly.
- const same=(a:string)=>a.replace(/\s+/g,'');
  const back=vbCodeToFormula(code);
- return !back.issues.length&&same(back.formula)===same(text)?code:null;
+ return !back.issues.length&&sameSteps(back.formula,text)?code:null;
 }

@@ -171,9 +171,12 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
               components={page.components} libraryComponents={libraryComponents} renderIcon={ribbon.renderPaletteIcon}
               selectedId={selectedId} selectionIds={selectionIds} openTabs={openBuilderTabs}
               onPickPage={structureApp && onSwitchPage ? apiName => {
-                // In Code, another page opens in Code too (its code window); in Design, its design.
-                if (editorState.codeEditorTarget) { openPageCode(apiName); return; }
-                onSwitchPage(apiName);
+                // Pages panel: one click = that page's DESIGN (Code closes). The Code panel opens code.
+                if (editorState.codeEditorTarget) {
+                  if (document.body.dataset.codeUnsaved === '1' && !window.confirm('Code not saved. Leave without saving?')) return;
+                  editorState.setCodeEditorTarget(null);
+                }
+                if (apiName !== page.apiName) onSwitchPage(apiName);
               } : undefined}
               onRenamePage={structureApp ? (apiName, label) => {
                 // The page name lives on the page itself (like Page Properties), not in the layout draft:

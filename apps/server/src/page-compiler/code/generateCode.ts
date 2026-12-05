@@ -294,6 +294,10 @@ function reference(path:string,scope:Scope):string{
  if(parts.length>=2&&parts.length<=(scope.rowObject?MAX_LOOKUP_HOPS+1:3))return '$.m('+scope.row+', '+q(scope.rowObject?scope.rowObject+'.'+path:path)+')';
  return fail('Invalid reference @'+path);
 }
+/** A set's total -> the `$.` call it makes (COUNTIFS -> $.count). The standalone coverage
+ * test reads this map, because the call name is built here and not written out in source. */
+export const AGGREGATE_METHODS:Readonly<Record<string,string>>=Object.freeze({
+ COUNTIFS:'count',SUMIFS:'sum',AVERAGEIFS:'average',MINIFS:'min',MAXIFS:'max'})
 function aggregateCall(node:Extract<Expression,{kind:'call'}>,scope:Scope):string{
  const args=node.args;
  const object=literalName(args[0],node.name+' Object');
@@ -304,7 +308,7 @@ function aggregateCall(node:Extract<Expression,{kind:'call'}>,scope:Scope):strin
  const criteria=criteriaCode(pairs,scope,node.name);
  scope.reads.add(object);
  noteSet(object,pairs,scope);
- const method=({COUNTIFS:'count',SUMIFS:'sum',AVERAGEIFS:'average',MINIFS:'min',MAXIFS:'max'} as Record<string,string>)[node.name];
+ const method=AGGREGATE_METHODS[node.name];
  const call=method?'$.'+method+'('+q(object)+', '+(hasValue?q(valueField)+', ':'')+criteria+')'
   :'$.agg('+q(node.name)+', '+q(object)+', '+q(valueField)+', '+criteria+')';
  return scope.async?'(await '+call+')':call;

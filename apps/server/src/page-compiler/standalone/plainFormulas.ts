@@ -198,8 +198,26 @@ const DATA_STEPS:Readonly<Record<string,string>>={
  PRINT:'printTemplate',PAIRDISPLAY:'pairDisplay',
  // PAIRGUEST(App, RecordId): the same pairing box, as the record's guest (a table's tablet).
  PAIRGUEST:'pairGuest'};
-/** Steps the server has no route for: reported, so nothing is silently dropped. */
-export const NO_ROUTE_STEPS:ReadonlySet<string>=new Set(['LOCKSCREEN','LOCATION']);
+/** Steps the server has no route for: reported, so nothing is silently dropped.
+ * LOCKSCREEN and LOCATION run in the browser (data.ts lockScreen / whereIAm), so every
+ * action step of the formula dictionary now has a plain conversion. */
+export const NO_ROUTE_STEPS:ReadonlySet<string>=new Set<string>();
+
+/* ---------- what this converter covers (coverage.ts and its test read these) ---------- */
+/** Formula name -> the plain helper of page.logic.ts (a pure function of the dictionary). */
+export const PLAIN_HELPER_CALLS:Readonly<Record<string,string>>=HELPER_CALLS;
+/** COUNTIFS / SUMIFS … -> the plain function that reads the rows the page holds. */
+export const PLAIN_AGGREGATES:Readonly<Record<string,string>>=AGGREGATES;
+/** Action step -> the plain function of data.ts that does it. */
+export const PLAIN_DATA_STEPS:Readonly<Record<string,string>>=DATA_STEPS;
+/** Formulas that become JavaScript itself (IF -> ?:, AND -> &&, …). */
+export const PLAIN_INLINE:ReadonlySet<string>=new Set(['IF','AND','OR','NOT','BLANKVALUE',
+ 'NULLVALUE','IFERROR']);
+/** Formulas with their own case in expression()/steps() instead of a plain helper. */
+export const PLAIN_SPECIAL:ReadonlySet<string>=new Set(['SUM','TENANT','CONNECTED','VERIFYPIN',
+ 'ACTIONS','STATE','GETRECORD','CREATERECORD','UPDATERECORD','DELETERECORD','FOREACH','LET','WHILE',
+ 'LOOP','REPEAT','EXITLOOP','EXITSUB','SCREEN','CLOSESCREEN','INFOSCREEN','CONFIRMSCREEN',
+ 'LOCKSCREEN','LOCATION','AS']);
 
 function helper(name:string,args:string[],scope:Scope):string{
  if(!HELPER_CALLS[name])fail(name+' has no plain conversion');
@@ -423,13 +441,14 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     ?takeAlias(args.pop(),scope,'AS needs one name'):'';
    const values=pairsOf(args,scope,node.name);
    scope.objects.add(object);
-   // A saved record the action reads afterwards (AS(x)) is saved now; any other write is kept
-   // and goes with the action's other writes in ONE transaction (queueCreate / queueUpdate).
-   if(alias)out.push(declare(scope)+alias+' = await '
-    +(node.name==='CREATERECORD'?'create('+q(object)+', '+values+');':'update('+q(object)+', '+id+', '+values+');'));
-   else out.push(node.name==='CREATERECORD'
-    ?'queueCreate('+q(object)+', '+values+');'
-    :'queueUpdate('+q(object)+', '+id+', '+values+');');
+   // EVERY write of an action is kept and saved with the rest in ONE transaction, so a
+   // CREATE and the lines that point at its new Id go together or not at all: a line's
+   // field gets {"$ref": n} (the Id write n creates), which the server replaces.
+   // AS(x) still reads the values the action wrote; x.Id is that {"$ref": n} marker.
+   const call=node.name==='CREATERECORD'
+    ?'queueCreate('+q(object)+', '+values+')'
+    :'queueUpdate('+q(object)+', '+id+', '+values+')';
+   out.push(alias?declare(scope)+alias+' = '+call+';':call+';');
    return;
   }
   case 'DELETERECORD':{
@@ -502,10 +521,33 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    out.push('break;');
    return;
   case 'EXITSUB':out.push('return;');return;
+     // STATE(name, value): the retired way of setting a component's value; the component
+     // keeps it (React state), exactly as @ThisPage.Name.Value = value does.
+    case 'STATE':{
+     const name=literal(args[0],'STATE component');
+     out.push('ctx.page.set('+q(name)+", 'Value', "+value(args[1])+');');
+     return;
+    }
+    // LOCKSCREEN(): the till covers this screen until its PIN is typed (data.ts lockScreen).
+    case 'LOCKSCREEN':out.push('lockScreen();');return;
+    // LOCATION(AS(x)): the device's position (data.ts whereIAm, the browser asks for it).
+    case 'LOCATION':{
+     const alias=takeAlias(args[0],scope,'LOCATION needs AS(x)');
+     out.push(declare(scope)+alias+' = await whereIAm();');
+     return;
+    }
   case 'SCREEN':{
    const page=literal(args[0],'SCREEN page');
    scope.navigates=true;
-   out.push('go('+q('/pages/'+page)+');');
+   // SCREEN(page, popup, recordId): the row the page is opened for travels in the address
+   // (/pages/<page>?recordId=…), where the page and its record sets read it. A mode word
+   // (popup, current, fullscreen…) and a MultiPage's tab come before it, so only a field of a
+   // record (sc.Id, line.Id) or a worked-out value counts as the row.
+   const MODES=new Set(['current','popup','fullscreen','newwindow','second']);
+   const record=args.slice(1).find(arg=>arg.kind==='reference'
+    ?arg.value.includes('.')&&!MODES.has(arg.value.toLowerCase()):arg.kind!=='literal');
+   out.push(record?'go('+q('/pages/'+page+'?recordId=')+'+encodeURIComponent(String('
+    +value(record)+')));':'go('+q('/pages/'+page)+');');
    return;
   }
   case 'CLOSESCREEN':out.push('go(-1);');return;

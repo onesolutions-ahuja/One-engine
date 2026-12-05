@@ -25,7 +25,10 @@ const NATIVE:Record<string,readonly string[]>={input:['type','value','placeholde
  'maxLength'],button:['type','disabled'],img:['src','alt','width','height'],a:['href','target','rel'],
  video:['src','controls','autoPlay','loop','muted'],form:['action','method'],label:['htmlFor']};
 
-const PLAIN:Record<string,DomTag>={
+/** Every component library (apps/web/src/component-libraries) and the element it becomes.
+ * The standalone coverage test reads this map: a library with no entry here has no plain
+ * version. */
+export const PLAIN_COMPONENTS:Record<string,DomTag>={
  container:{tag:'div'},button:{tag:'button',text:['caption','label','text']},
  // A Text keeps its words in label (Page Builder); older pages used textSource / text.
  text:{tag:'span',text:['label','textSource','text']},
@@ -47,7 +50,7 @@ export function baseType(type:string):string{
 
 export function domTag(type:string):DomTag{
  const base=baseType(type);
- return Object.prototype.hasOwnProperty.call(PLAIN,base)?PLAIN[base]:{tag:'div'};
+ return Object.prototype.hasOwnProperty.call(PLAIN_COMPONENTS,base)?PLAIN_COMPONENTS[base]:{tag:'div'};
 }
 
 /** Une property -> the attribute it is written as: src for an image, data-… for the rest. */

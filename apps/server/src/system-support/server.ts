@@ -1,3 +1,4 @@
+import {isRecordRef,saveRecordWrites,type RecordWrite} from './recordTransactionRefs.js';
 import {registerPageErrorRoutes} from './page-error-log.js';
 import {receiptSettings,receiptValue} from '../expression-engine/ReceiptSettings.js';
 import {loadCompanyValues,companyRecord} from './tenant-formula-values.js';
@@ -3262,6 +3263,9 @@ export function createSystemServer(db:SqlPersistence) {
     // A till action can write a whole sale (its header and every line): 500 writes at most,
     // which the 256 KB body limit keeps small enough for one transaction.
     if(!Array.isArray(raw)||!raw.length||raw.length>500)throw new Error('Invalid record transaction');
+    // A write may use the Id an earlier write of the same action created: {"$ref": 0} is the
+    // Id of write 0 (a sale's header, then each line's Cart field). It is replaced in this
+    // transaction (recordTransactionRefs.ts), so the header and its lines go together or not at all.
     const writes=raw.map(item=>{
       if(!item||typeof item!=='object'||Array.isArray(item))throw new Error('Invalid record transaction');
       const write=item as {op?:unknown;object?:unknown;id?:unknown;values?:unknown};
@@ -3270,32 +3274,29 @@ export function createSystemServer(db:SqlPersistence) {
       if(typeof write.object!=='string'||!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(write.object))
         throw new Error('Invalid record transaction');
       if(write.op==='update'||write.op==='remove')
-        if(typeof write.id!=='string'||!write.id||write.id.length>64)throw new Error('Invalid record reference');
+        if(!(typeof write.id==='string'&&write.id&&write.id.length<=64)&&!isRecordRef(write.id))
+          throw new Error('Invalid record reference');
       if(write.op==='create'||write.op==='update')
         if(!write.values||typeof write.values!=='object'||Array.isArray(write.values))
           throw new Error('Invalid record values');
       return {op:write.op as 'create'|'update'|'remove',object:write.object,
-        id:write.id as string|undefined,values:write.values as Record<string,unknown>|undefined};
-    });
+        id:write.id as string|RecordWrite['id'],values:write.values as Record<string,unknown>|undefined};
+    }) as RecordWrite[];
     if(JSON.stringify(writes).length>256000)throw new Error('Invalid record transaction');
-    const ids=await db.transaction(async client=>{
-      const saved:(string|null)[]=[];
-      for(const write of writes){
+    const ids=await db.transaction(async client=>
+      saveRecordWrites(writes,async write=>{
         if(write.op==='create')
           // The engine's own save joins this transaction (nested savepoint), as on its route.
-          saved.push(await records.create(actor.tenant_id,actor.user_id,write.object,write.values!));
-        else if(write.op==='update'){
+          return records.create(actor.tenant_id,actor.user_id,write.object,write.values!);
+        if(write.op==='update'){
           // Same call the PATCH route makes, on this transaction's connection.
           await records.update(actor.tenant_id,actor.user_id,write.object,write.id!,write.values!,
             undefined,client);
-          saved.push(write.id!);
-        }else{
-          await records.remove(actor.tenant_id,actor.user_id,write.object,write.id!,client);
-          saved.push(null);
+          return write.id!;
         }
-      }
-      return saved;
-    });
+        await records.remove(actor.tenant_id,actor.user_id,write.object,write.id!,client);
+        return null;
+      }));
     res.setHeader('Cache-Control','private, no-store');
     res.json({ok:true,ids});
   }));

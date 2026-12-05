@@ -423,14 +423,19 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     ?takeAlias(args.pop(),scope,'AS needs one name'):'';
    const values=pairsOf(args,scope,node.name);
    scope.objects.add(object);
-   out.push((alias?declare(scope)+alias+' = ':'')+'await '
+   // A saved record the action reads afterwards (AS(x)) is saved now; any other write is kept
+   // and goes with the action's other writes in ONE transaction (queueCreate / queueUpdate).
+   if(alias)out.push(declare(scope)+alias+' = await '
     +(node.name==='CREATERECORD'?'create('+q(object)+', '+values+');':'update('+q(object)+', '+id+', '+values+');'));
+   else out.push(node.name==='CREATERECORD'
+    ?'queueCreate('+q(object)+', '+values+');'
+    :'queueUpdate('+q(object)+', '+id+', '+values+');');
    return;
   }
   case 'DELETERECORD':{
    const object=literal(args[0],'DELETERECORD Object');
    scope.objects.add(object);
-   out.push('await remove('+q(object)+', '+value(args[1])+');');
+   out.push('queueRemove('+q(object)+', '+value(args[1])+');');
    return;
   }
   case 'FOREACH':{

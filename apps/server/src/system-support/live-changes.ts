@@ -21,8 +21,10 @@ BEGIN
  FOR item IN
   SELECT tenant_id,object_api,count(*) AS n,(array_agg(id ORDER BY id))[1:40] AS ids FROM changed_rows GROUP BY tenant_id,object_api
  LOOP
+  -- 'c': the window that made the save (set_config('une.client_id') in its transaction), so a
+  -- page can tell its own action's save from another screen's and not read it back.
   PERFORM pg_notify('md_live_changes',json_build_object('k','record','t',item.tenant_id,'o',item.object_api,
-   'n',item.n,'ids',item.ids,'op',lower(TG_OP))::text);
+   'n',item.n,'ids',item.ids,'op',lower(TG_OP),'c',NULLIF(current_setting('une.client_id',true),''))::text);
  END LOOP;
  RETURN NULL;
 END $fn$;
@@ -81,7 +83,7 @@ CREATE TRIGGER md_live_screen_device AFTER INSERT OR UPDATE OF session_key,page_
 `;
 
 type Actor={tenant_id:string;user_id:string};
-export type LiveMessage={k:'record';t:string;o:string;n:number;ids:string[];op:string}|{k:'screen';t:string;d:string}
+export type LiveMessage={k:'record';t:string;o:string;n:number;ids:string[];op:string;c?:string|null}|{k:'screen';t:string;d:string}
  |{k:'page';t:string;a:string|null;v:string;d:number|null;p:number|null}|{k:'rbac';t:string};
 /** `send` returns false (or throws) when the screen is gone: it is dropped at once. */
 type Send=(event:string,data:unknown)=>boolean|void;
@@ -228,7 +230,8 @@ export class LiveChangeHub{
     .then(ok=>{if(ok)this.deliver(subscriber,'page',page);}).catch(()=>undefined);
    return;
   }
-  const change={object:message.o,ids:message.ids??[],count:message.n,operation:message.op};
+  const change={object:message.o,ids:message.ids??[],count:message.n,operation:message.op,
+   ...(message.c?{client:message.c}:{})};
   // Rows go with the change when every saved row is named (not a bulk save) and it is not a delete.
   const withRows=Boolean(this.readRows)&&change.operation!=='delete'&&change.ids.length>0&&change.count<=change.ids.length;
   const byUser=new Map<string,Subscriber[]>();
@@ -236,7 +239,7 @@ export class LiveChangeHub{
   for(const [user,list] of byUser)void this.sendTo(message.t,user,list,change,withRows).catch(()=>undefined);
  }
  /** One read per user (not per screen): the user's own view of the saved rows. */
- private async sendTo(tenant:string,user:string,list:Subscriber[],change:{object:string;ids:string[];count:number;operation:string},withRows:boolean){
+ private async sendTo(tenant:string,user:string,list:Subscriber[],change:{object:string;ids:string[];count:number;operation:string;client?:string},withRows:boolean){
   if(!await this.canRead(tenant,list[0],change.object))return;
   let rows:Row[]|undefined;
   if(withRows){

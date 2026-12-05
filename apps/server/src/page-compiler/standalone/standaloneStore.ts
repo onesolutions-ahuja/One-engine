@@ -19,6 +19,7 @@ import {build as esbuild} from 'esbuild';
 import type {SqlPersistence} from '../../system-files/sql-persistence.js';
 import {appCodeExport} from '../../system-support/app-code-export.js';
 import {generateStandaloneApp} from './standaloneApp.js';
+import {serverModuleIssue,serverModuleJs} from './serverActions.js';
 import {pageCodeRoot} from '../source/pageCodeFolder.js';
 import {latestPageCodeVersion} from '../source/pageCodeVersionStore.js';
 import {recordPublishedPageCode} from '../source/publishedPageCode.js';
@@ -29,6 +30,41 @@ const KEEP=10;
 
 export type StandaloneBuild={appApi:string;version:number;hash:string;fileCount:number;
  issues:string[];builtAt:string};
+/** One page's server actions, as its page.server.ts declares them. */
+export type ServerModules=Record<string,string>;
+/** The page API name a page.server.ts declares (the key its actions are called by). */
+const declaredPage=/export const pageApi = "([A-Za-z0-9_.-]{1,120})"/;
+const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):Promise<ServerModules>=>{
+ const modules:ServerModules={};
+ for(const file of files){
+  if(!/^pages\/[^/]+\/page\.server\.ts$/.test(file.path))continue;
+  const declared=declaredPage.exec(file.content);
+  // Stored as plain JavaScript (the types stripped): the endpoint loads it as it is.
+  if(declared)modules[declared[1]!]=await serverModuleJs(file.content);
+ }
+ return modules;
+};
+/** The page.server.ts files of a build's folder (a developer's edits are read back). */
+async function folderServerModules(folder:string):Promise<ServerModules|undefined>{
+ const pages=join(folder,'pages');
+ const exists=await stat(pages).then(()=>true,()=>false);
+ if(!exists)return undefined;
+ const modules:ServerModules={};
+ for(const entry of await readdir(pages,{withFileTypes:true})){
+  if(!entry.isDirectory())continue;
+  const content=await readFile(join(pages,entry.name,'page.server.ts'),'utf8').catch(()=>'');
+  const declared=declaredPage.exec(content);
+  if(!declared)continue;
+  // Checked on save, as the page's own code is: no imports, and nothing of the browser.
+  const issue=serverModuleIssue(content);
+  if(issue){
+   console.error('page.server.ts of '+entry.name+' not used: '+issue);
+   return undefined;
+  }
+  modules[declared[1]!]=await serverModuleJs(content);
+ }
+ return modules;
+}
 
 /** The folder of one build. `<root>/<tenantId>/<APP>/standalone/v<N>`. */
 export function standaloneFolder(tenantId:string,appApi:string,version:number):string|null{
@@ -161,12 +197,14 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
  const bundled=await bundleApp(folder);
  const html=standaloneHtml(input.appApi);
  const hash=hashOf(bundled.js,bundled.css);
- await db.query(`INSERT INTO md_app_standalone(tenant_id,app_api,version,hash,js,css,html,issues,file_count)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(tenant_id,app_api,version) DO UPDATE SET
+ // Every page's data actions, for POST /api/apps/:app/actions (one call, one transaction each).
+ const server=await pageServerFiles(app.files);
+ await db.query(`INSERT INTO md_app_standalone(tenant_id,app_api,version,hash,js,css,html,issues,file_count,server)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(tenant_id,app_api,version) DO UPDATE SET
   hash=EXCLUDED.hash,js=EXCLUDED.js,css=EXCLUDED.css,html=EXCLUDED.html,
-  issues=EXCLUDED.issues,file_count=EXCLUDED.file_count,built_at=now()`,
+  issues=EXCLUDED.issues,file_count=EXCLUDED.file_count,server=EXCLUDED.server,built_at=now()`,
   [input.tenantId,input.appApi,version,hash,bundled.js,bundled.css,html,
-   JSON.stringify(issues),app.files.length]);
+   JSON.stringify(issues),app.files.length,JSON.stringify(server)]);
  await trimStandalone(db,input.tenantId,input.appApi);
  return {appApi:input.appApi,version,hash,fileCount:app.files.length,issues,builtAt:new Date().toISOString()};
 }
@@ -185,14 +223,17 @@ export async function trimStandalone(db:SqlPersistence,tenantId:string,appApi:st
 
 /** The newest build of the app, or null. */
 export async function latestStandalone(db:SqlPersistence,tenantId:string,appApi:string):
- Promise<{version:number;hash:string;js:string;css:string;html:string;issues:string[];builtAt:string}|null>{
+ Promise<{version:number;hash:string;js:string;css:string;html:string;issues:string[];builtAt:string;
+  server:ServerModules}|null>{
  const {rows}=await db.query<{version:number;hash:string;js:string;css:string;html:string;
-  issues:string[];built_at:Date}>(`SELECT version,hash,js,css,html,issues,built_at FROM md_app_standalone
-  WHERE tenant_id=$1 AND app_api=$2 ORDER BY version DESC LIMIT 1`,[tenantId,appApi]);
+  issues:string[];built_at:Date;server:unknown}>(`SELECT version,hash,js,css,html,issues,built_at,server
+  FROM md_app_standalone WHERE tenant_id=$1 AND app_api=$2 ORDER BY version DESC LIMIT 1`,
+  [tenantId,appApi]);
  const row=rows[0];
  if(!row)return null;
  return {version:Number(row.version),hash:String(row.hash),js:String(row.js),css:String(row.css),
   html:String(row.html),issues:Array.isArray(row.issues)?row.issues.map(String):[],
+  server:row.server&&typeof row.server==='object'?row.server as ServerModules:{},
   builtAt:new Date(row.built_at).toISOString()};
 }
 
@@ -230,9 +271,14 @@ export async function refreshStandaloneFromFolder(db:SqlPersistence,input:{tenan
  try{
   const bundled=await bundleApp(folder);
   const hash=hashOf(bundled.js,bundled.css);
-  await db.query(`UPDATE md_app_standalone SET js=$4,css=$5,hash=$6,built_at=now()
-   WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,
-   [input.tenantId,input.appApi,current.version,bundled.js,bundled.css,hash]);
+  // A page.server.ts edited in the build's folder is read back too (its actions run on it).
+  const server=await folderServerModules(folder);
+  await db.query(`UPDATE md_app_standalone SET js=$4,css=$5,hash=$6,built_at=now()`
+   +(server?' , server=$7':'')
+   +` WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,
+   server
+    ?[input.tenantId,input.appApi,current.version,bundled.js,bundled.css,hash,JSON.stringify(server)]
+    :[input.tenantId,input.appApi,current.version,bundled.js,bundled.css,hash]);
   return true;
  }catch(error){
   console.error('standalone rebuild from folder failed',input.appApi,error);

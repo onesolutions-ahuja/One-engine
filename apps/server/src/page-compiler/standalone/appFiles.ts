@@ -78,10 +78,16 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
 export type ReadSource = { object: string; criteria?: Where; parent?: { object: string; field: string } };
 /** The rows a page holds, by object. */
 export type Rows = Record<string, Row[]>;
+/**
+ * A total the page shows (SUMIFS/COUNTIFS in a display formula): the server adds it up in the
+ * page-open batch, so no whole table is loaded only to add it up.
+ */
+export type TotalSource = { kind: string; object: string; field: string; criteria?: Where };
 
 /** The server's largest list page, its most reads in one request, and its most filter values. */
 const PAGE = 100;
-const BATCH = 25;
+// One request for the whole page: 50 reads (every table a page shows, with its own criteria).
+const BATCH = 50;
 const IDS = 100;
 
 /** A filter as the server reads it: one field, one operator, one value (or a list of them). */
@@ -102,24 +108,29 @@ const queryOf = (filters: Filter[], limit = PAGE, cursor?: string) => {
 type ListPage = { records?: Row[]; total?: number; nextCursor?: string };
 type BatchAnswer = { ok?: boolean; data?: ListPage; error?: string };
 
-/** Several reads in ONE request (the server takes up to 25); answers keep the order asked. */
-async function readBatch(reads: Array<{ object: string; query: string }>): Promise<BatchAnswer[]> {
+/** Several reads and the page's totals in ONE request (the server takes up to 25 reads). */
+async function readBatch(reads: Array<{ object: string; query: string }>, totals: unknown[] = []):
+  Promise<{ answers: BatchAnswer[]; totals: unknown[] }> {
   const answers: BatchAnswer[] = [];
+  const values: unknown[] = [];
   for (let at = 0; at < reads.length; at += BATCH) {
-    const answer = (await send('POST', '/records-batch', { reads: reads.slice(at, at + BATCH) })) as
-      { answers?: BatchAnswer[] } | undefined;
+    const answer = (await send('POST', '/records-batch', { reads: reads.slice(at, at + BATCH),
+      ...(totals.length ? { totals } : {}) })) as
+      { answers?: BatchAnswer[]; totals?: unknown[] } | undefined;
     answers.push(...(Array.isArray(answer?.answers) ? answer.answers : []));
+    if (Array.isArray(answer?.totals)) values.push(...answer.totals);
   }
-  return answers;
+  return { answers, totals: values };
 }
 
 /**
- * Every row of every read: one request for the whole page (all its tables together). When a
- * table has more rows than one page of the server's list, the next pages of all the tables
- * that have more go in one request too, until each is whole - no row is left behind.
+ * Every row of every read: ONE request for the whole page - all its tables and the totals it
+ * shows together. Only the first page of each list is read (100 rows); scrolling to the end of
+ * the page reads the next page, so a table is never paged through when the page opens.
  */
-export async function loadRows(sources: ReadSource[]): Promise<Rows> {
+export async function loadRows(sources: ReadSource[], totals: TotalSource[] = []): Promise<Rows> {
   await flushWrites();
+  const wantedTotals = await totalRequests(totals);
   const rows: Rows = {};
   const ids: Record<string, Set<string>> = {};
   // The same row reaches the page through two sets (a cart's lines from the cart, and from a
@@ -135,35 +146,38 @@ export async function loadRows(sources: ReadSource[]): Promise<Rows> {
   };
   const asked = new Set<string>();
   const readAll = async (list: ReadSource[]) => {
-    const wanted: Array<{ source: ReadSource; criteria: Record<string, string>;
-      parent: { field: string; ids: string[] } | undefined; cursor?: string }> = [];
+    const wanted: Array<{ object: string; filters: string }> = [];
     for (const source of list) {
       asked.add(source.object);
       const criteria = await resolvedCriteria(source.criteria);
-      if (!source.parent) { wanted.push({ source, criteria, parent: undefined }); continue; }
+      if (!source.parent) { wanted.push({ object: source.object, filters: filtersFor(filtersOf(criteria)) }); continue; }
       // A child set holds the rows whose parent field is one of the parent's Ids.
       const parentIds = (rows[source.parent.object] ?? [])
         .map(row => row.Id === null || row.Id === undefined ? '' : String(row.Id)).filter(Boolean);
+      if (!parentIds.length) continue;
       for (let at = 0; at < parentIds.length; at += IDS)
-        wanted.push({ source, criteria, parent: { field: source.parent.field, ids: parentIds.slice(at, at + IDS) } });
+        wanted.push({ object: source.object, filters: filtersFor(filtersOf(criteria,
+          { field: source.parent.field, ids: parentIds.slice(at, at + IDS) })) });
     }
     if (!wanted.length) return;
-    let round = wanted;
-    for (let page = 0; round.length && page < 1000; page++) {
-      const answers = await readBatch(round.map(item => ({ object: item.source.object,
-        query: queryOf(filtersOf(item.criteria, item.parent), PAGE, item.cursor) })));
-      const next: typeof round = [];
-      round.forEach((item, at) => {
-        const answer = answers[at];
-        if (!answer || answer.ok === false) throw new Error(answer?.error || 'Unable to load ' + item.source.object);
-        const data = answer.data ?? {};
-        const found = Array.isArray(data.records) ? data.records : [];
-        merge(item.source.object, found);
-        if (data.nextCursor && found.length) next.push({ ...item, cursor: data.nextCursor });
-      });
-      round = next;
-    }
+    const answers = await readBatch(wanted.map(item => ({ object: item.object,
+      query: 'limit=' + String(PAGE) + (item.filters ? '&filters=' + item.filters : '') })), wantedTotals);
+    if (wantedTotals.length) setTotals(answers.totals);
+    wanted.forEach((item, at) => {
+      const answer = answers.answers[at];
+      if (!answer || answer.ok === false) throw new Error(answer?.error || 'Unable to load ' + item.object);
+      const data = answer.data ?? {};
+      const found = Array.isArray(data.records) ? data.records : [];
+      merge(item.object, found);
+      // The rest of this list comes when the page is scrolled to its end, one page at a time.
+      if (data.nextCursor && found.length) {
+        const rest = more.get(item.object) ?? [];
+        rest.push({ filters: item.filters, cursor: String(data.nextCursor) });
+        more.set(item.object, rest);
+      }
+    });
   };
+  more.clear();
   // The parents first: a child read needs the Ids its rows hang from.
   await readAll(sources.filter(source => !source.parent));
   for (const source of sources.filter(source => source.parent)) {
@@ -175,6 +189,44 @@ export async function loadRows(sources: ReadSource[]): Promise<Rows> {
     await readAll([source]);
   }
   return rows;
+}
+
+/** A list's next pages, by Object: what scrolling to the end of the page reads. */
+const more = new Map<string, Array<{ filters: string; cursor: string }>>();
+
+/** The totals of the page, each value it knows at open resolved (a literal, its till, its user). */
+async function totalRequests(totals: TotalSource[]): Promise<unknown[]> {
+  const out: unknown[] = [];
+  for (const total of totals)
+    out.push({ kind: total.kind, object: total.object, field: total.field,
+      criteria: Object.entries(await resolvedCriteria(total.criteria)) });
+  return out;
+}
+
+/** The Objects whose list has more rows than the page shows: scrolling reads the next page. */
+export function objectsWithMore(): string[] { return [...more.keys()]; }
+
+/** The next page of one Object's lists: its rows are added to the page, never replaced. */
+export async function loadMore(object: string): Promise<number> {
+  const next = more.get(object) ?? [];
+  if (!next.length) return 0;
+  more.delete(object);
+  const answers = await readBatch(next.map(item => ({ object,
+    query: 'limit=' + String(PAGE) + (item.filters ? '&filters=' + item.filters : '')
+      + '&cursor=' + encodeURIComponent(item.cursor) })));
+  const rows: Row[] = [];
+  const rest: Array<{ filters: string; cursor: string }> = [];
+  next.forEach((item, at) => {
+    const answer = answers.answers[at];
+    if (!answer || answer.ok === false) throw new Error(answer?.error || 'Unable to load ' + object);
+    const data = answer.data ?? {};
+    const found = Array.isArray(data.records) ? data.records : [];
+    rows.push(...found);
+    if (data.nextCursor && found.length) rest.push({ filters: item.filters, cursor: String(data.nextCursor) });
+  });
+  if (rest.length) more.set(object, rest);
+  if (rows.length) mergeRows({ [object]: rows });
+  return rows.length;
 }
 
 /** The filters of one read: its criteria, then the Ids its rows hang from. */
@@ -223,6 +275,154 @@ export async function sum(object: string, field: string, criteria: Where = {}): 
     { sum?: number | string | null; eligible?: boolean } | undefined;
   const total = Number(answer?.sum ?? 0);
   return Number.isFinite(total) ? total : 0;
+}
+
+/* ---------- the rows the page holds, and the rows an action changes ---------- */
+
+/** The rows every part of the page draws: one copy, so a save shows everywhere at once. */
+let held: Rows = {};
+const rowsListeners = new Set<(rows: Rows) => void>();
+
+export const rowsNow = (): Rows => held;
+
+/** Draw again when the rows change; the listener hears what is held right now. */
+export function onRows(listener: (rows: Rows) => void): () => void {
+  rowsListeners.add(listener);
+  listener(held);
+  return () => { rowsListeners.delete(listener); };
+}
+
+function setRows(next: Rows): void {
+  held = next;
+  for (const listener of rowsListeners) listener(held);
+}
+
+/** Rows just read: the Objects named in "only" are replaced, every other is added to. */
+export function mergeRows(loaded: Rows, only?: string[]): void {
+  const next: Rows = { ...held };
+  for (const [object, rows] of Object.entries(loaded)) {
+    if (only && only.indexOf(object) >= 0) { next[object] = rows; continue; }
+    const kept = next[object] ?? [];
+    const seen = new Set(kept.map(row => String(row.Id ?? '')));
+    next[object] = [...kept, ...rows.filter(row => !seen.has(String(row.Id ?? '')))];
+  }
+  setRows(next);
+}
+
+/** A record one action saved: what changed, and the row as it was saved. */
+export type Change = { objectApiName: string; operation: 'create' | 'update' | 'delete'; record: Row };
+
+/**
+ * An action's saved changes, put into the rows the page holds: inserted, replaced by Id or
+ * removed there - the page never reads its tables again after its own save.
+ */
+export function applyChanges(changes: Change[]): void {
+  if (!changes.length) return;
+  const next: Rows = { ...held };
+  for (const change of changes) {
+    const rows = next[change.objectApiName];
+    if (!rows) continue;                      // the page does not show that Object
+    const given = change.record?.Id;
+    const id = given === undefined || given === null ? '' : String(given);
+    if (change.operation === 'delete') {
+      next[change.objectApiName] = rows.filter(row => String(row.Id ?? '') !== id);
+      continue;
+    }
+    const at = rows.findIndex(row => String(row.Id ?? '') === id);
+    if (at >= 0) { const copy = rows.slice(); copy[at] = change.record; next[change.objectApiName] = copy; }
+    else if (change.operation === 'create') next[change.objectApiName] = [change.record, ...rows];
+  }
+  setRows(next);
+}
+
+/* ---------- the totals the server adds up for this page ---------- */
+
+let heldTotals: unknown[] = [];
+const totalsListeners = new Set<(totals: unknown[]) => void>();
+
+export const totalsNow = (): unknown[] => heldTotals;
+
+export function onTotals(listener: (totals: unknown[]) => void): () => void {
+  totalsListeners.add(listener);
+  listener(heldTotals);
+  return () => { totalsListeners.delete(listener); };
+}
+
+function setTotals(values: unknown[]): void {
+  heldTotals = values;
+  for (const listener of totalsListeners) listener(heldTotals);
+}
+
+/* ---------- one server action ---------- */
+
+/** A step a server action answers with: applied in order, exactly as the action ran it. */
+export type Effect = { go: string | number }
+  | { print: { template: string; value: unknown } }
+  | { set: { component: string; property: string; value: unknown } }
+  | { dialog: { kind: 'info'; message: string } }
+  | { lockscreen: true };
+
+/** What a data action reads from the page it was tapped on. */
+export type ActionContext = {
+  page: { values: Record<string, unknown>;
+    set: (component: string, property: string, value: unknown) => void };
+  event?: { value?: unknown; recordId?: string; index?: number; label?: string };
+  sessionId?: string;
+};
+
+let clientKey = '';
+
+/** This window, so the live stream can say which save was its own (no reload for it). */
+export function clientId(): string {
+  if (!clientKey) {
+    try {
+      clientKey = sessionStorage.getItem('une.client') ?? '';
+      if (!clientKey) { clientKey = randomId(); sessionStorage.setItem('une.client', clientKey); }
+    } catch { clientKey = randomId(); }
+  }
+  return clientKey;
+}
+
+/**
+ * Run ONE data action on the server: it reads and saves inside ONE transaction and answers with
+ * every record it changed (put into the rows, no reload) and the steps to apply, in order.
+ * A step that needs the person (a question) or the device (its position) is answered here and
+ * the action runs again from the start: nothing was saved, so nothing is done twice.
+ */
+export async function runAction(ctx: ActionContext, pageApi: string, action: string,
+  rowObject: string, go: (to: string | number) => void): Promise<void> {
+  const input = {
+    values: ctx.page.values,
+    recordId: ctx.event?.recordId ?? '',
+    rowObject,
+    event: { value: ctx.event?.value, index: ctx.event?.index, label: ctx.event?.label },
+    sessionId: ctx.sessionId ?? '',
+    deviceKey: savedTill(),
+  };
+  const answers: Record<string, boolean> = {};
+  const device: Record<string, unknown> = {};
+  for (let round = 0; round < 3; round++) {
+    const answer = (await send('POST', '/apps/' + encodeURIComponent(appName) + '/actions', {
+      page: pageApi, action, input: { ...input, answers, device }, clientId: clientId(),
+    })) as { ok?: boolean; error?: string; effects?: Effect[]; changes?: Change[];
+      needs?: { kind: string; message?: string } } | undefined;
+    if (!answer || answer.ok === false) {
+      const needs = answer?.needs;
+      if (needs?.kind === 'confirm') { answers.confirm = window.confirm(needs.message ?? 'Continue?'); continue; }
+      if (needs?.kind === 'location') { device.LOCATION = await whereIAm(); continue; }
+      throw new Error(answer?.error || 'The action failed');
+    }
+    applyChanges(answer.changes ?? []);
+    for (const effect of answer.effects ?? []) {
+      if ('go' in effect) { if (effect.go === -1) go(-1); else go(effect.go); }
+      else if ('print' in effect) await printTemplate(effect.print.template, effect.print.value);
+      else if ('set' in effect) ctx.page.set(effect.set.component, effect.set.property, effect.set.value);
+      else if ('dialog' in effect) window.alert(effect.dialog.message);
+      else if ('lockscreen' in effect) lockScreen();
+    }
+    return;
+  }
+  throw new Error('The action asked too many questions; nothing was saved');
 }
 
 /* ---------- the values a page's record sets filter on ---------- */
@@ -403,7 +603,8 @@ export function queueRemove(object: string, id: unknown): void {
 }
 
 /** A save the server reports: which Object changed, and how. */
-export type LiveChange = { object: string; ids: string[]; count: number; operation: string };
+/** A save somewhere: which Object, which rows, and the window that made it (when known). */
+export type LiveChange = { object: string; ids: string[]; count: number; operation: string; client?: string };
 export type LiveEvent = { kind: 'change'; change: LiveChange } | { kind: 'resync' };
 
 const listeners = new Set<(event: LiveEvent) => void>();

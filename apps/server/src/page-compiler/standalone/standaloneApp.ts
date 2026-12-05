@@ -14,6 +14,7 @@ import type {PageCode} from '../code/pageCode.js';
 import type {PageComponentLike} from '../source/generatePageSource.js';
 import {appFiles,type AppFile,type AppPage} from './appFiles.js';
 import {generateStandalonePage} from './pageFiles.js';
+import {pageServerSource} from './serverActions.js';
 
 export type StandalonePageInput={
  apiName:string;
@@ -102,8 +103,11 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const layouts=list.filter(page=>hasComponents(page.page));
   const title=labelOf((layouts[0]??list[0])!.page)||apiName;
   let navigates=false;
+  // The page's data actions, from every layout, become its ONE page.server.ts.
+  const serverEntries:Array<{key:string;code:string}>=[];
   for(const page of layouts){
    const generated=generate(apiName,page,layouts.length>1);
+   serverEntries.push(...generated.serverEntries);
    for(const issue of page.issues??[])issues.push(apiName+' ('+page.variant+'): '+issue);
    if(layouts.length>1){
     const base='pages/'+folder+'/'+slugOf(page.variant)+'/';
@@ -121,10 +125,16 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    const chosen=list.find(page=>page.variant==='Custom')??list[0]!;
    notes.push(apiName+': '+chosen.variant+' has no components; written as a full empty page');
    const generated=generate(apiName,chosen);
+   serverEntries.push(...generated.serverEntries);
    for(const issue of chosen.issues??[])issues.push(apiName+' ('+chosen.variant+'): '+issue);
    for(const file of generated.files)files.push({path:'pages/'+folder+'/'+file.path,content:file.content});
    for(const issue of generated.issues)issues.push(apiName+' ('+chosen.variant+'): '+issue);
    navigates=navigates||generated.navigates;
+  }
+  // The page's server module: one call per data action, one transaction (no imports at all).
+  if(serverEntries.length){
+   const source=pageServerSource({pageApi:apiName,entries:serverEntries});
+   if(source)files.push({path:'pages/'+folder+'/page.server.ts',content:source});
   }
   // A layout with no components is still read, so its formulas are checked too.
   for(const page of list){

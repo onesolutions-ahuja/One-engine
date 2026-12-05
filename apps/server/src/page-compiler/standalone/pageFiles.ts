@@ -19,14 +19,30 @@ import type {PageCode} from '../code/pageCode.js';
 import type {PageComponentLike} from '../source/generatePageSource.js';
 import {attributeFor,baseType,domTag,isBooleanAttribute,isTextProperty} from './tags.js';
 import {SHOWN_ROWS,withFieldTypes,type RecordSetNeed} from '../code/generateCode.js';
-import {compileActionFormula,compileDisplayFormula,withCurrencyFields} from './plainFormulas.js';
+import {compileActionFormula,compileDisplayFormula,compileDisplayFormulaWithTotals,
+ compileServerActionFormula,withCurrencyFields,type PlainTotal} from './plainFormulas.js';
+import {browserOnlyStep,pageServerEntries} from './serverActions.js';
 import {helperSource} from './helpers.js';
 
 export type StandalonePage={files:Array<{path:string;content:string}>;issues:string[];
- helpers:Set<string>;objects:Set<string>;navigates:boolean};
+ helpers:Set<string>;objects:Set<string>;navigates:boolean;
+ /** The page's data actions as page.server.ts entries (one server call each). */
+ serverEntries:Array<{key:string;code:string}>};
 
 type FormulaFunction={name:string;expr:string};
-type ActionFunction={name:string;lines:string[]};
+type ActionFunction={name:string;lines:string[];
+ /** "<Component>.<event>": the key the server action is called by. */
+ key:string;
+ /** The Object of the tapped row (the server reads that row again). */
+ rowObject:string;
+ /** It reads or writes records: it runs as ONE server action, in ONE transaction. */
+ server:boolean;
+ /** The statements compiled for the server (records through db, UI steps as effects). */
+ serverLines?:string[];
+ serverHelpers?:Set<string>};
+/** A displayed total the server answers in the page-open batch. */
+type TotalSource={kind:string;object:string;field:string;
+ criteria:Record<string,string|{ $value: string }>};
 type Cards={name:string;items:Array<{label:string;expr:string}>};
 
 /** data.ts: the plain functions a page's code may call. */
@@ -170,9 +186,27 @@ export function generateStandalonePage(input:{pageApi:string;variant:string;
  const pageClass=page.replace(/[^A-Za-z0-9_-]/g,'_');
  const name=safe(camel(page),'page');
  const classes=classNames(components);
- const helpers=new Set<string>(),objects=new Set<string>();
- const formulas:FormulaFunction[]=[],actions:ActionFunction[]=[],cards:Cards[]=[];
- let navigates=false;
+   const helpers=new Set<string>(),objects=new Set<string>();
+  const formulas:FormulaFunction[]=[],actions:ActionFunction[]=[],cards:Cards[]=[];
+  // The totals the server works out for this page (SUMIFS/COUNTIFS over a whole Object).
+  const totals:TotalSource[]=[];
+  const totalsOf=(total:PlainTotal):number|undefined=>{
+   const criteria:Record<string,string|ValueRef>={};
+   for(const [field,js] of total.criteria){
+    const value=criterionValue(js);
+    // A criterion only a tap or the row can answer: the page adds it up from its own rows.
+    if(value===null)return undefined;
+    criteria[field]=value;
+   }
+   const source:TotalSource={kind:total.kind,object:total.object,field:total.field,criteria};
+   const key=JSON.stringify(source);
+   const found=totals.findIndex(item=>JSON.stringify(item)===key);
+   if(found>=0)return found;
+   totals.push(source);
+   // At most 25 totals ride with the page's one read request (the server's own batch limit).
+   return totals.length<=25?totals.length-1:undefined;
+  };
+  let navigates=false;
  const byId=new Map<string,PageComponentLike>();
  for(const component of components)if(componentId(component)&&!byId.has(componentId(component)))
   byId.set(componentId(component),component);
@@ -191,8 +225,9 @@ export function generateStandalonePage(input:{pageApi:string;variant:string;
    const functionName=safe(classes.get(component)+'_'+property,'formula');
    if(formulas.some(item=>item.name===functionName))continue;
    try{
-    const code=withFieldTypes(input.objects,()=>withCurrencyFields(input.objects,()=>
-     compileDisplayFormula(value,object)));
+    const compiled=withFieldTypes(input.objects,()=>withCurrencyFields(input.objects,()=>
+     compileDisplayFormulaWithTotals(value,object,totalsOf)));
+    const code=compiled.code;
     formulas.push({name:functionName,expr:code.expr});
     addHelpers(code.helpers);
     addObject(object,objects);
@@ -220,15 +255,34 @@ export function generateStandalonePage(input:{pageApi:string;variant:string;
  }
  for(const entry of flows.values()){
   if(!flowText(entry.flow).trim())continue;
-  const functionName=safe(classes.get(entry.component)+'_'+entry.event,'action');
+  const className=classes.get(entry.component)??'';
+  const functionName=safe(className+'_'+entry.event,'action');
+  const source=flowText(entry.flow);
+  const rowObject=String(propsOf(entry.component).objectApiName??'');
   try{
-   const code=compileActionFormula(flowText(entry.flow),String(propsOf(entry.component).objectApiName??''));
+   const code=compileActionFormula(source,rowObject);
    for(const problem of code.issues)issues.push(functionName+': '+problem);
    if(!code.lines.length)continue;
-   actions.push({name:functionName,lines:code.lines});
+   // A data action runs on the SERVER as one action, in one transaction. An action with a
+   // platform or device step (a callout, a message, a sign-in) stays in the browser, where
+   // it already works; nothing is silently changed.
+   let server=false,serverLines:string[]|undefined,serverHelpers:Set<string>|undefined;
+   if(code.data&&!browserOnlyStep(source)){
+    const serverCode=compileServerActionFormula(source,rowObject);
+    if(!serverCode.issues.length&&serverCode.lines.length){
+     server=true;
+     serverLines=serverCode.lines;
+     serverHelpers=serverCode.helpers;
+    }
+   }
+   actions.push({name:functionName,lines:code.lines,key:className+'.'+entry.event,rowObject,server,
+    ...(server?{serverLines:serverLines!,serverHelpers:serverHelpers!}:{})});
    navigates=navigates||code.navigates;
    addHelpers(code.helpers);
-   for(const object of code.objects)objects.add(object);
+   // An Object only an action reads is NOT loaded with the page: the server action reads it.
+   // (A browser action that adds rows up needs them, so its Objects are still loaded.)
+   if(!server&&/\bctx\.rows\b/.test(code.lines.join('\n')))
+    for(const object of code.objects)objects.add(object);
   }catch(error){
    issues.push(functionName+': '+(error instanceof Error?error.message:String(error)));
   }
@@ -260,15 +314,20 @@ export function generateStandalonePage(input:{pageApi:string;variant:string;
  const tree=nest(components);
  const tsx=pageTsx({pageClass,name,classes,tree,formulas,actions,cards,input,issues,helpers,
   canvas:{width:Number(input.page?.canvasWidth)||1920,height:Number(input.page?.canvasHeight)||1080},
-  dataPath:input.dataPath});
+  dataPath:input.dataPath,totals:totals.length>0});
  // truth() decides whether an element with a visible-formula is drawn.
  helpers.add('truth');
- const logic=pageLogic({name,formulas,actions,cards,helpers,objects,pageCode:input.pageCode,
-  sources:sourcesOf(objects,input.pageCode?.recordSets),dataPath:input.dataPath});
+ const logic=pageLogic({name,pageApi:page,formulas,actions,cards,helpers,objects,
+  pageCode:input.pageCode,sources:sourcesOf(objects,input.pageCode?.recordSets),totals,
+  dataPath:input.dataPath});
  const css=generatePageCss({header:'/* '+HEADER.replace('// ','')+' */',pageClass,
   canvasWidth:input.page?.canvasWidth,canvasHeight:input.page?.canvasHeight,components},[]);
+ // The page's data actions, for the server: page.server.ts (plain TypeScript, no imports).
+ const serverEntries=pageServerEntries(actions.filter(action=>action.server)
+  .map(action=>({key:action.key,name:action.name,lines:action.serverLines??[],
+   helpers:action.serverHelpers??new Set<string>(),data:true})));
  return {files:[{path:'page.tsx',content:tsx},{path:'page.css',content:css},{path:'page.logic.ts',content:logic}],
-  issues,helpers,objects,navigates};
+  serverEntries,issues,helpers,objects,navigates};
 }
 
 /** Components in page order, each inside the container it sits in (never in a cycle). */
@@ -319,6 +378,8 @@ function pageTsx(input:{pageClass:string;name:string;classes:Map<PageComponentLi
  tree:{roots:PageComponentLike[];children:Map<string,PageComponentLike[]>};
  formulas:FormulaFunction[];actions:ActionFunction[];cards:Cards[];issues:string[];
  canvas:{width:number;height:number};dataPath?:string;
+ /** The page shows totals the server adds up: it reads them with its rows. */
+ totals:boolean;
  /** The helpers of page.logic.ts: a screen that draws options adds collectionItems. */
  helpers:Set<string>;
  input:{pageCode:PageCode}}):string{
@@ -733,7 +794,8 @@ function pageTsx(input:{pageClass:string;name:string;classes:Map<PageComponentLi
   'import { '+reactNames.join(', ')+" } from 'react';",
   "import { usePageFit } from '"+fitPath+"';",
   importedModule('{ '+(used.size?[...used].sort().join(', ')+', ':'')+'loadedObjects, usePageContext, usePageState,'
-   +' usePageRows, '+(usesSameValues?'sameValues, ':'')+'type Ctx, type Go, type PageState, type Row }',
+   +' usePageRows, '+(usesSameValues?'sameValues, ':'')+(input.totals?'loadedTotals, ':'')
+   +'type Ctx, type Go, type PageState, type Row }',
    './page.logic'),
   importedFile('./page.css'),
   '',
@@ -743,7 +805,7 @@ function pageTsx(input:{pageClass:string;name:string;classes:Map<PageComponentLi
   '',
   'export default function '+input.name.charAt(0).toUpperCase()+input.name.slice(1)+'Page() {',
   '  const page = usePageState();',
-  '  const rows = usePageRows(loadedObjects);',
+  '  const rows = usePageRows(loadedObjects'+(input.totals?', loadedTotals':'')+');',
   '  const navigate = useNavigate();',
   '  const go: Go = (to) => { if (typeof to === \'number\') navigate(to); else navigate(to); };',
   ...(starts.length?['  const ctx: Ctx = usePageContext(page, rows, '+q(input.pageClass)+');']:[]),
@@ -879,10 +941,14 @@ function cardGrid(indent:string,grid:{name:string;table:boolean},object=''):stri
 }
 
 /* ---------------- page.logic.ts ---------------- */
-function pageLogic(input:{name:string;formulas:FormulaFunction[];actions:ActionFunction[];
+function pageLogic(input:{name:string;
+ /** The page's API name: the key its server actions are called by (page.server.ts). */
+ pageApi:string;formulas:FormulaFunction[];actions:ActionFunction[];
  cards:Cards[];helpers:Set<string>;objects:Set<string>;pageCode:PageCode;
  /** What the page reads: each Object, with the criteria the server can apply. */
- sources:Source[];dataPath?:string}):string{
+ sources:Source[];
+ /** The totals the server answers with the page's rows (SUMIFS/COUNTIFS it shows). */
+ totals:TotalSource[];dataPath?:string}):string{
  const used=new Set<string>();
  const helperLines:string[]=[];
  const seen=new Set<string>();
@@ -894,23 +960,34 @@ function pageLogic(input:{name:string;formulas:FormulaFunction[];actions:ActionF
  used.add('list');
  used.add('sessionOf');
  used.add('pageSessionId');
+ // The rows the page holds (one copy for every part of it), the totals, and the next pages.
+ for(const name of ['rowsNow','mergeRows','onRows','totalsNow','onTotals','clientId',
+  'objectsWithMore','loadMore'])used.add(name);
  // The page state starts with the record the address names (SCREEN(page, popup, id)).
  used.add('pageRecordId');
  // One request for the page's rows, and one stream for what changes elsewhere.
  used.add('loadRows');
  used.add('subscribeLive');
- // Every action's writes are kept and sent together (one transaction).
- if(input.actions.length)used.add('actionWrites');
+ // A browser action's writes are kept and sent together (one transaction).
+ if(input.actions.some(action=>!action.server))used.add('actionWrites');
+ // A data action is ONE server call, in ONE transaction, whatever it reads and writes.
+ if(input.actions.some(action=>action.server))used.add('runAction');
    const formulaText=input.formulas.map(item=>'\n/** Display formula (the text a component shows). */\nexport function '+item.name
   +'(ctx: Ctx): ReactNode {\n  return ('+item.expr+') as unknown as ReactNode;\n}').join('\n');
- const actionText=input.actions.map(item=>'\n/** Action: the steps the Une page ran; its writes are saved together, or not at all. */\nexport async function '+item.name
-  +'(ctx: Ctx, go: Go): Promise<void> {\n  return actionWrites(async () => {\n'
-  +item.lines.map(line=>'    '+line).join('\n')+'\n  });\n}').join('\n');
+ const actionText=input.actions.map(item=>item.server
+  // One request to the server: it reads and saves inside ONE transaction and answers with
+  // the effects to apply, in order (a page, a print, a value, a message).
+  ?'\n/** Data action: ONE server call, ONE transaction, then its effects in order. */\nexport async function '+item.name
+   +'(ctx: Ctx, go: Go): Promise<void> {\n  return runAction(ctx, '+q(input.pageApi)+', '+q(item.key)
+   +', '+q(item.rowObject)+', go);\n}'
+  :'\n/** Action: the steps the Une page ran; its writes are saved together, or not at all. */\nexport async function '+item.name
+   +'(ctx: Ctx, go: Go): Promise<void> {\n  return actionWrites(async () => {\n'
+   +item.lines.map(line=>'    '+line).join('\n')+'\n  });\n}').join('\n');
  const cardText=input.cards.map(item=>'\n/** The Card Grid\'s cards: one per column, as plain values. */\nexport function '+item.name+'(ctx: Ctx): Array<{ label: string; value: ReactNode }> {\n  return [\n'
   +item.items.map(card=>'    { label: '+q(card.label)+', value: ('+card.expr+') as unknown as ReactNode },').join('\n')
   +'\n  ];\n}').join('\n');
  return [HEADER,'',
-      "import { "+[...used].sort().join(', ')+", type ReadSource, type Rows } from '"
+      "import { "+[...used].sort().join(', ')+", type ReadSource, type Rows, type TotalSource } from '"
       +(input.dataPath??'../../data')+"';"
   ,"import { useEffect, useMemo, useState } from 'react';",
   "import type { ReactNode } from 'react';",
@@ -926,6 +1003,8 @@ function pageLogic(input:{name:string;formulas:FormulaFunction[];actions:ActionF
   'export type Ctx = {',
   '  row?: Row;',
   '  rows: Record<string, Row[]>;',
+  '  /** The totals the server answered with the rows (SUMIFS/COUNTIFS this page shows). */',
+  '  totals: unknown[];',
   '  page: PageState;',
   '  company: Row;',
   '  user: Row;',
@@ -993,44 +1072,89 @@ function pageLogic(input:{name:string;formulas:FormulaFunction[];actions:ActionF
   '  return sources.filter(source => objects.indexOf(source.object) >= 0 || parents.has(source.object));',
   '}',
   '',
-  'export function usePageRows(sources: ReadSource[]): Rows {',
-  '  const [rows, setRows] = useState<Rows>({});',
-  '  // The same reads must not start the load again: they are compared as text.',
-  '  const key = JSON.stringify(sources);',
-  '  useEffect(() => {',
-  '    let live = true;',
-  '    const readAgain = async (objects?: string[]) => {',
-  '      const wanted = objects ? relatedSources(sources, objects) : sources;',
-  '      if (!wanted.length) return;',
-  '      const loaded = await loadRows(wanted);',
-  '      if (!live) return;',
-  '      setRows(current => ({ ...current, ...loaded }));',
-  '    };',
-  '    void readAgain().catch(() => undefined);',
-  '    const stop = subscribeLive(event => {',
-  '      if (!live) return;',
-  '      // The stream was down: anything may have been saved meanwhile.',
-  '      if (event.kind === \'resync\') { void readAgain().catch(() => undefined); return; }',
-  '      if (sources.some(source => source.object === event.change.object))',
-  '        void readAgain([event.change.object]).catch(() => undefined);',
-  '    });',
-  '    return () => { live = false; stop(); };',
-  '  }, [key]);',
-  '  return rows;',
+  `/**
+ * The rows of every object this page reads: ONE request for the whole page, its rows and the
+ * totals it shows together. Only the first page of each list is read (100 rows); scrolling to
+ * the end of the page reads the next page. A save elsewhere then reads again only the Object
+ * that changed, and every other table keeps the rows it already shows.
+ */
+export function usePageRows(sources: ReadSource[], totals: TotalSource[] = []): Rows {
+  const [rows, setRows] = useState<Rows>(() => rowsNow());
+  // The same reads must not start the load again: they are compared as text.
+  const key = JSON.stringify(sources) + JSON.stringify(totals);
+  useEffect(() => {
+    let live = true;
+    let waiting: string[] = [];
+    let timer: number | undefined;
+    const readNow = async (objects?: string[]) => {
+      const wanted = objects ? relatedSources(sources, objects) : sources;
+      if (!wanted.length) return;
+      const loaded = await loadRows(wanted, totals);
+      if (!live) return;
+      mergeRows(loaded);
+    };
+    // Other screens' saves arrive in bursts: 300 ms after the last one, ONE read for all of them.
+    const later = (objects: string[]) => {
+      waiting = [...new Set([...waiting, ...objects])];
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const wanted = waiting;
+        waiting = [];
+        timer = undefined;
+        void readNow(wanted).catch(() => undefined);
+      }, 300);
+    };
+    void readNow().catch(() => undefined);
+    const stopRows = onRows(next => { if (live) setRows(next); });
+    const stopLive = subscribeLive(event => {
+      if (!live) return;
+      // The stream was down: anything may have been saved meanwhile.
+      if (event.kind === 'resync') { void readNow().catch(() => undefined); return; }
+      // This browser's own action already put its changes in the rows: no reload for it.
+      if (event.change.client && event.change.client === clientId()) return;
+      if (sources.some(source => source.object === event.change.object)) later([event.change.object]);
+    });
+    // Scrolling near the end of the page reads the next page of every list that has one.
+    const onScroll = () => {
+      if (window.innerHeight + window.scrollY < document.documentElement.scrollHeight - 400) return;
+      for (const object of objectsWithMore()) void loadMore(object).catch(() => undefined);
+    };
+    document.addEventListener('scroll', onScroll, true);
+    return () => {
+      live = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      stopRows();
+      stopLive();
+      document.removeEventListener('scroll', onScroll, true);
+    };
+  }, [key]);
+  return rows;
+}`,
+  '',
+  '/** The totals the server answered with the page\'s rows (one request, no rows loaded). */',
+  'export function useTotals(): unknown[] {',
+  '  const [totals, setTotals] = useState<unknown[]>(() => totalsNow());',
+  '  useEffect(() => onTotals(setTotals), []);',
+  '  return totals;',
   '}',
   '',
-  '/** The page context: its state, its rows and who is signed in. */',
+  '/** The page context: its state, its rows, its totals and who is signed in. */',
   'export function usePageContext(page: PageState, rows: Record<string, Row[]>, pageKey = \'\'): Ctx {',
+  '  const totals = useTotals();',
   '  return useMemo(() => {',
   '    const session = sessionOf();',
-  '    return { row: undefined, rows, page, company: session.company, user: session.user,',
+  '    return { row: undefined, rows, totals, page, company: session.company, user: session.user,',
   '      tenantId: session.tenantId, sessionId: pageSessionId(pageKey), cartId: \'\',',
   '      permissions: session.permissions };',
-  '  }, [page, rows, pageKey]);',
+  '  }, [page, rows, pageKey, totals]);',
   '}',
   '',
   '/** The reads of this page: its Objects, with the criteria of its record sets. */',
   'export const loadedObjects: ReadSource[] = ['+input.sources.map(source=>q(source)).join(', ')+'];',
+  ...(input.totals.length?[
+   '',
+   '/** The totals this page shows: the server adds them up with its rows (one request). */',
+   'export const loadedTotals: TotalSource[] = ['+input.totals.map(total=>q(total)).join(', ')+'];']:[]),
   formulaText,
   actionText,
   cardText,

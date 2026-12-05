@@ -1,7 +1,8 @@
 import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import './core/workspace/WorkspaceTheme/design-system.css';
-import MarketingSite, { PrivacyPolicyPage, TermsAccessPage } from './core/public/MarketingSite/MarketingSite';
+import ComingSoon from './core/public/ComingSoon/ComingSoon';
+import { PrivacyPolicyPage, TermsAccessPage } from './core/public/Legal/LegalPages';
 import { UneBrandLogo } from './core/branding/UneBrandLogo';
 import './core/workspace/WorkspaceTheme/bootSplash.css';
 import { registerUniversalShell } from './core/workspace/Bootstrap/universalShell';
@@ -26,7 +27,7 @@ window.addEventListener('vite:preloadError', (event: Event) => {
 });
 
 // Keep the authenticated workspace, including its large builder code and CSS,
-// out of the initial public marketing bundle.
+// out of the initial public bundle.
 const MailWebmail = lazy(() => import('./core/mail/MailWebmail'));
 // /display: a paired screen (customer display...) with no sign-in until a till pairs it.
 const PairedScreenStart = lazy(() => import('./core/authentication/PairedScreen/PairedScreenStart'));
@@ -126,7 +127,7 @@ class WorkspaceFailureBoundary extends React.Component<
 }
 
 // GitHub Pages /login fallback sends users to /?__spa=%2Flogin. Restore the
-// same-origin SPA route before deciding between marketing and workspace.
+// same-origin SPA route before deciding between public pages and the workspace.
 if (window.location.pathname === '/' && new URLSearchParams(window.location.search).has('__spa')) {
   const route = new URLSearchParams(window.location.search).get('__spa');
   if (route && route.startsWith('/') && !route.startsWith('//') && !route.includes('\\')) {
@@ -144,9 +145,9 @@ const pathname = basePath && window.location.pathname.startsWith(basePath + '/')
   ? window.location.pathname.slice(basePath.length)
   : window.location.pathname;
 // Browser regression and local metadata workspaces open the authenticated app at /.
-// The public marketing homepage remains the production default.
+// The public "coming soon" homepage remains the production default.
 const workspaceDevelopmentRoot = import.meta.env.DEV && Boolean(import.meta.env.VITE_API_BASE_URL);
-const isMarketingHome = !workspaceDevelopmentRoot && (pathname === '/' || pathname === '/index.html' || (Boolean(basePath) && window.location.pathname === basePath));
+const isHomeRoute = !workspaceDevelopmentRoot && (pathname === '/' || pathname === '/index.html' || (Boolean(basePath) && window.location.pathname === basePath));
 const isPrivacyRoute = pathname === '/privacy' || pathname === '/privacy/' || pathname === '/privacy-policy' || pathname === '/privacy-policy/';
 const isDisplayRoute = pathname === '/display' || pathname === '/display/';
 const isGuestRoute = /^\/guest\/[^/]+\/?$/.test(pathname);
@@ -164,8 +165,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         ? <PrivacyPolicyPage />
         : isTermsRoute
         ? <TermsAccessPage />
-        : isMarketingHome
-        ? <MarketingSite />
+        : isHomeRoute
+        ? <ComingSoon />
         : <WorkspaceFailureBoundary><Suspense fallback={<WorkspaceLoadingFallback />}><Workspace /></Suspense></WorkspaceFailureBoundary>}
   </React.StrictMode>
 );

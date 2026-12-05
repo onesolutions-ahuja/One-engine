@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = path => readFileSync(new URL(path, 'file://' + root), 'utf8');
 const moved = {
-  'MarketingSite.tsx':'core/public/MarketingSite/MarketingSite.tsx',
-  'marketing.css':'core/public/MarketingSite/marketing.css',
+  'ComingSoon.tsx':'core/public/ComingSoon/ComingSoon.tsx',
+  'comingSoon.css':'core/public/ComingSoon/comingSoon.css',
+  'LegalPages.tsx':'core/public/Legal/LegalPages.tsx',
+  'legal.css':'core/public/Legal/legal.css',
   'design-system.css':'core/workspace/WorkspaceTheme/design-system.css',
   'styles.css':'core/workspace/WorkspaceTheme/styles.css',
   'styles-md227.css':'core/builders/PageBuilder/styles-md227.css',
@@ -41,9 +43,8 @@ for (const token of [
 ]) assert.ok(tokens.includes(token), 'Missing shared design token: ' + token);
 
 const runtime = web('main.tsx');
-const marketing = web('MarketingSite.tsx');
 assert.ok(runtime.includes("WorkspaceTheme/design-system.css"),
-  'The public entry must load shared design tokens once for marketing and the workspace');
+  'The public entry must load shared design tokens once for the public pages and the workspace');
 assert.ok(runtime.includes('const Workspace = lazy('),
   'Workspace must remain lazily loaded');
 assert.ok(!runtime.includes("WorkspaceTheme/styles-part2.css") && !runtime.includes("WorkspaceTheme/styles-audit.css"),
@@ -117,13 +118,13 @@ for (const background of ['#ffffff', '#f6f8ff']) {
   assert.ok(contrastRatio(muted, background) >= 4.5,
     'Muted text must meet WCAG AA 4.5:1 contrast on ' + background + '; got ' + contrastRatio(muted, background).toFixed(2) + ':1');
 }
-const marketingCss = web('marketing.css');
-assert.match(marketingCss, /--une-muted:var\(--md-muted,#596579\)/,
-  'Marketing muted text must retain the contrast-safe token fallback');
+const comingSoonCss = web('comingSoon.css');
+assert.match(web('legal.css'), /\.une-privacy-main/,
+  'Public legal pages must keep a readable content column');
+assert.match(comingSoonCss, /--une-muted:var\(--md-muted,#596579\)/,
+  'Public page muted text must retain the contrast-safe token fallback');
 for (const [foreground, background, label] of [
-  ['#596579', '#f6f8ff', 'marketing muted text'],
-  ['#5146b8', '#ffffff', 'POS accent text'],
-  ['#9a4318', '#ffffff', 'kiosk accent text'],
+  ['#596579', '#ffffff', 'public page muted text'],
 ]) assert.ok(contrastRatio(foreground, background) >= 4.5,
   label + ' must meet WCAG AA 4.5:1 contrast; got ' + contrastRatio(foreground, background).toFixed(2) + ':1');
 

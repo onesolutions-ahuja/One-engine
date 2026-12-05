@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 const require = createRequire(import.meta.url);
 const base = process.env.UI_SMOKE_URL || 'http://127.0.0.1:4173/';
 const targets = [
-  { name: 'marketing', url: base },
+  { name: 'home', url: base },
   { name: 'login', url: process.env.UI_SMOKE_AUTH_URL || new URL('/login', base).href },
   { name: 'component-fixture', url: new URL('/test/accessibility-fixture.html', base).href },
 ];
@@ -40,7 +40,7 @@ try {
     await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
     const scan = async state => {
       const results = await page.evaluate(async () => window.axe.run(
-        document.querySelector('.une-marketing') || document.body,
+        document.querySelector('.une-coming-soon') || document.body,
         { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } }
       ));
       const blocking = results.violations.filter(item => ['critical', 'serious'].includes(item.impact));
@@ -68,13 +68,6 @@ try {
       await search.press('Enter');
       assert.equal(await search.inputValue(), 'Alice', 'Enter selects the active search suggestion');
       assert.equal(await page.getByRole('listbox').count(), 0, 'Selecting a suggestion closes the listbox');
-    }
-    if (target.name === 'marketing') {
-      const tabs = page.locator('.une-showcase-tabs button');
-      for (let index = 0; index < await tabs.count(); index++) {
-        await tabs.nth(index).click();
-        await scan(' / showcase tab ' + (index + 1));
-      }
     }
   }
   assert.deepEqual(runtimeErrors, [], 'Frontend runtime errors during accessibility scan');

@@ -53,14 +53,6 @@
 .md-chatter nav button{min-height:var(--md-control-height);font-size:var(--md-fs-sm)}
 .md-chatter .md-chatter-compose button{min-height:var(--md-control-touch)}
 .md-chatter :is(.md-chatter-list,.md-chatter-thread-head){border-color:var(--md-border)}
-.une-marketing{
- --une-blue:var(--md-primary);--une-ink:var(--md-text);
- --une-muted:var(--md-muted);--une-border:var(--md-border);
- font-family:var(--md-font);line-height:var(--md-leading-body)
-}
-.une-marketing .une-header-inner{height:72px;gap:var(--md-space-6)}
-.une-marketing .une-site-nav{gap:var(--md-space-6)}
-.une-marketing .une-site-nav a{font-size:var(--md-fs-body)}
 @media(max-width:700px){
  .md-chatter{min-height:0;height:min(780px,calc(100dvh - 96px));}
  .md-chatter .md-chatter-list header,.md-chatter .md-chatter-thread-head{padding:var(--md-space-3)}

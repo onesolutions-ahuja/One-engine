@@ -1,0 +1,32 @@
+/* Public "coming soon" homepage: standalone, no marketing or workspace styles. */
+html,body,#root{min-width:0;min-height:100%;margin:0}
+body{background:#f7f9fc}
+.une-coming-soon{
+  --une-muted:var(--md-muted,#596579);--une-ink:var(--md-text,#192230);
+  box-sizing:border-box;min-height:100dvh;display:flex;align-items:center;justify-content:center;
+  padding:max(24px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom));
+  background:radial-gradient(ellipse at 50% 0%,#e8efff 0%,transparent 62%),#f7f9fc;
+  font-family:var(--md-font,Inter,ui-sans-serif,system-ui,sans-serif);
+  color:var(--une-ink);line-height:var(--md-leading-body,1.5);text-align:center
+}
+.une-coming-soon *{box-sizing:border-box}
+.une-coming-soon-card{
+  width:min(460px,100%);background:#fff;border:1px solid var(--md-border,#e0e5eb);
+  border-radius:24px;padding:clamp(32px,7vw,52px) clamp(22px,6vw,44px);
+  box-shadow:0 18px 50px rgb(15 23 42 / 8%);
+  display:flex;flex-direction:column;align-items:center
+}
+.une-coming-soon-logo{height:clamp(56px,14vw,76px)}
+.une-coming-soon-name{margin:18px 0 0;font-size:15px;font-weight:700;letter-spacing:.01em;color:#3b445a}
+.une-coming-soon h1{margin:6px 0 0;font-size:clamp(32px,8vw,44px);line-height:1.15;letter-spacing:-.03em;font-weight:700}
+.une-coming-soon-line{margin:14px 0 0;font-size:16px;color:var(--une-muted);max-width:34ch}
+.une-coming-soon-login{
+  margin-top:28px;display:inline-flex;align-items:center;justify-content:center;
+  min-height:var(--md-control-touch,44px);padding:12px 30px;border-radius:var(--md-radius-pill,999px);
+  background:var(--md-primary,#1d4ed8);color:#fff;font-size:15px;font-weight:700;
+  text-decoration:none;transition:background .15s ease
+}
+.une-coming-soon-login:hover{background:var(--md-primary-hover,#1e40af)}
+.une-coming-soon-login:focus-visible{outline:3px solid #316af6;outline-offset:3px}
+@media(max-width:420px){.une-coming-soon-card{border-radius:20px}}
+@media(prefers-reduced-motion:reduce){.une-coming-soon-login{transition:none}}

@@ -82,9 +82,12 @@ export default function PageBuilderActionRibbon({
  const isCartSelection=members.length>0&&members.every(member=>member==='smart_cart');
   const hasCustomButtons=members.length>0&&members.every(member=>
    member==='smart_cart'||member==='smart_card_grid'||member==='smart_numpad'||member==='smart_table');
+ // An event the component declares itself (a Card Grid's "When a card is selected") is supported
+ // too: before, a Smart component's own declared events showed "Not supported" and could not be opened.
+ const declared=(key:string)=>eventDefinitions.some(item=>item.apiName===key);
  const supports=(key:string)=>members.every(member=>member.startsWith('smart_')
-   ?supportsSmartActionEvent(member,key)
-   :eventDefinitions.some(item=>item.apiName===key));
+   ?supportsSmartActionEvent(member,key)||declared(key)
+   :declared(key));
  const otherEvents=[...new Set([
    ...eventDefinitions.map(item=>item.apiName),
    ...Object.keys(actions)

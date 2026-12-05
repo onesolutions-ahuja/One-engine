@@ -37,6 +37,9 @@ try{
   }
   const env={...process.env};
   delete env.NODE_TEST_CONTEXT;
+  // JSX in the web app's files is compiled as the app builds it (react-jsx). Without this, tsx found
+  // no tsconfig at the repo root and every test that draws a component failed with "React is not defined".
+  env.TSX_TSCONFIG_PATH??='apps/web/tsconfig.json';
   const run=spawnSync(process.execPath,
     ['--import','tsx','--test',...requested],{cwd:root,stdio:'inherit',env,timeout:720000});
   if(run.error)throw run.error;

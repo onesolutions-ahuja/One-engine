@@ -105,6 +105,7 @@ import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScrip
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 import {latestStandalone,rebuildStandalone,refreshStandaloneFromFolder} from '../page-compiler/standalone/standaloneStore.js';
+import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
 import {registerPlatformDeploymentRoutes} from './platform-deployment-routes.js';
 import {assertMetadataPackageEditable,MetadataPackageService} from './metadata-package-service.js';
@@ -1817,6 +1818,25 @@ export function createSystemServer(db:SqlPersistence) {
     if(!found)throw new Error('This app has no standalone build yet: publish it');
     res.redirect(303,'/api/apps/'+encodeURIComponent(appApi)+'/standalone/index.html');
   }));
+  // A page's data action: ONE request, run from this tenant's newest standalone build
+  // (page.server.js) in ONE transaction, with the user's own record rights. Every record it
+  // saved comes back with the steps to apply; any failure rolls everything back. A step only
+  // the person or the device can answer comes back as `needs`: nothing was saved, and the
+  // action runs again from the start with that answer.
+  app.post('/api/apps/:appId/actions',route(async(req,res)=>{
+    const actor=req.actor!;
+    const appApi=String(req.params.appId);
+    if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(appApi))throw new Error('Invalid app');
+    await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
+    const request=parseServerActionRequest(req.body);
+    const build=await latestStandalone(db,actor.tenant_id,appApi);
+    if(!build)throw new Error('This app has no standalone build yet: publish it');
+    const answer=await runServerAction({db,records,rbac},actor,
+      actor.tenant_id+':'+appApi+':'+String(build.version),build.server,request);
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Vary','Authorization, Cookie');
+    res.json(answer);
+  }));
   app.get('/api/metadata/relationships',route(async(req,res)=>{
     const actor=req.actor!;
     await rbac.require(actor.tenant_id,actor.user_id,'ObjectDefinition','read');
@@ -3239,8 +3259,10 @@ export function createSystemServer(db:SqlPersistence) {
   // Page open: all the page's list reads in ONE request (each read is the same as GET
   // /api/records/:objectApi, with the same checks); answers keep the order asked.
   app.post('/api/records-batch',route(async(req,res)=>{
-    const reads=(req.body as {reads?:unknown}|undefined)?.reads;
-    if(!Array.isArray(reads)||!reads.length||reads.length>25)throw new Error('Invalid record batch');
+    const body=(req.body??{}) as {reads?:unknown;totals?:unknown};
+    const reads=body.reads;
+    // Up to 50 reads: a page opens with all its tables (and their totals) in ONE request.
+    if(!Array.isArray(reads)||!reads.length||reads.length>50)throw new Error('Invalid record batch');
     const answers=await Promise.all(reads.map(async item=>{
       const read=item as {object?:unknown;query?:unknown};
       try{
@@ -3250,8 +3272,10 @@ export function createSystemServer(db:SqlPersistence) {
         return {ok:true,data:await listRecordsFor(req.actor!,read.object,query)};
       }catch(error){return {ok:false,error:error instanceof Error?error.message:'Unable to load records'};}
     }));
+    // The totals the page shows are added up in this SAME request: no table is read for them.
+    const totals=Array.isArray(body.totals)?await pageTotals(records,req.actor!,body.totals):[];
     res.setHeader('Cache-Control','private, no-store');
-    res.json({answers});
+    res.json({answers,...(totals.length?{totals}:{})});
   }));
   // One action's writes in ONE transaction: create, update and remove are saved together or
   // not at all. Every write goes through the same checks as its own route below

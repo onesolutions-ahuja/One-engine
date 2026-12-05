@@ -19,4 +19,7 @@ CREATE TABLE IF NOT EXISTS md_app_standalone(
 );
 CREATE INDEX IF NOT EXISTS md_app_standalone_recent
  ON md_app_standalone(tenant_id,app_api,built_at DESC);
+-- The page.server.ts of every page ({page: code}): its data actions run on the server, in one
+-- transaction each (no imports in that code: only db and input are given to it).
+ALTER TABLE md_app_standalone ADD COLUMN IF NOT EXISTS server jsonb NOT NULL DEFAULT '{}';
 `;

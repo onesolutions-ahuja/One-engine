@@ -41,9 +41,15 @@ export type PlainActionCode={
  objects:Set<string>;
  /** It opens or closes a page: the app routes it. */
  navigates:boolean;
+ /** It reads or writes records: on the server it is ONE action, in ONE transaction. */
+ data:boolean;
  /** Steps the app cannot do: they are reported, never left as code text. */
  issues:string[];
 };
+/** A displayed total the server works out (SUMIFS/COUNTIFS there is no row set for). */
+export type PlainTotal={kind:string;object:string;field:string;
+ /** Field -> the JavaScript of its value (resolved at open or sent as a marker). */
+ criteria:Array<[string,string]>};
 type Scope={
  /** Reading the row the component is drawn for (a list's row) or the tapped row. */
  usesRow:boolean;
@@ -55,11 +61,15 @@ type Scope={
  loops:number;
  /** Inside a loop that declares its results before it: a result is assigned, not declared. */
  noDeclare?:boolean;
- /** It opens or closes a page. */
- navigates:boolean;
+ /** Set once, and seen by every nested scope the action opens (an IF branch, a loop). */
+ flags:{navigates:boolean;data:boolean};
  helpers:Set<string>;
  objects:Set<string>;
  issues:string[];
+ /** The code runs on the server: records go through db, UI steps become effects. */
+ server:boolean;
+ /** Displayed totals the server can answer; returns their index, or undefined. */
+ totals?:(total:PlainTotal)=>number|undefined;
 };
 
 const q=(value:unknown)=>JSON.stringify(value);
@@ -77,8 +87,8 @@ export function parsePlainFormula(source:string):Expression{
  catch(error){return fail(error instanceof Error?error.message:'Invalid formula');}
 }
 
-const scopeOf=(rowObject:string,action:boolean):Scope=>({usesRow:false,rowObject,aliases:new Set(),
- action,loops:0,navigates:false,helpers:new Set(),objects:new Set(),issues:[]});
+const scopeOf=(rowObject:string,action:boolean,server=false):Scope=>({usesRow:false,rowObject,aliases:new Set(),
+ action,loops:0,flags:{navigates:false,data:false},helpers:new Set(),objects:new Set(),issues:[],server});
 
 /** The page value a reference names, as the generated app reads it. */
 function pageValue(page:PageReference,scope:Scope):string{
@@ -231,17 +241,37 @@ function aggregate(name:string,node:Extract<Expression,{kind:'call'}>,scope:Scop
  const valueField=hasValue?literalName(node.args[1],name+' value field',FIELD_PATH):'';
  const pairs=node.args.slice(hasValue?2:1);
  if(pairs.length%2)fail(name+' needs Field, value pairs');
- const criteria:string[]=[];
+ // A total over a whole Object is asked of the server, never added up from loaded rows.
+ const compiled:Array<[string,string]>=[],criteria:string[]=[];
  for(let index=0;index<pairs.length;index+=2){
   const field=literalName(pairs[index],name+' field',FIELD_PATH);
-  criteria.push(objectKey(field)+': '+expression(pairs[index+1]!,scope));
+  const value=expression(pairs[index+1]!,scope);
+  compiled.push([field,value]);
+  criteria.push(objectKey(field)+': '+value);
  }
  scope.objects.add(object);
+ scope.flags.data=true;
+ if(scope.server){
+  // db.count / db.sum / … : one statement on the database, inside the action's transaction.
+  const call=AGGREGATE_CALLS[name]!;
+  const where='{'+criteria.join(', ')+'}';
+  return 'await db.'+call+'('+q(object)+(call==='count'?'':', '+q(valueField))+', '+where+')';
+ }
+ // A displayed total that does not read the row it is drawn for: the server answers it in the
+ // page-open batch (page-open totals), so no whole table is loaded to add it up.
+ const rowInCriteria=compiled.some(([,value])=>/\bctx\.row\b/.test(value));
+ if(scope.totals&&!rowInCriteria){
+  const index=scope.totals({kind:name,object,field:valueField,criteria:compiled});
+  if(index!==undefined){scope.helpers.add('totalAt');return 'totalAt(ctx.totals, '+String(index)+')';}
+ }
  scope.helpers.add(AGGREGATES[name]);
  const rows='(ctx.rows['+q(object)+'] ?? [])';
  const value=hasValue?', '+q(valueField):'';
  return AGGREGATES[name]+'('+rows+value+', {'+criteria.join(', ')+'})';
 }
+/** COUNTIFS / SUMIFS … -> the database total a server action asks for. */
+const AGGREGATE_CALLS:Readonly<Record<string,string>>={COUNTIFS:'count',SUMIFS:'sum',
+ AVERAGEIFS:'average',MINIFS:'min',MAXIFS:'max'};
 
 export function expression(node:Expression,scope:Scope):string{
  switch(node.kind){
@@ -329,6 +359,9 @@ export function expression(node:Expression,scope:Scope):string{
     }
     case 'IFERROR':{
      if(node.args.length!==2)fail('IFERROR needs a value and a fallback');
+     // On the server a value may await a total: both sides are async functions there.
+     if(scope.server)return '(await tryOrAsync(async () => '+expression(node.args[0],scope)
+      +', async () => '+expression(node.args[1],scope)+'))';
      scope.helpers.add('tryOr');
      return 'tryOr(() => '+expression(node.args[0],scope)+', () => '+expression(node.args[1],scope)+')';
     }
@@ -431,7 +464,9 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    const object=literal(args.shift(),'GETRECORD Object');
    const alias=takeAlias(args.pop(),scope,'GETRECORD needs AS(variable) at the end');
    scope.objects.add(object);
-   out.push(declare(scope)+alias+' = await getRecord('+q(object)+', '+pairsOf(args,scope,'GETRECORD')+');');
+   scope.flags.data=true;
+   out.push(declare(scope)+alias+' = await '+(scope.server?'db.get(':'getRecord(')
+    +q(object)+', '+pairsOf(args,scope,'GETRECORD')+');');
    return;
   }
   case 'CREATERECORD':case 'UPDATERECORD':{
@@ -441,20 +476,25 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     ?takeAlias(args.pop(),scope,'AS needs one name'):'';
    const values=pairsOf(args,scope,node.name);
    scope.objects.add(object);
-   // EVERY write of an action is kept and saved with the rest in ONE transaction, so a
-   // CREATE and the lines that point at its new Id go together or not at all: a line's
-   // field gets {"$ref": n} (the Id write n creates), which the server replaces.
-   // AS(x) still reads the values the action wrote; x.Id is that {"$ref": n} marker.
-   const call=node.name==='CREATERECORD'
-    ?'queueCreate('+q(object)+', '+values+')'
-    :'queueUpdate('+q(object)+', '+id+', '+values+')';
+   scope.flags.data=true;
+   // EVERY write of an action is kept and saved with the rest in ONE transaction (in the
+   // browser), or saved by the server inside the action's own transaction (db.create).
+   const call=scope.server
+    ?(node.name==='CREATERECORD'
+      ?'await db.create('+q(object)+', '+values+')'
+      :'await db.update('+q(object)+', '+id+', '+values+')')
+    :(node.name==='CREATERECORD'
+      ?'queueCreate('+q(object)+', '+values+')'
+      :'queueUpdate('+q(object)+', '+id+', '+values+')');
    out.push(alias?declare(scope)+alias+' = '+call+';':call+';');
    return;
   }
   case 'DELETERECORD':{
    const object=literal(args[0],'DELETERECORD Object');
    scope.objects.add(object);
-   out.push('queueRemove('+q(object)+', '+value(args[1])+');');
+   scope.flags.data=true;
+   out.push(scope.server?'await db.remove('+q(object)+', '+value(args[1])+');'
+    :'queueRemove('+q(object)+', '+value(args[1])+');');
    return;
   }
   case 'FOREACH':{
@@ -470,9 +510,11 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    }
    const object=literal(args.shift(),'FOREACH Object');
    scope.objects.add(object);
+   scope.flags.data=true;
    const inner:string[]=[];
    steps(body,{...scope,aliases:new Set([...scope.aliases,alias])},inner);
-   out.push('for (const '+alias+' of await list('+q(object)+', '+pairsOf(args,scope,'FOREACH')+')) {',...indent(inner),'}');
+   out.push('for (const '+alias+' of await '+(scope.server?'db.list(':'list(')
+    +q(object)+', '+pairsOf(args,scope,'FOREACH')+')) {',...indent(inner),'}');
    return;
   }
   case 'LET':{
@@ -538,7 +580,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     }
   case 'SCREEN':{
    const page=literal(args[0],'SCREEN page');
-   scope.navigates=true;
+   scope.flags.navigates=true;
    // SCREEN(page, popup, recordId): the row the page is opened for travels in the address
    // (/pages/<page>?recordId=…), where the page and its record sets read it. A mode word
    // (popup, current, fullscreen…) and a MultiPage's tab come before it, so only a field of a
@@ -553,10 +595,13 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
   case 'CLOSESCREEN':out.push('go(-1);');return;
   case 'INFOSCREEN':{
    const message=value(args[0]);
-   if(blankStep(args[1])){out.push('window.alert(text('+message+'));');scope.helpers.add('text');return;}
+   // On the server the message is an effect the browser shows, in order with the rest.
+   const show=scope.server?'effects.push({dialog: {kind: \'info\', message: text('+message+')}});'
+    :'window.alert(text('+message+'));';
+   if(blankStep(args[1])){out.push(show);scope.helpers.add('text');return;}
    const inner:string[]=[];
    steps(args[1]!,scope,inner);
-   out.push('window.alert(text('+message+'));',...inner);
+   out.push(show,...inner);
    scope.helpers.add('text');
    return;
   }
@@ -565,7 +610,11 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    steps(args[1]!,scope,yes);
    steps(args[2]!,scope,no);
    scope.helpers.add('text');
-   out.push('if (window.confirm(text('+value(args[0])+'))) {',...indent(yes.length?yes:['// nothing to do']),
+   // A question needs the person: the server asks it, nothing is saved, then the action runs
+   // again from the start with the answer (one transaction either way).
+   const question=scope.server?'await ask(\'confirm\', text('+value(args[0])+'))'
+    :'window.confirm(text('+value(args[0])+'))';
+   out.push('if ('+question+') {',...indent(yes.length?yes:['// nothing to do']),
     '} else {',...indent(no.length?no:['// nothing to do']),'}');
    return;
   }
@@ -596,7 +645,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     // SIGNIN(user, pin, [page]): a page after it changes the route when the sign-in works.
     if(node.name==='SIGNIN'&&args.length>=2){
      out.push('await signIn('+args.slice(0,2).map(value).join(', ')+');');
-     if(args.length>2){scope.navigates=true;out.push('go('+q('/pages/'+literalName(args[2],'SIGNIN page'))+');');}
+     if(args.length>2){scope.flags.navigates=true;out.push('go('+q('/pages/'+literalName(args[2],'SIGNIN page'))+');');}
      return;
     }
     out.push((alias?declare(scope)+alias+' = ':'')+'await '+call+'('
@@ -671,6 +720,36 @@ export function compileActionFormula(source:string,rowObject:string):PlainAction
  const scope=scopeOf(rowObject,true);
  const out:string[]=[];
  steps(parsePlainFormula(source),scope,out);
- return {lines:out,helpers:scope.helpers,objects:scope.objects,navigates:scope.navigates,
-  issues:scope.issues};
+ return {lines:out,helpers:scope.helpers,objects:scope.objects,navigates:scope.flags.navigates,
+  data:scope.flags.data,issues:scope.issues};
+}
+
+/**
+ * The same action formula for the server (page.server.ts): records go through `db` inside the
+ * action's one transaction, and every UI step is an effect the browser applies in order.
+ */
+export function compileServerActionFormula(source:string,rowObject:string):PlainActionCode{
+ const scope=scopeOf(rowObject,true,true);
+ const out:string[]=[];
+ steps(parsePlainFormula(source),scope,out);
+ return {lines:out,helpers:scope.helpers,objects:scope.objects,navigates:scope.flags.navigates,
+  data:scope.flags.data,issues:scope.issues};
+}
+
+/** A display formula whose totals the server answers: `collect` allocates their index. */
+export function compileDisplayFormulaWithTotals(source:string,rowObject:string,
+ collect:(total:PlainTotal)=>number|undefined):{code:PlainCode;used:(total:PlainTotal)=>boolean}{
+ const used=new Set<PlainTotal>();
+ const scope=scopeOf(rowObject,false);
+ scope.totals=(total)=>{used.add(total);return collect(total);};
+ const parsed=parsePlainFormula(source);
+ const expr=expression(parsed,scope);
+ const parts=parsed.kind==='reference'?parsed.value.split('.'):[];
+ if(parts.length===2&&parts[0]===rowObject&&CURRENCY_FIELD?.(rowObject,parts[1]!)){
+  scope.helpers.add('money');
+  return {code:{expr:'money('+expr+')',helpers:scope.helpers,objects:scope.objects,usesRow:scope.usesRow},
+   used:total=>used.has(total)};
+ }
+ return {code:{expr,helpers:scope.helpers,objects:scope.objects,usesRow:scope.usesRow},
+  used:total=>used.has(total)};
 }

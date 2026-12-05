@@ -309,6 +309,9 @@ const HELPERS:Record<string,Helper>={
   "const maxRows = (rows: Row[], name: string, criteria: Record<string, unknown>): number => {\n"+
   "  const values = rows.filter((row) => match(row, criteria)).map((row) => number(field(row, name) ?? 0));\n"+
   "  return values.length ? Math.max(...values) : 0;\n};"},
+ totalAt:{source:
+  "const totalAt = (totals: unknown[], index: number): unknown =>\n"+
+  "  Array.isArray(totals) ? totals[index] : undefined;"},
  tryOr:{source:
   "const tryOr = <T,>(value: () => T, fallback: () => T): T => {\n"+
   "  try { return value(); } catch { return fallback(); }\n};"}

@@ -53,6 +53,8 @@ type Scope={
  /** An action: its steps may await. */
  action:boolean;
  loops:number;
+ /** Inside a loop that declares its results before it: a result is assigned, not declared. */
+ noDeclare?:boolean;
  /** It opens or closes a page. */
  navigates:boolean;
  helpers:Set<string>;
@@ -188,11 +190,16 @@ const DATA_STEPS:Readonly<Record<string,string>>={
  CREATEPDF:'createPdf',EMAIL:'sendEmail',WHATSAPP:'sendWhatsApp',SMS:'sendSms',CALLOUT:'callout',
  PAGEVALUE:'pageValue',RUNONPAGE:'runOnPage',DEVICE:'deviceCommand',FLOW:'runFlow',WAIT:'waitFor',
  SIGNIN:'signIn',
+ // GUESTLINK(App, RecordId, AS(x)): the server makes the record's guest link (x.Url).
+ GUESTLINK:'guestLink',
+ // CASHMOVE(Direction, Amount, Reason, TillSession): one CashLedger row, as the runtime posts it.
+ CASHMOVE:'cashMove',
  // Both run in the browser: the print frame, and the screen-pairing box.
- PRINT:'printTemplate',PAIRDISPLAY:'pairDisplay'};
+ PRINT:'printTemplate',PAIRDISPLAY:'pairDisplay',
+ // PAIRGUEST(App, RecordId): the same pairing box, as the record's guest (a table's tablet).
+ PAIRGUEST:'pairGuest'};
 /** Steps the server has no route for: reported, so nothing is silently dropped. */
-export const NO_ROUTE_STEPS:ReadonlySet<string>=new Set(['CASHMOVE','PAIRGUEST',
- 'LOCKSCREEN','REPEAT','LOCATION']);
+export const NO_ROUTE_STEPS:ReadonlySet<string>=new Set(['LOCKSCREEN','LOCATION']);
 
 function helper(name:string,args:string[],scope:Scope):string{
  if(!HELPER_CALLS[name])fail(name+' has no plain conversion');
@@ -406,7 +413,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    const object=literal(args.shift(),'GETRECORD Object');
    const alias=takeAlias(args.pop(),scope,'GETRECORD needs AS(variable) at the end');
    scope.objects.add(object);
-   out.push('const '+alias+' = await getRecord('+q(object)+', '+pairsOf(args,scope,'GETRECORD')+');');
+   out.push(declare(scope)+alias+' = await getRecord('+q(object)+', '+pairsOf(args,scope,'GETRECORD')+');');
    return;
   }
   case 'CREATERECORD':case 'UPDATERECORD':{
@@ -416,7 +423,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     ?takeAlias(args.pop(),scope,'AS needs one name'):'';
    const values=pairsOf(args,scope,node.name);
    scope.objects.add(object);
-   out.push((alias?'const '+alias+' = ':'')+'await '
+   out.push((alias?declare(scope)+alias+' = ':'')+'await '
     +(node.name==='CREATERECORD'?'create('+q(object)+', '+values+');':'update('+q(object)+', '+id+', '+values+');'));
    return;
   }
@@ -466,6 +473,25 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     '  const '+alias+' = {Index: index};',...indent(inner),'}');
    return;
   }
+  case 'REPEAT':{
+   // REPEAT(step, until, everySeconds, times): the step again until the condition is true.
+   if(scope.loops)fail('REPEAT cannot be nested or run inside a loop');
+   const [body,until,every,times]=args;
+   if(!body||!until)fail('REPEAT needs a step and an until condition');
+   // The step keeps its answer in a variable the code after the loop reads: declared here.
+   const kept=new Set<string>();
+   aliasNamesIn(body,kept);
+   for(const name of kept){if(RESERVED.has(name))fail('Invalid result name '+name);scope.aliases.add(name);}
+   if(kept.size)out.push('let '+[...kept].join(', ')+';');
+   const inner:string[]=[];
+   steps(body,{...scope,loops:scope.loops+1,noDeclare:true},inner);
+   const most=times?value(times):'10';
+   const wait=every?value(every):'2';
+   out.push('for (let tries = 0, most = Math.max(1, Math.min(200, Math.trunc(Number('+most+') || 1)));'
+    +' tries < most; tries++) {',...indent(inner),'  if ('+expression(until,scope)+') break;',
+    '  if (tries < most - 1) await waitFor(0, '+wait+');','}');
+   return;
+  }
   case 'EXITLOOP':
    if(!scope.loops)fail('Exit For / Exit Do must be inside a loop');
    out.push('break;');
@@ -507,6 +533,10 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
      default:{
     const call=DATA_STEPS[node.name];
     if(!call)fail(node.name+' has no plain conversion');
+    // CALLOUT(…, AS(x)), GUESTLINK(…, AS(x)), CASHMOVE(…, AS(x)): the step's answer is kept.
+    const last=args.at(-1);
+    const alias=last?.kind==='call'&&last.name==='AS'
+     ?takeAlias(args.pop(),scope,'AS needs one name'):'';
     // PRINT(name): the template has to be a page of the app. PRINT(@variable) cannot be
     // resolved when the app is written, so it is reported instead of guessed at.
     if(node.name==='PRINT'){
@@ -522,10 +552,30 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
      if(args.length>2){scope.navigates=true;out.push('go('+q('/pages/'+literalName(args[2],'SIGNIN page'))+');');}
      return;
     }
-    out.push('await '+call+'('+args.map(value).join(', ')+');');
+    out.push((alias?declare(scope)+alias+' = ':'')+'await '+call+'('
+     +args.map(value).join(', ')+');');
    return;
   }
  }
+}
+
+/** The word before a result name: `const` the first time, nothing in a loop that declares it. */
+const declare=(scope:Scope):string=>scope.noDeclare?'':'const ';
+
+/** Every AS(name) inside a step, so a loop can declare its results before it. */
+function aliasNamesIn(node:Expression,out:Set<string>):void{
+ if(!node||typeof node!=='object')return;
+ const record=node as {name?:string;args?:Expression[];left?:Expression;right?:Expression;value?:unknown};
+ if(record.name==='AS'&&Array.isArray(record.args)&&record.args.length===1){
+  const arg=record.args[0]!;
+  const given=arg.kind==='literal'||arg.kind==='reference'?String(arg.value):'';
+  if(NAME.test(given))out.add(given);
+ }
+ for(const arg of record.args??[])aliasNamesIn(arg,out);
+ if(record.left)aliasNamesIn(record.left,out);
+ if(record.right)aliasNamesIn(record.right,out);
+ const inside=record.value as {kind?:unknown}|undefined;
+ if(inside&&typeof inside==='object'&&'kind' in inside)aliasNamesIn(inside as Expression,out);
 }
 
 /** A bare name: a quoted string, or a name Page Builder writes bare (Cart, shop_front). */
@@ -536,10 +586,36 @@ function literalName(node:Expression|undefined,label:string,pattern=NAME):string
 }
 const literal=(node:Expression|undefined,label:string):string=>literalName(node,label,NAME);
 
+/** Object field -> TRUE when the field holds money (its type is Currency). */
+type CurrencyField=(object:string,field:string)=>boolean;
+let CURRENCY_FIELD:CurrencyField|null=null;
+/** Run `make` knowing which fields are money, so a price reads as £3.40, not 3.4. */
+export function withCurrencyFields<T>(objects:ReadonlyArray<{apiName:string;
+ fields?:ReadonlyArray<{apiName:string;dataType?:string}>}>|null|undefined,make:()=>T):T{
+ const byObject=new Map<string,Set<string>>();
+ for(const object of objects??[]){
+  const money=new Set<string>();
+  for(const field of object.fields??[])
+   if(/^currency$/i.test(String(field.dataType??'').trim()))money.add(field.apiName);
+  byObject.set(object.apiName,money);byObject.set(object.apiName.toLowerCase(),money);
+ }
+ const before=CURRENCY_FIELD;
+ CURRENCY_FIELD=(object,field)=>Boolean(byObject.get(object)?.has(field)
+  ??byObject.get(object.toLowerCase())?.has(field));
+ try{return make();}finally{CURRENCY_FIELD=before;}
+}
+
 /** A display formula -> the body of a formula function. */
 export function compileDisplayFormula(source:string,rowObject:string):PlainCode{
  const scope=scopeOf(rowObject,false);
- const expr=expression(parsePlainFormula(source),scope);
+ const parsed=parsePlainFormula(source);
+ const expr=expression(parsed,scope);
+ // A price shown on its own (@Product.Price): money, with the tenant's currency.
+ const parts=parsed.kind==='reference'?parsed.value.split('.'):[];
+ if(parts.length===2&&parts[0]===rowObject&&CURRENCY_FIELD?.(rowObject,parts[1]!)){
+  scope.helpers.add('money');
+  return {expr:'money('+expr+')',helpers:scope.helpers,objects:scope.objects,usesRow:scope.usesRow};
+ }
  return {expr,helpers:scope.helpers,objects:scope.objects,usesRow:scope.usesRow};
 }
 

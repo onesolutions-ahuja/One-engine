@@ -87,6 +87,41 @@ export async function remove(object: string, id: unknown): Promise<void> {
   await send('DELETE', '/records/' + encodeURIComponent(object) + '/' + encodeURIComponent(String(id)));
 }
 
+/**
+ * CASHMOVE(Direction, Amount, Reason, TillSession): cash into ("IN") or out of ("OUT") the drawer
+ * during a session, outside a sale. Une's runtime posts one CashLedger row in a server
+ * transaction; the plain app creates the same row through the records API.
+ */
+export async function cashMove(direction: unknown, amount: unknown, reason: unknown,
+  session: unknown): Promise<Row | undefined> {
+  const way = String(direction ?? '').trim().toUpperCase() === 'IN' ? 'IN' : 'OUT';
+  const note = String(reason ?? '').trim();
+  const given = Number(amount ?? 0);
+  return create('CashLedger', {
+    Name: (way === 'IN' ? 'Cash in: ' : 'Cash out: ') + note.slice(0, 60),
+    TransactionType: way === 'IN' ? 'Adjustment' : 'Payout',
+    Direction: way,
+    Amount: Number.isFinite(given) ? given : 0,
+    Method: 'Cash',
+    TillSession: String(session ?? ''),
+    User: String(sessionOf().user.Id ?? ''),
+    SourceApp: 'ActionFormula',
+    TransactionDate: new Date().toISOString(),
+    Reference: 'cashmove-' + randomId(),
+    Notes: note,
+    Status: 'Posted',
+  });
+}
+
+/** GUESTLINK(App, RecordId): the record's guest link the server makes (x.Url, x.Path, x.Id). */
+export async function guestLink(app: unknown, recordId: unknown): Promise<Row> {
+  const answer = (await step('/action-formulas/guest-link', {
+    appId: String(app ?? ''), recordId: String(recordId ?? ''),
+  })) as { id?: string; path?: string; url?: string } | undefined;
+  return { Id: String(answer?.id ?? ''), Path: String(answer?.path ?? ''),
+    Url: String(answer?.url ?? '') };
+}
+
 /** The till device this browser was saved as (localStorage, set at sign-in). */
 const TILL_KEY = 'une.till.device';
 const savedTill = (): string => {
@@ -191,6 +226,27 @@ export function pairDisplay(page: unknown): void {
   window.dispatchEvent(new CustomEvent('une:pair-display', { detail: { page: String(page ?? '') } }));
 }
 
+/** A record's paired tablets (PAIRGUEST): the table's own tablets, by its record. */
+export async function listGuestScreens(recordId: unknown): Promise<PairedScreen[]> {
+  const answer = (await screens('list', { guestRecordId: String(recordId ?? '') })) as
+    { screens?: PairedScreen[] } | undefined;
+  return Array.isArray(answer?.screens) ? answer.screens : [];
+}
+
+/** PAIRGUEST(App, RecordId): pair the tablet showing /display as that record's guest. */
+export async function pairGuestScreen(code: unknown, name: unknown, app: unknown,
+  recordId: unknown): Promise<void> {
+  await screens('approve', { code: String(code ?? ''), name: String(name ?? ''),
+    appId: String(app ?? ''), guestRecordId: String(recordId ?? '') });
+}
+
+/** PAIRGUEST(App, RecordId): the pairing box opens for that record (pairScreens.tsx). */
+export function pairGuest(app: unknown, recordId: unknown): void {
+  window.dispatchEvent(new CustomEvent('une:pair-guest', {
+    detail: { app: String(app ?? ''), recordId: String(recordId ?? '') },
+  }));
+}
+
 /** WAIT(minutes, seconds): no request, the action waits on this device. */
 export const waitFor = (minutes: unknown, seconds: unknown) => new Promise<void>((resolve) => {
   const ms = (Number(minutes) || 0) * 60000 + (Number(seconds) || 0) * 1000;
@@ -238,7 +294,7 @@ let session: Session = { user: {}, company: {}, tenantId: '', permissions: [], s
 export const sessionOf = (): Session => session;
 
 /**
- * tenant("key"), as UNE's $.tenant(name) reads it: a tenant setting (the company profile),
+ * tenant("key"), as UNE's own tenant(name) reads it: a tenant setting (the company profile),
  * then a Company field of the same name, ignoring case.
  */
 export function tenantValue(name: unknown): unknown {
@@ -319,13 +375,15 @@ export async function verifyPin(pin: unknown, user?: unknown): Promise<boolean> 
 /** pairScreens.tsx: PAIRDISPLAY(page) opens this box (the screens of /api/screens). */
 const pairSource=(appApi:string):string=>`${HEADER}
 import { useEffect, useState } from 'react';
-import { listScreens, pairScreen, renameScreen, unpairScreen, type PairedScreen } from ${q('./data')};
+import { listGuestScreens, listScreens, pairGuestScreen, pairScreen, renameScreen, unpairScreen, type PairedScreen } from ${q('./data')};
 
 /** This app, so the screen that is paired follows it. */
 const APP_API = ${q(appApi)};
 
 /** data.ts sends this when a page runs PAIRDISPLAY(page). */
 const PAIR_EVENT = 'une:pair-display';
+/** data.ts sends this when a page runs PAIRGUEST(app, recordId): a table's own tablet. */
+const GUEST_EVENT = 'une:pair-guest';
 
 const when = (seen: string | null): string => {
   if (!seen) return 'not opened yet';
@@ -338,6 +396,8 @@ const when = (seen: string | null): string => {
 /** The screens paired to this device: pair one by its 4-digit code, rename or unpair it. */
 export function PairScreens() {
   const [page, setPage] = useState('');
+  // PAIRGUEST: the app and the record whose tablet is being paired.
+  const [guest, setGuest] = useState<{ app: string; recordId: string } | null>(null);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [screens, setScreens] = useState<PairedScreen[]>([]);
@@ -346,20 +406,37 @@ export function PairScreens() {
 
   useEffect(() => {
     const open = (event: Event) => {
+      setGuest(null);
       setPage(String((event as CustomEvent<{ page?: string }>).detail?.page ?? ''));
       setCode('');
       setName('');
       setMessage('');
       setFailed(false);
     };
+    const openGuest = (event: Event) => {
+      const detail = (event as CustomEvent<{ app?: string; recordId?: string }>).detail;
+      setPage('');
+      setGuest({ app: String(detail?.app ?? ''), recordId: String(detail?.recordId ?? '') });
+      setCode('');
+      setName('');
+      setMessage('');
+      setFailed(false);
+    };
     window.addEventListener(PAIR_EVENT, open);
-    return () => window.removeEventListener(PAIR_EVENT, open);
+    window.addEventListener(GUEST_EVENT, openGuest);
+    return () => {
+      window.removeEventListener(PAIR_EVENT, open);
+      window.removeEventListener(GUEST_EVENT, openGuest);
+    };
   }, []);
 
+  const running = page !== '' || guest !== null;
+  const now = () => guest ? listGuestScreens(guest.recordId) : listScreens();
+
   useEffect(() => {
-    if (!page) return;
+    if (!running) return;
     let live = true;
-    listScreens()
+    now()
       .then(found => { if (live) setScreens(found); })
       .catch((error: unknown) => {
         if (!live) return;
@@ -367,20 +444,21 @@ export function PairScreens() {
         setMessage(error instanceof Error ? error.message : 'The screens could not be read');
       });
     return () => { live = false; };
-  }, [page]);
+  }, [running, page, guest]);
 
-  if (!page) return null;
+  if (!running) return null;
 
   const say = (text: string, error = false) => { setMessage(text); setFailed(error); };
 
   const pair = async () => {
     if (!/^[0-9]{4}$/.test(code)) { say('Type the 4 digits shown on the screen', true); return; }
     try {
-      await pairScreen(code, name.trim(), APP_API, page);
+      if (guest) await pairGuestScreen(code, name.trim(), guest.app, guest.recordId);
+      else await pairScreen(code, name.trim(), APP_API, page);
       setCode('');
       setName('');
       say('Paired. The screen opens in a moment.');
-      setScreens(await listScreens());
+      setScreens(await now());
     } catch (error) {
       say(error instanceof Error ? error.message : 'That code did not work', true);
     }
@@ -391,7 +469,7 @@ export function PairScreens() {
     if (next === null) return;
     try {
       await renameScreen(screen.id, next.trim());
-      setScreens(await listScreens());
+      setScreens(await now());
     } catch (error) {
       say(error instanceof Error ? error.message : 'The screen could not be renamed', true);
     }
@@ -401,7 +479,7 @@ export function PairScreens() {
     try {
       await unpairScreen(screen.id);
       say(screen.name + ' unpaired. It shows a new code now.');
-      setScreens(await listScreens());
+      setScreens(await now());
     } catch (error) {
       say(error instanceof Error ? error.message : 'The screen could not be unpaired', true);
     }
@@ -413,7 +491,7 @@ export function PairScreens() {
         display: 'grid', placeItems: 'center', zIndex: 2147483000 }}>
       <div style={{ background: '#fff', borderRadius: 12, padding: 20,
         width: 'min(440px, 92vw)', font: '14px system-ui, sans-serif', color: '#111' }}>
-        <h2 style={{ margin: '0 0 8px', fontSize: 18 }}>Customer displays</h2>
+        <h2 style={{ margin: '0 0 8px', fontSize: 18 }}>{guest ? 'Tablets for this table' : 'Customer displays'}</h2>
         <p style={{ margin: '0 0 12px', color: '#444' }}>
           On the other screen open this site's /display page, then type the code it shows.
         </p>
@@ -423,7 +501,7 @@ export function PairScreens() {
             onChange={event => setCode(event.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
             onKeyDown={event => { if (event.key === 'Enter') void pair(); }}
             style={{ width: 78, padding: 8 }} />
-          <input value={name} maxLength={60} placeholder="Name, e.g. Counter"
+          <input value={name} maxLength={60} placeholder={guest ? 'Name, e.g. Table 3 tablet' : 'Name, e.g. Counter'}
             aria-label="Screen name (optional)"
             onChange={event => setName(event.target.value)}
             onKeyDown={event => { if (event.key === 'Enter') void pair(); }}
@@ -432,7 +510,7 @@ export function PairScreens() {
         </div>
         {message ? <p style={{ color: failed ? '#b00020' : '#00602a', margin: '0 0 8px' }}>{message}</p> : null}
         <ul style={{ listStyle: 'none', padding: 0, margin: '8px 0' }}>
-          {screens.length === 0 ? <li style={{ color: '#666' }}>No displays paired yet.</li> : null}
+          {screens.length === 0 ? <li style={{ color: '#666' }}>{guest ? 'No tablets paired yet.' : 'No displays paired yet.'}</li> : null}
           {screens.map(screen => (
             <li key={screen.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0' }}>
               <span style={{ flex: 1 }}>{screen.name}</span>
@@ -442,7 +520,7 @@ export function PairScreens() {
             </li>
           ))}
         </ul>
-        <button type="button" onClick={() => setPage('')}>Close</button>
+        <button type="button" onClick={() => { setPage(''); setGuest(null); }}>Close</button>
       </div>
     </div>
   );
@@ -588,6 +666,7 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '  border-radius: 8px; background: #fff; text-align: left; }',
   '.une-card img { width: 100%; height: 72px; object-fit: cover; border-radius: 6px; }',
   '.une-card-field { font-size: 12px; color: #475467; }',
+  '.une-card-buttons { display: flex; gap: 6px; margin-top: 4px; }',
   '/* A Dock\'s items. */','.une-dock { display: flex; gap: 6px; flex-wrap: wrap; }',''].join('\n');
  const config=[HEADER,'',"import react from '@vitejs/plugin-react';","import { defineConfig } from 'vite';",'',
   '// The One-engine server this app reads from: set UNE_API_URL (e.g. http://127.0.0.1:4000).',

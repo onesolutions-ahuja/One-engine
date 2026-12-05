@@ -65,7 +65,8 @@ const HELPERS:Record<string,Helper>={
   "  if (by === 0) throw new Error('#DIV/0! (divided by zero)');\n"+
   "  return number(left) / by;\n};"},
  collectionItems:{source:
-  "const collectionItems = (value: unknown): unknown[] =>\n"+
+  // Exported: the page's screen draws one <option> per item.
+  "export const collectionItems = (value: unknown): unknown[] =>\n"+
   "  Array.isArray(value) ? value : Array.isArray((value as {items?: unknown[]} | null)?.items) ? (value as {items: unknown[]}).items : [];"},
  upper:{needs:['text'],source:"const upper = (value: unknown): string => text(value).toUpperCase();"},
  lower:{needs:['text'],source:"const lower = (value: unknown): string => text(value).toLowerCase();"},
@@ -154,7 +155,7 @@ const HELPERS:Record<string,Helper>={
   "  return from + Math.floor(Math.random() * (to - from + 1));\n};"},
  minValue:{needs:['number'],source:"const minValue = (...values: unknown[]): number => Math.min(...values.map(number));"},
  maxValue:{needs:['number'],source:"const maxValue = (...values: unknown[]): number => Math.max(...values.map(number));"},
- formatValue:{needs:['text'],source:
+ formatValue:{needs:['money','text'],source:
   "const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',\n"+
   "  'September', 'October', 'November', 'December'];\n"+
   "const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];\n"+
@@ -190,6 +191,8 @@ const HELPERS:Record<string,Helper>={
   "const formatValue = (value: unknown, pattern: unknown): string => {\n"+
   "  const shape = text(pattern);\n"+
   "  if (typeof value === 'number') {\n"+
+  "    // FORMAT(price, \"£0.00\"): the pattern has a currency sign, so the tenant's money format.\n"+
+  "    if (/[£$€¥]/.test(shape)) return money(value);\n"+
   "    if (/^0\\.0+$/.test(shape)) return value.toFixed(shape.length - 2);\n"+
   "    const digits = /^#,##0(?:\\.(0+))?$/.exec(shape);\n"+
   "    if (digits) return value.toLocaleString('en-GB', {minimumFractionDigits: (digits[1] ?? '').length});\n"+
@@ -266,6 +269,19 @@ const HELPERS:Record<string,Helper>={
   "  if (text(unit).toLowerCase() === 'km') return km;\n"+
   "  if (text(unit).toLowerCase() === 'mi') return km / 1.609344;\n"+
   "  throw new Error('DISTANCE unit must be km or mi');\n};"},
+ money:{needs:['text'],source:
+  "const money = (value: unknown): string => {\n"+
+  "  const amount = typeof value === 'number' ? value\n"+
+  "    : value === null || value === undefined || value === '' ? NaN : Number(value);\n"+
+  "  if (!Number.isFinite(amount)) return text(value);\n"+
+  "  // The tenant's currency (Company.Currency, or the company profile's), pounds if unset.\n"+
+  "  const code = text(tenantValue('Currency')).trim().toUpperCase();\n"+
+  "  try {\n"+
+  "    return new Intl.NumberFormat('en-GB', {style: 'currency',\n"+
+  "      currency: /^[A-Z]{3}$/.test(code) ? code : 'GBP'}).format(amount);\n"+
+  "  } catch {\n"+
+  "    return text(amount);\n"+
+  "  }\n};"},
  collection:{needs:['isBlank'],source:
   "const collection = (name: unknown, ...values: unknown[]): {name: string; items: unknown[]} => ({\n"+
   "  name: String(name ?? ''), items: values.filter((value) => !isBlank(value)),\n});"},

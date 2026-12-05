@@ -143,6 +143,9 @@ const app = generateStandaloneApp({
   pages,
   objects,
 });
+// One line per missing template: the download knows why it is missing, so its message wins.
+const repeated = missingTemplates.map(missing => 'PRINT ' + missing + ': no page of that name');
+app.issues = app.issues.filter(issue => !repeated.some(text => issue.startsWith(text)));
 for (const missing of missingTemplates)
   app.issues.push('PRINT ' + missing + ': no published code in this company, so it cannot print');
 

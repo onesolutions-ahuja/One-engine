@@ -113,7 +113,9 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    }
    for(const issue of generated.issues)issues.push(apiName+' ('+page.variant+'): '+issue);
    navigates=navigates||generated.navigates;
-   pairScreens=pairScreens||generated.files.some(file=>file.content.includes('pairDisplay('));
+   // PAIRDISPLAY and PAIRGUEST both open the same pairing box (pairScreens.tsx).
+   pairScreens=pairScreens||generated.files.some(file=>file.content.includes('pairDisplay(')
+    ||file.content.includes('pairGuest('));
   }
   if(!layouts.length){
    const chosen=list.find(page=>page.variant==='Custom')??list[0]!;

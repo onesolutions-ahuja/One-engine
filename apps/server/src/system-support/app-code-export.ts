@@ -178,7 +178,9 @@ export async function buildStandaloneAppZip(db:SqlPersistence,tenantId:string,ap
  }
  if(!pages.length)throw new Error('This app has no code yet: publish it (or rebuild the app) first.');
  const app=generateStandaloneApp({appApi,title:appApi,pages,objects});
- const issues=[...app.issues];
+ // One line per missing template: the download knows why it is missing, so its message wins.
+ const issues=app.issues.filter(issue=>!missingPrintTemplates.some(template=>
+  issue.startsWith('PRINT '+template+': no page of that name')));
  for(const template of missingPrintTemplates)
   issues.push('PRINT '+template+': no published code in this company, so it cannot print');
  const files=[...app.files,{path:'issues.json',content:JSON.stringify({appApi,issues,notes:app.notes},null,2)+'\n'}];

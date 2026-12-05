@@ -103,7 +103,7 @@ import {sendActionCommunication} from './action-formula-communication-service.js
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
-import {latestStandalone,refreshStandaloneFromFolder} from '../page-compiler/standalone/standaloneStore.js';
+import {latestStandalone,rebuildStandalone,refreshStandaloneFromFolder} from '../page-compiler/standalone/standaloneStore.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
 import {registerPlatformDeploymentRoutes} from './platform-deployment-routes.js';
 import {assertMetadataPackageEditable,MetadataPackageService} from './metadata-package-service.js';
@@ -1773,7 +1773,15 @@ export function createSystemServer(db:SqlPersistence) {
     if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(appApi))throw new Error('Invalid app');
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
-    return {appApi,found:await latestStandalone(db,actor.tenant_id,appApi)};
+    let found=await latestStandalone(db,actor.tenant_id,appApi);
+    if(!found){
+      // An app published before these builds existed: build it once, the first time it is opened.
+      await rebuildStandalone(db,{tenantId:actor.tenant_id,appApi,
+       loadPage:(page,variant)=>pages.metadata(actor.tenant_id,page,variant)})
+       .catch(error=>console.error('standalone build failed',appApi,error));
+      found=await latestStandalone(db,actor.tenant_id,appApi);
+    }
+    return {appApi,found};
   };
   app.get('/api/apps/:appId/standalone',route(async(req,res)=>{
     const {appApi,found}=await standaloneOf(req);

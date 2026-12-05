@@ -1,0 +1,553 @@
+/**
+ * Page converter, plain part: formula text -> plain TypeScript, the code the exported app
+ * runs with no Une packages.
+ *
+ *   Display  "=LEFT(@Product.Name, 3)"  ->  left(field(ctx.row, "Name"), 3)
+ *   Action   "=ACTIONS(GETRECORD(Cart, Key, @ThisPage.Key.Value, AS(c)), SCREEN(bill))"
+ *            ->  const c = await getRecord("Cart", {Key: value(ctx.page, "Key.Value")});
+ *                go("/pages/bill");
+ *
+ * There is no `$` object and no F.* / O.* helper: a value the page needs (the row, its
+ * rows, its own state) is read from `ctx`, a record is read or saved through the plain
+ * functions of data.ts, and a formula function is one of the small helpers that go into
+ * that page's page.logic.ts (helpers.ts). Anything that cannot be converted is reported
+ * as an issue, never left as formula text in a prop.
+ */
+import {Parser,type Expression} from '../../expression-engine/FormulaParser.js';
+import {tokenize,PAGE_FORMULA_LIMITS} from '../../expression-engine/FormulaTokenizer.js';
+import {parsePageReference,isBrowserOnlyReference,USER_FIELDS,assignedComponent,assignedProperty,
+ type PageReference} from '../../expression-engine/PageReferences.js';
+import {uiProperty} from '../../expression-engine/FormulaComponentState.js';
+import {formulaEntry} from '../code/formulaDictionary.js';
+import {objectKey} from '../source/pageCodeNames.js';
+
+export class PlainFormulaError extends Error {}
+
+/** What a generated formula function calls from the outside. */
+export type PlainCode={
+ /** The TypeScript expression. */
+ expr:string;
+ /** The plain helpers of page.logic.ts it uses. */
+ helpers:Set<string>;
+ /** Objects whose rows it reads (the page loads them once). */
+ objects:Set<string>;
+ /** It reads the row it is drawn for (@Product.Name). */
+ usesRow:boolean;
+};
+export type PlainActionCode={
+ /** The statements of the action function. */
+ lines:string[];
+ helpers:Set<string>;
+ objects:Set<string>;
+ /** It opens or closes a page: the app routes it. */
+ navigates:boolean;
+ /** Steps the app cannot do: they are reported, never left as code text. */
+ issues:string[];
+};
+type Scope={
+ /** Reading the row the component is drawn for (a list's row) or the tapped row. */
+ usesRow:boolean;
+ rowObject:string;
+ /** AS(x) names bound here. */
+ aliases:Set<string>;
+ /** An action: its steps may await. */
+ action:boolean;
+ loops:number;
+ /** It opens or closes a page. */
+ navigates:boolean;
+ helpers:Set<string>;
+ objects:Set<string>;
+ issues:string[];
+};
+
+const q=(value:unknown)=>JSON.stringify(value);
+/** The type of the variable itself keeps the "never" control flow this file relies on. */
+const fail:(message:string)=>never=(message)=>{throw new PlainFormulaError(message);};
+const NAME=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
+/** A row field, or one level of a lookup (OrderLine.Product.Code). */
+const FIELD_PATH=/^[A-Za-z][A-Za-z0-9_]{0,79}(?:\.[A-Za-z][A-Za-z0-9_]{0,79})?$/;
+const RESERVED=new Set(['ctx','go','row','rows','page','event','company','user','permissions','sessionId','data']);
+
+export function parsePlainFormula(source:string):Expression{
+ const body=String(source??'').trim().replace(/^\s*=\s*/,'');
+ if(!body)return {kind:'literal',value:''};
+ try{return new Parser(tokenize(body,PAGE_FORMULA_LIMITS),PAGE_FORMULA_LIMITS.tokens).parse();}
+ catch(error){return fail(error instanceof Error?error.message:'Invalid formula');}
+}
+
+const scopeOf=(rowObject:string,action:boolean):Scope=>({usesRow:false,rowObject,aliases:new Set(),
+ action,loops:0,navigates:false,helpers:new Set(),objects:new Set(),issues:[]});
+
+/** The page value a reference names, as the generated app reads it. */
+function pageValue(page:PageReference,scope:Scope):string{
+ switch(page.kind){
+  case 'session':return 'ctx.sessionId';
+  case 'cart':return 'ctx.cartId';
+  case 'till':
+   scope.helpers.add('value');
+   return 'value(ctx.page, '+q('till.'+page.field)+')';
+  case 'device':
+   scope.helpers.add('value');
+   return 'value(ctx.page, '+q('device.'+page.field)+')';
+  case 'user':{
+   const field=USER_FIELDS[page.field];
+   if(!field)fail('Unknown user value @ThisTenant.User.'+page.field);
+   return 'field(ctx.user, '+q(field)+')';
+  }
+  case 'userField':
+   if(!NAME.test(page.field))fail('Invalid user value @ThisTenant.User.'+page.field);
+   return 'field(ctx.user, '+q('User.'+page.field)+')';
+  case 'company':
+   if(!NAME.test(page.field))fail('Invalid company value @ThisTenant.Company.'+page.field);
+   return page.field==='Id'?'ctx.tenantId':'field(ctx.company, '+q(page.field)+')';
+  case 'permission':
+   if(!/^[A-Za-z_][A-Za-z0-9_.]{0,79}$/.test(page.name))fail('Invalid permission @ThisTenant.Permission.'+page.name);
+   return 'ctx.permissions.includes('+q(page.name)+')';
+  case 'selected':
+   scope.helpers.add('value');
+   return 'value(ctx.page, '+q(page.name+'.'+page.field)+')';
+  case 'input':
+   if(!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(page.key))fail('Invalid page value @ThisPage.Input.'+page.key);
+   scope.helpers.add('value');
+   return 'value(ctx.page, '+q('input.'+page.key)+')';
+  case 'component':{
+   scope.helpers.add('value');
+   if(isBrowserOnlyReference(page))return 'value(ctx.page, '+q(page.name+'.'+page.key)+')';
+   if(!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(page.key))fail('Invalid page value @ThisPage.'+page.name+'.'+page.key);
+   const property=uiProperty(page.key)??page.key;
+   return 'value(ctx.page, '+q(page.name+'.'+property)+')';
+  }
+ }
+}
+
+function reference(path:string,scope:Scope):string{
+ scope.helpers.add('field');
+ if(/(?:^|\.)(?:__proto__|prototype|constructor)(?:\.|$)/.test(path))fail('Invalid reference');
+ let page:PageReference|null;
+ try{page=parsePageReference(path);}catch(error){return fail(error instanceof Error?error.message:'Invalid page value');}
+ if(page)return pageValue(page,scope);
+ if(path.startsWith('$'))fail('Old $ references are no longer used');
+ const parts=path.split('.');
+ if(parts.some(part=>!/^[A-Za-z_][A-Za-z0-9_]*$/.test(part)))fail('Invalid reference @'+path);
+ // AS(x) names, and LET names, are plain local variables.
+ if(scope.aliases.has(parts[0])&&parts.length>1)return 'field('+parts[0]+', '+q(parts.slice(1).join('.'))+')';
+ if(scope.aliases.has(parts[0])&&parts.length===1)return parts[0];
+ // The event of the tap: the value typed, the row tapped.
+ if(parts[0]==='event'||['recordId','value','index','label'].includes(parts[0])){
+  const rest=parts[0]==='event'?parts.slice(1):parts;
+  if(!rest.length)fail('Invalid event reference @'+path);
+  if(rest.length===1&&['recordId','value','index','label'].includes(rest[0]))return 'ctx.event?.'+rest[0];
+  if(rest.length===1&&rest[0]==='record')return 'ctx.event?.record';
+  if(rest.length===2&&rest[0]==='record')return 'field(ctx.event?.record, '+q(rest[1])+')';
+  if(rest.length>=2)fail('Invalid event reference @'+path);
+ }
+ if(parts[0]==='record'&&parts.length===2)return 'field(ctx.event?.record, '+q(parts[1])+')';
+ // An action names a template, a page, a credential or a group by its name
+ // (PRINT(smart_till_receipt_print, id)): that name is text, as the Une compiler takes it.
+ if(parts.length===1&&scope.action&&NAME.test(path))return q(path);
+ if(parts.length===1)fail('Bare @'+path+' is not supported; use @Object.Field');
+ // The row the component is drawn for: a list row, the cart line, a card grid's row.
+ if(scope.rowObject&&parts[0]===scope.rowObject&&parts.length===2){
+  scope.usesRow=true;
+  return 'field(ctx.row, '+q(parts[1])+')';
+ }
+ // A value reached through a lookup of that row (@OrderLine.Product.Code).
+ if(scope.rowObject&&parts[0]===scope.rowObject&&parts.length>=3){
+  scope.usesRow=true;
+  scope.helpers.add('lookup');
+  return 'lookup(ctx.row, '+q(parts.slice(1).join('.'))+')';
+ }
+ // Another Object's value on this row (@Product.ImageUrl in a cart line).
+ if(parts.length>=2&&parts.length<=4){
+  scope.usesRow=true;
+  scope.helpers.add('lookup');
+  return 'lookup(ctx.row, '+q(path)+')';
+ }
+ return fail('Invalid reference @'+path);
+}
+
+/* ---------- the functions a formula may call ---------- */
+/** Formula name -> the plain helper of page.logic.ts. */
+const HELPER_CALLS:Readonly<Record<string,string>>={
+ TEXT:'text',VALUE:'number',UPPER:'upper',LOWER:'lower',PROPER:'proper',LEN:'len',CHAR:'chr',LEFT:'left',
+ RIGHT:'right',MID:'mid',FIND:'find',SUBSTITUTE:'substitute',TRIM:'trim',LPAD:'lpad',RPAD:'rpad',FORMAT:'formatValue',
+ CONTAINS:'contains',BEGINS:'begins',CONCAT:'concat',CONCATENATE:'concat',ISPICKVAL:'pickval',INCLUDES:'includes',
+ ISNUMBER:'isNumber',ISBLANK:'isBlank',ISNULL:'isNull',ROUND:'roundValue',ROUNDUP:'roundUp',ROUNDDOWN:'roundDown',
+ ABS:'absolute',INT:'intValue',FLOOR:'floorValue',CEILING:'ceilValue',MOD:'modValue',RANDBETWEEN:'randomBetween',
+ MIN:'minValue',MAX:'maxValue',DATE:'dateOf',DATEVALUE:'dateValue',TODAY:'today',NOW:'nowValue',TIMENOW:'timeNow',
+ DAY:'day',MONTH:'month',YEAR:'year',HOUR:'hour',MINUTE:'minute',SECOND:'second',WEEKDAY:'weekday',
+ TIMEVALUE:'timeValue',ADDDAYS:'addDays',ADDMONTHS:'addMonths',GEOLOCATION:'geo',DISTANCE:'distance',
+ COLLECTION:'collection',SUM:'sumOf'
+};
+/** COUNTIFS / SUMIFS … -> the plain function that reads the rows the page holds. */
+const AGGREGATES:Readonly<Record<string,string>>={
+ COUNTIFS:'countRows',SUMIFS:'sumRows',AVERAGEIFS:'averageRows',MINIFS:'minRows',MAXIFS:'maxRows'
+};
+/** Action step -> the plain function of data.ts that does it (each one calls a server route). */
+const DATA_STEPS:Readonly<Record<string,string>>={
+ CREATEPDF:'createPdf',EMAIL:'sendEmail',WHATSAPP:'sendWhatsApp',SMS:'sendSms',CALLOUT:'callout',
+ PAGEVALUE:'pageValue',RUNONPAGE:'runOnPage',DEVICE:'deviceCommand',FLOW:'runFlow',WAIT:'waitFor',
+ SIGNIN:'signIn',
+ // Both run in the browser: the print frame, and the screen-pairing box.
+ PRINT:'printTemplate',PAIRDISPLAY:'pairDisplay'};
+/** Steps the server has no route for: reported, so nothing is silently dropped. */
+export const NO_ROUTE_STEPS:ReadonlySet<string>=new Set(['CASHMOVE','PAIRGUEST',
+ 'LOCKSCREEN','REPEAT','LOCATION']);
+
+function helper(name:string,args:string[],scope:Scope):string{
+ if(!HELPER_CALLS[name])fail(name+' has no plain conversion');
+ scope.helpers.add(HELPER_CALLS[name]);
+ return HELPER_CALLS[name]+'('+args.join(', ')+')';
+}
+
+function aggregate(name:string,node:Extract<Expression,{kind:'call'}>,scope:Scope):string{
+ const object=literalName(node.args[0],name+' Object',NAME);
+ const hasValue=name!=='COUNTIFS';
+ const valueField=hasValue?literalName(node.args[1],name+' value field',FIELD_PATH):'';
+ const pairs=node.args.slice(hasValue?2:1);
+ if(pairs.length%2)fail(name+' needs Field, value pairs');
+ const criteria:string[]=[];
+ for(let index=0;index<pairs.length;index+=2){
+  const field=literalName(pairs[index],name+' field',FIELD_PATH);
+  criteria.push(objectKey(field)+': '+expression(pairs[index+1]!,scope));
+ }
+ scope.objects.add(object);
+ scope.helpers.add(AGGREGATES[name]);
+ const rows='(ctx.rows['+q(object)+'] ?? [])';
+ const value=hasValue?', '+q(valueField):'';
+ return AGGREGATES[name]+'('+rows+value+', {'+criteria.join(', ')+'})';
+}
+
+export function expression(node:Expression,scope:Scope):string{
+ switch(node.kind){
+  case 'literal':return node.value===null?'null':q(node.value);
+  case 'reference':return reference(node.value,scope);
+  case 'unary':{
+   if(node.operator==='NOT'){scope.helpers.add('truth');return '(!truth('+expression(node.value,scope)+'))';}
+   scope.helpers.add('number');
+   return node.operator==='-'?'(-number('+expression(node.value,scope)+'))':'number('+expression(node.value,scope)+')';
+  }
+  case 'binary':{
+   const left=()=>expression(node.left,scope),right=()=>expression(node.right,scope);
+   if(node.operator==='AND'||node.operator==='OR'){
+    scope.helpers.add('truth');
+    const joiner=node.operator==='AND'?' && ':' || ';
+    return '('+left()+joiner+right()+')';
+   }
+   if(node.operator==='&'){scope.helpers.add('join');return 'join('+left()+', '+right()+')';}
+   if(['=','==','<>','!=','<','<=','>','>='].includes(node.operator)){
+    scope.helpers.add('compare');
+    const op=node.operator==='=='?'=':node.operator==='!='?'<>':node.operator;
+    return 'compare('+q(op)+', '+left()+', '+right()+')';
+   }
+   if(node.operator==='/'){
+    scope.helpers.add('divide');
+    return 'divide('+expression(node.left,scope)+', '+expression(node.right,scope)+')';
+   }
+   if(node.operator==='%'){
+    scope.helpers.add('modValue');
+    return 'modValue('+expression(node.left,scope)+', '+expression(node.right,scope)+')';
+   }
+   if(node.operator==='^'){scope.helpers.add('number');return '(number('+left()+') ** number('+right()+'))';}
+   if(!['+','-','*'].includes(node.operator))fail('Operator '+node.operator+' has no plain conversion');
+   scope.helpers.add('number');
+   const sum='(number('+left()+') '+node.operator+' number('+right()+'))';
+   return sum;
+  }
+  case 'call':{
+   const entry=formulaEntry(node.name);
+   if(node.name==='SUM'){
+    // SUM over the rows a list shows is the list's own sum: the rows are already here.
+    if(node.args.length===1){
+     scope.helpers.add('sumOf');
+     scope.helpers.add('number');
+     scope.usesRow=true;
+     return 'sumOf('+expression(node.args[0],scope)+')';
+    }
+    scope.helpers.add('sumOf');
+    return 'sumOf('+node.args.map(arg=>expression(arg,scope)).join(', ')+')';
+   }
+   if(AGGREGATES[node.name])return aggregate(node.name,node,scope);
+   // TENANT("key"): a tenant setting, read once at sign-in (data.ts tenantValue).
+   if(node.name==='TENANT'){
+    if(node.args.length!==1)fail('TENANT needs one setting name');
+    return 'tenantValue('+expression(node.args[0],scope)+')';
+   }
+   switch(node.name){
+    case 'IF':{
+     if(node.args.length<2||node.args.length>3)fail('IF needs a test, a then value and an else value');
+     scope.helpers.add('truth');
+     return '('+expression(node.args[0],scope)+' ? '+expression(node.args[1],scope)+' : '
+      +(node.args[2]?expression(node.args[2],scope):'null')+')';
+    }
+    case 'AND':case 'OR':{
+     if(!node.args.length)fail(node.name+' needs at least one value');
+     scope.helpers.add('truth');
+     return '('+node.args.map(arg=>expression(arg,scope)).join(node.name==='AND'?' && ':' || ')+')';
+    }
+    case 'NOT':{
+     if(node.args.length!==1)fail('NOT needs one value');
+     scope.helpers.add('truth');
+     return '(!truth('+expression(node.args[0],scope)+'))';
+    }
+    case 'BLANKVALUE':{
+     if(node.args.length!==2)fail('BLANKVALUE needs a value and a fallback');
+     scope.helpers.add('isBlank');
+     const given=expression(node.args[0],scope);
+     return '(isBlank('+given+') ? '+expression(node.args[1],scope)+' : '+given+')';
+    }
+    case 'NULLVALUE':{
+     if(node.args.length!==2)fail('NULLVALUE needs a value and a fallback');
+     scope.helpers.add('isNull');
+     const given=expression(node.args[0],scope);
+     return '(isNull('+given+') ? '+expression(node.args[1],scope)+' : '+given+')';
+    }
+    case 'IFERROR':{
+     if(node.args.length!==2)fail('IFERROR needs a value and a fallback');
+     scope.helpers.add('tryOr');
+     return 'tryOr(() => '+expression(node.args[0],scope)+', () => '+expression(node.args[1],scope)+')';
+    }
+    // CONNECTED("whatsapp"): TRUE when that connector or callout is connected (data.ts).
+    // The name may be a value (CONNECTED(BLANKVALUE(@ThisTenant.Company.X, "email"))), as
+    // the Une runtime takes any name; data.ts ignores one it does not know.
+    case 'CONNECTED':{
+     if(node.args.length!==1)fail('CONNECTED needs one name, e.g. CONNECTED("whatsapp")');
+     return 'isConnected('+expression(node.args[0]!,scope)+')';
+    }
+    // VERIFYPIN([user,] pin): the PIN is checked by the server, so only an action can wait for it.
+    case 'VERIFYPIN':{
+     if(!scope.action)fail('VERIFYPIN is checked on the server: use it in an action, not a displayed value');
+     if(node.args.length<1||node.args.length>2)fail('VERIFYPIN needs a PIN, or a user and a PIN');
+     return '(await verifyPin('+node.args.map(arg=>expression(arg,scope)).reverse().join(', ')+'))';
+    }
+   }
+   if(!entry)fail(node.name+' is not in the formula dictionary');
+   if(entry.kind==='action')fail(node.name+' is an action; use it in an action formula');
+   if(node.args.length<entry.min||node.args.length>entry.max)
+    fail('Invalid argument count for '+node.name+' (expected '+entry.min+'-'+entry.max+')');
+   const args=node.args.map(arg=>expression(arg,scope));
+   // TEXT(value, "0.00") is FORMAT; TEXT(value) is plain text.
+   if(node.name==='TEXT'&&args.length===2)return helper('FORMAT',args,scope);
+   return helper(node.name,args,scope);
+  }
+ }
+}
+
+/* ---------------- actions ---------------- */
+const indent=(lines:string[],by='  ')=>lines.map(line=>by+line);
+
+function takeAlias(node:Expression|undefined,scope:Scope,label:string):string{
+ if(node?.kind!=='call'||node.name!=='AS'||node.args.length!==1)fail(label);
+ const alias=node.args[0]?.kind==='literal'||node.args[0]?.kind==='reference'?String(node.args[0].value):'';
+ if(!NAME.test(alias)||RESERVED.has(alias))fail('Invalid result name '+alias);
+ scope.aliases.add(alias);
+ return alias;
+}
+const blankStep=(node:Expression|undefined)=>!node||node.kind==='literal'&&(node.value===''||node.value===null);
+
+function pairsOf(args:readonly Expression[],scope:Scope,what:string):string{
+ if(args.length%2)fail(what+' needs Field, value pairs');
+ const pairs:string[]=[],seen=new Set<string>();
+ for(let index=0;index<args.length;index+=2){
+  const given=args[index];
+  const field=given&&(given.kind==='literal'||given.kind==='reference')?String(given.value):'';
+  // A criteria field may be one level of lookup (Product.AgeRestricted).
+  if(!FIELD_PATH.test(field))fail('Invalid field name in '+what);
+  if(seen.has(field))fail('Duplicate field '+field);
+  seen.add(field);
+  pairs.push(objectKey(field)+': '+expression(args[index+1]!,scope));
+ }
+ return '{'+pairs.join(', ')+'}';
+}
+
+/** A step, or an IF/ACTIONS holding steps, as plain statements. */
+function steps(node:Expression,scope:Scope,out:string[]):void{
+ if(blankStep(node))return;
+ // @ThisPage.Button1.Disabled = … and @ThisPage.CashBox.Value = …: the component keeps the
+ // value (React state), the same two rules the Une compiler uses (setProperty / setValue).
+ if(node.kind==='binary'){
+  const right=node.right;
+  const property=assignedProperty(node as never);
+  if(property){out.push('ctx.page.set('+q(property.name)+', '+q(property.property)+', '
+   +expression(right,scope)+');');return;}
+  const assigned=assignedComponent(node as never,scope.aliases);
+  if(assigned){out.push('ctx.page.set('+q(assigned)+', \'Value\', '+expression(right,scope)+');');return;}
+ }
+ if(node.kind!=='call')fail('Expected an action step, found a value');
+ const entry=formulaEntry(node.name);
+ if(node.name==='ACTIONS'){
+  for(const step of node.args)steps(step,scope,out);
+  return;
+ }
+ if(node.name==='IF'){
+  if(node.args.length<2||node.args.length>3)fail('IF needs a test, a then step and an else step');
+  const then:string[]=[],otherwise:string[]=[];
+  steps(node.args[1]!,{...scope},then);
+  if(node.args[2])steps(node.args[2],{...scope},otherwise);
+  if(!then.length&&!otherwise.length)return;
+  if(!then.length){out.push('if (!'+expression(node.args[0]!,scope)+') {',...indent(otherwise),'}');return;}
+  out.push('if ('+expression(node.args[0]!,scope)+') {',...indent(then),
+   ...(otherwise.length?'} else {'.split('\n').concat(indent(otherwise)):[]),
+   ...(otherwise.length?['}']:[]));
+  if(!otherwise.length)out.push('}');
+  return;
+ }
+ if(NO_ROUTE_STEPS.has(node.name)){
+  scope.issues.push(node.name+' has no route on the server yet: this step is skipped');
+  return;
+ }
+ if(!entry||entry.kind!=='action')fail(node.name+' is not an action step');
+ if(node.args.length<entry.min||node.args.length>entry.max)
+  fail('Invalid argument count for '+node.name+' (expected '+entry.min+'-'+entry.max+')');
+ const args=[...node.args];
+ const value=(arg:Expression|undefined)=>arg?expression(arg,scope):'undefined';
+ switch(node.name){
+  case 'GETRECORD':{
+   const object=literal(args.shift(),'GETRECORD Object');
+   const alias=takeAlias(args.pop(),scope,'GETRECORD needs AS(variable) at the end');
+   scope.objects.add(object);
+   out.push('const '+alias+' = await getRecord('+q(object)+', '+pairsOf(args,scope,'GETRECORD')+');');
+   return;
+  }
+  case 'CREATERECORD':case 'UPDATERECORD':{
+   const object=literal(args.shift(),node.name+' Object');
+   const id=node.name==='UPDATERECORD'?value(args.shift()):'';
+   const alias=args.at(-1)?.kind==='call'&&(args.at(-1) as Extract<Expression,{kind:'call'}>).name==='AS'
+    ?takeAlias(args.pop(),scope,'AS needs one name'):'';
+   const values=pairsOf(args,scope,node.name);
+   scope.objects.add(object);
+   out.push((alias?'const '+alias+' = ':'')+'await '
+    +(node.name==='CREATERECORD'?'create('+q(object)+', '+values+');':'update('+q(object)+', '+id+', '+values+');'));
+   return;
+  }
+  case 'DELETERECORD':{
+   const object=literal(args[0],'DELETERECORD Object');
+   scope.objects.add(object);
+   out.push('await remove('+q(object)+', '+value(args[1])+');');
+   return;
+  }
+  case 'FOREACH':{
+   const body=args.pop()!;
+   const alias=takeAlias(args.pop(),scope,'FOREACH needs AS(item) before the step');
+   if(args[0]?.kind==='call'&&args.length===1){
+    const inner:string[]=[];
+    const itemScope={...scope,aliases:new Set([...scope.aliases,alias])};
+    steps(body,itemScope,inner);
+    out.push('for (const '+alias+' of collectionItems('+value(args[0])+')) {',...indent(inner),'}');
+    scope.helpers.add('collectionItems');
+    return;
+   }
+   const object=literal(args.shift(),'FOREACH Object');
+   scope.objects.add(object);
+   const inner:string[]=[];
+   steps(body,{...scope,aliases:new Set([...scope.aliases,alias])},inner);
+   out.push('for (const '+alias+' of await list('+q(object)+', '+pairsOf(args,scope,'FOREACH')+')) {',...indent(inner),'}');
+   return;
+  }
+  case 'LET':{
+   const name=literal(args[0],'variable name');
+   if(RESERVED.has(name))fail('Reserved variable '+name);
+   scope.aliases.add(name);
+   out.push('let '+name+' = '+value(args[1])+';');
+   return;
+  }
+  case 'WHILE':{
+   const inner:string[]=[];
+   steps(args[1]!,{...scope,loops:scope.loops+1},inner);
+   out.push('for (let rounds = 0; '+expression(args[0]!,scope)+'; rounds++) {',
+    '  if (rounds >= 1000) throw new Error("Do loop stopped after 1000 rounds");',...indent(inner),'}');
+   return;
+  }
+  case 'LOOP':{
+   const alias=takeAlias(args[1],scope,'LOOP needs AS(item) after the number of times');
+   const inner:string[]=[];
+   steps(args[2]!,{...scope,loops:scope.loops+1,aliases:new Set([...scope.aliases,alias])},inner);
+   out.push('for (let index = 1, most = Math.trunc('+value(args[0])+'); index <= most; index++) {',
+    '  const '+alias+' = {Index: index};',...indent(inner),'}');
+   return;
+  }
+  case 'EXITLOOP':
+   if(!scope.loops)fail('Exit For / Exit Do must be inside a loop');
+   out.push('break;');
+   return;
+  case 'EXITSUB':out.push('return;');return;
+  case 'SCREEN':{
+   const page=literal(args[0],'SCREEN page');
+   scope.navigates=true;
+   out.push('go('+q('/pages/'+page)+');');
+   return;
+  }
+  case 'CLOSESCREEN':out.push('go(-1);');return;
+  case 'INFOSCREEN':{
+   const message=value(args[0]);
+   if(blankStep(args[1])){out.push('window.alert(text('+message+'));');scope.helpers.add('text');return;}
+   const inner:string[]=[];
+   steps(args[1]!,scope,inner);
+   out.push('window.alert(text('+message+'));',...inner);
+   scope.helpers.add('text');
+   return;
+  }
+  case 'CONFIRMSCREEN':{
+   const yes:string[]=[],no:string[]=[];
+   steps(args[1]!,scope,yes);
+   steps(args[2]!,scope,no);
+   scope.helpers.add('text');
+   out.push('if (window.confirm(text('+value(args[0])+'))) {',...indent(yes.length?yes:['// nothing to do']),
+    '} else {',...indent(no.length?no:['// nothing to do']),'}');
+   return;
+  }
+     // CREATEPDF(…, AS(file)): the step's answer (the file it made) is kept.
+    case 'CREATEPDF':{
+     const last=args.at(-1);
+     const alias=last?.kind==='call'&&last.name==='AS'?takeAlias(args.pop(),scope,'AS needs one name'):'';
+     out.push((alias?'const '+alias+' = ':'')+'await createPdf('
+      +args.map(value).join(', ')+');');
+     return;
+    }
+     default:{
+    const call=DATA_STEPS[node.name];
+    if(!call)fail(node.name+' has no plain conversion');
+    // PRINT(name): the template has to be a page of the app. PRINT(@variable) cannot be
+    // resolved when the app is written, so it is reported instead of guessed at.
+    if(node.name==='PRINT'){
+     const given=args[0];
+     if(!given||(given.kind!=='literal'&&given.kind!=='reference')){
+      scope.issues.push('PRINT of a value: the template must be a page name, not a variable');
+      return;
+     }
+    }
+    // SIGNIN(user, pin, [page]): a page after it changes the route when the sign-in works.
+    if(node.name==='SIGNIN'&&args.length>=2){
+     out.push('await signIn('+args.slice(0,2).map(value).join(', ')+');');
+     if(args.length>2){scope.navigates=true;out.push('go('+q('/pages/'+literalName(args[2],'SIGNIN page'))+');');}
+     return;
+    }
+    out.push('await '+call+'('+args.map(value).join(', ')+');');
+   return;
+  }
+ }
+}
+
+/** A bare name: a quoted string, or a name Page Builder writes bare (Cart, shop_front). */
+function literalName(node:Expression|undefined,label:string,pattern=NAME):string{
+ const value=node?.kind==='literal'||node?.kind==='reference'?node.value:null;
+ if(typeof value!=='string'||!pattern.test(value))fail('Invalid '+label);
+ return value;
+}
+const literal=(node:Expression|undefined,label:string):string=>literalName(node,label,NAME);
+
+/** A display formula -> the body of a formula function. */
+export function compileDisplayFormula(source:string,rowObject:string):PlainCode{
+ const scope=scopeOf(rowObject,false);
+ const expr=expression(parsePlainFormula(source),scope);
+ return {expr,helpers:scope.helpers,objects:scope.objects,usesRow:scope.usesRow};
+}
+
+/** An action formula -> the statements of an action function. */
+export function compileActionFormula(source:string,rowObject:string):PlainActionCode{
+ const scope=scopeOf(rowObject,true);
+ const out:string[]=[];
+ steps(parsePlainFormula(source),scope,out);
+ return {lines:out,helpers:scope.helpers,objects:scope.objects,navigates:scope.navigates,
+  issues:scope.issues};
+}

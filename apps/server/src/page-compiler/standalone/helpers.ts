@@ -1,0 +1,312 @@
+/**
+ * The exported app has no Une runtime: no `$`, no F.* / O.* helpers, no '@une' import.
+ * A formula therefore becomes plain TypeScript, and the few functions it needs are
+ * written into that page's own page.logic.ts (only the ones it uses). They are plain
+ * functions, so the app has no library to install beyond React.
+ */
+type Helper={needs?:string[];source:string};
+
+const HELPERS:Record<string,Helper>={
+ text:{source:
+  "const text = (value: unknown): string => value === null || value === undefined ? '' :\n"+
+  "  typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : String(value);"},
+ number:{needs:['text'],source:
+  "const number = (value: unknown): number => {\n"+
+  "  const raw = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : 0;\n"+
+  "  if (!Number.isFinite(raw)) throw new Error('Expected a finite number, got ' + text(value));\n"+
+  "  return raw;\n};"},
+ isBlank:{source:"const isBlank = (value: unknown): boolean => value === null || value === undefined || value === '';"},
+ isNull:{source:"const isNull = (value: unknown): boolean => value === null || value === undefined;"},
+ isNumber:{source:
+  "const isNumber = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value)\n"+
+  "  || typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value));"},
+ truth:{needs:['text'],source:
+  "export const truth = (value: unknown): boolean => {\n"+
+  "  if (typeof value === 'boolean') return value;\n"+
+  "  if (typeof value === 'number') return value !== 0;\n"+
+  "  const raw = text(value).trim().toUpperCase();\n"+
+  "  return raw !== '' && raw !== 'FALSE' && raw !== '0';\n};"},
+ field:{source:
+  "const field = (source: unknown, name: string): unknown => {\n"+
+  "  if (!source || typeof source !== 'object') return undefined;\n"+
+  "  const row = source as Row;\n"+
+  "  if (Object.prototype.hasOwnProperty.call(row, name)) return row[name];\n"+
+  "  const dot = name.indexOf('.');\n"+
+  "  if (dot < 0) return undefined;\n"+
+  "  const related = row[name.slice(0, dot) + '__r'] ?? row[name.slice(0, dot)];\n"+
+  "  if (!related || typeof related !== 'object') return undefined;\n"+
+  "  return field(related as Row, name.slice(dot + 1));\n};"},
+ lookup:{needs:['field'],source:
+  "const lookup = (row: Row | undefined, path: string): unknown => {\n"+
+  "  const dot = path.indexOf('.');\n"+
+  "  if (dot < 0) return field(row, path);\n"+
+  "  const related = field(row, path.slice(0, dot));\n"+
+  "  if (!related || typeof related !== 'object') return undefined;\n"+
+  "  return lookup(related as Row, path.slice(dot + 1));\n};"},
+ value:{source:"const value = (page: PageState, key: string): unknown => page.values[key];"},
+ compare:{needs:['isBlank','isNumber','number','text'],source:
+  "const compare = (operator: string, left: unknown, right: unknown): boolean => {\n"+
+  "  const blank = isBlank(left) || isBlank(right);\n"+
+  "  const numeric = !blank && isNumber(left) && isNumber(right);\n"+
+  "  const a = numeric ? number(left) : blank ? '' : text(left).toLowerCase();\n"+
+  "  const b = numeric ? number(right) : blank ? '' : text(right).toLowerCase();\n"+
+  "  switch (operator) {\n"+
+  "    case '=': case '==': return blank ? isBlank(left) && isBlank(right) : a === b;\n"+
+  "    case '<>': case '!=': return blank ? !(isBlank(left) && isBlank(right)) : a !== b;\n"+
+  "    case '<': return !blank && a < b;\n"+
+  "    case '<=': return !blank && a <= b;\n"+
+  "    case '>': return !blank && a > b;\n"+
+  "    default: return !blank && a >= b;\n"+
+  "  }\n};"},
+ join:{needs:['text'],source:"const join = (...values: unknown[]): string => values.map(text).join('');"},
+ divide:{needs:['number'],source:
+  "const divide = (left: unknown, right: unknown): number => {\n"+
+  "  const by = number(right);\n"+
+  "  if (by === 0) throw new Error('#DIV/0! (divided by zero)');\n"+
+  "  return number(left) / by;\n};"},
+ collectionItems:{source:
+  "const collectionItems = (value: unknown): unknown[] =>\n"+
+  "  Array.isArray(value) ? value : Array.isArray((value as {items?: unknown[]} | null)?.items) ? (value as {items: unknown[]}).items : [];"},
+ upper:{needs:['text'],source:"const upper = (value: unknown): string => text(value).toUpperCase();"},
+ lower:{needs:['text'],source:"const lower = (value: unknown): string => text(value).toLowerCase();"},
+ proper:{needs:['text'],source:
+  "const proper = (value: unknown): string => text(value).toLowerCase()\n"+
+  "  .replace(/(^|[^\\p{L}\\p{N}])(\\p{L})/gu, (_match: string, before: string, letter: string) => before + letter.toUpperCase());"},
+ len:{needs:['text'],source:"const len = (value: unknown): number => Array.from(text(value)).length;"},
+ chr:{needs:['number'],source:
+  "const chr = (code: unknown): string => {\n"+
+  "  const point = Math.trunc(number(code));\n"+
+  "  if (point < 1 || point > 1114111) throw new Error('CHAR needs a character code from 1 to 1114111');\n"+
+  "  return String.fromCodePoint(point);\n};"},
+ left:{needs:['number','text'],source:
+  "const left = (value: unknown, count: unknown = 1): string => Array.from(text(value)).slice(0, Math.max(0, Math.trunc(number(count)))).join('');"},
+ right:{needs:['number','text'],source:
+  "const right = (value: unknown, count: unknown = 1): string => {\n"+
+  "  const size = Math.max(0, Math.trunc(number(count)));\n"+
+  "  return size === 0 ? '' : Array.from(text(value)).slice(-size).join('');\n};"},
+ mid:{needs:['number','text'],source:
+  "const mid = (value: unknown, start: unknown, count: unknown): string => {\n"+
+  "  const from = Math.max(1, Math.trunc(number(start))) - 1;\n"+
+  "  return Array.from(text(value)).slice(from, from + Math.max(0, Math.trunc(number(count)))).join('');\n};"},
+ find:{needs:['number','text'],source:
+  "const find = (needle: unknown, haystack: unknown, start: unknown = 1): number => {\n"+
+  "  const hay = Array.from(text(haystack)), want = Array.from(text(needle));\n"+
+  "  for (let at = Math.max(0, Math.trunc(number(start)) - 1); at <= hay.length - want.length; at++)\n"+
+  "    if (want.every((letter, offset) => hay[at + offset] === letter)) return at + 1;\n"+
+  "  return 0;\n};"},
+ substitute:{needs:['text'],source:
+  "const substitute = (value: unknown, from: unknown, to: unknown): string =>\n"+
+  "  text(from) === '' ? text(value) : text(value).split(text(from)).join(text(to));"},
+ trim:{needs:['text'],source:"const trim = (value: unknown): string => text(value).trim().replace(/\\s+/g, ' ');"},
+ lpad:{needs:['number','text'],source:
+  "const lpad = (value: unknown, length: unknown, pad: unknown = ' '): string => {\n"+
+  "  const size = Math.max(0, Math.min(1000, Math.trunc(number(length))));\n"+
+  "  const fill = Array.from(text(pad)).length ? Array.from(text(pad)) : [' '];\n"+
+  "  const letters = Array.from(text(value));\n"+
+  "  if (letters.length >= size) return letters.slice(0, size).join('');\n"+
+  "  const out: string[] = [];\n"+
+  "  while (out.length < size - letters.length) out.push(fill[out.length % fill.length]);\n"+
+  "  return out.join('') + letters.join('');\n};"},
+ rpad:{needs:['number','text'],source:
+  "const rpad = (value: unknown, length: unknown, pad: unknown = ' '): string => {\n"+
+  "  const size = Math.max(0, Math.min(1000, Math.trunc(number(length))));\n"+
+  "  const fill = Array.from(text(pad)).length ? Array.from(text(pad)) : [' '];\n"+
+  "  const letters = Array.from(text(value));\n"+
+  "  if (letters.length >= size) return letters.slice(0, size).join('');\n"+
+  "  const out: string[] = [];\n"+
+  "  while (out.length < size - letters.length) out.push(fill[out.length % fill.length]);\n"+
+  "  return letters.join('') + out.join('');\n};"},
+ contains:{needs:['text'],source:"const contains = (value: unknown, part: unknown): boolean => text(value).includes(text(part));"},
+ begins:{needs:['text'],source:"const begins = (value: unknown, part: unknown): boolean => text(value).startsWith(text(part));"},
+ concat:{needs:['text'],source:"const concat = (...values: unknown[]): string => values.map(text).join('');"},
+ pickval:{needs:['text'],source:"const pickval = (value: unknown, option: unknown): boolean => text(value) === text(option);"},
+ includes:{needs:['text'],source:
+  "const includes = (value: unknown, option: unknown): boolean => text(value).split(';').filter(Boolean).includes(text(option));"},
+ roundValue:{needs:['number'],source:
+  "const roundValue = (value: unknown, digits: unknown = 0): number => {\n"+
+  "  const places = Math.trunc(number(digits));\n"+
+  "  const factor = 10 ** places;\n"+
+  "  return Math.round(number(value) * factor) / factor;\n};"},
+ roundUp:{needs:['number'],source:
+  "const roundUp = (value: unknown, digits: unknown = 0): number => {\n"+
+  "  const places = Math.trunc(number(digits));\n"+
+  "  const factor = 10 ** places;\n"+
+  "  return (number(value) < 0 ? -1 : 1) * Math.ceil(Math.abs(number(value)) * factor) / factor;\n};"},
+ roundDown:{needs:['number'],source:
+  "const roundDown = (value: unknown, digits: unknown = 0): number => {\n"+
+  "  const places = Math.trunc(number(digits));\n"+
+  "  const factor = 10 ** places;\n"+
+  "  return (number(value) < 0 ? -1 : 1) * Math.floor(Math.abs(number(value)) * factor) / factor;\n};"},
+ absolute:{needs:['number'],source:"const absolute = (value: unknown): number => Math.abs(number(value));"},
+ intValue:{needs:['number'],source:"const intValue = (value: unknown): number => Math.floor(number(value));"},
+ floorValue:{needs:['number'],source:"const floorValue = (value: unknown): number => Math.floor(number(value));"},
+ ceilValue:{needs:['number'],source:"const ceilValue = (value: unknown): number => Math.ceil(number(value));"},
+ modValue:{needs:['number'],source:
+  "const modValue = (value: unknown, divisor: unknown): number => {\n"+
+  "  const by = number(divisor);\n"+
+  "  if (by === 0) throw new Error('Formula modulo by zero');\n"+
+  "  const of = number(value);\n"+
+  "  return of - by * Math.floor(of / by);\n};"},
+ randomBetween:{needs:['number'],source:
+  "const randomBetween = (low: unknown, high: unknown): number => {\n"+
+  "  const from = Math.ceil(number(low)), to = Math.floor(number(high));\n"+
+  "  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) throw new Error('RANDBETWEEN needs low <= high');\n"+
+  "  return from + Math.floor(Math.random() * (to - from + 1));\n};"},
+ minValue:{needs:['number'],source:"const minValue = (...values: unknown[]): number => Math.min(...values.map(number));"},
+ maxValue:{needs:['number'],source:"const maxValue = (...values: unknown[]): number => Math.max(...values.map(number));"},
+ formatValue:{needs:['text'],source:
+  "const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',\n"+
+  "  'September', 'October', 'November', 'December'];\n"+
+  "const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];\n"+
+  "const pad2 = (value: number): string => String(value).padStart(2, '0');\n"+
+  "/** A date/time pattern: YYYY MO\u2026 HH:mm, D MMMM YYYY HH:mm, dddd D MMM. */\n"+
+  "const formatDateValue = (date: Date, shape: string): string =>\n"+
+  "  shape.replace(/YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|m|ss|s|A|a/g, (token: string) => {\n"+
+  "    const hour = date.getHours();\n"+
+  "    switch (token) {\n"+
+  "      case 'YYYY': return String(date.getFullYear());\n"+
+  "      case 'YY': return String(date.getFullYear()).slice(2);\n"+
+  "      case 'MMMM': return MONTHS[date.getMonth()] as string;\n"+
+  "      case 'MMM': return String(MONTHS[date.getMonth()]).slice(0, 3);\n"+
+  "      case 'MM': return pad2(date.getMonth() + 1);\n"+
+  "      case 'M': return String(date.getMonth() + 1);\n"+
+  "      case 'DD': return pad2(date.getDate());\n"+
+  "      case 'D': return String(date.getDate());\n"+
+  "      case 'dddd': return WEEKDAYS[date.getDay()] as string;\n"+
+  "      case 'ddd': return String(WEEKDAYS[date.getDay()]).slice(0, 3);\n"+
+  "      case 'HH': return pad2(hour);\n"+
+  "      case 'H': return String(hour);\n"+
+  "      case 'hh': return pad2(hour % 12 === 0 ? 12 : hour % 12);\n"+
+  "      case 'h': return String(hour % 12 === 0 ? 12 : hour % 12);\n"+
+  "      case 'mm': return pad2(date.getMinutes());\n"+
+  "      case 'm': return String(date.getMinutes());\n"+
+  "      case 'ss': return pad2(date.getSeconds());\n"+
+  "      case 's': return String(date.getSeconds());\n"+
+  "      case 'A': return hour < 12 ? 'AM' : 'PM';\n"+
+  "      default: return hour < 12 ? 'am' : 'pm';\n"+
+  "    }\n"+
+  "  });\n"+
+  "/** FORMAT(value, pattern): a number pattern, a date/time pattern, or the value as text. */\n"+
+  "const formatValue = (value: unknown, pattern: unknown): string => {\n"+
+  "  const shape = text(pattern);\n"+
+  "  if (typeof value === 'number') {\n"+
+  "    if (/^0\\.0+$/.test(shape)) return value.toFixed(shape.length - 2);\n"+
+  "    const digits = /^#,##0(?:\\.(0+))?$/.exec(shape);\n"+
+  "    if (digits) return value.toLocaleString('en-GB', {minimumFractionDigits: (digits[1] ?? '').length});\n"+
+  "    return text(value);\n"+
+  "  }\n"+
+  "  // A date or an hour: an ISO text such as 2026-12-05T17:10Z, or a Date.\n"+
+  "  const date = value instanceof Date ? value\n"+
+  "    : typeof value === 'string' && /^\\d{4}-\\d{2}-\\d{2}/.test(value) ? new Date(value) : null;\n"+
+  "  if (!date || Number.isNaN(date.getTime()) || !/[YMDHhms]/.test(shape)) return text(value);\n"+
+  "  return formatDateValue(date, shape);\n};"},
+ dateOf:{needs:['number'],source:
+  "const dateOf = (year: unknown, month: unknown, day: unknown): string => {\n"+
+  "  const y = Math.trunc(number(year)), m = Math.trunc(number(month)), d = Math.trunc(number(day));\n"+
+  "  if (y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31) throw new Error('Invalid DATE arguments');\n"+
+  "  return new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10);\n};"},
+ dayValue:{needs:['number'],source:
+  "const dayValue = (value: unknown): string => {\n"+
+  "  const raw = String(value ?? '').slice(0, 10);\n"+
+  "  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(raw)) return raw;\n"+
+  "  const date = new Date(String(value));\n"+
+  "  if (Number.isNaN(date.getTime())) throw new Error('Not a date: ' + String(value));\n"+
+  "  return date.toISOString().slice(0, 10);\n};"},
+ today:{needs:['dayValue'],source:"const today = (): string => dayValue(new Date());"},
+ nowValue:{source:
+  "const nowValue = (): string => { const date = new Date(); date.setSeconds(0, 0); return date.toISOString().slice(0, 16) + 'Z'; };"},
+ timeNow:{source:"const timeNow = (): string => new Date().toISOString().slice(11, 19);"},
+ day:{needs:['dayValue'],source:
+  "const day = (value: unknown): number => { const raw = dayValue(value); return Number(raw.slice(8, 10)); };"},
+ month:{needs:['dayValue'],source:
+  "const month = (value: unknown): number => { const raw = dayValue(value); return Number(raw.slice(5, 7)); };"},
+ year:{needs:['dayValue'],source:
+  "const year = (value: unknown): number => { const raw = dayValue(value); return Number(raw.slice(0, 4)); };"},
+ hour:{needs:['timePart'],source:"const hour = (value: unknown): number => Number(timePart(value).slice(0, 2));"},
+ minute:{needs:['timePart'],source:"const minute = (value: unknown): number => Number(timePart(value).slice(3, 5));"},
+ second:{needs:['timePart'],source:"const second = (value: unknown): number => Number(timePart(value).slice(6, 8));"},
+ timePart:{source:
+  "const timePart = (value: unknown): string => {\n"+
+  "  const raw = String(value ?? '');\n"+
+  "  const clock = /(\\d{2}:\\d{2}:\\d{2})/.exec(raw);\n"+
+  "  return clock ? clock[1] : '00:00:00';\n};"},
+ weekday:{needs:['dayValue'],source:
+  "const weekday = (value: unknown): number => new Date(dayValue(value) + 'T00:00:00Z').getUTCDay() + 1;"},
+ timeValue:{needs:['timePart'],source:"const timeValue = (value: unknown): string => timePart(value) + '.000';"},
+ dateValue:{needs:['dayValue'],source:"const dateValue = (value: unknown): string => dayValue(value);"},
+ addDays:{needs:['dayValue','number'],source:
+  "const addDays = (value: unknown, days: unknown): string => {\n"+
+  "  const date = new Date(dayValue(value) + 'T00:00:00Z');\n"+
+  "  date.setUTCDate(date.getUTCDate() + Math.trunc(number(days)));\n"+
+  "  return date.toISOString().slice(0, 10);\n};"},
+ addMonths:{needs:['dayValue','number'],source:
+  "const addMonths = (value: unknown, months: unknown): string => {\n"+
+  "  const from = dayValue(value);\n"+
+  "  const year = Number(from.slice(0, 4)), month = Number(from.slice(5, 7)), day = Number(from.slice(8, 10));\n"+
+  "  const shift = new Date(Date.UTC(year, month - 1 + Math.trunc(number(months)), 1));\n"+
+  "  const last = new Date(Date.UTC(shift.getUTCFullYear(), shift.getUTCMonth() + 1, 0)).getUTCDate();\n"+
+  "  shift.setUTCDate(Math.min(day, last));\n"+
+  "  return shift.toISOString().slice(0, 10);\n};"},
+ geo:{needs:['number'],source:
+  "const geo = (latitude: unknown, longitude: unknown): {latitude: number; longitude: number} => {\n"+
+  "  const lat = number(latitude), lon = number(longitude);\n"+
+  "  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) throw new Error('Invalid geolocation');\n"+
+  "  return {latitude: lat, longitude: lon};\n};"},
+ distance:{needs:['text'],source:
+  "const distance = (from: unknown, to: unknown, unit: unknown): number => {\n"+
+  "  const point = (value: unknown) => {\n"+
+  "    const item = value as {latitude?: number; longitude?: number} | null;\n"+
+  "    if (!item || typeof item !== 'object') throw new Error('Invalid geolocation');\n"+
+  "    return {latitude: Number(item.latitude), longitude: Number(item.longitude)};\n"+
+  "  };\n"+
+  "  const a = point(from), b = point(to), rad = (deg: number) => deg * Math.PI / 180;\n"+
+  "  const lat = rad(b.latitude - a.latitude), lon = rad(b.longitude - a.longitude);\n"+
+  "  const h = Math.sin(lat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(lon / 2) ** 2;\n"+
+  "  const km = 6371.0088 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));\n"+
+  "  if (text(unit).toLowerCase() === 'km') return km;\n"+
+  "  if (text(unit).toLowerCase() === 'mi') return km / 1.609344;\n"+
+  "  throw new Error('DISTANCE unit must be km or mi');\n};"},
+ collection:{needs:['isBlank'],source:
+  "const collection = (name: unknown, ...values: unknown[]): {name: string; items: unknown[]} => ({\n"+
+  "  name: String(name ?? ''), items: values.filter((value) => !isBlank(value)),\n});"},
+ sumOf:{needs:['number'],source:
+  "const sumOf = (...values: unknown[]): number => values.reduce((total: number, value: unknown) => {\n"+
+  "  if (value && typeof value === 'object' && Array.isArray((value as {items?: unknown[]}).items))\n"+
+  "    return total + ((value as {items: unknown[]}).items).reduce((inner: number, item) => inner + number(item), 0);\n"+
+  "  return total + number(value);\n}, 0);"},
+ match:{needs:['compare','field'],source:
+  "const match = (row: Row, criteria: Record<string, unknown>): boolean =>\n"+
+  "  Object.entries(criteria).every(([name, wanted]) => compare('=', field(row, name), wanted));"},
+ countRows:{needs:['match'],source:"const countRows = (rows: Row[], criteria: Record<string, unknown>): number => rows.filter((row) => match(row, criteria)).length;"},
+ sumRows:{needs:['field','match','number'],source:
+  "const sumRows = (rows: Row[], name: string, criteria: Record<string, unknown>): number =>\n"+
+  "  rows.filter((row) => match(row, criteria)).reduce((total, row) => total + number(field(row, name) ?? 0), 0);"},
+ averageRows:{needs:['field','match','number'],source:
+  "const averageRows = (rows: Row[], name: string, criteria: Record<string, unknown>): number => {\n"+
+  "  const values = rows.filter((row) => match(row, criteria)).map((row) => number(field(row, name) ?? 0));\n"+
+  "  return values.length ? values.reduce((total, value) => total + value, 0) / values.length : 0;\n};"},
+ minRows:{needs:['field','match','number'],source:
+  "const minRows = (rows: Row[], name: string, criteria: Record<string, unknown>): number => {\n"+
+  "  const values = rows.filter((row) => match(row, criteria)).map((row) => number(field(row, name) ?? 0));\n"+
+  "  return values.length ? Math.min(...values) : 0;\n};"},
+ maxRows:{needs:['field','match','number'],source:
+  "const maxRows = (rows: Row[], name: string, criteria: Record<string, unknown>): number => {\n"+
+  "  const values = rows.filter((row) => match(row, criteria)).map((row) => number(field(row, name) ?? 0));\n"+
+  "  return values.length ? Math.max(...values) : 0;\n};"},
+ tryOr:{source:
+  "const tryOr = <T,>(value: () => T, fallback: () => T): T => {\n"+
+  "  try { return value(); } catch { return fallback(); }\n};"}
+};
+
+/** The helper's code, and the code of every helper it needs, in dependency order. */
+export function helperSource(name:string,used:Set<string>,seen=new Set<string>()):string{
+ if(seen.has(name))return '';
+ const helper=HELPERS[name];
+ if(!helper)return '';
+ seen.add(name);
+ const before=(helper.needs??[]).map(need=>helperSource(need,used,seen)).filter(Boolean);
+ used.add(name);
+ return [...before,helper.source].join('\n');
+}
+
+export const hasHelper=(name:string):boolean=>Object.prototype.hasOwnProperty.call(HELPERS,name);

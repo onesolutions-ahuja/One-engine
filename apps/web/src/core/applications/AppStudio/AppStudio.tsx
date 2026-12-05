@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { FileJson, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
+import { FileJson, FolderDown, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
 import type { LightningAppMetadata, LightningPageMetadata } from '../../metadata/Definitions/metadata';
 import { generateMetadataApiName, suggestMetadataApiName } from '../../metadata/Definitions/metadataApiNames';
 import { appPagesOf } from '../../builders/PageBuilder/editor/canvas/AppPageBar';
@@ -7,6 +7,15 @@ import { listAppVersions } from '../../builders/PageBuilder/editor/management/ap
 import './AppStudio.css';
 
 type Request = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+/** Save a downloaded file (the code JSON, or the plain-app .zip). */
+function saveFile(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = fileName;
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 type Dialog = { kind: 'new' } | { kind: 'rename'; app: LightningAppMetadata } | { kind: 'delete'; app: LightningAppMetadata } | null;
 
 /**
@@ -32,6 +41,24 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Which app is downloading itself as a plain React app.
+  const [exporting, setExporting] = useState('');
+  const downloadApp = async (app: LightningAppMetadata) => {
+    if (exporting) return;
+    setExporting(app.apiName); setError('');
+    try {
+      // The zip route answers JSON in the browser (its token travels in a header).
+      const answer = await request<{ fileName: string; base64: string; issues?: string[] }>(
+        '/metadata/apps/' + encodeURIComponent(app.apiName) + '/code-export/zip?format=base64',
+        { method: 'POST' });
+      const bytes = Uint8Array.from(atob(answer.base64), character => character.charCodeAt(0));
+      saveFile(new Blob([bytes], { type: 'application/zip' }), answer.fileName);
+      if (answer.issues?.length)
+        setError('Downloaded with ' + answer.issues.length + ' issue(s): see issues.json in the zip.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'The app could not be downloaded');
+    } finally { setExporting(''); }
+  };
 
   // Which version of each app is live (null: never published).
   useEffect(() => {
@@ -78,9 +105,12 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
   /** Download this tenant's published page code of the app as one JSON file (to check converter output). */
   const downloadCode = async (app: LightningAppMetadata) => {
     try {
-      const rows = await request<unknown[]>('/metadata/apps/' + encodeURIComponent(app.apiName) + '/code-export');
+      // { rows, printTemplates, missingPrintTemplates }: the templates the app PRINTs travel with it.
+      const answer = await request<{ rows?: unknown[]; missingPrintTemplates?: string[] }>(
+        '/metadata/apps/' + encodeURIComponent(app.apiName) + '/code-export');
+      const rows = Array.isArray(answer) ? answer : answer.rows ?? [];
       if (!rows.length) { window.alert('No published code for ' + app.label + ' yet. Publish the app first.'); return; }
-      const url = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 1)], { type: 'application/json' }));
+      const url = URL.createObjectURL(new Blob([JSON.stringify(answer, null, 1)], { type: 'application/json' }));
       const link = Object.assign(document.createElement('a'), { href: url, download: app.apiName + '-code.json' });
       document.body.appendChild(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -96,6 +126,8 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
       </div>
       <button type="button" className="app-studio-new" onClick={() => open({ kind: 'new' })}><Plus size={16} aria-hidden="true" />New app</button>
     </header>
+
+    {error && !dialog && <p className="form-error" role="alert" style={{ padding: '0 24px' }}>{error}</p>}
 
     {!studioApps.length ? <div className="app-studio-empty">
       <h2>No apps yet</h2>
@@ -123,6 +155,9 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
             </span>
           </button>
           <div className="app-studio-tools">
+            <button type="button" onClick={() => void downloadApp(app)} disabled={Boolean(exporting)}
+              aria-label={'Download the app as a plain React app: ' + app.label}
+              title="Download the app as a plain React + TypeScript app (.zip)"><FolderDown size={15} /></button>
             <button type="button" onClick={() => open({ kind: 'rename', app })} aria-label={'Rename ' + app.label} title="Rename"><Pencil size={15} /></button>
             <button type="button" onClick={() => void downloadCode(app)} aria-label={'Download code of ' + app.label} title="Download code (JSON)"><FileJson size={15} /></button>
             <button type="button" onClick={() => onSettings(app)} aria-label={'Settings of ' + app.label} title="Settings (menu, colours, lock screen)"><Settings2 size={15} /></button>

@@ -26,12 +26,46 @@ export type Row = Record<string, unknown>;
 export type Where = Record<string, unknown>;
 
 const base = (import.meta.env?.VITE_API_BASE as string | undefined) ?? '/api';
+/** The app this bundle belongs to, read from the address (/s/<APP> or .../apps/<APP>/standalone). */
+const addressParts = location.pathname.split('/').filter(Boolean);
+const appName = addressParts[0] === 's' ? addressParts[1] ?? ''
+  : addressParts[0] === 'api' && addressParts[1] === 'apps' ? addressParts[2] ?? '' : '';
+
+/**
+ * The session /login already made: its refresh cookie makes an access token, exactly as
+ * apps/web does after sign-in. There is no login screen here; a browser without a session
+ * goes to the existing /login, which brings it back to this app.
+ */
+let token: string | undefined;
+let refreshing: Promise<string | undefined> | undefined;
+function freshToken(): Promise<string | undefined> {
+  if (!refreshing) {
+    refreshing = fetch(base + '/auth/refresh', { method: 'POST', credentials: 'include' })
+      .then(async answer => answer.ok ? ((await answer.json()) as { access_token?: string }).access_token : undefined)
+      .catch(() => undefined)
+      .finally(() => { refreshing = undefined; });
+  }
+  return refreshing;
+}
+async function signedIn(): Promise<string> {
+  token ??= await freshToken();
+  if (!token) {
+    location.replace(appName ? '/une/apps/' + appName + '/home' : '/login');
+    throw new Error('Sign in to open this app');
+  }
+  return token;
+}
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
-  const response = await fetch(base + path, {
-    headers: { 'Content-Type': 'application/json' },
+  const call = (auth?: string) => fetch(base + path, {
     ...init,
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...init?.headers,
+      ...(auth ? { Authorization: 'Bearer ' + auth } : {}) },
   });
+  let response = await call(await signedIn());
+  // A token that ran out while the page was open: one refresh, one retry.
+  if (response.status === 401) { token = undefined; response = await call(await signedIn()); }
   if (!response.ok) throw new Error((await response.text()) || response.statusText);
   return response.status === 204 ? undefined : response.json();
 }

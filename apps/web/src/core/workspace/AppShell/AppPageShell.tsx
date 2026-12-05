@@ -104,6 +104,18 @@ export default function AppPageShell({ LightningAppRuntime, onLeave }: {
     const canonical = keepScreenParams(appRoutePath(route), window.location.search);
     if (window.location.pathname + window.location.search !== canonical) window.history.replaceState({}, '', canonical);
   }, []);
+  // The live app is its published standalone build (/s/<app>). The runtime below now only
+  // draws the Builder's canvas; a tenant that has not published a build still gets it.
+  useEffect(() => {
+    if (!appId) return;
+    let active = true;
+    void apiRequest<{ url?: string }>('/apps/' + encodeURIComponent(appId) + '/standalone')
+      .then(answer => {
+        if (active && answer?.url) window.location.replace(answer.url + (window.location.search || ''));
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [appId]);
   useEffect(() => {
     const sync = () => setRoute(parseAppRoute(window.location.pathname, window.location.search));
     window.addEventListener('popstate', sync);

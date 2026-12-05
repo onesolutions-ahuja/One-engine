@@ -51,7 +51,16 @@ export class Parser {
       const level=precedence(token.value);
       if(level<minimum)break;
       this.position++;
-      const right=this.expression(level+(token.value==='^'?0:1),depth+1);
+      // Postfix percent (Excel): 10% is 0.1. A % with nothing after it, or before ) , or another operator.
+      if(token.value==='%'){
+        const after=this.tokens[this.position];
+        if(!after||(after.kind==='punctuation'&&after.value!=='(')||after.kind==='operator'&&after.value!=='-'&&after.value!=='+'){
+          left=this.addNode({kind:'binary',operator:'/',left,right:this.addNode({kind:'literal',value:100})});
+          continue;
+        }
+      }
+      // Every operator, ^ included, groups left to right as in Excel: 2^3^2 is (2^3)^2 = 64.
+      const right=this.expression(level+1,depth+1);
       left=this.addNode({kind:'binary',operator:token.value.toUpperCase(),left,right});
     }
     return left;
@@ -61,7 +70,8 @@ export class Parser {
     if(!token)throw new Error('Incomplete Flow formula');
     if(token.kind==='operator'&&(token.value==='-'||token.value==='+'||token.value.toUpperCase()==='NOT')){
       const operator=token.value.toUpperCase();
-      const operandPrecedence=operator==='NOT'?3:7;
+      // Excel: a leading minus binds tighter than ^, so -2^2 is (-2)^2 = 4.
+      const operandPrecedence=operator==='NOT'?3:8;
       return this.addNode({kind:'unary',operator,value:this.expression(operandPrecedence,depth+1)});
     }
     if(token.value==='('&&token.kind==='punctuation'){
@@ -114,6 +124,43 @@ const formulaNumber=(value:unknown):number=>{
   return finite(result);
 };
 const formulaText=(value:unknown):string=>value===null||value===undefined?'':String(value);
+/**
+ * Money-safe result of + - * /: the binary floating-point noise is removed (20.10 - 20 is 0.1, not
+ * 0.10000000000000142; 1.1 * 3 is 3.3). Ten decimal places are kept, far more than any amount needs.
+ */
+export const cleanFormulaNumber=(value:number):number=>
+  Number.isFinite(value)&&!Number.isInteger(value)?Number.parseFloat(value.toFixed(10)):value;
+const blankValue=(value:unknown):boolean=>value===null||value===undefined||value==='';
+const numericText=(value:unknown):number|null=>{
+  if(typeof value==='number')return Number.isFinite(value)?value:null;
+  if(typeof value!=='string'||!value.trim())return null;
+  const number=Number(value.trim());
+  return Number.isFinite(number)?number:null;
+};
+/**
+ * = and <> as in Excel (one rule for every page, flow and field formula):
+ * blank equals blank, "" and 0 (and FALSE); a number equals the same number typed as text ("5" = 5);
+ * text compares ignoring upper/lower case ("Bob" = "bob"); TRUE/FALSE equal "TRUE"/"FALSE".
+ */
+export function formulaEquals(left:unknown,right:unknown):boolean{
+  if(left===right)return true;
+  const leftBlank=blankValue(left),rightBlank=blankValue(right);
+  if(leftBlank||rightBlank){
+    const other=leftBlank?right:left;
+    return blankValue(other)||other===0||other===false;
+  }
+  if(typeof left==='boolean'||typeof right==='boolean'){
+    const text=(value:unknown)=>typeof value==='boolean'?(value?'TRUE':'FALSE'):String(value).trim().toUpperCase();
+    return text(left)===text(right);
+  }
+  if(typeof left==='number'||typeof right==='number'){
+    const a=numericText(left),b=numericText(right);
+    return a!==null&&b!==null&&cleanFormulaNumber(a)===cleanFormulaNumber(b);
+  }
+  if(typeof left==='string'&&typeof right==='string')
+    return left.localeCompare(right,undefined,{sensitivity:'accent'})===0;
+  return false;
+}
 export const formulaTruth=(value:unknown):boolean=>value===true||value===1||value==='true';
 /**
  * Page formula truth: ONE rule for IF / AND / OR / NOT, Show when and Disable when on a page.
@@ -154,8 +201,8 @@ export function evaluateFormulaBinary(operator:string,left:unknown,right:unknown
     case 'AND':return formulaTruth(left)&&formulaTruth(right);
     case 'OR':return formulaTruth(left)||formulaTruth(right);
     case '&':return formulaText(left)+formulaText(right);
-    case '=':case '==':return left===right;
-    case '!=':case '<>':return left!==right;
+    case '=':case '==':return formulaEquals(left,right);
+    case '!=':case '<>':return !formulaEquals(left,right);
     case '>':case '>=':case '<':case '<=':{
       const comparison=compareFormulaValues(left,right);
       if(comparison===null)return false;
@@ -164,18 +211,20 @@ export function evaluateFormulaBinary(operator:string,left:unknown,right:unknown
       if(operator==='<')return comparison<0;
       return comparison<=0;
     }
-    case '+':return finite(formulaNumber(left)+formulaNumber(right));
-    case '-':return finite(formulaNumber(left)-formulaNumber(right));
-    case '*':return finite(formulaNumber(left)*formulaNumber(right));
+    case '+':return cleanFormulaNumber(finite(formulaNumber(left)+formulaNumber(right)));
+    case '-':return cleanFormulaNumber(finite(formulaNumber(left)-formulaNumber(right)));
+    case '*':return cleanFormulaNumber(finite(formulaNumber(left)*formulaNumber(right)));
     case '/':{
       const divisor=formulaNumber(right);
       if(divisor===0)throw new Error('Division by zero');
-      return finite(formulaNumber(left)/divisor);
+      return cleanFormulaNumber(finite(formulaNumber(left)/divisor));
     }
     case '%':{
       const divisor=formulaNumber(right);
       if(divisor===0)throw new Error('Formula modulo by zero');
-      return finite(formulaNumber(left)%divisor);
+      // Excel MOD: the result has the divisor's sign (MOD(-3, 2) is 1).
+      const value=formulaNumber(left);
+      return cleanFormulaNumber(finite(value-divisor*Math.floor(value/divisor)));
     }
     case '^':return finite(formulaNumber(left)**formulaNumber(right));
     default:throw new Error('Unsupported formula binary operator: '+operator);

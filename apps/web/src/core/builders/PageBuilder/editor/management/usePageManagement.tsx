@@ -15,6 +15,7 @@ import { designedPageLayouts, primaryPageLayout } from '../../pageLayoutSummary'
 import { pageActivationAppCandidates, resolvePageActivationApp, pageAppsWithPopups } from '../../pageAppMembership';
 import { checkPageFormulas } from '../../../../../../../server/src/page-compiler/code/checkPageFormulas.js';
 import { downloadPageCode } from '../../../../pages/AppPackage/pageCodeDownload';
+import { pendingCodeSave } from '../../codeEditor/codeDraftStore';
 import { clearAppPageDelete, forgetAppDrafts, dropAppDraft, keepAppDraft, markAppPageDelete, otherAppDrafts, pendingAppPageDeletes } from './appDraftStore';
 import { appBrokenLinks, appPageNames, describeLinkErrors, publishAppVersion, recordAppVersion, type AppLinkError } from './appVersions';
 import { brokenPageLinks, pagesExcept } from '../../pageLinkCheck';
@@ -66,20 +67,21 @@ export function usePageManagement(
         for (const variant of ['Desktop', 'Tablet', 'Mobile', 'Custom'] as const) dropAppDraft(appModeId, apiName, variant);
       } catch (error) { failed.push(apiName + ' (not deleted: ' + (error instanceof Error ? error.message : 'error') + ')'); }
     }
-    for (const { page: stored } of kept) {
+    // Every kept page at once (one after another made Save slow with many pages: audit F10).
+    await Promise.all(kept.map(async ({ page: stored }) => {
       // Pages saved before tab ids were checked can hold two tabs with one id: renumber the later one.
       const tabIds = fixDuplicateTabIds(stored.components);
       if (tabIds.renumbered.length) onNotify(stored.label + ': ' + renumberedTabsMessage(tabIds.renumbered));
       const draft = tabIds.renumbered.length ? { ...stored, components: tabIds.components } : stored;
       const variant = draft.layoutVariant ?? 'Desktop';
       const duplicateId = duplicatePageComponentId(draft.components);
-      if (duplicateId) { failed.push(draft.label + ': ' + duplicateId); continue; }
+      if (duplicateId) { failed.push(draft.label + ': ' + duplicateId); return; }
       const saved = await onSave(draft, draft.apiName);
-      if (!saved) { failed.push(draft.label); continue; }
+      if (!saved) { failed.push(draft.label); return; }
       if (publish && saved.draftRevision !== saved.publishedRevision
-        && !await onPublish(draft.apiName, variant, saved.draftRevision || undefined)) { failed.push(draft.label); continue; }
+        && !await onPublish(draft.apiName, variant, saved.draftRevision || undefined)) { failed.push(draft.label); return; }
       dropAppDraft(appModeId, draft.apiName, variant);
-    }
+    }));
     if (failed.length) onNotify('Not saved: ' + failed.join('; '));
     else if (kept.length) onNotify((publish ? 'Published ' : 'Saved ') + (kept.length + 1) + ' pages of the app');
   };
@@ -145,24 +147,31 @@ export function usePageManagement(
     }
     // Formula errors (unknown function, bad field, does not convert) never go live: a live
     // page (or one being activated, or an app page) is not saved until they are fixed.
-    const formulaIssues=checkPageFormulas(nextPage as never,objects as never);
-    const formulaLabel=(id:string)=>{
-      const item=nextPage.components.find(entry=>entry.id===id);
-      const name=item?.properties?.navigatorName;
-      return typeof name==='string'&&name?name:item?.label||id||'Page';
+    // Converting every formula takes a while on a big page: Save writes first and checks after,
+    // so the work is stored at once (audit F10). Activating checks before, as it goes live.
+    const checkFormulas=()=>{
+      const issues=checkPageFormulas(nextPage as never,objects as never);
+      const formulaLabel=(id:string)=>{
+        const item=nextPage.components.find(entry=>entry.id===id);
+        const name=item?.properties?.navigatorName;
+        return typeof name==='string'&&name?name:item?.label||id||'Page';
+      };
+      const text=issues.length?issues.length+' formula error'+(issues.length===1?'':'s')+' to fix before it can go live: '
+        +issues.slice(0,3).map(entry=>formulaLabel(entry.componentId)+' › '+entry.where+': '+entry.error).join('; ')
+        +(issues.length>3?' …':''):'';
+      return {issues,text};
     };
-    const formulaText=formulaIssues.length?formulaIssues.length+' formula error'+(formulaIssues.length===1?'':'s')+' to fix: '
-      +formulaIssues.slice(0,3).map(entry=>formulaLabel(entry.componentId)+' › '+entry.where+': '+entry.error).join('; ')
-      +(formulaIssues.length>3?' …':''):'';
+    const early=status==='Active'?checkFormulas():null;
+    const formulaIssues=early?.issues??[];
     // Save always keeps the work (errors are marked red on the canvas); only Publish refuses them.
     setSaving(true);
     try {
       const saved = await onSave(nextPage, previousApiName);
       if (saved) {
         // A page may be saved with errors; it cannot be published (go live) until they are fixed.
-        if(formulaText)onNotify('Saved, not live. '+formulaText);
-        // Save already applies active-page edits live. Only the initial
-        // activation of a draft page needs a separate publish request.
+        if(early?.text)onNotify('Saved, not live. '+early.text);
+        else if(!early)window.setTimeout(()=>{const late=checkFormulas();if(late.text)onNotify('Saved, not live. '+late.text);},0);
+        // Only activation (or Publish) makes a page live; Save never does.
         if (status === 'Active' && !formulaIssues.length && saved.draftRevision !== saved.publishedRevision) {
           const published=await onPublish(nextPage.apiName,nextPage.layoutVariant??'Desktop',saved.draftRevision||undefined);
           if(!published)return;
@@ -253,7 +262,11 @@ export function usePageManagement(
   /** Save button. Editing the whole app saves every changed page of the app together. */
   const saveCurrent=async()=>{
     const deleting=new Set(pendingAppPageDeletes(appModeId));
-    const saved=await savePage();
+    // One Save: typed code (Code mode) is saved with the design; that save writes the whole page.
+    const codeSave=pendingCodeSave();
+    const fromCode=codeSave?await codeSave():undefined;
+    if(codeSave&&!fromCode)return false;
+    const saved=fromCode&&typeof fromCode==='object'?fromCode as LightningPageMetadata:await savePage();
     if(saved&&appModeId){
       await saveOtherAppPages(false);
       try{
@@ -651,7 +664,7 @@ export function usePageManagement(
   const addAppPage = async (type: 'App Page' | 'In-Screen Page', name: string) => {
     if (saving || !builderAppApiName) return;
     // Editing the whole app keeps this page's edits; a single page still asks first.
-    if (appModeId) { if (undoStack.length) keepAppDraft(appModeId, page, undoStack[0]); }
+    if (appModeId) { if (undoStack.length) keepAppDraft(appModeId, page, undoStack[0], undoStack); }
     else if (editorMode && undoStack.length && !window.confirm('Discard unsaved Page Builder edits?')) return;
     const label = name.trim();
     if (!label) { onNotify('Give the new screen a name'); return; }

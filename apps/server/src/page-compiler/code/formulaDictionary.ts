@@ -62,7 +62,7 @@ export const FORMULA_DICTIONARY:Readonly<Record<string,FormulaEntry>>=Object.fre
    :'O.tryOr(() => '+a[0]+', () => '+a[1]+')'},
 
  /* ---------- Text ---------- */
- TEXT:pure(1,1,'TEXT(value) -> text'),
+ TEXT:pure(1,2,'TEXT(value) -> text; TEXT(value, "0.00") formats it like FORMAT'),
  VALUE:pure(1,1,'VALUE(text) -> number'),
  UPPER:pure(1,1,'UPPER(text)'),LOWER:pure(1,1,'LOWER(text)'),PROPER:pure(1,1,'PROPER(text): Title Case'),
  LEN:pure(1,1,'LEN(text): number of characters'),CHAR:pure(1,1,'CHAR(code): CHAR(10) is a new line'),
@@ -95,7 +95,7 @@ export const FORMULA_DICTIONARY:Readonly<Record<string,FormulaEntry>>=Object.fre
  GEOLOCATION:pure(2,2,'GEOLOCATION(latitude, longitude)'),DISTANCE:pure(3,3,'DISTANCE(a, b, "km"|"mi")'),
 
  /* ---------- Collections ---------- */
- COLLECTION:pure(2,20,'COLLECTION(name, item, ...)'),SUM:pure(1,1,'SUM(collection)'),
+ COLLECTION:pure(2,20,'COLLECTION(name, item, ...)'),SUM:pure(1,30,'SUM(collection) or SUM(a, b, ...)'),
 
  /* ---------- Record aggregates: held rows in the browser, one SQL query on the server ---------- */
  COUNTIFS:{...aggregate('COUNTIFS(Object, Field, value, ...)',3),max:41},

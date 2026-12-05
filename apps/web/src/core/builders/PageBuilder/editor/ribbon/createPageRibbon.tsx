@@ -181,10 +181,16 @@ export function createPageRibbon(
         title={(props.appModeId?'Save all changed pages of the app':'Save page')+(undoStack.length?': you have unsaved changes':'')}
         disabled={saving} onClick={()=>void saveCurrent()}><Save size={17}/><span className="office-ribbon-quick-text">Save</span></button>;
       // App, popup and home pages are published with their whole app (App Studio), never one by one.
-      case 'activate':return (page.status==='Active'||['App Page','In-Screen Page','Home Page'].includes(page.pageType))&&!props.appModeId?null:<button className="office-ribbon-icon-button"
-        aria-label={props.appModeId?'Publish app':'Activate'} title={props.appModeId?'Publish all changed pages of the app':'Activate page'}
+      // Save never makes anything live: a draft page is Activated, an active page Published, an app Published.
+      case 'activate':{
+        if(['App Page','In-Screen Page','Home Page'].includes(page.pageType)&&!props.appModeId)return null;
+        const live=page.status==='Active'&&!props.appModeId;
+        const label=props.appModeId?'Publish':live?'Publish':'Activate';
+        return <button className="office-ribbon-icon-button"
+        aria-label={props.appModeId?'Publish app':live?'Publish page':'Activate'}
+        title={props.appModeId?'Publish all changed pages of the app':live?'Make the saved edits live':'Activate page'}
         disabled={saving||switchingLayout}
-        onClick={()=>void publishCurrentLayout()}><Check size={17}/><span className="office-ribbon-quick-text">{props.appModeId?'Publish':'Activate'}</span></button>;
+        onClick={()=>void publishCurrentLayout()}><Check size={17}/><span className="office-ribbon-quick-text">{label}</span></button>;}
       default:return null;
     }
   };

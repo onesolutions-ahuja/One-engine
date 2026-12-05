@@ -575,7 +575,14 @@ export function parsePageCode(text:string,page:CodePage,definitions:EventDefs=()
   const found=!block.params?byName.get(block.name.toLowerCase()):undefined;
   if(found){
    const key=found.componentId+'|'+found.event;
-   if(key in events){issues.push({line:block.start,message:'There is already a Sub '+block.name});continue;}
+   if(key in events){
+    // A second Sub for the same event: marked red, and kept as a comment in (General) so Save never
+    // drops what was typed (before, it was silently lost on Save).
+    issues.push({line:block.start,message:'There is already a Sub '+block.name+' (this copy is kept as a comment until you merge it)'});
+    general.push(["' Duplicate of "+block.name+" (line "+block.start+"): merge it into the first one, then delete this",
+     ...block.text.trim().split('\n').map(line=>"' "+line)].join('\n'));
+    continue;
+   }
    events[key]=dedent(block.body);
    places.push({key,start:block.start,end:block.end});
   }else{

@@ -443,13 +443,6 @@ function setBasedSteps(body:Expression,object:string,criteria:string,alias:strin
 }
 
 const COMPARISONS=new Set(['=','==','<>','!=','<','<=','>','>=']);
-/** A literal that = / <> compare exactly like JavaScript === (no date, no wildcard). */
-function plainValue(node:Expression):boolean{
- if(node.kind!=='literal')return false;
- const value=node.value;
- if(typeof value==='number'||typeof value==='boolean')return true;
- return typeof value==='string'&&!/^\d{4}-\d{2}-\d{2}/.test(value)&&!/[*?~]/.test(value);
-}
 /** Functions that always give text. */
 const TEXT_FUNCTIONS=new Set(['TEXT','LEFT','RIGHT','MID','UPPER','LOWER','PROPER','TRIM','FORMAT','SUBSTITUTE','CONCATENATE']);
 /** A part of a text join (&): text as it is, anything else through O.s() (blank -> ""). */
@@ -518,16 +511,15 @@ export function expression(node:Expression,scope:Scope,want:Want='value'):string
     return helper();
    }
    if(node.operator==='='||node.operator==='<>'||node.operator==='=='||node.operator==='!='){
-    const op=node.operator==='='||node.operator==='=='?' === ':' !== ';
-    const filled=(n:Expression)=>plainValue(n)&&!(n.kind==='literal'&&n.value==='');
-    // Against a plain value (a number, true/false, text that is not a date, no * ? ~): as it is.
-    // A number field against a number: blank counts as 0, the same as in < > and maths.
-    const side=(n:Expression,other:Expression,k:ValueKind):Want=>
-     k==='number'&&other.kind==='literal'&&typeof other.value==='number'?'number':'raw';
-    if(filled(node.right))return asBoolean('('+expression(node.left,scope,side(node.left,node.right,kl))+op+expression(node.right,scope)+')');
-    if(filled(node.left))return asBoolean('('+expression(node.left,scope)+op+expression(node.right,scope,side(node.right,node.left,kr))+')');
-    const w:Want=kl==='number'&&kr==='number'?'number':'value';
-    return asBoolean('('+expression(node.left,scope,w)+op+expression(node.right,scope,w)+')');
+    // One rule, as in Excel (O.eq = formulaEquals): a typed "5" equals 5, blank equals 0 and "",
+    // text ignores upper/lower case. Plain === made @ThisPage.Qty.Value = 5 FALSE (audit F6).
+    const not=node.operator==='<>'||node.operator==='!=';
+    // Both sides known numbers (a count, a number field: blank is 0) or both true/false: plain JavaScript.
+    if(kl==='number'&&kr==='number')
+     return asBoolean('('+expression(node.left,scope,'number')+(not?' !== ':' === ')+expression(node.right,scope,'number')+')');
+    if(kl==='boolean'&&kr==='boolean')
+     return asBoolean('('+expression(node.left,scope)+(not?' !== ':' === ')+expression(node.right,scope)+')');
+    return asBoolean('('+(not?'!':'')+'O.eq('+expression(node.left,scope,'raw')+', '+expression(node.right,scope,'raw')+'))');
    }
    if(COMPARISONS.has(node.operator)){
     // Numbers compare as numbers (a blank number counts as 0, as in a spreadsheet); text as text.
@@ -537,9 +529,13 @@ export function expression(node:Expression,scope:Scope,want:Want='value'):string
    // Division by zero is the #DIV/0! error, never Infinity.
    if(node.operator==='/')
     return 'O.div('+expression(node.left,scope,'number')+', '+expression(node.right,scope,'number')+')';
-   const ops:Record<string,string>={'+':'+','-':'-','*':'*','%':'%','^':'**'};
+   // MOD as in Excel (the divisor's sign): -3 % 2 is 1.
+   if(node.operator==='%')
+    return 'O.mod('+expression(node.left,scope,'number')+', '+expression(node.right,scope,'number')+')';
+   const ops:Record<string,string>={'+':'+','-':'-','*':'*','^':'**'};
+   // + - * without floating-point noise (20.10 - 20 is 0.1, never 0.10000000000000142: audit F7).
    if(ops[node.operator])
-    return '('+expression(node.left,scope,'number')+' '+ops[node.operator]+' '+expression(node.right,scope,'number')+')';
+    return 'O.n('+expression(node.left,scope,'number')+' '+ops[node.operator]+' '+expression(node.right,scope,'number')+')';
    return helper();
   }
   case 'call':{
@@ -579,6 +575,11 @@ function plainCall(node:Extract<Expression,{kind:'call'}>,scope:Scope,want:Want)
    if(args.length!==1||scope.row!=='row'||!readsListRow(args[0]))return null;
    scope.rowsUsed=true;
    return 'O.sumRows(rows, (row) => '+expression(args[0],scope)+')';
+  case 'TEXT':
+   // TEXT(value, "0.00") as in Excel: the same formatting as FORMAT.
+   if(args.length!==2)return null;
+   scope.functions.add('FORMAT');
+   return 'F.FORMAT($, '+expression(args[0],scope)+', '+expression(args[1],scope)+')';
   case 'IF':
    if(args.length<2||args.length>3)return null;
    return '('+condition(args[0],scope)+' ? '+expression(args[1],scope,want)+' : '

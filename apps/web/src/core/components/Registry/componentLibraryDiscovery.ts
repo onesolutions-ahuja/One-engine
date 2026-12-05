@@ -32,8 +32,10 @@ export function uniqueLibraryComponents(
 ): LibraryComponentMetadata[] {
   const catalog = registeredComponentDefinitions(components, surface);
   return catalog.filter(component => {
-    if (component.trustedBundled && (component.apiName.startsWith('ui_'))) return false;
-    // The original eight One registrations are internal compatibility identities.
+    // Bundled components are offered for new placement only as Smart components (and platform panels).
+    // Retired bundled identities (ui_*, One*, ChatterInbox, app-private acetill_* …) stay resolvable for
+    // saved pages but are never offered again. A tenant's own component is never hidden by its name.
+    if (component.trustedBundled && !component.apiName.startsWith('smart_') && component.scope !== 'platform-system') return false;
     return true;
   });
 }

@@ -1051,39 +1051,17 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
           method:'PUT',body:JSON.stringify({...nextPage,draftRevision:revision})
         });
       }
-      let savedPage=payload.page;
-      if(wasActive && nextPage.status!=='Draft'){
-        // Keep immutable version history, but make Save the only action needed
-        // to update an already-active page. The expected revision prevents
-        // publishing another editor's draft after a concurrent save.
-        try{
-          const published=await apiRequest<{page:LightningPageMetadata}>(
-            `/metadata/pages/${encodeURIComponent(previousApiName)}/layouts/${variant}/publish`,{
-              method:'POST',body:JSON.stringify({draftRevision:payload.page.draftRevision})
-            });
-          savedPage=published.page;
-        }catch(error){
-          setPage(current=>current.apiName===previousApiName?payload.page:current);
-          pageDefinitionCache.current.clear();
-          // Formula errors or broken page links: the work is saved; the live page stays as it was.
-          if(error instanceof Error&&/^Not published:/.test(error.message)){
-            setPages(current=>current.map(item=>item.apiName===previousApiName?payload.page:item));
-            notify('Saved, not live. '+error.message.replace(/^Not published:\s*/,''));
-            return payload.page;
-          }
-          notify('Page draft saved, but the live update failed: '+
-            (error instanceof Error?error.message:'Unable to publish page layout'));
-          return false;
-        }
-        setPages(current=>current.map(item=>item.apiName===previousApiName?savedPage:item));
-      }
+      // Save keeps the work and never changes what users see: Publish (or Activate) makes it live.
+      // Before this, Save on an already-active page published it at once while Save on a draft did not,
+      // so one button meant two things and unfinished edits reached tills (audit F3).
+      const savedPage=payload.page;
       // A list-row activation must not silently select a different page in the open editor.
       setPage(current=>current.apiName===previousApiName?savedPage:current);
       setPages(current=>current.map(item=>item.apiName===previousApiName?savedPage:item));
       pageDefinitionCache.current.clear();
-      notify(wasActive && nextPage.status!=='Draft'
-        ? 'Page saved and live'
-        : (successMessage ?? 'Page draft saved'));
+      notify(successMessage ?? (wasActive
+        ? 'Saved (not live yet). Publish to make it live.'
+        : 'Saved (not live yet). Activate to make it live.'));
       return savedPage;
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Unable to save page draft');

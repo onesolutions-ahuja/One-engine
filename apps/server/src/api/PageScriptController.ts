@@ -18,7 +18,7 @@ import {pageCodeGroups} from '../system-support/page-code-groups.js';
 import {deviceTill,setDeviceTill,pairingDevice} from '../system-support/till-assignment-service.js';
 import {readLiveRelay,relayChanges,type LiveRelay} from '../system-support/live-changes.js';
 import type {GuestAccessService} from '../system-support/guest-access-service.js';
-import type {ScreenPairingService} from '../system-support/screen-pairing-service.js';
+import {UserActionError,type ScreenPairingService} from '../system-support/screen-pairing-service.js';
 
 
 /**
@@ -347,10 +347,20 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
   const device=await pairingDevice(deps.records,actor,body.deviceKey);
   res.json({screens:await screens().list(actor,device.id),device:device.name});
  }));
+ /** Rename or unpair a screen: the till it is paired with (the device sending its key) or a
+  * Security manager. Before, any signed-in user of the company could unpair any screen (audit F13). */
+ const mayChangeScreen=async(actor:ReturnType<typeof authenticated>,body:Record<string,unknown>)=>{
+  if(await deps.rbac.allowed(actor.tenant_id,actor.user_id,'Security','manage'))return;
+  const device=await pairingDevice(deps.records,actor,body.deviceKey).catch(()=>null);
+  const paired=await screens().pairedDevice(actor,body.id);
+  if(!device||!paired||paired!==device.id)
+   throw new UserActionError('Only the till this screen is paired with, or someone who manages Security, can change it');
+ };
  app.post('/api/screens/rename',wrap(async(req,res)=>{
   const actor=authenticated(req);
   res.setHeader('Cache-Control','private, no-store');
   const body=(req.body??{}) as Record<string,unknown>;
+  await mayChangeScreen(actor,body);
   res.json(await screens().rename(actor,body.id,body.name));
  }));
  // The sale a device is on: its selling page reports its session; paired screens follow it.
@@ -394,6 +404,7 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
  app.post('/api/screens/revoke',wrap(async(req,res)=>{
   const actor=authenticated(req);
   res.setHeader('Cache-Control','private, no-store');
+  await mayChangeScreen(actor,(req.body??{}) as Record<string,unknown>);
   res.json(await screens().revoke(actor,(req.body??{}).id));
  }));
  codeRoutes('/api/apps/:appId',true);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compileActionFormula} from '../../server/src/page-compiler/code/generateCode';
+import {F,O} from '../../server/src/page-compiler/code/formulaLibrary';
 
 const code=(formula:string)=>JSON.stringify(compileActionFormula(formula,'Cart'));
 
@@ -51,7 +52,7 @@ test('queued loop saves are saved before anything reads records, in order, then 
  };
  const db={transaction:async(run:()=>Promise<unknown>)=>run()};
  const compiled=compileActionFormula('=ACTIONS(FOREACH(CartLine, "Status", "Open", AS(line), UPDATERECORD(CartLine, line.Id, "Qty", 0)), GETRECORD(Cart, "Status", "Open", AS(cart)))','');
- const run=new Function('return '+compiled.js)() as (scope:unknown)=>Promise<void>;
+ const run=new Function('F','O','return '+compiled.js)(F,O) as (scope:unknown)=>Promise<void>;
  const result=await executePageCodeAction({db,records} as never,{tenant_id:'t',user_id:'u'} as never,
   {actions:{go:{run}},recordSets:[]} as never,'go',
   {event:{},rowObject:'',state:{},timeZone:'UTC'} as never,compiled.js);
@@ -77,7 +78,7 @@ test('"count, then get" with the same filters is one read (IF(COUNTIFS(...)=0, .
  };
  const db={transaction:async(run:()=>Promise<unknown>)=>run()};
  const compiled=compileActionFormula('=ACTIONS(IF(COUNTIFS(Cart, "Status", "Open")=0, CREATERECORD(Cart, "Status", "Open"), ""), GETRECORD(Cart, "Status", "Open", AS(c)), UPDATERECORD(Cart, c.Id, "Name", "Seen"))','');
- const run=new Function('return '+compiled.js)() as (scope:unknown)=>Promise<void>;
+ const run=new Function('F','O','return '+compiled.js)(F,O) as (scope:unknown)=>Promise<void>;
  const result=await executePageCodeAction({db,records} as never,{tenant_id:'t',user_id:'u'} as never,
   {actions:{go:{run}},recordSets:[]} as never,'go',{event:{},rowObject:'',state:{},timeZone:'UTC'} as never,compiled.js);
  assert.equal(result.ok,true,result.error);

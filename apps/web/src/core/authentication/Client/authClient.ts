@@ -10,7 +10,8 @@ import {rememberCompleteRecordSet,recordSetGeneration,rowsForFilters,applyRecord
 /** Page brought by the sign-in refresh (see rememberBootPage). */
 let bootPage: { endpoint: string; body: unknown } | undefined;
 // Same-origin API for deployed builds and development's Vite /api proxy.
-export const apiBase = import.meta.env.VITE_API_BASE_URL ?? `${window.location.origin}/api`;
+// Optional reads so this module also loads outside a browser build (tests, server-side render).
+export const apiBase = import.meta.env?.VITE_API_BASE_URL ?? `${typeof window === 'undefined' ? '' : window.location.origin}/api`;
 let accessToken: string | undefined;
 let refreshInFlight: Promise<string | undefined> | undefined;
 export function isAuthErrorMessage(message: string): boolean {

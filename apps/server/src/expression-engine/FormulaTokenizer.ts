@@ -20,7 +20,9 @@ export function tokenize(source:string,limits:FormulaLimits=DEFAULT_FORMULA_LIMI
       let value='';
       let closed=false;
       while(index<source.length){
-        if(source[index]==='\\'&&index+1<source.length){value+=source[index+1];index+=2;continue;}
+        // A backslash escapes only a quote or another backslash ("say \"hi\""); anywhere else it is
+        // kept as typed, so "C:\new" stays C:\new (it used to lose the backslash).
+        if(source[index]==='\\'&&index+1<source.length&&(source[index+1]===quote||source[index+1]==='\\')){value+=source[index+1];index+=2;continue;}
         if(source[index]===quote){
           if(source[index+1]===quote){value+=quote;index+=2;continue;}
           index++;closed=true;break;
@@ -41,7 +43,8 @@ export function tokenize(source:string,limits:FormulaLimits=DEFAULT_FORMULA_LIMI
     if(shorthand){tokens.push({kind:'reference',value:shorthand[1]});index+=shorthand[0].length;
       if(tokens.length>limits.tokens)throw tooMany();
       continue;}
-    const number=/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)/.exec(source.slice(index));
+    // Numbers as Excel writes them, 1e3 and 2.5E-2 included.
+    const number=/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+(?![A-Za-z0-9_$.]))?/.exec(source.slice(index));
     if(number){tokens.push({kind:'number',value:number[0]});index+=number[0].length;
       if(tokens.length>limits.tokens)throw tooMany();
       continue;}

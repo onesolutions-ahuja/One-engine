@@ -190,6 +190,11 @@ function compile(node:Expression,fields:ReadonlyArray<FieldMetadata>,state:Reado
    op=flip[node.operator];
    valueNode=node.left;
   }
+  // A side that names a field this object does not have: say so (it used to report a confusing
+  // "IF condition must use constants or @ThisPage values" instead).
+  for(const side of [node.left,node.right])
+   if(!field&&side.kind==='reference'&&!isPageReference(side.value))
+    throw Error('@'+side.value+' is not a readable @Field of this object (e.g. @Product.Category)');
   // Neither side is a field: a pure page test such as @ThisPage.Tabs1.Selected.Id = "*".
   if(!field&&!simpleField(node.left,fields)){
    const truth=asState(node,state,sessionId);

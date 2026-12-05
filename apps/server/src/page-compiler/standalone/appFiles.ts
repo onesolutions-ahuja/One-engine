@@ -70,24 +70,83 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   return response.status === 204 ? undefined : response.json();
 }
 
+/** One read of a page: an object, and the criteria only its rows match. */
+export type ReadSource = { object: string; criteria?: Where };
+/** The rows a page holds, by object. */
+export type Rows = Record<string, Row[]>;
+
+/** The server's largest list page, and its most reads in one request. */
+const PAGE = 100;
+const BATCH = 25;
+
 /** A filter as the server reads it: one field, one operator, one value. */
-const filters = (criteria: Where) => encodeURIComponent(JSON.stringify(
+const filtersFor = (criteria: Where) => encodeURIComponent(JSON.stringify(
   Object.entries(criteria).map(([field, value]) => ({ field, operator: 'eq', value: String(value) }))));
 const send = (method: string, path: string, body?: unknown) =>
   request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
-/** One read of an object: the rows, and how many match in all. */
-async function read(object: string, criteria: Where, limit: number): Promise<{ rows: Row[]; total: number }> {
-  const query = Object.keys(criteria).length ? '&filters=' + filters(criteria) : '';
-  const answer = (await request('/records/' + encodeURIComponent(object) + '?limit=' + String(limit) + query)) as
-    { records?: Row[]; total?: number } | undefined;
-  const rows = Array.isArray(answer?.records) ? answer.records : [];
-  return { rows, total: Number(answer?.total ?? rows.length) };
+/** The query string of one read: its criteria, its size and its place in the list. */
+const queryFor = (source: ReadSource, limit = PAGE, cursor?: string) => {
+  const parts = ['limit=' + String(limit)];
+  if (source.criteria && Object.keys(source.criteria).length) parts.push('filters=' + filtersFor(source.criteria));
+  // The server's keyset cursor: the next page of the same rows, whatever is saved meanwhile.
+  if (cursor) parts.push('cursor=' + encodeURIComponent(cursor));
+  return parts.join('&');
+};
+
+type ListPage = { records?: Row[]; total?: number; nextCursor?: string };
+type BatchAnswer = { ok?: boolean; data?: ListPage; error?: string };
+
+/** Several reads in ONE request (the server takes up to 25); answers keep the order asked. */
+async function readBatch(reads: Array<{ object: string; query: string }>): Promise<BatchAnswer[]> {
+  const answers: BatchAnswer[] = [];
+  for (let at = 0; at < reads.length; at += BATCH) {
+    const answer = (await send('POST', '/records-batch', { reads: reads.slice(at, at + BATCH) })) as
+      { answers?: BatchAnswer[] } | undefined;
+    answers.push(...(Array.isArray(answer?.answers) ? answer.answers : []));
+  }
+  return answers;
 }
 
-/** The rows of an object that match (all of them with no criteria). */
+/**
+ * Every row of every read: one request for the whole page (all its tables together). When a
+ * table has more rows than one page of the server's list, the next pages of all the tables
+ * that have more go in one request too, until each is whole - no row is left behind.
+ */
+export async function loadRows(sources: ReadSource[]): Promise<Rows> {
+  await flushWrites();
+  const rows: Rows = {};
+  let round = sources.map(source => ({ source, cursor: undefined as string | undefined }));
+  for (let page = 0; round.length && page < 1000; page++) {
+    const answers = await readBatch(round.map(item =>
+      ({ object: item.source.object, query: queryFor(item.source, PAGE, item.cursor) })));
+    const next: Array<{ source: ReadSource; cursor: string | undefined }> = [];
+    round.forEach((item, at) => {
+      const answer = answers[at];
+      if (!answer || answer.ok === false) throw new Error(answer?.error || 'Unable to load ' + item.source.object);
+      const data = answer.data ?? {};
+      const found = Array.isArray(data.records) ? data.records : [];
+      rows[item.source.object] = [...(rows[item.source.object] ?? []), ...found];
+      if (data.nextCursor && found.length) next.push({ source: item.source, cursor: data.nextCursor });
+    });
+    round = next;
+  }
+  return rows;
+}
+
+/** One read of an object: its rows and how many match in all (the server counts). */
+async function read(object: string, criteria: Where, limit: number): Promise<{ rows: Row[]; total: number }> {
+  await flushWrites();
+  const answer = (await request('/records/' + encodeURIComponent(object) + '?'
+    + queryFor({ object, criteria }, limit))) as ListPage | undefined;
+  const found = answer && Array.isArray(answer.records) ? answer.records : [];
+  return { rows: found, total: Number(answer?.total ?? found.length) };
+}
+
+/** All the rows of an object that match (every page of them, not only the first 100). */
 export async function list(object: string, criteria: Where = {}): Promise<Row[]> {
-  return (await read(object, criteria, 200)).rows;
+  const loaded = await loadRows([{ object, criteria }]);
+  return loaded[object] ?? [];
 }
 
 /** The first row that matches, or undefined. */
@@ -95,22 +154,36 @@ export async function getRecord(object: string, criteria: Where = {}): Promise<R
   return (await read(object, criteria, 1)).rows[0];
 }
 
+/** How many match: the list's own total, counted by the server. */
 export async function count(object: string, criteria: Where = {}): Promise<number> {
   return (await read(object, criteria, 1)).total;
 }
 
+/**
+ * The total of one field, worked out by the database (no rows are loaded here): the object's
+ * typed total when there are no criteria, the filtered SQL total when there are.
+ */
 export async function sum(object: string, field: string, criteria: Where = {}): Promise<number> {
-  const rows = await list(object, criteria);
-  return rows.reduce((total, row) => total + Number(row[field] ?? 0), 0);
+  await flushWrites();
+  const target = '/records/' + encodeURIComponent(object);
+  const answer = (Object.keys(criteria).length
+    ? await request(target + '/aggregate?field=' + encodeURIComponent(field) + '&filters=' + filtersFor(criteria))
+    : await request(target + '/typed-aggregate/' + encodeURIComponent(field))) as
+    { sum?: number | string | null; eligible?: boolean } | undefined;
+  const total = Number(answer?.sum ?? 0);
+  return Number.isFinite(total) ? total : 0;
 }
 
 export async function create(object: string, values: Where): Promise<Row | undefined> {
+  // A write before a read it may affect: the kept writes are saved first, in order.
+  await flushWrites();
   const answer = (await send('POST', '/records/' + encodeURIComponent(object), values)) as
     { id?: string; record?: Row } | undefined;
   return answer?.record ?? (answer?.id ? { Id: answer.id } : undefined);
 }
 
 export async function update(object: string, id: unknown, values: Where): Promise<Row | undefined> {
+  await flushWrites();
   const answer = (await send('PATCH',
     '/records/' + encodeURIComponent(object) + '/' + encodeURIComponent(String(id)), values)) as
     { record?: Row } | undefined;
@@ -118,7 +191,145 @@ export async function update(object: string, id: unknown, values: Where): Promis
 }
 
 export async function remove(object: string, id: unknown): Promise<void> {
+  await flushWrites();
   await send('DELETE', '/records/' + encodeURIComponent(object) + '/' + encodeURIComponent(String(id)));
+}
+
+/** One write an action makes: kept until the action ends, then saved with the rest. */
+type Write = { op: 'create' | 'update' | 'remove'; object: string; id?: string; values?: Where };
+
+let pending: Write[] | null = null;
+let turn: Promise<unknown> = Promise.resolve();
+
+/**
+ * An action's writes: kept together and saved in ONE transaction, all of them or none.
+ * The generated action wraps its body in this (page.logic.ts: actionWrites).
+ */
+export function actionWrites<T>(run: () => Promise<T>): Promise<T> {
+  // An action started by another action: the same writes, and nothing is left unsent.
+  if (pending) return run().then(async value => { await flushWrites(); return value; });
+  // One action at a time in this window, so its writes keep the order it made them in.
+  const started = turn.then(async () => {
+    pending = [];
+    try {
+      const value = await run();
+      await flushWrites();
+      return value;
+    } finally {
+      pending = null;
+    }
+  });
+  turn = started.catch(() => undefined);
+  return started;
+}
+
+/** Save the writes kept so far: one request, one server transaction (a very large action
+ * saves in blocks of 500). */
+export async function flushWrites(): Promise<void> {
+  while (pending && pending.length) {
+    const writes = pending.splice(0, 500);
+    await send('POST', '/records-transaction', { writes });
+  }
+}
+
+/** Keep a write for the end of the action; one made outside an action is sent at once. */
+function keep(write: Write): void {
+  if (pending) { pending.push(write); return; }
+  pending = [write];
+  void flushWrites().catch(() => undefined);
+}
+
+/** CREATERECORD / UPDATERECORD / DELETERECORD whose saved record is not read afterwards. */
+export function queueCreate(object: string, values: Where): void { keep({ op: 'create', object, values }); }
+export function queueUpdate(object: string, id: unknown, values: Where): void {
+  keep({ op: 'update', object, id: String(id), values });
+}
+export function queueRemove(object: string, id: unknown): void { keep({ op: 'remove', object, id: String(id) }); }
+
+/** A save the server reports: which Object changed, and how. */
+export type LiveChange = { object: string; ids: string[]; count: number; operation: string };
+export type LiveEvent = { kind: 'change'; change: LiveChange } | { kind: 'resync' };
+
+const listeners = new Set<(event: LiveEvent) => void>();
+let streaming = false;
+const pause = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
+
+function tell(event: LiveEvent): void {
+  for (const listener of listeners) {
+    try { listener(event); } catch { /* one page's failure is not the others' */ }
+  }
+}
+
+/** One line of the event stream: its event name and its data. */
+const eventOf = (block: string): { name: string; data: string } => {
+  let name = '', data = '';
+  for (const line of block.split('\\n')) {
+    if (line.startsWith('event:')) name = line.slice(6).trim();
+    else if (line.startsWith('data:')) data += line.slice(5).trim();
+  }
+  return { name, data };
+};
+
+/** Read the stream the server sends: a save somewhere, or 'resync' (read everything again). */
+async function pump(body: ReadableStream<Uint8Array>): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) { try { reader.releaseLock(); } catch { /* already closed */ } return; }
+    buffer += decoder.decode(chunk.value, { stream: true });
+    let end = buffer.indexOf('\\n\\n');
+    while (end >= 0) {
+      const event = eventOf(buffer.slice(0, end));
+      buffer = buffer.slice(end + 2);
+      if (event.name === 'change' && event.data) {
+        try {
+          const change = JSON.parse(event.data) as LiveChange;
+          if (change && typeof change.object === 'string') tell({ kind: 'change', change });
+        } catch { /* not a change this app can use */ }
+      } else if (event.name === 'resync') tell({ kind: 'resync' });
+      end = buffer.indexOf('\\n\\n');
+    }
+  }
+}
+
+/** One stream per window; it reconnects by itself and resyncs after a gap. */
+function startStream(): void {
+  if (streaming) return;
+  streaming = true;
+  void (async () => {
+    let failures = 0, wasOpen = false;
+    for (;;) {
+      try {
+        const response = await fetch(base + '/live-changes', {
+          credentials: 'include',
+          headers: { Accept: 'text/event-stream', Authorization: 'Bearer ' + await signedIn() },
+        });
+        // A token that ran out is refreshed, then the stream asks again.
+        if (response.status === 401) { token = undefined; continue; }
+        if (!response.ok || !response.body) throw new Error('Live changes unavailable');
+        failures = 0;
+        // The stream was down: anything may have been saved meanwhile.
+        if (wasOpen) tell({ kind: 'resync' });
+        wasOpen = true;
+        await pump(response.body);
+        tell({ kind: 'resync' });
+      } catch (error) {
+        // No session in this browser: the app is signing in, not waiting for changes.
+        if (error instanceof Error && error.message === 'Sign in to open this app') return;
+      }
+      failures = Math.min(failures + 1, 5);
+      await pause(500 * Math.pow(2, failures - 1));
+    }
+  })();
+}
+
+/** Listen for saves; returns the function that stops listening. */
+export function subscribeLive(listener: (event: LiveEvent) => void): () => void {
+  listeners.add(listener);
+  startStream();
+  return () => { listeners.delete(listener); };
 }
 
 /**

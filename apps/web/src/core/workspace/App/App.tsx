@@ -128,8 +128,9 @@ function App() {
   // app runtime, uses the full Setup workspace.
   const [fullWorkspace, setFullWorkspace] = useState(()=>standaloneEntry!==null||!publishedAppIdFromPath(entryPath));
   const leaveAppShell = React.useCallback(()=>setFullWorkspace(true),[]);
-  // Start the page runtime download now, in parallel with the sign-in refresh.
-  useEffect(()=>{if(fullWorkspace)return;void loadPageRuntimeViews().catch(()=>undefined);void import('../AppShell/AppPageShell').catch(()=>undefined);},[]);
+  // App pages are their published standalone build: only the gate is downloaded here, in
+  // parallel with the sign-in refresh. The page runtime is Preview's and Page Builder's.
+  useEffect(()=>{if(fullWorkspace)return;void import('../AppShell/AppPageShell').catch(()=>undefined);},[]);
   const [authState, setAuthState] = useState<AuthState>('restoring');
   const [authError, setAuthError] = useState('');
   const [entryTiming, setEntryTiming] = useState<EntryTiming | null>(null);
@@ -364,7 +365,7 @@ function App() {
   return <>
     {fullWorkspace?<SetupApp entryTiming={entryTiming} onLogout={onLogout} />
       :<React.Suspense fallback={<div className="auth-loading" role="status">Opening app…</div>}>
-        <LazyAppPageShell LightningAppRuntime={LazyLightningAppRuntime} onLeave={leaveAppShell}/>
+        <LazyAppPageShell onLeave={leaveAppShell}/>
       </React.Suspense>}
     {onPairedScreenPage()?<React.Suspense fallback={null}><ScreenCornerCode/></React.Suspense>:null}
   </>;

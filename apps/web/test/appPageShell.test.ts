@@ -83,7 +83,9 @@ test('the app shell does not load the Setup shell or the landing bootstrap',()=>
  assert.deepEqual(setup,[],'Setup modules in the app shell: '+setup.join(', '));
  const shell=read('core/workspace/AppShell/AppPageShell.tsx');
  assert.doesNotMatch(shell,/landing-bootstrap|prefetchLandingBootstrap|cachedLanding/);
- assert.match(shell,/\/runtime-metadata/);
+ // The live app is its published build, so the shell asks for the build, not the old metadata.
+ assert.match(shell,/\/standalone/);
+ assert.doesNotMatch(shell,/runtime-metadata/);
 });
 
 test('App opens published app pages in the app shell and leaves it for anything else',()=>{
@@ -98,7 +100,11 @@ test('App opens published app pages in the app shell and leaves it for anything 
  const shell=read('core/workspace/AppShell/AppPageShell.tsx');
  assert.match(shell,/if \(!appRoute\) onLeave\(\)/);
  assert.match(shell,/keepScreenParams\(appRoutePath\(route\), window\.location\.search\)/);
- assert.match(shell,/<WorkspaceFormulaScreen/);
+ // The runtime is not a fallback any more: the build is opened, and a build that cannot be
+ // made is shown as an error on screen (its reason comes from the server).
+ assert.match(shell,/\/standalone/);
+ assert.match(shell,/role="alert"/);
+ assert.doesNotMatch(shell,/WorkspaceFormulaScreen|CompiledPageRuntime|LightningAppRuntime/);
 });
 
 test('server: runtime metadata route and refresh option use the same permissions as the bootstrap',()=>{

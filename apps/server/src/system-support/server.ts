@@ -3252,6 +3252,53 @@ export function createSystemServer(db:SqlPersistence) {
     res.setHeader('Cache-Control','private, no-store');
     res.json({answers});
   }));
+  // One action's writes in ONE transaction: create, update and remove are saved together or
+  // not at all. Every write goes through the same checks as its own route below
+  // (records.create / records.update / records.remove: Object, field and record rights,
+  // validation, Flows), and a refusal rolls the whole action back.
+  app.post('/api/records-transaction',route(async(req,res)=>{
+    const actor=req.actor!;
+    const raw=(req.body as {writes?:unknown}|undefined)?.writes;
+    // A till action can write a whole sale (its header and every line): 500 writes at most,
+    // which the 256 KB body limit keeps small enough for one transaction.
+    if(!Array.isArray(raw)||!raw.length||raw.length>500)throw new Error('Invalid record transaction');
+    const writes=raw.map(item=>{
+      if(!item||typeof item!=='object'||Array.isArray(item))throw new Error('Invalid record transaction');
+      const write=item as {op?:unknown;object?:unknown;id?:unknown;values?:unknown};
+      if(write.op!=='create'&&write.op!=='update'&&write.op!=='remove')
+        throw new Error('Invalid record transaction');
+      if(typeof write.object!=='string'||!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(write.object))
+        throw new Error('Invalid record transaction');
+      if(write.op==='update'||write.op==='remove')
+        if(typeof write.id!=='string'||!write.id||write.id.length>64)throw new Error('Invalid record reference');
+      if(write.op==='create'||write.op==='update')
+        if(!write.values||typeof write.values!=='object'||Array.isArray(write.values))
+          throw new Error('Invalid record values');
+      return {op:write.op as 'create'|'update'|'remove',object:write.object,
+        id:write.id as string|undefined,values:write.values as Record<string,unknown>|undefined};
+    });
+    if(JSON.stringify(writes).length>256000)throw new Error('Invalid record transaction');
+    const ids=await db.transaction(async client=>{
+      const saved:(string|null)[]=[];
+      for(const write of writes){
+        if(write.op==='create')
+          // The engine's own save joins this transaction (nested savepoint), as on its route.
+          saved.push(await records.create(actor.tenant_id,actor.user_id,write.object,write.values!));
+        else if(write.op==='update'){
+          // Same call the PATCH route makes, on this transaction's connection.
+          await records.update(actor.tenant_id,actor.user_id,write.object,write.id!,write.values!,
+            undefined,client);
+          saved.push(write.id!);
+        }else{
+          await records.remove(actor.tenant_id,actor.user_id,write.object,write.id!,client);
+          saved.push(null);
+        }
+      }
+      return saved;
+    });
+    res.setHeader('Cache-Control','private, no-store');
+    res.json({ok:true,ids});
+  }));
   app.patch('/api/records/:objectApi/external/:fieldApi/:externalValue',route(async(req,res)=>{
     const actor=req.actor!;
     if(!req.body||typeof req.body!=='object'||Array.isArray(req.body))throw new Error('Invalid record values');

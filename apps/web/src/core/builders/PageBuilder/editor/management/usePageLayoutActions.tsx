@@ -10,6 +10,8 @@ import { type LightningPageMetadata, type PageLayoutVariant } from '../../../../
 import type { PageBuilderProps } from '../PageBuilderTypes';
 import { primaryPageLayout } from '../../pageLayoutSummary';
 import { appDraftFor, dropAppDraft, hasAppDrafts, keepAppDraft } from './appDraftStore';
+import { hasCodeDrafts } from '../../codeEditor/codeDraftStore';
+import { clearDraftBackup, readDraftBackup, restoreMessage, writeDraftBackup } from './draftBackup';
 import {takePrefetchedPageEditorDraft} from '../../../../authentication/Client/authClient';
 import type { usePageEditorState } from '../usePageEditorState';
 import { applyOps, coEditorsStore, diffComponents, updateEditors, type CoEditOps, type CoEditor } from './pageCoEditing';
@@ -65,14 +67,42 @@ export function usePageLayoutActions(
         loadedEditorVariantRef.current=loadedKey;
         // Editing the whole app: bring back this page's edits kept when another page was opened.
         const kept=appModeId?appDraftFor(appModeId,page.apiName,variant):undefined;
-        if(kept){onChange(kept.page);setUndoStack([result.page]);setRedoStack([]);}
-        else onChange(result.page);
+        savedBaseRef.current=kept?.saved??result.page;
+        if(kept){onChange(kept.page);setUndoStack(kept.undo?.length?kept.undo:[kept.saved]);setRedoStack([]);}
+        else{
+          // Edits left unsaved by a crash, a reload or a closed tab (kept in this browser): offer them back.
+          const backup=readDraftBackup(page.apiName,variant,appModeId);
+          if(backup&&JSON.stringify(backup.page.components)!==JSON.stringify(result.page.components)
+            &&window.confirm(restoreMessage(backup,result.page.draftRevision))){
+            onChange({...backup.page,draftRevision:result.page.draftRevision});
+            setUndoStack([result.page]);setRedoStack([]);
+            onNotify('Unsaved edits restored. Save to keep them.');
+          }else{
+            if(backup)clearDraftBackup(page.apiName,variant,appModeId);
+            onChange(result.page);
+          }
+        }
         setEditorLayoutLoaded(true);
       }catch(error){if(active){setEditorLayoutLoaded(true);onNotify(error instanceof Error?error.message:'Unable to load page draft');}}
     };
     void load();
     return ()=>{active=false;};
   },[editorMode,page.apiName,initialLayoutVariant]);
+  // The page as last saved (or loaded): "unsaved" means different from this, not "has undo steps".
+  const savedBaseRef=useRef<LightningPageMetadata|null>(null);
+  if(!undoStack.length)savedBaseRef.current=page;
+  /** True when the page differs from what was saved (undoing every edit by hand counts as no edits). */
+  const hasRealEdits=()=>undoStack.length>0&&(!savedBaseRef.current
+    ||JSON.stringify(savedBaseRef.current.components)!==JSON.stringify(page.components));
+  // Keep a copy of unsaved edits in this browser (1.5 s after the last change): a crash, a deploy
+  // reload or a closed tab no longer loses them. Save (no edits left) removes the copy.
+  useEffect(()=>{
+    if(!editorMode)return;
+    const variant=page.layoutVariant??'Desktop';
+    if(!undoStack.length){clearDraftBackup(page.apiName,variant,appModeId);return;}
+    const timer=window.setTimeout(()=>writeDraftBackup(page,savedBaseRef.current?.draftRevision,appModeId),1500);
+    return ()=>window.clearTimeout(timer);
+  },[editorMode,page,undoStack.length,appModeId]);
   // Co-design: another person saved this layout. With no edits here it loads at once;
   // with edits here they are kept, and Save asks before replacing the newer revision.
   const dirtyRef=useRef(false);
@@ -157,7 +187,7 @@ export function usePageLayoutActions(
   const switchLayoutVariant=async(variant:'Mobile'|'Desktop'|'Tablet'|'Custom'):Promise<boolean>=>{
     if((page.layoutVariant??'Desktop')===variant)return true;
     if(switchingLayout)return false;
-    if(appModeId){if(undoStack.length)keepAppDraft(appModeId,page,undoStack[0]);else dropAppDraft(appModeId,page.apiName,page.layoutVariant??'Desktop');}
+    if(appModeId){if(hasRealEdits())keepAppDraft(appModeId,page,savedBaseRef.current??undoStack[0],undoStack);else dropAppDraft(appModeId,page.apiName,page.layoutVariant??'Desktop');}
     else if(undoStack.length&&!window.confirm('Discard unsaved edits on this layout? Save before switching.'))return false;
     setSwitchingLayout(true);
     try {
@@ -213,29 +243,34 @@ export function usePageLayoutActions(
     }catch(error){onNotify(error instanceof Error?error.message:'Unable to restore page layout');}
   };
   const confirmDiscardPageChanges = () =>
-    !editorMode || !undoStack.length ||
+    !editorMode || !hasRealEdits() ||
     window.confirm('Discard unsaved Page Builder edits?');
   /** Before opening another page or layout. Editing the whole app keeps this page's edits (saved with
    *  the app); a single page still asks before its edits are discarded. */
   const keepEditsBeforeSwitch = () => {
     if (!appModeId || !editorMode) return confirmDiscardPageChanges();
-    if (undoStack.length) keepAppDraft(appModeId, page, undoStack[0]);
+    if (hasRealEdits()) keepAppDraft(appModeId, page, savedBaseRef.current ?? undoStack[0], undoStack);
     else dropAppDraft(appModeId, page.apiName, page.layoutVariant ?? 'Desktop');
     return true;
   };
   /** Leaving Page Builder: in app mode, edits kept on other pages count too. */
+  const unsavedWork = () => hasRealEdits() || Boolean(appModeId && hasAppDrafts(appModeId)) || hasCodeDrafts();
   const confirmLeaveBuilder = () =>
-    !editorMode || (!undoStack.length && !(appModeId && hasAppDrafts(appModeId))) ||
+    !editorMode || !unsavedWork() ||
     window.confirm('Discard unsaved Page Builder edits?');
   useEffect(()=>{
-    if(!editorMode||(!undoStack.length&&!(appModeId&&hasAppDrafts(appModeId))))return;
+    if(!editorMode)return;
     const preventClose=(event:BeforeUnloadEvent)=>{
+      // Asked at the moment of leaving: design edits, other app pages' edits or unsaved code.
+      if(!undoStack.length&&!(appModeId&&hasAppDrafts(appModeId))&&!hasCodeDrafts())return;
       event.preventDefault();
       event.returnValue='';
     };
     window.addEventListener('beforeunload',preventClose);
-    return ()=>window.removeEventListener('beforeunload',preventClose);
-  },[editorMode,undoStack.length]);
+    // A new version after a deploy must not reload this tab by itself while edits are open.
+    if(undoStack.length||(appModeId&&hasAppDrafts(appModeId))||hasCodeDrafts())document.body.dataset.unsavedEdits='1';
+    return ()=>{window.removeEventListener('beforeunload',preventClose);delete document.body.dataset.unsavedEdits;};
+  },[editorMode,undoStack.length,appModeId]);
   const safeBackToPages=()=>{if(confirmLeaveBuilder())onBackToPages();};
   const selectSavedPage = (apiName: string) => {
     if(!keepEditsBeforeSwitch())return;

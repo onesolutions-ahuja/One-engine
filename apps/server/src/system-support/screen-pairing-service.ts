@@ -195,6 +195,14 @@ export class ScreenPairingService{
   return {renamed:Boolean(rows[0])};
  }
 
+ /** The till (device record) a screen is paired with, or null (unknown id or another company). */
+ async pairedDevice(actor:Actor,id:unknown):Promise<string|null>{
+  if(typeof id!=='string'||!uuid.test(id))return null;
+  const {rows}=await this.db.query<{device_record_id:string|null}>(
+   'SELECT device_record_id FROM md_screen_pairings WHERE id=$1 AND tenant_id=$2 AND revoked_at IS NULL',[id,actor.tenant_id]);
+  return rows[0]?.device_record_id??null;
+ }
+
  /** Unpair: the screen key and every session it was given stop at once. */
  async revoke(actor:Actor,id:unknown):Promise<{revoked:boolean}>{
   if(typeof id!=='string'||!uuid.test(id))fail('Choose a screen');

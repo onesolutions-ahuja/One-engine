@@ -27,7 +27,9 @@ test('the till\'s Pay and payment-popup actions are plain JavaScript (no formula
  const js=compileActionFormula(pay,'').js;
  assert.match(js,/let sc, c, t;/);
  assert.match(js,/sc = await \$\.getRecord\("Cart", \{Status: "Open", SessionKey: \$\.sessionId\}\);/);
- assert.match(js,/Total: Math\.max\(0, \(\(t\?\.Subtotal \?\? 0\) - \(t\?\.discount__c \?\? 0\)\)\)/);
+ // Money: + - * results drop floating-point noise (O.n), so 10.3 - 0.1 is saved as 10.2 (audit F7).
+ assert.match(js,/Total: Math\.max\(0, O\.n\(\(t\?\.Subtotal \?\? 0\) - \(t\?\.discount__c \?\? 0\)\)\)/);
+ assert.match(js,/\(\(await \$\.count\("CartLine", \{Cart: \(sc\?\.Id \?\? ""\), Status: "Open"\}\)\) === 0\)/,'a count = 0 stays plain');
  assert.match(js,/\(sc\?\.age_verified__c === true\)/);
  assert.match(js,/await \$\.count\("CartLine", \{Cart: \(sc\?\.Id \?\? ""\), Status: "Open"\}\)/);
 }));

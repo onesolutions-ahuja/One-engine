@@ -41,7 +41,7 @@ type Node=
 const NAME=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
 const DIM_CALLS=new Set(['GETRECORD','CREATERECORD','UPDATERECORD']);
 const STATEMENT=/^(?:If|Else\s*If|Else|End|Next|For|Dim|Do|Loop|While|Wend|Exit|Sub|Function|Private|Public|Select|Case)(?:\s|$)/i;
-const NOT_YET=/^(Select|Case|End\s+Select|GoTo|ReDim|Set)\b/i;
+const NOT_YET=/^(GoTo|ReDim|Set)\b/i;
 const NUMBER_TYPES=/^(Integer|Long|Single|Double|Currency|Decimal|Byte|Number)$/i;
 
 /** Walk text outside "…" and '…' strings: calls visit(char, index, depth) for code characters. */
@@ -62,6 +62,32 @@ function scan(text:string,visit:(char:string,index:number,depth:number)=>boolean
  return {depth,open:Boolean(quote)};
 }
 
+/** A line without its ' comment. An apostrophe inside "…" (it's) is text; a '…' pair that closes
+ * on the line is a text too; the first apostrophe that never closes starts the comment, as in VB.
+ * (MsgBox("it's done") ' note used to fail with "A text in quotes is not closed".) */
+export function stripVbComment(text:string):string{
+ let index=0;
+ while(index<text.length){
+  const char=text[index];
+  if(char==='"'){
+   index++;
+   while(index<text.length){
+    if(text[index]==='\\'){index+=2;continue;}
+    if(text[index]==='"'){if(text[index+1]==='"'){index+=2;continue;}break;}
+    index++;
+   }
+   index++;continue;
+  }
+  if(char==="'"){
+   const close=text.indexOf("'",index+1);
+   if(close<0)return text.slice(0,index).replace(/\s+$/,'');
+   index=close+1;continue;
+  }
+  index++;
+ }
+ return text;
+}
+
 /** Lines joined while brackets stay open (a formula over several lines) or the line ends with " _". */
 function logicalLines(code:string):{lines:Line[];issues:VbIssue[]}{
  const raw=code.replace(/\r\n?/g,'\n').split('\n');
@@ -75,7 +101,8 @@ function logicalLines(code:string):{lines:Line[];issues:VbIssue[]}{
   lines.push(line);
  };
  raw.forEach((text,index)=>{
-  const trimmed=text.trim();
+  // A whole-line comment is skipped below; a comment after the code is cut off here.
+  const trimmed=text.trim().startsWith("'")?text.trim():stripVbComment(text).trim();
   // A bracket left open does not swallow the next VB line: that line starts again.
   if(current&&STATEMENT.test(trimmed)){finish(current);current=null;}
   if(!current){
@@ -505,9 +532,54 @@ export function vbCodeToFormula(code:string,options:{subs?:readonly VbSub[];
   const formula=stepText(text);
   return formula?{kind:'step',line,formula}:null;
  };
+ // Select Case x … Case 1, 2 … Case 3 To 5 … Case Is > 9 … Case Else … End Select: an If chain.
+ // (It used to be "not supported" yet still save its steps without the test, so they always ran.)
+ const selects=new Map<Node,string>();
+ /** Lines between Select Case and its first Case: they would never run, so they are a problem. */
+ const beforeCase=new Map<Node,Node[]>();
+ const splitCases=(list:string):string[]=>{
+  const parts:string[]=[];let depth=0,quote='',start=0;
+  for(let index=0;index<list.length;index++){
+   const char=list[index];
+   if(quote){if(char===quote)quote='';continue;}
+   if(char==='"')quote=char;else if(char==='(')depth++;else if(char===')')depth--;
+   else if(char===','&&depth===0){parts.push(list.slice(start,index));start=index+1;}
+  }
+  parts.push(list.slice(start));
+  return parts.map(part=>part.trim()).filter(Boolean);
+ };
+ const caseTest=(subject:string,item:string):string=>{
+  let match:RegExpExecArray|null;
+  if((match=/^Is\s*(<>|>=|<=|=|>|<)\s*(.+)$/i.exec(item)))return '('+subject+') '+match[1]+' '+match[2];
+  if((match=/^(.+?)\s+To\s+(.+)$/i.exec(item)))return '(('+subject+') >= '+match[1]+' AND ('+subject+') <= '+match[2]+')';
+  return '('+subject+') = '+item;
+ };
  for(const {line,text} of lines){
   let match:RegExpExecArray|null;
   if(/^(?:(?:Private|Public)\s+)?(?:Sub|Function)\b/i.test(text)||/^End\s+(?:Sub|Function)$/i.test(text))continue;
+  if((match=/^Select\s+Case\s+(.+)$/i.exec(text))){
+   const node={kind:'if' as const,line,branches:[] as {cond:string;line:number;body:Node[]}[],otherwise:null as Node[]|null};
+   selects.set(node,match[1].trim());
+   const before:Node[]=[];beforeCase.set(node,before);
+   body().push(node);stack.push({node,body:before});continue;
+  }
+  if((match=/^Case\s+(.+)$/i.exec(text))){
+   const open=stack[stack.length-1];
+   const subject=open?selects.get(open.node):undefined;
+   if(!open||subject===undefined||open.node.kind!=='if'){issue(line,'Case without a Select Case above it');continue;}
+   if(open.node.otherwise){issue(line,'Case Else must be the last Case');continue;}
+   const stray=beforeCase.get(open.node);
+   if(stray?.length){issue(stray[0].line,'Put this line under a Case (between Select Case and the first Case it never runs)');stray.length=0;}
+   if(/^Else$/i.test(match[1].trim())){open.node.otherwise=[];open.body=open.node.otherwise;continue;}
+   const items=splitCases(match[1]);
+   const branch={cond:items.map(item=>caseTest(subject,item)).join(' OR '),line,body:[] as Node[]};
+   open.node.branches.push(branch);open.body=branch.body;continue;
+  }
+  if(/^End\s+Select$/i.test(text)){
+   const open=stack[stack.length-1];
+   if(!open||!selects.has(open.node)){issue(line,'End Select without a Select Case above it');continue;}
+   stack.pop();continue;
+  }
   if((match=/^If\s+(.+?)\s+Then$/i.exec(text))){
    const node={kind:'if' as const,line,branches:[{cond:match[1],line,body:[] as Node[]}],otherwise:null as Node[]|null};
    body().push(node);stack.push({node,body:node.branches[0].body});continue;
@@ -589,6 +661,7 @@ export function vbCodeToFormula(code:string,options:{subs?:readonly VbSub[];
   if(node)body().push(node);
  }
  for(const open of stack)issue(open.node.line,
+  selects.has(open.node)?'This Select Case has no End Select':
   open.node.kind==='if'?'This If has no End If':open.node.kind==='while'?'This loop has no Loop (or Wend) at its end':'This For has no Next');
  const steps:VbStep[]=[];
  const block=(nodes:Node[],counters:readonly string[]=[]):string=>{
@@ -614,6 +687,8 @@ export function vbCodeToFormula(code:string,options:{subs?:readonly VbSub[];
    const once=block(node.body,counters);
    return 'ACTIONS('+once+', WHILE('+test+', '+block(node.body,counters)+'))';
   }
+  // A Select Case with no Case lines: only its Case Else (or nothing).
+  if(!node.branches.length)return node.otherwise?block(node.otherwise,counters):'""';
   // If MsgBox("Sure?", vbYesNo) = vbYes Then … Else …: a Yes/No box; each answer runs its steps.
   const box=MSGBOX_TEST.exec(node.branches[0].cond.trim());
   if(box){
@@ -723,7 +798,8 @@ function formulaAsLines(text:string):string|null{
   if(name==='LET'&&args.length===2&&/^[A-Za-z]\w*$/.test(args[0])){
    const known=declared.has(args[0].toLowerCase());
    declared.add(args[0].toLowerCase());
-   lines.push(pad+(known?'':'Dim ')+args[0]+' = '+args[1]);return true;
+   // A plain "Dim x" (no starting value) is shown back as typed, not as Dim x = "".
+   lines.push(pad+(known?args[0]+' = '+args[1]:args[1]==='""'?'Dim '+args[0]:'Dim '+args[0]+' = '+args[1]));return true;
   }
   if((name==='GETRECORD'||name==='CREATERECORD'||name==='UPDATERECORD')&&as(args.at(-1))){
    const alias=as(args.at(-1))!;

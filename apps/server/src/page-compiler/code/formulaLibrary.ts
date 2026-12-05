@@ -10,7 +10,7 @@
  * browser (display formulas, instant taps) and on the server (actions), so a
  * formula gives the same value in both places.
  */
-import {evaluateFormulaBinary,evaluateFormulaUnary,pageFormulaTruth} from '../../expression-engine/FormulaParser.js';
+import {cleanFormulaNumber,evaluateFormulaBinary,evaluateFormulaUnary,formulaEquals,pageFormulaTruth} from '../../expression-engine/FormulaParser.js';
 import {roundFormulaNumber} from '../../expression-engine/FormulaNumeric.js';
 import {formulaFormat} from '../../expression-engine/FormulaFormat.js';
 import {matchesExcelWildcard,hasExcelWildcardCriteria} from '../../expression-engine/FormulaWildcard.js';
@@ -67,7 +67,16 @@ export const O={
  /** a / b: dividing by zero is the #DIV/0! error (never Infinity). */
  div(left:number,right:number):number{
   if(right===0)throw Error('#DIV/0! (divided by zero)');
-  return finite(left/right);
+  return cleanFormulaNumber(finite(left/right));
+ },
+ /** = as in Excel: "5" = 5, blank = 0 = "", text ignores upper/lower case. */
+ eq:(left:unknown,right:unknown):boolean=>formulaEquals(left,right),
+ /** A + - * result without floating-point noise (money stays exact to the penny). */
+ n:(value:number):number=>cleanFormulaNumber(finite(value)),
+ /** a % b as Excel's MOD: the divisor's sign. */
+ mod(left:number,right:number):number{
+  if(right===0)throw Error('Formula modulo by zero');
+  return cleanFormulaNumber(finite(left-right*Math.floor(left/right)));
  },
  /** A date-time compared with a day: its day in the business time zone. */
  day:(value:unknown,timeZone:string):string=>businessDay(value,timeZone),
@@ -217,8 +226,9 @@ export const F={
  },
  CONTAINS:(value:unknown,part:unknown)=>text(value).includes(text(part)),
  BEGINS:(value:unknown,part:unknown)=>text(value).startsWith(text(part)),
- CONCAT:(...values:unknown[])=>values.map(text).join(''),
- CONCATENATE:(...values:unknown[])=>values.map(text).join(''),
+ // TRUE/FALSE as TEXT() and & write them ("TRUE", never "true").
+ CONCAT:(...values:unknown[])=>values.map(formulaText).join(''),
+ CONCATENATE:(...values:unknown[])=>values.map(formulaText).join(''),
  ISPICKVAL:(value:unknown,option:unknown)=>text(value)===text(option),
  INCLUDES:(value:unknown,option:unknown)=>text(value).split(';').filter(Boolean).includes(text(option)),
  ISNUMBER:(value:unknown)=>typeof value==='number'&&Number.isFinite(value)
@@ -235,7 +245,9 @@ export const F={
  MOD(value:unknown,divisor:unknown){
   const by=num(divisor);
   if(by===0)throw Error('Formula modulo by zero');
-  return finite(num(value)%by);
+  // Excel: the result has the divisor's sign (MOD(-3, 2) is 1).
+  const of=num(value);
+  return cleanFormulaNumber(finite(of-by*Math.floor(of/by)));
  },
  /** A random whole number from low to high (both included), from the secure random source. */
  RANDBETWEEN(low:unknown,high:unknown){
@@ -310,6 +322,9 @@ export const F={
   if(!validFormulaCollectionName(name))return createNamedFormulaCollection(name,[]);
   return {name,items:[]};
  },
- SUM:(collection:unknown)=>sumFormulaCollection(collection,{})
+ /** SUM(collection), or SUM(a, b, ...) of numbers and collections as in Excel. */
+ SUM:(...values:unknown[])=>values.length===1?sumFormulaCollection(values[0],{})
+  :cleanFormulaNumber(finite(values.reduce<number>((total,value)=>total
+   +(value&&typeof value==='object'?Number(sumFormulaCollection(value,{})):num(value)),0)))
 };
 export type FormulaFunctions=typeof F;

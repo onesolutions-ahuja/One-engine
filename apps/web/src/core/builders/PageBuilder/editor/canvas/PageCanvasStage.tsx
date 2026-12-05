@@ -94,7 +94,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     ? 'module:' + codeTarget.componentId.slice('__module:'.length) : 'page:' + page.apiName;
   const openPageCode = (apiName: string) => {
     if (apiName !== page.apiName) {
-      if (document.body.dataset.codeUnsaved === '1' && !window.confirm('Code not saved. Leave without saving?')) return;
+      // Unsaved code stays with its page (codeDraftStore): switching never throws it away.
       if (!onSwitchPage) return;
       // The other page loads afresh: its code opens as soon as it is there.
       openCodeOnPage(apiName, { componentId: '__general' });
@@ -172,10 +172,8 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
               selectedId={selectedId} selectionIds={selectionIds} openTabs={openBuilderTabs}
               onPickPage={structureApp && onSwitchPage ? apiName => {
                 // Pages panel: one click = that page's DESIGN (Code closes). The Code panel opens code.
-                if (editorState.codeEditorTarget) {
-                  if (document.body.dataset.codeUnsaved === '1' && !window.confirm('Code not saved. Leave without saving?')) return;
-                  editorState.setCodeEditorTarget(null);
-                }
+                // Unsaved code is kept (codeDraftStore) and shown again when Code opens.
+                if (editorState.codeEditorTarget) editorState.setCodeEditorTarget(null);
                 if (apiName !== page.apiName) onSwitchPage(apiName);
               } : undefined}
               onRenamePage={structureApp ? (apiName, label) => {

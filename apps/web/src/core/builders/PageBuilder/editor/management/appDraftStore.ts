@@ -5,14 +5,20 @@ import type { LightningPageMetadata, PageLayoutVariant } from '../../../../metad
  * Switching pages keeps the page's edits here instead of asking to discard them; Save / Publish
  * write every kept page together. Page Builder remounts per page, so this lives outside React.
  */
-export type AppDraft = { page: LightningPageMetadata; saved: LightningPageMetadata };
+export type AppDraft = {
+  page: LightningPageMetadata; saved: LightningPageMetadata;
+  /** The page's undo history when it was left: coming back keeps every step (audit F11). */
+  undo?: LightningPageMetadata[];
+};
 
 const drafts = new Map<string, Map<string, AppDraft>>();
 const key = (apiName: string, variant: PageLayoutVariant) => apiName + '/' + variant;
 
-export const keepAppDraft = (appId: string, page: LightningPageMetadata, saved: LightningPageMetadata) => {
+export const keepAppDraft = (appId: string, page: LightningPageMetadata, saved: LightningPageMetadata,
+  undo?: readonly LightningPageMetadata[]) => {
   const app = drafts.get(appId) ?? new Map<string, AppDraft>();
-  app.set(key(page.apiName, page.layoutVariant ?? 'Desktop'), { page, saved });
+  const id = key(page.apiName, page.layoutVariant ?? 'Desktop');
+  app.set(id, { page, saved, undo: undo ? [...undo] : app.get(id)?.undo });
   drafts.set(appId, app);
 };
 

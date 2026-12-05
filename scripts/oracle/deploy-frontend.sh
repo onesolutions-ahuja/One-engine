@@ -75,7 +75,9 @@ if [[ "$served_release" != *"\"commit\":\"$SHA\""* ]]; then
   exit 1
 fi
 # Remove only older frontend releases; never touch API releases or mail data.
-find "$BASE/releases" -mindepth 1 -maxdepth 1 -type d ! -path "$RELEASE" -printf '%T@ %p\n' |
+# Releases younger than FRONTEND_ASSET_KEEP_DAYS (7) stay: their hashed files are copied forward
+# so editors opened before a deploy keep working (retain-frontend-assets.sh).
+find "$BASE/releases" -mindepth 1 -maxdepth 1 -type d ! -path "$RELEASE" -mtime "+${FRONTEND_ASSET_KEEP_DAYS:-7}" -printf '%T@ %p\n' |
   sort -nr | tail -n +4 | cut -d' ' -f2- | while IFS= read -r old; do
     if [ "$old" != "$PREVIOUS" ]; then rm -rf -- "$old"; fi
   done

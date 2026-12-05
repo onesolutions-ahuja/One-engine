@@ -41,7 +41,7 @@ const checkboxFunctions=new Set([
   'ISPICKVAL','INCLUDES','VERIFYPIN','ISNEW','ISCHANGED','CONNECTED'
 ]);
 const explicitParameters=new Map<string,FormulaValueKind[]>([
-  ['COLLECTION',['Text','Any']],['TABLE',['Collection','Any']],['SUM',['Collection']],['IF',['Checkbox','Any','Any']],['IFERROR',['Any','Any']],['NOT',['Checkbox']],
+  ['COLLECTION',['Text','Any']],['TABLE',['Collection','Any']],['SUM',['Any']],['TEXT',['Any','Text']],['IF',['Checkbox','Any','Any']],['IFERROR',['Any','Any']],['NOT',['Checkbox']],
   ['AND',['Checkbox']],['OR',['Checkbox']],['VALUE',['Text']],
   ['FORMAT',['Any','Text']],['LEN',['Text']],['CHAR',['Number']],['LEFT',['Text','Number']],['RIGHT',['Text','Number']],
   ['FIND',['Text','Text','Number']],['MID',['Text','Number','Number']],['TRIM',['Text']],
@@ -71,10 +71,10 @@ const inputs:DefinitionInput[]=[
   ['IF',3,3],['IFERROR',2,2],['AND',1,20],['OR',1,20],['NOT',1,1],
   ['ISBLANK',1,1],['ISNULL',1,1],['ISNUMBER',1,1],
   
-  ['BLANKVALUE',2,2],['NULLVALUE',2,2],['TEXT',1,1],['FORMAT',2,2],['VALUE',1,1],['LEN',1,1],['CHAR',1,1],
+  ['BLANKVALUE',2,2],['NULLVALUE',2,2],['TEXT',1,2],['FORMAT',2,2],['VALUE',1,1],['LEN',1,1],['CHAR',1,1],
 
   ['COLLECTION',2,20,['flow_formula','ribbon_binding']],
-  ['TABLE',1,129,['ribbon_binding']],['SUM',1,1],
+  ['TABLE',1,129,['ribbon_binding']],['SUM',1,30],
   ['LOWER',1,1],['UPPER',1,1],['PROPER',1,1],['LEFT',1,2],['RIGHT',1,2],
   ['FIND',2,3],
   // Page formulas and actions (compiled page code has it): SUBSTITUTE(text, old, new).

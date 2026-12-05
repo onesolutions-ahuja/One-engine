@@ -229,11 +229,14 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   return value===undefined||value===null||value===''?emptyTotal(kind):value;
  };
  /** Failed totals are asked again after a while (the server may be back). */
- const retryFailed=()=>setTimeout(()=>{
+ // One retry timer at a time: each failed batch used to start another one (audit F21).
+ let retryTimer:ReturnType<typeof setTimeout>|undefined;
+ const retryFailed=()=>{if(retryTimer)return;retryTimer=setTimeout(()=>{
+  retryTimer=undefined;
   let any=false;
   for(const [key,value] of [...aggregates])if(value instanceof TotalFailed){aggregates.delete(key);any=true;}
   if(any)changed();
- },15_000);
+ },15_000);};
  /** A /sets request on its way: totals wait for it (the held rows may answer them, and
   * totals asked before it left went WITH it). */
  let setsLoading:Promise<unknown>|null=null;

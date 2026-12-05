@@ -519,3 +519,14 @@
 .builder-page .page-builder-layout.canvas-unified-builder.has-design-dock>.pp-dock{
   display:flex!important;flex:0 0 384px!important;width:384px!important;height:100%!important;min-height:0!important;
   border-left:1px solid #e5e7eb!important;background:#fff!important;overflow:hidden!important;position:relative!important}
+
+/* Audit F14: on narrow windows the Save / Publish buttons stay on screen. The formula bar and the
+   page name shrink first; the buttons keep their size and drop their text labels below 1100px. */
+.builder-editor-mode .office-builder-ribbon .office-ribbon-topbar .office-ribbon-quick-access{flex:none!important;min-width:max-content!important}
+.builder-editor-mode .office-builder-ribbon .office-ribbon-topbar .office-ribbon-topbar-formula{flex:1 1 120px!important;min-width:80px!important}
+.builder-editor-mode .office-builder-ribbon .office-ribbon-topbar .office-ribbon-crumb{flex:0 1 auto!important;min-width:0!important;overflow:hidden!important}
+@media (max-width:1100px){
+  .builder-editor-mode .office-builder-ribbon .office-ribbon-quick-access .office-ribbon-quick-text{display:none!important}
+}
+/* Audit F1: a part of Page Builder that failed shows a small box, not a blank workspace. */
+.builder-panel-error button.btn{min-height:32px;padding:4px 12px}

@@ -45,7 +45,19 @@ export function usePageEditorState(
 
   // @ThisTenant.Company.Name / .Logo formulas: load the signed-in tenant's brand once.
   useEffect(()=>{void ensureTenantBrand();},[]);
-  const isPhoneBuilder = useFormFactor() === 'Phone';
+  // Phone (tap-only) mode is for real phone widths only. A short laptop window (e.g. 800 x 480 with
+  // a side panel open) counted as a phone too, which hid drag-and-drop and Publish (audit F14).
+  const formFactor = useFormFactor();
+  const [narrowWidth, setNarrowWidth] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 599px)').matches);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(max-width: 599px)');
+    const update = () => setNarrowWidth(query.matches);
+    query.addEventListener?.('change', update);
+    return () => query.removeEventListener?.('change', update);
+  }, []);
+  const isPhoneBuilder = formFactor === 'Phone' && narrowWidth;
   // An existing App Page keeps its saved App Default assignment as the builder app, so it can be
   // activated in a later session (the prepared app context only exists in the session that created it).
   const assignedAppApiName = page.activationAssignments

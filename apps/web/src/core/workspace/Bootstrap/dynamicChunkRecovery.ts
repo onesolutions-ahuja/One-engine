@@ -33,8 +33,18 @@ function latestVersionUrl(): string {
 }
 
 /** Returns true only if a one-time navigation was initiated. */
+/** Page Builder (or the code editor) holds unsaved edits: never reload the tab by itself. */
+function hasUnsavedWork(): boolean {
+  try {
+    const flags = typeof document !== 'undefined' ? document.body?.dataset : undefined;
+    return flags?.unsavedEdits === '1' || flags?.codeUnsaved === '1';
+  } catch { return false; }
+}
+
 export function recoverMissingDynamicChunk(error: unknown): boolean {
   if (!isMissingDynamicChunk(error)) return false;
+  // The panel that failed shows "a new version is available: Save, then reload" instead.
+  if (hasUnsavedWork()) return false;
   const now = Date.now();
   let previous = '';
   try { previous = window.sessionStorage.getItem(STORAGE_KEY) ?? ''; } catch { /* blocked storage */ }

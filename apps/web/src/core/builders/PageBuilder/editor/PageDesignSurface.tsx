@@ -19,9 +19,12 @@ import { findRegisteredComponent } from '../../../components/Registry/componentR
 import { appPagesOf } from './canvas/AppPageBar';
 import { pageAppsWithPopups } from '../pageAppMembership';
 import { loadScreenTargets } from '../screenTargets';
+import PanelErrorBoundary from './PanelErrorBoundary';
 
-const PagePropertyInspector = React.lazy(() => import('./inspector/PagePropertyInspector'));
-const PageCodeEditor = React.lazy(() => import('../codeEditor/PageCodeEditor'));
+const loadInspector = () => import('./inspector/PagePropertyInspector');
+const loadCodeEditor = () => import('../codeEditor/PageCodeEditor');
+const PagePropertyInspector = React.lazy(loadInspector);
+const PageCodeEditor = React.lazy(loadCodeEditor);
 
 interface PageDesignSurfaceProps {
   props: PageBuilderProps;
@@ -41,6 +44,9 @@ export default function PageDesignSurface({
   canvasGestures, componentActions, management, placement,
 }: PageDesignSurfaceProps) {
   const { page, editorMode } = props;
+  // Fetch the panels' code as soon as the builder opens: a deploy later in the session removes
+  // these files' old names, and opening Code or Properties then would fail (audit F2).
+  React.useEffect(() => { if (editorMode) { void loadInspector().catch(() => undefined); void loadCodeEditor().catch(() => undefined); } }, [editorMode]);
   const { externalPreviewTarget, device, activePanel, componentPanelWidth } = editorState;
   const canvasRenderer = createPageCanvasRenderer(editorState, props, componentProperties, canvasGestures, placement, componentActions, layoutActions, components);
   const ribbon = createPageRibbon(editorState, layoutActions, props, componentProperties, componentActions, management, palette);
@@ -51,7 +57,7 @@ export default function PageDesignSurface({
     ? props.apps.find(item => item.apiName === editorState.builderAppApiName)
       ?? props.apps.find(item => item.navigationPageApiNames?.includes(page.apiName))
     : undefined;
-  const codeEditorElement = editorState.codeEditorTarget && !editorState.previewMode ? <React.Suspense fallback={null}><PageCodeEditor
+  const codeEditorElement = editorState.codeEditorTarget && !editorState.previewMode ? <PanelErrorBoundary name="Code Editor"><React.Suspense fallback={null}><PageCodeEditor
     page={page} pages={props.pages} objects={props.objects} flows={props.flows}
     pageChoices={codeEditorApp ? appPagesOf(codeEditorApp, props.pages) : [page]}
     eventDefinitions={component => component.type.startsWith('Custom:')
@@ -69,10 +75,11 @@ export default function PageDesignSurface({
     onSave={async components => {
       const next = { ...page, components: components as typeof page.components };
       editorState.applyPage(next);
-      return Boolean(await management.savePage(undefined, next));
+      return await management.savePage(undefined, next) ?? false;
     }}
     app={codeEditorApp?.apiName} appModeId={props.appModeId} request={props.request}
-    onClose={() => editorState.setCodeEditorTarget(null)} /></React.Suspense> : undefined;
+    onApply={components => editorState.applyPage({ ...page, components: components as typeof page.components })}
+    onClose={() => editorState.setCodeEditorTarget(null)} /></React.Suspense></PanelErrorBoundary> : undefined;
   return <>
         {externalPreviewTarget && createPortal(
           <div className="external-page-preview">
@@ -92,12 +99,12 @@ export default function PageDesignSurface({
           externalPreviewTarget
         )}
         {editorMode && <>
-        <PageEditorToolbar editorState={editorState} ribbon={ribbon} props={props} componentProperties={componentProperties} />
+        <PanelErrorBoundary name="Ribbon"><PageEditorToolbar editorState={editorState} ribbon={ribbon} props={props} componentProperties={componentProperties} /></PanelErrorBoundary>
 
         <div className={`page-builder-layout canvas-unified-builder reference-builder-layout ${page.layoutMode === 'free-canvas' ? 'modern-canvas-builder' : ''} ${activePanel === null ? 'unified-panel-collapsed' : ''} ${designInPanel ? 'has-design-dock' : ''}`}
           style={{ '--component-panel-width': `${componentPanelWidth}px` } as React.CSSProperties}>
-        <PageCanvasStage ribbon={ribbon} editorState={editorState} placement={placement} props={props} components={components} canvasGestures={canvasGestures} canvasRenderer={canvasRenderer} componentProperties={componentProperties} componentActions={componentActions} onSwitchPage={layoutActions.selectSavedPage} onAddPage={management.addAppPage} onDeletePage={management.deletePagePermanently} onRestoreAppVersion={management.restoreAppVersionHere} codeEditor={codeEditorElement} />
-  {editorState.ribbonPropertyHost && <React.Suspense fallback={null}><PagePropertyInspector editorState={editorState} props={props} placement={placement} components={components} componentProperties={componentProperties} ribbon={ribbon} componentActions={componentActions} /></React.Suspense>}
+        <PanelErrorBoundary name="Canvas"><PageCanvasStage ribbon={ribbon} editorState={editorState} placement={placement} props={props} components={components} canvasGestures={canvasGestures} canvasRenderer={canvasRenderer} componentProperties={componentProperties} componentActions={componentActions} onSwitchPage={layoutActions.selectSavedPage} onAddPage={management.addAppPage} onDeletePage={management.deletePagePermanently} onRestoreAppVersion={management.restoreAppVersionHere} codeEditor={codeEditorElement} /></PanelErrorBoundary>
+  {editorState.ribbonPropertyHost && <PanelErrorBoundary name="Properties"><React.Suspense fallback={null}><PagePropertyInspector editorState={editorState} props={props} placement={placement} components={components} componentProperties={componentProperties} ribbon={ribbon} componentActions={componentActions} /></React.Suspense></PanelErrorBoundary>}
         </div>
         </>}
   </>;

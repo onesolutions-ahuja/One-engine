@@ -1111,7 +1111,10 @@ export function createSystemServer(db:SqlPersistence) {
     // Company Settings values (no secrets are stored there) for @ThisTenant.Company.<Field>.
     const company=await loadCompanyValues(db,actor.tenant_id);
     res.setHeader('Cache-Control','private, no-store');
-    res.json({name:company.name,logo:company.logo,company});
+    // The logo (often a large image) is sent once: @ThisTenant.Company.Logo reads it from `logo`.
+    // It used to be sent twice, in `logo` and again in `company` (audit F22).
+    const {logo:_logo,...rest}=company as Record<string,unknown>;
+    res.json({name:company.name,logo:company.logo,company:{...rest,logo:''}});
   }));
   app.get('/api/tenant/business-calendar',route(async(req,res)=>{
     const actor=req.actor!;

@@ -1,6 +1,6 @@
-import {useDeferredValue,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {Bug,Database,Pencil,Save,Search,Trash2,X} from 'lucide-react';
+import {Bug,Database,Pencil,Search,Trash2,X} from 'lucide-react';
 import {CodeLine} from './vbHighlight';
 import {codeEdit,findAll} from './codeKeys';
 import ScreenPicker from '../ScreenPicker';
@@ -12,6 +12,7 @@ import {applyCodeChanges,codeSubs,componentNames,debugCode,debugPageCode,dotChoi
 import {codeBlocks} from '../../../../../../server/src/expression-engine/VbCode.js';
 import {MODULE_NAME,modulesPath,setAppModules,useAppModules,type SavedModule} from './appModules';
 import {appDraftFor,keepAppDraft} from '../editor/management/appDraftStore';
+import {clearCodeDraft,moduleDraftKey,pageDraftKey,readCodeDraft,registerCodeSave,writeCodeDraft} from './codeDraftStore';
 import type {LightningPageMetadata} from '../../../metadata/Definitions/metadata';
 import './PageCodeEditor.css';
 
@@ -30,8 +31,21 @@ const isModuleId=(id:string)=>id.startsWith(MODULE_PREFIX);
  * writes this page's events and the modules changed here; when a module changed, the app's other
  * pages are converted again (their code calls it).
  */
+/** A value that follows `value` once it has stopped changing for `delay` ms (typing pauses). */
+function useSettledValue<T>(value:T,delay:number):T{
+ const [settled,setSettled]=useState(value);
+ useEffect(()=>{
+  if(Object.is(value,settled))return;
+  // Clearing or loading (no draft) is shown at once; typing waits for a pause.
+  if(value===undefined){setSettled(value);return;}
+  const timer=setTimeout(()=>setSettled(value),delay);
+  return ()=>clearTimeout(timer);
+ },[value,delay]); // eslint-disable-line react-hooks/exhaustive-deps
+ return settled;
+}
+
 export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eventDefinitions,start,
- onSelectComponent,loadScreenTargets,screenApps,homePageOf,onSave,onClose,onOpen,app,appModeId,request}:{
+ onSelectComponent,loadScreenTargets,screenApps,homePageOf,onSave,onClose,onApply,onOpen,app,appModeId,request}:{
  page:EditorPage;
  /** Every page (page picker, SCREEN and @Pages checks). */
  pages:readonly {apiName:string;label:string;pageType:string;status:string}[];
@@ -48,8 +62,11 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  screenApps?:()=>ScreenPickerApps;
  homePageOf?:(app:string)=>string|undefined;
  /** Writes the page with the new code (the page's normal Save). */
- onSave:(components:CodeComponent[])=>Promise<boolean>;
+ /** Saves the page (design and code together); the saved page, or false. */
+ onSave:(components:CodeComponent[])=>Promise<unknown>;
  onClose:()=>void;
+ /** Puts typed code into the open page as an unsaved edit (no server write). */
+ onApply?:(components:CodeComponent[])=>void;
  /** Show something else here (after a module is renamed or deleted). */
  onOpen?:(target:{componentId:string;event?:string})=>void;
  /** The app whose modules this page can use (App Builder); none: no modules. */
@@ -65,8 +82,17 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  const module=moduleName?modules.find(item=>item.name===moduleName):undefined;
  const isModule=Boolean(moduleName);
  // Unsaved text: the page's whole code, and each module's.
- const [pageDraft,setPageDraft]=useState<string|undefined>(undefined);
- const [moduleDrafts,setModuleDrafts]=useState<Record<string,string>>({});
+ // Kept outside this window (codeDraftStore): Back to Design and opening Code again keep the text.
+ const draftKey=pageDraftKey(app,page.apiName);
+ const [pageDraft,setPageDraftState]=useState<string|undefined>(()=>readCodeDraft(draftKey));
+ const setPageDraft=(next:string|undefined)=>{writeCodeDraft(draftKey,next);setPageDraftState(next);};
+ const [moduleDrafts,setModuleDraftsState]=useState<Record<string,string>>({});
+ const setModuleDrafts=(next:Record<string,string>|((old:Record<string,string>)=>Record<string,string>))=>setModuleDraftsState(old=>{
+  const value=typeof next==='function'?next(old):next;
+  for(const name of new Set([...Object.keys(old),...Object.keys(value)]))
+   if(old[name]!==value[name])writeCodeDraft(moduleDraftKey(app,name),value[name]);
+  return value;
+ });
  const [saving,setSaving]=useState(false);
  const [note,setNote]=useState('');
  const [issues,setIssues]=useState<DebugIssue[]|null>(null);
@@ -79,14 +105,23 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  const dirtyModules=modules.filter(item=>moduleDrafts[item.name]!==undefined&&moduleDrafts[item.name]!==item.code);
  // An empty event Sub (added by a double click, nothing typed yet) is not a change.
  const emptySubs=(text:string)=>text.replace(/^[ \t]*Private Sub \w+\(\)[ \t]*\n(?:[ \t]*\n)*[ \t]*End Sub[ \t]*(?:\n|$)/gim,'').replace(/\s+$/,'');
- const deferredDraft=useDeferredValue(pageDraft);
+ // Checked 300 ms after typing stops (not on every key): a big page's code is 2,000+ lines.
+ const deferredDraft=useSettledValue(pageDraft,300);
  const pageDirty=deferredDraft!==undefined&&emptySubs(deferredDraft)!==emptySubs(savedPageText);
  const dirtyCount=dirtyModules.length+(pageDirty?1:0);
  // The left panel asks before a click leaves unsaved code.
  useEffect(()=>{document.body.dataset.codeUnsaved=dirtyCount?'1':'';},[dirtyCount]);
  useEffect(()=>()=>{delete document.body.dataset.codeUnsaved;},[]);
  // Another page: its own code (unsaved code here was confirmed away first).
- useEffect(()=>{setPageDraft(undefined);setIssues(null);setNote('');},[page.apiName]);
+ useEffect(()=>{setPageDraftState(readCodeDraft(pageDraftKey(app,page.apiName)));setIssues(null);setNote('');},[page.apiName]); // eslint-disable-line react-hooks/exhaustive-deps
+ // Modules typed earlier and not saved: shown again when the modules arrive.
+ useEffect(()=>{
+  const kept:Record<string,string>={};
+  for(const item of modules){const text=readCodeDraft(moduleDraftKey(app,item.name));if(text!==undefined)kept[item.name]=text;}
+  if(Object.keys(kept).length)setModuleDraftsState(old=>({...kept,...old}));
+ },[modules,app]);
+ // Typed back to exactly what is saved: nothing is kept as unsaved.
+ useEffect(()=>{if(pageDraft!==undefined&&!pageDirty&&deferredDraft===pageDraft)clearCodeDraft(draftKey);},[pageDirty,deferredDraft]); // eslint-disable-line react-hooks/exhaustive-deps
  // While the editor is open the canvas is hidden: its floating handles and data icons are hidden too.
  useEffect(()=>{document.body.classList.add('code-editor-open');return ()=>document.body.classList.remove('code-editor-open');},[]);
 
@@ -133,7 +168,9 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
 
  // Where each event / Sub is in the page text, and which one the caret is in.
  // Read again a moment after typing stops (React's deferred value), not on every key.
- const deferredText=useDeferredValue(pageText);
+ // The whole page is parsed 300 ms after typing stops, not after each key: parsing a 2,000-line page
+ // on every key made typing lag 120–630 ms (audit F9).
+ const deferredText=useSettledValue(pageText,300);
  const parsed=useMemo(()=>isModule?null:parsePageCode(deferredText,page,eventDefinitions),[isModule,deferredText,page,eventDefinitions]);
  const events=useMemo(()=>pageEvents(page,eventDefinitions),[page,eventDefinitions]);
  const caretLine=code.slice(0,caret).split('\n').length;
@@ -163,16 +200,41 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   showEvent(start.componentId,start.event);
  },[start,page.apiName]); // eslint-disable-line react-hooks/exhaustive-deps
 
- const confirmLeave=()=>!dirtyCount||window.confirm('Code not saved. Leave without saving?');
- const close=()=>{if(confirmLeave())onClose();};
+ /** The page with the code typed here (events, (General)), as Save would write it; null when unchanged. */
+ const typedPage=()=>{
+  const pageChanged=pageDraft!==undefined&&emptySubs(pageDraft)!==emptySubs(savedPageText);
+  if(!pageChanged)return null;
+  const split=parsePageCode(pageText,page,eventDefinitions);
+  if(split.loose.length)split.general=[split.general,...split.loose.map(item=>"' Not in a Sub (line "+item.line+'): '+item.text.trim())]
+   .filter(Boolean).join('\n');
+  const drafts:Record<string,string>={};
+  for(const [key,text] of Object.entries(split.events)){
+   const at=key.indexOf('|');
+   if(text.trim()!==savedEventCode(page,key.slice(0,at),key.slice(at+1),options).trim())drafts[key]=text;
+  }
+  const general=split.general.trim()!==generalCodeOf(page).trim()?split.general:undefined;
+  const typed=modules.map(item=>dirtyModules.includes(item)?{...item,code:moduleDrafts[item.name]}:item);
+  return applyCodeChanges(page,drafts,general,typed);
+ };
+ // Back to Design: the typed code becomes an ordinary unsaved edit of the page (Undo, the ribbon's
+ // Save and the unsaved-edits backup cover it), so nothing is asked and nothing is lost (audit F4/F5).
+ // Typed modules stay as unsaved text (codeDraftStore) until Save.
+ const close=()=>{
+  try{
+   const components=typedPage();
+   if(components&&onApply){onApply(components);setPageDraft(undefined);}
+  }catch(error){console.warn('[Code] could not apply the typed code; it stays unsaved here',error);}
+  onClose();
+ };
 
  /** The app's other pages: their code is converted again with the saved modules. A page kept
   * unsaved in this App Builder is updated there (its Save writes it); any other is saved as a draft. */
  const convertAppPages=async(next:readonly CodeModule[]):Promise<string[]>=>{
   if(!request)return [];
   const updated:string[]=[];
-  for(const choice of pageChoices){
-   if(choice.apiName===page.apiName)continue;
+  // All the app's other pages at once (one after another made Save take seconds: audit F10).
+  await Promise.all(pageChoices.map(async choice=>{
+   if(choice.apiName===page.apiName)return;
    const kept=appModeId?appDraftFor(appModeId,choice.apiName,'Desktop'):undefined;
    if(kept){
     const components=applyCodeChanges(kept.page as never,{},undefined,next);
@@ -180,23 +242,23 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
      keepAppDraft(appModeId!,{...kept.page,components:components as LightningPageMetadata['components']},kept.saved);
      updated.push(choice.label||choice.apiName);
     }
-    continue;
+    return;
    }
    const path='/metadata/pages/'+encodeURIComponent(choice.apiName)+'/layouts/Desktop/';
    const loaded=await request<{page:LightningPageMetadata}>(path+'editor').catch(()=>null);
-   if(!loaded?.page?.components)continue;
+   if(!loaded?.page?.components)return;
    const components=applyCodeChanges(loaded.page as never,{},undefined,next);
-   if(!components.some((item,index)=>item!==loaded.page.components[index]))continue;
+   if(!components.some((item,index)=>item!==loaded.page.components[index]))return;
    await request(path+'draft',{method:'PUT',body:JSON.stringify({...loaded.page,components})});
    updated.push(choice.label||choice.apiName);
-  }
+  }));
   return updated;
  };
- const save=async()=>{
-  if(saving)return;
+ const save=async():Promise<unknown>=>{
+  if(saving)return false;
   // What is typed right now (not the value read a moment after typing).
   const pageChanged=pageDraft!==undefined&&emptySubs(pageDraft)!==emptySubs(savedPageText);
-  if(!pageChanged&&!dirtyModules.length){setNote('Nothing to save');return;}
+  if(!pageChanged&&!dirtyModules.length){setNote('Nothing to save');return true;}
   // Save always saves, red lines or not (Publish is what refuses real errors). A line outside
   // every Sub is not lost: it is kept in (General) as a comment, and shown as a problem.
   const split=pageChanged?parsePageCode(pageText,page,eventDefinitions):null;
@@ -206,15 +268,9 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
    .filter(Boolean).join('\n');
   setSaving(true);setModuleError('');
   try{
-   // 1. Modules typed here (the server keeps each one's version: a newer one is never overwritten).
-   let next=modules;
-   for(const item of dirtyModules){
-    const {module:saved}=await request!<{module:SavedModule}>(modulesPath(app!,item.name),{method:'PUT',
-     body:JSON.stringify({code:moduleDrafts[item.name],expectedVersion:item.version})});
-    next=next.map(old=>old.name===item.name?saved:old);
-   }
-   if(dirtyModules.length)setAppModules(app!,()=>next);
-   // 2. This page: the events that changed (a deleted Sub removes its event), its (General) code,
+   // 1. This page first, converted with the modules as typed: when the page cannot be saved nothing
+   //    else is written, so modules and page never end up out of step (audit F12).
+   //    The events that changed (a deleted Sub removes its event), its (General) code,
    //    and every event that calls a module.
    const drafts:Record<string,string>={};
    let general:string|undefined;
@@ -225,20 +281,48 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
     }
     if(split.general.trim()!==generalCodeOf(page).trim())general=split.general;
    }
-   const components=applyCodeChanges(page,drafts,general,next);
+   const typed=modules.map(item=>dirtyModules.includes(item)?{...item,code:moduleDrafts[item.name]}:item);
+   const components=applyCodeChanges(page,drafts,general,typed);
    const changed=components.some((item,index)=>item!==page.components[index]);
    const ok=changed?await onSave(components):true;
+   if(!ok){setNote('Not saved: the page could not be saved (see the message at the top)');return false;}
+   // 2. The modules typed here (the server keeps each one's version: a newer one is never overwritten).
+   let next=modules;
+   const failed:string[]=[];
+   for(const item of dirtyModules){
+    try{
+     const {module:saved}=await request!<{module:SavedModule}>(modulesPath(app!,item.name),{method:'PUT',
+      body:JSON.stringify({code:moduleDrafts[item.name],expectedVersion:item.version})});
+     next=next.map(old=>old.name===item.name?saved:old);
+    }catch(error){failed.push(item.name+': '+(error instanceof Error?error.message:String(error)));}
+   }
+   if(dirtyModules.length)setAppModules(app!,()=>next);
+   if(failed.length){
+    // The page is saved; the modules that failed keep their typed text (still unsaved) to Save again.
+    setModuleDrafts(old=>Object.fromEntries(Object.entries(old).filter(([name])=>failed.some(item=>item.startsWith(name+': ')))));
+    setPageDraft(undefined);
+    setModuleError('Page saved, but these modules were not: '+failed.join('; ')+'. Press Save again.');
+    return ok;
+   }
    // 3. The app's other pages (only when a module changed).
    const others=dirtyModules.length?await convertAppPages(next):[];
-   if(ok){
+   {
     setPageDraft(undefined);setModuleDrafts({});
     setNote((others.length?'Saved · also updated '+others.join(', ')+' (Publish to make them live)':'Saved')
      +(kept?' · '+kept+' line'+(kept>1?'s':'')+' outside a Sub kept as comments in (General)':''));
-   }else setNote('Not saved: the page could not be saved (see the message at the top)');
+   }
+   return ok;
   }catch(error){
    setModuleError(error instanceof Error?error.message:String(error));
+   return false;
   }finally{setSaving(false);}
  };
+ // The ribbon's Save runs this first when code is typed and not saved: one Save for design and code.
+ const saveRef=useRef(save);saveRef.current=save;
+ // Worked out only when Save is pressed (never on each key).
+ const dirtyRef=useRef(()=>false);
+ dirtyRef.current=()=>dirtyModules.length>0||(pageDraft!==undefined&&emptySubs(pageDraft)!==emptySubs(savedPageText));
+ useEffect(()=>registerCodeSave(()=>saveRef.current(),()=>dirtyRef.current()),[]);
  const renameModule=async()=>{
   if(!module||!request||!app)return;
   const to=(window.prompt('New name for module '+module.name,module.name)??'').trim();
@@ -461,8 +545,7 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
     </>}
    </div>
    <div className="code-editor-bar code-editor-tools" role="toolbar" aria-label="Code tools">
-    <button type="button" onClick={()=>void save()} disabled={saving} title="Save (Ctrl+S)">
-     <Save size={15}/><span>{saving?'Saving…':'Save'}</span></button>
+    {/* One Save: the ribbon's Save (or Ctrl+S here) saves design and code together (audit F4). */}
     <button type="button" onClick={debug} title="Check this code"><Bug size={15}/><span>Debug</span></button>
     <span className="code-editor-sep" aria-hidden="true"/>
     {loadScreenTargets&&<span className="code-editor-picker" title="Pick a page or MultiPage">

@@ -30,10 +30,10 @@ const HELPERS:Record<string,Helper>={
   "const field = (source: unknown, name: string): unknown => {\n"+
   "  if (!source || typeof source !== 'object') return undefined;\n"+
   "  const row = source as Row;\n"+
-  "  if (Object.prototype.hasOwnProperty.call(row, name)) return row[name];\n"+
+  "  if (Object.getOwnPropertyDescriptor(row, name)) return row[name];\n"+
   "  const dot = name.indexOf('.');\n"+
   "  if (dot < 0) return undefined;\n"+
-  "  const related = row[name.slice(0, dot) + '__r'] ?? row[name.slice(0, dot)];\n"+
+  "  const related = field(row, name.slice(0, dot) + '__r') ?? field(row, name.slice(0, dot));\n"+
   "  if (!related || typeof related !== 'object') return undefined;\n"+
   "  return field(related as Row, name.slice(dot + 1));\n};"},
  lookup:{needs:['field'],source:
@@ -93,7 +93,7 @@ const HELPERS:Record<string,Helper>={
   "const find = (needle: unknown, haystack: unknown, start: unknown = 1): number => {\n"+
   "  const hay = Array.from(text(haystack)), want = Array.from(text(needle));\n"+
   "  for (let at = Math.max(0, Math.trunc(number(start)) - 1); at <= hay.length - want.length; at++)\n"+
-  "    if (want.every((letter, offset) => hay[at + offset] === letter)) return at + 1;\n"+
+  "    if (want.every((letter, offset) => hay.at(at + offset) === letter)) return at + 1;\n"+
   "  return 0;\n};"},
  substitute:{needs:['text'],source:
   "const substitute = (value: unknown, from: unknown, to: unknown): string =>\n"+
@@ -160,6 +160,9 @@ const HELPERS:Record<string,Helper>={
   "  'September', 'October', 'November', 'December'];\n"+
   "const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];\n"+
   "const pad2 = (value: number): string => String(value).padStart(2, '0');\n"+
+  // A list read by an index it worked out (MONTHS[date.getMonth()]): the index is a plain
+  // number here, so no built name is ever used as a key.
+  "const at = <T,>(list: readonly T[], index: number): T => list[index] as T;\n"+
   "/** A date/time pattern: YYYY MO\u2026 HH:mm, D MMMM YYYY HH:mm, dddd D MMM. */\n"+
   "const formatDateValue = (date: Date, shape: string): string =>\n"+
   "  shape.replace(/YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|m|ss|s|A|a/g, (token: string) => {\n"+
@@ -167,14 +170,14 @@ const HELPERS:Record<string,Helper>={
   "    switch (token) {\n"+
   "      case 'YYYY': return String(date.getFullYear());\n"+
   "      case 'YY': return String(date.getFullYear()).slice(2);\n"+
-  "      case 'MMMM': return MONTHS[date.getMonth()] as string;\n"+
-  "      case 'MMM': return String(MONTHS[date.getMonth()]).slice(0, 3);\n"+
+  "      case 'MMMM': return at(MONTHS, date.getMonth());\n"+
+  "      case 'MMM': return String(at(MONTHS, date.getMonth())).slice(0, 3);\n"+
   "      case 'MM': return pad2(date.getMonth() + 1);\n"+
   "      case 'M': return String(date.getMonth() + 1);\n"+
   "      case 'DD': return pad2(date.getDate());\n"+
   "      case 'D': return String(date.getDate());\n"+
-  "      case 'dddd': return WEEKDAYS[date.getDay()] as string;\n"+
-  "      case 'ddd': return String(WEEKDAYS[date.getDay()]).slice(0, 3);\n"+
+  "      case 'dddd': return at(WEEKDAYS, date.getDay());\n"+
+  "      case 'ddd': return String(at(WEEKDAYS, date.getDay())).slice(0, 3);\n"+
   "      case 'HH': return pad2(hour);\n"+
   "      case 'H': return String(hour);\n"+
   "      case 'hh': return pad2(hour % 12 === 0 ? 12 : hour % 12);\n"+

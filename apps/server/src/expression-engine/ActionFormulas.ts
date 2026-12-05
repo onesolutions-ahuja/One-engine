@@ -5,6 +5,7 @@ import {FLOW_MARKER,isFlowMarker,isBrowserOnlyReference,parsePageReference,assig
 import {validateFormulaFunctions} from './FormulaFunctionRegistry.js';
 import {actionFormulaFunctions} from './FormulaCategories.js';
 import {serializeFormulaSqlExpression} from './FormulaCategories.js';
+import {removedFormulaError} from '../page-compiler/code/removedFormulas.js';
 
 const recordIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const identifier=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
@@ -191,17 +192,8 @@ export function compileActionPlan(source:string):ActionStep[] {
    steps.push({name:'GUESTLINK',object:'',values:args,fields:new Map(),alias,guards});
    return;
   }
-  if(node.name==='CASHMOVE'){
-   // CASHMOVE(Direction "IN"|"OUT", Amount, Reason, TillSession, [AS(x)]): one server
-   // transaction posts a CashLedger cash in/out for the till session. No Flow needed.
-   let alias:string|undefined;
-   const last=args.at(-1);
-   if(last?.kind==='call'&&last.name==='AS'){alias=takeAlias(last,'AS requires one variable');args.pop();}
-   if(args.length!==4)throw Error('CASHMOVE requires Direction ("IN" or "OUT"), Amount, Reason and the till session');
-   args.forEach(arg=>validateFormulaFunctions(arg,'ribbon_binding'));
-   steps.push({name:'CASHMOVE',object:'',values:args,fields:new Map(),alias,guards});
-   return;
-  }
+  // A formula taken out of the engine stops here with what to use instead.
+  if(removedFormulaError(node.name))throw Error(removedFormulaError(node.name));
   if(node.name==='LOCATION'){
    // LOCATION(AS(loc)): the device's current GPS position for later steps,
    // read as loc.Latitude, loc.Longitude, loc.Accuracy (metres) and loc.CapturedAt.

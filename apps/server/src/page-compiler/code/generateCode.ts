@@ -18,6 +18,7 @@
 import {Parser,type Expression} from '../../expression-engine/FormulaParser.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../expression-engine/FormulaTokenizer.js';
 import {screenArguments} from '../../expression-engine/screenTarget.js';
+import {removedFormulaError} from './removedFormulas.js';
 import {isExcelWildcardDataReference} from '../../expression-engine/FormulaWildcard.js';
 import {parsePageReference,isBrowserOnlyReference,isFlowMarker,USER_FIELDS,assignedComponent,assignedProperty,type PageReference} from '../../expression-engine/PageReferences.js';
 import {uiProperty} from '../../expression-engine/FormulaComponentState.js';
@@ -710,6 +711,12 @@ function takeAlias(node:Expression|undefined,scope:ActionScope,label:string):str
 }
 function stepCode(node:Expression,scope:ActionScope):string[]{
  if(node.kind==='literal'&&(node.value===''||node.value===null))return [];
+ // A formula taken out of the engine: the page cannot be saved or published until it is
+ // rewritten (the message says with what).
+ if(node.kind==='call'){
+  const removed=removedFormulaError(node.name);
+  if(removed)fail(removed);
+ }
  const property=node.kind==='binary'?assignedProperty(node as never):null;
  if(property&&node.kind==='binary')
   return ['$.setProperty('+q(property.name)+', '+q(property.property)+', '+expression(node.right,scope)+');'];
@@ -989,14 +996,12 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    scope.data=true;
    return ['v['+q(alias)+'] = await $.service("GUESTLINK", ['+q(literalName(args[0],'GUESTLINK app'))+', '+value(args[1])+']);'];
   }
-  case 'EMAIL':case 'WHATSAPP':case 'SMS':case 'CASHMOVE':{
+  case 'EMAIL':case 'WHATSAPP':case 'SMS':{
    const last=args.at(-1);
    const alias=last?.kind==='call'&&last.name==='AS'?takeAlias(args.pop(),scope,'AS needs one name'):'';
-   // Runs on the server only: messages are sent after the save, cash moves in the same transaction.
+   // Runs on the server only: the messages are sent after the save.
    scope.data=true;
-   if(node.name==='CASHMOVE')scope.writes.add('CashLedger');
-   const list=node.name==='CASHMOVE'?args.map(value)
-    :[q(literalName(args[0],'Named Credential')),...args.slice(1).map(value)];
+   const list=[q(literalName(args[0],'Named Credential')),...args.slice(1).map(value)];
    return [(alias?'v['+q(alias)+'] = ':'')+'await $.service('+q(node.name)+', ['+list.join(', ')+']);'];
   }
   // CALLOUT('QR.CreateOrder', 'Amount', x, ..., AS(qo)): the connector holds the Named Credential;

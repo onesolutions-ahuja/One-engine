@@ -13,6 +13,11 @@ import {generateStandaloneApp} from '../src/page-compiler/standalone/standaloneA
 import {parseServerActionRequest,runServerAction,serverActionsOf}
  from '../src/page-compiler/standalone/serverActionRuntime.js';
 import {serverModuleJs} from '../src/page-compiler/standalone/serverActions.js';
+import {checkScriptCode,sandboxedFunction} from '../src/system-support/script-sandbox.js';
+import {FORMULA_DICTIONARY} from '../src/page-compiler/code/formulaDictionary.js';
+import {compileActionFormula} from '../src/page-compiler/code/generateCode.js';
+import {compileActionFormula as compilePlainActionFormula}
+ from '../src/page-compiler/standalone/plainFormulas.js';
 
 type Row=Record<string,unknown>;
 const CART=randomUUID();
@@ -77,7 +82,7 @@ test('the page has a server module with one action: plain TypeScript, no imports
 
 test('the server runs read + loop + writes in one go, and answers its effects in order',async()=>{
  const app=appOf(pay);
- const actions=serverActionsOf('build-test','shop',
+ const page=serverActionsOf('build-test','shop',
   await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts')));
  const calls:string[]=[];
  const db={
@@ -89,9 +94,99 @@ test('the server runs read + loop + writes in one go, and answers its effects in
   count:async()=>0,sum:async()=>0,average:async()=>0,min:async()=>0,max:async()=>0,
   updateWhere:async()=>0,removeWhere:async()=>0,
  };
- const answer=await actions['payButton.click']!(db,{values:{}});
+ // It runs in the sandbox: the call is made there, with only db and input.
+ const answer=await page.module.call<{effects:unknown[]}>(page.actions['payButton.click']!,
+  [db,{values:{}}]);
  assert.deepEqual(calls,['get','list','create:2','create:3','update']);
- assert.deepEqual(answer.effects,[{go:'/pages/smart_till_confirm'}]);
+ // The steps come from the sandbox's own realm: as JSON they are the same steps.
+ assert.deepEqual(JSON.parse(JSON.stringify(answer.effects)),[{go:'/pages/smart_till_confirm'}]);
+});
+
+test('server-run code cannot reach the server: process, constructor, this, an endless loop',async()=>{
+ // Each of these is refused BEFORE it runs, with the reason.
+ for(const code of ['const p = process.env.DB_PASSWORD;',
+  'const p = globalThis.process.env.DB_PASSWORD;',
+  'const p = require("node:fs");',
+  'const f = Function("return process")();',
+  'const p = (function(){}).constructor("return process")();',
+  'const p = x["constructor"];',
+  'const k = "con" + "structor"; const p = x[k];',
+  'const p = Object.getPrototypeOf(x).constructor;',
+  'const p = this.constructor;'])
+  assert.throws(()=>checkScriptCode(code),/cannot run on the server/,code);
+ // A module that reaches for process is refused when it is loaded, not run.
+ assert.throws(()=>checkScriptCode('exports.actions = {tap: async () => { return process.env.SECRET; }};'),
+  /cannot run on the server/);
+ // An endless loop stops at the time limit instead of freezing the server.
+ const loop=sandboxedFunction('async () => { while (true) {} }',{},'loop test',100);
+ assert.throws(()=>loop(),/timed out/i);
+ // The code the converter writes still passes the check (it is plain, checked names only).
+ const app=appOf(pay);
+ const js=await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts'));
+ assert.doesNotThrow(()=>checkScriptCode(js,'converted code'));
+});
+
+/** md_action_request, in memory: one row per tap id, with the answer that tap got. */
+function fakeRequestStore(){
+ const rows=new Map<string,{answer:unknown}>();
+ return {query:async(sql:string,params:readonly unknown[]=[])=>{
+  if(/^SELECT answer FROM md_action_request/.test(sql)){
+   const row=rows.get(String(params[1]));
+   return {rows:row?[{answer:row.answer}]:[] as Array<{answer:unknown}>};
+  }
+  if(/^INSERT INTO md_action_request/.test(sql)){
+   const id=String(params[1]);
+   if(rows.has(id))return {rows:[]};
+   rows.set(id,{answer:null});
+   return {rows:[{request_id:id}]};
+  }
+  if(/^UPDATE md_action_request/.test(sql)){
+   rows.set(String(params[1]),{answer:JSON.parse(String(params[2]))});
+   return {rows:[]};
+  }
+  if(/^DELETE FROM md_action_request/.test(sql)){
+   if(params.length===2)rows.delete(String(params[1]));
+   return {rows:[]};
+  }
+  if(/set_config/.test(sql))return {rows:[]};
+  throw Error('unexpected SQL in this test: '+sql);
+ }};
+}
+
+test('CASHMOVE is gone: saving one says what to use instead',async()=>{
+ // It was a ledger insert hidden in the engine; an app writes that row with CREATERECORD.
+ assert.equal(FORMULA_DICTIONARY.CASHMOVE,undefined);
+ // The formula compiler (page save / publish) refuses it with the reason, in both halves of
+ // the converter: the page code and the standalone app.
+ for(const compile of [
+  ()=>compileActionFormula('=CASHMOVE("IN", 5, "Float", @recordId)','CashLedger'),
+  ()=>compilePlainActionFormula('=CASHMOVE("IN", 5, "Float", @recordId)','CashLedger')])
+  assert.throws(compile,/CASHMOVE was removed: use CREATERECORD/);
+ // A page that still uses it is reported, not silently converted.
+ const app=appOf('=CASHMOVE("IN", 5, "Float", @recordId)');
+ assert.match(app.issues.join('\n'),/CASHMOVE was removed: use CREATERECORD/);
+});
+
+test('a double tap runs once: the same tap id gets the same answer',async()=>{
+ const store:Record<string,Row[]>={Cart:[{Id:CART,Status:'Open'}],
+  CartLine:[{Id:LINE1,Cart:CART,Quantity:2}],InvoiceLine:[]};
+ const records=fakeRecords(store);
+ const ids=fakeRequestStore();
+ let began=0;
+ const deps={records:records as unknown as RecordEngine,db:{async transaction<T>(run:()=>Promise<T>){
+  began++;return run();},query:ids.query} as never};
+ const actor={tenant_id:'tenant',user_id:'user'};
+ const modules={'shop':await serverModuleJs(fileOf(appOf(pay).files,'pages/shop/page.server.ts'))};
+ const tap=parseServerActionRequest({page:'shop',action:'payButton.click',requestId:'tap-12345678',
+  input:{values:{},recordId:CART,rowObject:'Cart'}});
+ assert.equal(tap.requestId,'tap-12345678');
+ const first=await runServerAction(deps,actor,'shop:tap',modules,tap);
+ assert.equal(first.ok,true,first.error);
+ // The tap is sent a second time (a double tap, a retry): same answer, nothing ran again.
+ const second=await runServerAction(deps,actor,'shop:tap',modules,tap);
+ assert.deepEqual(second,first);
+ assert.equal(began,1);
+ assert.equal(store.InvoiceLine.length,1);
 });
 
 /** An in-memory record engine: the same calls the runtime makes, with no database. */

@@ -4,12 +4,12 @@
 - cluster-only mode — file stats not available
 
 ## Summary
-- 11724 nodes · 32523 edges · 415 communities (292 shown, 123 thin omitted)
+- 11724 nodes · 32525 edges · 415 communities (292 shown, 123 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 1619 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `449f30e6`
+- Built from commit: `76b760f8`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1610,7 +1610,7 @@ Nodes (3): diagnose_reload_failure(), PATH, recover-systemd-manager.sh script
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `react` connect `react` to `createPageRibbon.tsx`, `pageRuntimeViews.tsx`, `objectManagerView.tsx`, `recordWorkspaceViews.tsx`, `ref_node_assert`, `createPageCanvasRenderer.tsx`, `componentPropertiesView.tsx`, `usePageManagement.tsx`, `AppManager.tsx`, `screenFormula.ts`, `CompiledPageRuntime.tsx`, `MetadataBoundPageComponent`, `authClient.ts`, `pageComponentBindings.ts`, `createPageRuntimeViews`, `serverPageScript.ts`, `RegisteredComponent.tsx`, `SmartFormulaField.tsx`, `FlowScreenContent.tsx`, `apiRequest`, `formulaCodeLookup.js`, `setup-ux-fixture.jsx`, `App`, `PropertyPanel.tsx`, `SmartCart.jsx`, `AppPageShell.tsx`, `setupShellPresentation.tsx`, `FieldMetadata`, `fieldExpressionRuntime.ts`, `FlowReferenceInput.tsx`, `smartIdCard.test.mjs`, `SmartRibbon.tsx`, `MobileSessionProvider.tsx`, `usePageCollectionFormula.ts`, `FlowElementSettings.tsx`, `pageBuilderView.tsx`, `web/package.json`, `PageCodeEditor.tsx`, `smartFieldMentions.ts`, `SmartIconGallery.tsx`, `CanvasDataBindingIcons.tsx`, `NamedDevices.tsx`, `useFlowEditorState.tsx`, `frontend.test.mjs`, `PageCanvasStage.tsx`, `NativeRecordForm.tsx`, `ResponsivePageCanvas.tsx`, `TenantGovernance.tsx`, `flowInputBindings.ts`, `flowHttpOutputs.ts`, `SmartNumpad.jsx`, `pairedScreen.ts`, `UniversalDataLoaderWorkspace.tsx`, `RecordRow.tsx`, `useFlowGraphActions.tsx`, `PageBuilderActionRibbon.tsx`, `PageDetailsAssignmentEditor.tsx`, `CompanySettingsWorkspace.tsx`, `previewDragScroll.ts`, `MailWebmail.tsx`, `main.tsx`, `AccountAssist.tsx`, `TenantManagement`, `TillPage`, `CanvasFloatingResizeHandles.tsx`, `FlowScreenAdvancedField.tsx`, `MarketingSite.tsx`, `TenantUsersPanel.tsx`, `TenantConnectedApps.tsx`, `dynamicChunkRecovery.ts`, `BusinessCalendarSettings.tsx`, `TenantEmailRecoverySettings`, `appModules.ts`, `MobileSettingsHome.tsx`, `renderActionSettings.tsx`, `registeredComponentAppearance.ts`, `pageCollectionSession.ts`, `guestAccess.ts`, `UneBrandLogo.tsx`, `BusinessProcessesPanel.tsx`, `TenantSessionControls.tsx`, `RevolutEmbeddedCheckout.tsx`, `useFlowStateChannel.ts`, `SmartIconDropdown.tsx`, `TenantFederationControls`, `ChecklistMultiSelect.tsx`, `ScheduledActionRecords.tsx`, `ComponentSandbox.tsx`, `DocumentPrint.tsx`, `TenantFilePicker.tsx`, `Design2IconDropdown.tsx`, `FieldSecurityWizardPanel.tsx`, `FieldExactIndexesPanel.tsx`, `MobileTabIcon.tsx`, `RecordFieldInput.tsx`, `accessibility-fixture.jsx`?**
-  _High betweenness centrality (0.159) - this node is a cross-community bridge._
+  _High betweenness centrality (0.160) - this node is a cross-community bridge._
 - **Are the 242 inferred relationships involving `createSystemServer()` (e.g. with `.advanceInterview()` and `.cancelInterview()`) actually correct?**
   _`createSystemServer()` has 242 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `RFC-6749`, `../apps/server/dist-system/app-seeders/retired-apps.js`, `../apps/server/dist-system/app-seeders/smart-components.js` to the rest of the system?**

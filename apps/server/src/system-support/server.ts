@@ -2252,6 +2252,18 @@ export function createSystemServer(db:SqlPersistence) {
     res.setHeader('Cache-Control','private, no-store');
     res.json({valid});
   }));
+  // GUESTLINK(App, RecordId, AS(x)) of an exported page code: the same link Une's own page
+  // runtime makes for the record's guest (App Manager > Guest access). Security manage.
+  app.post('/api/action-formulas/guest-link',route(async(req,res)=>{
+    const actor=req.actor!;
+    const {appId,recordId}=req.body??{};
+    const sent=req.get('origin')??'';
+    const host=req.get('host')??'';
+    const origin=/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(sent)?sent
+      :host&&/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)?(req.secure?'https://':'http://')+host:'';
+    res.setHeader('Cache-Control','private, no-store');
+    res.json(await guests.link(actor,{appId,recordId,origin}));
+  }));
   app.get('/api/action-formulas/callouts',route(async(req,res)=>{
     const actor=req.actor!;
     res.setHeader('Cache-Control','private, no-store');

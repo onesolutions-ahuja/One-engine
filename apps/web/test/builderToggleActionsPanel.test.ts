@@ -12,9 +12,9 @@ test('a toggle keeps the iOS switch shape in any box and starts iOS sized',()=>{
  assert.deepEqual(json.resize,{defaultWidth:64,defaultHeight:40,minWidth:40,minHeight:24});
 });
 
-test('Actions formula box is 8 lines tall and wraps; Enter still finishes',()=>{
- const ribbon=read('../src/core/builders/PageBuilder/PageBuilderActionRibbon.tsx');
- assert.match(ribbon,/label="Selected action formula" rows=\{8\}/);
+test('multi-line formula boxes wrap; Enter still finishes',()=>{
+ // Actions are written in the Code Editor now (no formula box in the Actions ribbon).
+ assert.doesNotMatch(read('../src/core/builders/PageBuilder/PageBuilderActionRibbon.tsx'),/Selected action formula/);
  const field=read('../src/core/builders/PageBuilder/SmartFormulaField.tsx');
  assert.match(field,/\?<textarea ref=\{input\} rows=\{rows\}/);
  assert.match(field,/if\(multiline\)event\.preventDefault\(\);/);

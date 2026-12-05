@@ -41,6 +41,12 @@ const EVENT_ATTRS:Readonly<Record<string,string>>={click:'onClick',tap:'onClick'
  start:'onStart'};
 
 const q=(value:unknown)=>JSON.stringify(value);
+/**
+ * An import line of the generated page. It is written as text, so it is built here instead of
+ * being typed into a string: a "from './x'" inside this file would read as an import of this repo.
+ */
+const importedModule=(names:string,path:string)=>'import '+names+' from '+q(path)+';';
+const importedFile=(path:string)=>'import '+q(path)+';';
 /** A property JSON kept as text (a Tabs list, a row of settings) read back as a list. */
 const parseList=(text:string):unknown[]=>{
  try{
@@ -538,9 +544,9 @@ function pageTsx(input:{pageClass:string;name:string;classes:Map<PageComponentLi
   "import { useNavigate } from 'react-router-dom';",
   ...(starts.length||states.length?['import { '+(starts.length?'useEffect':'')+(starts.length&&states.length?', ':'')+(states.length?'useState':'')+" } from 'react';"]:[]),
   "import { usePageFit } from '"+fitPath+"';",
-  "import { "+(used.size?[...used].sort().join(', ')+', ':'')+"loadedObjects, usePageContext, usePageState,",
-  "  usePageRows, type Ctx, type Go } from './page.logic';",
-  "import './page.css';",
+  importedModule('{ '+(used.size?[...used].sort().join(', ')+', ':'')+'loadedObjects, usePageContext, usePageState,'
+   +' usePageRows, type Ctx, type Go }','./page.logic'),
+  importedFile('./page.css'),
   '',
   'export default function '+input.name.charAt(0).toUpperCase()+input.name.slice(1)+'Page() {',
   '  const page = usePageState();',

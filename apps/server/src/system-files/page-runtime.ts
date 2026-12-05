@@ -8,6 +8,7 @@ import {PageLayoutVersionRuntime,runtimeLayoutVariant,type PageLayoutVariant} fr
 import {recordPublishedPageCode,assertPublishableFormulas,PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
 import {pageLinkIssues} from '../page-compiler/source/pageLinkGate.js';
 import {rebuildAppPackage,appsWithPackagedPage,latestAppPackage,type AppPackageResolver} from '../page-compiler/source/appPackage.js';
+import {rebuildStandalone} from '../page-compiler/standalone/standaloneStore.js';
 import {mirrorPagesSoon,pageCodeRoot} from '../page-compiler/source/pageCodeFolder.js';
 
 type PropRow=MetadataValueRow;
@@ -206,6 +207,10 @@ export class PageRuntime {
       // ...and every app whose package already holds this page (e.g. a popup it opens).
       for(const appApi of await appsWithPackagedPage(this.db,tenantId,pageApi).catch(()=>[]))apps.add(appApi);
       for(const appApi of apps)await rebuildAppPackage(this.db,{tenantId,appApi,resolver:this.appPackageResolver(tenantId,appApi)});
+      // The app's own standalone build (plain React, no Une runtime) is rebuilt too: an app
+      // publish publishes the print templates it uses first, then bundles them with the app.
+      for(const appApi of apps)await rebuildStandalone(this.db,{tenantId,appApi,
+       loadPage:(page,variant)=>this.metadata(tenantId,page,variant)});
       rebuilt.push(...apps);
     });
     this.invalidatePublishedCache(tenantId,pageApi);
@@ -444,6 +449,11 @@ export class PageRuntime {
     const hash=await this.db.transaction(()=>rebuildAppPackage(this.db,{tenantId,appApi,resolver:this.appPackageResolver(tenantId,appApi)}));
     await this.mirrorCode(tenantId,[appApi],[]);
     return hash;
+  }
+  /** Build the app's standalone app now (plain React, every layout, its print templates). */
+  async rebuildStandalone(tenantId:string,appApi:string){
+    return rebuildStandalone(this.db,{tenantId,appApi,
+     loadPage:(page,variant)=>this.metadata(tenantId,page,variant)});
   }
   /** Write the code of these pages, and of every screen in these apps, to the server's code folder. */
   private async mirrorCode(tenantId:string,apps:readonly string[],pagesToo:readonly string[]):Promise<void>{

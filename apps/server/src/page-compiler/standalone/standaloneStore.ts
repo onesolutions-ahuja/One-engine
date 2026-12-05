@@ -1,0 +1,275 @@
+/**
+ * The app's standalone build, per tenant.
+ *
+ *   <UNE_PAGE_CODE_ROOT>/<tenantId>/<APP>/standalone/v<N>/   the plain app's files (edit here)
+ *   md_app_standalone                                         the same build (js, css, html)
+ *
+ * Publishing an app builds its own standalone app from that tenant's page code (the app's
+ * pages and every print template it PRINTs), bundles it with esbuild, and keeps the newest 10
+ * builds. The app link serves the newest build of the signed-in user's tenant.
+ *
+ * The bundle imports nothing of Une: React and the router are the only imports, kept
+ * external so the page's builder preview and the plain app share the same copies.
+ */
+import {createHash} from 'node:crypto';
+import {cp,mkdir,mkdtemp,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {dirname,join} from 'node:path';
+import {build as esbuild} from 'esbuild';
+import type {SqlPersistence} from '../../system-files/sql-persistence.js';
+import {appCodeExport} from '../../system-support/app-code-export.js';
+import {generateStandaloneApp} from './standaloneApp.js';
+import {pageCodeRoot} from '../source/pageCodeFolder.js';
+import {latestPageCodeVersion} from '../source/pageCodeVersionStore.js';
+import {recordPublishedPageCode} from '../source/publishedPageCode.js';
+
+const SAFE=/^[A-Za-z0-9_.-]{1,80}$/;
+/** The app's files this build owns: a rebuild replaces them. */
+const KEEP=10;
+
+export type StandaloneBuild={appApi:string;version:number;hash:string;fileCount:number;
+ issues:string[];builtAt:string};
+
+/** The folder of one build. `<root>/<tenantId>/<APP>/standalone/v<N>`. */
+export function standaloneFolder(tenantId:string,appApi:string,version:number):string|null{
+ const root=pageCodeRoot();
+ if(!root||!SAFE.test(tenantId)||!SAFE.test(appApi))return null;
+ return join(root,tenantId,appApi,'standalone','v'+version);
+}
+
+const hashOf=(js:string,css:string)=>createHash('sha256').update(js).update('\u0000').update(css)
+ .digest('base64url').slice(0,32);
+
+/** The page of a served bundle: one file, drawn by the browser at its own address. */
+export const standaloneHtml=(title:string):string=>`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${title.replace(/[<>&]/g,'')}</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
+`;
+
+/** The app's plain files -> one .js and one .css (esbuild; React stays with the browser). */
+async function bundleApp(folder:string):Promise<{js:string;css:string}>{
+ const out=join(folder,'build');
+ await mkdir(out,{recursive:true});
+ await esbuild({entryPoints:[join(folder,'main.tsx')],absWorkingDir:folder,outdir:out,
+  entryNames:'app',bundle:true,format:'esm',platform:'browser',target:'es2020',jsx:'automatic',
+  loader:{'.css':'css'},assetNames:'[name]',
+  // The plain app has no library to install: these are the browser's own copies.
+  external:['react','react-dom','react-dom/client','react/jsx-runtime','react-router-dom'],
+  logLevel:'silent'});
+ return {js:await readFile(join(out,'app.js'),'utf8'),css:await readFile(join(out,'app.css'),'utf8')
+  .catch(()=>'')};
+}
+
+/** PRINT(name, …) in a page's code: the template the app prints. */
+const PRINT_NAME=/\bPRINT\(\s*(?:\\?["'])?([A-Za-z][A-Za-z0-9_]{0,79})/g;
+const printNamesOf=(rows:ReadonlyArray<{content:string}>):string[]=>{
+ const names=new Set<string>();
+ for(const row of rows)for(const match of row.content.matchAll(PRINT_NAME))names.add(match[1]!);
+ return [...names].sort();
+};
+
+/**
+ * Publishing an app publishes every print template it PRINTs: each layout of the template
+ * gets its code version now, so the app's own build carries the template's pages with it.
+ * A template that cannot be read is left to the download's missingPrintTemplates list.
+ */
+export async function publishPrintTemplates(db:SqlPersistence,input:{tenantId:string;
+ appApi:string;names:readonly string[];
+ loadPage:(pageApi:string,variant:'Desktop'|'Tablet'|'Mobile'|'Custom')=>Promise<unknown>}):Promise<string[]>{
+ const published:string[]=[];
+ for(const pageApi of input.names){
+  if(pageApi===input.appApi)continue;
+  const {rows}=await db.query<{variant:string}>(`SELECT DISTINCT h.variant FROM md_page_layout_heads h
+   JOIN md_page_definitions p ON p.id=h.page_id AND p.tenant_id=h.tenant_id
+   WHERE h.tenant_id=$1 AND p.api_name=$2 ORDER BY h.variant`,[input.tenantId,pageApi]);
+  const variants=(rows.length?rows.map(row=>row.variant):['Desktop']) as Array<'Desktop'|'Tablet'|'Mobile'|'Custom'>;
+  for(const variant of variants){
+   if(!['Desktop','Tablet','Mobile','Custom'].includes(variant))continue;
+   const known=await latestPageCodeVersion(db,input.tenantId,pageApi,variant).catch(()=>null);
+   if(known)continue;
+   const version=await recordPublishedPageCode(db,{tenantId:input.tenantId,pageApi,variant,
+    loadPage:()=>input.loadPage(pageApi,variant)}).catch(()=>null);
+   if(version!==null)published.push(pageApi+' / '+variant);
+  }
+ }
+ return published;
+}
+
+/** What the app's PRINT(name) needs published first: the app's own page code, templates too. */
+export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;appApi:string;
+ /** Publishes a print template the app uses (the page runtime of this server). */
+ loadPage?:(pageApi:string,variant:'Desktop'|'Tablet'|'Mobile'|'Custom')=>Promise<unknown>}):
+ Promise<StandaloneBuild|null>{
+ let exported=await appCodeExport(db,input.tenantId,input.appApi);
+ // Every template the app prints is published with the app (item B5), then read again.
+ if(input.loadPage){
+  const names=printNamesOf(exported.rows);
+  const missing=names.filter(name=>name!==input.appApi&&!exported.rows.some(row=>row.page_api===name));
+  if(missing.length){
+   await publishPrintTemplates(db,{tenantId:input.tenantId,appApi:input.appApi,names:missing,
+    loadPage:input.loadPage});
+   exported=await appCodeExport(db,input.tenantId,input.appApi);
+  }
+ }
+ if(!exported.rows.length || !exported.rows.some(row=>row.page_api===input.appApi))return null;
+ const {readPageSource}=await import('../source/readPageSource.js');
+ const {compilePage}=await import('../compilePage.js');
+ const {buildPageCode}=await import('../code/pageCode.js');
+ const {appPackageObjects}=await import('../source/appPackage.js');
+ const objects=await appPackageObjects(input.tenantId).catch(()=>[]);
+ const groups=new Map<string,Record<string,string>>();
+ for(const row of exported.rows){
+  const key=row.page_api+'|'+row.layout_variant;
+  const files=groups.get(key)??{};
+  files[row.path]=row.content;
+  groups.set(key,files);
+ }
+ const pages=[];
+ for(const [key,files] of groups){
+  const [pageApi]=key.split('|') as [string,string];
+  const read=readPageSource(files,pageApi);
+  pages.push({apiName:pageApi,variant:key.split('|')[1]!,page:read.page,
+   pageCode:buildPageCode(compilePage(read.page as never,objects as never)),issues:read.issues});
+ }
+ if(!pages.length)return null;
+ const app=generateStandaloneApp({appApi:input.appApi,title:input.appApi,pages,objects});
+ // One line per template that cannot print, exactly as the download reports it.
+ const issues=[...app.issues];
+ for(const template of exported.missingPrintTemplates)
+  issues.push('PRINT '+template+': no published code in this company, so it cannot print');
+ const {rows}=await db.query<{version:number}>(`SELECT COALESCE(max(version),0) AS version
+  FROM md_app_standalone WHERE tenant_id=$1 AND app_api=$2`,[input.tenantId,input.appApi]);
+ const version=Number(rows[0]?.version??0)+1;
+ const folder=standaloneFolder(input.tenantId,input.appApi,version)
+  ??join(await mkdtemp(join(tmpdir(),'une-standalone-')),'v'+version);
+ await mkdir(folder,{recursive:true});
+ for(const file of app.files){
+  const target=join(folder,file.path);
+  await mkdir(dirname(target),{recursive:true});
+  await writeFile(target,file.content,'utf8');
+ }
+ const bundled=await bundleApp(folder);
+ const html=standaloneHtml(input.appApi);
+ const hash=hashOf(bundled.js,bundled.css);
+ await db.query(`INSERT INTO md_app_standalone(tenant_id,app_api,version,hash,js,css,html,issues,file_count)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(tenant_id,app_api,version) DO UPDATE SET
+  hash=EXCLUDED.hash,js=EXCLUDED.js,css=EXCLUDED.css,html=EXCLUDED.html,
+  issues=EXCLUDED.issues,file_count=EXCLUDED.file_count,built_at=now()`,
+  [input.tenantId,input.appApi,version,hash,bundled.js,bundled.css,html,
+   JSON.stringify(issues),app.files.length]);
+ await trimStandalone(db,input.tenantId,input.appApi);
+ return {appApi:input.appApi,version,hash,fileCount:app.files.length,issues,builtAt:new Date().toISOString()};
+}
+
+/** Keep the newest 10 builds: older rows and their folders are removed. */
+export async function trimStandalone(db:SqlPersistence,tenantId:string,appApi:string,keep=KEEP):Promise<void>{
+ const {rows}=await db.query<{version:number}>(
+  `DELETE FROM md_app_standalone WHERE tenant_id=$1 AND app_api=$2 AND version NOT IN (
+   SELECT version FROM md_app_standalone WHERE tenant_id=$1 AND app_api=$2
+   ORDER BY version DESC LIMIT $3) RETURNING version`,[tenantId,appApi,Math.max(1,Math.floor(keep))]);
+ for(const row of rows){
+  const folder=standaloneFolder(tenantId,appApi,Number(row.version));
+  if(folder)await rm(folder,{recursive:true,force:true}).catch(()=>{});
+ }
+}
+
+/** The newest build of the app, or null. */
+export async function latestStandalone(db:SqlPersistence,tenantId:string,appApi:string):
+ Promise<{version:number;hash:string;js:string;css:string;html:string;issues:string[];builtAt:string}|null>{
+ const {rows}=await db.query<{version:number;hash:string;js:string;css:string;html:string;
+  issues:string[];built_at:Date}>(`SELECT version,hash,js,css,html,issues,built_at FROM md_app_standalone
+  WHERE tenant_id=$1 AND app_api=$2 ORDER BY version DESC LIMIT 1`,[tenantId,appApi]);
+ const row=rows[0];
+ if(!row)return null;
+ return {version:Number(row.version),hash:String(row.hash),js:String(row.js),css:String(row.css),
+  html:String(row.html),issues:Array.isArray(row.issues)?row.issues.map(String):[],
+  builtAt:new Date(row.built_at).toISOString()};
+}
+
+/** The newest file saved in the build's folder after the build: a developer edited the app. */
+async function editedAfterBuild(folder:string,builtAt:string):Promise<boolean>{
+ const since=Date.parse(builtAt);
+ if(!Number.isFinite(since))return false;
+ const walk=async(directory:string):Promise<boolean>=>{
+  for(const entry of await readdir(directory,{withFileTypes:true})){
+   if(entry.name==='build')continue;
+   const where=join(directory,entry.name);
+   if(entry.isDirectory()){if(await walk(where))return true;continue;}
+   if(!/\.(?:tsx|ts|css|json)$/.test(entry.name))continue;
+   const changed=await stat(where).then(file=>file.mtimeMs,()=>0);
+   if(changed>since+1000)return true;
+  }
+  return false;
+ };
+ return walk(folder).catch(()=>false);
+}
+
+/**
+ * Edit the app's files in its folder, then open the app: the folder is checked, the app is
+ * bundled again and the row is updated, so the change is live without a publish. Returns true
+ * when it rebuilt (the caller serves the new build).
+ */
+export async function refreshStandaloneFromFolder(db:SqlPersistence,input:{tenantId:string;appApi:string}):
+ Promise<boolean>{
+ const current=await latestStandalone(db,input.tenantId,input.appApi).catch(()=>null);
+ if(!current)return false;
+ const folder=standaloneFolder(input.tenantId,input.appApi,current.version);
+ if(!folder)return false;
+ const exists=await stat(join(folder,'main.tsx')).then(()=>true,()=>false);
+ if(!exists||!await editedAfterBuild(folder,current.builtAt))return false;
+ try{
+  const bundled=await bundleApp(folder);
+  const hash=hashOf(bundled.js,bundled.css);
+  await db.query(`UPDATE md_app_standalone SET js=$4,css=$5,hash=$6,built_at=now()
+   WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,
+   [input.tenantId,input.appApi,current.version,bundled.js,bundled.css,hash]);
+  return true;
+ }catch(error){
+  console.error('standalone rebuild from folder failed',input.appApi,error);
+  return false;
+ }
+}
+
+/**
+ * Publish the app's standalone build INSIDE the publish transaction, like the app package:
+ * a failure is logged and never blocks the publish, and a version with the same js and css is
+ * not stored twice.
+ */
+export async function rebuildStandalone(client:SqlPersistence,input:{tenantId:string;appApi:string;
+ loadPage?:(pageApi:string,variant:'Desktop'|'Tablet'|'Mobile'|'Custom')=>Promise<unknown>}):
+ Promise<StandaloneBuild|null>{
+ if(!input.appApi)return null;
+ let saved=false;
+ try{
+  await client.query('SAVEPOINT app_standalone');
+  saved=true;
+  const built=await buildStandalone(client,input);
+  await client.query('RELEASE SAVEPOINT app_standalone');
+  return built;
+ }catch(error){
+  console.error('standalone app build failed',input.appApi,error);
+  try{if(saved)await client.query('ROLLBACK TO SAVEPOINT app_standalone');}catch{/* the publish goes on */}
+  return null;
+ }
+}
+
+/** Copy a build's folder elsewhere (the download route and tests). */
+export async function copyStandaloneFolder(tenantId:string,appApi:string,version:number,
+ target:string):Promise<boolean>{
+ const folder=standaloneFolder(tenantId,appApi,version);
+ if(!folder)return false;
+ const exists=await stat(folder).then(()=>true,()=>false);
+ if(!exists)return false;
+ await cp(folder,target,{recursive:true});
+ return true;
+}

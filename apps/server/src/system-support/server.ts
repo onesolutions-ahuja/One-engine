@@ -103,6 +103,7 @@ import {sendActionCommunication} from './action-formula-communication-service.js
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
+import {latestStandalone,refreshStandaloneFromFolder} from '../page-compiler/standalone/standaloneStore.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
 import {registerPlatformDeploymentRoutes} from './platform-deployment-routes.js';
 import {assertMetadataPackageEditable,MetadataPackageService} from './metadata-package-service.js';
@@ -1762,6 +1763,50 @@ export function createSystemServer(db:SqlPersistence) {
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
     res.json(body);
+  }));
+  // The app's standalone build (plain React, no Une runtime) for the signed-in user's tenant.
+  // The app link opens this; the page is one file (app.js + app.css), so nothing is fetched
+  // per screen. Editing the build's folder rebuilds it here, before it is served.
+  const standaloneOf=async(req:Request&{actor?:{tenant_id:string;user_id:string}})=>{
+    const actor=req.actor!;
+    const appApi=String(req.params.appId);
+    if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(appApi))throw new Error('Invalid app');
+    await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
+    await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
+    return {appApi,found:await latestStandalone(db,actor.tenant_id,appApi)};
+  };
+  app.get('/api/apps/:appId/standalone',route(async(req,res)=>{
+    const {appApi,found}=await standaloneOf(req);
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Vary','Authorization, Cookie');
+    if(!found){res.json({appApi,version:0,url:'',issues:['This app has no standalone build yet: publish it.']});return;}
+    res.json({appApi,version:found.version,hash:found.hash,issues:found.issues,
+     url:'/api/apps/'+encodeURIComponent(appApi)+'/standalone/index.html'});
+  }));
+  app.get('/api/apps/:appId/standalone/:file',route(async(req,res)=>{
+    const {appApi,found}=await standaloneOf(req);
+    if(!found)throw new Error('This app has no standalone build yet: publish it');
+    const file=String(req.params.file);
+    const body=file==='app.js'?found.js:file==='app.css'?found.css
+     :file==='index.html'?found.html:null;
+    if(body===null)throw new Error('Not a file of this app');
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Vary','Authorization, Cookie');
+    res.setHeader('Content-Type',file==='app.js'?'text/javascript; charset=utf-8'
+     :file==='app.css'?'text/css; charset=utf-8':'text/html; charset=utf-8');
+    res.send(body);
+    void appApi;
+  }));
+  // The app link: /s/<app> opens that tenant's newest standalone build.
+  app.get('/s/:appApi',route(async(req,res)=>{
+    const actor=req.actor!;
+    const appApi=String(req.params.appApi);
+    if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(appApi))throw new Error('Invalid app');
+    await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
+    await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
+    const found=await latestStandalone(db,actor.tenant_id,appApi);
+    if(!found)throw new Error('This app has no standalone build yet: publish it');
+    res.redirect(303,'/api/apps/'+encodeURIComponent(appApi)+'/standalone/index.html');
   }));
   app.get('/api/metadata/relationships',route(async(req,res)=>{
     const actor=req.actor!;

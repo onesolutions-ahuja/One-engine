@@ -320,7 +320,7 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  // The ribbon's Save runs this first when code is typed and not saved: one Save for design and code.
  const saveRef=useRef(save);saveRef.current=save;
  // Worked out only when Save is pressed (never on each key).
- const dirtyRef=useRef(()=>false);
+ const dirtyRef=useRef<()=>boolean>(()=>false);
  dirtyRef.current=()=>dirtyModules.length>0||(pageDraft!==undefined&&emptySubs(pageDraft)!==emptySubs(savedPageText));
  useEffect(()=>registerCodeSave(()=>saveRef.current(),()=>dirtyRef.current()),[]);
  const renameModule=async()=>{

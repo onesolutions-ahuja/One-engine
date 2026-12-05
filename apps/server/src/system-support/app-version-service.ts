@@ -289,6 +289,23 @@ export function registerAppVersionRoutes(app:Express,db:SqlPersistence,rbac:Rbac
   res.setHeader('Cache-Control','private, no-store');
   res.json({csv:csv+'\r\n'});
  }));
+ // Download: this tenant's latest published code of each page layout of the app (never another tenant's,
+ // never the AppExchange copy). Read only. Rows: tenant_id, page_api, layout_variant, version, path, content.
+ app.get('/api/metadata/apps/:apiName/code-export',route(async(req,res)=>{
+  const actor=actorOf(req),name=appName(req);
+  await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
+  await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'manage');
+  const {rows}=await db.query<{tenant_id:string;page_api:string;layout_variant:string;version:number;path:string;content:string}>(
+   `SELECT f.tenant_id,f.page_api,f.layout_variant,f.version,f.path,f.content
+    FROM (SELECT DISTINCT ON(page_api,layout_variant) page_api,layout_variant,version
+     FROM md_page_code_versions WHERE tenant_id=$1 AND app_api=$2
+     ORDER BY page_api,layout_variant,version DESC) v
+    JOIN md_page_code_version_files f ON f.tenant_id=$1 AND f.page_api=v.page_api
+     AND f.layout_variant=v.layout_variant AND f.version=v.version
+    ORDER BY f.page_api,f.layout_variant,f.path`,[actor.tenant_id,name]);
+  res.setHeader('Cache-Control','private, no-store');
+  res.json(rows);
+ }));
  app.post('/api/metadata/apps/:apiName/versions',route(async(req,res)=>{
   const actor=actorOf(req),name=appName(req);
   await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
+import { FileJson, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react';
 import type { LightningAppMetadata, LightningPageMetadata } from '../../metadata/Definitions/metadata';
 import { generateMetadataApiName, suggestMetadataApiName } from '../../metadata/Definitions/metadataApiNames';
 import { appPagesOf } from '../../builders/PageBuilder/editor/canvas/AppPageBar';
@@ -75,6 +75,19 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
     } finally { setBusy(false); }
   };
 
+  /** Download this tenant's published page code of the app as one JSON file (to check converter output). */
+  const downloadCode = async (app: LightningAppMetadata) => {
+    try {
+      const rows = await request<unknown[]>('/metadata/apps/' + encodeURIComponent(app.apiName) + '/code-export');
+      if (!rows.length) { window.alert('No published code for ' + app.label + ' yet. Publish the app first.'); return; }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 1)], { type: 'application/json' }));
+      const link = Object.assign(document.createElement('a'), { href: url, download: app.apiName + '-code.json' });
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Download failed');
+    }
+  };
   return <section className="app-studio" aria-labelledby="app-studio-title">
     <header className="app-studio-head">
       <div>
@@ -111,6 +124,7 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
           </button>
           <div className="app-studio-tools">
             <button type="button" onClick={() => open({ kind: 'rename', app })} aria-label={'Rename ' + app.label} title="Rename"><Pencil size={15} /></button>
+            <button type="button" onClick={() => void downloadCode(app)} aria-label={'Download code of ' + app.label} title="Download code (JSON)"><FileJson size={15} /></button>
             <button type="button" onClick={() => onSettings(app)} aria-label={'Settings of ' + app.label} title="Settings (menu, colours, lock screen)"><Settings2 size={15} /></button>
             <button type="button" className="is-danger" onClick={() => open({ kind: 'delete', app })} aria-label={'Delete ' + app.label} title="Delete"><Trash2 size={15} /></button>
           </div>

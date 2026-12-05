@@ -32,7 +32,7 @@ export type ServerActionInput={
  * Steps that need the platform or the device, not the record API: an action that has one stays
  * a browser action (where it already works), so nothing is silently changed or dropped.
  */
-const BROWSER_STEPS:ReadonlyArray<string>=['CASHMOVE','GUESTLINK','CALLOUT','EMAIL','SMS','WHATSAPP',
+const BROWSER_STEPS:ReadonlyArray<string>=['GUESTLINK','CALLOUT','EMAIL','SMS','WHATSAPP',
  'FLOW','WAIT','CREATEPDF','PAIRDISPLAY','PAIRGUEST','RUNONPAGE','DEVICE','PAGEVALUE','SIGNIN',
  'VERIFYPIN'];
 
@@ -199,8 +199,13 @@ export function serverModuleIssue(source:string):string{
  * nothing else is added (the code still imports nothing at all).
  */
 export async function serverModuleJs(source:string):Promise<string>{
- const result=await transform(source,{loader:'ts',format:'cjs',target:'es2022'});
- return result.code;
+ // The two exports become a plain value the sandbox reads, so nothing of a module loader (and
+ // none of a bundler's interop helpers) is in the code the server runs.
+ const body=source.replace(/^(\s*)export\s+/gm,'$1');
+ const result=await transform(body,{loader:'ts',target:'es2022'});
+ return '__une_exports = (function () {\n'+result.code
+  +'\nreturn {actions: typeof actions === "undefined" ? {} : actions,\n'
+  +' pageApi: typeof pageApi === "undefined" ? "" : pageApi};\n})();\n';
 }
 
 /** The page.server.ts file of one page: plain TypeScript, no imports. Null when it has none. */

@@ -134,7 +134,6 @@ export const FORMULA_DICTIONARY:Readonly<Record<string,FormulaEntry>>=Object.fre
  EMAIL:action(4,24,'EMAIL(credential, to, subject, body, ...)'),WHATSAPP:action(3,23,'WHATSAPP(credential, to, message, ...)'),
  SMS:action(3,3,'SMS(credential, to, message)'),WAIT:action(2,2,'WAIT(minutes, seconds)'),
  LOCATION:action(1,1,'LOCATION(AS(x)): device position'),
- CASHMOVE:action(4,5,'CASHMOVE("IN"|"OUT", Amount, Reason, TillSession, [AS(x)]): cash in/out of the till drawer'),
  CALLOUT:action(1,83,"CALLOUT('Connector.Operation', 'Field', value, ..., AS(x)): server; stops at once when the connector, credential or device is missing"),
  LET:action(2,2,'LET(name, value): keep a value under a name for the next steps (Dim x = …, x = x + 1 in code)'),
  WHILE:action(2,2,'WHILE(condition, step): run the step while the condition is TRUE (Do While / Do Until in code); stops after 1000 rounds'),

@@ -370,6 +370,9 @@ export type ActionContext = {
   sessionId?: string;
 };
 
+/** The taps running now, by "<page>.<action>": a double tap does nothing the second time. */
+const running = new Set<string>();
+
 let clientKey = '';
 
 /** This window, so the live stream can say which save was its own (no reload for it). */
@@ -391,6 +394,12 @@ export function clientId(): string {
  */
 export async function runAction(ctx: ActionContext, pageApi: string, action: string,
   rowObject: string, go: (to: string | number) => void): Promise<void> {
+  // A second tap of a component while its action runs is ignored (the server also remembers
+  // each tap's id, so a double tap that got through still saves only once).
+  const key = pageApi + '.' + action;
+  if (running.has(key)) return;
+  running.add(key);
+  try {
   const input = {
     values: ctx.page.values,
     recordId: ctx.event?.recordId ?? '',
@@ -401,9 +410,11 @@ export async function runAction(ctx: ActionContext, pageApi: string, action: str
   };
   const answers: Record<string, boolean> = {};
   const device: Record<string, unknown> = {};
+  // ONE id for this tap: the answer it asked for (a confirm) is re-sent with the same id.
+  const requestId = randomId();
   for (let round = 0; round < 3; round++) {
     const answer = (await send('POST', '/apps/' + encodeURIComponent(appName) + '/actions', {
-      page: pageApi, action, input: { ...input, answers, device }, clientId: clientId(),
+      page: pageApi, action, requestId, input: { ...input, answers, device }, clientId: clientId(),
     })) as { ok?: boolean; error?: string; effects?: Effect[]; changes?: Change[];
       needs?: { kind: string; message?: string } } | undefined;
     if (!answer || answer.ok === false) {
@@ -423,6 +434,9 @@ export async function runAction(ctx: ActionContext, pageApi: string, action: str
     return;
   }
   throw new Error('The action asked too many questions; nothing was saved');
+  } finally {
+    running.delete(key);
+  }
 }
 
 /* ---------- the values a page's record sets filter on ---------- */
@@ -687,32 +701,6 @@ export function subscribeLive(listener: (event: LiveEvent) => void): () => void 
   listeners.add(listener);
   startStream();
   return () => { listeners.delete(listener); };
-}
-
-/**
- * CASHMOVE(Direction, Amount, Reason, TillSession): cash into ("IN") or out of ("OUT") the drawer
- * during a session, outside a sale. Une's runtime posts one CashLedger row in a server
- * transaction; the plain app creates the same row through the records API.
- */
-export async function cashMove(direction: unknown, amount: unknown, reason: unknown,
-  session: unknown): Promise<Row | undefined> {
-  const way = String(direction ?? '').trim().toUpperCase() === 'IN' ? 'IN' : 'OUT';
-  const note = String(reason ?? '').trim();
-  const given = Number(amount ?? 0);
-  return create('CashLedger', {
-    Name: (way === 'IN' ? 'Cash in: ' : 'Cash out: ') + note.slice(0, 60),
-    TransactionType: way === 'IN' ? 'Adjustment' : 'Payout',
-    Direction: way,
-    Amount: Number.isFinite(given) ? given : 0,
-    Method: 'Cash',
-    TillSession: String(session ?? ''),
-    User: String(sessionOf().user.Id ?? ''),
-    SourceApp: 'ActionFormula',
-    TransactionDate: new Date().toISOString(),
-    Reference: 'cashmove-' + randomId(),
-    Notes: note,
-    Status: 'Posted',
-  });
 }
 
 /** GUESTLINK(App, RecordId): the record's guest link the server makes (x.Url, x.Path, x.Id). */

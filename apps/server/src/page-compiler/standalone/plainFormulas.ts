@@ -18,6 +18,7 @@ import {tokenize,PAGE_FORMULA_LIMITS} from '../../expression-engine/FormulaToken
 import {parsePageReference,isBrowserOnlyReference,USER_FIELDS,assignedComponent,assignedProperty,
  type PageReference} from '../../expression-engine/PageReferences.js';
 import {uiProperty} from '../../expression-engine/FormulaComponentState.js';
+import {removedFormulaError} from '../code/removedFormulas.js';
 import {formulaEntry} from '../code/formulaDictionary.js';
 import {objectKey} from '../source/pageCodeNames.js';
 
@@ -202,8 +203,6 @@ const DATA_STEPS:Readonly<Record<string,string>>={
  SIGNIN:'signIn',
  // GUESTLINK(App, RecordId, AS(x)): the server makes the record's guest link (x.Url).
  GUESTLINK:'guestLink',
- // CASHMOVE(Direction, Amount, Reason, TillSession): one CashLedger row, as the runtime posts it.
- CASHMOVE:'cashMove',
  // Both run in the browser: the print frame, and the screen-pairing box.
  PRINT:'printTemplate',PAIRDISPLAY:'pairDisplay',
  // PAIRGUEST(App, RecordId): the same pairing box, as the record's guest (a table's tablet).
@@ -432,6 +431,10 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
   if(assigned){out.push('ctx.page.set('+q(assigned)+', \'Value\', '+expression(right,scope)+');');return;}
  }
  if(node.kind!=='call')fail('Expected an action step, found a value');
+ // A formula taken out of the engine: the page cannot be converted (saved or published)
+ // until it is rewritten; the message says with what.
+ const removed=removedFormulaError(node.name);
+ if(removed)fail(removed);
  const entry=formulaEntry(node.name);
  if(node.name==='ACTIONS'){
   for(const step of node.args)steps(step,scope,out);
@@ -629,7 +632,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
      default:{
     const call=DATA_STEPS[node.name];
     if(!call)fail(node.name+' has no plain conversion');
-    // CALLOUT(…, AS(x)), GUESTLINK(…, AS(x)), CASHMOVE(…, AS(x)): the step's answer is kept.
+    // CALLOUT(…, AS(x)), GUESTLINK(…, AS(x)): the step's answer is kept.
     const last=args.at(-1);
     const alias=last?.kind==='call'&&last.name==='AS'
      ?takeAlias(args.pop(),scope,'AS needs one name'):'';

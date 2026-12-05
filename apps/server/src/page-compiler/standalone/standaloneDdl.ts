@@ -22,4 +22,17 @@ CREATE INDEX IF NOT EXISTS md_app_standalone_recent
 -- The page.server.ts of every page ({page: code}): its data actions run on the server, in one
 -- transaction each (no imports in that code: only db and input are given to it).
 ALTER TABLE md_app_standalone ADD COLUMN IF NOT EXISTS server jsonb NOT NULL DEFAULT '{}';
+-- Each action request's id (made per tap), so a double tap runs once and the repeat gets the
+-- same answer. Kept 10 minutes per tenant; written outside the action's transaction.
+CREATE TABLE IF NOT EXISTS md_action_request(
+ tenant_id uuid NOT NULL,
+ request_id text NOT NULL,
+ page text NOT NULL,
+ action text NOT NULL,
+ answer jsonb,
+ started_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,request_id)
+);
+CREATE INDEX IF NOT EXISTS md_action_request_recent
+ ON md_action_request(tenant_id,started_at);
 `;

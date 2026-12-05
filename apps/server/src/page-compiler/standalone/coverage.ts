@@ -82,7 +82,7 @@ export const PLAIN_SCOPES:Readonly<Record<string,PlainScope>>=Object.freeze({
   +'printTemplate (PRINT), pairDisplay/pairGuest, lockScreen (LOCKSCREEN)',
   where:'page.logic.ts'},
  service:{plain:'data.ts step functions: callout, createPdf, sendEmail/WhatsApp/SMS, guestLink, '
-  +'cashMove, pageValue, runOnPage, deviceCommand, runFlow, waitFor',where:'data.ts'},
+  +'pageValue, runOnPage, deviceCommand, runFlow, waitFor',where:'data.ts'},
  verifyPin:{plain:'data.ts verifyPin(pin, user): the PIN is checked on the server',
   where:'data.ts'},
  connected:{plain:'data.ts isConnected(name), from the connections read at sign-in',

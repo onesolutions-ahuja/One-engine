@@ -108,7 +108,7 @@ test('every action formula converts (a new action without a row fails here)',()=
   PRINT:'=PRINT(Receipt, @recordId)',CREATEPDF:'=CREATEPDF(Receipt, @recordId, AS(pdf))',FLOW:'=FLOW(MyFlow)',
   EMAIL:'=EMAIL(M, "a@b.co", "S", "B")',WHATSAPP:'=WHATSAPP(M, "1", "Hi")',SMS:'=SMS(M, "1", "Hi")',
   WAIT:'=ACTIONS(WAIT(1, 0), DELETERECORD(P, @recordId))',LOCATION:'=LOCATION(AS(here))',
-  CASHMOVE:'=CASHMOVE("IN", 5, "Float", @recordId)',CALLOUT:"=CALLOUT('QR.Create', 'A', 1, AS(q))",
+  CALLOUT:"=CALLOUT('QR.Create', 'A', 1, AS(q))",
   REPEAT:"=REPEAT(CALLOUT('QR.Get', 'A', 1, AS(q)), q.Done, 2, 3)",AS:'=GETRECORD(P, Name, "x", AS(p))',
   LOOP:'=LOOP(3, AS(i), CREATERECORD(P, Name, i.Index))',DEVICE:'=DEVICE("Cash Drawer", "Open")',
   LET:'=ACTIONS(LET(n, 1), LET(n, n + 1), CREATERECORD(P, Name, n))',WHILE:'=ACTIONS(LET(n, 0), WHILE(n < 3, LET(n, n + 1)))',

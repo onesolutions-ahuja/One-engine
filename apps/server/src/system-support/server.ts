@@ -3259,7 +3259,9 @@ export function createSystemServer(db:SqlPersistence) {
   app.post('/api/records-transaction',route(async(req,res)=>{
     const actor=req.actor!;
     const raw=(req.body as {writes?:unknown}|undefined)?.writes;
-    if(!Array.isArray(raw)||!raw.length||raw.length>100)throw new Error('Invalid record transaction');
+    // A till action can write a whole sale (its header and every line): 500 writes at most,
+    // which the 256 KB body limit keeps small enough for one transaction.
+    if(!Array.isArray(raw)||!raw.length||raw.length>500)throw new Error('Invalid record transaction');
     const writes=raw.map(item=>{
       if(!item||typeof item!=='object'||Array.isArray(item))throw new Error('Invalid record transaction');
       const write=item as {op?:unknown;object?:unknown;id?:unknown;values?:unknown};

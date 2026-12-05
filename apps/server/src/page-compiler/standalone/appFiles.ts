@@ -223,12 +223,13 @@ export function actionWrites<T>(run: () => Promise<T>): Promise<T> {
   return started;
 }
 
-/** Save the writes kept so far: one request, one server transaction. */
+/** Save the writes kept so far: one request, one server transaction (a very large action
+ * saves in blocks of 500). */
 export async function flushWrites(): Promise<void> {
-  if (!pending || !pending.length) return;
-  const writes = pending;
-  pending = [];
-  await send('POST', '/records-transaction', { writes });
+  while (pending && pending.length) {
+    const writes = pending.splice(0, 500);
+    await send('POST', '/records-transaction', { writes });
+  }
 }
 
 /** Keep a write for the end of the action; one made outside an action is sent at once. */

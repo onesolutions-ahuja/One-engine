@@ -629,16 +629,22 @@ function pageTsx(input:{pageClass:string;name:string;classes:Map<PageComponentLi
  // A value read by a name worked out at run time: every page value matters then.
  const dynamicValues=(text:string):boolean=>/page\.values\[\s*[^"'\]]/.test(text)
   ||/value\(\s*ctx\.page\s*,\s*[^"'\s)]/.test(text);
+ // The page functions one section's code calls (formulas, cards, actions): their code is what
+ // the section really reads, so it decides when the section draws again.
+ const namesIn=(text:string):string[]=>{
+  const found=new Set<string>();
+  for(const match of text.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g))
+   if(codeOf.has(match[1]!))found.add(match[1]!);
+  return [...found];
+ };
  // One section per root component: it draws again only when something it reads changed.
  const sections:Array<{lines:string[];rows:string[];keys:string[];all:boolean;states:string[]}> = [];
  for(const root of input.tree.roots){
-  const usedBefore=new Set(used);
   const statesFrom=states.length;
   lines=[];
   emit(root,4);
   const body=lines;
-  const sectionUsed=[...used].filter(name=>!usedBefore.has(name));
-  const text=body.join('\n')+'\n'+sectionUsed.map(name=>codeOf.get(name)??'').join('\n');
+  const text=body.join('\n')+'\n'+namesIn(body.join('\n')).map(name=>codeOf.get(name)??'').join('\n');
   const section={lines:body,rows:rowsIn(text),keys:keysIn(text),all:dynamicValues(text),
    states:states.splice(statesFrom)};
   if(body.length)sections.push(section);

@@ -289,6 +289,8 @@ export function registerAppVersionRoutes(app:Express,db:SqlPersistence,rbac:Rbac
   res.setHeader('Cache-Control','private, no-store');
   res.json({csv:csv+'\r\n'});
  }));
+ // The code download lives in app-code-export.ts: it returns the same rows and adds the
+ // published code of every Print Template the app PRINTs.
  app.post('/api/metadata/apps/:apiName/versions',route(async(req,res)=>{
   const actor=actorOf(req),name=appName(req);
   await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');

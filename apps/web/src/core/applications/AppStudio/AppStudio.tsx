@@ -41,28 +41,22 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // Which app is downloading its code (JSON or .zip).
+  // Which app is downloading itself as a plain React app.
   const [exporting, setExporting] = useState('');
-  const exportCode = async (app: LightningAppMetadata, zip: boolean) => {
+  const downloadApp = async (app: LightningAppMetadata) => {
     if (exporting) return;
     setExporting(app.apiName); setError('');
     try {
-      const base = '/metadata/apps/' + encodeURIComponent(app.apiName) + '/code-export';
-      if (zip) {
-        // The zip route answers JSON in the browser (its token travels in a header).
-        const answer = await request<{ fileName: string; base64: string; issues?: string[] }>(
-          base + '/zip?format=base64', { method: 'POST' });
-        const bytes = Uint8Array.from(atob(answer.base64), character => character.charCodeAt(0));
-        saveFile(new Blob([bytes], { type: 'application/zip' }), answer.fileName);
-        if (answer.issues?.length)
-          setError('Downloaded with ' + answer.issues.length + ' issue(s): see issues.json in the zip.');
-      } else {
-        const answer = await request<Record<string, unknown>>(base);
-        saveFile(new Blob([JSON.stringify(answer, null, 2)], { type: 'application/json' }),
-          app.apiName + '_code.json');
-      }
+      // The zip route answers JSON in the browser (its token travels in a header).
+      const answer = await request<{ fileName: string; base64: string; issues?: string[] }>(
+        '/metadata/apps/' + encodeURIComponent(app.apiName) + '/code-export/zip?format=base64',
+        { method: 'POST' });
+      const bytes = Uint8Array.from(atob(answer.base64), character => character.charCodeAt(0));
+      saveFile(new Blob([bytes], { type: 'application/zip' }), answer.fileName);
+      if (answer.issues?.length)
+        setError('Downloaded with ' + answer.issues.length + ' issue(s): see issues.json in the zip.');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'The app code could not be downloaded');
+      setError(failure instanceof Error ? failure.message : 'The app could not be downloaded');
     } finally { setExporting(''); }
   };
 
@@ -108,6 +102,22 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
     } finally { setBusy(false); }
   };
 
+  /** Download this tenant's published page code of the app as one JSON file (to check converter output). */
+  const downloadCode = async (app: LightningAppMetadata) => {
+    try {
+      // { rows, printTemplates, missingPrintTemplates }: the templates the app PRINTs travel with it.
+      const answer = await request<{ rows?: unknown[]; missingPrintTemplates?: string[] }>(
+        '/metadata/apps/' + encodeURIComponent(app.apiName) + '/code-export');
+      const rows = Array.isArray(answer) ? answer : answer.rows ?? [];
+      if (!rows.length) { window.alert('No published code for ' + app.label + ' yet. Publish the app first.'); return; }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(answer, null, 1)], { type: 'application/json' }));
+      const link = Object.assign(document.createElement('a'), { href: url, download: app.apiName + '-code.json' });
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Download failed');
+    }
+  };
   return <section className="app-studio" aria-labelledby="app-studio-title">
     <header className="app-studio-head">
       <div>
@@ -145,13 +155,11 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
             </span>
           </button>
           <div className="app-studio-tools">
-            <button type="button" onClick={() => void exportCode(app, false)} disabled={Boolean(exporting)}
-              aria-label={'Download code JSON of ' + app.label}
-              title="Download the app's page code (JSON, with the Print Templates it uses)"><FileJson size={15} /></button>
-            <button type="button" onClick={() => void exportCode(app, true)} disabled={Boolean(exporting)}
+            <button type="button" onClick={() => void downloadApp(app)} disabled={Boolean(exporting)}
               aria-label={'Download the app as a plain React app: ' + app.label}
               title="Download the app as a plain React + TypeScript app (.zip)"><FolderDown size={15} /></button>
             <button type="button" onClick={() => open({ kind: 'rename', app })} aria-label={'Rename ' + app.label} title="Rename"><Pencil size={15} /></button>
+            <button type="button" onClick={() => void downloadCode(app)} aria-label={'Download code of ' + app.label} title="Download code (JSON)"><FileJson size={15} /></button>
             <button type="button" onClick={() => onSettings(app)} aria-label={'Settings of ' + app.label} title="Settings (menu, colours, lock screen)"><Settings2 size={15} /></button>
             <button type="button" className="is-danger" onClick={() => open({ kind: 'delete', app })} aria-label={'Delete ' + app.label} title="Delete"><Trash2 size={15} /></button>
           </div>

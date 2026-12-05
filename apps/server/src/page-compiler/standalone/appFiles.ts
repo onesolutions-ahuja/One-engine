@@ -70,25 +70,30 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   return response.status === 204 ? undefined : response.json();
 }
 
-/** One read of a page: an object, and the criteria only its rows match. */
-export type ReadSource = { object: string; criteria?: Where };
+/**
+ * One read of a page: an object, the criteria only its rows match, and - for a set scoped to
+ * its parent (a cart's lines) - the rows of the parent object the children belong to.
+ * A criterion value may be a marker ({"$value": "till:Name"}) the page works out at open.
+ */
+export type ReadSource = { object: string; criteria?: Where; parent?: { object: string; field: string } };
 /** The rows a page holds, by object. */
 export type Rows = Record<string, Row[]>;
 
-/** The server's largest list page, and its most reads in one request. */
+/** The server's largest list page, its most reads in one request, and its most filter values. */
 const PAGE = 100;
 const BATCH = 25;
+const IDS = 100;
 
-/** A filter as the server reads it: one field, one operator, one value. */
-const filtersFor = (criteria: Where) => encodeURIComponent(JSON.stringify(
-  Object.entries(criteria).map(([field, value]) => ({ field, operator: 'eq', value: String(value) }))));
+/** A filter as the server reads it: one field, one operator, one value (or a list of them). */
+type Filter = { field: string; operator: 'eq' | 'in'; value: string | string[] };
+const filtersFor = (filters: Filter[]) => encodeURIComponent(JSON.stringify(filters));
 const send = (method: string, path: string, body?: unknown) =>
   request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
-/** The query string of one read: its criteria, its size and its place in the list. */
-const queryFor = (source: ReadSource, limit = PAGE, cursor?: string) => {
+/** The query string of one read: its filters, its size and its place in the list. */
+const queryOf = (filters: Filter[], limit = PAGE, cursor?: string) => {
   const parts = ['limit=' + String(limit)];
-  if (source.criteria && Object.keys(source.criteria).length) parts.push('filters=' + filtersFor(source.criteria));
+  if (filters.length) parts.push('filters=' + filtersFor(filters));
   // The server's keyset cursor: the next page of the same rows, whatever is saved meanwhile.
   if (cursor) parts.push('cursor=' + encodeURIComponent(cursor));
   return parts.join('&');
@@ -116,29 +121,74 @@ async function readBatch(reads: Array<{ object: string; query: string }>): Promi
 export async function loadRows(sources: ReadSource[]): Promise<Rows> {
   await flushWrites();
   const rows: Rows = {};
-  let round = sources.map(source => ({ source, cursor: undefined as string | undefined }));
-  for (let page = 0; round.length && page < 1000; page++) {
-    const answers = await readBatch(round.map(item =>
-      ({ object: item.source.object, query: queryFor(item.source, PAGE, item.cursor) })));
-    const next: Array<{ source: ReadSource; cursor: string | undefined }> = [];
-    round.forEach((item, at) => {
-      const answer = answers[at];
-      if (!answer || answer.ok === false) throw new Error(answer?.error || 'Unable to load ' + item.source.object);
-      const data = answer.data ?? {};
-      const found = Array.isArray(data.records) ? data.records : [];
-      rows[item.source.object] = [...(rows[item.source.object] ?? []), ...found];
-      if (data.nextCursor && found.length) next.push({ source: item.source, cursor: data.nextCursor });
-    });
-    round = next;
+  const ids: Record<string, Set<string>> = {};
+  // The same row reaches the page through two sets (a cart's lines from the cart, and from a
+  // tapped row): it is held once.
+  const merge = (object: string, found: Row[]) => {
+    const held = ids[object] ?? (ids[object] = new Set<string>());
+    for (const row of found) {
+      const id = row.Id === null || row.Id === undefined ? '' : String(row.Id);
+      if (id && held.has(id)) continue;
+      if (id) held.add(id);
+      (rows[object] ?? (rows[object] = [])).push(row);
+    }
+  };
+  const asked = new Set<string>();
+  const readAll = async (list: ReadSource[]) => {
+    const wanted: Array<{ source: ReadSource; criteria: Record<string, string>;
+      parent: { field: string; ids: string[] } | undefined; cursor?: string }> = [];
+    for (const source of list) {
+      asked.add(source.object);
+      const criteria = await resolvedCriteria(source.criteria);
+      if (!source.parent) { wanted.push({ source, criteria, parent: undefined }); continue; }
+      // A child set holds the rows whose parent field is one of the parent's Ids.
+      const parentIds = (rows[source.parent.object] ?? [])
+        .map(row => row.Id === null || row.Id === undefined ? '' : String(row.Id)).filter(Boolean);
+      for (let at = 0; at < parentIds.length; at += IDS)
+        wanted.push({ source, criteria, parent: { field: source.parent.field, ids: parentIds.slice(at, at + IDS) } });
+    }
+    if (!wanted.length) return;
+    let round = wanted;
+    for (let page = 0; round.length && page < 1000; page++) {
+      const answers = await readBatch(round.map(item => ({ object: item.source.object,
+        query: queryOf(filtersOf(item.criteria, item.parent), PAGE, item.cursor) })));
+      const next: typeof round = [];
+      round.forEach((item, at) => {
+        const answer = answers[at];
+        if (!answer || answer.ok === false) throw new Error(answer?.error || 'Unable to load ' + item.source.object);
+        const data = answer.data ?? {};
+        const found = Array.isArray(data.records) ? data.records : [];
+        merge(item.source.object, found);
+        if (data.nextCursor && found.length) next.push({ ...item, cursor: data.nextCursor });
+      });
+      round = next;
+    }
+  };
+  // The parents first: a child read needs the Ids its rows hang from.
+  await readAll(sources.filter(source => !source.parent));
+  for (const source of sources.filter(source => source.parent)) {
+    const parent = source.parent!;
+    if (!asked.has(parent.object)) {
+      const own = sources.filter(other => other.object === parent.object);
+      await readAll(own.length ? own : [{ object: parent.object }]);
+    }
+    await readAll([source]);
   }
   return rows;
 }
+
+/** The filters of one read: its criteria, then the Ids its rows hang from. */
+const filtersOf = (criteria: Record<string, string>, parent?: { field: string; ids: string[] }): Filter[] => {
+  const filters: Filter[] = Object.entries(criteria).map(([field, value]) => ({ field, operator: 'eq', value }));
+  if (parent) filters.push({ field: parent.field, operator: 'in', value: parent.ids });
+  return filters;
+};
 
 /** One read of an object: its rows and how many match in all (the server counts). */
 async function read(object: string, criteria: Where, limit: number): Promise<{ rows: Row[]; total: number }> {
   await flushWrites();
   const answer = (await request('/records/' + encodeURIComponent(object) + '?'
-    + queryFor({ object, criteria }, limit))) as ListPage | undefined;
+    + queryOf(filtersOf(await resolvedCriteria(criteria)), limit))) as ListPage | undefined;
   const found = answer && Array.isArray(answer.records) ? answer.records : [];
   return { rows: found, total: Number(answer?.total ?? found.length) };
 }
@@ -166,12 +216,102 @@ export async function count(object: string, criteria: Where = {}): Promise<numbe
 export async function sum(object: string, field: string, criteria: Where = {}): Promise<number> {
   await flushWrites();
   const target = '/records/' + encodeURIComponent(object);
-  const answer = (Object.keys(criteria).length
-    ? await request(target + '/aggregate?field=' + encodeURIComponent(field) + '&filters=' + filtersFor(criteria))
+  const filters = filtersOf(await resolvedCriteria(criteria));
+  const answer = (filters.length
+    ? await request(target + '/aggregate?field=' + encodeURIComponent(field) + '&filters=' + filtersFor(filters))
     : await request(target + '/typed-aggregate/' + encodeURIComponent(field))) as
     { sum?: number | string | null; eligible?: boolean } | undefined;
   const total = Number(answer?.sum ?? 0);
   return Number.isFinite(total) ? total : 0;
+}
+
+/* ---------- the values a page's record sets filter on ---------- */
+/**
+ * The record this page shows, when the address names one (/pages/bill?recordId=…): a popup
+ * opened for a row, a table's own screen. Both the hash route and the address are read.
+ */
+export function pageRecordId(): string {
+  const from = (text: string): string => {
+    const at = text.indexOf('?');
+    if (at < 0) return '';
+    const query = new URLSearchParams(text.slice(at + 1));
+    return query.get('recordId') ?? query.get('RecordId') ?? query.get('Id') ?? '';
+  };
+  return from(location.hash.slice(1)) || from(location.search);
+}
+
+const textOf = (value: unknown): string => value === null || value === undefined ? '' : String(value);
+/** A row's field, however the server spelled it (DeviceId / deviceId). */
+const rowField = (row: Row | undefined, name: string): unknown => row
+  ? (row[name] ?? row[name.replace(/^./, (letter: string) => letter.toUpperCase())])
+  : undefined;
+
+/** @ThisTenant.User.Id / @ThisTenant.Company.Name …, as the session holds them. */
+function sessionValue(path: string): string {
+  const session = sessionOf();
+  if (path === 'tenant.id') return session.tenantId;
+  if (path.startsWith('tenant.')) return textOf(rowField(session.company, path.slice(7)));
+  if (path.startsWith('user.field.')) return textOf(rowField(session.user, path.slice(11)));
+  if (path.startsWith('user.')) return textOf(rowField(session.user, path.slice(5)));
+  return '';
+}
+
+/** This device's till: the active POS Terminal whose DeviceId this browser was saved as. */
+let tillLookup: Promise<Row | undefined> | undefined;
+function tillRecord(): Promise<Row | undefined> {
+  return tillLookup ?? (tillLookup = (async () => {
+    const key = savedTill();
+    if (!key) return undefined;
+    return getRecord('NamedDevice', { DeviceId: key, DeviceType: 'POS Terminal', Active: 'true' });
+  })().catch(() => undefined));
+}
+
+/** The till a customer display follows: the till showing it, else the only active till. */
+let mirrorLookup: Promise<string> | undefined;
+function mirrorKey(): Promise<string> {
+  return mirrorLookup ?? (mirrorLookup = (async () => {
+    const key = savedTill();
+    if (!key) return '';
+    const shown = await read('NamedDevice',
+      { CustomerDisplayKey: key, DeviceType: 'POS Terminal', Active: 'true' }, 2);
+    const till = shown.rows[0];
+    if (till) return textOf(rowField(till, 'DeviceId')) || key;
+    const all = await read('NamedDevice', { DeviceType: 'POS Terminal', Active: 'true' }, 2);
+    return all.total === 1 ? textOf(rowField(all.rows[0], 'DeviceId')) || key : key;
+  })().catch(() => ''));
+}
+
+/** A criterion the page works out at open: "state:recordId", "till:Name", "device:Key"… */
+async function valueOf(marker: string): Promise<string> {
+  const at = marker.indexOf(':');
+  const kind = at < 0 ? marker : marker.slice(0, at), name = at < 0 ? '' : marker.slice(at + 1);
+  switch (kind) {
+    // @ThisPage.Input.X: blank until typed, exactly as the runtime reads it when the page opens.
+    // The record the page was opened for is the one value it already knows.
+    case 'state': {
+      const key = name.startsWith('input.') ? name.slice(6) : name;
+      return key === 'recordId' || key === 'RecordId' ? pageRecordId() : '';
+    }
+    case 'till': return textOf(rowField(await tillRecord(), name));
+    case 'device':
+      if (name === 'Key') return savedTill();
+      if (name === 'MirrorKey') return await mirrorKey();
+      return '';
+    case 'session': return sessionValue(name);
+    case 'tenant': return textOf(tenantValue(name));
+    default: return '';
+  }
+}
+
+/** A read's criteria, with each { $value } marker replaced by the page's own value. */
+async function resolvedCriteria(criteria: Where | undefined): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const [field, value] of Object.entries(criteria ?? {})) {
+    const marker = value && typeof value === 'object' && '$value' in (value as { $value?: unknown })
+      ? textOf((value as { $value?: unknown }).$value) : '';
+    out[field] = marker ? await valueOf(marker) : textOf(value);
+  }
+  return out;
 }
 
 export async function create(object: string, values: Where): Promise<Row | undefined> {
@@ -195,8 +335,10 @@ export async function remove(object: string, id: unknown): Promise<void> {
   await send('DELETE', '/records/' + encodeURIComponent(object) + '/' + encodeURIComponent(String(id)));
 }
 
+/** A created record's Id, before the action is saved: {"$ref": n} is the Id write n creates. */
+type Ref = { $ref: number };
 /** One write an action makes: kept until the action ends, then saved with the rest. */
-type Write = { op: 'create' | 'update' | 'remove'; object: string; id?: string; values?: Where };
+type Write = { op: 'create' | 'update' | 'remove'; object: string; id?: string | Ref; values?: Where };
 
 let pending: Write[] | null = null;
 let turn: Promise<unknown> = Promise.resolve();
@@ -223,28 +365,42 @@ export function actionWrites<T>(run: () => Promise<T>): Promise<T> {
   return started;
 }
 
-/** Save the writes kept so far: one request, one server transaction (a very large action
- * saves in blocks of 500). */
+/** Save the writes kept so far: ONE request, ONE server transaction, all or none. */
 export async function flushWrites(): Promise<void> {
-  while (pending && pending.length) {
-    const writes = pending.splice(0, 500);
+  if (!pending || !pending.length) return;
+  // The server takes 500 writes in one transaction; a bigger action must be split by hand.
+  if (pending.length > 500) throw new Error('An action can save at most 500 records; it has ' + pending.length);
+  const writes = pending.splice(0, pending.length);
+  try {
     await send('POST', '/records-transaction', { writes });
+  } catch (error) {
+    pending.unshift(...writes);
+    throw error;
   }
 }
 
-/** Keep a write for the end of the action; one made outside an action is sent at once. */
-function keep(write: Write): void {
-  if (pending) { pending.push(write); return; }
+/** Keep a write for the end of the action; one made outside an action is sent at once.
+ * Its place in the kept writes is the number a later write names it by ({"$ref": n}). */
+function keep(write: Write): number {
+  if (pending) { pending.push(write); return pending.length - 1; }
   pending = [write];
   void flushWrites().catch(() => undefined);
+  return 0;
 }
 
-/** CREATERECORD / UPDATERECORD / DELETERECORD whose saved record is not read afterwards. */
-export function queueCreate(object: string, values: Where): void { keep({ op: 'create', object, values }); }
-export function queueUpdate(object: string, id: unknown, values: Where): void {
-  keep({ op: 'update', object, id: String(id), values });
+/** CREATERECORD / UPDATERECORD / DELETERECORD: always kept for the action's one transaction.
+ * A create returns its row with the values it wrote, and an Id marker the server fills in. */
+export function queueCreate(object: string, values: Where): Row {
+  const at = keep({ op: 'create', object, values });
+  return { Id: { $ref: at } as Ref, ...values };
 }
-export function queueRemove(object: string, id: unknown): void { keep({ op: 'remove', object, id: String(id) }); }
+export function queueUpdate(object: string, id: unknown, values: Where): Row {
+  keep({ op: 'update', object, id: id as string | Ref, values });
+  return { Id: id, ...values };
+}
+export function queueRemove(object: string, id: unknown): void {
+  keep({ op: 'remove', object, id: id as string | Ref });
+}
 
 /** A save the server reports: which Object changed, and how. */
 export type LiveChange = { object: string; ids: string[]; count: number; operation: string };
@@ -378,6 +534,35 @@ const rememberTill = (answer: unknown): void => {
     try { localStorage.setItem(TILL_KEY, key); } catch { /* a browser that keeps no storage */ }
   }
 };
+
+/** LOCKSCREEN(): the till covers this screen until its PIN is typed (App.tsx LockScreen). */
+export function lockScreen(): void {
+  window.dispatchEvent(new CustomEvent('une:lock'));
+}
+
+/** App.tsx: run when a page of the app runs LOCKSCREEN(). */
+export function onLock(run: () => void): () => void {
+  const listen = () => run();
+  window.addEventListener('une:lock', listen);
+  return () => window.removeEventListener('une:lock', listen);
+}
+
+/** The lock screen's Unlock: this device's till PIN (/auth/till-device/unlock). */
+export async function unlockTill(pin: unknown): Promise<void> {
+  const key = savedTill();
+  if (!key) throw new Error('This device is not signed in as a till: reload to sign in');
+  await send('POST', '/auth/till-device/unlock', { key, pin: String(pin ?? '') });
+}
+
+/** LOCATION(AS(x)): the device's position (the browser asks its owner first). */
+export function whereIAm(): Promise<{ latitude: number; longitude: number }> {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) { reject(new Error('This device cannot tell where it is')); return; }
+    navigator.geolocation.getCurrentPosition(
+      position => resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
+      () => reject(new Error('The device did not allow its position')), { timeout: 15000 });
+  });
+}
 
 /** SIGNIN(user, pin): 4-8 digits are a saved till's PIN, anything else a password. */
 export async function signIn(user: unknown, pin: unknown): Promise<void> {
@@ -873,12 +1058,14 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
  const app=[HEADER,'',
   "import { useEffect, useState } from 'react';",
   "import { Navigate, Route, Routes } from 'react-router-dom';",
-  importedModule('{ loadSession }','./data'),
+  importedModule('{ loadSession, onLock, unlockTill }','./data'),
   ...(input.pairScreens?[importedModule('{ PairScreens }','./pairScreens')]:[]),
   ...imports,
   '',
   'export default function App() {',
   '  const [ready, setReady] = useState(false);',
+  '  // A page ran LOCKSCREEN(): the till stays covered until its PIN is typed (LockScreen).',
+  '  const [locked, setLocked] = useState(false);',
   '  useEffect(() => {',
   '    let live = true;',
   '    void loadSession()',
@@ -886,7 +1073,9 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '      .finally(() => { if (live) setReady(true); });',
   '    return () => { live = false; };',
   '  }, []);',
+  '  useEffect(() => onLock(() => setLocked(true)), []);',
   '  if (!ready) return null;',
+  '  if (locked) return <LockScreen onOpen={() => setLocked(false)} />;',
   '  return (',
   '    <>',
   '      <Routes>',
@@ -894,6 +1083,30 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '      </Routes>',
   ...(input.pairScreens?['      <PairScreens />']:[]),
   '    </>',
+  '  );',
+  '}',
+  '',
+  '/** LOCKSCREEN(): the screen is covered until the PIN of the till that locked it is typed. */',
+  'function LockScreen({ onOpen }: { onOpen: () => void }) {',
+  "  const [pin, setPin] = useState('');",
+  "  const [error, setError] = useState('');",
+  '  const unlock = async () => {',
+  "    try { await unlockTill(pin); setPin(''); setError(''); onOpen(); }",
+  "    catch (failure) { setError(failure instanceof Error ? failure.message : 'That PIN did not work'); }",
+  '  };',
+  '  return (',
+  '    <div role="dialog" aria-label="Locked" style={{ position: \'fixed\', inset: 0, zIndex: 2147483000,',
+  "      display: 'grid', placeItems: 'center', background: '#101828', color: '#fff' }}>",
+  '      <div style={{ display: \'grid\', gap: 12, width: \'min(320px, 90vw)\' }}>',
+  '        <h1 style={{ margin: 0, fontSize: 22 }}>Locked</h1>',
+  '        <input type="password" inputMode="numeric" autoFocus value={pin} placeholder="Your PIN"',
+  '          aria-label="Your PIN" onChange={event => setPin(event.target.value)}',
+  "          onKeyDown={event => { if (event.key === 'Enter') void unlock(); }}",
+  '          style={{ padding: 12, fontSize: 20 }} />',
+  '        {error ? <p role="alert" style={{ margin: 0, color: \'#FDA29B\' }}>{error}</p> : null}',
+  '        <button type="button" onClick={() => void unlock()} style={{ padding: 12, fontSize: 18 }}>Unlock</button>',
+  '      </div>',
+  '    </div>',
   '  );',
   '}',
   ''].join('\n');

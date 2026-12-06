@@ -9,8 +9,10 @@
  *
  * The file is plain TypeScript with no imports: only `db` (the record API, inside the action's
  * transaction) and `input` (the page's values, the record, the tap) are given. Every UI step is
- * an effect the browser applies in order ({go}, {print}, {set}, {dialog}, …). An action with a
- * step only the browser can do (a callout, a message, a sign-in) stays a browser action.
+ * an effect the browser applies in order ({go}, {print}, {set}, {dialog}, …). A step that is a
+ * call on the server (a PIN, a staff sign-in, a device job) is `db.<step>` there, in that same
+ * transaction (standalone/serverSteps.ts). Only a step the device or the time after the save
+ * owns (a callout, a message, the print frame, the pairing box) keeps the action in the browser.
  */
 import {transform} from 'esbuild';
 import {helperSource} from './helpers.js';
@@ -29,12 +31,18 @@ export type ServerActionInput={
 };
 
 /**
- * Steps that need the platform or the device, not the record API: an action that has one stays
- * a browser action (where it already works), so nothing is silently changed or dropped.
+ * Steps that must NOT run inside the action's transaction: a callout and a message run AFTER the
+ * save (a page.server action has no post-commit hook, so they stay in the browser), and the ones
+ * below are the device's own work (the print frame, the pairing box with its camera, another
+ * screen, the till's USB/Serial printer) or a service the record API does not have. An action
+ * with one stays a browser action; serverSteps.ts says why, step by step.
+ *
+ * VERIFYPIN is NOT here: it is db.verifyPin (serverSteps.ts) inside the action's one transaction.
  */
 const BROWSER_STEPS:ReadonlyArray<string>=['GUESTLINK','CALLOUT','EMAIL','SMS','WHATSAPP',
- 'FLOW','WAIT','CREATEPDF','PAIRDISPLAY','PAIRGUEST','RUNONPAGE','DEVICE','PAGEVALUE','SIGNIN',
- 'VERIFYPIN'];
+ 'FLOW','WAIT','CREATEPDF','PAIRDISPLAY','PAIRGUEST','RUNONPAGE','DEVICE','PAGEVALUE','SIGNIN'];
+/** The steps that keep an action in the browser (the report reads this). */
+export const browserSteps=():ReadonlyArray<string>=>BROWSER_STEPS;
 
 /** The step that keeps this formula in the browser ('' when it can run on the server). */
 export function browserOnlyStep(source:string):string{
@@ -71,6 +79,8 @@ type ServerDb = {
   remove(object: string, id: unknown): Promise<void>;
   updateWhere(object: string, where: Where, values: Where): Promise<number>;
   removeWhere(object: string, where: Where): Promise<number>;
+  /** serverSteps.ts: the PIN is checked here, in this same transaction. */
+  verifyPin(pin: unknown, user?: unknown): Promise<boolean>;
 };
 /** What the page sends: its values, the record it shows, the tap, its session and device. */
 type ServerActionInput = {
@@ -93,7 +103,14 @@ type ServerActionInput = {
 };`;
 
 /** The functions one action's statements call that are not a formula helper. */
-const RUNTIME=`  const effects: Effect[] = [];
+const RUNTIME=`  /**
+   * The page's values. Its own keys carry a dot ("Pin.Value"); the request takes plain names, so
+   * the browser writes the dot as _DOT_ (appFiles.ts serverValues) and it is read back here.
+   */
+  const pageValues = (values: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(values)
+      .map(([name, value]) => [name.split('_DOT_').join('.'), value]));
+  const effects: Effect[] = [];
   const company: Row = input.company ?? {};
   const user: Row = input.user ?? {};
   /** A step only the device can answer (a position, a question): the server asks, nothing is saved. */
@@ -122,7 +139,7 @@ const RUNTIME=`  const effects: Effect[] = [];
     rows: {} as Record<string, Row[]>,
     totals: [] as unknown[],
     page: {
-      values: input.values ?? {},
+      values: pageValues(input.values ?? {}),
       set: (component: string, property: string, value: unknown): void => {
         effects.push({set: {component, property, value}});
       },

@@ -1,0 +1,149 @@
+{
+  "appApi": "crm",
+  "title": "Contacts",
+  "objects": [
+    {
+      "apiName": "Contact",
+      "fields": [
+        {
+          "apiName": "Name",
+          "dataType": "text"
+        },
+        {
+          "apiName": "Company",
+          "dataType": "text"
+        },
+        {
+          "apiName": "Email",
+          "dataType": "text"
+        },
+        {
+          "apiName": "Score",
+          "dataType": "number"
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "apiName": "contacts",
+      "variant": "Desktop",
+      "page": {
+        "canvasWidth": 1280,
+        "canvasHeight": 800,
+        "components": [
+          {
+            "id": "k1",
+            "type": "smart_table",
+            "position": {
+              "x": 20,
+              "y": 20,
+              "width": 760,
+              "height": 320
+            },
+            "properties": {
+              "navigatorName": "contactList",
+              "objectApiName": "Contact",
+              "textSource": "=TABLE(Contact, @Contact.Name)"
+            }
+          },
+          {
+            "id": "k2",
+            "type": "smart_text",
+            "position": {
+              "x": 20,
+              "y": 360,
+              "width": 300,
+              "height": 32
+            },
+            "properties": {
+              "navigatorName": "acmeCount",
+              "label": "Acme contacts",
+              "textSource": "=COUNTIFS(Contact, Company, \"Acme\")"
+            }
+          },
+          {
+            "id": "k3",
+            "type": "smart_text",
+            "position": {
+              "x": 340,
+              "y": 360,
+              "width": 300,
+              "height": 32
+            },
+            "properties": {
+              "navigatorName": "scoreLabel",
+              "label": "Score",
+              "textSource": "=UPPER(Contact.Company)"
+            }
+          },
+          {
+            "id": "k4",
+            "type": "smart_button",
+            "position": {
+              "x": 20,
+              "y": 420,
+              "width": 180,
+              "height": 44
+            },
+            "properties": {
+              "navigatorName": "newContactButton",
+              "label": "New contact",
+              "objectApiName": "Contact",
+              "actionFlows": {
+                "click": {
+                  "formula": "=ACTIONS(CREATERECORD(Contact, Name, \"New\", Company, \"Acme\", Score, 0))"
+                }
+              },
+              "backgroundColor": "#7A2E0B",
+              "textColor": "#FFFFFF"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "rows": {
+    "Contact": [
+      {
+        "Id": "ct-1",
+        "Name": "Ada",
+        "Company": "Acme",
+        "Email": "ada@acme.test",
+        "Score": 7
+      }
+    ]
+  },
+  "checks": {
+    "formulas": [
+      {
+        "object": "Contact",
+        "source": "=UPPER(Contact.Company)",
+        "row": {
+          "Company": "Acme"
+        }
+      },
+      {
+        "object": "Contact",
+        "source": "=LEN(Contact.Name) + Contact.Score",
+        "row": {
+          "Name": "Ada",
+          "Score": 7
+        }
+      },
+      {
+        "object": "Contact",
+        "source": "=BLANKVALUE(Contact.Email, \"none\")",
+        "row": {
+          "Email": ""
+        }
+      }
+    ],
+    "actions": [
+      {
+        "object": "Contact",
+        "source": "=ACTIONS(CREATERECORD(Contact, Name, \"New\", Company, \"Acme\", Score, 0))"
+      }
+    ]
+  }
+}

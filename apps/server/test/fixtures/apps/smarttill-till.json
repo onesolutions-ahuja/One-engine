@@ -1,0 +1,212 @@
+{
+  "appApi": "smarttill",
+  "title": "SmartTill",
+  "objects": [
+    {
+      "apiName": "Cart",
+      "fields": [
+        {
+          "apiName": "Name",
+          "dataType": "text"
+        },
+        {
+          "apiName": "Quantity",
+          "dataType": "number"
+        },
+        {
+          "apiName": "Total",
+          "dataType": "currency"
+        },
+        {
+          "apiName": "Status",
+          "dataType": "picklist"
+        }
+      ]
+    },
+    {
+      "apiName": "CartLine",
+      "fields": [
+        {
+          "apiName": "Item",
+          "dataType": "text"
+        },
+        {
+          "apiName": "Qty",
+          "dataType": "number"
+        },
+        {
+          "apiName": "Price",
+          "dataType": "currency"
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "apiName": "till",
+      "variant": "Desktop",
+      "page": {
+        "canvasWidth": 1440,
+        "canvasHeight": 900,
+        "components": [
+          {
+            "id": "c1",
+            "type": "smart_table",
+            "position": {
+              "x": 20,
+              "y": 20,
+              "width": 700,
+              "height": 320
+            },
+            "properties": {
+              "navigatorName": "cartLines",
+              "objectApiName": "CartLine",
+              "textSource": "=TABLE(CartLine, @CartLine.Item)"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "smart_text",
+            "position": {
+              "x": 20,
+              "y": 360,
+              "width": 240,
+              "height": 32
+            },
+            "properties": {
+              "navigatorName": "basketTotal",
+              "label": "Total",
+              "textSource": "=Cart.Total * 2"
+            }
+          },
+          {
+            "id": "c3",
+            "type": "smart_text",
+            "position": {
+              "x": 280,
+              "y": 360,
+              "width": 240,
+              "height": 32
+            },
+            "properties": {
+              "navigatorName": "lineCount",
+              "label": "Lines",
+              "textSource": "=COUNTIFS(CartLine, Qty, 2)"
+            }
+          },
+          {
+            "id": "c4",
+            "type": "smart_textbox",
+            "position": {
+              "x": 20,
+              "y": 400,
+              "width": 240,
+              "height": 32
+            },
+            "properties": {
+              "navigatorName": "quantityBox",
+              "label": "Quantity",
+              "defaultValue": "2",
+              "objectApiName": "Cart",
+              "valueField": "Quantity"
+            }
+          },
+          {
+            "id": "c5",
+            "type": "smart_toggle",
+            "position": {
+              "x": 280,
+              "y": 400,
+              "width": 200,
+              "height": 32
+            },
+            "properties": {
+              "navigatorName": "loyaltyToggle",
+              "label": "Loyalty"
+            }
+          },
+          {
+            "id": "c6",
+            "type": "smart_button",
+            "position": {
+              "x": 20,
+              "y": 460,
+              "width": 160,
+              "height": 44
+            },
+            "properties": {
+              "navigatorName": "payButton",
+              "label": "Pay",
+              "objectApiName": "Cart",
+              "actionFlows": {
+                "click": {
+                  "formula": "=ACTIONS(CREATERECORD(CartLine, Item, \"Milk\", Qty, 2), UPDATERECORD(Cart, @recordId, Status, \"Paid\"))"
+                }
+              },
+              "backgroundColor": "#2453D6",
+              "textColor": "#FFFFFF"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "rows": {
+    "Cart": [
+      {
+        "Id": "cart-1",
+        "Name": "Walk-in",
+        "Quantity": 2,
+        "Total": 12.5,
+        "Status": "Open"
+      }
+    ],
+    "CartLine": [
+      {
+        "Id": "line-1",
+        "Item": "Milk",
+        "Qty": 2,
+        "Price": 3.25
+      }
+    ]
+  },
+  "checks": {
+    "formulas": [
+      {
+        "object": "Cart",
+        "source": "=Cart.Total * 2",
+        "row": {
+          "Total": 12.5
+        }
+      },
+      {
+        "object": "Cart",
+        "source": "=Cart.Quantity + 3",
+        "row": {
+          "Quantity": 2
+        }
+      },
+      {
+        "object": "CartLine",
+        "source": "=CartLine.Qty * CartLine.Price",
+        "row": {
+          "Qty": 2,
+          "Price": 3.25
+        }
+      },
+      {
+        "object": "Cart",
+        "source": "=IF(Cart.Status = \"Open\", \"Open\", \"Closed\")",
+        "row": {
+          "Status": "Open"
+        }
+      }
+    ],
+    "actions": [
+      {
+        "object": "Cart",
+        "source": "=ACTIONS(CREATERECORD(CartLine, Item, \"Milk\", Qty, 2), UPDATERECORD(Cart, @recordId, Status, \"Paid\"))"
+      }
+    ]
+  }
+}

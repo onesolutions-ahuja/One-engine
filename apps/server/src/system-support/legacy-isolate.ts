@@ -27,7 +27,6 @@
  */
 import ivm from 'isolated-vm';
 import {buildSync} from 'esbuild';
-import {fileURLToPath} from 'node:url';
 import {checkScriptCode,SANDBOX_MEMORY_MB,SANDBOX_TIMEOUT_MS} from './script-sandbox.js';
 
 /** Steps one action may take: each one is a pass of the code. */
@@ -45,12 +44,21 @@ const READS=['session','tenant','permission','state','till','device','event','f'
 const STEPS=['sql','getRecord','list','count','sum','average','min','max','agg','create','update',
  'remove','createLater','updateLater','removeWhere','verifyPin','ui','service','loadSet','applyRows'];
 
+/**
+ * A file path from a module URL. `node:url` is not used here: the web build type-checks this file
+ * too, and it has no Node types. A Windows URL (`file:///C:/…`) loses its leading slash.
+ */
+function pathOf(url:string):string{
+ const path=decodeURIComponent(new URL(url).pathname);
+ return /^\/[a-zA-Z]:/.test(path)?path.slice(1):path;
+}
+
 /** The formula library's own source, bundled once: F and O are made inside the isolate. */
 let libraryText:string|null=null;
 function formulaLibrary():string{
  if(libraryText===null){
-  libraryText=buildSync({entryPoints:[fileURLToPath(new URL('../page-compiler/code/formulaLibrary.ts',
-   import.meta.url))],bundle:true,write:false,format:'cjs',platform:'neutral',target:'es2022',
+  libraryText=buildSync({entryPoints:[pathOf(new URL('../page-compiler/code/formulaLibrary.ts',
+   import.meta.url).href)],bundle:true,write:false,format:'cjs',platform:'neutral',target:'es2022',
    logLevel:'silent'}).outputFiles[0]!.text;
  }
  return libraryText;

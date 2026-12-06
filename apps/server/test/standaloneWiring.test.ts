@@ -54,6 +54,14 @@ const wiring:StandaloneWiring={
  themeCss(brand){
   return ':root {\n  --brand: '+(brand.Primary??'#2453d6')+';\n}\n';
  },
+ // A names each instance's class, and writes its saved look as a rule on it.
+ componentClassName(name){
+  return name.replace(/([a-z0-9])([A-Z])/g,'$1-$2').toLowerCase();
+ },
+ pageLookCss(components,classes){
+  return components.map(component=>'.'+classes.get(component)
+   +' { background: #2453d6; }').join('\n');
+ },
  pageLogicSource(input){
   const bindings=new Map<string,ComponentBindings>([['c1',
    {props:{label:'"Pay"'},handlers:{onClick:'() => void pay(ctx, go)'}}]]);

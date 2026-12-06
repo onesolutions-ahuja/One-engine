@@ -251,7 +251,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   if(layouts.length>1){
    screenSwitcher=true;
    files.push({path:'pages/'+folder+'/page.tsx',content:'/** The page\'s layouts: the width picks one. */\n'
-    +"import { useScreenWidth } from '../../useScreenWidth';\n"
+    +'import { useScreenWidth } from '+JSON.stringify('../../useScreenWidth')+';\n'
     +switcher(apiName,title,layouts.map(page=>({variant:page.variant,slug:slugOf(page.variant)})))});
    notes.push(apiName+': '+layouts.map(page=>page.variant).join(', ')
     +' written; the width picks the screen');

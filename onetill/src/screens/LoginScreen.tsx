@@ -1,0 +1,69 @@
+/**
+ * Sign in and lock screen. Pick your name, type your PIN.
+ * Locked: only the signed-in person (or a new sign-in after "Switch user") can open it.
+ */
+import { useState } from 'react';
+import { now } from '../lib/money';
+import type { Row } from '../lib/store';
+import { tillOf } from '../domain/context';
+import { Numpad, useAction, useNav } from '../ui/kit';
+import { useSyncStatus, useTill } from '../ui/hooks';
+
+export default function LoginScreen() {
+  const ctx = useTill();
+  const { go } = useNav();
+  const [run, busy] = useAction();
+  const sync = useSyncStatus();
+  const current = ctx.session.state.staff;
+  const locked = ctx.session.state.locked && !!current;
+  const staff = ctx.store.list('StaffMember').filter(row => row.Active !== false).sort((a, b) => String(a.Name).localeCompare(String(b.Name)));
+  const [picked, setPicked] = useState<Row | undefined>(locked ? ctx.store.byId('StaffMember', current?.id) : undefined);
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState('');
+
+  const signIn = () => run(async () => {
+    if (!picked) return setError('Pick your name first');
+    if (pin.length < 4) return setError('Enter your PIN (4 to 8 digits)');
+    const ok = await ctx.session.signIn(picked, pin);
+    setPin('');
+    if (!ok) return setError(sync.online ? 'Wrong PIN' : 'Wrong PIN, or this person has not signed in on this till before');
+    setError('');
+    await clockIn(picked);
+    go('sale');
+  });
+
+  const clockIn = (person: Row) => ctx.store.transaction('Clock in', tx => {
+    if (tx.get('TimeEntry', { StaffMember: person.Id, Status: 'In' })) return;
+    const till = tillOf(ctx);
+    tx.create('TimeEntry', { Name: person.Name, StaffMember: person.Id, ClockIn: now(), Status: 'In', Till: till?.Id ?? null, Location: till?.Location ?? null });
+  });
+
+  return (
+    <main className="login">
+      <section className="login-staff">
+        <h1>{locked ? 'Locked' : 'Who is selling?'}</h1>
+        {!sync.online && <p className="badge warn">Offline: staff who signed in here before can still sign in</p>}
+        <div className="staff-grid">
+          {staff.map(person => (
+            <button key={person.Id} disabled={locked && person.Id !== current?.id}
+              className={'staff-card' + (picked?.Id === person.Id ? ' selected' : '')}
+              onClick={() => { setPicked(person); setError(''); }}>
+              {person.Photo ? <img src={String(person.Photo)} alt="" /> : <span className="avatar">{String(person.Name ?? '?').slice(0, 1)}</span>}
+              <strong>{String(person.Name ?? '')}</strong>
+              <small>{String(person.Role ?? '')}</small>
+            </button>
+          ))}
+          {!staff.length && <p className="muted">No staff yet. Connect to the internet once so the till can read them.</p>}
+        </div>
+      </section>
+      <section className="login-pin">
+        <h2>{picked ? String(picked.Name) : 'Pick your name'}</h2>
+        <div className="pin-dots" aria-label="PIN">{'●'.repeat(pin.length) || <span className="muted">PIN</span>}</div>
+        <Numpad value={pin} onChange={value => { setPin(value); setError(''); }} max={8} />
+        {error && <p className="error">{error}</p>}
+        <button className="btn primary block" disabled={busy} onClick={() => void signIn()}>{locked ? 'Unlock' : 'Sign in'}</button>
+        {locked && <button className="btn ghost block" onClick={() => { ctx.session.signOut(); setPicked(undefined); }}>Switch user</button>}
+      </section>
+    </main>
+  );
+}

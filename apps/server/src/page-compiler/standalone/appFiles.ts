@@ -394,9 +394,10 @@ export function clientId(): string {
  */
 export async function runAction(ctx: ActionContext, pageApi: string, action: string,
   rowObject: string, go: (to: string | number) => void): Promise<void> {
-  // A second tap of a component while its action runs is ignored (the server also remembers
-  // each tap's id, so a double tap that got through still saves only once).
-  const key = pageApi + '.' + action;
+  // A second tap of the SAME row while its action runs is ignored; a tap on ANOTHER product is
+  // its own action and is never dropped (the server also remembers each tap's id, so a double
+  // tap that got through still saves only once).
+  const key = pageApi + '.' + action + '|' + (ctx.event?.recordId ?? '') + '|' + (ctx.event?.index ?? '');
   if (running.has(key)) return;
   running.add(key);
   try {

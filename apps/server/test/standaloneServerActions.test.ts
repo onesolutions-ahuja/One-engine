@@ -10,10 +10,10 @@ import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import type {RecordEngine} from '../src/system-files/record-engine.js';
 import {generateStandaloneApp} from '../src/page-compiler/standalone/standaloneApp.js';
-import {parseServerActionRequest,runServerAction,serverActionsOf}
+import {parseServerActionRequest,runServerAction}
  from '../src/page-compiler/standalone/serverActionRuntime.js';
 import {serverModuleJs} from '../src/page-compiler/standalone/serverActions.js';
-import {checkScriptCode,sandboxedFunction} from '../src/system-support/script-sandbox.js';
+import {checkScriptCode,runSandboxedAction} from '../src/system-support/script-sandbox.js';
 import {FORMULA_DICTIONARY} from '../src/page-compiler/code/formulaDictionary.js';
 import {compileActionFormula} from '../src/page-compiler/code/generateCode.js';
 import {compileActionFormula as compilePlainActionFormula}
@@ -64,6 +64,10 @@ test('a data action is ONE browser call, and the browser keeps no write queue fo
  // The page's rows are ONE request on open, and the totals ride in that same request.
  assert.match(logic,/await loadRows\(wanted, totals\)/);
  assert.match(logic,/onScroll/);
+ // A double tap of the SAME row is dropped, and a tap on ANOTHER product never is: the tap the
+ // browser ignores is keyed by the page, the action, the row's Id AND the item's index.
+ assert.match(fileOf(app.files,'data.ts'),
+  /const key = pageApi \+ '\.' \+ action \+ '\|' \+ \(ctx\.event\?\.recordId \?\? ''\) \+ '\|' \+ \(ctx\.event\?\.index \?\? ''\);/);
 });
 
 test('the page has a server module with one action: plain TypeScript, no imports',()=>{
@@ -82,28 +86,85 @@ test('the page has a server module with one action: plain TypeScript, no imports
 
 test('the server runs read + loop + writes in one go, and answers its effects in order',async()=>{
  const app=appOf(pay);
- const page=serverActionsOf('build-test','shop',
-  await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts')));
+ const code=await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts'));
  const calls:string[]=[];
- const db={
+ // The record API lives on the HOST only: the isolate calls it by name, with JSON.
+ const api:Record<string,(...args:unknown[])=>Promise<unknown>>={
   get:async()=>{calls.push('get');return {Id:CART,Status:'Open'};},
   list:async()=>{calls.push('list');return [{Id:LINE1,Quantity:2},{Id:randomUUID(),Quantity:3}];},
-  create:async(_object:string,values:Row)=>{calls.push('create:'+String(values.Qty));return {Id:randomUUID(),...values};},
-  update:async(_object:string,id:unknown,values:Row)=>{calls.push('update');return {Id:id,...values};},
+  create:async(_object:unknown,values:unknown)=>{calls.push('create:'+String((values as Row).Qty));
+   return {Id:randomUUID(),...(values as Row)};},
+  update:async(_object:unknown,id:unknown,values:unknown)=>{calls.push('update');
+   return {Id:id,...(values as Row)};},
   remove:async()=>{calls.push('remove');},
   count:async()=>0,sum:async()=>0,average:async()=>0,min:async()=>0,max:async()=>0,
   updateWhere:async()=>0,removeWhere:async()=>0,
  };
- // It runs in the sandbox: the call is made there, with only db and input.
- const answer=await page.module.call<{effects:unknown[]}>(page.actions['payButton.click']!,
-  [db,{values:{}}]);
+ const ran=await runSandboxedAction({code,action:'payButton.click',input:{values:{}},
+  call:async(method,args)=>await api[method]!(...args)});
  assert.deepEqual(calls,['get','list','create:2','create:3','update']);
- // The steps come from the sandbox's own realm: as JSON they are the same steps.
- assert.deepEqual(JSON.parse(JSON.stringify(answer.effects)),[{go:'/pages/smart_till_confirm'}]);
+ // The steps crossed out of the isolate as JSON: the same steps, in the same order.
+ assert.deepEqual(ran.effects,[{go:'/pages/smart_till_confirm'}]);
 });
 
-test('server-run code cannot reach the server: process, constructor, this, an endless loop',async()=>{
- // Each of these is refused BEFORE it runs, with the reason.
+/** One module, one action named "x.tap", whose body is whatever the test is proving. */
+const moduleWith=(body:string)=>'__une_exports = (function () {\n'
+ +' const actions = {"x.tap": async (db, input) => { '+body+' }};\n'
+ +' return {actions: actions, pageApi: "x"};\n})();\n';
+
+/** Run one of those bodies with the check OFF: the isolate on its own has to hold. */
+const runBare=(body:string,call?:Parameters<typeof runSandboxedAction>[0]['call'],timeoutMs=5000)=>{
+ const answer:unknown={value:undefined};
+ return runSandboxedAction({code:moduleWith(body),action:'x.tap',input:{},check:false,timeoutMs,
+  call:call??(async()=>({Id:randomUUID(),Status:'Open'}))}).then(
+  result=>({...answer,effects:result.effects}),
+  (error:unknown)=>{throw error;});
+};
+/** The message the attack got: the answer's first dialog, or the error it threw. */
+const messageOf=async(body:string,call?:Parameters<typeof runSandboxedAction>[0]['call']) => {
+ try{
+  const ran=await runBare(body,call);
+  const first=(ran.effects[0] as {dialog?:{message?:unknown}}|undefined)?.dialog?.message;
+  return String(first??'');
+ }catch(error){return 'threw: '+(error instanceof Error?error.message:String(error));}
+};
+
+test('the attack on the sandbox: the host is not reachable, not even with the check off',async()=>{
+ // The reported escape, exactly: a key built out of pieces, the descriptor of a prototype, a
+ // Function made from it, and `process` asked for. `db` is made INSIDE the isolate now, so
+ // there is no host function to take apart.
+ assert.match(await messageOf('var k="con"+"structor";'
+  +'var d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(db.find),k);'
+  +'var p=d.value("return process")();'
+  +'return {effects:[{dialog:{message:String(typeof p)}}]};'),/threw: |undefined/);
+ // A Function made inside the isolate is the ISOLATE's Function: no process in there.
+ assert.equal(await messageOf('var F=Object.getPrototypeOf(db.get).constructor.constructor;'
+  +'return {effects:[{dialog:{message:F("return typeof process")()}}]};'),'undefined');
+ // Through input (the values a page sent): a plain copy, its constructor is the isolate's.
+ assert.equal(await messageOf('var F=input.constructor.constructor;'
+  +'return {effects:[{dialog:{message:F("return typeof process")()}}]};'),'undefined');
+ // Through a returned row.
+ assert.equal(await messageOf('var row=await db.get("Cart",{});'
+  +'var F=row.Id.constructor.constructor;'
+  +'return {effects:[{dialog:{message:F("return typeof process")()}}]};'),'undefined');
+ // Through a caught error: the host's error crosses as a message, and the Error the code catches
+ // is the ISOLATE's own Error (its constructor is the isolate's Function).
+ assert.equal(await messageOf('try { await db.get("Cart",{}); } catch (e) {'
+  +'var F=e.constructor.constructor;'
+  +'return {effects:[{dialog:{message:String(e.message)+" | "+F("return typeof process")()}}]};}',
+  async()=>{throw new Error('the host refused the read');}),
+  'the host refused the read | undefined');
+ // Through the names of what it was given: the 12 record calls, and nothing else.
+ assert.equal(await messageOf('var names=Object.getOwnPropertyNames(db).join(",");'
+  +'var F=db.get.constructor.constructor;'
+  +'return {effects:[{dialog:{message:names+" | "+F("return typeof process")()}}]};'),
+  'get,list,count,sum,average,min,max,create,update,remove,updateWhere,removeWhere | undefined');
+ // The effects come back as JSON: a value that is not JSON cannot leave.
+ const ran=await runBare('var row=await db.get("Cart",{}); return {effects:[{dialog:{message:row.Status}}]};');
+ assert.deepEqual(ran.effects,[{dialog:{message:'Open'}}]);
+});
+
+test('the check still refuses the words that reach the server, before any isolate is made',async()=>{
  for(const code of ['const p = process.env.DB_PASSWORD;',
   'const p = globalThis.process.env.DB_PASSWORD;',
   'const p = require("node:fs");',
@@ -114,38 +175,66 @@ test('server-run code cannot reach the server: process, constructor, this, an en
   'const p = Object.getPrototypeOf(x).constructor;',
   'const p = this.constructor;'])
   assert.throws(()=>checkScriptCode(code),/cannot run on the server/,code);
- // A module that reaches for process is refused when it is loaded, not run.
- assert.throws(()=>checkScriptCode('exports.actions = {tap: async () => { return process.env.SECRET; }};'),
+ // A key built out of pieces, and a computed read with it, are refused where they start.
+ await assert.rejects(runSandboxedAction({code:moduleWith('var k="con"+"structor";'
+  +'var p=x[k]; return {effects:[]};'),action:'x.tap',input:{},call:async()=>null}),
   /cannot run on the server/);
- // An endless loop stops at the time limit instead of freezing the server.
- const loop=sandboxedFunction('async () => { while (true) {} }',{},'loop test',100);
- assert.throws(()=>loop(),/timed out/i);
+ // `Object.getOwnPropertyDescriptor(x, builtKey)` is NOT something the check refuses: the code
+ // the converter writes needs that exact call on a row (to read a field without
+ // `hasOwnProperty`). It is harmless because no host object is inside the isolate: with the
+ // check ON, the reported attack just fails (`db` has no `find`), it never reaches `process`.
+ await assert.rejects(runSandboxedAction({code:moduleWith('var k="con"+"structor";'
+  +'var d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(db.find),k);'
+  +'var p=d.value("return process")(); return {effects:[{dialog:{message:String(typeof p)}}]};'),
+  action:'x.tap',input:{},call:async()=>null}),/Cannot convert undefined or null to object/);
  // The code the converter writes still passes the check (it is plain, checked names only).
  const app=appOf(pay);
  const js=await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts'));
  assert.doesNotThrow(()=>checkScriptCode(js,'converted code'));
 });
 
-/** md_action_request, in memory: one row per tap id, with the answer that tap got. */
+test('an endless loop AFTER an await is stopped, and the server keeps answering',async()=>{
+ let ticks=0;
+ const timer=setInterval(()=>{ticks+=1;},20);
+ const started=Date.now();
+ try{
+  await assert.rejects(runSandboxedAction({code:moduleWith('await db.get("Cart",{}); while (true) {}'),
+   action:'x.tap',input:{},timeoutMs:400,call:async()=>({Id:randomUUID()})}),
+   /took too long and was stopped|timed out/i);
+ }finally{clearInterval(timer);}
+ const took=Date.now()-started;
+ assert.ok(took<5000,'the loop was stopped in '+took+' ms');
+ // The host was never blocked: its timers kept firing while the isolate spun.
+ assert.ok(ticks>=5,'the server answered '+ticks+' times during the loop');
+});
+
+/**
+ * md_action_request, in memory: one row per (tenant, user, tap id), with the answer that tap
+ * got. The key is read from the SQL the runtime writes, so a key without the user shows up here.
+ */
 function fakeRequestStore(){
  const rows=new Map<string,{answer:unknown}>();
+ /** tenant + USER + tap id: the same tap id for two people is two rows, never one. */
+ const keyOf=(params:readonly unknown[])=>String(params[0])+'|'+String(params[1])+'|'+String(params[2]);
  return {query:async(sql:string,params:readonly unknown[]=[])=>{
   if(/^SELECT answer FROM md_action_request/.test(sql)){
-   const row=rows.get(String(params[1]));
+   if(!/user_id=\$2/.test(sql))throw Error('the answer is read without the user: '+sql);
+   const row=rows.get(keyOf(params));
    return {rows:row?[{answer:row.answer}]:[] as Array<{answer:unknown}>};
   }
   if(/^INSERT INTO md_action_request/.test(sql)){
-   const id=String(params[1]);
-   if(rows.has(id))return {rows:[]};
-   rows.set(id,{answer:null});
-   return {rows:[{request_id:id}]};
+   if(!/user_id/.test(sql))throw Error('the tap is claimed without the user: '+sql);
+   const key=keyOf(params);
+   if(rows.has(key))return {rows:[]};
+   rows.set(key,{answer:null});
+   return {rows:[{request_id:String(params[2])}]};
   }
   if(/^UPDATE md_action_request/.test(sql)){
-   rows.set(String(params[1]),{answer:JSON.parse(String(params[2]))});
+   rows.set(keyOf(params),{answer:JSON.parse(String(params[3]))});
    return {rows:[]};
   }
   if(/^DELETE FROM md_action_request/.test(sql)){
-   if(params.length===2)rows.delete(String(params[1]));
+   if(params.length===3)rows.delete(keyOf(params));
    return {rows:[]};
   }
   if(/set_config/.test(sql))return {rows:[]};

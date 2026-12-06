@@ -25,7 +25,7 @@ import {trustedFormulaSession,type TrustedFormulaSession} from './formula-data-a
 import {permissionNames} from './tenant-formula-values.js';
 import {loadConnectionSnapshot} from './tenant-connections.js';
 import {withRecordReadScope} from './record-read-scope.js';
-import {sandboxedFunction} from './script-sandbox.js';
+import {sandboxedFunction} from './legacy-vm-sandbox.js';
 import {randomUUID} from 'node:crypto';
 import {ScheduledActionService} from './scheduled-action-service.js';
 import {sendActionCommunication,type CommunicationChannel} from './action-formula-communication-service.js';

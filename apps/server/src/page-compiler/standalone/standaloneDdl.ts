@@ -23,16 +23,22 @@ CREATE INDEX IF NOT EXISTS md_app_standalone_recent
 -- transaction each (no imports in that code: only db and input are given to it).
 ALTER TABLE md_app_standalone ADD COLUMN IF NOT EXISTS server jsonb NOT NULL DEFAULT '{}';
 -- Each action request's id (made per tap), so a double tap runs once and the repeat gets the
--- same answer. Kept 10 minutes per tenant; written outside the action's transaction.
+-- same answer. Kept 10 minutes; the key is the tenant AND the user, so two people never share
+-- one answer. Written outside the action's transaction.
 CREATE TABLE IF NOT EXISTS md_action_request(
  tenant_id uuid NOT NULL,
+ user_id uuid,
  request_id text NOT NULL,
  page text NOT NULL,
  action text NOT NULL,
  answer jsonb,
- started_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY(tenant_id,request_id)
+ started_at timestamptz NOT NULL DEFAULT now()
 );
+-- Tables made before the guard knew the user: the key becomes (tenant, user, tap id).
+ALTER TABLE md_action_request DROP CONSTRAINT IF EXISTS md_action_request_pkey;
+ALTER TABLE md_action_request ADD COLUMN IF NOT EXISTS user_id uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS md_action_request_key
+ ON md_action_request(tenant_id,user_id,request_id);
 CREATE INDEX IF NOT EXISTS md_action_request_recent
  ON md_action_request(tenant_id,started_at);
 `;

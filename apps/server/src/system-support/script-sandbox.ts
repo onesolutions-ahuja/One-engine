@@ -2,33 +2,41 @@
  * The sandbox a tenant's code runs in on the server.
  *
  * The code of a page comes from formulas people type in Page Builder, so it is treated as
- * untrusted even after the converter has compiled it: it is CHECKED before it runs (no
- * `process`, no `require`, no `Function`, no `this`, no `x["constructor"]`), it runs in a fresh
- * node:vm context that holds ONLY what it is given, and every run has a time limit.
+ * untrusted even after the converter has compiled it.
  *
- * Two walls, on purpose:
- *  - the check refuses the words that reach the server (`process`, `require`, `constructor`, …)
- *    and any member read whose key is built by an expression (`x["con" + "structor"]`);
- *  - the context has no `process`, no `require` and no string code generation at all
- *    (`codeGeneration.strings: false`), so even a miss in the check cannot make a function or
- *    reach the host.
+ * Three walls, on purpose:
+ *  - the code is CHECKED before it runs: no `process`, no `require`, no `Function`, no `this`,
+ *    no `x["constructor"]`, and no member read whose key is built by an expression
+ *    (`x["con" + "structor"]`);
+ *  - it runs in its OWN V8 ISOLATE (isolated-vm: another heap, another thread, a memory limit),
+ *    so nothing of the server is reachable from inside it;
+ *  - NO HOST VALUE EVER ENTERS IT: `db` is built inside the isolate around ONE reference that
+ *    takes a name and a JSON string and answers with a JSON string, `input` is parsed in there
+ *    from JSON text, and the effects come back as JSON. A host function, object, Promise or
+ *    Error in the isolate would be a way out (`x.constructor.constructor("return process")()`),
+ *    so none is ever put there — even a hole in the check reaches nothing.
+ *
+ * The time limit covers code AFTER an `await` too (the isolate is stopped when it runs out), and
+ * the server keeps answering while an action runs.
  */
-import vm from 'node:vm';
+import ivm from 'isolated-vm';
 import {parse} from 'acorn';
 
 /** How long one piece of page code may run: a loop stops instead of freezing the server. */
 export const SANDBOX_TIMEOUT_MS=5000;
+/** How much memory one run may take: an allocate-forever loop dies, the server does not. */
+export const SANDBOX_MEMORY_MB=64;
 
 /**
  * Names a module may never mention. `module` and `exports` stay allowed: they are the module
- * wrapper's own objects, made INSIDE the context by `runSandboxModule`.
+ * wrapper's own objects, made INSIDE the isolate by the generated code itself.
  */
 const BANNED=new Set(['process','global','globalThis','require','eval','Function','constructor',
  'prototype','__proto__','Reflect','Proxy']);
 
 type Node={type:string;[key:string]:unknown};
 
-const refuse=(what:string):never=>{
+export const refuse=(what:string):never=>{
  throw new Error('This code cannot run on the server: it uses '+what);
 };
 
@@ -191,90 +199,161 @@ export function checkScriptCode(code:string,filename='page code'):void{
  walk(program,[scopeOf([],program.type==='Program'?program:undefined)],0);
 }
 
-/** A fresh context: only what is given, no string code generation (no Function, no eval). */
-export function openSandbox(globals:Readonly<Record<string,unknown>>={},name='une-page'):vm.Context{
- const context=vm.createContext(Object.create(null) as Record<string,unknown>,
-  {name,codeGeneration:{strings:false,wasm:false}});
- for(const [key,value] of Object.entries(globals))
-  Object.defineProperty(context,key,{value,writable:true,enumerable:true,configurable:false});
- return context;
-}
+/** The record API an action is given, made INSIDE the isolate: one call = one JSON pair. */
+const DB_METHODS=['get','list','count','sum','average','min','max','create','update','remove',
+ 'updateWhere','removeWhere'];
 
-export type SandboxedModule={
- exports:Record<string,unknown>;
- /** Call a function this module made: the call itself runs inside the time limit. */
- call:<T=unknown>(fn:(...args:unknown[])=>unknown,args:readonly unknown[],
-  timeoutMs?:number)=>T;
- context:vm.Context};
+export type SandboxHostCall=(method:string,args:unknown[])=>Promise<unknown>;
 
-/** Compile (once) a module that was already checked: the same code, many runs. */
-export function compileSandboxModule(code:string,filename='page server code'):vm.Script{
- checkScriptCode(code,filename);
- return new vm.Script(code,{filename});
-}
+export type SandboxedActionOptions={
+ /** The page's code: the module text the build made (it fills `__une_exports`). */
+ code:string;
+ /** "<component>.<event>": the action of that module to run. */
+ action:string;
+ /** The action's source, read inside the isolate before it runs (the permissions it names). */
+ prepare?:(source:string)=>Promise<unknown>;
+ /** What the action is given when there is no `prepare` (values, the row, the user, the till). */
+ input?:unknown;
+ /** The host's record API: called from the isolate, arguments and results as JSON only. */
+ call:SandboxHostCall;
+ timeoutMs?:number;
+ memoryMb?:number;
+ /** The check is a wall of its own; only its own test switches it off (to prove the isolate). */
+ check?:boolean;
+ filename?:string;
+};
+
+export type SandboxedActionAnswer={effects:unknown[]};
 
 /**
- * Load a checked module in a NEW context: the code of one action run cannot see another's
- * leftovers, and the context dies with the run.
+ * Reads the action's own source (the runtime asks RBAC for the permissions it names), so the
+ * input can be built before it runs. Answers with JSON.
  */
-export function runSandboxModule(script:vm.Script,
- globals:Readonly<Record<string,unknown>>={},timeoutMs=SANDBOX_TIMEOUT_MS):SandboxedModule{
- const context=openSandbox(globals);
- // The module wrapper's own objects, and the slot a generated page module fills.
- vm.runInContext('var module = { exports: {} }; var exports = module.exports; var __une_exports;',
-  context);
- script.runInContext(context,{timeout:timeoutMs});
- const exports=vm.runInContext(
-  'typeof __une_exports !== "undefined" && __une_exports ? __une_exports : module.exports',
-  context) as Record<string,unknown>;
- return {
-  exports,
-  context,
-  call:<T=unknown>(fn:(...args:unknown[])=>unknown,args:readonly unknown[],
-   limit=timeoutMs):T=>{
-   const holder={fn,args};
-   Object.defineProperty(context,'__sandbox_call',{value:holder,configurable:true,
-    writable:true,enumerable:false});
+const DESCRIBE=`(function () {
+ var actions = __une_exports && __une_exports.actions;
+ var action = actions && actions[__une_action];
+ if (typeof action !== "function") return JSON.stringify({ok: false});
+ return JSON.stringify({ok: true, source: String(action)});
+})()`;
+
+/**
+ * The driver. It builds `db` and `input` INSIDE the isolate (from JSON text), runs the action
+ * there, and answers with JSON. `__une_host` is the only thing of the server in here, and it is
+ * one function that takes a name and a string and answers with a string.
+ */
+const DRIVER=`(async function () {
+ var call = function (method, args) {
+  return __une_host.apply(undefined, [method, JSON.stringify(args)],
+   {arguments: {copy: true}, result: {promise: true, copy: true}}).then(function (text) {
+   var answer = JSON.parse(text);
+   if (answer && answer.ok) return answer.value;
+   var error = new Error(answer && answer.error ? answer.error.message : "The action failed");
+   if (answer && answer.error && answer.error.needs) error.needs = answer.error.needs;
+   throw error;
+  });
+ };
+ var db = {};
+ var names = JSON.parse(__une_names);
+ for (var at = 0; at < names.length; at += 1) (function (name) {
+  db[name] = function () { return call(name, Array.prototype.slice.call(arguments)); };
+ })(names[at]);
+ var input = JSON.parse(__une_input);
+ var actions = __une_exports && __une_exports.actions;
+ var action = actions && actions[__une_action];
+ if (typeof action !== "function")
+  return JSON.stringify({ok: false, error: {message: "This action is not a server action", needs: null}});
+ var answer;
+ try { answer = await action(db, input); }
+ catch (error) {
+  var needs = error && error.needs;
+  return JSON.stringify({ok: false, error: {
+   message: String(error && error.message ? error.message : "The action failed").slice(0, 500),
+   needs: needs && typeof needs === "object"
+    ? {kind: String(needs.kind || "").slice(0, 40), message: String(needs.message || "").slice(0, 500)}
+    : null}});
+ }
+ return JSON.stringify({ok: true, effects: answer && answer.effects ? answer.effects : [],
+  source: String(action)});
+})()`;
+
+const notPlain=(what:string):never=>{
+ throw new Error('This action input is not plain data ('+what+'); nothing was saved');
+};
+
+/**
+ * Run ONE action of a page in ITS OWN V8 isolate: another heap, another thread, a memory limit,
+ * and a time limit that stops a loop even when it comes after an `await`. The server keeps
+ * answering while it runs.
+ *
+ * Nothing of the server is inside it: `db` and `input` are made in there, from JSON text, and
+ * the effects come back as JSON. A host function, object, Promise or Error in the context would
+ * be a way out (`x.constructor.constructor("return process")()`), so none is ever put there.
+ */
+export async function runSandboxedAction(options:SandboxedActionOptions):
+ Promise<SandboxedActionAnswer>{
+ const {code,action,call}=options;
+ const filename=options.filename??'page.server.js';
+ // The first wall: the code is parsed and every name, member read and property key is checked.
+ if(options.check!==false)checkScriptCode(code,filename);
+ const timeout=options.timeoutMs??SANDBOX_TIMEOUT_MS;
+ let input:unknown=options.input??null;
+ if(!options.prepare){
+  try{input=JSON.parse(JSON.stringify(input??null));}catch{notPlain('it cannot be copied');}
+ }
+ const isolate=new ivm.Isolate({memoryLimit:options.memoryMb??SANDBOX_MEMORY_MB});
+ // The isolate's own timeout only covers the synchronous part of a run. A loop that starts
+ // AFTER an `await` is stopped from here, on the host's clock, by disposing the isolate: the
+ // server keeps answering meanwhile (the isolate is on its own thread).
+ const guard=setTimeout(()=>{try{isolate.dispose();}catch{/* already stopped */}},
+  Math.max(50,timeout));
+ try{
+  const context=isolate.createContextSync();
+  // The only door: one function, a name and a JSON string in, a JSON string out.
+  context.global.setSync('__une_host',new ivm.Reference(async(method:unknown,argsJson:unknown)=>{
    try{
-    return vm.runInContext('__sandbox_call.fn.apply(undefined, __sandbox_call.args)',context,
-     {timeout:limit}) as T;
-   }finally{
-    Object.defineProperty(context,'__sandbox_call',{value:undefined,configurable:true,
-     writable:true,enumerable:false});
+    const value=await call(String(method),JSON.parse(String(argsJson)) as unknown[]);
+    return JSON.stringify({ok:true,value:value===undefined?null:value});
+   }catch(error){
+    const needs=(error as {needs?:unknown}).needs;
+    const step=needs&&typeof needs==='object'?(needs as {kind?:unknown;message?:unknown}):null;
+    return JSON.stringify({ok:false,error:{
+     message:error instanceof Error?error.message:String(error),
+     needs:step?{kind:String(step.kind??'').slice(0,40),
+      message:String(step.message??'').slice(0,500)}:null}});
    }
-  },
- };
-}
-
-/** Check + compile + load in one call (a module that is run once). */
-export function loadSandboxModule(code:string,globals:Readonly<Record<string,unknown>>={},
- filename='page server code',timeoutMs=SANDBOX_TIMEOUT_MS):SandboxedModule{
- return runSandboxModule(compileSandboxModule(code,filename),globals,timeoutMs);
-}
-
-/**
- * A value the converter generated (an expression such as `async ($) => {…}`) -> a function
- * that runs in its own context. Its free names come from `globals`; every call is timed.
- */
-export function sandboxedFunction(js:string,globals:Readonly<Record<string,unknown>>={},
- filename='page action',timeoutMs=SANDBOX_TIMEOUT_MS):(...args:unknown[])=>unknown{
- checkScriptCode(js,filename);
- const context=openSandbox(globals);
- const fn=vm.runInContext('('+js+')',context,{timeout:timeoutMs,filename}) as
-  (...args:unknown[])=>unknown;
- if(typeof fn!=='function')refuse('an expression that is not a function');
- return (...args:unknown[])=>{
-  const holder={fn,args};
-  Object.defineProperty(context,'__sandbox_call',{value:holder,configurable:true,
-   writable:true,enumerable:false});
-  try{
-   return vm.runInContext('__sandbox_call.fn.apply(undefined, __sandbox_call.args)',context,
-    {timeout:timeoutMs,filename});
-  }finally{
-   Object.defineProperty(context,'__sandbox_call',{value:undefined,configurable:true,
-    writable:true,enumerable:false});
+  }));
+  context.global.setSync('__une_action',action);
+  context.global.setSync('__une_names',JSON.stringify(DB_METHODS));
+  const module=isolate.compileScriptSync(code,{filename});
+  module.runSync(context,{timeout});
+  if(options.prepare){
+   const text=isolate.compileScriptSync(DESCRIBE,{filename:'une-sandbox'})
+    .runSync(context,{timeout}) as string;
+   const described=JSON.parse(text) as {ok?:boolean;source?:unknown};
+   if(described.ok!==true)throw new Error('This action is not a server action');
+   const prepared=await options.prepare(String(described.source??''));
+   try{input=JSON.parse(JSON.stringify(prepared??null));}catch{notPlain('it cannot be copied');}
   }
- };
+  context.global.setSync('__une_input',JSON.stringify(input));
+  const driver=isolate.compileScriptSync(DRIVER,{filename:'une-sandbox'});
+  const text=await driver.run(context,{promise:true,copy:true,timeout}) as string;
+  const answer=JSON.parse(text) as {ok?:boolean;effects?:unknown;
+   error?:{message?:string;needs?:{kind:string;message?:string}|null}};
+  if(answer.ok!==true){
+   const error=new Error(answer.error?.message||'The action failed');
+   if(answer.error?.needs)(error as {needs?:unknown}).needs=answer.error.needs;
+   throw error;
+  }
+  return {effects:Array.isArray(answer.effects)?answer.effects as unknown[]:[]};
+ }catch(error){
+  if(error instanceof Error&&/script execution timed out|abandoned|has been disposed/i
+   .test(error.message))
+   throw new Error('The action took too long and was stopped');
+  throw error;
+ }finally{
+  clearTimeout(guard);
+  try{isolate.dispose();}catch{/* already stopped (a timeout, or a fatal error) */}
+ }
 }
 
 export type SandboxDeadline={expired:()=>boolean;check:()=>void};

@@ -2,7 +2,7 @@ import {build,type Plugin} from 'esbuild';
 import {F,O} from '../code/formulaLibrary.js';
 import type {PageCode,ServerPageCode} from '../code/pageCode.js';
 import {flatEntries,readNames} from './pageCodeNames.js';
-import {loadSandboxModule} from '../../system-support/script-sandbox.js';
+import {loadSandboxModule} from '../../system-support/legacy-vm-sandbox.js';
 
 /**
  * A page's .actions.ts and .data.ts (and any of the page's own files they import) -> the code

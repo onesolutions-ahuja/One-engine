@@ -1,0 +1,49 @@
+{
+  "appApi": "stock",
+  "title": "Stock Control",
+  "objects": [
+    { "apiName": "Product", "fields": [
+      { "apiName": "Name", "dataType": "text" },
+      { "apiName": "Stock", "dataType": "number" },
+      { "apiName": "Price", "dataType": "currency" },
+      { "apiName": "ReorderAt", "dataType": "number" }] },
+    { "apiName": "Supplier", "fields": [
+      { "apiName": "Name", "dataType": "text" },
+      { "apiName": "LeadDays", "dataType": "number" }] }
+  ],
+  "pages": [
+    { "apiName": "stock_list", "variant": "Desktop",
+      "page": { "canvasWidth": 1280, "canvasHeight": 800, "components": [
+        { "id": "s1", "type": "smart_table", "position": { "x": 20, "y": 20, "width": 800, "height": 340 },
+          "properties": { "navigatorName": "productList", "objectApiName": "Product",
+            "textSource": "=TABLE(Product, @Product.Name)" } },
+        { "id": "s2", "type": "smart_text", "position": { "x": 20, "y": 380, "width": 260, "height": 32 },
+          "properties": { "navigatorName": "stockValue", "label": "Stock value",
+            "textSource": "=Product.Stock * Product.Price" } },
+        { "id": "s3", "type": "smart_text", "position": { "x": 300, "y": 380, "width": 260, "height": 32 },
+          "properties": { "navigatorName": "belowReorder", "label": "Below reorder",
+            "textSource": "=IF(Product.Stock < Product.ReorderAt, \"Yes\", \"No\")" } },
+        { "id": "s4", "type": "smart_textbox", "position": { "x": 20, "y": 420, "width": 260, "height": 32 },
+          "properties": { "navigatorName": "searchBox", "label": "Search" } },
+        { "id": "s5", "type": "smart_button", "position": { "x": 300, "y": 420, "width": 160, "height": 44 },
+          "properties": { "navigatorName": "restockButton", "label": "Restock", "objectApiName": "Product",
+            "actionFlows": { "click": { "formula": "=ACTIONS(UPDATERECORD(Product, @recordId, Stock, 50), CREATERECORD(Supplier, Name, \"Main\", LeadDays, 3))" } } } }
+      ] } }
+  ],
+  "rows": {
+    "Product": [{ "Id": "p-1", "Name": "Milk", "Stock": 4, "Price": 1.2, "ReorderAt": 10 }],
+    "Supplier": [{ "Id": "sup-1", "Name": "Main", "LeadDays": 3 }]
+  },
+  "checks": {
+    "formulas": [
+      { "object": "Product", "source": "=Product.Stock * Product.Price", "row": { "Stock": 4, "Price": 1.2 } },
+      { "object": "Product", "source": "=IF(Product.Stock < Product.ReorderAt, \"Yes\", \"No\")",
+        "row": { "Stock": 4, "ReorderAt": 10 } },
+      { "object": "Product", "source": "=Product.Stock / 2", "row": { "Stock": 4 } }
+    ],
+    "actions": [
+      { "object": "Product",
+        "source": "=ACTIONS(UPDATERECORD(Product, @recordId, Stock, 50), CREATERECORD(Supplier, Name, \"Main\", LeadDays, 3))" }
+    ]
+  }
+}

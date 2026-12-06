@@ -1326,6 +1326,10 @@ export function renderWiredPage(input:{
    ...children,indent+'</div>'];
  };
  const body=input.wiring.layoutTree(input.components).flatMap(node=>render(node,'      '));
+ // What the written JSX actually names: only that is imported, so a page imports nothing unused.
+ const bodyText=body.join('\n');
+ const written=(name:string):boolean=>
+  new RegExp('(^|[^.\\w$])'+name.replace(/[$]/g,'\\$&')+'([^\\w$]|$)').test(bodyText);
  const pageName=input.pageClass.replace(/[^A-Za-z0-9]+(.)?/g,(_match,next:string|undefined)=>
   next?next.toUpperCase():'');
  const state=pageState({logic:input.logic,pageClass:pageName||input.pageApi});
@@ -1337,7 +1341,7 @@ export function renderWiredPage(input:{
  // The handlers and formula functions B exports: everything the bindings name that is not
  // the page's own scope, imported by name from ./page.logic.
  const importedNames=[...referenced].filter(name=>!locals.has(name)&&!GLOBALS.has(name)
-  &&/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name));
+  &&/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)&&written(name));
  const fromLogic=[...new Set(['loadedObjects','usePageContext','usePageRows',
   ...(state.hook?[state.hook]:[]),...importedNames])].sort();
  // `page` is the first name: it is what the page context is built from.

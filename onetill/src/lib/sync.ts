@@ -36,13 +36,19 @@ export class Sync {
   async run(pull = false): Promise<void> {
     if (this.running) { this.again = true; return; }
     this.running = true;
+    const problems: string[] = [];
     try {
-      await this.push();
-      if (pull) await this.pull();
-      this.set({ online: true, error: '' });
+      // A batch the server refuses must not stop the till reading fresh records.
+      try { await this.push(); } catch (error) {
+        if (error instanceof OfflineError) throw error;
+        problems.push('Sending: ' + message(error));
+      }
+      if (pull) problems.push(...(await this.pull()));
+      this.set({ online: true, error: problems.join(' · ') });
+      if (problems.length) console.warn('OneTill sync:', problems);
     } catch (error) {
       if (error instanceof OfflineError) this.set({ online: false });
-      else this.set({ error: error instanceof Error ? error.message : String(error) });
+      else this.set({ error: message(error) });
     } finally {
       this.running = false;
       this.set({ pending: this.store.pending().length });
@@ -60,15 +66,23 @@ export class Sync {
     }
   }
 
-  private async pull(): Promise<void> {
+  /** Read each object on its own: one the user may not read (or that does not exist) skips only itself. */
+  private async pull(): Promise<string[]> {
+    const problems: string[] = [];
     for (const { object, where } of this.plan) {
       const filter = where ? where() : {};
       if (filter === null) continue;
-      const rows = await listAll(object, filter);
-      // Rows of other tills (a filtered read) are kept: only the rows this read covers are replaced.
-      this.store.replaceFromServer(object, rows, where ? row => !coveredBy(row, filter) : undefined);
+      try {
+        const rows = await listAll(object, filter);
+        // Rows of other tills (a filtered read) are kept: only the rows this read covers are replaced.
+        this.store.replaceFromServer(object, rows, where ? row => !coveredBy(row, filter) : undefined);
+      } catch (error) {
+        if (error instanceof OfflineError) throw error;
+        problems.push(object + ': ' + message(error).slice(0, 120));
+      }
     }
     this.set({ lastPull: new Date().toISOString() });
+    return problems;
   }
 
   subscribe(listener: () => void): () => void {
@@ -80,6 +94,8 @@ export class Sync {
     this.listeners.forEach(listener => listener());
   }
 }
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const coveredBy = (row: Row, filter: Record<string, string | string[]>) =>
   Object.entries(filter).every(([field, value]) =>

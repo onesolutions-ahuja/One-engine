@@ -10,10 +10,7 @@ export const lineItems = defineComponent({
     caption: 'text',
     total: 'number',
     empty: 'text',
-    font: 'text',
     separator: 'boolean',
-    textSize: 'number',
-    headerBold: 'boolean',
   },
   alias: {label: 'caption', tableColumns: 'columns'},
   empty: true,
@@ -31,12 +28,8 @@ export type LineItemsProps<Line extends object> = {
   caption?: string;
   total?: number;
   empty?: string;
-  /** The font family the design picked for the lines. */
-  font?: string;
   /** Draws a line between rows. */
   separator?: boolean;
-  textSize?: number;
-  headerBold?: boolean;
   className?: string;
 };
 
@@ -51,21 +44,18 @@ export default function LineItems<Line extends object>({
   caption,
   total,
   empty = 'No lines',
-  font,
   separator = false,
-  textSize,
-  headerBold = true,
   className,
 }: LineItemsProps<Line>) {
   return (
-    <figure className={['line-items', className].filter(Boolean).join(' ')} style={{fontFamily: font}}>
+    <figure className={['line-items', separator ? 'line-items--separated' : '', className].filter(Boolean).join(' ')}>
       <table>
         {caption ? <caption className="line-items__caption">{caption}</caption> : null}
         {columns.length > 0 ? (
-          <thead >
+          <thead className="line-items__header">
             <tr>
               {columns.map((column) => (
-                <th key={column.key} scope="col" style={{textAlign: column.align ?? 'left', fontWeight: headerBold ? 700 : 400}}>
+                <th key={column.key} scope="col" className={'line-items__head line-items__cell--' + (column.align ?? 'left')}>
                   {column.label}
                 </th>
               ))}
@@ -81,9 +71,9 @@ export default function LineItems<Line extends object>({
             </tr>
           ) : (
             lines.map((line, index) => (
-              <tr key={String((line as {id?: unknown}).id ?? index)} >
+              <tr key={String((line as {id?: unknown}).id ?? index)}>
                 {(columns.length > 0 ? columns.map((column) => column.key) : Object.keys(line)).map((key) => (
-                  <td key={key} style={{textAlign: columns.find((column) => column.key === key)?.align ?? 'left'}}>
+                  <td key={key} className={'line-items__cell line-items__cell--' + (columns.find((column) => column.key === key)?.align ?? 'left')}>
                     {text(line, key)}
                   </td>
                 ))}
@@ -127,21 +117,36 @@ export default function LineItems<Line extends object>({
   text-align: left;
 }
 
-.line-items th {
+.line-items__head {
   padding: var(--space-2);
-  border-bottom: 1px solid var(--color-border);
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-bold);
   letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
 }
 
-.line-items td {
+.line-items__cell {
   padding: var(--space-2);
-  border-bottom: 1px solid var(--color-border);
   color: var(--color-text);
+}
+
+.line-items__cell--left {
+  text-align: left;
+}
+
+.line-items__cell--center {
+  text-align: center;
+}
+
+.line-items__cell--right {
+  text-align: right;
+}
+
+.line-items--separated .line-items__cell,
+.line-items--separated .line-items__head {
+  border-bottom: 1px solid var(--color-border);
 }
 
 .line-items tfoot th,

@@ -118,6 +118,7 @@ const PART_ALIAS: Readonly<Record<string, [string, string]>> = {
   ticketColumnWidth: ['grid', 'width'],
   ticketMaxHeight: ['grid', 'maxHeight'],
   ticketCardHeight: ['row', 'minHeight'],
+  lineItemsFont: ['body', 'fontFamily'],
   headerBold: ['header', 'bold'],
   headerShadow: ['header', 'shadow'],
   rowShadow: ['row', 'shadow'],
@@ -169,7 +170,7 @@ const LOGIC = new Set([
   'ticketAccent', 'ticketLinesOnCard', 'ticketLineTaps', 'ticketSelected', 'ticketHideDone',
   'chartValuePrefix', 'chartSort', 'chartMaxItems', 'qtyIncreaseVisible', 'qtyDecreaseVisible',
   'customButton1Label', 'customButton2Label', 'cardButtonText', 'customButton1Visible',
-  'customButton2Visible', 'maskInput', 'inputRows', 'keypad', 'lineItemsFont',
+  'customButton2Visible', 'maskInput', 'inputRows', 'keypad',
   'lineItemsSeparator', 'visualStyle', 'keyboardLayout', 'keyboardReturnLabel',
   'keyboardAutoCapitalize', 'keyboardHideDeviceKeyboard', 'keyboardShowOnFocus',
   'dockItemCount', 'dockActiveItem', 'dockMagnify', 'dockShowIndicator', 'dockShowLabels',
@@ -189,10 +190,8 @@ const PROP: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   smart_card_grid: {label: 'title', emptyText: 'empty'},
   smart_id_card: {label: 'name', cardValue: 'name', cardDescription: 'role'},
   smart_image: {label: 'title', emptyText: 'empty'},
-  smart_table: {label: 'caption', emptyText: 'empty', labelAlignment: 'captionAlignment',
-    headerBold: 'headerBold', textSize: 'textSize', wrapText: 'wrap'},
-  smart_line_items: {headerBold: 'headerBold', textSize: 'textSize', lineItemsFont: 'font',
-    lineItemsSeparator: 'separator', label: 'caption'},
+  smart_table: {label: 'caption', emptyText: 'empty', labelAlignment: 'captionAlignment'},
+  smart_line_items: {lineItemsSeparator: 'separator', label: 'caption'},
   smart_ticket_board: {ticketWarnMinutes: 'warnMinutes',
     ticketLateMinutes: 'lateMinutes', ticketNewSeconds: 'newSeconds'},
   smart_chart: {chartType: 'type', chartMaxItems: 'maxItems', chartDecimals: 'decimals',
@@ -258,6 +257,10 @@ function declaration(style: string, raw: unknown): string | null {
   const variables = themeVariables();
   const variable = (value: string, names: readonly string[]): string | undefined =>
     names.find(name => variables[name]?.toLowerCase() === value.toLowerCase());
+  if (style === 'fontFamily') {
+    if (!/^[A-Za-z0-9 ,'"-_.]+$/.test(text)) return null;
+    return 'font-family: ' + text;
+  }
   if (style === 'fill' || style === 'textColor' || style === 'borderColor') {
     if (!/^(#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)|[a-z]{3,24})$/i.test(text)) return null;
     const name = variable(text, ['--color-brand', '--color-accent', '--color-surface',

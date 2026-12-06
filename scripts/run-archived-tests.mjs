@@ -40,8 +40,10 @@ try{
   // JSX in the web app's files is compiled as the app builds it (react-jsx). Without this, tsx found
   // no tsconfig at the repo root and every test that draws a component failed with "React is not defined".
   env.TSX_TSCONFIG_PATH??='apps/web/tsconfig.json';
+  // Node 24 reports in its own spec format by default; the checks here read TAP (`# pass`,
+  // `not ok N - name`), so it is asked for explicitly instead of depending on the default.
   const run=spawnSync(process.execPath,
-    ['--import','tsx','--test',...requested],{cwd:root,stdio:'inherit',env,timeout:720000});
+    ['--import','tsx','--test','--test-reporter=tap',...requested],{cwd:root,stdio:'inherit',env,timeout:720000});
   if(run.error)throw run.error;
   process.exitCode=run.status??1;
 }finally{

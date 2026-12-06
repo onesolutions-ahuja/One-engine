@@ -24,7 +24,6 @@ import {loadConnectionSnapshot} from '../../system-support/tenant-connections.js
 import {toPairs} from '../code/formulaLibrary.js';
 import {runSandboxedAction,sandboxDeadline,SANDBOX_TIMEOUT_MS,
  type SandboxDeadline} from '../../system-support/script-sandbox.js';
-import {serverSteps} from './serverSteps.js';
 
 type Actor={tenant_id:string;user_id:string};
 type Row=Record<string,unknown>;
@@ -372,7 +371,6 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
   return row;
  };
  return {
-  ...serverSteps(records,actor),
   get,
   list,
   count:(object:unknown,where:unknown={})=>total('COUNT',objectOf(object),'',where),

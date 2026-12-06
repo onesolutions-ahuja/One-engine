@@ -53,7 +53,7 @@ export type AppObject = {
  * node names its component and the name C gave it, so a component file is imported once.
  */
 export type LayoutNode =
-  | {kind: 'component'; component: PageComponentLike; name: string; children: LayoutNode[]}
+  | {kind: 'component'; component: PageComponentLike; name?: string; children: LayoutNode[]}
   | {kind: 'row' | 'column' | 'overlay'; children: LayoutNode[]; gap?: number};
 
 /** One file of the exported app. */
@@ -69,6 +69,10 @@ export type PageLogicInput = {
   names: Map<string, string>;
   /** The app's models: an object -> its interface, so its rows are typed. */
   models: ModelIndex;
+  /** The Objects' fields, so a number stays a number in the plain code. */
+  objects?: ReadonlyArray<AppObject>;
+  /** Where data.ts is from here (a layout folder sits one deeper than a page folder). */
+  dataPath?: string;
 };
 
 /** What B gives back for one page. */
@@ -79,11 +83,23 @@ export type PageLogicOutput = {
   bindings: Map<string, ComponentBindings>;
   /** The page's server steps: `<page>.server.ts` entries, no runtime copied in. */
   serverActions: Array<{key: string; code: string}>;
+  /** Anything the half could not write: reported, never dropped silently. */
+  issues?: string[];
 };
 
 /** What A and B export, as C calls it. Both halves land in the same shape. */
 export type StandaloneWiring = {
+  /**
+   * One component file per TYPE the app uses (`components/Button.tsx`); `usedTypes` holds the
+   * types as the components carry them (`smart_button`), and A decides the file's name.
+   */
   componentTemplates(usedTypes: Set<string>): GeneratedFile[];
+  /**
+   * The JSX of one component: `name` is the instance's own name (`PayButton`, the class its
+   * CSS positions), `children` the JSX C already rendered, `props` what B gave it. It is
+   * written as text, so it must be valid JSX in a page where `ctx`, `go`, `page` and `rows`
+   * are in scope, and its first tag names the component file it comes from.
+   */
   renderComponent(c: PageComponentLike, name: string, children: string, props: ComponentBindings): string;
   layoutTree(components: PageComponentLike[]): LayoutNode[];
   themeCss(tenantBrand: Record<string, string>): string;

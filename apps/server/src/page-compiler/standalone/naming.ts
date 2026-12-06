@@ -63,11 +63,15 @@ const purposeWords=(component:PageComponentLike):string[]=>{
  const props=propsOf(component);
  for(const property of TEXT_PROPERTIES){
   if(property==='navigatorName')continue;
-  const words=wordsOf(props[property]).filter(word=>!VAGUE.has(word.toLowerCase()));
+  const value=props[property];
+  // A formula is not a name: `=TABLE(Cart, …)` names the Cart, not the words of the call.
+  if(typeof value==='string'&&/^\s*=/.test(value))continue;
+  const words=wordsOf(value).filter(word=>!VAGUE.has(word.toLowerCase()));
   if(words.length)return words;
  }
  return wordsOf(props.objectApiName);
 };
+
 
 /** "pay now" -> "PayNow"; a word starting with a digit is kept inside the name. */
 const pascal=(words:readonly string[]):string=>words

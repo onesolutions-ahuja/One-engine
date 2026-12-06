@@ -21,7 +21,6 @@
  */
 import ivm from 'isolated-vm';
 import {parse} from 'acorn';
-import {AsyncLocalStorage} from 'node:async_hooks';
 
 /** How long one piece of page code may run: a loop stops instead of freezing the server. */
 export const SANDBOX_TIMEOUT_MS=5000;
@@ -83,6 +82,22 @@ function releaseSlot(){
   if(next)next();
   else sandboxRunning-=1;
  };
+}
+
+type ContextRunner=<T>(run:()=>T)=>T;
+let asyncHooks:Promise<{snapshot?:()=>ContextRunner}|null>|undefined;
+/**
+ * The async context this call was made in (AsyncLocalStorage.snapshot(), Node 22.7+). It is loaded
+ * by name: the web build type-checks this file with no Node types, and must keep passing.
+ */
+async function callerContext():Promise<ContextRunner|undefined>{
+ asyncHooks??=import('node:'+'async_hooks').then(
+  (hooks:{AsyncLocalStorage?:{snapshot?:()=>ContextRunner}})=>{
+   const store=hooks.AsyncLocalStorage;
+   return store&&typeof store.snapshot==='function'
+    ?{snapshot:store.snapshot.bind(store)}:null;
+  },()=>null);
+ return (await asyncHooks)?.snapshot?.();
 }
 
 /** One slot of the isolate limit: a tap WAITS (in order) while every slot is taken. */
@@ -470,7 +485,8 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
   // The isolate runs on its OWN thread, which has none of this action's async context: without
   // putting it back, every record call the page makes would miss the action's transaction and
   // open a second connection and a second BEGIN of its own. With it, a tap is one transaction.
-  const inActionContext=AsyncLocalStorage.snapshot();
+  const captured=await callerContext();
+  const inActionContext=<T>(run:()=>T):T=>captured?captured(run):run();
   context.global.setSync('__une_bridge',new ivm.Reference(async(method:unknown,argsJson:unknown)=>
    inActionContext(async()=>{
    try{

@@ -79,6 +79,24 @@ test -f "$RELEASE/apps/server/dist-system/system-support/job-worker-entrypoint.j
 # Fail before switching services if a migration dependency is absent or unreadable.
 runuser -u metadrive -- test -r "$RELEASE/scripts/cart/migrate-cart-session-to-cart.mjs"
 
+# isolated-vm (the page-action sandbox) needs Node 24 and a native prebuild. A release that
+# cannot load it would start and then fail every page action, so stop BEFORE anything is
+# switched: the running release stays as it is and this one is simply not activated.
+NODE_BIN="$(command -v node || true)"
+if [ -z "$NODE_BIN" ]; then
+  echo "Refusing to deploy: no node on PATH." >&2
+  exit 1
+fi
+NODE_MAJOR="$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')"
+if [ "${NODE_MAJOR:-0}" -lt 24 ]; then
+  echo "Refusing to deploy: this host has node $("$NODE_BIN" -v), and this release needs Node 24 or newer (isolated-vm 7)." >&2
+  exit 1
+fi
+if ! (cd "$RELEASE" && runuser -u metadrive -- "$NODE_BIN" -e "require('isolated-vm')") >/dev/null 2>&1; then
+  echo "Refusing to deploy: $RELEASE cannot load isolated-vm with $("$NODE_BIN" -v)." >&2
+  echo "Install it on this host first: cd $RELEASE && npm ci (prebuild for $(uname -m), or node-gyp)." >&2
+  exit 1
+fi
 # Stamp the code we are about to activate, not the latest main branch.
 # On rollback the previous systemd overrides (and their stamps) are restored.
 RELEASE_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

@@ -3,9 +3,10 @@
  * build, run inside ONE transaction with the user's own record rights.
  *
  * The code comes from the build the server made (never from the browser). It is plain
- * TypeScript with no imports, so it is loaded as it is with `new Function`, and only `db` (the
- * record API, scoped to this transaction) and `input` (the page's values, the record, the tap,
- * the session, the device) are given to it. Any failure rolls everything back.
+ * TypeScript with no imports; it is checked before it runs, then loaded in its own V8 ISOLATE
+ * (see script-sandbox.ts), where `db` (the record API, scoped to this transaction) and `input`
+ * (the page's values, the record, the tap, the session, the device) are built IN THERE from
+ * JSON text: no host object ever enters the isolate. Any failure rolls everything back.
  *
  * Steps that need the person or the device (a question, a position) come back as `needs`: the
  * transaction is rolled back, the browser answers, and the same action runs again from the start
@@ -21,6 +22,8 @@ import {withRecordReadScope} from '../../system-support/record-read-scope.js';
 import {trustedFormulaSession} from '../../system-support/formula-data-action-runtime.js';
 import {loadConnectionSnapshot} from '../../system-support/tenant-connections.js';
 import {toPairs} from '../code/formulaLibrary.js';
+import {runSandboxedAction,sandboxDeadline,SANDBOX_TIMEOUT_MS,
+ type SandboxDeadline} from '../../system-support/script-sandbox.js';
 
 type Actor={tenant_id:string;user_id:string};
 type Row=Record<string,unknown>;
@@ -43,6 +46,8 @@ export type ServerActionAnswer={ok:boolean;error?:string;
 export type ServerActionRequest={page:string;action:string;
  /** This window's id: its own live change is not read back. */
  clientId?:string;
+ /** This tap's id (made once per tap): the same id again gets the same answer, run once. */
+ requestId?:string;
  input:{values:Record<string,unknown>;recordId:string;rowObject:string;
   event:{value?:unknown;index?:unknown;label?:unknown};sessionId:string;deviceKey?:string;
   answers:Record<string,boolean>;device:Record<string,unknown>}};
@@ -78,6 +83,8 @@ export function parseServerActionRequest(body:unknown):ServerActionRequest{
   device.LOCATION={latitude:Number(position.latitude),longitude:Number(position.longitude)};
  return {page:raw.page,action:raw.action,
   ...(typeof raw.clientId==='string'&&clientPattern.test(raw.clientId)?{clientId:raw.clientId}:{}),
+  ...(typeof raw.requestId==='string'&&clientPattern.test(raw.requestId)
+   ?{requestId:raw.requestId}:{}),
   input:{values,
    recordId:typeof given.recordId==='string'&&uuid.test(given.recordId)?given.recordId:'',
    rowObject:typeof given.rowObject==='string'&&key.test(given.rowObject)?given.rowObject:'',
@@ -89,69 +96,141 @@ export function parseServerActionRequest(body:unknown):ServerActionRequest{
    answers,device}};
 }
 
-type PageActions=Record<string,(db:unknown,input:unknown)=>Promise<{effects?:unknown}>>;
-/** One page's actions per build: built once, reused for every tap of that build. */
-const compiled=new Map<string,Map<string,PageActions>>();
-const MAX_BUILDS=50;
-
-/** Load (once) the actions of one page of one build. */
-export function serverActionsOf(build:string,page:string,text:string):PageActions{
- let pages=compiled.get(build);
- if(!pages){
-  pages=new Map();
-  compiled.set(build,pages);
-  if(compiled.size>MAX_BUILDS)compiled.delete(compiled.keys().next().value!);
- }
- const hit=pages.get(page);
- if(hit)return hit;
- const loaded={exports:{} as Record<string,unknown>};
- // The build's own generated code: plain TypeScript, no imports, only db and input are given.
- // eslint-disable-next-line @typescript-eslint/no-implied-eval
- new Function('module','exports',text)(loaded,loaded.exports);
- const actions=(loaded.exports.actions&&typeof loaded.exports.actions==='object'
-  ?loaded.exports.actions:{}) as PageActions;
- pages.set(page,actions);
- return actions;
-}
+/**
+ * The permissions an action names. Its own source is read INSIDE the isolate (nothing of the
+ * server is there), and only these names are asked of RBAC.
+ */
+const permissionsOf=(source:string):string[]=>[...new Set(
+ [...source.matchAll(/permissions\.includes\(\s*["']([^"']{1,80})["']\s*\)/g)].map(match=>match[1]!))]
+ .slice(0,50);
 
 /** Run one action of one page's data actions: ONE transaction, all of it or none. */
-export async function runServerAction(deps:ServerActionDeps,actor:Actor,build:string,
+export async function runServerAction(deps:ServerActionDeps,actor:Actor,_build:string,
  modules:Readonly<Record<string,string>>,request:ServerActionRequest):Promise<ServerActionAnswer>{
  const text=modules[request.page];
  if(typeof text!=='string'||!text.trim())
   return {ok:false,error:'This page has no server actions',effects:[],changes:[]};
- let action:PageActions[string]|undefined;
- try{action=serverActionsOf(build,request.page,text)[request.action];}
- catch(error){
-  return {ok:false,error:'This build cannot run: '+(error instanceof Error?error.message:'invalid code'),
-   effects:[],changes:[]};
- }
- if(typeof action!=='function')
+ if(!request.action.includes('.'))
   return {ok:false,error:'This action is not a server action',effects:[],changes:[]};
- const run=action as (db:unknown,input:unknown)=>Promise<{effects?:unknown}>;
- const permissions=[...new Set([...String(run).matchAll(/permissions\.includes\(\s*["']([^"']{1,80})["']\s*\)/g)]
-  .map(match=>match[1]!))].slice(0,50);
+ // The same tap sent twice (a double tap, a retried request): its own answer, nothing runs twice.
+ const started=await startActionRequest(deps,actor,request);
+ if(started.state==='done')return started.answer;
+ if(started.state==='busy')
+  return {ok:false,error:'That action is already running; nothing was done twice',effects:[],
+   changes:[]};
  const changes:ServerActionChange[]=[];
+ // The whole action has a time limit: a step that reads or writes records checks it, so a loop
+ // stops instead of holding the transaction open.
+ const deadline=sandboxDeadline();
+ // What the action may call: every record call it makes is one of the user's own, and it
+ // throws when it is out of time.
+ const api=serverDb(deps.records,actor,changes,deadline);
+ let answer:ServerActionAnswer;
  try{
   const effects=(await deps.db.transaction(()=>withRecordReadScope(async()=>{
    // This window's own save: its live event can be told apart (the page does not read it back).
    if(request.clientId)
     await deps.db.query('SELECT set_config($1,$2,true)',['une.client_id',request.clientId]);
-   const input=await actionInput(deps,actor,request,permissions);
-   const answer=await run(serverDb(deps.records,actor,changes),input);
-   return cleanEffects(answer?.effects);
+   // The action runs in ITS OWN V8 isolate: no host value goes in (db and input are made in
+   // there from JSON text), and a loop inside it is stopped at the time limit, after an await
+   // too. Its record calls come back here, one at a time, as JSON.
+   const ran=await runSandboxedAction({code:text,action:request.action,filename:'page.server.js',
+    timeoutMs:SANDBOX_TIMEOUT_MS,
+    prepare:source=>actionInput(deps,actor,request,permissionsOf(source)),
+    call:async(method,args)=>{
+     // Only the record calls this API OWNS: a name it inherits (toString, constructor, …) is
+     // not a call the page may make, whatever it is called with.
+     const fn=Object.getOwnPropertyDescriptor(api as object,method)?.value as
+      ((...params:unknown[])=>unknown)|undefined;
+     if(typeof fn!=='function')throw Error('Unknown record call: '+method);
+     return await fn(...args);
+    }});
+   deadline.check();
+   return cleanEffects(ran?.effects);
   }))) as ServerActionEffect[];
-  return {ok:true,effects,changes};
+  answer={ok:true,effects,changes};
  }catch(error){
   // The transaction rolled back: nothing was saved, so nothing is reported as changed.
   const needs=(error as {needs?:unknown}).needs;
   if(needs&&typeof needs==='object'){
    const step=needs as {kind?:unknown;message?:unknown};
-   return {ok:false,needs:{kind:String(step.kind??'').slice(0,40),
+   answer={ok:false,needs:{kind:String(step.kind??'').slice(0,40),
     message:typeof step.message==='string'?step.message.slice(0,500):''},effects:[],changes:[]};
+  }else{
+   answer={ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
+    effects:[],changes:[]};
   }
-  return {ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
-   effects:[],changes:[]};
+ }
+ await rememberActionRequest(deps,actor,request,answer);
+ return answer;
+}
+
+/** How long a tap's id is kept: a repeat after this is a new tap. */
+const REQUEST_TTL="interval '10 minutes'";
+
+type Started={state:'run'}|{state:'done';answer:ServerActionAnswer}|{state:'busy'};
+
+/**
+ * Claim a tap's request id before running it. The row is written outside the action's
+ * transaction, so another window's copy of the same tap sees it and waits for the answer
+ * instead of saving twice. The key is tenant + USER + tap id: two people never share one
+ * answer. A row whose answer never came is treated as free after 10 minutes.
+ */
+async function startActionRequest(deps:ServerActionDeps,actor:Actor,
+ request:ServerActionRequest):Promise<Started>{
+ if(!request.requestId)return {state:'run'};
+ const tenantId=actor.tenant_id,userId=actor.user_id;
+ try{
+  const found=await deps.db.query<{answer:ServerActionAnswer|null}>(
+   'SELECT answer FROM md_action_request WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',
+   [tenantId,userId,request.requestId]);
+  const kept=found.rows[0];
+  if(kept){
+   if(kept.answer)return {state:'done',answer:kept.answer};
+   // Another copy of this tap is running: its answer is this tap's answer too.
+   for(let wait=0;wait<40;wait++){
+    await new Promise(resolve=>setTimeout(resolve,250));
+    const again=await deps.db.query<{answer:ServerActionAnswer|null}>(
+     'SELECT answer FROM md_action_request WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',
+     [tenantId,userId,request.requestId]);
+    const answer=again.rows[0]?.answer;
+    if(answer)return {state:'done',answer};
+   }
+   return {state:'busy'};
+  }
+  const claimed=await deps.db.query<{request_id:string}>(
+   'INSERT INTO md_action_request(tenant_id,user_id,request_id,page,action) '
+   +'VALUES($1,$2,$3,$4,$5) '
+   +'ON CONFLICT (tenant_id,user_id,request_id) DO NOTHING RETURNING request_id',
+   [tenantId,userId,request.requestId,request.page,request.action]);
+  if(!claimed.rows.length)return {state:'busy'};
+  await deps.db.query('DELETE FROM md_action_request WHERE tenant_id=$1 AND started_at < now() - '
+   +REQUEST_TTL,[tenantId]);
+  return {state:'run'};
+ }catch(error){
+  // A deployment without the guard's table still runs its actions (it only loses the guard).
+  console.error('action request id not kept: '+(error instanceof Error?error.message:String(error)));
+  return {state:'run'};
+ }
+}
+
+/** Keep the answer for the tap's id. A step that asks the person is not kept: it runs again. */
+async function rememberActionRequest(deps:ServerActionDeps,actor:Actor,
+ request:ServerActionRequest,answer:ServerActionAnswer):Promise<void>{
+ if(!request.requestId)return;
+ const tenantId=actor.tenant_id,userId=actor.user_id;
+ try{
+  if(answer.needs||!answer.ok){
+   // Nothing was saved (the action rolled back): the same tap may try again at once.
+   await deps.db.query('DELETE FROM md_action_request '
+    +'WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',[tenantId,userId,request.requestId]);
+   return;
+  }
+  await deps.db.query('UPDATE md_action_request SET answer=$4::jsonb '
+   +'WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',
+   [tenantId,userId,request.requestId,JSON.stringify(answer)]);
+ }catch(error){
+  console.error('action answer not kept: '+(error instanceof Error?error.message:String(error)));
  }
 }
 
@@ -241,15 +320,18 @@ const objectOf=(object:unknown):string=>{
 };
 
 /** The record API a server action is given: every call is one of the user's own record calls. */
-function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[]){
+function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
+ deadline?:SandboxDeadline){
  const filtersOf=(where:unknown):RecordFilter[]=>criteriaFilters(pairsOf(where));
  const read=async(object:string,where:unknown,limit:number):Promise<Row[]>=>{
+  deadline?.check();
   const page=(await records.list(actor.tenant_id,actor.user_id,object,limit,0,
    {filters:filtersOf(where)})) as {records:Row[]};
   return page.records;
  };
  const list=(object:unknown,where:unknown={})=>read(objectOf(object),where,RECORD_SET_LIMIT);
  const get=async(object:unknown,where:unknown={}):Promise<Row>=>{
+  deadline?.check();
   const name=objectOf(object);
   const pairs=pairsOf(where);
   if(pairs.length===1&&pairs[0]![0]==='Id'){
@@ -261,6 +343,7 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[])
   return (await read(name,where,1))[0]??{};
  };
  const total=async(kind:'COUNT'|'SUM'|'AVG'|'MIN'|'MAX',object:string,field:string,where:unknown)=>{
+  deadline?.check();
   const filters=filtersOf(where);
   const engine=records as unknown as {aggregate?:(t:string,u:string,o:string,options:unknown)=>
    Promise<{values:unknown[]}>};
@@ -296,17 +379,20 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[])
   min:(object:unknown,field:unknown,where:unknown={})=>total('MIN',objectOf(object),fieldOf(field),where),
   max:(object:unknown,field:unknown,where:unknown={})=>total('MAX',objectOf(object),fieldOf(field),where),
   async create(object:unknown,values:unknown):Promise<Row>{
+   deadline?.check();
    const name=objectOf(object);
    const id=String(await records.create(actor.tenant_id,actor.user_id,name,valuesOf(values)));
    return saved(name,id,'create');
   },
   async update(object:unknown,id:unknown,values:unknown):Promise<Row>{
+   deadline?.check();
    const name=objectOf(object);
    if(typeof id!=='string'||!uuid.test(id))throw Error('UPDATERECORD needs a record Id');
    await records.update(actor.tenant_id,actor.user_id,name,id,valuesOf(values));
    return saved(name,id,'update');
   },
   async remove(object:unknown,id:unknown):Promise<void>{
+   deadline?.check();
    const name=objectOf(object);
    if(typeof id!=='string'||!uuid.test(id))throw Error('DELETERECORD needs a record Id');
    await records.remove(actor.tenant_id,actor.user_id,name,id);

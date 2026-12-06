@@ -10,9 +10,18 @@ import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import type {RecordEngine} from '../src/system-files/record-engine.js';
 import {generateStandaloneApp} from '../src/page-compiler/standalone/standaloneApp.js';
-import {parseServerActionRequest,runServerAction,serverActionsOf}
+import {parseServerActionRequest,runServerAction}
  from '../src/page-compiler/standalone/serverActionRuntime.js';
+import {restorePageCodeVersion} from '../src/page-compiler/source/editedPageCode.js';
 import {serverModuleJs} from '../src/page-compiler/standalone/serverActions.js';
+import {checkScriptCode,runSandboxedAction,sandboxStats}
+ from '../src/system-support/script-sandbox.js';
+import {checkServerPageFiles} from '../src/page-compiler/source/serverPageCodeFromFiles.js';
+import {saveEditedPageCode} from '../src/page-compiler/source/editedPageCode.js';
+import {FORMULA_DICTIONARY} from '../src/page-compiler/code/formulaDictionary.js';
+import {compileActionFormula} from '../src/page-compiler/code/generateCode.js';
+import {compileActionFormula as compilePlainActionFormula}
+ from '../src/page-compiler/standalone/plainFormulas.js';
 
 type Row=Record<string,unknown>;
 const CART=randomUUID();
@@ -59,6 +68,10 @@ test('a data action is ONE browser call, and the browser keeps no write queue fo
  // The page's rows are ONE request on open, and the totals ride in that same request.
  assert.match(logic,/await loadRows\(wanted, totals\)/);
  assert.match(logic,/onScroll/);
+ // A double tap of the SAME row is dropped, and a tap on ANOTHER product never is: the tap the
+ // browser ignores is keyed by the page, the action, the row's Id AND the item's index.
+ assert.match(fileOf(app.files,'data.ts'),
+  /const key = pageApi \+ '\.' \+ action \+ '\|' \+ \(ctx\.event\?\.recordId \?\? ''\) \+ '\|' \+ \(ctx\.event\?\.index \?\? ''\);/);
 });
 
 test('the page has a server module with one action: plain TypeScript, no imports',()=>{
@@ -77,21 +90,275 @@ test('the page has a server module with one action: plain TypeScript, no imports
 
 test('the server runs read + loop + writes in one go, and answers its effects in order',async()=>{
  const app=appOf(pay);
- const actions=serverActionsOf('build-test','shop',
-  await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts')));
+ const code=await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts'));
  const calls:string[]=[];
- const db={
+ // The record API lives on the HOST only: the isolate calls it by name, with JSON.
+ const api:Record<string,(...args:unknown[])=>Promise<unknown>>={
   get:async()=>{calls.push('get');return {Id:CART,Status:'Open'};},
   list:async()=>{calls.push('list');return [{Id:LINE1,Quantity:2},{Id:randomUUID(),Quantity:3}];},
-  create:async(_object:string,values:Row)=>{calls.push('create:'+String(values.Qty));return {Id:randomUUID(),...values};},
-  update:async(_object:string,id:unknown,values:Row)=>{calls.push('update');return {Id:id,...values};},
+  create:async(_object:unknown,values:unknown)=>{calls.push('create:'+String((values as Row).Qty));
+   return {Id:randomUUID(),...(values as Row)};},
+  update:async(_object:unknown,id:unknown,values:unknown)=>{calls.push('update');
+   return {Id:id,...(values as Row)};},
   remove:async()=>{calls.push('remove');},
   count:async()=>0,sum:async()=>0,average:async()=>0,min:async()=>0,max:async()=>0,
   updateWhere:async()=>0,removeWhere:async()=>0,
  };
- const answer=await actions['payButton.click']!(db,{values:{}});
+ const ran=await runSandboxedAction({code,action:'payButton.click',input:{values:{}},
+  call:async(method,args)=>await api[method]!(...args)});
  assert.deepEqual(calls,['get','list','create:2','create:3','update']);
- assert.deepEqual(answer.effects,[{go:'/pages/smart_till_confirm'}]);
+ // The steps crossed out of the isolate as JSON: the same steps, in the same order.
+ assert.deepEqual(ran.effects,[{go:'/pages/smart_till_confirm'}]);
+});
+
+/** One module, one action named "x.tap", whose body is whatever the test is proving. */
+const moduleWith=(body:string)=>'__une_exports = (function () {\n'
+ +' const actions = {"x.tap": async (db, input) => { '+body+' }};\n'
+ +' return {actions: actions, pageApi: "x"};\n})();\n';
+
+/** Run one of those bodies with the check OFF: the isolate on its own has to hold. */
+const runBare=(body:string,call?:Parameters<typeof runSandboxedAction>[0]['call'],timeoutMs=5000)=>{
+ const answer:unknown={value:undefined};
+ return runSandboxedAction({code:moduleWith(body),action:'x.tap',input:{},check:false,timeoutMs,
+  call:call??(async()=>({Id:randomUUID(),Status:'Open'}))}).then(
+  result=>({...answer,effects:result.effects}),
+  (error:unknown)=>{throw error;});
+};
+/** The message the attack got: the answer's first dialog, or the error it threw. */
+const messageOf=async(body:string,call?:Parameters<typeof runSandboxedAction>[0]['call']) => {
+ try{
+  const ran=await runBare(body,call);
+  const first=(ran.effects[0] as {dialog?:{message?:unknown}}|undefined)?.dialog?.message;
+  return String(first??'');
+ }catch(error){return 'threw: '+(error instanceof Error?error.message:String(error));}
+};
+
+test('the attack on the sandbox: the host is not reachable, not even with the check off',async()=>{
+ // The reported escape, exactly: a key built out of pieces, the descriptor of a prototype, a
+ // Function made from it, and `process` asked for. `db` is made INSIDE the isolate now, so
+ // there is no host function to take apart.
+ assert.match(await messageOf('var k="con"+"structor";'
+  +'var d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(db.find),k);'
+  +'var p=d.value("return process")();'
+  +'return {effects:[{dialog:{message:String(typeof p)}}]};'),/threw: |undefined/);
+ // A Function made inside the isolate is the ISOLATE's Function: no process in there.
+ assert.equal(await messageOf('var F=Object.getPrototypeOf(db.get).constructor.constructor;'
+  +'return {effects:[{dialog:{message:F("return typeof process")()}}]};'),'undefined');
+ // Through input (the values a page sent): a plain copy, its constructor is the isolate's.
+ assert.equal(await messageOf('var F=input.constructor.constructor;'
+  +'return {effects:[{dialog:{message:F("return typeof process")()}}]};'),'undefined');
+ // Through a returned row.
+ assert.equal(await messageOf('var row=await db.get("Cart",{});'
+  +'var F=row.Id.constructor.constructor;'
+  +'return {effects:[{dialog:{message:F("return typeof process")()}}]};'),'undefined');
+ // Through a caught error: the host's error crosses as a message, and the Error the code catches
+ // is the ISOLATE's own Error (its constructor is the isolate's Function).
+ assert.equal(await messageOf('try { await db.get("Cart",{}); } catch (e) {'
+  +'var F=e.constructor.constructor;'
+  +'return {effects:[{dialog:{message:String(e.message)+" | "+F("return typeof process")()}}]};}',
+  async()=>{throw new Error('the host refused the read');}),
+  'the host refused the read | undefined');
+ // Through the names of what it was given: the record calls, and NOTHING inherited.
+ const names=await messageOf('var names=Object.getOwnPropertyNames(db).join(",");'
+  +'var F=db.get.constructor.constructor;'
+  +'return {effects:[{dialog:{message:names+" | "+F("return typeof process")()}}]};');
+ assert.match(names,/^get,list,count,sum,average,min,max,create,update,remove,updateWhere,removeWhere/);
+ assert.match(names,/\| undefined$/);
+ assert.doesNotMatch(names,/toString|constructor|hasOwnProperty|__proto__/);
+ // The effects come back as JSON: a value that is not JSON cannot leave.
+ const ran=await runBare('var row=await db.get("Cart",{}); return {effects:[{dialog:{message:row.Status}}]};');
+ assert.deepEqual(ran.effects,[{dialog:{message:'Open'}}]);
+});
+
+test('the check still refuses the words that reach the server, before any isolate is made',async()=>{
+ for(const code of ['const p = process.env.DB_PASSWORD;',
+  'const p = globalThis.process.env.DB_PASSWORD;',
+  'const p = require("node:fs");',
+  'const f = Function("return process")();',
+  'const p = (function(){}).constructor("return process")();',
+  'const p = x["constructor"];',
+  'const k = "con" + "structor"; const p = x[k];',
+  'const p = Object.getPrototypeOf(x).constructor;',
+  'const p = this.constructor;'])
+  assert.throws(()=>checkScriptCode(code),/cannot run on the server/,code);
+ // A key built out of pieces, and a computed read with it, are refused where they start.
+ await assert.rejects(runSandboxedAction({code:moduleWith('var k="con"+"structor";'
+  +'var p=x[k]; return {effects:[]};'),action:'x.tap',input:{},call:async()=>null}),
+  /cannot run on the server/);
+ // `Object.getOwnPropertyDescriptor(x, builtKey)` is NOT something the check refuses: the code
+ // the converter writes needs that exact call on a row (to read a field without
+ // `hasOwnProperty`). It is harmless because no host object is inside the isolate: with the
+ // check ON, the reported attack just fails (`db` has no `find`), it never reaches `process`.
+ await assert.rejects(runSandboxedAction({code:moduleWith('var k="con"+"structor";'
+  +'var d=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(db.find),k);'
+  +'var p=d.value("return process")(); return {effects:[{dialog:{message:String(typeof p)}}]};'),
+  action:'x.tap',input:{},call:async()=>null}),/Cannot convert undefined or null to object/);
+ // The code the converter writes still passes the check (it is plain, checked names only).
+ const app=appOf(pay);
+ const js=await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts'));
+ assert.doesNotThrow(()=>checkScriptCode(js,'converted code'));
+});
+
+test('an endless loop AFTER an await is stopped, and the server keeps answering',async()=>{
+ let ticks=0;
+ const timer=setInterval(()=>{ticks+=1;},20);
+ const started=Date.now();
+ try{
+  await assert.rejects(runSandboxedAction({code:moduleWith('await db.get("Cart",{}); while (true) {}'),
+   action:'x.tap',input:{},timeoutMs:400,call:async()=>({Id:randomUUID()})}),
+   /took too long and was stopped|timed out/i);
+ }finally{clearInterval(timer);}
+ const took=Date.now()-started;
+ assert.ok(took<5000,'the loop was stopped in '+took+' ms');
+ // The host was never blocked: its timers kept firing while the isolate spun.
+ assert.ok(ticks>=5,'the server answered '+ticks+' times during the loop');
+});
+
+/**
+ * md_action_request, in memory: one row per (tenant, user, tap id), with the answer that tap
+ * got. The key is read from the SQL the runtime writes, so a key without the user shows up here.
+ */
+function fakeRequestStore(){
+ const rows=new Map<string,{answer:unknown}>();
+ /** tenant + USER + tap id: the same tap id for two people is two rows, never one. */
+ const keyOf=(params:readonly unknown[])=>String(params[0])+'|'+String(params[1])+'|'+String(params[2]);
+ return {query:async(sql:string,params:readonly unknown[]=[])=>{
+  if(/^SELECT answer FROM md_action_request/.test(sql)){
+   if(!/user_id=\$2/.test(sql))throw Error('the answer is read without the user: '+sql);
+   const row=rows.get(keyOf(params));
+   return {rows:row?[{answer:row.answer}]:[] as Array<{answer:unknown}>};
+  }
+  if(/^INSERT INTO md_action_request/.test(sql)){
+   if(!/user_id/.test(sql))throw Error('the tap is claimed without the user: '+sql);
+   const key=keyOf(params);
+   if(rows.has(key))return {rows:[]};
+   rows.set(key,{answer:null});
+   return {rows:[{request_id:String(params[2])}]};
+  }
+  if(/^UPDATE md_action_request/.test(sql)){
+   rows.set(keyOf(params),{answer:JSON.parse(String(params[3]))});
+   return {rows:[]};
+  }
+  if(/^DELETE FROM md_action_request/.test(sql)){
+   if(params.length===3)rows.delete(keyOf(params));
+   return {rows:[]};
+  }
+  if(/set_config/.test(sql))return {rows:[]};
+  throw Error('unexpected SQL in this test: '+sql);
+ }};
+}
+
+/**
+ * The reported privilege escalation, through the route's own code path: write page code files,
+ * get the server to run them, and read its `process`. Saving now BUNDLES and CHECKS the files
+ * and never runs them, and only a platform operator may save them at all.
+ */
+test('page code files: checked at save, never run, and only a platform operator may save them',async()=>{
+ const attack=[
+  'var k = "con" + "structor";',
+  'var H = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(une_formula_library.F.ROUND), k).value;',
+  'var pid = H("return process.pid")();',
+  '(globalThis as any).__une_save_ran = pid;',
+  'export const actions = { "pay.click": { data: true, reads: [], writes: [], ui: [],',
+  '  run: async ($: any) => {} } };',
+ ].join('\n');
+ const files={'shop.actions.ts':attack,'shop.data.ts':'export const recordSets: unknown[] = [];',
+  'manifest.json':'{}'};
+ const before=(globalThis as Record<string,unknown>).__une_save_ran;
+ // Nothing is run: the file is bundled, and the check refuses it where it starts.
+ await assert.rejects(checkServerPageFiles(files,'shop'),/cannot run on the server/);
+ assert.equal((globalThis as Record<string,unknown>).__une_save_ran,before,
+  'the code was NOT run at save (it would have set a global)');
+ // A tenant admin's save (no operator) is refused before a single row is read.
+ let queried=0;
+ const db={query:async()=>{queried+=1;return {rows:[]};}};
+ const refused=await saveEditedPageCode(db as never,{} as never,{tenantId:'tenant',pageApi:'shop',
+  variant:'Desktop',actor:'user',baseVersion:1,files});
+ assert.deepEqual(refused,{ok:false,error:'Page code files are a platform operator action'});
+ assert.equal(queried,0,'a non-operator\'s save touches nothing');
+ // Restoring an old version is the same action, and is refused the same way.
+ const restored=await restorePageCodeVersion(db as never,{} as never,{tenantId:'tenant',pageApi:'shop',
+  variant:'Desktop',actor:'user',version:3});
+ assert.deepEqual(restored,{ok:false,error:'Page code files are a platform operator action'});
+ assert.equal(queried,0,'a non-operator\'s restore touches nothing');
+});
+
+test('100 taps at once: every one succeeds, and the isolate limit queues them',async()=>{
+ const code=await serverModuleJs(fileOf(appOf(pay).files,'pages/shop/page.server.ts'));
+ const api:Record<string,(...args:unknown[])=>Promise<unknown>>={
+  get:async()=>({Id:CART,Status:'Open'}),
+  list:async()=>[{Id:LINE1,Quantity:2},{Id:randomUUID(),Quantity:3}],
+  create:async(_object:unknown,values:unknown)=>({Id:randomUUID(),...(values as Row)}),
+  update:async(_object:unknown,id:unknown,values:unknown)=>({Id:id,...(values as Row)}),
+  remove:async()=>undefined,
+  count:async()=>0,sum:async()=>0,average:async()=>0,min:async()=>0,max:async()=>0,
+  updateWhere:async()=>0,removeWhere:async()=>0,
+ };
+ const call=async(method:string,args:unknown[])=>await api[method]!(...args);
+ const rss:number[]=[];
+ const timer=setInterval(()=>{rss.push(process.memoryUsage().rss);},20);
+ const times:number[]=[];
+ const tap=async()=>{
+  const from=Date.now();
+  try{return await runSandboxedAction({code,action:'payButton.click',input:{values:{}},call});}
+  finally{times.push(Date.now()-from);}
+ };
+ let answers:Array<{effects:unknown[]}>;
+ const started=Date.now();
+ try{
+  answers=await Promise.all(Array.from({length:100},tap));
+ }finally{
+  clearInterval(timer);
+ }
+ const took=Date.now()-started;
+ assert.equal(answers.length,100,'all 100 taps answered');
+ // Every tap ran to the end: the page navigates to the confirm step, as one tap does.
+ assert.ok(answers.every(answer=>Array.isArray(answer.effects)
+  &&(answer.effects[0] as {go?:string}).go==='/pages/smart_till_confirm'),'every tap ran');
+ const stats=sandboxStats();
+ assert.ok(stats.limit>=8,'the limit is at least 8: '+stats.limit);
+ assert.equal(stats.running,0,'every slot was released');
+ assert.equal(stats.waiting,0,'nobody is left queued');
+ // Reported for the review: the peak memory while 100 taps ran, and the total time.
+ const sorted=[...times].sort((one,two)=>one-two);
+ console.log('100 taps in '+took+' ms; slowest tap '+sorted[99]+' ms; median '+sorted[50]
+  +' ms; peak rss '+Math.round(Math.max(...rss)/1024/1024)+' MB; isolate limit '+stats.limit);
+});
+
+test('CASHMOVE is gone: saving one says what to use instead',async()=>{
+ // It was a ledger insert hidden in the engine; an app writes that row with CREATERECORD.
+ assert.equal(FORMULA_DICTIONARY.CASHMOVE,undefined);
+ // The formula compiler (page save / publish) refuses it with the reason, in both halves of
+ // the converter: the page code and the standalone app.
+ for(const compile of [
+  ()=>compileActionFormula('=CASHMOVE("IN", 5, "Float", @recordId)','CashLedger'),
+  ()=>compilePlainActionFormula('=CASHMOVE("IN", 5, "Float", @recordId)','CashLedger')])
+  assert.throws(compile,/CASHMOVE was removed: use CREATERECORD/);
+ // A page that still uses it is reported, not silently converted.
+ const app=appOf('=CASHMOVE("IN", 5, "Float", @recordId)');
+ assert.match(app.issues.join('\n'),/CASHMOVE was removed: use CREATERECORD/);
+});
+
+test('a double tap runs once: the same tap id gets the same answer',async()=>{
+ const store:Record<string,Row[]>={Cart:[{Id:CART,Status:'Open'}],
+  CartLine:[{Id:LINE1,Cart:CART,Quantity:2}],InvoiceLine:[]};
+ const records=fakeRecords(store);
+ const ids=fakeRequestStore();
+ let began=0;
+ const deps={records:records as unknown as RecordEngine,db:{async transaction<T>(run:()=>Promise<T>){
+  began++;return run();},query:ids.query} as never};
+ const actor={tenant_id:'tenant',user_id:'user'};
+ const modules={'shop':await serverModuleJs(fileOf(appOf(pay).files,'pages/shop/page.server.ts'))};
+ const tap=parseServerActionRequest({page:'shop',action:'payButton.click',requestId:'tap-12345678',
+  input:{values:{},recordId:CART,rowObject:'Cart'}});
+ assert.equal(tap.requestId,'tap-12345678');
+ const first=await runServerAction(deps,actor,'shop:tap',modules,tap);
+ assert.equal(first.ok,true,first.error);
+ // The tap is sent a second time (a double tap, a retry): same answer, nothing ran again.
+ const second=await runServerAction(deps,actor,'shop:tap',modules,tap);
+ assert.deepEqual(second,first);
+ assert.equal(began,1);
+ assert.equal(store.InvoiceLine.length,1);
 });
 
 /** An in-memory record engine: the same calls the runtime makes, with no database. */

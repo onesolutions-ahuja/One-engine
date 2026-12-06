@@ -25,8 +25,8 @@ import {trustedFormulaSession,type TrustedFormulaSession} from './formula-data-a
 import {permissionNames} from './tenant-formula-values.js';
 import {loadConnectionSnapshot} from './tenant-connections.js';
 import {withRecordReadScope} from './record-read-scope.js';
+import {sandboxedFunction} from './legacy-vm-sandbox.js';
 import {randomUUID} from 'node:crypto';
-import {recordCashMovement} from './cash-movement-service.js';
 import {ScheduledActionService} from './scheduled-action-service.js';
 import {sendActionCommunication,type CommunicationChannel} from './action-formula-communication-service.js';
 import {FlowRecordQuery} from '../system-files/flow-record-query.js';
@@ -631,17 +631,6 @@ class ServerScope{
    const made=await guests.link(this.actor,{appId:app,recordId,origin:this.request.serverOrigin});
    return {Url:made.url,Path:made.path,Id:made.id};
   }
-  if(name==='CASHMOVE'){
-   const {db}=this.services;
-   if(!db)throw Error('CASHMOVE is unavailable');
-   const [direction,amount,reason,session]=args;
-   const result=await recordCashMovement({db,records:this.records as RecordEngine},this.actor.tenant_id,this.actor.user_id,
-    {direction,amount,reason,session,reference:'cash-'+randomUUID()});
-   // Reported like CREATERECORD so the till's cash list and totals refresh.
-   if(result.ledgerId)await this.saved('CashLedger',result.ledgerId,'create');
-   this.written.add('CashLedger');this.forget('CashLedger');
-   return result;
-  }
   if(name==='CALLOUT'){
    const {db,rbac,namedCredentials}=this.services;
    if(!db||!rbac||!namedCredentials)throw Error('CALLOUT is unavailable');
@@ -1051,9 +1040,10 @@ export async function runPageCodeContinuation(deps:Deps&{flow?:(actor:Actor,name
  scope:{rowObject?:unknown;recordId?:unknown;timeZone?:unknown;state?:unknown}}):Promise<PageCodeResult>{
  const rowObject=typeof job.scope.rowObject==='string'&&key.test(job.scope.rowObject)?job.scope.rowObject:'';
  const code=compileActionNode(parseFormula(job.formula),rowObject,'',null,{carried:Object.keys(job.variables)});
- // Built here from the saved formula by the converter (names checked, literals JSON-encoded).
- // eslint-disable-next-line @typescript-eslint/no-implied-eval
- const run=new Function('F','O','return '+code.js)(F,O) as (scope:unknown)=>Promise<void>;
+ // Built here from the saved formula by the converter, checked and run in the sandbox: only the
+ // formula library is there, and the call has a time limit.
+ const run=sandboxedFunction(code.js,{F,O},'scheduled page action') as
+  (scope:unknown)=>Promise<void>;
  const server:ServerPageCode={actions:{resume:{data:true,reads:code.reads,writes:code.writes,ui:code.ui,run}},recordSets:[]};
  const request=parsePageCodeRequest({sessionId:job.sessionId,state:job.scope.state,
   event:{recordId:job.scope.recordId},rowObject,timeZone:job.scope.timeZone});

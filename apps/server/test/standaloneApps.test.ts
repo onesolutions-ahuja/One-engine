@@ -22,7 +22,8 @@ import {compileDisplayFormula as convertDisplay}
  from '../src/page-compiler/standalone/plainFormulas.js';
 import {helperSource} from '../src/page-compiler/standalone/helpers.js';
 import {assertCleanOutput} from '../src/page-compiler/standalone/appFiles.js';
-import {generateStandaloneAppAsync} from '../src/page-compiler/standalone/standaloneApp.js';
+import {generateStandaloneAppAsync,loadStandaloneWiring}
+ from '../src/page-compiler/standalone/standaloneApp.js';
 
 const ROOT=join(import.meta.dirname,'..','..','..');
 const FIXTURES=join(import.meta.dirname,'fixtures','apps');
@@ -158,9 +159,13 @@ for(const name of APPS){
    objects:app.objects,pages:app.pages as never,
    tenantBrand:{Primary:'#123456',Ink:'#101828'}});
   assert.deepEqual(converted.issues,[],name+' reported: '+converted.issues.join(' | '));
-  assert.ok(converted.files.some(file=>file.path==='theme.css'),'the brand is a theme');
-  assert.ok(converted.files.some(file=>file.path.startsWith('components/')),
-   'one component file per type used');
+  // With both halves in this tree the app ships A's components and its brand; on a branch
+  // that has only this one, the page files are written by pageFiles.ts alone.
+  if(await loadStandaloneWiring()){
+   assert.ok(converted.files.some(file=>file.path==='theme.css'),'the brand is a theme');
+   assert.ok(converted.files.some(file=>file.path.startsWith('components/')),
+    'one component file per type used');
+  }
   assertCleanOutput(converted.files);
   const dir=mkdtempSync(join(ROOT,'.tmp-app-'));
   try{

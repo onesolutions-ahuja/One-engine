@@ -27,7 +27,8 @@
  */
 import ivm from 'isolated-vm';
 import {buildSync} from 'esbuild';
-import {checkScriptCode,SANDBOX_MEMORY_MB,SANDBOX_TIMEOUT_MS} from './script-sandbox.js';
+import {checkScriptCode,takeSandboxSlotNow,withSandboxSlot,SANDBOX_MEMORY_MB,
+ SANDBOX_TIMEOUT_MS} from './script-sandbox.js';
 
 /** Steps one action may take: each one is a pass of the code. */
 const MAX_PASSES=400;
@@ -324,6 +325,8 @@ const stopped=/(script execution timed out|abandoned|has been disposed)/i;
 /** A fresh isolate for code that answers NOW (a record set's criteria): disposed on return. */
 export function runLegacyValue(options:LegacyRunOptions):unknown{
  const timeout=options.timeoutMs??SANDBOX_TIMEOUT_MS;
+ // Same concurrency cap as a page action: a free slot, or none (this answer cannot wait).
+ const release=takeSandboxSlotNow();
  const {isolate,context}=openIsolate(options);
  try{
   arm(context,[]);
@@ -337,14 +340,21 @@ export function runLegacyValue(options:LegacyRunOptions):unknown{
   throw error;
  }finally{
   try{isolate.dispose();}catch{/* a timeout already stopped it */}
+  release?.();
  }
 }
 
 /**
  * Run one function of the page code with `$` inside the isolate: every step it takes is run by
- * the host, in the caller's transaction, and the code runs again with the answer.
+ * the host, in the caller's transaction, and the code runs again with the answer. It takes one
+ * sandbox slot for the whole run, exactly like a tap (script-sandbox.ts withSandboxSlot), so
+ * scheduled page code cannot open more isolates than the server allows.
  */
-export async function runLegacyAction(options:LegacyRunOptions):Promise<unknown>{
+export function runLegacyAction(options:LegacyRunOptions):Promise<unknown>{
+ return withSandboxSlot(()=>runLegacyActionInSlot(options));
+}
+
+async function runLegacyActionInSlot(options:LegacyRunOptions):Promise<unknown>{
  const timeout=options.timeoutMs??SANDBOX_TIMEOUT_MS;
  const ends=Date.now()+timeout*4;
  const {isolate,context}=openIsolate(options);
@@ -430,6 +440,7 @@ type ModuleShape={entries:ModuleEntry[];
 
 /** Run the module once and read what it exports (no host value is in there). */
 function describeModule(code:string,filename:string):ModuleShape{
+ const release=takeSandboxSlotNow();
  const loaded=openIsolate({entry:'null',host:{read:(method)=>{
   throw new Error('The page module reads nothing when it loads ('+method+')');
  },step:async()=>{throw new Error('The page module runs no step when it loads')}}});
@@ -443,5 +454,6 @@ function describeModule(code:string,filename:string):ModuleShape{
    recordSets:Array.isArray(shape.recordSets)?shape.recordSets:[]};
  }finally{
   try{isolate.dispose();}catch{/* nothing to free */}
+  release?.();
  }
 }

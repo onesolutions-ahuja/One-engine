@@ -148,9 +148,12 @@ try{
   await run('pay','payButton.click',{CartId:cart},{value:''});
 
 if(process.env.TAP_ORDER)for(const kind of ['add','pay']){
+ const slowest=runs[kind].reduce((a,b)=>b.ms>a.ms?b:a);
  console.info('');
- console.info(kind+' statements, in order (tap 2):');
- for(const [sql,ms] of runs[kind][1].statements)
+ const sum=slowest.statements.reduce((total,[,ms])=>total+ms,0);
+ console.info(kind+' statements, in order (slowest tap, '+slowest.ms.toFixed(1)+' ms; '
+  +slowest.statements.length+' statements = '+sum.toFixed(1)+' ms; '+slowest.steps.length+' record calls):');
+ for(const [sql,ms] of [...slowest.statements].sort((a,b)=>b[1]-a[1]))
   console.info('  '+ms.toFixed(1).padStart(6)+' ms  '+sql);
 }
  const report=(kind)=>{

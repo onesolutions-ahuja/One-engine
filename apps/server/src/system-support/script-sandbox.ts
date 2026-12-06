@@ -21,6 +21,7 @@
  */
 import ivm from 'isolated-vm';
 import {parse} from 'acorn';
+import {AsyncLocalStorage} from 'node:async_hooks';
 
 /** How long one piece of page code may run: a loop stops instead of freezing the server. */
 export const SANDBOX_TIMEOUT_MS=5000;
@@ -111,6 +112,18 @@ export function sandboxStats(){
 export async function withSandboxSlot<T>(run:()=>Promise<T>):Promise<T>{
  const release=await isolateSlot();
  try{return await run();}finally{release();}
+}
+
+/**
+ * A slot for code that must answer NOW and cannot wait for one (a record set's criteria): a free
+ * slot when there is one, otherwise none — the caller then runs its isolate anyway, bounded by the
+ * isolate's own timeout, because the answer cannot be deferred. Never exceeds the limit either way.
+ */
+export function takeSandboxSlotNow():(()=>void)|null{
+ if(!sandboxLimit)sandboxLimit=sandboxIsolateLimit();
+ if(sandboxRunning>=sandboxLimit)return null;
+ sandboxRunning+=1;
+ return releaseSlot();
 }
 
 
@@ -454,7 +467,12 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
   // The only door: one function, a name and a JSON string in, a JSON string out. It is put in
   // as a global for ONE small script (BRIDGE), which copies it into a closure and deletes the
   // global again, so the page's code never finds a bridge on its global object.
-  context.global.setSync('__une_bridge',new ivm.Reference(async(method:unknown,argsJson:unknown)=>{
+  // The isolate runs on its OWN thread, which has none of this action's async context: without
+  // putting it back, every record call the page makes would miss the action's transaction and
+  // open a second connection and a second BEGIN of its own. With it, a tap is one transaction.
+  const inActionContext=AsyncLocalStorage.snapshot();
+  context.global.setSync('__une_bridge',new ivm.Reference(async(method:unknown,argsJson:unknown)=>
+   inActionContext(async()=>{
    try{
     const value=await call(String(method),JSON.parse(String(argsJson)) as unknown[]);
     return JSON.stringify({ok:true,value:value===undefined?null:value});
@@ -466,7 +484,7 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
      needs:step?{kind:String(step.kind??'').slice(0,40),
       message:String(step.message??'').slice(0,500)}:null}});
    }
-  }));
+  })));
   isolate.compileScriptSync(BRIDGE,{filename:'une-sandbox'}).runSync(context,{timeout});
   context.global.setSync('__une_action',action);
   context.global.setSync('__une_names',JSON.stringify(DB_METHODS));

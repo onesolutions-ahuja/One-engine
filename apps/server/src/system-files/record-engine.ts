@@ -4,15 +4,16 @@ import {setupObject,setupRecords,changeSetupRecord,editableSetupObject,updateSet
 import {randomUUID} from 'node:crypto';
 import {auditContext} from '../system-support/audit-context.js';
 import {scopedMetadata} from '../system-support/record-read-scope.js';
+import {cachedMetadata} from '../system-support/metadata-cache.js';
 import {recordReadScope,forgetScopedRecords,resetRecordReadScope,withRecordReadScope as withSaveScope} from '../system-support/record-read-scope.js';
-import {OBJECT_FIELDS_SQL,OBJECT_RETAINED_SQL,checkedFieldRows,objectSetup,primeObjectSaveSetup,ensureObjectSaveSetup} from './object-save-setup.js';
+import {OBJECT_FIELDS_SQL,OBJECT_RETAINED_SQL,checkedFieldRows,fieldsKey,objectSetup,primeObjectSaveSetup,ensureObjectSaveSetup} from './object-save-setup.js';
 import {autoNumberFieldTokens,autoNumberScopeFields,autoNumberSeriesKey,nextScopedAutoNumber} from '../field-engine/types/AutoNumberScope.js';
 export {withRecordReadScope} from '../system-support/record-read-scope.js';
 import type {RecordStoredValue} from './record-value-write.js';
 import {writeNativeValues,writeNativeValuesMany} from './native-values.js';
 import {activateNativeObject} from '../system-support/native-object-storage.js';
 import {nativeRecordJoin,nativeValueSql,nativeTypedValueSql,nativeTableSql,loadNativeFields,readNativeValueRows,type NativeFieldsMetadata,type NativeQueryField} from './native-object-query.js';
-import {fastRecordAccess} from '../system-support/record-access-fast.js';
+import {decidedRecordAccess,fastRecordAccess} from '../system-support/record-access-fast.js';
 import {validateAndMatchRecord} from '../business-rule-engine/RuleExecutionCoordinator.js';
 import {requiresUniqueValue} from '../business-rule-engine/UniqueConstraintManager.js';
 import {registeredRelationships} from '../relationship-engine/RelationshipRegistry.js';
@@ -200,18 +201,30 @@ export class RecordEngine {
     if(!scope)return;
     const missing=targets.filter(target=>!scope.records.has(this.lookupKey(tenantId,userId,target.objectApi,target.id)));
     if(missing.length<2)return;
-    const found=executor.query<{object_api:string;id:string}>(
-      `SELECT r.object_api,r.id::text AS id FROM md_records r
-        JOIN unnest($2::text[],$3::uuid[]) AS t(object_api,id) ON r.object_api=t.object_api AND r.id=t.id
-        WHERE r.tenant_id=$1 AND r.is_deleted=false AND md_record_access($1,$4,r.id,'read')`,
-      [tenantId,missing.map(target=>target.objectApi),missing.map(target=>target.id),userId])
-      .then(result=>new Set(result.rows.map(row=>row.object_api+'\u0000'+row.id.toLowerCase())));
+    // One read per Object, by primary key (tenant_id, id): the ids come from the browser's tap, so
+    // nothing here may scan md_records — a scan ran the access check on every row (570 ms a tap).
+    const idsByObject=new Map<string,string[]>();
+    for(const target of missing)
+      idsByObject.set(target.objectApi,[...(idsByObject.get(target.objectApi)??[]),target.id]);
+    const client=executor===this.db?undefined:executor as PoolClient;
+    const reads=new Map<string,Promise<Set<string>>>();
+    for(const [objectApi,ids] of idsByObject){
+      const found=this.accessFast(tenantId,userId,objectApi,'read',client).then(fast=>executor.query<{id:string}>(
+        `SELECT r.id::text AS id FROM md_records r
+          WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.id=ANY($3::uuid[]) AND r.is_deleted=false
+            AND ${decidedRecordAccess('$1','$4','read','r','$5')}`,
+        [tenantId,objectApi,ids,userId,fast]))
+        .then(result=>new Set(result.rows.map(row=>row.id.toLowerCase())));
+      reads.set(objectApi,found);
+      // Never an unhandled rejection: the answer is read below, and a failure is no answer.
+      found.catch(()=>undefined);
+    }
     for(const target of missing){
-      const answer=found.then(set=>set.has(target.objectApi+'\u0000'+target.id.toLowerCase()));
+      const answer=reads.get(target.objectApi)!.then(set=>set.has(target.id.toLowerCase()));
       answer.catch(()=>undefined);
       scope.records.set(this.lookupKey(tenantId,userId,target.objectApi,target.id),answer);
     }
-    await found.catch(()=>undefined);
+    await Promise.all([...reads.values()]).catch(()=>undefined);
   }
   private async assertLookupTarget(executor:SqlPersistence|PoolClient,tenantId:string,userId:string,
     objectApi:string|null,id:string,fieldKey:string){
@@ -265,17 +278,33 @@ export class RecordEngine {
     }
     return hit;
   }
-  private async loadFields(tenantId:string,objectApi:string,client?:PoolClient):Promise<FieldDefinition[]> {
+  private loadFields(tenantId:string,objectApi:string,client?:PoolClient):Promise<FieldDefinition[]> {
     const executor=client??this.db;
-    const {rows}=await executor.query<FieldDefinition&{package_object_retained?:boolean}>(OBJECT_FIELDS_SQL,[tenantId,objectApi]);
-    const retained=rows.length?false:(await executor.query<{retained:boolean}>(OBJECT_RETAINED_SQL,[tenantId,objectApi])).rows[0]?.retained;
-    return checkedFieldRows(objectApi,rows,retained);
+    // Read once per tenant+Object for the whole process (a tap does not re-read what only a
+    // metadata change can alter): system-support/metadata-cache.ts drops it on such a write.
+    return cachedMetadata(fieldsKey(tenantId,objectApi),async()=>{
+      const {rows}=await executor.query<FieldDefinition&{package_object_retained?:boolean}>(OBJECT_FIELDS_SQL,[tenantId,objectApi]);
+      const retained=rows.length?false:(await executor.query<{retained:boolean}>(OBJECT_RETAINED_SQL,[tenantId,objectApi])).rows[0]?.retained;
+      return checkedFieldRows(objectApi,rows,retained);
+    });
   }
   /** Reuse the native metadata already returned by fields() rather than issuing a
    * separate md_native_objects/md_native_fields SELECT for each read or save.
    * fields() is request-scoped by recordReadScope; only objects without any
    * active Field definitions need the Task 0 metadata loader.
    */
+  /**
+   * md_object_access_fast() for this user and Object, asked ONCE for the action (it is the same
+   * answer for every record of the Object, and it costs ~10 ms a call). The read and the lock then
+   * take the answer as a parameter, exactly as list already does with its access_fast CTE.
+   */
+  private accessFast(tenantId:string,userId:string,objectApi:string,
+    act:'read'|'edit'|'delete',client?:PoolClient):Promise<boolean>{
+    return scopedMetadata(['access-fast',tenantId,userId,objectApi,act].join('\u0000'),async()=>
+      (await (client??this.db).query<{fast:boolean}>(
+        'SELECT md_object_access_fast($1,$2,$3,$4) AS fast',[tenantId,userId,objectApi,act]))
+        .rows[0]?.fast===true);
+  }
   private async nativeMeta(tenantId:string,objectApi:string,client?:PoolClient,
     definitions?:readonly FieldDefinition[]):Promise<NativeFieldsMetadata>{
     const fields=definitions??await this.fields(tenantId,objectApi,client);
@@ -2090,8 +2119,9 @@ export class RecordEngine {
       ${readNativeValueRows(nativeMeta,'r')}
       LEFT JOIN md_field_definitions f ON f.tenant_id=r.tenant_id AND f.object_api=r.object_api
         AND f.api_name=v.field_api AND f.deleted_at IS NULL
-      WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.id=$3 AND r.is_deleted=false AND md_record_access($1,$4,r.id,'read') ORDER BY v.field_api`,
-    [tenantId,objectApi,id,userId]);
+      WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.id=$3 AND r.is_deleted=false
+        AND ${decidedRecordAccess('$1','$4','read','r','$5')} ORDER BY v.field_api`,
+    [tenantId,objectApi,id,userId,await this.accessFast(tenantId,userId,objectApi,'read',client)]);
     if(!rows.length)throw new Error('Record not found');
     const record:Record<string,unknown>={
       Id:rows[0].id,CreatedAt:rows[0].created_at,
@@ -2177,8 +2207,9 @@ export class RecordEngine {
       }
       // Already locked and read in this save, with no Flow run since: not read again.
       const found=lockedRow?{rowCount:1,rows:[lockedRow]}
-        :await transactionClient.query<{updated_at:Date}>("SELECT updated_at FROM md_records WHERE tenant_id=$1 AND object_api=$2 AND id=$3 AND is_deleted=false AND md_record_access($1,$4,id,'edit') FOR UPDATE",
-        [tenantId,objectApi,id,userId]);
+        :await transactionClient.query<{updated_at:Date}>("SELECT updated_at FROM md_records r WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.id=$3 AND r.is_deleted=false"
+         +` AND ${decidedRecordAccess('$1','$4','edit','r','$5')} FOR UPDATE`,
+        [tenantId,objectApi,id,userId,await this.accessFast(tenantId,userId,objectApi,'edit',transactionClient)]);
       if(!found.rowCount)throw new Error('Record not found');
       if(checkDate&&new Date(found.rows[0].updated_at).getTime()>checkDate.getTime()+999)
         throw new Error('Record has changed since it was loaded');
@@ -2308,8 +2339,9 @@ export class RecordEngine {
     else await this.db.transaction(async transactionClient=>{
       await this.lockObjectForWrite(transactionClient,tenantId,objectApi);
       const locked=await transactionClient.query<{id:string;updated_at:Date}>(
-        "SELECT id,updated_at FROM md_records WHERE tenant_id=$1 AND object_api=$2 AND id=$3 AND is_deleted=false AND md_record_access($1,$4,id,'edit') FOR UPDATE",
-        [tenantId,objectApi,id,userId]);
+        "SELECT r.id,r.updated_at FROM md_records r WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.id=$3 AND r.is_deleted=false"
+         +` AND ${decidedRecordAccess('$1','$4','edit','r','$5')} FOR UPDATE`,
+        [tenantId,objectApi,id,userId,await this.accessFast(tenantId,userId,objectApi,'edit',transactionClient)]);
       if(!locked.rowCount)throw new Error('Record not found');
       const generation=recordReadScope()?.generation;
       const prior=await this.get(tenantId,userId,objectApi,id,transactionClient);

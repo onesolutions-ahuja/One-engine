@@ -1,5 +1,6 @@
 import type {PoolClient} from 'pg';
 import {recordReadScope,scopedMetadata} from '../system-support/record-read-scope.js';
+import {cachedMetadata} from '../system-support/metadata-cache.js';
 import {NATIVE_FIELDS_SQL,nativeFieldsFromRows,type NativeFieldsMetadata} from './native-object-query.js';
 
 /**
@@ -140,11 +141,16 @@ export async function ensureObjectSaveSetup(executor:Executor,tenantId:string,ob
   await primeObjectSaveSetup(executor,tenantId,objectApi);
 }
 export async function primeObjectSaveSetup(client:Executor,tenantId:string,objectApi:string):Promise<void>{
-  const scope=recordReadScope();
-  if(!scope)return;
+ const scope=recordReadScope();
+ if(!scope)return;
+ // Everything here is HOW the Object is defined, never record data: it is kept between actions
+ // and dropped by any metadata write (system-support/metadata-cache.ts). Under the write lock it
+ // is therefore the same answer a fresh read would give, without reading it a third time a tap.
+ const row=await cachedMetadata('save-setup\u0000'+fieldsKey(tenantId,objectApi),async()=>{
   const {rows}=await client.query(PRIME_SQL,[tenantId,objectApi]) as {rows:Array<Record<string,unknown>>};
-  const row=rows[0];
-  if(!row)return;
+  return rows[0];
+ });
+ if(!row)return;
   const seed=(key:string,value:unknown)=>scope.fields.set(key,Promise.resolve(value));
   for(const name of Object.keys(SETUP_SQL)){
     const list=row[name] as unknown[];

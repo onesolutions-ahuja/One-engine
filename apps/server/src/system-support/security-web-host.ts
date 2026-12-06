@@ -73,6 +73,14 @@ export function registerSecurityWebHost(app:Express,db:SqlPersistence,folder:str
    if(hashedFile.test(filePath.replace(/\\/g,'/')))
     response.setHeader('Cache-Control','public, max-age=31536000, immutable');
   }})(req,res,next));
+ // OneTill (the till app built into onetill/): its own page, signed in with the same Une session.
+ app.get(['/onetill','/onetill/*'],(req,res,next)=>{
+  if(req.path==='/onetill'){res.redirect(302,'/onetill/');return;}
+  const page=resolve(root(),'onetill','index.html');
+  if(!existsSync(page)){next();return;}
+  res.setHeader('Cache-Control','no-store');
+  res.sendFile(page);
+ });
  app.get('*',(req,res,next)=>{
   if(req.path.startsWith('/api/')||req.path.startsWith('/services/')){next();return;}
   res.setHeader('Cache-Control','no-store');

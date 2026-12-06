@@ -1,23 +1,26 @@
 /**
- * The page steps a server action runs for ITSELF, on the server, inside its one transaction.
+ * The page steps a server action runs for ITSELF, on the server.
  *
  * A converted action used to hand a step to the browser, which then called one endpoint for it
  * (data.ts: verifyPin). A step here is a named call of the page.server.js action instead
- * (`db.verifyPin(...)`), run through the SAME service the endpoint uses, in the SAME transaction:
+ * (`db.verifyPin(...)`), through the SAME service the endpoint uses:
  *
  *   VERIFYPIN  -> TillPinService (system-support/till-pin-service.ts): the stored scrypt hash, the
  *                 5 wrong tries, the 15-minute lock and the security event. TRUE when it matches.
+ *                 The failure count and the lock COMMIT ON THEIR OWN CONNECTION, so they are not
+ *                 rolled back with the action that asked (SqlPersistence.transactionIsolated).
  *
  * The tenant and the person are the ACTION's (the actor it runs as), never a value the page
  * sends. A user the page names is checked to be an enabled member of that tenant first.
  *
- * The steps that are NOT here, and why (each one is a browser step in serverActions.ts):
+ * The steps that are NOT here, and why:
  *
- *  CALLOUT, EMAIL, WHATSAPP, SMS, FLOW, CREATEPDF, GUESTLINK are not here either: they run AFTER
- *               the action's transaction commits, from the post-commit list serverActionRuntime.ts
- *               collects (a callout rolls back, runs outside, and starts the action again with
- *               its answer — system-support/page-code-runtime.ts:869-886, 893-903). Nothing of
- *               them happens inside the transaction, and the browser makes no request for them.
+ *  CALLOUT, EMAIL, WHATSAPP, SMS, FLOW, CREATEPDF, GUESTLINK run AFTER the action's transaction
+ *               commits, from the post-commit list serverActionRuntime.ts collects (a callout
+ *               rolls back, runs outside, and starts the action again with its answer —
+ *               system-support/page-code-runtime.ts:869-886, 893-903). Nothing of them happens
+ *               inside the transaction, and the browser makes no request for them.
+ *  The rest are browser steps (serverActions.ts BROWSER_STEPS); each one's reason is below.
  *  SIGNIN       A staff sign-in makes THIS DEVICE's session: TillDeviceService.unlock returns the
  *               session the browser keeps as its cookie (system-support/till-device-service.ts:37-72,
  *               system-files/authentication.ts:126-131), and an action's answer is `{effects,

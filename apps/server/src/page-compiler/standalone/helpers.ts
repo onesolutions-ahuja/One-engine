@@ -27,7 +27,8 @@ const HELPERS:Record<string,Helper>={
   "  const raw = text(value).trim().toUpperCase();\n"+
   "  return raw !== '' && raw !== 'FALSE' && raw !== '0';\n};"},
  field:{source:
-  "const field = (source: unknown, name: string): unknown => {\n"+
+  // A row's field is whatever the record holds: a sum of two numbers stays arithmetic.
+  "const field = (source: unknown, name: string): any => {\n"+
   "  if (!source || typeof source !== 'object') return undefined;\n"+
   "  const row = source as Row;\n"+
   "  if (Object.getOwnPropertyDescriptor(row, name)) return row[name];\n"+
@@ -37,7 +38,8 @@ const HELPERS:Record<string,Helper>={
   "  if (!related || typeof related !== 'object') return undefined;\n"+
   "  return field(related as Row, name.slice(dot + 1));\n};"},
  lookup:{needs:['field'],source:
-  "const lookup = (row: Row | undefined, path: string): unknown => {\n"+
+  // A record's field is whatever the row holds: its own type is the model's, not this file's.
+  "const lookup = (row: Row | undefined, path: string): any => {\n"+
   "  const dot = path.indexOf('.');\n"+
   "  if (dot < 0) return field(row, path);\n"+
   "  const related = field(row, path.slice(0, dot));\n"+
@@ -326,6 +328,34 @@ const HELPERS:Record<string,Helper>={
   "const tryOr = <T, U>(value: () => T, fallback: () => U): T | U => {\n"+
   "  try { return value(); } catch { return fallback(); }\n};"}
 };
+
+/** Every helper of the app, as one shared module: lib/formulas.ts. */
+export const ALL_HELPERS:ReadonlyArray<string>=Object.keys(HELPERS).sort();
+
+/**
+ * lib/formulas.ts: every helper a converted app needs, written ONCE for the whole app, so a
+ * page's logic imports the one function its formula became instead of carrying its own copy.
+ *
+ * `money` reads the tenant's currency (data.ts tenantValue), so the module imports it. The
+ * caller names the helpers the app uses; with none named, every helper is written.
+ */
+export function formulasLibrarySource(names:Iterable<string>=ALL_HELPERS):string{
+ const seen=new Set<string>(),wanted=[...new Set(names)].sort();
+ const blocks=wanted.map(name=>helperSource(name,new Set(),seen)).filter(Boolean);
+ const body=blocks.join('\n').split('\n')
+  .map(line=>/^(const|function)\s/.test(line)?'export '+line:line)
+  .join('\n');
+ const standard="/** The standard types a helper reads. */\nexport type Row = Record<string, unknown>;\n"+
+  "export type PageState = {values: Record<string, unknown>;\n"+
+  "  set?: (component: string, property: string, value: unknown) => void};\n";
+ return ['/**',
+  ' * The formula helpers of this app: one plain function per formula, no library to',
+  ' * install. A page imports the ones its formulas became.',
+  ' */',
+  // The helper reads the tenant's currency, so the module it lands in imports data.ts's.
+  ...(body.includes('tenantValue(')?['import { tenantValue } from '+JSON.stringify('../data')+';','']:[]),
+  standard,'',body,'' ].join('\n');
+}
 
 /** The helper's code, and the code of every helper it needs, in dependency order. */
 export function helperSource(name:string,used:Set<string>,seen=new Set<string>()):string{

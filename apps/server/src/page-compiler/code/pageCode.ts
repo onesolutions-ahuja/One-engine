@@ -1,6 +1,3 @@
-import {checkScriptCode} from '../../system-support/script-sandbox.js';
-import {legacyHost,runLegacyAction,runLegacyValue} from '../../system-support/legacy-isolate.js';
-
 /**
  * Page converter: a saved page -> its real code.
  *
@@ -278,7 +275,8 @@ function pageTexts(compiled:CompiledPage):PageCodeText[]{
 
 const q=(value:unknown)=>JSON.stringify(value);
 /** The object literal both the page module and the server evaluate. */
-function codeBody(code:PageCode,withFormulas:boolean):string{
+/** The object literal of the page code: the browser module and the server copy share it. */
+export function codeBody(code:PageCode,withFormulas:boolean):string{
  const formulas=withFormulas?code.formulas.map(f=>'    /** '+f.property.replace(/\*\//g,'')+' */\n    '+q(f.key)+': '+f.js+',\n').join(''):'';
  const sources=withFormulas?code.formulas.map(f=>'    '+q(f.key)+': '+q(f.source)+',\n').join(''):'';
  const actions=code.actions.map(a=>'    '+q(a.key)+': {\n      data: '+a.data+', reads: '+q(a.reads)+', writes: '+q(a.writes)+', ui: '+q(a.ui)
@@ -305,34 +303,4 @@ export function createCode(F, O) {
   return ${codeBody(code,true).replace(/\n/g,'\n  ')};
 }
 `;
-}
-export type ServerPageCode={
- actions:Record<string,{data:boolean;reads:string[];writes:string[];ui:string[];run:(scope:unknown)=>Promise<void>}>;
- recordSets:Array<{key:string;object:string;parent?:{key:string;field:string};fields?:string[];criteria:(scope:unknown)=>Array<[string,unknown]>|Record<string,unknown>}>;
-};
-/** The server's own copy of the page code (built from the saved page, never from the browser). */
-export function serverPageCode(code:PageCode):ServerPageCode{
- const body=codeBody(code,false);
- // This is NOT tenant text: every formula was compiled to a tree first, every name is checked
- // against a strict pattern and every literal goes through JSON.stringify, so a formula can
- // only ever become a string or a number here. `checkScriptCode` is the proof of that, run at
- // every build (it parses the code, so a piece that is not valid JavaScript refuses the build
- // too): a name or a member read that could reach the server (process, constructor, a computed
- // key) refuses it instead of running in it.
- checkScriptCode('('+body+')','server page code');
- // The object is made INSIDE a V8 isolate (legacy-isolate.ts): F, O and `$` are built in
- // there, so the code never holds a host value. What comes back are the names the runtime
- // calls (an action, a record set's criteria), each one run in that isolate.
- const source='var __une_page = ('+body+');';
- const at=(key:string)=>'__une_page.actions['+JSON.stringify(key)+']';
- const actions:ServerPageCode['actions']={};
- for(const action of code.actions)
-  actions[action.key]={data:action.data,reads:action.reads,writes:action.writes,ui:action.ui,
-   run:(scope:unknown)=>runLegacyAction({code:source,entry:at(action.key)+'.run',
-    host:legacyHost(scope),filename:'server page code'}) as Promise<void>};
- const recordSets=code.recordSets.map((set,index)=>({key:set.key,object:set.object,
-  ...(set.parent?{parent:set.parent}:{}),...(set.fields?{fields:set.fields}:{}),
-  criteria:(scope:unknown)=>runLegacyValue({code:source,entry:'__une_page.recordSets['+index+'].criteria',
-   host:legacyHost(scope),filename:'server page code'}) as Array<[string,unknown]>}));
- return {actions,recordSets};
 }

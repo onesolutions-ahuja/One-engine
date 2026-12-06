@@ -20,7 +20,7 @@ import {readComponentState} from '../expression-engine/FormulaComponentState.js'
 import {COMPONENT_VALUES} from '../expression-engine/PageReferences.js';
 import {COMPONENT_PROPERTIES,readComponentProperty,uiProperty,uiPropertyValue,withComponentProperties} from '../expression-engine/FormulaComponentState.js';
 import {isConnected,type ConnectionSnapshot} from '../expression-engine/FormulaConnections.js';
-import type {ServerPageCode} from '../page-compiler/code/pageCode.js';
+import type {ServerPageCode} from '../page-compiler/code/serverPageCode.js';
 import {trustedFormulaSession,type TrustedFormulaSession} from './formula-data-action-runtime.js';
 import {permissionNames} from './tenant-formula-values.js';
 import {loadConnectionSnapshot} from './tenant-connections.js';

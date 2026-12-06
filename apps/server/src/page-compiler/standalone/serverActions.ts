@@ -31,16 +31,17 @@ export type ServerActionInput={
 };
 
 /**
- * Steps that must NOT run inside the action's transaction: a callout and a message run AFTER the
- * save (a page.server action has no post-commit hook, so they stay in the browser), and the ones
- * below are the device's own work (the print frame, the pairing box with its camera, another
- * screen, the till's USB/Serial printer) or a service the record API does not have. An action
- * with one stays a browser action; serverSteps.ts says why, step by step.
+ * Steps that must stay in the browser: the device's own work (the pairing box with its camera,
+ * another screen, the till's USB/Serial printer), a staff sign-in (the device's session), and a
+ * WAIT (the rest of the formula is a scheduled job the converter does not split). An action with
+ * one stays a browser action; serverSteps.ts says why, step by step.
  *
  * VERIFYPIN is NOT here: it is db.verifyPin (serverSteps.ts) inside the action's one transaction.
+ * Nor are CALLOUT, EMAIL/WHATSAPP/SMS, FLOW, CREATEPDF and GUESTLINK: they are db.<step> calls the
+ * action collects and the SERVER runs after the commit (serverActionRuntime.ts).
  */
-const BROWSER_STEPS:ReadonlyArray<string>=['GUESTLINK','CALLOUT','EMAIL','SMS','WHATSAPP',
- 'FLOW','WAIT','CREATEPDF','PAIRDISPLAY','PAIRGUEST','RUNONPAGE','DEVICE','PAGEVALUE','SIGNIN'];
+const BROWSER_STEPS:ReadonlyArray<string>=['WAIT','PAIRDISPLAY','PAIRGUEST','RUNONPAGE','DEVICE',
+ 'PAGEVALUE','SIGNIN'];
 /** The steps that keep an action in the browser (the report reads this). */
 export const browserSteps=():ReadonlyArray<string>=>BROWSER_STEPS;
 
@@ -81,6 +82,16 @@ type ServerDb = {
   removeWhere(object: string, where: Where): Promise<number>;
   /** serverSteps.ts: the PIN is checked here, in this same transaction. */
   verifyPin(pin: unknown, user?: unknown): Promise<boolean>;
+  /** Post-commit list (serverActionRuntime.ts): collected now, done on the server after COMMIT. */
+  sendEmail(credential: unknown, to: unknown, subject: unknown, body: unknown,
+    attachment?: unknown): Promise<{queued: true}>;
+  sendWhatsApp(credential: unknown, to: unknown, message: unknown): Promise<{queued: true}>;
+  sendSms(credential: unknown, to: unknown, message: unknown): Promise<{queued: true}>;
+  runFlow(name: unknown): Promise<{queued: true}>;
+  createPdf(template: unknown, recordId: unknown): Promise<{queued: true}>;
+  guestLink(app: unknown, recordId: unknown): Promise<{queued: true}>;
+  /** Rolls back, runs outside the transaction, and the action starts again with its answer. */
+  callout(operation: unknown, ...values: unknown[]): Promise<unknown>;
 };
 /** What the page sends: its values, the record it shows, the tap, its session and device. */
 type ServerActionInput = {

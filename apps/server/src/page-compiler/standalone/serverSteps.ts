@@ -13,19 +13,11 @@
  *
  * The steps that are NOT here, and why (each one is a browser step in serverActions.ts):
  *
- *  CALLOUT      Must run AFTER the save, outside the action's transaction: page-code-runtime runs
- *               a callout after rolling the transaction back and starts the action again with its
- *               answer (system-support/page-code-runtime.ts:869-886). A page.server action has no
- *               hook after its transaction — the sandbox runs inside `deps.db.transaction(...)`
- *               and the only post-commit code is the tap guard's own bookkeeping
- *               (page-compiler/standalone/serverActionRuntime.ts:141-166, 175-200). Its answer is
- *               also a record the formula branches on, and the retry after a rollback can carry a
- *               confirmation only (serverActionRuntime.ts:65-84). Running it in here would hold
- *               the transaction open across a connector's HTTP answer.
- *  EMAIL        Same, and its delivery must follow the commit: page-code-runtime collects the
- *  WHATSAPP     message in the transaction and sends it after it (page-code-runtime.ts:893-903).
- *  SMS          No post-commit hook exists here, so it stays the browser's step, which already
- *               sends after the save (appFiles.ts sendEmail → /action-formulas/communication).
+ *  CALLOUT, EMAIL, WHATSAPP, SMS, FLOW, CREATEPDF, GUESTLINK are not here either: they run AFTER
+ *               the action's transaction commits, from the post-commit list serverActionRuntime.ts
+ *               collects (a callout rolls back, runs outside, and starts the action again with
+ *               its answer — system-support/page-code-runtime.ts:869-886, 893-903). Nothing of
+ *               them happens inside the transaction, and the browser makes no request for them.
  *  SIGNIN       A staff sign-in makes THIS DEVICE's session: TillDeviceService.unlock returns the
  *               session the browser keeps as its cookie (system-support/till-device-service.ts:37-72,
  *               system-files/authentication.ts:126-131), and an action's answer is `{effects,
@@ -39,9 +31,6 @@
  *  PAIRGUEST
  *  RUNONPAGE    Another paired screen's box (appFiles.ts runOnPage / pageValue).
  *  PAGEVALUE
- *  CREATEPDF    Drawn by the print service, which the action's record API does not have
- *   GUESTLINK    (system-support/page-code-runtime.ts:618-628 needs the guest service there too).
- *   FLOW
  *   WAIT         The rest of the formula is saved as a scheduled job by the page-code runtime
  *                (page-code-runtime.ts:606-617); the standalone converter does not split it.
  *
@@ -57,22 +46,18 @@ export type ServerStepActor={tenant_id:string;user_id:string};
 /** What a page may call on the server in its action: `db.<step>(...)`. */
 export type ServerSteps=Record<string,(...args:unknown[])=>Promise<unknown>>;
 
-/** A step that stays in the browser, and the reason it cannot be a server call. */
+/**
+ * A step that stays in the browser, and the reason it cannot be a server call. Every step the
+ * server can do — the PIN here, and after the save a message, a Flow, a PDF, a guest link and a
+ * callout (serverActionRuntime.ts's post-commit list) — is NOT in this map any more.
+ */
 export const BROWSER_STEP_REASONS:Readonly<Record<string,string>>=Object.freeze({
- CALLOUT:'it must run after the save, outside the transaction, and its answer is the formula\'s',
- EMAIL:'the message is sent after the save commits, not inside the transaction',
- WHATSAPP:'the message is sent after the save commits, not inside the transaction',
- SMS:'the message is sent after the save commits, not inside the transaction',
  SIGNIN:'it makes this device\'s session (its cookie), which an action\'s answer cannot carry',
  DEVICE:'it writes the till\'s USB, Serial or Bluetooth device, which only the browser can open',
-
  PAIRDISPLAY:'the pairing box (and its camera) is drawn in this browser',
  PAIRGUEST:'the pairing box (and its camera) is drawn in this browser',
  RUNONPAGE:'it drives another paired screen, from this browser',
  PAGEVALUE:'it drives another paired screen, from this browser',
- CREATEPDF:'the print service draws the PDF; the action has only the record API',
- GUESTLINK:'the guest service makes the link; the action has only the record API',
- FLOW:'it runs a Flow, which the action\'s record API does not have',
  WAIT:'the rest of the formula is saved as a scheduled job, which the converter does not split',
 });
 
@@ -102,12 +87,25 @@ export function serverSteps(records:RecordEngine,actor:ServerStepActor):ServerSt
   return id;
  };
  return {
-  /** VERIFYPIN([user,] pin): TRUE when the PIN matches that person's stored hash. */
+  /**
+   * VERIFYPIN([user,] pin): TRUE when the PIN matches that person's stored hash.
+   *
+   * The failure counter and the 15-minute lock are written on their OWN connection, in their
+   * own transaction, so they are NOT rolled back with the action: an action that throws after a
+   * wrong PIN must still count that try (5 wrong tries lock the person, till-pin-service.ts:88-103).
+   * The action request guard is kept the same way (serverActionRuntime.ts:186-208).
+   */
   async verifyPin(pin,user){
    const who=user===undefined||user===null||user===''
     ?actor.user_id
     :await memberOf(user);
-   return new TillPinService(database()).verify(actor.tenant_id,who,pin,actor.user_id);
+   const own=(client:Parameters<Parameters<SqlPersistence['transactionIsolated']>[0]>[0])=>
+    new TillPinService({
+     query:(sql:string,params:readonly unknown[]=[])=>client.query(sql,params as never[]),
+     // The service runs its own savepoint: on this connection it IS the transaction.
+     transaction:(run:(c:unknown)=>Promise<unknown>)=>run(client),
+    } as unknown as SqlPersistence);
+   return database().transactionIsolated(client=>own(client).verify(actor.tenant_id,who,pin,actor.user_id));
   },
  };
 }

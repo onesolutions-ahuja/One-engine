@@ -106,6 +106,7 @@ import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 import {latestStandalone,rebuildStandalone,refreshStandaloneFromFolder} from '../page-compiler/standalone/standaloneStore.js';
 import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
+import {BackendPrintTemplatePdfService} from './backend-print-template-pdf-service.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
 import {registerPlatformDeploymentRoutes} from './platform-deployment-routes.js';
 import {assertMetadataPackageEditable,MetadataPackageService} from './metadata-package-service.js';
@@ -1828,10 +1829,20 @@ export function createSystemServer(db:SqlPersistence) {
     const appApi=String(req.params.appId);
     if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(appApi))throw new Error('Invalid app');
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
-    const request=parseServerActionRequest(req.body);
+    // The site's own address, seen by the server: a GUESTLINK the action makes points at it.
+    const sent=req.get('origin')??'';
+    const host=req.get('host')??'';
+    const origin=/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(sent)?sent
+      :host&&/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)?(req.secure?'https://':'http://')+host:'';
+    const request=parseServerActionRequest(req.body,{origin});
     const build=await latestStandalone(db,actor.tenant_id,appApi);
     if(!build)throw new Error('This app has no standalone build yet: publish it');
-    const answer=await runServerAction({db,records,rbac},actor,
+    // The steps the action collects are run here, after its transaction committed: a message, a
+    // Flow, a PDF and a guest link use the same services the /action-formulas routes use.
+    const pdf=new BackendPrintTemplatePdfService(db,rbac,records);
+    const answer=await runServerAction({db,records,rbac,namedCredentials,guests,flows,
+      pdf:(who,template,recordId)=>pdf.create(who.tenant_id,who.user_id,String(template??''),
+        String(recordId??''))},actor,
       actor.tenant_id+':'+appApi+':'+String(build.version),build.server,request);
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');

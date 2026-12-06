@@ -1,0 +1,107 @@
+import {cssImport, defineComponent} from '../define.js';
+
+/** Une `smart_toggle` -> a switch backed by a checkbox. */
+export const switchControl = defineComponent({
+  type: 'toggle',
+  name: 'Switch',
+  props: {
+    label: 'text',
+    checked: 'boolean',
+    disabled: 'boolean',
+    onChange: 'handler',
+  },
+  alias: {on: 'checked', caption: 'label'},
+  empty: true,
+  tsx: cssImport('Switch') + `import {useId} from 'react';
+
+export type SwitchProps = {
+  label?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  onChange?: (checked: boolean) => void;
+  className?: string;
+};
+
+export default function Switch({label, checked = false, disabled = false, onChange, className,}: SwitchProps) {
+  const id = useId();
+  return (
+    <label className={['switch', className].filter(Boolean).join(' ')} htmlFor={id} >
+      <input
+        id={id}
+        className="switch__input"
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled}
+        readOnly={!onChange}
+        onChange={onChange ? (event) => onChange(event.target.checked) : undefined}
+      />
+      <span className="switch__track" aria-hidden="true">
+        <span className="switch__thumb" />
+      </span>
+      {label ? <span className="switch__label">{label}</span> : null}
+    </label>
+  );
+}
+`,
+  css: `.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  font-family: var(--font-family);
+  font-size: var(--font-size-md);
+  color: var(--color-text);
+}
+
+.switch__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  border: 0;
+}
+
+.switch__track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 44px;
+  height: 26px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+  transition: background var(--transition-fast);
+}
+
+.switch__thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--transition-fast);
+}
+
+.switch__input:checked + .switch__track {
+  background: var(--color-brand);
+}
+
+.switch__input:checked + .switch__track .switch__thumb {
+  transform: translateX(18px);
+}
+
+.switch__input:focus-visible + .switch__track {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.switch__input:disabled + .switch__track {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+`,
+});

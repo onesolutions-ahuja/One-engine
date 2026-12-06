@@ -1,0 +1,257 @@
+/**
+ * Absolute positions -> a real layout.
+ *
+ * A screen is designed by dragging boxes. Two boxes next to each other are a row, two
+ * boxes above each other are a column, and the empty space between them is the flex
+ * `gap`. A page with several rows is a column of rows; boxes grouped inside a container
+ * are arranged the same way, one level deeper. Only boxes that really sit on top of
+ * each other (a popup, a badge over a picture) stay absolutely positioned.
+ *
+ * The result is a tree a page can render as nested flex boxes:
+ *
+ *   row      display:flex; flex-direction:row; gap:<gap>px
+ *   column   display:flex; flex-direction:column; gap:<gap>px
+ *   overlay  position:relative; its children position:absolute at their own place
+ *   component  <Component …>{children}</Component>
+ */
+import type {PageComponentLike} from '../source/generatePageSource.js';
+import {componentId, propsOf} from '../source/generatePageCss.js';
+import {baseType, isOverlayType} from './tags.js';
+
+export type Bounds = {x: number; y: number; width: number; height: number};
+
+export type LayoutLeaf = {
+  kind: 'component';
+  component: PageComponentLike;
+  bounds: Bounds;
+  /** Drawn on top of its siblings at its own place (inside an overlay). */
+  absolute: boolean;
+  /** The boxes this component holds (a container, a tab panel). */
+  children: LayoutNode[];
+};
+
+export type LayoutBox = {
+  kind: 'row' | 'column';
+  bounds: Bounds;
+  /** The empty space between the boxes, in pixels. */
+  gap: number;
+  children: LayoutNode[];
+};
+
+export type LayoutOverlay = {
+  kind: 'overlay';
+  bounds: Bounds;
+  children: LayoutNode[];
+};
+
+export type LayoutNode = LayoutLeaf | LayoutBox | LayoutOverlay;
+
+/** One box as it is arranged: its component and where it sits. */
+type Item = {component: PageComponentLike; bounds: Bounds};
+
+/** Two boxes covering this much of the smaller one sit on top of each other. */
+export const OVERLAP_RATIO = 0.6;
+/** A gap wider than this is a real split between groups of boxes. */
+const SPLIT_GAP = 1;
+/** The largest gap a layout will ask for (a very wide space is written as a spacer). */
+const MAX_GAP = 240;
+
+const number = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+
+export function boundsOf(component: PageComponentLike): Bounds {
+  const position = component.position && typeof component.position === 'object'
+    ? component.position as Record<string, unknown> : {};
+  return {
+    x: number(position.x),
+    y: number(position.y),
+    width: Math.max(0, number(position.width)),
+    height: Math.max(0, number(position.height)),
+  };
+}
+
+const right = (b: Bounds): number => b.x + b.width;
+const bottom = (b: Bounds): number => b.y + b.height;
+
+/** How much of the smaller box the two share (0 … 1). */
+export function overlapRatio(a: Bounds, b: Bounds): number {
+  const width = Math.min(right(a), right(b)) - Math.max(a.x, b.x);
+  const height = Math.min(bottom(a), bottom(b)) - Math.max(a.y, b.y);
+  if (width <= 0 || height <= 0) return 0;
+  const smaller = Math.min(a.width * a.height, b.width * b.height);
+  return smaller > 0 ? (width * height) / smaller : 0;
+}
+
+const union = (bounds: readonly Bounds[]): Bounds => {
+  const x = Math.min(...bounds.map(b => b.x));
+  const y = Math.min(...bounds.map(b => b.y));
+  const end = Math.max(...bounds.map(right));
+  const stop = Math.max(...bounds.map(bottom));
+  return {x, y, width: Math.max(0, end - x), height: Math.max(0, stop - y)};
+};
+
+const startOn = (b: Bounds, axis: 'x' | 'y'): number => (axis === 'x' ? b.x : b.y);
+const endOn = (b: Bounds, axis: 'x' | 'y'): number => (axis === 'x' ? right(b) : bottom(b));
+
+/** Split boxes into groups separated by a real gap along one axis (1 group = no gap). */
+function splitByGap(items: readonly Item[], axis: 'x' | 'y', other: 'x' | 'y'): Item[][] {
+  const sorted = [...items].sort((a, b) => startOn(a.bounds, axis) - startOn(b.bounds, axis)
+    || startOn(a.bounds, other) - startOn(b.bounds, other));
+  const groups: Item[][] = [];
+  let group: Item[] = [];
+  let reach = Number.NEGATIVE_INFINITY;
+  for (const item of sorted) {
+    const start = startOn(item.bounds, axis);
+    if (group.length && start > reach + SPLIT_GAP) {
+      groups.push(group);
+      group = [];
+      reach = Number.NEGATIVE_INFINITY;
+    }
+    group.push(item);
+    reach = Math.max(reach, endOn(item.bounds, axis));
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
+/** The gap a row or column asks for: the middle of the spaces it found. */
+function gapOf(nodes: readonly LayoutNode[], axis: 'x' | 'y'): number {
+  const ordered = [...nodes].sort((a, b) => startOn(a.bounds, axis) - startOn(b.bounds, axis));
+  const gaps: number[] = [];
+  for (let index = 1; index < ordered.length; index++) {
+    const previous = ordered[index - 1]!.bounds;
+    const current = ordered[index]!.bounds;
+    gaps.push(Math.round(startOn(current, axis) - endOn(previous, axis)));
+  }
+  const positive = gaps.filter(gap => gap > 0).sort((a, b) => a - b);
+  const middle = positive.length ? positive[Math.floor(positive.length / 2)]! : 0;
+  return Math.max(0, Math.min(MAX_GAP, middle));
+}
+
+/** Several boxes side by side (or one under another). */
+function line(kind: 'row' | 'column', nodes: LayoutNode[]): LayoutBox {
+  const axis = kind === 'row' ? 'x' : 'y';
+  const children = [...nodes].sort((a, b) => startOn(a.bounds, axis) - startOn(b.bounds, axis));
+  return {kind, bounds: union(children.map(node => node.bounds)), gap: gapOf(children, axis), children};
+}
+
+/** Boxes that sit on top of each other keep their own place. */
+function stack(nodes: LayoutNode[]): LayoutOverlay {
+  return {
+    kind: 'overlay',
+    bounds: union(nodes.map(node => node.bounds)),
+    children: nodes.map(node => (node.kind === 'component' ? {...node, absolute: true} : node)),
+  };
+}
+
+const anyOverlap = (items: readonly Item[]): boolean => items.some((item, index) =>
+  items.some((other, at) => at > index && overlapRatio(item.bounds, other.bounds) >= OVERLAP_RATIO));
+
+/**
+ * Arrange one group of sibling boxes.
+ *
+ * Order matters: rows first when a page is a grid (a shop's tiles are rows of tiles), and
+ * columns first when a page is a sidebar next to content. The axis that splits the group
+ * into fewer lines wins, which is what a person reading the screen sees.
+ */
+function arrange(items: Item[], leafOf: (item: Item, absolute: boolean) => LayoutLeaf): LayoutNode {
+  if (items.length === 1) return leafOf(items[0]!, false);
+  if (anyOverlap(items)) return stack(items.map(item => leafOf(item, true)));
+  const rows = splitByGap(items, 'y', 'x');
+  const columns = splitByGap(items, 'x', 'y');
+  if (rows.length > 1 && columns.length > 1) {
+    return rows.length <= columns.length
+      ? line('column', rows.map(row => arrange(row, leafOf)))
+      : line('row', columns.map(column => arrange(column, leafOf)));
+  }
+  if (rows.length > 1) return line('column', rows.map(row => arrange(row, leafOf)));
+  if (columns.length > 1) return line('row', columns.map(column => arrange(column, leafOf)));
+  // Boxes that touch: one line when they share a height, otherwise one under another.
+  const first = items[0]!.bounds;
+  const sameLine = items.every(item => overlapRatio({...first, x: 0, width: 1}, {...item.bounds, x: 0, width: 1}) > 0);
+  return sameLine ? line('row', items.map(item => leafOf(item, false)))
+    : line('column', items.map(item => leafOf(item, false)));
+}
+
+/** The boxes a component holds, from their `layoutParentId`. */
+function childrenOf(components: readonly PageComponentLike[]): {roots: PageComponentLike[]; byParent: Map<string, PageComponentLike[]>} {
+  const byId = new Map<string, PageComponentLike>();
+  for (const component of components) {
+    const id = componentId(component);
+    if (id && !byId.has(id)) byId.set(id, component);
+  }
+  const inside = (id: string, parent: string): boolean => {
+    const seen = new Set<string>();
+    for (let at = parent; at && !seen.has(at);) {
+      if (at === id) return true;
+      seen.add(at);
+      const next = propsOf(byId.get(at)!).layoutParentId;
+      at = typeof next === 'string' ? next : '';
+    }
+    return false;
+  };
+  const roots: PageComponentLike[] = [];
+  const byParent = new Map<string, PageComponentLike[]>();
+  for (const component of components) {
+    const parent = propsOf(component).layoutParentId;
+    const id = componentId(component);
+    if (typeof parent === 'string' && parent !== id && byId.has(parent) && !inside(id, parent)) {
+      byParent.set(parent, [...(byParent.get(parent) ?? []), component]);
+    } else roots.push(component);
+  }
+  return {roots, byParent};
+}
+
+const isPopup = (component: PageComponentLike): boolean => isOverlayType(String(component.type ?? ''))
+  || propsOf(component).pageLayer === 'popup'
+  || propsOf(component).overlay === true
+  || component.region === 'popup';
+
+/**
+ * One screen -> its layout tree.
+ *
+ * A component with children (a container, a tab panel) carries their arrangement in
+ * `children`, so the page can render `<Component>{children}</Component>` without any
+ * reference to coordinates. Popups are collected in one overlay at the end.
+ */
+export function layoutTree(components: PageComponentLike[]): LayoutNode[] {
+  const list = (Array.isArray(components) ? components : [])
+    .filter((component): component is PageComponentLike => Boolean(component) && typeof component === 'object');
+  const {roots, byParent} = childrenOf(list);
+  const gathered = new Map<string, LayoutNode[]>();
+  const leafOf = (item: Item, absolute: boolean): LayoutLeaf => {
+    const id = componentId(item.component);
+    let children = id ? gathered.get(id) : undefined;
+    if (!children) {
+      const inside = id ? byParent.get(id) ?? [] : [];
+      children = inside.length ? [arrange(inside.map(component => ({component, bounds: boundsOf(component)})), leafOf)] : [];
+      if (id) gathered.set(id, children);
+    }
+    return {kind: 'component', component: item.component, bounds: item.bounds, absolute, children};
+  };
+  const flow: Item[] = [];
+  const overlays: LayoutNode[] = [];
+  const popups: LayoutNode[] = [];
+  for (const component of roots) {
+    const item = {component, bounds: boundsOf(component)};
+    if (isPopup(component)) popups.push(leafOf(item, true));
+    else flow.push(item);
+  }
+  if (flow.length) overlays.push(arrange(flow, leafOf));
+  if (popups.length) overlays.push(stack(popups));
+  return overlays;
+}
+
+/** Every component of a layout tree, in drawing order. */
+export function layoutComponents(nodes: readonly LayoutNode[]): PageComponentLike[] {
+  const out: PageComponentLike[] = [];
+  const walk = (node: LayoutNode): void => {
+    if (node.kind === 'component') {
+      out.push(node.component);
+      node.children.forEach(walk);
+      return;
+    }
+    node.children.forEach(walk);
+  };
+  nodes.forEach(walk);
+  return out;
+}

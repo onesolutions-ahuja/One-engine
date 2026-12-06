@@ -371,12 +371,15 @@ export function expression(node:Expression,scope:Scope):string{
      if(node.args.length!==1)fail('CONNECTED needs one name, e.g. CONNECTED("whatsapp")');
      return 'isConnected('+expression(node.args[0]!,scope)+')';
     }
-    // VERIFYPIN([user,] pin): the PIN is checked by the server, so only an action can wait for it.
-    case 'VERIFYPIN':{
-     if(!scope.action)fail('VERIFYPIN is checked on the server: use it in an action, not a displayed value');
-     if(node.args.length<1||node.args.length>2)fail('VERIFYPIN needs a PIN, or a user and a PIN');
-     return '(await verifyPin('+node.args.map(arg=>expression(arg,scope)).reverse().join(', ')+'))';
-    }
+         // VERIFYPIN([user,] pin): the PIN is checked by the server, so only an action can wait for it.
+     case 'VERIFYPIN':{
+      if(!scope.action)fail('VERIFYPIN is checked on the server: use it in an action, not a displayed value');
+      if(node.args.length<1||node.args.length>2)fail('VERIFYPIN needs a PIN, or a user and a PIN');
+      // A server action checks it in its own transaction (serverSteps.ts), not as a request.
+      scope.flags.data=true;
+      const check=scope.server?'db.verifyPin':'verifyPin';
+      return '(await '+check+'('+node.args.map(arg=>expression(arg,scope)).reverse().join(', ')+'))';
+     }
    }
    if(!entry)fail(node.name+' is not in the formula dictionary');
    if(entry.kind==='action')fail(node.name+' is an action; use it in an action formula');

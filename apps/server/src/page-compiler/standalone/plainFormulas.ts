@@ -285,36 +285,24 @@ export function expression(node:Expression,scope:Scope):string{
   case 'literal':return node.value===null?'null':q(node.value);
   case 'reference':return reference(node.value,scope);
   case 'unary':{
-   if(node.operator==='NOT'){scope.helpers.add('truth');return '(!truth('+expression(node.value,scope)+'))';}
-   scope.helpers.add('number');
-   return node.operator==='-'?'(-number('+expression(node.value,scope)+'))':'number('+expression(node.value,scope)+')';
+   // Plain JavaScript: NOT -> !, - -> -x, + -> +x. An operator is never a helper.
+   if(node.operator==='NOT')return '(!'+expression(node.value,scope)+')';
+   return '('+node.operator+expression(node.value,scope)+')';
   }
   case 'binary':{
    const left=()=>expression(node.left,scope),right=()=>expression(node.right,scope);
-   if(node.operator==='AND'||node.operator==='OR'){
-    scope.helpers.add('truth');
-    const joiner=node.operator==='AND'?' && ':' || ';
-    return '('+left()+joiner+right()+')';
-   }
-   if(node.operator==='&'){scope.helpers.add('join');return 'join('+left()+', '+right()+')';}
+   // Plain JavaScript operators: && || === !== < <= > >= + - * / % ** and one template string.
+   if(node.operator==='AND'||node.operator==='OR')
+    return '('+left()+(node.operator==='AND'?' && ':' || ')+right()+')';
+   if(node.operator==='&')return '(`${'+left()+"?? ''}${"+right()+"?? ''}`)";
    if(['=','==','<>','!=','<','<=','>','>='].includes(node.operator)){
-    scope.helpers.add('compare');
-    const op=node.operator==='=='?'=':node.operator==='!='?'<>':node.operator;
-    return 'compare('+q(op)+', '+left()+', '+right()+')';
+    const op=node.operator==='='||node.operator==='=='?'==='
+     :node.operator==='<>'||node.operator==='!='?'!==':node.operator;
+    return '('+left()+' '+op+' '+right()+')';
    }
-   if(node.operator==='/'){
-    scope.helpers.add('divide');
-    return 'divide('+expression(node.left,scope)+', '+expression(node.right,scope)+')';
-   }
-   if(node.operator==='%'){
-    scope.helpers.add('modValue');
-    return 'modValue('+expression(node.left,scope)+', '+expression(node.right,scope)+')';
-   }
-   if(node.operator==='^'){scope.helpers.add('number');return '(number('+left()+') ** number('+right()+'))';}
-   if(!['+','-','*'].includes(node.operator))fail('Operator '+node.operator+' has no plain conversion');
-   scope.helpers.add('number');
-   const sum='(number('+left()+') '+node.operator+' number('+right()+'))';
-   return sum;
+   if(node.operator==='^')return '('+left()+' ** '+right()+')';
+   if(!['+','-','*','/','%'].includes(node.operator))fail('Operator '+node.operator+' has no plain conversion');
+   return '('+left()+' '+node.operator+' '+right()+')';
   }
   case 'call':{
    const entry=formulaEntry(node.name);
@@ -338,39 +326,35 @@ export function expression(node:Expression,scope:Scope):string{
    switch(node.name){
     case 'IF':{
      if(node.args.length<2||node.args.length>3)fail('IF needs a test, a then value and an else value');
-     scope.helpers.add('truth');
      return '('+expression(node.args[0],scope)+' ? '+expression(node.args[1],scope)+' : '
       +(node.args[2]?expression(node.args[2],scope):'null')+')';
     }
     case 'AND':case 'OR':{
      if(!node.args.length)fail(node.name+' needs at least one value');
-     scope.helpers.add('truth');
      return '('+node.args.map(arg=>expression(arg,scope)).join(node.name==='AND'?' && ':' || ')+')';
     }
     case 'NOT':{
      if(node.args.length!==1)fail('NOT needs one value');
-     scope.helpers.add('truth');
-     return '(!truth('+expression(node.args[0],scope)+'))';
+     return '(!'+expression(node.args[0],scope)+')';
     }
     case 'BLANKVALUE':{
      if(node.args.length!==2)fail('BLANKVALUE needs a value and a fallback');
-     scope.helpers.add('isBlank');
-     const given=expression(node.args[0],scope);
-     return '(isBlank('+given+') ? '+expression(node.args[1],scope)+' : '+given+')';
+     // Plain JavaScript, read once: blank is null, undefined or the empty string.
+     return '((($v: unknown) => $v === null || $v === undefined || $v === \'\' ? '
+      +expression(node.args[1],scope)+' : $v)('+expression(node.args[0],scope)+'))';
     }
     case 'NULLVALUE':{
      if(node.args.length!==2)fail('NULLVALUE needs a value and a fallback');
-     scope.helpers.add('isNull');
-     const given=expression(node.args[0],scope);
-     return '(isNull('+given+') ? '+expression(node.args[1],scope)+' : '+given+')';
+     return '((($v: unknown) => $v === null || $v === undefined ? '
+      +expression(node.args[1],scope)+' : $v)('+expression(node.args[0],scope)+'))';
     }
     case 'IFERROR':{
      if(node.args.length!==2)fail('IFERROR needs a value and a fallback');
-     // On the server a value may await a total: both sides are async functions there.
-     if(scope.server)return '(await tryOrAsync(async () => '+expression(node.args[0],scope)
-      +', async () => '+expression(node.args[1],scope)+'))';
-     scope.helpers.add('tryOr');
-     return 'tryOr(() => '+expression(node.args[0],scope)+', () => '+expression(node.args[1],scope)+')';
+     // Plain try/catch: a server value may await a total, so its arrow is async there.
+     if(scope.server)return '(await (async () => { try { return '+expression(node.args[0],scope)
+      +'; } catch { return '+expression(node.args[1],scope)+'; } })())';
+     return '((() => { try { return '+expression(node.args[0],scope)
+      +'; } catch { return '+expression(node.args[1],scope)+'; } })())';
     }
     // CONNECTED("whatsapp"): TRUE when that connector or callout is connected (data.ts).
     // The name may be a value (CONNECTED(BLANKVALUE(@ThisTenant.Company.X, "email"))), as

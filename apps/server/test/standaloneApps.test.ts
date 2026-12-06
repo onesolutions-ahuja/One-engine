@@ -170,7 +170,8 @@ for(const name of APPS){
    const css=converted.files.filter(file=>file.path.endsWith('page.css'))
     .map(file=>file.content).join('\n');
    assert.match(css,/background:/,'the saved look is a rule in page.css');
-   assert.match(css,/\.pay-button[^{]*\{/,"the rule is the instance's own class");
+   // Each fixture names its own button, so the rule is the class that button's instance got.
+   assert.match(css,/\.[a-z][a-z0-9-]*-button[^{]*\{/,"the rule is the instance's own class");
   }
   assertCleanOutput(converted.files);
   const dir=mkdtempSync(join(ROOT,'.tmp-app-'));

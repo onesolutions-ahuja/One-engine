@@ -1,0 +1,244 @@
+import {cssImport, defineComponent} from '../define.js';
+
+/**
+ * Une `smart_table` -> a table of typed rows.
+ *
+ * The saved table can carry up to four row buttons, select a row, wrap its
+ * cells, bold its header and take the header, row and footer looks. Page logic
+ * prepares the columns and rows; the template draws them.
+ */
+export const table = defineComponent({
+  type: 'table',
+  name: 'Table',
+  props: {
+    columns: 'options',
+    rows: 'options',
+    caption: 'text',
+    empty: 'text',
+    rowButtons: 'options',
+    selectedKey: 'text',
+    headerBold: 'boolean',
+    textSize: 'number',
+    wrap: 'boolean',
+    captionAlignment: 'text',
+    onRowSelect: 'handler',
+    onRowAction: 'handler',
+    className: 'text',
+  },
+  alias: {label: 'caption', tableColumns: 'columns'},
+  empty: true,
+  tsx: cssImport('Table') + `
+
+export type TableColumn<Row> = {
+  key: keyof Row & string;
+  label: string;
+  align?: 'left' | 'center' | 'right';
+};
+
+export type TableRowButton = {
+  label: string;
+  icon?: string;
+  display?: 'text' | 'icon' | 'icon+text';
+};
+
+export type TableProps<Row extends object> = {
+  columns?: readonly TableColumn<Row>[];
+  rows?: readonly Row[];
+  caption?: string;
+  empty?: string;
+  /** The saved Custom Buttons 1-4, drawn on every row. */
+  rowButtons?: readonly TableRowButton[];
+  selectedKey?: string;
+  headerBold?: boolean;
+  textSize?: number;
+  wrap?: boolean;
+  captionAlignment?: 'left' | 'center' | 'right';
+  onRowSelect?: (row: Row) => void;
+  onRowAction?: (key: 'customButton1' | 'customButton2' | 'customButton3' | 'customButton4', row: Row) => void;
+  className?: string;
+};
+
+const ACTION_KEYS = ['customButton1', 'customButton2', 'customButton3', 'customButton4'] as const;
+
+const text = (row: object, key: string): string => {
+  const value = (row as Record<string, unknown>)[key];
+  return value === undefined || value === null ? '' : String(value);
+};
+
+const keyOf = (row: object, index: number): string => {
+  const id = (row as {id?: unknown}).id;
+  return id === undefined || id === null ? String(index) : String(id);
+};
+
+const buttonText = (button: TableRowButton): string => {
+  if (button.display === 'icon') return button.icon || button.label;
+  if (button.display === 'icon+text') return (button.icon ? button.icon + ' ' : '') + button.label;
+  return button.label;
+};
+
+export default function Table<Row extends object>({
+  columns = [],
+  rows = [],
+  caption,
+  empty = 'No rows',
+  rowButtons = [],
+  selectedKey,
+  headerBold = true,
+  textSize,
+  wrap = false,
+  captionAlignment,
+  onRowSelect,
+  onRowAction,
+  className,
+}: TableProps<Row>) {
+  const cellStyle = {fontSize: textSize ? textSize + 'px' : undefined, whiteSpace: wrap ? 'pre-line' as const : 'nowrap' as const};
+  return (
+    <figure className={['table', className].filter(Boolean).join(' ')} >
+      <div className="table__scroll">
+        {caption ? <div className="table__caption" style={{textAlign: captionAlignment}}>{caption}</div> : null}
+        <table>
+          {columns.length > 0 ? (
+            <thead >
+              <tr>
+                {columns.map(column => (
+                  <th key={column.key} scope="col" style={{textAlign: column.align ?? 'left', fontWeight: headerBold ? 700 : 400, fontSize: textSize ? textSize + 'px' : undefined}}>
+                    {column.label}
+                  </th>
+                ))}
+                {rowButtons.length > 0 ? <th scope="col" aria-label="Actions" /> : null}
+              </tr>
+            </thead>
+          ) : null}
+          <tbody>
+            {rows.length === 0 ? (
+              <tr>
+                <td className="table__empty" colSpan={Math.max(1, columns.length + (rowButtons.length > 0 ? 1 : 0))}>
+                  {empty}
+                </td>
+              </tr>
+            ) : (
+              rows.map((row, index) => {
+                const key = keyOf(row, index);
+                const selected = selectedKey === key;
+                return (
+                  <tr
+                    key={key}
+                    className={'table__row' + (onRowSelect ? ' table__row--action' : '') + (selected ? ' is-selected' : '')}
+                    
+                    onClick={onRowSelect ? () => onRowSelect(row) : undefined}
+                  >
+                    {(columns.length > 0 ? columns.map(column => column.key) : Object.keys(row)).map(cell => (
+                      <td key={cell} style={{textAlign: columns.find(column => column.key === cell)?.align ?? 'left', ...cellStyle}}>
+                        {text(row, cell)}
+                      </td>
+                    ))}
+                    {rowButtons.length > 0 ? (
+                      <td className="table__actions">
+                        {rowButtons.map((button, at) => (
+                          <button
+                            key={at}
+                            type="button"
+                            className="table__action"
+                            
+                            onClick={event => {
+                              event.stopPropagation();
+                              onRowAction?.(ACTION_KEYS[at]!, row);
+                            }}
+                          >
+                            {buttonText(button)}
+                          </button>
+                        ))}
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </figure>
+  );
+}
+`,
+  css: `.table {
+  margin: 0;
+  min-width: 0;
+}
+
+.table__scroll {
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.table__caption {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  font-size: var(--font-size-sm);
+}
+
+thead th {
+  position: sticky;
+  top: 0;
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  text-transform: uppercase;
+}
+
+tbody tr {
+  border-top: 1px solid var(--color-border);
+}
+
+.table__row--action {
+  cursor: pointer;
+}
+
+.table__row--action:hover {
+  background: var(--color-surface-muted);
+}
+
+.table__actions {
+  display: flex;
+  gap: var(--space-1);
+  justify-content: flex-end;
+}
+
+.table__action {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  padding: 2px var(--space-2);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.table__empty {
+  padding: var(--space-5);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.table__footer {
+  min-height: 8px;
+}
+`,
+});

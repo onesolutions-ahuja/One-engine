@@ -170,7 +170,7 @@ export async function runServerAction(deps:ServerActionDeps,actor:Actor,_build:s
      timeoutMs:SANDBOX_TIMEOUT_MS,
      // Its slot is held by withSandboxSlot, before the transaction's connection.
      slotHeld:true,
-     prepare:source=>actionInput(deps,actor,request,permissionsOf(source)),
+     prepare:source=>actionInput(deps,actor,request,permissionsOf(source),source),
      call:async(method,args)=>{
       // Only the record calls this API OWNS: a name it inherits (toString, constructor, …) is
       // not a call the page may make, whatever it is called with.
@@ -315,37 +315,52 @@ type Started={state:'run'}|{state:'done';answer:ServerActionAnswer}|{state:'busy
  * instead of saving twice. The key is tenant + USER + tap id: two people never share one
  * answer. A row whose answer never came is treated as free after 10 minutes.
  */
+/** When the old tap ids of this process were last cleared (one clean-up a minute, not one a tap). */
+let requestsCleanedAt=0;
+
 async function startActionRequest(deps:ServerActionDeps,actor:Actor,
  request:ServerActionRequest):Promise<Started>{
  if(!request.requestId)return {state:'run'};
  const tenantId=actor.tenant_id,userId=actor.user_id;
- try{
-  const found=await deps.db.query<{answer:ServerActionAnswer|null}>(
-   'SELECT answer FROM md_action_request WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',
-   [tenantId,userId,request.requestId]);
-  const kept=found.rows[0];
-  if(kept){
-   if(kept.answer)return {state:'done',answer:kept.answer};
-   // Another copy of this tap is running: its answer is this tap's answer too.
-   for(let wait=0;wait<40;wait++){
-    await new Promise(resolve=>setTimeout(resolve,250));
-    const again=await deps.db.query<{answer:ServerActionAnswer|null}>(
-     'SELECT answer FROM md_action_request WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',
-     [tenantId,userId,request.requestId]);
-    const answer=again.rows[0]?.answer;
-    if(answer)return {state:'done',answer};
-   }
-   return {state:'busy'};
+ const look=async()=>deps.db.query<{answer:ServerActionAnswer|null}>(
+  'SELECT answer FROM md_action_request WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',
+  [tenantId,userId,request.requestId]);
+ // Its answer is this tap's answer too: wait for it OUTSIDE any transaction (no connection held).
+ const waitForAnswer=async():Promise<Started>=>{
+  for(let wait=0;wait<40;wait++){
+   await new Promise(resolve=>setTimeout(resolve,250));
+   const answer=(await look()).rows[0]?.answer;
+   if(answer)return {state:'done',answer};
   }
-  const claimed=await deps.db.query<{request_id:string}>(
-   'INSERT INTO md_action_request(tenant_id,user_id,request_id,page,action) '
-   +'VALUES($1,$2,$3,$4,$5) '
-   +'ON CONFLICT (tenant_id,user_id,request_id) DO NOTHING RETURNING request_id',
-   [tenantId,userId,request.requestId,request.page,request.action]);
-  if(!claimed.rows.length)return {state:'busy'};
-  await deps.db.query('DELETE FROM md_action_request WHERE tenant_id=$1 AND started_at < now() - '
-   +REQUEST_TTL,[tenantId]);
-  return {state:'run'};
+  return {state:'busy'};
+ };
+ try{
+  // A tap usually knows its own id already: one statement, no transaction at all.
+  const known=(await look()).rows[0];
+  if(known?.answer)return {state:'done',answer:known.answer};
+  if(known)return await waitForAnswer();
+  // The claim is ONE transaction (BEGIN + SET + the statements + COMMIT), not one per statement:
+  // a tap pays for its own round trips, not for the guard's bookkeeping.
+  type Claim={state:'run'}|{state:'wait'}|{state:'busy'};
+  const claim=await deps.db.transaction(async():Promise<Claim>=>{
+   // Re-read inside the claim: two copies of the tap may have passed the read above together.
+   if((await look()).rows[0])return {state:'wait'};
+   const claimed=await deps.db.query<{request_id:string}>(
+    'INSERT INTO md_action_request(tenant_id,user_id,request_id,page,action) '
+    +'VALUES($1,$2,$3,$4,$5) '
+    +'ON CONFLICT (tenant_id,user_id,request_id) DO NOTHING RETURNING request_id',
+    [tenantId,userId,request.requestId,request.page,request.action]);
+   if(!claimed.rows.length)return {state:'busy'};
+   // Old ids are cleared once a minute for this process, never on every tap.
+   const now=Date.now();
+   if(now-requestsCleanedAt>60_000){
+    requestsCleanedAt=now;
+    await deps.db.query('DELETE FROM md_action_request WHERE tenant_id=$1 AND started_at < now() - '
+     +REQUEST_TTL,[tenantId]);
+   }
+   return {state:'run'};
+  });
+  return claim.state==='wait'?await waitForAnswer():claim;
  }catch(error){
   // A deployment without the guard's table still runs its actions (it only loses the guard).
   console.error('action request id not kept: '+(error instanceof Error?error.message:String(error)));
@@ -374,16 +389,38 @@ async function rememberActionRequest(deps:ServerActionDeps,actor:Actor,
 }
 
 /** What the action is given: page values, the tapped row (read again), the user, the till. */
+/** The signed-in identity (the user's fields and the tenant's company values) is the same for a
+ *  burst of taps: it is read once and kept for a few seconds, so a tap does not pay five reads for
+ *  what the page already shows. Only display values live here: every write is still checked. */
+const IDENTITY_TTL_MS=5000;
+type Identity=Awaited<ReturnType<typeof trustedFormulaSession>>;
+const identities=new Map<string,{at:number;value:Identity}>();
+function cachedIdentity(db:never,actor:Actor):Promise<Identity>{
+ const key=actor.tenant_id+'|'+actor.user_id+'|'+String((actor as {staff_id?:string}).staff_id??'');
+ const held=identities.get(key);
+ if(held&&Date.now()-held.at<IDENTITY_TTL_MS)return Promise.resolve(held.value);
+ return trustedFormulaSession(db,actor).then(value=>{
+  // Never unbounded: a long-lived process keeps the last few hundred identities at most.
+  if(identities.size>500)identities.clear();
+  identities.set(key,{at:Date.now(),value});
+  return value;
+ });
+}
+
 async function actionInput(deps:ServerActionDeps,actor:Actor,request:ServerActionRequest,
- permissions:readonly string[]):Promise<Record<string,unknown>>{
+ permissions:readonly string[],source:string):Promise<Record<string,unknown>>{
  const input:Record<string,unknown>={
   values:request.input.values,recordId:request.input.recordId,rowObject:request.input.rowObject,
   event:request.input.event,sessionId:request.input.sessionId,deviceKey:request.input.deviceKey??'',
   answers:request.input.answers,device:request.input.device,
  };
+ // A page that never asks CONNECTED(...) has no reason to read the connections: one less read a tap.
+ const wantsConnections=/CONNECTED\s*\(/.test(source);
  const [identity,connections,allowed]=await Promise.all([
-  trustedFormulaSession(deps.db as never,actor).catch(()=>null),
-  loadConnectionSnapshot(deps.db as never,actor.tenant_id).catch(()=>null),
+  cachedIdentity(deps.db as never,actor).catch(()=>null),
+  wantsConnections
+   ?loadConnectionSnapshot(deps.db as never,actor.tenant_id).catch(()=>null)
+   :Promise.resolve(null),
   deps.rbac&&permissions.length
    ?deps.rbac.allowedMany(actor.tenant_id,actor.user_id,permissions.map(permissionCheck)).catch(()=>[])
    :Promise.resolve([] as boolean[]),

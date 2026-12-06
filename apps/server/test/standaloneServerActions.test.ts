@@ -357,7 +357,8 @@ test('a double tap runs once: the same tap id gets the same answer',async()=>{
  // The tap is sent a second time (a double tap, a retry): same answer, nothing ran again.
  const second=await runServerAction(deps,actor,'shop:tap',modules,tap);
  assert.deepEqual(second,first);
- assert.equal(began,1);
+ // The claim's transaction and the action's: the second tap opened neither.
+ assert.equal(began,2);
  assert.equal(store.InvoiceLine.length,1);
 });
 

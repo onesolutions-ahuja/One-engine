@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS md_action_request(
 -- Tables made before the guard knew the user: the key becomes (tenant, user, tap id).
 ALTER TABLE md_action_request DROP CONSTRAINT IF EXISTS md_action_request_pkey;
 ALTER TABLE md_action_request ADD COLUMN IF NOT EXISTS user_id uuid;
+-- A tap id that outlived its 10 minutes has no owner: it can never be matched again, so it goes
+-- before the column is made required.
+DELETE FROM md_action_request WHERE user_id IS NULL OR started_at < now() - interval '10 minutes';
+ALTER TABLE md_action_request ALTER COLUMN user_id SET NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS md_action_request_key
  ON md_action_request(tenant_id,user_id,request_id);
 CREATE INDEX IF NOT EXISTS md_action_request_recent

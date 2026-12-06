@@ -3,6 +3,7 @@ import {F,O} from '../code/formulaLibrary.js';
 import type {PageCode,ServerPageCode} from '../code/pageCode.js';
 import {flatEntries,readNames} from './pageCodeNames.js';
 import {loadSandboxModule} from '../../system-support/legacy-vm-sandbox.js';
+import {checkScriptCode} from '../../system-support/script-sandbox.js';
 
 /**
  * A page's .actions.ts and .data.ts (and any of the page's own files they import) -> the code
@@ -20,7 +21,7 @@ function filesPlugin(files:Record<string,string>):Plugin{
  const EXTENSIONS=['','.ts','.tsx','.js'];
  return {name:'une-page-files',setup(on){
   on.onResolve({filter:/^@une\/formula-library$/},()=>({path:'formula-library',namespace:'une-global'}));
-  on.onLoad({filter:/.*/,namespace:'une-global'},()=>({loader:'js',contents:'module.exports = __une_formula_library;'}));
+  on.onLoad({filter:/.*/,namespace:'une-global'},()=>({loader:'js',contents:'module.exports = une_formula_library;'}));
   on.onResolve({filter:/^\.\//},args=>{
    const name=args.path.slice(2);
    const found=EXTENSIONS.map(ext=>name+ext).find(candidate=>Object.prototype.hasOwnProperty.call(files,candidate));
@@ -31,17 +32,36 @@ function filesPlugin(files:Record<string,string>):Plugin{
  }};
 }
 
-/** Build and load the server copy of a page from its files. Throws when the code does not build. */
-export async function serverCodeFromFiles(files:Record<string,string>,pageApi:string):Promise<{serverCode:ServerPageCode;
- actions:PageCode['actions'];codeText:string}>{
+/** Bundle a page's server files (its own .actions.ts / .data.ts and what they import). */
+async function bundleFiles(files:Record<string,string>,pageApi:string):Promise<string>{
  if(!SAFE_PAGE.test(pageApi))throw new Error('Page name is not file safe: '+pageApi);
  const entry="export {actions} from './"+pageApi+".actions';\nexport {recordSets} from './"+pageApi+".data';\n";
  const result=await build({stdin:{contents:entry,sourcefile:'server-entry.ts',loader:'ts',resolveDir:'/'},
   bundle:true,write:false,format:'cjs',platform:'neutral',target:'es2022',logLevel:'silent',
   jsx:'transform',jsxFactory:'__une_h',plugins:[filesPlugin(files)]});
- const codeText=result.outputFiles[0].text;
+ return result.outputFiles[0].text;
+}
+
+/**
+ * SAVE TIME: the files are bundled and the result is CHECKED, never run.
+ *
+ * Writing a page's code is writing a server program; saving it must not execute it. A tenant's
+ * text is checked by the same acorn pass the runtime uses (no `process`, no `constructor`, no
+ * built member key, no `__une_` name), and anything that would reach the server is refused here
+ * — before a version is recorded.
+ */
+export async function checkServerPageFiles(files:Record<string,string>,pageApi:string):Promise<{codeText:string}>{
+ const codeText=await bundleFiles(files,pageApi);
+ checkScriptCode(codeText,'page code');
+ return {codeText};
+}
+
+/** Build and load the server copy of a page from its files. Throws when the code does not build. */
+export async function serverCodeFromFiles(files:Record<string,string>,pageApi:string):Promise<{serverCode:ServerPageCode;
+ actions:PageCode['actions'];codeText:string}>{
+ const codeText=await bundleFiles(files,pageApi);
  // Checked and run in the sandbox: only the formula library is given, and every call is timed.
- const loaded=loadSandboxModule(codeText,{__une_formula_library:{F,O}},'page code');
+ const loaded=loadSandboxModule(codeText,{une_formula_library:{F,O}},'page code');
  // Grouped by component name ({ pay: { click: {…} } }); older files are flat ("<id>:click").
  const raw=flatEntries<Record<string,unknown>>(loaded.exports.actions as Record<string,unknown>,readNames(files['manifest.json']));
  const sets=Array.isArray(loaded.exports.recordSets)?loaded.exports.recordSets as ServerPageCode['recordSets']:[];

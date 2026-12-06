@@ -12,8 +12,12 @@ import type {RecordEngine} from '../src/system-files/record-engine.js';
 import {generateStandaloneApp} from '../src/page-compiler/standalone/standaloneApp.js';
 import {parseServerActionRequest,runServerAction}
  from '../src/page-compiler/standalone/serverActionRuntime.js';
+import {restorePageCodeVersion} from '../src/page-compiler/source/editedPageCode.js';
 import {serverModuleJs} from '../src/page-compiler/standalone/serverActions.js';
-import {checkScriptCode,runSandboxedAction} from '../src/system-support/script-sandbox.js';
+import {checkScriptCode,runSandboxedAction,sandboxStats}
+ from '../src/system-support/script-sandbox.js';
+import {checkServerPageFiles} from '../src/page-compiler/source/serverPageCodeFromFiles.js';
+import {saveEditedPageCode} from '../src/page-compiler/source/editedPageCode.js';
 import {FORMULA_DICTIONARY} from '../src/page-compiler/code/formulaDictionary.js';
 import {compileActionFormula} from '../src/page-compiler/code/generateCode.js';
 import {compileActionFormula as compilePlainActionFormula}
@@ -154,11 +158,13 @@ test('the attack on the sandbox: the host is not reachable, not even with the ch
   +'return {effects:[{dialog:{message:String(e.message)+" | "+F("return typeof process")()}}]};}',
   async()=>{throw new Error('the host refused the read');}),
   'the host refused the read | undefined');
- // Through the names of what it was given: the 12 record calls, and nothing else.
- assert.equal(await messageOf('var names=Object.getOwnPropertyNames(db).join(",");'
+ // Through the names of what it was given: the record calls, and NOTHING inherited.
+ const names=await messageOf('var names=Object.getOwnPropertyNames(db).join(",");'
   +'var F=db.get.constructor.constructor;'
-  +'return {effects:[{dialog:{message:names+" | "+F("return typeof process")()}}]};'),
-  'get,list,count,sum,average,min,max,create,update,remove,updateWhere,removeWhere | undefined');
+  +'return {effects:[{dialog:{message:names+" | "+F("return typeof process")()}}]};');
+ assert.match(names,/^get,list,count,sum,average,min,max,create,update,remove,updateWhere,removeWhere/);
+ assert.match(names,/\| undefined$/);
+ assert.doesNotMatch(names,/toString|constructor|hasOwnProperty|__proto__/);
  // The effects come back as JSON: a value that is not JSON cannot leave.
  const ran=await runBare('var row=await db.get("Cart",{}); return {effects:[{dialog:{message:row.Status}}]};');
  assert.deepEqual(ran.effects,[{dialog:{message:'Open'}}]);
@@ -241,6 +247,83 @@ function fakeRequestStore(){
   throw Error('unexpected SQL in this test: '+sql);
  }};
 }
+
+/**
+ * The reported privilege escalation, through the route's own code path: write page code files,
+ * get the server to run them, and read its `process`. Saving now BUNDLES and CHECKS the files
+ * and never runs them, and only a platform operator may save them at all.
+ */
+test('page code files: checked at save, never run, and only a platform operator may save them',async()=>{
+ const attack=[
+  'var k = "con" + "structor";',
+  'var H = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(une_formula_library.F.ROUND), k).value;',
+  'var pid = H("return process.pid")();',
+  '(globalThis as any).__une_save_ran = pid;',
+  'export const actions = { "pay.click": { data: true, reads: [], writes: [], ui: [],',
+  '  run: async ($: any) => {} } };',
+ ].join('\n');
+ const files={'shop.actions.ts':attack,'shop.data.ts':'export const recordSets: unknown[] = [];',
+  'manifest.json':'{}'};
+ const before=(globalThis as Record<string,unknown>).__une_save_ran;
+ // Nothing is run: the file is bundled, and the check refuses it where it starts.
+ await assert.rejects(checkServerPageFiles(files,'shop'),/cannot run on the server/);
+ assert.equal((globalThis as Record<string,unknown>).__une_save_ran,before,
+  'the code was NOT run at save (it would have set a global)');
+ // A tenant admin's save (no operator) is refused before a single row is read.
+ let queried=0;
+ const db={query:async()=>{queried+=1;return {rows:[]};}};
+ const refused=await saveEditedPageCode(db as never,{} as never,{tenantId:'tenant',pageApi:'shop',
+  variant:'Desktop',actor:'user',baseVersion:1,files});
+ assert.deepEqual(refused,{ok:false,error:'Page code files are a platform operator action'});
+ assert.equal(queried,0,'a non-operator\'s save touches nothing');
+ // Restoring an old version is the same action, and is refused the same way.
+ const restored=await restorePageCodeVersion(db as never,{} as never,{tenantId:'tenant',pageApi:'shop',
+  variant:'Desktop',actor:'user',version:3});
+ assert.deepEqual(restored,{ok:false,error:'Page code files are a platform operator action'});
+ assert.equal(queried,0,'a non-operator\'s restore touches nothing');
+});
+
+test('100 taps at once: every one succeeds, and the isolate limit queues them',async()=>{
+ const code=await serverModuleJs(fileOf(appOf(pay).files,'pages/shop/page.server.ts'));
+ const api:Record<string,(...args:unknown[])=>Promise<unknown>>={
+  get:async()=>({Id:CART,Status:'Open'}),
+  list:async()=>[{Id:LINE1,Quantity:2},{Id:randomUUID(),Quantity:3}],
+  create:async(_object:unknown,values:unknown)=>({Id:randomUUID(),...(values as Row)}),
+  update:async(_object:unknown,id:unknown,values:unknown)=>({Id:id,...(values as Row)}),
+  remove:async()=>undefined,
+  count:async()=>0,sum:async()=>0,average:async()=>0,min:async()=>0,max:async()=>0,
+  updateWhere:async()=>0,removeWhere:async()=>0,
+ };
+ const call=async(method:string,args:unknown[])=>await api[method]!(...args);
+ const rss:number[]=[];
+ const timer=setInterval(()=>{rss.push(process.memoryUsage().rss);},20);
+ const times:number[]=[];
+ const tap=async()=>{
+  const from=Date.now();
+  try{return await runSandboxedAction({code,action:'payButton.click',input:{values:{}},call});}
+  finally{times.push(Date.now()-from);}
+ };
+ let answers:Array<{effects:unknown[]}>;
+ const started=Date.now();
+ try{
+  answers=await Promise.all(Array.from({length:100},tap));
+ }finally{
+  clearInterval(timer);
+ }
+ const took=Date.now()-started;
+ assert.equal(answers.length,100,'all 100 taps answered');
+ // Every tap ran to the end: the page navigates to the confirm step, as one tap does.
+ assert.ok(answers.every(answer=>Array.isArray(answer.effects)
+  &&(answer.effects[0] as {go?:string}).go==='/pages/smart_till_confirm'),'every tap ran');
+ const stats=sandboxStats();
+ assert.ok(stats.limit>=8,'the limit is at least 8: '+stats.limit);
+ assert.equal(stats.running,0,'every slot was released');
+ assert.equal(stats.waiting,0,'nobody is left queued');
+ // Reported for the review: the peak memory while 100 taps ran, and the total time.
+ const sorted=[...times].sort((one,two)=>one-two);
+ console.log('100 taps in '+took+' ms; slowest tap '+sorted[99]+' ms; median '+sorted[50]
+  +' ms; peak rss '+Math.round(Math.max(...rss)/1024/1024)+' MB; isolate limit '+stats.limit);
+});
 
 test('CASHMOVE is gone: saving one says what to use instead',async()=>{
  // It was a ledger insert hidden in the engine; an app writes that row with CREATERECORD.

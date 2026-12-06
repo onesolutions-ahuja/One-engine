@@ -4,7 +4,7 @@ import {compilePage,type CompilerPage} from '../compilePage.js';
 import {appPackageObjects,appsWithPackagedPage,bundleAppPackage} from './appPackage.js';
 import {latestPageCodeVersion,recordPageCodeVersion} from './pageCodeVersionStore.js';
 import {readPageSource} from './readPageSource.js';
-import {serverCodeFromFiles} from './serverPageCodeFromFiles.js';
+import {checkServerPageFiles} from './serverPageCodeFromFiles.js';
 import {mirrorPagesSoon} from './pageCodeFolder.js';
 
 /**
@@ -52,8 +52,9 @@ async function saveFiles(db:SqlPersistence,pages:PageRuntime,input:{tenantId:str
   await bundleAppPackage('check',[{key:input.pageApi+'.'+input.variant,pageApi:input.pageApi,variant:input.variant,
    version:latest.version+1,files,page:read.page as never,plan,issues:read.issues}],{app:{},inScreen:{},custom:{}});
  }catch(error){return {ok:false,error:'The code does not build: '+(error instanceof Error?error.message:String(error)),issues:read.issues};}
- // The server runs the same actions: they must build and load for the server too.
- try{await serverCodeFromFiles(files,input.pageApi);}
+ // The server runs the same actions: they must BUILD and PASS THE CHECK. They are never run
+ // here: saving a page's code must not execute it.
+ try{await checkServerPageFiles(files,input.pageApi);}
  catch(error){return {ok:false,error:'The server code does not build: '+(error instanceof Error?error.message:String(error)),issues:read.issues};}
  const head=await db.query<{app_api:string|null}>(`SELECT app_api FROM md_page_code_versions
   WHERE tenant_id=$1 AND page_api=$2 AND layout_variant=$3 AND version=$4`,[input.tenantId,input.pageApi,input.variant,latest.version]);
@@ -69,15 +70,20 @@ async function saveFiles(db:SqlPersistence,pages:PageRuntime,input:{tenantId:str
  return {ok:true,version,issues:read.issues,apps:[...apps]};
 }
 
+/** Page code files are a server program: only a platform operator may write or restore them. */
+const OPERATOR_ONLY='Page code files are a platform operator action';
+
 export async function saveEditedPageCode(db:SqlPersistence,pages:PageRuntime,input:{tenantId:string;pageApi:string;
- variant:string;actor:string;baseVersion:number;files:unknown}):Promise<Result>{
+ variant:string;actor:string;baseVersion:number;files:unknown;operator?:boolean}):Promise<Result>{
+ if(input.operator!==true)return {ok:false,error:OPERATOR_ONLY};
  if(!input.files||typeof input.files!=='object'||Array.isArray(input.files))return {ok:false,error:'files must be { path: content }'};
  if(!Number.isInteger(input.baseVersion)||input.baseVersion<1)return {ok:false,error:'baseVersion is required'};
  return saveFiles(db,pages,{...input,files:input.files as Record<string,string>,expectedVersion:input.baseVersion});
 }
 
 export async function restorePageCodeVersion(db:SqlPersistence,pages:PageRuntime,input:{tenantId:string;pageApi:string;
- variant:string;actor:string;version:number}):Promise<Result>{
+ variant:string;actor:string;version:number;operator?:boolean}):Promise<Result>{
+ if(input.operator!==true)return {ok:false,error:OPERATOR_ONLY};
  const {rows}=await db.query<{path:string;content:string}>(`SELECT path,content FROM md_page_code_version_files
   WHERE tenant_id=$1 AND page_api=$2 AND layout_variant=$3 AND version=$4`,[input.tenantId,input.pageApi,input.variant,input.version]);
  if(!rows.length)return {ok:false,error:'Version '+input.version+' is not kept (only the last 10 are)'};
@@ -87,5 +93,6 @@ export async function restorePageCodeVersion(db:SqlPersistence,pages:PageRuntime
 /** The code folder on the server: the folder's files ARE the page's files (added or removed too). */
 export async function saveFolderFiles(db:SqlPersistence,pages:PageRuntime,input:{tenantId:string;pageApi:string;
  variant:string;files:Record<string,string>}):Promise<Result>{
+ // The code folder on the server IS the operator's own files: it is not a tenant route.
  return saveFiles(db,pages,{...input,actor:null,replaceAll:true});
 }

@@ -19,6 +19,7 @@
  * The time limit covers code AFTER an `await` too (the isolate is stopped when it runs out), and
  * the server keeps answering while an action runs.
  */
+import {freemem} from 'node:os';
 import ivm from 'isolated-vm';
 import {parse} from 'acorn';
 
@@ -26,6 +27,52 @@ import {parse} from 'acorn';
 export const SANDBOX_TIMEOUT_MS=5000;
 /** How much memory one run may take: an allocate-forever loop dies, the server does not. */
 export const SANDBOX_MEMORY_MB=64;
+
+/**
+ * How many isolates may run at once: half the free memory, at 64 MB each, and never fewer than
+ * 8. `METADRIVE_SANDBOX_MAX_ISOLATES` sets it by hand. A tap that finds them all busy WAITS for
+ * one (it never fails): the queue is the whole point, a peak of taps is not a peak of errors.
+ */
+export function sandboxIsolateLimit():number{
+ const configured=Number(process.env.METADRIVE_SANDBOX_MAX_ISOLATES??'');
+ if(Number.isFinite(configured)&&configured>=1)return Math.floor(configured);
+ const freeMb=freemem()/1024/1024;
+ return Math.max(8,Math.floor((freeMb*0.5)/SANDBOX_MEMORY_MB));
+}
+
+let sandboxLimit=0;
+let sandboxRunning=0;
+const sandboxWaiting:Array<()=>void>=[];
+
+/** The slot's release: it hands the slot straight to the next tap in the queue (no jump ahead). */
+function releaseSlot(){
+ let free=false;
+ return ()=>{
+  if(free)return;
+  free=true;
+  const next=sandboxWaiting.shift();
+  if(next)next();
+  else sandboxRunning-=1;
+ };
+}
+
+/** One slot of the isolate limit: a tap WAITS (in order) while every slot is taken. */
+async function isolateSlot():Promise<()=>void>{
+ if(!sandboxLimit)sandboxLimit=sandboxIsolateLimit();
+ if(sandboxRunning<sandboxLimit){
+  sandboxRunning+=1;
+  return releaseSlot();
+ }
+ await new Promise<void>(resolve=>sandboxWaiting.push(resolve));
+ return releaseSlot();
+}
+
+/** How many isolates run now, the limit, and how many taps wait: for the load test. */
+export function sandboxStats(){
+ if(!sandboxLimit)sandboxLimit=sandboxIsolateLimit();
+ return {running:sandboxRunning,limit:sandboxLimit,waiting:sandboxWaiting.length};
+}
+
 
 /**
  * Names a module may never mention. `module` and `exports` stay allowed: they are the module
@@ -39,6 +86,13 @@ type Node={type:string;[key:string]:unknown};
 export const refuse=(what:string):never=>{
  throw new Error('This code cannot run on the server: it uses '+what);
 };
+
+/**
+ * The sandbox's own names (`__une_call`, `__une_input`, …) may not be named by page code. The
+ * ONE exception is the slot the generated module writes its own exports into: it is the
+ * module's own object, and naming it cannot reach the server.
+ */
+const sandboxName=(name:string):boolean=>name.startsWith('__une_')&&name!=='__une_exports';
 
 /** Names that are safe when read as a property (`x.length`), refused as an identifier. */
 const bannedKey=(node:Node|undefined):string=>{
@@ -130,11 +184,16 @@ function walk(value:unknown,scopes:Scopes,depth=0):void{
  switch(node.type){
   case 'Identifier':
    if(BANNED.has(String(node.name)))refuse('"'+String(node.name)+'"');
+   // The sandbox's own names are not the code's business: no `__une_*` anywhere, except the
+   // one slot the generated module writes its own exports into.
+   if(sandboxName(String(node.name)))refuse('the sandbox name "'+String(node.name)+'"');
    break;
   case 'Literal':
    // A banned name written as a string is refused wherever it is (a key, an argument to a
    // helper that reads a field, …).
    if(typeof node.value==='string'&&BANNED.has(node.value))refuse('"'+node.value+'"');
+   if(typeof node.value==='string'&&sandboxName(node.value))
+    refuse('the sandbox name "'+node.value+'"');
    break;
   case 'ThisExpression':refuse('"this"');
   case 'Super':refuse('"super"');
@@ -201,7 +260,7 @@ export function checkScriptCode(code:string,filename='page code'):void{
 
 /** The record API an action is given, made INSIDE the isolate: one call = one JSON pair. */
 const DB_METHODS=['get','list','count','sum','average','min','max','create','update','remove',
- 'updateWhere','removeWhere'];
+ 'updateWhere','removeWhere','verifyPin'];
 
 export type SandboxHostCall=(method:string,args:unknown[])=>Promise<unknown>;
 
@@ -241,10 +300,23 @@ const DESCRIBE=`(function () {
  * there, and answers with JSON. `__une_host` is the only thing of the server in here, and it is
  * one function that takes a name and a string and answers with a string.
  */
+/**
+ * Runs once, before any page code: it takes the bridge into a closure and deletes the global it
+ * was put in, so `__une_bridge` is not on the sandbox's global object when the page's code runs.
+ */
+const BRIDGE=`(function () {
+ var host = __une_bridge;
+ delete globalThis.__une_bridge;
+ globalThis.__une_call = function (method, argsJson) {
+  return host.apply(undefined, [method, argsJson],
+   {arguments: {copy: true}, result: {promise: true, copy: true}});
+ };
+ return true;
+})()`;
+
 const DRIVER=`(async function () {
  var call = function (method, args) {
-  return __une_host.apply(undefined, [method, JSON.stringify(args)],
-   {arguments: {copy: true}, result: {promise: true, copy: true}}).then(function (text) {
+  return __une_call(method, JSON.stringify(args)).then(function (text) {
    var answer = JSON.parse(text);
    if (answer && answer.ok) return answer.value;
    var error = new Error(answer && answer.error ? answer.error.message : "The action failed");
@@ -280,6 +352,26 @@ const notPlain=(what:string):never=>{
  throw new Error('This action input is not plain data ('+what+'); nothing was saved');
 };
 
+type CompiledSlot={cached?:ArrayBuffer;uses:number};
+const compiledCache=new Map<string,CompiledSlot>();
+const MAX_COMPILED=50;
+
+/**
+ * One slot per page module (the same text compiles once per build): the V8 code cache the first
+ * compile made is kept and handed to every tap, so a tap only pays for the isolate and the run.
+ */
+function compiledSlot(code:string):CompiledSlot{
+ let hash=0;
+ for(let at=0;at<code.length;at+=1)hash=(hash*31+code.charCodeAt(at))|0;
+ const key=code.length+':'+hash;
+ const hit=compiledCache.get(key);
+ if(hit){hit.uses+=1;return hit;}
+ const slot:CompiledSlot={uses:1};
+ compiledCache.set(key,slot);
+ if(compiledCache.size>MAX_COMPILED)compiledCache.delete(compiledCache.keys().next().value!);
+ return slot;
+}
+
 /**
  * Run ONE action of a page in ITS OWN V8 isolate: another heap, another thread, a memory limit,
  * and a time limit that stops a loop even when it comes after an `await`. The server keeps
@@ -300,16 +392,23 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
  if(!options.prepare){
   try{input=JSON.parse(JSON.stringify(input??null));}catch{notPlain('it cannot be copied');}
  }
- const isolate=new ivm.Isolate({memoryLimit:options.memoryMb??SANDBOX_MEMORY_MB});
- // The isolate's own timeout only covers the synchronous part of a run. A loop that starts
- // AFTER an `await` is stopped from here, on the host's clock, by disposing the isolate: the
- // server keeps answering meanwhile (the isolate is on its own thread).
- const guard=setTimeout(()=>{try{isolate.dispose();}catch{/* already stopped */}},
-  Math.max(50,timeout));
+ // A tap that finds every slot busy waits for one (in order) instead of failing. The slot is
+ // released in `finally` whatever happens below, isolate or not: a thrown create cannot leak it.
+ const release=await isolateSlot();
+ let isolate:ivm.Isolate|undefined;
+ let guard:ReturnType<typeof setTimeout>|undefined;
  try{
+  isolate=new ivm.Isolate({memoryLimit:options.memoryMb??SANDBOX_MEMORY_MB});
+  // The isolate's own timeout only covers the synchronous part of a run. A loop that starts
+  // AFTER an `await` is stopped from here, on the host's clock, by disposing the isolate: the
+  // server keeps answering meanwhile (the isolate is on its own thread).
+  guard=setTimeout(()=>{try{isolate?.dispose();}catch{/* already stopped */}},
+   Math.max(50,timeout));
   const context=isolate.createContextSync();
-  // The only door: one function, a name and a JSON string in, a JSON string out.
-  context.global.setSync('__une_host',new ivm.Reference(async(method:unknown,argsJson:unknown)=>{
+  // The only door: one function, a name and a JSON string in, a JSON string out. It is put in
+  // as a global for ONE small script (BRIDGE), which copies it into a closure and deletes the
+  // global again, so the page's code never finds a bridge on its global object.
+  context.global.setSync('__une_bridge',new ivm.Reference(async(method:unknown,argsJson:unknown)=>{
    try{
     const value=await call(String(method),JSON.parse(String(argsJson)) as unknown[]);
     return JSON.stringify({ok:true,value:value===undefined?null:value});
@@ -322,9 +421,23 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
       message:String(step.message??'').slice(0,500)}:null}});
    }
   }));
+  isolate.compileScriptSync(BRIDGE,{filename:'une-sandbox'}).runSync(context,{timeout});
   context.global.setSync('__une_action',action);
   context.global.setSync('__une_names',JSON.stringify(DB_METHODS));
-  const module=isolate.compileScriptSync(code,{filename});
+  // Compiled once per page build: the first compile produces V8's code cache, and every later
+  // tap hands it back to V8 (the parse is skipped, only the isolate is new).
+  const compiled=compiledSlot(code);
+  const module=isolate.compileScriptSync(code,
+   compiled.cached
+    ?{filename,cachedData:new ivm.ExternalCopy(compiled.cached) as never}
+    :{filename,produceCachedData:true});
+  if(!compiled.cached){
+   // The produced cache is copied OUT as plain bytes and its handle released: a live
+   // ExternalCopy would keep this isolate's thread alive after the tap has finished.
+   const produced=(module as unknown as {cachedData?:{copy:()=>ArrayBuffer;release?:()=>void}})
+    .cachedData;
+   if(produced){compiled.cached=produced.copy();produced.release?.();}
+  }
   module.runSync(context,{timeout});
   if(options.prepare){
    const text=isolate.compileScriptSync(DESCRIBE,{filename:'une-sandbox'})
@@ -351,8 +464,9 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
    throw new Error('The action took too long and was stopped');
   throw error;
  }finally{
-  clearTimeout(guard);
-  try{isolate.dispose();}catch{/* already stopped (a timeout, or a fatal error) */}
+  if(guard)clearTimeout(guard);
+  try{isolate?.dispose();}catch{/* already stopped (a timeout, or a fatal error) */}
+  release();
  }
 }
 

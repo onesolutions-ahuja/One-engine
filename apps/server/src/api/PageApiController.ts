@@ -19,8 +19,18 @@ import {loadPageLayoutSummaries} from '../system-support/page-layout-summary.js'
 import {deletePagePermanently} from '../system-support/page-permanent-delete.js';
 import {listPageCodeVersions,readPageCodeFile} from '../page-compiler/source/pageCodeVersionStore.js';
 import {saveEditedPageCode,restorePageCodeVersion} from '../page-compiler/source/editedPageCode.js';
+import {hasPlatformOneEngine} from '../system-files/platform-tenant-service.js';
 export function registerPageApiController(app:Express,db:SqlPersistence,rbac:RbacEngine){
   const pages=new PageRuntime(db);
+  /**
+   * Page code files are a server PROGRAM, not page metadata: a tenant's PageDefinition manage is
+   * not enough to write or read one back. Only a platform operator (OneEngine) may, and saving
+   * never runs the code (it is bundled and checked).
+   */
+  const requireCodeOperator=async(actor:{tenant_id:string;user_id:string})=>{
+    if(!await hasPlatformOneEngine(db,actor.tenant_id,actor.user_id))
+      throw new Error('Page code files are a platform operator action');
+  };
   const shareWiringWithDesktop=async(tenant:string,pageapi:string,
     variant:ReturnType<typeof pageLayoutVariant>,edited:InventoryPage,actor:string)=>
     await shareDeviceWiring(db,pages,tenant,pageapi,variant,edited,actor) as InventoryPage|null;
@@ -429,6 +439,7 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
     const actor=authenticated(req),name=req.params.apiName;
     if(!api.test(name))throw new Error('Invalid Page API name');
     await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','read');
+    await requireCodeOperator(actor);
     const variant=pageLayoutVariant(req.query.variant??'Desktop');
     res.setHeader('Cache-Control','private, no-store');
     res.json({versions:await listPageCodeVersions(db,actor.tenant_id,name,variant)});
@@ -437,6 +448,7 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
     const actor=authenticated(req),name=req.params.apiName;
     if(!api.test(name))throw new Error('Invalid Page API name');
     await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','read');
+    await requireCodeOperator(actor);
     const variant=pageLayoutVariant(req.query.variant??'Desktop');
     if(!/^[1-9][0-9]{0,9}$/.test(req.params.version))throw new Error('Invalid code version');
     const path=typeof req.query.path==='string'?req.query.path:'';
@@ -454,9 +466,10 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
     const actor=authenticated(req),name=req.params.apiName;
     if(!api.test(name))throw new Error('Invalid Page API name');
     await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
+    await requireCodeOperator(actor);
     const variant=pageLayoutVariant(req.body?.variant??'Desktop');
     const result=await saveEditedPageCode(db,pages,{tenantId:actor.tenant_id,pageApi:name,variant,actor:actor.user_id,
-      baseVersion:Number(req.body?.baseVersion),files:req.body?.files});
+      baseVersion:Number(req.body?.baseVersion),files:req.body?.files,operator:true});
     res.setHeader('Cache-Control','private, no-store');
     res.status(result.ok?200:422).json(result);
   }));
@@ -466,9 +479,10 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
     if(!api.test(name))throw new Error('Invalid Page API name');
     if(!/^[1-9][0-9]{0,9}$/.test(req.params.version))throw new Error('Invalid code version');
     await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
+    await requireCodeOperator(actor);
     const variant=pageLayoutVariant(req.query.variant??req.body?.variant??'Desktop');
     const result=await restorePageCodeVersion(db,pages,{tenantId:actor.tenant_id,pageApi:name,variant,actor:actor.user_id,
-      version:Number(req.params.version)});
+      version:Number(req.params.version),operator:true});
     res.setHeader('Cache-Control','private, no-store');
     res.status(result.ok?200:422).json(result);
   }));

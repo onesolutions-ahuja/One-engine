@@ -1,4 +1,5 @@
 import {checkScriptCode} from '../../system-support/script-sandbox.js';
+import {legacyHost,runLegacyAction,runLegacyValue} from '../../system-support/legacy-isolate.js';
 
 /**
  * Page converter: a saved page -> its real code.
@@ -120,9 +121,9 @@ function parserForModules():ModuleParser|null{
  */
 export function assertCodeParses(js:string):string{
  try{
-  const parse=parserForModules();
-  if(parse)parse('const piece = '+js+';',{ecmaVersion:'latest',sourceType:'module'});
-  else new Function('F','O','return '+js);
+  // Only parsed, never run: acorn parses with the browser's MODULE rules. A runtime without it
+  // (a browser, where a page's pieces are only shown) has nothing to parse with here.
+  parserForModules()?.('const piece = '+js+';',{ecmaVersion:'latest',sourceType:'module'});
  }
  catch(error){throw new Error('Converted code is not valid JavaScript: '+(error instanceof Error?error.message:String(error)));}
  return js;
@@ -315,9 +316,23 @@ export function serverPageCode(code:PageCode):ServerPageCode{
  // This is NOT tenant text: every formula was compiled to a tree first, every name is checked
  // against a strict pattern and every literal goes through JSON.stringify, so a formula can
  // only ever become a string or a number here. `checkScriptCode` is the proof of that, run at
- // every build: a name or a member read that could reach the server (process, constructor, a
- // computed key) refuses the build instead of running in it.
+ // every build (it parses the code, so a piece that is not valid JavaScript refuses the build
+ // too): a name or a member read that could reach the server (process, constructor, a computed
+ // key) refuses it instead of running in it.
  checkScriptCode('('+body+')','server page code');
- // eslint-disable-next-line @typescript-eslint/no-implied-eval
- return new Function('F','O','return '+body)(F,O) as ServerPageCode;
+ // The object is made INSIDE a V8 isolate (legacy-isolate.ts): F, O and `$` are built in
+ // there, so the code never holds a host value. What comes back are the names the runtime
+ // calls (an action, a record set's criteria), each one run in that isolate.
+ const source='var __une_page = ('+body+');';
+ const at=(key:string)=>'__une_page.actions['+JSON.stringify(key)+']';
+ const actions:ServerPageCode['actions']={};
+ for(const action of code.actions)
+  actions[action.key]={data:action.data,reads:action.reads,writes:action.writes,ui:action.ui,
+   run:(scope:unknown)=>runLegacyAction({code:source,entry:at(action.key)+'.run',
+    host:legacyHost(scope),filename:'server page code'}) as Promise<void>};
+ const recordSets=code.recordSets.map((set,index)=>({key:set.key,object:set.object,
+  ...(set.parent?{parent:set.parent}:{}),...(set.fields?{fields:set.fields}:{}),
+  criteria:(scope:unknown)=>runLegacyValue({code:source,entry:'__une_page.recordSets['+index+'].criteria',
+   host:legacyHost(scope),filename:'server page code'}) as Array<[string,unknown]>}));
+ return {actions,recordSets};
 }

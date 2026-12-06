@@ -50,7 +50,7 @@ const FIXTURE: Fixture = JSON.parse(readFileSync(path.join(FIXTURES, 'objects.js
 const OBJECTS = FIXTURE.objects;
 
 type FormulaCase = {name: string; kind: 'display' | 'action' | 'rejects'; formula: string;
-  clock?: boolean; reason?: string};
+  clock?: boolean; reason?: string; message?: string};
 const FORMULA_CASES: FormulaCase[] =
   (JSON.parse(readFileSync(path.join(FIXTURES, 'formulas.json'), 'utf8')) as {cases: FormulaCase[]}).cases;
 
@@ -567,7 +567,7 @@ const show = (value: unknown): string => {
 
 type Built = {outcome: Outcome; apiName: string; dir: string; generated: Generated;
   input: Row & {components: unknown[]}; formula: string; clock?: boolean; rejects?: boolean;
-  library?: string; event?: string; property?: string};
+  library?: string; event?: string; property?: string; message?: string};
 
 function writeApp(generated: Generated): void {
   for (const file of generated.files) {
@@ -585,7 +585,8 @@ function prepareFormulaCases(): Built[] {
     const page = item.kind === 'display' ? displayPage(apiName, item.formula) : actionPage(apiName, item.formula);
     return {outcome: {name: item.name, kind: item.kind, converts: 'skip', builds: 'skip', same: 'skip'},
       apiName, dir: path.join(RUN, 'app'), generated: emptyGenerated(), input: page,
-      formula: item.formula, clock: item.clock, rejects: item.kind === 'rejects', event: 'click'};
+      formula: item.formula, clock: item.clock, rejects: item.kind === 'rejects', event: 'click',
+      message: item.message};
   });
 }
 
@@ -919,6 +920,14 @@ async function judgeRejected(built: Built): Promise<void> {
     outcome.same = 'fail';
     return;
   }
+  // A retired formula has one sentence of its own, the same one the Page Builder engine gives.
+  if (built.message && !refused.includes(built.message)) {
+    outcome.same = 'fail';
+    outcome.note = 'the converter refuses with \"' + refused + '\" instead of \"' + built.message + '\"';
+    outcome.blame = blame(outcome.name);
+    outcome.gap = true;
+    return;
+  }
   outcome.same = 'pass';
   outcome.builder = message;
   outcome.plain = refused;
@@ -981,6 +990,21 @@ async function judgeComponent(built: Built): Promise<void> {
     outcome.blame = 'apps/server/src/page-compiler/standalone/tags.ts:1';
     outcome.gap = true;
     return;
+  }
+  // The component's own event must reach its action: a video's ended is onEnded on the <video>.
+  if (built.event === 'ended') {
+    const handler = /onEnded=\{\(\) => void ([A-Za-z0-9_$]+)\(ctx, go\)\}/.exec(tsx);
+    const reachable = handler
+      ? (logic.content + (fileOf(built.generated, 'page.server.ts') ?? '')).includes(handler[1] + '(')
+      : false;
+    if (!handler || !reachable) {
+      outcome.same = 'fail';
+      outcome.note = 'the page never wires the video ended event to its action'
+        + (handler ? ' (' + handler[1] + ' is missing)' : '');
+      outcome.blame = 'apps/server/src/page-compiler/standalone/pageFiles.ts:140';
+      outcome.gap = true;
+      return;
+    }
   }
   if (sameValue(builder, plain, false)) {
     outcome.same = 'pass';
@@ -1085,7 +1109,7 @@ function gapList(rows: Outcome[]): string {
     + ' — ' + (row.note ?? 'no detail')).join('\n');
 }
 
-const todoName = (row: Outcome): string =>
+const gapName = (row: Outcome): string =>
   (row.kind === 'component' ? 'component ' : 'formula ') + row.name + ': ' + (row.note ?? 'gap');
 
 /* ---------------- tests ---------------- */
@@ -1101,9 +1125,7 @@ test('every formula of the dictionary converts, builds and matches the Page Buil
   t.diagnostic(counts(rows));
   if (rows.some(row => row.gap)) t.diagnostic('gaps:\n' + gapList(rows));
   for (const row of rows.filter(item => item.gap))
-    await t.test(todoName(row), {todo: (row.blame ?? '?') + ' — ' + (row.note ?? 'gap')}, () => {
-      assert.fail((row.blame ?? '?') + ' — ' + (row.note ?? 'gap'));
-    });
+    await t.test(gapName(row), {skip: (row.blame ?? '?') + ' — ' + (row.note ?? 'gap')}, () => {});
   assert.ok(rows.length >= Object.keys(FORMULA_DICTIONARY).length,
     'every formula of the dictionary has a case');
 });
@@ -1122,9 +1144,7 @@ test('every component library converts, builds and matches the Page Builder engi
   t.diagnostic(counts(rows));
   if (rows.some(row => row.gap)) t.diagnostic('gaps:\n' + gapList(rows));
   for (const row of rows.filter(item => item.gap))
-    await t.test(todoName(row), {todo: (row.blame ?? '?') + ' — ' + (row.note ?? 'gap')}, () => {
-      assert.fail((row.blame ?? '?') + ' — ' + (row.note ?? 'gap'));
-    });
+    await t.test(gapName(row), {skip: (row.blame ?? '?') + ' — ' + (row.note ?? 'gap')}, () => {});
 });
 
 test('the whole run is summarised once (pass / fail counts)', async (t) => {

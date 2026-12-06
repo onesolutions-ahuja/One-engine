@@ -139,7 +139,8 @@ const SKIP=new Set(['navigatorName','layoutParentId','actionFlows','pageLayer'])
 /** A Une event -> the browser event it becomes. `start` runs once, when the page opens. */
 const EVENT_ATTRS:Readonly<Record<string,string>>={click:'onClick',tap:'onClick',change:'onChange',
  input:'onInput',focus:'onFocus',blur:'onBlur',keydown:'onKeyDown',keypress:'onKeyPress',submit:'onSubmit',
- start:'onStart'};
+ // A video's media event: React fires it on the <video> element, as the runtime fires ended.
+ ended:'onEnded',start:'onStart'};
 
 const q=(value:unknown)=>JSON.stringify(value);
 /**
@@ -564,6 +565,8 @@ function pageTsx(input:{pageClass:string;name:string;classes:Map<PageComponentLi
      input.issues.push(className+': enter needs an input, a choice or a text box');
      continue;
     }
+    // ended is a media event: only a <video> takes it, so a Text never gets an onEnded prop.
+    if(lower==='ended'&&tag.tag!=='video'){input.issues.push(className+': ended needs a video');continue;}
     const attribute=EVENT_ATTRS[lower];
     if(!attribute){input.issues.push(className+': '+event+' has no browser event');continue;}
     used.add(name);

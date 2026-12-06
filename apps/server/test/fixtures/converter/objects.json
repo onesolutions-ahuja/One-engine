@@ -1,0 +1,41 @@
+{
+  "$comment": "The Object metadata and the rows every converter case runs on. Both engines (Page Builder and the plain export) read this same input.",
+  "objects": [
+    {
+      "apiName": "Product",
+      "fields": [
+        {"apiName": "Name", "dataType": "string"},
+        {"apiName": "Price", "dataType": "number"},
+        {"apiName": "Qty", "dataType": "number"},
+        {"apiName": "Active", "dataType": "boolean"},
+        {"apiName": "Made", "dataType": "date"},
+        {"apiName": "Kind", "dataType": "picklist"},
+        {"apiName": "Blob", "dataType": "string"}
+      ]
+    },
+    {
+      "apiName": "Cart",
+      "fields": [
+        {"apiName": "Status", "dataType": "string"},
+        {"apiName": "Total", "dataType": "number"}
+      ]
+    }
+  ],
+  "rows": {
+    "Product": [
+      {"Id": "p1", "Name": "Apple pie", "Price": 2.5, "Qty": 3, "Active": true, "Made": "2026-06-30", "Kind": "Fruit", "Blob": ""},
+      {"Id": "p2", "Name": "Banana", "Price": 4, "Qty": 6, "Active": false, "Made": "2026-07-04", "Kind": "Fruit", "Blob": "x"},
+      {"Id": "p3", "Name": "Crate", "Price": 10, "Qty": 1, "Active": true, "Made": "2026-01-31", "Kind": "Box", "Blob": ""}
+    ],
+    "Cart": [
+      {"Id": "c1", "Status": "Open", "Total": 12}
+    ]
+  },
+  "row": {"Id": "p1", "Name": "Apple pie", "Price": 2.5, "Qty": 3, "Active": true, "Made": "2026-06-30", "Kind": "Fruit", "Blob": ""},
+  "pageState": {"Staff.Value": "staff1", "Pin.Value": "1234", "Out.Value": 0},
+  "event": {"recordId": "p2", "value": "typed", "index": 2, "label": "Second"},
+  "connected": ["whatsapp"],
+  "permissions": ["POS.Sell"],
+  "user": {"Id": "u1", "Name": "Ada", "TimeZone": ""},
+  "company": {"Id": "co1", "Name": "Shop", "Timezone": ""}
+}

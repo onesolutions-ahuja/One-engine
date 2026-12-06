@@ -1040,12 +1040,14 @@ function pageLogic(input:{name:string;
   ...(input.modelsPath?[
    '/** The rows of every Object this page reads: the app\'s own models (./models). */',
    'export type Rows = ModelRows & { [object: string]: Row[] | undefined };','']:
-   ['/** The rows of every Object this page reads. */',
+   [   '/** The rows of every Object this page reads. */',
    'export type Rows = { [object: string]: Row[] };','']),
+  '/** The values the page keeps for its components ("Pin.Value", a typed word, a total). */',
+  'export type PageValues = { [name: string]: unknown };','',
   '',
   'export type PageState = {',
   '  /** "<Component>.<Property>": the value a component keeps (an input, a total). */',
-  '  values: Record<string, unknown>;',
+  '  values: PageValues;',
   '  set: (component: string, property: string, value: unknown) => void;',
   '};',
   '',
@@ -1091,7 +1093,7 @@ function pageLogic(input:{name:string;
   '/** The values the page keeps: plain React state (value(ctx.page, "Qty.Value")). */',
   'export function usePageState(): PageState {',
   '  // A page opened for a row (SCREEN(page, popup, id)) starts with that record\'s Id.',
-  '  const [values, setValues] = useState<Record<string, unknown>>(() => {',
+  '  const [values, setValues] = useState<PageValues>(() => {',
   '    const recordId = pageRecordId();',
   "    return recordId ? { recordId, 'input.recordId': recordId, 'input.RecordId': recordId } : {};",
   '  });',
@@ -1103,7 +1105,7 @@ function pageLogic(input:{name:string;
   '}',
   '',
   '/** Whether the page values a section reads are the ones it drew (it need not draw again). */',
-  'export function sameValues(a: Record<string, unknown>, b: Record<string, unknown>, keys: string[]): boolean {',
+  'export function sameValues(a: PageValues, b: PageValues, keys: string[]): boolean {',
   '  for (const key of keys) if (a[key] !== b[key]) return false;',
   '  return true;',
   '}',
@@ -1213,42 +1215,104 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = []): 
 
 /* ---------------- the page A and B write ---------------- */
 
+/** A name the page already has: its props/handlers are written in that scope. */
+const PAGE_LOCALS=new Set(['ctx','go','page','rows','state','event','row','record','index',
+ 'value','values','props','children','key','style','className']);
+/** The browser's and the language's own names: a handler may call them, nothing is imported. */
+const GLOBALS=new Set(['String','Number','Boolean','Array','Object','JSON','Math','Date','Set','Map',
+ 'window','document','navigator','location','console','alert','confirm','prompt','parseInt',
+ 'parseFloat','isNaN','setTimeout','clearTimeout','encodeURIComponent','decodeURIComponent',
+ 'undefined','null','true','false','void','typeof','new','return','await','async','function',
+ 'if','else','for','while','switch','case','break','continue','try','catch','finally','throw',
+ 'const','let','var','this','instanceof','in','of','delete']);
+
+/** The identifiers an expression calls (never a property after a dot, never a quoted word). */
+function calledIn(text:string):string[]{
+ const bare=String(text??'').replace(/(["'])(?:\.|(?!\1).)*\1/g,'""');
+ const found=new Set<string>();
+ for(const match of bare.matchAll(/(^|[^.\w$])([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g)){
+  const name=match[2]!;
+  if(!GLOBALS.has(name))found.add(name);
+ }
+ return [...found];
+}
+
+/** The names an expression reads (for a prop that is a plain variable, like a typed value). */
+function readIn(text:string):string[]{
+ const bare=String(text??'').replace(/(["'])(?:\.|(?!\1).)*\1/g,'""');
+ const found=new Set<string>();
+ for(const match of bare.matchAll(/(^|[^.\w$])([A-Za-z_$][A-Za-z0-9_$]*)(?![\w$(])/g)){
+  const name=match[2]!;
+  if(!GLOBALS.has(name))found.add(name);
+ }
+ return [...found];
+}
+
+/** The state a page keeps, as its logic declares it: the hook, and the names it returns. */
+function pageState(input:{logic:string;pageClass:string}):{hook:string;fields:string[]}{
+ const text=input.logic;
+ // The page's own hook (useBillingState) when it has one, else the plain usePageState.
+ const own='use'+input.pageClass.replace(/[^A-Za-z0-9]/g,'')
+  .replace(/^./,letter=>letter.toUpperCase())+'State';
+ const hook=text.includes('export function '+own+'(')?own
+  :text.includes('export function usePageState(')?'usePageState':'';
+ if(!hook)return {hook:'',fields:[]};
+ const body=text.slice(text.indexOf('export function '+hook+'('));
+ const returned=/return \{([\s\S]*?)\};/.exec(body)?.[1]??'';
+ const fields=[...returned.matchAll(/(^|,)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?=[,}]|$)/g)]
+  .map(match=>match[2]!).filter(name=>name!=='page');
+ // `page` first: it is what the page context is built from.
+ return {hook,fields:[...new Set(fields)]};
+}
+
 /**
  * `pages/<page>/page.tsx` once A (components) and B (page logic) are wired in: A's layout
  * tree decides the frame (rows, columns and overlays read from the design's positions, no
  * canvas scaling), A's renderComponent writes each component with B's bindings, and this file
  * is only the shell - the page's state, its rows, its context and the router.
  *
- * The components live once, in `components/<Name>.tsx`, and every page imports them: a page
- * holds no markup of its own beyond the layout.
+ * The bindings are JSX expressions B writes, so everything they name is in this scope: `ctx`,
+ * `go`, `page`, `rows`, the page's own state (`use<Page>State`: a typed value and its setter)
+ * and the page's handlers and formula functions, imported from ./page.logic.
  */
 export function renderWiredPage(input:{
- /** The page's API name, which is also its class and its state key. */
  pageApi:string;
  pageClass:string;
  components:PageComponentLike[];
  wiring:StandaloneWiring;
  /** Component id -> the props and handlers B gave that component. */
  bindings:Map<string,ComponentBindings>;
+ /** The logic B wrote for this page: its state hook and the names it exports. */
+ logic:string;
  dataPath?:string;
 }):string{
  const componentsPath=(input.dataPath??'../../data').replace(/data$/,'components');
  const names=componentNames(input.components);
  const empty:ComponentBindings={props:{},handlers:{}};
- /** Every component file this page imports, by name: one import per component type. */
+ /** Every component file this page imports, by name: one per component type. */
  const imported=new Map<string,string>();
+ /** The names the bindings call or read: only those are imported (nothing unused). */
+ const referenced=new Set<string>();
  const pad=(text:string,indent:string):string[]=>
   text.split('\n').map(line=>line.trim()?indent+line:line);
  const render=(node:LayoutNode,indent:string):string[]=>{
   if(node.kind==='component'){
    const id=componentId(node.component);
+   // The instance's own name (PayButton): it is the class the page's CSS positions, and it
+   // tells two buttons of the same type apart. A writes the tag, which names the file.
    const name=node.name||names.get(id)||'';
+   const bindings=input.bindings.get(id)??empty;
+   for(const text of [...Object.values(bindings.props),...Object.values(bindings.handlers)])
+    for(const called of calledIn(text))referenced.add(called);
+   for(const text of Object.values(bindings.props))
+    for(const read of readIn(text))referenced.add(read);
    const jsx=name?input.wiring.renderComponent(node.component,name,
-    node.children.flatMap(child=>render(child,indent+'  ')).join('\n'),
-    input.bindings.get(id)??empty):'';
+    node.children.flatMap(child=>render(child,indent+'  ')).join('\n'),bindings):'';
    // A component A cannot render yet is left out, never written as broken JSX.
-   if(!name||!jsx.trim())return [];
-   imported.set(name,componentsPath+'/'+name);
+   const tag=/^\s*<([A-Za-z][A-Za-z0-9_]*)/.exec(jsx)?.[1]??'';
+   if(!jsx.trim()||!tag)return [];
+   // ONE file per type: every Button on the page imports the same components/Button.tsx.
+   imported.set(tag,componentsPath+'/'+tag);
    return pad(jsx,indent);
   }
   const children=node.children.flatMap(child=>render(child,
@@ -1262,21 +1326,35 @@ export function renderWiredPage(input:{
    ...children,indent+'</div>'];
  };
  const body=input.wiring.layoutTree(input.components).flatMap(node=>render(node,'      '));
- const name=input.pageClass.replace(/[^A-Za-z0-9]+(.)?/g,(_match,next:string|undefined)=>
+ const pageName=input.pageClass.replace(/[^A-Za-z0-9]+(.)?/g,(_match,next:string|undefined)=>
   next?next.toUpperCase():'');
- const pageName=(name.charAt(0).toUpperCase()+name.slice(1))||'Page';
+ const state=pageState({logic:input.logic,pageClass:pageName||input.pageApi});
+ // What the page keeps: `page` (its values) and the typed state the bindings name.
+ const fields=state.fields.filter(field=>referenced.has(field));
+ const setters=state.fields.filter(field=>field.startsWith('set')
+  &&referenced.has(field)&&!fields.includes(field));
+ const locals=new Set([...PAGE_LOCALS,...state.fields]);
+ // The handlers and formula functions B exports: everything the bindings name that is not
+ // the page's own scope, imported by name from ./page.logic.
+ const importedNames=[...referenced].filter(name=>!locals.has(name)&&!GLOBALS.has(name)
+  &&/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name));
+ const fromLogic=[...new Set(['loadedObjects','usePageContext','usePageRows',
+  ...(state.hook?[state.hook]:[]),...importedNames])].sort();
+ // `page` is the first name: it is what the page context is built from.
+ const destructure=[...(state.hook?['page']:[]),...fields,...setters];
+ const todayPage=pageName.charAt(0).toUpperCase()+pageName.slice(1)||'Page';
  return ['/**',
   ' * This screen: the layout comes from the design, the components from ../components.',
   ' * Its state and its rows come from ./page.logic, its look from ./page.css.',
   ' */','',
   "import { useNavigate } from 'react-router-dom';",
-  importedModule('{ loadedObjects, usePageContext, usePageState, usePageRows, type Ctx, type Go }',
-   './page.logic'),
+  importedModule('{ '+fromLogic.join(', ')+', type Ctx, type Go }','./page.logic'),
   ...[...imported.entries()].map(([component,path])=>importedModule(component,path)),
   importedFile('./page.css'),
   '',
-  'export default function '+pageName+'Page() {',
-  '  const page = usePageState();',
+  'export default function '+todayPage+'Page() {',
+  ...(destructure.length?['  const { '+destructure.join(', ')+' } = '+state.hook+'();']:
+   ['  const page = usePageState();']),
   '  const rows = usePageRows(loadedObjects);',
   '  const navigate = useNavigate();',
   "  const go: Go = (to) => { if (typeof to === 'number') navigate(to); else navigate(to); };",

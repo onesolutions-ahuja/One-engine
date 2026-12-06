@@ -11,6 +11,7 @@
  */
 import {formulaEntry} from '../code/formulaDictionary.js';
 import {hasHelper} from './helpers.js';
+import {PLAIN_COMPONENTS} from './tags.js';
 import {PLAIN_AGGREGATES,PLAIN_DATA_STEPS,PLAIN_HELPER_CALLS,PLAIN_INLINE,PLAIN_SPECIAL}
  from './plainFormulas.js';
 
@@ -114,4 +115,21 @@ export function plainFormulaSupport(name:string):PlainSupport{
 /** The formulas of the dictionary the exported app could not run (empty when covered). */
 export function missingFormulas(names:Iterable<string>):string[]{
  return [...names].filter(name=>plainFormulaSupport(name)==='missing').sort();
+}
+
+/** A component library the Builder offers -> does the exported app have a plain element? */
+export type ComponentCoverage={covered:string[];missing:string[]};
+/**
+ * Every component library (a `smart_*` folder of apps/web/src/component-libraries) -> the
+ * element the exported app writes for it. A library with no element is named, so the gate is
+ * a failing test rather than an app that cannot draw a screen.
+ */
+export function componentCoverage(libraries:Iterable<string>):ComponentCoverage{
+ const covered:string[]=[],missing:string[]=[];
+ for(const library of [...new Set([...libraries].map(String))].sort()){
+  const key=library.replace(/^smart_/,'');
+  if(PLAIN_COMPONENTS[key])covered.push(key);
+  else missing.push(library);
+ }
+ return {covered,missing};
 }

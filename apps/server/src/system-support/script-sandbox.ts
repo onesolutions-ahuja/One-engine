@@ -19,7 +19,6 @@
  * The time limit covers code AFTER an `await` too (the isolate is stopped when it runs out), and
  * the server keeps answering while an action runs.
  */
-import {freemem} from 'node:os';
 import ivm from 'isolated-vm';
 import {parse} from 'acorn';
 
@@ -34,9 +33,15 @@ export const SANDBOX_MEMORY_MB=64;
  * one (it never fails): the queue is the whole point, a peak of taps is not a peak of errors.
  */
 export function sandboxIsolateLimit():number{
- const configured=Number(process.env.METADRIVE_SANDBOX_MAX_ISOLATES??'');
+ // No `node:` import and no bare `process` here: the web build typechecks this file too (the page
+ // code editor shares `pageCode.ts`), and it has no node types. A runtime without them answers 0
+ // and the limit falls back to its minimum.
+ const host=(globalThis as {process?:{env?:Record<string,string|undefined>;
+  getBuiltinModule?:(id:string)=>unknown}}).process;
+ const configured=Number(host?.env?.METADRIVE_SANDBOX_MAX_ISOLATES??'');
  if(Number.isFinite(configured)&&configured>=1)return Math.floor(configured);
- const freeMb=freemem()/1024/1024;
+ const os=host?.getBuiltinModule?.('node:os') as {freemem?:()=>number}|undefined;
+ const freeMb=os?.freemem?os.freemem()/1024/1024:0;
  return Math.max(8,Math.floor((freeMb*0.5)/SANDBOX_MEMORY_MB));
 }
 

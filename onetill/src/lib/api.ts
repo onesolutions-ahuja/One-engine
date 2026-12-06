@@ -39,7 +39,11 @@ export async function request<T = unknown>(path: string, init: RequestInit = {})
   } catch {
     throw new OfflineError();
   }
-  if (response.status === 401) throw new Error('Signed out: sign in again');
+  if (response.status === 401) {
+    // No Une session on this browser: sign in once, then come back to the till.
+    if (typeof location !== 'undefined') location.assign('/login?next=' + encodeURIComponent(location.pathname));
+    throw new Error('Signed out: sign in again');
+  }
   if (!response.ok) throw new Error((await response.text()) || response.statusText);
   return (response.status === 204 ? undefined : await response.json()) as T;
 }

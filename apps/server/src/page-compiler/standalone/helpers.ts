@@ -231,14 +231,19 @@ const HELPERS:Record<string,Helper>={
  hour:{needs:['timePart'],source:"const hour = (value: unknown): number => Number(timePart(value).slice(0, 2));"},
  minute:{needs:['timePart'],source:"const minute = (value: unknown): number => Number(timePart(value).slice(3, 5));"},
  second:{needs:['timePart'],source:"const second = (value: unknown): number => Number(timePart(value).slice(6, 8));"},
+ // A time may be written without seconds (TIMEVALUE("09:05")), as the Page Builder engine takes
+ // it: the missing seconds are 00, and HOUR/MINUTE/SECOND still slice a full clock out of it.
  timePart:{source:
   "const timePart = (value: unknown): string => {\n"+
   "  const raw = String(value ?? '');\n"+
-  "  const clock = /(\\d{2}:\\d{2}:\\d{2})/.exec(raw);\n"+
-  "  return clock ? clock[1] : '00:00:00';\n};"},
+  "  const clock = /([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?/.exec(raw);\n"+
+  "  return clock ? clock[1] + ':' + clock[2] + ':' + (clock[3] ?? '00') : '00:00:00';\n};"},
  weekday:{needs:['dayValue'],source:
   "const weekday = (value: unknown): number => new Date(dayValue(value) + 'T00:00:00Z').getUTCDay() + 1;"},
- timeValue:{needs:['timePart'],source:"const timeValue = (value: unknown): string => timePart(value) + '.000';"},
+ timeValue:{needs:['timePart'],source:
+  "const timeValue = (value: unknown): string => {\n"+
+  "  const fraction = /\\.(\\d{1,3})/.exec(String(value ?? ''))?.[1] ?? '';\n"+
+  "  return timePart(value) + '.' + fraction.padEnd(3, '0');\n};"},
  dateValue:{needs:['dayValue'],source:"const dateValue = (value: unknown): string => dayValue(value);"},
  addDays:{needs:['dayValue','number'],source:
   "const addDays = (value: unknown, days: unknown): string => {\n"+
@@ -315,8 +320,10 @@ const HELPERS:Record<string,Helper>={
  totalAt:{source:
   "const totalAt = (totals: unknown[], index: number): unknown =>\n"+
   "  Array.isArray(totals) ? totals[index] : undefined;"},
+ // The value and the fallback may be different types (IFERROR(1/0, "unknown")), as the Page
+ // Builder engine allows: the result is the union of the two, never a type error in the app.
  tryOr:{source:
-  "const tryOr = <T,>(value: () => T, fallback: () => T): T => {\n"+
+  "const tryOr = <T, U>(value: () => T, fallback: () => U): T | U => {\n"+
   "  try { return value(); } catch { return fallback(); }\n};"}
 };
 

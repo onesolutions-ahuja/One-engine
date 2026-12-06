@@ -1,5 +1,5 @@
 {
-  "$comment": "One case per formula of apps/server/src/page-compiler/code/formulaDictionary.ts. kind display: the page shows it (smart_text label). kind action: it runs on a smart_button click. kind rejects: both engines must refuse it with the reason. clock: both engines read the device clock, so the values are compared to the minute.",
+  "$comment": "One case per formula of apps/server/src/page-compiler/code/formulaDictionary.ts. kind display: the page shows it (smart_text label). kind action: it runs on a smart_button click. kind rejects: both engines must refuse it, and the converter must give the same sentence as the engine when the case names it in message. clock: both engines read the device clock, so the values are compared to the minute.",
   "cases": [
     {"name": "IF", "kind": "display", "formula": "=IF(@Product.Active, \"y\", \"n\")"},
     {"name": "AND", "kind": "display", "formula": "=AND(@Product.Active, @Product.Price > 1)"},
@@ -102,7 +102,7 @@
     {"name": "WHATSAPP", "kind": "action", "formula": "=WHATSAPP(Mail, \"1\", \"Hi\")"},
     {"name": "SMS", "kind": "action", "formula": "=SMS(Mail, \"1\", \"Hi\")"},
     {"name": "WAIT", "kind": "action", "formula": "=ACTIONS(WAIT(0, 0), @ThisPage.Out.Value = 1)"},
-    {"name": "CASHMOVE", "kind": "action", "formula": "=CASHMOVE(\"IN\", 10, \"Float\", \"s1\")"},
+    {"name": "CASHMOVE", "kind": "rejects", "formula": "=CASHMOVE(\"IN\", 10, \"Float\", \"s1\")", "message": "CASHMOVE was removed: use CREATERECORD"},
     {"name": "LOCATION", "kind": "action", "formula": "=LOCATION(AS(here))"},
     {"name": "CALLOUT", "kind": "action", "formula": "=CALLOUT('QR.Create', 'A', 1, AS(q))"},
     {"name": "LET", "kind": "action", "formula": "=ACTIONS(LET(n, 1), @ThisPage.Out.Value = n)"},

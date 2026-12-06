@@ -36,7 +36,8 @@ const tillName = () => String(store.get('NamedDevice', { DeviceId: deviceKey(), 
  * A `where` returning null skips that read (e.g. the till is not known yet).
  */
 const PLAN: PullPlan = [
-  { object: 'Company' }, { object: 'NamedDevice' }, { object: 'StaffMember' }, { object: 'Product' },
+  // Staff first: the sign-in screen needs them.
+  { object: 'StaffMember' }, { object: 'Company' }, { object: 'NamedDevice' }, { object: 'Product' },
   { object: 'ProductCategory' }, { object: 'ProductOptionGroup' }, { object: 'ProductOption' }, { object: 'ProductBOM' }, { object: 'KitchenSection' },
   { object: 'Customer' }, { object: 'GiftCard' }, { object: 'ServicePoint' }, { object: 'Location' },
   { object: 'PermissionSet' }, { object: 'UserPermissionSet' }, { object: 'User' },

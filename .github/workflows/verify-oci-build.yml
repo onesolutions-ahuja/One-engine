@@ -6,7 +6,8 @@ on:
 jobs:
   native-storage-copy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 19 database suites take ~9 minutes; the old 10 left no room for a slow runner.
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16

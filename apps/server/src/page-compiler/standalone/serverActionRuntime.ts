@@ -22,6 +22,7 @@ import {withRecordReadScope} from '../../system-support/record-read-scope.js';
 import {trustedFormulaSession} from '../../system-support/formula-data-action-runtime.js';
 import {loadConnectionSnapshot} from '../../system-support/tenant-connections.js';
 import {toPairs} from '../code/formulaLibrary.js';
+import {serverSteps} from './serverSteps.js';
 import {runSandboxedAction,sandboxDeadline,SANDBOX_TIMEOUT_MS,
  type SandboxDeadline} from '../../system-support/script-sandbox.js';
 
@@ -371,6 +372,7 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
   return row;
  };
  return {
+  ...serverSteps(records,actor),
   get,
   list,
   count:(object:unknown,where:unknown={})=>total('COUNT',objectOf(object),'',where),

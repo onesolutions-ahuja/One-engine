@@ -387,6 +387,19 @@ export function clientId(): string {
 }
 
 /**
+ * The page's values for a server action. A component keeps its value under a dotted name
+ * ("Pin.Value"); the request's values map takes a plain name only, so the dot travels as _DOT_
+ * and the action reads the value back as "Pin.Value" (page.server.ts pageValues).
+ */
+const serverValues = (values: Record<string, unknown>): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(values))
+    if (value === null || ['string', 'number', 'boolean'].includes(typeof value))
+      out[name.replace(/\./g, '_DOT_')] = value;
+  return out;
+};
+
+/**
  * Run ONE data action on the server: it reads and saves inside ONE transaction and answers with
  * every record it changed (put into the rows, no reload) and the steps to apply, in order.
  * A step that needs the person (a question) or the device (its position) is answered here and
@@ -402,7 +415,7 @@ export async function runAction(ctx: ActionContext, pageApi: string, action: str
   running.add(key);
   try {
   const input = {
-    values: ctx.page.values,
+    values: serverValues(ctx.page.values),
     recordId: ctx.event?.recordId ?? '',
     rowObject,
     event: { value: ctx.event?.value, index: ctx.event?.index, label: ctx.event?.label },

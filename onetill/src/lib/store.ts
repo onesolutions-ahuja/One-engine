@@ -45,6 +45,8 @@ export const matches = (row: Row, where: Where = {}): boolean =>
 export class Store {
   private tables = new Map<string, Map<string, Row>>();
   private outbox: Batch[] = [];
+  /** Batches the server refused: kept (never lost), shown in Settings, not sent again by themselves. */
+  private refused: Array<Batch & { error: string }> = [];
   private listeners = new Set<() => void>();
   private dirty = new Set<string>();
   private saving?: ReturnType<typeof setTimeout>;
@@ -62,6 +64,7 @@ export class Store {
       this.tables.set(object, new Map(rows.map(row => [row.Id, row])));
     }
     this.outbox = (await this.storage.get<Batch[]>('outbox')) ?? [];
+    this.refused = (await this.storage.get<Array<Batch & { error: string }>>('refused')) ?? [];
     this.changed();
   }
 
@@ -149,6 +152,28 @@ export class Store {
 
   // ---- sync support --------------------------------------------------------------------------
   pending(): readonly Batch[] { return this.outbox; }
+  refusedBatches(): ReadonlyArray<Batch & { error: string }> { return this.refused; }
+
+  /** The server refused this batch: move it aside so the sales after it still go. */
+  async refuse(batchId: string, error: string): Promise<void> {
+    const batch = this.outbox.find(item => item.id === batchId);
+    if (!batch) return;
+    this.outbox = this.outbox.filter(item => item.id !== batchId);
+    this.refused.push({ ...batch, error });
+    await this.storage.set('outbox', this.outbox);
+    await this.storage.set('refused', this.refused);
+    this.changed();
+  }
+
+  /** Try refused batches again (after the cause is fixed on the server). */
+  async retryRefused(): Promise<void> {
+    this.outbox = [...this.refused.map(({ error: _error, ...batch }) => batch), ...this.outbox];
+    this.refused = [];
+    await this.storage.set('outbox', this.outbox);
+    await this.storage.set('refused', []);
+    this.changed();
+    this.onBatch?.();
+  }
 
   /** Ids with a change not yet on the server: a pull must not overwrite them. */
   pendingIds(): Set<string> {

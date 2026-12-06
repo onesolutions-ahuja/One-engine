@@ -4,7 +4,7 @@
  *  - pull: reads the records the till needs, so it can sell with no internet.
  * Runs every 30 s, when the internet comes back, and right after each action.
  */
-import { listAll, OfflineError, saveTransaction, type ServerWrite } from './api';
+import { listAll, OfflineError, saveTransaction, ServerError, type ServerWrite } from './api';
 import { isLocalId, type Batch, type Row, type Store } from './store';
 
 /** What the till reads from the server, and which rows of it. */
@@ -41,9 +41,11 @@ export class Sync {
       // A batch the server refuses must not stop the till reading fresh records.
       try { await this.push(); } catch (error) {
         if (error instanceof OfflineError) throw error;
-        problems.push('Sending: ' + message(error));
+        problems.push('Sending: ' + message(error)); // server hiccup: the batch stays and is sent next time
       }
       if (pull) problems.push(...(await this.pull()));
+      const refused = this.store.refusedBatches().length;
+      if (refused) problems.unshift(refused + ' change(s) refused by the server: see Settings');
       this.set({ online: true, error: problems.join(' · ') });
       if (problems.length) console.warn('OneTill sync:', problems);
     } catch (error) {
@@ -58,8 +60,18 @@ export class Sync {
 
   private async push(): Promise<void> {
     for (let batch = this.store.pending()[0]; batch; batch = this.store.pending()[0]) {
-      const { writes, created } = toServerWrites(batch);
-      const ids = await saveTransaction(writes, batch.id);
+      let writes: ServerWrite[], created: Array<string | null>, ids: Array<string | null>;
+      try {
+        ({ writes, created } = toServerWrites(batch));
+        ids = await saveTransaction(writes, batch.id);
+      } catch (error) {
+        // Refused (bad data, or it needs a record from a refused batch): set aside, go on.
+        // Offline or a server hiccup (5xx): stop and try the same batch again later.
+        const refused = (error instanceof ServerError && error.refused) || (!(error instanceof ServerError) && !(error instanceof OfflineError));
+        if (!refused) throw error;
+        await this.store.refuse(batch.id, message(error));
+        continue;
+      }
       const idMap = new Map<string, string>();
       created.forEach((localId, index) => { const id = ids[index]; if (localId && id) idMap.set(localId, id); });
       await this.store.sent(batch.id, idMap);
@@ -78,6 +90,8 @@ export class Sync {
         this.store.replaceFromServer(object, rows, where ? row => !coveredBy(row, filter) : undefined);
       } catch (error) {
         if (error instanceof OfflineError) throw error;
+        // Not allowed to read it, or not on this server: those screens just have no data. Not a sync problem.
+        if (error instanceof ServerError && (error.status === 403 || error.status === 404)) continue;
         problems.push(object + ': ' + message(error).slice(0, 120));
       }
     }

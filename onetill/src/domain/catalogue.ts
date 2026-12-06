@@ -1,6 +1,6 @@
 /** Catalogue set-up at the till: products, categories, option groups and options, kitchen sections, gift cards. */
-import { findGiftCard } from './payment';
-import { blank, now, num, round2, today } from '../lib/money';
+import { findGiftCard, giftCardBalance } from './payment';
+import { blank, now, num, today } from '../lib/money';
 import type { Row } from '../lib/store';
 import { recalc } from './cart';
 import { TillMessage, type TillContext } from './context';
@@ -125,8 +125,10 @@ export const setGiftCardBlocked = (ctx: TillContext, id: string, blocked: boolea
   ctx.store.transaction(blocked ? 'Block gift card' : 'Unblock gift card', tx => { tx.update('GiftCard', id, { Status: blocked ? 'Blocked' : 'Active' }); });
 
 /** What is left on a card: money in minus money out in the ledger. */
-export const cardBalance = (ctx: TillContext, id: string): number =>
-  round2(ctx.store.sum('CashLedger', 'Amount', { GiftCard: id, Direction: 'IN' }) - ctx.store.sum('CashLedger', 'Amount', { GiftCard: id, Direction: 'OUT' }));
+export const cardBalance = (ctx: TillContext, id: string): number => {
+  const card = ctx.store.byId('GiftCard', id);
+  return card ? giftCardBalance(ctx, card) : 0;
+};
 
 /** Move the balance of a card to another card (the old one is blocked, the new one activated). */
 export async function moveGiftCard(ctx: TillContext, fromId: string, toCode: string): Promise<void> {

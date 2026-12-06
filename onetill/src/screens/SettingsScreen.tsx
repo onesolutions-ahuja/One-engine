@@ -151,6 +151,18 @@ function Sending() {
         ))}
         {waiting.length === 0 && <li className="muted">Everything has been sent.</li>}
       </ul>
+      {ctx.store.refusedBatches().length > 0 && (
+        <>
+          <h3>Refused by the server</h3>
+          <p className="muted">These changes are kept on this till. Fix the cause in Une, then try again.</p>
+          <ul className="list">
+            {ctx.store.refusedBatches().map(batch => (
+              <li key={batch.id} className="panel"><strong>{batch.label}</strong> · {new Date(batch.at).toLocaleString('en-GB')}<br /><small className="error">{batch.error}</small></li>
+            ))}
+          </ul>
+          <button className="btn" disabled={busy} onClick={() => run(() => ctx.store.retryRefused())}>Try again</button>
+        </>
+      )}
     </section>
   );
 }

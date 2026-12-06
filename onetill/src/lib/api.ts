@@ -13,6 +13,12 @@ export class OfflineError extends Error {
   constructor() { super('No internet connection'); }
 }
 
+/** The server answered with an error. 4xx = it refuses this request; 5xx = try again later. */
+export class ServerError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+  get refused(): boolean { return this.status >= 400 && this.status < 500 && ![401, 408, 429].includes(this.status); }
+}
+
 function refreshToken(): Promise<string | undefined> {
   refreshing ??= fetch(base + '/auth/refresh', { method: 'POST', credentials: 'include' })
     .then(async answer => (answer.ok ? ((await answer.json()) as { access_token?: string }).access_token : undefined))
@@ -44,8 +50,14 @@ export async function request<T = unknown>(path: string, init: RequestInit = {})
     if (typeof location !== 'undefined') location.assign('/login?next=' + encodeURIComponent(location.pathname));
     throw new Error('Signed out: sign in again');
   }
-  if (!response.ok) throw new Error((await response.text()) || response.statusText);
+  if (!response.ok) throw new ServerError(errorText(await response.text()) || response.statusText, response.status);
   return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+/** The server's error as a person can read it ({"error": "..."} or plain text). */
+function errorText(body: string): string {
+  try { const parsed = JSON.parse(body) as { error?: unknown; message?: unknown }; return String(parsed.error ?? parsed.message ?? body); }
+  catch { return body; }
 }
 
 const post = <T>(path: string, body: unknown) => request<T>(path, { method: 'POST', body: JSON.stringify(body) });
@@ -54,6 +66,14 @@ type Filter = { field: string; operator: 'eq' | 'in'; value: string | string[] }
 
 /** Every row of an object that matches (the server gives 100 at a time). */
 export async function listAll(object: string, where: Record<string, string | string[]> = {}): Promise<Row[]> {
+  // The server takes at most 100 values in one "in" filter: a longer list is read in parts.
+  const long = Object.entries(where).find(([, value]) => Array.isArray(value) && value.length > 100);
+  if (long) {
+    const [field, values] = long as [string, string[]];
+    const rows: Row[] = [];
+    for (let at = 0; at < values.length; at += 100) rows.push(...(await listAll(object, { ...where, [field]: values.slice(at, at + 100) })));
+    return rows;
+  }
   const filters: Filter[] = Object.entries(where).map(([field, value]) =>
     ({ field, operator: Array.isArray(value) ? 'in' : 'eq', value }));
   const rows: Row[] = [];

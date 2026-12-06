@@ -22,7 +22,7 @@ import {compileDisplayFormula as convertDisplay}
  from '../src/page-compiler/standalone/plainFormulas.js';
 import {helperSource} from '../src/page-compiler/standalone/helpers.js';
 import {assertCleanOutput} from '../src/page-compiler/standalone/appFiles.js';
-import {generateStandaloneAppAsync,loadStandaloneWiring}
+import {generateStandaloneApp}
  from '../src/page-compiler/standalone/standaloneApp.js';
 
 const ROOT=join(import.meta.dirname,'..','..','..');
@@ -155,24 +155,20 @@ function toolchain(dir:string):void{
 for(const name of APPS){
  test('a real app converts, formats, lints and typechecks: '+name,async () => {
   const app=fixture(name);
-  const converted=await generateStandaloneAppAsync({appApi:app.appApi,title:app.title,
+  const converted=generateStandaloneApp({appApi:app.appApi,title:app.title,
    objects:app.objects,pages:app.pages as never,
    tenantBrand:{Primary:'#123456',Ink:'#101828'}});
   assert.deepEqual(converted.issues,[],name+' reported: '+converted.issues.join(' | '));
-  // With both halves in this tree the app ships A's components and its brand; on a branch
-  // that has only this one, the page files are written by pageFiles.ts alone.
-  const wiring=await loadStandaloneWiring();
-  if(wiring){
-   assert.ok(converted.files.some(file=>file.path==='theme.css'),'the brand is a theme');
-   assert.ok(converted.files.some(file=>file.path.startsWith('components/')),
-    'one component file per type used');
-   // A's saved looks are the page's own CSS, per instance (the fixture sets a colour).
-   const css=converted.files.filter(file=>file.path.endsWith('page.css'))
-    .map(file=>file.content).join('\n');
-   assert.match(css,/background:/,'the saved look is a rule in page.css');
-   // Each fixture names its own button, so the rule is the class that button's instance got.
-   assert.match(css,/\.[a-z][a-z0-9-]*-button[^{]*\{/,"the rule is the instance's own class");
-  }
+  // The app ships the components and its brand, from the one converter path.
+  assert.ok(converted.files.some(file=>file.path==='theme.css'),'the brand is a theme');
+  assert.ok(converted.files.some(file=>file.path.startsWith('components/')),
+   'one component file per type used');
+  // The saved looks are the page's own CSS, per instance (the fixture sets a colour).
+  const css=converted.files.filter(file=>file.path.endsWith('page.css'))
+   .map(file=>file.content).join('\n');
+  assert.match(css,/background:/,'the saved look is a rule in page.css');
+  // Each fixture names its own button, so the rule is the class that button's instance got.
+  assert.match(css,/\.[a-z][a-z0-9-]*-button[^{]*\{/,"the rule is the instance's own class");
   assertCleanOutput(converted.files);
   const dir=mkdtempSync(join(ROOT,'.tmp-app-'));
   try{
@@ -207,7 +203,7 @@ test('every fixture action touches what the builder\'s action touches',async () 
  const failures:string[]=[];
  for(const name of APPS){
   const app=fixture(name);
-  const converted=await generateStandaloneAppAsync({appApi:app.appApi,title:app.title,
+  const converted=generateStandaloneApp({appApi:app.appApi,title:app.title,
    objects:app.objects,pages:app.pages as never});
   const server=converted.files.filter(file=>file.path.endsWith('page.server.ts'))
    .map(file=>file.content).join('\n');

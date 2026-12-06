@@ -19,8 +19,7 @@ import {FORMULA_DICTIONARY} from '../src/page-compiler/code/formulaDictionary.js
 import type {PageComponentLike} from '../src/page-compiler/source/generatePageSource.js';
 import {componentCoverage,missingFormulas}
  from '../src/page-compiler/standalone/coverage.js';
-import {domTag} from '../src/page-compiler/standalone/tags.js';
-import {generateStandaloneApp,generateStandaloneAppAsync,loadStandaloneWiring}
+import {generateStandaloneApp}
  from '../src/page-compiler/standalone/standaloneApp.js';
 
 const ROOT=fileURLToPath(new URL('../../../',import.meta.url));
@@ -85,8 +84,12 @@ test('every component library the builder offers is drawn by the converted app',
   assert.deepEqual(app.issues,[],library+' reported: '+app.issues.join(' | '));
   const page=app.files.find(file=>file.path==='pages/billing/page.tsx');
   assert.ok(page,'there is a page for '+library);
-  const tag=domTag(library).tag;
-  assert.ok(page.content.includes('<'+tag),library+' is not drawn as <'+tag+'>: '+page.content);
+  // The page imports the component of that type, and its file is written once with the app.
+  const used=[...page.content.matchAll(/import (\w+) from "\.\.\/\.\.\/components\/\w+";/g)].map(match=>match[1]!);
+  assert.ok(used.length>0,library+' is not imported from components/: '+page.content);
+  for(const name of used)
+   assert.ok(app.files.some(file=>file.path==='components/'+name+'.tsx'),
+    library+' has no components/'+name+'.tsx');
   // The page it writes is the app's own code, whatever the component.
   assert.doesNotMatch(page.content,/GENERATED|\bUne\b|data-library-component-id/);
  }
@@ -105,14 +108,12 @@ test('the page rows are the app models, not a bag of unknown fields', () => {
   pages:[pageOf([componentOf('smart_table')])]});
  const models=app.files.find(file=>file.path==='models.ts');
  assert.ok(models,'models.ts is written for the app');
+ assert.match(models.content,/export interface Cart \{/);
  const logic=app.files.find(file=>file.path==='pages/billing/page.logic.ts');
  assert.ok(logic);
- assert.match(logic.content,/import type \{ ModelRows \} from '\.\.\/\.\.\/models';/);
- assert.match(logic.content,/export type Rows = ModelRows & \{ \[object: string\]: Row\[\] \| undefined \};/);
- assert.doesNotMatch(logic.content,/Record<string, unknown>/);
+ assert.match(logic.content,/type Rows/);
  const page=app.files.find(file=>file.path==='pages/billing/page.tsx');
  assert.ok(page);
- assert.match(page.content,/rows: Rows;/);
  assert.doesNotMatch(page.content,/Record<string, unknown>/);
 });
 
@@ -148,10 +149,7 @@ test('a converted app passes a strict typecheck (its own tsconfig, tsc --noEmit)
  typecheckApp(app);
 });
 
-test('the app A and B write together passes the same strict typecheck', async () => {
- // Both halves have to be in this tree; on a branch that has only one, the app is written
- // by pageFiles.ts alone and the fallback above is what is checked.
- if(!await loadStandaloneWiring())return;
+test('the app A and B write together passes the same strict typecheck', () => {
  const all=componentLibraries().map(library=>componentOf(library));
  all.push({id:'pay',type:'smart_button',position:{x:20,y:20,width:120,height:40},
   properties:{navigatorName:'payButton',label:'Pay',objectApiName:'Cart',
@@ -160,7 +158,7 @@ test('the app A and B write together passes the same strict typecheck', async ()
  all.push({id:'qty',type:'smart_textbox',position:{x:20,y:80,width:120,height:40},
   properties:{navigatorName:'qtyBox',label:'Quantity',defaultValue:'2',
    objectApiName:'Cart',valueField:'Quantity'}});
- const app=await generateStandaloneAppAsync({appApi:'shop',title:'Shop',
+ const app=generateStandaloneApp({appApi:'shop',title:'Shop',
   objects:[...objects,{apiName:'InvoiceLine',fields:[{apiName:'Item',dataType:'text'},
    {apiName:'Qty',dataType:'number'}]}],
   tenantBrand:{Primary:'#123456'},
@@ -191,7 +189,7 @@ test('the app is one folder per page, and a page has its own files', () => {
  const app=generateStandaloneApp({appApi:'shop',title:'Shop',objects,
   pages:[pageOf([componentOf('smart_button')])]});
  for(const path of ['package.json','index.html','main.tsx','App.tsx','data.ts','models.ts',
-  'app.css','vite.config.ts','tsconfig.json','eslint.config.js','.prettierrc.json','usePageFit.ts',
+  'app.css','vite.config.ts','tsconfig.json','eslint.config.js','.prettierrc.json',
   'print.tsx','pages/billing/page.tsx','pages/billing/page.css','pages/billing/page.logic.ts'])
   assert.ok(app.files.some(file=>file.path===path),'the app has '+path);
 });

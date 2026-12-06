@@ -48,9 +48,12 @@ export function renderSetupShell(ctx: any) {
   const installedAppLabel=installedAppValue==='__records__'?'Records'
     :installedAppValue==='__setup__'?'Setup'
     :apps.find((item:LightningAppMetadata)=>item.apiName===installedAppValue)?.label??'Apps';
+  // OneTill uses the Smart Till objects: offered where Smart Till is installed.
+  const hasSmartTill = apps.some((item: LightningAppMetadata) => item.apiName.toUpperCase() === 'SMARTTILL');
   const openInstalledApp = (value: string) => {
     if(value==='__setup__')return;
     if(value === '__mail__'){window.location.assign('/mail');return;}
+    if(value === '__onetill__'){window.location.assign('/onetill/');return;}
     if(value === '__mail_admin__'){window.location.assign('/mail-admin');return;}
     if (value === '__home__') { openSetupWorkspace('home'); return; }
     if (value === '__records__') {
@@ -93,10 +96,11 @@ export function renderSetupShell(ctx: any) {
             <option value="__mail_admin__">Mail Administration</option>
             {readableRecordObjects.length > 0 && <option value="__records__">Records</option>}
             {apps.filter((app) => app.apiName !== 'Records').map(app=><option key={app.apiName} value={app.apiName}>{app.label}</option>)}
+            {hasSmartTill && <option value="__onetill__">OneTill</option>}
           </select>
         </label>
         <span className="header-mobile-app-name" aria-label="Current application">{installedAppLabel}</span>
-        <MobileAppLauncher apps={[...apps, {apiName:'__mail__',label:'Mail'}, {apiName:'__mail_admin__',label:'Mail Administration'}]}
+        <MobileAppLauncher apps={[...apps, ...(hasSmartTill ? [{apiName:'__onetill__',label:'OneTill'}] : []), {apiName:'__mail__',label:'Mail'}, {apiName:'__mail_admin__',label:'Mail Administration'}]}
           showRecords={readableRecordObjects.length > 0} onOpenApp={openInstalledApp} />
         <MobilePageActions actions={pageToolbarActions} onAction={invokePageAction} />
         <div className="header-searches">

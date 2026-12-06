@@ -96,6 +96,12 @@ export class Session {
     }
   }
 
+  /** First sign-in of someone with no PIN yet: the PIN they chose is kept here and saved to their record. */
+  async startWithNewPin(staffRow: Row, pin: string): Promise<void> {
+    await this.keepPin(staffRow.Id, pin);
+    this.update({ staff: toStaff(staffRow), locked: false });
+  }
+
   lock(): void { this.update({ locked: true }); }
   signOut(): void { this.update({ staff: null, locked: false }); }
   newSale(): void { this.update({ saleKey: 'sale-' + randomKey() }); }

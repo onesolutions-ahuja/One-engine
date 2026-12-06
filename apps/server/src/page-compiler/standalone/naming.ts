@@ -79,9 +79,14 @@ const pascal=(words:readonly string[]):string=>words
 export function componentNameOf(component:PageComponentLike):string{
  const type=baseType(String(component.type??''));
  const role=ROLE[type]??(pascal(wordsOf(type))||'Element');
- // The developer's own name wins: it is what the page's editor shows.
- const given=pascal(wordsOf(givenName(component)));
- if(given)return limit(given);
+ // The developer's own name wins, exactly as they wrote it (`payButton` stays `payButton`:
+ // it names the component's action keys too); only a name that cannot be a class or an
+ // identifier is rewritten.
+ const given=givenName(component);
+ if(given){
+  const kept=/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(given)?given:pascal(wordsOf(given));
+  if(kept)return kept;
+ }
  const purpose=pascal(purposeWords(component));
  if(!purpose)return limit(role);
  // "Pay" + "Button"; a label that already says the role is not said twice.

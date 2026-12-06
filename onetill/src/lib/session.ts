@@ -84,6 +84,18 @@ export class Session {
     return ok;
   }
 
+  /** Check a PIN without signing in (clock in/out): the server when online, the kept hash offline. */
+  async checkPin(staffId: string, pin: string): Promise<boolean> {
+    try {
+      const ok = await api.verifyPin(pin, staffId);
+      if (ok) await this.keepPin(staffId, pin);
+      return ok;
+    } catch (error) {
+      if (!(error instanceof api.OfflineError)) throw error;
+      return this.checkKeptPin(staffId, pin);
+    }
+  }
+
   lock(): void { this.update({ locked: true }); }
   signOut(): void { this.update({ staff: null, locked: false }); }
   newSale(): void { this.update({ saleKey: 'sale-' + randomKey() }); }

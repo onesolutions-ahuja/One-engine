@@ -10,9 +10,10 @@ import { Sync, type PullPlan } from './sync';
 
 /** Every object kept on the device. Add an object here when a new screen needs it. */
 export const OBJECTS = [
-  'Company', 'NamedDevice', 'StaffMember', 'Product', 'ProductCategory', 'ProductOption', 'ProductBOM', 'KitchenSection',
+  'Company', 'NamedDevice', 'StaffMember', 'Product', 'ProductCategory', 'ProductOptionGroup', 'ProductOption', 'ProductBOM', 'KitchenSection',
   'Customer', 'GiftCard', 'Cart', 'CartLine', 'Invoice', 'InvoiceLine', 'CashLedger', 'cash_count__c',
   'cash_count_line__c', 'TimeEntry', 'Order', 'OrderLine', 'ServicePoint', 'StockAdjustment',
+  'Location', 'User', 'PermissionSet', 'UserPermissionSet',
 ];
 
 const storage = deviceStorage();
@@ -21,6 +22,13 @@ export const session = new Session(storage);
 export const ctx: TillContext = { store, session };
 
 const deviceKey = () => session.state.deviceKey;
+/** The last 7 dates (YYYY-MM-DD): the server filter takes a list of values. */
+const recentDays = () => Array.from({ length: 7 }, (_, back) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10));
+/** A filter on `field` for the saved records of `object` we hold (null = nothing to read). */
+const ids = (object: string, field: string) => {
+  const held = store.list(object).map(row => row.Id).filter(id => !id.startsWith('local-')).slice(-500);
+  return held.length ? { [field]: held } : null;
+};
 const tillName = () => String(store.get('NamedDevice', { DeviceId: deviceKey(), DeviceType: 'POS Terminal' })?.Name ?? '');
 
 /**
@@ -29,8 +37,9 @@ const tillName = () => String(store.get('NamedDevice', { DeviceId: deviceKey(), 
  */
 const PLAN: PullPlan = [
   { object: 'Company' }, { object: 'NamedDevice' }, { object: 'StaffMember' }, { object: 'Product' },
-  { object: 'ProductCategory' }, { object: 'ProductOption' }, { object: 'ProductBOM' }, { object: 'KitchenSection' },
-  { object: 'Customer' }, { object: 'GiftCard' }, { object: 'ServicePoint' },
+  { object: 'ProductCategory' }, { object: 'ProductOptionGroup' }, { object: 'ProductOption' }, { object: 'ProductBOM' }, { object: 'KitchenSection' },
+  { object: 'Customer' }, { object: 'GiftCard' }, { object: 'ServicePoint' }, { object: 'Location' },
+  { object: 'PermissionSet' }, { object: 'UserPermissionSet' }, { object: 'User' },
   { object: 'Cart', where: () => ({ DeviceKey: deviceKey(), Status: ['Open', 'Held', 'Refund'] }) },
   { object: 'CartLine', where: () => {
     const carts = store.list('Cart').filter(cart => ['Open', 'Held', 'Refund'].includes(String(cart.Status)) && !cart.Id.startsWith('local-'));
@@ -43,7 +52,11 @@ const PLAN: PullPlan = [
     const orders = store.list('Order').filter(order => !order.Id.startsWith('local-'));
     return orders.length ? { Order: orders.map(order => order.Id) } : null;
   } },
-  { object: 'Invoice', where: () => ({ InvoiceDate: new Date().toISOString().slice(0, 10) }) },
+  // The last 7 days of sales: refunds, reports and End of Day work offline on them.
+  { object: 'Invoice', where: () => ({ InvoiceDate: recentDays() }) },
+  { object: 'InvoiceLine', where: () => ids('Invoice', 'Invoice') },
+  { object: 'cash_count_line__c', where: () => ids('cash_count__c', 'cash_count__c') },
+  { object: 'CashLedger', where: () => ids('cash_count__c', 'TillSession') },
 ];
 
 export const sync = new Sync(store, PLAN);

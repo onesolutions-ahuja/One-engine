@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { now } from '../lib/money';
 import type { Row } from '../lib/store';
 import { tillOf } from '../domain/context';
+import { forceLogout, unlockToEndShift } from '../domain/shift';
 import { Numpad, useAction, useNav } from '../ui/kit';
 import { useSyncStatus, useTill } from '../ui/hooks';
 
@@ -20,6 +21,7 @@ export default function LoginScreen() {
   const [picked, setPicked] = useState<Row | undefined>(locked ? ctx.store.byId('StaffMember', current?.id) : undefined);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  const [forceAsk, setForceAsk] = useState(false);
 
   const signIn = () => run(async () => {
     if (!picked) return setError('Pick your name first');
@@ -62,7 +64,21 @@ export default function LoginScreen() {
         <Numpad value={pin} onChange={value => { setPin(value); setError(''); }} max={8} />
         {error && <p className="error">{error}</p>}
         <button className="btn primary block" disabled={busy} onClick={() => void signIn()}>{locked ? 'Unlock' : 'Sign in'}</button>
+        {locked && <button className="btn block" disabled={busy} onClick={() => void run(async () => {
+          await unlockToEndShift(ctx, pin);
+          setPin('');
+          go('cashup');
+        })}>End shift</button>}
         {locked && <button className="btn ghost block" onClick={() => { ctx.session.signOut(); setPicked(undefined); }}>Switch user</button>}
+        {locked && (forceAsk
+          ? <button className="btn danger block" onClick={() => void run(async () => {
+              // The drawer closes at the books figure; any short stays on this cashier.
+              await forceLogout(ctx);
+              setForceAsk(false);
+              ctx.session.signOut();
+              setPicked(undefined);
+            })}>Tap again to force logout (drawer closes at the books figure)</button>
+          : <button className="btn ghost block" onClick={() => setForceAsk(true)}>Force logout</button>)}
       </section>
     </main>
   );

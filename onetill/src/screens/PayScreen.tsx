@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { money, num, round2 } from '../lib/money';
 import { cartLines, confirmAge, needsAgeCheck, openCart } from '../domain/cart';
-import { checkCanTakePayment } from '../domain/drawer';
+import { checkCanTakePayment, openDrawer } from '../domain/drawer';
 import { cashChips, checkGiftCard, completeSale, takeCardPayment, type Method, type Payment } from '../domain/payment';
 import { printReceipt } from '../print/receipt';
 import { Modal, Money, Numpad, useAction, useNav } from '../ui/kit';
@@ -105,6 +105,7 @@ export default function PayScreen() {
           </div>
         ))}
         {!sync.online && <p className="badge warn">Offline: cash and card on a separate machine only</p>}
+        {!openDrawer(ctx) && <button className="btn" onClick={() => go('cashup')}>No drawer open: count the cash to start your shift</button>}
       </section>
 
       <aside className="pay-side">

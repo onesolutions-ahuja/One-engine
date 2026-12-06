@@ -110,7 +110,7 @@ export async function completeSale(ctx: TillContext, cart: Row, payments: Paymen
       const rate = num(line.VatRate);
       tx.create('InvoiceLine', {
         Invoice: invoice.Id, Product: line.Product ?? null, Name: line.Name, Quantity: line.Quantity,
-        UnitPrice: line.UnitPrice, LineTotal: line.LineTotal, TaxAmount: round2((num(line.LineTotal) * rate) / (100 + rate)),
+        UnitPrice: line.UnitPrice, LineTotal: line.LineTotal, VatRate: rate, TaxAmount: round2((num(line.LineTotal) * rate) / (100 + rate)),
         DiscountAmount: num(line.DiscountAmount), DiscountReason: line.DiscountReason ?? null,
       });
       tx.update('CartLine', line.Id, { Status: 'Sold' });

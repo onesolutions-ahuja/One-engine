@@ -1,0 +1,8 @@
+.refund { grid-template-columns: 1fr 1fr; align-items: start; }
+@media (max-width: 900px) { .refund { grid-template-columns: 1fr; } }
+.refund .line { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.refund .line.picked { border-color: var(--primary); background: var(--primary-soft); }
+.refund .line .sub { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 14px; }
+.refund .totals { display: grid; gap: 4px; margin: 8px 0; }
+.refund .totals div { display: flex; justify-content: space-between; }
+.refund .products { max-height: 40vh; }

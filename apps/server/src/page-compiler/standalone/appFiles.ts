@@ -380,8 +380,8 @@ let clientKey = '';
 export function clientId(): string {
   if (!clientKey) {
     try {
-      clientKey = sessionStorage.getItem('une.client') ?? '';
-      if (!clientKey) { clientKey = randomId(); sessionStorage.setItem('une.client', clientKey); }
+      clientKey = sessionStorage.getItem('app.client') ?? '';
+      if (!clientKey) { clientKey = randomId(); sessionStorage.setItem('app.client', clientKey); }
     } catch { clientKey = randomId(); }
   }
   return clientKey;
@@ -728,7 +728,7 @@ export async function guestLink(app: unknown, recordId: unknown): Promise<Row> {
 }
 
 /** The till device this browser was saved as (localStorage, set at sign-in). */
-const TILL_KEY = 'une.till.device';
+const TILL_KEY = 'app.till.device';
 const savedTill = (): string => {
   try { return localStorage.getItem(TILL_KEY) ?? ''; } catch { return ''; }
 };
@@ -741,14 +741,14 @@ const rememberTill = (answer: unknown): void => {
 
 /** LOCKSCREEN(): the till covers this screen until its PIN is typed (App.tsx LockScreen). */
 export function lockScreen(): void {
-  window.dispatchEvent(new CustomEvent('une:lock'));
+  window.dispatchEvent(new CustomEvent('app:lock'));
 }
 
 /** App.tsx: run when a page of the app runs LOCKSCREEN(). */
 export function onLock(run: () => void): () => void {
   const listen = () => run();
-  window.addEventListener('une:lock', listen);
-  return () => window.removeEventListener('une:lock', listen);
+  window.addEventListener('app:lock', listen);
+  return () => window.removeEventListener('app:lock', listen);
 }
 
 /** The lock screen's Unlock: this device's till PIN (/auth/till-device/unlock). */
@@ -857,7 +857,7 @@ export async function unpairScreen(id: unknown): Promise<void> {
 
 /** PAIRDISPLAY(page): the pairing box opens (pairScreens.tsx listens for this). */
 export function pairDisplay(page: unknown): void {
-  window.dispatchEvent(new CustomEvent('une:pair-display', { detail: { page: String(page ?? '') } }));
+  window.dispatchEvent(new CustomEvent('app:pair-display', { detail: { page: String(page ?? '') } }));
 }
 
 /** A record's paired tablets (PAIRGUEST): the table's own tablets, by its record. */
@@ -876,7 +876,7 @@ export async function pairGuestScreen(code: unknown, name: unknown, app: unknown
 
 /** PAIRGUEST(App, RecordId): the pairing box opens for that record (pairScreens.tsx). */
 export function pairGuest(app: unknown, recordId: unknown): void {
-  window.dispatchEvent(new CustomEvent('une:pair-guest', {
+  window.dispatchEvent(new CustomEvent('app:pair-guest', {
     detail: { app: String(app ?? ''), recordId: String(recordId ?? '') },
   }));
 }
@@ -945,7 +945,7 @@ export function tenantValue(name: unknown): unknown {
 
 /** The session of one page in this tab, kept across reloads (as a UNE page session is). */
 export function pageSessionId(pageKey: string): string {
-  const key = 'une.page.' + pageKey + '.session';
+  const key = 'app.page.' + pageKey + '.session';
   try {
     const saved = sessionStorage.getItem(key);
     if (saved) return saved;
@@ -1015,9 +1015,9 @@ import { listGuestScreens, listScreens, pairGuestScreen, pairScreen, renameScree
 const APP_API = ${q(appApi)};
 
 /** data.ts sends this when a page runs PAIRDISPLAY(page). */
-const PAIR_EVENT = 'une:pair-display';
+const PAIR_EVENT = 'app:pair-display';
 /** data.ts sends this when a page runs PAIRGUEST(app, recordId): a table's own tablet. */
-const GUEST_EVENT = 'une:pair-guest';
+const GUEST_EVENT = 'app:pair-guest';
 
 const when = (seen: string | null): string => {
   if (!seen) return 'not opened yet';
@@ -1195,7 +1195,7 @@ export async function printPage(template: string, value: unknown): Promise<void>
     doc.head.appendChild(doc.importNode(sheet, true));
   const style = doc.createElement('style');
   style.textContent = '@page{margin:0}body{margin:0}'
-    + '@media print{button,input[type="checkbox"],.une-row-buttons{display:none!important}}';
+    + '@media print{button,input[type="checkbox"],.data-row-actions{display:none!important}}';
   doc.head.appendChild(style);
   // The record the page prints (PRINT's second argument), for a template that reads it.
   if (value !== undefined && value !== null)
@@ -1247,6 +1247,8 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '    rules: {',
   '      ...reactHooks.configs.recommended.rules,',
   '      // A handler the page never calls is worth seeing; an unused argument is not.',
+  // A page with no component values has an empty state type: `{}` is what it is.
+  "      '@typescript-eslint/no-empty-object-type': ['error', { allowObjectTypes: 'always' }],",
   "      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],",
   "      '@typescript-eslint/no-explicit-any': 'off',",
   "      'no-empty': 'off',",
@@ -1351,18 +1353,18 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '/* An image with no source shows nothing, not a broken-image icon. */',
   'img[src=""], img:not([src]) { display: none; }',
   '/* A MultiPage\'s own tab strip (a page with no active-page formula). */',
-  '.une-tabs { display: flex; gap: 4px; padding: 2px 0; }',
-  '.une-tabs button { font: inherit; padding: 2px 8px; border: 1px solid #d0d5dd; border-radius: 6px;',
-  '  background: #fff; cursor: pointer; }','.une-tabs button.active { background: #EAF0FD; border-color: #2453D6; }',
+  '.tabs { display: flex; gap: 4px; padding: 2px 0; }',
+  '.tabs button { font: inherit; padding: 2px 8px; border: 1px solid #d0d5dd; border-radius: 6px;',
+  '  background: #fff; cursor: pointer; }','.tabs button.active { background: #EAF0FD; border-color: #2453D6; }',
   '/* A card grid or an ID card grid: one card per record. */',
-  '.une-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));',
+  '.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));',
   '  gap: 10px; align-content: start; overflow: auto; }',
-  '.une-card { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid #E4E7EC;',
+  '.card { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid #E4E7EC;',
   '  border-radius: 8px; background: #fff; text-align: left; }',
-  '.une-card img { width: 100%; height: 72px; object-fit: cover; border-radius: 6px; }',
-  '.une-card-field { font-size: 12px; color: #475467; }',
-  '.une-card-buttons { display: flex; gap: 6px; margin-top: 4px; }',
-  '/* A Dock\'s items. */','.une-dock { display: flex; gap: 6px; flex-wrap: wrap; }',''].join('\n');
+  '.card img { width: 100%; height: 72px; object-fit: cover; border-radius: 6px; }',
+  '.card-field { font-size: 12px; color: #475467; }',
+  '.card-buttons { display: flex; gap: 6px; margin-top: 4px; }',
+  '/* A Dock\'s items. */','.dock { display: flex; gap: 6px; flex-wrap: wrap; }',''].join('\n');
  const config=[HEADER,'',"import react from '@vitejs/plugin-react';","import { defineConfig } from 'vite';",'',
   '// The One-engine server this app reads from: set UNE_API_URL (e.g. http://127.0.0.1:4000).',
   'const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;',
@@ -1424,6 +1426,38 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
 /* ---------------- the clean output ---------------- */
 
 /** The address the platform serves an app from: it keeps the name it already has. */
+/** A comment that talks about the builder: where the file came from, not what it does. */
+const BUILDER_NOTE=/\bGENERATED\b|\bGenerated by\b|\bUne\b|\bune[-.:@]|\bbuilder\b/i;
+
+/**
+ * The builder's words in code (not in a comment, not the platform's own page address).
+ *
+ * The converter may not write them: `Une`, an `une-` class, an `une.` or `@une/` import.
+ * A file's own words - "June." in a label, "tune-up" in a heading - are its words and are
+ * NOT matched: the name needs a boundary before it, so `June.` (J|une.) and `tune-up`
+ * (t|une-) are left alone.
+ */
+const BUILDER_WORD=/\bUne\b|\bune[-.:@][A-Za-z@/]|@une\//;
+
+/** Every place a file still says the builder's name: `path:line: the line`. */
+export function builderWordsIn(files:readonly AppFile[]):string[]{
+ const found:string[]=[];
+ for(const file of files??[]){
+  const text=String(file.content??'').split(PLATFORM).join('');
+  text.split('\n').forEach((line,index)=>{
+   // A comment was already removed; a line that still says it is code or text.
+   if(BUILDER_WORD.test(line))found.push(file.path+':'+(index+1)+': '+line.trim().slice(0,160));
+  });
+ }
+ return found;
+}
+
+/** Fail the conversion when any file still names the builder (the gate's check). */
+export function assertCleanOutput(files:readonly AppFile[]):void{
+ const found=builderWordsIn(files);
+ if(found.length)throw new Error('The output still names the builder:\n'+found.join('\n'));
+}
+
 const PLATFORM='/une/apps/';
 
 /**
@@ -1437,22 +1471,15 @@ export function cleanGeneratedFile(path:string,content:string):string{
  // The platform's own address is part of the app API: it is put back untouched.
  const kept='\u0000platform\u0000';
  text=text.split(PLATFORM).join(kept);
- // A header that says who wrote the file, rather than what it does, goes.
- text=text.replace(/^[ \t]*\/\/\s*(?:GENERATED|Generated by)\b.*$\n?/gm,'');
- text=text.replace(/^[ \t]*\*\s*(?:GENERATED|Generated by)\b.*$\n?/gm,'');
- // The builder's words, in prose and in identifiers.
- text=text.replace(/no Une packages/g,'no framework packages')
-  .replace(/[Tt]he Une converter/g,(match:string)=>match.startsWith('T')?'The converter':'the converter')
-  .replace(/\bUne's\b/g,"the app's")
-  .replace(/\bthe Une\b/g,'the')
-  .replace(/\bUne\b/g,'app')
-  .replace(/@une\//g,'')
- .replace(/\bune-([a-z])/g,'$1')
-  .replace(/\bune\.([a-z])/g,'app.$1')
-  .replace(/\bune:([a-z])/g,'app:$1');
- // The builder's own id attribute and what it points at: nothing of it may print.
- text=text.replace(/\s+data-library-component-id(?:=(?:"[^"]*"|\{[^}]*\}))?/g,'');
- text=text.replace(/data-library-component-id/g,'');
+   // A comment that says where the file came from, rather than what it does, goes. Only a
+  // comment: a line of the app's own (a label, a formula) is never matched by this.
+  text=text.replace(/^[ \t]*\/\*[\s\S]*?\*\/\n?/gm,(block:string)=>
+   BUILDER_NOTE.test(block)?'':block);
+  text=text.replace(/^[ \t]*\/\/[^\n]*\n?/gm,(line:string)=>
+   BUILDER_NOTE.test(line)?'':line);
+  // The builder's own id attribute and what it points at: nothing of it may print.
+  text=text.replace(/\s+data-library-component-id(?:=(?:"[^"]*"|\{[^}]*\}))?/g,'');
+  text=text.replace(/data-library-component-id/g,'');
  text=text.split(kept).join(PLATFORM);
  // Generous spacing, no trailing spaces, one newline at the end.
  text=text.replace(/[ \t]+$/gm,'').replace(/\n{3,}/g,'\n\n').replace(/^\n+/,'');

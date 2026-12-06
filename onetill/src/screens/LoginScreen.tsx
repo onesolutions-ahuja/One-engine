@@ -78,7 +78,8 @@ export default function LoginScreen() {
               <small>{String(person.Role ?? '')}</small>
             </button>
           ))}
-          {!staff.length && <p className="muted">No staff yet. Connect to the internet once so the till can read them.</p>}
+          {!staff.length && <p className="muted">{sync.error ? 'Could not read staff: ' + sync.error
+            : sync.lastPull ? 'No active staff found. Add staff in Une (Staff Members).' : 'Reading staff from the server…'}</p>}
         </div>
       </section>
       <section className="login-pin">

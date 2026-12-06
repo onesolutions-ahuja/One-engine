@@ -4,7 +4,7 @@
  *  - pull: reads the records the till needs, so it can sell with no internet.
  * Runs every 30 s, when the internet comes back, and right after each action.
  */
-import { listAll, OfflineError, saveTransaction, type ServerWrite } from './api';
+import { listAll, OfflineError, saveTransaction, ServerError, type ServerWrite } from './api';
 import { isLocalId, type Batch, type Row, type Store } from './store';
 
 /** What the till reads from the server, and which rows of it. */
@@ -36,13 +36,21 @@ export class Sync {
   async run(pull = false): Promise<void> {
     if (this.running) { this.again = true; return; }
     this.running = true;
+    const problems: string[] = [];
     try {
-      await this.push();
-      if (pull) await this.pull();
-      this.set({ online: true, error: '' });
+      // A batch the server refuses must not stop the till reading fresh records.
+      try { await this.push(); } catch (error) {
+        if (error instanceof OfflineError) throw error;
+        problems.push('Sending: ' + message(error)); // server hiccup: the batch stays and is sent next time
+      }
+      if (pull) problems.push(...(await this.pull()));
+      const refused = this.store.refusedBatches().length;
+      if (refused) problems.unshift(refused + ' change(s) refused by the server: see Settings');
+      this.set({ online: true, error: problems.join(' · ') });
+      if (problems.length) console.warn('OneTill sync:', problems);
     } catch (error) {
       if (error instanceof OfflineError) this.set({ online: false });
-      else this.set({ error: error instanceof Error ? error.message : String(error) });
+      else this.set({ error: message(error) });
     } finally {
       this.running = false;
       this.set({ pending: this.store.pending().length });
@@ -52,23 +60,43 @@ export class Sync {
 
   private async push(): Promise<void> {
     for (let batch = this.store.pending()[0]; batch; batch = this.store.pending()[0]) {
-      const { writes, created } = toServerWrites(batch);
-      const ids = await saveTransaction(writes, batch.id);
+      let writes: ServerWrite[], created: Array<string | null>, ids: Array<string | null>;
+      try {
+        ({ writes, created } = toServerWrites(batch));
+        ids = await saveTransaction(writes, batch.id);
+      } catch (error) {
+        // Refused (bad data, or it needs a record from a refused batch): set aside, go on.
+        // Offline or a server hiccup (5xx): stop and try the same batch again later.
+        const refused = (error instanceof ServerError && error.refused) || (!(error instanceof ServerError) && !(error instanceof OfflineError));
+        if (!refused) throw error;
+        await this.store.refuse(batch.id, message(error));
+        continue;
+      }
       const idMap = new Map<string, string>();
       created.forEach((localId, index) => { const id = ids[index]; if (localId && id) idMap.set(localId, id); });
       await this.store.sent(batch.id, idMap);
     }
   }
 
-  private async pull(): Promise<void> {
+  /** Read each object on its own: one the user may not read (or that does not exist) skips only itself. */
+  private async pull(): Promise<string[]> {
+    const problems: string[] = [];
     for (const { object, where } of this.plan) {
       const filter = where ? where() : {};
       if (filter === null) continue;
-      const rows = await listAll(object, filter);
-      // Rows of other tills (a filtered read) are kept: only the rows this read covers are replaced.
-      this.store.replaceFromServer(object, rows, where ? row => !coveredBy(row, filter) : undefined);
+      try {
+        const rows = await listAll(object, filter);
+        // Rows of other tills (a filtered read) are kept: only the rows this read covers are replaced.
+        this.store.replaceFromServer(object, rows, where ? row => !coveredBy(row, filter) : undefined);
+      } catch (error) {
+        if (error instanceof OfflineError) throw error;
+        // Not allowed to read it, or not on this server: those screens just have no data. Not a sync problem.
+        if (error instanceof ServerError && (error.status === 403 || error.status === 404)) continue;
+        problems.push(object + ': ' + message(error).slice(0, 120));
+      }
     }
     this.set({ lastPull: new Date().toISOString() });
+    return problems;
   }
 
   subscribe(listener: () => void): () => void {
@@ -80,6 +108,8 @@ export class Sync {
     this.listeners.forEach(listener => listener());
   }
 }
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const coveredBy = (row: Row, filter: Record<string, string | string[]>) =>
   Object.entries(filter).every(([field, value]) =>

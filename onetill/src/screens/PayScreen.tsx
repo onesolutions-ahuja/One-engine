@@ -55,7 +55,8 @@ export default function PayScreen() {
     setPayments(split ? [{ method: 'Cash', amount: total }] : [{ method: 'Cash', amount: 0 }, { method: 'Card', amount: total }]);
   };
   const cashDue = payments.filter(part => part.method === 'Cash').reduce((sum, part) => sum + part.amount, 0);
-  const cashGiven = Number(cashText) || 0;
+  // Nothing typed = the exact amount was given.
+  const cashGiven = cashText ? Number(cashText) || 0 : cashDue;
 
   const approve = (index: number) => run(async () => {
     const part = payments[index];

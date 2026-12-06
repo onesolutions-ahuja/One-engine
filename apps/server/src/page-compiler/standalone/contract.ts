@@ -101,6 +101,11 @@ export type StandaloneWiring = {
    * are in scope, and its first tag names the component file it comes from.
    */
   renderComponent(c: PageComponentLike, name: string, children: string, props: ComponentBindings): string;
+  /** One instance's own class (`pay-button`), when A names it. */
+  componentClassName?(name: string): string;
+  /** A page's saved looks, as CSS rules for its own stylesheet (A writes them). */
+  pageLookCss?(components: readonly PageComponentLike[],
+   classes: ReadonlyMap<PageComponentLike, string>): string;
   layoutTree(components: PageComponentLike[]): LayoutNode[];
   themeCss(tenantBrand: Record<string, string>): string;
   pageLogicSource(input: PageLogicInput): PageLogicOutput;

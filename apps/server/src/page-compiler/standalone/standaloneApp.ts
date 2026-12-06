@@ -124,6 +124,11 @@ export async function loadStandaloneWiring():Promise<StandaloneWiring|null>{
   if(!found)return null;
   (wiring as Record<string,unknown>)[name]=found;
  }
+ // A page's saved looks: A writes their CSS when it names the instance's class.
+ for(const name of ['componentClassName','pageLookCss']){
+  const found=pick(components,name);
+  if(found)(wiring as Record<string,unknown>)[name]=found;
+ }
  return wiring as StandaloneWiring;
 }
 
@@ -188,7 +193,16 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
    components,wiring,bindings:logic.bindings,logic:logic.logic,dataPath})});
   wired.push({path:'page.logic.ts',content:logic.logic});
-  wired.push({path:'page.css',content:layoutCss(folder)});
+  // The page's stylesheet: the frame, then the components' own classes (A's saved looks).
+  const classes=new Map<PageComponentLike,string>();
+  for(const component of components){
+   const id=String((component as {id?:unknown}).id??'');
+   const name=names.get(id)??'';
+   const given=wiring.componentClassName?wiring.componentClassName(name):'';
+   classes.set(component,given||name.replace(/([a-z0-9])([A-Z])/g,'$1-$2').toLowerCase());
+  }
+  const looks=wiring.pageLookCss?wiring.pageLookCss(components,classes):'';
+  wired.push({path:'page.css',content:layoutCss(folder)+(looks.trim()?'\n'+looks:'')});
   return {files:wired,issues:[...(logic.issues??[])],navigates:false,
    serverEntries:logic.serverActions,helpers:new Set<string>(),objects:new Set<string>()};
  };

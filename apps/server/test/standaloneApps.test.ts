@@ -161,10 +161,17 @@ for(const name of APPS){
   assert.deepEqual(converted.issues,[],name+' reported: '+converted.issues.join(' | '));
   // With both halves in this tree the app ships A's components and its brand; on a branch
   // that has only this one, the page files are written by pageFiles.ts alone.
-  if(await loadStandaloneWiring()){
+  const wiring=await loadStandaloneWiring();
+  if(wiring){
    assert.ok(converted.files.some(file=>file.path==='theme.css'),'the brand is a theme');
    assert.ok(converted.files.some(file=>file.path.startsWith('components/')),
     'one component file per type used');
+   // A's saved looks are the page's own CSS, per instance (the fixture sets a colour).
+   if(wiring.pageLookCss){
+    const css=converted.files.filter(file=>file.path.endsWith('page.css'))
+     .map(file=>file.content).join('\n');
+    assert.match(css,/background:/,'the saved look is a rule in page.css');
+   }
   }
   assertCleanOutput(converted.files);
   const dir=mkdtempSync(join(ROOT,'.tmp-app-'));

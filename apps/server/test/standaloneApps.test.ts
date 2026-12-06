@@ -167,11 +167,10 @@ for(const name of APPS){
    assert.ok(converted.files.some(file=>file.path.startsWith('components/')),
     'one component file per type used');
    // A's saved looks are the page's own CSS, per instance (the fixture sets a colour).
-   if(wiring.pageLookCss){
-    const css=converted.files.filter(file=>file.path.endsWith('page.css'))
-     .map(file=>file.content).join('\n');
-    assert.match(css,/background:/,'the saved look is a rule in page.css');
-   }
+   const css=converted.files.filter(file=>file.path.endsWith('page.css'))
+    .map(file=>file.content).join('\n');
+   assert.match(css,/background:/,'the saved look is a rule in page.css');
+   assert.match(css,/\.pay-button[^{]*\{/,"the rule is the instance's own class");
   }
   assertCleanOutput(converted.files);
   const dir=mkdtempSync(join(ROOT,'.tmp-app-'));

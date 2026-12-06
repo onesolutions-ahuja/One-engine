@@ -112,7 +112,9 @@ export async function loadStandaloneWiring():Promise<StandaloneWiring|null>{
    :typeof (module.default as Record<string,unknown>|undefined)?.[name]==='function'
     ?(module.default as Record<string,unknown>)[name]:undefined;
  const wiring:Partial<StandaloneWiring>={};
- const wanted=['componentTemplates','renderComponent','layoutTree','themeCss'] as const;
+ // A's half: the component per type, the instance's class, its saved look as CSS.
+ const wanted=['componentTemplates','renderComponent','layoutTree','themeCss',
+  'componentClassName','pageLookCss'] as const;
  const server=['pageLogicSource','sharedServerSource'] as const;
  for(const name of wanted){
   const found=pick(components,name);
@@ -124,11 +126,7 @@ export async function loadStandaloneWiring():Promise<StandaloneWiring|null>{
   if(!found)return null;
   (wiring as Record<string,unknown>)[name]=found;
  }
- // A page's saved looks: A writes their CSS when it names the instance's class.
- for(const name of ['componentClassName','pageLookCss']){
-  const found=pick(components,name);
-  if(found)(wiring as Record<string,unknown>)[name]=found;
- }
+
  return wiring as StandaloneWiring;
 }
 
@@ -198,10 +196,9 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   for(const component of components){
    const id=String((component as {id?:unknown}).id??'');
    const name=names.get(id)??'';
-   const given=wiring.componentClassName?wiring.componentClassName(name):'';
-   classes.set(component,given||name.replace(/([a-z0-9])([A-Z])/g,'$1-$2').toLowerCase());
+   classes.set(component,wiring.componentClassName(name));
   }
-  const looks=wiring.pageLookCss?wiring.pageLookCss(components,classes):'';
+  const looks=wiring.pageLookCss(components,classes);
   wired.push({path:'page.css',content:layoutCss(folder)+(looks.trim()?'\n'+looks:'')});
   return {files:wired,issues:[...(logic.issues??[])],navigates:false,
    serverEntries:logic.serverActions,helpers:new Set<string>(),objects:new Set<string>()};

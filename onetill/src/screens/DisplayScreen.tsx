@@ -32,13 +32,16 @@ export default function DisplayScreen() {
   useEffect(() => {
     let alive = true;
     const read = async (): Promise<Sale> => {
+      // Same device (hardware customer screen): the till's own records, offline, updated at once.
+      const local = newestOpen(ctx.store.list('Cart', { DeviceKey: deviceKey, Status: 'Open' }));
+      if (local) return { cart: local, lines: ctx.store.list('CartLine', { Cart: local.Id, Status: 'Open' }) };
+      // Another device (paired tablet): read the till's sale from the server.
       try {
         const cart = newestOpen(await api.listAll('Cart', { DeviceKey: deviceKey, Status: 'Open' }));
         if (!cart) return null;
         return { cart, lines: await api.listAll('CartLine', { Cart: cart.Id, Status: 'Open' }) };
       } catch {
-        const cart = newestOpen(ctx.store.list('Cart', { DeviceKey: deviceKey, Status: 'Open' }));
-        return cart ? { cart, lines: ctx.store.list('CartLine', { Cart: cart.Id, Status: 'Open' }) } : null;
+        return null;
       }
     };
     const tick = async () => {
@@ -52,8 +55,10 @@ export default function DisplayScreen() {
     };
     void tick();
     const poll = setInterval(() => void tick(), POLL_MS);
+    // Same device: redraw the moment the till saves.
+    const stopListening = ctx.store.subscribe(() => void tick());
     const clockTimer = setInterval(() => setClock(new Date()), 15_000);
-    return () => { alive = false; clearInterval(poll); clearInterval(clockTimer); };
+    return () => { alive = false; stopListening(); clearInterval(poll); clearInterval(clockTimer); };
   }, [deviceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Redraw when the thank-you time is over.

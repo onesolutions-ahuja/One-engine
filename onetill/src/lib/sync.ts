@@ -53,7 +53,7 @@ export class Sync {
   private async push(): Promise<void> {
     for (let batch = this.store.pending()[0]; batch; batch = this.store.pending()[0]) {
       const { writes, created } = toServerWrites(batch);
-      const ids = await saveTransaction(writes);
+      const ids = await saveTransaction(writes, batch.id);
       const idMap = new Map<string, string>();
       created.forEach((localId, index) => { const id = ids[index]; if (localId && id) idMap.set(localId, id); });
       await this.store.sent(batch.id, idMap);

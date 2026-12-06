@@ -1,4 +1,5 @@
 /** Catalogue set-up at the till: products, categories, option groups and options, kitchen sections, gift cards. */
+import { findGiftCard } from './payment';
 import { blank, now, num, round2, today } from '../lib/money';
 import type { Row } from '../lib/store';
 import { recalc } from './cart';
@@ -111,7 +112,7 @@ export async function createGiftCardBatch(ctx: TillContext, count: string, value
   await ctx.store.transaction('Gift card batch ' + name.trim(), tx => {
     for (let index = 0; index < how; index++) {
       const card = tx.create('GiftCard', {
-        Name: name.trim(), Status: 'Active', Product: productId || null, InitialValue: Number(value), Pin: newPin(), Code: newCode(),
+        Name: name.trim(), Status: 'Active', Product: productId || null, InitialValue: Number(value), Pin: newPin(), OfflineCode: newCode(),
         ExpiryDate: months.trim() ? addMonths(Number(months)) : null,
       });
       tx.create('CashLedger', { Name: 'Gift card bonus', Direction: 'IN', Amount: Number(value), Method: 'Gift card', GiftCard: card.Id, TransactionDate: now(), SourceApp: 'OneTill' });
@@ -129,7 +130,7 @@ export const cardBalance = (ctx: TillContext, id: string): number =>
 
 /** Move the balance of a card to another card (the old one is blocked, the new one activated). */
 export async function moveGiftCard(ctx: TillContext, fromId: string, toCode: string): Promise<void> {
-  const target = ctx.store.get('GiftCard', { Code: toCode.trim() });
+  const target = findGiftCard(ctx, toCode);
   if (!target || target.Id === fromId) throw new TillMessage('Card not found');
   // The ledger is local: only cards whose ledger is on this device can be moved.
   const amount = cardBalance(ctx, fromId);
@@ -151,7 +152,7 @@ export async function sellGiftCard(ctx: TillContext, product: Row, form: { amoun
     const cart = tx.get('Cart', { Status: 'Open', SessionKey: key })
       ?? tx.create('Cart', { SessionKey: key, Status: 'Open', ServiceMode: 'Takeaway', OrderType: 'Take away', Name: 'Till sale', DeviceKey: ctx.session.state.deviceKey, DeviceOnlineAt: now() });
     const card = tx.create('GiftCard', {
-      Name: 'Sold at till', Code: orNull(form.code) ?? newCode(), Pin: newPin(), Product: product.Id,
+      Name: 'Sold at till', ...(orNull(form.code) ? { Code: orNull(form.code) } : { OfflineCode: newCode() }), Pin: newPin(), Product: product.Id,
       InitialValue: blank(product.GiftCardValue) ? price : product.GiftCardValue,
       RecipientName: orNull(form.name), RecipientEmail: orNull(form.email), Message: orNull(form.message),
     });

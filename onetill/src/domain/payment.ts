@@ -43,8 +43,20 @@ export async function takeCardPayment(ctx: TillContext, cart: Row, amount: numbe
 }
 
 /** A gift card can pay up to its balance; the balance is spent when the sale completes. */
+/**
+ * A gift card by its number: the server's Code, or the OfflineCode a till made with no internet
+ * (a card sold offline keeps working after the server gives it its own number).
+ */
+export function findGiftCard(source: { list(object: string): Row[] } | TillContext, code: string): Row | undefined {
+  const typed = code.trim().toUpperCase();
+  if (!typed) return undefined;
+  const cards = 'store' in source ? source.store.list('GiftCard') : source.list('GiftCard');
+  return cards.find(card =>
+    [card.Code, card.OfflineCode, card.CardNumber].some(value => value != null && String(value).toUpperCase() === typed));
+}
+
 export function checkGiftCard(ctx: TillContext, code: string, amount: number): Row {
-  const card = ctx.store.get('GiftCard', { Code: code.trim().toUpperCase() });
+  const card = findGiftCard(ctx, code);
   if (!card) throw new TillMessage('Gift card not found');
   const expired = card.ExpiryDate && String(card.ExpiryDate) < today();
   if (card.Status !== 'Active' || expired || num(card.Balance) <= 0)
@@ -125,7 +137,7 @@ export async function completeSale(ctx: TillContext, cart: Row, payments: Paymen
 
 function spendGiftCard(tx: Tx, drawer: Row, payment: Payment): void {
   const code = String(payment.reference ?? '').replace(/^Gift card /, '');
-  const card = tx.get('GiftCard', { Code: code });
+  const card = findGiftCard(tx, code);
   if (!card) return;
   tx.create('CashLedger', {
     TillSession: drawer.Id, Name: 'Gift card used', TransactionType: 'Adjustment', Direction: 'OUT',

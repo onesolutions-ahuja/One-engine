@@ -50,6 +50,8 @@ export class Store {
   private saving?: ReturnType<typeof setTimeout>;
   /** Called after an action adds a batch (sync.ts sends it). */
   onBatch?: () => void;
+  /** Called after records are saved on the device (a display window on this device re-reads them). */
+  onSaved?: () => void;
 
   constructor(private readonly storage: KeyValueStorage) {}
 
@@ -60,6 +62,7 @@ export class Store {
       this.tables.set(object, new Map(rows.map(row => [row.Id, row])));
     }
     this.outbox = (await this.storage.get<Batch[]>('outbox')) ?? [];
+    this.changed();
   }
 
   // ---- reading -------------------------------------------------------------------------------
@@ -208,6 +211,7 @@ export class Store {
     const objects = [...this.dirty];
     this.dirty.clear();
     for (const object of objects) await this.storage.set('table:' + object, [...this.table(object).values()]);
+    if (objects.length) this.onSaved?.();
   }
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);

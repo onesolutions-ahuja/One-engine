@@ -3296,6 +3296,10 @@ export function createSystemServer(db:SqlPersistence) {
   app.post('/api/records-transaction',route(async(req,res)=>{
     const actor=req.actor!;
     const raw=(req.body as {writes?:unknown}|undefined)?.writes;
+    // An offline till's batch id: a batch already saved is answered with its saved ids, never saved twice.
+    const batchId=(req.body as {batchId?:unknown}|undefined)?.batchId;
+    if(batchId!==undefined&&(typeof batchId!=='string'||!/^[A-Za-z0-9_-]{8,64}$/.test(batchId)))
+      throw new Error('Invalid record transaction');
     // A till action can write a whole sale (its header and every line): 500 writes at most,
     // which the 256 KB body limit keeps small enough for one transaction.
     if(!Array.isArray(raw)||!raw.length||raw.length>500)throw new Error('Invalid record transaction');
@@ -3319,8 +3323,14 @@ export function createSystemServer(db:SqlPersistence) {
         id:write.id as string|RecordWrite['id'],values:write.values as Record<string,unknown>|undefined};
     }) as RecordWrite[];
     if(JSON.stringify(writes).length>256000)throw new Error('Invalid record transaction');
-    const ids=await db.transaction(async client=>
-      saveRecordWrites(writes,async write=>{
+    const ids=await db.transaction(async client=>{
+      if(batchId){
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[actor.tenant_id+':'+batchId]);
+        const done=await client.query<{ids:Array<string|null>}>(
+          'SELECT ids FROM md_record_batches WHERE tenant_id=$1 AND batch_id=$2',[actor.tenant_id,batchId]);
+        if(done.rows[0])return done.rows[0].ids;
+      }
+      const saved=await saveRecordWrites(writes,async write=>{
         if(write.op==='create')
           // The engine's own save joins this transaction (nested savepoint), as on its route.
           return records.create(actor.tenant_id,actor.user_id,write.object,write.values!);
@@ -3332,7 +3342,11 @@ export function createSystemServer(db:SqlPersistence) {
         }
         await records.remove(actor.tenant_id,actor.user_id,write.object,write.id!,client);
         return null;
-      }));
+      });
+      if(batchId)await client.query('INSERT INTO md_record_batches(tenant_id,batch_id,ids) VALUES($1,$2,$3)',
+        [actor.tenant_id,batchId,JSON.stringify(saved)]);
+      return saved;
+    });
     res.setHeader('Cache-Control','private, no-store');
     res.json({ok:true,ids});
   }));

@@ -236,7 +236,7 @@ export async function completeRefund(ctx: TillContext, cartId: string): Promise<
       const value = round2(totals.returned - totals.newGoods), code = newGiftCode(), pin = newPin();
       const days = num(ctx.session.state.company.GiftCardValidMonths);
       const expiry = days > 0 ? (() => { const d = new Date(); d.setMonth(d.getMonth() + days); return d.toISOString().slice(0, 10); })() : null;
-      const card = tx.create('GiftCard', { Name: 'Refund', Status: 'Active', InitialValue: value, Pin: pin, Code: code, Invoice: srn.Id, Customer: cart.Customer ?? null, ExpiryDate: expiry });
+      const card = tx.create('GiftCard', { Name: 'Refund', Status: 'Active', InitialValue: value, Pin: pin, OfflineCode: code, Invoice: srn.Id, Customer: cart.Customer ?? null, ExpiryDate: expiry });
       tx.create('CashLedger', { Name: 'Gift card refund', Direction: 'IN', Amount: value, Method: 'Gift card', GiftCard: card.Id, Invoice: srn.Id, TransactionDate: now(), SourceApp: 'OneTill' });
       giftCard = { code, pin };
     }

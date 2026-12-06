@@ -219,6 +219,9 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
 CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES md_tenants(id), family_id uuid NOT NULL,
  staff_member_id uuid NOT NULL, staff_name text NOT NULL DEFAULT '', signed_in_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,family_id));`);
+  // Offline tills resend a batch whose answer was lost: its id makes the second send a no-op.
+  await client.query(`CREATE TABLE IF NOT EXISTS md_record_batches(tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ batch_id text NOT NULL, ids jsonb NOT NULL, saved_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(tenant_id,batch_id));`);
   // App lock screen (any app): lock after idle minutes on that app's pages only.
   await client.query(`ALTER TABLE md_tenant_app_metadata
     ADD COLUMN IF NOT EXISTS lock_enabled boolean NOT NULL DEFAULT false,

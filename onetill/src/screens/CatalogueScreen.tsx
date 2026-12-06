@@ -203,7 +203,7 @@ function GiftCards() {
   const [find, setFind] = useState('');
   const giftProducts = ctx.store.list('Product').filter(row => row.ItemType === 'Gift card' && row.Active !== false);
   const needle = find.trim().toUpperCase();
-  const cards = ctx.store.list('GiftCard').filter(row => !needle || String(row.Code ?? '').toUpperCase().includes(needle) || String(row.Name ?? '').toUpperCase().includes(needle)).slice(0, 100);
+  const cards = ctx.store.list('GiftCard').filter(row => !needle || String(row.Code ?? '').toUpperCase().includes(needle) || String(row.OfflineCode ?? '').toUpperCase().includes(needle) || String(row.Name ?? '').toUpperCase().includes(needle)).slice(0, 100);
   const setB = (key: keyof typeof batch) => (value: string) => setBatch(current => ({ ...current, [key]: value }));
   return (
     <>
@@ -230,7 +230,7 @@ function GiftCards() {
         <ul className="list">
           {cards.map(row => (
             <li key={row.Id} className="row-buttons" style={{ justifyContent: 'space-between', margin: 0 }}>
-              <span>{String(row.Code ?? '(no code yet)')} · {String(row.Name ?? '')} · <Money value={row.Balance ?? cardBalance(ctx, row.Id)} />
+              <span>{String(row.Code ?? row.OfflineCode ?? '(no code yet)')} · {String(row.Name ?? '')} · <Money value={row.Balance ?? cardBalance(ctx, row.Id)} />
                 {' '}<span className={row.Status === 'Active' && !expired(row) ? 'badge ok' : 'badge warn'}>{expired(row) ? 'Expired' : String(row.Status ?? '')}</span></span>
               <span>
                 {row.Status === 'Blocked'

@@ -63,7 +63,7 @@ export default function PayScreen() {
     if (part.method === 'Card') setPart(index, { reference: await takeCardPayment(ctx, cart, part.amount) });
     if (part.method === 'Gift card') {
       const card = checkGiftCard(ctx, giftCode, part.amount);
-      setPart(index, { reference: 'Gift card ' + String(card.Code) });
+      setPart(index, { reference: 'Gift card ' + String(card.Code || card.OfflineCode) });
     }
   });
 

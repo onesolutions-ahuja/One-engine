@@ -60,7 +60,7 @@ test('refund to a gift card makes a card with a code and pin; not back to stock 
   await startRefund(ctx, 'Gift card');
   const done = await completeRefund(ctx, cart.Id);
   assert.ok(done.giftCard?.code && done.giftCard.pin.length === 4);
-  assert.equal(ctx.store.count('GiftCard', { Code: done.giftCard!.code }), 1);
+  assert.equal(ctx.store.count('GiftCard', { OfflineCode: done.giftCard!.code }), 1);
   assert.equal(ctx.store.count('StockAdjustment', { Reason: 'Damaged' }), 1);
 });
 
@@ -86,7 +86,7 @@ test('catalogue: product, category, gift card batch and move', async () => {
   await saveCategory(ctx, null, { ...emptyCategory(), Name: 'Drinks' });
   assert.equal(await createGiftCardBatch(ctx, '2', '10', 'Xmas', '', ''), 2);
   const [a, b] = ctx.store.list('GiftCard');
-  await moveGiftCard(ctx, a.Id as string, String(b.Code));
+  await moveGiftCard(ctx, a.Id as string, String(b.OfflineCode));
   assert.equal(ctx.store.byId('GiftCard', a.Id)!.Status, 'Blocked');
   assert.equal(ctx.store.sum('CashLedger', 'Amount', { GiftCard: b.Id, Direction: 'IN' }), 20);
 });

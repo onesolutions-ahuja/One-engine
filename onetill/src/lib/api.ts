@@ -70,8 +70,9 @@ export async function listAll(object: string, where: Record<string, string | str
 export type ServerWrite = { op: Write['op']; object: string; id?: string | { $ref: number }; values?: Record<string, unknown> };
 
 /** One batch, one database transaction: the Ids it created, in write order (null for others). */
-export async function saveTransaction(writes: ServerWrite[]): Promise<Array<string | null>> {
-  const answer = await post<{ ids?: Array<string | null> }>('/records-transaction', { writes });
+export async function saveTransaction(writes: ServerWrite[], batchId: string): Promise<Array<string | null>> {
+  // batchId: if the answer is lost and the batch is sent again, the server answers with the first save.
+  const answer = await post<{ ids?: Array<string | null> }>('/records-transaction', { writes, batchId });
   return answer.ids ?? [];
 }
 

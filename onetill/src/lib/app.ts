@@ -61,9 +61,20 @@ const PLAN: PullPlan = [
 
 export const sync = new Sync(store, PLAN);
 
+/** A customer display on a second screen of this same device: no internet needed. */
+export const isDisplay = () => typeof location !== 'undefined' && location.hash === '#display';
+
 export async function startApp(): Promise<void> {
   await store.load(OBJECTS);
   await session.load();
+  const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('onetill');
+  if (isDisplay()) {
+    // The display only reads: the till window saves, then tells it to read again. It never syncs,
+    // so a sale is never sent twice.
+    if (channel) channel.onmessage = () => void store.load(OBJECTS);
+    return;
+  }
+  store.onSaved = () => channel?.postMessage('saved');
   sync.start();
   void session.refresh().catch(() => undefined);
   store.subscribe(() => session.setCompany(store.list('Company')[0]));

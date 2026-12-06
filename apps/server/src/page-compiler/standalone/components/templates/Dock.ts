@@ -1,0 +1,77 @@
+import {defineComponent} from '../define.js';
+
+/** Une `smart_dock` -> a row of large buttons at the foot of the screen. */
+export const dock = defineComponent({
+  type: 'dock',
+  name: 'Dock',
+  props: {
+    items: 'options',
+    active: 'text',
+    onSelect: 'handler',
+  },
+  empty: true,
+  tsx: `import './Dock.css';
+
+export type DockItem = {key: string; label: string};
+
+export type DockProps = {
+  items?: readonly DockItem[];
+  active?: string;
+  onSelect?: (key: string) => void;
+  className?: string;
+};
+
+export default function Dock({items = [], active, onSelect, className}: DockProps) {
+  return (
+    <nav className={['dock', className].filter(Boolean).join(' ')} aria-label="Dock">
+      {items.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          className={'dock__item' + (item.key === active ? ' dock__item--active' : '')}
+          aria-current={item.key === active ? 'page' : undefined}
+          onClick={onSelect ? () => onSelect(item.key) : undefined}
+        >
+          {item.label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+`,
+  css: `.dock {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.dock__item {
+  flex: 1;
+  min-height: var(--control-height);
+  padding: 0 var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.dock__item:hover {
+  background: var(--color-brand-soft);
+  color: var(--color-brand);
+}
+
+.dock__item--active {
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+}
+`,
+});

@@ -1,0 +1,113 @@
+import {defineComponent} from '../define.js';
+
+/** Une `smart_container` -> a box that holds other boxes, in a row or a column. */
+export const container = defineComponent({
+  type: 'container',
+  name: 'Container',
+  props: {
+    title: 'text',
+    direction: 'text',
+    gap: 'text',
+    padding: 'text',
+  },
+  alias: {label: 'title'},
+  children: true,
+  tsx: `import type {ReactNode} from 'react';
+import './Container.css';
+
+export type ContainerProps = {
+  title?: string;
+  direction?: 'row' | 'column';
+  gap?: 'none' | 'sm' | 'md' | 'lg';
+  padding?: 'none' | 'sm' | 'md' | 'lg';
+  children?: ReactNode;
+  className?: string;
+};
+
+export default function Container({
+  title,
+  direction = 'column',
+  gap = 'md',
+  padding = 'md',
+  children,
+  className,
+}: ContainerProps) {
+  const classes = [
+    'container',
+    'container--' + direction,
+    'container--gap-' + gap,
+    'container--padding-' + padding,
+    className,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return (
+    <section className={classes}>
+      {title ? <h2 className="container__title">{title}</h2> : null}
+      {children}
+    </section>
+  );
+}
+`,
+  css: `.container {
+  display: flex;
+  min-width: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.container--row {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.container--column {
+  flex-direction: column;
+}
+
+.container--gap-none {
+  gap: 0;
+}
+
+.container--gap-sm {
+  gap: var(--space-2);
+}
+
+.container--gap-md {
+  gap: var(--space-4);
+}
+
+.container--gap-lg {
+  gap: var(--space-6);
+}
+
+.container--padding-none {
+  padding: 0;
+}
+
+.container--padding-sm {
+  padding: var(--space-2);
+}
+
+.container--padding-md {
+  padding: var(--space-4);
+}
+
+.container--padding-lg {
+  padding: var(--space-6);
+}
+
+.container__title {
+  margin: 0 0 var(--space-2);
+  color: var(--color-text);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+}
+
+@media (max-width: 768px) {
+  .container--row {
+    flex-direction: column;
+  }
+}
+`,
+});

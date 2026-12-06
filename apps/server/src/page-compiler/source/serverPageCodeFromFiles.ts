@@ -1,8 +1,9 @@
 import {build,type Plugin} from 'esbuild';
-import type {PageCode,ServerPageCode} from '../code/pageCode.js';
+import type {PageCode} from '../code/pageCode.js';
+import type {ServerPageCode} from '../code/serverPageCode.js';
 import {flatEntries,readNames} from './pageCodeNames.js';
 import {loadIsolatedModule} from '../../system-support/legacy-isolate.js';
-import {checkScriptCode} from '../../system-support/script-sandbox.js';
+import {checkScriptCode} from '../../system-support/script-check.js';
 
 /**
  * A page's .actions.ts and .data.ts (and any of the page's own files they import) -> the code

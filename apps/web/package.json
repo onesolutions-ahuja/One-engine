@@ -9,7 +9,7 @@
   "scripts": {
     "predev": "node build-sandbox.mjs",
     "dev": "vite --host 0.0.0.0",
-    "build": "node build-sandbox.mjs && tsc -b && vite build && node build-component-library.mjs",
+    "build": "node build-sandbox.mjs && tsc -b && node build-web.mjs && node build-component-library.mjs",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {

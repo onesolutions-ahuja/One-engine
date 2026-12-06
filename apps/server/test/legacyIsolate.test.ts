@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPageCode,serverPageCode} from '../src/page-compiler/code/pageCode.js';
+import {buildPageCode} from '../src/page-compiler/code/pageCode.js';
+import {serverPageCode} from '../src/page-compiler/code/serverPageCode.js';
 import {compilePage} from '../src/page-compiler/compilePage.js';
 import {executePageCodeAction,parsePageCodeRequest} from '../src/system-support/page-code-runtime.js';
 import {legacyExpression,legacyHost,loadIsolatedModule,runLegacyAction,runLegacyValue}

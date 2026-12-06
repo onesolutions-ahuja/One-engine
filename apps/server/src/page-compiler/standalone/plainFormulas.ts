@@ -534,14 +534,29 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
   case 'LET':{
    const name=literal(args[0],'variable name');
    if(RESERVED.has(name))fail('Reserved variable '+name);
+   // A variable belongs to the action, not to the block: inside a loop the name already exists
+   // (the loop declares it before itself when the body first names it), so every round ASSIGNS
+   // it. A let here would make a fresh variable each round, and LET(n, n + 1) would read the one
+   // it is declaring (TDZ) instead of the previous round's value.
+   const declared=scope.aliases.has(name);
    scope.aliases.add(name);
-   out.push('let '+name+' = '+value(args[1])+';');
+   out.push((scope.loops>0&&declared?'':'let ')+name+' = '+value(args[1])+';');
    return;
   }
   case 'WHILE':{
+   // A LET inside the body is the action's variable: a name first seen in the body is declared
+   // once, here, before the loop, so every round assigns it (the one variable Page Builder keeps
+   // in its map). Without this the body's LET(n, n + 1) declared a new n inside the block and
+   // read it before it existed.
+   const names=new Set<string>();
+   letNamesIn(args[1]!,names);
+   const fresh=[...names].filter(name=>!scope.aliases.has(name));
+   if(fresh.length)out.push('let '+fresh.join(', ')+';');
+   for(const name of names)scope.aliases.add(name);
    const inner:string[]=[];
-   steps(args[1]!,{...scope,loops:scope.loops+1},inner);
-   out.push('for (let rounds = 0; '+expression(args[0]!,scope)+'; rounds++) {',
+   const loopScope:Scope={...scope,loops:scope.loops+1};
+   steps(args[1]!,loopScope,inner);
+   out.push('for (let rounds = 0; '+expression(args[0]!,loopScope)+'; rounds++) {',
     '  if (rounds >= 1000) throw new Error("Do loop stopped after 1000 rounds");',...indent(inner),'}');
    return;
   }
@@ -577,13 +592,12 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    out.push('break;');
    return;
   case 'EXITSUB':out.push('return;');return;
-     // STATE(name, value): the retired way of setting a component's value; the component
-     // keeps it (React state), exactly as @ThisPage.Name.Value = value does.
-    case 'STATE':{
-     const name=literal(args[0],'STATE component');
-     out.push('ctx.page.set('+q(name)+", 'Value', "+value(args[1])+');');
-     return;
-    }
+     // STATE(name, value): retired, refused here as the Page Builder refuses it
+     // (code/generateCode.ts:762): a component holds its own value, and a name set here would be
+     // a second place to look that never refreshes. The message is the Page Builder's own.
+    case 'STATE':
+     fail('STATE is no longer used. Give the value to a component instead, e.g. @ThisPage.CashBox.Value = '
+      +(args[1]?'…':'"1"')+', and read it with @ThisPage.CashBox.Value');
     // LOCKSCREEN(): the till covers this screen until its PIN is typed (data.ts lockScreen).
     case 'LOCKSCREEN':out.push('lockScreen();');return;
     // LOCATION(AS(x)): the device's position (data.ts whereIAm, the browser asks for it).
@@ -703,6 +717,22 @@ function aliasNamesIn(node:Expression,out:Set<string>):void{
  if(record.right)aliasNamesIn(record.right,out);
  const inside=record.value as {kind?:unknown}|undefined;
  if(inside&&typeof inside==='object'&&'kind' in inside)aliasNamesIn(inside as Expression,out);
+}
+
+/** Every LET name inside a step: a loop declares them before it and assigns them each round. */
+function letNamesIn(node:Expression,out:Set<string>):void{
+ if(!node||typeof node!=='object')return;
+ const record=node as {name?:string;args?:Expression[];left?:Expression;right?:Expression;value?:unknown};
+ if(record.name==='LET'&&Array.isArray(record.args)&&record.args.length>=1){
+  const arg=record.args[0]!;
+  const given=arg.kind==='literal'||arg.kind==='reference'?String(arg.value):'';
+  if(NAME.test(given)&&!RESERVED.has(given))out.add(given);
+ }
+ for(const arg of record.args??[])letNamesIn(arg,out);
+ if(record.left)letNamesIn(record.left,out);
+ if(record.right)letNamesIn(record.right,out);
+ const inside=record.value as {kind?:unknown}|undefined;
+ if(inside&&typeof inside==='object'&&'kind' in inside)letNamesIn(inside as Expression,out);
 }
 
 /** A bare name: a quoted string, or a name Page Builder writes bare (Cart, shop_front). */

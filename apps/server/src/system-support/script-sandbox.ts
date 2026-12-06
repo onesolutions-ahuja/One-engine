@@ -28,9 +28,30 @@ export const SANDBOX_TIMEOUT_MS=5000;
 export const SANDBOX_MEMORY_MB=64;
 
 /**
- * How many isolates may run at once: half the free memory, at 64 MB each, and never fewer than
- * 8. `METADRIVE_SANDBOX_MAX_ISOLATES` sets it by hand. A tap that finds them all busy WAITS for
- * one (it never fails): the queue is the whole point, a peak of taps is not a peak of errors.
+ * How many SQL connections the pool holds: the same setting SqlPersistence reads
+ * (system-files/sql-persistence.ts:28-38), 20 unless `METADRIVE_DB_POOL_MAX` says 1-50. Parsed
+ * here because the web build typechecks this file too (the page code editor shares `pageCode.ts`);
+ * it must not import the database.
+ */
+function sqlPoolSize(host:{env?:Record<string,string|undefined>}|undefined):number{
+ const raw=host?.env?.METADRIVE_DB_POOL_MAX?.trim()??'';
+ if(!/^[1-9][0-9]*$/.test(raw))return 20;
+ const value=Number(raw);
+ return Number.isSafeInteger(value)&&value<=50?value:20;
+}
+
+/**
+ * How many isolates may run at once: half the free memory, at 64 MB each (at least 8), but never
+ * more than half the SQL connection pool. `METADRIVE_SANDBOX_MAX_ISOLATES` sets it by hand, and
+ * is capped too. A tap that finds them all busy WAITS for one (it never fails): the queue is the
+ * whole point, a peak of taps is not a peak of errors.
+ *
+ * Half the pool, because a PIN check inside an action takes a SECOND connection for its own
+ * transaction (serverSteps.ts verifyPin -> SqlPersistence.transactionIsolated: a wrong try is
+ * counted even when the action rolls back). With more running actions than half the pool,
+ * every one would hold a connection and wait for a second that no other action can give back:
+ * 30 PIN taps would fill the pool and all time out. The slot is also taken BEFORE the action's
+ * transaction (withSandboxSlot), so a tap waiting for its turn holds no connection at all.
  */
 export function sandboxIsolateLimit():number{
  // No `node:` import and no bare `process` here: the web build typechecks this file too (the page
@@ -39,10 +60,12 @@ export function sandboxIsolateLimit():number{
  const host=(globalThis as {process?:{env?:Record<string,string|undefined>;
   getBuiltinModule?:(id:string)=>unknown}}).process;
  const configured=Number(host?.env?.METADRIVE_SANDBOX_MAX_ISOLATES??'');
- if(Number.isFinite(configured)&&configured>=1)return Math.floor(configured);
  const os=host?.getBuiltinModule?.('node:os') as {freemem?:()=>number}|undefined;
  const freeMb=os?.freemem?os.freemem()/1024/1024:0;
- return Math.max(8,Math.floor((freeMb*0.5)/SANDBOX_MEMORY_MB));
+ const memory=Math.max(8,Math.floor((freeMb*0.5)/SANDBOX_MEMORY_MB));
+ const wanted=Number.isFinite(configured)&&configured>=1?Math.floor(configured):memory;
+ const poolCap=Math.max(1,Math.floor(sqlPoolSize(host)/2));
+ return Math.max(1,Math.min(wanted,poolCap));
 }
 
 let sandboxLimit=0;
@@ -76,6 +99,18 @@ async function isolateSlot():Promise<()=>void>{
 export function sandboxStats(){
  if(!sandboxLimit)sandboxLimit=sandboxIsolateLimit();
  return {running:sandboxRunning,limit:sandboxLimit,waiting:sandboxWaiting.length};
+}
+
+/**
+ * Run `run` while holding one sandbox slot. `runSandboxedAction` is then told the slot is already
+ * held (`slotHeld`), so it does not ask for a second one. Taking the slot BEFORE the action's
+ * transaction is what keeps a tap that is waiting for its turn from holding a connection: ten
+ * running actions each take one connection plus one for a PIN check, and the taps still queued
+ * hold none.
+ */
+export async function withSandboxSlot<T>(run:()=>Promise<T>):Promise<T>{
+ const release=await isolateSlot();
+ try{return await run();}finally{release();}
 }
 
 
@@ -287,6 +322,8 @@ export type SandboxedActionOptions={
  memoryMb?:number;
  /** The check is a wall of its own; only its own test switches it off (to prove the isolate). */
  check?:boolean;
+ /** The caller already holds a slot (withSandboxSlot): do not take or release another. */
+ slotHeld?:boolean;
  filename?:string;
 };
 
@@ -402,7 +439,8 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
  }
  // A tap that finds every slot busy waits for one (in order) instead of failing. The slot is
  // released in `finally` whatever happens below, isolate or not: a thrown create cannot leak it.
- const release=await isolateSlot();
+ // A caller that already holds one (withSandboxSlot) keeps it and releases it itself.
+ const release=options.slotHeld?()=>{}:await isolateSlot();
  let isolate:ivm.Isolate|undefined;
  let guard:ReturnType<typeof setTimeout>|undefined;
  try{

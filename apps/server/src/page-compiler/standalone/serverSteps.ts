@@ -15,11 +15,17 @@
  *
  * The steps that are NOT here, and why:
  *
- *  CALLOUT, EMAIL, WHATSAPP, SMS, FLOW, CREATEPDF, GUESTLINK run AFTER the action's transaction
- *               commits, from the post-commit list serverActionRuntime.ts collects (a callout
- *               rolls back, runs outside, and starts the action again with its answer —
- *               system-support/page-code-runtime.ts:869-886, 893-903). Nothing of them happens
- *               inside the transaction, and the browser makes no request for them.
+ *  CALLOUT      runs OUTSIDE the action's transaction: it rolls back, the connector answers, and
+ *               the action starts again with that answer (serverActionRuntime.ts's post-commit
+ *               list; system-support/page-code-runtime.ts:869-886, 893-903).
+ *  EMAIL, WHATSAPP, SMS, FLOW
+ *               run AFTER the action's transaction commits, from that same list: nothing of them
+ *               happens inside the transaction, and the browser makes no request for them.
+ *  CREATEPDF, GUESTLINK
+ *               run INSIDE the action (serverActionRuntime.ts's db.createPdf / db.guestLink) and
+ *               return the real result, because the formula uses it: GUESTLINK's x.Url is
+ *               printed as a QR code (formulaDictionary.ts:131-132). A rolled back action leaves
+ *               no link: the guest service joins the action's transaction.
  *  The rest are browser steps (serverActions.ts BROWSER_STEPS); each one's reason is below.
  *  SIGNIN       A staff sign-in makes THIS DEVICE's session: TillDeviceService.unlock returns the
  *               session the browser keeps as its cookie (system-support/till-device-service.ts:37-72,
@@ -51,8 +57,8 @@ export type ServerSteps=Record<string,(...args:unknown[])=>Promise<unknown>>;
 
 /**
  * A step that stays in the browser, and the reason it cannot be a server call. Every step the
- * server can do — the PIN here, and after the save a message, a Flow, a PDF, a guest link and a
- * callout (serverActionRuntime.ts's post-commit list) — is NOT in this map any more.
+ * server can do — the PIN here, a PDF and a guest link in the action, a callout outside it, a
+ * message and a Flow after the save (serverActionRuntime.ts) — is NOT in this map any more.
  */
 export const BROWSER_STEP_REASONS:Readonly<Record<string,string>>=Object.freeze({
  SIGNIN:'it makes this device\'s session (its cookie), which an action\'s answer cannot carry',

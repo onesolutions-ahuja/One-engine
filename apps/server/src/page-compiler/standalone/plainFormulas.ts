@@ -208,11 +208,12 @@ const DATA_STEPS:Readonly<Record<string,string>>={
  // PAIRGUEST(App, RecordId): the same pairing box, as the record's guest (a table's tablet).
  PAIRGUEST:'pairGuest'};
 /**
- * Steps the server runs AFTER the action's transaction commits (serverActionRuntime.ts's
- * post-commit list): the action collects them (`db.<step>`) instead of the browser making a
- * second request for each. The plain name is the same function, on the other side.
+ * Steps the server runs on its own (`db.<step>`), instead of the browser making a second request
+ * for each. A message and a Flow are collected and run AFTER the commit; a PDF and a guest link
+ * run INSIDE the action, because the formula uses their result (x.Url). A callout stops the
+ * action and is answered outside it (serverActionRuntime.ts).
  */
-export const SERVER_COMMIT_STEPS:ReadonlySet<string>=new Set(['CALLOUT','EMAIL','WHATSAPP','SMS',
+export const SERVER_STEP_CALLS:ReadonlySet<string>=new Set(['CALLOUT','EMAIL','WHATSAPP','SMS',
  'FLOW','CREATEPDF','GUESTLINK']);
 /** Steps the server has no route for: reported, so nothing is silently dropped.
  * LOCKSCREEN and LOCATION run in the browser (data.ts lockScreen / whereIAm), so every
@@ -636,7 +637,8 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
      const last=args.at(-1);
      const alias=last?.kind==='call'&&last.name==='AS'?takeAlias(args.pop(),scope,'AS needs one name'):'';
      if(scope.server){
-      // After the commit, on the server (serverActionRuntime.ts): the print service draws it.
+      // On the server, inside the action (serverActionRuntime.ts): the print service draws it
+      // and the step keeps the file it made.
       scope.flags.data=true;
       out.push((alias?declare(scope)+alias+' = ':'')+'await db.createPdf('
        +args.map(value).join(', ')+');');
@@ -668,9 +670,10 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
      if(args.length>2){scope.flags.navigates=true;out.push('go('+q('/pages/'+literalName(args[2],'SIGNIN page'))+');');}
      return;
     }
-    // CALLOUT, a message, a Flow, a guest link: `db.<step>` collects it and the SERVER does
-    // it once the save has committed (serverActionRuntime.ts's post-commit list).
-    if(scope.server&&SERVER_COMMIT_STEPS.has(node.name)){
+    // CALLOUT, a message, a Flow, a PDF and a guest link: `db.<step>` runs on the server (a
+    // message and a Flow after the commit; a PDF and a guest link inside the action, since the
+    // formula uses their result — serverActionRuntime.ts).
+    if(scope.server&&SERVER_STEP_CALLS.has(node.name)){
      scope.flags.data=true;
      out.push((alias?declare(scope)+alias+' = ':'')+'await db.'+call+'('
       +args.map(value).join(', ')+');');

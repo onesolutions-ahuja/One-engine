@@ -14,6 +14,7 @@
  *    record API does not have.
  */
 import assert from 'node:assert/strict';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {randomBytes,randomUUID,scrypt as scryptCallback} from 'node:crypto';
 import {promisify} from 'node:util';
 import test from 'node:test';
@@ -25,7 +26,12 @@ import {browserOnlyStep,browserSteps,serverModuleJs}
  from '../src/page-compiler/standalone/serverActions.js';
 import {BROWSER_STEP_REASONS,serverSteps}
  from '../src/page-compiler/standalone/serverSteps.js';
-import {runSandboxedAction} from '../src/system-support/script-sandbox.js';
+import {runSandboxedAction,sandboxStats} from '../src/system-support/script-sandbox.js';
+
+// The isolate limit is read ONCE per process. A hand-set 64 is still capped at half the SQL pool
+// (script-sandbox.ts sandboxIsolateLimit), which the 30-PIN-tap test below proves.
+process.env.METADRIVE_SANDBOX_MAX_ISOLATES='64';
+process.env.METADRIVE_DB_POOL_MAX='20';
 
 type Row=Record<string,unknown>;
 const scrypt=promisify(scryptCallback);
@@ -68,13 +74,9 @@ const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):str
  * records back), `transactionIsolated` is the one the PIN failures are written on — it COMMITS
  * by itself and is never rolled back with the action.
  */
-function fakeStepDb(hash:string){
- const state={failures:0,lockedUntil:0};
- const sql:string[]=[];
- const isolated:string[]=[];
- const client=(seen:string[])=>({query:async(text:string,params:readonly unknown[]=[]):
-  Promise<{rows:unknown[]}>=>{
-  seen.push(text);
+/** md_users as a PIN check reads it, and the failure counter the service writes. */
+function pinSql(hash:string,state:{failures:number;lockedUntil:number}){
+ return (text:string,params:readonly unknown[]=[]):{rows:unknown[]}=>{
   if(/SELECT id FROM md_users WHERE tenant_id=\$1 AND id=\$2 AND enabled=true/.test(text)){
    const [tenant,id]=[String(params[0]),String(params[1])];
    const member=tenant===TENANT&&[ME,COLLEAGUE].includes(id);
@@ -90,6 +92,18 @@ function fakeStepDb(hash:string){
    return {rows:[]};
   }
   return {rows:[]};
+ };
+}
+
+function fakeStepDb(hash:string){
+ const state={failures:0,lockedUntil:0};
+ const sql:string[]=[];
+ const isolated:string[]=[];
+ const respond=pinSql(hash,state);
+ const client=(seen:string[])=>({query:async(text:string,params:readonly unknown[]=[]):
+  Promise<{rows:unknown[]}>=>{
+  seen.push(text);
+  return respond(text,params);
  }});
  return {
   state,sql,isolated,
@@ -271,6 +285,46 @@ function actionDb(queryDelays:(text:string,params:readonly unknown[])=>{rows:unk
  };
 }
 
+/**
+ * A pool of `size` connections, as the server's (sql-persistence.ts:33): a transaction holds one
+ * until it ends, the action's queries use that same one, and transactionIsolated asks for a
+ * SECOND one. When every connection is out the next ask WAITS, as pg's pool does, so a missing
+ * cap shows up as taps that never finish instead of a test that just passes.
+ */
+function pooledStepDb(hash:string,size:number){
+ const state={failures:0,lockedUntil:0};
+ const respond=pinSql(hash,state);
+ type Conn={query:(text:string,params?:readonly unknown[])=>Promise<{rows:unknown[]}>};
+ const waiting:Array<()=>void>=[];
+ let free=size;
+ let peak=0;
+ const take=async():Promise<void>=>{
+  if(free>0){free-=1;peak=Math.max(peak,size-free);return;}
+  await new Promise<void>(resolve=>waiting.push(resolve));
+ };
+ const give=():void=>{const next=waiting.shift();if(next)next();else free+=1;};
+ const held=new AsyncLocalStorage<Conn>();
+ const conn=():Conn=>({query:async(text,params=[])=>respond(text,params??[])});
+ return {
+  state,get peak(){return peak;},get free(){return free;},
+  async query(text:string,params:readonly unknown[]=[]){
+   const inside=held.getStore();
+   if(inside)return await inside.query(text,params);
+   await take();
+   try{return await conn().query(text,params);}finally{give();}
+  },
+  async transaction<T>(run:(client:Conn)=>Promise<T>):Promise<T>{
+   await take();
+   const client=conn();
+   try{return await held.run(client,()=>run(client));}finally{give();}
+  },
+  async transactionIsolated<T>(run:(client:Conn)=>Promise<T>):Promise<T>{
+   await take();
+   try{return await held.exit(()=>run(conn()));}finally{give();}
+  },
+ };
+}
+
 /** The page.server.js module of the formula, as the server build makes it. */
 async function moduleOf(formula:string,page='shop'):Promise<string>{
  return await serverModuleJs(fileOf(appOf(formula).files,'pages/'+page+'/page.server.ts'));
@@ -392,7 +446,7 @@ test('CALLOUT runs OUTSIDE the transaction, and the action runs again with its a
  assert.equal(store.Cart[0]!.Status,'Paid');
 });
 
-test('a Flow, a PDF and a guest link run after the commit, in the order the action asked',async()=>{
+test('a Flow runs AFTER the commit, and a rolled back action runs none',async()=>{
  const stepDb=fakeStepDb(await pinHash());
  const store:Record<string,Row[]>={Cart:[{Id:CART,Status:'Open'}]};
  const records=fakeEngine(store,stepDb);
@@ -400,20 +454,145 @@ test('a Flow, a PDF and a guest link run after the commit, in the order the acti
  const db=actionDb(()=>null,order);
  const done:string[]=[];
  const deps={db:db as never,records,
-  flows:{async execute(tenant:string,api:string,user:string){
-   done.push('flow:'+api+':'+(db.inside?'inside':'outside'));return {};}},
-  pdf:async (_a:unknown,template:unknown,recordId:unknown)=>{
-   done.push('pdf:'+String(template)+':'+(db.inside?'inside':'outside'));return {Url:'x'};},
-  guests:{async link(_a:unknown,link:{appId:unknown;recordId:unknown}){
-   done.push('guest:'+String(link.appId)+':'+(db.inside?'inside':'outside'));
-   return {url:'https://x/y',path:'/y',id:'g1'};}}};
+  flows:{async execute(_tenant:string,api:string){
+   done.push(api+':'+(db.inside?'inside':'outside'));return {};}}};
  const actor={tenant_id:TENANT,user_id:ME};
  const modules={'shop':await moduleOf('=ACTIONS(UPDATERECORD(Cart, @event.recordId, Status, "Paid"), '
-  +'FLOW("postSale"), CREATEPDF("receipt", @event.recordId), GUESTLINK("shop", '
-  +'@event.recordId, AS(g)))')};
- const answer=await runServerAction(deps,actor,'shop:after',modules,tapOn('shop'));
+  +'FLOW("postSale"))')};
+ const answer=await runServerAction(deps,actor,'shop:flow',modules,tapOn('shop'));
  assert.equal(answer.ok,true,answer.error);
- assert.deepEqual(done,['flow:postSale:outside','pdf:receipt:outside','guest:shop:outside']);
+ assert.deepEqual(done,['postSale:outside']);
  assert.deepEqual(order,['begin','commit']);
  assert.equal(store.Cart[0]!.Status,'Paid');
+ // The same Flow BEFORE a write that cannot work: the action rolls back, the Flow never runs.
+ const failing=await moduleOf('=ACTIONS(FLOW("postSale"), UPDATERECORD(Cart, "", Status, "Paid"))');
+ const failed=await runServerAction(deps,actor,'shop:flow-fail',{'shop':failing},tapOn('shop'));
+ assert.equal(failed.ok,false);
+ assert.deepEqual(done,['postSale:outside'],'the rolled back action ran no Flow');
+});
+
+test('GUESTLINK runs INSIDE the action: x.Url is the real link',async()=>{
+ const stepDb=fakeStepDb(await pinHash());
+ const store:Record<string,Row[]>={Cart:[{Id:CART,Status:'Open'}]};
+ const records=fakeEngine(store,stepDb);
+ const order:string[]=[];
+ const db=actionDb(()=>null,order);
+ const asked:{app:string;inside:boolean}[]=[];
+ const deps={db:db as never,records,
+  guests:{async link(_actor:unknown,input:{appId:unknown;recordId:unknown;origin?:string}){
+   asked.push({app:String(input.appId),inside:db.inside});
+   const path='/guest/g1.secret';
+   return {id:'g1',path,url:String(input.origin??'')+path,userId:'guest-1'};}}};
+ const actor={tenant_id:TENANT,user_id:ME};
+ const app=appOf('=ACTIONS(GUESTLINK("shop", @event.recordId, AS(g)), '
+  +'UPDATERECORD(Cart, @event.recordId, GuestLink, g.Url))');
+ const server=fileOf(app.files,'pages/shop/page.server.ts');
+ assert.match(server,/await db\.guestLink\(/);
+ assert.match(server,/field\(g, "Url"\)/);
+ const modules={'shop':await serverModuleJs(server)};
+ // The answer is the link the action just made, used by the step after it (the tap's origin).
+ const answer=await runServerAction(deps,actor,'shop:guest',modules,
+  parseServerActionRequest({page:'shop',action:'payButton.click',
+   input:{recordId:CART,rowObject:'Cart'}},{origin:'https://shop.test'}));
+ assert.equal(answer.ok,true,answer.error);
+ assert.deepEqual(asked,[{app:'shop',inside:true}],'the link was made inside the action');
+ assert.deepEqual(answer.changes.map(change=>change.operation),['update']);
+ assert.equal(store.Cart[0]!.GuestLink,'https://shop.test/guest/g1.secret');
+ assert.deepEqual(order,['begin','commit']);
+});
+
+test('a rolled back action leaves no guest link',async()=>{
+ const stepDb=fakeStepDb(await pinHash());
+ const store:Record<string,Row[]>={Cart:[{Id:CART,Status:'Open'}]};
+ const records=fakeEngine(store,stepDb);
+ const order:string[]=[];
+ const links:string[]=[];
+ // The guest service writes on the action's connection (its own transaction is a savepoint), so
+ // this transaction is what undoes the link.
+ const db=(()=>{
+  let inside=false;
+  return {
+   get inside(){return inside;},
+   async transaction<T>(run:()=>Promise<T>):Promise<T>{
+    order.push('begin');inside=true;
+    const before=[...links];
+    try{const value=await run();order.push('commit');return value;}
+    catch(error){links.length=0;links.push(...before);order.push('rollback');throw error;}
+    finally{inside=false;}
+   },
+   async query(){return {rows:[]};},
+  };
+ })();
+ const deps={db:db as never,records,
+  guests:{async link(_actor:unknown,input:{appId:unknown;recordId:unknown;origin?:string}){
+   const path='/guest/g1.secret';
+   const url=String(input.origin??'')+path;
+   links.push(url);
+   return {id:'g1',path,url,userId:'guest-1'};}}};
+ const actor={tenant_id:TENANT,user_id:ME};
+ // The link is made, then the write after it cannot work: the action rolls back.
+ const modules={'shop':await moduleOf('=ACTIONS(GUESTLINK("shop", @event.recordId, AS(g)), '
+  +'UPDATERECORD(Cart, "", GuestLink, g.Url))')};
+ const answer=await runServerAction(deps,actor,'shop:guest-fail',modules,tapOn('shop'));
+ assert.equal(answer.ok,false);
+ assert.deepEqual(links,[],'the rolled back action left no link');
+ assert.deepEqual(order,['begin','rollback']);
+ assert.equal(store.Cart[0]!.GuestLink,undefined);
+});
+
+test('CREATEPDF runs INSIDE the action: AS(file) is the real file',async()=>{
+ const stepDb=fakeStepDb(await pinHash());
+ const store:Record<string,Row[]>={Cart:[{Id:CART,Status:'Open'}]};
+ const records=fakeEngine(store,stepDb);
+ const order:string[]=[];
+ const db=actionDb(()=>null,order);
+ const made:{template:string;inside:boolean}[]=[];
+ const deps={db:db as never,records,
+  pdf:async (_actor:unknown,template:unknown)=>{
+   made.push({template:String(template),inside:db.inside});
+   return {FileId:'asset-1',AssetRef:'/assets/asset-1'};}};
+ const actor={tenant_id:TENANT,user_id:ME};
+ const modules={'shop':await moduleOf('=ACTIONS(CREATEPDF("receipt", @event.recordId, AS(f)), '
+  +'UPDATERECORD(Cart, @event.recordId, File, f.FileId))')};
+ const answer=await runServerAction(deps,actor,'shop:pdf',modules,tapOn('shop'));
+ assert.equal(answer.ok,true,answer.error);
+ assert.deepEqual(made,[{template:'receipt',inside:true}],'the PDF was drawn inside the action');
+ assert.equal(store.Cart[0]!.File,'asset-1');
+ assert.deepEqual(order,['begin','commit']);
+});
+
+test('30 PIN taps at once all finish: isolates are capped at half the pool',async()=>{
+ const hash=await pinHash();
+ // 20 connections, the server's default: each running action holds one and its PIN check a
+ // second, so ten may run at once — and the taps waiting for a turn hold none.
+ const db=pooledStepDb(hash,20);
+ const store:Record<string,Row[]>={Cart:[{Id:CART,Status:'Open'}]};
+ const records=fakeEngine(store,db);
+ const modules={'shop':await moduleOf('=ACTIONS(IF(VERIFYPIN(@ThisPage.Pin.Value), '
+  +'UPDATERECORD(Cart, @event.recordId, Status, "Paid")))')};
+ const actor={tenant_id:TENANT,user_id:ME};
+ const deps={db:db as never,records};
+ const all=Promise.all(Array.from({length:30},(_,at)=>runServerAction(deps,actor,
+  'shop:pin-'+at,modules,tapOn('shop',{Pin_DOT_Value:'1234'}))));
+ let timer:NodeJS.Timeout|undefined;
+ try{
+  const answers=await Promise.race([all,
+   new Promise<never>((_,reject)=>{
+    timer=setTimeout(()=>reject(Error(
+     'the 30 PIN taps never finished: the pool was full of actions waiting for a PIN connection')),
+     45000);
+    timer.unref();
+   })]);
+  assert.equal(answers.length,30,'every tap answered');
+  for(const [at,answer] of answers.entries()){
+   assert.equal(answer.ok,true,'tap '+at+': '+answer.error);
+   assert.deepEqual(answer.changes.map(change=>change.operation),['update'],'tap '+at+' saved');
+  }
+ }finally{clearTimeout(timer);}
+ assert.equal(store.Cart[0]!.Status,'Paid');
+ // Half of the 20-connection pool, even though 64 was asked for by hand.
+ assert.equal(sandboxStats().limit,10,'the isolate limit is half of the 20-connection pool');
+ assert.ok(db.peak<=20,'the pool was never asked for more than it has: '+db.peak);
+ assert.equal(db.free,20,'every connection was given back');
+ assert.equal(db.state.failures,0);
 });

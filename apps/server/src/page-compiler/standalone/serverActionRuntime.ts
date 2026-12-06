@@ -24,15 +24,15 @@ import {loadConnectionSnapshot} from '../../system-support/tenant-connections.js
 import {toPairs} from '../code/formulaLibrary.js';
 import {serverSteps} from './serverSteps.js';
 import {randomUUID} from 'node:crypto';
-// The same services the page-code runtime uses after a save: a message, a Flow, a PDF, a guest
-// link, and a callout run OUTSIDE the transaction (system-support/page-code-runtime.ts:636-654,
-// 893-903).
+// The same services the page-code runtime uses: a message and a Flow run AFTER the commit, a PDF
+// and a guest link run INSIDE the action (their result is used by the formula), and a callout runs
+// outside it (system-support/page-code-runtime.ts:636-654, 893-903).
 import {sendActionCommunication} from '../../system-support/action-formula-communication-service.js';
 import {runActionCallout} from '../../system-support/action-formula-callout-service.js';
 import {FlowRecordQuery} from '../../system-files/flow-record-query.js';
 import type {GuestAccessService} from '../../system-support/guest-access-service.js';
 import type {NamedCredentialService} from '../../system-support/named-credential-service.js';
-import {runSandboxedAction,sandboxDeadline,SANDBOX_TIMEOUT_MS,
+import {runSandboxedAction,sandboxDeadline,withSandboxSlot,SANDBOX_TIMEOUT_MS,
  type SandboxDeadline} from '../../system-support/script-sandbox.js';
 
 type Actor={tenant_id:string;user_id:string};
@@ -68,7 +68,8 @@ export type ServerActionDeps={
  db:Pick<SqlPersistence,'transaction'|'query'>;
  records:RecordEngine;
  rbac?:Pick<RbacEngine,'allowedMany'>;
- /** After the save commits: the same services page-code-runtime uses (893-903). */
+ /** The same services page-code-runtime uses (893-903): messages and Flows after the commit, a
+  * PDF and a guest link inside the action (their result is used). */
  namedCredentials?:NamedCredentialService;
  guests?:Pick<GuestAccessService,'link'>;
  flows?:{execute(tenantId:string,apiName:string,userId:string,inputs:unknown):Promise<unknown>};
@@ -154,9 +155,11 @@ export async function runServerAction(deps:ServerActionDeps,actor:Actor,_build:s
   const seenCallouts={n:0};
   // What the action may call: every record call it makes is one of the user's own, and it
   // throws when it is out of time.
-  const api=serverDb(deps.records,actor,changes,deadline,collected,outside,seenCallouts);
+  const api=serverDb(deps,actor,changes,deadline,collected,outside,seenCallouts,request);
   try{
-   const effects=(await deps.db.transaction(()=>withRecordReadScope(async()=>{
+   // The slot comes BEFORE the transaction: a tap waiting for its turn holds no connection, so
+   // one action's PIN check can always take the second connection it needs (script-sandbox.ts).
+   const effects=(await withSandboxSlot(()=>deps.db.transaction(()=>withRecordReadScope(async()=>{
     // This window's own save: its live event can be told apart (the page does not read it back).
     if(request.clientId)
      await deps.db.query('SELECT set_config($1,$2,true)',['une.client_id',request.clientId]);
@@ -165,6 +168,8 @@ export async function runServerAction(deps:ServerActionDeps,actor:Actor,_build:s
     // too. Its record calls come back here, one at a time, as JSON.
     const ran=await runSandboxedAction({code:text,action:request.action,filename:'page.server.js',
      timeoutMs:SANDBOX_TIMEOUT_MS,
+     // Its slot is held by withSandboxSlot, before the transaction's connection.
+     slotHeld:true,
      prepare:source=>actionInput(deps,actor,request,permissionsOf(source)),
      call:async(method,args)=>{
       // Only the record calls this API OWNS: a name it inherits (toString, constructor, …) is
@@ -176,11 +181,11 @@ export async function runServerAction(deps:ServerActionDeps,actor:Actor,_build:s
      }});
     deadline.check();
     return cleanEffects(ran?.effects);
-   }))) as ServerActionEffect[];
+   })))) as ServerActionEffect[];
    // COMMITTED. The steps the action collected run now, in the order it asked for them: no
-   // message, Flow, PDF or guest link can undo (or be undone by) the save above.
+   // message or Flow can undo (or be undone by) the save above.
    outside.queue=collected;
-   const failed=await runPostCommit(deps,actor,collected,request);
+   const failed=await runPostCommit(deps,actor,collected);
    answer={ok:true,effects,changes};
    // A failed message does not undo the committed save; it is reported with the result
    // (the same wording page-code-runtime.ts:903 uses).
@@ -225,8 +230,9 @@ export async function runServerAction(deps:ServerActionDeps,actor:Actor,_build:s
 
 /** A message of EMAIL / WHATSAPP / SMS, sent once the save has committed. */
 type QueuedCommunication={kind:'EMAIL'|'WHATSAPP'|'SMS';credential:string;values:string[]};
-/** A Flow, a PDF or a guest link: run once the save has committed. */
-type QueuedStep={kind:'FLOW'|'CREATEPDF'|'GUESTLINK';args:unknown[]};
+/** A Flow: run once the save has committed. A PDF and a guest link are NOT here: the formula uses
+ * their result (GUESTLINK's x.Url is printed as a QR code), so they run inside the action. */
+type QueuedStep={kind:'FLOW';args:unknown[]};
 type PostCommitStep=QueuedCommunication|QueuedStep;
 /** What one action collected for after its commit, and this tap's callout answers. */
 type PostCommit={queue:PostCommitStep[];answers:Map<string,unknown>};
@@ -235,30 +241,24 @@ const MAX_OUTSIDE_STEPS=250;
 
 /**
  * The work collected during the action, run AFTER its transaction committed, in its order: the
- * message goes through the Named Credential that sends it, the Flow runs as the button would, the
- * print service draws the PDF, the guest service makes the link. A failure here is reported with
- * the answer; it never rolls the save back (page-code-runtime.ts:893-903).
+ * message goes through the Named Credential that sends it, the Flow runs as the button would.
+ * Only what LEAVES the system is here: a PDF and a guest link return a value the formula uses, so
+ * they run inside the action (serverDb below). A failure here is reported with the answer; it
+ * never rolls the save back (page-code-runtime.ts:893-903).
  */
-async function runPostCommit(deps:ServerActionDeps,actor:Actor,queue:readonly PostCommitStep[],
- request:ServerActionRequest):Promise<string[]>{
+async function runPostCommit(deps:ServerActionDeps,actor:Actor,queue:readonly PostCommitStep[])
+ :Promise<string[]>{
  const failed:string[]=[];
  for(const step of queue){
   try{
-   if(step.kind==='EMAIL'||step.kind==='WHATSAPP'||step.kind==='SMS'){
+   if(step.kind==='FLOW'){
+    if(!deps.flows)throw Error('Flows are unavailable');
+    await deps.flows.execute(actor.tenant_id,String(step.args[0]??''),actor.user_id,{});
+   }else{
     if(!deps.namedCredentials||!deps.rbac)throw Error('delivery service unavailable');
     await sendActionCommunication(deps.db as SqlPersistence,deps.rbac as unknown as RbacEngine,
      deps.namedCredentials,actor.tenant_id,actor.user_id,step.kind,step.credential,step.values,
      randomUUID());
-   }else if(step.kind==='FLOW'){
-    if(!deps.flows)throw Error('Flows are unavailable');
-    await deps.flows.execute(actor.tenant_id,String(step.args[0]??''),actor.user_id,{});
-   }else if(step.kind==='CREATEPDF'){
-    if(!deps.pdf)throw Error('the print service is unavailable');
-    await deps.pdf(actor,step.args[0],step.args[1]);
-   }else{
-    if(!deps.guests)throw Error('guest access is unavailable');
-    const [app,record]='args' in step?step.args:[];
-    await deps.guests.link(actor,{appId:app,recordId:record,origin:request.origin});
    }
   }catch(error){
    failed.push(step.kind+': '+(error instanceof Error?error.message:'did not run'));
@@ -459,9 +459,10 @@ const objectOf=(object:unknown):string=>{
 };
 
 /** The record API a server action is given: every call is one of the user's own record calls. */
-function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
+function serverDb(deps:ServerActionDeps,actor:Actor,changes:ServerActionChange[],
  deadline:SandboxDeadline|undefined,collected:PostCommitStep[],outside:PostCommit,
- seenCallouts:{n:number}){
+ seenCallouts:{n:number},request:ServerActionRequest){
+ const records=deps.records;
  const filtersOf=(where:unknown):RecordFilter[]=>criteriaFilters(pairsOf(where));
  // A message is collected here and sent after COMMIT: never inside the transaction.
  const queueCommunication=(kind:'EMAIL'|'WHATSAPP'|'SMS',credential:unknown,values:unknown[])=>{
@@ -520,7 +521,8 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
  };
  return {
   ...serverSteps(records,actor),
-  // ---- the post-commit list: collected in the transaction, run once it has committed ---------
+  // ---- the steps the server runs: a message and a Flow after the commit, a PDF and a guest link
+  // ---- inside it (their result is used) ------------------------------------------------------
   sendEmail:(credential:unknown,to:unknown,subject:unknown,body:unknown,attachment?:unknown)=>
    queueCommunication('EMAIL',credential,[to,subject,body,attachment]),
   sendWhatsApp:(credential:unknown,to:unknown,message:unknown)=>
@@ -531,13 +533,26 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
    collected.push({kind:'FLOW',args:[name]});
    return {queued:true};
   },
-  async createPdf(template:unknown,recordId:unknown):Promise<{queued:true}>{
-   collected.push({kind:'CREATEPDF',args:[template,recordId]});
-   return {queued:true};
+  /**
+   * CREATEPDF(template, recordId): the print service draws the PDF NOW, inside the action, so the
+   * step after it can use the file (`AS(f)` -> f.FileId). Its row is written in this transaction:
+   * a rolled back action saves no file.
+   */
+  async createPdf(template:unknown,recordId:unknown):Promise<unknown>{
+   if(!deps.pdf)throw Error('the print service is unavailable');
+   return await deps.pdf(actor,template,recordId);
   },
-  async guestLink(app:unknown,recordId:unknown):Promise<{queued:true}>{
-   collected.push({kind:'GUESTLINK',args:[app,recordId]});
-   return {queued:true};
+  /**
+   * GUESTLINK(App, RecordId): the record's guest link, made NOW, inside the action, because the
+   * formula prints it and an action's answer cannot carry a result back to the page. The service
+   * joins this transaction (SqlPersistence.transaction is a savepoint), so a rolled back action
+   * leaves no link and the record's old link keeps working. The names are the ones the page's
+   * GUESTLINK helper gives: x.Url, x.Path, x.Id (appFiles.ts:719-727).
+   */
+  async guestLink(app:unknown,recordId:unknown):Promise<{Id:string;Path:string;Url:string}>{
+   if(!deps.guests)throw Error('guest access is unavailable');
+   const link=await deps.guests.link(actor,{appId:app,recordId,origin:request.origin});
+   return {Id:link.id,Path:link.path,Url:link.url};
   },
   /**
    * CALLOUT: the action stops here. The transaction is rolled back, the connector runs OUTSIDE

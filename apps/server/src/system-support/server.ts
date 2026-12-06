@@ -1837,8 +1837,9 @@ export function createSystemServer(db:SqlPersistence) {
     const request=parseServerActionRequest(req.body,{origin});
     const build=await latestStandalone(db,actor.tenant_id,appApi);
     if(!build)throw new Error('This app has no standalone build yet: publish it');
-    // The steps the action collects are run here, after its transaction committed: a message, a
-    // Flow, a PDF and a guest link use the same services the /action-formulas routes use.
+    // A message and a Flow run here, after the transaction committed; a PDF and a guest link run
+    // inside the action itself, since the formula uses their result. All use the same services
+    // the /action-formulas routes use.
     const pdf=new BackendPrintTemplatePdfService(db,rbac,records);
     const answer=await runServerAction({db,records,rbac,namedCredentials,guests,flows,
       pdf:(who,template,recordId)=>pdf.create(who.tenant_id,who.user_id,String(template??''),

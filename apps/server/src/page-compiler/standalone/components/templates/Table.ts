@@ -17,9 +17,6 @@ export const table = defineComponent({
     empty: 'text',
     rowButtons: 'options',
     selectedKey: 'text',
-    headerBold: 'boolean',
-    textSize: 'number',
-    wrap: 'boolean',
     captionAlignment: 'text',
     onRowSelect: 'handler',
     onRowAction: 'handler',
@@ -49,9 +46,7 @@ export type TableProps<Row extends object> = {
   /** The saved Custom Buttons 1-4, drawn on every row. */
   rowButtons?: readonly TableRowButton[];
   selectedKey?: string;
-  headerBold?: boolean;
-  textSize?: number;
-  wrap?: boolean;
+  /** Where the caption sits; the cells carry their column's alignment as a class. */
   captionAlignment?: 'left' | 'center' | 'right';
   onRowSelect?: (row: Row) => void;
   onRowAction?: (key: 'customButton1' | 'customButton2' | 'customButton3' | 'customButton4', row: Row) => void;
@@ -83,25 +78,23 @@ export default function Table<Row extends object>({
   empty = 'No rows',
   rowButtons = [],
   selectedKey,
-  headerBold = true,
-  textSize,
-  wrap = false,
   captionAlignment,
   onRowSelect,
   onRowAction,
   className,
 }: TableProps<Row>) {
-  const cellStyle = {fontSize: textSize ? textSize + 'px' : undefined, whiteSpace: wrap ? 'pre-line' as const : 'nowrap' as const};
   return (
     <figure className={['table', className].filter(Boolean).join(' ')} >
       <div className="table__scroll">
-        {caption ? <div className="table__caption" style={{textAlign: captionAlignment}}>{caption}</div> : null}
+        {caption ? (
+          <div className={'table__caption table__caption--' + (captionAlignment ?? 'left')}>{caption}</div>
+        ) : null}
         <table>
           {columns.length > 0 ? (
-            <thead >
+            <thead className="table__header">
               <tr>
                 {columns.map(column => (
-                  <th key={column.key} scope="col" style={{textAlign: column.align ?? 'left', fontWeight: headerBold ? 700 : 400, fontSize: textSize ? textSize + 'px' : undefined}}>
+                  <th key={column.key} scope="col" className={'table__head table__cell--' + (column.align ?? 'left')}>
                     {column.label}
                   </th>
                 ))}
@@ -128,7 +121,7 @@ export default function Table<Row extends object>({
                     onClick={onRowSelect ? () => onRowSelect(row) : undefined}
                   >
                     {(columns.length > 0 ? columns.map(column => column.key) : Object.keys(row)).map(cell => (
-                      <td key={cell} style={{textAlign: columns.find(column => column.key === cell)?.align ?? 'left', ...cellStyle}}>
+                      <td key={cell} className={'table__cell table__cell--' + (columns.find(column => column.key === cell)?.align ?? 'left')}>
                         {text(row, cell)}
                       </td>
                     ))}
@@ -190,8 +183,34 @@ td {
   padding: var(--space-2) var(--space-3);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.table__caption--left {
   text-align: left;
-  font-size: var(--font-size-sm);
+}
+
+.table__caption--center {
+  text-align: center;
+}
+
+.table__caption--right {
+  text-align: right;
+}
+
+.table__cell--left {
+  text-align: left;
+}
+
+.table__cell--center {
+  text-align: center;
+}
+
+.table__cell--right {
+  text-align: right;
+}
+
+.table__head {
+  font-weight: var(--font-weight-bold);
 }
 
 thead th {
@@ -202,6 +221,7 @@ thead th {
   font-size: var(--font-size-xs);
   text-transform: uppercase;
 }
+
 
 tbody tr {
   border-top: 1px solid var(--color-border);

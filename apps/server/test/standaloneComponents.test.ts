@@ -325,7 +325,7 @@ test('every Page Builder property maps to a template prop or a declared handling
     fill: '#2563eb', borderColor: '#e4e7ec', textColor: '#101828', radius: 10,
     width: 120, height: 44, textSize: 16, bold: true, wrap: true,
     alignment: 'left', shadow: 'small', shape: 'pill', gap: 8,
-    maxHeight: 560, minHeight: 40,
+    maxHeight: 560, minHeight: 40, fontFamily: 'Inter',
   };
   const problems: string[] = [];
   let mapped = 0;

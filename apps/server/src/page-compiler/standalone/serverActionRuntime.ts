@@ -23,7 +23,16 @@ import {trustedFormulaSession} from '../../system-support/formula-data-action-ru
 import {loadConnectionSnapshot} from '../../system-support/tenant-connections.js';
 import {toPairs} from '../code/formulaLibrary.js';
 import {serverSteps} from './serverSteps.js';
-import {runSandboxedAction,sandboxDeadline,SANDBOX_TIMEOUT_MS,
+import {randomUUID} from 'node:crypto';
+// The same services the page-code runtime uses: a message and a Flow run AFTER the commit, a PDF
+// and a guest link run INSIDE the action (their result is used by the formula), and a callout runs
+// outside it (system-support/page-code-runtime.ts:636-654, 893-903).
+import {sendActionCommunication} from '../../system-support/action-formula-communication-service.js';
+import {runActionCallout} from '../../system-support/action-formula-callout-service.js';
+import {FlowRecordQuery} from '../../system-files/flow-record-query.js';
+import type {GuestAccessService} from '../../system-support/guest-access-service.js';
+import type {NamedCredentialService} from '../../system-support/named-credential-service.js';
+import {runSandboxedAction,sandboxDeadline,withSandboxSlot,SANDBOX_TIMEOUT_MS,
  type SandboxDeadline} from '../../system-support/script-sandbox.js';
 
 type Actor={tenant_id:string;user_id:string};
@@ -47,6 +56,8 @@ export type ServerActionAnswer={ok:boolean;error?:string;
 export type ServerActionRequest={page:string;action:string;
  /** This window's id: its own live change is not read back. */
  clientId?:string;
+ /** This site's address, seen by the server: a guest link is made for it. */
+ origin?:string;
  /** This tap's id (made once per tap): the same id again gets the same answer, run once. */
  requestId?:string;
  input:{values:Record<string,unknown>;recordId:string;rowObject:string;
@@ -57,12 +68,18 @@ export type ServerActionDeps={
  db:Pick<SqlPersistence,'transaction'|'query'>;
  records:RecordEngine;
  rbac?:Pick<RbacEngine,'allowedMany'>;
+ /** The same services page-code-runtime uses (893-903): messages and Flows after the commit, a
+  * PDF and a guest link inside the action (their result is used). */
+ namedCredentials?:NamedCredentialService;
+ guests?:Pick<GuestAccessService,'link'>;
+ flows?:{execute(tenantId:string,apiName:string,userId:string,inputs:unknown):Promise<unknown>};
+ pdf?:(actor:{tenant_id:string;user_id:string},template:unknown,recordId:unknown)=>Promise<unknown>;
 };
 
 const scalar=(value:unknown):boolean=>value===null||['string','number','boolean'].includes(typeof value);
 
 /** The body of POST /api/apps/:appId/actions, checked: names, page values, the tap, the answers. */
-export function parseServerActionRequest(body:unknown):ServerActionRequest{
+export function parseServerActionRequest(body:unknown,seen:{origin?:unknown}={}):ServerActionRequest{
  const raw=(body&&typeof body==='object'&&!Array.isArray(body)?body:{}) as Record<string,unknown>;
  if(typeof raw.page!=='string'||!pagePattern.test(raw.page))throw Error('Invalid page');
  if(typeof raw.action!=='string'||!actionPattern.test(raw.action))throw Error('Invalid action');
@@ -83,6 +100,8 @@ export function parseServerActionRequest(body:unknown):ServerActionRequest{
   &&Number.isFinite(Number(position.longitude)))
   device.LOCATION={latitude:Number(position.latitude),longitude:Number(position.longitude)};
  return {page:raw.page,action:raw.action,
+  ...(typeof seen.origin==='string'&&/^https?:\/\/[A-Za-z0-9.:-]{1,200}$/.test(seen.origin)
+   ?{origin:seen.origin}:{}),
   ...(typeof raw.clientId==='string'&&clientPattern.test(raw.clientId)?{clientId:raw.clientId}:{}),
   ...(typeof raw.requestId==='string'&&clientPattern.test(raw.requestId)
    ?{requestId:raw.requestId}:{}),
@@ -119,51 +138,170 @@ export async function runServerAction(deps:ServerActionDeps,actor:Actor,_build:s
  if(started.state==='busy')
   return {ok:false,error:'That action is already running; nothing was done twice',effects:[],
    changes:[]};
- const changes:ServerActionChange[]=[];
  // The whole action has a time limit: a step that reads or writes records checks it, so a loop
  // stops instead of holding the transaction open.
  const deadline=sandboxDeadline();
- // What the action may call: every record call it makes is one of the user's own, and it
- // throws when it is out of time.
- const api=serverDb(deps.records,actor,changes,deadline);
- let answer:ServerActionAnswer;
- try{
-  const effects=(await deps.db.transaction(()=>withRecordReadScope(async()=>{
-   // This window's own save: its live event can be told apart (the page does not read it back).
-   if(request.clientId)
-    await deps.db.query('SELECT set_config($1,$2,true)',['une.client_id',request.clientId]);
-   // The action runs in ITS OWN V8 isolate: no host value goes in (db and input are made in
-   // there from JSON text), and a loop inside it is stopped at the time limit, after an await
-   // too. Its record calls come back here, one at a time, as JSON.
-   const ran=await runSandboxedAction({code:text,action:request.action,filename:'page.server.js',
-    timeoutMs:SANDBOX_TIMEOUT_MS,
-    prepare:source=>actionInput(deps,actor,request,permissionsOf(source)),
-    call:async(method,args)=>{
-     // Only the record calls this API OWNS: a name it inherits (toString, constructor, …) is
-     // not a call the page may make, whatever it is called with.
-     const fn=Object.getOwnPropertyDescriptor(api as object,method)?.value as
-      ((...params:unknown[])=>unknown)|undefined;
-     if(typeof fn!=='function')throw Error('Unknown record call: '+method);
-     return await fn(...args);
-    }});
-   deadline.check();
-   return cleanEffects(ran?.effects);
-  }))) as ServerActionEffect[];
-  answer={ok:true,effects,changes};
- }catch(error){
-  // The transaction rolled back: nothing was saved, so nothing is reported as changed.
-  const needs=(error as {needs?:unknown}).needs;
-  if(needs&&typeof needs==='object'){
-   const step=needs as {kind?:unknown;message?:unknown};
-   answer={ok:false,needs:{kind:String(step.kind??'').slice(0,40),
-    message:typeof step.message==='string'?step.message.slice(0,500):''},effects:[],changes:[]};
-  }else{
-   answer={ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
-    effects:[],changes:[]};
+ let answer:ServerActionAnswer={ok:false,error:'The action did not run; nothing was saved',
+  effects:[],changes:[]};
+ // A callout rolls the transaction back, runs OUTSIDE it on the server, and the action starts
+ // again from the start with its answer (page-code-runtime.ts:869-886): same tap, same save.
+ const outside:PostCommit={queue:[],answers:new Map()};
+ for(let attempt=0;;attempt++){
+  // Every attempt collects its own work again: a rolled back attempt sends no message and runs
+  // no Flow, no PDF and no guest link.
+  const collected:PostCommitStep[]=[];
+  const changes:ServerActionChange[]=[];
+  // The n-th callout of THIS run: the same n on the run that answers it (page-code-runtime:639).
+  const seenCallouts={n:0};
+  // What the action may call: every record call it makes is one of the user's own, and it
+  // throws when it is out of time.
+  const api=serverDb(deps,actor,changes,deadline,collected,outside,seenCallouts,request);
+  try{
+   // The slot comes BEFORE the transaction: a tap waiting for its turn holds no connection, so
+   // one action's PIN check can always take the second connection it needs (script-sandbox.ts).
+   const effects=(await withSandboxSlot(()=>deps.db.transaction(()=>withRecordReadScope(async()=>{
+    // This window's own save: its live event can be told apart (the page does not read it back).
+    if(request.clientId)
+     await deps.db.query('SELECT set_config($1,$2,true)',['une.client_id',request.clientId]);
+    // The action runs in ITS OWN V8 isolate: no host value goes in (db and input are made in
+    // there from JSON text), and a loop inside it is stopped at the time limit, after an await
+    // too. Its record calls come back here, one at a time, as JSON.
+    const ran=await runSandboxedAction({code:text,action:request.action,filename:'page.server.js',
+     timeoutMs:SANDBOX_TIMEOUT_MS,
+     // Its slot is held by withSandboxSlot, before the transaction's connection.
+     slotHeld:true,
+     prepare:source=>actionInput(deps,actor,request,permissionsOf(source)),
+     call:async(method,args)=>{
+      // Only the record calls this API OWNS: a name it inherits (toString, constructor, …) is
+      // not a call the page may make, whatever it is called with.
+      const fn=Object.getOwnPropertyDescriptor(api as object,method)?.value as
+       ((...params:unknown[])=>unknown)|undefined;
+      if(typeof fn!=='function')throw Error('Unknown record call: '+method);
+      return await fn(...args);
+     }});
+    deadline.check();
+    return cleanEffects(ran?.effects);
+   })))) as ServerActionEffect[];
+   // COMMITTED. The steps the action collected run now, in the order it asked for them: no
+   // message or Flow can undo (or be undone by) the save above.
+   outside.queue=collected;
+   const failed=await runPostCommit(deps,actor,collected);
+   answer={ok:true,effects,changes};
+   // A failed message does not undo the committed save; it is reported with the result
+   // (the same wording page-code-runtime.ts:903 uses).
+   if(failed.length)answer.error='Saved, but not sent - '+failed.join('; ');
+   break;
+  }catch(error){
+   // The transaction rolled back: nothing was saved, so nothing is reported as changed.
+   const needs=(error as {needs?:unknown}).needs;
+   const callout=needs&&typeof needs==='object'
+    &&(needs as {kind?:unknown}).kind==='callout'
+    ?calloutOf((needs as {message?:unknown}).message):null;
+   if(callout){
+    // The connector answers now: no database connection and no lock is held while it does.
+    if(attempt>=MAX_OUTSIDE_STEPS){
+     answer={ok:false,error:'This action calls out too many times; nothing was saved',
+      effects:[],changes:[]};
+     break;
+    }
+    try{outside.answers.set(callout.key,await runOutsideCallout(deps,actor,callout.operation,
+     callout.values));}
+    catch(failed){
+     answer={ok:false,error:failed instanceof Error?failed.message
+      :'The callout failed; nothing was saved',effects:[],changes:[]};
+     break;
+    }
+    continue;
+   }
+   if(needs&&typeof needs==='object'){
+    const step=needs as {kind?:unknown;message?:unknown};
+    answer={ok:false,needs:{kind:String(step.kind??'').slice(0,40),
+     message:typeof step.message==='string'?step.message.slice(0,500):''},effects:[],changes:[]};
+   }else{
+    answer={ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
+     effects:[],changes:[]};
+   }
+   break;
   }
  }
  await rememberActionRequest(deps,actor,request,answer);
  return answer;
+}
+
+/** A message of EMAIL / WHATSAPP / SMS, sent once the save has committed. */
+type QueuedCommunication={kind:'EMAIL'|'WHATSAPP'|'SMS';credential:string;values:string[]};
+/** A Flow: run once the save has committed. A PDF and a guest link are NOT here: the formula uses
+ * their result (GUESTLINK's x.Url is printed as a QR code), so they run inside the action. */
+type QueuedStep={kind:'FLOW';args:unknown[]};
+type PostCommitStep=QueuedCommunication|QueuedStep;
+/** What one action collected for after its commit, and this tap's callout answers. */
+type PostCommit={queue:PostCommitStep[];answers:Map<string,unknown>};
+/** Most callouts one tap may make (page-code-runtime.ts:93 uses the same limit). */
+const MAX_OUTSIDE_STEPS=250;
+
+/**
+ * The work collected during the action, run AFTER its transaction committed, in its order: the
+ * message goes through the Named Credential that sends it, the Flow runs as the button would.
+ * Only what LEAVES the system is here: a PDF and a guest link return a value the formula uses, so
+ * they run inside the action (serverDb below). A failure here is reported with the answer; it
+ * never rolls the save back (page-code-runtime.ts:893-903).
+ */
+async function runPostCommit(deps:ServerActionDeps,actor:Actor,queue:readonly PostCommitStep[])
+ :Promise<string[]>{
+ const failed:string[]=[];
+ for(const step of queue){
+  try{
+   if(step.kind==='FLOW'){
+    if(!deps.flows)throw Error('Flows are unavailable');
+    await deps.flows.execute(actor.tenant_id,String(step.args[0]??''),actor.user_id,{});
+   }else{
+    if(!deps.namedCredentials||!deps.rbac)throw Error('delivery service unavailable');
+    await sendActionCommunication(deps.db as SqlPersistence,deps.rbac as unknown as RbacEngine,
+     deps.namedCredentials,actor.tenant_id,actor.user_id,step.kind,step.credential,step.values,
+     randomUUID());
+   }
+  }catch(error){
+   failed.push(step.kind+': '+(error instanceof Error?error.message:'did not run'));
+  }
+ }
+ return failed;
+}
+
+/** One callout: the connector call, and the key its answer is kept under for the next run. */
+type PendingCallout={key:string;operation:unknown;values:Record<string,unknown>};
+/**
+ * CALLOUT('Connector.Operation', 'Field', Value, …): the connector's operation fills its blanks
+ * from named fields, so the pairs become one object (action-formula-callout-service.ts:44-48).
+ */
+function calloutValuesOf(values:unknown[]):Record<string,unknown>{
+ const only=values.length===1?values[0]:undefined;
+ if(only&&typeof only==='object'&&!Array.isArray(only))return only as Record<string,unknown>;
+ const pairs:Record<string,unknown>={};
+ for(let at=0;at+1<values.length;at+=2)pairs[String(values[at])]=values[at+1];
+ return pairs;
+}
+/** The callout a `needs` asks for, or null when the action asks the browser something else. */
+function calloutOf(message:unknown):PendingCallout|null{
+ if(typeof message!=='string'||!message.startsWith('CALLOUT#'))return null;
+ const at=message.indexOf(':');
+ if(at<0)return null;
+ try{
+  const [operation,values]=JSON.parse(message.slice(at+1)) as [unknown,unknown];
+  return {key:message,operation,
+   values:values&&typeof values==='object'&&!Array.isArray(values)
+    ?values as Record<string,unknown>:{}};
+ }catch{return null;}
+}
+
+/** The connector call itself: the same one /api/action-formulas/callout makes (server.ts:2350). */
+async function runOutsideCallout(deps:ServerActionDeps,actor:Actor,operation:unknown,
+ values:Record<string,unknown>):Promise<unknown>{
+ if(!deps.rbac||!deps.namedCredentials)throw Error('CALLOUT is unavailable');
+ return runActionCallout({db:deps.db as SqlPersistence,rbac:deps.rbac as unknown as RbacEngine,
+  query:new FlowRecordQuery(deps.db as SqlPersistence,deps.rbac as unknown as RbacEngine),
+  callout:(tenantId,userId,config,variables,calloutKey)=>
+   deps.namedCredentials!.callout(tenantId,userId,config,variables,calloutKey)},
+  actor.tenant_id,actor.user_id,operation,values,randomUUID());
 }
 
 /** How long a tap's id is kept: a repeat after this is a new tap. */
@@ -321,9 +459,19 @@ const objectOf=(object:unknown):string=>{
 };
 
 /** The record API a server action is given: every call is one of the user's own record calls. */
-function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
- deadline?:SandboxDeadline){
+function serverDb(deps:ServerActionDeps,actor:Actor,changes:ServerActionChange[],
+ deadline:SandboxDeadline|undefined,collected:PostCommitStep[],outside:PostCommit,
+ seenCallouts:{n:number},request:ServerActionRequest){
+ const records=deps.records;
  const filtersOf=(where:unknown):RecordFilter[]=>criteriaFilters(pairsOf(where));
+ // A message is collected here and sent after COMMIT: never inside the transaction.
+ const queueCommunication=(kind:'EMAIL'|'WHATSAPP'|'SMS',credential:unknown,values:unknown[])=>{
+  if(typeof credential!=='string'||!credential)throw Error(kind+' needs a Named Credential');
+  // The server takes text: a blank part (a missing attachment) is left out, as data.ts does.
+  collected.push({kind,credential,
+   values:values.filter(value=>value!==undefined&&value!==null&&value!=='').map(String)});
+  return {queued:true as const};
+ };
  const read=async(object:string,where:unknown,limit:number):Promise<Row[]>=>{
   deadline?.check();
   const page=(await records.list(actor.tenant_id,actor.user_id,object,limit,0,
@@ -373,6 +521,52 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
  };
  return {
   ...serverSteps(records,actor),
+  // ---- the steps the server runs: a message and a Flow after the commit, a PDF and a guest link
+  // ---- inside it (their result is used) ------------------------------------------------------
+  sendEmail:(credential:unknown,to:unknown,subject:unknown,body:unknown,attachment?:unknown)=>
+   queueCommunication('EMAIL',credential,[to,subject,body,attachment]),
+  sendWhatsApp:(credential:unknown,to:unknown,message:unknown)=>
+   queueCommunication('WHATSAPP',credential,[to,message]),
+  sendSms:(credential:unknown,to:unknown,message:unknown)=>
+   queueCommunication('SMS',credential,[to,message]),
+  async runFlow(name:unknown):Promise<{queued:true}>{
+   collected.push({kind:'FLOW',args:[name]});
+   return {queued:true};
+  },
+  /**
+   * CREATEPDF(template, recordId): the print service draws the PDF NOW, inside the action, so the
+   * step after it can use the file (`AS(f)` -> f.FileId). Its row is written in this transaction:
+   * a rolled back action saves no file.
+   */
+  async createPdf(template:unknown,recordId:unknown):Promise<unknown>{
+   if(!deps.pdf)throw Error('the print service is unavailable');
+   return await deps.pdf(actor,template,recordId);
+  },
+  /**
+   * GUESTLINK(App, RecordId): the record's guest link, made NOW, inside the action, because the
+   * formula prints it and an action's answer cannot carry a result back to the page. The service
+   * joins this transaction (SqlPersistence.transaction is a savepoint), so a rolled back action
+   * leaves no link and the record's old link keeps working. The names are the ones the page's
+   * GUESTLINK helper gives: x.Url, x.Path, x.Id (appFiles.ts:719-727).
+   */
+  async guestLink(app:unknown,recordId:unknown):Promise<{Id:string;Path:string;Url:string}>{
+   if(!deps.guests)throw Error('guest access is unavailable');
+   const link=await deps.guests.link(actor,{appId:app,recordId,origin:request.origin});
+   return {Id:link.id,Path:link.path,Url:link.url};
+  },
+  /**
+   * CALLOUT: the action stops here. The transaction is rolled back, the connector runs OUTSIDE
+   * it, and the action runs again from the start with the answer (page-code-runtime.ts:636-642,
+   * 869-886). The n-th callout of a run keeps the same key, so the answer is found again.
+   */
+  async callout(operation:unknown,...values:unknown[]):Promise<unknown>{
+   const payload=JSON.stringify([operation,calloutValuesOf(values)]);
+   const calloutKey='CALLOUT#'+(seenCallouts.n++)+':'+payload;
+   if(outside.answers.has(calloutKey))return outside.answers.get(calloutKey);
+   if(calloutKey.length>480)throw Error('CALLOUT arguments are too long for a server action');
+   throw Object.assign(new Error('CALLOUT runs outside the save'),
+    {needs:{kind:'callout',message:calloutKey}});
+  },
   get,
   list,
   count:(object:unknown,where:unknown={})=>total('COUNT',objectOf(object),'',where),

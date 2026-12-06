@@ -76,18 +76,23 @@ export async function listAll(object: string, where: Record<string, string | str
   }
   const filters: Filter[] = Object.entries(where).map(([field, value]) =>
     ({ field, operator: Array.isArray(value) ? 'in' : 'eq', value }));
-  const rows: Row[] = [];
+  const rows = new Map<string, Row>();
   let cursor: string | undefined;
-  do {
+  for (let pages = 0; pages < 200; pages++) {
     const query = ['limit=100'];
     if (filters.length) query.push('filters=' + encodeURIComponent(JSON.stringify(filters)));
     if (cursor) query.push('cursor=' + encodeURIComponent(cursor));
-    const page = await request<{ records?: Row[]; nextCursor?: string }>(
+    const page = await request<{ records?: Row[]; nextCursor?: string; total?: number }>(
       '/records/' + encodeURIComponent(object) + '?' + query.join('&'));
-    rows.push(...(page.records ?? []));
+    const found = page.records ?? [];
+    const before = rows.size;
+    for (const row of found) rows.set(row.Id, row);
+    // The server sends a cursor even on the last page: stop on a short page, on the total,
+    // or when a page brings nothing new (never loop).
+    if (found.length < 100 || rows.size === before || (page.total !== undefined && rows.size >= page.total) || !page.nextCursor) break;
     cursor = page.nextCursor;
-  } while (cursor && rows.length < 20000);
-  return rows;
+  }
+  return [...rows.values()];
 }
 
 /** A server write: a local Id is never sent; {"$ref": n} names a record write n of this batch creates. */

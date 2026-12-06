@@ -79,6 +79,7 @@ export default function LoginScreen() {
             </button>
           ))}
           {!staff.length && <p className="muted">{sync.error ? 'Could not read staff: ' + sync.error
+            : !sync.online ? "Can't reach the server. Check the internet, then wait a moment."
             : sync.lastPull ? 'No active staff found. Add staff in Une (Staff Members).' : 'Reading staff from the server…'}</p>}
         </div>
       </section>

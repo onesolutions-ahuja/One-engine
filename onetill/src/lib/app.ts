@@ -1,0 +1,81 @@
+/**
+ * OneTill's single set of services: local records, sync and the session.
+ * Started once in main.tsx; screens reach them through ui/hooks.ts.
+ */
+import type { TillContext } from '../domain/context';
+import { Session } from './session';
+import { deviceStorage } from './storage';
+import { Store } from './store';
+import { Sync, type PullPlan } from './sync';
+
+/** Every object kept on the device. Add an object here when a new screen needs it. */
+export const OBJECTS = [
+  'Company', 'NamedDevice', 'StaffMember', 'Product', 'ProductCategory', 'ProductOptionGroup', 'ProductOption', 'ProductBOM', 'KitchenSection',
+  'Customer', 'GiftCard', 'Cart', 'CartLine', 'Invoice', 'InvoiceLine', 'CashLedger', 'cash_count__c',
+  'cash_count_line__c', 'TimeEntry', 'Order', 'OrderLine', 'ServicePoint', 'StockAdjustment',
+  'Location', 'User', 'PermissionSet', 'UserPermissionSet',
+];
+
+const storage = deviceStorage();
+export const store = new Store(storage);
+export const session = new Session(storage);
+export const ctx: TillContext = { store, session };
+
+const deviceKey = () => session.state.deviceKey;
+/** The last 7 dates (YYYY-MM-DD): the server filter takes a list of values. */
+const recentDays = () => Array.from({ length: 7 }, (_, back) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10));
+/** A filter on `field` for the saved records of `object` we hold (null = nothing to read). */
+const ids = (object: string, field: string) => {
+  const held = store.list(object).map(row => row.Id).filter(id => !id.startsWith('local-')).slice(-500);
+  return held.length ? { [field]: held } : null;
+};
+const tillName = () => String(store.get('NamedDevice', { DeviceId: deviceKey(), DeviceType: 'POS Terminal' })?.Name ?? '');
+
+/**
+ * What is read from the server. Catalogue and people in full; sales only for this till.
+ * A `where` returning null skips that read (e.g. the till is not known yet).
+ */
+const PLAN: PullPlan = [
+  { object: 'Company' }, { object: 'NamedDevice' }, { object: 'StaffMember' }, { object: 'Product' },
+  { object: 'ProductCategory' }, { object: 'ProductOptionGroup' }, { object: 'ProductOption' }, { object: 'ProductBOM' }, { object: 'KitchenSection' },
+  { object: 'Customer' }, { object: 'GiftCard' }, { object: 'ServicePoint' }, { object: 'Location' },
+  { object: 'PermissionSet' }, { object: 'UserPermissionSet' }, { object: 'User' },
+  { object: 'Cart', where: () => ({ DeviceKey: deviceKey(), Status: ['Open', 'Held', 'Refund'] }) },
+  { object: 'CartLine', where: () => {
+    const carts = store.list('Cart').filter(cart => ['Open', 'Held', 'Refund'].includes(String(cart.Status)) && !cart.Id.startsWith('local-'));
+    return carts.length ? { Cart: carts.map(cart => cart.Id) } : null;
+  } },
+  { object: 'cash_count__c', where: () => (tillName() ? { till__c: tillName() } : null) },
+  { object: 'TimeEntry', where: () => ({ Status: 'In' }) },
+  { object: 'Order', where: () => ({ KitchenStatus: ['New', 'Preparing', 'Ready'] }) },
+  { object: 'OrderLine', where: () => {
+    const orders = store.list('Order').filter(order => !order.Id.startsWith('local-'));
+    return orders.length ? { Order: orders.map(order => order.Id) } : null;
+  } },
+  // The last 7 days of sales: refunds, reports and End of Day work offline on them.
+  { object: 'Invoice', where: () => ({ InvoiceDate: recentDays() }) },
+  { object: 'InvoiceLine', where: () => ids('Invoice', 'Invoice') },
+  { object: 'cash_count_line__c', where: () => ids('cash_count__c', 'cash_count__c') },
+  { object: 'CashLedger', where: () => ids('cash_count__c', 'TillSession') },
+];
+
+export const sync = new Sync(store, PLAN);
+
+/** A customer display on a second screen of this same device: no internet needed. */
+export const isDisplay = () => typeof location !== 'undefined' && location.hash === '#display';
+
+export async function startApp(): Promise<void> {
+  await store.load(OBJECTS);
+  await session.load();
+  const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('onetill');
+  if (isDisplay()) {
+    // The display only reads: the till window saves, then tells it to read again. It never syncs,
+    // so a sale is never sent twice.
+    if (channel) channel.onmessage = () => void store.load(OBJECTS);
+    return;
+  }
+  store.onSaved = () => channel?.postMessage('saved');
+  sync.start();
+  void session.refresh().catch(() => undefined);
+  store.subscribe(() => session.setCompany(store.list('Company')[0]));
+}

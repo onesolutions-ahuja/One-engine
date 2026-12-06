@@ -1,0 +1,100 @@
+/**
+ * The Une server API. Only sync.ts, session.ts and steps that need the internet (card reader,
+ * PIN check) call it; screens never do.
+ */
+import type { Row, Write } from './store';
+
+const base = (import.meta as { env?: Record<string, string> }).env?.VITE_API_BASE ?? '/api';
+
+let token: string | undefined;
+let refreshing: Promise<string | undefined> | undefined;
+
+export class OfflineError extends Error {
+  constructor() { super('No internet connection'); }
+}
+
+function refreshToken(): Promise<string | undefined> {
+  refreshing ??= fetch(base + '/auth/refresh', { method: 'POST', credentials: 'include' })
+    .then(async answer => (answer.ok ? ((await answer.json()) as { access_token?: string }).access_token : undefined))
+    .catch(() => undefined)
+    .finally(() => { refreshing = undefined; });
+  return refreshing;
+}
+
+export async function request<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+  const call = (auth?: string) =>
+    fetch(base + path, {
+      ...init,
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...init.headers, ...(auth ? { Authorization: 'Bearer ' + auth } : {}) },
+    });
+  let response: Response;
+  try {
+    token ??= await refreshToken();
+    response = await call(token);
+    if (response.status === 401) {
+      token = await refreshToken();
+      response = await call(token);
+    }
+  } catch {
+    throw new OfflineError();
+  }
+  if (response.status === 401) throw new Error('Signed out: sign in again');
+  if (!response.ok) throw new Error((await response.text()) || response.statusText);
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+const post = <T>(path: string, body: unknown) => request<T>(path, { method: 'POST', body: JSON.stringify(body) });
+
+type Filter = { field: string; operator: 'eq' | 'in'; value: string | string[] };
+
+/** Every row of an object that matches (the server gives 100 at a time). */
+export async function listAll(object: string, where: Record<string, string | string[]> = {}): Promise<Row[]> {
+  const filters: Filter[] = Object.entries(where).map(([field, value]) =>
+    ({ field, operator: Array.isArray(value) ? 'in' : 'eq', value }));
+  const rows: Row[] = [];
+  let cursor: string | undefined;
+  do {
+    const query = ['limit=100'];
+    if (filters.length) query.push('filters=' + encodeURIComponent(JSON.stringify(filters)));
+    if (cursor) query.push('cursor=' + encodeURIComponent(cursor));
+    const page = await request<{ records?: Row[]; nextCursor?: string }>(
+      '/records/' + encodeURIComponent(object) + '?' + query.join('&'));
+    rows.push(...(page.records ?? []));
+    cursor = page.nextCursor;
+  } while (cursor && rows.length < 20000);
+  return rows;
+}
+
+/** A server write: a local Id is never sent; {"$ref": n} names a record write n of this batch creates. */
+export type ServerWrite = { op: Write['op']; object: string; id?: string | { $ref: number }; values?: Record<string, unknown> };
+
+/** One batch, one database transaction: the Ids it created, in write order (null for others). */
+export async function saveTransaction(writes: ServerWrite[], batchId: string): Promise<Array<string | null>> {
+  // batchId: if the answer is lost and the batch is sent again, the server answers with the first save.
+  const answer = await post<{ ids?: Array<string | null> }>('/records-transaction', { writes, batchId });
+  return answer.ids ?? [];
+}
+
+export const me = () => request<{ user?: Row }>('/auth/me');
+export const companyProfile = () => request<{ profile?: Row }>('/tenant/company-profile');
+
+export async function verifyPin(pin: string, staffId?: string): Promise<boolean> {
+  const answer = await post<{ valid?: unknown }>('/action-formulas/verify-pin', { pin, ...(staffId ? { userId: staffId } : {}) });
+  return answer.valid === true;
+}
+
+/** Sign in as this staff member (their PIN); the till device key is remembered for next time. */
+export async function signIn(staffId: string, pin: string): Promise<void> {
+  const answer = await post<{ till_device?: string; access_token?: string }>('/auth/login', { email: staffId, password: pin });
+  if (answer.access_token) token = answer.access_token;
+  if (answer.till_device) localStorage.setItem('une.till.device', answer.till_device);
+}
+
+/** A connector call (card reader, PayPal…): needs the internet. */
+export const callout = <T = Row>(operation: string, ...values: unknown[]) =>
+  post<T>('/action-formulas/callout', { operation, values });
+
+/** Open the drawer, print text… on a Named Device. */
+export const deviceCommand = (key: string, command: string, text?: string) =>
+  post('/action-formulas/device-job', { key, command, ...(text === undefined ? {} : { text }) });

@@ -66,6 +66,8 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
  {name:'GiftCard',existing:false,fields:[
   {name:'Name',type:'text'},
   {name:'Code',type:'text',length:40,unique:true},
+  // Made by a till with no internet (OneTill); Code is the server's own number. Payments find either.
+  {name:'OfflineCode',type:'text',length:40,unique:true},
   {name:'InitialValue',type:'number'},
   ...ledgerBalance('GiftCard','Gift card'),
   {name:'ExpiryDate',type:'date'},

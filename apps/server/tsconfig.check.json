@@ -1,0 +1,1 @@
+{"extends":"../../tsconfig.base.json","compilerOptions":{"rootDir":"src","outDir":"dist","module":"NodeNext","moduleResolution":"NodeNext","target":"ES2022","types":[],"strict":true,"esModuleInterop":true,"skipLibCheck":true,"noEmit":false,"preserveSymlinks":true},"include":["src/**/*.ts","/tmp/work/shim.d.ts"]}

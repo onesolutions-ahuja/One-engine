@@ -71,7 +71,7 @@ export default function LineItems<Line extends object>({
             </tr>
           ) : (
             lines.map((line, index) => (
-              <tr key={String((line as {id?: unknown}).id ?? index)}>
+              <tr key={String((line as {Id?: unknown}).Id ?? (line as {id?: unknown}).id ?? index)}>
                 {(columns.length > 0 ? columns.map((column) => column.key) : Object.keys(line)).map((key) => (
                   <td key={key} className={'line-items__cell line-items__cell--' + (columns.find((column) => column.key === key)?.align ?? 'left')}>
                     {text(line, key)}

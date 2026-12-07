@@ -198,6 +198,7 @@ const PROP: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     chartShowValues: 'showValues', chartShowGrid: 'showGrid', chartShowLegend: 'showLegend',
     chartSort: 'sort', chartValuePrefix: 'valuePrefix', colors: 'colors'},
   smart_tabs: {defaultValue: 'active'},
+  smart_icon: {iconId: 'name'},
   smart_numpad: {label: 'label', defaultValue: 'value', dockItemCount: 'itemCount'},
   smart_keyboard: {label: 'label'},
   smart_dock: {label: 'title', dockItemCount: 'itemCount'},
@@ -356,6 +357,27 @@ export function dynamicLookKeys(type: string, properties: Record<string, unknown
     .map(([key]) => key);
 }
 
+/** The labels of a `COLLECTION("Name", "A", "B")` formula (its first word is the set's name). */
+function collectionLabels(formula: string): string[] {
+  if (!/^=*\s*COLLECTION\s*\(/i.test(formula.trim())) return [];
+  return [...formula.matchAll(/"([^"]*)"/g)].map(match => match[1]!).slice(1);
+}
+
+/** The tabs a strip shows: a saved JSON list, or the labels of a collection. */
+function tabLabels(properties: Record<string, unknown>): string[] {
+  const saved = properties.tabs;
+  if (typeof saved === 'string' && saved.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed.map(label => String(label)).filter(Boolean);
+    } catch {
+      // Not JSON: the strip has no labels to show.
+    }
+  }
+  const collection = properties.collectionFormula;
+  return typeof collection === 'string' ? collectionLabels(collection) : [];
+}
+
 /** Props built from several saved keys: the chart's palette, a dock's items, row buttons. */
 export function compositeProps(type: string, properties: Record<string, unknown>): Array<[string, string]> {
   const base = String(type).replace(/^[^:]*:/, '').replace(/^smart_/, '').toLowerCase();
@@ -367,6 +389,40 @@ export function compositeProps(type: string, properties: Record<string, unknown>
   if (base === 'chart') {
     const colors = Array.from({length: 6}, (_, index) => text('chartColor' + (index + 1))).filter(Boolean);
     if (colors.length > 0) out.push(['colors', JSON.stringify(colors)]);
+  }
+  if (base === 'cart') {
+    // The columns switched on are indices of the cart's five columns.
+    const saved = properties.columnVisibility;
+    if (typeof saved === 'string' && saved.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const shown = parsed.map(label => {
+            const match = /^Column\s+(\d+)$/.exec(String(label).trim());
+            return match ? Number(match[1]) - 1 : Number(label);
+          }).filter(index => Number.isInteger(index) && index >= 0 && index < 5);
+          if (shown.length > 0) out.push(['columnVisibility', JSON.stringify(shown)]);
+        }
+      } catch {
+        // Not JSON: every column is shown.
+      }
+    }
+  }
+  if (base === 'tabs') {
+    const labels = tabLabels(properties);
+    if (labels.length > 0)
+      out.push(['items', JSON.stringify(labels.map(label => ({key: label, label})))]);
+  }
+  if (base === 'dock') {
+    const items = Array.from({length: 12}, (_, index) => ({
+      key: text('dockItem' + (index + 1) + 'Label'),
+      label: text('dockItem' + (index + 1) + 'Label'),
+    })).filter(item => item.label !== '');
+    if (items.length > 0) out.push(['items', JSON.stringify(items)]);
+  }
+  if (base === 'selector' || base === 'lookup') {
+    const options = collectionLabels(text('selectorOptionsFormula'));
+    if (options.length > 0) out.push(['options', JSON.stringify(options)]);
   }
   if (base === 'numpad') {
     const items = Array.from({length: 12}, (_, index) => ({
@@ -384,6 +440,13 @@ export function compositeProps(type: string, properties: Record<string, unknown>
       display: text('customButton' + (index + 1) + 'Display') || 'text',
     })).filter(button => button.label || button.icon);
     if (buttons.length > 0) out.push(['rowButtons', JSON.stringify(buttons)]);
+  }
+  if (base === 'ticket_board') {
+    const actions = Array.from({length: 2}, (_, index) => ({
+      key: 'customButton' + (index + 1),
+      label: text('customButton' + (index + 1) + 'Label'),
+    })).filter(action => action.label !== '');
+    if (actions.length > 0) out.push(['actions', JSON.stringify(actions)]);
   }
   if (base === 'id_card') {
     const labels = Array.from({length: 10}, (_, index) => text('field' + (index + 1) + 'Label'))

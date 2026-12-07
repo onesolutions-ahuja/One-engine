@@ -13,6 +13,7 @@ export const textField = defineComponent({
   props: {
     label: 'text',
     value: 'text',
+    defaultValue: 'text',
     placeholder: 'text',
     type: 'text',
     name: 'text',
@@ -26,13 +27,15 @@ export const textField = defineComponent({
     onEnter: 'handler',
     className: 'text',
   },
-  alias: {caption: 'label', defaultValue: 'value', textSource: 'value'},
+  alias: {caption: 'label', textSource: 'value'},
   empty: true,
   tsx: cssImport('TextField') + `import {useId, useState} from 'react';
 
 export type TextFieldProps = {
   label?: string;
   value?: string | number;
+  /** What shows until the person first types. */
+  defaultValue?: string | number;
   placeholder?: string;
   type?: 'text' | 'number' | 'tel' | 'email' | 'password' | 'date';
   name?: string;
@@ -43,7 +46,7 @@ export type TextFieldProps = {
   /** Hides what is typed. */
   maskInput?: boolean;
   /** 'number' opens the saved keypad while the field has focus. */
-  keypad?: 'none' | 'number';
+  keypad?: 'none' | 'number' | 'decimal' | 'date';
   error?: string;
   /** Called with the typed value; without it the field is read-only. */
   onChange?: (value: string) => void;
@@ -56,6 +59,7 @@ const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫
 export default function TextField({
   label,
   value,
+  defaultValue,
   placeholder,
   type = 'text',
   name,
@@ -72,11 +76,16 @@ export default function TextField({
   const id = useId();
   const [open, setOpen] = useState(false);
   const editable = Boolean(onChange) && !disabled;
-  const current = value === undefined ? '' : String(value);
+  const [touched, setTouched] = useState(false);
+  const shown = touched || defaultValue === undefined ? value : defaultValue;
+  const current = shown === undefined ? '' : String(shown);
+  const change = (next: string): void => {
+    setTouched(true);
+    onChange?.(next);
+  };
   const press = (key: string): void => {
     if (!onChange) return;
-    const next = key === '⌫' ? current.slice(0, -1) : current + key;
-    onChange(next);
+    change(key === '⌫' ? current.slice(0, -1) : current + key);
   };
   return (
     <div className={['text-field', className].filter(Boolean).join(' ')} >
@@ -98,7 +107,7 @@ export default function TextField({
             disabled={disabled}
             required={required}
             readOnly={!editable}
-            onChange={event => onChange?.(event.target.value)}
+            onChange={event => change(event.target.value)}
             
           />
         ) : (
@@ -113,7 +122,7 @@ export default function TextField({
             required={required}
             readOnly={!editable}
             
-            onChange={editable ? event => onChange?.(event.target.value) : undefined}
+            onChange={editable ? event => change(event.target.value) : undefined}
             onFocus={keypad === 'number' ? () => setOpen(true) : undefined}
             onKeyDown={onEnter ? event => { if (event.key === 'Enter') onEnter(); } : undefined}
           />

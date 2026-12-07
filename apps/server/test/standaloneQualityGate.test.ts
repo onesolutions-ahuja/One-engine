@@ -82,11 +82,12 @@ test('every component library the builder offers is drawn by the converted app',
   const app=generateStandaloneApp({appApi:'shop',title:'Shop',objects,
    pages:[pageOf([componentOf(library)])]});
   assert.deepEqual(app.issues,[],library+' reported: '+app.issues.join(' | '));
-  const page=app.files.find(file=>file.path==='pages/billing/page.tsx');
+  const page=app.files.find(file=>file.path==='pages/billing/BillingPage.tsx');
   assert.ok(page,'there is a page for '+library);
   // The page imports the component of that type, and its file is written once with the app.
-  const used=[...page.content.matchAll(/import (\w+) from "\.\.\/\.\.\/components\/\w+";/g)].map(match=>match[1]!);
-  assert.ok(used.length>0,library+' is not imported from components/: '+page.content);
+  const pageFiles=app.files.filter(file=>/^pages\/billing\/.*\.tsx$/.test(file.path));
+  const used=pageFiles.flatMap(file=>[...file.content.matchAll(/import (\w+) from ['"](?:\.\.\/)+components\/\w+['"];/g)].map(match=>match[1]!));
+  assert.ok(used.length>0,library+' is not imported from components/: '+pageFiles.map(file=>file.content).join('\n'));
   for(const name of used)
    assert.ok(app.files.some(file=>file.path==='components/'+name+'.tsx'),
     library+' has no components/'+name+'.tsx');
@@ -108,11 +109,9 @@ test('the page rows are the app models, not a bag of unknown fields', () => {
   pages:[pageOf([componentOf('smart_table')])]});
  const models=app.files.find(file=>file.path==='models.ts');
  assert.ok(models,'models.ts is written for the app');
- assert.match(models.content,/export interface Cart \{/);
- const logic=app.files.find(file=>file.path==='pages/billing/page.logic.ts');
- assert.ok(logic);
- assert.match(logic.content,/type Rows/);
- const page=app.files.find(file=>file.path==='pages/billing/page.tsx');
+ assert.match(models.content,/export type Cart = \{/);
+ assert.match(models.content,/export type Cart = \{[^}]*\bId: string/);
+ const page=app.files.find(file=>file.path==='pages/billing/BillingPage.tsx');
  assert.ok(page);
  assert.doesNotMatch(page.content,/Record<string, unknown>/);
 });
@@ -190,6 +189,6 @@ test('the app is one folder per page, and a page has its own files', () => {
   pages:[pageOf([componentOf('smart_button')])]});
  for(const path of ['package.json','index.html','main.tsx','App.tsx','data.ts','models.ts',
   'app.css','vite.config.ts','tsconfig.json','eslint.config.js','.prettierrc.json',
-  'print.tsx','pages/billing/page.tsx','pages/billing/page.css','pages/billing/page.logic.ts'])
+  'print.tsx','pages/billing/BillingPage.tsx','pages/billing/billing.css','pages/billing/billing.data.ts','pages/billing/useBillingState.ts'])
   assert.ok(app.files.some(file=>file.path===path),'the app has '+path);
 });

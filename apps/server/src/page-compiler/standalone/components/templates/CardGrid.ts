@@ -1,4 +1,4 @@
-import {cssImport, defineComponent} from '../define.js';
+import {cssImport, defineComponent, siblingImport} from '../define.js';
 
 /**
  * Une `smart_card_grid` -> a grid of cards, one per record.
@@ -24,7 +24,7 @@ export const cardGrid = defineComponent({
   },
   alias: {label: 'title', textSource: 'title'},
   empty: true,
-  tsx: cssImport('CardGrid') + `
+  tsx: cssImport('CardGrid') + siblingImport('AssetImage') + `
 
 export type CardGridItem = {
   id?: string;
@@ -84,7 +84,7 @@ export default function CardGrid({
                 className={'card-grid__card' + (selectedId === id ? ' is-selected' : '')}
                 onClick={() => onSelect?.(id)}
               >
-                {item.image ? <img className="card-grid__image" src={item.image} alt=""  /> : null}
+                {item.image ? <AssetImage className="card-grid__image" src={item.image} /> : null}
                 <div className="card-grid__body">
                   <div className="card-grid__title-row">
                     <h3 className="card-grid__title">{item.title}</h3>

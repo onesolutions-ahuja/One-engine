@@ -11,7 +11,11 @@ export const ticketBoard = defineComponent({
     warnMinutes: 'number',
     lateMinutes: 'number',
     newSeconds: 'number',
+    selectedId: 'text',
+    actions: 'options',
     onOpen: 'handler',
+    onAction: 'handler',
+    onLongPress: 'handler',
   },
   alias: {label: 'title'},
   empty: true,
@@ -26,6 +30,9 @@ export type Ticket = {
   ageMinutes?: number;
   isNew?: boolean;
   lines?: readonly string[];
+  badge?: string;
+  /** The section of the board the ticket belongs to. */
+  section?: string;
   tone?: 'default' | 'brand' | 'success' | 'warning' | 'danger';
 };
 
@@ -37,7 +44,14 @@ export type TicketBoardProps = {
   warnMinutes?: number;
   lateMinutes?: number;
   newSeconds?: number;
+  /** The ticket the page has selected. */
+  selectedId?: string;
+  /** The saved custom buttons, drawn on every ticket. */
+  actions?: readonly {key: string; label: string}[];
   onOpen?: (id: string) => void;
+  onAction?: (key: string, id: string) => void;
+  /** A press held on a ticket. */
+  onLongPress?: (id: string) => void;
   className?: string;
 };
 
@@ -48,7 +62,11 @@ export default function TicketBoard({
   warnMinutes = 10,
   lateMinutes = 15,
   newSeconds = 60,
+  selectedId,
+  actions = [],
   onOpen,
+  onAction,
+  onLongPress,
   className,
 }: TicketBoardProps) {
   return (
@@ -66,13 +84,15 @@ export default function TicketBoard({
             return (
               <li
                 key={ticket.id}
-                className="ticket-board__ticket ticket-board__row"
+                className={'ticket-board__ticket ticket-board__row' + (ticket.id === selectedId ? ' is-selected' : '')}
+                onContextMenu={onLongPress ? (event) => { event.preventDefault(); onLongPress(ticket.id); } : undefined}
               >
                 <div className="ticket-board__head">
                   <div className="ticket-board__body">
                     <span className="ticket-board__name">{ticket.title}</span>
                     {ticket.subtitle ? <span className="ticket-board__subtitle">{ticket.subtitle}</span> : null}
                   </div>
+                  {ticket.badge ? <span className="ticket-board__badge">{ticket.badge}</span> : null}
                   {isNew ? <span className="ticket-board__new" >New</span> : null}
                   {ticket.status ? (
                     <span className={'ticket-board__status ticket-board__status--' + tone} >
@@ -84,6 +104,15 @@ export default function TicketBoard({
                   <ul className="ticket-board__lines">
                     {ticket.lines.map((line, index) => <li key={index}>{line}</li>)}
                   </ul>
+                ) : null}
+                {onAction && actions.length > 0 ? (
+                  <div className="ticket-board__actions">
+                    {actions.map(action => (
+                      <button key={action.key} type="button" className="ticket-board__open" onClick={() => onAction(action.key, ticket.id)}>
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
                 ) : null}
                 {onOpen ? (
                   <button type="button" className="ticket-board__open"  onClick={() => onOpen(ticket.id)}>
@@ -137,6 +166,23 @@ export default function TicketBoard({
   flex: 1;
   flex-direction: column;
   min-width: 0;
+}
+
+.ticket-board__ticket.is-selected {
+  border-color: var(--color-brand);
+}
+
+.ticket-board__badge {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--color-brand-soft);
+  color: var(--color-brand);
+  font-size: var(--font-size-sm);
+}
+
+.ticket-board__actions {
+  display: flex;
+  gap: var(--space-2);
 }
 
 .ticket-board__name {

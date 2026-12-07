@@ -12,9 +12,9 @@
 import type {PageComponentLike} from '../../source/generatePageSource.js';
 import {propsOf} from '../../source/generatePageCss.js';
 import {baseType, templateName} from '../tags.js';
-import {componentClassName, literalAttribute,
+import {ASSET_IMAGE_TSX, componentClassName, literalAttribute,
   type ComponentBindings, type ComponentDefinition} from './define.js';
-import {compositeProps} from './properties.js';
+import {compositeProps, propertyTarget} from './properties.js';
 
 export {componentCss, dynamicLookKeys, lookSelector, propertyTarget} from './properties.js';
 import {componentCss} from './properties.js';
@@ -30,7 +30,7 @@ export function pageLookCss(
 ): string {
   return components
     .flatMap(component => componentCss(
-      String((component as {type?: unknown}).type ?? ''),
+      effectiveType(component),
       classes.get(component) ?? 'component',
       propsOf(component),
     ))
@@ -70,7 +70,7 @@ import {ticketBoard} from './templates/TicketBoard.js';
 import {video} from './templates/Video.js';
 
 export * from './define.js';
-export {layoutTree, layoutComponents, boundsOf, overlapRatio,
+export {layoutTree, layoutComponents, absoluteRules, boundsOf, overlapRatio,
  type Bounds, type LayoutNode, type LayoutLeaf, type LayoutBox, type LayoutOverlay} from '../layout.js';
 export {themeCss, themeVariables, type TenantBrand} from '../css.js';
 
@@ -93,6 +93,27 @@ for (const definition of COMPONENTS) {
 /** The component a Une type is written as (a lookup and a selector share a SelectField). */
 export function definitionOf(type: string): ComponentDefinition | undefined {
   return BY_TYPE.get(baseType(type));
+}
+
+/**
+ * A Smart Input Box (`smart_text`) is a box the person types in when its action is a change
+ * (or it is not read-only), and the words it shows otherwise: the Builder draws it the same way.
+ */
+export function isEditableText(component: PageComponentLike): boolean {
+  const props = propsOf(component);
+  if (baseType(String(component?.type ?? '')) !== 'text') return false;
+  const flows = props.actionFlows as Record<string, unknown> | undefined;
+  return props.readonly === false || Boolean(flows && typeof flows === 'object' && flows.change);
+}
+
+/** The type a component is written as: an editable Smart Input Box is a text field. */
+export function effectiveType(component: PageComponentLike): string {
+  return isEditableText(component) ? 'smart_textbox' : String(component?.type ?? '');
+}
+
+/** The definition of the component an instance is written as. */
+export function definitionOfComponent(component: PageComponentLike): ComponentDefinition | undefined {
+  return definitionOf(effectiveType(component));
 }
 
 /** The component name for a type: `button` -> `Button`. */
@@ -121,6 +142,9 @@ export function componentTemplates(usedTypes: Set<string>): Array<{path: string;
   const names = new Set<string>();
   for (const type of usedTypes ?? []) names.add(componentFor(type));
   const files: Array<{path: string; content: string}> = [];
+  // The pictures of images, cards, lines and people are read by one file, written once.
+  if (['Image', 'CardGrid', 'Cart', 'IdCard', 'ProfileGrid'].some(name => names.has(name)))
+    files.push({path: 'components/AssetImage.tsx', content: ASSET_IMAGE_TSX});
   for (const definition of COMPONENTS) {
     if (!names.has(definition.name)) continue;
     files.push({path: 'components/' + definition.name + '.tsx', content: definition.tsx});
@@ -149,7 +173,7 @@ export function renderComponent(
   children: string,
   bindings: ComponentBindings,
 ): string {
-  const type = String(component?.type ?? '');
+  const type = effectiveType(component);
   const definition = definitionOf(type);
   const tag = definition?.name ?? templateName(type);
   const instance = componentClassName(name || tag);
@@ -168,7 +192,14 @@ export function renderComponent(
     for (const [property, value] of Object.entries(propsOf(component))) {
       // A formula is worked out by page logic; the property is not a literal.
       if (typeof value === 'string' && value.trim().startsWith('=')) continue;
-      const target = definition.alias?.[property] ?? property;
+      // A Builder binding (`@Product.Name`) names a field of the record the component draws:
+      // the page's hook reads it and passes the value, so it is never printed as text.
+      if (typeof value === 'string' && /@[A-Za-z]/.test(value)) continue;
+      // The Une property's own prop (`caption` -> `label`), then the component's table of
+      // saved keys (`label` of a cart -> `title`, `emptyText` of a table -> `empty`).
+      const mapped = propertyTarget(type, property);
+      const target = definition.alias?.[property]
+        ?? (mapped?.kind === 'prop' ? mapped.prop : property);
       if (target === 'className') continue;
       const kind = definition.props[target];
       if (!kind || kind === 'handler') continue;
@@ -194,7 +225,8 @@ export function renderComponent(
     }
   } else {
     for (const [target, expression] of Object.entries(bindings?.props ?? {})) {
-      if (isJsxName(target) && target !== 'className') put(target, target + '={' + expression + '}');
+      if (isJsxName(target) && target !== 'className' && target !== 'visible')
+        put(target, target + '={' + expression + '}');
     }
     for (const [handler, expression] of Object.entries(bindings?.handlers ?? {})) {
       if (isJsxName(handler)) put(handler, handler + '={' + expression + '}');

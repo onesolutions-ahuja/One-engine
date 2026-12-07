@@ -3,8 +3,17 @@
  * package to install. App.tsx routes the pages, data.ts is the one place that talks to
  * the server (plain fetch functions), and the pages sit in pages/<page>/.
  */
+import {execFileSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {pruneUnusedFiles} from './pruneUnused.js';
+import {dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
 export type AppFile={path:string;content:string};
-export type AppPage={apiName:string;folder:string;title:string;navigates:boolean};
+export type AppPage={apiName:string;folder:string;title:string;navigates:boolean;
+ /** The page's module from the app's root, without its extension. */
+ module:string};
 
 const q=(value:unknown)=>JSON.stringify(value);
 /** The app is the developer's own code: no file starts with a builder header. */
@@ -15,14 +24,16 @@ const HEADER='';
  */
 const importedModule=(names:string,path:string)=>'import '+names+' from '+q(path)+';';
 const importedFile=(path:string)=>'import '+q(path)+';';
-/** The module of one page of the app: <root>/pages/<folder>/page. */
-const pageModule=(folder:string)=>'./pages/'+folder+'/page';
+/** The module of one page of the app, from the app's root. */
+const pageModule=(page:{module:string})=>'./'+page.module;
 
 export const DATA_SOURCE=`${HEADER}
 /**
  * The records the screens read and save, from the app's own server API.
  * A page never builds a request itself: it calls one of these functions.
  */
+import { useEffect, useMemo, useState } from 'react';
+
 export type Row = Record<string, unknown>;
 export type Where = Record<string, unknown>;
 
@@ -55,6 +66,43 @@ async function signedIn(): Promise<string> {
     throw new Error('Sign in to open this app');
   }
   return token;
+}
+
+/**
+ * The picture a page shows for a saved source: asset:<id> (or the bare id) is a file of the
+ * tenant, read with the person's own sign-in and shown from memory; a web address or an inline
+ * image shows as it is; a builder binding (@Product.ImageUrl) is never an address.
+ */
+const ASSET = /^(?:asset:)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+export function useAssetUrl(source: unknown, width?: number): string {
+  const text = typeof source === 'string' ? source.trim() : '';
+  const id = ASSET.exec(text)?.[1] ?? '';
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!id) return undefined;
+    let made = '';
+    let gone = false;
+    void (async () => {
+      try {
+        const response = await fetch(base + '/media-assets/' + id + '/raw' + (width ? '?w=' + String(width) : ''), {
+          credentials: 'include',
+          headers: { Authorization: 'Bearer ' + (await signedIn()) },
+        });
+        if (!response.ok || gone) return;
+        made = URL.createObjectURL(await response.blob());
+        setUrl(made);
+      } catch {
+        setUrl('');
+      }
+    })();
+    return () => {
+      gone = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [id, width]);
+  if (id) return url;
+  if (!text || /^[@=]/.test(text)) return '';
+  return text;
 }
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
@@ -298,6 +346,30 @@ function setRows(next: Rows): void {
   for (const listener of rowsListeners) listener(held);
 }
 
+/**
+ * The rows of one Object, as the page draws them: the first page of its list, then the next one
+ * as the page is scrolled, and every save that touches it. The where keeps only the rows whose
+ * fields equal its values, so one page can read two sets of the same Object.
+ */
+export function useRows<T extends object = Row>(object: string, where?: Where): T[] {
+  const [rows, setRows] = useState<Row[]>(() => rowsNow()[object] ?? []);
+  useEffect(() => onRows(next => setRows(next[object] ?? [])), [object]);
+  const key = where ? JSON.stringify(where) : '';
+  return useMemo(() => {
+    const filter = key ? (JSON.parse(key) as Where) : null;
+    const found = filter
+      ? rows.filter(row => Object.entries(filter).every(([field, value]) => row[field] === value))
+      : rows;
+    return found as T[];
+  }, [rows, key]);
+}
+
+/** The session this page belongs to: its Id, who is signed in and what they may do. */
+export function useSession(): Session & { sessionId: string } {
+  const sessionId = pageSessionId('');
+  return useMemo(() => ({ ...sessionOf(), sessionId }), [sessionId]);
+}
+
 /** Rows just read: the Objects named in "only" are replaced, every other is added to. */
 export function mergeRows(loaded: Rows, only?: string[]): void {
   const next: Rows = { ...held };
@@ -334,6 +406,31 @@ export function applyChanges(changes: Change[]): void {
     else if (change.operation === 'create') next[change.objectApiName] = [change.record, ...rows];
   }
   setRows(next);
+}
+
+/* ---------- a page's actions ---------- */
+
+/** One step a handler receives: the tap, the value typed, the row tapped. */
+export type PageEvent = {
+  value?: unknown;
+  index?: number;
+  label?: string;
+  recordId?: string;
+  record?: Record<string, any>;
+  /** The browser event of a field: its value, its checked box, the key typed. */
+  target?: { value?: unknown; checked?: boolean; key?: string };
+};
+
+/**
+ * What a server call needs from the page: its values, the tap, and which session it belongs to.
+ * The rows are the server's to read: the screen never sends them.
+ */
+export function actionInput(page: ActionContext['page'], pageApi: string, event?: PageEvent): ActionContext {
+  return {
+    page,
+    event: { value: event?.value, recordId: event?.recordId, index: event?.index, label: event?.label },
+    sessionId: pageSessionId(pageApi),
+  };
 }
 
 /* ---------- the totals the server adds up for this page ---------- */
@@ -1070,7 +1167,7 @@ export function PairScreens() {
   useEffect(() => {
     if (!running) return;
     let live = true;
-    now()
+    (guest ? listGuestScreens(guest.recordId) : listScreens())
       .then(found => { if (live) setScreens(found); })
       .catch((error: unknown) => {
         if (!live) return;
@@ -1169,7 +1266,7 @@ import type { ReactElement } from 'react';
 
 /** The pages this app can print, by page API name (a PRINT template names one of them). */
 const PAGES: Record<string, () => Promise<{ default: () => ReactElement }>> = {
-${pages.map(page=>'  '+q(page.apiName)+': () => import('+q(pageModule(page.folder))+'),').join('\n')}
+${pages.map(page=>'  '+q(page.apiName)+': () => import('+q(pageModule(page))+'),').join('\n')}
 };
 
 /** PRINT(template, value): render the print page, wait for its rows, print, then clean up. */
@@ -1280,7 +1377,7 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   ');',
   ''].join('\n');
  // A route per page; "/" opens the first one. SCREEN(...) in an action goes to its path.
- const imports=input.pages.map((page,index)=>importedModule('Page'+index,pageModule(page.folder)));
+ const imports=input.pages.map((page,index)=>importedModule('Page'+index,pageModule(page)));
  const routes:string[]=[];
  const open=input.pages[0];
  // A page is routed by its own name (/billing), not by where its files sit.
@@ -1464,7 +1561,35 @@ export function cleanGeneratedFile(path:string,content:string):string{
  return text.endsWith('\n')?text:text+'\n';
 }
 
+/**
+ * The file as the app ships it: through the app's own Prettier settings, so what is written is
+ * what `prettier --check` accepts, not something the reader reformats first. Only a file that is
+ * being split is formatted here; a Prettier that cannot be run leaves the text as it was.
+ */
+const PRETTIER=join(dirname(fileURLToPath(import.meta.url)),'..','..','..','..','..','node_modules','prettier','bin','prettier.cjs');
+const FORMATTED=new Set(['.ts','.tsx','.css','.json','.html']);
+/** Every file of the app through the app's own Prettier settings, in one Prettier run. */
+function formatted(files:AppFile[]):AppFile[]{
+ const dir=mkdtempSync(join(tmpdir(),'app-format-'));
+ try{
+  const config=files.find(file=>file.path==='.prettierrc.json');
+  writeFileSync(join(dir,'.prettierrc.json'),config?config.content:'{}','utf8');
+  const wanted=files.filter(file=>FORMATTED.has(file.path.slice(file.path.lastIndexOf('.')))
+   &&file.path!=='package.json');
+  for(const file of wanted){
+   const target=join(dir,file.path);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,file.content,'utf8');
+  }
+  execFileSync(process.execPath,[PRETTIER,'--write','--log-level','silent','--no-error-on-unmatched-pattern',dir],
+   {timeout:240000,stdio:'ignore'});
+  const done=new Map(wanted.map(file=>[file.path,readFileSync(join(dir,file.path),'utf8')]));
+  return files.map(file=>({path:file.path,content:done.get(file.path)??file.content}));
+ }catch{return files;}
+ finally{rmSync(dir,{recursive:true,force:true});}
+}
+
 /** Every file of the app, cleaned (see cleanGeneratedFile). */
 export function cleanGeneratedFiles(files:readonly AppFile[]):AppFile[]{
- return files.map(file=>({path:file.path,content:cleanGeneratedFile(file.path,file.content)}));
+ return formatted(pruneUnusedFiles(files.map(file=>({path:file.path,content:cleanGeneratedFile(file.path,file.content)}))));
 }

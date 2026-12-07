@@ -42,6 +42,7 @@ import {compileActionFormula,compileDisplayFormula,compileDisplayFormulaWithTota
 import {hasHelper,helperSource} from './helpers.js';
 import {browserOnlyStep,pageServerEntries,sharedServerSource as serverRuntimeSource}
  from './serverActions.js';
+import {emitState,valueKindOf} from './emit/state.js';
 import type {ComponentBindings,ModelIndex,PageLogicInput,PageLogicOutput}
  from './contract.js';const q=(value:unknown)=>JSON.stringify(value);
 
@@ -53,21 +54,12 @@ const DATA_FUNCTIONS=['getRecord','list','create','update','remove','queueCreate
 
 /** data.ts functions the module's own hooks call, besides the ones a formula names. */
 const MODULE_FUNCTIONS=[...DATA_FUNCTIONS,'sessionOf','pageSessionId','pageRecordId','rowsNow',
- 'mergeRows','onRows','totalsNow','onTotals','clientId','objectsWithMore','loadMore','loadRows',
+ 'mergeRows','onRows','totalsNow','onTotals','clientId','objectsWithMore','loadMore',
  'subscribeLive','actionWrites','runAction'];
 
 /** Component properties that are page machinery, never an attribute or a formula to bind. */
 const SKIP=new Set(['navigatorName','layoutParentId','actionFlows','pageLayer']);
 
-/** The value a component keeps, and its type when the model index says nothing. */
-const VALUE_PROPERTIES:Readonly<Record<string,{property:string;type:string}>>={
- textbox:{property:'Value',type:'string'},search:{property:'Value',type:'string'},
- selector:{property:'Value',type:'string'},lookup:{property:'Value',type:'string'},
- numpad:{property:'Value',type:'string'},calendar:{property:'Value',type:'string'},
- keyboard:{property:'Value',type:'string'},toggle:{property:'Value',type:'boolean'}
-};
-/** A component whose value a field writes and reads, and keeps in its state. */
-const FIELD_TYPES=new Set(Object.keys(VALUE_PROPERTIES));
 /** A property that is a switch: its state is a boolean. */
 const SWITCH_PROPERTIES=new Set(['Disabled','Visible','ReadOnly','Checked','Required']);
 
@@ -236,8 +228,7 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   componentRefs.set(ref,component);
   const className=classes.get(component);
   if(className)componentRefs.set(className,component);
-  const base=String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
-  const value=VALUE_PROPERTIES[base];
+  const value=valueKindOf(component);
   if(value)addState(ref,value.property,value.type);
  });
  /** The state a page value keeps: created the first time a formula reads or sets it. */
@@ -261,7 +252,10 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   const object=String(propsOf(found).objectApiName??'');
   return object&&input.models?input.models.get(object)?.fields?.[property]:undefined;
  }
+ /** Every page value a binding or a formula names, so its state covers them all. */
+ const pageValueRefs=new Set<string>();
  const stateOf=(reference:string):State|undefined=>{
+  pageValueRefs.add(reference);
   const dot=reference.indexOf('.');
   if(dot<=0)return undefined;
   const component=reference.slice(0,dot),property=reference.slice(dot+1);
@@ -309,13 +303,15 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
  // A component's own field: the value it shows, from the state it keeps.
  for(const [ref,component] of componentRefs){
   const base=String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
-  const value=VALUE_PROPERTIES[base];
+  const value=valueKindOf(component);
   if(!value)continue;
   const state=states.get(ref+'.'+value.property)!;
   const binding=bindingOf(component);
   // The field shows its own typed value, read from the page's state by its name.
   const read='ctx.page.values['+q(ref+'.'+value.property)+']';
   if(state.type==='boolean')binding.props.checked=read;
+  else if(base==='tabs')binding.props.active=read;
+  else if(base==='multipage')binding.props.requested=read;
   else binding.props.value=read;
  }
  /** A formula drawn once per record: a function of the row and the page state. */
@@ -335,6 +331,15 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   totals.push(source);
   return totals.length<=25?totals.length-1:undefined;
  };
+ /** The local a page keeps one Object's rows in: `cartLine`, `cart`. */
+ const rowLocal=(object:string):string=>{
+  const clean=String(object).replace(/[^A-Za-z0-9]+(.)?/g,
+   (_match,next:string|undefined)=>next?next.toUpperCase():'');
+  const given=/^[A-Za-z_]/.test(clean)?clean:'rows';
+  return given.charAt(0).toLowerCase()+given.slice(1);
+ };
+ /** The Objects a page reads itself, for a value it draws once (not inside a list). */
+ const pageReads=new Set<string>();
  const addObject=(object:unknown)=>{
   if(typeof object==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(object))objects.add(object);
  };
@@ -355,11 +360,10 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
     for(const helper of compiled.helpers)helpers.add(helper);
     addObject(object);
     if(compiled.usesRow){
-     // Drawn once per record (a table cell, a card's field): it reads the row it is given.
-     const functionName=uniqueName(className+'_'+property,reserved);
-     rowFormulas.push({name:functionName,expr});
-     // On the page itself (not inside a list) the row is the page's own record.
-     bindingOf(component).props[property]=functionName+'(ctx.row ?? {}, ctx)';
+     // Drawn once, on the page itself: the record it reads is the page's own row of the Object.
+     const local=rowLocal(object);
+     pageReads.add(object);
+     bindingOf(component).props[property]='('+expr.replace(/\brow\b/g,local+'[0]')+')';
     }else{
      bindingOf(component).props[property]=expr;
     }
@@ -452,40 +456,6 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   }
  }
 
- /* ---------- the bindings: what each component's screen writes ---------- */
- const ATTRIBUTE:Readonly<Record<string,string>>={click:'onClick',tap:'onClick',change:'onChange',
-  input:'onInput',focus:'onFocus',blur:'onBlur',keydown:'onKeyDown',keypress:'onKeyPress',
-  submit:'onSubmit',start:'onStart'};
- for(const handler of handlers){
-  const component=handler.component;
-  const event=handler.event.toLowerCase();
-  const binding=bindingOf(component);
-  const props=propsOf(component);
-  const ref=String(props.navigatorName??'').trim()||classes.get(component)||'';
-  const base=String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
-  const valueState=states.get(ref+'.Value');
-  const call='void '+handler.name+'(ctx, go)';
-  // A component's handler is given the page's context and router, and the tap it received.
-  const rowCall='(row: Row) => void '+handler.name+'(ctx, go, '
-   +'{ record: row, recordId: String(row.Id ?? \'\') })';
-  // A field keeps its value in the page's state and runs its action on the same change.
-  if(FIELD_TYPES.has(base)&&(event==='change'||event==='input')&&valueState){
-   binding.handlers[event]='(value: string) => void '+handler.name+'(ctx, go, { value })';
-   continue;
-  }
-  // The row's own controls, and a row's custom button: the handler is given the row.
-  if(FIELD_TYPES.has(base)&&event==='select'){binding.handlers[event]=rowCall;continue;}
-  if(event==='rowselect'||event==='longpress'||event==='qtyincrease'||event==='qtydecrease'
-   ||/^custombutton\d$/i.test(event)){binding.handlers[event]=rowCall;continue;}
-  if(event==='enter'){
-   binding.handlers[event]='(event: {key: string}) => { if (event.key === \'Enter\') '+call+'; }';
-   continue;
-  }
-  const attribute=ATTRIBUTE[event];
-  if(!attribute)continue;
-  binding.handlers[attribute]='() => '+call;
- }
-
  /* ---------- the module ---------- */
  // Every expression the page runs: the inline props of its screen, its row values, its cards
  // and its handlers. Only the helpers these call are written into the module.
@@ -529,51 +499,7 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   "/** The page's plain state: the values it shows, and the only way to set them. */",
   'export type PageState = {values: PageValues;',
   '  set: (component: string, property: string, value: unknown) => void};','',
-  ...(hasValues?[
-   '/** The values this page keeps: one typed React state per page value. */',
-   'export type '+pageName+'State = {',
-   ...stateList.map(state=>'  '+state.variable+': '+state.type+';'),
-   ...stateList.map(state=>'  '+state.setter+': (value: unknown) => void;'),
-   '  /** The state its components and formulas read. */',
-   '  page: PageState;',
-   '};','',
-   'export function use'+pageName+'State(): '+pageName+'State {',
-   "  // A page opened for a row (SCREEN(page, popup, id)) starts with that record's Id.",
-   '  const [recordId] = useState<string>(() => pageRecordId());',
-   ...stateList.flatMap(state=>[
-    '  const ['+state.variable+', '+state.setter+'State] = useState<'
-     +state.type+'>('+fallback(state.type)+');',
-    '  /** Whatever sets it (a formula, an action), the state keeps its type. */',
-    '  const '+state.setter+' = useCallback((value: unknown): void => '+state.setter+'State('
-     +coercion(state.type)+'), []);']),
-   '  // The values a formula reads, built from the states above (its own names, its own types).',
-   '  const values: PageValues = useMemo(() => ({',
-   '    recordId,',
-   ...stateList.map(state=>'    '+q(state.component+'.'+state.property)+': '+state.variable+','),
-   '  }), [recordId, '+stateList.map(state=>state.variable).join(', ')+']);',
-   '  // A formula or an action writes a value through its own typed setter.',
-   '  const page: PageState = useMemo(() => ({',
-   '    values,',
-   '    set: (component, property, value) => {',
-   '      switch (component + "." + property) {',
-   ...stateList.map(state=>'        case '+q(state.component+'.'+state.property)+': '
-    +state.setter+'(value); return;'),
-   '        default: return;',
-   '      }',
-   '    },',
-   '  }), [values, '+stateList.map(state=>state.setter).join(', ')+']);',
-   '  return { '+stateList.map(state=>state.variable+', '+state.setter+', ').join('')+'page };',
-   '}'
-  ]:[
-   '/** This page keeps no values of its own: the record it shows is its only state. */',
-   'export function use'+pageName+'State() {',
-   '  const [recordId] = useState<string>(() => pageRecordId());',
-   '  const values: PageValues = useMemo(() => ({ recordId }), [recordId]);',
-   '  const page: PageState = useMemo(() => ({ values, set: () => undefined }), [values]);',
-   '  return { page };',
-   '}'
-  ])
- ].join('\n');
+  ].join('\n');
 
  /** One exported function per component event: the screen calls it with its context and router. */
  const handlerText=handlers.map(handler=>{
@@ -594,19 +520,9 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
    +'  return actionWrites(async () => {\n'
    +handler.lines.map(line=>'    '+line).join('\n')+'\n  });\n}';
  }).join('\n');
- const rowText=rowFormulas.map(item=>'\n/** A value drawn once per record (the row it is given). */\n'
-  +'export function '+item.name+'('+(/\brow\b/.test(item.expr)?'row: Row':'_row: Row')
-  +(/\bctx\b/.test(item.expr)?', ctx: Ctx':'')+'): ReactNode {\n'
-  +'  return ('+item.expr+') as unknown as ReactNode;\n}').join('\n');
- const cardText=cards.map(item=>'\n/** The Card Grid\'s cards: one per column, for the row it is given. */\n'
-  +'export function '+item.name+'('+(item.items.some(card=>/\brow\b/.test(card.expr))
-   ?'row: Row':'_row: Row')
-  +(item.items.some(card=>/\bctx\b/.test(card.expr))?', ctx: Ctx':'')
-  +'): Array<{ label: string; value: ReactNode }> {\n  return [\n'
-  +item.items.map(card=>'    { label: '+q(card.label)+', value: ('+card.expr
-   +') as unknown as ReactNode },').join('\n')
-  +'\n  ];\n}').join('\n');
- const renders=rowFormulas.length>0||cards.length>0;
+ const rowText='';
+ const cardText='';
+const renders=false;
 
  const moduleText=[
   '/**',
@@ -681,80 +597,6 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
    '  };',
    '}','']:[]),
   '__HELPERS__',
-  '/** The reads of one Object, and of its parents (a child read needs its parent\'s rows). */',
-  'export function relatedSources(sources: ReadSource[], objects: string[]): ReadSource[] {',
-  '  const parents = new Set<string>();',
-  '  for (const source of sources)',
-  '    if (objects.indexOf(source.object) >= 0 && source.parent) parents.add(source.parent.object);',
-  '  return sources.filter(source => objects.indexOf(source.object) >= 0 || parents.has(source.object));',
-  '}','',
-  `/**
- * The rows of every object this page reads: ONE request for the whole page, its rows and the
- * totals it shows together. Only the first page of each list is read (100 rows); scrolling to
- * the end of the page reads the next page. A save elsewhere then reads again only the Object
- * that changed, and every other table keeps the rows it already shows.
- */
-export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loadedTotals): Rows {
-  const [rows, setRows] = useState<Rows>(() => rowsNow());
-  // The same reads must not start the load again: they are compared as text.
-  const key = JSON.stringify(sources) + JSON.stringify(totals);
-  // These are the reads of the render that key belongs to, never a later render's.
-  const reads = useRef({ sources, totals });
-  reads.current = { sources, totals };
-  useEffect(() => {
-    const { sources, totals } = reads.current;
-    let live = true;
-    let waiting: string[] = [];
-    let timer: number | undefined;
-    const readNow = async (objects?: string[]) => {
-      const wanted = objects ? relatedSources(sources, objects) : sources;
-      if (!wanted.length) return;
-      const loaded = await loadRows(wanted, totals);
-      if (!live) return;
-      mergeRows(loaded);
-    };
-    // Other screens' saves arrive in bursts: 300 ms after the last one, ONE read for all of them.
-    const later = (objects: string[]) => {
-      waiting = [...new Set([...waiting, ...objects])];
-      if (timer !== undefined) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const wanted = waiting;
-        waiting = [];
-        timer = undefined;
-        void readNow(wanted).catch(() => undefined);
-      }, 300);
-    };
-    void readNow().catch(() => undefined);
-    const stopRows = onRows(next => { if (live) setRows(next); });
-    const stopLive = subscribeLive(event => {
-      if (!live) return;
-      // The stream was down: anything may have been saved meanwhile.
-      if (event.kind === 'resync') { void readNow().catch(() => undefined); return; }
-      // This browser's own action already put its changes in the rows: no reload for it.
-      if (event.change.client && event.change.client === clientId()) return;
-      if (sources.some(source => source.object === event.change.object)) later([event.change.object]);
-    });
-    // Scrolling near the end of the page reads the next page of every list that has one.
-    const onScroll = () => {
-      if (window.innerHeight + window.scrollY < document.documentElement.scrollHeight - 400) return;
-      for (const object of objectsWithMore()) void loadMore(object).catch(() => undefined);
-    };
-    document.addEventListener('scroll', onScroll, true);
-    return () => {
-      live = false;
-      if (timer !== undefined) window.clearTimeout(timer);
-      stopRows();
-      stopLive();
-      document.removeEventListener('scroll', onScroll, true);
-    };
-  }, [key]);
-  return rows;
-}`,'',
-  '/** The reads of this page: its Objects, with the criteria of its record sets. */',
-  'export const loadedObjects: ReadSource[] = ['
-   +sourcesOf(objects,input.pageCode?.recordSets).map(source=>q(source)).join(', ')+'];','',
-  '/** The totals this page shows: the server adds them up with its rows (one request). */',
-  'export const loadedTotals: TotalSource[] = ['+totals.map(total=>q(total)).join(', ')+'];',
   rowText,
   cardText,
   handlerText,
@@ -770,9 +612,11 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loade
   // A helper the page's JSX calls (a binding) is written too, even if this module never calls it.
   if(new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(moduleText+'\n'+codeText))
    helperLines.push(helperSource(name,new Set(),seenHelpers));
- // Helpers are exported: the page imports the ones its JSX calls from this module.
- const exportedHelpers=helperLines.join('\n').replace(/^(const|function) /gm,'export $1 ');
- const withHelpers=moduleText.replace('__HELPERS__',exportedHelpers);
+ // A helper lives once, in the app's lib/formulas.ts: the page imports the ones it calls.
+ const helperNames=[...helpers].sort();
+ const withHelpers=moduleText.replace('__HELPERS__',helperNames.length
+  ?'import { '+helperNames.join(', ')+" } from '"+'../..'+"/lib/formulas';"
+  :'');
  const imported=new Set<string>();
  for(const name of MODULE_FUNCTIONS)
   if(new RegExp('\\b'+name+'\\s*\\(').test(withHelpers))imported.add(name);
@@ -785,7 +629,16 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loade
   .map(handler=>({key:handler.key,name:handler.name,lines:handler.serverLines??[],
    helpers:handler.serverHelpers??new Set<string>(),data:true})));
 
- return {logic,bindings,serverActions,issues};
+ const state=emitState({...input,refs:[...pageValueRefs]});
+ return {logic,bindings,serverActions,issues,helpers:[...helpers].sort(),reads:[...pageReads],
+  sources:sourcesOf(objects,input.pageCode?.recordSets),totals,
+  handlers:handlers.map(handler=>({name:handler.name,key:handler.key,event:handler.event,
+   componentId:componentId(handler.component),
+   object:handler.rowObject,server:handler.server,
+   ...(handler.server?{}:{lines:handler.lines.map(step=>step)})})),
+  ...(state.file?{state:state.file,
+   stateValues:state.values.map(value=>({variable:value.variable,setter:value.setter,component:value.component,
+    property:value.property}))}:{})};
 }
 
 /**

@@ -42,20 +42,21 @@ test('components are written once and imported by the page that uses them', () =
  // One file per component type the page uses (not per component, not per page).
  assert.equal(app.files.filter(file=>file.path==='components/Button.tsx').length,1);
  assert.equal(app.files.filter(file=>file.path==='components/Table.tsx').length,1);
- const page=fileOf(app.files,'pages/billing/page.tsx');
- assert.match(page,/import Button from "\.\.\/\.\.\/components\/Button";/);
- assert.match(page,/import Table from "\.\.\/\.\.\/components\/Table";/);
- assert.match(page,/<Button className="pay-button" label="Pay" onClick=\{\(\) => void handlepayButtonClick\(ctx, go\)\} \/>/);
+ const page=fileOf(app.files,'pages/billing/BillingPage.tsx');
+ assert.match(page,/import Button from ['"]\.\.\/\.\.\/components\/Button['"];/);
+ assert.match(page,/import Table from ['"]\.\.\/\.\.\/components\/Table['"];/);
+ assert.match(page,/<Button className="pay-button" label="Pay" onClick=\{\(\) => void actions\.payButtonClick\(\)\} \/>/);
 });
 
 test('the page logic is its own file, and the page is the shell around the layout', () => {
  const app=appWith();
- assert.match(fileOf(app.files,'pages/billing/page.logic.ts'),/export function useBillingState/);
- const page=fileOf(app.files,'pages/billing/page.tsx');
- // The rows and the state come from the logic; the frame is the layout, with no scaling.
+ assert.match(fileOf(app.files,'pages/billing/useBillingState.ts'),/export function useBillingState/);
+ const page=fileOf(app.files,'pages/billing/BillingPage.tsx');
+ // The values are the page's own typed state; the rows come from the data read.
  assert.match(page,/useBillingState\(\)/);
- assert.match(page,/usePageRows\(loadedObjects\)/);
- assert.match(page,/usePageContext\(page, rows, "billing"\)/);
+ // A page whose every binding is state, hook or action has no context at all.
+ assert.doesNotMatch(page,/\bctx\b/);
+ assert.doesNotMatch(page,/page\.logic/);
  assert.match(page,/className="layout-column"/);
  assert.doesNotMatch(page,/usePageFit/);
  assert.doesNotMatch(page,/position: absolute/);
@@ -66,17 +67,17 @@ test('the page logic is its own file, and the page is the shell around the layou
 
 test('the page data actions become its page.server.ts', () => {
  const app=appWith();
- const server=fileOf(app.files,'pages/billing/page.server.ts');
- assert.match(server,/"payButton\.click"/);
- assert.doesNotMatch(server,/^\s*import /m);
+ const server=fileOf(app.files,'pages/billing/billing.server.ts');
+ assert.match(server,/['"]payButton\.click['"]/);
+ assert.doesNotMatch(server,/^\s*import (?!type )/m);
 });
 
 test('the app gets its theme, its shared server runtime and its models, once', () => {
  const app=appWith();
  assert.match(fileOf(app.files,'theme.css'),/:root \{/);
- assert.match(fileOf(app.files,'main.tsx'),/import "\.\/theme\.css";/);
+ assert.match(fileOf(app.files,'main.tsx'),/import ['"]\.\/theme\.css['"];/);
  assert.ok(fileOf(app.files,'server/runtime.ts').length>0);
- assert.match(fileOf(app.files,'models.ts'),/export interface Cart \{/);
+ assert.match(fileOf(app.files,'models.ts'),/export type Cart = \{/);
  assert.equal(app.files.filter(file=>file.path==='theme.css').length,1);
  assert.equal(app.files.filter(file=>file.path==='server/runtime.ts').length,1);
 });

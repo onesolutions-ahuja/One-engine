@@ -1,4 +1,4 @@
-import {cssImport, defineComponent} from '../define.js';
+import {cssImport, defineComponent, siblingImport} from '../define.js';
 
 /**
  * Une `smart_cart` -> the till's cart.
@@ -40,7 +40,7 @@ export const cart = defineComponent({
   },
   alias: {label: 'title', cartSupportingSource: 'supportingText', emptyText: 'emptyTitle'},
   empty: true,
-  tsx: cssImport('Cart') + `
+  tsx: cssImport('Cart') + siblingImport('AssetImage') + `
 
 export type CartAlign = 'left' | 'center' | 'right';
 
@@ -80,7 +80,7 @@ export type CartProps = {
   /** The five columns, in the saved order. */
   columns?: readonly CartColumn[];
   /** Indices of the columns that are switched on; all when omitted. */
-  columnVisibility?: readonly number[];
+  columnVisibility?: readonly (number | string)[];
   /** Formats numeric amounts; the page passes its currency. */
   currencyCode?: string;
   summaryVisible?: boolean;
@@ -148,7 +148,7 @@ export default function Cart({
   };
   const column = (index: number): CartColumn => columns[index] ?? {label: COLUMN_HEADINGS[index]};
   const visible = [0, 1, 2, 3, 4].filter(index =>
-    columnVisibility ? columnVisibility.includes(index) : column(index).visible !== false);
+    columnVisibility ? columnVisibility.some(item => item === index || item === 'Column ' + (index + 1)) : column(index).visible !== false);
   const cellValue = (line: CartLine, index: number): string | number | null | undefined =>
     line.cells?.[index] ?? (index === 0 ? line.label : index === 2 ? line.quantity : undefined);
   const hidden = totalLines !== undefined && totalLines > lines.length ? totalLines - lines.length : 0;
@@ -211,7 +211,7 @@ export default function Cart({
                       if (index === 0) {
                         return (
                           <div key={index} className={'cart__product cart__align--' + align} style={width}>
-                            {line.image ? <img className="cart__image" src={line.image} alt="" /> : null}
+                            {line.image ? <AssetImage className="cart__image" src={line.image} /> : null}
                             <div className="cart__product-text">
                               <span className="cart__label">{line.label ?? 'Product'}</span>
                               {line.supporting ? <span className="cart__row-supporting">{line.supporting}</span> : null}

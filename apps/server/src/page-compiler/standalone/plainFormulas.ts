@@ -14,6 +14,7 @@
  * as an issue, never left as formula text in a prop.
  */
 import {Parser,type Expression} from '../../expression-engine/FormulaParser.js';
+import {screenArguments} from '../../expression-engine/screenTarget.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../expression-engine/FormulaTokenizer.js';
 import {parsePageReference,isBrowserOnlyReference,USER_FIELDS,assignedComponent,assignedProperty,
  type PageReference} from '../../expression-engine/PageReferences.js';
@@ -294,7 +295,12 @@ export function expression(node:Expression,scope:Scope):string{
    // Plain JavaScript operators: && || === !== < <= > >= + - * / % ** and one template string.
    if(node.operator==='AND'||node.operator==='OR')
     return '('+left()+(node.operator==='AND'?' && ':' || ')+right()+')';
-   if(node.operator==='&')return '(`${'+left()+"?? ''}${"+right()+"?? ''}`)";
+   // A value joined into text is read once, blank as the empty string: never a cast
+   // around a literal, which the compiler can see is already a string.
+   if(node.operator==='&'){
+    scope.helpers.add('text');
+    return '(`${text('+left()+')}${text('+right()+')}`)';
+   }
    if(['=','==','<>','!=','<','<=','>','>='].includes(node.operator)){
     const op=node.operator==='='||node.operator==='=='?'==='
      :node.operator==='<>'||node.operator==='!='?'!==':node.operator;
@@ -340,13 +346,15 @@ export function expression(node:Expression,scope:Scope):string{
     case 'BLANKVALUE':{
      if(node.args.length!==2)fail('BLANKVALUE needs a value and a fallback');
      // Plain JavaScript, read once: blank is null, undefined or the empty string.
-     return '((($v: unknown) => $v === null || $v === undefined || $v === \'\' ? '
-      +expression(node.args[1],scope)+' : $v)('+expression(node.args[0],scope)+'))';
+     scope.helpers.add('blankValue');
+     return 'blankValue('+expression(node.args[0],scope)+', '
+      +expression(node.args[1],scope)+')';
     }
     case 'NULLVALUE':{
      if(node.args.length!==2)fail('NULLVALUE needs a value and a fallback');
-     return '((($v: unknown) => $v === null || $v === undefined ? '
-      +expression(node.args[1],scope)+' : $v)('+expression(node.args[0],scope)+'))';
+     scope.helpers.add('nullValue');
+     return 'nullValue('+expression(node.args[0],scope)+', '
+      +expression(node.args[1],scope)+')';
     }
     case 'IFERROR':{
      if(node.args.length!==2)fail('IFERROR needs a value and a fallback');
@@ -597,11 +605,17 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    // (/pages/<page>?recordId=…), where the page and its record sets read it. A mode word
    // (popup, current, fullscreen…) and a MultiPage's tab come before it, so only a field of a
    // record (sc.Id, line.Id) or a worked-out value counts as the row.
+   // SCREEN(page, [mode], [record], [MultiPage, tab]) in any order: the tab travels in the
+   // address too (?tab=<MultiPage>:<id>), and the page opens that tab of that MultiPage.
+   let shown:ReturnType<typeof screenArguments>|undefined;
+   try{shown=screenArguments(args.slice(1));}catch{shown=undefined;}
    const MODES=new Set(['current','popup','fullscreen','newwindow','second']);
-   const record=args.slice(1).find(arg=>arg.kind==='reference'
+   const record=shown?shown.record:args.slice(1).find(arg=>arg.kind==='reference'
     ?arg.value.includes('.')&&!MODES.has(arg.value.toLowerCase()):arg.kind!=='literal');
-   out.push(record?'go('+q('/pages/'+page+'?recordId=')+'+encodeURIComponent(String('
-    +value(record)+')));':'go('+q('/pages/'+page)+');');
+   const tab=shown?.multiPage!==undefined?'tab='+encodeURIComponent(shown.multiPage)+':'+String(shown.tab):'';
+   const path='/pages/'+page+(tab?'?'+tab:'');
+   out.push(record?'go('+q(path+(tab?'&':'?')+'recordId=')+'+encodeURIComponent(String('
+    +value(record)+')));':'go('+q(path)+');');
    return;
   }
   case 'CLOSESCREEN':out.push('go(-1);');return;

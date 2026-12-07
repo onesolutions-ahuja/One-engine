@@ -54,7 +54,9 @@ export type AppObject = {
  */
 export type LayoutNode =
   | {kind: 'component'; component: PageComponentLike; name?: string; children: LayoutNode[]}
-  | {kind: 'row' | 'column' | 'overlay'; children: LayoutNode[]; gap?: number};
+  | {kind: 'row' | 'column' | 'overlay'; children: LayoutNode[]; gap?: number}
+  /** The tabs of one MultiPage: drawn in tab order, one at a time, never stacked. */
+  | {kind: 'panels'; children: LayoutNode[]};
 
 /** One file of the exported app. */
 export type GeneratedFile = {path: string; content: string};
@@ -83,6 +85,24 @@ export type PageLogicOutput = {
   bindings: Map<string, ComponentBindings>;
   /** The page's server steps: `<page>.server.ts` entries, no runtime copied in. */
   serverActions: Array<{key: string; code: string}>;
+  /** `use<PageName>State.ts`: the values the page keeps, as typed state. */
+  state?: {path: string; content: string};
+  /** The variable each page value is kept in, by the component and property it names. */
+  stateValues?: Array<{variable: string; setter: string; component: string; property: string}>;
+  /** One entry per component event: its name, the server action it runs, and its record. */
+  handlers?: Array<{name: string; key: string; event: string; object: string; server: boolean;
+   /** The component whose event it is. */
+   componentId: string;
+   /** A screen-only action's steps, already compiled. */
+   lines?: string[]}>;
+  /** The formula helpers this page imports from the app's lib/formulas.ts. */
+  helpers?: string[];
+  /** What the page reads when it opens: its Objects with the criteria of their record sets. */
+  sources?: Array<{object: string; criteria?: Record<string, unknown>; parent?: {object: string; field: string}}>;
+  /** The totals the server adds up with the page's rows. */
+  totals?: Array<{kind: string; object: string; field: string; criteria: Record<string, unknown>}>;
+  /** The Objects the page itself reads, for a value it draws once. */
+  reads?: string[];
   /** Anything the half could not write: reported, never dropped silently. */
   issues?: string[];
 };

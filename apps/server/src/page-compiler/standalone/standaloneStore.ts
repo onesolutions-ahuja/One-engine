@@ -15,6 +15,7 @@ import {createHash} from 'node:crypto';
 import {cp,mkdir,mkdtemp,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
+import {createRequire} from 'node:module';
 import {build as esbuild} from 'esbuild';
 import type {SqlPersistence} from '../../system-files/sql-persistence.js';
 import {appCodeExport} from '../../system-support/app-code-export.js';
@@ -39,8 +40,14 @@ const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):P
  for(const file of files){
   if(!/^pages\/[^/]+\/page\.server\.ts$/.test(file.path))continue;
   const declared=declaredPage.exec(file.content);
+  if(!declared)continue;
   // Stored as plain JavaScript (the types stripped): the endpoint loads it as it is.
-  if(declared)modules[declared[1]!]=await serverModuleJs(file.content);
+  try{
+   modules[declared[1]!]=await serverModuleJs(file.content);
+  }catch(error){
+   // The page that failed, not only "Transform failed with 3 errors".
+   throw new Error('page.server.ts of '+declared[1]+': '+failureDetail(error));
+  }
  }
  return modules;
 };
@@ -58,10 +65,15 @@ async function folderServerModules(folder:string):Promise<ServerModules|undefine
   // Checked on save, as the page's own code is: no imports, and nothing of the browser.
   const issue=serverModuleIssue(content);
   if(issue){
+   // Only this page keeps the actions it had: the app's other pages still run theirs.
    console.error('page.server.ts of '+entry.name+' not used: '+issue);
-   return undefined;
+   continue;
   }
-  modules[declared[1]!]=await serverModuleJs(content);
+  try{
+   modules[declared[1]!]=await serverModuleJs(content);
+  }catch(error){
+   console.error('page.server.ts of '+entry.name+' not used: '+failureDetail(error));
+  }
  }
  return modules;
 }
@@ -92,15 +104,22 @@ export const standaloneHtml=(title:string):string=>`<!doctype html>
 </html>
 `;
 
-/** The app's plain files -> one .js and one .css (esbuild; React stays with the browser). */
-async function bundleApp(folder:string):Promise<{js:string;css:string}>{
+/** This server's own node_modules: where the served bundle reads React from. */
+function dependencyModules():string[]{
+ try{ return [dirname(dirname(createRequire(import.meta.url).resolve('react')))]; }
+ catch{ return []; }
+}
+
+/** The app's plain files -> one .js and one .css (esbuild; React is bundled in). */
+export async function bundleApp(folder:string):Promise<{js:string;css:string}>{
  const out=join(folder,'build');
  await mkdir(out,{recursive:true});
  await esbuild({entryPoints:[join(folder,'main.tsx')],absWorkingDir:folder,outdir:out,
   entryNames:'app',bundle:true,format:'esm',platform:'browser',target:'es2020',jsx:'automatic',
-  loader:{'.css':'css'},assetNames:'[name]',
-  // The plain app has no library to install: these are the browser's own copies.
-  external:['react','react-dom','react-dom/client','react/jsx-runtime','react-router-dom'],
+  loader:{'.css':'css'},  assetNames:'[name]',
+  // The browser installs nothing and the page carries no import map, so React and the router are
+  // bundled into app.js: one file that resolves no bare import.
+  nodePaths:dependencyModules(),
   logLevel:'silent'});
  return {js:await readFile(join(out,'app.js'),'utf8'),css:await readFile(join(out,'app.css'),'utf8')
   .catch(()=>'')};
@@ -224,6 +243,43 @@ export async function trimStandalone(db:SqlPersistence,tenantId:string,appApi:st
  }
 }
 
+/** The files one build serves: the app page, its styles and its code. */
+export const STANDALONE_FILES=['index.html','app.js','app.css'] as const;
+export type StandaloneFile=typeof STANDALONE_FILES[number];
+const BUILD_KEY=/^[A-Za-z0-9_-]{16,64}$/;
+
+/**
+ * The address of one file of a build. The browser opens this as a page: a navigation carries no
+ * bearer token, so the address names the build by its content hash instead of a session.
+ */
+export const standaloneAssetPath=(appApi:string,buildKey:string,file:StandaloneFile):string=>
+ '/api/apps/'+encodeURIComponent(appApi)+'/standalone/'+encodeURIComponent(buildKey)+'/'+file;
+
+/** The app, the build key and the file an address names, or null for anything else. */
+export function parseStandaloneAssetPath(path:string):
+ {appApi:string;buildKey:string;file:StandaloneFile}|null{
+ const match=/^\/api\/apps\/([A-Za-z][A-Za-z0-9_]{0,79})\/standalone\/([A-Za-z0-9_-]{16,64})\/(index\.html|app\.js|app\.css)$/
+  .exec(path);
+ if(!match)return null;
+ return {appApi:match[1]!,buildKey:match[2]!,file:match[3] as StandaloneFile};
+}
+
+/**
+ * One build by its content hash. Its key is not a secret: it names one immutable build, and its
+ * files are code and styles, never a record.
+ */
+export async function standaloneByKey(db:SqlPersistence,appApi:string,buildKey:string):
+ Promise<{version:number;hash:string;js:string;css:string;html:string}|null>{
+ if(!SAFE.test(appApi)||!BUILD_KEY.test(buildKey))return null;
+ const {rows}=await db.query<{version:number;hash:string;js:string;css:string;html:string}>(
+  `SELECT version,hash,js,css,html FROM md_app_standalone WHERE app_api=$1 AND hash=$2
+   ORDER BY version DESC LIMIT 1`,[appApi,buildKey]);
+ const row=rows[0];
+ if(!row)return null;
+ return {version:Number(row.version),hash:String(row.hash),js:String(row.js),
+  css:String(row.css),html:String(row.html)};
+}
+
 /** The newest build of the app, or null. */
 export async function latestStandalone(db:SqlPersistence,tenantId:string,appApi:string):
  Promise<{version:number;hash:string;js:string;css:string;html:string;issues:string[];builtAt:string;
@@ -289,10 +345,33 @@ export async function refreshStandaloneFromFolder(db:SqlPersistence,input:{tenan
  }
 }
 
+/**
+ * esbuild's own failure, as one line: what is wrong, where, and how many more of the same.
+ * A build used to say only "Transform failed with 3 errors:", which names neither the page nor
+ * the line, so nobody could fix it from App Studio.
+ */
+function failureDetail(error:unknown):string{
+ const failures=error&&typeof error==='object'
+  ?(error as {errors?:ReadonlyArray<{text?:unknown;
+   location?:{file?:unknown;line?:unknown}}>}).errors
+  :undefined;
+ const first=Array.isArray(failures)?failures[0]:undefined;
+ if(!first)return '';
+ const text=typeof first.text==='string'&&first.text.trim()
+  ?first.text.trim().replace(/\s+/g,' '):'the build failed';
+ const file=typeof first.location?.file==='string'?first.location.file:'';
+ const line=Number(first.location?.line);
+ const where=file&&file!=='<stdin>'?' ('+file+(Number.isFinite(line)?':'+line:'')+')'
+  :Number.isFinite(line)?' (line '+line+')':'';
+ const others=Array.isArray(failures)&&failures.length>1
+  ?' (+'+(failures.length-1)+' more)':'';
+ return text+where+others;
+}
+
 /** The build's own error, as one line App Studio can show: never empty, never a stack trace. */
 export function standaloneFailure(error:unknown):string{
  const text=error instanceof Error?error.message:String(error??'');
- const line=text.split('\n').map(part=>part.trim()).find(Boolean)??'';
+ const line=failureDetail(error)||text.split('\n').map(part=>part.trim()).find(Boolean)||'';
  return line.length>300?line.slice(0,297)+'…':line||'unknown error';
 }
 

@@ -107,7 +107,7 @@ import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScrip
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {registerStaffPinResetRoutes} from './staff-pin-reset.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
-import {latestStandalone,rebuildStandalone,refreshStandaloneFromFolder} from '../page-compiler/standalone/standaloneStore.js';
+import {latestStandalone,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey} from '../page-compiler/standalone/standaloneStore.js';
 import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
 import {BackendPrintTemplatePdfService} from './backend-print-template-pdf-service.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
@@ -762,6 +762,23 @@ export function createSystemServer(db:SqlPersistence) {
       return tillPins.verify(actor.tenant_id,id,pin,actor.user_id);
     }};
   registerPageScriptPublicRoute(app,pageScriptDeps);
+  // A build's own files are opened by the BROWSER at their address (/api/apps/APP/standalone/
+  // <hash>/index.html): a navigation cannot carry the API's bearer token, and the refresh cookie
+  // is scoped to /api/auth. The address carries the build's content hash, so only a published
+  // build is served, only its three files, and never a record: the app's data calls still need
+  // the session's own token.
+  app.get('/api/apps/:appId/standalone/:buildKey/:file',route(async(req,res)=>{
+    const path=parseStandaloneAssetPath('/api/apps/'+String(req.params.appId)+'/standalone/'
+      +String(req.params.buildKey)+'/'+String(req.params.file));
+    if(!path){res.status(404).json({error:'Not a file of this app'});return;}
+    const build=await standaloneByKey(db,path.appApi,path.buildKey);
+    if(!build){res.status(404).json({error:'This app build is not published'});return;}
+    const body=path.file==='app.js'?build.js:path.file==='app.css'?build.css:build.html;
+    res.setHeader('Cache-Control','public, max-age=31536000, immutable');
+    res.setHeader('Content-Type',path.file==='app.js'?'text/javascript; charset=utf-8'
+      :path.file==='app.css'?'text/css; charset=utf-8':'text/html; charset=utf-8');
+    res.send(body);
+  }));
   app.use('/api',authorize);
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
@@ -1812,7 +1829,7 @@ export function createSystemServer(db:SqlPersistence) {
     if(!found){res.json({appApi,version:0,url:'',
      issues:[buildError?'Build failed: '+buildError:'This app has no standalone build yet: publish it.']});return;}
     res.json({appApi,version:found.version,hash:found.hash,issues:found.issues,
-     url:'/api/apps/'+encodeURIComponent(appApi)+'/standalone/index.html'});
+     url:standaloneAssetPath(appApi,found.hash,'index.html')});
   }));
   app.get('/api/apps/:appId/standalone/:file',route(async(req,res)=>{
     const {appApi,found,buildError}=await standaloneOf(req);
@@ -1838,7 +1855,7 @@ export function createSystemServer(db:SqlPersistence) {
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
     const found=await latestStandalone(db,actor.tenant_id,appApi);
     if(!found)throw new Error('This app has no standalone build yet: publish it');
-    res.redirect(303,'/api/apps/'+encodeURIComponent(appApi)+'/standalone/index.html');
+    res.redirect(303,standaloneAssetPath(appApi,found.hash,'index.html'));
   }));
   // A page's data action: ONE request, run from this tenant's newest standalone build
   // (page.server.js) in ONE transaction, with the user's own record rights. Every record it

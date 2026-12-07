@@ -6,7 +6,7 @@ import { money } from '../lib/money';
 // ---- screens -------------------------------------------------------------------------------
 /** The screens of the app. Add a name here and a case in App.tsx for a new screen. */
 export type ScreenName = 'login' | 'sale' | 'pay' | 'refund' | 'dashboard' | 'kds' | 'kdssettings' | 'reports'
-  | 'cashup' | 'catalogue' | 'customers' | 'staff' | 'settings' | 'display';
+  | 'cashup' | 'catalogue' | 'customers' | 'staff' | 'settings' | 'display' | 'stock';
 export type Nav = { screen: ScreenName; params: Record<string, string>; go: (screen: ScreenName, params?: Record<string, string>) => void };
 export const NavContext = createContext<Nav>({ screen: 'login', params: {}, go: () => undefined });
 export const useNav = () => useContext(NavContext);

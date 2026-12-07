@@ -13,6 +13,7 @@ import { isLocalId, type Row, type Tx } from '../lib/store';
 import { cartLines } from './cart';
 import { TillMessage, tillOf, type TillContext } from './context';
 import { checkCanTakePayment } from './drawer';
+import { takeFromShelves } from './inventory';
 
 export type Method = 'Cash' | 'Card' | 'Card (separate machine)' | 'Gift card' | 'PayPal';
 /** One part of the payment. `reference` is set once a card / QR / gift card payment is approved. */
@@ -137,6 +138,7 @@ export async function completeSale(ctx: TillContext, cart: Row, payments: Paymen
         UnitPrice: line.UnitPrice, LineTotal: line.LineTotal, VatRate: rate, TaxAmount: round2((num(line.LineTotal) * rate) / (100 + rate)),
         DiscountAmount: num(line.DiscountAmount), DiscountReason: line.DiscountReason ?? null,
       });
+      if (line.Product && num(line.Quantity) > 0) takeFromShelves(tx, ctx, String(line.Product), num(line.Quantity));
       if (line.GiftCard) activateSoldGiftCard(tx, ctx, line, invoice.Id);
       tx.update('CartLine', line.Id, { Status: 'Sold' });
     }

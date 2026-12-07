@@ -29,12 +29,13 @@ const SCREENS: Partial<Record<ScreenName, ComponentType>> = {
   staff: lazy(() => import('./screens/StaffScreen')),
   settings: lazy(() => import('./screens/SettingsScreen')),
   display: lazy(() => import('./screens/DisplayScreen')),
+  stock: lazy(() => import('./screens/StockScreen')),
 };
 
 /** Which dock a screen has (none: drawn on its own). The sale and login screens draw their own frame. */
 const DOCK: Partial<Record<ScreenName, DockItem[]>> = {
   dashboard: TILL_DOCK, catalogue: TILL_DOCK, customers: TILL_DOCK, staff: TILL_DOCK, reports: TILL_DOCK,
-  settings: TILL_DOCK, cashup: TILL_DOCK, kds: KDS_DOCK, kdssettings: KDS_DOCK,
+  settings: TILL_DOCK, cashup: TILL_DOCK, stock: TILL_DOCK, kds: KDS_DOCK, kdssettings: KDS_DOCK,
 };
 const OWN_FRAME: ScreenName[] = ['sale', 'login', 'display'];
 

@@ -128,3 +128,24 @@ table.grid td.num, table.grid th.num { text-align: right; font-variant-numeric: 
 .dock-clock { position: absolute; left: 1550px; top: 998px; width: 339px; height: 48px; line-height: 48px; text-align: right; font-size: 22px; font-weight: 700; white-space: pre; }
 .dock-logo { position: absolute; left: 28px; top: 1000px; width: 308px; height: 60px; display: flex; align-items: center; font-size: 22px; overflow: hidden; }
 .dock-logo img { max-height: 60px; max-width: 308px; object-fit: contain; }
+
+/* Row photos (cart, refund): grey stripes when a product has no photo. */
+.thumb { flex: none; display: inline-block; border-radius: 8px; object-fit: cover; background: #F2F2F7; }
+.thumb-empty { background: repeating-linear-gradient(45deg, #E5E7EB 0 6px, #F3F4F6 6px 12px); }
+.row-item { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.row-item > strong, .row-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Store map (shelf designer, stock popup). */
+.store-map-frame { position: relative; overflow: hidden; border-radius: 12px; }
+.store-map { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #F7F8FA; background-image: linear-gradient(#E9ECF1 1px, transparent 1px), linear-gradient(90deg, #E9ECF1 1px, transparent 1px); background-size: 25px 25px; border: 1px solid #E3E7ED; border-radius: 12px; }
+.map-shelf { position: absolute; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: #fff; border: 2px solid #C9CED6; border-radius: 8px; cursor: pointer; touch-action: none; user-select: none; overflow: hidden; }
+.map-shelf.selected { border-color: var(--primary); }
+.map-shelf.lit { border-color: #F59E0B; background: #FFFBEB; }
+.map-racks { display: flex; flex-wrap: wrap; gap: 3px; }
+.map-rack { min-width: 20px; padding: 1px 4px; text-align: center; font-size: 12px; background: #F2F2F7; border-radius: 4px; }
+.map-rack.lit { background: #F59E0B; color: #fff; font-weight: 700; }
+.stock-figures { display: flex; gap: 18px; margin-bottom: 8px; }
+.qr-sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.qr-sticker { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px; border: 1px dashed #C9CED6; border-radius: 8px; break-inside: avoid; }
+.qr-sticker img { width: 140px; height: 140px; }
+@media print { body * { visibility: hidden; } .qr-sheet, .qr-sheet * { visibility: visible; } .qr-sheet { position: absolute; left: 0; top: 0; width: 100%; } }

@@ -58,8 +58,11 @@ function pathOf(url:string):string{
 let libraryText:string|null=null;
 function formulaLibrary():string{
  if(libraryText===null){
-  libraryText=buildSync({entryPoints:[pathOf(new URL('../page-compiler/code/formulaLibrary.ts',
-   import.meta.url).href)],bundle:true,write:false,format:'cjs',platform:'neutral',target:'es2022',
+  // No extension: esbuild finds formulaLibrary.ts from source and formulaLibrary.js in the
+  // production build (dist-system has only the .js), so the isolate works in both.
+  libraryText=buildSync({stdin:{contents:"export * from './formulaLibrary';",loader:'ts',
+   resolveDir:pathOf(new URL('../page-compiler/code/',import.meta.url).href)},
+   bundle:true,write:false,format:'cjs',platform:'neutral',target:'es2022',
    logLevel:'silent'}).outputFiles[0]!.text;
  }
  return libraryText;

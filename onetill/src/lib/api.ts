@@ -115,7 +115,8 @@ export async function verifyPin(pin: string, staffId?: string): Promise<boolean>
 
 /** Sign in as this staff member (their PIN); the till device key is remembered for next time. */
 export async function signIn(staffId: string, pin: string): Promise<void> {
-  const answer = await post<{ till_device?: string; access_token?: string }>('/auth/login', { email: staffId, password: pin });
+  // Staff Members sign in on the shop's session (the same call as Smart Till's SIGNIN).
+  const answer = await post<{ till_device?: string; access_token?: string }>('/me/staff-signin', { userId: staffId, secret: pin });
   if (answer.access_token) token = answer.access_token;
   if (answer.till_device) localStorage.setItem('une.till.device', answer.till_device);
 }

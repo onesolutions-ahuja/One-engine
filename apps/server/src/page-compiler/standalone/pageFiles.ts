@@ -2,6 +2,10 @@
  * A page -> the three files of the exported app, in plain React + TypeScript: page.tsx (the
  * shell: the page's state, its rows, its context and the router), page.css and page.logic.ts.
  * The components and the page logic are written by components/index.ts and pageLogic.ts.
+ *
+ * A long screen is drawn as blocks: each block of the layout is a section of its own
+ * (`sections/Section1.tsx`), so page.tsx stays the shell a person would read - its values, its
+ * hooks and the order of its blocks - and no single file becomes a wall of JSX.
  */
 import {componentId} from '../source/generatePageCss.js';
 import type {PageComponentLike} from '../source/generatePageSource.js';
@@ -67,6 +71,10 @@ function pageState(input:{logic:string;pageClass:string}):{hook:string;fields:st
  return {hook,fields:[...new Set(fields)]};
 }
 
+/** One section of a long screen: its file, and the props it is given. */
+export type SectionFile={path:string;content:string};
+export type WiredPage={page:string;files:SectionFile[]};
+
 /**
  * `pages/<page>/page.tsx` once A (components) and B (page logic) are wired in: A's layout
  * tree decides the frame (rows, columns and overlays read from the design's positions, no
@@ -81,6 +89,8 @@ export function renderWiredPage(input:{
  pageApi:string;
  pageClass:string;
  components:PageComponentLike[];
+ /** Component id -> the class the design gave it (`smarttabs8`), so its own CSS still applies. */
+ classes?:ReadonlyMap<string,string>;
  wiring:StandaloneWiring;
  /** Component id -> the props and handlers B gave that component. */
  bindings:Map<string,ComponentBindings>;
@@ -99,7 +109,7 @@ export function renderWiredPage(input:{
  /** Whether the page reads who is signed in (a total filtered by this session). */
  usesSession?:boolean;
  dataPath?:string;
-}):string{
+}):WiredPage{
  const componentsPath=(input.dataPath??'../../data').replace(/data$/,'components');
  const names=componentNames(input.components);
  const empty:ComponentBindings={props:{},handlers:{}};
@@ -114,7 +124,7 @@ export function renderWiredPage(input:{
    const id=componentId(node.component);
    // The instance's own name (PayButton): it is the class the page's CSS positions, and it
    // tells two buttons of the same type apart. A writes the tag, which names the file.
-   const name=node.name||names.get(id)||'';
+   const name=input.classes?.get(id)||node.name||names.get(id)||'';
    const bindings=input.bindings.get(id)??empty;
    for(const text of [...Object.values(bindings.props),...Object.values(bindings.handlers)])
     for(const called of calledIn(text))referenced.add(called);
@@ -142,7 +152,8 @@ export function renderWiredPage(input:{
   return [indent+'<div className="layout-'+(node.kind==='row'?'row':'column')+'"'+gap+'>',
    ...children,indent+'</div>'];
  };
- const body=input.wiring.layoutTree(input.components).flatMap(node=>render(node,'      '));
+ const trees=input.wiring.layoutTree(input.components);
+ const body=trees.flatMap(node=>render(node,'      '));
  // What the written JSX actually names: only that is imported, so a page imports nothing unused.
  const bodyText=body.join('\n');
  const written=(name:string):boolean=>
@@ -175,8 +186,98 @@ export function renderWiredPage(input:{
  const todayPage=pageName.charAt(0).toUpperCase()+pageName.slice(1)||'Page';
  // The formula helpers this page's JSX calls, imported by name from the app's lib/formulas.
  const helperImports=(input.helpers??[])
-  .filter(name=>new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(body.join('\n')));
- return ['/**',
+  .filter(name=>new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(bodyText));
+ // A screen is drawn as blocks: when the tree is long, each block is a section of its own,
+ // so page.tsx stays the shell (its values, its hooks and the order of its blocks).
+ const MAX_BODY=240,MAX_SECTION=220;
+ const dataFile=input.dataPath??'../../data';
+ const sections:Array<{name:string;content:string[]}>=[],sectionFiles:SectionFile[]=[];
+ let sectionCount=0;
+ /** The lines of a block, with its own indentation removed and the file's put back. */
+ const dedent=(lines:string[]):string[]=>{
+  const indents=lines.filter(line=>line.trim()).map(line=>/^ */.exec(line)![0].length);
+  const least=indents.length?Math.min(...indents):0;
+  return lines.map(line=>line.trim()?'      '+line.slice(least):line);
+ };
+ /**
+  * The page's own tree: a block that fits one file becomes a section, and a block too long for
+  * one is drawn where it is, with the blocks it holds placed in their turn. A section is always
+  * a whole block, so it is given its props by the page and never forwards any.
+  */
+ const place=(node:LayoutNode,indent:string,out:string[]):void=>{
+  const lines=render(node,indent);
+  const small=lines.length<=MAX_SECTION||!node.children.length;
+  if(small){
+   if(lines.length>2){
+    const name='Section'+(++sectionCount);
+    sections.push({name,content:dedent(lines)});
+    out.push(indent+'<'+name+' @@'+name+'@@ />');
+   }else out.push(...lines);
+   return;
+  }
+  // Too long for one block: its own tag stays here, what it holds is placed inside it.
+  out.push(lines[0]!);
+  const inner=indent+(node.kind==='overlay'?'    ':'  ');
+  for(const child of node.children)place(child,inner,out);
+  out.push(lines[lines.length-1]!);
+ };
+ // The page's own tree stays where it is; only a long screen's blocks become sections.
+ const pageBody:string[]=[];
+ if(body.length>MAX_BODY)for(const tree of trees)place(tree,'      ',pageBody);
+ else pageBody.push(...body);
+ // What a section reads: the page's values (typed by the hook that makes them), the formula
+ // helpers it calls and the components it draws.
+ const propTypes=new Map<string,string>(),propSource=new Map<string,{name:string;path:string}>();
+ // A section sits one folder deeper than its page: every page-relative path gains a `../`.
+ const fromSection=(path:string)=>path.startsWith('.')?'../'+path.replace(/^\.\//,''):path;
+ if(input.state){propTypes.set('state','ReturnType<typeof '+input.state.hook+'>');
+  propSource.set('state',{name:input.state.hook,path:fromSection(input.state.path)});}
+ if(input.actions){propTypes.set('actions','ReturnType<typeof '+input.actions.hook+'>');
+  propSource.set('actions',{name:input.actions.hook,path:fromSection(input.actions.path)});}
+ if(input.usesSession){propTypes.set('session','ReturnType<typeof useSession>');
+  propSource.set('session',{name:'useSession',path:fromSection(dataFile)});}
+ for(const read of input.reads??[]){propTypes.set(read.local,read.type+'[]');
+  propSource.set(read.local,{name:read.type,path:fromSection(dataFile)});}
+ for(const hook of input.hooks??[]){propTypes.set(hook.variable,'ReturnType<typeof '+hook.hook+'>');
+  propSource.set(hook.variable,{name:hook.hook,path:fromSection('./hooks/'+hook.hook)});}
+ const readsName=(text:string,name:string):boolean=>
+  new RegExp('(?<![\\w$.])'+name.replace(/[$]/g,'\\$&')+'(?![\\w$])').test(text);
+ const fills=new Map<string,string>();
+ const parts=new Map<string,{used:string[];helpers:string[];tags:string[];blocks:string[]}>();
+ for(const section of sections){
+  const text=section.content.join('\n');
+  const used=[...propTypes.keys()].filter(name=>readsName(text,name));
+  const helpers=helperImports.filter(name=>readsName(text,name));
+  const tags=[...imported.keys()].filter(tag=>new RegExp('<'+tag+'[\\s/>]').test(text));
+  // A block can hold other blocks: it imports them from its own folder.
+  const blocks=sections.map(other=>other.name)
+   .filter(name=>name!==section.name&&new RegExp('<'+name+'[\\s/>]').test(text));
+  parts.set(section.name,{used,helpers,tags,blocks});
+  fills.set(section.name,used.map(name=>name+'={'+name+'}').join(' '));
+ }
+ // A block can hold blocks of its own: every reference is filled once all of them are known.
+ const fillLine=(line:string):string=>line.replace(/@@(Section\d+)@@/,
+  (_match:string,name:string)=>fills.get(name)??'');
+ for(const section of sections)section.content=section.content.map(fillLine);
+ for(const section of sections){
+  const {used,helpers,tags,blocks}=parts.get(section.name)!;
+  const typeImports=[...new Set(used.map(name=>{
+   const source=propSource.get(name)!;
+   return 'import type {'+source.name+'} from '+q(source.path)+';';}))];
+  sectionFiles.push({path:'sections/'+section.name+'.tsx',content:[
+   ...typeImports,
+   ...(helpers.length?['import { '+helpers.join(', ')+' } from '
+    +q('../'+dataFile.replace(/data$/,'lib/formulas'))+';']:[]),
+   ...tags.map(tag=>importedModule(tag,'../'+(imported.get(tag)??''))),
+   ...blocks.map(block=>importedModule(block,'./'+block)),'',
+   ...(used.length?['type Props = {',...used.map(name=>'  '+name+': '+propTypes.get(name)+';'),
+    '};','']:[]),
+   'export default function '+section.name+'('
+    +(used.length?'{'+used.join(', ')+'}: Props':'')+') {',
+   '  return (','    <>',...section.content,'    </>','  );','}',''].join('\n')});
+ }
+ const pageLines=pageBody.map(fillLine);
+ const page=['/**',
   ' * This screen: the layout comes from the design, the components from ../components.',
   input.logic?' * Its state and its rows come from ./page.logic, its look from ./page.css.'
    :' * Its values, its rows and its actions come from its own files; its look from ./page.css.',
@@ -187,13 +288,14 @@ export function renderWiredPage(input:{
   ...(input.state?[importedModule('{ '+input.state.hook+' }',input.state.path)]:[]),
   ...(input.actions?[importedModule('{ '+input.actions.hook+' }',input.actions.path)]:[]),
   ...(helperImports.length?['import { '+helperImports.join(', ')+' } from '
-   +q((input.dataPath??'../../data').replace(/data$/,'lib/formulas'))+';']:[]),
+   +q(dataFile.replace(/data$/,'lib/formulas'))+';']:[]),
   ...((input.reads??[]).length?[
    'import { '+(input.usesSession?'useRows, useSession':'useRows')+' } from '
-    +q(input.dataPath??'../../data')+';',
+    +q(dataFile)+';',
    'import type { '+[...new Set((input.reads??[]).map(read=>read.type))].join(', ')
-    +' } from '+q(input.dataPath??'../../data')+';']:[]),
+    +' } from '+q(dataFile)+';']:[]),
   ...[...imported.entries()].map(([component,path])=>importedModule(component,path)),
+  ...sections.map(section=>importedModule(section.name,'./sections/'+section.name)),
   importedFile('./page.css'),
   '',
   'export default function '+todayPage+'Page() {',
@@ -214,8 +316,9 @@ export function renderWiredPage(input:{
    +(hook.usesState?'state':'')+');'),
   '  return (',
   '    <div className='+q('page-'+input.pageClass)+'>',
-  ...body,
+  ...pageLines,
   '    </div>',
   '  );',
   '}',''].join('\n');
+ return {page,files:sectionFiles};
 }

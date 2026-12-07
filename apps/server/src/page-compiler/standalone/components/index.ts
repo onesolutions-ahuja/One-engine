@@ -14,7 +14,7 @@ import {propsOf} from '../../source/generatePageCss.js';
 import {baseType, templateName} from '../tags.js';
 import {componentClassName, literalAttribute,
   type ComponentBindings, type ComponentDefinition} from './define.js';
-import {compositeProps} from './properties.js';
+import {compositeProps, propertyTarget} from './properties.js';
 
 export {componentCss, dynamicLookKeys, lookSelector, propertyTarget} from './properties.js';
 import {componentCss} from './properties.js';
@@ -168,7 +168,14 @@ export function renderComponent(
     for (const [property, value] of Object.entries(propsOf(component))) {
       // A formula is worked out by page logic; the property is not a literal.
       if (typeof value === 'string' && value.trim().startsWith('=')) continue;
-      const target = definition.alias?.[property] ?? property;
+      // A Builder binding (`@Product.Name`) names a field of the record the component draws:
+      // the page's hook reads it and passes the value, so it is never printed as text.
+      if (typeof value === 'string' && /@[A-Za-z]/.test(value)) continue;
+      // The Une property's own prop (`caption` -> `label`), then the component's table of
+      // saved keys (`label` of a cart -> `title`, `emptyText` of a table -> `empty`).
+      const mapped = propertyTarget(type, property);
+      const target = definition.alias?.[property]
+        ?? (mapped?.kind === 'prop' ? mapped.prop : property);
       if (target === 'className') continue;
       const kind = definition.props[target];
       if (!kind || kind === 'handler') continue;

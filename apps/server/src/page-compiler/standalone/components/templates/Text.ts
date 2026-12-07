@@ -11,7 +11,8 @@ export const text = defineComponent({
     align: 'text',
     as: 'text',
   },
-  alias: {textSource: 'text', label: 'text', caption: 'text', textSize: 'size', labelColor: 'tone', labelAlignment: 'align'},
+  // The saved looks (size, colour, alignment) are CSS for the instance, never props.
+  alias: {textSource: 'text', label: 'text', caption: 'text'},
   empty: true,
   tsx: cssImport('Text') + `import {createElement} from 'react';
 import type {ReactNode} from 'react';

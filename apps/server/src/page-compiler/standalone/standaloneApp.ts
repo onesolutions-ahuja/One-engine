@@ -19,6 +19,7 @@
  */
 import type {PageCode} from '../code/pageCode.js';
 import type {PageComponentLike} from '../source/generatePageSource.js';
+import {propsOf} from '../source/generatePageCss.js';
 import {appFiles,cleanGeneratedFiles,type AppFile,type AppPage} from './appFiles.js';
 import {renderWiredPage} from './pageFiles.js';
 import {pageServerSource} from './serverActions.js';
@@ -28,7 +29,7 @@ import type {AppObject,StandaloneWiring} from './contract.js';
 import {componentTemplates,renderComponent,layoutTree,absoluteRules,themeCss,componentClassName,pageLookCss}
  from './components/index.js';
 import {pageLogicSource,sharedServerSource} from './pageLogic.js';
-import {emitHooks} from './emit/hooks.js';
+import {emitHooks,numbers} from './emit/hooks.js';
 import {emitState} from './emit/state.js';
 import {emitActions} from './emit/actions.js';
 import {formulasLibrarySource} from './helpers.js';
@@ -99,6 +100,9 @@ function switcher(apiName:string,title:string,screens:ReadonlyArray<{variant:str
 const wiring:StandaloneWiring={componentTemplates,renderComponent,layoutTree,themeCss,
  componentClassName,pageLookCss,pageLogicSource,sharedServerSource};
 
+/** The longest stylesheet a page writes before it is split by rule. */
+const MAX_CSS=400;
+
 /** page.css of a page A laid out: the frame only, the components bring their own look. */
 const layoutCss=(pageClass:string):string=>['/* The frame of this screen: a column of rows, a row of columns. */',
  '/* Only what sits on top of the page (an overlay) is absolutely placed. */',
@@ -137,24 +141,41 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
  const generate=(apiName:string,page:StandalonePageInput,deeper=false)=>{
   const dataPath=deeper?'../../../data':'../../data';
   const folder=folderOf(apiName);
- const components=namedComponents((Array.isArray(page.page?.components)?page.page.components:[])
-   .filter((component):component is PageComponentLike=>Boolean(component)&&typeof component==='object'));
+   const raw=(Array.isArray(page.page?.components)?page.page.components:[])
+   .filter((component):component is PageComponentLike=>Boolean(component)&&typeof component==='object');
+  const components=namedComponents(raw);
   // One component file per type (Button, Table), however many components of it a page has.
   for(const component of components)usedTypes.add(String(component.type??''));
   // B is given the same names the page and its classes use: one name per component.
   const names=componentNames(components);
-  const classes=new Map<PageComponentLike,string>();
+  // The class a component is drawn with is the design's own name (the CSS the page came with
+  // selects it), and the name the converter gave it only when the design gave none.
+  const saved=new Map<string,string>();
+  for(const component of raw){
+   const value=propsOf(component).navigatorName;
+   if(typeof value==='string'&&value.trim()&&!saved.has(String((component as {id?:unknown}).id??'')))
+    saved.set(String((component as {id?:unknown}).id??''),value.trim());
+  }
+  const classes=new Map<PageComponentLike,string>(),classOf=new Map<string,string>();
   for(const component of components){
    const id=String((component as {id?:unknown}).id??'');
-   const name=names.get(id)??'';
-   classes.set(component,wiring.componentClassName(name));
+   const name=saved.get(id)||names.get(id)||'';
+   const className=wiring.componentClassName(name);
+   classes.set(component,className);
+   classOf.set(id,className);
   }
   const logic=wiring.pageLogicSource({page:apiName,components,pageCode:page.pageCode,names,
    models:models.index,objects:input.objects,dataPath});
   // The new path: one hook per component that draws records (a type at a time).
   const logicStateName=String(logic.state?.path??'').split('/').pop()?.replace(/\.ts$/,'')??'';
+  const stateValues=logic.stateValues??[];
+  // A page value a hook's formula reads is the typed value the state keeps, never a bag entry.
+  const stateFor=(reference:string):string|undefined=>{
+   const found=stateValues.find(value=>value.component+'.'+value.property===reference);
+   return found?'state.'+found.variable:undefined;
+  };
   const hooks=emitHooks({components,models:models.index,dataPath,names,classes,
-   criteriaOf:()=>({}),...(logicStateName?{stateType:pascalName(logicStateName.replace(/\.state$/,''))
+   criteriaOf:()=>({}),stateFor,...(logicStateName?{stateType:pascalName(logicStateName.replace(/\.state$/,''))
     +'State',statePath:'../'+logicStateName}:{})});
   for(const [id,extra] of hooks.bindings){
    const existing=logic.bindings.get(id);
@@ -163,7 +184,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   }
   // The new path: the values the page keeps, as typed state.
   const state={file:logic.state?{path:logic.state.path,content:logic.state.content}:null,
-   values:logic.stateValues??[]};
+   values:stateValues};
   // Every page value a binding names is the typed state of the page, never a bag entry.
   for(const item of state.values){
    const key='ctx.page.values['+JSON.stringify(item.component+'.'+item.property)+']';
@@ -171,6 +192,10 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
     for(const [name,expr] of Object.entries(binding.props))
      logic.bindings.get(id)!.props[name]=String(expr).split(key).join('state.'+item.variable);
   }
+  // A page value a formula adds up is read as a number where the arithmetic asks for one.
+  for(const binding of logic.bindings.values())
+   for(const name of Object.keys(binding.props))
+    binding.props[name]=numbers(String(binding.props[name]));
   const fileName=String(state.file?.path??'').replace(/\.ts$/,'');
   const baseName=(fileName.split('/').pop()??'').split('.')[0]??'';
   const stateHook=fileName?{hook:'use'+pascalName(baseName)+'Values',
@@ -218,10 +243,13 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   // Every value, row read and handler the page draws now lives in its own files.
   const keepLogic=false;
   const wired:Array<{path:string;content:string}>=[]; 
-  wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
-   components,wiring,bindings:logic.bindings,logic:keepLogic?logic.logic:'',hooks:hooks.calls,
+  const wiredPage=renderWiredPage({pageApi:apiName,pageClass:folder,
+   components,classes:classOf,wiring,bindings:logic.bindings,logic:keepLogic?logic.logic:'',hooks:hooks.calls,
    helpers:logic.helpers??[],reads:pageReads,usesSession:pageUsesSession,state:stateHook,...(actions?{actions:{hook:'use'+pascalName(baseName)+'Actions',
-    path:'./'+baseName+'.actions'}}:{}),dataPath})});
+    path:'./'+baseName+'.actions'}}:{}),dataPath});
+  wired.push({path:'page.tsx',content:wiredPage.page});
+  // A long screen's blocks, each in its own file next to page.tsx.
+  for(const file of wiredPage.files)wired.push(file);
   if(state.file)wired.push(state.file);
   if(actions)wired.push({path:actions.path,content:actions.content});
   if(keepLogic)wired.push({path:'page.logic.ts',content:logic.logic});
@@ -230,7 +258,17 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   // What floats on the page (a popup, a dock) keeps its own place, in its own class.
   const placed=absoluteRules(layoutTree(components),classes);
   const sheet=[layoutCss(folder),placed.join('\n'),looks].filter(text=>text.trim()).join('\n');
-  wired.push({path:'page.css',content:sheet});
+  // A long stylesheet is split by rule: page.css imports the rest, so no file is a wall.
+  const sheetLines=sheet.split('\n');
+  if(sheetLines.length>MAX_CSS){
+   const chunks:string[][]=[];
+   for(let index=0;index<sheetLines.length;index+=MAX_CSS)
+    chunks.push(sheetLines.slice(index,index+MAX_CSS));
+   const rest=chunks.slice(1).map((_chunk,index)=>'page-look-'+(index+2)+'.css');
+   wired.push({path:'page.css',content:[...rest.map(file=>'@import "./'+file+'";'),
+    ...chunks[0]!].join('\n')});
+   rest.forEach((file,index)=>wired.push({path:file,content:chunks[index+1]!.join('\n')}));
+  }else wired.push({path:'page.css',content:sheet});
   return {files:wired,issues:[...(logic.issues??[]),...hooks.issues],navigates:false,
    serverEntries:logic.serverActions};
  };
@@ -309,6 +347,8 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
  const theme=wiring.themeCss(input.tenantBrand??{});
  files.unshift(...components);
  files.push({path:'models.ts',content:models.source});
+ // The Objects' types, in their own files when there are many of them.
+ for(const file of models.files)files.push(file);
  if(helperNames.size)files.push({path:'lib/formulas.ts',
   content:formulasLibrarySource(helperNames)});
  files.push({path:'server/runtime.ts',content:wiring.sharedServerSource()});

@@ -23,6 +23,8 @@ export const DATA_SOURCE=`${HEADER}
  * The records the screens read and save, from the app's own server API.
  * A page never builds a request itself: it calls one of these functions.
  */
+import { useEffect, useMemo, useState } from 'react';
+
 export type Row = Record<string, unknown>;
 export type Where = Record<string, unknown>;
 
@@ -296,6 +298,30 @@ export function onRows(listener: (rows: Rows) => void): () => void {
 function setRows(next: Rows): void {
   held = next;
   for (const listener of rowsListeners) listener(held);
+}
+
+/**
+ * The rows of one Object, as the page draws them: the first page of its list, then the next one
+ * as the page is scrolled, and every save that touches it. The where keeps only the rows whose
+ * fields equal its values, so one page can read two sets of the same Object.
+ */
+export function useRows<T extends Row>(object: string, where?: Where): T[] {
+  const [rows, setRows] = useState<Row[]>(() => rowsNow()[object] ?? []);
+  useEffect(() => onRows(next => setRows(next[object] ?? [])), [object]);
+  const key = where ? JSON.stringify(where) : '';
+  return useMemo(() => {
+    const filter = key ? (JSON.parse(key) as Where) : null;
+    const found = filter
+      ? rows.filter(row => Object.entries(filter).every(([field, value]) => row[field] === value))
+      : rows;
+    return found as T[];
+  }, [rows, key]);
+}
+
+/** The session this page belongs to: its Id, who is signed in and what they may do. */
+export function useSession(): Session & { sessionId: string } {
+  const sessionId = pageSessionId('');
+  return useMemo(() => ({ ...sessionOf(), sessionId }), [sessionId]);
 }
 
 /** Rows just read: the Objects named in "only" are replaced, every other is added to. */

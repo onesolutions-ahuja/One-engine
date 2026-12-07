@@ -250,10 +250,12 @@ test('one typed state per component value, one handler per event, short formulas
   names:new Map([['qty','QtyBox'],['search','SearchBox'],['hint','HintText'],['pay','PayButton']]),
   models:new Map([['CartLine',{typeName:'CartLine',fields:{Quantity:'number'}}]])});
  // Typed state per page value, from the model: `QtyBox.Value` and the page's own input.
- assert.match(logic.logic,/const \[qtyBoxValue, setQtyBoxValueState\] = useState<string>\(''\);/);
- assert.match(logic.logic,/const setQtyBoxValue = useCallback\(\(value: unknown\): void =>/);
- assert.match(logic.logic,/inputSearch: string;/);
- assert.match(logic.logic,/export function useShopState\(\): ShopState/);
+ const stateText=logic.state!.content;
+ assert.match(stateText,/const \[qtyBoxValue, setQtyBoxValue\] = useState<string>\(''\);/);
+ assert.match(stateText,/setQtyBoxValue: \(value: string\) => void;/);
+ assert.match(stateText,/inputSearch: string;/);
+ assert.match(stateText,/export function useShopValues\(\): ShopState/);
+ assert.match(stateText,/export type ShopValues = \{/);
  // ONE handler per event, named from the component (C's names map), not one per property.
  assert.match(logic.logic,
   /export async function handlePayButtonClick\(context: Ctx, go: Go, event\?: PageEvent\): Promise<void>/);
@@ -262,12 +264,13 @@ test('one typed state per component value, one handler per event, short formulas
  // The page's values are read by their own names, in their own types: no generic lookup
  // through the data module, and no compatibility hook.
  assert.match(logic.logic,/export type Ctx = \{/);
- assert.match(logic.logic,/"QtyBox\.Value": string;/);
+ assert.match(stateText,/"QtyBox\.Value": string;/);
  assert.doesNotMatch(logic.logic,/value\(/);
  assert.doesNotMatch(logic.logic,/usePageState/);
  // The short formula is plain JavaScript over the typed state, not a compare() call.
  assert.doesNotMatch(logic.logic,/compare\(/);
  const pay=logic.bindings.get('pay')!;
+ // The wire renames these to the page's typed state (checked in standaloneWiring).
  assert.equal(pay.props.visibleFormula,'(ctx.page.values["QtyBox.Value"] === "")');
  assert.equal(pay.handlers.onClick,'() => void handlePayButtonClick(ctx, go)');
  // A field shows its own typed value.

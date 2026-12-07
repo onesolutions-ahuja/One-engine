@@ -42,6 +42,7 @@ import {compileActionFormula,compileDisplayFormula,compileDisplayFormulaWithTota
 import {hasHelper,helperSource} from './helpers.js';
 import {browserOnlyStep,pageServerEntries,sharedServerSource as serverRuntimeSource}
  from './serverActions.js';
+import {emitState} from './emit/state.js';
 import type {ComponentBindings,ModelIndex,PageLogicInput,PageLogicOutput}
  from './contract.js';const q=(value:unknown)=>JSON.stringify(value);
 
@@ -261,7 +262,10 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   const object=String(propsOf(found).objectApiName??'');
   return object&&input.models?input.models.get(object)?.fields?.[property]:undefined;
  }
+ /** Every page value a binding or a formula names, so its state covers them all. */
+ const pageValueRefs=new Set<string>();
  const stateOf=(reference:string):State|undefined=>{
+  pageValueRefs.add(reference);
   const dot=reference.indexOf('.');
   if(dot<=0)return undefined;
   const component=reference.slice(0,dot),property=reference.slice(dot+1);
@@ -529,51 +533,7 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   "/** The page's plain state: the values it shows, and the only way to set them. */",
   'export type PageState = {values: PageValues;',
   '  set: (component: string, property: string, value: unknown) => void};','',
-  ...(hasValues?[
-   '/** The values this page keeps: one typed React state per page value. */',
-   'export type '+pageName+'State = {',
-   ...stateList.map(state=>'  '+state.variable+': '+state.type+';'),
-   ...stateList.map(state=>'  '+state.setter+': (value: unknown) => void;'),
-   '  /** The state its components and formulas read. */',
-   '  page: PageState;',
-   '};','',
-   'export function use'+pageName+'State(): '+pageName+'State {',
-   "  // A page opened for a row (SCREEN(page, popup, id)) starts with that record's Id.",
-   '  const [recordId] = useState<string>(() => pageRecordId());',
-   ...stateList.flatMap(state=>[
-    '  const ['+state.variable+', '+state.setter+'State] = useState<'
-     +state.type+'>('+fallback(state.type)+');',
-    '  /** Whatever sets it (a formula, an action), the state keeps its type. */',
-    '  const '+state.setter+' = useCallback((value: unknown): void => '+state.setter+'State('
-     +coercion(state.type)+'), []);']),
-   '  // The values a formula reads, built from the states above (its own names, its own types).',
-   '  const values: PageValues = useMemo(() => ({',
-   '    recordId,',
-   ...stateList.map(state=>'    '+q(state.component+'.'+state.property)+': '+state.variable+','),
-   '  }), [recordId, '+stateList.map(state=>state.variable).join(', ')+']);',
-   '  // A formula or an action writes a value through its own typed setter.',
-   '  const page: PageState = useMemo(() => ({',
-   '    values,',
-   '    set: (component, property, value) => {',
-   '      switch (component + "." + property) {',
-   ...stateList.map(state=>'        case '+q(state.component+'.'+state.property)+': '
-    +state.setter+'(value); return;'),
-   '        default: return;',
-   '      }',
-   '    },',
-   '  }), [values, '+stateList.map(state=>state.setter).join(', ')+']);',
-   '  return { '+stateList.map(state=>state.variable+', '+state.setter+', ').join('')+'page };',
-   '}'
-  ]:[
-   '/** This page keeps no values of its own: the record it shows is its only state. */',
-   'export function use'+pageName+'State() {',
-   '  const [recordId] = useState<string>(() => pageRecordId());',
-   '  const values: PageValues = useMemo(() => ({ recordId }), [recordId]);',
-   '  const page: PageState = useMemo(() => ({ values, set: () => undefined }), [values]);',
-   '  return { page };',
-   '}'
-  ])
- ].join('\n');
+  ].join('\n');
 
  /** One exported function per component event: the screen calls it with its context and router. */
  const handlerText=handlers.map(handler=>{
@@ -785,7 +745,11 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loade
   .map(handler=>({key:handler.key,name:handler.name,lines:handler.serverLines??[],
    helpers:handler.serverHelpers??new Set<string>(),data:true})));
 
- return {logic,bindings,serverActions,issues};
+ const state=emitState({...input,refs:[...pageValueRefs]});
+ return {logic,bindings,serverActions,issues,
+  ...(state.file?{state:state.file,
+   stateValues:state.values.map(value=>({variable:value.variable,component:value.component,
+    property:value.property}))}:{})};
 }
 
 /**

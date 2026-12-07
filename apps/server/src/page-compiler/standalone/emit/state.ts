@@ -53,21 +53,21 @@ function initialOf(component:PageComponentLike,property:string,type:string):stri
  return typeof saved==='string'||typeof saved==='number'?q(String(saved)):'\'\'';
 }
 
-export function emitState(input:PageLogicInput):StateEmission{
+export function emitState(input:PageLogicInput&{refs?:ReadonlyArray<string>}):StateEmission{
  const page=String(input.page??'').replace(/[^A-Za-z0-9_.-]/g,'_')||'page';
  const pageName=pascal(page);
  const components=(Array.isArray(input.components)?input.components:[]).filter(Boolean);
  const taken=new Set(['state','values','set','page','session','row','event']);
  const values:StateValue[]=[];
- const add=(component:string,property:string,type:string,initial:string):void=>{
-  const base=camel(component)+pascal(property);
+ const add=(component:string,property:string,type:string,initial:string,given?:string):void=>{
+  const base=given??camel(component)+pascal(property);
   let variable=base,count=2;
   while(taken.has(variable)||!isIdentifier(variable))variable=base+String(count++);
   taken.add(variable);
   values.push({variable,setter:'set'+pascal(variable),type,component,property,initial});
  };
  // The page's own record: what `@recordId` reads.
- add('recordId','Id','string','\'\'');
+ add('recordId','Id','string','\'\'','recordId');
  for(const component of components){
   const props=propsOf(component);
   const base=String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
@@ -81,6 +81,28 @@ export function emitState(input:PageLogicInput):StateEmission{
   if(values.some(item=>item.component===reference&&item.property===value.property))continue;
   add(reference,value.property,type,initialOf(component,value.property,type));
  }
+ // Every value a binding or a formula names is a value the page keeps.
+ const byReference=new Map<string,PageComponentLike>();
+ for(const component of components){
+  const props=propsOf(component);
+  const reference=String(props.navigatorName??'').trim()||String(componentId(component)??'');
+  if(reference)byReference.set(reference,component);
+ }
+ for(const reference of input.refs??[]){
+  const dot=reference.indexOf('.');
+  if(dot<=0)continue;
+  const component=reference.slice(0,dot),property=reference.slice(dot+1);
+  if(!isIdentifier(component)||!isIdentifier(property))continue;
+  const known=values.find(value=>value.component===component&&value.property===property);
+  if(known)continue;
+  const found=byReference.get(component);
+  const object=found?String(propsOf(found).objectApiName??''):'';
+  const fromModel=object&&input.models?input.models.get(object)?.fields?.[property]:undefined;
+  const type=fromModel==='number'||fromModel==='boolean'?fromModel
+   :property==='Value'&&String(found?.type??'').includes('toggle')?'boolean'
+   :property==='Checked'||property==='Disabled'?'boolean':'string';
+  add(component,property,type,type==='boolean'?'false':type==='number'?'0':'\'\'');
+ }
  if(!values.length)return {file:null,values};
  const lines:string[]=['/**',
   ' * The values '+pageName+' keeps: what its components show, and what its actions read.',
@@ -92,16 +114,24 @@ export function emitState(input:PageLogicInput):StateEmission{
   'export type '+pageName+'Values = {'];
  for(const value of values)lines.push('  '+value.variable+': '+value.type+';');
  lines.push('};','',
+  '/** The same values, by the name a formula gives them ("QtyBox.Value"). */',
+  'export type '+pageName+'PageValues = {',
+  '  recordId: string;',
+  ...values.filter(value=>value.component!=='recordId')
+   .map(value=>'  '+q(value.component+'.'+value.property)+': '+value.type+';'),
+  '};','',
   '/** The page state: the values, the setter by name, and one pair per value. */',
   'export type '+pageName+'State = {'),
   lines.push('  /** Every value, by name. */','  values: '+pageName+'Values;',
   '  /** Sets one value by the component and property its formula names. */',
-  '  set: (component: string, property: string, value: unknown) => void;');
+  '  set: (component: string, property: string, value: unknown) => void;',
+  '  /** The values a formula reads, and the one way to set them. */',
+  '  page: { values: '+pageName+'PageValues; set: (component: string, property: string, value: unknown) => void };');
  for(const value of values){
   lines.push('  '+value.variable+': '+value.type+';',
    '  '+value.setter+': (value: '+value.type+') => void;');
  }
- lines.push('};','','export function use'+pageName+'State(): '+pageName+'State {');
+ lines.push('};','','export function use'+pageName+'Values(): '+pageName+'State {');
  for(const value of values)
   lines.push('  const ['+value.variable+', '+value.setter+'] = useState<'+value.type+'>('
    +value.initial+');');
@@ -118,8 +148,17 @@ export function emitState(input:PageLogicInput):StateEmission{
    '        '+value.setter+'('+cast+');','        break;');
  }
  lines.push('      default:','        break;','    }','  }, []);','',
+  '  const page = useMemo(',
+  '    () => ({',
+  '      values: { recordId, '
+   +values.filter(value=>value.component!=='recordId')
+    .map(value=>q(value.component+'.'+value.property)+': '+value.variable)
+    .join(', ')+' },');
+ lines.push('      set,','    }),','    [recordId, set, '
+  +values.filter(value=>value.component!=='recordId').map(value=>value.variable).join(', ')
+  +'],','  );','',
   '  return {',
-  '    values,','    set,');
+  '    values,','    set,','    page,');
  for(const value of values)lines.push('    '+value.variable+',','    '+value.setter+',');
  lines.push('  };','}','');
  return {file:{path:page+'.state.ts',content:lines.join('\n')},values};

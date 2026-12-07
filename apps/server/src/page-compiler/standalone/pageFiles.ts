@@ -88,6 +88,8 @@ export function renderWiredPage(input:{
  logic:string;
  /** The page's data hooks (one per component that draws records), called by the page. */
  hooks?:HookCall[];
+ /** The page's values hook: what its components show, as typed state. */
+ state?:{hook:string;path:string};
  dataPath?:string;
 }):string{
  const componentsPath=(input.dataPath??'../../data').replace(/data$/,'components');
@@ -170,16 +172,19 @@ export function renderWiredPage(input:{
   "import { useNavigate } from 'react-router-dom';",
   importedModule('{ '+fromLogic.join(', ')+', type Ctx, type Go }','./page.logic'),
   ...(input.hooks??[]).map(hook=>importedModule('{ '+hook.hook+' }','./hooks/'+hook.hook)),
+  ...(input.state?[importedModule('{ '+input.state.hook+' }',input.state.path)]:[]),
   ...[...imported.entries()].map(([component,path])=>importedModule(component,path)),
   importedFile('./page.css'),
   '',
   'export default function '+todayPage+'Page() {',
-  ...(destructure.length?['  const { '+destructure.join(', ')+' } = '+state.hook+'();']:
-   ['  const page = usePageState();']),
+  ...(input.state?['  const state = '+input.state.hook+'();']
+   :(destructure.length?['  const { '+destructure.join(', ')+' } = '+state.hook+'();']
+    :['  const page = usePageState();'])),
   '  const rows = usePageRows(loadedObjects);',
   '  const navigate = useNavigate();',
   "  const go: Go = (to) => { if (typeof to === 'number') navigate(to); else navigate(to); };",
-  '  const ctx: Ctx = usePageContext(page, rows, '+q(input.pageClass)+');',
+  '  const ctx: Ctx = usePageContext('+(input.state?'state.page':'page')
+   +', rows, '+q(input.pageClass)+');',
   ...(input.hooks??[]).map(hook=>'  const '+hook.variable+' = '+hook.hook+'();'),
   '  return (',
   '    <div className='+q('page-'+input.pageClass)+'>',

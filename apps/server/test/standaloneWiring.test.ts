@@ -50,12 +50,12 @@ test('components are written once and imported by the page that uses them', () =
 
 test('the page logic is its own file, and the page is the shell around the layout', () => {
  const app=appWith();
- assert.match(fileOf(app.files,'pages/billing/page.logic.ts'),/export function useBillingState/);
+ assert.match(fileOf(app.files,'pages/billing/billing.state.ts'),/export function useBillingValues/);
  const page=fileOf(app.files,'pages/billing/page.tsx');
- // The rows and the state come from the logic; the frame is the layout, with no scaling.
- assert.match(page,/useBillingState\(\)/);
+ // The values are the page's own typed state; the rows come from the data read.
+ assert.match(page,/useBillingValues\(\)/);
  assert.match(page,/usePageRows\(loadedObjects\)/);
- assert.match(page,/usePageContext\(page, rows, "billing"\)/);
+ assert.match(page,/usePageContext\(state.page, rows, "billing"\)/);
  assert.match(page,/className="layout-column"/);
  assert.doesNotMatch(page,/usePageFit/);
  assert.doesNotMatch(page,/position: absolute/);

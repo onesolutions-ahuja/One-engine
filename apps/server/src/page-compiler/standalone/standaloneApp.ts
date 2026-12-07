@@ -31,6 +31,11 @@ import {pageLogicSource,sharedServerSource} from './pageLogic.js';
 import {emitHooks} from './emit/hooks.js';
 import {emitState} from './emit/state.js';
 
+/** `smart_till_till` -> `SmartTillTill`: the page part of its hook names. */
+const pascalName=(name:string):string=>String(name??'')
+ .replace(/[^A-Za-z0-9]+(.)?/g,(_match,next:string|undefined)=>next?next.toUpperCase():'')
+ .replace(/^([a-z])/,(letter)=>letter.toUpperCase());
+
 export type StandalonePageInput={
  apiName:string;
  variant:string;
@@ -152,15 +157,27 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    if(existing)Object.assign(existing.props,extra.props);
    else logic.bindings.set(id,extra);
   }
-  // The new path: the values the page keeps, as typed state (wired in a later step).
-  const state=emitState({page:apiName,components,pageCode:page.pageCode,names,
-   models:models.index,objects:input.objects,dataPath});
+  // The new path: the values the page keeps, as typed state.
+  const state={file:logic.state?{path:logic.state.path,content:logic.state.content}:null,
+   values:logic.stateValues??[]};
+  // Every page value a binding names is the typed state of the page, never a bag entry.
+  for(const item of state.values){
+   const key='ctx.page.values['+JSON.stringify(item.component+'.'+item.property)+']';
+   for(const [id,binding] of logic.bindings)
+    for(const [name,expr] of Object.entries(binding.props))
+     logic.bindings.get(id)!.props[name]=String(expr).split(key).join('state.'+item.variable);
+  }
+  const fileName=String(state.file?.path??'').replace(/\.ts$/,'');
+  const baseName=(fileName.split('/').pop()??'').split('.')[0]??'';
+  const stateHook=fileName?{hook:'use'+pascalName(baseName)+'Values',
+   path:'./'+fileName}:undefined;
   const wired:Array<{path:string;content:string}>=[]; 
   wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
-   components,wiring,bindings:logic.bindings,logic:logic.logic,hooks:hooks.calls,dataPath})});
+   components,wiring,bindings:logic.bindings,logic:logic.logic,hooks:hooks.calls,
+   state:stateHook,dataPath})});
+  if(state.file)wired.push(state.file);
   wired.push({path:'page.logic.ts',content:logic.logic});
   for(const file of hooks.files)wired.push(file);
-  if(state.file)wired.push(state.file);
   const looks=wiring.pageLookCss(components,classes);
   // What floats on the page (a popup, a dock) keeps its own place, in its own class.
   const placed=absoluteRules(layoutTree(components),classes);

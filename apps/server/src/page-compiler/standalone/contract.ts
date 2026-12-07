@@ -85,6 +85,10 @@ export type PageLogicOutput = {
   bindings: Map<string, ComponentBindings>;
   /** The page's server steps: `<page>.server.ts` entries, no runtime copied in. */
   serverActions: Array<{key: string; code: string}>;
+  /** `pages/<page>/<page>.state.ts`: the values the page keeps, as typed state. */
+  state?: {path: string; content: string};
+  /** The variable each page value is kept in, by the component and property it names. */
+  stateValues?: Array<{variable: string; component: string; property: string}>;
   /** Anything the half could not write: reported, never dropped silently. */
   issues?: string[];
 };

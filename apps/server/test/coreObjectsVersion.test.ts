@@ -7,5 +7,5 @@ import {CORE_OBJECTS_BOOTSTRAP_VERSION,coreObjectsChecksum} from '../src/app-see
 // and put the new version and checksum here, in the same PR.
 test('Core metadata change comes with a new bootstrap version',()=>{
  assert.deepEqual({version:CORE_OBJECTS_BOOTSTRAP_VERSION,checksum:coreObjectsChecksum()},
-  {version:'core-objects-unified-v32',checksum:'370e0ff2d9f615958672c837943f3cfafc0e1b3d8478786bd96fbfcdcdf24bd7'});
+  {version:'core-objects-unified-v33',checksum:'2030e52dd19436ef3940be78eedd357cff21e6d16659d6b480a96d056e0efdad'});
 });

@@ -486,7 +486,8 @@ export function emitHooks(input:HooksInput):HookEmission{
     const place=(key:string,as:'number'|'text'):string=>{
      const expr=cellOf(input,component,object,key,'');
      if(expr==='undefined')return '';
-     return as==='number'?'Number('+expr+')':'String('+expr+' ?? \'\')';
+     // A field read may be empty; a formula's own result is already words.
+     return as==='number'?'Number('+expr+')':/^row\.[A-Za-z0-9_]+$/.test(expr)?'String('+expr+' ?? \'\')':'String('+expr+')';
     };
     const tile=[['x','xField','number'],['y','yField','number'],['width','widthField','number'],
      ['height','heightField','number'],['rotation','rotationField','number'],['shape','shapeField','text'],

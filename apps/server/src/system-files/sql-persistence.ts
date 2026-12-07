@@ -37,6 +37,27 @@ export function resolveSqlPoolSize(env:NodeJS.ProcessEnv):number {
   if(!Number.isSafeInteger(value)||value>50)throw new Error('Invalid SQL connection pool size');
   return value;
 }
+/**
+ * Database-side time limits so one stuck request can never stall the whole platform.
+ * On 7 Dec 2026 a page action held its transaction (and its page-action lock) open and
+ * never finished; every later tap queued on the lock and /api/health timed out
+ * ("SQL service unavailable") until the connection was killed by hand.
+ * - idle_in_transaction_session_timeout: Postgres ends a transaction left open with no work.
+ * - lock_timeout: a statement waiting on a lock gives up instead of waiting forever.
+ * Tune with METADRIVE_DB_IDLE_TX_TIMEOUT_MS / METADRIVE_DB_LOCK_TIMEOUT_MS (0 turns one off).
+ */
+export function resolveSqlSessionTimeouts(env:NodeJS.ProcessEnv):{idle_in_transaction_session_timeout:number;lock_timeout:number}{
+  const read=(name:string,fallback:number)=>{
+    const raw=env[name]?.trim();
+    if(!raw)return fallback;
+    if(!/^[0-9]+$/.test(raw)||Number(raw)>3600000)throw new Error('Invalid '+name);
+    return Number(raw);
+  };
+  return {
+    idle_in_transaction_session_timeout:read('METADRIVE_DB_IDLE_TX_TIMEOUT_MS',60000),
+    lock_timeout:read('METADRIVE_DB_LOCK_TIMEOUT_MS',30000),
+  };
+}
 export class SqlPersistence {
   readonly pool: Pool;
   private readonly activeTransaction = new AsyncLocalStorage<PoolClient>();
@@ -46,7 +67,11 @@ export class SqlPersistence {
     // Aiven's dedicated SQL database is selected by environment configuration.
     // Retain TLS and credential options from the original DATABASE_URL.
     const config=resolveSqlConnection(databaseUrl,process.env);
-    this.pool = new Pool({ ...config, max: resolveSqlPoolSize(process.env), connectionTimeoutMillis: 10000 });
+    this.pool = new Pool({ ...config, ...resolveSqlSessionTimeouts(process.env),
+      max: resolveSqlPoolSize(process.env), connectionTimeoutMillis: 10000 });
+    // A connection the database ends (timeout above, Postgres restart) must not crash the API
+    // (that was the 502s): log it; the pool drops that connection and opens a new one.
+    this.pool.on('error',error=>console.error('SQL pool connection lost',error.message));
   }
   query<T extends QueryResultRow = QueryResultRow>(sql: string, params: readonly unknown[] = []) {
     noteStatement(sql);
@@ -90,6 +115,10 @@ export class SqlPersistence {
     // A transaction may change permissions: decisions are checked afresh.
     clearRequestRbacMemo();
     const client=await timeSqlTrip(this.pool.connect());
+    // While checked out, a connection the database ends must fail this request, not crash the API.
+    let lost:Error|undefined;
+    const onLost=(error:Error)=>{lost=error;console.error('SQL transaction connection lost',error.message);};
+    client.on('error',onLost);
     // Every statement on this connection is one round trip to the database.
     const query=client.query.bind(client) as (...args:unknown[])=>unknown;
     (client as unknown as {query:(...args:unknown[])=>unknown}).query=(...args:unknown[])=>{
@@ -116,7 +145,9 @@ export class SqlPersistence {
       throw error;
     }finally{
       (client as unknown as {query:unknown}).query=query;
-      client.release();
+      client.removeListener('error',onLost);
+      // A lost connection is destroyed, never handed to the next request.
+      client.release(lost);
     }
   }
   /**

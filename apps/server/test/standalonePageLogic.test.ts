@@ -254,7 +254,7 @@ test('one typed state per component value, one handler per event, short formulas
  assert.match(stateText,/const \[qtyBoxValue, setQtyBoxValue\] = useState<string>\(''\);/);
  assert.match(stateText,/setQtyBoxValue: \(value: string\) => void;/);
  assert.match(stateText,/inputSearch: string;/);
- assert.match(stateText,/export function useShopValues\(\): ShopState/);
+ assert.match(stateText,/export function useShopState\(\): ShopState/);
  assert.match(stateText,/export type ShopValues = \{/);
  // ONE handler per event, named from the component (C's names map), not one per property.
  assert.match(logic.logic,

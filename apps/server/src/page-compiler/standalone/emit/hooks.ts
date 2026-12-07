@@ -28,6 +28,8 @@ export type HookCall={hook:string;variable:string;componentIds:string[];
  props:Record<string,string>};
 export type HookEmission={files:Array<{path:string;content:string}>;calls:HookCall[];
  bindings:Map<string,ComponentBindings>;issues:string[];
+ /** The formula helpers the hooks import from lib/formulas. */
+ helpers:Set<string>;
  /** The page values (`"ProductSearch.Value"`) these formulas read. */
  refs:Set<string>};
 
@@ -176,6 +178,7 @@ export function emitHooks(input:HooksInput):HookEmission{
  const files:HookEmission['files']=[],calls:HookCall[]=[],issues:string[]=[];
  const bindings=new Map<string,ComponentBindings>();
  const refs=new Set<string>();
+ const helpers=new Set<string>();
  // A hook sits one folder deeper than its page: `../../data` is `../../../data` from here.
  const dataFromHooks=input.dataPath.startsWith('.')?'../'+input.dataPath:input.dataPath;
  const modelsFromHooks=dataFromHooks.replace(/data$/,'models');
@@ -356,7 +359,7 @@ export function emitHooks(input:HooksInput):HookEmission{
    ...(modelNames.length?['import type { '+modelNames.join(', ')+' } from '
     +q(modelsFromHooks)+';']:[]),
    ...(currentHelpers.size?['import { '+[...currentHelpers].sort().join(', ')
-    +" } from '../../../lib/formulas';"]:[]),'',
+    +' } from '+q(dataFromHooks.replace(/data$/,'lib/formulas'))+';']:[]),'',
    ...(currentUsesState&&input.statePath
     ?['import type { '+input.stateType+' } from '+q(input.statePath)+';']:[]),
    'export function '+hook+'('+(currentUsesState&&input.stateType
@@ -382,13 +385,14 @@ export function emitHooks(input:HooksInput):HookEmission{
   for(const key of keys)props[key]=unique+'.'+key;
   files.push({path:'hooks/'+hook+'.ts',content});
   for(const reference of currentRefs)refs.add(reference);
+  for(const helper of currentHelpers)helpers.add(helper);
   calls.push({hook,variable:unique,componentIds:[id],props,
    ...(currentUsesState&&input.stateType?{usesState:true}:{})});
   const binding=bindings.get(id)??{props:{},handlers:{}};
   Object.assign(binding.props,props);
   bindings.set(id,binding);
  }
- return {files,calls,bindings,issues,refs};
+ return {files,calls,bindings,issues,refs,helpers};
 }
 
 /** A required string of the item shape: the row's value, or nothing. */

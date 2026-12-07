@@ -38,7 +38,7 @@ const declaredPage=/export const pageApi = "([A-Za-z0-9_.-]{1,120})"/;
 const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):Promise<ServerModules>=>{
  const modules:ServerModules={};
  for(const file of files){
-  if(!/^pages\/[^/]+\/page\.server\.ts$/.test(file.path))continue;
+  if(!/^(pages|popups|prints)\/[^/]+\/[^/]+\.server\.ts$/.test(file.path))continue;
   const declared=declaredPage.exec(file.content);
   if(!declared)continue;
   // Stored as plain JavaScript (the types stripped): the endpoint loads it as it is.
@@ -53,29 +53,35 @@ const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):P
 };
 /** The page.server.ts files of a build's folder (a developer's edits are read back). */
 async function folderServerModules(folder:string):Promise<ServerModules|undefined>{
- const pages=join(folder,'pages');
- const exists=await stat(pages).then(()=>true,()=>false);
- if(!exists)return undefined;
  const modules:ServerModules={};
- for(const entry of await readdir(pages,{withFileTypes:true})){
-  if(!entry.isDirectory())continue;
-  const content=await readFile(join(pages,entry.name,'page.server.ts'),'utf8').catch(()=>'');
-  const declared=declaredPage.exec(content);
-  if(!declared)continue;
-  // Checked on save, as the page's own code is: no imports, and nothing of the browser.
-  const issue=serverModuleIssue(content);
-  if(issue){
-   // Only this page keeps the actions it had: the app's other pages still run theirs.
-   console.error('page.server.ts of '+entry.name+' not used: '+issue);
-   continue;
-  }
-  try{
-   modules[declared[1]!]=await serverModuleJs(content);
-  }catch(error){
-   console.error('page.server.ts of '+entry.name+' not used: '+failureDetail(error));
+ let found=false;
+ for(const root of ['pages','popups','prints']){
+  const pages=join(folder,root);
+  const exists=await stat(pages).then(()=>true,()=>false);
+  if(!exists)continue;
+  found=true;
+  for(const entry of await readdir(pages,{withFileTypes:true})){
+   if(!entry.isDirectory())continue;
+   const names=await readdir(join(pages,entry.name)).catch(()=>[] as string[]);
+   const file=names.find(name=>name.endsWith('.server.ts'));
+   const content=file?await readFile(join(pages,entry.name,file),'utf8').catch(()=>''):'';
+   const declared=declaredPage.exec(content);
+   if(!declared)continue;
+   // Checked on save, as the page's own code is: no imports, and nothing of the browser.
+   const issue=serverModuleIssue(content);
+   if(issue){
+    // Only this page keeps the actions it had: the app's other pages still run theirs.
+    console.error(file+' of '+entry.name+' not used: '+issue);
+    continue;
+   }
+   try{
+    modules[declared[1]!]=await serverModuleJs(content);
+   }catch(error){
+    console.error(file+' of '+entry.name+' not used: '+failureDetail(error));
+   }
   }
  }
- return modules;
+ return found?modules:undefined;
 }
 
 /** The folder of one build. `<root>/<tenantId>/<APP>/standalone/v<N>`. */

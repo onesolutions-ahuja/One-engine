@@ -71,7 +71,7 @@ const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):str
  * draw a value per record. A page that names every action in actions.ts has no logic module.
  */
 const pageCodeOf=(files:ReadonlyArray<{path:string;content:string}>):string=>
- files.filter(file=>/^pages\/shop\/(page\.logic|shop\.actions)\.ts$/.test(file.path))
+ files.filter(file=>/^pages\/shop\/(page\.logic|useShopActions)\.ts$/.test(file.path))
   .map(file=>file.content).join('\n');
 
 /**
@@ -157,7 +157,7 @@ function fakeEngine(store:Record<string,Row[]>,db:unknown){
 test('VERIFYPIN is ONE server call of the action, not a browser step',()=>{
  const app=appOf('=ACTIONS(IF(VERIFYPIN(@ThisPage.Pin.Value), '
   +'UPDATERECORD(Cart, @event.recordId, Status, "Paid")))');
- const server=fileOf(app.files,'pages/shop/page.server.ts');
+ const server=fileOf(app.files,'pages/shop/shop.server.ts');
  assert.match(server,/await db\.verifyPin\(/);
  assert.match(server,/"payButton\.click": async \(db: ServerDb, input: ServerActionInput\)/);
  // The PIN is a page value: the action reads it back as the page keeps it.
@@ -175,7 +175,7 @@ test('VERIFYPIN is ONE server call of the action, not a browser step',()=>{
 test('the step runs on the SERVER: the sandbox asks the host, inside the action',async()=>{
  const app=appOf('=ACTIONS(IF(VERIFYPIN(@ThisPage.Pin.Value), '
   +'UPDATERECORD(Cart, @event.recordId, Status, "Paid")))');
- const code=await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts'));
+ const code=await serverModuleJs(fileOf(app.files,'pages/shop/shop.server.ts'));
  const calls:string[]=[];
  const api:Record<string,()=>unknown>={
   verifyPin:()=>{calls.push('verifyPin');return true;},
@@ -213,7 +213,7 @@ test('a wrong PIN saves NOTHING: the action commits with no change',async()=>{
  const modules={'shop':await serverModuleJs(fileOf(
   appOf('=ACTIONS(IF(VERIFYPIN(@ThisPage.Pin.Value), '
    +'UPDATERECORD(Cart, @event.recordId, Status, "Paid")))').files,
-  'pages/shop/page.server.ts'))};
+  'pages/shop/shop.server.ts'))};
  // What the browser sends for the page's "Pin.Value" (appFiles.ts serverValues).
  const tap=(pin:string)=>parseServerActionRequest({page:'shop',action:'payButton.click',
   input:{values:{Pin_DOT_Value:pin},recordId:CART,rowObject:'Cart'}});
@@ -267,7 +267,7 @@ test('every step that stays in the browser says why',()=>{
  // Such an action HAS a page.server.ts action, and the browser makes no second request for it.
  const app=appOf('=ACTIONS(CALLOUT("Demo.Create", "Amount", 5), '
   +'UPDATERECORD(Cart, @event.recordId, Status, "Paid"))');
- const server=fileOf(app.files,'pages/shop/page.server.ts');
+ const server=fileOf(app.files,'pages/shop/shop.server.ts');
  assert.match(server,/await db\.callout\(/);
  const logic=pageCodeOf(app.files);
  assert.doesNotMatch(logic,/callout\(/);
@@ -335,7 +335,7 @@ function pooledStepDb(hash:string,size:number){
 
 /** The page.server.js module of the formula, as the server build makes it. */
 async function moduleOf(formula:string,page='shop'):Promise<string>{
- return await serverModuleJs(fileOf(appOf(formula).files,'pages/'+page+'/page.server.ts'));
+ return await serverModuleJs(fileOf(appOf(formula).files,'pages/'+page.replace(/_/g,'-')+'/'+page.replace(/_/g,'-')+'.server.ts'));
 }
 
 const tapOn=(page:string,values:Record<string,unknown>={},recordId=CART)=>
@@ -397,7 +397,7 @@ test('EMAIL is sent AFTER the commit, and a rolled back action sends nothing',as
  const actor={tenant_id:TENANT,user_id:ME};
  const app=appOf('=ACTIONS(UPDATERECORD(Cart, @event.recordId, Status, "Paid"), '
   +'EMAIL("Mail", "to@shop.test", "Subject", "Body"))');
- const server=fileOf(app.files,'pages/shop/page.server.ts');
+ const server=fileOf(app.files,'pages/shop/shop.server.ts');
  // The message is a call of the ACTION (collected), not a request of the browser.
  assert.match(server,/await db\.sendEmail\(/);
  assert.doesNotMatch(pageCodeOf(app.files),/sendEmail\(/);
@@ -494,7 +494,7 @@ test('GUESTLINK runs INSIDE the action: x.Url is the real link',async()=>{
  const actor={tenant_id:TENANT,user_id:ME};
  const app=appOf('=ACTIONS(GUESTLINK("shop", @event.recordId, AS(g)), '
   +'UPDATERECORD(Cart, @event.recordId, GuestLink, g.Url))');
- const server=fileOf(app.files,'pages/shop/page.server.ts');
+ const server=fileOf(app.files,'pages/shop/shop.server.ts');
  assert.match(server,/await db\.guestLink\(/);
  assert.match(server,/field\(g, "Url"\)/);
  const modules={'shop':await serverModuleJs(server)};

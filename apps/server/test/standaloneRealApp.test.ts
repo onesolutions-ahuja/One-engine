@@ -72,7 +72,7 @@ function app():ReturnType<typeof generateStandaloneApp>{
 function files():Files{
  return new Map(app().files.map(file=>[file.path,file.content]));
 }
-const BILLING='pages/smart_till_billing_mp/';
+const BILLING='pages/smart-till-billing-mp/';
 /** Every page file of one page: its folder, at any depth. */
 function pageFiles(folder:string):Array<[string,string]>{
  return [...files()].filter(([path])=>path.startsWith(folder));
@@ -196,10 +196,10 @@ test('every file is at most 500 lines',()=>{
 
 test('the page is split into one hook per data component and its actions',()=>{
  const paths=[...files().keys()].filter(path=>path.startsWith(BILLING));
- assert.ok(paths.some(path=>/\/hooks\/use[A-Z][A-Za-z0-9]*\.ts$/.test(path)),
+ assert.ok(paths.some(path=>/\/use[A-Z][A-Za-z0-9]*\.ts$/.test(path)),
   'one hook per data component');
- assert.ok(paths.some(path=>path.endsWith('.actions.ts')),'the page has its actions');
- assert.ok(paths.some(path=>path.endsWith('.state.ts')),'the page has its state');
+ assert.ok(paths.some(path=>/Actions\.ts$/.test(path)),'the page has its actions');
+ assert.ok(paths.some(path=>/State\.ts$/.test(path)),'the page has its state');
 });
 
 test('server/runtime.ts declares the server types once',()=>{

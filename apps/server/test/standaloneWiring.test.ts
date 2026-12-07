@@ -42,7 +42,7 @@ test('components are written once and imported by the page that uses them', () =
  // One file per component type the page uses (not per component, not per page).
  assert.equal(app.files.filter(file=>file.path==='components/Button.tsx').length,1);
  assert.equal(app.files.filter(file=>file.path==='components/Table.tsx').length,1);
- const page=fileOf(app.files,'pages/billing/page.tsx');
+ const page=fileOf(app.files,'pages/billing/BillingPage.tsx');
  assert.match(page,/import Button from "\.\.\/\.\.\/components\/Button";/);
  assert.match(page,/import Table from "\.\.\/\.\.\/components\/Table";/);
  assert.match(page,/<Button className="pay-button" label="Pay" onClick=\{\(\) => void actions\.payButtonClick\(\)\} \/>/);
@@ -50,10 +50,10 @@ test('components are written once and imported by the page that uses them', () =
 
 test('the page logic is its own file, and the page is the shell around the layout', () => {
  const app=appWith();
- assert.match(fileOf(app.files,'pages/billing/billing.state.ts'),/export function useBillingValues/);
- const page=fileOf(app.files,'pages/billing/page.tsx');
+ assert.match(fileOf(app.files,'pages/billing/useBillingState.ts'),/export function useBillingState/);
+ const page=fileOf(app.files,'pages/billing/BillingPage.tsx');
  // The values are the page's own typed state; the rows come from the data read.
- assert.match(page,/useBillingValues\(\)/);
+ assert.match(page,/useBillingState\(\)/);
  // A page whose every binding is state, hook or action has no context at all.
  assert.doesNotMatch(page,/\bctx\b/);
  assert.doesNotMatch(page,/page\.logic/);
@@ -67,7 +67,7 @@ test('the page logic is its own file, and the page is the shell around the layou
 
 test('the page data actions become its page.server.ts', () => {
  const app=appWith();
- const server=fileOf(app.files,'pages/billing/page.server.ts');
+ const server=fileOf(app.files,'pages/billing/billing.server.ts');
  assert.match(server,/"payButton\.click"/);
  assert.doesNotMatch(server,/^\s*import /m);
 });

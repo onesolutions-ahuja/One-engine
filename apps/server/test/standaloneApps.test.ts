@@ -167,7 +167,7 @@ for(const name of APPS){
   assert.ok(converted.files.some(file=>file.path.startsWith('components/')),
    'one component file per type used');
   // The saved looks are the page's own CSS, per instance (the fixture sets a colour).
-  const css=converted.files.filter(file=>file.path.endsWith('page.css'))
+  const css=converted.files.filter(file=>file.path.endsWith('.css'))
    .map(file=>file.content).join('\n');
   assert.match(css,/background:/,'the saved look is a rule in page.css');
   // Each fixture names its own button, so the rule is the class that button's instance got.
@@ -208,9 +208,9 @@ test('every fixture action touches what the builder\'s action touches',async () 
   const app=fixture(name);
   const converted=generateStandaloneApp({appApi:app.appApi,title:app.title,
    objects:app.objects,pages:app.pages as never});
-  const server=converted.files.filter(file=>file.path.endsWith('page.server.ts'))
+  const server=converted.files.filter(file=>file.path.endsWith('.server.ts'))
    .map(file=>file.content).join('\n');
-  const events=converted.files.filter(file=>file.path.endsWith('.actions.ts'))
+  const events=converted.files.filter(file=>/Actions\.ts$/.test(file.path))
    .flatMap(file=>[...file.content.matchAll(/runAction\([\s\S]*?"[^"]+",\s*"([^"]+)",\s*"[^"]+",/g)])
    .map(match=>match[1]!);
   let index=0;
@@ -279,7 +279,7 @@ async function bundles(name:string,files:ReadonlyArray<{path:string;content:stri
     assert.fail(name+' does not bundle: '+(error.errors??[]).slice(0,5)
      .map(item=>(item.location?.file??'')+' '+item.text).join(' | '));
    });
-  for(const file of files.filter(file=>file.path.endsWith('page.tsx')))
+  for(const file of files.filter(file=>/Page\.tsx$/.test(file.path)))
    assert.doesNotMatch(file.content,/\(row, ctx\)/,name+' '+file.path+': no row outside a list');
  }finally{rmSync(dir,{recursive:true,force:true});}
 }

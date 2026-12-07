@@ -131,7 +131,7 @@ export function emitState(input:PageLogicInput&{refs?:ReadonlyArray<string>}):St
   lines.push('  '+value.variable+': '+value.type+';',
    '  '+value.setter+': (value: '+value.type+') => void;');
  }
- lines.push('};','','export function use'+pageName+'Values(): '+pageName+'State {');
+ lines.push('};','','export function use'+pageName+'State(): '+pageName+'State {');
  for(const value of values)
   lines.push('  const ['+value.variable+', '+value.setter+'] = useState<'+value.type+'>('
    +value.initial+');');
@@ -161,5 +161,5 @@ export function emitState(input:PageLogicInput&{refs?:ReadonlyArray<string>}):St
   '    values,','    set,','    page,');
  for(const value of values)lines.push('    '+value.variable+',','    '+value.setter+',');
  lines.push('  };','}','');
- return {file:{path:page+'.state.ts',content:lines.join('\n')},values};
+ return {file:{path:'use'+pageName+'State.ts',content:lines.join('\n')},values};
 }

@@ -1,5 +1,5 @@
 /**
- * A page's actions: one function per component event, in one file, over the page's state.
+ * An area's actions: one function per component event, in one file, over the page's state.
  *
  *   export function useTillActions(state: TillState) {
  *     const go = useGo();
@@ -35,6 +35,10 @@ export type ActionHandler={name:string;key:string;event:string;object:string;ser
 export type ActionsInput={
  /** The page's api name, as the server names it (`till`). */
  page:string;
+ /** The area these taps belong to (the page, a tab, a container): the hook is named by it. */
+ area:string;
+ /** The path from the actions file's folder to the app's root (`../../`). */
+ root:string;
  dataPath:string;
  /** The state hook's type, and where it is written. */
  stateType:string;
@@ -93,152 +97,13 @@ function helpersIn(text:string):string[]{
  return [...found].sort();
 }
 
-/**
- * Splitting one `<page>.actions.ts` into `actions/<Name>.ts`, with the page's own file as the
- * index that re-exports them.
- *
- * A page of 160 taps used to be one file of 1600 lines: impossible to review, and a merge
- * conflict on every tap. Each chunk is the same hook over the same state, holding the taps of
- * one part of the screen; the index calls them and merges what they return. Nothing else in
- * the app changes: the page still imports one hook from `<page>.actions`.
- */
-const LIMIT=500;
-const SPLIT_BUDGET=290;
-
-/** The taps of one property, as the file writes them: its comment and its lines. */
-type Entry={key:string;lines:string[]};
-
-/** The event a tap's name ends with: `PayButtonClick` -> `PayButton`. */
-const COMPONENT_OF=/(?:Click|Change|Selected|Selection|Submit|Tap|DoubleClick|LongPress|Toggle|Checked|Unchecked|Opened|Closed|Loaded|Input|Value|Press|Release|Focus|Blur|Scan|Search|Saved|Cancelled|Cancel|Deleted|Added|Removed|Moved|Next|Back|Done|Ok)$/;
-const chunkName=(key:string,used:Set<string>):string=>{
- const base=key.replace(COMPONENT_OF,'')||key;
- const clean=base.replace(/[^A-Za-z0-9]+(.)?/g,(_m,next:string|undefined)=>next?next.toUpperCase():'')||'Actions';
- let name=clean.charAt(0).toUpperCase()+clean.slice(1),count=2;
- while(used.has(name))name=clean.charAt(0).toUpperCase()+clean.slice(1)+String(count++);
- used.add(name);
- return name;
-};
-
-/** One level deeper (the chunk sits in actions/): a relative import keeps its target. */
-const deeper=(line:string):string=>line.replace(/from (["'])([^"']+)\1/,(_match,quote:string,spec:string)=>{
- if(!spec.startsWith('.'))return _match;
- return 'from '+quote+'../'+(spec.startsWith('./')?spec.slice(2):spec)+quote;
-});
-
-/** The imports a chunk keeps: only the names it uses, and the state its hook takes. */
-function importsFor(lines:string[],body:string):string[]{
- const kept:string[]=[];
- for(const line of lines){
-  const names=[...line.matchAll(/(?:^|[{,\s])(?:type\s+)?([A-Za-z_$][\w$]*)\s*(?=[,}]|$)/g)]
-   .map(match=>match[1]!).filter(name=>name!=='from');
-  const source=/from\s+(["'])([^"']+)\1/.exec(line)?.[2]??'';
-  // The state type is what the hook's parameter is declared with.
-  if(/\.state$/.test(source)){kept.push(line);continue;}
-  if(!names.length)continue;
-  if(names.some(name=>new RegExp('(?<![\\w$.])'+name+'\\b').test(body)))kept.push(line);
- }
- return kept;
-}
-
-export type ActionsSplit={files:Array<{path:string;content:string}>;index:{path:string;content:string}};
-
-/**
- * One page's actions file -> its chunks and its index. Null when it is already short enough or
- * is not the file this splitter knows (nothing changes then).
- */
-export function splitActionsFile(file:{path:string;content:string},budget=SPLIT_BUDGET):ActionsSplit|null{
- const lines=file.content.split('\n');
- if(lines.length<=LIMIT)return null;
- const exportAt=lines.findIndex(line=>/^export function use([A-Za-z0-9_$]+)Actions\(state: ([A-Za-z0-9_$]+)\) \{$/.test(line));
- if(exportAt<0)return null;
- const opening=/^export function use([A-Za-z0-9_$]+)Actions\(state: ([A-Za-z0-9_$]+)\) \{$/
-  .exec(lines[exportAt]!)!;
- const hookName=opening[1]!,stateType=opening[2]!;
- const returnAt=lines.findIndex((line,index)=>index>exportAt&&line.trim()==='return {');
- if(returnAt<0)return null;
- const endAt=lines.findIndex((line,index)=>index>returnAt&&line==='  };');
- if(endAt<0)return null;
- // The file's own comment, and the imports the hooks need.
- const commentAt=lines.findIndex((line,index)=>index<exportAt&&line.startsWith('export '));
- // An import is a statement, not a line: the emitter and Prettier both spread a long one over
- // several lines, so the header is read as a whole statement at a time.
- const importLines:string[]=[],banner:string[]=[];
- const ends=/from\s+["'][^"']+["'];?$/;
- let statement:string[]|null=null;
- for(const line of lines.slice(0,commentAt<0?exportAt:commentAt).map(item=>item.trimEnd())){
-  if(statement){
-   statement.push(line);
-   if(ends.test(line)){importLines.push(statement.join('\n'));statement=null;}
-   continue;
-  }
-  if(/^import\s/.test(line)){
-   if(ends.test(line))importLines.push(line);
-   else statement=[line];
-   continue;
-  }
-  banner.push(line);
- }
- if(statement)banner.push(...statement);
- const prelude=lines.slice(exportAt+1,returnAt).filter(line=>line.trim());
- // One entry per tap: its own comment and its own body.
- const entries:Entry[]=[];
- for(const line of lines.slice(returnAt+1,endAt)){
-  if(/^    \/\*\* /.test(line))
-   entries.push({key:/^    \/\*\* ([A-Za-z_$][\w$]*): /.exec(line)?.[1]??'',lines:[line]});
-  else if(entries.length)entries.at(-1)!.lines.push(line);
- }
- const real=entries.filter(entry=>entry.key);
- if(!real.length)return null;
- const used=new Set<string>();
- // A prelude line keeps only what the chunk's taps use: an unused row read is a warning.
- const preludeFor=(body:string):string[]=>prelude.filter(line=>{
-  const declared=/^\s*const ([A-Za-z_$][\w$]*)/.exec(line)?.[1];
-  if(!declared)return true;
-  if(declared==='navigate')return /\bgo\b/.test(body);
-  return new RegExp('(?<![\\w$.])'+declared+'\\b').test(body);
- });
- const chunks:Array<{name:string;entries:Entry[]}> =[];
- let current:{name:string;entries:Entry[]}|null=null,size=0;
- for(const entry of real){
-  // A chunk is written formatted, and the app's Prettier settings spread long lines: a budget
-  // well under the limit is what keeps the file on disk under it.
-  if(!current||size+entry.lines.length>budget){
-   current={name:chunkName(entry.key,used),entries:[]};
-   chunks.push(current);
-   size=0;
-  }
-  current.entries.push(entry);
-  size+=entry.lines.length;
- }
- const hookFor=(name:string)=>'use'+hookName+name+'Actions';
- const files=chunks.map(chunk=>{
-  const body=chunk.entries.flatMap(entry=>entry.lines).join('\n');
-  const scope=preludeFor(body);
-  return {path:file.path.slice(0,file.path.lastIndexOf('/'))+'/actions/'+chunk.name+'.ts',
-   content:[...banner,
-    // actions/ is one folder deeper: the page's files are one level up.
-    ...importsFor(importLines,scope.join('\n')+'\n'+body).map(deeper),
-    'export function '+hookFor(chunk.name)+'(state: '+stateType+') {',
-    ...scope,'', '  return {', ...chunk.entries.flatMap(entry=>entry.lines),'  };','}',
-   ''].join('\n')};
- });
- const index={path:file.path,content:[...banner,
-  ...importsFor(importLines,chunks.map(chunk=>hookFor(chunk.name)+'(state)').join('\n')),
-  ...chunks.map(chunk=>'import { '+hookFor(chunk.name)+" } from './actions/"+chunk.name+"';"),
-  'export function use'+hookName+'Actions(state: '+stateType+') {','  return {',
-  ...chunks.map(chunk=>'    ...'+hookFor(chunk.name)+'(state),'),'  };','}',''].join('\n')};
- return {files,index};
-}
-
 /** The actions file of a page: the server actions, and the steps the screen runs itself. */
 export function emitActions(input:ActionsInput):{path:string;content:string}|null{
  if(!input.handlers.length)return null;
  const page=input.page;
- // `stock_list` -> `StockList`: the same name the page's state hook uses.
- const name=page.replace(/[^A-Za-z0-9]+(.)?/g,(_match,next:string|undefined)=>
-  next?next.toUpperCase():'').replace(/^([a-z])/,(letter)=>letter.toUpperCase());
- const modelsFromActions='../../models';
- const helpersFromActions='../../lib/formulas';
+ const name=input.area;
+ const modelsFromActions=input.root+'models';
+ const helpersFromActions=input.root+'lib/formulas';
  const server=input.handlers.filter(handler=>handler.server);
  const screen=input.handlers.filter(handler=>!handler.server);
  const scope:Scope={rows:new Map(),helpers:new Set(),usesRow:false,usesSession:false};
@@ -313,5 +178,5 @@ export function emitActions(input:ActionsInput):{path:string;content:string}|nul
   ...bodies.map(body=>body.text),
   '  };','}',''
  ];
- return {path:page+'.actions.ts',content:lines.join('\n')};
+ return {path:'use'+name+'Actions.ts',content:lines.join('\n')};
 }

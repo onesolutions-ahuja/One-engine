@@ -54,7 +54,7 @@ const DATA_FUNCTIONS=['getRecord','list','create','update','remove','queueCreate
 
 /** data.ts functions the module's own hooks call, besides the ones a formula names. */
 const MODULE_FUNCTIONS=[...DATA_FUNCTIONS,'sessionOf','pageSessionId','pageRecordId','rowsNow',
- 'mergeRows','onRows','totalsNow','onTotals','clientId','objectsWithMore','loadMore','loadRows',
+ 'mergeRows','onRows','totalsNow','onTotals','clientId','objectsWithMore','loadMore',
  'subscribeLive','actionWrites','runAction'];
 
 /** Component properties that are page machinery, never an attribute or a formula to bind. */
@@ -639,80 +639,6 @@ const renders=false;
    '  };',
    '}','']:[]),
   '__HELPERS__',
-  '/** The reads of one Object, and of its parents (a child read needs its parent\'s rows). */',
-  'export function relatedSources(sources: ReadSource[], objects: string[]): ReadSource[] {',
-  '  const parents = new Set<string>();',
-  '  for (const source of sources)',
-  '    if (objects.indexOf(source.object) >= 0 && source.parent) parents.add(source.parent.object);',
-  '  return sources.filter(source => objects.indexOf(source.object) >= 0 || parents.has(source.object));',
-  '}','',
-  `/**
- * The rows of every object this page reads: ONE request for the whole page, its rows and the
- * totals it shows together. Only the first page of each list is read (100 rows); scrolling to
- * the end of the page reads the next page. A save elsewhere then reads again only the Object
- * that changed, and every other table keeps the rows it already shows.
- */
-export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loadedTotals): Rows {
-  const [rows, setRows] = useState<Rows>(() => rowsNow());
-  // The same reads must not start the load again: they are compared as text.
-  const key = JSON.stringify(sources) + JSON.stringify(totals);
-  // These are the reads of the render that key belongs to, never a later render's.
-  const reads = useRef({ sources, totals });
-  reads.current = { sources, totals };
-  useEffect(() => {
-    const { sources, totals } = reads.current;
-    let live = true;
-    let waiting: string[] = [];
-    let timer: number | undefined;
-    const readNow = async (objects?: string[]) => {
-      const wanted = objects ? relatedSources(sources, objects) : sources;
-      if (!wanted.length) return;
-      const loaded = await loadRows(wanted, totals);
-      if (!live) return;
-      mergeRows(loaded);
-    };
-    // Other screens' saves arrive in bursts: 300 ms after the last one, ONE read for all of them.
-    const later = (objects: string[]) => {
-      waiting = [...new Set([...waiting, ...objects])];
-      if (timer !== undefined) window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const wanted = waiting;
-        waiting = [];
-        timer = undefined;
-        void readNow(wanted).catch(() => undefined);
-      }, 300);
-    };
-    void readNow().catch(() => undefined);
-    const stopRows = onRows(next => { if (live) setRows(next); });
-    const stopLive = subscribeLive(event => {
-      if (!live) return;
-      // The stream was down: anything may have been saved meanwhile.
-      if (event.kind === 'resync') { void readNow().catch(() => undefined); return; }
-      // This browser's own action already put its changes in the rows: no reload for it.
-      if (event.change.client && event.change.client === clientId()) return;
-      if (sources.some(source => source.object === event.change.object)) later([event.change.object]);
-    });
-    // Scrolling near the end of the page reads the next page of every list that has one.
-    const onScroll = () => {
-      if (window.innerHeight + window.scrollY < document.documentElement.scrollHeight - 400) return;
-      for (const object of objectsWithMore()) void loadMore(object).catch(() => undefined);
-    };
-    document.addEventListener('scroll', onScroll, true);
-    return () => {
-      live = false;
-      if (timer !== undefined) window.clearTimeout(timer);
-      stopRows();
-      stopLive();
-      document.removeEventListener('scroll', onScroll, true);
-    };
-  }, [key]);
-  return rows;
-}`,'',
-  '/** The reads of this page: its Objects, with the criteria of its record sets. */',
-  'export const loadedObjects: ReadSource[] = ['
-   +sourcesOf(objects,input.pageCode?.recordSets).map(source=>q(source)).join(', ')+'];','',
-  '/** The totals this page shows: the server adds them up with its rows (one request). */',
-  'export const loadedTotals: TotalSource[] = ['+totals.map(total=>q(total)).join(', ')+'];',
   rowText,
   cardText,
   handlerText,
@@ -747,7 +673,9 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loade
 
  const state=emitState({...input,refs:[...pageValueRefs]});
  return {logic,bindings,serverActions,issues,helpers:[...helpers].sort(),reads:[...pageReads],
+  sources:sourcesOf(objects,input.pageCode?.recordSets),totals,
   handlers:handlers.map(handler=>({name:handler.name,key:handler.key,event:handler.event,
+   componentId:componentId(handler.component),
    object:handler.rowObject,server:handler.server,
    ...(handler.server?{}:{lines:handler.lines.map(step=>step)})})),
   ...(state.file?{state:state.file,

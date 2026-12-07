@@ -69,7 +69,7 @@ test('the page data actions become its page.server.ts', () => {
  const app=appWith();
  const server=fileOf(app.files,'pages/billing/billing.server.ts');
  assert.match(server,/"payButton\.click"/);
- assert.doesNotMatch(server,/^\s*import /m);
+ assert.doesNotMatch(server,/^\s*import (?!type )/m);
 });
 
 test('the app gets its theme, its shared server runtime and its models, once', () => {
@@ -77,7 +77,7 @@ test('the app gets its theme, its shared server runtime and its models, once', (
  assert.match(fileOf(app.files,'theme.css'),/:root \{/);
  assert.match(fileOf(app.files,'main.tsx'),/import "\.\/theme\.css";/);
  assert.ok(fileOf(app.files,'server/runtime.ts').length>0);
- assert.match(fileOf(app.files,'models.ts'),/export interface Cart \{/);
+ assert.match(fileOf(app.files,'models.ts'),/export type Cart = \{/);
  assert.equal(app.files.filter(file=>file.path==='theme.css').length,1);
  assert.equal(app.files.filter(file=>file.path==='server/runtime.ts').length,1);
 });

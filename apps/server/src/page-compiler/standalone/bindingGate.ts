@@ -12,7 +12,8 @@ import {componentId,propsOf} from '../source/generatePageCss.js';
 import type {PageComponentLike} from '../source/generatePageSource.js';
 import {looksLikeFormula} from '../code/formulaTexts.js';
 import {effectiveType} from './components/index.js';
-import type {ComponentBindings,ComponentDefinition} from './contract.js';
+import type {ComponentBindings} from './contract.js';
+import type {ComponentDefinition} from './components/define.js';
 
 export type BindingReport={page:string;variant:string;in:number;out:number;missing:string[]};
 
@@ -239,7 +240,8 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
      continue;
     }
     // The page's own value stays when the formula only says what to show while it is empty.
-    binding.props[prop]=expr;
+    // The prop is the kind of value its component takes: words, a number, or a yes/no.
+    binding.props[prop]=kind==='text'?'String('+expr+')':kind==='number'?'Number('+expr+')':expr;
     if(kind==='boolean')binding.props[prop]='Boolean('+expr+')';
     if(prop!==key)delete binding.props[key];
     bump(id,key,true,base);

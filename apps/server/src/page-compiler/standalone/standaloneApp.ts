@@ -268,7 +268,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    if(!own.length||!stateBase)continue;
    const areaRoot=rootFrom(dir+(area.dir?'/'+area.dir:''));
    const actions=emitActions({page:apiName,area:area.name,root:areaRoot,dataPath:areaRoot+'data',
-    stateType,statePath:(area.dir?'../':'./')+stateBase,models:models.index,handlers:own});
+    stateType,statePath:(area.dir?'../':'./')+stateBase,models:models.index,handlers:own,values:stateValues});
    if(actions)out.push({path:at(area.dir,actions.path),content:actions.content});
   }
   // What the page reads when it opens: its Objects, and the totals the server adds up.

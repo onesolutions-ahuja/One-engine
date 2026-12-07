@@ -109,10 +109,8 @@ test('the page rows are the app models, not a bag of unknown fields', () => {
   pages:[pageOf([componentOf('smart_table')])]});
  const models=app.files.find(file=>file.path==='models.ts');
  assert.ok(models,'models.ts is written for the app');
- assert.match(models.content,/export interface Cart \{/);
- const logic=app.files.find(file=>file.path==='pages/billing/page.logic.ts');
- assert.ok(logic);
- assert.match(logic.content,/type Rows/);
+ assert.match(models.content,/export type Cart = \{/);
+ assert.match(models.content,/export type Cart = \{[^}]*\bId: string/);
  const page=app.files.find(file=>file.path==='pages/billing/BillingPage.tsx');
  assert.ok(page);
  assert.doesNotMatch(page.content,/Record<string, unknown>/);

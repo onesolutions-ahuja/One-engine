@@ -367,7 +367,7 @@ export function emitHooks(input:HooksInput):HookEmission{
       '  const showMatch = /^([A-Za-z][A-Za-z0-9_]*)\\s*=\\s*(.+)$/.exec(showWhen);',
       '  const showValues = showMatch ? new Set(showMatch[2]!.split(\'|\').map((item) => item.trim().toLowerCase())) : null;',
       '  const shownRows = showMatch && showValues',
-      '    ? '+rowsOut+'.filter((row) => showValues.has(String((row as Record<string, unknown>)[showMatch[1]!] ?? \'\').trim().toLowerCase()))',
+      '    ? '+rowsOut+'.filter((row) => showValues.has(String(Reflect.get(row, showMatch[1]!) ?? \'\').trim().toLowerCase()))',
       '    : '+rowsOut+';');
      rowsOut='shownRows';
     }
@@ -491,7 +491,10 @@ export function emitHooks(input:HooksInput):HookEmission{
   const readsAll=typeName!==''&&(readsRows||currentUsesRow);
   // A label with no Object of its own has no record to read: its row is empty.
   const rowLines=(textLike||valueLike)&&currentUsesRow
-   ?[readsAll?'  const row = all[0];':'  const row: Record<string, unknown> = {};']:[];
+   ?readsAll?['  const row = all[0];']
+    :['  // The label reads a record it has no Object for: nothing is selected, so its fields are empty.',
+     '  // eslint-disable-next-line @typescript-eslint/no-explicit-any',
+     '  const row: Record<string, any> = {};']:[];
   const content=[
    '/**',
    ' * '+name+': '+title+', from the '+(object||'app')+' records of the page.',

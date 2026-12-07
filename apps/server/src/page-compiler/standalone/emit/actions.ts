@@ -18,6 +18,7 @@
  */
 import {hasHelper} from '../helpers.js';
 import type {ModelIndex} from '../contract.js';
+import {numbers} from './hooks.js';
 
 const q=(value:unknown)=>JSON.stringify(value);
 const camel=(name:string):string=>{
@@ -45,16 +46,23 @@ export type ActionsInput={
  statePath:string;
  models:ModelIndex;
  handlers:ReadonlyArray<ActionHandler>;
+ /** The page's values: the variable each `Component.Property` is kept in. */
+ values?:ReadonlyArray<{component:string;property:string;variable:string}>;
 };
 
 /** What one file needs to know while it is written. */
-type Scope={rows:Map<string,string>;helpers:Set<string>;usesRow:boolean;usesSession:boolean};
+type Scope={names:ReadonlyMap<string,string>;rows:Map<string,string>;helpers:Set<string>;usesRow:boolean;usesSession:boolean};
+
+/** A page value as the page keeps it: its own typed variable, never an entry of a bag. */
+const valueOf=(reference:string,scope:Scope):string=>{
+ const name=scope.names.get(reference);
+ return name?'state.'+name:'state.page.values['+q(reference)+']';
+};
 
 /** `ctx.…` rewritten to the state, the typed rows and the tap the action is given. */
 function line(line:string,scope:Scope):string{
- return String(line)
-  .replace(/ctx\.page\.values\["([^"]+)"\]/g,(_m:string,ref:string)=>
-   'state.values['+q(ref)+']')
+ return numbers(String(line)
+  .replace(/ctx\.page\.values\["([^"]+)"\]/g,(_m:string,ref:string)=>valueOf(ref,scope))
   .replace(/ctx\.page\.set\(/g,'state.set(')
   .replace(/\bctx\.rows\["([^"]+)"\](?:\s*\?\?\s*\[\])?/g,(_m:string,object:string)=>{
    const found=scope.rows.get(object);
@@ -68,12 +76,11 @@ function line(line:string,scope:Scope):string{
    scope.usesSession=true;
    return 'session.'+field;
   })
-  .replace(/value\(ctx\.page,\s*"([^"]+)"\)/g,(_m:string,ref:string)=>
-   'state.values['+q(ref)+']')
+  .replace(/value\(ctx\.page,\s*"([^"]+)"\)/g,(_m:string,ref:string)=>valueOf(ref,scope))
   .replace(/\bctx\b/g,'state')
   .replace(/\bctx\.event\?\./g,'event?.')
   .replace(/\bctx\.event\b/g,'event')
-  .replace(/\bctx\.row\b/g,()=>{scope.usesRow=true;return 'row';});
+  .replace(/\bctx\.row\b/g,()=>{scope.usesRow=true;return 'row';}));
 }
 
 /** The data.ts functions a screen-only action calls. */
@@ -106,7 +113,7 @@ export function emitActions(input:ActionsInput):{path:string;content:string}|nul
  const helpersFromActions=input.root+'lib/formulas';
  const server=input.handlers.filter(handler=>handler.server);
  const screen=input.handlers.filter(handler=>!handler.server);
- const scope:Scope={rows:new Map(),helpers:new Set(),usesRow:false,usesSession:false};
+ const scope:Scope={names:new Map((input.values??[]).map(item=>[item.component+'.'+item.property,item.variable])),rows:new Map(),helpers:new Set(),usesRow:false,usesSession:false};
  const bodies=screen.map(handler=>{
   const inner=(handler.lines??[]).map(step=>'        '+line(step,scope));
   if(scope.usesRow)inner.unshift('        const row = event?.record;');

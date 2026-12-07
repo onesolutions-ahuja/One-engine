@@ -105,11 +105,11 @@ export function dataImport(names: string): string {
 export const ASSET_IMAGE_TSX = dataImport('useAssetUrl') + `
 export type AssetImageProps = {
   /** \`asset:<id>\`, a bare id, or a web address; a builder binding shows nothing. */
-  src?: string;
-  alt?: string;
-  className?: string;
-  width?: number;
-  onClick?: () => void;
+  src?: string | undefined;
+  alt?: string | undefined;
+  className?: string | undefined;
+  width?: number | undefined;
+  onClick?: (() => void) | undefined;
 };
 
 export default function AssetImage({ src, alt = '', className, width, onClick }: AssetImageProps) {

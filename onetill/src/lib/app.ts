@@ -3,6 +3,7 @@
  * Started once in main.tsx; screens reach them through ui/hooks.ts.
  */
 import type { TillContext } from '../domain/context';
+import { renameTillCounts } from '../domain/settings';
 import { Session } from './session';
 import { deviceStorage } from './storage';
 import { Store } from './store';
@@ -67,6 +68,9 @@ const PLAN: PullPlan = [
 
 export const sync = new Sync(store, PLAN);
 
+/** One rename at a time: the subscriber may fire again while its cash counts are being moved. */
+let renaming = false;
+
 /** A customer display on a second screen of this same device: no internet needed. */
 export const isDisplay = () => typeof location !== 'undefined' && location.hash === '#display';
 
@@ -85,7 +89,18 @@ export async function startApp(): Promise<void> {
   void session.refresh().catch(() => undefined);
   store.subscribe(() => {
     session.setCompany(store.list('Company')[0]);
+    const till = store.get('NamedDevice', { DeviceId: deviceKey(), DeviceType: 'POS Terminal' });
+    const oldId = session.state.tillId, oldName = session.state.tillName ?? '';
+    const newName = String(till?.Name ?? '');
     // Only a pull from the server can show the till moved away (not this device's own saves).
-    session.noteTill(store.get('NamedDevice', { DeviceId: deviceKey(), DeviceType: 'POS Terminal' }), !!sync.status.lastPull && sync.status.online);
+    session.noteTill(till, !!sync.status.lastPull && sync.status.online);
+    // The till was renamed elsewhere: its cash counts (pointed at by name) follow it once.
+    if (!renaming && oldId && oldName && newName && oldName !== newName && till?.Id === oldId && sync.status.online && sync.status.lastPull) {
+      renaming = true;
+      void renameTillCounts(ctx, oldName, newName)
+        .then(() => session.setTillName(newName))
+        .catch(error => console.warn('OneTill till rename:', error))
+        .finally(() => { renaming = false; });
+    }
   });
 }

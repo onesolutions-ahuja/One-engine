@@ -81,6 +81,25 @@ export async function setUpTill(ctx: TillContext, choice: { existingId: string; 
   return 'This device is now ' + String(till.Name);
 }
 
+/**
+ * A till was renamed: its cash counts follow it, because they point at the till by name
+ * (till__c). Rows read from the server that this device does not hold yet are added, so their
+ * new name is saved with the rest in one batch.
+ */
+export async function renameTillCounts(ctx: TillContext, oldName: string, newName: string): Promise<void> {
+  if (blank(oldName) || blank(newName) || oldName === newName) return;
+  const rows = await api.listAll('cash_count__c', { till__c: oldName });
+  await moveCountsTo(ctx, rows, newName);
+}
+
+/** Point these cash counts at the till's new name, all in one transaction. */
+export async function moveCountsTo(ctx: TillContext, rows: Row[], newName: string): Promise<void> {
+  if (!rows.length || !newName) return;
+  // keepIfMissing: this merge only adds the rows it was given, it never drops the ones we hold.
+  ctx.store.replaceFromServer('cash_count__c', rows, () => true);
+  await ctx.store.transaction('Till renamed', tx => { for (const row of rows) tx.update('cash_count__c', row.Id, { till__c: newName }); });
+}
+
 /** True when one of these closing counts (this person, this till) is a forced logout today. */
 export function forcedOutToday(counts: Row[]): boolean {
   const today = now().slice(0, 10);

@@ -288,6 +288,29 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
     VALUES('smart_cart','Table','extra_tableSidePadding','tableSidePadding')
     ON CONFLICT(component_api,area,slot_key) DO UPDATE SET property_key=EXCLUDED.property_key;
   `);
+  // Smart Numpad "Keyboard without tap": the keyboard types into this numpad without tapping it
+  // first (e.g. a sign-in PIN pad). Header section, next to Mask value.
+  await client.query(`
+    INSERT INTO md_builder_shared_properties
+     (property_key,label,tab,section_group,control_kind,sort_order,default_value,
+      choices,scope,min_value,max_value,field_select,design_row,design_order,
+      design_width,design_height,design_caption_width,design_display)
+    SELECT 'numpadKeyboardAlways','Keyboard without tap','Design2','Header','boolean',
+      COALESCE(MAX(sort_order),0)+1,'false'::jsonb,'[]'::jsonb,'component',NULL,NULL,false,2,1,28,26,0,'buttons'
+    FROM md_builder_shared_properties
+    ON CONFLICT(property_key) DO NOTHING;
+    INSERT INTO md_builder_ribbon_component_rules(component_api,property_key,enabled)
+    VALUES('smart_numpad','numpadKeyboardAlways',true)
+    ON CONFLICT(component_api,property_key) DO UPDATE SET enabled=true;
+    INSERT INTO md_builder_design2_slots
+     (area,area_order,slot_key,row_no,order_no,width_px,height_px,property_key,fallback_key)
+    SELECT 'Header',MIN(area_order),'extra_numpadKeyboardAlways',1,38,40,26,'numpadKeyboardAlways','numpadKeyboardAlways'
+    FROM md_builder_design2_slots WHERE area='Header'
+    ON CONFLICT(area,slot_key) DO NOTHING;
+    INSERT INTO md_builder_design2_slot_rules(component_api,area,slot_key,property_key)
+    VALUES('smart_numpad','Header','extra_numpadKeyboardAlways','numpadKeyboardAlways')
+    ON CONFLICT(component_api,area,slot_key) DO UPDATE SET property_key=EXCLUDED.property_key;
+  `);
   // Smart Tabs: Tab Index -1 means no tab is selected when the page opens
   // (e.g. a product grid shows every category until a tab is picked).
   await client.query(`UPDATE md_builder_shared_properties SET min_value=-1

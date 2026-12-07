@@ -80,7 +80,7 @@ export type CartProps = {
   /** The five columns, in the saved order. */
   columns?: readonly CartColumn[];
   /** Indices of the columns that are switched on; all when omitted. */
-  columnVisibility?: readonly number[];
+  columnVisibility?: readonly (number | string)[];
   /** Formats numeric amounts; the page passes its currency. */
   currencyCode?: string;
   summaryVisible?: boolean;
@@ -148,7 +148,7 @@ export default function Cart({
   };
   const column = (index: number): CartColumn => columns[index] ?? {label: COLUMN_HEADINGS[index]};
   const visible = [0, 1, 2, 3, 4].filter(index =>
-    columnVisibility ? columnVisibility.includes(index) : column(index).visible !== false);
+    columnVisibility ? columnVisibility.some(item => item === index || item === 'Column ' + (index + 1)) : column(index).visible !== false);
   const cellValue = (line: CartLine, index: number): string | number | null | undefined =>
     line.cells?.[index] ?? (index === 0 ? line.label : index === 2 ? line.quantity : undefined);
   const hidden = totalLines !== undefined && totalLines > lines.length ? totalLines - lines.length : 0;

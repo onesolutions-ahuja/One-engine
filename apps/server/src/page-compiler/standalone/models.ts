@@ -82,6 +82,10 @@ function interfaceBody(object:AppObject):string[]{
   // A field a row does not carry reads as undefined; the type says what it is when it is there.
   lines.push(label+'  '+fieldNameOf(name)+': '+type+';');
  }
+ // Every record carries when it was made and last changed, whether or not the Object lists them.
+ const own=fieldTypesOf(object);
+ for(const system of ['CreatedAt','LastModifiedDate'])
+  if(!(system in own))lines.push('  /** Set by the platform when the record is saved. */','  '+system+': string;');
  return lines;
 }
 
@@ -93,7 +97,7 @@ function interfaceBody(object:AppObject):string[]{
 const MAX_MODELS=420;
 /** What a lookup holds: the related record's id, and the fields a formula reads. */
 const REF_LINES=['/** A related record, as a lookup holds it: its id, and the fields a formula reads. */',
- 'export type Ref = string & Record<string, string>;',''];
+ 'export type Ref = string & { [field: string]: Ref };',''];
 /** The index of a models file: every Object by the name its pages use. */
 const indexLines=(items:Array<{apiName:string;typeName:string;map?:string}>):string[]=>[
  '/** Every Object of the app, by the name its pages use. */','export type Models = {',

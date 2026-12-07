@@ -416,7 +416,7 @@ export type PageEvent = {
   index?: number;
   label?: string;
   recordId?: string;
-  record?: Row;
+  record?: Record<string, any>;
   /** The browser event of a field: its value, its checked box, the key typed. */
   target?: { value?: unknown; checked?: boolean; key?: string };
 };

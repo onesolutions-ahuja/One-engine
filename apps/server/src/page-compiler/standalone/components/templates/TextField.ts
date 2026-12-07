@@ -46,7 +46,7 @@ export type TextFieldProps = {
   /** Hides what is typed. */
   maskInput?: boolean;
   /** 'number' opens the saved keypad while the field has focus. */
-  keypad?: 'none' | 'number' | 'decimal';
+  keypad?: 'none' | 'number' | 'decimal' | 'date';
   error?: string;
   /** Called with the typed value; without it the field is read-only. */
   onChange?: (value: string) => void;

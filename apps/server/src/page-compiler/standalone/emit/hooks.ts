@@ -146,11 +146,12 @@ function compile(source:string,object:string):string{
 export function numbers(text:string):string{
  return text.replace(/(?<![\w$.])(state\.[A-Za-z_$][\w$]*)/g,(match:string,expr:string,offset:number)=>{
   const before=text.slice(Math.max(0,offset-6),offset);
-  const after=text.slice(offset+match.length,offset+match.length+6);
+  const after=text.slice(offset+match.length,offset+match.length+8);
      // A comparison with a number is numeric too: `state.total > 0`.
    if(/[-+*/]\s*$/.test(before)||/^\s*[-+*/]/.test(after))return 'Number('+expr+')';
    if(/[<>]=?\s*$/.test(before)&&/^\s*\d/.test(after))return 'Number('+expr+')';
    if(/\d\s*$/.test(before)&&/^\s*[<>]=?/.test(after))return 'Number('+expr+')';
+   if(/^\s*[<>]=?\s*\(*\s*-?\d/.test(after))return 'Number('+expr+')';
    return expr;
  });
 }
@@ -297,7 +298,7 @@ export function emitHooks(input:HooksInput):HookEmission{
     const picture=cellOf(input,component,object,'imageSource','');
     const supporting=cellOf(input,component,object,['rowSupportingSource'],'');
     // A cart line is drawn by its cells: one value per column, in the saved order.
-    const amount=quantity==='undefined'?'0':'Number(('+quantity+') ?? 0)';
+    const amount=quantity==='undefined'?'0':'Number('+quantity+')';
     returns.push('    lines: '+rowsExpr(filterExpr)+'.map((row) => ({','      id: '+rowId+',',
      '      label: '+str(label,'undefined')+',','      quantity: '+amount+',',
      ...(picture==='undefined'?[]:['      image: '+textValue(picture)+',']),
@@ -362,7 +363,7 @@ export function emitHooks(input:HooksInput):HookEmission{
     if(typeof showSaved==='string'&&showSaved.trim()){
      let show=q(showSaved.trim());
      if(looksLikeFormula(showSaved)){currentKeys.add('tableShowWhen');
-      show='String('+compile(showSaved,object)+' ?? \'\')';}
+      show='String('+compile(showSaved,object)+' || \'\')';}
      pre.push('  const showWhen = '+show+'.trim();',
       '  const showMatch = /^([A-Za-z][A-Za-z0-9_]*)\\s*=\\s*(.+)$/.exec(showWhen);',
       '  const showValues = showMatch ? new Set(showMatch[2]!.split(\'|\').map((item) => item.trim().toLowerCase())) : null;',

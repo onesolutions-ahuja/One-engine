@@ -45,7 +45,8 @@ const HELPERS:Record<string,Helper>={
   "  const related = field(row, path.slice(0, dot));\n"+
   "  if (!related || typeof related !== 'object') return undefined;\n"+
   "  return lookup(related as Row, path.slice(dot + 1));\n};"},
- value:{source:"const value = (page: PageState, key: string): unknown => page.values[key];"},
+ // A page value is whatever the person typed or a formula saved, so formulas may add and compare it.
+ value:{source:"const value = (page: PageState, key: string): any => page.values[key];"},
  compare:{needs:['isBlank','isNumber','number','text'],source:
   "const compare = (operator: string, left: unknown, right: unknown): boolean => {\n"+
   "  const blank = isBlank(left) || isBlank(right);\n"+
@@ -129,7 +130,7 @@ const HELPERS:Record<string,Helper>={
  pickval:{needs:['text'],source:"const pickval = (value: unknown, option: unknown): boolean => text(value) === text(option);"},
  includes:{needs:['text'],source:
   "const includes = (value: unknown, option: unknown): boolean => text(value).split(';').filter(Boolean).includes(text(option));"},
- blankValue:{needs:[],source:"const blankValue = <T>(value: T, fallback: T): T =>\n value === null || value === undefined || value === '' ? fallback : value;"},
+ blankValue:{needs:[],source:"const blankValue = (value: any, fallback: any): any =>\n value === null || value === undefined || value === '' ? fallback : value;"},
  nullValue:{needs:[],source:"const nullValue = <T>(value: T, fallback: T): T =>\n value === null || value === undefined ? fallback : value;"},
  roundValue:{needs:['number'],source:
   "const roundValue = (value: unknown, digits: unknown = 0): number => {\n"+
@@ -228,7 +229,7 @@ const HELPERS:Record<string,Helper>={
   "  return date.toISOString().slice(0, 10);\n};"},
  today:{needs:['dayValue'],source:"const today = (): string => dayValue(new Date());"},
  nowValue:{source:
-  "const nowValue = (): string => { const date = new Date(); date.setSeconds(0, 0); return date.toISOString().slice(0, 16) + 'Z'; };"},
+  "const nowValue = (): any => { const date = new Date(); date.setSeconds(0, 0); return date.toISOString().slice(0, 16) + 'Z'; };"},
  timeNow:{source:"const timeNow = (): string => new Date().toISOString().slice(11, 19);"},
  day:{needs:['dayValue'],source:
   "const day = (value: unknown): number => { const raw = dayValue(value); return Number(raw.slice(8, 10)); };"},

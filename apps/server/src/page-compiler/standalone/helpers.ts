@@ -125,6 +125,8 @@ const HELPERS:Record<string,Helper>={
  pickval:{needs:['text'],source:"const pickval = (value: unknown, option: unknown): boolean => text(value) === text(option);"},
  includes:{needs:['text'],source:
   "const includes = (value: unknown, option: unknown): boolean => text(value).split(';').filter(Boolean).includes(text(option));"},
+ blankValue:{needs:[],source:"const blankValue = <T>(value: T, fallback: T): T =>\n value === null || value === undefined || value === '' ? fallback : value;"},
+ nullValue:{needs:[],source:"const nullValue = <T>(value: T, fallback: T): T =>\n value === null || value === undefined ? fallback : value;"},
  roundValue:{needs:['number'],source:
   "const roundValue = (value: unknown, digits: unknown = 0): number => {\n"+
   "  const places = Math.trunc(number(digits));\n"+

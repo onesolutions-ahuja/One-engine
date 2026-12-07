@@ -155,7 +155,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const logicStateName=String(logic.state?.path??'').split('/').pop()?.replace(/\.ts$/,'')??'';
   const hooks=emitHooks({components,models:models.index,dataPath,names,classes,
    criteriaOf:()=>({}),...(logicStateName?{stateType:pascalName(logicStateName.replace(/\.state$/,''))
-    +'State',statePath:'./'+logicStateName}:{})});
+    +'State',statePath:'../'+logicStateName}:{})});
   for(const [id,extra] of hooks.bindings){
    const existing=logic.bindings.get(id);
    if(existing)Object.assign(existing.props,extra.props);

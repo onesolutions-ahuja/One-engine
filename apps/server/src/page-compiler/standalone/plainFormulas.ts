@@ -294,7 +294,12 @@ export function expression(node:Expression,scope:Scope):string{
    // Plain JavaScript operators: && || === !== < <= > >= + - * / % ** and one template string.
    if(node.operator==='AND'||node.operator==='OR')
     return '('+left()+(node.operator==='AND'?' && ':' || ')+right()+')';
-   if(node.operator==='&')return '(`${'+left()+"?? ''}${"+right()+"?? ''}`)";
+   // A value joined into text is read once, blank as the empty string: never a cast
+   // around a literal, which the compiler can see is already a string.
+   if(node.operator==='&'){
+    scope.helpers.add('text');
+    return '(`${text('+left()+')}${text('+right()+')}`)';
+   }
    if(['=','==','<>','!=','<','<=','>','>='].includes(node.operator)){
     const op=node.operator==='='||node.operator==='=='?'==='
      :node.operator==='<>'||node.operator==='!='?'!==':node.operator;
@@ -340,13 +345,15 @@ export function expression(node:Expression,scope:Scope):string{
     case 'BLANKVALUE':{
      if(node.args.length!==2)fail('BLANKVALUE needs a value and a fallback');
      // Plain JavaScript, read once: blank is null, undefined or the empty string.
-     return '((($v: unknown) => $v === null || $v === undefined || $v === \'\' ? '
-      +expression(node.args[1],scope)+' : $v)('+expression(node.args[0],scope)+'))';
+     scope.helpers.add('blankValue');
+     return 'blankValue('+expression(node.args[0],scope)+', '
+      +expression(node.args[1],scope)+')';
     }
     case 'NULLVALUE':{
      if(node.args.length!==2)fail('NULLVALUE needs a value and a fallback');
-     return '((($v: unknown) => $v === null || $v === undefined ? '
-      +expression(node.args[1],scope)+' : $v)('+expression(node.args[0],scope)+'))';
+     scope.helpers.add('nullValue');
+     return 'nullValue('+expression(node.args[0],scope)+', '
+      +expression(node.args[1],scope)+')';
     }
     case 'IFERROR':{
      if(node.args.length!==2)fail('IFERROR needs a value and a fallback');

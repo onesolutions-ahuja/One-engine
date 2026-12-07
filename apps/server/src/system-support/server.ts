@@ -2334,7 +2334,8 @@ export function createSystemServer(db:SqlPersistence) {
     if(userId!==undefined&&(typeof userId!=='string'||!/^[0-9a-f-]{36}$/i.test(userId)))
       throw Error('VERIFYPIN requires a valid user ID');
     // Compares against the stored scrypt hash with per-user lockout; the PIN is never stored or echoed.
-    const valid=await new TillPinService(db).verify(actor.tenant_id,userId??actor.user_id,pin,actor.user_id);
+    // A Staff Member id (OneTill sign-in, clock in/out) is checked against that staff member's PIN.
+    const valid=await pageScriptDeps.verifyPin(actor,pin,userId);
     res.setHeader('Cache-Control','private, no-store');
     res.json({valid});
   }));

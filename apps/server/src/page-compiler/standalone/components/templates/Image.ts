@@ -1,4 +1,4 @@
-import {cssImport, defineComponent} from '../define.js';
+import {cssImport, defineComponent, siblingImport} from '../define.js';
 
 /**
  * Une `smart_image` -> one picture, or a grid of pictures from a collection.
@@ -30,7 +30,7 @@ export const image = defineComponent({
   },
   alias: {imageSource: 'src', label: 'alt'},
   empty: true,
-  tsx: cssImport('Image') + `
+  tsx: cssImport('Image') + siblingImport('AssetImage') + `
 
 export type ImageItem = {src: string; alt?: string};
 
@@ -73,12 +73,11 @@ export default function Image({
 }: ImageProps) {
   const classes = ['image', 'image--' + fit, 'image--radius-' + radius, className].filter(Boolean).join(' ');
   const picture = (source: string, label: string, index?: number) => (
-    <img
+    <AssetImage
       key={index ?? source}
       className={index === undefined ? classes : 'image image--' + fit + ' image--radius-' + radius + (selectedIndex === index ? ' is-selected' : '')}
       src={source}
       alt={label}
-      
       onClick={index === undefined || !onSelect ? undefined : () => onSelect(index)}
     />
   );

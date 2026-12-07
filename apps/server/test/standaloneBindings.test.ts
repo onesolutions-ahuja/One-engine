@@ -73,3 +73,26 @@ test('the billing page is a tree by area, with its taps and its data beside it',
  assert.ok(paths.some(path=>/^prints\//.test(path)),'print templates are in prints/');
  assert.ok(paths.some(path=>/^popups\//.test(path)),'popups are in popups/');
 });
+
+test('components draw what the builder draws: tabs one at a time, switches save, pictures resolve', () => {
+ const app=convert();
+ const text=(path:string)=>app.files.find(file=>file.path===path)?.content??'';
+ const all=app.files.filter(file=>/\.tsx$/.test(file.path)&&/^(pages|popups|prints)\//.test(file.path))
+  .map(file=>file.content).join('\n');
+ // A MultiPage is told its tabs and draws only the open one; the tab bar is the builder's choice.
+ assert.match(all,/<MultiPage [^>]*pages=\{\[\{"key":"Sale"/);
+ assert.match(text('components/MultiPage.tsx'),/panels\[pages\.findIndex/);
+ assert.match(text('components/MultiPage.tsx'),/tabBar && tabs\.length > 0/);
+ // SCREEN(page, MultiPage, tab) opens that tab: the address carries it, the page reads it.
+ assert.match(text('pages/smart-till-billing-mp/useSmartTillBillingMpState.ts'),/search\.get\('tab'\)/);
+ // A switch saves its value.
+ assert.match(all,/<Switch [^>]*onChange=\{\(checked: boolean\) => \{ state\.set/);
+ // A picture is read from the tenant's assets, never from a builder binding.
+ assert.match(text('data.ts'),/export function useAssetUrl/);
+ assert.match(text('data.ts'),/media-assets/);
+ assert.ok(app.files.some(file=>file.path==='components/AssetImage.tsx'));
+ assert.doesNotMatch(all,/src="[@=]/);
+ // The rows a list draws are keyed by their record Id.
+ assert.match(text('components/Table.tsx'),/\(row as \{Id\?: unknown\}\)\.Id/);
+ assert.match(text('components/Cart.tsx'),/key=\{line\.id\}/);
+});

@@ -13,6 +13,7 @@ import type {PageComponentLike} from '../../source/generatePageSource.js';
 import {isIdentifier} from '../../source/pageCodeNames.js';
 import {looksLikeFormula} from '../../code/formulaTexts.js';
 import {isEditableText} from '../components/index.js';
+import {tabsOf} from '../bindingGate.js';
 import type {PageLogicInput} from '../contract.js';
 
 const q=(value:unknown)=>JSON.stringify(value);
@@ -115,12 +116,23 @@ export function emitState(input:PageLogicInput&{refs?:ReadonlyArray<string>}):St
   add(component,property,type,type==='boolean'?'false':type==='number'?'0':'\'\'');
  }
  if(!values.length)return {file:null,values};
+ // The MultiPages the address can ask a tab of: their value, and the key of each tab id.
+ const multiPages=values.flatMap(value=>{
+  const owner=components.find(item=>(String(propsOf(item).navigatorName??'').trim()
+   ||String(componentId(item)??''))===value.component);
+  if(!owner||String(owner.type??'').replace(/^[^:]*:/,'').toLowerCase()!=='smart_multipage'
+   ||value.property!=='Value')return [];
+  const keys:Record<string,string>={};
+  for(const tab of tabsOf(String(componentId(owner)),components))keys[String(tab.id)]=tab.key;
+  return [{name:value.component,setter:value.setter,keys}];
+ });
  const lines:string[]=['/**',
   ' * The values '+pageName+' keeps: what its components show, and what its actions read.',
   ' *',
   ' * Each is a typed useState, and `set` names one the way a formula does.',
   ' */',
-  "import { useCallback, useMemo, useState } from 'react';",'',
+  "import { useCallback, useEffect, useMemo, useState } from 'react';",
+  ...(multiPages.length?["import { useSearchParams } from 'react-router-dom';"]:[]),'',
   '/** Every value of the page, by the name its formulas use. */',
   'export type '+pageName+'Values = {'];
  for(const value of values)lines.push('  '+value.variable+': '+value.type+';');
@@ -149,6 +161,20 @@ export function emitState(input:PageLogicInput&{refs?:ReadonlyArray<string>}):St
  lines.push('', '  const values = useMemo(',
   '    () => ({ '+values.map(value=>value.variable).join(', ')+' }),',
   '    ['+values.map(value=>value.variable).join(', ')+'],','  );','',
+  ...(multiPages.length?[
+   '  // SCREEN(page, MultiPage, tab) opens that tab: the address says which (?tab=Pages:2).',
+   '  const [search] = useSearchParams();',
+   '  const asked = search.get(\'tab\') ?? \'\';',
+   '  useEffect(() => {',
+   '    const at = asked.lastIndexOf(\':\');',
+   '    if (at < 0) return;',
+   '    const name = asked.slice(0, at).toLowerCase();',
+   '    const id = asked.slice(at + 1);',
+   ...multiPages.flatMap(item=>['    if (name === '+q(item.name.toLowerCase())+') {',
+    '      const keys: Record<string, string> = '+JSON.stringify(item.keys)+';',
+    '      '+item.setter+'(keys[id] ?? \'\');','    }']),
+   '  }, [asked]);',''
+  ]:[]),
   '  const set = useCallback((component: string, property: string, value: unknown) => {',
   '    const key = [component, property].join(\'.\');',
   '    switch (key) {');

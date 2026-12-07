@@ -1,4 +1,4 @@
-import {cssImport, defineComponent} from '../define.js';
+import {cssImport, defineComponent, siblingImport} from '../define.js';
 
 /**
  * Une `smart_cart` -> the till's cart.
@@ -40,7 +40,7 @@ export const cart = defineComponent({
   },
   alias: {label: 'title', cartSupportingSource: 'supportingText', emptyText: 'emptyTitle'},
   empty: true,
-  tsx: cssImport('Cart') + `
+  tsx: cssImport('Cart') + siblingImport('AssetImage') + `
 
 export type CartAlign = 'left' | 'center' | 'right';
 
@@ -211,7 +211,7 @@ export default function Cart({
                       if (index === 0) {
                         return (
                           <div key={index} className={'cart__product cart__align--' + align} style={width}>
-                            {line.image ? <img className="cart__image" src={line.image} alt="" /> : null}
+                            {line.image ? <AssetImage className="cart__image" src={line.image} /> : null}
                             <div className="cart__product-text">
                               <span className="cart__label">{line.label ?? 'Product'}</span>
                               {line.supporting ? <span className="cart__row-supporting">{line.supporting}</span> : null}

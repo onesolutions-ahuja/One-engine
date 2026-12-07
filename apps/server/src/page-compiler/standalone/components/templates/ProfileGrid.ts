@@ -1,4 +1,4 @@
-import {cssImport, defineComponent} from '../define.js';
+import {cssImport, defineComponent, siblingImport} from '../define.js';
 
 /** Une `smart_profile_grid` -> people as tiles with their picture and role. */
 export const profileGrid = defineComponent({
@@ -13,7 +13,7 @@ export const profileGrid = defineComponent({
   },
   alias: {label: 'title'},
   empty: true,
-  tsx: cssImport('ProfileGrid') + `
+  tsx: cssImport('ProfileGrid') + siblingImport('AssetImage') + `
 
 export type Profile = {id: string; name: string; role?: string; image?: string; badge?: string};
 
@@ -50,7 +50,7 @@ export default function ProfileGrid({
                 onClick={onSelect ? () => onSelect(person.id) : undefined}
               >
                 {person.image ? (
-                  <img className="profile-grid__image" src={person.image} alt=""  />
+                  <AssetImage className="profile-grid__image" src={person.image} />
                 ) : (
                   <span className="profile-grid__initials" aria-hidden="true" >
                     {person.name.slice(0, 1).toUpperCase()}

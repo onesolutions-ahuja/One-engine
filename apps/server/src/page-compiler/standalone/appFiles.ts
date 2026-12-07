@@ -65,6 +65,43 @@ async function signedIn(): Promise<string> {
   return token;
 }
 
+/**
+ * The picture a page shows for a saved source: asset:<id> (or the bare id) is a file of the
+ * tenant, read with the person's own sign-in and shown from memory; a web address or an inline
+ * image shows as it is; a builder binding (@Product.ImageUrl) is never an address.
+ */
+const ASSET = /^(?:asset:)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+export function useAssetUrl(source: unknown, width?: number): string {
+  const text = typeof source === 'string' ? source.trim() : '';
+  const id = ASSET.exec(text)?.[1] ?? '';
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!id) return undefined;
+    let made = '';
+    let gone = false;
+    void (async () => {
+      try {
+        const response = await fetch(base + '/media-assets/' + id + '/raw' + (width ? '?w=' + String(width) : ''), {
+          credentials: 'include',
+          headers: { Authorization: 'Bearer ' + (await signedIn()) },
+        });
+        if (!response.ok || gone) return;
+        made = URL.createObjectURL(await response.blob());
+        setUrl(made);
+      } catch {
+        setUrl('');
+      }
+    })();
+    return () => {
+      gone = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [id, width]);
+  if (id) return url;
+  if (!text || /^[@=]/.test(text)) return '';
+  return text;
+}
+
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const call = (auth?: string) => fetch(base + path, {
     ...init,

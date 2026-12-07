@@ -14,6 +14,7 @@
  * as an issue, never left as formula text in a prop.
  */
 import {Parser,type Expression} from '../../expression-engine/FormulaParser.js';
+import {screenArguments} from '../../expression-engine/screenTarget.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../expression-engine/FormulaTokenizer.js';
 import {parsePageReference,isBrowserOnlyReference,USER_FIELDS,assignedComponent,assignedProperty,
  type PageReference} from '../../expression-engine/PageReferences.js';
@@ -604,11 +605,17 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    // (/pages/<page>?recordId=…), where the page and its record sets read it. A mode word
    // (popup, current, fullscreen…) and a MultiPage's tab come before it, so only a field of a
    // record (sc.Id, line.Id) or a worked-out value counts as the row.
+   // SCREEN(page, [mode], [record], [MultiPage, tab]) in any order: the tab travels in the
+   // address too (?tab=<MultiPage>:<id>), and the page opens that tab of that MultiPage.
+   let shown:ReturnType<typeof screenArguments>|undefined;
+   try{shown=screenArguments(args.slice(1));}catch{shown=undefined;}
    const MODES=new Set(['current','popup','fullscreen','newwindow','second']);
-   const record=args.slice(1).find(arg=>arg.kind==='reference'
+   const record=shown?shown.record:args.slice(1).find(arg=>arg.kind==='reference'
     ?arg.value.includes('.')&&!MODES.has(arg.value.toLowerCase()):arg.kind!=='literal');
-   out.push(record?'go('+q('/pages/'+page+'?recordId=')+'+encodeURIComponent(String('
-    +value(record)+')));':'go('+q('/pages/'+page)+');');
+   const tab=shown?.multiPage!==undefined?'tab='+encodeURIComponent(shown.multiPage)+':'+String(shown.tab):'';
+   const path='/pages/'+page+(tab?'?'+tab:'');
+   out.push(record?'go('+q(path+(tab?'&':'?')+'recordId=')+'+encodeURIComponent(String('
+    +value(record)+')));':'go('+q(path)+');');
    return;
   }
   case 'CLOSESCREEN':out.push('go(-1);');return;

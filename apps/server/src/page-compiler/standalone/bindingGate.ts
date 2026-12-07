@@ -21,7 +21,7 @@ const baseOf=(component:PageComponentLike,effective=false):string=>
   .replace(/^smart_/,'').toLowerCase();
 
 /** The conditions a component is drawn under. */
-const VISIBLE=new Set(['visibleFormula','multiPageVisible','tableShowWhen','filterFormula']);
+const VISIBLE=new Set(['visibleFormula','tableShowWhen','filterFormula']);
 
 /** A formula property the converter never draws: it is data the builder keeps, not a binding. */
 const NOT_A_BINDING=new Set(['navigatorName','layoutParentId','pageLayer','actionFlows']);
@@ -47,6 +47,22 @@ export function bindingKeys(component:PageComponentLike):string[]{
  return keys;
 }
 
+/** The tabs of a MultiPage: its children by tab id, each with the key the builder gives it. */
+export function tabsOf(multiPageId:string,components:readonly PageComponentLike[]):
+ Array<{id:number;key:string;label:string;icon:string}>{
+ const tabs=components.filter(item=>String(propsOf(item).layoutParentId??'')===multiPageId)
+  .map((item,at)=>{
+   const props=propsOf(item);
+   const given=Number(props.pageIndex);
+   const label=String((item as {label?:unknown}).label??props.label??props.navigatorName??'Tab');
+   const key=typeof props.pageKey==='string'&&props.pageKey.trim()?props.pageKey.trim():label;
+   // A tab never shown under the name of its library (smart_container): its key is its name.
+   return {id:Number.isInteger(given)&&given>=0?given:at,key,label:/^smart_/.test(label)?key:label,
+    icon:String(props.pageIcon??'')};
+  });
+ return tabs.sort((left,right)=>left.id-right.id);
+}
+
 /** What `placeBindings` needs to know about a page. */
 export type PlaceInput={
  components:readonly PageComponentLike[];
@@ -69,7 +85,7 @@ const LISTS=new Set(['cart','table','line_items','card_grid','chart','ticket_boa
 
 /** The prop a formula property fills, where the property's own name is not the prop's. */
 const PROP_OF:Readonly<Record<string,string>>={
- disabledFormula:'disabled',multiPageActive:'active',defaultValue:'value',textSource:'text',
+ disabledFormula:'disabled',multiPageActive:'active',multiPageVisible:'shown',defaultValue:'value',textSource:'text',
  label:'text',caption:'text',selectorOptionsFormula:'options',collectionFormula:'items',
  imageSource:'src',cardValue:'supporting',cardDescription:'supporting',badgeText:'badge'};
 
@@ -183,18 +199,24 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
    if(hook.has(key)){bump(id,key,true,base);continue;}
    const expr=raw[key];
    if(expr===undefined){bump(id,key,false,base);continue;}
-   if(key==='defaultValue'&&definition&&!definition.props.value&&definition.props.active){
-    const given=binding.props.active;
-    binding.props.active=given&&given!==expr?'('+given+') || ('+expr+')':expr;
-    delete binding.props.defaultValue;
-    bump(id,key,true,base);
-    continue;
-   }
-   if(key==='defaultValue'&&definition&&!definition.props.value&&definition.props.checked){
-    binding.props.checked='Boolean('+expr+')';
-    delete binding.props.defaultValue;
-    bump(id,key,true,base);
-    continue;
+   if(key==='defaultValue'&&definition){
+    // What a box, a switch or a choice shows until the person first changes it.
+    if(definition.props.defaultValue){
+     binding.props.defaultValue='String('+expr+' ?? \'\')';
+     bump(id,key,true,base);
+     continue;
+    }
+    if(definition.props.defaultChecked){
+     binding.props.defaultChecked='Boolean('+expr+')';
+     bump(id,key,true,base);
+     continue;
+    }
+    if(definition.props.active){
+     const given=binding.props.active;
+     binding.props.active=given&&given!==expr?'('+given+') || ('+expr+')':expr;
+     bump(id,key,true,base);
+     continue;
+    }
    }
    if(VISIBLE.has(key)&&(key!=='filterFormula'||!LISTS.has(base))){
     conditions.push(expr);
@@ -217,8 +239,7 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
      continue;
     }
     // The page's own value stays when the formula only says what to show while it is empty.
-    const given=binding.props[prop];
-    binding.props[prop]=key==='defaultValue'&&given&&given!==expr?'('+given+') || ('+expr+')':expr;
+    binding.props[prop]=expr;
     if(kind==='boolean')binding.props[prop]='Boolean('+expr+')';
     if(prop!==key)delete binding.props[key];
     bump(id,key,true,base);
@@ -233,6 +254,14 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
    binding.handlers[prop]=prop==='onQuantity'
     ?arg+' => { '+list.map(item=>'if (delta '+(item.key==='up'?'>':'<')+' 0) '+item.expr+'; ').join('')+'}'
     :arg+' => { '+list.map(item=>'if (key === '+JSON.stringify(item.key)+') '+item.expr+'; ').join('')+'}';
+  }
+  // A MultiPage draws its tabs one at a time: it is told their keys, labels and icons.
+  if(base==='multipage'){
+   const tabs=tabsOf(id,input.components);
+   binding.props.pages=JSON.stringify(tabs.map(tab=>({key:tab.key,label:tab.label,
+    ...(tab.icon?{icon:tab.icon}:{})})));
+   const bar=propsOf(component).multiPageTabBar;
+   if(bar===false||String(bar).toLowerCase()==='false')binding.props.tabBar='false';
   }
   // A box, a switch or a tab strip keeps its value in the page whatever else it does.
   const own=input.valueOf(id);

@@ -310,7 +310,8 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   // The field shows its own typed value, read from the page's state by its name.
   const read='ctx.page.values['+q(ref+'.'+value.property)+']';
   if(state.type==='boolean')binding.props.checked=read;
-  else if(base==='tabs'||base==='multipage')binding.props.active=read;
+  else if(base==='tabs')binding.props.active=read;
+  else if(base==='multipage')binding.props.requested=read;
   else binding.props.value=read;
  }
  /** A formula drawn once per record: a function of the row and the page state. */

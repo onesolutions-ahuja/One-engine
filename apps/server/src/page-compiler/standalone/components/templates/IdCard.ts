@@ -1,4 +1,4 @@
-import {cssImport, defineComponent} from '../define.js';
+import {cssImport, defineComponent, siblingImport} from '../define.js';
 
 /**
  * Une `smart_id_card` -> one record as a card.
@@ -24,7 +24,7 @@ export const idCard = defineComponent({
   },
   alias: {textSource: 'name', imageSource: 'image', badgeText: 'badge', label: 'name'},
   empty: true,
-  tsx: cssImport('IdCard') + `
+  tsx: cssImport('IdCard') + siblingImport('AssetImage') + `
 
 export type IdCardField = {label?: string; value?: string | number | null};
 
@@ -64,7 +64,7 @@ export default function IdCard({
         <>
           <header className="id-card__header" >
             {image ? (
-              <img className="id-card__image" src={image} alt=""  />
+              <AssetImage className="id-card__image" src={image} />
             ) : (
               <span className="id-card__initials" aria-hidden="true">
                 {name.slice(0, 1).toUpperCase()}

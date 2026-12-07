@@ -12,7 +12,7 @@
 import type {PageComponentLike} from '../../source/generatePageSource.js';
 import {propsOf} from '../../source/generatePageCss.js';
 import {baseType, templateName} from '../tags.js';
-import {componentClassName, literalAttribute,
+import {ASSET_IMAGE_TSX, componentClassName, literalAttribute,
   type ComponentBindings, type ComponentDefinition} from './define.js';
 import {compositeProps, propertyTarget} from './properties.js';
 
@@ -142,6 +142,9 @@ export function componentTemplates(usedTypes: Set<string>): Array<{path: string;
   const names = new Set<string>();
   for (const type of usedTypes ?? []) names.add(componentFor(type));
   const files: Array<{path: string; content: string}> = [];
+  // The pictures of images, cards, lines and people are read by one file, written once.
+  if (['Image', 'CardGrid', 'Cart', 'IdCard', 'ProfileGrid'].some(name => names.has(name)))
+    files.push({path: 'components/AssetImage.tsx', content: ASSET_IMAGE_TSX});
   for (const definition of COMPONENTS) {
     if (!names.has(definition.name)) continue;
     files.push({path: 'components/' + definition.name + '.tsx', content: definition.tsx});

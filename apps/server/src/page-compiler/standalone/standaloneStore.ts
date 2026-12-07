@@ -289,26 +289,35 @@ export async function refreshStandaloneFromFolder(db:SqlPersistence,input:{tenan
  }
 }
 
+/** The build's own error, as one line App Studio can show: never empty, never a stack trace. */
+export function standaloneFailure(error:unknown):string{
+ const text=error instanceof Error?error.message:String(error??'');
+ const line=text.split('\n').map(part=>part.trim()).find(Boolean)??'';
+ return line.length>300?line.slice(0,297)+'…':line||'unknown error';
+}
+
+export type StandaloneInput={tenantId:string;appApi:string;
+ loadPage?:(pageApi:string,variant:'Desktop'|'Tablet'|'Mobile'|'Custom')=>Promise<unknown>};
+/** The build itself; tests pass their own to watch the transaction and the stored row. */
+export type StandaloneBuilder=(db:SqlPersistence,input:StandaloneInput)=>Promise<StandaloneBuild|null>;
+/** What a rebuild did: the stored build, or the reason it failed (logged and returned, never thrown). */
+export type StandaloneOutcome={build:StandaloneBuild|null;error:string|null};
+
 /**
- * Publish the app's standalone build INSIDE the publish transaction, like the app package:
- * a failure is logged and never blocks the publish, and a version with the same js and css is
- * not stored twice.
+ * Publish the app's standalone build INSIDE ONE TRANSACTION, like the app package: a failure is
+ * logged and returned (never blocks the publish), and the row it stores commits with the publish
+ * it belongs to. The transaction is opened here, so every caller works — the publish transaction
+ * (a savepoint there) and the plain pool-backed db the app link passes (a real transaction, where
+ * SAVEPOINT is valid).
  */
-export async function rebuildStandalone(client:SqlPersistence,input:{tenantId:string;appApi:string;
- loadPage?:(pageApi:string,variant:'Desktop'|'Tablet'|'Mobile'|'Custom')=>Promise<unknown>}):
- Promise<StandaloneBuild|null>{
- if(!input.appApi)return null;
- let saved=false;
+export async function rebuildStandalone(client:SqlPersistence,input:StandaloneInput,
+ build:StandaloneBuilder=buildStandalone):Promise<StandaloneOutcome>{
+ if(!input.appApi)return {build:null,error:null};
  try{
-  await client.query('SAVEPOINT app_standalone');
-  saved=true;
-  const built=await buildStandalone(client,input);
-  await client.query('RELEASE SAVEPOINT app_standalone');
-  return built;
+  return {build:await client.transaction(()=>build(client,input)),error:null};
  }catch(error){
   console.error('standalone app build failed',input.appApi,error);
-  try{if(saved)await client.query('ROLLBACK TO SAVEPOINT app_standalone');}catch{/* the publish goes on */}
-  return null;
+  return {build:null,error:standaloneFailure(error)};
  }
 }
 

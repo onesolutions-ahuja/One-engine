@@ -1793,26 +1793,31 @@ export function createSystemServer(db:SqlPersistence) {
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
     let found=await latestStandalone(db,actor.tenant_id,appApi);
+    let buildError:string|null=null;
     if(!found){
       // An app published before these builds existed: build it once, the first time it is opened.
-      await rebuildStandalone(db,{tenantId:actor.tenant_id,appApi,
-       loadPage:(page,variant)=>pages.metadata(actor.tenant_id,page,variant)})
-       .catch(error=>console.error('standalone build failed',appApi,error));
+      // rebuildStandalone opens its own transaction (a savepoint inside a publish), so the plain
+      // db this route passes is valid and a failure rolls back alone.
+      const outcome=await rebuildStandalone(db,{tenantId:actor.tenant_id,appApi,
+       loadPage:(page,variant)=>pages.metadata(actor.tenant_id,page,variant)});
+      buildError=outcome.error;
       found=await latestStandalone(db,actor.tenant_id,appApi);
     }
-    return {appApi,found};
+    return {appApi,found,buildError};
   };
   app.get('/api/apps/:appId/standalone',route(async(req,res)=>{
-    const {appApi,found}=await standaloneOf(req);
+    const {appApi,found,buildError}=await standaloneOf(req);
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
-    if(!found){res.json({appApi,version:0,url:'',issues:['This app has no standalone build yet: publish it.']});return;}
+    if(!found){res.json({appApi,version:0,url:'',
+     issues:[buildError?'Build failed: '+buildError:'This app has no standalone build yet: publish it.']});return;}
     res.json({appApi,version:found.version,hash:found.hash,issues:found.issues,
      url:'/api/apps/'+encodeURIComponent(appApi)+'/standalone/index.html'});
   }));
   app.get('/api/apps/:appId/standalone/:file',route(async(req,res)=>{
-    const {appApi,found}=await standaloneOf(req);
-    if(!found)throw new Error('This app has no standalone build yet: publish it');
+    const {appApi,found,buildError}=await standaloneOf(req);
+    if(!found)throw new Error(buildError?'Build failed: '+buildError
+     :'This app has no standalone build yet: publish it');
     const file=String(req.params.file);
     const body=file==='app.js'?found.js:file==='app.css'?found.css
      :file==='index.html'?found.html:null;

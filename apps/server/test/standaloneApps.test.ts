@@ -24,6 +24,9 @@ import {helperSource} from '../src/page-compiler/standalone/helpers.js';
 import {assertCleanOutput} from '../src/page-compiler/standalone/appFiles.js';
 import {generateStandaloneApp}
  from '../src/page-compiler/standalone/standaloneApp.js';
+import {readPageSource} from '../src/page-compiler/source/readPageSource.js';
+import {compilePage} from '../src/page-compiler/compilePage.js';
+import {buildPageCode} from '../src/page-compiler/code/pageCode.js';
 
 const ROOT=join(import.meta.dirname,'..','..','..');
 const FIXTURES=join(import.meta.dirname,'fixtures','apps');
@@ -227,3 +230,56 @@ test('every fixture action touches what the builder\'s action touches',async () 
  }
  assert.deepEqual(failures,[]);
 });
+
+// Publishing bundles the app with esbuild: a page that imports a name its logic does not export
+// (a formula helper, a field name) fails the bundle, and the app has no build to open.
+test('every fixture app bundles the way publishing bundles it',async () => {
+ for(const name of APPS){
+  const app=fixture(name);
+  const converted=generateStandaloneApp({appApi:app.appApi,title:app.title,
+   objects:app.objects,pages:app.pages as never});
+  await bundles(name,converted.files);
+ }
+ // The real SMARTTILL design (its code export, read-only), the way publishing reads it.
+ await bundles('smarttill-real',realApp('smarttill-real').files);
+});
+
+/** The code export of a real app -> its pages, exactly as the publish build reads them. */
+function realApp(name:string):{files:Array<{path:string;content:string}>}{
+ const exported=JSON.parse(readFileSync(join(FIXTURES,name+'.json'),'utf8')) as {appApi:string;
+  objects:unknown[];rows:Array<{page_api:string;layout_variant:string;path:string;content:string}>};
+ const groups=new Map<string,Record<string,string>>();
+ for(const row of exported.rows){
+  const key=row.page_api+'|'+row.layout_variant;
+  groups.set(key,{...groups.get(key),[row.path]:row.content});
+ }
+ const pages=[...groups].map(([key,files])=>{
+  const [apiName,variant]=key.split('|') as [string,string];
+  const read=readPageSource(files,apiName);
+  return {apiName,variant,page:read.page,
+   pageCode:buildPageCode(compilePage(read.page as never,exported.objects as never)),issues:read.issues};
+ });
+ return generateStandaloneApp({appApi:exported.appApi,title:exported.appApi,pages:pages as never,
+  objects:exported.objects as never});
+}
+
+async function bundles(name:string,files:ReadonlyArray<{path:string;content:string}>):Promise<void>{
+ const {build}=await import('esbuild');
+ const dir=mkdtempSync(join(ROOT,'.tmp-bundle-'));
+ try{
+  for(const file of files){
+   mkdirSync(dirname(join(dir,file.path)),{recursive:true});
+   writeFileSync(join(dir,file.path),file.content);
+  }
+  await build({entryPoints:[join(dir,'main.tsx')],absWorkingDir:dir,outdir:join(dir,'build'),
+   entryNames:'app',bundle:true,format:'esm',platform:'browser',target:'es2020',jsx:'automatic',
+   loader:{'.css':'css'},logLevel:'silent',
+   external:['react','react-dom','react-dom/client','react/jsx-runtime','react-router-dom']})
+   .catch((error:{errors?:Array<{text:string;location?:{file:string}}>})=>{
+    assert.fail(name+' does not bundle: '+(error.errors??[]).slice(0,5)
+     .map(item=>(item.location?.file??'')+' '+item.text).join(' | '));
+   });
+  for(const file of files.filter(file=>file.path.endsWith('page.tsx')))
+   assert.doesNotMatch(file.content,/\(row, ctx\)/,name+' '+file.path+': no row outside a list');
+ }finally{rmSync(dir,{recursive:true,force:true});}
+}

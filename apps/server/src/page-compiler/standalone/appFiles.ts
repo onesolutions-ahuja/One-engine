@@ -3,6 +3,11 @@
  * package to install. App.tsx routes the pages, data.ts is the one place that talks to
  * the server (plain fetch functions), and the pages sit in pages/<page>/.
  */
+import {execFileSync} from 'node:child_process';
+import {dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {splitActionsFile} from './emit/actions.js';
+
 export type AppFile={path:string;content:string};
 export type AppPage={apiName:string;folder:string;title:string;navigates:boolean};
 
@@ -1515,7 +1520,47 @@ export function cleanGeneratedFile(path:string,content:string):string{
  return text.endsWith('\n')?text:text+'\n';
 }
 
-/** Every file of the app, cleaned (see cleanGeneratedFile). */
+/**
+ * The file as the app ships it: through the app's own Prettier settings, so what is written is
+ * what `prettier --check` accepts, not something the reader reformats first. Only a file that is
+ * being split is formatted here; a Prettier that cannot be run leaves the text as it was.
+ */
+const PRETTIER=join(dirname(fileURLToPath(import.meta.url)),'..','..','..','..','..','node_modules','prettier','bin','prettier.cjs');
+const PARSER:Record<string,string>={'.ts':'typescript','.tsx':'typescript','.css':'css','.json':'json','.html':'html'};
+function formatted(content:string,path:string):string{
+ const parser=PARSER[path.slice(path.lastIndexOf('.'))];
+ if(!parser)return content;
+ try{
+  return execFileSync(process.execPath,[PRETTIER,'--no-config','--single-quote','--print-width','100',
+   '--parser',parser,'--stdin-filepath',path],{input:content,encoding:'utf8',timeout:20000,stdio:['pipe','pipe','ignore']});
+ }catch{return content;}
+}
+
+/**
+ * The files of one page, split where they grew past a size a person can review: a page's taps
+ * become `actions/<Name>.ts` behind `<page>.actions.ts`, its values and its hook `state/*` behind
+ * `<page>.state.ts`. The page itself keeps importing one hook from the same path, so nothing of
+ * the page changes; only the file it reads does.
+ */
+function splitPageFiles(file:AppFile):AppFile[]{
+ if(!/^pages\/[^/]+\/[^/]+\.actions\.ts$/.test(file.path))return [file];
+ // A short file stays one file, and keeps exactly the text the emitter wrote.
+ if(file.content.split('\n').length<=SPLIT_AT)return [file];
+ // Each part is written formatted, so what lands on disk is what the app's check accepts. A
+ // chunk is measured after formatting, and one that still ran long is cut again, smaller.
+ let parts:AppFile[]|null=null;
+ for(const budget of [290,220,160,110,70]){
+  const split=splitActionsFile(file,budget);
+  if(!split)return [file];
+  parts=[...split.files,split.index].map(part=>({path:part.path,content:formatted(part.content,part.path)}));
+  if(parts.every(part=>part.content.split('\n').length<=SPLIT_AT))break;
+ }
+ return parts??[file];
+}
+const SPLIT_AT=500;
+
+/** Every file of the app, cleaned (see cleanGeneratedFile), and page files split by section. */
 export function cleanGeneratedFiles(files:readonly AppFile[]):AppFile[]{
- return files.map(file=>({path:file.path,content:cleanGeneratedFile(file.path,file.content)}));
+ const cleaned=files.map(file=>({path:file.path,content:cleanGeneratedFile(file.path,file.content)}));
+ return cleaned.flatMap(file=>splitPageFiles(file));
 }

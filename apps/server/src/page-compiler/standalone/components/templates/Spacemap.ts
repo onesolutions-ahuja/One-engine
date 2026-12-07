@@ -27,6 +27,14 @@ export type Space = {
   y?: number;
   width?: number;
   height?: number;
+  /** Turned by this many degrees. */
+  rotation?: number;
+  /** This tile's own shape, when the record names one. */
+  shape?: string;
+  subLabel?: string;
+  badge?: string;
+  /** The tile's colour, when a formula gives one. */
+  colour?: string;
 };
 
 export type SpacemapProps = {
@@ -48,7 +56,8 @@ export default function Spacemap({title,   spaces = [],
   gridSize = 10,
   background = 'Plain',
   zoomToFit = false,
-  onSelect, className,}: SpacemapProps) {
+  onSelect, className,
+}: SpacemapProps) {
   return (
     <section className={['spacemap', className].filter(Boolean).join(' ')} >
       {title ? <h2 className="spacemap__title" >{title}</h2> : null}
@@ -57,16 +66,30 @@ export default function Spacemap({title,   spaces = [],
         
       >
         {spaces.map(space => {
-          const round = shape === 'Round' || shape === 'Oval';
+          const tileShape = space.shape || shape;
+          const round = tileShape === 'Round' || tileShape === 'Oval';
+          const placed = space.x !== undefined && space.y !== undefined;
+          // A tile's place, size, turn and colour come from its record: they differ per tile.
+          const style = {
+            ...(placed ? {position: 'absolute' as const, left: space.x + '%', top: space.y + '%'} : {}),
+            ...(space.width ? {width: space.width + '%'} : {}),
+            ...(space.height ? {height: space.height + '%'} : {}),
+            ...(space.rotation ? {transform: 'rotate(' + space.rotation + 'deg)'} : {}),
+            ...(space.colour ? {background: space.colour} : {}),
+            ...(round ? {borderRadius: '50%'} : {}),
+          };
           return (
             <button
               key={space.id}
               type="button"
               className={'spacemap__space spacemap__space--' + (space.status ?? 'free') + (mode === 'Edit' ? ' is-editable' : '')}
               
+              style={style}
               onClick={onSelect ? () => onSelect(space.id) : undefined}
             >
               {space.name}
+              {space.subLabel ? <span className="spacemap__sub">{space.subLabel}</span> : null}
+              {space.badge ? <span className="spacemap__badge">{space.badge}</span> : null}
             </button>
           );
         })}
@@ -128,6 +151,17 @@ export default function Spacemap({title,   spaces = [],
 .spacemap__space--reserved {
   background: color-mix(in srgb, var(--color-warning) 18%, white);
   border-color: var(--color-warning);
+}
+.spacemap__sub {
+  display: block;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.spacemap__badge {
+  margin-inline-start: var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
 }
 `,
 });

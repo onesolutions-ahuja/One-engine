@@ -5,6 +5,7 @@ export const multiPage = defineComponent({
   type: 'multipage',
   name: 'MultiPage',
   props: {
+    onStart: 'handler',
     pages: 'options',
     active: 'text',
     requested: 'text',
@@ -31,6 +32,8 @@ export type MultiPageProps = {
   tabBar?: boolean;
   children?: ReactNode;
   onChange?: (key: string) => void;
+  /** Runs once when this part of the screen first shows (its Start event). */
+  onStart?: () => void;
   className?: string;
 };
 
@@ -42,8 +45,14 @@ export default function MultiPage({
   tabBar = true,
   children,
   onChange,
+  onStart,
   className,
 }: MultiPageProps) {
+  useEffect(() => {
+    onStart?.();
+    // Once, on first show: the Start event does not run again on a redraw.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [picked, setPicked] = useState<string | null>(requested || null);
   const mounted = useRef(false);
   // A new asked-for tab takes over; so does a new value of the page's formula (not on first paint).

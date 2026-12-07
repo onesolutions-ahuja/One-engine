@@ -102,6 +102,8 @@ function eventSlot(base:string,event:string,call:(arg:string)=>string,find:strin
  const customKey=event==='cardbutton'?'cardButton':'customButton'+(custom?.[1]??'');
  const record=find?find+'(id)':'undefined';
  const set=(arg:string)=>value?value.set+'('+arg+'); ':'';
+ // The builder's Start event: runs once when the part first shows.
+ if(event==='start')return {prop:'onStart',expr:'() => '+call('')};
  switch(base){
   case 'button':
    return event==='click'||event==='tap'?{prop:'onClick',expr:'() => '+call('')}:undefined;
@@ -136,6 +138,8 @@ function eventSlot(base:string,event:string,call:(arg:string)=>string,find:strin
    if(base==='cart'&&(event==='qtyincrease'||event==='qtydecrease'))
     return {prop:'onQuantity',key:event==='qtyincrease'?'up':'down',
      expr:call('{ recordId: id, record: '+record+' }')};
+   if(base==='ticket_board'&&event==='change')
+    return {prop:'onChange',expr:'(id: string, value: string) => '+call('{ recordId: id, value, record: '+record+' }')};
    if(base==='ticket_board'&&event==='longpress')
     return {prop:'onLongPress',expr:'(id: string) => '+call('{ recordId: id, record: '+record+' }')};
    return event==='click'||event==='select'||event==='rowselect'||event==='tap'
@@ -178,7 +182,27 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
   const conditions:string[]=[];
   const handlerProps=new Map<string,{key?:string;expr:string}[]>();
   const call=(name:string)=>(arg:string)=>'void actions.'+name.replace(/^handle/,'')+'('+arg+')';
+  const saved=propsOf(component);
+  const dockVisible:string[]=[];
   for(const key of keys){
+   // A dock item: its tap and its Visible formula belong to the item named by its label.
+   const dockItem=base==='dock'?/^@dockitem(\d+)$/.exec(key):null;
+   if(dockItem){
+    const label=String(saved['dockItem'+dockItem[1]+'Label']??'');
+    const found=input.handlers.filter(handler=>handler.componentId===id
+     &&handler.event.toLowerCase()==='dockitem'+dockItem[1]);
+    if(!label||!found.length){bump(id,key+' no-slot',false,base);continue;}
+    const list=handlerProps.get('onSelect')??[];
+    for(const handler of found)list.push({key:label,expr:call(handler.name)('')});
+    handlerProps.set('onSelect',list);
+    bump(id,key,true,base);
+    continue;
+   }
+   const dockShown=base==='dock'?/^dockItem(\d+)Visible$/.exec(key):null;
+   if(dockShown&&raw[key]!==undefined){
+    const label=String(saved['dockItem'+dockShown[1]+'Label']??'');
+    if(label){dockVisible.push(JSON.stringify(label)+': '+raw[key]);delete binding.props[key];bump(id,key,true,base);continue;}
+   }
    if(key.startsWith('@')){
     const event=key.slice(1);
     const found=input.handlers.filter(handler=>handler.componentId===id
@@ -252,7 +276,8 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
   for(const [prop,list] of handlerProps){
    if(list.length===1&&list[0]!.key===undefined){binding.handlers[prop]=list[0]!.expr;continue;}
    // Several taps share one prop: the one that was tapped is chosen by its key.
-   const arg=prop==='onQuantity'?'(id, delta)':prop==='onRowAction'?'(key, row)':'(key, id)';
+   const arg=prop==='onQuantity'?'(id, delta)':prop==='onRowAction'?'(key, row)'
+    :base==='dock'&&prop==='onSelect'?'(key)':'(key, id)';
    binding.handlers[prop]=prop==='onQuantity'
     ?arg+' => { '+list.map(item=>'if (delta '+(item.key==='up'?'>':'<')+' 0) '+item.expr+'; ').join('')+'}'
     :arg+' => { '+list.map(item=>'if (key === '+JSON.stringify(item.key)+') '+item.expr+'; ').join('')+'}';
@@ -270,6 +295,7 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
   const change=CHANGE_PROP[base];
   if(own&&change&&definition?.props[change]==='handler'&&!binding.handlers[change])
    binding.handlers[change]='('+change_arg(base)+') => '+own.set+'('+change_arg(base)+')';
+  if(dockVisible.length)binding.props.itemsVisible='{ '+dockVisible.join(', ')+' }';
   if(conditions.length)
    binding.props.visible=conditions.map(text=>'('+text+')').join(' && ');
  }

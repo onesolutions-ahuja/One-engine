@@ -33,8 +33,6 @@ function convert(){
   objects:exported.objects as never});
 }
 
-/** What the converter does not place yet, by component type and property (never a whole page). */
-const NOT_YET=/^(spacemap\.(badgeFormula|colourFormula|heightField|labelField|rotationField|shapeField|subLabelField|widthField|xField|yField)|dock\.(dockActiveItem|dockItem\d+Visible|@dockitem\d+ no-slot)|ticket_board\.@change no-slot|(container|label|multipage)\.@start no-slot|table\.textSource|line_items\.column3Source)/;
 
 test('every binding of the real SMARTTILL pages reaches its page', () => {
  const app=convert();
@@ -43,12 +41,12 @@ test('every binding of the real SMARTTILL pages reaches its page', () => {
  for(const report of app.bindings){
   total+=report.in;
   placed+=report.out;
-  const lost=report.missing.map(entry=>entry.replace(/ \(.*\)$/,'')).filter(entry=>!NOT_YET.test(entry));
+  const lost=report.missing.map(entry=>entry.replace(/ \(.*\)$/,''));
   assert.deepEqual(lost,[],report.page+' ('+report.variant+') lost: '+lost.join(', '));
-  assert.ok(report.out<=report.in);
+  assert.equal(report.out,report.in,report.page+': every binding placed');
  }
  assert.ok(total>1000,'the design carries '+total+' bindings');
- assert.ok(placed/total>0.95,'placed '+placed+' of '+total);
+ assert.equal(placed,total,'placed '+placed+' of '+total);
  console.log('bindings in '+total+', out '+placed);
  for(const report of app.bindings)if(report.in)console.log('  '+report.page+' '+report.variant+': in '+report.in+', out '+report.out);
 });
@@ -80,7 +78,7 @@ test('components draw what the builder draws: tabs one at a time, switches save,
  const all=app.files.filter(file=>/\.tsx$/.test(file.path)&&/^(pages|popups|prints)\//.test(file.path))
   .map(file=>file.content).join('\n');
  // A MultiPage is told its tabs and draws only the open one; the tab bar is the builder's choice.
- assert.match(all,/<MultiPage[^>]*pages=\{\[\s*\{\s*key: ['"]Sale['"]/);
+ assert.match(all,/<MultiPage[\s\S]*?pages=\{\[\s*\{\s*key: ['"]Sale['"]/);
  assert.match(text('components/MultiPage.tsx'),/panels\[pages\.findIndex/);
  assert.match(text('components/MultiPage.tsx'),/tabBar && tabs\.length > 0/);
  // SCREEN(page, MultiPage, tab) opens that tab: the address carries it, the page reads it.

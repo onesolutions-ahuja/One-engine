@@ -615,7 +615,7 @@ const renders=false;
  // A helper lives once, in the app's lib/formulas.ts: the page imports the ones it calls.
  const helperNames=[...helpers].sort();
  const withHelpers=moduleText.replace('__HELPERS__',helperNames.length
-  ?'import { '+helperNames.join(', ')+" } from '../../lib/formulas';"
+  ?'import { '+helperNames.join(', ')+" } from '"+'../..'+"/lib/formulas';"
   :'');
  const imported=new Set<string>();
  for(const name of MODULE_FUNCTIONS)

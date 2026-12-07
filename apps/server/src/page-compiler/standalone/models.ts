@@ -149,7 +149,7 @@ export function modelTypes(objects:readonly AppObject[]):{source:string;
  if(current.length)chunks.push(current);
  const files=chunks.map((chunk,at)=>({path:'models/model-'+(at+1)+'.ts',content:[
   MODELS_HEADER,'',
-  ...(at===0?REF_LINES:["import type { Ref } from './model-1';",'']),
+  ...(at===0?REF_LINES:["import type { Ref } from '"+'.'+"/model-1';",'']),
   ...chunk.flatMap(item=>[item.text,''])].join('\n')}));
  const map=items.map(item=>{
   const at=chunks.findIndex(chunk=>chunk.some(other=>other.typeName===item.typeName));

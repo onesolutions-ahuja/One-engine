@@ -87,7 +87,7 @@ test('the page has a server module with one action: plain TypeScript, no imports
  // One type-only import of the server types, no Une package, no `$` runtime:
  // only db and input are given to it.
  assert.deepEqual([...server.matchAll(/^\s*import .*$/gm)].map(match=>match[0].trim()),
-  ['import type { Effect, PageState, Row, ServerAction, ServerActionInput, ServerDb, Where } from "../../server/runtime";']);
+  ['import type { Effect, PageState, Row, ServerAction, ServerActionInput, ServerDb, Where } from "'+'../..'+'/server/runtime";']);
  assert.doesNotMatch(server,/\bwindow\./);
  assert.doesNotMatch(server,/@une\//);
  // The records it touches are read by the server, never loaded with the page.

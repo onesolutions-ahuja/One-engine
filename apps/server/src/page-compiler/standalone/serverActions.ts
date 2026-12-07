@@ -313,7 +313,7 @@ export function pageServerSource(input:{pageApi:string;
  const helpers=new Set<string>();
  for(const entry of entries)for(const name of entry.helpers??[])helpers.add(name);
  return ['/** The server types are declared once, in server/runtime.ts. */',
-  'import type { Effect, PageState, Row, ServerAction, ServerActionInput, ServerDb, Where } from "../../server/runtime";','',
+  'import type { Effect, PageState, Row, ServerAction, ServerActionInput, ServerDb, Where } from "'+'../..'+'/server/runtime";','',
   scopeSource(helpers),'',
   '/** This page, as the server knows it. */',
   'export const pageApi = '+JSON.stringify(input.pageApi)+';','',

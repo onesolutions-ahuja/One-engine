@@ -21,3 +21,18 @@ test('Smart Scanner: fast keys ending in Enter are a scan; slow typing is not', 
  assert.equal(feed('Enter', t += 400), false);
  assert.deepEqual(codes, ['501234']);
 });
+
+test('Smart Scanner: the bundled reader decodes a QR (iPhone path), e.g. a rack sticker', async () => {
+ const {encodeQr} = await import('../src/component-libraries/smart_qr/qrEncode.mjs');
+ const {default: jsQR} = await import('../src/component-libraries/smart_scanner/jsqr.vendor.js');
+ const matrix = encodeQr('S1-A'), cell = 8, quiet = 4, size = (matrix.length + quiet * 2) * cell;
+ const data = new Uint8ClampedArray(size * size * 4).fill(255);
+ matrix.forEach((row, y) => row.forEach((on, x) => {
+  if (!on) return;
+  for (let dy = 0; dy < cell; dy++) for (let dx = 0; dx < cell; dx++) {
+   const at = (((y + quiet) * cell + dy) * size + (x + quiet) * cell + dx) * 4;
+   data[at] = data[at + 1] = data[at + 2] = 0;
+  }
+ }));
+ assert.equal(jsQR(data, size, size, {inversionAttempts: 'dontInvert'})?.data, 'S1-A');
+});

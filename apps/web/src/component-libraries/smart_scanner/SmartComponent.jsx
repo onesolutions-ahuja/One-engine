@@ -1,10 +1,12 @@
 import {hiddenByShowWhen} from "../shared/showWhen.js";
-import {FORMATS,cameraSupported,keyWedge,repeatGuard} from "./scannerCore.mjs";
+import {FORMATS,cameraSupported,keyWedge,nativeReader,repeatGuard} from "./scannerCore.mjs";
+import jsQR from "./jsqr.vendor.js";
 
 /**
  * Smart Scanner: reads barcodes and QR codes.
  * - Camera: the browser's own barcode reader (fast, no download). Back camera, about 8 reads a
  *   second; the same code is only sent again after 1.5 s. A beep and a short buzz on each read.
+ *   Browsers without it (iPhone/iPad Safari) read QR codes with the bundled jsQR reader.
  * - USB / Bluetooth scanner: works on the page with no tap (fast keys ending in Enter), unless
  *   someone is typing in a text box.
  * Each code fires "Code scanned" with @event.value.
@@ -59,7 +61,19 @@ export default function SmartComponent(p){
  React.useEffect(()=>{
   if(!on||!live)return;
   let stream,stopped=false,timer;
-  const detector=new globalThis.BarcodeDetector({formats:FORMATS});
+  const native=nativeReader()?new globalThis.BarcodeDetector({formats:FORMATS}):null;
+  // jsQR reads a small copy of the frame (640 px wide is plenty for a QR, and fast on a phone).
+  const canvas=native?null:document.createElement("canvas");
+  const context=canvas?.getContext("2d",{willReadFrequently:true});
+  const read=async el=>{
+   if(native)return (await native.detect(el).catch(()=>[]))[0]?.rawValue;
+   const scale=Math.min(1,640/(el.videoWidth||640));
+   const w=Math.round((el.videoWidth||640)*scale),h=Math.round((el.videoHeight||480)*scale);
+   if(!w||!h)return undefined;
+   canvas.width=w;canvas.height=h;context.drawImage(el,0,0,w,h);
+   const image=context.getImageData(0,0,w,h);
+   return jsQR(image.data,w,h,{inversionAttempts:"dontInvert"})?.data||undefined;
+  };
   (async()=>{
    try{
     stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},
@@ -69,8 +83,7 @@ export default function SmartComponent(p){
     const tick=async()=>{
      if(stopped)return;
      if(el.readyState>=2){
-      const found=await detector.detect(el).catch(()=>[]);
-      const code=found[0]?.rawValue;
+      const code=await read(el);
       if(code&&fireRef.current(code)&&!continuous){setOn(false);return;}
      }
      timer=setTimeout(tick,120);
@@ -94,8 +107,9 @@ export default function SmartComponent(p){
   <div className="smart-scanner-idle" style={{background:p.backgroundColor||undefined,color:p.labelColor||undefined}}>
    {cameraSupported()||!live
     ?<button type="button" disabled={!live||p.disabled===true} onClick={()=>{setProblem("");setOn(true);}}>{startText}</button>
-    :<span>This browser can't scan with the camera (e.g. iPhone Safari). A USB or Bluetooth scanner still works.</span>}
+    :<span>This browser has no camera access. A USB or Bluetooth scanner still works.</span>}
    {problem&&<span>{problem}</span>}
+   {live&&cameraSupported()&&!nativeReader()&&<span>On this device the camera reads QR codes; use a scanner for product barcodes.</span>}
    {last&&<span className="smart-scanner-last">Last: {last}</span>}
   </div>
  </div>;

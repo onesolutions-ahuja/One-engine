@@ -1,8 +1,10 @@
 // Smart Scanner logic without React: which camera reader to use, de-duplicating repeat reads,
 // and telling a hardware scanner (fast keys ending in Enter) from a person typing.
 export const FORMATS=["qr_code","ean_13","ean_8","upc_a","upc_e","code_128","code_39","code_93","itf","codabar","data_matrix"];
-export const cameraSupported=()=>typeof globalThis.BarcodeDetector==="function"
- &&typeof navigator!=="undefined"&&!!navigator.mediaDevices?.getUserMedia;
+/** The browser's own fast reader (Chrome on Android, Windows, Mac): barcodes and QR. */
+export const nativeReader=()=>typeof globalThis.BarcodeDetector==="function";
+/** Any camera at all (iPhone/iPad Safari: QR only, through the bundled jsQR reader). */
+export const cameraSupported=()=>typeof navigator!=="undefined"&&!!navigator.mediaDevices?.getUserMedia;
 /** The same code read again within `gapMs` is the same scan (the camera sees it many times a second). */
 export function repeatGuard(gapMs=1500){
  let last="",at=0;

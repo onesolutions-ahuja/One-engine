@@ -1,5 +1,6 @@
 /**
- * The main till screen: products on the left, the sale on the right.
+ * The main till screen, laid out as Smart Till's Sale tab: products on the left, the sale on the right,
+ * the dock along the bottom.
  */
 import { useMemo, useState } from 'react';
 import * as api from '../lib/api';
@@ -12,12 +13,19 @@ import {
 import { tillOf } from '../domain/context';
 import { lastInvoiceId } from '../domain/payment';
 import { printReceipt } from '../print/receipt';
-import { AmountPrompt, Modal, Money, useAction, useNav, type ScreenName } from '../ui/kit';
-import { TopBar } from '../ui/TopBar';
-import { useTill } from '../ui/hooks';
+import { AmountPrompt, Modal, Money, useAction, useNav } from '../ui/kit';
+import { Docked, TILL_DOCK } from '../ui/Dock';
+import { Icon } from '../ui/icons';
+import { TillSetup } from '../ui/TillSetup';
+import { useSyncStatus, useTill } from '../ui/hooks';
+import { sync } from '../lib/app';
+import { productImage } from '../domain/catalogue';
+import './SaleScreen.css';
 
 type Popup = { kind: 'price'; product: Row } | { kind: 'misc' } | { kind: 'held' } | { kind: 'customer' }
-  | { kind: 'discount'; lineId?: string } | { kind: 'confirmClear' } | { kind: 'menu' } | null;
+  | { kind: 'discount'; lineId?: string } | { kind: 'confirmClear' } | { kind: 'till' } | null;
+
+let askedTillName = false;
 
 export default function SaleScreen() {
   const ctx = useTill();
@@ -25,7 +33,12 @@ export default function SaleScreen() {
   const [run, busy] = useAction();
   const [category, setCategory] = useState<string>('');
   const [search, setSearch] = useState('');
-  const [popup, setPopup] = useState<Popup>(null);
+  // A device that is not a till yet is asked its name (once per start) when the shop's devices have been read.
+  const [popup, setPopup] = useState<Popup>(() => {
+    if (askedTillName || tillOf(ctx) || !sync.status.lastPull) return null;
+    askedTillName = true;
+    return { kind: 'till' };
+  });
 
   const categories = ctx.store.list('ProductCategory').filter(row => row.Active !== false)
     .sort((a, b) => num(a.SortOrder) - num(b.SortOrder) || String(a.Name).localeCompare(String(b.Name)));
@@ -61,81 +74,106 @@ export default function SaleScreen() {
     await api.deviceCommand(String(drawer.DeviceId ?? drawer.Id), 'OPEN_DRAWER');
   });
 
+  const till = tillOf(ctx);
+  const syncState = useSyncStatus();
+  const itemCount = lines.reduce((sum, line) => sum + num(line.Quantity), 0);
+
   return (
-    <div className="screen sale">
-      <TopBar onMenu={() => setPopup({ kind: 'menu' })} />
-      <section className="products">
-        <div className="search-row">
-          <input className="input" placeholder="Search or scan a barcode" value={search}
-            onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void onScan(); }} />
-          <button className="btn" onClick={() => setPopup({ kind: 'misc' })}>＋ Misc item</button>
+    <Docked dock={TILL_DOCK}>
+      <div className="sale-screen">
+        <button className="st-lock" aria-label="Lock" title="Lock" onClick={() => { ctx.session.lock(); go('login'); }}><Icon name="lock" /></button>
+        <div className="st-till">
+          <strong>{till ? String(till.Name) : 'Unnamed till'}</strong>
+          <span>{ctx.session.state.staff?.name}{' · '}
+            <span className={syncState.online && !syncState.error ? 'st-online' : 'st-offline'} title={syncState.error || undefined}>
+              {!syncState.online ? 'Offline' : syncState.error ? 'Sync problem' : 'Online'}{syncState.pending ? ' · ' + syncState.pending + ' to send' : ''}
+            </span>
+          </span>
+          {!till && <button className="st-link" onClick={() => setPopup({ kind: 'till' })}>Name this till</button>}
         </div>
-        <nav className="tabs">
-          <button className={!category ? 'tab active' : 'tab'} onClick={() => setCategory('')}>All</button>
+        <input className="st-search" placeholder="Search or scan a barcode" value={search}
+          onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void onScan(); }} />
+        <button className="st-drawer" onClick={() => void openDrawer()}>Open Drawer</button>
+
+        <button className={'st-all' + (!category ? ' active' : '')} onClick={() => setCategory('')}>All</button>
+        <nav className="st-cats">
           {categories.map(row => (
-            <button key={row.Id} className={category === row.Id ? 'tab active' : 'tab'} onClick={() => setCategory(row.Id)}
+            <button key={row.Id} className={category === row.Id ? 'active' : ''} onClick={() => setCategory(row.Id)}
               style={row.Colour ? { borderBottomColor: String(row.Colour) } : undefined}>{String(row.Name)}</button>
           ))}
         </nav>
-        <div className="product-grid">
-          {products.map(product => (
-            <button key={product.Id} className="product-card" disabled={busy} onClick={() => tapProduct(product)}>
-              {product.Image ? <img src={String(product.Image)} alt="" loading="lazy" /> : <span className="product-initial">{String(product.Name ?? '?').slice(0, 2)}</span>}
-              <strong>{String(product.Name ?? '')}</strong>
-              <span className="price">{needsPrice(product) ? 'Enter price' : <Money value={product.Price} />}</span>
-              {product.AgeRestricted ? <span className="tag">18+</span> : null}
-            </button>
-          ))}
+        <div className="st-grid">
+          {products.map(product => {
+            const image = productImage(product);
+            const badge = product.AgeRestricted ? '18+' : product.TrackStock && num(product.StockLevel) <= 0 ? 'Out' : '';
+            return (
+              <button key={product.Id} className="st-card" disabled={busy} onClick={() => tapProduct(product)}>
+                <span className="st-card-image">
+                  {image ? <img src={image} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} /> : null}
+                  <span className="st-card-initial">{String(product.Name ?? '?').slice(0, 2)}</span>
+                  {badge && <span className="st-badge">{badge}</span>}
+                </span>
+                <strong>{String(product.Name ?? '')}</strong>
+                <span className="st-price">{needsPrice(product) ? 'Enter price' : <Money value={product.Price} />}</span>
+              </button>
+            );
+          })}
           {!products.length && <p className="muted">No products here.</p>}
         </div>
-      </section>
 
-      <aside className="cart">
-        <header className="cart-head">
-          <h2>{customer ? String(customer.Name) : 'Sale'}</h2>
-          <button className="btn small" onClick={() => setPopup({ kind: 'customer' })}>{customer ? 'Change' : 'Customer'}</button>
-        </header>
-        <ul className="cart-lines">
-          {lines.map(line => (
-            <li key={line.Id} className="cart-line">
-              <div className="line-main">
-                <strong>{String(line.Name ?? '')}</strong>
-                <small><Money value={line.UnitPrice} /> each{line.DiscountReason ? ' · ' + String(line.DiscountReason) : ''}</small>
-              </div>
-              <div className="qty">
-                <button className="btn round" onClick={() => void run(() => changeQuantity(ctx, line.Id, -1))}>−</button>
-                <span>{num(line.Quantity)}</span>
-                <button className="btn round" onClick={() => void run(() => changeQuantity(ctx, line.Id, 1))}>+</button>
-              </div>
-              <span className="line-total"><Money value={line.LineTotal} /></span>
-              <div className="line-actions">
-                <button className="btn small" onClick={() => void run(() => { checkDiscountAllowed(ctx); setPopup({ kind: 'discount', lineId: line.Id }); })}>Discount</button>
-                <button className="btn small danger" onClick={() => void run(() => removeLine(ctx, line.Id))}>Remove</button>
-              </div>
-            </li>
-          ))}
-          {empty && <li className="muted empty">Tap a product to start a sale</li>}
-        </ul>
-        <dl className="totals">
-          <div><dt>Subtotal</dt><dd><Money value={cart?.Subtotal} /></dd></div>
-          {num(cart?.discount__c) > 0 && <div><dt>Discount{cart?.DiscountReason ? ' (' + String(cart.DiscountReason) + ')' : ''}</dt><dd>−<Money value={cart?.discount__c} /></dd></div>}
-          <div><dt>VAT included</dt><dd><Money value={cart?.Tax} /></dd></div>
-          <div className="grand"><dt>Total to pay</dt><dd><Money value={cart?.Total} /></dd></div>
-        </dl>
-        <div className="cart-buttons">
-          <button className="btn" disabled={empty} onClick={() => void run(() => { checkDiscountAllowed(ctx); setPopup({ kind: 'discount' }); })}>Discount</button>
-          <button className="btn" disabled={empty} onClick={() => void run(() => holdSale(ctx))}>Hold</button>
-          <button className="btn" onClick={() => setPopup({ kind: 'held' })}>Held ({heldSales(ctx).length})</button>
-          <button className="btn danger" disabled={empty} onClick={() => setPopup({ kind: 'confirmClear' })}>Clear</button>
-          <button className="btn" onClick={() => void run(() => {
-            const invoice = lastInvoiceId(ctx);
-            if (!invoice) throw new Error('No sale on this till yet');
-            return printReceipt(ctx, invoice);
-          })}>Receipt</button>
-          <button className="btn" onClick={() => void openDrawer()}>Open drawer</button>
-        </div>
-        <button className="btn pay" disabled={empty || busy} onClick={() => go('pay')}>Pay <Money value={cart?.Total} /></button>
-      </aside>
+        <div className="st-sale-panel" />
+        <h1 className="st-sale-title">{customer ? String(customer.Name) : 'Current sale'}</h1>
+        <button className="st-customer" onClick={() => setPopup({ kind: 'customer' })}>{customer ? 'Change' : 'Customer'}</button>
+        <section className="st-cart" aria-label="Items">
+          <header className="st-cart-head"><strong>Items</strong><span>{itemCount ? itemCount + (itemCount === 1 ? ' item' : ' items') : ''}</span></header>
+          <div className="st-cart-cols"><span>Item</span><span>Each</span><span>Qty</span><span>Total</span><span /></div>
+          <ul className="st-cart-rows">
+            {lines.map(line => {
+              const product = line.Product ? ctx.store.byId('Product', line.Product) : undefined;
+              return (
+                <li key={line.Id}>
+                  <div className="st-row-main">
+                    <strong>{String(line.Name ?? '')}</strong>
+                    <span><Money value={line.OriginalUnitPrice ?? line.UnitPrice} /></span>
+                    <span className="st-qty">
+                      <button aria-label="Less" onClick={() => void run(() => changeQuantity(ctx, line.Id, -1))}>−</button>
+                      {num(line.Quantity)}
+                      <button aria-label="More" onClick={() => void run(() => changeQuantity(ctx, line.Id, 1))}>+</button>
+                    </span>
+                    <span className="st-total"><Money value={line.LineTotal} /></span>
+                    <span className="st-disc">{num(line.DiscountAmount) > 0 ? <>-<Money value={line.DiscountAmount} /></> : ''}</span>
+                  </div>
+                  <div className="st-row-foot">
+                    <small>{product?.AgeRestricted ? 'Age restricted 18+' : line.DiscountReason ? String(line.DiscountReason) : ''}</small>
+                    <button className="st-remove" onClick={() => void run(() => removeLine(ctx, line.Id))}>Remove</button>
+                    <button className="st-discount" onClick={() => void run(() => { checkDiscountAllowed(ctx); setPopup({ kind: 'discount', lineId: line.Id }); })}>Discount</button>
+                  </div>
+                </li>
+              );
+            })}
+            {empty && <li className="st-empty muted">Tap a product to start a sale</li>}
+          </ul>
+          <dl className="st-summary">
+            <div><dt>Subtotal</dt><dd><Money value={cart?.Subtotal} /></dd></div>
+            <div><dt>Discount{cart?.DiscountReason ? ' (' + String(cart.DiscountReason) + ')' : ''}</dt><dd>{num(cart?.discount__c) > 0 ? <>−<Money value={cart?.discount__c} /></> : <Money value={0} />}</dd></div>
+            <div><dt>VAT included</dt><dd><Money value={cart?.Tax} /></dd></div>
+            <div className="st-grand"><dt>Total</dt><dd><Money value={cart?.Total} /></dd></div>
+          </dl>
+        </section>
+        <button className="st-misc" onClick={() => setPopup({ kind: 'misc' })}>Misc item</button>
+
+        <button className="st-btn st-discount-all" disabled={empty} onClick={() => void run(() => { checkDiscountAllowed(ctx); setPopup({ kind: 'discount' }); })}>Discount</button>
+        <button className="st-btn st-hold" disabled={empty} onClick={() => void run(() => holdSale(ctx))}>Hold</button>
+        <button className="st-btn st-receipt" onClick={() => void run(() => {
+          const invoice = lastInvoiceId(ctx);
+          if (!invoice) throw new Error('No sale on this till yet');
+          return printReceipt(ctx, invoice);
+        })}>Receipt</button>
+        <button className="st-btn st-clear" disabled={empty} onClick={() => setPopup({ kind: 'confirmClear' })}>Clear sale</button>
+        <button className="st-held" onClick={() => setPopup({ kind: 'held' })}>Held sales{heldSales(ctx).length ? ' (' + heldSales(ctx).length + ')' : ''}</button>
+        <button className="st-pay" disabled={empty || busy} onClick={() => go('pay')}>Pay<small><Money value={cart?.Total} /></small></button>
+        <button className="st-refund" onClick={() => go('refund')}>Refund</button>
+      </div>
 
       {popup?.kind === 'price' && (
         <AmountPrompt title={String(popup.product.Name)} label={popup.product.SellByWeight || popup.product.SoldByWeight ? 'Price for this weight' : 'Price'}
@@ -168,8 +206,8 @@ export default function SaleScreen() {
           </div>
         </Modal>
       )}
-      {popup?.kind === 'menu' && <MainMenu onClose={() => setPopup(null)} onGo={screen => { setPopup(null); go(screen); }} />}
-    </div>
+      {popup?.kind === 'till' && <TillSetup onClose={() => setPopup(null)} />}
+    </Docked>
   );
 }
 
@@ -216,21 +254,6 @@ function CustomerPicker({ onClose }: { onClose: () => void }) {
         ))}
       </ul>
       <button className="btn block" onClick={() => pick(null)}>No customer</button>
-    </Modal>
-  );
-}
-
-const MENU: Array<{ screen: ScreenName; label: string }> = [
-  { screen: 'refund', label: 'Refund' }, { screen: 'tables', label: 'Tables' }, { screen: 'kitchen', label: 'Kitchen' },
-  { screen: 'cashup', label: 'Cash up / shift' }, { screen: 'reports', label: 'Reports' }, { screen: 'catalogue', label: 'Products' },
-  { screen: 'customers', label: 'Customers' }, { screen: 'staff', label: 'Staff' }, { screen: 'settings', label: 'Settings' },
-  { screen: 'display', label: 'Customer display' },
-];
-
-function MainMenu({ onClose, onGo }: { onClose: () => void; onGo: (screen: ScreenName) => void }) {
-  return (
-    <Modal title="Menu" onClose={onClose}>
-      <div className="menu-grid">{MENU.map(item => <button key={item.screen} className="btn tile" onClick={() => onGo(item.screen)}>{item.label}</button>)}</div>
     </Modal>
   );
 }

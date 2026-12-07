@@ -4,7 +4,7 @@ import { ROLES, canSetPermissions, clockedIn, emptyStaffForm, formOf, resetPin, 
 import type { Row } from '../lib/store';
 import { Modal, Numpad, useAction, useNotice } from '../ui/kit';
 import { useTill } from '../ui/hooks';
-import { TopBar } from '../ui/TopBar';
+import { CatalogueSections, TopBar } from '../ui/TopBar';
 
 type Popup = { kind: 'edit'; staff: Row | null } | { kind: 'clock'; staff: Row };
 
@@ -21,10 +21,10 @@ export default function StaffScreen() {
 
   return (
     <div className="screen">
-      <TopBar title="Staff" />
+      <TopBar title="Employees"><CatalogueSections /></TopBar>
       <div className="page">
         <div className="row-buttons" style={{ justifyContent: 'flex-start' }}>
-          <button className="btn primary" onClick={() => setPopup({ kind: 'edit', staff: null })}>Add staff</button>
+          <button className="btn primary" onClick={() => setPopup({ kind: 'edit', staff: null })}>Add employee</button>
         </div>
         <table className="grid">
           <thead><tr><th>Name</th><th>Role</th><th>Status</th><th /></tr></thead>

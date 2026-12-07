@@ -1,0 +1,25 @@
+/* Dashboard: Smart Till's Dashboard tab (tiles 450 x 112, charts 396 / 768 / 648 wide). */
+.dash { display: grid; grid-template-rows: 112px 1fr; gap: 20px; padding: 8px 16px 16px; min-height: 0; }
+.dash-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; }
+.dash-tile { display: flex; justify-content: space-between; align-items: flex-start; padding: 16px 20px; background: #fff; border: 1px solid #ECECF0; border-radius: 20px; box-shadow: 0 1px 4px #0002; }
+.dash-tile div { display: grid; }
+.dash-tile small { color: #5B6575; font-size: 16px; font-weight: 600; }
+.dash-tile strong { font-size: 30px; }
+.dash-tile span { color: #8E8E93; font-size: 14px; }
+.dash-tile i { width: 52px; height: 52px; border-radius: 14px; }
+.dash-row { display: grid; grid-template-columns: 396px 1fr 648px; gap: 20px; min-height: 0; }
+.dash-chart { margin: 0; padding: 18px; display: grid; grid-template-rows: auto 1fr; background: #fff; border: 1px solid #ECECF0; border-radius: 20px; min-height: 0; overflow: auto; }
+.dash-chart figcaption, .dash-low h2 { font-size: 20px; font-weight: 700; margin: 0 0 12px; }
+.dash-bars { display: grid; gap: 10px; align-content: start; }
+.dash-bar { display: grid; grid-template-columns: 110px 1fr 100px; gap: 10px; align-items: center; font-size: 16px; }
+.dash-bar-track { height: 22px; background: #F2F2F7; border-radius: 8px; overflow: hidden; }
+.dash-bar-track span { display: block; height: 100%; background: #007AFF; border-radius: 8px; }
+.dash-bar-value { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dash-chart.vertical .dash-bars { grid-auto-flow: column; grid-auto-columns: 1fr; align-items: end; height: 100%; }
+.dash-chart.vertical .dash-bar { grid-template-columns: none; grid-template-rows: auto 1fr auto; height: 100%; text-align: center; }
+.dash-chart.vertical .dash-bar-track { height: auto; display: flex; align-items: flex-end; }
+.dash-chart.vertical .dash-bar-track span { width: 100%; }
+.dash-chart.vertical .dash-bar-label { order: 3; color: #5B6575; }
+.dash-chart.vertical .dash-bar-value { order: -1; text-align: center; font-size: 14px; }
+.dash-low { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+.dash-table { background: #fff; border: 1px solid #E3E7ED; border-radius: 16px; overflow: auto; }

@@ -113,3 +113,33 @@ export function timesheet(ctx: TillContext) {
     totalHours: round2(rows.reduce((total, entry) => total + num(entry.Hours), 0)),
   };
 }
+
+// ---- dashboard (Smart Till's Dashboard tab) ---------------------------------------------------
+const sales = (ctx: TillContext, day: string) => ctx.store.list('Invoice')
+  .filter(invoice => invoice.Status !== 'Cancelled' && invoice.InvoiceType === 'INV' && invoice.InvoiceDate === day);
+
+/** Today against yesterday, the last 7 days by day and by payment method, and stock running low. */
+export function dashboard(ctx: TillContext) {
+  const day = today(), yesterday = addDays(day, -1);
+  const todays = sales(ctx, day), yesterdays = sales(ctx, yesterday);
+  const days = Array.from({ length: 7 }, (_, back) => addDays(day, back - 6));
+  const week = ctx.store.list('Invoice').filter(invoice => invoice.Status !== 'Cancelled' && invoice.InvoiceType === 'INV'
+    && String(invoice.InvoiceDate ?? '') >= days[0]);
+  const byDay = days.map(date => ({ label: new Date(date + 'T12:00:00Z').toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }), value: sum(week.filter(invoice => invoice.InvoiceDate === date), 'Total') }));
+  const top = Math.max(0, ...byDay.map(bar => bar.value));
+  const lowStock = ctx.store.list('Product').filter(product => product.Active !== false && product.TrackStock === true)
+    .map(product => {
+      const level = num(product.StockLevel), reorder = num(product.ReorderLevel);
+      return { id: product.Id, name: String(product.Name ?? ''), level, state: level <= 0 ? 'Out of stock' : level <= reorder ? 'Low' : 'OK' };
+    })
+    .sort((a, b) => a.level - b.level);
+  return {
+    gross: sum(todays, 'Total'), grossYesterday: sum(yesterdays, 'Total'),
+    count: todays.length, countYesterday: yesterdays.length,
+    average: todays.length ? round2(sum(todays, 'Total') / todays.length) : 0,
+    held: ctx.store.count('Cart', { Status: 'Held' }),
+    byDay: byDay.map(bar => ({ ...bar, share: top ? bar.value / top : 0 })),
+    payMix: bars(week, row => String(row.Payment_Method__c ?? ''), row => num(row.Total)),
+    lowStock,
+  };
+}

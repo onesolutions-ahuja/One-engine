@@ -103,6 +103,7 @@ import {registerCloudPrntPublicRoutes,queueDeviceJob} from './cloudprnt-routes.j
 import {sendActionCommunication} from './action-formula-communication-service.js';
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
+import {registerStaffPinResetRoutes} from './staff-pin-reset.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 import {latestStandalone,rebuildStandalone,refreshStandaloneFromFolder} from '../page-compiler/standalone/standaloneStore.js';
 import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
@@ -751,6 +752,8 @@ export function createSystemServer(db:SqlPersistence) {
   app.use('/api',authorize);
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
+  // OneTill Forgot PIN: a code to the staff member's parent user, sent through a Named Credential.
+  registerStaffPinResetRoutes(app,{db,rbac,records,namedCredentials});
   registerRevolutCheckoutRoutes(app,db,records,namedCredentials,rbac,integrationActivityWriter);
   registerGovernanceRoutes(app,db,rbac,auth,connected,securityMonitor);
   registerIdentityAdminRoutes(app,{sessions:sessionPolicies,federation,passkeys,backups});

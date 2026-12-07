@@ -9,7 +9,7 @@ import { findCustomers } from '../domain/customers';
 import {
   REFUND_REASONS, addInvoiceToRefund, addNewGoods, addReturnedByBarcode, addReturnedProduct, applyReasonToAll, changeRefundQty,
   clearRefund, completeRefund, isReturned, refundCart, refundFromSale, refundLines, refundTotals, removeRefundLine, saleLines,
-  setLineReason, setRefundCustomer, setReturnToStock, startRefund, todaysSales, type RefundDone, type RefundMethod,
+  setLineReason, setRefundCustomer, setReturnToStock, startRefund, todaysSales, type RefundDone,
 } from '../domain/refund';
 import { printReceipt } from '../print/receipt';
 import { Modal, Money, Numpad, useAction, useNav } from '../ui/kit';

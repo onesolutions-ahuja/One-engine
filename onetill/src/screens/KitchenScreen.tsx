@@ -1,5 +1,5 @@
 /**
- * The kitchen: one ticket per order. Tap a line to tick it, hold a line to say how many were made,
+ * The kitchen (KDS page, Kitchen tab): one ticket per order. Tap a line to tick it, hold a line to say how many were made,
  * "Complete" bumps the ticket (for the chosen kitchen section), "Recall last" brings it back.
  */
 import { useRef, useState } from 'react';
@@ -43,58 +43,75 @@ function TicketLine({ line, onTap, onHold }: { line: Row; onTap: () => void; onH
   );
 }
 
+/** The Kitchen tab of the KDS page (Smart Till's kitchen board): tickets on the left, the tapped ticket on the right. */
 export default function KitchenScreen() {
   const ctx = useTill();
   const [run] = useAction();
   const [section, setSection] = useState('');
   const [source, setSource] = useState<Source>('All');
   const [made, setMadeFor] = useState<Row | null>(null);
+  const [selected, setSelected] = useState('');
   const tickets = board(ctx, section, source);
+  const open = tickets.find(ticket => ticket.order.Id === selected) ?? tickets[0];
 
   const complete = (orderId: string) => run(async () => {
     await bump(ctx, orderId, section);
     // The slip is a bonus: a printer problem must not undo the bump.
     await printKitchenTicket(ctx, orderId).catch(() => undefined);
   });
+  const lineList = (lines: Row[]) => (
+    <ul className="ticket-lines">
+      {lines.map(line => (
+        <TicketLine key={line.Id} line={line} onTap={() => void run(() => toggleLine(ctx, line.Id))} onHold={() => setMadeFor(line)} />
+      ))}
+    </ul>
+  );
 
   return (
-    <div className="screen">
-      <TopBar title="Kitchen" />
-      <div style={{ display: 'grid', gridTemplateRows: 'auto 1fr', minHeight: 0 }}>
-        <div className="kitchen-bar">
-          <div className="chips">
-            <button className={'chip' + (!section ? ' active' : '')} onClick={() => setSection('')}>All sections</button>
-            {sections(ctx).map(row => (
-              <button key={row.Id} className={'chip' + (section === row.Id ? ' active' : '')} onClick={() => setSection(row.Id)}>{String(row.Name)}</button>
-            ))}
-          </div>
-          <div className="chips spacer">
-            {SOURCES.map(name => <button key={name} className={'chip' + (source === name ? ' active' : '')} onClick={() => setSource(name)}>{name}</button>)}
-          </div>
-          <button className="btn" disabled={!lastBumpedOrder()} onClick={() => void run(() => recallLast(ctx))}>Recall last</button>
+    <div className="screen kitchen">
+      <TopBar title="Kitchen">
+        <button className={'chip' + (!section ? ' active' : '')} onClick={() => setSection('')}>All sections</button>
+        <div className="chips kitchen-sections">
+          {sections(ctx).map(row => (
+            <button key={row.Id} className={'chip' + (section === row.Id ? ' active' : '')} onClick={() => setSection(row.Id)}>{String(row.Name)}</button>
+          ))}
         </div>
-        {!tickets.length ? <p className="center muted">No orders to make</p> : (
-          <div className="tickets">
-            {tickets.map(({ order, lines }) => (
-              <section key={order.Id} className="panel ticket">
-                <div className="ticket-head">
-                  <strong>{ticketTitle(order)}</strong>
-                  <span className="muted">{order.CreatedAt ? new Date(String(order.CreatedAt)).toTimeString().slice(0, 5) : ''}</span>
-                </div>
-                <small className="muted">{ticketInfo(order)}</small>
-                <ul className="ticket-lines">
-                  {lines.map(line => (
-                    <TicketLine key={line.Id} line={line} onTap={() => void run(() => toggleLine(ctx, line.Id))} onHold={() => setMadeFor(line)} />
-                  ))}
-                </ul>
-                <div className="ticket-actions">
-                  <button className="btn" onClick={() => void run(() => printKitchenTicket(ctx, order.Id))}>Print</button>
-                  <button className="btn primary" onClick={() => void complete(order.Id)}>Complete</button>
-                </div>
-              </section>
-            ))}
-          </div>
-        )}
+        <div className="chips">
+          {SOURCES.map(name => <button key={name} className={'tab' + (source === name ? ' active' : '')} onClick={() => setSource(name)}>{name}</button>)}
+        </div>
+        <button className="btn recall" disabled={!lastBumpedOrder()} onClick={() => void run(() => recallLast(ctx))}>Recall last</button>
+      </TopBar>
+      <div className="kitchen-body">
+        <div className="kitchen-board">
+          {!tickets.length ? <p className="center muted">No orders to make</p> : (
+            <div className="tickets">
+              {tickets.map(({ order, lines }) => (
+                <section key={order.Id} className={'ticket' + (open?.order.Id === order.Id ? ' selected' : '')}>
+                  <button className="ticket-head" onClick={() => setSelected(order.Id)}>
+                    <strong>{ticketTitle(order)}</strong>
+                    <span className="muted">{order.CreatedAt ? new Date(String(order.CreatedAt)).toTimeString().slice(0, 5) : ''}</span>
+                    <small className="muted">{ticketInfo(order)}</small>
+                  </button>
+                  {lineList(lines)}
+                  <div className="ticket-actions">
+                    <button className="btn" onClick={() => void run(() => printKitchenTicket(ctx, order.Id))}>Print</button>
+                    <button className="btn complete" onClick={() => void complete(order.Id)}>Complete</button>
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+        <aside className="kitchen-detail">
+          {open ? <>
+            <header><h2>{ticketTitle(open.order)}</h2><span className="muted">{ticketInfo(open.order)}</span></header>
+            {lineList(open.lines)}
+            <div className="ticket-actions">
+              <button className="btn" onClick={() => void run(() => printKitchenTicket(ctx, open.order.Id))}>Print</button>
+              <button className="btn complete" onClick={() => void complete(open.order.Id)}>Complete</button>
+            </div>
+          </> : <p className="center muted">Tap a ticket to see it here</p>}
+        </aside>
       </div>
       {made && <MadePopup line={made} onClose={() => setMadeFor(null)} onPick={choice => { setMadeFor(null); void run(() => setMade(ctx, made.Id, choice)); }} />}
     </div>

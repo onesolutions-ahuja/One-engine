@@ -1,0 +1,57 @@
+/* Sign in: Smart Till's "Who's working?" page (staff on the left, the dark PIN panel on the right). */
+.signin { background: #F2F2F7; }
+.signin > * { position: absolute; margin: 0; }
+.signin button { font-family: inherit; cursor: pointer; }
+.signin button:disabled { opacity: .5; cursor: default; }
+.lo-shop { left: 48px; top: 32px; width: 1260px; height: 48px; font-size: 28px; font-weight: 700; color: #101828; }
+.lo-who { left: 48px; top: 104px; width: 1260px; height: 36px; font-size: 20px; color: #475467; }
+.lo-offline { color: #FF3B30; font-size: 16px; }
+.lo-staff { left: 44px; top: 171px; width: 1260px; height: 860px; padding: 16px; background: #F2F2F7; border-radius: 18px;
+  display: grid; grid-template-columns: repeat(5, 226px); grid-auto-rows: 196px; gap: 16px; overflow-y: auto; align-content: start; }
+.lo-card { display: grid; justify-items: center; align-content: center; gap: 6px; padding: 10px; background: #fff; border: 3px solid transparent; border-radius: 18px; box-shadow: 0 1px 4px #0001; }
+.lo-card.selected { border-color: #007AFF; background: #E5F0FF; }
+.lo-card strong { font-size: 18px; color: #101828; }
+.lo-card small { font-size: 14px; color: #5B6575; }
+.lo-photo { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; }
+.lo-photo.initial { display: grid; place-items: center; background: #E5F0FF; color: #007AFF; font-size: 40px; font-weight: 700; }
+.lo-panel { left: 1348px; top: 0; width: 572px; height: 1080px; background: #0F172A; }
+.lo-title { left: 1388px; top: 120px; width: 492px; height: 48px; font-size: 30px; font-weight: 700; color: #fff; text-align: center; }
+.lo-dots { left: 1388px; top: 184px; width: 492px; height: 56px; line-height: 56px; font-size: 32px; font-weight: 700; color: #CBD5E1; text-align: center; letter-spacing: 6px; }
+.lo-error { left: 1388px; top: 244px; width: 492px; height: 32px; font-size: 16px; font-weight: 700; color: #FF6B6B; text-align: center; }
+.lo-keys { left: 1466px; top: 300px; width: 336px; display: grid; grid-template-columns: repeat(3, 96px); gap: 24px; }
+.lo-keys button, .lk-keys button { height: 96px; background: #1E293B; color: #fff; border: 0; border-radius: 48px; font-size: 30px; }
+.lo-keys button.word, .lk-keys button.word { font-size: 18px; }
+.lo-keys button:active, .lk-keys button:active { background: #334155; }
+.lo-signin { left: 1424px; top: 800px; width: 420px; height: 72px; background: #007AFF; color: #fff; border: 0; border-radius: 36px; font-size: 22px; font-weight: 700; }
+.lo-clock { left: 1424px; top: 888px; width: 420px; height: 60px; background: #334155; color: #fff; border: 0; border-radius: 30px; font-size: 18px; font-weight: 700; }
+.lo-forgot { left: 1424px; top: 960px; width: 420px; height: 52px; background: transparent; color: #93C5FD; border: 0; border-radius: 26px; font-size: 17px; font-weight: 700; }
+
+/* Lock screen: a wallpaper, the time bottom left (as on Windows), the PIN in the middle, Force logout in the corner. */
+.lockscreen { color: #fff; }
+.lockscreen > * { position: absolute; margin: 0; }
+.lockscreen button { font-family: inherit; cursor: pointer; }
+.lockscreen button:disabled { opacity: .5; cursor: default; }
+.lk-wallpaper { inset: 0; background:
+  radial-gradient(1200px 700px at 15% 20%, #2563EB 0%, transparent 60%),
+  radial-gradient(900px 700px at 85% 80%, #7C3AED 0%, transparent 60%),
+  radial-gradient(700px 500px at 70% 15%, #0EA5E9 0%, transparent 55%),
+  linear-gradient(135deg, #0F172A 0%, #1E1B4B 100%); }
+.lk-shop { left: 48px; top: 40px; height: 64px; font-size: 28px; font-weight: 700; opacity: .9; }
+.lk-shop img { max-height: 64px; max-width: 360px; object-fit: contain; }
+.lk-time { left: 64px; bottom: 64px; display: grid; text-shadow: 0 2px 12px #0006; }
+.lk-time strong { font-size: 150px; font-weight: 300; line-height: 1; }
+.lk-time span { font-size: 40px; font-weight: 500; }
+.lk-card { left: 735px; top: 70px; width: 450px; display: grid; justify-items: center; gap: 10px; padding: 32px 30px; text-align: center;
+  background: rgba(15, 23, 42, .55); border: 1px solid rgba(255, 255, 255, .15); border-radius: 28px; backdrop-filter: blur(18px); }
+.lk-card h1 { margin: 0; font-size: 34px; }
+.lk-card p { margin: 0; color: #CBD5E1; font-size: 18px; }
+.lk-photo { width: 120px; height: 120px; border-radius: 50%; object-fit: cover; border: 3px solid rgba(255, 255, 255, .6); }
+.lk-photo.initial { display: grid; place-items: center; background: rgba(255, 255, 255, .15); font-size: 52px; font-weight: 700; }
+.lk-dots { width: 100%; height: 64px; line-height: 64px; background: rgba(255, 255, 255, .12); border-radius: 16px; font-size: 30px; font-weight: 700; letter-spacing: 6px; }
+.lk-card .lk-error { min-height: 24px; color: #FF8A8A; font-weight: 700; }
+.lk-keys { display: grid; grid-template-columns: repeat(3, 110px); gap: 14px; }
+.lk-keys button { height: 76px; border-radius: 38px; background: rgba(255, 255, 255, .14); }
+.lk-unlock { width: 100%; height: 68px; background: #007AFF; color: #fff; border: 0; border-radius: 34px; font-size: 22px; font-weight: 700; margin-top: 6px; }
+.lk-endshift { width: 100%; height: 54px; background: rgba(255, 255, 255, .14); color: #fff; border: 0; border-radius: 27px; font-size: 17px; font-weight: 700; }
+.lk-force { right: 40px; bottom: 40px; height: 56px; padding: 0 24px; background: rgba(15, 23, 42, .6); color: #FF8A8A; border: 1px solid rgba(255, 138, 138, .5); border-radius: 28px; font-size: 17px; font-weight: 700; backdrop-filter: blur(8px); }
+.lk-force.confirm { background: #FF3B30; color: #fff; border-color: #FF3B30; }

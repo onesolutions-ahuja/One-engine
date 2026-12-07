@@ -1,7 +1,7 @@
 import { libraryComponentLabel } from '../../../../components/Registry/componentLibraryDiscovery';
 import { useEffect } from 'react';
 import {
-CalendarDays, Grid2X2, Type, Square, Image as ImageIcon, MousePointer2, BarChart3, QrCode, Film, FormInput,
+CalendarDays, Grid2X2, Type, Square, Image as ImageIcon, MousePointer2, BarChart3, QrCode, ScanLine, Film, FormInput,
 ToggleRight, List, Puzzle, Search, Star, Layers3, ShoppingCart, PanelsTopLeft, MessageCircle,
 BadgeCheck, Table2, Menu, Repeat, Keyboard, PanelBottom, PanelTop, Columns3, Users
 } from 'lucide-react';
@@ -87,6 +87,7 @@ export function usePagePalette(
       case 'Custom:smart_search':return <Search size={15}/>;
       case 'Custom:smart_chart':return <BarChart3 size={15}/>;
       case 'Custom:smart_qr':return <QrCode size={15}/>;
+      case 'Custom:smart_scanner':return <ScanLine size={15}/>;
       case 'Custom:smart_video':return <Film size={15}/>;
       case 'Custom:smart_line_items':return <List size={15}/>;
       case 'Custom:smart_ticket_board':return <Columns3 size={15}/>;

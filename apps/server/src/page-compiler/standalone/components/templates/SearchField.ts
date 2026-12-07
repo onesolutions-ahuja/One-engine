@@ -3,6 +3,8 @@ import {cssImport, defineComponent} from '../define.js';
 /** Une `smart_search` -> a search box with a submit button. */
 export const searchField = defineComponent({
   type: 'search',
+  // A Smart Scanner becomes a search box: USB/Bluetooth scanners type into it and press Enter.
+  also: ['scanner'],
   name: 'SearchField',
   props: {
     value: 'text',

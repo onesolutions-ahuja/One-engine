@@ -49,6 +49,7 @@ export function writeCanvasBinding(properties:Props,target:Pick<CanvasBindingTar
  * field icon and the existing Data ribbon. Property IDs remain unchanged. */
 const bindingLabels:Record<string,Record<string,string>>={
  smart_qr:{textSource:'QR value',label:'Caption',collectionFormula:'Record source'},
+ smart_scanner:{label:'Start button text'},
  smart_video:{imageSource:'Video URL or field',collectionFormula:'Record source'},
  smart_line_items:{collectionFormula:'Line items source',textSource:'Item text',column2Source:'Amount (right)',
   column3Source:'Second line',column4Source:'Extra line text',column5Source:'Extra line amount',label:'Heading'},

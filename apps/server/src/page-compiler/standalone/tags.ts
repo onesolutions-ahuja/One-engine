@@ -64,6 +64,8 @@ export const PLAIN_COMPONENTS: Record<string, DomTag> = {
   chart: {tag: 'figure', component: 'Chart'},
   video: {tag: 'video', component: 'Video'},
   qr: {tag: 'div', component: 'QrCode'},
+  // A scanner becomes a search box: USB/Bluetooth scanners type into it and press Enter.
+  scanner: {tag: 'input', component: 'SearchField', empty: true},
   numpad: {tag: 'div', component: 'Numpad'},
   keyboard: {tag: 'div', component: 'Keyboard'},
   dock: {tag: 'nav', component: 'Dock'},

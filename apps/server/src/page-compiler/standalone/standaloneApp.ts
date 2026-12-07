@@ -25,7 +25,7 @@ import {pageServerSource} from './serverActions.js';
 import {componentNames,namedComponents} from './naming.js';
 import {modelTypes} from './models.js';
 import type {AppObject,StandaloneWiring} from './contract.js';
-import {componentTemplates,renderComponent,layoutTree,themeCss,componentClassName,pageLookCss}
+import {componentTemplates,renderComponent,layoutTree,absoluteRules,themeCss,componentClassName,pageLookCss}
  from './components/index.js';
 import {pageLogicSource,sharedServerSource} from './pageLogic.js';
 
@@ -148,7 +148,10 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    classes.set(component,wiring.componentClassName(name));
   }
   const looks=wiring.pageLookCss(components,classes);
-  wired.push({path:'page.css',content:layoutCss(folder)+(looks.trim()?'\n'+looks:'')});
+  // What floats on the page (a popup, a dock) keeps its own place, in its own class.
+  const placed=absoluteRules(layoutTree(components),classes);
+  const sheet=[layoutCss(folder),placed.join('\n'),looks].filter(text=>text.trim()).join('\n');
+  wired.push({path:'page.css',content:sheet});
   return {files:wired,issues:[...(logic.issues??[])],navigates:false,
    serverEntries:logic.serverActions};
  };

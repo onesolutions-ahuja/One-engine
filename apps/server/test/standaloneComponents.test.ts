@@ -185,14 +185,22 @@ test('a grid becomes a column of rows', () => {
   assert.equal(grid.kind === 'column' ? grid.children.flatMap(ids).join(',') : '', 'a,b,c,d');
 });
 
-test('boxes on top of each other stay absolute', () => {
+test('a small box pinned over a bigger one stays absolute', () => {
   const tree = layoutTree([
     component('photo', 'Custom:smart_image', {x: 0, y: 0, width: 300, height: 200}),
-    component('badge', 'Custom:smart_label', {x: 20, y: 20, width: 300, height: 200}),
+    component('badge', 'Custom:smart_label', {x: 20, y: 20, width: 60, height: 24}),
   ]);
   const overlay = tree[0]!;
   assert.equal(overlay.kind, 'overlay');
   assert.equal(overlay.kind === 'overlay' ? overlay.children.every(node => node.kind === 'component' && node.absolute) : false, true);
+});
+
+test('two boxes of the same size are laid out, never stacked', () => {
+  const tree = layoutTree([
+    component('left', 'Custom:smart_container', {x: 0, y: 0, width: 300, height: 200}),
+    component('right', 'Custom:smart_container', {x: 0, y: 0, width: 300, height: 200}),
+  ]);
+  assert.notEqual(tree[0]!.kind, 'overlay');
 });
 
 test('a popup is drawn over the page, never in its flow', () => {

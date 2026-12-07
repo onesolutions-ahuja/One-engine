@@ -70,7 +70,7 @@ import {ticketBoard} from './templates/TicketBoard.js';
 import {video} from './templates/Video.js';
 
 export * from './define.js';
-export {layoutTree, layoutComponents, boundsOf, overlapRatio,
+export {layoutTree, layoutComponents, absoluteRules, boundsOf, overlapRatio,
  type Bounds, type LayoutNode, type LayoutLeaf, type LayoutBox, type LayoutOverlay} from '../layout.js';
 export {themeCss, themeVariables, type TenantBrand} from '../css.js';
 

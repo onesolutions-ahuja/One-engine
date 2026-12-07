@@ -54,7 +54,9 @@ export type AppObject = {
  */
 export type LayoutNode =
   | {kind: 'component'; component: PageComponentLike; name?: string; children: LayoutNode[]}
-  | {kind: 'row' | 'column' | 'overlay'; children: LayoutNode[]; gap?: number};
+  | {kind: 'row' | 'column' | 'overlay'; children: LayoutNode[]; gap?: number}
+  /** The tabs of one MultiPage: drawn in tab order, one at a time, never stacked. */
+  | {kind: 'panels'; children: LayoutNode[]};
 
 /** One file of the exported app. */
 export type GeneratedFile = {path: string; content: string};

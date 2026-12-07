@@ -116,6 +116,9 @@ export function renderWiredPage(input:{
    imported.set(tag,componentsPath+'/'+tag);
    return pad(jsx,indent);
   }
+  // A MultiPage draws one of its panels: its children are the panels themselves, in tab order,
+  // so they are written as they are (no wrapper, and never on top of each other).
+  if(node.kind==='panels')return node.children.flatMap(child=>render(child,indent));
   const children=node.children.flatMap(child=>render(child,
    node.kind==='overlay'?indent+'    ':indent+'  '));
   if(!children.length)return [];

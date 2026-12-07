@@ -44,7 +44,17 @@ export type LayoutOverlay = {
   children: LayoutNode[];
 };
 
-export type LayoutNode = LayoutLeaf | LayoutBox | LayoutOverlay;
+/**
+ * The panels of one MultiPage: the tabs sit on top of each other in the design, and the
+ * MultiPage draws one of them, so they are kept in tab order and never stacked.
+ */
+export type LayoutPanels = {
+  kind: 'panels';
+  bounds: Bounds;
+  children: LayoutNode[];
+};
+
+export type LayoutNode = LayoutLeaf | LayoutBox | LayoutOverlay | LayoutPanels;
 
 /** One box as it is arranged: its component and where it sits. */
 type Item = {component: PageComponentLike; bounds: Bounds};
@@ -134,6 +144,11 @@ function line(kind: 'row' | 'column', nodes: LayoutNode[]): LayoutBox {
   return {kind, bounds: union(children.map(node => node.bounds)), gap: gapOf(children, axis), children};
 }
 
+const isPopup = (component: PageComponentLike): boolean => isOverlayType(String(component.type ?? ''))
+  || propsOf(component).pageLayer === 'popup'
+  || propsOf(component).overlay === true
+  || component.region === 'popup';
+
 /** Boxes that sit on top of each other keep their own place. */
 function stack(nodes: LayoutNode[]): LayoutOverlay {
   return {
@@ -146,6 +161,32 @@ function stack(nodes: LayoutNode[]): LayoutOverlay {
 const anyOverlap = (items: readonly Item[]): boolean => items.some((item, index) =>
   items.some((other, at) => at > index && overlapRatio(item.bounds, other.bounds) >= OVERLAP_RATIO));
 
+const area = (b: Bounds): number => Math.max(0, b.width) * Math.max(0, b.height);
+
+/** A box that holds other boxes: it is part of the flow, never something drawn over it. */
+const holdsChildren = (component: PageComponentLike): boolean =>
+  /(?:^|:)smart_(?:container|multipage|tabs|popup)$/.test(String(component.type ?? ''));
+
+/** A small box pinned over a much bigger one: a badge, a picture's caption, a status chip. */
+function hasBadge(items: readonly Item[]): boolean {
+  return items.some((item, index) => items.some((other, at) => {
+    if (at <= index || overlapRatio(item.bounds, other.bounds) < OVERLAP_RATIO) return false;
+    const big = Math.max(area(item.bounds), area(other.bounds));
+    const small = Math.min(area(item.bounds), area(other.bounds));
+    return big > 0 && small / big < 0.4;
+  }));
+}
+
+/** A MultiPage's tab panel: the design puts every tab at the same place on purpose. */
+const panelIndex = (item: Item): number | null => {
+  const value = propsOf(item.component).pageIndex;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
+  return null;
+};
+const allPanels = (items: readonly Item[]): boolean => items.length > 0
+  && items.every(item => panelIndex(item) !== null);
+
 /**
  * Arrange one group of sibling boxes.
  *
@@ -155,7 +196,18 @@ const anyOverlap = (items: readonly Item[]): boolean => items.some((item, index)
  */
 function arrange(items: Item[], leafOf: (item: Item, absolute: boolean) => LayoutLeaf): LayoutNode {
   if (items.length === 1) return leafOf(items[0]!, false);
-  if (anyOverlap(items)) return stack(items.map(item => leafOf(item, true)));
+  // The tabs of one MultiPage: one child per tab, in tab order, drawn one at a time.
+  if (allPanels(items)) {
+    const panels = [...items].sort((a, b) => panelIndex(a)! - panelIndex(b)!)
+      .map(item => leafOf(item, false));
+    return {kind: 'panels', bounds: union(panels.map(node => node.bounds)), children: panels};
+  }
+  // Boxes that cover each other are drawn on top of each other only when one of them floats:
+  // a popup or a dock, or a small box pinned over a bigger one (a badge over a picture).
+  // Two blocks of the same size are a container over a container: they are laid out.
+  if (anyOverlap(items) && !items.some(item => holdsChildren(item.component))
+   && (items.some(item => isPopup(item.component)) || hasBadge(items)))
+    return stack(items.map(item => leafOf(item, true)));
   const rows = splitByGap(items, 'y', 'x');
   const columns = splitByGap(items, 'x', 'y');
   if (rows.length > 1 && columns.length > 1) {
@@ -201,11 +253,6 @@ function childrenOf(components: readonly PageComponentLike[]): {roots: PageCompo
   return {roots, byParent};
 }
 
-const isPopup = (component: PageComponentLike): boolean => isOverlayType(String(component.type ?? ''))
-  || propsOf(component).pageLayer === 'popup'
-  || propsOf(component).overlay === true
-  || component.region === 'popup';
-
 /**
  * One screen -> its layout tree.
  *
@@ -239,6 +286,33 @@ export function layoutTree(components: PageComponentLike[]): LayoutNode[] {
   if (flow.length) overlays.push(arrange(flow, leafOf));
   if (popups.length) overlays.push(stack(popups));
   return overlays;
+}
+
+/**
+ * The CSS rules that place the boxes drawn on top of the page: each floating component sits at
+ * its own place, with its own class, so page.css says where it is and a developer can change it.
+ */
+export function absoluteRules(nodes: readonly LayoutNode[],
+ classes: ReadonlyMap<PageComponentLike, string>): string[] {
+ const rules: string[] = [];
+ const place = (node: LayoutLeaf): void => {
+  const name = classes.get(node.component);
+  if (!node.absolute || !name) return;
+  const b = node.bounds;
+  rules.push('.' + name + ' { position: absolute; left: ' + Math.round(b.x) + 'px; top: '
+   + Math.round(b.y) + 'px; width: ' + Math.round(b.width) + 'px; height: '
+   + Math.round(b.height) + 'px; }');
+ };
+ const walk = (node: LayoutNode): void => {
+  if (node.kind === 'component') {
+   place(node);
+   node.children.forEach(walk);
+   return;
+  }
+  node.children.forEach(walk);
+ };
+ nodes.forEach(walk);
+ return rules;
 }
 
 /** Every component of a layout tree, in drawing order. */

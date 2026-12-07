@@ -305,7 +305,7 @@ function setRows(next: Rows): void {
  * as the page is scrolled, and every save that touches it. The where keeps only the rows whose
  * fields equal its values, so one page can read two sets of the same Object.
  */
-export function useRows<T extends Row>(object: string, where?: Where): T[] {
+export function useRows<T extends object = Row>(object: string, where?: Where): T[] {
   const [rows, setRows] = useState<Row[]>(() => rowsNow()[object] ?? []);
   useEffect(() => onRows(next => setRows(next[object] ?? [])), [object]);
   const key = where ? JSON.stringify(where) : '';

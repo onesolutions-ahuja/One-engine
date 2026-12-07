@@ -6,6 +6,7 @@
 import {componentId} from '../source/generatePageCss.js';
 import type {PageComponentLike} from '../source/generatePageSource.js';
 import {componentNames} from './naming.js';
+import type {HookCall} from './emit/hooks.js';
 import type {ComponentBindings,LayoutNode,StandaloneWiring} from './contract.js';
 
 const q=(value:unknown)=>JSON.stringify(value);
@@ -85,6 +86,8 @@ export function renderWiredPage(input:{
  bindings:Map<string,ComponentBindings>;
  /** The logic B wrote for this page: its state hook and the names it exports. */
  logic:string;
+ /** The page's data hooks (one per component that draws records), called by the page. */
+ hooks?:HookCall[];
  dataPath?:string;
 }):string{
  const componentsPath=(input.dataPath??'../../data').replace(/data$/,'components');
@@ -150,7 +153,10 @@ export function renderWiredPage(input:{
   .map(match=>match[1]!));
  const named=new Set([...referenced,...[...bodyText.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\b/g)]
   .map(match=>match[1]!)]);
+ // A data hook is declared in the page itself, so its variable is never imported.
+ const hookVariables=new Set((input.hooks??[]).map(hook=>hook.variable));
  const importedNames=[...named].filter(name=>!locals.has(name)&&!GLOBALS.has(name)
+  &&!hookVariables.has(name)
   &&/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)&&written(name)&&logicExports.has(name));
  const fromLogic=[...new Set(['loadedObjects','usePageContext','usePageRows',
   ...(state.hook?[state.hook]:[]),...importedNames])].sort();
@@ -163,6 +169,7 @@ export function renderWiredPage(input:{
   ' */','',
   "import { useNavigate } from 'react-router-dom';",
   importedModule('{ '+fromLogic.join(', ')+', type Ctx, type Go }','./page.logic'),
+  ...(input.hooks??[]).map(hook=>importedModule('{ '+hook.hook+' }','./hooks/'+hook.hook)),
   ...[...imported.entries()].map(([component,path])=>importedModule(component,path)),
   importedFile('./page.css'),
   '',
@@ -173,6 +180,7 @@ export function renderWiredPage(input:{
   '  const navigate = useNavigate();',
   "  const go: Go = (to) => { if (typeof to === 'number') navigate(to); else navigate(to); };",
   '  const ctx: Ctx = usePageContext(page, rows, '+q(input.pageClass)+');',
+  ...(input.hooks??[]).map(hook=>'  const '+hook.variable+' = '+hook.hook+'();'),
   '  return (',
   '    <div className='+q('page-'+input.pageClass)+'>',
   ...body,

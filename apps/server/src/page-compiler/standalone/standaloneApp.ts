@@ -28,6 +28,7 @@ import type {AppObject,StandaloneWiring} from './contract.js';
 import {componentTemplates,renderComponent,layoutTree,absoluteRules,themeCss,componentClassName,pageLookCss}
  from './components/index.js';
 import {pageLogicSource,sharedServerSource} from './pageLogic.js';
+import {emitHooks} from './emit/hooks.js';
 
 export type StandalonePageInput={
  apiName:string;
@@ -134,25 +135,33 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   for(const component of components)usedTypes.add(String(component.type??''));
   // B is given the same names the page and its classes use: one name per component.
   const names=componentNames(components);
-  const logic=wiring.pageLogicSource({page:apiName,components,pageCode:page.pageCode,names,
-   models:models.index,objects:input.objects,dataPath});
-  const wired:Array<{path:string;content:string}>=[]; 
-  wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
-   components,wiring,bindings:logic.bindings,logic:logic.logic,dataPath})});
-  wired.push({path:'page.logic.ts',content:logic.logic});
-  // The page's stylesheet: the frame, then the components' own classes (A's saved looks).
   const classes=new Map<PageComponentLike,string>();
   for(const component of components){
    const id=String((component as {id?:unknown}).id??'');
    const name=names.get(id)??'';
    classes.set(component,wiring.componentClassName(name));
   }
+  const logic=wiring.pageLogicSource({page:apiName,components,pageCode:page.pageCode,names,
+   models:models.index,objects:input.objects,dataPath});
+  // The new path: one hook per component that draws records (a type at a time).
+  const hooks=emitHooks({components,models:models.index,dataPath,names,classes,
+   criteriaOf:()=>({})});
+  for(const [id,extra] of hooks.bindings){
+   const existing=logic.bindings.get(id);
+   if(existing)Object.assign(existing.props,extra.props);
+   else logic.bindings.set(id,extra);
+  }
+  const wired:Array<{path:string;content:string}>=[]; 
+  wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
+   components,wiring,bindings:logic.bindings,logic:logic.logic,hooks:hooks.calls,dataPath})});
+  wired.push({path:'page.logic.ts',content:logic.logic});
+  for(const file of hooks.files)wired.push(file);
   const looks=wiring.pageLookCss(components,classes);
   // What floats on the page (a popup, a dock) keeps its own place, in its own class.
   const placed=absoluteRules(layoutTree(components),classes);
   const sheet=[layoutCss(folder),placed.join('\n'),looks].filter(text=>text.trim()).join('\n');
   wired.push({path:'page.css',content:sheet});
-  return {files:wired,issues:[...(logic.issues??[])],navigates:false,
+  return {files:wired,issues:[...(logic.issues??[]),...hooks.issues],navigates:false,
    serverEntries:logic.serverActions};
  };
  for(const [apiName,list] of byPage){

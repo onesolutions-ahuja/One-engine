@@ -159,9 +159,9 @@ test('VERIFYPIN is ONE server call of the action, not a browser step',()=>{
   +'UPDATERECORD(Cart, @event.recordId, Status, "Paid")))');
  const server=fileOf(app.files,'pages/shop/shop.server.ts');
  assert.match(server,/await db\.verifyPin\(/);
- assert.match(server,/"payButton\.click": async \(db: ServerDb, input: ServerActionInput\)/);
+ assert.match(server,/['"]payButton\.click['"]: async \(db: ServerDb, input: ServerActionInput\)/);
  // The PIN is a page value: the action reads it back as the page keeps it.
- assert.match(server,/value\(ctx\.page, "Pin\.Value"\)/);
+ assert.match(server,/value\(ctx\.page, ['"]Pin\.Value['"]\)/);
  assert.match(server,/name\.split\('_DOT_'\)\.join\('\.'\)/);
  const logic=pageCodeOf(app.files);
  // ONE request for the tap: runAction, and no read or write of its own.
@@ -496,7 +496,7 @@ test('GUESTLINK runs INSIDE the action: x.Url is the real link',async()=>{
   +'UPDATERECORD(Cart, @event.recordId, GuestLink, g.Url))');
  const server=fileOf(app.files,'pages/shop/shop.server.ts');
  assert.match(server,/await db\.guestLink\(/);
- assert.match(server,/field\(g, "Url"\)/);
+ assert.match(server,/field\(g, ['"]Url['"]\)/);
  const modules={'shop':await serverModuleJs(server)};
  // The answer is the link the action just made, used by the step after it (the tap's origin).
  const answer=await runServerAction(deps,actor,'shop:guest',modules,

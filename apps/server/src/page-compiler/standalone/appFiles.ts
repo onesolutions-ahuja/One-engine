@@ -1167,7 +1167,7 @@ export function PairScreens() {
   useEffect(() => {
     if (!running) return;
     let live = true;
-    now()
+    (guest ? listGuestScreens(guest.recordId) : listScreens())
       .then(found => { if (live) setScreens(found); })
       .catch((error: unknown) => {
         if (!live) return;

@@ -110,15 +110,66 @@ function editsFor(ts:Ts,path:string,text:string):Edit[]{
  return edits;
 }
 
+/** A `let` that is given a value once and never changed is a `const` (the lint rule prefer-const). */
+function constEdits(ts:Ts,path:string,text:string):Edit[]{
+ const source=ts.createSourceFile(path,text,ts.ScriptTarget.ES2022,true,
+  path.endsWith('x')?ts.ScriptKind.TSX:ts.ScriptKind.TS);
+ const options={noResolve:true,noLib:true,jsx:ts.JsxEmit.Preserve,target:ts.ScriptTarget.ES2022,types:[]};
+ const host=ts.createCompilerHost(options);
+ const original=host.getSourceFile.bind(host);
+ host.getSourceFile=(name:string,...rest:unknown[])=>name===path?source:original(name,...rest);
+ const checker=ts.createProgram([path],options,host).getTypeChecker();
+ const kinds=ts.SyntaxKind;
+ const changed=new Set<unknown>();
+ const changing=(node:Ts):void=>{
+  const target=node.kind===kinds.BinaryExpression
+   &&node.operatorToken.kind>=kinds.FirstAssignment&&node.operatorToken.kind<=kinds.LastAssignment?node.left
+   :(node.kind===kinds.PrefixUnaryExpression||node.kind===kinds.PostfixUnaryExpression)
+    &&(node.operator===kinds.PlusPlusToken||node.operator===kinds.MinusMinusToken)?node.operand
+   :(node.kind===kinds.ForInStatement||node.kind===kinds.ForOfStatement)
+    &&node.initializer.kind!==kinds.VariableDeclarationList?node.initializer:undefined;
+  if(target){
+   const roots:Ts[]=[target];
+   // Destructuring assignment: every name in the pattern is written.
+   const walk=(inner:Ts):void=>{if(inner.kind===kinds.Identifier)roots.push(inner);ts.forEachChild(inner,walk);};
+   walk(target);
+   for(const root of roots){
+    if(root.kind!==kinds.Identifier)continue;
+    changed.add(checker.getSymbolAtLocation(root));
+   }
+  }
+  ts.forEachChild(node,changing);
+ };
+ changing(source);
+ const edits:Edit[]=[];
+ const visit=(node:Ts):void=>{
+  if(node.kind===kinds.VariableDeclarationList&&(node.flags&ts.NodeFlags.Let)
+   &&node.parent.kind===kinds.VariableStatement&&node.declarations.length===1){
+   const declaration=node.declarations[0];
+   if(declaration.initializer&&declaration.name.kind===kinds.Identifier
+    &&!changed.has(checker.getSymbolAtLocation(declaration.name))){
+    edits.push({start:node.getStart(source),end:node.getStart(source)+3,text:'const'});
+   }
+  }
+  ts.forEachChild(node,visit);
+ };
+ visit(source);
+ return edits;
+}
+
 function prune(ts:Ts,path:string,content:string):string{
  let text=content;
  for(let round=0;round<6;round+=1){
   let edits:Edit[];
   try{edits=editsFor(ts,path,text);}catch{return text;}
-  if(!edits.length)return text;
+  if(!edits.length)break;
   edits.sort((a,b)=>b.start-a.start);
   for(const edit of edits)text=text.slice(0,edit.start)+edit.text+text.slice(edit.end);
  }
+ try{
+  const edits=constEdits(ts,path,text).sort((a,b)=>b.start-a.start);
+  for(const edit of edits)text=text.slice(0,edit.start)+edit.text+text.slice(edit.end);
+ }catch{/* the file stays as it is */}
  return text;
 }
 

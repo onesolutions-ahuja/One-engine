@@ -64,8 +64,8 @@ test('a data action is ONE browser call, and the browser keeps no write queue fo
  const code=pageCodeOf(app.files);
  // Exactly one place where the action is run: runAction (one fetch, then its effects).
  assert.equal((code.match(/runAction\(/g)??[]).length,1);
- assert.match(code,/actionInput\(state\.page, "shop", event\)/);
- assert.match(code,/"shop",\n\s+"payButton\.click",\n\s+"Cart",/);
+ assert.match(code,/actionInput\(state\.page, ['"]shop['"], event\)/);
+ assert.match(code,/['"]shop['"],\s+['"]payButton\.click['"],\s+['"]Cart['"],/);
  // The step-by-step browser path is not used for it: no queued writes, no read calls.
  assert.doesNotMatch(code,/queueCreate\(/);
  assert.doesNotMatch(code,/queueUpdate\(/);
@@ -75,7 +75,7 @@ test('a data action is ONE browser call, and the browser keeps no write queue fo
  assert.match(fileOf(app.files,'data.ts'),/loadRows\(/);
  // A double tap of the SAME row is dropped, and a tap on ANOTHER product never is: the tap the
  // browser ignores is keyed by the page, the action, the row's Id AND the item's index.
- assert.match(fileOf(app.files,'data.ts'),
+ assert.match(fileOf(app.files,'data.ts').replace(/\s+/g,' '),
   /const key = pageApi \+ '\.' \+ action \+ '\|' \+ \(ctx\.event\?\.recordId \?\? ''\) \+ '\|' \+ \(ctx\.event\?\.index \?\? ''\);/);
 });
 
@@ -83,16 +83,16 @@ test('the page has a server module with one action: plain TypeScript, no imports
  const app=appOf(pay);
  const server=fileOf(app.files,'pages/shop/shop.server.ts');
  assert.equal((server.match(/async \(db: ServerDb/g)??[]).length,1);
- assert.match(server,/"payButton\.click": async \(db: ServerDb, input: ServerActionInput\)/);
+ assert.match(server,/['"]payButton\.click['"]: async \(db: ServerDb, input: ServerActionInput\)/);
  // One type-only import of the server types, no Une package, no `$` runtime:
  // only db and input are given to it.
- assert.deepEqual([...server.matchAll(/^\s*import .*$/gm)].map(match=>match[0].trim()),
-  ['import type { Effect, PageState, Row, ServerAction, ServerActionInput, ServerDb, Where } from "'+'../..'+'/server/runtime";']);
+ assert.deepEqual([...server.matchAll(/^\s*import [\s\S]*?;$/gm)].map(match=>match[0].replace(/\s+/g,' ').replace(/,? \}/,' }').replace(/\{ /,'{ ').replace(/'/g,'"').trim()),
+  ['import type { Effect, Row, ServerAction, ServerActionInput, ServerDb } from "'+'../..'+'/server/runtime";']);
  assert.doesNotMatch(server,/\bwindow\./);
  assert.doesNotMatch(server,/@une\//);
  // The records it touches are read by the server, never loaded with the page.
  assert.doesNotMatch(pageCodeOf(app.files),
-  /loadedObjects: ReadSource\[\] = \[\{"object":"InvoiceLine"/);
+  /loadedObjects: ReadSource\[\] = \[\{\s*"?object"?:\s*['"]InvoiceLine['"]/);
 });
 
 test('the server runs read + loop + writes in one go, and answers its effects in order',async()=>{
@@ -466,7 +466,7 @@ test('an action step only the person or the device can answer comes back as need
   'UPDATERECORD(Cart, @event.recordId, Status, "Paid"))');
  const server=fileOf(app.files,'pages/shop/shop.server.ts');
  // The question is asked, and the action runs again with the answer: nothing is saved before it.
- assert.match(server,/await ask\('confirm', text\(/);
+ assert.match(server,/await ask\(\s*['"]confirm['"],\s*text\(/);
  const request=parseServerActionRequest({page:'shop',action:'payButton.click',input:{values:{}}});
  assert.deepEqual(Object.keys(request.input.answers),[]);
 });

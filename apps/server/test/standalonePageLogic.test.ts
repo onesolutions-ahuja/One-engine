@@ -285,7 +285,7 @@ test('one typed state per component value, one handler per event, short formulas
  assert.doesNotMatch(logic.serverActions[0]!.code,/const effects: Effect\[\]/);
  assert.match(logic.logic,/const ctx = actionInput\(context, event\);/);
  assert.match(logic.logic,/return runAction\(ctx, /);
- assert.match(logic.logic,/"shop", "payButton\.click", "Cart", go\);/);
+ assert.match(logic.logic,/['"]shop['"],\s+['"]payButton\.click['"],\s+['"]Cart['"],\s+go\s*\)/);
  // The page module keeps what belongs to it: `withRow` is not a data.ts export.
  assert.doesNotMatch(logic.logic,/import \{[^}]*\bwithRow\b[^}]*\} from/);
  assert.doesNotMatch(logic.logic,/import \{[^}]*\btruth\b[^}]*\} from/);

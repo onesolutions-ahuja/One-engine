@@ -48,6 +48,7 @@ const camel=(name:string):string=>{
  return /^[A-Za-z_]/.test(clean)?clean:'row'+clean;
 };
 const lowerFirst=(name:string)=>name?name.charAt(0).toLowerCase()+name.slice(1):name;
+const pascal=(name:string)=>name?name.charAt(0).toUpperCase()+name.slice(1):name;
 
 /** The base type of a component: `Custom:smart_cart` -> `cart`. */
 const baseOf=(component:PageComponentLike):string=>
@@ -84,7 +85,7 @@ export function emitHooks(input:HooksInput):HookEmission{
 
  for(const component of input.components){
   const base=baseOf(component);
-  if(base!=='cart')continue;
+  if(base!=='cart'&&base!=='table')continue;
   const id=componentId(component);
   const object=String(propsOf(component).objectApiName??'');
   if(!id||!object)continue;
@@ -93,12 +94,13 @@ export function emitHooks(input:HooksInput):HookEmission{
   if(!model)continue;
   const typeName=model.typeName;
   const name=input.names.get(id)??'SaleCart';
-  const hook='use'+name;
+  const hook='use'+pascal(name);
   const variable=lowerFirst(name);
   let unique=variable,count=2;
   while(usedVariables.has(unique))unique=variable+String(count++);
   usedVariables.add(unique);
   const rows=lowerFirst(camel(object))||'rows';
+  const fields=model.fields??{};
   const criteria=input.criteriaOf(object);
   const where=Object.keys(criteria).length?', { '+Object.entries(criteria)
    .map(([field,value])=>field+': '+q(value)).join(', ')+' }':'';
@@ -107,30 +109,44 @@ export function emitHooks(input:HooksInput):HookEmission{
   const quantity=cellOf(input,component,object,'column3Source','Quantity');
   const total=cellOf(input,component,object,'column4Source','LineTotal');
   const discount=cellOf(input,component,object,'column5Source','DiscountAmount');
+  const returns:string[]=[];
+  if(base==='cart'){
+   returns.push('    lines: '+rows+'.map((row) => ({','      id: String(row.Id ?? \'\'),',
+    '      label: '+(label==='undefined'?'undefined':'String('+label+')')+',',
+    '      price: '+price+',','      quantity: '+quantity+',','      total: '+total+',',
+    '      discount: '+discount+',','    })),');
+  }else{
+   returns.push('    rows: '+rows+',');
+   const saved=propsOf(component);
+   const declared=typeof saved.tableColumns==='string'?saved.tableColumns:'';
+   // Only the Object's own fields: a column is a key of the row's type.
+   const keys=declared.split(',').map(entry=>entry.trim())
+    .filter(entry=>entry&&entry in fields);
+   if(keys.length)
+    returns.push('    columns: [',...keys.map(key=>'      { key: '+q(key)+', label: '+q(key)+' },'),
+     '    ],');
+  }
   const content=[
    '/**',
-   ' * '+name+': the lines this cart draws, from the CartLine records of the page.',
+   ' * '+name+': the '+(base==='cart'?'lines this cart draws':'rows this table shows')
+    +', from the '+object+' records of the page.',
    ' */',
    'import { useRows } from '+q(dataFromHooks)+';',
    'import type { '+typeName+' } from '+q(modelsFromHooks)+';','',
    'export function '+hook+'() {',
    '  const '+rows+' = useRows<'+typeName+'>('+q(object)+where+');','',
    '  return {',
-   '    lines: '+rows+'.map((row) => ({',
-   '      id: String(row.Id ?? \'\'),',
-   '      label: '+(label==='undefined'?'undefined':'String('+label+')')+',',
-   '      price: '+price+',',
-   '      quantity: '+quantity+',',
-   '      total: '+total+',',
-   '      discount: '+discount+',',
-   '    })),',
+   ...returns,
    '  };',
    '}',''
   ].join('\n');
   files.push({path:'hooks/'+hook+'.ts',content});
-  calls.push({hook,variable:unique,componentIds:[id],props:{lines:unique+'.lines'}});
+  const props:Record<string,string>=base==='cart'?{lines:unique+'.lines'}
+   :{rows:unique+'.rows',...(returns.some(line=>line.includes('columns:'))
+    ?{columns:unique+'.columns'}:{})};
+  calls.push({hook,variable:unique,componentIds:[id],props});
   const binding=bindings.get(id)??{props:{},handlers:{}};
-  binding.props.lines=unique+'.lines';
+  Object.assign(binding.props,props);
   bindings.set(id,binding);
  }
  return {files,calls,bindings,issues};

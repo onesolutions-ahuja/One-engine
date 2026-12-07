@@ -10,6 +10,7 @@ import { money, now, num, round2, today } from '../lib/money';
 import type { Row, Tx } from '../lib/store';
 import { TillMessage, tillOf, type TillContext } from './context';
 import { checkCanTakePayment } from './drawer';
+import { currentStore } from './inventory';
 
 const REFUND = 'Refund';
 export type RefundMethod = 'Customer credit' | 'Gift card';
@@ -220,7 +221,7 @@ export async function completeRefund(ctx: TillContext, cartId: string): Promise<
       if (!line.ReturnToStock && line.Product) {
         // Not back on the shelf: record it as damaged.
         const product = tx.get('Product', { Id: line.Product as string });
-        tx.create('StockAdjustment', { Product: line.Product, Quantity: line.Quantity, Reason: 'Damaged', Notes: 'Refund, not back to stock', AdjustmentDate: today() });
+        tx.create('StockAdjustment', { Product: line.Product, Quantity: line.Quantity, Reason: 'Damaged', Notes: 'Refund, not back to stock', AdjustmentDate: today(), Location: currentStore(ctx)?.Id ?? null });
         if (product) tx.update('Product', product.Id, { OpeningStock: num(product.OpeningStock) + num(line.Quantity) });
       }
       tx.update('CartLine', line.Id, { Status: 'Refunded' });

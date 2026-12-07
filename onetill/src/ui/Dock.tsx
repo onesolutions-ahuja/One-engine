@@ -16,6 +16,7 @@ export const TILL_DOCK: DockItem[] = [
   { label: 'Dashboard', icon: 'dashboard', screen: 'dashboard' },
   { label: 'Catalogue', icon: 'catalogue', screen: 'catalogue' },
   { label: 'Reports', icon: 'reports', screen: 'reports' },
+  { label: 'Stock', icon: 'stock', screen: 'stock' },
   { label: 'KDS', icon: 'kitchen', screen: 'kds', params: { tab: 'Kitchen' } },
   { label: 'Settings', icon: 'settings', screen: 'settings' },
   { label: 'Cash count', icon: 'cash', screen: 'cashup' },

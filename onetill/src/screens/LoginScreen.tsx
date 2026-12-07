@@ -8,6 +8,7 @@ import * as api from '../lib/api';
 import { now } from '../lib/money';
 import type { Row } from '../lib/store';
 import { tillOf } from '../domain/context';
+import { openDrawer } from '../domain/drawer';
 import { forceLogout, unlockToEndShift } from '../domain/shift';
 import { toggleClock } from '../domain/staff';
 import { Fit } from '../ui/Fit';
@@ -76,7 +77,7 @@ function SignIn() {
       await ctx.session.startWithNewPin(picked, pin);
       setFirstPin(''); setPinText(''); setError('');
       await clockIn(picked);
-      go('sale');
+      startShift();
       return;
     }
     const ok = await ctx.session.signIn(picked, pin);
@@ -84,13 +85,20 @@ function SignIn() {
     if (!ok) return setError(sync.online ? 'Wrong PIN' : 'Wrong PIN, or this person has not signed in on this till before');
     setError('');
     await clockIn(picked);
-    go('sale');
+    startShift();
   });
+  /** The shift starts at sign-in: count the float (or take over another cashier's drawer) once, then sell. */
+  const startShift = () => {
+    const drawer = tillOf(ctx) ? openDrawer(ctx) : undefined;
+    if (tillOf(ctx) && (!drawer || String(drawer.cashier__c) !== ctx.session.userId())) go('cashup', { start: '1' });
+    else go('sale');
+  };
   useDigitKeys(pin, setPin, { max: 8, onEnter: () => void signIn(), active: !forgot });
 
   return (
     <Fit className="signin">
       <h1 className="lo-shop">{shop}</h1>
+      {ctx.session.state.tillMoved && <p className="lo-offline" role="alert">{ctx.session.state.tillMoved}. Pick a till after signing in.</p>}
       <p className="lo-who">Who's working?{!sync.online && <span className="lo-offline"> · Offline: staff who signed in here before can still sign in</span>}</p>
       <div className="lo-staff">
         {staff.map(person => (

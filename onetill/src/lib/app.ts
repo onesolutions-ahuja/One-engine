@@ -13,7 +13,7 @@ export const OBJECTS = [
   'Company', 'NamedDevice', 'StaffMember', 'Product', 'ProductCategory', 'ProductOptionGroup', 'ProductOption', 'ProductBOM', 'KitchenSection',
   'Customer', 'GiftCard', 'Cart', 'CartLine', 'Invoice', 'InvoiceLine', 'CashLedger', 'cash_count__c',
   'cash_count_line__c', 'TimeEntry', 'Order', 'OrderLine', 'ServicePoint', 'StockAdjustment',
-  'Location', 'User', 'PermissionSet', 'UserPermissionSet',
+  'Location', 'InventoryLocation', 'User', 'PermissionSet', 'UserPermissionSet',
 ];
 
 const storage = deviceStorage();
@@ -39,7 +39,7 @@ const PLAN: PullPlan = [
   // Staff first: the sign-in screen needs them.
   { object: 'StaffMember' }, { object: 'Company' }, { object: 'NamedDevice' }, { object: 'Product' },
   { object: 'ProductCategory' }, { object: 'ProductOptionGroup' }, { object: 'ProductOption' }, { object: 'ProductBOM' }, { object: 'KitchenSection' },
-  { object: 'Customer' }, { object: 'GiftCard' }, { object: 'ServicePoint' }, { object: 'Location' },
+  { object: 'Customer' }, { object: 'GiftCard' }, { object: 'ServicePoint' }, { object: 'Location' }, { object: 'InventoryLocation' },
   { object: 'PermissionSet' }, { object: 'UserPermissionSet' }, { object: 'User' },
   { object: 'Cart', where: () => ({ DeviceKey: deviceKey(), Status: ['Open', 'Held', 'Refund'] }) },
   { object: 'CartLine', where: () => {
@@ -56,6 +56,11 @@ const PLAN: PullPlan = [
   // The last 7 days of sales: refunds, reports and End of Day work offline on them.
   { object: 'Invoice', where: () => ({ InvoiceDate: recentDays() }) },
   { object: 'InvoiceLine', where: () => ids('Invoice', 'Invoice') },
+  // Stock booked to shelf racks (shelf-wise inventory): the racks' stock is the sum of these.
+  { object: 'StockAdjustment', where: () => {
+    const held = store.list('InventoryLocation', { Kind: 'Rack' }).map(rack => rack.Id).filter(id => !id.startsWith('local-'));
+    return held.length ? { InventoryLocation: held } : null;
+  } },
   { object: 'cash_count_line__c', where: () => ids('cash_count__c', 'cash_count__c') },
   { object: 'CashLedger', where: () => ids('cash_count__c', 'TillSession') },
 ];
@@ -78,5 +83,9 @@ export async function startApp(): Promise<void> {
   store.onSaved = () => channel?.postMessage('saved');
   sync.start();
   void session.refresh().catch(() => undefined);
-  store.subscribe(() => session.setCompany(store.list('Company')[0]));
+  store.subscribe(() => {
+    session.setCompany(store.list('Company')[0]);
+    // Only a pull from the server can show the till moved away (not this device's own saves).
+    session.noteTill(store.get('NamedDevice', { DeviceId: deviceKey(), DeviceType: 'POS Terminal' }), !!sync.status.lastPull && sync.status.online);
+  });
 }

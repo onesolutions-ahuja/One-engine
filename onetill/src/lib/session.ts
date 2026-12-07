@@ -18,6 +18,10 @@ export type SessionState = {
   company: Row;
   staff: Staff | null;
   locked: boolean;
+  /** The till this device last worked as: when it moves to another device, this one signs out. */
+  tillId?: string;
+  /** Set when the till moved away; the sign-in screen says so. */
+  tillMoved?: string;
 };
 
 const randomKey = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -104,6 +108,12 @@ export class Session {
 
   lock(): void { this.update({ locked: true }); }
   signOut(): void { this.update({ staff: null, locked: false }); }
+  /** Remember this device's till; if it was taken by another device, sign out. */
+  noteTill(till: Row | undefined, synced: boolean): void {
+    const id = till?.Id ?? '';
+    if (id && id !== this.state.tillId) this.update({ tillId: id, tillMoved: '' });
+    else if (!id && this.state.tillId && synced) this.update({ tillId: '', tillMoved: 'This till was moved to another device', staff: null, locked: false });
+  }
   newSale(): void { this.update({ saleKey: 'sale-' + randomKey() }); }
 
   can(permission: string): boolean { return this.state.permissions.includes(permission); }

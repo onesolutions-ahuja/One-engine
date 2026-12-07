@@ -141,8 +141,14 @@ export function renderWiredPage(input:{
  const locals=new Set([...PAGE_LOCALS,...state.fields]);
  // The handlers and formula functions B exports: everything the bindings name that is not
  // the page's own scope, imported by name from ./page.logic.
- const importedNames=[...referenced].filter(name=>!locals.has(name)&&!GLOBALS.has(name)
-  &&/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)&&written(name));
+ // Only what ./page.logic really exports: a field name in an object literal ({Id: …}) is not one.
+ const logicExports=new Set([...input.logic.matchAll(
+  /^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm)]
+  .map(match=>match[1]!));
+ const named=new Set([...referenced,...[...bodyText.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\b/g)]
+  .map(match=>match[1]!)]);
+ const importedNames=[...named].filter(name=>!locals.has(name)&&!GLOBALS.has(name)
+  &&/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)&&written(name)&&logicExports.has(name));
  const fromLogic=[...new Set(['loadedObjects','usePageContext','usePageRows',
   ...(state.hook?[state.hook]:[]),...importedNames])].sort();
  // `page` is the first name: it is what the page context is built from.

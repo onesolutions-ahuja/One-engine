@@ -39,7 +39,7 @@ import type {PageComponentLike} from '../source/generatePageSource.js';
 import {withFieldTypes} from '../code/generateCode.js';
 import {compileActionFormula,compileDisplayFormula,compileDisplayFormulaWithTotals,
  compileServerActionFormula,withCurrencyFields,type PlainTotal} from './plainFormulas.js';
-import {helperSource} from './helpers.js';
+import {hasHelper,helperSource} from './helpers.js';
 import {browserOnlyStep,pageServerEntries,sharedServerSource as serverRuntimeSource}
  from './serverActions.js';
 import type {ComponentBindings,ModelIndex,PageLogicInput,PageLogicOutput}
@@ -358,7 +358,8 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
      // Drawn once per record (a table cell, a card's field): it reads the row it is given.
      const functionName=uniqueName(className+'_'+property,reserved);
      rowFormulas.push({name:functionName,expr});
-     bindingOf(component).props[property]=functionName+'(row, ctx)';
+     // On the page itself (not inside a list) the row is the page's own record.
+     bindingOf(component).props[property]=functionName+'(ctx.row ?? {}, ctx)';
     }else{
      bindingOf(component).props[property]=expr;
     }
@@ -762,10 +763,16 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loade
  // Only the helpers this module actually calls are written into it (a helper of a prop the
  // components dropped is not one of them), then only the data.ts names it calls are imported.
  const helperLines:string[]=[],seenHelpers=new Set<string>();
+ // Every known helper the module or the page's JSX calls, even one a formula compiled without listing.
+ for(const match of (moduleText+'\n'+codeText).matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g))
+  if(hasHelper(match[1]!))usedHelpers.add(match[1]!);
  for(const name of usedHelpers)
-  if(new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(moduleText))
+  // A helper the page's JSX calls (a binding) is written too, even if this module never calls it.
+  if(new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(moduleText+'\n'+codeText))
    helperLines.push(helperSource(name,new Set(),seenHelpers));
- const withHelpers=moduleText.replace('__HELPERS__',helperLines.join('\n'));
+ // Helpers are exported: the page imports the ones its JSX calls from this module.
+ const exportedHelpers=helperLines.join('\n').replace(/^(const|function) /gm,'export $1 ');
+ const withHelpers=moduleText.replace('__HELPERS__',exportedHelpers);
  const imported=new Set<string>();
  for(const name of MODULE_FUNCTIONS)
   if(new RegExp('\\b'+name+'\\s*\\(').test(withHelpers))imported.add(name);

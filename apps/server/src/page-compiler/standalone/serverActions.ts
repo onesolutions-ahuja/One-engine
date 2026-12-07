@@ -194,11 +194,15 @@ const SCOPE=`  /**
   };
   const tryOrAsync = async <T,>(value: () => Promise<T>, fallback: () => Promise<T>): Promise<T> => {
     try { return await value(); } catch { return fallback(); }
-  };`;
+  };
+  // WAIT(minutes, seconds) inside an action (a retry's pause): a plain timer on the server.
+  const waitFor = (minutes: unknown, seconds: unknown): Promise<void> => new Promise<void>((resolve) => {
+    setTimeout(resolve, (Number(minutes) || 0) * 60000 + (Number(seconds) || 0) * 1000);
+  });`;
 
 /** What `actionScope` returns: every name an action's steps may use. */
 const SCOPE_NAMES:ReadonlyArray<string>=['effects','ctx','go','lockScreen','printTemplate',
- 'whereIAm','ask','tryOrAsync','company','user','tenantValue','isConnected','pageValues','needsStep'];
+ 'whereIAm','ask','tryOrAsync','waitFor','company','user','tenantValue','isConnected','pageValues','needsStep'];
 
 /** A helper's code for the server: the same plain function, without an export. */
 const helperText=(name:string):string=>helperSource(name,new Set(),new Set()).replace(/^export /gm,'');
@@ -214,7 +218,7 @@ function scopeSource(helpers:Iterable<string>):string{
   `export function actionScope(db: ServerDb, input: ServerActionInput) {`,
   SCOPE,
   ...(lines.length?['',...lines]:[]),
-  `  return {effects, ctx, go, lockScreen, printTemplate, whereIAm, ask, tryOrAsync, company, user,`,
+  `  return {effects, ctx, go, lockScreen, printTemplate, whereIAm, ask, tryOrAsync, waitFor, company, user,`,
   `    tenantValue, isConnected, pageValues, needsStep${names.length?', '+names.join(', '):''}};`,
   `}`].join('\n');
 }

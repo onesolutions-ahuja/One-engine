@@ -730,9 +730,11 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loade
   // A helper the page's JSX calls (a binding) is written too, even if this module never calls it.
   if(new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(moduleText+'\n'+codeText))
    helperLines.push(helperSource(name,new Set(),seenHelpers));
- // Helpers are exported: the page imports the ones its JSX calls from this module.
- const exportedHelpers=helperLines.join('\n').replace(/^(const|function) /gm,'export $1 ');
- const withHelpers=moduleText.replace('__HELPERS__',exportedHelpers);
+ // A helper lives once, in the app's lib/formulas.ts: the page imports the ones it calls.
+ const helperNames=[...helpers].sort();
+ const withHelpers=moduleText.replace('__HELPERS__',helperNames.length
+  ?'import { '+helperNames.join(', ')+" } from '../../lib/formulas';"
+  :'');
  const imported=new Set<string>();
  for(const name of MODULE_FUNCTIONS)
   if(new RegExp('\\b'+name+'\\s*\\(').test(withHelpers))imported.add(name);
@@ -746,7 +748,7 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loade
    helpers:handler.serverHelpers??new Set<string>(),data:true})));
 
  const state=emitState({...input,refs:[...pageValueRefs]});
- return {logic,bindings,serverActions,issues,
+ return {logic,bindings,serverActions,issues,helpers:[...helpers].sort(),
   handlers:handlers.map(handler=>({name:handler.name,key:handler.key,event:handler.event,
    object:handler.rowObject,server:handler.server})),
   ...(state.file?{state:state.file,

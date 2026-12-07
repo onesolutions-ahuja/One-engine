@@ -21,6 +21,8 @@ const q=(value:unknown)=>JSON.stringify(value);
 
 /** One hook file, the calls a page makes, and the props it passes from them. */
 export type HookCall={hook:string;variable:string;componentIds:string[];
+ /** The hook reads the page's values, so the page passes its state. */
+ usesState?:boolean;
  /** The prop each binding reads: `lines` -> `saleCart.lines`. */
  props:Record<string,string>};
 export type HookEmission={files:Array<{path:string;content:string}>;calls:HookCall[];
@@ -33,14 +35,49 @@ export type HooksInput={
  dataPath:string;
  names:Map<string,string>;
  classes:Map<PageComponentLike,string>;
- /** The criteria of a record set the page knows, as `{field: value}`. */
+   /** The criteria of a record set the page knows, as `{field: value}`. */
  criteriaOf(object:string):Record<string,string>;
+ /** The page's state type, and where it is written: a hook that reads values takes it. */
+ stateType?:string;
+ statePath?:string;
 };
 
-/** `field(row, "X")` -> `row.X`: a record's field is the row's own property. */
+/**
+ * A formula over the row it is given: the row's own properties (`row.UnitPrice`), never a
+ * context, and the helpers it calls, which the hook imports from lib/formulas.
+ */
+let currentHelpers=new Set<string>();
+let currentUsesSession=false;
+let currentUsesState=false;
+/** The other Objects a row formula reads, by Object: their rows are read by the same hook. */
+let currentReads=new Map<string,string>();
 const rowPlain=(expr:string):string=>String(expr)
+ // Who is signed in is the page's session, read once by the hook.
+ .replace(/\bctx\.sessionId\b/g,()=>{currentUsesSession=true;return 'session.sessionId';})
+ .replace(/\bctx\.company\b/g,'session.company')
+ .replace(/\bctx\.user\b/g,'session.user')
+ .replace(/\bctx\.tenantId\b/g,'session.tenantId')
+ .replace(/\bctx\.permissions\b/g,'session.permissions')
+ // The row is the one the component draws, not the page's selected record.
+ .replace(/\bctx\.row\??\./g,'row.')
+ .replace(/\bctx\.row\b/g,'row')
  .replace(/field\((\w+),\s*"([^"]+)"\)/g,'$1.$2')
- .replace(/lookup\((\w+),\s*"([^"]+)"\)/g,'$1.$2');
+ .replace(/lookup\((\w+),\s*"([^"]+)"\)/g,'$1.$2')
+ // A page value a row formula reads is the page's typed state.
+ .replace(/ctx\.page\.values\["([^"]+)"\]/g,(_match:string,reference:string)=>{
+  currentUsesState=true;
+  return 'state.values['+JSON.stringify(reference)+']';
+ })
+ .replace(/value\(ctx\.page,\s*"([^"]+)"\)/g,(_match:string,reference:string)=>{
+  currentUsesState=true;
+  return 'state.values['+JSON.stringify(reference)+']';
+ })
+ // Another Object's rows: the hook reads them too, by their own name.
+ .replace(/\(?(?:ctx\.)?rows\["([^"]+)"\](?:\s*\?\?\s*\[\])?\)?/g,(_match:string,object:string)=>{
+  const name=lowerFirst(camel(object))||'rowsOf';
+  currentReads.set(object,name);
+  return name;
+ });
 
 const camel=(name:string):string=>{
  const clean=String(name??'').replace(/[^A-Za-z0-9]+(.)?/g,(_m,next:string|undefined)=>
@@ -69,6 +106,7 @@ function cellOf(input:HooksInput,component:PageComponentLike,object:string,key:s
  const saved=propsOf(component)[key];
  if(typeof saved==='string'&&saved.trim().startsWith('=')){
   const compiled=compileDisplayFormula(saved,object);
+  for(const helper of compiled.helpers)currentHelpers.add(helper);
   return rowPlain(compiled.expr);
  }
  // The row's own field, when the Object declares it: a field it has not is not read.
@@ -103,7 +141,13 @@ export function emitHooks(input:HooksInput):HookEmission{
   let unique=variable,count=2;
   while(usedVariables.has(unique))unique=variable+String(count++);
   usedVariables.add(unique);
-  const rows=lowerFirst(camel(object))||'rows';
+  // The formula of one value of this hook is over the row it draws; what it calls, it imports.
+  currentHelpers=new Set<string>();
+  currentUsesSession=false;
+  currentUsesState=false;
+  currentReads=new Map<string,string>();
+  // The rows the hook draws, once its filter has chosen them.
+  const rows='rows';
   const fields=model.fields??{};
   const criteria=input.criteriaOf(object);
   const where=Object.keys(criteria).length?', { '+Object.entries(criteria)
@@ -113,6 +157,13 @@ export function emitHooks(input:HooksInput):HookEmission{
   const quantity=cellOf(input,component,object,'column3Source','Quantity');
   const total=cellOf(input,component,object,'column4Source','LineTotal');
   const discount=cellOf(input,component,object,'column5Source','DiscountAmount');
+  // The Builder's filter: the records this component shows, never every row of the Object.
+  const filterSaved=propsOf(component).filterFormula;
+  const filterExpr=typeof filterSaved==='string'&&filterSaved.trim()
+   ?rowPlain((()=>{const compiled=compileDisplayFormula(filterSaved,object);
+     for(const helper of compiled.helpers)currentHelpers.add(helper);
+     return compiled.expr;})())
+   :'';
   const returns:string[]=[];
   /** A required string of the item shape: the row's value, or nothing. */
   const str=(expr:string,fallback:string):string=>
@@ -192,10 +243,27 @@ export function emitHooks(input:HooksInput):HookEmission{
    '/**',
    ' * '+name+': '+title+', from the '+object+' records of the page.',
    ' */',
-   'import { useRows } from '+q(dataFromHooks)+';',
-   'import type { '+typeName+' } from '+q(modelsFromHooks)+';','',
-   'export function '+hook+'() {',
-   '  const '+rows+' = useRows<'+typeName+'>('+q(object)+where+');','',
+   'import { '+(currentUsesSession?'useRows, useSession':'useRows')+' } from '+q(dataFromHooks)
+    +';',
+   'import type { '+(typeName.length?typeName:'never')+', '
+    +[...currentReads.keys()].map(object=>input.models.get(object)?.typeName)
+     .filter((name):name is string=>Boolean(name)&&name!==typeName).join(', ')+' } from '
+    +q(modelsFromHooks)+';',
+   ...(currentHelpers.size?['import { '+[...currentHelpers].sort().join(', ')
+    +" } from '../../../lib/formulas';"]:[]),'',
+   ...(currentUsesSession?[]:[]),
+   ...(currentUsesState&&input.statePath
+    ?['import type { '+input.stateType+' } from '+q(input.statePath)+';']:[]),
+   'export function '+hook+'('+(currentUsesState&&input.stateType
+    ?'state: '+input.stateType:'')+') {',
+   ...(currentUsesSession?['  const session = useSession();']:[]),
+   '  const all = useRows<'+typeName+'>('+q(object)+where+');',
+   ...[...currentReads].map(([other,name])=>{
+    const model=input.models.get(other);
+    return model?'  const '+name+' = useRows<'+model.typeName+'>('+q(other)+');':'';
+   }).filter(Boolean),
+   ...(filterExpr?['  // What the Builder shows is what passes its filter (filterFormula).',
+    '  const rows = all.filter((row) => '+filterExpr+');']:['  const rows = all;']),'',
    '  return {',
    ...returns,
    '  };',
@@ -208,7 +276,8 @@ export function emitHooks(input:HooksInput):HookEmission{
   const key=KEY[base]??'rows';
   const props:Record<string,string>={[key]:unique+'.'+key,
    ...(returns.some(line=>line.includes('columns:'))?{columns:unique+'.columns'}:{})};
-  calls.push({hook,variable:unique,componentIds:[id],props});
+  calls.push({hook,variable:unique,componentIds:[id],props,
+   ...(currentUsesState&&input.stateType?{usesState:true}:{})});
   const binding=bindings.get(id)??{props:{},handlers:{}};
   Object.assign(binding.props,props);
   bindings.set(id,binding);

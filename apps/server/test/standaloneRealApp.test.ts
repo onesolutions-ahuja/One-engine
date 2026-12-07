@@ -214,6 +214,34 @@ test('server/runtime.ts declares the server types once',()=>{
     path+' declares '+type);
 });
 
+/**
+ * The same app, typechecked on its own: every name a hook, a page or a module uses is either
+ * declared there or imported - a row formula reads its row, not a context that is not in scope.
+ */
+test('the converted app names nothing it does not declare or import',()=>{
+ const all=app().files;
+ const dir=mkdtempSync(join(ROOT,'.tmp-real-tsc-'));
+ try{
+  for(const file of all){
+   const target=join(dir,file.path);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,file.content,'utf8');
+  }
+  let output='';
+  try{
+   execFileSync(process.execPath,[join(ROOT,'node_modules','typescript','bin','tsc'),
+    '-p',join(dir,'tsconfig.json')],{stdio:'pipe',cwd:dir});
+  }catch(error){
+   const failed=error as {stdout?:Buffer;stderr?:Buffer};
+   output=String(failed.stdout??'')+String(failed.stderr??'');
+  }
+  const missing=output.split('\n').filter(line=>line.includes('Cannot find name'));
+  assert.deepEqual(missing,[],missing.slice(0,5).join('\n'));
+ }finally{
+  rmSync(dir,{recursive:true,force:true});
+ }
+});
+
 test('the app is clean, formatted, linted and typechecked as it ships',()=>{
  const all=app().files;
  assertCleanOutput(all);

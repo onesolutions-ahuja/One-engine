@@ -92,6 +92,8 @@ export function renderWiredPage(input:{
  state?:{hook:string;path:string};
  /** The page's actions hook: what each tap does. */
  actions?:{hook:string;path:string};
+ /** The formula helpers this page's JSX calls: imported from the app's lib/formulas.ts. */
+ helpers?:string[];
  dataPath?:string;
 }):string{
  const componentsPath=(input.dataPath??'../../data').replace(/data$/,'components');
@@ -167,6 +169,9 @@ export function renderWiredPage(input:{
  // `page` is the first name: it is what the page context is built from.
  const destructure=[...(state.hook?['page']:[]),...fields,...setters];
  const todayPage=pageName.charAt(0).toUpperCase()+pageName.slice(1)||'Page';
+ // The formula helpers this page's JSX calls, imported by name from the app's lib/formulas.
+ const helperImports=(input.helpers??[])
+  .filter(name=>new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(body.join('\n')));
  return ['/**',
   ' * This screen: the layout comes from the design, the components from ../components.',
   ' * Its state and its rows come from ./page.logic, its look from ./page.css.',
@@ -176,6 +181,8 @@ export function renderWiredPage(input:{
   ...(input.hooks??[]).map(hook=>importedModule('{ '+hook.hook+' }','./hooks/'+hook.hook)),
   ...(input.state?[importedModule('{ '+input.state.hook+' }',input.state.path)]:[]),
   ...(input.actions?[importedModule('{ '+input.actions.hook+' }',input.actions.path)]:[]),
+  ...(helperImports.length?['import { '+helperImports.join(', ')+' } from '
+   +q((input.dataPath??'../../data').replace(/data$/,'lib/formulas'))+';']:[]),
   ...[...imported.entries()].map(([component,path])=>importedModule(component,path)),
   importedFile('./page.css'),
   '',
@@ -189,7 +196,8 @@ export function renderWiredPage(input:{
   "  const go: Go = (to) => { if (typeof to === 'number') navigate(to); else navigate(to); };",
   '  const ctx: Ctx = usePageContext('+(input.state?'state.page':'page')
    +', rows, '+q(input.pageClass)+');',
-  ...(input.hooks??[]).map(hook=>'  const '+hook.variable+' = '+hook.hook+'();'),
+  ...(input.hooks??[]).map(hook=>'  const '+hook.variable+' = '+hook.hook+'('
+   +(hook.usesState?'state':'')+');'),
   '  return (',
   '    <div className='+q('page-'+input.pageClass)+'>',
   ...body,

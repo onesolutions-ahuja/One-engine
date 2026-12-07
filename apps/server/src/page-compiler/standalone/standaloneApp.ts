@@ -31,6 +31,7 @@ import {pageLogicSource,sharedServerSource} from './pageLogic.js';
 import {emitHooks} from './emit/hooks.js';
 import {emitState} from './emit/state.js';
 import {emitActions} from './emit/actions.js';
+import {formulasLibrarySource} from './helpers.js';
 
 /** `smart_till_till` -> `SmartTillTill`: the page part of its hook names. */
 const pascalName=(name:string):string=>String(name??'')
@@ -151,8 +152,10 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const logic=wiring.pageLogicSource({page:apiName,components,pageCode:page.pageCode,names,
    models:models.index,objects:input.objects,dataPath});
   // The new path: one hook per component that draws records (a type at a time).
+  const logicStateName=String(logic.state?.path??'').split('/').pop()?.replace(/\.ts$/,'')??'';
   const hooks=emitHooks({components,models:models.index,dataPath,names,classes,
-   criteriaOf:()=>({})});
+   criteriaOf:()=>({}),...(logicStateName?{stateType:pascalName(logicStateName.replace(/\.state$/,''))
+    +'State',statePath:'./'+logicStateName}:{})});
   for(const [id,extra] of hooks.bindings){
    const existing=logic.bindings.get(id);
    if(existing)Object.assign(existing.props,extra.props);
@@ -189,10 +192,12 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
      }
    }
   }
+  // The helpers of every page are the app's lib/formulas.ts, written once.
+  for(const name of logic.helpers??[])helperNames.add(name);
   const wired:Array<{path:string;content:string}>=[]; 
   wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
    components,wiring,bindings:logic.bindings,logic:logic.logic,hooks:hooks.calls,
-   state:stateHook,...(actions?{actions:{hook:'use'+pascalName(baseName)+'Actions',
+   helpers:logic.helpers??[],state:stateHook,...(actions?{actions:{hook:'use'+pascalName(baseName)+'Actions',
     path:'./'+baseName+'.actions'}}:{}),dataPath})});
   if(state.file)wired.push(state.file);
   if(actions)wired.push({path:actions.path,content:actions.content});
@@ -206,6 +211,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   return {files:wired,issues:[...(logic.issues??[]),...hooks.issues],navigates:false,
    serverEntries:logic.serverActions};
  };
+ const helperNames=new Set<string>();
  for(const [apiName,list] of byPage){
   const folder=folderOf(apiName);
   const layouts=list.filter(page=>hasComponents(page.page));
@@ -280,6 +286,8 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
  const theme=wiring.themeCss(input.tenantBrand??{});
  files.unshift(...components);
  files.push({path:'models.ts',content:models.source});
+ if(helperNames.size)files.push({path:'lib/formulas.ts',
+  content:formulasLibrarySource(helperNames)});
  files.push({path:'server/runtime.ts',content:wiring.sharedServerSource()});
  files.unshift(...appFiles({appApi:input.appApi,title:input.title??input.appApi,pages,
   screenSwitcher,pairScreens,...(theme?{themeCss:theme}:{})}));

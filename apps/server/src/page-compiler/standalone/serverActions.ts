@@ -205,12 +205,18 @@ const SCOPE_NAMES:ReadonlyArray<string>=['effects','ctx','go','lockScreen','prin
  'whereIAm','ask','tryOrAsync','waitFor','company','user','tenantValue','isConnected','pageValues','needsStep'];
 
 /** A helper's code for the server: the same plain function, without an export. */
-const helperText=(name:string):string=>helperSource(name,new Set(),new Set()).replace(/^export /gm,'');
+/**
+ * One helper, with the helpers it needs. `seen` is the SAME set for the whole file: a dependency
+ * (text, number) shared by two helpers is written once, not once per helper that needs it.
+ */
+const helperText=(name:string,seen=new Set<string>()):string=>
+ helperSource(name,new Set(),seen).replace(/^export /gm,'');
 
 /** The runtime and the given helpers, written once. */
 function scopeSource(helpers:Iterable<string>):string{
  const names=[...new Set(helpers)].sort();
- const lines:Array<string>=[...names.map(helperText).filter(Boolean)];
+ const seen=new Set<string>();
+ const lines:Array<string>=[...names.map(name=>helperText(name,seen)).filter(Boolean)];
  return [`/**`,
   ` * The runtime of every action of this page: the page values, the context, the effects and the`,
   ` * plain formula helpers. It is written ONCE; each action destructures what it calls.`,

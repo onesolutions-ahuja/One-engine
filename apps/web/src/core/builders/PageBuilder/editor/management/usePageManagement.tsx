@@ -289,14 +289,16 @@ export function usePageManagement(
       try{
         const {version,errors}=await recordVersion(appModeId,saved,deleting);
         if(errors.length){onNotify('Not published (saved as version '+version+'). '+linkWarning(errors));return;}
-        await publishAppVersion(request,appModeId,version);
+        const published=await publishAppVersion(request,appModeId,version);
         // The open page is now live: show it as the server has it.
         const variant=saved.layoutVariant??'Desktop';
         const fresh=await request<{page:LightningPageMetadata}>(
           `/metadata/pages/${encodeURIComponent(saved.apiName)}/layouts/${variant}/editor`).catch(()=>null);
         if(fresh?.page&&fresh.page.apiName===page.apiName)props.onChange(fresh.page);
-        onNotify('Published app version '+version);
-        setSavedFeedback(true);setShowLayoutHistory(false);
+        // Live, but the app link has nothing to open: say why instead of a green toast.
+        const buildError=published.standalone?.error??'';
+        onNotify(buildError?'Build failed: '+buildError:'Published app version '+version);
+        if(!buildError){setSavedFeedback(true);setShowLayoutHistory(false);}
       }catch(error){
         onNotify(error instanceof Error?error.message:'Unable to publish the app');
       }finally{setSaving(false);}

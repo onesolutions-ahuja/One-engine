@@ -71,7 +71,9 @@ export default function AppVersions({appApiName,request,onRestore,pageLabel}:{
           :'Restore v'+item.version+'? Unsaved edits are lost.'}</span>
         <button type="button" className={'btn btn-small'+(confirm.what==='delete'?' btn-destructive':' btn-brand')}
          onClick={()=>void run(item.version,confirm.what==='delete'?()=>deleteAppVersion(request,appApiName,item.version)
-          :confirm.what==='publish'?()=>publishAppVersion(request,appApiName,item.version)
+          :confirm.what==='publish'?async()=>{const result=await publishAppVersion(request,appApiName,item.version);
+           if(result.standalone?.error)setError('Build failed: '+result.standalone.error);
+           return result.versions;}
           :async()=>{await onRestore?.(item);})}>Yes</button>
         <button type="button" className="btn btn-small" onClick={()=>setConfirm(null)}>No</button>
        </span>:<>

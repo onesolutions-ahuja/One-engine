@@ -4,6 +4,7 @@ import type {RbacEngine} from '../system-files/rbac-engine.js';
 import type {PageRuntime} from '../system-files/page-runtime.js';
 import {pageLayoutVariant} from '../system-files/page-layout-version-runtime.js';
 import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
+import {rebuildStandalone,type StandaloneBuilder} from '../page-compiler/standalone/standaloneStore.js';
 import {assertMetadataPackageEditable} from './metadata-package-service.js';
 import {deletePagePermanently} from './page-permanent-delete.js';
 import type {PoolClient} from 'pg';
@@ -192,10 +193,15 @@ export async function deleteAppVersion(db:SqlPersistence,tenant:string,app:strin
  });
 }
 
+/** What publishing stored: the live version's own standalone build (or why it could not be built). */
+export type PublishResult={standalone:{version:number|null;issues:string[];error:string|null}};
+
 /** Make one saved app version live: each of its page layouts is restored as the draft (when it
- * is not already) and published. Pages already live at that revision are left alone. */
+ * is not already) and published. Pages already live at that revision are left alone.
+ * The app's standalone build is rebuilt on EVERY publish, even when no page layout changed: a
+ * fix to the build itself must reach the app on the next publish, not never. */
 export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tenant:string,app:string,
- version:number,actor:string):Promise<void>{
+ version:number,actor:string,build?:StandaloneBuilder):Promise<PublishResult>{
  const found=await db.query<{error_count:number}>(`SELECT error_count FROM md_app_versions
   WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,[tenant,app,version]);
  if(!found.rowCount)throw new Error('App version not found');
@@ -247,6 +253,12 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
    WHERE tenant_id=$1 AND app_api=$2`,[tenant,app,version,actor]);
   await pruneAppVersions(client,tenant,app);
  });
+ // Always, after the version is live: the app link opens this build, and publishing with no page
+ // change used to leave the app with no build at all (version 0, "publish it" forever).
+ const standalone=await rebuildStandalone(db,{tenantId:tenant,appApi:app,
+  loadPage:(page,variant)=>pages.metadata(tenant,page,variant)},build);
+ return {standalone:{version:standalone.build?.version??null,
+  issues:standalone.build?.issues??[],error:standalone.error}};
 }
 
 export function registerAppVersionRoutes(app:Express,db:SqlPersistence,rbac:RbacEngine,pages:PageRuntime){
@@ -308,9 +320,9 @@ export function registerAppVersionRoutes(app:Express,db:SqlPersistence,rbac:Rbac
   await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'manage');
   const version=Number(req.params.version);
   if(!Number.isSafeInteger(version)||version<1)throw new Error('Invalid app version');
-  await publishAppVersion(db,pages,actor.tenant_id,name,version,actor.user_id);
-  res.setHeader('Cache-Control','private, no-store');
-  res.json({versions:await listAppVersions(db,actor.tenant_id,name)});
+  const published=await publishAppVersion(db,pages,actor.tenant_id,name,version,actor.user_id);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({versions:await listAppVersions(db,actor.tenant_id,name),standalone:published.standalone});
  }));
  const manage=async(req:Request&{actor?:Actor})=>{
   const actor=actorOf(req),name=appName(req);

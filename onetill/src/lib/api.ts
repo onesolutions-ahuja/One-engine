@@ -135,6 +135,13 @@ export const resetPinWithCode = (staffId: string, code: string, pin: string) =>
 export const callout = <T = Row>(operation: string, ...values: unknown[]) =>
   post<T>('/action-formulas/callout', { operation, values });
 
+/** Stock of each product in one store (Product Id -> quantity), as the server counts it. */
+export async function storeStock(locationId: string): Promise<Record<string, number>> {
+  const answer = await request<{ stock?: Record<string, number> }>(
+    '/onetill/store-stock?location=' + encodeURIComponent(locationId));
+  return answer.stock ?? {};
+}
+
 /** Open the drawer, print text… on a Named Device. */
 export const deviceCommand = (key: string, command: string, text?: string) =>
   post('/action-formulas/device-job', { key, command, ...(text === undefined ? {} : { text }) });

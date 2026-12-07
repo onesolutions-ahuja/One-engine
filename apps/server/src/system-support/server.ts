@@ -90,6 +90,7 @@ import {registerVersionedApiRoutes} from './versioned-api-routes.js';
 import {registerPlatformEventStreamRoutes} from './platform-event-stream-routes.js';
 import {LiveChangeHub,recordRowReader,registerLiveChangeRoutes} from './live-changes.js';
 import {registerBusinessContextRoutes} from './business-context-routes.js';
+import {registerStoreStockRoutes} from './store-stock-routes.js';
 import {registerOutboundWebhookRoutes} from './outbound-webhook-service.js';
 import {registerDockerMailAdminRoutes} from './docker-mail-admin-routes.js';
 import {registerDockerMailWebRoutes} from './docker-mail-web-routes.js';
@@ -3544,6 +3545,8 @@ export function createSystemServer(db:SqlPersistence) {
     return rows[0]?.name??'';
   });
   registerBusinessContextRoutes(app,db,rbac,records);
+  // OneTill stock per store: read-only figures for one Location.
+  registerStoreStockRoutes(app,db,rbac);
   registerOutboundWebhookRoutes(app,db,rbac);
   registerDockerMailAdminRoutes(app,db,rbac,adminMailAccess,platformTenants);
   app.use('/api',(_req,res)=>{res.status(404).json({error:'API endpoint not implemented in SQL runtime'});});

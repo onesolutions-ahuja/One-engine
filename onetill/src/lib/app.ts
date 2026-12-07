@@ -3,7 +3,9 @@
  * Started once in main.tsx; screens reach them through ui/hooks.ts.
  */
 import type { TillContext } from '../domain/context';
+import { currentStore } from '../domain/inventory';
 import { renameTillCounts } from '../domain/settings';
+import * as api from './api';
 import { Session } from './session';
 import { deviceStorage } from './storage';
 import { Store } from './store';
@@ -21,6 +23,30 @@ const storage = deviceStorage();
 export const store = new Store(storage);
 export const session = new Session(storage);
 export const ctx: TillContext = { store, session };
+
+/**
+ * The stock each store was last told by the server (Product Id -> quantity), kept on the device.
+ * A store's figure is only as fresh as the last pull; with none yet the screens show StockLevel.
+ */
+const STOCK_KEY = 'stock:stores';
+let stockByStore: Record<string, Record<string, number>> = {};
+
+/** What the server last said a product's stock in this store is (undefined until it has answered). */
+export const storeStockFor = (storeId: string | undefined, productId: string): number | undefined =>
+  storeId ? stockByStore[storeId]?.[productId] : undefined;
+
+/** Keep one store's answer, and save it, so it is still there after the till restarts. */
+export async function rememberStoreStock(storeId: string, stock: Record<string, number>): Promise<void> {
+  stockByStore = { ...stockByStore, [storeId]: stock };
+  await storage.set(STOCK_KEY, stockByStore);
+}
+
+/** Ask the server for this till's store. No internet: the last answer stays. */
+async function refreshStoreStock(): Promise<void> {
+  const storeRow = currentStore(ctx);
+  if (!storeRow) return;
+  try { await rememberStoreStock(storeRow.Id, await api.storeStock(storeRow.Id)); } catch (error) { console.warn('OneTill store stock:', error); }
+}
 
 const deviceKey = () => session.state.deviceKey;
 /** The last 7 dates (YYYY-MM-DD): the server filter takes a list of values. */
@@ -76,6 +102,7 @@ export const isDisplay = () => typeof location !== 'undefined' && location.hash 
 
 export async function startApp(): Promise<void> {
   await store.load(OBJECTS);
+  stockByStore = (await storage.get<Record<string, Record<string, number>>>(STOCK_KEY)) ?? {};
   await session.load();
   const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('onetill');
   if (isDisplay()) {
@@ -86,6 +113,13 @@ export async function startApp(): Promise<void> {
   }
   store.onSaved = () => channel?.postMessage('saved');
   sync.start();
+  // Fresh figures once per pull, for the store this till is in.
+  let lastStockPull = '';
+  sync.subscribe(() => {
+    if (!sync.status.lastPull || sync.status.lastPull === lastStockPull) return;
+    lastStockPull = sync.status.lastPull;
+    void refreshStoreStock();
+  });
   void session.refresh().catch(() => undefined);
   store.subscribe(() => {
     session.setCompany(store.list('Company')[0]);

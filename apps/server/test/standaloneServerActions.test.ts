@@ -48,6 +48,11 @@ function appOf(formula:string){
     recordSets:[],formulas:[]} as never}]});
 }
 
+/** A page's own code: its actions file, and the logic module where it still has one. */
+const pageCodeOf=(files:ReadonlyArray<{path:string;content:string}>):string=>
+ files.filter(file=>/^pages\/shop\/(page\.logic|shop\.actions)\.ts$/.test(file.path))
+  .map(file=>file.content).join('\n');
+
 const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):string=>{
  const file=files.find(item=>item.path===path);
  assert.ok(file,'the app has '+path);
@@ -56,18 +61,18 @@ const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):str
 
 test('a data action is ONE browser call, and the browser keeps no write queue for it',()=>{
  const app=appOf(pay);
- const logic=fileOf(app.files,'pages/shop/page.logic.ts');
+ const code=pageCodeOf(app.files);
  // Exactly one place where the action is run: runAction (one fetch, then its effects).
- assert.equal((logic.match(/runAction\(/g)??[]).length,1);
- assert.match(logic,/return runAction\(ctx, "shop", "payButton\.click", "Cart", go\);/);
+ assert.equal((code.match(/runAction\(/g)??[]).length,1);
+ assert.match(code,/actionInput\(state\.page, "shop", event\)/);
+ assert.match(code,/"shop",\n\s+"payButton\.click",\n\s+"Cart",/);
  // The step-by-step browser path is not used for it: no queued writes, no read calls.
- assert.doesNotMatch(logic,/queueCreate\(/);
- assert.doesNotMatch(logic,/queueUpdate\(/);
- assert.doesNotMatch(logic,/actionWrites\(/);
- assert.doesNotMatch(logic,/await getRecord\(/);
+ assert.doesNotMatch(code,/queueCreate\(/);
+ assert.doesNotMatch(code,/queueUpdate\(/);
+ assert.doesNotMatch(code,/actionWrites\(/);
+ assert.doesNotMatch(code,/await getRecord\(/);
  // The page's rows are ONE request on open, and the totals ride in that same request.
- assert.match(logic,/await loadRows\(wanted, totals\)/);
- assert.match(logic,/onScroll/);
+ assert.match(fileOf(app.files,'data.ts'),/loadRows\(/);
  // A double tap of the SAME row is dropped, and a tap on ANOTHER product never is: the tap the
  // browser ignores is keyed by the page, the action, the row's Id AND the item's index.
  assert.match(fileOf(app.files,'data.ts'),
@@ -84,8 +89,8 @@ test('the page has a server module with one action: plain TypeScript, no imports
  assert.doesNotMatch(server,/\bwindow\./);
  assert.doesNotMatch(server,/@une\//);
  // The records it touches are read by the server, never loaded with the page.
- const logic=fileOf(app.files,'pages/shop/page.logic.ts');
- assert.doesNotMatch(logic,/loadedObjects: ReadSource\[\] = \[\{"object":"InvoiceLine"/);
+ assert.doesNotMatch(pageCodeOf(app.files),
+  /loadedObjects: ReadSource\[\] = \[\{"object":"InvoiceLine"/);
 });
 
 test('the server runs read + loop + writes in one go, and answers its effects in order',async()=>{

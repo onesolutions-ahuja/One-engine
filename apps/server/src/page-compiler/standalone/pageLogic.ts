@@ -750,7 +750,8 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loade
  const state=emitState({...input,refs:[...pageValueRefs]});
  return {logic,bindings,serverActions,issues,helpers:[...helpers].sort(),
   handlers:handlers.map(handler=>({name:handler.name,key:handler.key,event:handler.event,
-   object:handler.rowObject,server:handler.server})),
+   object:handler.rowObject,server:handler.server,
+   ...(handler.server?{}:{lines:handler.lines.map(step=>step)})})),
   ...(state.file?{state:state.file,
    stateValues:state.values.map(value=>({variable:value.variable,component:value.component,
     property:value.property}))}:{})};

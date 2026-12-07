@@ -174,10 +174,11 @@ export function renderWiredPage(input:{
   .filter(name=>new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(body.join('\n')));
  return ['/**',
   ' * This screen: the layout comes from the design, the components from ../components.',
-  ' * Its state and its rows come from ./page.logic, its look from ./page.css.',
+  input.logic?' * Its state and its rows come from ./page.logic, its look from ./page.css.'
+   :' * Its values, its rows and its actions come from its own files; its look from ./page.css.',
   ' */','',
-  "import { useNavigate } from 'react-router-dom';",
-  importedModule('{ '+fromLogic.join(', ')+', type Ctx, type Go }','./page.logic'),
+  ...(input.logic?["import { useNavigate } from 'react-router-dom';",
+   importedModule('{ '+fromLogic.join(', ')+', type Ctx, type Go }','./page.logic')]:[]),
   ...(input.hooks??[]).map(hook=>importedModule('{ '+hook.hook+' }','./hooks/'+hook.hook)),
   ...(input.state?[importedModule('{ '+input.state.hook+' }',input.state.path)]:[]),
   ...(input.actions?[importedModule('{ '+input.actions.hook+' }',input.actions.path)]:[]),
@@ -191,11 +192,12 @@ export function renderWiredPage(input:{
    :(destructure.length?['  const { '+destructure.join(', ')+' } = '+state.hook+'();']
     :['  const page = usePageState();'])),
   ...(input.actions?['  const actions = '+input.actions.hook+'(state);']:[]),
-  '  const rows = usePageRows(loadedObjects);',
-  '  const navigate = useNavigate();',
-  "  const go: Go = (to) => { if (typeof to === 'number') navigate(to); else navigate(to); };",
-  '  const ctx: Ctx = usePageContext('+(input.state?'state.page':'page')
-   +', rows, '+q(input.pageClass)+');',
+  ...(input.logic?[
+   '  const rows = usePageRows(loadedObjects);',
+   '  const navigate = useNavigate();',
+   "  const go: Go = (to) => { if (typeof to === 'number') navigate(to); else navigate(to); };",
+   '  const ctx: Ctx = usePageContext('+(input.state?'state.page':'page')
+    +', rows, '+q(input.pageClass)+');']:[]),
   ...(input.hooks??[]).map(hook=>'  const '+hook.variable+' = '+hook.hook+'('
    +(hook.usesState?'state':'')+');'),
   '  return (',

@@ -178,12 +178,10 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   // The new path: the actions, one function per event, over the page's state.
   const actions=emitActions({page:apiName,dataPath,
    stateType:pascalName(baseName)+'State',statePath:'./'+baseName+'.state',
-   handlers:logic.handlers??[]});
-  const actionNames=new Set<string>();
+   models:models.index,handlers:logic.handlers??[]});
   if(actions){
-   for(const handler of (logic.handlers??[]).filter(item=>item.server)){
+   for(const handler of logic.handlers??[]){
     const key=handler.name.replace(/^handle/,'')||handler.name;
-    actionNames.add(key);
     // The page calls the action, not a handler that takes the page's context.
     for(const binding of logic.bindings.values())
      for(const [name,expr] of Object.entries(binding.handlers)){
@@ -194,14 +192,20 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   }
   // The helpers of every page are the app's lib/formulas.ts, written once.
   for(const name of logic.helpers??[])helperNames.add(name);
+  // A page whose JSX still calls one of the logic module's own values (a formula drawn per
+  // record) keeps it until that value moves to the hook that draws the row.
+  const needsLogic=[...logic.bindings.values()].some(binding=>
+   Object.values(binding.props).some(expr=>/ctx\.|_label|_textSource|_cardValues|_badge/
+    .test(String(expr))));
+  const keepLogic=!actions||needsLogic;
   const wired:Array<{path:string;content:string}>=[]; 
   wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
-   components,wiring,bindings:logic.bindings,logic:logic.logic,hooks:hooks.calls,
+   components,wiring,bindings:logic.bindings,logic:keepLogic?logic.logic:'',hooks:hooks.calls,
    helpers:logic.helpers??[],state:stateHook,...(actions?{actions:{hook:'use'+pascalName(baseName)+'Actions',
     path:'./'+baseName+'.actions'}}:{}),dataPath})});
   if(state.file)wired.push(state.file);
   if(actions)wired.push({path:actions.path,content:actions.content});
-  wired.push({path:'page.logic.ts',content:logic.logic});
+  if(keepLogic)wired.push({path:'page.logic.ts',content:logic.logic});
   for(const file of hooks.files)wired.push(file);
   const looks=wiring.pageLookCss(components,classes);
   // What floats on the page (a popup, a dock) keeps its own place, in its own class.

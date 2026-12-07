@@ -67,6 +67,14 @@ const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):str
 };
 
 /**
+ * What a page's own code says: its actions file, and the logic module of the pages that still
+ * draw a value per record. A page that names every action in actions.ts has no logic module.
+ */
+const pageCodeOf=(files:ReadonlyArray<{path:string;content:string}>):string=>
+ files.filter(file=>/^pages\/shop\/(page\.logic|shop\.actions)\.ts$/.test(file.path))
+  .map(file=>file.content).join('\n');
+
+/**
  * The database a server step asks: md_users (who is in this tenant, and their till PIN) and the
  * writes TillPinService makes (the failure counter, the security event).
  *
@@ -155,7 +163,7 @@ test('VERIFYPIN is ONE server call of the action, not a browser step',()=>{
  // The PIN is a page value: the action reads it back as the page keeps it.
  assert.match(server,/value\(ctx\.page, "Pin\.Value"\)/);
  assert.match(server,/name\.split\('_DOT_'\)\.join\('\.'\)/);
- const logic=fileOf(app.files,'pages/shop/page.logic.ts');
+ const logic=pageCodeOf(app.files);
  // ONE request for the tap: runAction, and no read or write of its own.
  assert.equal((logic.match(/runAction\(/g)??[]).length,1);
  assert.doesNotMatch(logic,/verifyPin\(/);
@@ -261,7 +269,7 @@ test('every step that stays in the browser says why',()=>{
   +'UPDATERECORD(Cart, @event.recordId, Status, "Paid"))');
  const server=fileOf(app.files,'pages/shop/page.server.ts');
  assert.match(server,/await db\.callout\(/);
- const logic=fileOf(app.files,'pages/shop/page.logic.ts');
+ const logic=pageCodeOf(app.files);
  assert.doesNotMatch(logic,/callout\(/);
  assert.match(logic,/runAction\(/);
 });
@@ -392,7 +400,7 @@ test('EMAIL is sent AFTER the commit, and a rolled back action sends nothing',as
  const server=fileOf(app.files,'pages/shop/page.server.ts');
  // The message is a call of the ACTION (collected), not a request of the browser.
  assert.match(server,/await db\.sendEmail\(/);
- assert.doesNotMatch(fileOf(app.files,'pages/shop/page.logic.ts'),/sendEmail\(/);
+ assert.doesNotMatch(pageCodeOf(app.files),/sendEmail\(/);
  const modules={'shop':await serverModuleJs(server)};
  const answer=await runServerAction(deps,actor,'shop:mail',modules,tapOn('shop'));
  assert.equal(answer.ok,true,answer.error);

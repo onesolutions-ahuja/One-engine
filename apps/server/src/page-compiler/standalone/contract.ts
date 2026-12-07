@@ -90,7 +90,9 @@ export type PageLogicOutput = {
   /** The variable each page value is kept in, by the component and property it names. */
   stateValues?: Array<{variable: string; component: string; property: string}>;
   /** One entry per component event: its name, the server action it runs, and its record. */
-  handlers?: Array<{name: string; key: string; event: string; object: string; server: boolean}>;
+  handlers?: Array<{name: string; key: string; event: string; object: string; server: boolean;
+   /** A screen-only action's steps, already compiled. */
+   lines?: string[]}>;
   /** The formula helpers this page imports from the app's lib/formulas.ts. */
   helpers?: string[];
   /** Anything the half could not write: reported, never dropped silently. */

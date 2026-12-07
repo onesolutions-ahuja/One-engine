@@ -54,8 +54,9 @@ test('the page logic is its own file, and the page is the shell around the layou
  const page=fileOf(app.files,'pages/billing/page.tsx');
  // The values are the page's own typed state; the rows come from the data read.
  assert.match(page,/useBillingValues\(\)/);
- assert.match(page,/usePageRows\(loadedObjects\)/);
- assert.match(page,/usePageContext\(state.page, rows, "billing"\)/);
+ // A page whose every binding is state, hook or action has no context at all.
+ assert.doesNotMatch(page,/\bctx\b/);
+ assert.doesNotMatch(page,/page\.logic/);
  assert.match(page,/className="layout-column"/);
  assert.doesNotMatch(page,/usePageFit/);
  assert.doesNotMatch(page,/position: absolute/);

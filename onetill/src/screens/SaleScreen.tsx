@@ -17,12 +17,14 @@ import { AmountPrompt, Modal, Money, useAction, useNav } from '../ui/kit';
 import { Docked, TILL_DOCK } from '../ui/Dock';
 import { Icon } from '../ui/icons';
 import { TillSetup } from '../ui/TillSetup';
+import { Thumb } from '../ui/Thumb';
+import { comesFromMain } from '../domain/inventory';
 import { useSyncStatus, useTill } from '../ui/hooks';
 import { sync } from '../lib/app';
 import { productImage } from '../domain/catalogue';
 import './SaleScreen.css';
 
-type Popup = { kind: 'price'; product: Row } | { kind: 'misc' } | { kind: 'held' } | { kind: 'customer' }
+type Popup = { kind: 'price'; product: Row } | { kind: 'fromMain'; name: string } | { kind: 'misc' } | { kind: 'held' } | { kind: 'customer' }
   | { kind: 'discount'; lineId?: string } | { kind: 'confirmClear' } | { kind: 'till' } | null;
 
 let askedTillName = false;
@@ -56,7 +58,14 @@ export default function SaleScreen() {
   const customer = cart?.Customer ? ctx.store.byId('Customer', cart.Customer) : undefined;
   const empty = !lines.length;
 
-  const tapProduct = (product: Row) => needsPrice(product) ? setPopup({ kind: 'price', product }) : void run(() => addProduct(ctx, product));
+  /** Shelf-wise stores: say so when the item is not on a shelf (it comes from Main, the back store). */
+  const checkShelf = (productId: string) => {
+    const inCart = cartLines(ctx, openCart(ctx)).filter(line => line.Product === productId).reduce((total, line) => total + num(line.Quantity), 0);
+    const product = ctx.store.byId('Product', productId);
+    if (product && comesFromMain(ctx, productId, inCart)) setPopup({ kind: 'fromMain', name: String(product.Name ?? '') });
+  };
+  const tapProduct = (product: Row) => needsPrice(product) ? setPopup({ kind: 'price', product })
+    : void run(async () => { await addProduct(ctx, product); checkShelf(product.Id); });
   const onScan = () => run(async () => {
     const code = search.trim();
     if (!code) return;
@@ -65,6 +74,7 @@ export default function SaleScreen() {
     setSearch('');
     const needs = await scan(ctx, code);
     if (needs) setPopup({ kind: 'price', product: needs });
+    else checkShelf(product.Id);
   });
 
   const openDrawer = () => run(async () => {
@@ -133,7 +143,7 @@ export default function SaleScreen() {
               return (
                 <li key={line.Id}>
                   <div className="st-row-main">
-                    <strong>{String(line.Name ?? '')}</strong>
+                    <span className="row-item"><Thumb src={product ? productImage(product) : ''} /><strong>{String(line.Name ?? '')}</strong></span>
                     <span><Money value={line.OriginalUnitPrice ?? line.UnitPrice} /></span>
                     <span className="st-qty">
                       <button aria-label="Less" onClick={() => void run(() => changeQuantity(ctx, line.Id, -1))}>−</button>
@@ -204,6 +214,12 @@ export default function SaleScreen() {
             <button className="btn" onClick={() => setPopup(null)}>No</button>
             <button className="btn danger" onClick={() => { setPopup(null); void run(() => voidSale(ctx)); }}>Yes, clear</button>
           </div>
+        </Modal>
+      )}
+      {popup?.kind === 'fromMain' && (
+        <Modal title="Taken from Main" onClose={() => setPopup(null)}>
+          <p><strong>{popup.name}</strong> is not on a shelf, so it comes from Main (the back store). Move it to a shelf in Stock › Put away.</p>
+          <div className="row-buttons"><button className="btn primary" onClick={() => setPopup(null)}>OK</button></div>
         </Modal>
       )}
       {popup?.kind === 'till' && <TillSetup onClose={() => setPopup(null)} />}

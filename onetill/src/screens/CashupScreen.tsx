@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { TillContext } from '../domain/context';
 import { DENOMINATIONS, countTotal, expectedCash, openDrawer } from '../domain/drawer';
 import {
-  acceptHandover, cancelHandover, closeDay, closingChecklist, drawerState, moveCash, myStaff, saveCount, startHandover,
+  acceptHandover, cancelHandover, closeDay, takeOverDrawer, closingChecklist, drawerState, moveCash, myStaff, saveCount, startHandover,
   xReport, xReportText, type CountResult,
 } from '../domain/shift';
 import { money, num, round2 } from '../lib/money';
@@ -54,7 +54,10 @@ export default function CashupScreen() {
     return attempt(false);
   };
 
-  const saveShift = () => count(confirmed => saveCount(ctx, counts, { ...options, confirmed }), () => { if (drawer) go('login'); });
+  const mine = !!drawer && String(drawer.cashier__c) === ctx.session.userId();
+  // Opening the drawer at sign-in goes straight on to selling.
+  const saveShift = () => count(confirmed => saveCount(ctx, counts, { ...options, confirmed }), () => go(drawer ? 'login' : 'sale'));
+  const takeOver = () => count(confirmed => takeOverDrawer(ctx, counts, { ...options, confirmed }), () => go('sale'));
   const endDay = () => count(confirmed => closeDay(ctx, counts, { ...options, confirmed }),
     result => { if (result.countId) void run(() => printEod(ctx, result.countId!)); go('login'); });
   const printLast = () => run(async () => {
@@ -103,8 +106,9 @@ export default function CashupScreen() {
 
         <section className="panel row-buttons" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
           {!drawer && <button className="btn primary" disabled={busy} onClick={saveShift}>Open my drawer</button>}
-          {drawer && <button className="btn primary" disabled={busy} onClick={saveShift}>End my shift</button>}
-          {drawer && <button className="btn" disabled={busy} onClick={hand}>Hand over</button>}
+          {drawer && !mine && <button className="btn primary" disabled={busy} onClick={takeOver}>Take over</button>}
+          {mine && <button className="btn primary" disabled={busy} onClick={saveShift}>End my shift</button>}
+          {mine && <button className="btn" disabled={busy} onClick={hand}>Hand over</button>}
           <button className="btn" disabled={busy} onClick={drawer ? endDay : printLast}>{drawer ? 'Close the day + print End of Day' : 'Print last End of Day'}</button>
           <button className="btn" disabled={busy} onClick={xRead}>X report</button>
           <button className="btn" disabled={busy} onClick={() => setCash('IN')}>Cash in</button>

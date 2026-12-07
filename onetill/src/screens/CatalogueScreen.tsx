@@ -5,7 +5,10 @@ import {
   moveGiftCard, productForm, removeKitchenSection, removeOption, removeOptionGroup, saveCategory, saveProduct, sellGiftCard,
   setGiftCardBlocked, toggleProductActive, type CategoryForm, type ProductForm,
 } from '../domain/catalogue';
+import { currentStore } from '../domain/inventory';
+import type { Row } from '../lib/store';
 import { Modal, Money, useAction, useNotice } from '../ui/kit';
+import { StockPopup } from '../ui/StoreMap';
 import { CatalogueSections, TopBar } from '../ui/TopBar';
 import { useTill } from '../ui/hooks';
 
@@ -40,6 +43,8 @@ function Products() {
   const [run, busy] = useAction();
   const [text, setText] = useState('');
   const [editing, setEditing] = useState<{ id: string | null; form: ProductForm }>();
+  const [stockOf, setStockOf] = useState<Row>();
+  const store = currentStore(ctx);
   const needle = text.trim().toLowerCase();
   const rows = ctx.store.list('Product')
     .filter(row => !needle || String(row.Name ?? '').toLowerCase().includes(needle) || String(row.Barcode ?? '').includes(needle))
@@ -58,12 +63,14 @@ function Products() {
             <button className="btn left" style={{ flex: 1 }} onClick={() => setEditing({ id: row.Id, form: productForm(row) })}>
               {String(row.Name)} · <Money value={row.Price} />
             </button>
+            <button className="btn small" disabled={!store} onClick={() => setStockOf(row)}>Show stock</button>
             <button className={'btn small' + (row.Active === false ? '' : ' primary')} disabled={busy} onClick={() => void run(() => toggleProductActive(ctx, row))}>
               {row.Active === false ? 'Off' : 'On'}
             </button>
           </li>
         ))}
       </ul>
+      {stockOf && store && <StockPopup product={stockOf} storeId={store.Id} onClose={() => setStockOf(undefined)} />}
       {editing && (
         <Modal title={editing.id ? 'Edit product' : 'New product'} onClose={() => setEditing(undefined)}>
           <Text label="Name" value={editing.form.Name} onChange={set('Name')} />

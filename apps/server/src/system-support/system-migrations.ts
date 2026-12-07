@@ -29,6 +29,7 @@ import {PAGE_ERROR_DDL} from './page-error-log.js';
 import {applySmartChart} from './smart-chart.js';
 import {applySmartSearch} from './smart-search.js';
 import {applySmartQr} from './smart-qr.js';
+import {applySmartScanner} from './smart-scanner.js';
 import {applySmartVideo} from './smart-video.js';
 import {applySmartLineItems} from './smart-line-items.js';
 import {applySmartTableRowButtons} from './smart-table-row-buttons.js';
@@ -244,6 +245,20 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
   // Connected Apps: last 4 characters of a client secret (the secret itself is only ever hashed).
   await client.query(`ALTER TABLE md_oauth_clients ADD COLUMN IF NOT EXISTS secret_last4 text
     CHECK(secret_last4 IS NULL OR length(secret_last4)=4)`);
+  // Personal access keys: a script or agent calls /api/mcp with "Bearer une_pat_..."
+  // instead of the browser OAuth sign-in. Only the sha256 hash is stored (idempotent).
+  await client.query(`CREATE TABLE IF NOT EXISTS md_personal_access_tokens(
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+    user_id uuid NOT NULL,
+    label text NOT NULL CHECK(length(label) BETWEEN 1 AND 100),
+    token_hash text NOT NULL UNIQUE,
+    last4 text NOT NULL CHECK(length(last4)=4),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    revoked_at timestamptz,
+    UNIQUE(tenant_id,id),
+    FOREIGN KEY(tenant_id,user_id) REFERENCES md_users(tenant_id,id) ON DELETE CASCADE)`);
   // Upgrade-safe account recovery additions (idempotent; the SQL baseline is immutable).
   // platform_default: the platform tenant offers its SMS/WhatsApp callout to all tenants.
   // delivery_channel 'admin': audited set-password links issued by an admin or platform support.
@@ -286,6 +301,29 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
       property_key=EXCLUDED.property_key,fallback_key=EXCLUDED.fallback_key;
     INSERT INTO md_builder_design2_slot_rules(component_api,area,slot_key,property_key)
     VALUES('smart_cart','Table','extra_tableSidePadding','tableSidePadding')
+    ON CONFLICT(component_api,area,slot_key) DO UPDATE SET property_key=EXCLUDED.property_key;
+  `);
+  // Smart Numpad "Keyboard without tap": the keyboard types into this numpad without tapping it
+  // first (e.g. a sign-in PIN pad). Header section, next to Mask value.
+  await client.query(`
+    INSERT INTO md_builder_shared_properties
+     (property_key,label,tab,section_group,control_kind,sort_order,default_value,
+      choices,scope,min_value,max_value,field_select,design_row,design_order,
+      design_width,design_height,design_caption_width,design_display)
+    SELECT 'numpadKeyboardAlways','Keyboard without tap','Design2','Header','boolean',
+      COALESCE(MAX(sort_order),0)+1,'false'::jsonb,'[]'::jsonb,'component',NULL,NULL,false,2,1,28,26,0,'buttons'
+    FROM md_builder_shared_properties
+    ON CONFLICT(property_key) DO NOTHING;
+    INSERT INTO md_builder_ribbon_component_rules(component_api,property_key,enabled)
+    VALUES('smart_numpad','numpadKeyboardAlways',true)
+    ON CONFLICT(component_api,property_key) DO UPDATE SET enabled=true;
+    INSERT INTO md_builder_design2_slots
+     (area,area_order,slot_key,row_no,order_no,width_px,height_px,property_key,fallback_key)
+    SELECT 'Header',MIN(area_order),'extra_numpadKeyboardAlways',1,38,40,26,'numpadKeyboardAlways','numpadKeyboardAlways'
+    FROM md_builder_design2_slots WHERE area='Header'
+    ON CONFLICT(area,slot_key) DO NOTHING;
+    INSERT INTO md_builder_design2_slot_rules(component_api,area,slot_key,property_key)
+    VALUES('smart_numpad','Header','extra_numpadKeyboardAlways','numpadKeyboardAlways')
     ON CONFLICT(component_api,area,slot_key) DO UPDATE SET property_key=EXCLUDED.property_key;
   `);
   // Smart Tabs: Tab Index -1 means no tab is selected when the page opens
@@ -900,6 +938,7 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
   await applySmartChart(client);
   await applySmartSearch(client);
   await applySmartQr(client);
+  await applySmartScanner(client);
   await applySmartVideo(client);
   await applySmartLineItems(client);
   await applySmartTableRowButtons(client);

@@ -157,12 +157,28 @@ stage=checking-main
 write_status running "$stage"
 append_trail checking-main "Confirm main still at $sha"
 remote_sha=$(builder git -C "$workspace" ls-remote origin refs/heads/main | awk '{print $1}')
-[[ "$remote_sha" == "$sha" ]] || {
-  stage=outdated-request
-  last_error="Main changed during build; refusing to publish stale release (now $remote_sha)"
-  echo "$last_error" >&2
-  exit 1
-}
+if [[ "$remote_sha" != "$sha" ]]; then
+  # main moved while this release was building. The graphify workflow commits graphify-out/**
+  # to main after every push ("chore: auto-update graphify graph [skip ci]"); that commit
+  # changes nothing this release deploys, so it must not refuse an otherwise current build.
+  # Any commit that touches anything else is a real change: refuse, exactly as before.
+  moved='new commits could not be read'
+  if builder git -C "$workspace" -c protocol.file.allow=never fetch --no-tags --depth=200 \
+      origin refs/heads/main >/dev/null 2>&1; then
+    new_sha=$(builder git -C "$workspace" rev-parse FETCH_HEAD 2>/dev/null || true)
+    if [[ -n "$new_sha" ]]; then
+      moved=$(builder bash "$workspace/scripts/oracle/graphify-only-commits.sh" \
+        "$workspace" "$sha" "$new_sha" 2>&1) || true
+    fi
+  fi
+  if ! [[ "$moved" =~ ^[0-9]+\ graphify-only\ commit\(s\)$ ]]; then
+    stage=outdated-request
+    last_error="Main changed during build; refusing to publish stale release (now $remote_sha; $moved)"
+    echo "$last_error" >&2
+    exit 1
+  fi
+  append_trail checking-main "Main moved to $remote_sha: $moved — publishing $sha"
+fi
 # Refuse any build which modified the deployment scripts. Lock ownership of
 # these paths and their parent directories before invoking them as root.
 updated_digest=$(deployment_script_digest)

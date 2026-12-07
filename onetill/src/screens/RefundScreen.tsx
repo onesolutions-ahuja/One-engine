@@ -5,6 +5,7 @@
  */
 import { useState } from 'react';
 import { num } from '../lib/money';
+import { productPhoto } from '../domain/catalogue';
 import { findCustomers } from '../domain/customers';
 import {
   REFUND_REASONS, addInvoiceToRefund, addNewGoods, addReturnedByBarcode, addReturnedProduct, applyReasonToAll, changeRefundQty,
@@ -13,6 +14,7 @@ import {
 } from '../domain/refund';
 import { printReceipt } from '../print/receipt';
 import { Modal, Money, Numpad, useAction, useNav } from '../ui/kit';
+import { Thumb } from '../ui/Thumb';
 import { TopBar } from '../ui/TopBar';
 import { useTill } from '../ui/hooks';
 import './RefundScreen.css';
@@ -93,7 +95,7 @@ function RefundTab() {
         <ul className="list">
           {lines.map(line => (
             <li key={line.Id} className={'line' + (selected === line.Id ? ' picked' : '')} onClick={() => setSelected(line.Id)}>
-              <span>{String(line.Name)}{isReturned(line) ? '' : ' (new)'}</span>
+              <span className="row-item"><Thumb src={productPhoto(ctx, line.Product)} /><span>{String(line.Name)}{isReturned(line) ? '' : ' (new)'}</span></span>
               <span><Money value={line.LineTotal} /></span>
               <span className="row-buttons" style={{ margin: 0 }}>
                 <button className="btn small" aria-label="One less" onClick={event => { event.stopPropagation(); void run(() => changeRefundQty(ctx, line.Id, isReturned(line) ? 1 : -1)); }}>−</button>

@@ -7,6 +7,16 @@ const notify=()=>listeners.forEach(fn=>fn(selected));
 export const selectedNumpad=()=>selected;
 export function selectNumpad(id){if(selected!==id){selected=id;notify();}}
 export function onNumpadSelection(fn){listeners.add(fn);return ()=>listeners.delete(fn);}
+// "Keyboard without tap" numpads, in the order they appeared. With no numpad tapped, the first
+// one still on screen takes the keys (a tapped numpad always wins).
+const always=new Map();
+export function registerAlwaysNumpad(id,isLive){always.set(id,isLive);return ()=>always.delete(id);}
+/** Should numpad `id` take this key press? */
+export function takesKeys(id){
+ if(selected!==null)return selected===id;
+ for(const [other,isLive] of always)if(isLive())return other===id;
+ return false;
+}
 if(typeof document!=="undefined"&&!globalThis.__uneNumpadPointer){
  globalThis.__uneNumpadPointer=true;
  document.addEventListener("pointerdown",event=>{

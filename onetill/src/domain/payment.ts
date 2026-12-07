@@ -13,6 +13,7 @@ import { isLocalId, type Row, type Tx } from '../lib/store';
 import { cartLines } from './cart';
 import { TillMessage, tillOf, type TillContext } from './context';
 import { checkCanTakePayment } from './drawer';
+import { currentStore, takeFromShelves } from './inventory';
 
 export type Method = 'Cash' | 'Card' | 'Card (separate machine)' | 'Gift card' | 'PayPal';
 /** One part of the payment. `reference` is set once a card / QR / gift card payment is approved. */
@@ -117,7 +118,7 @@ export async function completeSale(ctx: TillContext, cart: Row, payments: Paymen
     sendToKitchen(tx, cart, lines, ctx);
     const invoice = tx.create('Invoice', {
       StaffName: staffName, Cashier: ctx.session.userId(), Name: 'Till sale', InvoiceType: 'INV', Status: 'Paid',
-      AmountPaid: cart.Total, InvoiceDate: today(), Customer: cart.Customer ?? null,
+      AmountPaid: cart.Total, InvoiceDate: today(), Customer: cart.Customer ?? null, Location: currentStore(ctx)?.Id ?? null,
       Payment_Method__c: split ? 'Split' : payments[0].method, Subtotal: cart.Subtotal,
       DiscountAmount: num(cart.discount__c), DiscountReason: cart.DiscountReason ?? null, TaxAmount: cart.Tax,
       Total: cart.Total, CurrencyCode: ctx.session.state.company.Currency ?? 'GBP', Notes: notes,
@@ -137,6 +138,7 @@ export async function completeSale(ctx: TillContext, cart: Row, payments: Paymen
         UnitPrice: line.UnitPrice, LineTotal: line.LineTotal, VatRate: rate, TaxAmount: round2((num(line.LineTotal) * rate) / (100 + rate)),
         DiscountAmount: num(line.DiscountAmount), DiscountReason: line.DiscountReason ?? null,
       });
+      if (line.Product && num(line.Quantity) > 0) takeFromShelves(tx, ctx, String(line.Product), num(line.Quantity));
       if (line.GiftCard) activateSoldGiftCard(tx, ctx, line, invoice.Id);
       tx.update('CartLine', line.Id, { Status: 'Sold' });
     }

@@ -35,7 +35,8 @@ export function drawerState(ctx: TillContext): DrawerState {
   if (!drawer) return { kind: 'none', text: till + 'No drawer open. Count your float, then tap Open my drawer.' };
   if (String(drawer.cashier__c) === ctx.session.userId())
     return { kind: 'mine', text: till + 'Your drawer is open. End my shift = hand over. Close the day = End of Day.' };
-  return { kind: 'other', text: till + "Another cashier's drawer is open. They must end their shift first (or a manager)." };
+  const who = staffName(ctx, drawer.cashier__c) || 'Another cashier';
+  return { kind: 'other', text: till + who + "'s drawer is open. Count the cash and tap Take over: any difference goes on " + who + '.' };
 }
 
 /** The newest real closing count of this till (a handover that is waiting does not count). */
@@ -144,6 +145,39 @@ export async function closeDay(ctx: TillContext, counts: Record<string, number>,
     return { message: '', countId: last.Id };
   }
   return closeCount(ctx, counts, options, 'day');
+}
+
+/**
+ * Take over another cashier's open drawer (they left without ending their shift): the count
+ * closes their drawer, any difference goes on them, and the same cash opens this person's drawer.
+ */
+export async function takeOverDrawer(ctx: TillContext, counts: Record<string, number>, options: CountOptions = {}): Promise<CountResult> {
+  const drawer = openDrawer(ctx);
+  if (!drawer) throw new TillMessage('No drawer is open.');
+  if (String(drawer.cashier__c) === ctx.session.userId()) throw new TillMessage('This is your own drawer.');
+  const total = countTotal(counts);
+  const expected = expectedCash(ctx, drawer);
+  const difference = round2(total - expected);
+  const who = staffName(ctx, drawer.cashier__c) || 'the cashier who left';
+  if (!matchesBooks(difference) && !options.confirmed) return { ask: differenceText(difference) + ' against the books. Goes on ' + who + '. Continue?' };
+  const me = ctx.session.state.staff?.name ?? '';
+  await ctx.store.transaction('Take over drawer', tx => {
+    const closing = tx.create('cash_count__c', {
+      Name: 'Closed', count_type__c: 'Closing', till__c: tillName(ctx), cashier__c: drawer.cashier__c,
+      counted_amount__c: total, expected_amount__c: expected, difference__c: difference,
+      card_counted_amount__c: num(options.cardAmount), counted_at__c: now(), close_notes__c: 'Taken over by ' + me,
+    });
+    writeCountLines(tx, closing.Id, counts);
+    tx.update('cash_count__c', drawer.Id, { Name: 'Closed' });
+    const opening = tx.create('cash_count__c', {
+      Name: 'Open', count_type__c: 'Opening', till__c: tillName(ctx), cashier__c: ctx.session.userId(),
+      counted_amount__c: total, expected_amount__c: total, difference__c: 0, counted_at__c: now(),
+      close_notes__c: 'Taken over from ' + who + (options.notes ? '. ' + options.notes : ''),
+    });
+    writeCountLines(tx, opening.Id, counts);
+  });
+  await openDrawerDevice(ctx);
+  return { message: (matchesBooks(difference) ? 'Cash matches the books.' : differenceText(difference) + ' saved on ' + who + '.') + ' Your drawer is open.' };
 }
 
 // ---- handover --------------------------------------------------------------------------------

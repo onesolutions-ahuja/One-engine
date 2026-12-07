@@ -167,3 +167,8 @@ export const expired = (card: Row): boolean => !!card.ExpiryDate && String(card.
 
 /** The picture of a product: Smart Till keeps it in ImageUrl (older records may use Image). */
 export const productImage = (product: Row): string => String(product.ImageUrl || product.Image || '');
+/** The picture of a product by its Id ('' when unknown). */
+export const productPhoto = (ctx: TillContext, productId: unknown): string => {
+  const product = productId ? ctx.store.byId('Product', String(productId)) : undefined;
+  return product ? productImage(product) : '';
+};

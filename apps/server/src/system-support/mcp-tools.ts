@@ -11,6 +11,8 @@ import {createConnection} from 'node:net';
 import {promisify} from 'node:util';
 import {readPageComponents,updatePageComponents,type PageComponent} from './mcp-page-components.js';
 import {assertMetadataPackageEditable} from './metadata-package-service.js';
+import {listAppVersions} from './app-version-service.js';
+import {loadTenantApps} from '../app-runtime/TenantAppLoader.js';
 import {flowFormulaReferences} from '../system-files/flow-formula-runtime.js';
 const execute=promisify(execFile);
 export async function brokerOperation(request:{action:string;service:string;release?:string}):Promise<{output:string}>{
@@ -50,6 +52,8 @@ const schemas={
  delete_record:z.object({object:identifier,id:z.string().uuid()}).strict(),
  list_objects:z.object({}).strict(),
  describe_object:z.object({object:identifier}).strict(),
+ list_apps:z.object({}).strict(),
+ get_app:z.object({app:identifier}).strict(),
  run_flow:z.object({flow:identifier,inputs:values.default({})}).strict(),
  create_page:z.object({page:identifier,definition:values}).strict(),
  get_page_layout:z.object({page:identifier,variant:layout.default('Desktop'),view:z.enum(['draft','published']).default('draft')}).strict(),
@@ -81,6 +85,8 @@ const descriptions:Record<keyof typeof schemas,string>={
  delete_record:'Delete a database record using normal permissions and recovery behavior.',
  describe_object:'Describe readable fields on a database object before querying or editing records.',
  list_objects:'List objects the signed-in user can read.',
+ list_apps:'Read-only: list the apps the App Switcher runs for this tenant, each with its latest published App Studio version and that version\'s home page (null if it has none). Use list_apps, then get_app, then the page tools (get_page_components, update_page_components) with the page apiName; edits are drafts until publish_page_draft.',
+ get_app:'Read-only: list one app\'s App Studio versions (version, published, homePage, and pageList with each page apiName and whether it is a menu page), marking the live one. Fails if the app is not available to this tenant. Use list_apps, then get_app, then the page tools with a page apiName; edits are drafts until publish_page_draft.',
  run_flow:'Execute a published MetaDrive flow with the signed-in user permissions.',
  create_page:'Create a new tenant Page Builder page as a draft through the shared SQL Page Runtime. Never overwrite an existing page.',
  get_page_layout:'Read a tenant Page Builder draft or published layout through the shared SQL runtime and Page permissions.',
@@ -97,14 +103,14 @@ const descriptions:Record<keyof typeof schemas,string>={
 };
 // JSON schemas are derived from the same Zod validators used for execution.
 import {zodToJsonSchema} from 'zod-to-json-schema';
-export const mcpTools=Object.entries(schemas).map(([name,schema])=>({name,description:descriptions[name as keyof typeof schemas],inputSchema:zodToJsonSchema(schema,{$refStrategy:'none'}),annotations:{readOnlyHint:['list_records','get_record','list_objects','describe_object','get_page_layout','get_page_components','get_flow_definition'].includes(name),destructiveHint:!['list_records','get_record','list_objects','describe_object','get_page_layout','get_page_components','get_flow_definition','create_record','create_page','save_page_draft','create_flow_draft','create_object','create_field'].includes(name),openWorldHint:name==='run_flow'}}));
+export const mcpTools=Object.entries(schemas).map(([name,schema])=>({name,description:descriptions[name as keyof typeof schemas],inputSchema:zodToJsonSchema(schema,{$refStrategy:'none'}),annotations:{readOnlyHint:['list_records','get_record','list_objects','describe_object','list_apps','get_app','get_page_layout','get_page_components','get_flow_definition'].includes(name),destructiveHint:!['list_records','get_record','list_objects','describe_object','list_apps','get_app','get_page_layout','get_page_components','get_flow_definition','create_record','create_page','save_page_draft','create_flow_draft','create_object','create_field'].includes(name),openWorldHint:name==='run_flow'}}));
 /** Scope choices are permission alternatives, not implicit RBAC grants.
  * All tools still run under the caller's tenant, user and OneEngine rules. */
 export function mcpToolScopes(name:string):readonly string[]{
  if(['list_records','get_record'].includes(name))return ['records:read'];
  if(['create_record','update_record','delete_record'].includes(name))return ['records:write'];
  if(['list_objects','describe_object'].includes(name))return ['metadata:read','objects:read','fields:read'];
- if(name==='get_page_layout'||name==='get_page_components')return ['metadata:read','pages:read'];
+ if(name==='get_page_layout'||name==='get_page_components'||name==='list_apps'||name==='get_app')return ['metadata:read','pages:read'];
  if(name==='get_flow_definition')return ['metadata:read','flows:read'];
  if(name==='create_page'||name==='save_page_draft'||name==='publish_page_draft'||name==='update_page_components')return ['metadata:write','pages:manage'];
  if(name==='create_flow_draft')return ['metadata:write','flows:manage'];
@@ -163,6 +169,28 @@ export async function callMcpTool(s:McpServices,a:McpActor,name:string,input:unk
   const object=await s.definitions.get(t,p.object);const fields=[];
   for(const f of object.fields)if(await s.rbac.allowed(t,u,p.object+'.'+f.apiName,'read'))fields.push({apiName:f.apiName,label:f.label,dataType:f.dataType,required:f.required});
   return {apiName:object.apiName,label:object.label,fields};
+ }
+ if(name==='list_apps'){
+  schemas.list_apps.parse(input);await s.rbac.require(t,u,'PageDefinition','read');
+  const result=[];
+  for(const app of await loadTenantApps(s.db,t)){
+   if(!await s.rbac.allowed(t,u,'App:'+app.api_name,'read'))continue;
+   const live=(await listAppVersions(s.db,t,app.api_name)).find(version=>version.published);
+   result.push({apiName:app.api_name,label:app.label,description:app.description??'',
+    publishedVersion:live?.version??null,homePage:live?.homePage||null});
+  }
+  return result;
+ }
+ if(name==='get_app'){
+  const p=schemas.get_app.parse(input);
+  await s.rbac.require(t,u,'PageDefinition','read');
+  const app=(await loadTenantApps(s.db,t)).find(row=>row.api_name===p.app);
+  if(!app)throw Error('App '+p.app+' is not available to this tenant');
+  await s.rbac.require(t,u,'App:'+app.api_name,'read');
+  const versions=await listAppVersions(s.db,t,app.api_name);
+  return {apiName:app.api_name,label:app.label,description:app.description??'',
+   publishedVersion:versions.find(version=>version.published)?.version??null,
+   versions:versions.map(v=>({version:v.version,published:v.published,homePage:v.homePage||null,pageList:v.pageList}))};
  }
  if(name==='run_flow'){const p=schemas.run_flow.parse(input);return s.flows.execute(t,p.flow,u,p.inputs);}
  if(name==='get_flow_definition'){

@@ -85,8 +85,8 @@ export async function seedCoreObjects(client:PoolClient,tenantId:string):Promise
 // OrderLine.MadeQty and Short/Completed, Order.OrderNumber, kitchen status history tracking.
 // v29: StaffMember (PIN), TimeEntry, table lock / merge, Customer names, Product VAT rate and deposit,
 // InvoiceLine.VatRate, Order.SlotTime, OrderLine.KitchenSection, Company.AutoCloseTime.
-// v30: smart_profile_grid. v31: ObjectAccess / FieldAccess (a role's rights as editable rows).
-export const CORE_OBJECTS_BOOTSTRAP_VERSION='core-objects-unified-v32';
+// v30: smart_profile_grid. v31: ObjectAccess / FieldAccess (a role's rights as editable rows). v33: smart_scanner.
+export const CORE_OBJECTS_BOOTSTRAP_VERSION='core-objects-unified-v33';
 const metadata=[
  FRESH_CORE_OBJECTS,FRESH_STANDARD_FIELDS,COMMUNICATION_OBJECTS,
  COMMUNICATION_PICKLISTS,COMMUNICATION_ACTIVITY_FIELDS,QUOTATION_OBJECTS,

@@ -912,6 +912,10 @@ export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPag
      changes:[],state:{},effects:[],sets:{}};}
     continue;
    }
+   // lock_timeout (sql-persistence.ts): the tap before this one is still saving; nothing was saved.
+   if((error as {code?:unknown})?.code==='55P03')
+    return {ok:false,error:'The till is still saving the previous tap; nothing was saved, please try again',
+     changes:[],state:{},effects:[],sets:{}};
    return {ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
     changes:[],state:{},effects:[],sets:{}};
   }

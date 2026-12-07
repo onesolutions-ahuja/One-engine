@@ -4,7 +4,7 @@ import {mcpOrigin} from './mcp-resource.js';
 import {callMcpTool,mcpTools,mcpToolScopes,mcpToolAllowed,type McpServices,type McpActor} from './mcp-tools.js';
 import {auditContext} from './audit-context.js';
 const versions=['2025-11-25','2025-06-18','2025-03-26','2024-11-05'];
-type Req=Request&{actor?:McpActor};
+type Req=Request&{actor?:McpActor;personalAccessKey?:boolean};
 export function registerMcpRoutes(app:Express,s:McpServices,authorize:RequestHandler){
  const origin=mcpOrigin();
  if(!origin)return; // Explicit installation: no listener or discovery until configured.
@@ -32,13 +32,15 @@ export function registerMcpRoutes(app:Express,s:McpServices,authorize:RequestHan
   next();
  },authorize,(req:Req,res:Response,next:NextFunction)=>{void (async()=>{
   const token=(req.get('authorization')??'').slice(7),a=req.actor!;
+  // A personal access key is the user's own full MCP grant; an OAuth token needs its consent.
   // A browser session or another resource's OAuth token is never an MCP credential.
-  const {rows}=await s.db.query<{scope:string}>(`SELECT s.scope FROM md_oauth_tokens b
+  const rows:Array<{scope:string}>=req.personalAccessKey?[]:(await s.db.query<{scope:string}>(`SELECT s.scope FROM md_oauth_tokens b
    JOIN md_oauth_consents c ON c.tenant_id=b.tenant_id AND c.id=b.consent_id AND c.revoked_at IS NULL
    JOIN md_oauth_consent_scopes s ON s.tenant_id=c.tenant_id AND s.consent_id=c.id
    JOIN md_oauth_client_scopes allowed ON allowed.tenant_id=c.tenant_id AND allowed.client_id=c.client_id AND allowed.scope=s.scope
-   WHERE b.token_hash=$1 AND b.kind='access' AND b.tenant_id=$2 AND c.user_id=$3 AND c.resource=$4`,[createHash('sha256').update(token).digest('hex'),a.tenant_id,a.user_id,resource]);
-  const scopes=new Set(rows.map(r=>r.scope));
+   WHERE b.token_hash=$1 AND b.kind='access' AND b.tenant_id=$2 AND c.user_id=$3 AND c.resource=$4`,[createHash('sha256').update(token).digest('hex'),a.tenant_id,a.user_id,resource])).rows;
+  const scopeList:string[]=req.personalAccessKey?await supportedScopes():rows.map(r=>r.scope);
+  const scopes=new Set(scopeList);
   if(!scopes.has('mcp:access')){res.status(401).json({error:'A resource-bound MCP OAuth grant is required'});return;}
   if(req.method!=='POST'){res.setHeader('Allow','POST');res.status(405).end();return;}
   if(!req.is('application/json')){res.status(415).end();return;}

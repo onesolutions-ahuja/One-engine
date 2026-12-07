@@ -1,4 +1,5 @@
 /** Settings the till edits: company and till options, devices, stores, stock transfer. */
+import * as api from '../lib/api';
 import { blank, now, num } from '../lib/money';
 import type { Row } from '../lib/store';
 import { TillMessage, tillOf, type TillContext } from './context';
@@ -64,24 +65,45 @@ export const tills = (ctx: TillContext): Row[] => ctx.store.list('NamedDevice', 
   .filter(row => row.Active !== false).sort((a, b) => String(a.Name).localeCompare(String(b.Name)));
 
 /**
- * "Which till is this?": this device becomes a POS Terminal Named Device, either a new one with the
- * name typed, or an existing one (which then points at this device). The name shows on the till screen.
+ * "Which till is this?": this device takes over an existing till (POS Terminal Named Device).
+ * Tills are only created in Settings > Devices. Moving a till needs the internet, so the old
+ * device hears about it (it signs out at its next sync). The till's open cash moves with it,
+ * because cash counts belong to the till, not the device.
  */
-export async function setUpTill(ctx: TillContext, choice: { existingId?: string; name?: string }): Promise<string> {
-  const key = ctx.session.state.deviceKey;
-  if (choice.existingId) {
-    const till = ctx.store.byId('NamedDevice', choice.existingId);
-    if (!till) throw new TillMessage('Pick a till');
-    await ctx.store.transaction('Set up till', tx => tx.update('NamedDevice', till.Id, { DeviceId: key, Active: true }));
-    return 'This device is now ' + String(till.Name);
-  }
-  const name = (choice.name ?? '').trim();
-  if (!name) throw new TillMessage('Enter a name for this till');
-  if (tills(ctx).some(row => String(row.Name).toLowerCase() === name.toLowerCase())) throw new TillMessage('A till with this name already exists. Pick it from the list');
-  await ctx.store.transaction('Set up till', tx => tx.create('NamedDevice', {
-    Name: name, DeviceType: 'POS Terminal', DeviceId: key, Connection: 'Built in', Active: true,
-  }));
-  return 'Till saved as ' + name;
+export async function setUpTill(ctx: TillContext, choice: { existingId: string; online: boolean }): Promise<string> {
+  if (!choice.online) throw new TillMessage('Connect to the internet to move a till to this device');
+  const till = ctx.store.byId('NamedDevice', choice.existingId);
+  if (!till) throw new TillMessage('Pick a till');
+  // This device does not hold the till's cash counts yet: read them from the server.
+  const counts = await api.listAll('cash_count__c', { till__c: String(till.Name ?? ''), count_type__c: 'Closing', cashier__c: ctx.session.userId() });
+  if (forcedOutToday(counts)) throw new TillMessage('You were logged out of ' + String(till.Name) + ' today. Ask someone else to open it');
+  await ctx.store.transaction('Set up till', tx => tx.update('NamedDevice', till.Id, { DeviceId: ctx.session.state.deviceKey, Active: true }));
+  return 'This device is now ' + String(till.Name);
+}
+
+/**
+ * A till was renamed: its cash counts follow it, because they point at the till by name
+ * (till__c). Rows read from the server that this device does not hold yet are added, so their
+ * new name is saved with the rest in one batch.
+ */
+export async function renameTillCounts(ctx: TillContext, oldName: string, newName: string): Promise<void> {
+  if (blank(oldName) || blank(newName) || oldName === newName) return;
+  const rows = await api.listAll('cash_count__c', { till__c: oldName });
+  await moveCountsTo(ctx, rows, newName);
+}
+
+/** Point these cash counts at the till's new name, all in one transaction. */
+export async function moveCountsTo(ctx: TillContext, rows: Row[], newName: string): Promise<void> {
+  if (!rows.length || !newName) return;
+  // keepIfMissing: this merge only adds the rows it was given, it never drops the ones we hold.
+  ctx.store.replaceFromServer('cash_count__c', rows, () => true);
+  await ctx.store.transaction('Till renamed', tx => { for (const row of rows) tx.update('cash_count__c', row.Id, { till__c: newName }); });
+}
+
+/** True when one of these closing counts (this person, this till) is a forced logout today. */
+export function forcedOutToday(counts: Row[]): boolean {
+  const today = now().slice(0, 10);
+  return counts.some(count => String(count.close_notes__c ?? '').startsWith('Forced') && String(count.counted_at__c ?? '').slice(0, 10) === today);
 }
 
 function thisTill(ctx: TillContext): Row {

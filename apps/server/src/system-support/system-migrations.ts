@@ -244,6 +244,20 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
   // Connected Apps: last 4 characters of a client secret (the secret itself is only ever hashed).
   await client.query(`ALTER TABLE md_oauth_clients ADD COLUMN IF NOT EXISTS secret_last4 text
     CHECK(secret_last4 IS NULL OR length(secret_last4)=4)`);
+  // Personal access keys: a script or agent calls /api/mcp with "Bearer une_pat_..."
+  // instead of the browser OAuth sign-in. Only the sha256 hash is stored (idempotent).
+  await client.query(`CREATE TABLE IF NOT EXISTS md_personal_access_tokens(
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+    user_id uuid NOT NULL,
+    label text NOT NULL CHECK(length(label) BETWEEN 1 AND 100),
+    token_hash text NOT NULL UNIQUE,
+    last4 text NOT NULL CHECK(length(last4)=4),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    revoked_at timestamptz,
+    UNIQUE(tenant_id,id),
+    FOREIGN KEY(tenant_id,user_id) REFERENCES md_users(tenant_id,id) ON DELETE CASCADE)`);
   // Upgrade-safe account recovery additions (idempotent; the SQL baseline is immutable).
   // platform_default: the platform tenant offers its SMS/WhatsApp callout to all tenants.
   // delivery_channel 'admin': audited set-password links issued by an admin or platform support.

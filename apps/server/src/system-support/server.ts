@@ -6,6 +6,7 @@ import {PROFILE_TO_COMPANY_FIELD} from '../app-seeders/core-company.js';
 import {registerRevolutCheckoutRoutes} from './revolut-checkout-service.js';
 import {FlowRecordQuery} from '../system-files/flow-record-query.js';
 import {registerMcpRoutes} from './mcp-routes.js';
+import {registerAccessKeyRoutes,isAccessKey,personalAccessKeyActor} from './access-key-routes.js';
 import {TillPinService,StaffPinService} from './till-pin-service.js';
 import {TillDeviceService,TILL_DEVICE_EXPIRED} from './till-device-service.js';
 import {ScreenPairingService,SCREEN_GONE,UserActionError} from './screen-pairing-service.js';
@@ -138,7 +139,7 @@ import {reconcileBootstrapPassword} from './bootstrap-password-sync.js';
 import {mediaWidthStep,resizeMediaImage} from './media-resize.js';
 
 type Actor={tenant_id:string;user_id:string};
-type AuthenticatedRequest=Request<Record<string,string>> & {actor?:Actor};
+type AuthenticatedRequest=Request<Record<string,string>> & {actor?:Actor;personalAccessKey?:boolean};
 const authorizeFormulaReferences=async(rbac:RbacEngine,actor:Actor,expression:string)=>{
   for(const reference of flowFormulaReferences(expression)){
     const match=/^([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)$/.exec(reference);
@@ -424,8 +425,18 @@ export function createSystemServer(db:SqlPersistence) {
       const bearer=req.get('authorization')??'';
       if(!/^Bearer [a-zA-Z0-9_-]+$/.test(bearer)) {res.status(401).json({error:'Bearer access token required'});return;}
       const path=req.originalUrl.split('?')[0],started=Date.now();
+      const token=bearer.slice(7);
+      // A personal access key belongs to one user and works only on /api/mcp. Every
+      // other /api path still requires a signed-in session (or its OAuth grant).
+      if(isAccessKey(token)){
+        const keyActor=path==='/api/mcp'?await personalAccessKeyActor(db,token):null;
+        if(!keyActor){res.status(401).json({error:'Invalid personal access key'});return;}
+        req.actor=keyActor;req.personalAccessKey=true;
+        setAuditActor(keyActor.tenant_id,keyActor.user_id);
+        next();return;
+      }
       const authStarted=performance.now();
-      req.actor=await auth.authenticate(bearer.slice(7),{ip:req.ip,path,method:req.method});
+      req.actor=await auth.authenticate(token,{ip:req.ip,path,method:req.method});
       setAuditActor(req.actor.tenant_id,req.actor.user_id);
       const event=await securityMonitor.enforce({actor:req.actor,correlationId:auditContext()!.correlationId,eventType:path.startsWith('/api/metadata/')?'metadata':'api',path,method:req.method,ip:normalizedLoginIp(req.ip)});
       res.once('finish',()=>{void securityMonitor.complete(req.actor!.tenant_id,event.id,res.statusCode,Date.now()-started).catch(()=>console.error('Security monitoring completion failed'));});
@@ -729,6 +740,7 @@ export function createSystemServer(db:SqlPersistence) {
       res.json({access_token:session.accessToken,expires_in:session.expiresIn});
     }});
   registerMcpRoutes(app,{db,rbac,records,definitions,flows,pages,platform:platformTenants},authorize);
+  registerAccessKeyRoutes(app,db,authorize);
   registerConnectedPublicRoutes(app,connected);
   // Provider webhooks are public: each becomes an IncomingWebhook record for Flows and formulas.
   registerInboundWebhookRoutes(app,db,records);

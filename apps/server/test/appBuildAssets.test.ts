@@ -15,7 +15,7 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {bundleApp,parseStandaloneAssetPath,standaloneAssetPath,standaloneFailure,STANDALONE_FILES}
  from '../src/page-compiler/standalone/standaloneStore.js';
-import {serverModuleJs} from '../src/page-compiler/standalone/serverActions.js';
+import {pageServerSource,serverModuleJs} from '../src/page-compiler/standalone/serverActions.js';
 
 const KEY='AbCdEfGhIjKlMnOpQrStUvWxYz012345';
 
@@ -70,6 +70,26 @@ test('a page.server.ts that cannot be transformed says what is wrong',async()=>{
  assert.doesNotMatch(reason,/^Transform failed with \d+ errors:\s*$/,
   'the reason is still only esbuild\'s header: '+reason);
  assert.ok(reason.length<=300,'the reason is too long for the app screen: '+reason.length);
+});
+
+test('a shared helper is declared once, however many helpers need it',async()=>{
+ // compare and divide both read `text` and `number`: writing each helper's own dependencies
+ // made page.server.ts declare `const text` twice, and esbuild refused the whole app build.
+ const source=pageServerSource({pageApi:'login',entries:[
+  {key:'a.click',helpers:['compare'],
+   code:"  'a.click': async (db: ServerDb, input: ServerActionInput) => {\n"
+    +"    const {compare} = actionScope(db, input);\n"
+    +"    void compare;\n    return {effects: []};\n  },"},
+  {key:'b.click',helpers:['divide'],
+   code:"  'b.click': async (db: ServerDb, input: ServerActionInput) => {\n"
+    +"    const {divide} = actionScope(db, input);\n"
+    +"    void divide;\n    return {effects: []};\n  },"}
+ ]});
+ assert.ok(source,'the page has no server module');
+ for(const name of ['text','number'])
+  assert.equal((source.match(new RegExp('^const '+name+' =','gm'))??[]).length,1,
+   name+' is declared more than once in page.server.ts');
+ await serverModuleJs(source);
 });
 
 test('an error with no detail still gives one readable line',()=>{

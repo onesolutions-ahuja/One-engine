@@ -489,7 +489,9 @@ export function emitHooks(input:HooksInput):HookEmission{
    .filter((other):other is string=>Boolean(other)&&other!==typeName)];
   // The row a label draws is the first of its Object's rows: the page's record, read once.
   const readsAll=typeName!==''&&(readsRows||currentUsesRow);
-  const rowLines=(textLike||valueLike)&&currentUsesRow&&readsAll?['  const row = all[0];']:[];
+  // A label with no Object of its own has no record to read: its row is empty.
+  const rowLines=(textLike||valueLike)&&currentUsesRow
+   ?[readsAll?'  const row = all[0];':'  const row: Record<string, unknown> = {};']:[];
   const content=[
    '/**',
    ' * '+name+': '+title+', from the '+(object||'app')+' records of the page.',

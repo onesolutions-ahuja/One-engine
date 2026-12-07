@@ -90,7 +90,7 @@ const rowPlain=(expr:string):string=>String(expr)
  .replace(/\bctx\.row\??\./g,()=>{currentUsesRow=true;return 'row.';})
  .replace(/\bctx\.row\b/g,()=>{currentUsesRow=true;return 'row';})
  .replace(/field\((\w+),\s*"([^"]+)"\)/g,'$1.$2')
- .replace(/lookup\((\w+),\s*"([^"]+)"\)/g,'$1.$2')
+ .replace(/lookup\((\w+),\s*"([^"]+)"\)/g,'lookup($1, "$2")')
  // A page value a row formula reads is the page's typed state.
  .replace(/ctx\.page\.values\["([^"]+)"\]/g,(_match:string,reference:string)=>{
   currentRefs.add(reference);

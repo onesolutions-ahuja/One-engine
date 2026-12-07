@@ -105,6 +105,8 @@ import {registerCloudPrntPublicRoutes,queueDeviceJob} from './cloudprnt-routes.j
 import {sendActionCommunication} from './action-formula-communication-service.js';
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
+import {AppSignInService} from './app-sign-in-service.js';
+import {registerAppSignInPublicRoutes,registerAppSignInSignedInRoutes,type AppSignInRouteDeps} from './app-sign-in-routes.js';
 import {registerStaffPinResetRoutes} from './staff-pin-reset.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 import {latestStandalone,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey} from '../page-compiler/standalone/standaloneStore.js';
@@ -739,6 +741,21 @@ export function createSystemServer(db:SqlPersistence) {
       res.setHeader('Set-Cookie',[...(Array.isArray(previous)?previous:previous?[String(previous)]:[]),`${tokenCookie}=${session.refreshToken}; ${cookieOptions(req)}`]);
       res.json({access_token:session.accessToken,expires_in:session.expiresIn});
     }});
+  // App sign-in: an app opened on its own signs in by email + password, or reuses the platform sign-in (see app-sign-in-routes.ts).
+  const appSignIn=new AppSignInService(db,auth,rbac,async(tenantId,appApi)=>(await apps.listMetadata(tenantId)).some(item=>item.apiName===appApi));
+  const appSignInDeps:AppSignInRouteDeps={service:appSignIn,platformCookie:req=>getCookie(req,tokenCookie),
+    landingPreference:landingPreference,secureCookies:()=>process.env.NODE_ENV==='production',
+    landingApps:async actor=>(await permittedApps(rbac,actor.tenant_id,actor.user_id,await apps.listMetadata(actor.tenant_id))).map(item=>({apiName:item.apiName,label:item.label})),
+    resolveSignInTenant:async(req,tenantSlug,email,password)=>{
+      // Same tenant choice as /api/auth/login: the host, an explicit tenant, or the tenant whose password matches a shared email.
+      let tenantId=await resolveTenant(db,req,tenantSlug,email);
+      if(tenantId&&tenantSlug===undefined&&isPlatformHost(req)){
+        const candidates=await platformEmailTenants(db,email);
+        if(candidates.length>1)for(const candidate of candidates)if(await auth.passwordMatches(candidate,email,password)){tenantId=candidate;break;}
+      }
+      return tenantId;
+    }};
+  registerAppSignInPublicRoutes(app,appSignInDeps);
   registerMcpRoutes(app,{db,rbac,records,definitions,flows,pages,platform:platformTenants},authorize);
   registerAccessKeyRoutes(app,db,authorize);
   registerConnectedPublicRoutes(app,connected);
@@ -782,6 +799,7 @@ export function createSystemServer(db:SqlPersistence) {
   app.use('/api',authorize);
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
+  registerAppSignInSignedInRoutes(app,appSignInDeps);
   // OneTill Forgot PIN: a code to the staff member's parent user, sent through a Named Credential.
   registerStaffPinResetRoutes(app,{db,rbac,records,namedCredentials});
   registerRevolutCheckoutRoutes(app,db,records,namedCredentials,rbac,integrationActivityWriter);

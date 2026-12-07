@@ -30,6 +30,8 @@ export type TableColumn<Row> = {
   key: keyof Row & string;
   label: string;
   align?: 'left' | 'center' | 'right';
+  /** The row value that holds this column's colour, when the column is coloured by a formula. */
+  colorKey?: string;
 };
 
 export type TableRowButton = {
@@ -61,8 +63,13 @@ const text = (row: object, key: string): string => {
 };
 
 const keyOf = (row: object, index: number): string => {
-  const id = (row as {id?: unknown}).id;
+  const id = (row as {Id?: unknown}).Id ?? (row as {id?: unknown}).id;
   return id === undefined || id === null ? String(index) : String(id);
+};
+
+const cellColor = (row: object, column: {colorKey?: string} | undefined): {color: string} | undefined => {
+  const color = column?.colorKey ? text(row, column.colorKey) : '';
+  return color ? {color} : undefined;
 };
 
 const buttonText = (button: TableRowButton): string => {
@@ -121,7 +128,11 @@ export default function Table<Row extends object>({
                     onClick={onRowSelect ? () => onRowSelect(row) : undefined}
                   >
                     {(columns.length > 0 ? columns.map(column => column.key) : Object.keys(row)).map(cell => (
-                      <td key={cell} className={'table__cell table__cell--' + (columns.find(column => column.key === cell)?.align ?? 'left')}>
+                      <td
+                        key={cell}
+                        className={'table__cell table__cell--' + (columns.find(column => column.key === cell)?.align ?? 'left')}
+                        style={cellColor(row, columns.find(column => column.key === cell))}
+                      >
                         {text(row, cell)}
                       </td>
                     ))}

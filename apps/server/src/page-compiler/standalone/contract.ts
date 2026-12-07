@@ -88,7 +88,7 @@ export type PageLogicOutput = {
   /** `use<PageName>State.ts`: the values the page keeps, as typed state. */
   state?: {path: string; content: string};
   /** The variable each page value is kept in, by the component and property it names. */
-  stateValues?: Array<{variable: string; component: string; property: string}>;
+  stateValues?: Array<{variable: string; setter: string; component: string; property: string}>;
   /** One entry per component event: its name, the server action it runs, and its record. */
   handlers?: Array<{name: string; key: string; event: string; object: string; server: boolean;
    /** The component whose event it is. */

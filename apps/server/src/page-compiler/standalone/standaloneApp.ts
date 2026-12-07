@@ -19,17 +19,18 @@
  */
 import type {PageCode} from '../code/pageCode.js';
 import type {PageComponentLike} from '../source/generatePageSource.js';
-import {propsOf} from '../source/generatePageCss.js';
+import {componentId,propsOf} from '../source/generatePageCss.js';
 import {appFiles,cleanGeneratedFiles,type AppFile,type AppPage} from './appFiles.js';
 import {renderWiredPage} from './pageFiles.js';
 import {pageServerSource} from './serverActions.js';
 import {componentNames,namedComponents} from './naming.js';
 import {modelTypes} from './models.js';
 import type {AppObject,StandaloneWiring} from './contract.js';
-import {componentTemplates,renderComponent,layoutTree,absoluteRules,themeCss,componentClassName,pageLookCss}
+import {componentTemplates,definitionOfComponent,effectiveType,renderComponent,layoutTree,absoluteRules,themeCss,componentClassName,pageLookCss}
  from './components/index.js';
 import {pageLogicSource,sharedServerSource} from './pageLogic.js';
 import {emitHooks,numbers} from './emit/hooks.js';
+import {placeBindings,type BindingReport} from './bindingGate.js';
 import {emitPageData,mergeSources} from './emit/data.js';
 import {pageKindOf,pageLocation,rerootImports,rootFrom,type PageLocation} from './emit/areas.js';
 import {compilePage} from '../compilePage.js';
@@ -47,6 +48,8 @@ export type StandalonePageInput={
  issues?:string[];
 };
 export type StandaloneApp={files:AppFile[];issues:string[];
+ /** Per page: the bindings its builder components carry, and how many reached the output. */
+ bindings:BindingReport[];
  /** Pages written from another variant, with no components, or in several layouts. */
  notes:string[]};
 
@@ -128,6 +131,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
  // The component types the pages use: one component file each, however many pages use it.
  const usedTypes=new Set<string>();
  const files:AppFile[]=[];
+ const reports:BindingReport[]=[];
  const pages:AppPage[]=[];
  let screenSwitcher=false;
  // A page that pairs a screen needs the pairing box mounted in App.tsx.
@@ -145,7 +149,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    .filter((component):component is PageComponentLike=>Boolean(component)&&typeof component==='object');
   const components=namedComponents(raw);
   // One component file per type (Button, Table), however many components of it a page has.
-  for(const component of components)usedTypes.add(String(component.type??''));
+  for(const component of components)usedTypes.add(effectiveType(component));
   // B is given the same names the page and its classes use: one name per component.
   const names=componentNames(components);
   // The class a component is drawn with is the design's own name (the CSS the page came with
@@ -184,6 +188,20 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    if(existing)Object.assign(existing.props,extra.props);
    else logic.bindings.set(id,extra);
   }
+  // What the builder component carries (a formula, an action) becomes what its component takes.
+  const hookVariable=new Map<string,string>();
+  for(const call of hooks.calls)for(const id of call.componentIds)hookVariable.set(id,call.variable);
+  const valueOfComponent=(id:string):{read:string;set:string}|undefined=>{
+   const component=components.find(item=>componentId(item)===id);
+   const reference=String(propsOf(component??{}).navigatorName??'').trim()||id;
+   const found=(logic.stateValues??[]).find(value=>value.component===reference&&value.property==='Value');
+   return found?{read:'state.'+found.variable,set:'state.'+found.setter}:undefined;
+  };
+  const placement=placeBindings({components,bindings:logic.bindings,handlers:logic.handlers??[],
+   consumed:hooks.consumed,hookVariable:id=>hookVariable.get(id),valueOf:valueOfComponent,
+   definitionOf:definitionOfComponent});
+  reports.push({page:apiName,variant:page.variant,in:placement.in,out:placement.out,
+   missing:placement.missing});
   // Every page value a binding names is the typed state of the page, never a bag entry.
   for(const item of stateValues){
    const key='ctx.page.values['+JSON.stringify(item.component+'.'+item.property)+']';
@@ -195,17 +213,11 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   for(const binding of logic.bindings.values())
    for(const name of Object.keys(binding.props))
     binding.props[name]=numbers(String(binding.props[name]));
-  // The page calls its area's action, not a handler that takes the page's context.
   const handlers=logic.handlers??[];
-  for(const handler of handlers){
-   const key=handler.name.replace(/^handle/,'')||handler.name;
-   for(const binding of logic.bindings.values())
-    for(const [name,expr] of Object.entries(binding.handlers))
-     binding.handlers[name]=String(expr).split('handle'+key+'(ctx, go)').join('actions.'+key+'()');
-  }
   // The helpers of every page are the app's lib/formulas.ts, written once.
   for(const name of logic.helpers??[])helperNames.add(name);
   for(const name of hooks.helpers)helperNames.add(name);
+  for(const name of placement.helpers)helperNames.add(name);
   // A value the page draws once (a total over the page's own rows, a label over its record)
   // reads the page's rows, not a context: the page keeps them in a typed read of its own.
   const readObjects=new Set<string>(logic.reads??[]);
@@ -232,7 +244,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const pageFileName=loc.component+'.tsx';
   const wiredPage=renderWiredPage({pageApi:folder,pageName:loc.pascal,componentName:loc.component,
    cssFile:loc.kebab+'.css',components,classes:classOf,wiring,bindings:logic.bindings,
-   hooks:hooks.calls,helpers:logic.helpers??[],reads:pageReads,usesSession:pageUsesSession,
+   hooks:hooks.calls,helpers:[...(logic.helpers??[]),...placement.helpers],reads:pageReads,usesSession:pageUsesSession,
    dataPath,data:{hook:'usePageData',path:'./'+loc.kebab+'.data'},
    ...(stateBase?{state:{hook:stateBase,path:'./'+stateBase,type:stateType}}:{})});
   const out:Array<{path:string;content:string}>=[];
@@ -379,5 +391,5 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
  files.unshift(...appFiles({appApi:input.appApi,title:input.title??input.appApi,pages,
   screenSwitcher,pairScreens,...(theme?{themeCss:theme}:{})}));
  if(components.length)notes.push('components written once, by type: '+components.length);
- return {files:cleanGeneratedFiles(files),issues,notes};
+ return {files:cleanGeneratedFiles(files),issues,notes,bindings:reports};
 }

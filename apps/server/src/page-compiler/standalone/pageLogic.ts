@@ -42,7 +42,7 @@ import {compileActionFormula,compileDisplayFormula,compileDisplayFormulaWithTota
 import {hasHelper,helperSource} from './helpers.js';
 import {browserOnlyStep,pageServerEntries,sharedServerSource as serverRuntimeSource}
  from './serverActions.js';
-import {emitState} from './emit/state.js';
+import {emitState,valueKindOf} from './emit/state.js';
 import type {ComponentBindings,ModelIndex,PageLogicInput,PageLogicOutput}
  from './contract.js';const q=(value:unknown)=>JSON.stringify(value);
 
@@ -60,15 +60,6 @@ const MODULE_FUNCTIONS=[...DATA_FUNCTIONS,'sessionOf','pageSessionId','pageRecor
 /** Component properties that are page machinery, never an attribute or a formula to bind. */
 const SKIP=new Set(['navigatorName','layoutParentId','actionFlows','pageLayer']);
 
-/** The value a component keeps, and its type when the model index says nothing. */
-const VALUE_PROPERTIES:Readonly<Record<string,{property:string;type:string}>>={
- textbox:{property:'Value',type:'string'},search:{property:'Value',type:'string'},
- selector:{property:'Value',type:'string'},lookup:{property:'Value',type:'string'},
- numpad:{property:'Value',type:'string'},calendar:{property:'Value',type:'string'},
- keyboard:{property:'Value',type:'string'},toggle:{property:'Value',type:'boolean'}
-};
-/** A component whose value a field writes and reads, and keeps in its state. */
-const FIELD_TYPES=new Set(Object.keys(VALUE_PROPERTIES));
 /** A property that is a switch: its state is a boolean. */
 const SWITCH_PROPERTIES=new Set(['Disabled','Visible','ReadOnly','Checked','Required']);
 
@@ -237,8 +228,7 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   componentRefs.set(ref,component);
   const className=classes.get(component);
   if(className)componentRefs.set(className,component);
-  const base=String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
-  const value=VALUE_PROPERTIES[base];
+  const value=valueKindOf(component);
   if(value)addState(ref,value.property,value.type);
  });
  /** The state a page value keeps: created the first time a formula reads or sets it. */
@@ -313,13 +303,14 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
  // A component's own field: the value it shows, from the state it keeps.
  for(const [ref,component] of componentRefs){
   const base=String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
-  const value=VALUE_PROPERTIES[base];
+  const value=valueKindOf(component);
   if(!value)continue;
   const state=states.get(ref+'.'+value.property)!;
   const binding=bindingOf(component);
   // The field shows its own typed value, read from the page's state by its name.
   const read='ctx.page.values['+q(ref+'.'+value.property)+']';
   if(state.type==='boolean')binding.props.checked=read;
+  else if(base==='tabs'||base==='multipage')binding.props.active=read;
   else binding.props.value=read;
  }
  /** A formula drawn once per record: a function of the row and the page state. */
@@ -462,40 +453,6 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   }catch(error){
    issues.push(handlerName+': '+(error instanceof Error?error.message:String(error)));
   }
- }
-
- /* ---------- the bindings: what each component's screen writes ---------- */
- const ATTRIBUTE:Readonly<Record<string,string>>={click:'onClick',tap:'onClick',change:'onChange',
-  input:'onInput',focus:'onFocus',blur:'onBlur',keydown:'onKeyDown',keypress:'onKeyPress',
-  submit:'onSubmit',start:'onStart'};
- for(const handler of handlers){
-  const component=handler.component;
-  const event=handler.event.toLowerCase();
-  const binding=bindingOf(component);
-  const props=propsOf(component);
-  const ref=String(props.navigatorName??'').trim()||classes.get(component)||'';
-  const base=String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
-  const valueState=states.get(ref+'.Value');
-  const call='void '+handler.name+'(ctx, go)';
-  // A component's handler is given the page's context and router, and the tap it received.
-  const rowCall='(row: Row) => void '+handler.name+'(ctx, go, '
-   +'{ record: row, recordId: String(row.Id ?? \'\') })';
-  // A field keeps its value in the page's state and runs its action on the same change.
-  if(FIELD_TYPES.has(base)&&(event==='change'||event==='input')&&valueState){
-   binding.handlers[event]='(value: string) => void '+handler.name+'(ctx, go, { value })';
-   continue;
-  }
-  // The row's own controls, and a row's custom button: the handler is given the row.
-  if(FIELD_TYPES.has(base)&&event==='select'){binding.handlers[event]=rowCall;continue;}
-  if(event==='rowselect'||event==='longpress'||event==='qtyincrease'||event==='qtydecrease'
-   ||/^custombutton\d$/i.test(event)){binding.handlers[event]=rowCall;continue;}
-  if(event==='enter'){
-   binding.handlers[event]='(event: {key: string}) => { if (event.key === \'Enter\') '+call+'; }';
-   continue;
-  }
-  const attribute=ATTRIBUTE[event];
-  if(!attribute)continue;
-  binding.handlers[attribute]='() => '+call;
  }
 
  /* ---------- the module ---------- */
@@ -679,7 +636,7 @@ const renders=false;
    object:handler.rowObject,server:handler.server,
    ...(handler.server?{}:{lines:handler.lines.map(step=>step)})})),
   ...(state.file?{state:state.file,
-   stateValues:state.values.map(value=>({variable:value.variable,component:value.component,
+   stateValues:state.values.map(value=>({variable:value.variable,setter:value.setter,component:value.component,
     property:value.property}))}:{})};
 }
 

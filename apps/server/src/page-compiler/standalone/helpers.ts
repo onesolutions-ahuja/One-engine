@@ -70,6 +70,10 @@ const HELPERS:Record<string,Helper>={
   // Exported: the page's screen draws one <option> per item.
   "export const collectionItems = (value: unknown): unknown[] =>\n"+
   "  Array.isArray(value) ? value : Array.isArray((value as {items?: unknown[]} | null)?.items) ? (value as {items: unknown[]}).items : [];"},
+ minutesSince:{source:
+  "const minutesSince = (value: unknown): number | undefined => {\n"+
+  "  const at = new Date(String(value ?? '')).getTime();\n"+
+  "  return Number.isNaN(at) ? undefined : Math.max(0, Math.round((Date.now() - at) / 60000));\n};"},
  upper:{needs:['text'],source:"const upper = (value: unknown): string => text(value).toUpperCase();"},
  lower:{needs:['text'],source:"const lower = (value: unknown): string => text(value).toLowerCase();"},
  proper:{needs:['text'],source:

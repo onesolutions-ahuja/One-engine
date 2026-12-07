@@ -272,7 +272,8 @@ test('one typed state per component value, one handler per event, short formulas
  const pay=logic.bindings.get('pay')!;
  // The wire renames these to the page's typed state (checked in standaloneWiring).
  assert.equal(pay.props.visibleFormula,'(ctx.page.values["QtyBox.Value"] === "")');
- assert.equal(pay.handlers.onClick,'() => void handlePayButtonClick(ctx, go)');
+ // Its tap is one handler of the page; the converter wires it to the button's onClick.
+ assert.ok(logic.handlers?.some(handler=>handler.name==='handlePayButtonClick'&&handler.event==='click'&&handler.componentId==='pay'));
  // A field shows its own typed value.
  const qty=logic.bindings.get('qty')!;
  assert.equal(qty.props.value,'ctx.page.values["QtyBox.Value"]');

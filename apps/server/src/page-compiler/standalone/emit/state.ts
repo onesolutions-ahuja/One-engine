@@ -11,6 +11,8 @@
 import {componentId, propsOf} from '../../source/generatePageCss.js';
 import type {PageComponentLike} from '../../source/generatePageSource.js';
 import {isIdentifier} from '../../source/pageCodeNames.js';
+import {looksLikeFormula} from '../../code/formulaTexts.js';
+import {isEditableText} from '../components/index.js';
 import type {PageLogicInput} from '../contract.js';
 
 const q=(value:unknown)=>JSON.stringify(value);
@@ -38,13 +40,23 @@ const VALUE_PROPERTIES:Readonly<Record<string,{property:string;type:string}>>={
  textbox:{property:'Value',type:'string'},numpad:{property:'Value',type:'string'},
  calendar:{property:'Value',type:'string'},keyboard:{property:'Value',type:'string'},
  search:{property:'Value',type:'string'},selector:{property:'Value',type:'string'},
- lookup:{property:'Value',type:'string'},toggle:{property:'Value',type:'boolean'}
+ lookup:{property:'Value',type:'string'},toggle:{property:'Value',type:'boolean'},
+ tabs:{property:'Value',type:'string'},multipage:{property:'Value',type:'string'}
 };
+
+/** The value a component keeps in the page's state (a typed box, a switch, the open tab). */
+export function valueKindOf(component:PageComponentLike):{property:string;type:string}|undefined{
+ const base=String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
+ if(base==='text')return isEditableText(component)?{property:'Value',type:'string'}:undefined;
+ return VALUE_PROPERTIES[base];
+}
 
 /** The literal a component's value starts as. */
 function initialOf(component:PageComponentLike,property:string,type:string):string{
  const props=propsOf(component);
- const saved=props.defaultValue??props.Value??props.value;
+ const given=props.defaultValue??props.Value??props.value;
+ // A formula is the value shown while nothing is typed: it is read, never kept as the start.
+ const saved=looksLikeFormula(given)?undefined:given;
  if(type==='boolean')return saved===true||saved==='true'?'true':'false';
  if(type==='number'){
   const number=Number(saved);
@@ -70,8 +82,7 @@ export function emitState(input:PageLogicInput&{refs?:ReadonlyArray<string>}):St
  add('recordId','Id','string','\'\'','recordId');
  for(const component of components){
   const props=propsOf(component);
-  const base=String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
-  const value=VALUE_PROPERTIES[base];
+  const value=valueKindOf(component);
   if(!value)continue;
   const reference=String(props.navigatorName??'').trim()||String(componentId(component)??'');
   if(!reference)continue;

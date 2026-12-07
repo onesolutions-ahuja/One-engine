@@ -16,6 +16,7 @@
 import {componentId, propsOf} from '../../source/generatePageCss.js';
 import type {PageComponentLike} from '../../source/generatePageSource.js';
 import {compileDisplayFormula} from '../plainFormulas.js';
+import {looksLikeFormula} from '../../code/formulaTexts.js';
 import type {ComponentBindings, ModelIndex} from '../contract.js';
 
 const q=(value:unknown)=>JSON.stringify(value);
@@ -26,7 +27,10 @@ export type HookCall={hook:string;variable:string;componentIds:string[];
  usesState?:boolean;
  /** The prop each binding reads: `lines` -> `saleCart.lines`. */
  props:Record<string,string>};
-export type HookEmission={files:Array<{path:string;content:string}>;calls:HookCall[];
+export type HookEmission={
+ /** The formula properties each component's hook reads (component id -> property names). */
+ consumed:Map<string,Set<string>>;
+ files:Array<{path:string;content:string}>;calls:HookCall[];
  bindings:Map<string,ComponentBindings>;issues:string[];
  /** The formula helpers the hooks import from lib/formulas. */
  helpers:Set<string>;
@@ -64,6 +68,8 @@ let currentRefs=new Set<string>();
 let currentStateFor:{stateFor?(reference:string):string|undefined}={};
 /** The other Objects a row formula reads, by Object: their rows are read by the same hook. */
 let currentReads=new Map<string,string>();
+/** The formula properties the hook being written reads. */
+let currentKeys=new Set<string>();
 
 /** A page value, as the page keeps it: its own typed variable, or its name in the bag. */
 const valueOf=(reference:string,fallback:string):string=>{
@@ -125,8 +131,9 @@ const baseOf=(component:PageComponentLike):string=>
 
 /** A formula, compiled over the row it draws ('' when the property is not one). */
 function compile(source:string,object:string):string{
- const text=String(source??'').trim().replace(/^@/,'=');
- if(!text.startsWith('='))return '';
+ const given=String(source??'').trim();
+ if(!looksLikeFormula(given))return '';
+ const text=given.startsWith('=')?given:'='+given;
  const compiled=compileDisplayFormula(text,object);
  for(const helper of compiled.helpers)currentHelpers.add(helper);
  return numbers(rowPlain(compiled.expr));
@@ -151,7 +158,9 @@ export function numbers(text:string):string{
 /** The formula of one property of a component ('' when it has none). */
 function formulaOf(component:PageComponentLike,object:string,key:string):string{
  const saved=propsOf(component)[key];
- return typeof saved==='string'&&saved.trim()?compile(saved,object):'';
+ const text=typeof saved==='string'&&saved.trim()?compile(saved,object):'';
+ if(text)currentKeys.add(key);
+ return text;
 }
 
 /** The first of a component's formula properties that is saved. */
@@ -163,11 +172,16 @@ function firstFormula(component:PageComponentLike,object:string,keys:string[]):s
  return '';
 }
 
+/** One saved property of a component. */
+const saved_=(component:PageComponentLike,key:string):unknown=>propsOf(component)[key];
+
 /** The compiler of one row formula: typed against the Object's model. */
-function cellOf(input:HooksInput,component:PageComponentLike,object:string,key:string,
+function cellOf(input:HooksInput,component:PageComponentLike,object:string,given:string|string[],
  field:string):string{
+ const keys=Array.isArray(given)?given:[given];
+ const key=keys.find(name=>looksLikeFormula(propsOf(component)[name]))??keys[0]!;
  const saved=propsOf(component)[key];
- if(typeof saved==='string'&&/^[=@]/.test(saved.trim()))return compile(saved,object);
+ if(looksLikeFormula(saved)){currentKeys.add(key);return compile(saved,object);}
  // The row's own field, when the Object declares it: a field it has not is not read.
  const fields=input.models.get(object)?.fields??{};
  return field&&field in fields?'row.'+field:'undefined';
@@ -178,6 +192,7 @@ export function emitHooks(input:HooksInput):HookEmission{
  const files:HookEmission['files']=[],calls:HookCall[]=[],issues:string[]=[];
  const bindings=new Map<string,ComponentBindings>();
  const refs=new Set<string>();
+ const consumed=new Map<string,Set<string>>();
  const helpers=new Set<string>();
  // A hook sits one folder deeper than its page: `../../data` is `../../../data` from here.
  const dataFromHooks=input.dataPath.startsWith('.')?'../'+input.dataPath:input.dataPath;
@@ -211,11 +226,14 @@ export function emitHooks(input:HooksInput):HookEmission{
   currentUsesRow=false;
   currentRefs=new Set<string>();
   currentReads=new Map<string,string>();
+  currentKeys=new Set<string>();
   const fields=model?.fields??{};
   const criteria=input.criteriaOf(object);
   const where=Object.keys(criteria).length?', { '+Object.entries(criteria)
    .map(([field,value])=>field+': '+q(value)).join(', ')+' }':'';
   const returns:string[]=[];
+  /** What the hook works out before it returns. */
+  const pre:string[]=[];
   const keys:string[]=[];
   let title='';
   let readsRows=false;
@@ -223,6 +241,7 @@ export function emitHooks(input:HooksInput):HookEmission{
   const filterSaved=saved.filterFormula;
   const filterExpr=typeof filterSaved==='string'&&filterSaved.trim()
    ?compile(filterSaved,object):'';
+  if(filterExpr)currentKeys.add('filterFormula');
   if(textLike){
    // What the label shows: its own formula, over the row it is bound to and the page's values.
    const text=firstFormula(component,object,['label','text','textSource','caption']);
@@ -258,11 +277,6 @@ export function emitHooks(input:HooksInput):HookEmission{
    readsRows=true;
    title='the choices this '+base+' offers';
   }else{
-   const label=cellOf(input,component,object,'column1Source','Name');
-   const price=cellOf(input,component,object,'column2Source','UnitPrice');
-   const quantity=cellOf(input,component,object,'column3Source','Quantity');
-   const total=cellOf(input,component,object,'column4Source','LineTotal');
-   const discount=cellOf(input,component,object,'column5Source','DiscountAmount');
    const rowId='String(row.Id ?? \'\')';
    const columnsOf=(declared:unknown):string=>{
     // Only the Object's own fields: a column is a key of the row's type.
@@ -275,30 +289,117 @@ export function emitHooks(input:HooksInput):HookEmission{
      .join('\n')+'\n    ] as const,';
    };
    if(base==='cart'){
+    const label=cellOf(input,component,object,['column1Source','textSource'],'Name');
+    const price=cellOf(input,component,object,'column2Source','UnitPrice');
+    const quantity=cellOf(input,component,object,'column3Source','Quantity');
+    const total=cellOf(input,component,object,'column4Source','LineTotal');
+    const discount=cellOf(input,component,object,'column5Source','DiscountAmount');
+    const picture=cellOf(input,component,object,'imageSource','');
+    const supporting=cellOf(input,component,object,['rowSupportingSource'],'');
     // A cart line is drawn by its cells: one value per column, in the saved order.
     const amount=quantity==='undefined'?'0':'Number(('+quantity+') ?? 0)';
     returns.push('    lines: '+rowsExpr(filterExpr)+'.map((row) => ({','      id: '+rowId+',',
      '      label: '+str(label,'undefined')+',','      quantity: '+amount+',',
+     ...(picture==='undefined'?[]:['      image: '+textValue(picture)+',']),
+     ...(supporting==='undefined'?[]:['      supporting: '+textValue(supporting)+',']),
      '      cells: ['+[str(label,'undefined'),textValue(price),amount,textValue(total),
       textValue(discount)].join(', ')+'],',
      '    })),');
+    // The headings above the five columns: a formula is read once, a saved word is kept.
+    const headings=[1,2,3,4,5].map(at=>{
+     const saved=saved_(component,'cartColumn'+String(at)+'Header');
+     if(looksLikeFormula(saved)){currentKeys.add('cartColumn'+String(at)+'Header');
+      return 'String('+compile(saved,object)+')';}
+     return typeof saved==='string'&&saved.trim()?q(saved):'undefined';
+    });
+    if(headings.some(item=>item!=='undefined')){
+     returns.push('    columns: ['+headings.map(item=>'{ label: '+item+' }').join(', ')+'],');
+     keys.push('columns');
+    }
     title='the lines this cart draws';
    }else if(base==='table'){
-    returns.push('    rows: '+rowsExpr(filterExpr)+',');
-    const columns=columnsOf(saved.tableColumns);
-    if(columns)returns.push(columns);
+    // The columns: the listed fields in order, or every field of the Object. Column N's own
+    // source, colour, header and alignment apply to the column at that place.
+    const listed=(typeof saved.tableColumns==='string'?saved.tableColumns:'').split(',')
+     .map(entry=>entry.trim()).filter(entry=>/^[A-Za-z][A-Za-z0-9_]*$/.test(entry)).slice(0,12);
+    const slot=(at:number,part:string):unknown=>saved_(component,'column'+String(at+1)+part);
+    const names=(listed.length?listed:Object.keys(fields).filter(entry=>entry!=='Id'
+     &&!entry.startsWith('__'))).filter((entry,at)=>entry in fields||Boolean(slot(at,'Source')));
+    const extras:string[]=[],columnLines:string[]=[];
+    names.forEach((entry,at)=>{
+     const source=listed.length||(at>0&&at<5)?slot(at,'Source'):undefined;
+     const color=listed.length?slot(at,'Color'):undefined;
+     if(looksLikeFormula(source)){
+      currentKeys.add('column'+String(at+1)+'Source');
+      extras.push(entry+': String('+compile(String(source),object)+')');
+     }
+     let colorKey='';
+     if(typeof color==='string'&&color.trim()){
+      colorKey='__color'+String(at+1);
+      if(looksLikeFormula(color)){
+       currentKeys.add('column'+String(at+1)+'Color');
+       extras.push(colorKey+': String('+compile(color,object)+')');
+      }else extras.push(colorKey+': '+q(color));
+     }
+     const header=slot(at,'Header');
+     let label=typeof header==='string'&&header.trim()?q(header):q(entry);
+     if(looksLikeFormula(header)){
+      currentKeys.add('column'+String(at+1)+'Header');
+      label='String('+compile(String(header),object)+')';
+     }
+     const align=slot(at,'Align');
+     columnLines.push('      { key: '+q(entry)+', label: '+label
+      +(align==='left'||align==='center'||align==='right'?', align: '+q(align):'')
+      +(colorKey?', colorKey: '+q(colorKey):'')+' },');
+    });
+    let rowsOut=rowsExpr(filterExpr);
+    if(extras.length){
+     pre.push('  const tableRows = '+rowsOut+'.map((row) => ({ ...row, '+extras.join(', ')+' }));');
+     rowsOut='tableRows';
+    }
+    // Show only some rows: "Status=Low|Out of stock", read once, over what each row shows.
+    const showSaved=saved_(component,'tableShowWhen');
+    if(typeof showSaved==='string'&&showSaved.trim()){
+     let show=q(showSaved.trim());
+     if(looksLikeFormula(showSaved)){currentKeys.add('tableShowWhen');
+      show='String('+compile(showSaved,object)+' ?? \'\')';}
+     pre.push('  const showWhen = '+show+'.trim();',
+      '  const showMatch = /^([A-Za-z][A-Za-z0-9_]*)\\s*=\\s*(.+)$/.exec(showWhen);',
+      '  const showValues = showMatch ? new Set(showMatch[2]!.split(\'|\').map((item) => item.trim().toLowerCase())) : null;',
+      '  const shownRows = showMatch && showValues',
+      '    ? '+rowsOut+'.filter((row) => showValues.has(String((row as Record<string, unknown>)[showMatch[1]!] ?? \'\').trim().toLowerCase()))',
+      '    : '+rowsOut+';');
+     rowsOut='shownRows';
+    }
+    returns.push('    rows: '+rowsOut+',');
+    if(columnLines.length&&(listed.length||extras.length))
+     returns.push('    columns: [\n'+columnLines.join('\n')+'\n    ] as const,');
     title='the rows this table shows';
    }else if(base==='line_items'){
-    returns.push('    lines: '+rowsExpr(filterExpr)+',');
-    const columns=columnsOf(saved.tableColumns);
-    if(columns)returns.push(columns);
+    // A line shows its words (the text source) and the figures beside them (column 2).
+    const words=cellOf(input,component,object,'textSource','');
+    const figure=cellOf(input,component,object,'column2Source','');
+    const shown=[['__text',words],['__figure',figure]].filter(([,expr])=>expr!=='undefined');
+    if(shown.length){
+     returns.push('    lines: '+rowsExpr(filterExpr)+'.map((row) => ({ ...row, '
+      +shown.map(([name,expr])=>name+': String('+expr+')').join(', ')+' })),');
+     returns.push('    columns: [\n'+shown.map(([name])=>'      { key: '+q(name)+', label: \'\''
+      +(name==='__figure'?', align: \'right\'':'')+' },').join('\n')+'\n    ] as const,');
+    }else{
+     returns.push('    lines: '+rowsExpr(filterExpr)+',');
+     const columns=columnsOf(saved.tableColumns);
+     if(columns)returns.push(columns);
+    }
     title='the lines this list draws';
    }else if(base==='card_grid'){
     const name2=cellOf(input,component,object,'textSource','Name');
     returns.push('    items: '+rowsExpr(filterExpr)+'.map((row) => ({','      id: '+rowId+',',
      '      title: '+str(name2,'undefined')+',',
      '      description: '+textValue(cellOf(input,component,object,'cardDescription','Description'))+',',
-     '      badge: '+textValue(cellOf(input,component,object,'badgeText','Badge'))+',','    })),');
+     '      badge: '+textValue(cellOf(input,component,object,'badgeText','Badge'))+',',
+     ...(looksLikeFormula(saved.imageSource)?['      image: '+textValue(cellOf(input,component,object,'imageSource',''))+',']:[]),
+     ...(looksLikeFormula(saved.cardValue)?['      footer: '+textValue(cellOf(input,component,object,'cardValue',''))+',']:[]),
+     '    })),');
     title='the cards this grid draws';
    }else if(base==='chart'){
     const label2=cellOf(input,component,object,'textSource','Name');
@@ -308,11 +409,46 @@ export function emitHooks(input:HooksInput):HookEmission{
      '      value: Number('+(value==='undefined'?'0':value)+'),','    })),');
     title='the points this chart draws';
    }else if(base==='ticket_board'){
-    const title2=cellOf(input,component,object,'ticketTitle','Name');
-    returns.push('    tickets: '+rowsExpr(filterExpr)+'.map((row) => ({','      id: '+rowId+',',
-     '      title: '+str(title2,rowId)+',',
-     '      subtitle: '+textValue(cellOf(input,component,object,'textSource','Description'))+',',
-     '      status: '+textValue(cellOf(input,component,object,'column3Source','Status'))+',','    })),');
+    // The rows are grouped into tickets by the saved field; a ticket is its rows' lines.
+    const groupField=typeof saved.ticketGroupField==='string'&&saved.ticketGroupField.trim()
+     &&saved.ticketGroupField.trim() in fields?saved.ticketGroupField.trim():'Id';
+    const part=(keyNames:string|string[],asRow='first')=>{
+     const text=cellOf(input,component,object,keyNames,'');
+     return text==='undefined'?"''":'String('+text.replace(/\brow\b/g,asRow)+')';
+    };
+    const lineShown=looksLikeFormula(saved.ticketLineVisible)
+     ?(currentKeys.add('ticketLineVisible'),compile(String(saved.ticketLineVisible),object)):'';
+    const lineText=part(['textSource']),lineQty=part('column2Source'),lineNote=part('rowSupportingSource');
+    const lineState=part('column3Source'),lineTag=part('column4Source');
+    const section=part('ticketSection');
+    const time=looksLikeFormula(saved.ticketTime)
+     ?(currentKeys.add('ticketTime'),compile(String(saved.ticketTime),object).replace(/\brow\b/g,'first')):'';
+    const selected=looksLikeFormula(saved.ticketSelected)
+     ?(currentKeys.add('ticketSelected'),compile(String(saved.ticketSelected),object).replace(/\brow\b/g,'rows[0]!')):'';
+    pre.push('  const groups = new Map<string, typeof '+rowsExpr(filterExpr)+'>();',
+     '  for (const row of '+rowsExpr(filterExpr)+') {',
+     '    const key = String(row.'+groupField+" ?? '');",
+     '    groups.set(key, [...(groups.get(key) ?? []), row]);',
+     '  }');
+    pre.push('  const ticketRows = [...groups.entries()];');
+    const boardTitle=part(['ticketTitle','textSource']);
+    returns.push('    tickets: ticketRows.map(([id, rows]) => {',
+     '      const first = rows[0]!;',
+     '      return {',
+     '        id,',
+     '        title: '+boardTitle+',',
+     '        subtitle: '+part('cardDescription')+',',
+     '        badge: '+part('badgeText')+',',
+     ...(time?['        ageMinutes: minutesSince('+time+'),']:[]),
+     '        lines: rows'+(lineShown?'.filter((row) => '+lineShown+')':'')+'.map((row) => [',
+     '          '+lineQty.replace(/\bfirst\b/g,'row')+', '+lineText.replace(/\bfirst\b/g,'row')+', '
+      +lineNote.replace(/\bfirst\b/g,'row')+', '+lineTag.replace(/\bfirst\b/g,'row')+',',
+     '        ].filter(Boolean).join(\' \')),',
+     '        section: '+section.replace(/\bfirst\b/g,'first')+',',
+     '        status: '+lineState.replace(/\bfirst\b/g,'first')+',',
+     '      };','    }),');
+    if(selected)returns.push('    selectedId: ticketRows.find(([, rows]) => '+selected+')?.[0] ?? \'\',');
+    if(time)currentHelpers.add('minutesSince');
     title='the tickets this board draws';
    }else if(base==='tabs'){
     const label2=cellOf(input,component,object,'textSource','Name');
@@ -327,8 +463,11 @@ export function emitHooks(input:HooksInput):HookEmission{
     title='the people this grid draws';
    }else if(base==='id_card'){
     const name2=cellOf(input,component,object,'textSource','Name');
-    returns.push('    fields: '+rowsExpr(filterExpr)+'.map((row) => ({',
-     '      label: \'Name\',','      value: '+str(name2,rowId)+',','    })),');
+    const fieldLines=[1,2,3,4,5,6,7,8,9,10].filter(at=>looksLikeFormula(saved_(component,'field'+String(at)+'Source')))
+     .map(at=>'      { label: '+q(String(saved_(component,'field'+String(at)+'Label')??''))+', value: '
+      +textValue(cellOf(input,component,object,'field'+String(at)+'Source',''))+' },');
+    returns.push('    fields: '+rowsExpr(filterExpr)+'.flatMap((row) => ['+(fieldLines.length?'\n'+fieldLines.join('\n')+'\n    ':'')
+     +']),');
     title='the fields this card shows';
    }else{
     const name2=cellOf(input,component,object,'textSource','Name');
@@ -340,6 +479,7 @@ export function emitHooks(input:HooksInput):HookEmission{
     card_grid:'items',chart:'data',ticket_board:'tickets',tabs:'items',profile_grid:'people',
     id_card:'fields',spacemap:'spaces'};
    keys.push(keyOf[base]??'rows');
+   if(base==='ticket_board'&&returns.some(line=>line.includes('selectedId:')))keys.push('selectedId');
    // A table's columns are the second prop its hook returns.
    if(returns.some(line=>line.includes('columns:')))keys.push('columns');
    readsRows=true;
@@ -375,14 +515,21 @@ export function emitHooks(input:HooksInput):HookEmission{
     ?['  // The rows this component shows, once its own filter has chosen them.',
      '  const rows = all.filter((row) => '+filterExpr+');']:[]),
    ...rowLines,
+   ...pre,
    '',
    '  return {',
    ...returns,
+   ...(readsRows&&typeName&&!textLike&&!valueLike
+    ?['    /** The record behind a tapped card, line or row. */',
+     base==='ticket_board'
+      ?'    find: (id: string) => groups.get(id)?.[0],'
+      :'    find: (id: string) => '+rowsExpr(filterExpr)+'.find((row) => String(row.Id ?? \'\') === id),']:[]),
    '  };',
    '}',''
   ].join('\n');
   const props:Record<string,string>={};
   for(const key of keys)props[key]=unique+'.'+key;
+  consumed.set(id,new Set(currentKeys));
   files.push({path:'hooks/'+hook+'.ts',content});
   for(const reference of currentRefs)refs.add(reference);
   for(const helper of currentHelpers)helpers.add(helper);
@@ -392,7 +539,7 @@ export function emitHooks(input:HooksInput):HookEmission{
   Object.assign(binding.props,props);
   bindings.set(id,binding);
  }
- return {files,calls,bindings,issues,refs,helpers};
+ return {files,calls,bindings,issues,refs,helpers,consumed};
 }
 
 /** A required string of the item shape: the row's value, or nothing. */

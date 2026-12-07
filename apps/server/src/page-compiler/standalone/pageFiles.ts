@@ -15,6 +15,7 @@ import type {PageComponentLike} from '../source/generatePageSource.js';
 import {componentNames} from './naming.js';
 import {pascalOf,uniqueName} from './emit/areas.js';
 import type {HookCall} from './emit/hooks.js';
+import {DATA_FUNCTIONS} from './emit/actions.js';
 import type {ComponentBindings,LayoutNode,StandaloneWiring} from './contract.js';
 
 const q=(value:unknown)=>JSON.stringify(value);
@@ -183,9 +184,12 @@ export function renderWiredPage(input:{
     // A component A cannot render yet is left out, never written as broken JSX.
     const tagName=/^\s*<([A-Za-z][A-Za-z0-9_]*)/.exec(jsx)?.[1]??'';
     if(!jsx.trim()||!tagName)return [];
+    // A component with a visibility or filter formula is drawn only while it holds.
+    const condition=bindings.props.visible;
     // ONE file per type: every Button on the page imports the same components/Button.tsx.
     imported.set(tagName,componentsPath+'/'+tagName);
     piece.ids.push(id);
+    if(condition)return pad('{('+condition+') && (\n'+jsx.split('\n').map(line=>'  '+line).join('\n')+'\n)}',indent);
     return pad(jsx,indent);
    }
    if(node.kind==='panels'){
@@ -264,7 +268,9 @@ export function renderWiredPage(input:{
   const here=(path:string):string=>piece.dir?down(path):path;
   const dataHere=piece.dir?down(dataFile):dataFile;
   const libHere=piece.dir?down(dataFile.replace(/data$/,'lib/formulas')):dataFile.replace(/data$/,'lib/formulas');
-  const dataNames=[...(reads.length?['useRows']:[]),...(usesSession||(piece.kind==='page'&&false)?['useSession']:[])];
+  // The app's own data functions a formula calls (is a connection made, who is signed in).
+  const dataCalls=DATA_FUNCTIONS.filter(name=>new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(text));
+  const dataNames=[...(reads.length?['useRows']:[]),...(usesSession?['useSession']:[]),...dataCalls];
   const childImports=piece.children.map(child=>{
    const sub=child.dir!==piece.dir&&child.dir.startsWith(piece.dir)?child.dir.slice(piece.dir.length).replace(/^\//,'')+'/':'';
    return importedModule(child.name,'./'+sub+child.name);
@@ -288,7 +294,7 @@ export function renderWiredPage(input:{
    './'+piece.area.actionsHook));
   for(const hook of myHooks)imports.push(importedModule('{ '+hook.hook+' }','./'+hook.hook));
   if(helperImports.length)imports.push('import { '+helperImports.join(', ')+' } from '+q(libHere)+';');
-  if(dataNames.length||usesSession)imports.push('import { '+[...new Set([...(reads.length?['useRows']:[]),...(usesSession?['useSession']:[])])].join(', ')
+  if(dataNames.length)imports.push('import { '+[...new Set(dataNames)].join(', ')
    +' } from '+q(dataHere)+';');
   if(reads.length)imports.push('import type { '+[...new Set(reads.map(read=>read.type))].join(', ')+' } from '+q(dataHere)+';');
   for(const item of tags)imports.push(importedModule(item,piece.dir?down(imported.get(item)!):imported.get(item)!));

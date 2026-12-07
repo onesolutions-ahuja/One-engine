@@ -441,6 +441,13 @@ export function compositeProps(type: string, properties: Record<string, unknown>
     })).filter(button => button.label || button.icon);
     if (buttons.length > 0) out.push(['rowButtons', JSON.stringify(buttons)]);
   }
+  if (base === 'ticket_board') {
+    const actions = Array.from({length: 2}, (_, index) => ({
+      key: 'customButton' + (index + 1),
+      label: text('customButton' + (index + 1) + 'Label'),
+    })).filter(action => action.label !== '');
+    if (actions.length > 0) out.push(['actions', JSON.stringify(actions)]);
+  }
   if (base === 'id_card') {
     const labels = Array.from({length: 10}, (_, index) => text('field' + (index + 1) + 'Label'))
       .filter(label => label !== '');

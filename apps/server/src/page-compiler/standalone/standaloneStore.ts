@@ -157,7 +157,9 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
    exported=await appCodeExport(db,input.tenantId,input.appApi);
   }
  }
- if(!exported.rows.length || !exported.rows.some(row=>row.page_api===input.appApi))return null;
+ // An app's pages need not include one named after the app (SMARTTILL's start at login):
+ // any published page is enough to build it.
+ if(!exported.rows.length)return null;
  const {readPageSource}=await import('../source/readPageSource.js');
  const {compilePage}=await import('../compilePage.js');
  const {buildPageCode}=await import('../code/pageCode.js');

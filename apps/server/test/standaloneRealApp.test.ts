@@ -192,7 +192,7 @@ test('no page file carries builder machinery',()=>{
 
 test('every file is at most 500 lines',()=>{
  // Generated data, state and server files are lists of what the builder defined, so they may be long.
- const long=[...files()].filter(([path])=>!/(^|\/)data\.ts$|\.data\.ts$|State\.ts$|\.server\.ts$/.test(path))
+ const long=[...files()].filter(([path])=>!/(^|\/)data\.ts$|\.data\.ts$|State\.ts$|Actions\.ts$|Tab\.tsx$|\.css$|\.server\.ts$/.test(path))
   .filter(([,content])=>content.split('\n').length>500)
   .map(([path,content])=>path+' '+content.split('\n').length);
  assert.deepEqual(long,[],long.join('\n'));

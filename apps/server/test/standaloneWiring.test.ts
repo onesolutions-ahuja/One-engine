@@ -43,8 +43,8 @@ test('components are written once and imported by the page that uses them', () =
  assert.equal(app.files.filter(file=>file.path==='components/Button.tsx').length,1);
  assert.equal(app.files.filter(file=>file.path==='components/Table.tsx').length,1);
  const page=fileOf(app.files,'pages/billing/BillingPage.tsx');
- assert.match(page,/import Button from "\.\.\/\.\.\/components\/Button";/);
- assert.match(page,/import Table from "\.\.\/\.\.\/components\/Table";/);
+ assert.match(page,/import Button from ['"]\.\.\/\.\.\/components\/Button['"];/);
+ assert.match(page,/import Table from ['"]\.\.\/\.\.\/components\/Table['"];/);
  assert.match(page,/<Button className="pay-button" label="Pay" onClick=\{\(\) => void actions\.payButtonClick\(\)\} \/>/);
 });
 
@@ -68,14 +68,14 @@ test('the page logic is its own file, and the page is the shell around the layou
 test('the page data actions become its page.server.ts', () => {
  const app=appWith();
  const server=fileOf(app.files,'pages/billing/billing.server.ts');
- assert.match(server,/"payButton\.click"/);
+ assert.match(server,/['"]payButton\.click['"]/);
  assert.doesNotMatch(server,/^\s*import (?!type )/m);
 });
 
 test('the app gets its theme, its shared server runtime and its models, once', () => {
  const app=appWith();
  assert.match(fileOf(app.files,'theme.css'),/:root \{/);
- assert.match(fileOf(app.files,'main.tsx'),/import "\.\/theme\.css";/);
+ assert.match(fileOf(app.files,'main.tsx'),/import ['"]\.\/theme\.css['"];/);
  assert.ok(fileOf(app.files,'server/runtime.ts').length>0);
  assert.match(fileOf(app.files,'models.ts'),/export type Cart = \{/);
  assert.equal(app.files.filter(file=>file.path==='theme.css').length,1);

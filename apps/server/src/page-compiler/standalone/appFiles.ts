@@ -4,6 +4,9 @@
  * the server (plain fetch functions), and the pages sit in pages/<page>/.
  */
 import {execFileSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {pruneUnusedFiles} from './pruneUnused.js';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -1564,17 +1567,29 @@ export function cleanGeneratedFile(path:string,content:string):string{
  * being split is formatted here; a Prettier that cannot be run leaves the text as it was.
  */
 const PRETTIER=join(dirname(fileURLToPath(import.meta.url)),'..','..','..','..','..','node_modules','prettier','bin','prettier.cjs');
-const PARSER:Record<string,string>={'.ts':'typescript','.tsx':'typescript','.css':'css','.json':'json','.html':'html'};
-function formatted(content:string,path:string):string{
- const parser=PARSER[path.slice(path.lastIndexOf('.'))];
- if(!parser)return content;
+const FORMATTED=new Set(['.ts','.tsx','.css','.json','.html']);
+/** Every file of the app through the app's own Prettier settings, in one Prettier run. */
+function formatted(files:AppFile[]):AppFile[]{
+ const dir=mkdtempSync(join(tmpdir(),'app-format-'));
  try{
-  return execFileSync(process.execPath,[PRETTIER,'--no-config','--single-quote','--print-width','100',
-   '--parser',parser,'--stdin-filepath',path],{input:content,encoding:'utf8',timeout:20000,stdio:['pipe','pipe','ignore']});
- }catch{return content;}
+  const config=files.find(file=>file.path==='.prettierrc.json');
+  writeFileSync(join(dir,'.prettierrc.json'),config?config.content:'{}','utf8');
+  const wanted=files.filter(file=>FORMATTED.has(file.path.slice(file.path.lastIndexOf('.')))
+   &&file.path!=='package.json');
+  for(const file of wanted){
+   const target=join(dir,file.path);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,file.content,'utf8');
+  }
+  execFileSync(process.execPath,[PRETTIER,'--write','--log-level','silent','--no-error-on-unmatched-pattern',dir],
+   {timeout:240000,stdio:'ignore'});
+  const done=new Map(wanted.map(file=>[file.path,readFileSync(join(dir,file.path),'utf8')]));
+  return files.map(file=>({path:file.path,content:done.get(file.path)??file.content}));
+ }catch{return files;}
+ finally{rmSync(dir,{recursive:true,force:true});}
 }
 
 /** Every file of the app, cleaned (see cleanGeneratedFile). */
 export function cleanGeneratedFiles(files:readonly AppFile[]):AppFile[]{
- return files.map(file=>({path:file.path,content:cleanGeneratedFile(file.path,file.content)}));
+ return formatted(pruneUnusedFiles(files.map(file=>({path:file.path,content:cleanGeneratedFile(file.path,file.content)}))));
 }

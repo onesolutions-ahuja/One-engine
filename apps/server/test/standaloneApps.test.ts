@@ -106,12 +106,12 @@ async function builderOps(object:string,source:string):Promise<Op[]>{
 
 /** The operations the converted server action performs (read from its own file). */
 function convertedOps(server:string,event:string):Op[]{
- const at=server.indexOf('"'+event+'":');
+ const at=Math.max(server.indexOf('"'+event+'":'),server.indexOf("'"+event+"':"));
  assert.ok(at>=0,'the converted app has an action for '+event);
  const end=server.indexOf('\n  },',at);
  const section=server.slice(at,end<0?undefined:end);
  const ops:Op[]=[];
- for(const match of section.matchAll(/db\.(create|update|delete)\("([^"]+)"(?:,\s*([^;]+))?/g)){
+ for(const match of section.matchAll(/db\.(create|update|delete)\(\s*["']([^"']+)["'](?:,\s*([^;]+))?/g)){
   const op=match[1]!;
   const rest=(match[3]??'').trim();
   // The payload is the last object argument: `{Status: "Paid"}` (an id may come first).
@@ -211,7 +211,7 @@ test('every fixture action touches what the builder\'s action touches',async () 
   const server=converted.files.filter(file=>file.path.endsWith('.server.ts'))
    .map(file=>file.content).join('\n');
   const events=converted.files.filter(file=>/Actions\.ts$/.test(file.path))
-   .flatMap(file=>[...file.content.matchAll(/runAction\([\s\S]*?"[^"]+",\s*"([^"]+)",\s*"[^"]+",/g)])
+   .flatMap(file=>[...file.content.matchAll(/runAction\([\s\S]*?['"][^'"]+['"],\s*['"]([^'"]+)['"],\s*['"][^'"]+['"],/g)])
    .map(match=>match[1]!);
   let index=0;
   for(const check of app.checks.actions){

@@ -86,7 +86,7 @@ test('every component library the builder offers is drawn by the converted app',
   assert.ok(page,'there is a page for '+library);
   // The page imports the component of that type, and its file is written once with the app.
   const pageFiles=app.files.filter(file=>/^pages\/billing\/.*\.tsx$/.test(file.path));
-  const used=pageFiles.flatMap(file=>[...file.content.matchAll(/import (\w+) from "(?:\.\.\/)+components\/\w+";/g)].map(match=>match[1]!));
+  const used=pageFiles.flatMap(file=>[...file.content.matchAll(/import (\w+) from ['"](?:\.\.\/)+components\/\w+['"];/g)].map(match=>match[1]!));
   assert.ok(used.length>0,library+' is not imported from components/: '+pageFiles.map(file=>file.content).join('\n'));
   for(const name of used)
    assert.ok(app.files.some(file=>file.path==='components/'+name+'.tsx'),

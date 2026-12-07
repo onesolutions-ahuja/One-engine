@@ -84,8 +84,10 @@ test('the page has a server module with one action: plain TypeScript, no imports
  const server=fileOf(app.files,'pages/shop/page.server.ts');
  assert.equal((server.match(/async \(db: ServerDb/g)??[]).length,1);
  assert.match(server,/"payButton\.click": async \(db: ServerDb, input: ServerActionInput\)/);
- // No import, no Une package, no `$` runtime: only db and input are given to it.
- assert.doesNotMatch(server,/^\s*import /m);
+ // One type-only import of the server types, no Une package, no `$` runtime:
+ // only db and input are given to it.
+ assert.deepEqual([...server.matchAll(/^\s*import .*$/gm)].map(match=>match[0].trim()),
+  ['import type { Effect, PageState, Row, ServerAction, ServerActionInput, ServerDb, Where } from "../../server/runtime";']);
  assert.doesNotMatch(server,/\bwindow\./);
  assert.doesNotMatch(server,/@une\//);
  // The records it touches are read by the server, never loaded with the page.

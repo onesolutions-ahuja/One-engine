@@ -294,7 +294,7 @@ export async function serverModuleJs(source:string):Promise<string>{
   +' pageApi: typeof pageApi === "undefined" ? "" : pageApi};\n})();\n';
 }
 
-/** The page.server.ts file of one page: plain TypeScript, no imports. Null when it has none. */
+/** The page.server.ts file of one page: plain TypeScript, its types from server/runtime.ts. */
 export function pageServerSource(input:{pageApi:string;
  entries:ReadonlyArray<ServerActionEntry>}):string|null{
  const seen=new Set<string>();
@@ -306,7 +306,8 @@ export function pageServerSource(input:{pageApi:string;
  if(!entries.length)return null;
  const helpers=new Set<string>();
  for(const entry of entries)for(const name of entry.helpers??[])helpers.add(name);
- return [TYPES,'',
+ return ['/** The server types are declared once, in server/runtime.ts. */',
+  'import type { Effect, PageState, Row, ServerAction, ServerActionInput, ServerDb, Where } from "../../server/runtime";','',
   scopeSource(helpers),'',
   '/** This page, as the server knows it. */',
   'export const pageApi = '+JSON.stringify(input.pageApi)+';','',

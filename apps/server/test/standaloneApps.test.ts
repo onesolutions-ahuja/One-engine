@@ -210,8 +210,8 @@ test('every fixture action touches what the builder\'s action touches',async () 
    objects:app.objects,pages:app.pages as never});
   const server=converted.files.filter(file=>file.path.endsWith('page.server.ts'))
    .map(file=>file.content).join('\n');
-  const events=converted.files.filter(file=>file.path.endsWith('page.logic.ts'))
-   .flatMap(file=>[...file.content.matchAll(/runAction\(ctx, "[^"]+", "([^"]+)"/g)])
+  const events=converted.files.filter(file=>file.path.endsWith('.actions.ts'))
+   .flatMap(file=>[...file.content.matchAll(/runAction\([\s\S]*?"[^"]+",\s*"([^"]+)",\s*"[^"]+",/g)])
    .map(match=>match[1]!);
   let index=0;
   for(const check of app.checks.actions){

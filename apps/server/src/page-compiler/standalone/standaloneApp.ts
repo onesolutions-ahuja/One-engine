@@ -192,16 +192,35 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   }
   // The helpers of every page are the app's lib/formulas.ts, written once.
   for(const name of logic.helpers??[])helperNames.add(name);
-  // A page whose JSX still calls one of the logic module's own values (a formula drawn per
-  // record) keeps it until that value moves to the hook that draws the row.
-  const needsLogic=[...logic.bindings.values()].some(binding=>
-   Object.values(binding.props).some(expr=>/ctx\.|_label|_textSource|_cardValues|_badge/
-    .test(String(expr))));
-  const keepLogic=!actions||needsLogic;
+  // A value the page draws once (a total over the page's own rows, a label over its record)
+  // reads the page's rows, not a context: the page keeps them in a typed read of its own.
+  const readObjects=new Set<string>(logic.reads??[]);
+  const readLocal=(object:string):string=>{
+   const clean=String(object).replace(/[^A-Za-z0-9]+(.)?/g,
+    (_match,next:string|undefined)=>next?next.toUpperCase():'');
+   const given=/^[A-Za-z_]/.test(clean)?clean:'rows';
+   return given.charAt(0).toLowerCase()+given.slice(1);
+  };
+  let pageUsesSession=false;
+  for(const binding of logic.bindings.values())
+   for(const [name,expr] of Object.entries(binding.props)){
+    let text=String(expr);
+    text=text.replace(/\(?(?:ctx\.)?rows\["([^"]+)"\](?:\s*\?\?\s*\[\])?\)?/g,
+     (_match:string,object:string)=>{readObjects.add(object);return readLocal(object);});
+    if(/ctx\.|\brows\[/.test(text)){
+     if(/ctx\.(sessionId|user|company|tenantId|permissions)/.test(text))pageUsesSession=true;
+     text=text.replace(/ctx\.(sessionId|user|company|tenantId|permissions)/g,'session.$1');
+    }
+    binding.props[name]=text;
+   }
+  const pageReads=[...readObjects].map(object=>({local:readLocal(object),type:'Row',
+   object}));
+  // Every value, row read and handler the page draws now lives in its own files.
+  const keepLogic=false;
   const wired:Array<{path:string;content:string}>=[]; 
   wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
    components,wiring,bindings:logic.bindings,logic:keepLogic?logic.logic:'',hooks:hooks.calls,
-   helpers:logic.helpers??[],state:stateHook,...(actions?{actions:{hook:'use'+pascalName(baseName)+'Actions',
+   helpers:logic.helpers??[],reads:pageReads,usesSession:pageUsesSession,state:stateHook,...(actions?{actions:{hook:'use'+pascalName(baseName)+'Actions',
     path:'./'+baseName+'.actions'}}:{}),dataPath})});
   if(state.file)wired.push(state.file);
   if(actions)wired.push({path:actions.path,content:actions.content});

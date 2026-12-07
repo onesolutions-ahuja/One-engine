@@ -94,6 +94,10 @@ export function renderWiredPage(input:{
  actions?:{hook:string;path:string};
  /** The formula helpers this page's JSX calls: imported from the app's lib/formulas.ts. */
  helpers?:string[];
+ /** The Objects the page reads itself, for a value it draws once: typed rows. */
+ reads?:Array<{local:string;type:string;object:string}>;
+ /** Whether the page reads who is signed in (a total filtered by this session). */
+ usesSession?:boolean;
  dataPath?:string;
 }):string{
  const componentsPath=(input.dataPath??'../../data').replace(/data$/,'components');
@@ -184,6 +188,11 @@ export function renderWiredPage(input:{
   ...(input.actions?[importedModule('{ '+input.actions.hook+' }',input.actions.path)]:[]),
   ...(helperImports.length?['import { '+helperImports.join(', ')+' } from '
    +q((input.dataPath??'../../data').replace(/data$/,'lib/formulas'))+';']:[]),
+  ...((input.reads??[]).length?[
+   'import { '+(input.usesSession?'useRows, useSession':'useRows')+' } from '
+    +q(input.dataPath??'../../data')+';',
+   'import type { '+[...new Set((input.reads??[]).map(read=>read.type))].join(', ')
+    +' } from '+q(input.dataPath??'../../data')+';']:[]),
   ...[...imported.entries()].map(([component,path])=>importedModule(component,path)),
   importedFile('./page.css'),
   '',
@@ -192,6 +201,9 @@ export function renderWiredPage(input:{
    :(destructure.length?['  const { '+destructure.join(', ')+' } = '+state.hook+'();']
     :['  const page = usePageState();'])),
   ...(input.actions?['  const actions = '+input.actions.hook+'(state);']:[]),
+  ...(input.usesSession?['  const session = useSession();']:[]),
+  ...(input.reads??[]).map(read=>'  const '+read.local+' = useRows<'+read.type+'>('
+   +q(read.object)+');'),
   ...(input.logic?[
    '  const rows = usePageRows(loadedObjects);',
    '  const navigate = useNavigate();',

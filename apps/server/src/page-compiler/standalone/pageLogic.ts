@@ -339,6 +339,15 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
   totals.push(source);
   return totals.length<=25?totals.length-1:undefined;
  };
+ /** The local a page keeps one Object's rows in: `cartLine`, `cart`. */
+ const rowLocal=(object:string):string=>{
+  const clean=String(object).replace(/[^A-Za-z0-9]+(.)?/g,
+   (_match,next:string|undefined)=>next?next.toUpperCase():'');
+  const given=/^[A-Za-z_]/.test(clean)?clean:'rows';
+  return given.charAt(0).toLowerCase()+given.slice(1);
+ };
+ /** The Objects a page reads itself, for a value it draws once (not inside a list). */
+ const pageReads=new Set<string>();
  const addObject=(object:unknown)=>{
   if(typeof object==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(object))objects.add(object);
  };
@@ -359,11 +368,10 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
     for(const helper of compiled.helpers)helpers.add(helper);
     addObject(object);
     if(compiled.usesRow){
-     // Drawn once per record (a table cell, a card's field): it reads the row it is given.
-     const functionName=uniqueName(className+'_'+property,reserved);
-     rowFormulas.push({name:functionName,expr});
-     // On the page itself (not inside a list) the row is the page's own record.
-     bindingOf(component).props[property]=functionName+'(ctx.row ?? {}, ctx)';
+     // Drawn once, on the page itself: the record it reads is the page's own row of the Object.
+     const local=rowLocal(object);
+     pageReads.add(object);
+     bindingOf(component).props[property]='('+expr.replace(/\brow\b/g,local+'[0]')+')';
     }else{
      bindingOf(component).props[property]=expr;
     }
@@ -554,19 +562,9 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
    +'  return actionWrites(async () => {\n'
    +handler.lines.map(line=>'    '+line).join('\n')+'\n  });\n}';
  }).join('\n');
- const rowText=rowFormulas.map(item=>'\n/** A value drawn once per record (the row it is given). */\n'
-  +'export function '+item.name+'('+(/\brow\b/.test(item.expr)?'row: Row':'_row: Row')
-  +(/\bctx\b/.test(item.expr)?', ctx: Ctx':'')+'): ReactNode {\n'
-  +'  return ('+item.expr+') as unknown as ReactNode;\n}').join('\n');
- const cardText=cards.map(item=>'\n/** The Card Grid\'s cards: one per column, for the row it is given. */\n'
-  +'export function '+item.name+'('+(item.items.some(card=>/\brow\b/.test(card.expr))
-   ?'row: Row':'_row: Row')
-  +(item.items.some(card=>/\bctx\b/.test(card.expr))?', ctx: Ctx':'')
-  +'): Array<{ label: string; value: ReactNode }> {\n  return [\n'
-  +item.items.map(card=>'    { label: '+q(card.label)+', value: ('+card.expr
-   +') as unknown as ReactNode },').join('\n')
-  +'\n  ];\n}').join('\n');
- const renders=rowFormulas.length>0||cards.length>0;
+ const rowText='';
+ const cardText='';
+const renders=false;
 
  const moduleText=[
   '/**',
@@ -748,7 +746,7 @@ export function usePageRows(sources: ReadSource[], totals: TotalSource[] = loade
    helpers:handler.serverHelpers??new Set<string>(),data:true})));
 
  const state=emitState({...input,refs:[...pageValueRefs]});
- return {logic,bindings,serverActions,issues,helpers:[...helpers].sort(),
+ return {logic,bindings,serverActions,issues,helpers:[...helpers].sort(),reads:[...pageReads],
   handlers:handlers.map(handler=>({name:handler.name,key:handler.key,event:handler.event,
    object:handler.rowObject,server:handler.server,
    ...(handler.server?{}:{lines:handler.lines.map(step=>step)})})),

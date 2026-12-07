@@ -95,6 +95,8 @@ export type PageLogicOutput = {
    lines?: string[]}>;
   /** The formula helpers this page imports from the app's lib/formulas.ts. */
   helpers?: string[];
+  /** The Objects the page itself reads, for a value it draws once. */
+  reads?: string[];
   /** Anything the half could not write: reported, never dropped silently. */
   issues?: string[];
 };

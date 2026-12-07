@@ -488,8 +488,8 @@ export function emitHooks(input:HooksInput):HookEmission{
    .map(other=>input.models.get(other)?.typeName)
    .filter((other):other is string=>Boolean(other)&&other!==typeName)];
   // The row a label draws is the first of its Object's rows: the page's record, read once.
-  const rowLines=(textLike||valueLike)&&currentUsesRow?['  const row = all[0];']:[];
   const readsAll=typeName!==''&&(readsRows||currentUsesRow);
+  const rowLines=(textLike||valueLike)&&currentUsesRow&&readsAll?['  const row = all[0];']:[];
   const content=[
    '/**',
    ' * '+name+': '+title+', from the '+(object||'app')+' records of the page.',

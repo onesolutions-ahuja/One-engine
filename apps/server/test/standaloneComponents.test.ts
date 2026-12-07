@@ -241,6 +241,9 @@ test('every component template compiles with strict TypeScript', () => {
     const types = new Set(TYPES);
     for (const file of componentTemplates(types)) writeFileSync(path.join(dir, file.path), file.content);
     writeFileSync(path.join(dir, 'css.d.ts'), "declare module '*.css';\n");
+    // The pictures read the app's data module, one folder up.
+    writeFileSync(path.join(dir, 'data.ts'),
+      'export function useAssetUrl(source: unknown, width?: number): string { return String(source ?? width ?? \'\'); }\n');
     const folder = 'components';
     const imports = COMPONENTS.map(definition =>
       "import " + definition.name + " from './" + folder + "/" + definition.name + "';");

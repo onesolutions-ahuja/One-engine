@@ -14,6 +14,7 @@ import type { Row } from '../lib/store';
 import { printBill } from '../print/kitchenTicket';
 import { AmountPrompt, Modal, Money, useAction, useNav } from '../ui/kit';
 import { TopBar } from '../ui/TopBar';
+import { productImage } from '../domain/catalogue';
 import { useTill } from '../ui/hooks';
 import './TablesScreen.css';
 
@@ -142,6 +143,7 @@ export default function TablesScreen() {
                 <div className="product-grid">
                   {products.map(product => (
                     <button key={product.Id} className="product-card" onClick={() => tapProduct(product)}>
+                      {productImage(product) ? <img src={productImage(product)} alt="" loading="lazy" /> : <span className="product-initial">{String(product.Name ?? '?').slice(0, 2)}</span>}
                       <strong>{String(product.Name)}</strong><span className="price"><Money value={product.Price} /></span>
                     </button>
                   ))}

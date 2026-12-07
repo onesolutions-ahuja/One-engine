@@ -164,3 +164,6 @@ export async function sellGiftCard(ctx: TillContext, product: Row, form: { amoun
   });
 }
 export const expired = (card: Row): boolean => !!card.ExpiryDate && String(card.ExpiryDate) < today();
+
+/** The picture of a product: Smart Till keeps it in ImageUrl (older records may use Image). */
+export const productImage = (product: Row): string => String(product.ImageUrl || product.Image || '');

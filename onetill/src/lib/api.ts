@@ -121,6 +121,16 @@ export async function signIn(staffId: string, pin: string): Promise<void> {
   if (answer.till_device) localStorage.setItem('une.till.device', answer.till_device);
 }
 
+/** Forgot PIN: a one-time code goes to the staff member's parent user (email or phone), through a Named Credential. */
+export async function sendPinResetCode(staffId: string, channel: 'EMAIL' | 'SMS'): Promise<string> {
+  const answer = await post<{ sentTo?: string }>('/me/staff-pin/forgot', { staffId, channel });
+  return String(answer.sentTo ?? '');
+}
+
+/** Forgot PIN: the code was right, save the new PIN. */
+export const resetPinWithCode = (staffId: string, code: string, pin: string) =>
+  post('/me/staff-pin/reset', { staffId, code, pin });
+
 /** A connector call (card reader, PayPal…): needs the internet. */
 export const callout = <T = Row>(operation: string, ...values: unknown[]) =>
   post<T>('/action-formulas/callout', { operation, values });

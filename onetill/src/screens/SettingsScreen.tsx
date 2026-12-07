@@ -8,6 +8,7 @@ import { tillOf } from '../domain/context';
 import { sync } from '../lib/app';
 import { Modal, useAction, useNotice } from '../ui/kit';
 import { useSyncStatus, useTill } from '../ui/hooks';
+import { TillSetup } from '../ui/TillSetup';
 import { TopBar } from '../ui/TopBar';
 
 const TABS = ['Shop', 'Till', 'Devices', 'Sending', 'Stock transfer'] as const;
@@ -17,7 +18,8 @@ export default function SettingsScreen() {
   const [tab, setTab] = useState<Tab>('Shop');
   return (
     <div className="screen">
-      <TopBar title="Settings" />
+      <TopBar title="Settings"><button className="btn" title="Opens the customer display in a new window (drag it to the second screen)"
+        onClick={() => window.open(location.pathname + location.search + '#display', 'onetill-display')}>Customer display</button></TopBar>
       <div className="page">
         <div className="tabs">{TABS.map(name => <button key={name} className={'tab' + (name === tab ? ' active' : '')} onClick={() => setTab(name)}>{name}</button>)}</div>
         {tab === 'Shop' && <CompanyForm fields={SHOP_FIELDS} />}
@@ -65,6 +67,7 @@ function Devices() {
   const [run, busy] = useAction();
   const [form, setForm] = useState({ name: '', type: '', connection: '', address: '' });
   const [storeForm, setStoreForm] = useState(false);
+  const [tillForm, setTillForm] = useState(false);
   const till = tillOf(ctx);
   const devices = ctx.store.list('NamedDevice');
   const locations = ctx.store.list('Location');
@@ -73,6 +76,7 @@ function Devices() {
     <>
       <section className="panel">
         <h3>This till: {String(till?.Name ?? 'not set up')}</h3>
+        <button className="btn small" onClick={() => setTillForm(true)}>{till ? 'Change which till this is' : 'Name this till'}</button>
         <label className="field">Customer display
           <select className="input" value={String(devices.find(d => d.DeviceId === till?.CustomerDisplayKey)?.Id ?? '')} disabled={busy}
             onChange={event => say(() => setCustomerDisplay(ctx, event.target.value))}>
@@ -107,6 +111,7 @@ function Devices() {
         <button className="btn primary" disabled={busy} onClick={() => say(async () => { const text = await addDevice(ctx, form); setForm({ name: '', type: '', connection: '', address: '' }); return text; })}>Add device</button>
       </section>
       {storeForm && <StoreEditor onClose={() => setStoreForm(false)} />}
+      {tillForm && <TillSetup onClose={() => setTillForm(false)} />}
     </>
   );
 }

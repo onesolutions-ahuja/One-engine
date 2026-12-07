@@ -219,6 +219,11 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
 CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES md_tenants(id), family_id uuid NOT NULL,
  staff_member_id uuid NOT NULL, staff_name text NOT NULL DEFAULT '', signed_in_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,family_id));`);
+  // OneTill Forgot PIN: one-time codes (hash only) for a staff member's new PIN.
+  await client.query(`CREATE TABLE IF NOT EXISTS md_staff_pin_resets(tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ staff_member_id uuid NOT NULL, code_salt text NOT NULL, code_hash text NOT NULL, expires_at timestamptz NOT NULL,
+ tries integer NOT NULL DEFAULT 0, sent_in_hour integer NOT NULL DEFAULT 1, hour_start timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,staff_member_id));`);
   // Offline tills resend a batch whose answer was lost: its id makes the second send a no-op.
   await client.query(`CREATE TABLE IF NOT EXISTS md_record_batches(tenant_id uuid NOT NULL REFERENCES md_tenants(id),
  batch_id text NOT NULL, ids jsonb NOT NULL, saved_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(tenant_id,batch_id));`);

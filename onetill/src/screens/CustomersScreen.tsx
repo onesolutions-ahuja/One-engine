@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { customerBalance, emptyCustomer, findCustomers, formOf, saveCustomer, type CustomerForm } from '../domain/customers';
 import { Modal, Money, useAction } from '../ui/kit';
-import { TopBar } from '../ui/TopBar';
+import { CatalogueSections, TopBar } from '../ui/TopBar';
 import { useTill } from '../ui/hooks';
 
 const TEXT_FIELDS: Array<[keyof CustomerForm, string]> = [
@@ -19,7 +19,7 @@ export default function CustomersScreen() {
 
   return (
     <div className="screen">
-      <TopBar title="Customers" />
+      <TopBar title="Customers"><CatalogueSections /></TopBar>
       <div className="page">
         <div className="search-row">
           <input className="input" value={text} onChange={event => setText(event.target.value)} placeholder="Search name, phone or email" />

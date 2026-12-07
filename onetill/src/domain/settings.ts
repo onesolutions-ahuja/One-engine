@@ -59,6 +59,31 @@ export async function addDevice(ctx: TillContext, device: { name: string; type: 
   return 'Device added';
 }
 
+/** The POS Terminals of the shop (Named Devices), by name. */
+export const tills = (ctx: TillContext): Row[] => ctx.store.list('NamedDevice', { DeviceType: 'POS Terminal' })
+  .filter(row => row.Active !== false).sort((a, b) => String(a.Name).localeCompare(String(b.Name)));
+
+/**
+ * "Which till is this?": this device becomes a POS Terminal Named Device, either a new one with the
+ * name typed, or an existing one (which then points at this device). The name shows on the till screen.
+ */
+export async function setUpTill(ctx: TillContext, choice: { existingId?: string; name?: string }): Promise<string> {
+  const key = ctx.session.state.deviceKey;
+  if (choice.existingId) {
+    const till = ctx.store.byId('NamedDevice', choice.existingId);
+    if (!till) throw new TillMessage('Pick a till');
+    await ctx.store.transaction('Set up till', tx => tx.update('NamedDevice', till.Id, { DeviceId: key, Active: true }));
+    return 'This device is now ' + String(till.Name);
+  }
+  const name = (choice.name ?? '').trim();
+  if (!name) throw new TillMessage('Enter a name for this till');
+  if (tills(ctx).some(row => String(row.Name).toLowerCase() === name.toLowerCase())) throw new TillMessage('A till with this name already exists. Pick it from the list');
+  await ctx.store.transaction('Set up till', tx => tx.create('NamedDevice', {
+    Name: name, DeviceType: 'POS Terminal', DeviceId: key, Connection: 'Built in', Active: true,
+  }));
+  return 'Till saved as ' + name;
+}
+
 function thisTill(ctx: TillContext): Row {
   const till = tillOf(ctx);
   if (!till) throw new TillMessage('Set this device up as a till first');

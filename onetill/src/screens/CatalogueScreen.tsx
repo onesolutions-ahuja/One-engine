@@ -6,7 +6,7 @@ import {
   setGiftCardBlocked, toggleProductActive, type CategoryForm, type ProductForm,
 } from '../domain/catalogue';
 import { Modal, Money, useAction, useNotice } from '../ui/kit';
-import { TopBar } from '../ui/TopBar';
+import { CatalogueSections, TopBar } from '../ui/TopBar';
 import { useTill } from '../ui/hooks';
 
 const TABS = ['Products', 'Categories', 'Options', 'Kitchen', 'Gift cards'] as const;
@@ -16,7 +16,7 @@ export default function CatalogueScreen() {
   const [tab, setTab] = useState<Tab>('Products');
   return (
     <div className="screen">
-      <TopBar title="Catalogue" />
+      <TopBar title="Catalogue"><CatalogueSections /></TopBar>
       <div className="tabs" style={{ padding: 'var(--gap)' }}>
         {TABS.map(name => <button key={name} className={tab === name ? 'tab active' : 'tab'} onClick={() => setTab(name)}>{name}</button>)}
       </div>
@@ -24,7 +24,7 @@ export default function CatalogueScreen() {
         {tab === 'Products' && <Products />}
         {tab === 'Categories' && <Categories />}
         {tab === 'Options' && <Options />}
-        {tab === 'Kitchen' && <Kitchen />}
+        {tab === 'Kitchen' && <KitchenSections />}
         {tab === 'Gift cards' && <GiftCards />}
       </div>
     </div>
@@ -171,7 +171,7 @@ function Options() {
   );
 }
 
-function Kitchen() {
+export function KitchenSections() {
   const ctx = useTill();
   const [run, busy] = useAction();
   const [name, setName] = useState('');

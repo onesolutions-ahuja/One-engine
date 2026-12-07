@@ -90,6 +90,8 @@ export function renderWiredPage(input:{
  hooks?:HookCall[];
  /** The page's values hook: what its components show, as typed state. */
  state?:{hook:string;path:string};
+ /** The page's actions hook: what each tap does. */
+ actions?:{hook:string;path:string};
  dataPath?:string;
 }):string{
  const componentsPath=(input.dataPath??'../../data').replace(/data$/,'components');
@@ -173,6 +175,7 @@ export function renderWiredPage(input:{
   importedModule('{ '+fromLogic.join(', ')+', type Ctx, type Go }','./page.logic'),
   ...(input.hooks??[]).map(hook=>importedModule('{ '+hook.hook+' }','./hooks/'+hook.hook)),
   ...(input.state?[importedModule('{ '+input.state.hook+' }',input.state.path)]:[]),
+  ...(input.actions?[importedModule('{ '+input.actions.hook+' }',input.actions.path)]:[]),
   ...[...imported.entries()].map(([component,path])=>importedModule(component,path)),
   importedFile('./page.css'),
   '',
@@ -180,6 +183,7 @@ export function renderWiredPage(input:{
   ...(input.state?['  const state = '+input.state.hook+'();']
    :(destructure.length?['  const { '+destructure.join(', ')+' } = '+state.hook+'();']
     :['  const page = usePageState();'])),
+  ...(input.actions?['  const actions = '+input.actions.hook+'(state);']:[]),
   '  const rows = usePageRows(loadedObjects);',
   '  const navigate = useNavigate();',
   "  const go: Go = (to) => { if (typeof to === 'number') navigate(to); else navigate(to); };",

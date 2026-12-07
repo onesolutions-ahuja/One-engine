@@ -362,6 +362,31 @@ export function applyChanges(changes: Change[]): void {
   setRows(next);
 }
 
+/* ---------- a page's actions ---------- */
+
+/** One step a handler receives: the tap, the value typed, the row tapped. */
+export type PageEvent = {
+  value?: unknown;
+  index?: number;
+  label?: string;
+  recordId?: string;
+  record?: Row;
+  /** The browser event of a field: its value, its checked box, the key typed. */
+  target?: { value?: unknown; checked?: boolean; key?: string };
+};
+
+/**
+ * What a server call needs from the page: its values, the tap, and which session it belongs to.
+ * The rows are the server's to read: the screen never sends them.
+ */
+export function actionInput(page: ActionContext['page'], pageApi: string, event?: PageEvent): ActionContext {
+  return {
+    page,
+    event: { value: event?.value, recordId: event?.recordId, index: event?.index, label: event?.label },
+    sessionId: pageSessionId(pageApi),
+  };
+}
+
 /* ---------- the totals the server adds up for this page ---------- */
 
 let heldTotals: unknown[] = [];

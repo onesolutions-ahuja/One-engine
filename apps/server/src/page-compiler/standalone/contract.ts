@@ -89,6 +89,8 @@ export type PageLogicOutput = {
   state?: {path: string; content: string};
   /** The variable each page value is kept in, by the component and property it names. */
   stateValues?: Array<{variable: string; component: string; property: string}>;
+  /** One entry per component event: its name, the server action it runs, and its record. */
+  handlers?: Array<{name: string; key: string; event: string; object: string; server: boolean}>;
   /** Anything the half could not write: reported, never dropped silently. */
   issues?: string[];
 };

@@ -45,7 +45,7 @@ test('components are written once and imported by the page that uses them', () =
  const page=fileOf(app.files,'pages/billing/page.tsx');
  assert.match(page,/import Button from "\.\.\/\.\.\/components\/Button";/);
  assert.match(page,/import Table from "\.\.\/\.\.\/components\/Table";/);
- assert.match(page,/<Button className="pay-button" label="Pay" onClick=\{\(\) => void handlepayButtonClick\(ctx, go\)\} \/>/);
+ assert.match(page,/<Button className="pay-button" label="Pay" onClick=\{\(\) => void actions\.payButtonClick\(\)\} \/>/);
 });
 
 test('the page logic is its own file, and the page is the shell around the layout', () => {

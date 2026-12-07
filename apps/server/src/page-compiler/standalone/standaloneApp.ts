@@ -30,6 +30,7 @@ import {componentTemplates,renderComponent,layoutTree,absoluteRules,themeCss,com
 import {pageLogicSource,sharedServerSource} from './pageLogic.js';
 import {emitHooks} from './emit/hooks.js';
 import {emitState} from './emit/state.js';
+import {emitActions} from './emit/actions.js';
 
 /** `smart_till_till` -> `SmartTillTill`: the page part of its hook names. */
 const pascalName=(name:string):string=>String(name??'')
@@ -171,11 +172,30 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const baseName=(fileName.split('/').pop()??'').split('.')[0]??'';
   const stateHook=fileName?{hook:'use'+pascalName(baseName)+'Values',
    path:'./'+fileName}:undefined;
+  // The new path: the actions, one function per event, over the page's state.
+  const actions=emitActions({page:apiName,dataPath,
+   stateType:pascalName(baseName)+'State',statePath:'./'+baseName+'.state',
+   handlers:logic.handlers??[]});
+  const actionNames=new Set<string>();
+  if(actions){
+   for(const handler of (logic.handlers??[]).filter(item=>item.server)){
+    const key=handler.name.replace(/^handle/,'')||handler.name;
+    actionNames.add(key);
+    // The page calls the action, not a handler that takes the page's context.
+    for(const binding of logic.bindings.values())
+     for(const [name,expr] of Object.entries(binding.handlers)){
+      const called=String(expr).split('handle'+key+'(ctx, go)').join('actions.'+key+'()');
+      binding.handlers[name]=called;
+     }
+   }
+  }
   const wired:Array<{path:string;content:string}>=[]; 
   wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
    components,wiring,bindings:logic.bindings,logic:logic.logic,hooks:hooks.calls,
-   state:stateHook,dataPath})});
+   state:stateHook,...(actions?{actions:{hook:'use'+pascalName(baseName)+'Actions',
+    path:'./'+baseName+'.actions'}}:{}),dataPath})});
   if(state.file)wired.push(state.file);
+  if(actions)wired.push({path:actions.path,content:actions.content});
   wired.push({path:'page.logic.ts',content:logic.logic});
   for(const file of hooks.files)wired.push(file);
   const looks=wiring.pageLookCss(components,classes);

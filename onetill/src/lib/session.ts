@@ -20,6 +20,8 @@ export type SessionState = {
   locked: boolean;
   /** The till this device last worked as: when it moves to another device, this one signs out. */
   tillId?: string;
+  /** That till's name (cash counts point at the till by name, so a rename must move them). */
+  tillName?: string;
   /** Set when the till moved away; the sign-in screen says so. */
   tillMoved?: string;
 };
@@ -108,12 +110,16 @@ export class Session {
 
   lock(): void { this.update({ locked: true }); }
   signOut(): void { this.update({ staff: null, locked: false }); }
-  /** Remember this device's till; if it was taken by another device, sign out. */
+  /** Remember this device's till and its name; if it was taken by another device, sign out. */
   noteTill(till: Row | undefined, synced: boolean): void {
     const id = till?.Id ?? '';
-    if (id && id !== this.state.tillId) this.update({ tillId: id, tillMoved: '' });
+    const name = String(till?.Name ?? '');
+    if (id && id !== this.state.tillId) this.update({ tillId: id, tillName: name, tillMoved: '' });
+    else if (id && this.state.tillName === undefined) this.update({ tillName: name });
     else if (!id && this.state.tillId && synced) this.update({ tillId: '', tillMoved: 'This till was moved to another device', staff: null, locked: false });
   }
+  /** The till now has this name (kept once its cash counts have followed it). */
+  setTillName(name: string): void { this.update({ tillName: name }); }
   newSale(): void { this.update({ saleKey: 'sale-' + randomKey() }); }
 
   can(permission: string): boolean { return this.state.permissions.includes(permission); }

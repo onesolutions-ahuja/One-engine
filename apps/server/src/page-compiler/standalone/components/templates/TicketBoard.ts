@@ -16,6 +16,7 @@ export const ticketBoard = defineComponent({
     onOpen: 'handler',
     onAction: 'handler',
     onLongPress: 'handler',
+    onChange: 'handler',
   },
   alias: {label: 'title'},
   empty: true,
@@ -50,6 +51,8 @@ export type TicketBoardProps = {
   actions?: readonly {key: string; label: string}[];
   onOpen?: (id: string) => void;
   onAction?: (key: string, id: string) => void;
+  /** A ticket moved on (an action tapped): its id and the action, for its Change event. */
+  onChange?: (id: string, key: string) => void;
   /** A press held on a ticket. */
   onLongPress?: (id: string) => void;
   className?: string;
@@ -66,6 +69,7 @@ export default function TicketBoard({
   actions = [],
   onOpen,
   onAction,
+  onChange,
   onLongPress,
   className,
 }: TicketBoardProps) {
@@ -105,10 +109,10 @@ export default function TicketBoard({
                     {ticket.lines.map((line, index) => <li key={index}>{line}</li>)}
                   </ul>
                 ) : null}
-                {onAction && actions.length > 0 ? (
+                {(onAction || onChange) && actions.length > 0 ? (
                   <div className="ticket-board__actions">
                     {actions.map(action => (
-                      <button key={action.key} type="button" className="ticket-board__open" onClick={() => onAction(action.key, ticket.id)}>
+                      <button key={action.key} type="button" className="ticket-board__open" onClick={() => { onAction?.(action.key, ticket.id); onChange?.(ticket.id, action.key); }}>
                         {action.label}
                       </button>
                     ))}

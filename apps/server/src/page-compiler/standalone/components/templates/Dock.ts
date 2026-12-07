@@ -10,7 +10,9 @@ export const dock = defineComponent({
     title: 'text',
     itemCount: 'number',
     onSelect: 'handler',
+    itemsVisible: 'options',
   },
+  alias: {dockActiveItem: 'active'},
   empty: true,
   tsx: cssImport('Dock') + `
 
@@ -23,11 +25,15 @@ export type DockProps = {
   /** How many items the saved dock shows; the rest are dropped. */
   itemCount?: number;
   onSelect?: (key: string) => void;
+  /** Per item key: whether it shows (its Visible formula); missing means shown. */
+  itemsVisible?: Readonly<Record<string, unknown>>;
   className?: string;
 };
 
-export default function Dock({items = [], active, title, itemCount, onSelect, className,}: DockProps) {
-  const shown = itemCount && itemCount > 0 ? items.slice(0, itemCount) : items;
+export default function Dock({items = [], active, title, itemCount, onSelect, itemsVisible, className,
+}: DockProps) {
+  const counted = itemCount && itemCount > 0 ? items.slice(0, itemCount) : items;
+  const shown = counted.filter(item => itemsVisible?.[item.key] === undefined || Boolean(itemsVisible[item.key]));
   return (
     <nav className={['dock', className].filter(Boolean).join(' ')} aria-label={title ?? 'Dock'} >
       {title ? <span className="dock__title" >{title}</span> : null}

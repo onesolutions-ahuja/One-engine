@@ -353,6 +353,15 @@ export function emitHooks(input:HooksInput):HookEmission{
       +(align==='left'||align==='center'||align==='right'?', align: '+q(align):'')
       +(colorKey?', colorKey: '+q(colorKey):'')+' },');
     });
+    // The text source is the row's own line of words: a first column the table draws.
+    const words=saved_(component,'textSource');
+    // TABLE(@Object, …) is where the rows come from (already read), not words to draw.
+    if(looksLikeFormula(words)&&/^\s*=?\s*TABLE\s*\(/i.test(String(words)))currentKeys.add('textSource');
+    else if(looksLikeFormula(words)){
+     currentKeys.add('textSource');
+     extras.unshift('__text: String('+compile(String(words),object)+')');
+     columnLines.unshift('      { key: \'__text\', label: \'\' },');
+    }
     let rowsOut=rowsExpr(filterExpr);
     if(extras.length){
      pre.push('  const tableRows = '+rowsOut+'.map((row) => ({ ...row, '+extras.join(', ')+' }));');
@@ -380,7 +389,8 @@ export function emitHooks(input:HooksInput):HookEmission{
     // A line shows its words (the text source) and the figures beside them (column 2).
     const words=cellOf(input,component,object,'textSource','');
     const figure=cellOf(input,component,object,'column2Source','');
-    const shown=[['__text',words],['__figure',figure]].filter(([,expr])=>expr!=='undefined');
+    const third=cellOf(input,component,object,'column3Source','');
+    const shown=[['__text',words],['__figure',figure],['__third',third]].filter(([,expr])=>expr!=='undefined');
     if(shown.length){
      returns.push('    lines: '+rowsExpr(filterExpr)+'.map((row) => ({ ...row, '
       +shown.map(([name,expr])=>name+': String('+expr+')').join(', ')+' })),');
@@ -471,9 +481,20 @@ export function emitHooks(input:HooksInput):HookEmission{
      +']),');
     title='the fields this card shows';
    }else{
-    const name2=cellOf(input,component,object,'textSource','Name');
+    const name2=cellOf(input,component,object,['labelField','textSource'],'Name');
+    // A tile's place, size, turn, shape and words come from the fields the map names.
+    const place=(key:string,as:'number'|'text'):string=>{
+     const expr=cellOf(input,component,object,key,'');
+     if(expr==='undefined')return '';
+     return as==='number'?'Number('+expr+')':'String('+expr+' ?? \'\')';
+    };
+    const tile=[['x','xField','number'],['y','yField','number'],['width','widthField','number'],
+     ['height','heightField','number'],['rotation','rotationField','number'],['shape','shapeField','text'],
+     ['subLabel','subLabelField','text'],['badge','badgeFormula','text'],['colour','colourFormula','text']]
+     .map(([name,key,as])=>[name,place(key!,as as 'number'|'text')]).filter(([,expr])=>expr)
+     .map(([name,expr])=>'      '+name+': '+expr+',');
     returns.push('    spaces: '+rowsExpr(filterExpr)+'.map((row) => ({','      id: '+rowId+',',
-     '      name: '+str(name2,rowId)+',','    })),');
+     '      name: '+str(name2,rowId)+',',...tile,'    })),');
     title='the spaces this map draws';
    }
    const keyOf:{[base:string]:string}={cart:'lines',table:'rows',line_items:'lines',

@@ -115,7 +115,13 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
   let response = await call(await signedIn());
   // A token that ran out while the page was open: one refresh, one retry.
   if (response.status === 401) { token = undefined; response = await call(await signedIn()); }
-  if (!response.ok) throw new Error((await response.text()) || response.statusText);
+  if (!response.ok) {
+    // The server answers {"error": "..."}: show its words, never the raw JSON.
+    const body = await response.text();
+    let message = body;
+    try { const parsed = JSON.parse(body) as { error?: unknown }; if (typeof parsed.error === 'string') message = parsed.error; } catch { /* plain text */ }
+    throw new Error(message || response.statusText);
+  }
   return response.status === 204 ? undefined : response.json();
 }
 
@@ -873,7 +879,15 @@ export async function signIn(user: unknown, pin: unknown): Promise<void> {
     await send('POST', '/auth/till-device/unlock', { key, pin: secret });
     return;
   }
-  rememberTill(await send('POST', '/auth/login', { email: String(user ?? ''), password: secret }));
+  const email = String(user ?? '');
+  // Sign in as this till too, so it gets a device key (pairing a display needs one). A person
+  // with no till PIN yet is signed in without it, as before.
+  try {
+    rememberTill(await send('POST', '/auth/login', { email, password: secret, tillDevice: true }));
+  } catch (error) {
+    if (!/till PIN/i.test(error instanceof Error ? error.message : '')) throw error;
+    rememberTill(await send('POST', '/auth/login', { email, password: secret }));
+  }
 }
 
 /** What an action step answered (the PDF it made, say). */
@@ -1153,11 +1167,17 @@ export function PairScreens() {
       setMessage('');
       setFailed(false);
     };
+    // Leaving the screen closes the box: it belongs to the page that opened it.
+    const leave = () => { setPage(''); setGuest(null); };
     window.addEventListener(PAIR_EVENT, open);
     window.addEventListener(GUEST_EVENT, openGuest);
+    window.addEventListener('hashchange', leave);
+    window.addEventListener('popstate', leave);
     return () => {
       window.removeEventListener(PAIR_EVENT, open);
       window.removeEventListener(GUEST_EVENT, openGuest);
+      window.removeEventListener('hashchange', leave);
+      window.removeEventListener('popstate', leave);
     };
   }, []);
 

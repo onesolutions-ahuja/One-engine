@@ -5,6 +5,7 @@ export const container = defineComponent({
   type: 'container',
   name: 'Container',
   props: {
+    onStart: 'handler',
     title: 'text',
     direction: 'text',
     gap: 'text',
@@ -12,7 +13,8 @@ export const container = defineComponent({
   },
   alias: {label: 'title'},
   children: true,
-  tsx: cssImport('Container') + `import type {ReactNode} from 'react';
+  tsx: cssImport('Container') + `import {useEffect} from 'react';
+import type {ReactNode} from 'react';
 
 export type ContainerProps = {
   title?: string;
@@ -20,6 +22,8 @@ export type ContainerProps = {
   gap?: 'none' | 'sm' | 'md' | 'lg';
   padding?: 'none' | 'sm' | 'md' | 'lg';
   children?: ReactNode;
+  /** Runs once when this part of the screen first shows (its Start event). */
+  onStart?: () => void;
   className?: string;
 };
 
@@ -29,8 +33,14 @@ export default function Container({
   gap = 'md',
   padding = 'md',
   children,
+  onStart,
   className,
 }: ContainerProps) {
+  useEffect(() => {
+    onStart?.();
+    // Once, on first show: the Start event does not run again on a redraw.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const classes = [
     'container',
     'container--' + direction,

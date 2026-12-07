@@ -249,8 +249,9 @@ export function renderWiredPage(input:{
  const stateType=input.state?.type;
  const finalize=(piece:Piece):void=>{
   for(const child of piece.children)finalize(child);
+  // A server total a prop reads (SUMIFS over a whole Object) is the app's current totals.
   const lines=piece.lines.map(line=>line.replace(/ @@([A-Za-z0-9_]+)@@/g,
-   (_m:string,name:string)=>fills.get(name)?' '+fills.get(name):''));
+   (_m:string,name:string)=>fills.get(name)?' '+fills.get(name):'').replace(/\bctx\.totals\b/g,'totalsNow()'));
   const text=lines.join('\n');
   const own=new Set(piece.ids);
   const myHooks=hooks.filter(hook=>hook.componentIds.some(id=>own.has(id)));

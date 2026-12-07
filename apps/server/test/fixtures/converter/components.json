@@ -28,6 +28,7 @@
     {"library": "smart_dock", "event": "click"},
     {"library": "smart_chart"},
     {"library": "smart_qr"},
+    {"library": "smart_scanner", "event": "scan"},
     {"library": "smart_video", "event": "ended"},
     {"library": "smart_line_items"},
     {"library": "smart_id_card", "event": "click"},

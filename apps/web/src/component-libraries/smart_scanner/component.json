@@ -1,0 +1,26 @@
+{
+  "apiName": "smart_scanner",
+  "label": "Smart Scanner",
+  "category": "Inputs",
+  "description": "Reads barcodes and QR codes with the device camera, or from a USB/Bluetooth scanner. Each code fires Code scanned with @event.value.",
+  "surfaces": [
+    "page"
+  ],
+  "version": 1,
+  "scope": "platform-core",
+  "jsxFile": "component-libraries/smart_scanner/SmartComponent.jsx",
+  "cssFile": "component-libraries/smart_scanner/SmartComponent.css",
+  "resize": {
+    "defaultWidth": 360,
+    "defaultHeight": 300,
+    "minWidth": 160,
+    "minHeight": 120
+  },
+  "propertyDefinitions": [],
+  "eventDefinitions": [
+    {
+      "apiName": "scan",
+      "label": "Code scanned"
+    }
+  ]
+}

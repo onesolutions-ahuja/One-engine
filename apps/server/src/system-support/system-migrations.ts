@@ -29,6 +29,7 @@ import {PAGE_ERROR_DDL} from './page-error-log.js';
 import {applySmartChart} from './smart-chart.js';
 import {applySmartSearch} from './smart-search.js';
 import {applySmartQr} from './smart-qr.js';
+import {applySmartScanner} from './smart-scanner.js';
 import {applySmartVideo} from './smart-video.js';
 import {applySmartLineItems} from './smart-line-items.js';
 import {applySmartTableRowButtons} from './smart-table-row-buttons.js';
@@ -937,6 +938,7 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
   await applySmartChart(client);
   await applySmartSearch(client);
   await applySmartQr(client);
+  await applySmartScanner(client);
   await applySmartVideo(client);
   await applySmartLineItems(client);
   await applySmartTableRowButtons(client);

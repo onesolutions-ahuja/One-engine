@@ -17,6 +17,7 @@ import {GUEST_ACCESS_DDL} from './guest-access-service.js';
 import {LIVE_CHANGES_DDL} from './live-changes.js';
 import {PAGE_CODE_VERSION_DDL} from '../page-compiler/source/pageCodeVersionDdl.js';
 import {APP_CODE_MODULE_DDL} from './app-code-modules.js';
+import {APP_SIGN_IN_DDL} from './app-sign-in-service.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {STANDALONE_DDL} from '../page-compiler/standalone/standaloneDdl.js';
 import {APP_VERSION_DDL} from './app-version-ddl.js';
@@ -167,6 +168,8 @@ export async function applySystemMigrations(db:SqlPersistence) {
   // Publish to code: last 10 generated code versions per page layout (idempotent).
   await client.query(PAGE_CODE_VERSION_DDL);
   await client.query(APP_CODE_MODULE_DDL);
+  // App sign-in: sessions tagged with their app, and each app's "Sign-in expires after" (idempotent).
+  await client.query(APP_SIGN_IN_DDL);
   // Run app from published code: per-tenant switch + the one-file app package (idempotent).
   await client.query(APP_PACKAGE_DDL);
   // The app's own standalone build, per tenant (see standaloneStore.ts).

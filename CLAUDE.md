@@ -33,6 +33,8 @@ Server `apps/server/src`, web `apps/web/src`. Express + Postgres (SQL is the sou
   A page opens in its default layout (Page settings > Default layout = `creation_layout_variant`, `PUT /api/metadata/pages/:apiName/default-layout/:variant`).
 - Screens (customer displays, any app): `system-support/screen-pairing-service.ts` (pair by 4-digit code, current sale,
   MultiPage tabs), web `core/authentication/PairedScreen/`, `core/authentication/TillDevice/deviceTill.ts` (device/mirror keys).
+- App sign-in: `system-support/app-sign-in-service.ts` + `app-sign-in-routes.ts` (`/api/auth/app/*`, `/api/auth/landing-app`). App tokens are sessions
+  tagged `app_api`; "Sign-in expires after" per app in `md_app_sign_in_settings` (App Manager > App sign-in). Log out all devices revokes them too.
 - Live changes: `system-support/live-changes.ts` (trigger on `md_records` NOTIFYs at commit; `GET /api/live-changes` SSE,
   RBAC-filtered per user). pg types are hand-declared in `system-support/pg-driver.d.ts`.
 - Components: `apps/web/src/component-libraries/<name>/` (SmartComponent.jsx, component.json).

@@ -29,6 +29,7 @@ import {componentTemplates,renderComponent,layoutTree,absoluteRules,themeCss,com
  from './components/index.js';
 import {pageLogicSource,sharedServerSource} from './pageLogic.js';
 import {emitHooks} from './emit/hooks.js';
+import {emitState} from './emit/state.js';
 
 export type StandalonePageInput={
  apiName:string;
@@ -151,11 +152,15 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    if(existing)Object.assign(existing.props,extra.props);
    else logic.bindings.set(id,extra);
   }
+  // The new path: the values the page keeps, as typed state (wired in a later step).
+  const state=emitState({page:apiName,components,pageCode:page.pageCode,names,
+   models:models.index,objects:input.objects,dataPath});
   const wired:Array<{path:string;content:string}>=[]; 
   wired.push({path:'page.tsx',content:renderWiredPage({pageApi:apiName,pageClass:folder,
    components,wiring,bindings:logic.bindings,logic:logic.logic,hooks:hooks.calls,dataPath})});
   wired.push({path:'page.logic.ts',content:logic.logic});
   for(const file of hooks.files)wired.push(file);
+  if(state.file)wired.push(state.file);
   const looks=wiring.pageLookCss(components,classes);
   // What floats on the page (a popup, a dock) keeps its own place, in its own class.
   const placed=absoluteRules(layoutTree(components),classes);

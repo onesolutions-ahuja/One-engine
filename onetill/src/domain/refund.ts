@@ -209,7 +209,7 @@ export async function completeRefund(ctx: TillContext, cartId: string): Promise<
     const srn = tx.create('Invoice', {
       StaffName: ctx.session.userName(), Cashier: ctx.session.userId(), Name: 'Refund', InvoiceType: 'SRN', Status: 'Refunded',
       ReferenceInvoice: original, InvoiceDate: today(), Payment_Method__c: method, ReturnReason: 'Other',
-      Subtotal: -totals.returned, Total: -totals.returned, TaxAmount: round2(totals.returnedVat),
+      Location: currentStore(ctx)?.Id ?? null, Subtotal: -totals.returned, Total: -totals.returned, TaxAmount: round2(totals.returnedVat),
       CurrencyCode: ctx.session.state.company.Currency ?? 'GBP',
     });
     for (const line of lines.filter(isReturned)) {
@@ -248,7 +248,7 @@ export async function completeRefund(ctx: TillContext, cartId: string): Promise<
         StaffName: ctx.session.userName(), Cashier: ctx.session.userId(), Name: 'Exchange', InvoiceType: 'INV', Status: 'Paid',
         AmountPaid: totals.newGoods, PaidDate: today(), InvoiceDate: today(), Payment_Method__c: method, Subtotal: totals.newGoods,
         Total: totals.newGoods, TaxAmount: round2(totals.newVat), CurrencyCode: ctx.session.state.company.Currency ?? 'GBP',
-        Notes: 'Exchange with a refund',
+        Location: currentStore(ctx)?.Id ?? null, Notes: 'Exchange with a refund',
       });
       tx.create('CashLedger', {
         TillSession: drawer.Id, Name: 'Exchange payment', TransactionType: 'Receipt', Direction: 'IN', Amount: totals.newGoods, Method: method,
@@ -315,7 +315,8 @@ export async function refundFromSale(ctx: TillContext, invoiceId: string, picked
     const refund = tx.create('Invoice', {
       StaffName: ctx.session.userName(), Cashier: ctx.session.userId(), Name: 'Refund ' + String(invoice.Name ?? ''), InvoiceType: 'SRN',
       Status: 'Refunded', ReferenceInvoice: invoice.Id, Customer: invoice.Customer ?? null, InvoiceDate: today(),
-      Payment_Method__c: invoice.Payment_Method__c === 'Card' ? 'Card' : 'Cash', ReturnReason: reason || 'Other', Subtotal: -total, Total: -total, TaxAmount: 0,
+      Location: currentStore(ctx)?.Id ?? null, Payment_Method__c: invoice.Payment_Method__c === 'Card' ? 'Card' : 'Cash',
+      ReturnReason: reason || 'Other', Subtotal: -total, Total: -total, TaxAmount: 0,
     });
     let vat = 0;
     for (const { line, qty, unit } of taken) {

@@ -3,9 +3,11 @@
  * Places: InventoryLocation rows of Kind Main (one per store), Shelf (on the store map, RackCount racks)
  * and Rack (Shelf = its shelf, Code like "S1-A", printed as a QR sticker).
  * Stock on a rack = the sum of StockAdjustment.Quantity booked to it. Moving stock books a pair
- * (one line out, one line in) that adds up to zero, so the product's total (StockLevel) never changes.
- * Main = the product's stock level less what is on this store's racks.
+ * (one line out, one line in) that adds up to zero, so the product's stock in the store never changes.
+ * Main = the product's stock in this store less what is on this store's racks. The store's stock is
+ * the server's own figure for this store (lib/app keeps the last answer); until it has one, StockLevel.
  */
+import { storeStockFor } from '../lib/app';
 import { now, num } from '../lib/money';
 import type { Row, Tx } from '../lib/store';
 import { TillMessage, tillOf, type TillContext } from './context';
@@ -47,16 +49,17 @@ export function productRacks(ctx: TillContext, storeId: string, productId: strin
 }
 export const onShelves = (ctx: TillContext, storeId: string, productId: string): number =>
   productRacks(ctx, storeId, productId).reduce((total, row) => total + row.qty, 0);
+/** The product's whole stock in this store: the server's store figure, else StockLevel (not read yet). */
+const storeTotal = (ctx: TillContext, storeId: string, productId: string): number =>
+  storeStockFor(storeId, productId) ?? num(ctx.store.byId('Product', productId)?.StockLevel);
 export function mainStock(ctx: TillContext, storeId: string, productId: string): number {
-  const product = ctx.store.byId('Product', productId);
-  return num(product?.StockLevel) - onShelves(ctx, storeId, productId);
+  return storeTotal(ctx, storeId, productId) - onShelves(ctx, storeId, productId);
 }
 
 export type StockView = { total: number; main: number; racks: Array<{ rack: Row; shelf: string; qty: number }> };
 export function stockView(ctx: TillContext, storeId: string, productId: string): StockView {
-  const product = ctx.store.byId('Product', productId);
   const list = productRacks(ctx, storeId, productId).map(({ rack, qty }) => ({ rack, qty, shelf: String(ctx.store.byId('InventoryLocation', String(rack.Shelf))?.Name ?? '') }));
-  return { total: num(product?.StockLevel), main: mainStock(ctx, storeId, productId), racks: list };
+  return { total: storeTotal(ctx, storeId, productId), main: mainStock(ctx, storeId, productId), racks: list };
 }
 
 // ---- set-up: shelves, racks, the setting ----------------------------------------------------

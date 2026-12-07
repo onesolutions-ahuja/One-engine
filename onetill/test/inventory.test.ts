@@ -4,12 +4,12 @@ import { test } from 'node:test';
 import type { TillContext } from '../src/domain/context';
 import { openDrawer } from '../src/domain/drawer';
 import { comesFromMain, mainStock, moveStock, rackByCode, saveShelf, setShelfInventory, stockView, takeFromShelves } from '../src/domain/inventory';
-import { forcedOutToday } from '../src/domain/settings';
+import { forcedOutToday, moveCountsTo } from '../src/domain/settings';
 import { saveCount, takeOverDrawer } from '../src/domain/shift';
 import { now } from '../src/lib/money';
 import { Session } from '../src/lib/session';
 import { MemoryStorage } from '../src/lib/storage';
-import { Store } from '../src/lib/store';
+import { Store, type Row } from '../src/lib/store';
 
 async function till(): Promise<TillContext> {
   const storage = new MemoryStorage();
@@ -63,6 +63,21 @@ test('take over: the count closes the other cashier\'s drawer (difference on the
   assert.equal(open.counted_amount__c, 80);
   const bobClose = ctx.store.get('cash_count__c', { count_type__c: 'Closing', cashier__c: 'u2' })!;
   assert.equal(bobClose.difference__c, -20);
+});
+
+test('a renamed till takes its cash counts with it', async () => {
+  const ctx = await till();
+  // c1 is already on the device, c2 comes from the server read with the rename.
+  ctx.store.replaceFromServer('cash_count__c', [{ Id: 'c1', till__c: 'Till 1', counted_amount__c: 10 }]);
+  const rows: Row[] = [
+    { Id: 'c1', till__c: 'Till 1', counted_amount__c: 10 },
+    { Id: 'c2', till__c: 'Till 1', counted_amount__c: 20 },
+  ];
+  await moveCountsTo(ctx, rows, 'Bar');
+  assert.deepEqual(ctx.store.list('cash_count__c').map(row => [row.Id, row.till__c]), [['c1', 'Bar'], ['c2', 'Bar']]);
+  const batch = ctx.store.pending().slice(-1)[0];
+  assert.equal(batch.label, 'Till renamed');
+  assert.deepEqual(batch.writes.map(write => [write.op, write.id, write.values?.till__c]), [['update', 'c1', 'Bar'], ['update', 'c2', 'Bar']]);
 });
 
 test('a forced logout today blocks moving that till', () => {

@@ -18,7 +18,7 @@ import {dirname,join} from 'node:path';
 import {build as esbuild} from 'esbuild';
 import type {SqlPersistence} from '../../system-files/sql-persistence.js';
 import {appCodeExport} from '../../system-support/app-code-export.js';
-import {generateStandaloneAppAsync} from './standaloneApp.js';
+import {generateStandaloneApp} from './standaloneApp.js';
 import {serverModuleIssue,serverModuleJs} from './serverActions.js';
 import {pageCodeRoot} from '../source/pageCodeFolder.js';
 import {latestPageCodeVersion} from '../source/pageCodeVersionStore.js';
@@ -179,7 +179,7 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
  }
  if(!pages.length)return null;
  // A and B write the components and the page logic when both halves are in this build.
- const app=await generateStandaloneAppAsync({appApi:input.appApi,title:input.appApi,pages,objects});
+ const app=generateStandaloneApp({appApi:input.appApi,title:input.appApi,pages,objects});
  // One line per template that cannot print, exactly as the download reports it.
  const issues=[...app.issues];
  for(const template of exported.missingPrintTemplates)

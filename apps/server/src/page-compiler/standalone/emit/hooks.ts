@@ -50,6 +50,10 @@ const camel=(name:string):string=>{
 const lowerFirst=(name:string)=>name?name.charAt(0).toLowerCase()+name.slice(1):name;
 const pascal=(name:string)=>name?name.charAt(0).toUpperCase()+name.slice(1):name;
 
+/** The component types this module draws: a component type per key. */
+const TYPES=new Set(['cart','table','line_items','card_grid','chart','ticket_board','tabs',
+ 'profile_grid','id_card','spacemap']);
+
 /** The base type of a component: `Custom:smart_cart` -> `cart`. */
 const baseOf=(component:PageComponentLike):string=>
  String(component.type??'').replace(/^[^:]*:/,'').replace(/^smart_/,'').toLowerCase();
@@ -85,7 +89,7 @@ export function emitHooks(input:HooksInput):HookEmission{
 
  for(const component of input.components){
   const base=baseOf(component);
-  if(base!=='cart'&&base!=='table')continue;
+  if(!TYPES.has(base))continue;
   const id=componentId(component);
   const object=String(propsOf(component).objectApiName??'');
   if(!id||!object)continue;
@@ -110,26 +114,83 @@ export function emitHooks(input:HooksInput):HookEmission{
   const total=cellOf(input,component,object,'column4Source','LineTotal');
   const discount=cellOf(input,component,object,'column5Source','DiscountAmount');
   const returns:string[]=[];
-  if(base==='cart'){
-   returns.push('    lines: '+rows+'.map((row) => ({','      id: String(row.Id ?? \'\'),',
-    '      label: '+(label==='undefined'?'undefined':'String('+label+')')+',',
-    '      price: '+price+',','      quantity: '+quantity+',','      total: '+total+',',
-    '      discount: '+discount+',','    })),');
-  }else{
-   returns.push('    rows: '+rows+',');
-   const saved=propsOf(component);
-   const declared=typeof saved.tableColumns==='string'?saved.tableColumns:'';
+  /** A required string of the item shape: the row's value, or nothing. */
+  const str=(expr:string,fallback:string):string=>
+   expr==='undefined'?fallback:'String('+expr+')';
+  const rowId='String(row.Id ?? \'\')';
+  const saved=propsOf(component);
+  const columnsOf=(declared:unknown):string=>{
    // Only the Object's own fields: a column is a key of the row's type.
-   const keys=declared.split(',').map(entry=>entry.trim())
+   const keys=(typeof declared==='string'?declared:'').split(',').map(entry=>entry.trim())
     .filter(entry=>entry&&entry in fields);
-   if(keys.length)
-    returns.push('    columns: [',...keys.map(key=>'      { key: '+q(key)+', label: '+q(key)+' },'),
-     '    ],');
+   if(!keys.length)return '';
+   return '    columns: [\n'+keys.map(key=>'      { key: '+q(key)+', label: '+q(key)+' },')
+    .join('\n')+'\n    ],';
+  };
+  let title='';
+  if(base==='cart'){
+   returns.push('    lines: '+rows+'.map((row) => ({','      id: '+rowId+',',
+    '      label: '+str(label,'undefined')+',','      price: '+price+',',
+    '      quantity: '+quantity+',','      total: '+total+',',
+    '      discount: '+discount+',','    })),');
+   title='the lines this cart draws';
+  }else if(base==='table'){
+   returns.push('    rows: '+rows+',');
+   const columns=columnsOf(saved.tableColumns);
+   if(columns)returns.push(columns);
+   title='the rows this table shows';
+  }else if(base==='line_items'){
+   returns.push('    lines: '+rows+',');
+   const columns=columnsOf(saved.tableColumns);
+   if(columns)returns.push(columns);
+   title='the lines this list draws';
+  }else if(base==='card_grid'){
+   const name2=cellOf(input,component,object,'textSource','Name');
+   returns.push('    items: '+rows+'.map((row) => ({','      id: '+rowId+',',
+    '      title: '+str(name2,'undefined')+',',
+    '      description: '+cellOf(input,component,object,'cardDescription','Description')+',',
+    '      badge: '+cellOf(input,component,object,'badgeText','Badge')+',','    })),');
+   title='the cards this grid draws';
+  }else if(base==='chart'){
+   const label2=cellOf(input,component,object,'textSource','Name');
+   const value=cellOf(input,component,object,'column2Source','Value');
+   returns.push('    data: '+rows+'.map((row) => ({',
+    '      label: '+str(label2,'\'\'')+',',
+    '      value: Number('+(value==='undefined'?'0':value)+'),','    })),');
+   title='the points this chart draws';
+  }else if(base==='ticket_board'){
+   const title2=cellOf(input,component,object,'ticketTitle','Name');
+   returns.push('    tickets: '+rows+'.map((row) => ({','      id: '+rowId+',',
+    '      title: '+str(title2,rowId)+',',
+    '      subtitle: '+cellOf(input,component,object,'textSource','Description')+',',
+    '      status: '+cellOf(input,component,object,'column3Source','Status')+',',
+    '    })),');
+   title='the tickets this board draws';
+  }else if(base==='tabs'){
+   const label2=cellOf(input,component,object,'textSource','Name');
+   returns.push('    items: '+rows+'.map((row) => ({','      key: '+rowId+',',
+    '      label: '+str(label2,rowId)+',','    })),');
+   title='the tabs this set shows';
+  }else if(base==='profile_grid'){
+   const name2=cellOf(input,component,object,'textSource','Name');
+   returns.push('    people: '+rows+'.map((row) => ({','      id: '+rowId+',',
+    '      name: '+str(name2,rowId)+',',
+    '      role: '+cellOf(input,component,object,'column2Source','Role')+',','    })),');
+   title='the people this grid draws';
+  }else if(base==='id_card'){
+   const name2=cellOf(input,component,object,'textSource','Name');
+   returns.push('    fields: '+rows+'.map((row) => ({',
+    '      label: \'Name\',','      value: '+str(name2,rowId)+',','    })),');
+   title='the fields this card shows';
+  }else{
+   const name2=cellOf(input,component,object,'textSource','Name');
+   returns.push('    spaces: '+rows+'.map((row) => ({','      id: '+rowId+',',
+    '      name: '+str(name2,rowId)+',','    })),');
+   title='the spaces this map draws';
   }
   const content=[
    '/**',
-   ' * '+name+': the '+(base==='cart'?'lines this cart draws':'rows this table shows')
-    +', from the '+object+' records of the page.',
+   ' * '+name+': '+title+', from the '+object+' records of the page.',
    ' */',
    'import { useRows } from '+q(dataFromHooks)+';',
    'import type { '+typeName+' } from '+q(modelsFromHooks)+';','',
@@ -141,9 +202,12 @@ export function emitHooks(input:HooksInput):HookEmission{
    '}',''
   ].join('\n');
   files.push({path:'hooks/'+hook+'.ts',content});
-  const props:Record<string,string>=base==='cart'?{lines:unique+'.lines'}
-   :{rows:unique+'.rows',...(returns.some(line=>line.includes('columns:'))
-    ?{columns:unique+'.columns'}:{})};
+  const KEY:Readonly<Record<string,string>>={cart:'lines',table:'rows',line_items:'lines',
+   card_grid:'items',chart:'data',ticket_board:'tickets',tabs:'items',profile_grid:'people',
+   id_card:'fields',spacemap:'spaces'};
+  const key=KEY[base]??'rows';
+  const props:Record<string,string>={[key]:unique+'.'+key,
+   ...(returns.some(line=>line.includes('columns:'))?{columns:unique+'.columns'}:{})};
   calls.push({hook,variable:unique,componentIds:[id],props});
   const binding=bindings.get(id)??{props:{},handlers:{}};
   Object.assign(binding.props,props);

@@ -594,18 +594,17 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
   const navigateRoute = (nextRoute: AppRoute, skipFlowConfirmation = false) => {
     if (!skipFlowConfirmation && !confirmFlowNavigation(nextRoute)) return false;
     const routeWithApp = nextRoute.kind === 'setup' ? nextRoute : { ...nextRoute, appId: nextRoute.appId ?? currentAppId };
-    // Standalone frontends must replace the workspace document; pushState alone
-    // leaves SetupApp mounted and renders the wrong (admin) application shell.
+    // Every app route replaces the workspace document. pushState alone leaves SetupApp
+    // mounted, and SetupApp draws the old Une runtime instead of the converted app; a full
+    // load mounts App.tsx, whose AppPageShell opens the app's standalone build.
     if (routeWithApp.kind === 'app-home' || routeWithApp.kind === 'app-page' || routeWithApp.kind === 'route-alias') {
+      const target=new URL(appRoutePath(routeWithApp),window.location.origin);
+      // A standalone frontend is one directory: its HTML document is at /<slug>/.
       const standalone=standaloneEntryForAppId(routeWithApp.appId);
-      if (standalone) {
-        const path=routeWithApp.kind==='route-alias' ? `/${standalone.slug}` : appRoutePath(routeWithApp);
-        // Canonical directory URL loads the standalone HTML document directly.
-        const target=new URL(path,window.location.origin);
-        if(target.pathname.endsWith('/'+standalone.slug))target.pathname+='/';
-        window.location.assign(target.pathname+target.search);
-        return true;
-      }
+      if(standalone&&routeWithApp.kind!=='route-alias'&&target.pathname==='/'+standalone.slug)
+        target.pathname+='/';
+      window.location.assign(target.pathname+target.search);
+      return true;
     }
     const path = appRoutePath(routeWithApp);
     if (`${window.location.pathname}${window.location.search}` !== path) {

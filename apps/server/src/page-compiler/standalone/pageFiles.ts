@@ -76,6 +76,8 @@ export function renderWiredPage(input:{
  /** Whether the page reads who is signed in (a total filtered by this session). */
  usesSession?:boolean;
  dataPath?:string;
+ /** The layout this file draws: a window its design does not fit shows it scaled, whole. */
+ screen?:{variant:string;width:number;height:number};
 }):WiredPage{
  const dataFile=input.dataPath??'../../data';
  const componentsPath=dataFile.replace(/data$/,'components');
@@ -289,6 +291,10 @@ export function renderWiredPage(input:{
   if(piece.kind==='page'){
    if(input.state)imports.push(importedModule('{ '+input.state.hook+' }',input.state.path));
    if(input.data)imports.push(importedModule('{ '+input.data.hook+' }',input.data.path));
+   if(input.screen){
+    imports.push(importedModule('{ useScreenSize }',dataFile.replace(/data$/,'useScreenWidth')));
+    imports.push(importedModule('ScreenFit',dataFile.replace(/data$/,'ScreenFit')));
+   }
   }else if(usesState&&stateType&&input.state){
    imports.push('import type { '+stateType+' } from '+q(here(input.state.path))+';');
   }
@@ -312,13 +318,37 @@ export function renderWiredPage(input:{
   for(const read of reads)body.push('  const '+read.local+' = useRows<'+read.type+'>('+q(read.object)+');');
   for(const hook of myHooks)body.push('  const '+hook.variable+' = '+hook.hook+'('
    +(hook.usesState?'state':'')+');');
+  // A page whose layout was not designed for this window: the same page, at its design size,
+  // scaled whole to the window. A layout designed for this size is drawn as it is.
+  const fits=input.screen
+   ?(input.screen.variant==='Mobile'?'viewport.width <= 768'
+    :input.screen.variant==='Tablet'?'viewport.width > 768 && viewport.width <= 1024'
+    :input.screen.variant==='Desktop'?'viewport.width > 1024':'false')
+   :'true';
+  const page=piece.kind==='page';
   const content=[...header,...imports,'',
-   'export default function '+piece.name+'('+props+') {',...body,
-   '  return (',
-   piece.kind==='page'?'    <div className='+q('page-'+input.pageApi.replace(/[^A-Za-z0-9_-]+/g,'_'))+'>':'    <>',
-   ...(piece.kind==='page'?lines:lines),
-   piece.kind==='page'?'    </div>':'    </>',
-   '  );','}',''].join('\n');
+   'export default function '+piece.name+'('+props+') {',
+   ...(page&&input.screen?['  const viewport = useScreenSize();']:[]),
+   ...body,
+   ...(page&&input.screen?[
+    '  const content = (',
+    '    <div className='+q('page-'+input.pageApi.replace(/[^A-Za-z0-9_-]+/g,'_'))+'>',
+    ...lines,
+    '    </div>',
+    '  );',
+    '  // No layout of this page was designed for this window: the nearest one, scaled whole.',
+    '  const fits = '+fits+';',
+    '  return fits ? content : (',
+    '    <ScreenFit width={'+String(Math.max(1,input.screen.width))+'} height={'+String(Math.max(1,input.screen.height))+'}>',
+    '      {content}',
+    '    </ScreenFit>',
+    '  );']:[
+    '  return (',
+    page?'    <div className='+q('page-'+input.pageApi.replace(/[^A-Za-z0-9_-]+/g,'_'))+'>':'    <>',
+    ...lines,
+    page?'    </div>':'    </>',
+    '  );']),
+   '}',''].join('\n');
   files.push({path:fileOf(piece),content});
  };
  finalize(pieces[0]!);

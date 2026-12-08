@@ -34,23 +34,27 @@ export type StandaloneBuild={appApi:string;version:number;hash:string;fileCount:
  issues:string[];builtAt:string};
 /** One page's server actions, as its page.server.ts declares them. */
 export type ServerModules=Record<string,string>;
-/** The page API name a page.server.ts declares (the key its actions are called by). */
-const declaredPage=/export const pageApi = "([A-Za-z0-9_.-]{1,120})"/;
+/**
+ * The page API name a page.server.ts declares (the key its actions are called by). The generated
+ * files are formatted with Prettier (single quotes), a developer's own edit may keep double ones.
+ */
+export const declaredPageApi=(source:string):string|undefined=>
+ /export const pageApi = ["']([A-Za-z0-9_.-]{1,120})["']/.exec(source)?.[1];
 const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):Promise<ServerModules>=>{
  const modules:ServerModules={};
  for(const file of files){
   if(!/^(pages|popups|prints)\/[^/]+\/[^/]+\.server\.ts$/.test(file.path))continue;
-  const declared=declaredPage.exec(file.content);
+  const declared=declaredPageApi(file.content);
   if(!declared)continue;
   // A page's tab server files join its own: ONE module per page, as the server runs it.
   const folder=file.path.slice(0,file.path.lastIndexOf('/')+1);
   const joined=joinServerFiles(file.content,module=>files.find(other=>other.path===folder+module)?.content);
   // Stored as plain JavaScript (the types stripped): the endpoint loads it as it is.
   try{
-   modules[declared[1]!]=await serverModuleJs(joined);
+   modules[declared]=await serverModuleJs(joined);
   }catch(error){
    // The page that failed, not only "Transform failed with 3 errors".
-   throw new Error('page.server.ts of '+declared[1]+': '+failureDetail(error));
+   throw new Error('page.server.ts of '+declared+': '+failureDetail(error));
   }
  }
  return modules;
@@ -73,7 +77,7 @@ async function folderServerModules(folder:string):Promise<ServerModules|undefine
    const content=joinServerFiles(own,module=>{
     try{return readFileSync(join(pages,entry.name,module),'utf8');}catch{return undefined;}
    });
-   const declared=declaredPage.exec(content);
+   const declared=declaredPageApi(content);
    if(!declared)continue;
    // Checked on save, as the page's own code is: no imports, and nothing of the browser.
    const issue=serverModuleIssue(content);
@@ -83,7 +87,7 @@ async function folderServerModules(folder:string):Promise<ServerModules|undefine
     continue;
    }
    try{
-    modules[declared[1]!]=await serverModuleJs(content);
+    modules[declared]=await serverModuleJs(content);
    }catch(error){
     console.error(file+' of '+entry.name+' not used: '+failureDetail(error));
    }

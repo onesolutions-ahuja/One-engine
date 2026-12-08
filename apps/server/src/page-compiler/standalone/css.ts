@@ -165,7 +165,9 @@ export function themeCss(tenantBrand: TenantBrand = {}): string {
   const base = themeVariables(tenantBrand);
   return [
     '/* Theme: the colours, radii and sizes every component reads. */',
-    ':root {',
+    '/* .theme-base is the same values on a screen scaled to fit, so its media queries do not apply. */',
+    ':root,',
+    '.theme-base {',
     declarations(base),
     '}',
     '',

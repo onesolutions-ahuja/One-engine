@@ -15,6 +15,7 @@ export const table = defineComponent({
     rows: 'options',
     caption: 'text',
     empty: 'text',
+    loading: 'boolean',
     rowButtons: 'options',
     selectedKey: 'text',
     captionAlignment: 'text',
@@ -45,6 +46,8 @@ export type TableProps<Row extends object> = {
   rows?: readonly Row[];
   caption?: string;
   empty?: string;
+  /** The first read has not finished: the empty text is not the truth yet. */
+  loading?: boolean;
   /** The saved Custom Buttons 1-4, drawn on every row. */
   rowButtons?: readonly TableRowButton[];
   selectedKey?: string;
@@ -83,6 +86,7 @@ export default function Table<Row extends object>({
   rows = [],
   caption,
   empty = 'No rows',
+  loading = false,
   rowButtons = [],
   selectedKey,
   captionAlignment,
@@ -113,7 +117,7 @@ export default function Table<Row extends object>({
             {rows.length === 0 ? (
               <tr>
                 <td className="table__empty" colSpan={Math.max(1, columns.length + (rowButtons.length > 0 ? 1 : 0))}>
-                  {empty}
+                  {loading ? <span aria-live="polite">Loading…</span> : empty}
                 </td>
               </tr>
             ) : (

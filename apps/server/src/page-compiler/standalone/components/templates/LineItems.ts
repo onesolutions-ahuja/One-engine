@@ -10,6 +10,7 @@ export const lineItems = defineComponent({
     caption: 'text',
     total: 'number',
     empty: 'text',
+    loading: 'boolean',
     separator: 'boolean',
   },
   alias: {label: 'caption', tableColumns: 'columns'},
@@ -28,6 +29,8 @@ export type LineItemsProps<Line extends object> = {
   caption?: string;
   total?: number;
   empty?: string;
+  /** The first read has not finished: the empty text is not the truth yet. */
+  loading?: boolean;
   /** Draws a line between rows. */
   separator?: boolean;
   className?: string;
@@ -44,6 +47,7 @@ export default function LineItems<Line extends object>({
   caption,
   total,
   empty = 'No lines',
+  loading = false,
   separator = false,
   className,
 }: LineItemsProps<Line>) {
@@ -66,7 +70,7 @@ export default function LineItems<Line extends object>({
           {lines.length === 0 ? (
             <tr>
               <td className="line-items__empty" colSpan={Math.max(1, columns.length)}>
-                {empty}
+                {loading ? <span aria-live="polite">Loading…</span> : empty}
               </td>
             </tr>
           ) : (

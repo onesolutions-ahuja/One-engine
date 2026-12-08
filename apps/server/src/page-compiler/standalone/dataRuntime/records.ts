@@ -94,6 +94,32 @@ function changed(): void {
   for (const listener of rowsListeners) listener();
 }
 
+/* ---------- the page's first read ---------- */
+
+/** Whether a page's first read has finished: until it has, a list is loading, not empty. */
+let rowsLoaded = false;
+const loadedListeners = new Set<() => void>();
+
+/** The page's first read finished (or failed): an empty list now means empty. */
+export function markRowsLoaded(): void {
+  if (rowsLoaded) return;
+  rowsLoaded = true;
+  for (const listener of [...loadedListeners]) listener();
+}
+
+/** Whether the page's first read has finished, kept up to date. */
+export function useRowsLoaded(): boolean {
+  const [loaded, setLoaded] = useState(rowsLoaded);
+  useEffect(() => onLoaded(() => setLoaded(rowsLoaded)), []);
+  return loaded;
+}
+
+function onLoaded(listener: () => void): () => void {
+  loadedListeners.add(listener);
+  listener();
+  return () => { loadedListeners.delete(listener); };
+}
+
 /** Rows just read or saved, put into what the app holds: a row is replaced by its Id. */
 function upsert(object: string, rows: readonly Row[]): void {
   if (!rows.length) return;

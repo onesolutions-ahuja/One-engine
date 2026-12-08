@@ -273,10 +273,17 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const pageReads=[...readObjects].map(object=>({local:readLocal(object),type:'Row',
    object}));
   const pageFileName=loc.component+'.tsx';
+  // The size this layout was designed at: a window it was not designed for shows it scaled.
+  const canvas=page.page as {canvasWidth?:unknown;canvasHeight?:unknown};
+  const designWidth=Math.max(1,Number(canvas?.canvasWidth)||1200);
+  const designHeight=Math.max(1,Number(canvas?.canvasHeight)||800);
   const wiredPage=renderWiredPage({pageApi:folder,pageName:loc.pascal,componentName:loc.component,
    cssFile:loc.kebab+'.css',components,classes:classOf,wiring,bindings:logic.bindings,
    hooks:hooks.calls,helpers:[...(logic.helpers??[]),...placement.helpers],reads:pageReads,usesSession:pageUsesSession,
    dataPath,data:{hook:'usePageData',path:'./'+loc.kebab+'.data'},
+   // Only a screen fills the window: a popup keeps its canvas, and a print page prints.
+   ...(/(^|\/)(popups|prints)(\/|$)/.test(loc.dir)?{}
+    :{screen:{variant:String(page.variant??'Custom'),width:designWidth,height:designHeight}}),
    ...(stateBase?{state:{hook:stateBase,path:'./'+stateBase,type:stateType}}:{})});
   const out:Array<{path:string;content:string}>=[];
   const at=(areaDir:string,file:string)=>dir+(areaDir?'/'+areaDir:'')+'/'+file;

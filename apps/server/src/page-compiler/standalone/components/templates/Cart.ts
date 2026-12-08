@@ -32,6 +32,7 @@ export const cart = defineComponent({
     selectedId: 'text',
     emptyTitle: 'text',
     emptySubtitle: 'text',
+    loading: 'boolean',
     totalLines: 'number',
     onSelect: 'handler',
     onQuantity: 'handler',
@@ -99,6 +100,8 @@ export type CartProps = {
   selectedId?: string;
   emptyTitle?: string;
   emptySubtitle?: string;
+  /** The first read has not finished: the empty text is not the truth yet. */
+  loading?: boolean;
   /** Total lines before the max-lines limit, to say what is hidden. */
   totalLines?: number;
   onSelect?: (id: string) => void;
@@ -130,6 +133,7 @@ export default function Cart({
   selectedId,
   emptyTitle = 'No items yet',
   emptySubtitle = 'Tap a product to add it to the sale.',
+  loading = false,
   totalLines,
   onSelect,
   onQuantity,
@@ -177,10 +181,14 @@ export default function Cart({
         {visible.length === 0 ? (
           <p className="cart__note">No columns selected</p>
         ) : lines.length === 0 ? (
-          <div className="cart__empty">
-            <span className="cart__empty-title">{emptyTitle}</span>
-            {emptySubtitle ? <span className="cart__empty-subtitle">{emptySubtitle}</span> : null}
-          </div>
+          loading ? (
+            <p className="cart__note" aria-live="polite">Loading…</p>
+          ) : (
+            <div className="cart__empty">
+              <span className="cart__empty-title">{emptyTitle}</span>
+              {emptySubtitle ? <span className="cart__empty-subtitle">{emptySubtitle}</span> : null}
+            </div>
+          )
         ) : (
           <div className="cart__rows">
             {lines.map(line => {

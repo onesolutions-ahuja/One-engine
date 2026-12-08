@@ -51,7 +51,7 @@ export function emitPageData(input:{page:string;dataPath:string;popup:boolean;
   ' * go into the app\'s one store (data/), where the hooks of its components read them by source.',
   ' */',
   "import { useEffect, useRef, useState } from 'react';",
-  'import { clientId, loadMore, onTotals, readSources, refreshRecords, sourcesWithMore, subscribeLive, totalsNow } from '
+  'import { clientId, loadMore, markRowsLoaded, onTotals, readSources, refreshRecords, sourcesWithMore, subscribeLive, totalsNow } from '
    +q(input.dataPath)+';',
   'import type { PageValues, ReadSource, TotalSource } from '+q(input.dataPath)+';',
   '',
@@ -84,11 +84,12 @@ export function emitPageData(input:{page:string;dataPath:string;popup:boolean;
   '    let live = true;',
   '    const wanted = opened.current ? sources.filter((source) => readAgain.has(source.id)) : sources;',
   '    opened.current = true;',
-  '    if (!wanted.length && !totals.length) return undefined;',
+  '    if (!wanted.length && !totals.length) { markRowsLoaded(); return undefined; }',
   '    readSources(wanted, totals, { values: current.current, pageApi: '+q(input.page)
    +(input.popup?', reuse: true':'')+' })',
-  '      .then(() => { if (live) setStatus({ loading: false, error: \'\' }); })',
+  '      .then(() => { markRowsLoaded(); if (live) setStatus({ loading: false, error: \'\' }); })',
   '      .catch((error: unknown) => {',
+  '        markRowsLoaded();',
   '        if (live) setStatus({ loading: false, error: error instanceof Error ? error.message : String(error) });',
   '      });',
   '    return () => { live = false; };',

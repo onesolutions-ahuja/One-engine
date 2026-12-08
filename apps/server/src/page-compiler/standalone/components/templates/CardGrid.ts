@@ -17,6 +17,7 @@ export const cardGrid = defineComponent({
     actionLabel: 'text',
     actions: 'options',
     empty: 'text',
+    loading: 'boolean',
     selectedId: 'text',
     onSelect: 'handler',
     onAction: 'handler',
@@ -50,6 +51,8 @@ export type CardGridProps = {
   /** The saved custom buttons, drawn on every card. */
   actions?: readonly CardGridAction[];
   empty?: string;
+  /** The first read has not finished: the empty text is not the truth yet. */
+  loading?: boolean;
   selectedId?: string;
   onSelect?: (id: string) => void;
   onAction?: (action: CardGridAction['key'], id: string) => void;
@@ -63,6 +66,7 @@ export default function CardGrid({
   actionLabel = 'Open',
   actions = [],
   empty = 'Nothing to show',
+  loading = false,
   selectedId,
   onSelect,
   onAction,
@@ -73,16 +77,21 @@ export default function CardGrid({
       {title ? <h2 className="card-grid__heading" >{title}</h2> : null}
       {supporting ? <p className="card-grid__supporting" >{supporting}</p> : null}
       {items.length === 0 ? (
-        <p className="card-grid__empty">{empty}</p>
+        loading ? (
+          <p className="card-grid__empty" aria-live="polite">Loading…</p>
+        ) : (
+          <p className="card-grid__empty">{empty}</p>
+        )
       ) : (
         <div className="card-grid__grid" >
           {items.map((item, index) => {
-            const id = item.id ?? String(index);
+            // A card whose record has no Id is not a record: tapping it must not clear the pick.
+            const id = item.id == null ? '' : String(item.id);
             return (
               <article
-                key={id}
-                className={'card-grid__card' + (selectedId === id ? ' is-selected' : '')}
-                onClick={() => onSelect?.(id)}
+                key={id || String(index)}
+                className={'card-grid__card' + (id && selectedId === id ? ' is-selected' : '')}
+                onClick={() => { if (id) onSelect?.(id); }}
               >
                 {item.image ? <AssetImage className="card-grid__image" src={item.image} /> : null}
                 <div className="card-grid__body">
@@ -120,13 +129,13 @@ export default function CardGrid({
                       </button>
                     ))}
                     {onSelect ? (
-                      <button type="button" className="card-grid__action card-grid__action--main" onClick={event => { event.stopPropagation(); onSelect(id); }}>
+                      <button type="button" className="card-grid__action card-grid__action--main" onClick={event => { event.stopPropagation(); if (id) onSelect?.(id); }}>
                         {actionLabel}
                       </button>
                     ) : null}
                   </div>
                 ) : onSelect ? (
-                  <button type="button" className="card-grid__action card-grid__action--main" onClick={event => { event.stopPropagation(); onSelect(id); }}>
+                  <button type="button" className="card-grid__action card-grid__action--main" onClick={event => { event.stopPropagation(); if (id) onSelect?.(id); }}>
                     {actionLabel}
                   </button>
                 ) : null}

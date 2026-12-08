@@ -8,6 +8,7 @@ export const profileGrid = defineComponent({
     title: 'text',
     people: 'options',
     empty: 'text',
+    loading: 'boolean',
     selectedId: 'text',
     onSelect: 'handler',
   },
@@ -21,6 +22,8 @@ export type ProfileGridProps = {
   title?: string;
   people?: readonly Profile[];
   empty?: string;
+  /** The first read has not finished: the empty text is not the truth yet. */
+  loading?: boolean;
   selectedId?: string;
   onSelect?: (id: string) => void;
   className?: string;
@@ -30,6 +33,7 @@ export default function ProfileGrid({
   title,
   people = [],
   empty = 'Nobody to show',
+  loading = false,
   selectedId,
   onSelect,
   className,
@@ -38,7 +42,9 @@ export default function ProfileGrid({
     <section className={['profile-grid', className].filter(Boolean).join(' ')} >
       {title ? <h2 className="profile-grid__title" >{title}</h2> : null}
       {people.length === 0 ? (
-        <p className="profile-grid__empty">{empty}</p>
+        <p className="profile-grid__empty" aria-live="polite">
+          {loading ? 'Loading…' : empty}
+        </p>
       ) : (
         <ul className="profile-grid__list" >
           {people.map(person => (

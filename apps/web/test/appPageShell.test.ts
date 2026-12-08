@@ -116,3 +116,16 @@ test('server: runtime metadata route and refresh option use the same permissions
  assert.match(server,/appRuntimeMetadata\(session\.tenant_id,session\.user_id,req\.query\.app\)/);
  assert.match(server,/components:\[\],\s*standalonePresentation:/);
 });
+
+test('switching to an app always replaces the workspace document, and keeps the page hash',()=>{
+ const shell=read('core/workspace/AppShell/AppPageShell.tsx');
+ // The requested page lives in the hash (#/login): the handoff keeps the query AND the hash.
+ assert.match(shell,/answer\.url \+ \(window\.location\.search \|\| ''\) \+ \(window\.location\.hash \|\| ''\)/);
+ const setup=read('core/workspace/SetupShell/setupAppShell.tsx');
+ // Every app route is a full page load: App.tsx mounts AppPageShell, which opens the converted
+ // app. pushState alone leaves SetupApp mounted and draws the old runtime.
+ const block=setup.slice(setup.indexOf("routeWithApp.kind === 'app-home'"),
+  setup.indexOf('const target=new URL'));
+ assert.doesNotMatch(block,/if \(standalone\) \{/);
+ assert.match(setup,/window\.location\.assign\(target\.pathname\+target\.search\)/);
+});

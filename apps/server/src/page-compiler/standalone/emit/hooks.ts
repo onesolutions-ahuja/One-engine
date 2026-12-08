@@ -172,6 +172,8 @@ const lowerFirst=(name:string)=>name?name.charAt(0).toLowerCase()+name.slice(1):
 const pascal=(name:string)=>name?name.charAt(0).toUpperCase()+name.slice(1):name;
 
 /** The component types this module draws a list of records for. */
+/** The lists that say "nothing to show": they say it only once the page's first read is done. */
+const LOADING_LISTS=new Set(['cart','table','line_items','card_grid','profile_grid']);
 const TYPES=new Set(['cart','table','line_items','card_grid','chart','ticket_board','tabs',
  'profile_grid','id_card','spacemap']);
 /** A component that shows the rows of an Object as a list of choices. */
@@ -582,6 +584,10 @@ export function emitHooks(input:HooksInput):HookEmission{
     card_grid:'items',chart:'data',ticket_board:'tickets',tabs:'items',profile_grid:'people',
     id_card:'fields',spacemap:'spaces'};
    keys.push(keyOf[base]??'rows');
+   if(LOADING_LISTS.has(base)){
+    returns.push('    loading: !rowsLoaded,');
+    keys.push('loading');
+   }
    if(base==='ticket_board'&&returns.some(line=>line.includes('selectedId:')))keys.push('selectedId');
    // A table's columns are the second prop its hook returns.
    if(returns.some(line=>line.includes('columns:')))keys.push('columns');
@@ -603,6 +609,7 @@ export function emitHooks(input:HooksInput):HookEmission{
    ' */',
    ...importLine([...((readsAll&&!(selector&&readsRows))||currentReads.size?['useRows']:[]),
     ...(currentLinks.size?['useRowsById']:[]),...(currentTick?['useClockTick']:[]),
+    ...(LOADING_LISTS.has(base)?['useRowsLoaded']:[]),
     ...(currentUsesSession?['useSession']:[])],dataFromHooks),
    ...((textLike||valueLike)&&currentUsesRow&&!readsAll?['import type { Row } from '+q(dataFromHooks)+';']:[]),
    ...(selector&&readsRows?['import { '+selector.hook+' } from '+q(input.selectorsPath??'../selectors')+';']:[]),
@@ -631,6 +638,7 @@ export function emitHooks(input:HooksInput):HookEmission{
      :['  // The rows this component shows, once its own filter has chosen them.',
      '  const rows = all.filter((row) => '+filterExpr+');']:[]),
    ...rowLines,
+   ...(LOADING_LISTS.has(base)?['  const rowsLoaded = useRowsLoaded();']:[]),
    ...pre,
    '',
    '  return {',

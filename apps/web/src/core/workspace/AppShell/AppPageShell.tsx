@@ -42,7 +42,11 @@ export default function AppPageShell({ onLeave }: {
     void apiRequest<{ url?: string; issues?: string[] }>('/apps/' + encodeURIComponent(appId) + '/standalone')
       .then(answer => {
         if (!active) return;
-        if (answer?.url) { window.location.replace(answer.url + (window.location.search || '')); return; }
+        // The page asked for is in the hash (#/login): keep the query AND the hash.
+        if (answer?.url) {
+          window.location.replace(answer.url + (window.location.search || '') + (window.location.hash || ''));
+          return;
+        }
         const issues = Array.isArray(answer?.issues) ? answer.issues.filter(issue => typeof issue === 'string' && issue.trim()) : [];
         setOpening({ error: issues[0] ?? 'This app has no build yet: open Page Builder and publish it.' });
       })

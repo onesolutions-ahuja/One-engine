@@ -32,6 +32,9 @@ import {definitionOf} from '../src/page-compiler/standalone/components/index.js'
 import {assertCleanOutput} from '../src/page-compiler/standalone/appFiles.js';
 import {generateStandaloneApp}
  from '../src/page-compiler/standalone/standaloneApp.js';
+import {joinServerFiles,serverModuleJs}
+ from '../src/page-compiler/standalone/serverActions.js';
+import {declaredPageApi} from '../src/page-compiler/standalone/standaloneStore.js';
 import type {AppObject} from '../src/page-compiler/standalone/contract.js';
 
 const ROOT=join(import.meta.dirname,'..','..','..');
@@ -363,4 +366,92 @@ test('sign in works as Une: errors show, staff PIN sign-in, dotted values, home 
   pages:pagesOf() as never,objects:fixture.objects,home:'smart_till_billing_mp'});
  const appTsx=homed.files.find(file=>file.path==='App.tsx')?.content??'';
  assert.match(appTsx,/path="\/" element=\{<Navigate to="\/smart_till_billing_mp"/);
+});
+
+test('every server action a page runs is in the build: Clock in / out included', async () => {
+ const all=files();
+ const oneFolder=/^(pages|popups|prints)\/[^/]+\/[^/]+\.server\.ts$/;
+ const modules=new Map<string,string>();
+ for(const [path,content] of all){
+  if(!oneFolder.test(path))continue;
+  // The build's own page.server.ts is formatted with Prettier: single quotes.
+  const page=declaredPageApi(content);
+  assert.ok(page,path+' declares the page its actions are called by');
+  const folder=path.slice(0,path.lastIndexOf('/')+1);
+  const joined=joinServerFiles(content,module=>all.get(folder+module));
+  modules.set(page,await serverModuleJs(joined));
+ }
+ // The page the till signs in on: its Clock in / out is a server action the build must have.
+ assert.match(modules.get('login')??'',/["']ClockBtn\.click["']/);
+ const missing:string[]=[];
+ for(const [path,content] of all){
+  if(!/(^|\/)use[A-Za-z0-9_]+Actions\.ts$/.test(path))continue;
+  for(const call of content.matchAll(/runAction\(([\s\S]*?)\);/g)){
+   const key=/'([A-Za-z0-9_.-]+)',\s*'([A-Za-z0-9_.-]+\.(?:click|change|start|select|rowSelect|qtyincrease|qtydecrease|customButton\d))',\s*''/.exec(call[1]!);
+   if(!key)continue;
+   const module=modules.get(key[1]!);
+   if(!module||!(module.includes('"'+key[2]+'"')||module.includes("'"+key[2]+"'")))
+    missing.push(path+': '+key[1]+'.'+key[2]);
+  }
+ }
+ assert.deepEqual(missing,[],'no page runs an action its server module does not have');
+});
+
+test('"Who\'s working?" says it is loading until the first read finishes', () => {
+ const all=files();
+ // The list hooks know the read is still running, and the lists say nothing else while it is.
+ assert.match(all.get('pages/login/LoginBg/useStaffGrid.ts')??'',/useRowsLoaded/);
+ assert.match(all.get('pages/login/LoginBg/useStaffGrid.ts')??'',/loading: !rowsLoaded/);
+ const cardGrid=all.get('components/CardGrid.tsx')??'';
+ assert.match(cardGrid,/loading = false,/);
+ assert.match(cardGrid,/loading \? \(\s*<p className="card-grid__empty" aria-live="polite">\s*Loading…/);
+ // The empty text is drawn only after the first read: the runtime marks it once.
+ const records=all.get('data/records.ts')??'';
+ assert.match(records,/export function markRowsLoaded/);
+ assert.match(records,/export function useRowsLoaded/);
+ const data=all.get('pages/login/login.data.ts')??'';
+ assert.match(data,/markRowsLoaded\(\)/);
+});
+
+test('Clear wipes the PIN only, and a card with no Id never clears the pick', () => {
+ const all=files();
+ const clear=(all.get('pages/login/Panel/usePanelActions.ts')??'')
+  .slice((all.get('pages/login/Panel/usePanelActions.ts')??'').indexOf('LockKeyClearClick'));
+ const clearBody=clear.slice(0,clear.indexOf('/**',10));
+ assert.match(clearBody,/'pin', 'Value', ''\)/);
+ assert.doesNotMatch(clearBody,/StaffGrid/);
+ const cardGrid=all.get('components/CardGrid.tsx')??'';
+ // A blank id is not a record: tapping such a card does not write an empty selection.
+ assert.match(cardGrid,/const id = item\.id == null \? '' : String\(item\.id\);/);
+ assert.match(cardGrid,/if \(id\) onSelect\?\.\(id\)/);
+ assert.doesNotMatch(cardGrid,/item\.id \?\? String\(index\)/);
+});
+
+test('a screen with no layout for its size shows the nearest one, scaled whole', () => {
+ const all=files();
+ // The login page is a Custom layout: no window is designed for it, so it is scaled.
+ const login=all.get('pages/login/LoginPage.tsx')??'';
+ assert.match(login,/const fits = false;/);
+ assert.match(login,/import ScreenFit from '\.\.\/\.\.\/ScreenFit';/);
+ const size=/<ScreenFit width=\{(\d+)\} height=\{(\d+)\}>/.exec(login);
+ assert.ok(size,'the page is drawn at its design size');
+ assert.ok(Number(size[1])>0&&Number(size[2])>0);
+ // A layout designed for its size is drawn as it is: the same page, marked Desktop.
+ const desktop=generateStandaloneApp({appApi:fixture.appApi,title:fixture.appApi,
+  pages:pagesOf().map(page=>({...page,variant:'Desktop'})) as never,objects:fixture.objects});
+ const desktopPage=desktop.files.find(file=>file.path==='pages/login/LoginPage.tsx')?.content??'';
+ assert.match(desktopPage,/const fits = viewport\.width > 1024;/);
+ assert.match(desktopPage,/const viewport = useScreenSize\(\);/);
+ assert.match(desktopPage,/import \{ useScreenSize \} from '\.\.\/\.\.\/useScreenWidth';/);
+ // A popup keeps its canvas, and a print page prints: neither is scaled to the window.
+ assert.doesNotMatch(all.get('popups/smart-till-confirm/SmartTillConfirmPage.tsx')??'x',/ScreenFit/);
+ assert.doesNotMatch(all.get('prints/SmartTillReceiptPrint.tsx')??'x',/ScreenFit/);
+ // The screen is whole: no scrolling, and no wrapping or stacking of its rows.
+ const fit=all.get('ScreenFit.tsx')??'';
+ assert.match(fit,/Math\.min\(size\.width \/ Math\.max\(1, width\), size\.height \/ Math\.max\(1, height\)\)/);
+ const css=all.get('app.css')??'';
+ assert.match(css,/\.screen-fit \{\s*position: fixed;\s*inset: 0;/);
+ assert.match(css,/\.screen-fit \.layout-row \{\s*flex-wrap: nowrap;/);
+ assert.match(css,/\.screen-fit \.container--row \{\s*flex-direction: row;/);
+ assert.match(all.get('theme.css')??'',/:root,\n\.theme-base \{/);
 });

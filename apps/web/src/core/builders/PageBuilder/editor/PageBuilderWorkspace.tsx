@@ -43,6 +43,18 @@ export function createPageBuilder(components: PageBuilderComponents) {
             placement={placement} />
         </React.Suspense>}
         <PageManagerDialogs props={props} editorState={editorState} management={management} />
+        {/* Publish: everything waits (no clicks) until it has finished; then one message says the result. */}
+        {management.publishing && <div role="alertdialog" aria-modal="true" aria-busy="true" aria-label="Publishing"
+          style={{position:'fixed',inset:0,zIndex:10000,display:'flex',alignItems:'center',justifyContent:'center',
+            background:'rgba(255,255,255,0.6)',cursor:'wait'}}>
+          <style>{'@keyframes publish-spin{to{transform:rotate(360deg)}}'}</style>
+          <div style={{display:'flex',alignItems:'center',gap:12,padding:'16px 24px',borderRadius:8,
+            background:'#fff',boxShadow:'0 4px 24px rgba(0,0,0,0.15)',fontSize:15}}>
+            <span style={{width:22,height:22,border:'3px solid #d0d5dd',borderTopColor:'#1a73e8',borderRadius:'50%',
+              animation:'publish-spin 0.8s linear infinite'}}/>
+            Publishing… please wait
+          </div>
+        </div>}
       </div></PageFormulaScope>
     );
   };

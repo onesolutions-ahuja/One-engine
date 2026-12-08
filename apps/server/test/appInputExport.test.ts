@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import express from 'express';
+import type {SqlPersistence} from '../src/system-files/sql-persistence.js';
+import {appInputExport,registerAppCodeExport} from '../src/system-support/app-code-export.js';
+import {readGoInput} from '../src/go/steps/1-read-file.js';
+import {generatePageSource} from '../src/page-compiler/source/generatePageSource.js';
+import {buildPageCode} from '../src/page-compiler/code/pageCode.js';
+import {compilePage} from '../src/page-compiler/compilePage.js';
+
+/** One page design of the app, as Page Builder stores it. */
+const design=(apiName:string,layoutVariant:string)=>({apiName,layoutVariant,label:apiName,pageType:'App Page',
+ canvasWidth:1024,canvasHeight:768,layoutMode:'free-canvas',
+ components:[{id:'pay',type:'Custom:smart_button',label:'Pay',visible:true,
+  position:{x:10,y:20,width:120,height:40},properties:{navigatorName:'Pay',caption:'Pay'}}]});
+
+type StoredPage={pageApi:string;variant:string;version:number;page:unknown};
+
+/** The newest package row, with pages_json written as publish writes it (page + code files). */
+const packageRow=(pages:Record<string,StoredPage>,files:Record<string,string>|null={})=>({
+ hash:'hash-1',code:'window.__uneAppPackage={};',created_at:new Date('2026-12-08T09:00:00Z'),
+ pages_json:JSON.stringify(Object.fromEntries(Object.entries(pages).map(([key,screen])=>[key,
+  {pageApi:screen.pageApi,variant:screen.variant,version:screen.version,page:screen.page,
+   ...(files?{files}:{})}])))
+});
+
+/** The app's Settings row (md_tenant_app_metadata) with the values the dialog edits. */
+const appRow={app_id:'app-1',api_name:'SMARTTILL',label:'Smart Till',description:'Point of sale',
+ brand_color:'#123456',revision:4,lock_enabled:true,lock_idle_minutes:3,guest_enabled:true,
+ guest_page:'guest_home',guest_profile:'SMARTTILL_Guest',guest_object:'ServicePoint',run_published_code:true};
+
+/** The app block every download must carry: page apiNames, never ids. */
+const expectedApp={apiName:'SMARTTILL',label:'Smart Till',
+ homePages:{desktop:'login',tablet:'login',phone:'login',custom:'login'},
+ signIn:{enabled:true,idleMinutes:3},
+ settings:{description:'Point of sale',brandColor:'#123456',
+  guestAccess:{enabled:true,pageApiName:'guest_home',profile:'SMARTTILL_Guest',objectApiName:'ServicePoint'},
+  navigationItems:['Product'],navigationPageApiNames:['login'],
+  navigationOrder:[{type:'App Page',apiName:'login'},{type:'Object',apiName:'Product'}],
+  utilityItems:['Notes'],runPublishedCode:true,revision:4}};
+
+type Fixture={packages?:unknown[];app?:Record<string,unknown>|null;homes?:unknown[];
+ navigation?:unknown[];utilities?:string[]};
+
+/** A database that answers each of the export's read-only queries from the fixture. */
+function database(fixture:Fixture):SqlPersistence{
+ const app=fixture.app===undefined?appRow:fixture.app;
+ return {query:async(sql:string)=>{
+  if(/FROM md_app_packages/.test(sql))return {rows:fixture.packages??[]};
+  if(/FROM md_app_home_pages/.test(sql))return {rows:fixture.homes??[]};
+  if(/FROM md_tenant_app_navigation/.test(sql))return {rows:fixture.navigation??[]};
+  if(/FROM md_tenant_app_utilities/.test(sql))
+   return {rows:(fixture.utilities??[]).map(utility_name=>({utility_name}))};
+  if(/md_tenant_app_metadata/.test(sql))return {rows:app?[app]:[]};
+  return {rows:[]};
+ }} as unknown as SqlPersistence;
+}
+
+/** The fixture a published app has: one package, login on every device, a menu and Notes. */
+const fixture=(packages:unknown[]):Fixture=>({packages,
+ homes:['desktop','tablet','phone','custom'].map(form_factor=>({form_factor,api_name:'login'})),
+ navigation:[{entry_type:'App Page',api_name:'login'},{entry_type:'Object',api_name:'Product'}],
+ utilities:['Notes']});
+
+const onePage=[packageRow({'login.Desktop':{pageApi:'login',variant:'Desktop',version:7,
+ page:design('login','Desktop')}})];
+
+function client(db:SqlPersistence){
+ const app=express();
+ app.use((req,_res,next)=>{ (req as unknown as {actor?:unknown}).actor={tenant_id:'tenant-1',user_id:'user-1'}; next(); });
+ registerAppCodeExport(app,db,{require:async()=>{}} as never);
+ return app;
+}
+/** Answer one request with its own server, then close it: no port is left behind. */
+async function ask(db:SqlPersistence,path:string,init?:RequestInit){
+ const server=client(db).listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ const origin='http://127.0.0.1:'+(server.address() as {port:number}).port;
+ try{
+  const response=await fetch(origin+'/api/metadata/apps/SMARTTILL'+path,init);
+  return {status:response.status,headers:response.headers,body:await response.json() as unknown};
+ }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
+}
+
+test('the input JSON carries the app settings, then one design per "<page>.<Layout>"',async()=>{
+ const input=await appInputExport(database(fixture(onePage)),'tenant-1','SMARTTILL');
+ assert.ok(input);
+ assert.deepEqual(input.app,expectedApp);
+ assert.deepEqual(Object.keys(input).filter(key=>key!=='app'),['login.Desktop']);
+ assert.deepEqual(input['login.Desktop'],design('login','Desktop'));
+ // The output (code files, versions) is not in the input file.
+ assert.doesNotMatch(JSON.stringify(input),/"files"|"version"|"rows"|"printTemplates"/);
+});
+
+test('an app with no settings row still exports the page designs, with defaults',async()=>{
+ const input=await appInputExport(database({packages:onePage,app:null}),'tenant-1','SMARTTILL');
+ assert.ok(input);
+ assert.equal(input.app.apiName,'SMARTTILL');
+ assert.equal(input.app.label,'SMARTTILL');
+ assert.deepEqual(input.app.homePages,{desktop:'',tablet:'',phone:'',custom:''});
+ assert.deepEqual(input.app.signIn,{enabled:false,idleMinutes:5});
+ assert.equal(input.app.settings.revision,0);
+ assert.deepEqual(Object.keys(input.app.settings.guestAccess),['enabled','pageApiName','profile','objectApiName']);
+ assert.deepEqual(Object.keys(input).filter(key=>key!=='app'),['login.Desktop']);
+});
+
+test('the input JSON is what the Go converter reads: "app" is settings, not a page',async()=>{
+ const input={app:expectedApp,...{
+  'login.Desktop':design('login','Desktop'),
+  'pay_popup.Custom':design('pay_popup','Custom')
+ }};
+ const read=readGoInput(input);
+ assert.deepEqual(read.pages.map(page=>page.key),['login.Desktop','pay_popup.Custom']);
+ assert.deepEqual(read.issues,[]);
+});
+
+test('no published package is no input file',async()=>{
+ assert.equal(await appInputExport(database(fixture([])),'tenant-1','SMARTTILL'),null);
+ // A package from before code files (page metadata only) is not a usable input file either.
+ assert.equal(await appInputExport(database(fixture([packageRow({'login.Desktop':
+  {pageApi:'login',variant:'Desktop',version:1,page:design('login','Desktop')}},null)])),'tenant-1','SMARTTILL'),null);
+});
+
+test('the code-export route answers the app settings and the page designs as JSON',async()=>{
+ const answer=await ask(database(fixture(onePage)),'/code-export');
+ assert.equal(answer.status,200);
+ assert.deepEqual(answer.body,{app:expectedApp,'login.Desktop':design('login','Desktop')});
+ assert.equal(answer.headers.get('cache-control'),'private, no-store');
+});
+
+test('the code-export route says to publish when there is no package',async()=>{
+ const answer=await ask(database(fixture([])),'/code-export');
+ assert.equal(answer.status,400);
+ assert.deepEqual(answer.body,{error:'Publish the app first'});
+});
+
+/** One published page whose code files are what publish writes, so the zip can be built from it. */
+function publishedPage(){
+ const page=design('till','Desktop');
+ const pageCode=buildPageCode(compilePage(page as never,[],{strictLegacy:true}));
+ const files=Object.fromEntries(generatePageSource({appApi:'SMARTTILL',pageApi:'till',variant:'Desktop',
+  page:page as never,pageCode}).files.map(file=>[file.path,file.content]));
+ return {page,files};
+}
+
+test('the zip route still answers the converted app',async()=>{
+ const {page,files}=publishedPage();
+ const answer=await ask(database(fixture([packageRow(
+  {'till.Desktop':{pageApi:'till',variant:'Desktop',version:1,page}},files)])),
+  '/code-export/zip?format=base64',{method:'POST'});
+ assert.equal(answer.status,200);
+ const body=answer.body as {fileName:string;base64:string;files:number};
+ assert.equal(body.fileName,'SMARTTILL_app.zip');
+ assert.ok(body.files>0);
+ // A zip local file header: the route still returns a real archive, not JSON.
+ assert.equal(Buffer.from(body.base64,'base64').readUInt32LE(0),0x04034b50);
+});

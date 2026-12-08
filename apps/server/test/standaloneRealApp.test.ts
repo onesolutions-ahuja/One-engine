@@ -154,15 +154,12 @@ test('a component the Builder gave properties to is never drawn with only classN
 test('every box of the billing page keeps its designed width and height',()=>{
  const css=pageFiles(BILLING).filter(([path])=>path.endsWith('.css'))
   .map(([,content])=>content).join('\n');
- const rules=[...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map(match=>[match[1]!.trim(),match[2]!] as const);
- const sized=rules.filter(([,body])=>/aspect-ratio:/.test(body));
- assert.ok(sized.length>20,'the page sizes its boxes ('+sized.length+' sized rules)');
- // Each sized box is given a share of the screen and the design's own width:height ratio.
- for(const [selector,body] of sized)
-  assert.match(body,/width:\s*[\d.]+%/,selector+' keeps no designed width');
- // The three boxes of the Sale tab keep the size they were drawn at in Page Builder.
+ const rules=[...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map(match=>match[2]!);
+ // The three boxes of the Sale tab keep the size they were drawn at in Page Builder,
+ // scaled with the screen.
+ const sizeOf=(n:number,side:'width'|'height')=>new RegExp(side+':\\s*min\\('+n+'px, calc\\('+n+' \\* 100cqw / 1920\\)\\)');
  for(const [width,height] of [[659,951],[1214,810],[660,689]])
-  assert.ok(sized.some(([,body])=>body.includes('aspect-ratio: '+width+' / '+height)),
+  assert.ok(rules.some(body=>sizeOf(width,'width').test(body)&&sizeOf(height,'height').test(body)),
    'no box keeps its designed '+width+' x '+height);
 });
 

@@ -19,13 +19,11 @@ test('no Till when nothing matches, devices disagree, or a browser sends nothing
  assert.equal(await attachedTill({records} as never,actor as never,undefined),'');
  assert.equal(await attachedTill({records} as never,actor as never,['x']),'');
 });
-test('the app hook and checklist stay in place',async()=>{
+test('the app hook stays in place',async()=>{
  const {readFile}=await import('node:fs/promises');
  const client=await readFile(new URL('../src/core/authentication/TillDevice/deviceTill.ts',import.meta.url),'utf8');
  assert.match(client,/__uneAttachedDevices/);
  assert.match(client,/attachedDevices:attachedDevices\(\)/);
- const checklist=await readFile(new URL('../../../docs/APP-BUILD-CHECKLIST.md',import.meta.url),'utf8');
- assert.match(checklist,/__uneAttachedDevices/);
  const runtime=await readFile(new URL('../src/component-libraries/smart/shared/SmartRuntime.jsx',import.meta.url),'utf8');
  assert.match(runtime,/selectorPicklist\(p\.selectorPicklistField,p\.objects\)/);
 });

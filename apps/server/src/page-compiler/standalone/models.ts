@@ -111,7 +111,7 @@ const indexLines=(items:Array<{apiName:string;typeName:string;map?:string}>):str
 
 export function modelTypes(objects:readonly AppObject[]):{source:string;
  files:Array<{path:string;content:string}>;index:ModelIndex}{
- const index:ModelIndex=new Map<string,{typeName:string;fields:Record<string,string>}>();
+ const index:ModelIndex=new Map();
  const used=new Set<string>();
  const items:Array<{apiName:string;typeName:string;text:string}>=[]; 
  for(const object of objects??[]){
@@ -122,7 +122,12 @@ export function modelTypes(objects:readonly AppObject[]):{source:string;
   // keep both, so a page cannot type one Object's rows as another's.
   for(let suffix=2;used.has(typeName);suffix++)typeName=typeNameOf(apiName)+String(suffix);
   used.add(typeName);
-  index.set(apiName,{typeName,fields:fieldTypesOf(object)});
+  const targets:Record<string,string>={};
+  for(const field of object.fields??[]){
+   const target=field.relationship?.targetObject;
+   if(typeof target==='string'&&target)targets[field.apiName]=target;
+  }
+  index.set(apiName,{typeName,fields:fieldTypesOf(object),...(Object.keys(targets).length?{targets}:{})});
   // A type alias (not an interface): an Object's rows are a plain record, so a helper that
   // takes `Row[]` can be given `CartLine[]` without a cast.
   items.push({apiName,typeName,

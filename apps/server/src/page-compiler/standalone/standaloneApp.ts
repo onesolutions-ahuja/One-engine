@@ -22,7 +22,7 @@ import type {PageComponentLike} from '../source/generatePageSource.js';
 import {componentId,propsOf} from '../source/generatePageCss.js';
 import {appFiles,cleanGeneratedFiles,type AppFile,type AppPage} from './appFiles.js';
 import {renderWiredPage} from './pageFiles.js';
-import {pageServerSource} from './serverActions.js';
+import {pageServerFiles,type PlacedServerEntry} from './serverActions.js';
 import {componentNames,namedComponents} from './naming.js';
 import {modelTypes} from './models.js';
 import type {AppObject,StandaloneWiring} from './contract.js';
@@ -31,10 +31,13 @@ import {componentTemplates,definitionOfComponent,effectiveType,renderComponent,l
 import {pageLogicSource,sharedServerSource} from './pageLogic.js';
 import {emitHooks,numbers} from './emit/hooks.js';
 import {placeBindings,type BindingReport} from './bindingGate.js';
-import {emitPageData,mergeSources} from './emit/data.js';
+import {emitPageData,mergeSources,type ReadSourceLike} from './emit/data.js';
+import {splitSourceFilter,storedFields} from './serverFilters.js';
+import {pageStylesheet,themeValues} from './pageCss.js';
 import {pageKindOf,pageLocation,rerootImports,rootFrom,type PageLocation} from './emit/areas.js';
 import {compilePage} from '../compilePage.js';
 import {emitActions} from './emit/actions.js';
+import {groupedStateFiles} from './emit/state.js';
 import {formulasLibrarySource} from './helpers.js';
 
 const dirnameOf=(path:string):string=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'';
@@ -98,8 +101,6 @@ function switcher(loc:PageLocation,title:string,screens:ReadonlyArray<{variant:s
 const wiring:StandaloneWiring={componentTemplates,renderComponent,layoutTree,themeCss,
  componentClassName,pageLookCss,pageLogicSource,sharedServerSource};
 
-/** The longest stylesheet a page writes before it is split by rule. */
-const MAX_CSS=400;
 
 /** page.css of a page A laid out: the frame only, the components bring their own look. */
 const layoutCss=(pageClass:string):string=>['/* The frame of this screen: a column of rows, a row of columns. */',
@@ -128,6 +129,10 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
  }
  // The app's models once (models.ts): every page's rows are typed by them.
  const models=modelTypes(input.objects??[]);
+ // The theme's values: a page's colour or size that is one of them is written as its variable.
+ const themeLookup=themeValues(wiring.themeCss(input.tenantBrand??{})??'');
+ // The fields the server filters on: stored values, one lookup step deep.
+ const stored=storedFields(input.objects??[]);
  // The component types the pages use: one component file each, however many pages use it.
  const usedTypes=new Set<string>();
  const files:AppFile[]=[];
@@ -179,10 +184,24 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    const found=stateValues.find(value=>value.component+'.'+value.property===reference);
    return found?'state.'+found.variable:undefined;
   };
+  // The page's data sources, as the page compiler decided them: each one's filter is split into
+  // what the server works out (sent with the read) and what only the browser can (its hook's).
+  const compiled=(()=>{
+   try{return compilePage(page.page as never,(input.objects??[]) as never);}catch{return null;}
+  })();
+  const compiledSources:ReadSourceLike[]=[];
+  const sourceOfComponent=new Map<string,{id:string;browser:string}>();
+  for(const source of compiled?.dataSources??[]){
+   const split=splitSourceFilter({object:source.objectApiName,filters:source.filters,
+    filterLogic:source.filterLogic,filterFormula:source.filterFormula,stored:stored(source.objectApiName)});
+   compiledSources.push({id:source.id,object:source.objectApiName,...(split.server.length?{filters:split.server}:{})});
+   for(const component of source.components)sourceOfComponent.set(component,{id:source.id,browser:split.browser});
+  }
   // The hooks are written beside the area their component is drawn in; they are first written
   // one folder under the layout (hooks/) and moved there, their imports kept.
   const hooks=emitHooks({components,models:models.index,dataPath,names,classes,
-   criteriaOf:()=>({}),stateFor,...(stateBase?{stateType,statePath:'../'+stateBase}:{})});
+   sourceOf:id=>sourceOfComponent.get(id),selectorsPath:'../selectors',
+   stateFor,...(stateBase?{stateType,statePath:'../'+stateBase}:{})});
   for(const [id,extra] of hooks.bindings){
    const existing=logic.bindings.get(id);
    if(existing)Object.assign(existing.props,extra.props);
@@ -261,7 +280,19 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const at=(areaDir:string,file:string)=>dir+(areaDir?'/'+areaDir:'')+'/'+file;
   out.push({path:at('',pageFileName),content:wiredPage.page});
   for(const file of wiredPage.files)out.push({path:dir+'/'+file.path,content:file.content});
-  if(logic.state)out.push({path:at('',logic.state.path),content:logic.state.content});
+  // The page's values: each area's in its own hook (at most 30 a hook), the page's state
+  // composing them; a page with no areas keeps the one state file.
+  const grouped=logic.state?groupedStateFiles({page:apiName,components,
+   values:stateValues.map(value=>({...value,type:value.type??'string',initial:value.initial??"''"})),
+   areaOf:value=>{
+    const component=components.find(item=>(String(propsOf(item).navigatorName??'').trim()
+     ||componentId(item))===value.component);
+    const areaDir=component?wiredPage.dirOf.get(componentId(component))??'':'';
+    if(!areaDir)return undefined;
+    return {dir:areaDir,name:wiredPage.areas.find(area=>area.dir===areaDir)?.name??areaDir};
+   }}):null;
+  if(grouped)for(const file of grouped)out.push({path:at('',file.path),content:file.content});
+  else if(logic.state)out.push({path:at('',logic.state.path),content:logic.state.content});
   // A component's hook is written in the folder of the area it is drawn in.
   for(const file of hooks.files){
    const name=file.path.replace(/^hooks\//,'');
@@ -281,35 +312,42 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
     stateType,statePath:(area.dir?'../':'./')+stateBase,models:models.index,handlers:own,values:stateValues});
    if(actions)out.push({path:at(area.dir,actions.path),content:actions.content});
   }
-  // What the page reads when it opens: its Objects, and the totals the server adds up.
-  const compiled=(()=>{
-   try{return compilePage(page.page as never,(input.objects??[]) as never);}catch{return null;}
-  })();
+  // What the page reads when it opens: its data sources (filtered by the server), the record
+  // sets its code reads, the records its lookups name, and the totals the server adds up.
+  if(hooks.selectors)out.push({path:at('','selectors.ts'),
+   content:rerootImports(hooks.selectors.content,dir+'/hooks',dir)});
+  const setSources:ReadSourceLike[]=(logic.sources??[]).map((source,index)=>({id:'set'+String(index+1)
+   +'.'+source.object,...source}));
+  const covered=new Set([...compiledSources,...setSources].map(source=>source.object));
+  // An Object the page's code reads with no source of its own (a total over another Object):
+  // its rows are read whole, as before.
   const read=new Set<string>();
   for(const file of out)
-   for(const match of file.content.matchAll(/useRows<[^>]*>\(\s*"([^"]+)"/g))read.add(match[1]!);
-  const sources=mergeSources(logic.sources??[],
-   (compiled?.dataSources??[]).map(source=>({object:source.objectApiName})),
-   [...read].sort().map(object=>({object})));
+   for(const match of file.content.matchAll(/useRows<[^>]*>\(\s*"([^"]+)"\s*\)/g))
+    if(!covered.has(match[1]!))read.add(match[1]!);
+  const linkSources:ReadSourceLike[]=hooks.links.map(link=>({id:'link.'+link.object+'.'+link.field,
+   object:link.target,linked:{object:link.object,field:link.field}}));
+  const sources=mergeSources(compiledSources,setSources,
+   [...read].sort().map(object=>({id:'all.'+object,object})),linkSources);
   out.push({path:at('',loc.kebab+'.data.ts'),content:emitPageData({page:apiName,dataPath,sources,
-   totals:logic.totals??[],models:models.index})});
+   popup:loc.kind==='popup',totals:logic.totals??[]})});
   const looks=wiring.pageLookCss(components,classes);
   // What floats on the page (a popup, a dock) keeps its own place, in its own class.
   const placed=absoluteRules(layoutTree(components),classes);
-  const sheet=[layoutCss(folder),placed.join('\n'),looks].filter(text=>text.trim()).join('\n');
-  // A long stylesheet is split by rule: the page's css imports the rest, so no file is a wall.
-  const sheetLines=sheet.split('\n');
-  if(sheetLines.length>MAX_CSS){
-   const chunks:string[][]=[];
-   for(let index=0;index<sheetLines.length;index+=MAX_CSS)
-    chunks.push(sheetLines.slice(index,index+MAX_CSS));
-   const rest=chunks.slice(1).map((_chunk,index)=>loc.kebab+'-look-'+(index+2)+'.css');
-   out.push({path:at('',loc.kebab+'.css'),content:[...rest.map(file=>'@import "./'+file+'";'),
-    ...chunks[0]!].join('\n')});
-   rest.forEach((file,index)=>out.push({path:at('',file),content:chunks[index+1]!.join('\n')}));
-  }else out.push({path:at('',loc.kebab+'.css'),content:sheet});
-  return {files:out,issues:[...(logic.issues??[]),...hooks.issues],navigates:false,
-   serverEntries:logic.serverActions};
+  // ONE stylesheet for the page: each selector once, theme values as theme variables, a colour
+  // used twice or more as a variable of the page.
+  out.push({path:at('',loc.kebab+'.css'),content:pageStylesheet({page:loc.kebab,theme:themeLookup,
+   css:[layoutCss(folder),placed.join('\n'),looks].filter(text=>text.trim()).join('\n'),
+   comment:['/* The frame of this screen: a column of rows, a row of columns; what floats on it, placed. */']})});
+  // Each server action belongs to the area (a tab's folder) its component is drawn in.
+  const serverEntries:PlacedServerEntry[]=(logic.serverActions??[]).map(entry=>{
+   const handler=handlers.find(item=>item.key===entry.key);
+   const areaDir=handler?wiredPage.dirOf.get(handler.componentId)??'':'';
+   const area=wiredPage.areas.find(item=>item.dir===areaDir);
+   const fromPage=(dir+(areaDir?'/'+areaDir:'')).slice(loc.dir.length).replace(/^\//,'');
+   return fromPage?{...entry,area:{dir:fromPage,name:area?.name??areaDir}}:entry;
+  });
+  return {files:out,issues:[...(logic.issues??[]),...hooks.issues],navigates:false,serverEntries};
  };
  const helperNames=new Set<string>();
  for(const [apiName,list] of byPage){
@@ -319,7 +357,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const loc=pageLocation(pageKindOf((layouts[0]??list[0])!.page?.pageType),apiName);
   let navigates=false;
   // The page's data actions, from every layout, become its ONE <page-name>.server.ts.
-  const serverEntries:Array<{key:string;code:string}>=[]; 
+  const serverEntries:PlacedServerEntry[]=[];
   const several=layouts.length>1;
   /** Puts a layout's files in the app: a print's own file sits beside its folder. */
   const place=(generated:{files:Array<{path:string;content:string}>},layoutDir:string):void=>{
@@ -352,10 +390,9 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    navigates=navigates||generated.navigates;
   }
   // The page's server module: one call per data action, one transaction (no imports at all).
-  if(serverEntries.length){
-   const source=pageServerSource({pageApi:apiName,entries:serverEntries});
-   if(source)files.push({path:loc.dir+'/'+loc.kebab+'.server.ts',content:source});
-  }
+  // The page's server files: its own actions and shared steps, and one file per tab.
+  for(const file of pageServerFiles({pageApi:apiName,pageFile:loc.kebab+'.server.ts',entries:serverEntries}))
+   files.push({path:loc.dir+'/'+file.path,content:file.content});
   // A layout with no components is still read, so its formulas are checked too.
   for(const page of list){
    if(layouts.includes(page))continue;

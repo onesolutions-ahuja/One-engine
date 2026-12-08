@@ -61,6 +61,12 @@ async function pinHash(){
 }
 
 const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):string=>{
+ // data.ts is the data/ folder now: its files, read as one.
+ if(path==='data.ts'){
+  const data=files.filter(item=>item.path.startsWith('data/'));
+  assert.ok(data.length,'the app has data/');
+  return data.map(item=>item.content).join('\n');
+ }
  const file=files.find(item=>item.path===path);
  assert.ok(file,'the app has '+path);
  return file.content;

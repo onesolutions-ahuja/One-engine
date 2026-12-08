@@ -21,6 +21,7 @@
  */
 import {transform} from 'esbuild';
 import {helperSource} from './helpers.js';
+import {batchLoops,rememberReads,sharedSteps} from './serverShape.js';
 
 /** One action of a page, as the page.server.ts generator reads it. */
 export type ServerActionInput={
@@ -87,6 +88,9 @@ export type ServerDb = {
   update(object: string, id: unknown, values: Where): Promise<Row>;
   remove(object: string, id: unknown): Promise<void>;
   updateWhere(object: string, where: Where, values: Where): Promise<number>;
+  /** One batch: every record created (or updated) in ONE call, in order. */
+  createMany(object: string, list: Where[]): Promise<Row[]>;
+  updateMany(object: string, items: Array<{id: unknown; values: Where}>): Promise<number>;
   removeWhere(object: string, where: Where, values: Where): Promise<number>;
   /** serverSteps.ts: the PIN is checked here, in this same transaction. */
   verifyPin(pin: unknown, user?: unknown): Promise<boolean>;
@@ -300,24 +304,157 @@ export async function serverModuleJs(source:string):Promise<string>{
   +' pageApi: typeof pageApi === "undefined" ? "" : pageApi};\n})();\n';
 }
 
-/** The page.server.ts file of one page: plain TypeScript, its types from server/runtime.ts. */
-export function pageServerSource(input:{pageApi:string;
- entries:ReadonlyArray<ServerActionEntry>}):string|null{
+/** The most code one tab's server file holds before its actions go on in a second file. */
+const MAX_SERVER_CHARS=28000;
+
+/** A server action, and the area (a tab's folder) of the component it belongs to. */
+export type PlacedServerEntry=ServerActionEntry&{area?:{dir:string;name:string}};
+
+/**
+ * An action that reads the same thing twice reads through this: each answer is kept until the
+ * action writes (a write may change any total), so the same read is made once.
+ */
+const REMEMBERED=`/** The same read twice in one action is read once: kept until the action writes. */
+export function remembered(db: ServerDb): ServerDb {
+  const one = new Map<string, Promise<Row>>();
+  const many = new Map<string, Promise<Row[]>>();
+  const totals = new Map<string, Promise<number>>();
+  const keep = <T>(kept: Map<string, Promise<T>>, key: unknown[], read: () => Promise<T>): Promise<T> => {
+    const name = JSON.stringify(key);
+    const found = kept.get(name);
+    if (found) return found;
+    const made = read();
+    kept.set(name, made);
+    return made;
+  };
+  const wrote = <T>(write: Promise<T>): Promise<T> => {
+    one.clear();
+    many.clear();
+    totals.clear();
+    return write;
+  };
+  return {
+    ...db,
+    get: (object, where) => keep(one, [object, where], () => db.get(object, where)),
+    list: (object, where) => keep(many, [object, where], () => db.list(object, where)),
+    count: (object, where) => keep(totals, ['count', object, where], () => db.count(object, where)),
+    sum: (object, field, where) => keep(totals, ['sum', object, field, where], () => db.sum(object, field, where)),
+    average: (object, field, where) => keep(totals, ['average', object, field, where], () => db.average(object, field, where)),
+    min: (object, field, where) => keep(totals, ['min', object, field, where], () => db.min(object, field, where)),
+    max: (object, field, where) => keep(totals, ['max', object, field, where], () => db.max(object, field, where)),
+    create: (object, values) => wrote(db.create(object, values)),
+    update: (object, id, values) => wrote(db.update(object, id, values)),
+    remove: (object, id) => wrote(db.remove(object, id)),
+    updateWhere: (object, where, values) => wrote(db.updateWhere(object, where, values)),
+    removeWhere: (object, where, values) => wrote(db.removeWhere(object, where, values)),
+    createMany: (object, list) => wrote(db.createMany(object, list)),
+    updateMany: (object, items) => wrote(db.updateMany(object, items)),
+  };
+}`;
+
+const camelOf=(name:string):string=>{
+ const clean=String(name??'').replace(/[^A-Za-z0-9]+(.)?/g,(_m,next:string|undefined)=>next?next.toUpperCase():'');
+ const given=/^[A-Za-z_]/.test(clean)?clean:'area'+clean;
+ return given.charAt(0).toLowerCase()+given.slice(1);
+};
+const kebabOf=(name:string):string=>String(name??'').replace(/([a-z0-9])([A-Z])/g,'$1-$2')
+ .replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'').toLowerCase()||'area';
+
+/**
+ * A page's server files: `<page>.server.ts` (its own actions, the runtime every action uses, the
+ * steps several actions share) and one `<tab>.server.ts` per tab folder with that tab's actions.
+ * The build joins them into the one module the server runs (joinServerFiles). Paths are from the
+ * page's folder.
+ */
+export function pageServerFiles(input:{pageApi:string;pageFile:string;
+ entries:ReadonlyArray<PlacedServerEntry>}):Array<{path:string;content:string}>{
  const seen=new Set<string>();
  const entries=input.entries.filter(entry=>{
   if(seen.has(entry.key))return false;
   seen.add(entry.key);
   return true;
  });
- if(!entries.length)return null;
+ if(!entries.length)return [];
  const helpers=new Set<string>();
  for(const entry of entries)for(const name of entry.helpers??[])helpers.add(name);
- return ['/** The server types are declared once, in server/runtime.ts. */',
-  'import type { Effect, PageState, Row, ServerAction, ServerActionInput, ServerDb, Where } from "'+'../..'+'/server/runtime";','',
+ // A loop of single writes is one batch; a read made twice is made once.
+ const lean=entries.map(entry=>({...entry,code:rememberReads(batchLoops(entry.code))}));
+ // Steps several actions repeat word for word: one shared function of the page.
+ const shared=sharedSteps(lean,new Set([...SCOPE_NAMES,...helpers]));
+ const byArea=new Map<string,{name:string;entries:Array<{key:string;code:string}>}>();
+ // A tab's actions past ~900 formatted lines (about 28,000 characters) go on in a second file.
+ const sizes=new Map<string,number>();
+ shared.entries.forEach((entry,index)=>{
+  const area=lean[index]!.area;
+  const base=area?.dir??'';
+  let part=1;
+  while(base&&(sizes.get(base+'#'+part)??0)+entry.code.length>MAX_SERVER_CHARS&&(sizes.get(base+'#'+part)??0)>0)part++;
+  sizes.set(base+'#'+part,(sizes.get(base+'#'+part)??0)+entry.code.length);
+  const dir=base&&part>1?base+'#'+part:base;
+  const group=byArea.get(dir)??{name:(area?.name??'')+(part>1?String(part):''),entries:[]};
+  group.entries.push(entry);
+  byArea.set(dir,group);
+ });
+ const usesRemembered=shared.entries.some(entry=>entry.code.includes('remembered(db)'));
+ const sharedNames=[...shared.functions.join('\n').matchAll(/^export async function ([A-Za-z0-9_]+)/gm)].map(match=>match[1]!);
+ const tabs=[...byArea].filter(([key])=>key).map(([key,group])=>{
+  const dir=key.replace(/#\d+$/,'');
+  const variable=camelOf(group.name||dir.split('/').pop()!)+'Actions';
+  const file=dir+'/'+kebabOf(group.name||dir.split('/').pop()!)+'.server.ts';
+  const code=group.entries.map(entry=>entry.code).join('\n');
+  const pageFrom=posixRelative(dir,input.pageFile.replace(/\.ts$/,''));
+  const runtimeFrom=posixRelative(dir,'../../server/runtime');
+  const names=['actionScope',...(code.includes('remembered(')?['remembered']:[]),
+   ...sharedNames.filter(name=>new RegExp('\\b'+name+'\\(').test(code))];
+  return {dir,variable,path:file,content:['/** The server actions of the '+(group.name||dir)+' tab: one call, one transaction each. */',
+   'import type { ServerAction, ServerActionInput, ServerDb } from "'+runtimeFrom+'";',
+   'import { '+names.join(', ')+' } from "'+pageFrom+'";','',
+   'export const '+variable+': Record<string, ServerAction> = {',code,'};',''].join('\n')};
+ });
+ const own=byArea.get('')?.entries??[];
+ const page=['/** The server types are declared once, in server/runtime.ts. */',
+  'import type { Effect, PageState, Row, ServerAction, ServerActionInput, ServerDb, Where } from "'+'../..'+'/server/runtime";',
+  ...tabs.map(tab=>'import { '+tab.variable+' } from "./'+tab.path.replace(/\.ts$/,'')+'";'),'',
   scopeSource(helpers),'',
+  ...(shared.functions.length?['/** What every action is given: the scope a shared step reads. */',
+   'export type ActionScope = ReturnType<typeof actionScope>;','',...shared.functions]:[]),
+  ...(usesRemembered?[REMEMBERED,'']:[]),
   '/** This page, as the server knows it. */',
   'export const pageApi = '+JSON.stringify(input.pageApi)+';','',
+  ...(own.length||!tabs.length?['/** The actions of the page itself. */',
+   'const pageActions: Record<string, ServerAction> = {',own.map(entry=>entry.code).join('\n'),'};','']:[]),
   '/** Every action of this page that reads or writes records: one call, one transaction. */',
-  'export const actions: Record<string, ServerAction> = {',
-  entries.map(entry=>entry.code).join('\n'),'}',''].join('\n');
+  'export const actions: Record<string, ServerAction> = { '+[...(own.length||!tabs.length?['...pageActions']:[]),
+   ...tabs.map(tab=>'...'+tab.variable)].join(', ')+' };',''].join('\n');
+ return [{path:input.pageFile,content:page},...tabs.map(tab=>({path:tab.path,content:tab.content}))];
+}
+
+/** The page's server module as ONE file (its tabs' files joined in), or null when it has none. */
+export function pageServerSource(input:{pageApi:string;entries:ReadonlyArray<PlacedServerEntry>}):string|null{
+ const files=pageServerFiles({pageApi:input.pageApi,pageFile:'page.server.ts',entries:input.entries});
+ if(!files.length)return null;
+ return joinServerFiles(files[0]!.content,module=>files.find(file=>file.path===module)?.content);
+}
+
+/** `from` folder -> `to` module, as an import says it (both from the page's folder). */
+function posixRelative(from:string,to:string):string{
+ const up=from.split('/').filter(Boolean).map(()=>'..');
+ const path=[...up,...to.split('/').filter(part=>part&&part!=='.')].join('/');
+ return path.startsWith('.')?path:'./'+path;
+}
+
+/**
+ * The one module the server runs for a page: its page.server.ts with each tab's server file
+ * put in before its `actions` (their imports taken out: it is all one file now).
+ */
+export function joinServerFiles(page:string,read:(module:string)=>string|undefined):string{
+ const tabs:string[]=[];
+ const kept=page.replace(/^import \{ ([A-Za-z0-9_]+) \} from ["'](\.\/[^"']+\.server)["'];\n/gm,(_line,_name:string,module:string)=>{
+  const text=read(module.slice(2)+'.ts');
+  if(text)tabs.push(text.replace(/^import\b[\s\S]*?from\s+["'][^"']+["'];\n/gm,''));
+  return '';
+ });
+ if(!tabs.length)return page;
+ const at=kept.indexOf('/** Every action of this page that reads or writes records');
+ return at<0?kept+'\n'+tabs.join('\n'):kept.slice(0,at)+tabs.join('\n')+'\n'+kept.slice(at);
 }

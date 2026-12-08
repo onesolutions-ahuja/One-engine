@@ -32,6 +32,8 @@ const appWith=(properties?:Record<string,unknown>)=>
    pageCode:{actions:[],recordSets:[],formulas:[]} as never}]});
 
 const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):string=>{
+ // data.ts is the data/ folder now: its files, read as one.
+ if(path==='data.ts')return files.filter(item=>item.path.startsWith('data/')).map(item=>item.content).join('\n');
  const file=files.find(item=>item.path===path);
  assert.ok(file,'the app has '+path+': '+files.map(item=>item.path).join(', '));
  return file.content;

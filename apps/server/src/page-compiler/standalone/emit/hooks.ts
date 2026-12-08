@@ -35,7 +35,11 @@ export type HookEmission={
  /** The formula helpers the hooks import from lib/formulas. */
  helpers:Set<string>;
  /** The page values (`"ProductSearch.Value"`) these formulas read. */
- refs:Set<string>};
+ refs:Set<string>;
+ /** The lookups the hooks read through: their records are read by Id (CartLine.Product). */
+ links:Array<{object:string;field:string;target:string}>;
+ /** The page's shared row selectors (one per source and filter), when any hook filters rows. */
+ selectors:{path:string;content:string}|null};
 
 export type HooksInput={
  components:PageComponentLike[];
@@ -44,8 +48,13 @@ export type HooksInput={
  dataPath:string;
  names:Map<string,string>;
  classes:Map<PageComponentLike,string>;
- /** The criteria of a record set the page knows, as `{field: value}`. */
- criteriaOf(object:string):Record<string,string>;
+ /**
+  * The data source a component's rows come from: its name, and the part of its filter only the
+  * browser can work out (the server filtered the rest before sending the rows).
+  */
+ sourceOf?(componentId:string):{id:string;browser:string}|undefined;
+ /** Where the page's shared row selectors are written, from the hooks' folder. */
+ selectorsPath?:string;
  /** The page's state type, and where it is written: a hook that reads values takes it. */
  stateType?:string;
  statePath?:string;
@@ -70,6 +79,51 @@ let currentStateFor:{stateFor?(reference:string):string|undefined}={};
 let currentReads=new Map<string,string>();
 /** The formula properties the hook being written reads. */
 let currentKeys=new Set<string>();
+/** The Object of the hook being written, and the lookups its formulas read through. */
+let currentObject='';
+let currentLinks=new Map<string,string>();
+/** How often what the hook shows changes by itself (NOW(), TODAY()), in ms; 0 when never. */
+let currentTick=0;
+let currentModels:ModelIndex=new Map();
+
+/**
+ * A lookup (`lookup(row, "Product.ImageUrl")`) reads the linked record by its Id: the hook keeps
+ * the Object's rows by Id (`productById`) and the value is typed by the linked field.
+ */
+function linked(expr:string):string{
+ const own=currentModels.get(currentObject);
+ return expr.replace(/lookup\(([A-Za-z_$][\w$!.[\]]*),\s*"([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)"\)/g,
+  (match:string,row:string,field:string,rest:string)=>{
+   // A hook with no Object of its own that names one (@Cart.Total) reads that Object's record.
+   if(!currentObject&&currentModels.has(field)&&row==='row'){
+    const local=lowerFirst(camel(field));
+    currentReads.set(field,local);
+    return typed('lookup('+local+'[0], '+JSON.stringify(rest)+')',currentModels.get(field)!.fields[rest]);
+   }
+   const target=own?.targets?.[field];
+   const model=target?currentModels.get(target):undefined;
+   if(!target||!model)return match;
+   const local=lowerFirst(camel(field))+'ById';
+   currentLinks.set(field,target);
+   currentHelpers.add('lookup');
+   const call='lookup('+row+', '+JSON.stringify(field+'.'+rest)+', { '+JSON.stringify(field)+': '+local+' })';
+   return typed(call,model.fields[rest]);
+  });
+}
+/** A value read through a lookup, as the type its field has (unknown stays unknown). */
+function typed(call:string,type:string|undefined):string{
+ if(type==='number'){currentHelpers.add('number');return 'number('+call+')';}
+ if(type==='boolean')return '('+call+' === true)';
+ if(type==='string'){currentHelpers.add('text');return 'text('+call+')';}
+ return call;
+}
+
+/** NOW() and the time read every second; TODAY() every minute. */
+function clockOf(expr:string,source:string):void{
+ if(/\b(?:nowValue|timeNow)\(/.test(expr))currentTick=1000;
+ else if(/\btoday\(/.test(expr)&&currentTick===0)currentTick=60000;
+ void source;
+}
 
 /** A page value, as the page keeps it: its own typed variable, or its name in the bag. */
 const valueOf=(reference:string,fallback:string):string=>{
@@ -136,7 +190,12 @@ function compile(source:string,object:string):string{
  const text=given.startsWith('=')?given:'='+given;
  const compiled=compileDisplayFormula(text,object);
  for(const helper of compiled.helpers)currentHelpers.add(helper);
- return numbers(rowPlain(compiled.expr));
+ const usedRow=currentUsesRow;
+ const expr=linked(numbers(rowPlain(compiled.expr)));
+ // A row read through a lookup of another Object is that Object's record, not this row.
+ if(!/\brow\b/.test(expr))currentUsesRow=usedRow;
+ clockOf(expr,given);
+ return expr;
 }
 
 /**
@@ -195,6 +254,8 @@ export function emitHooks(input:HooksInput):HookEmission{
  const refs=new Set<string>();
  const consumed=new Map<string,Set<string>>();
  const helpers=new Set<string>();
+ const links:HookEmission['links']=[];
+ selectors=[];
  // A hook sits one folder deeper than its page: `../../data` is `../../../data` from here.
  const dataFromHooks=input.dataPath.startsWith('.')?'../'+input.dataPath:input.dataPath;
  const modelsFromHooks=dataFromHooks.replace(/data$/,'models');
@@ -228,10 +289,13 @@ export function emitHooks(input:HooksInput):HookEmission{
   currentRefs=new Set<string>();
   currentReads=new Map<string,string>();
   currentKeys=new Set<string>();
+  currentObject=object;
+  currentLinks=new Map<string,string>();
+  currentTick=0;
+  currentModels=input.models;
   const fields=model?.fields??{};
-  const criteria=input.criteriaOf(object);
-  const where=Object.keys(criteria).length?', { '+Object.entries(criteria)
-   .map(([field,value])=>field+': '+q(value)).join(', ')+' }':'';
+  const source=input.sourceOf?.(id);
+  const where=source?', '+q(source.id):'';
   const returns:string[]=[];
   /** What the hook works out before it returns. */
   const pre:string[]=[];
@@ -239,10 +303,15 @@ export function emitHooks(input:HooksInput):HookEmission{
   let title='';
   let readsRows=false;
   // The Builder's filter: the records this component shows, never every row of the Object.
-  const filterSaved=saved.filterFormula;
+  // The server already filtered what it could: only the rest is worked out here.
+  const filterSaved=source?source.browser:saved.filterFormula;
   const filterExpr=typeof filterSaved==='string'&&filterSaved.trim()
    ?compile(filterSaved,object):'';
-  if(filterExpr)currentKeys.add('filterFormula');
+  if(filterExpr||(source&&typeof saved.filterFormula==='string'&&saved.filterFormula.trim()))
+   currentKeys.add('filterFormula');
+  // Hooks that show the same source through the same filter share ONE memoised selector.
+  const selector=filterExpr&&source&&model&&!currentReads.size?selectorFor({source:source.id,
+   object,typeName:model.typeName,filter:filterExpr,tick:currentTick,name}):undefined;
   if(textLike){
    // What the label shows: its own formula, over the row it is bound to and the page's values.
    const text=firstFormula(component,object,['label','text','textSource','caption']);
@@ -507,7 +576,7 @@ export function emitHooks(input:HooksInput):HookEmission{
    if(returns.some(line=>line.includes('columns:')))keys.push('columns');
    readsRows=true;
   }
-  const modelNames=[...(typeName?[typeName]:[]),...[...currentReads.keys()]
+  const modelNames=[...(typeName?[typeName]:[]),...[...currentReads.keys(),...currentLinks.values()]
    .map(other=>input.models.get(other)?.typeName)
    .filter((other):other is string=>Boolean(other)&&other!==typeName)];
   // The row a label draws is the first of its Object's rows: the page's record, read once.
@@ -516,14 +585,16 @@ export function emitHooks(input:HooksInput):HookEmission{
   const rowLines=(textLike||valueLike)&&currentUsesRow
    ?readsAll?['  const row = all[0];']
     :['  // The label reads a record it has no Object for: nothing is selected, so its fields are empty.',
-     '  // eslint-disable-next-line @typescript-eslint/no-explicit-any',
-     '  const row: Record<string, any> = {};']:[];
+     '  const row: Row = {};']:[];
   const content=[
    '/**',
    ' * '+name+': '+title+', from the '+(object||'app')+' records of the page.',
    ' */',
-   'import { '+(currentUsesSession?'useRows, useSession':'useRows')+' } from '+q(dataFromHooks)
-    +';',
+   ...importLine([...((readsAll&&!(selector&&readsRows))||currentReads.size?['useRows']:[]),
+    ...(currentLinks.size?['useRowsById']:[]),...(currentTick?['useClockTick']:[]),
+    ...(currentUsesSession?['useSession']:[])],dataFromHooks),
+   ...((textLike||valueLike)&&currentUsesRow&&!readsAll?['import type { Row } from '+q(dataFromHooks)+';']:[]),
+   ...(selector&&readsRows?['import { '+selector.hook+' } from '+q(input.selectorsPath??'../selectors')+';']:[]),
    ...(modelNames.length?['import type { '+modelNames.join(', ')+' } from '
     +q(modelsFromHooks)+';']:[]),
    ...(currentHelpers.size?['import { '+[...currentHelpers].sort().join(', ')
@@ -533,14 +604,20 @@ export function emitHooks(input:HooksInput):HookEmission{
    'export function '+hook+'('+(currentUsesState&&input.stateType
     ?'state: '+input.stateType:'')+') {',
    ...(currentUsesSession?['  const session = useSession();']:[]),
-   ...(readsAll?['  const all = useRows<'+typeName+'>('+q(object)+where+');']:[]),
+   ...(currentTick?['  useClockTick('+String(currentTick)+');']:[]),
+   ...(readsAll&&!(selector&&readsRows)?['  const all = useRows<'+typeName+'>('+q(object)+where+');']:[]),
+   ...[...currentLinks].map(([field,target])=>'  const '+lowerFirst(camel(field))+'ById = useRowsById<'
+    +(input.models.get(target)?.typeName??'Row')+'>('+q(target)+');'),
    ...[...currentReads].map(([other,localName])=>{
     const otherModel=input.models.get(other);
     return otherModel?'  const '+localName+' = useRows<'+otherModel.typeName+'>('
      +q(other)+');':'';
    }).filter(Boolean),
    ...(readsRows&&filterExpr
-    ?['  // The rows this component shows, once its own filter has chosen them.',
+    ?selector?['  // The rows this component shows: the page\'s shared selector of its source and filter.',
+     '  const rows = '+selector.hook+'('+(selector.usesState?'state':'')+');',
+     ...(currentUsesRow&&readsAll&&(textLike||valueLike)?['  const all = rows;']:[])]
+     :['  // The rows this component shows, once its own filter has chosen them.',
      '  const rows = all.filter((row) => '+filterExpr+');']:[]),
    ...rowLines,
    ...pre,
@@ -555,6 +632,8 @@ export function emitHooks(input:HooksInput):HookEmission{
    '  };',
    '}',''
   ].join('\n');
+  for(const [field,target] of currentLinks)
+   if(!links.some(link=>link.object===object&&link.field===field))links.push({object,field,target});
   const props:Record<string,string>={};
   for(const key of keys)props[key]=unique+'.'+key;
   consumed.set(id,new Set(currentKeys));
@@ -567,8 +646,73 @@ export function emitHooks(input:HooksInput):HookEmission{
   Object.assign(binding.props,props);
   bindings.set(id,binding);
  }
- return {files,calls,bindings,issues,refs,helpers,consumed};
+ return {files,calls,bindings,issues,refs,helpers,consumed,links,selectors:selectorFile(input)};
 }
+
+/** One shared selector: a source's rows through one filter, memoised, for every hook that shows them. */
+type Selector={hook:string;source:string;object:string;typeName:string;filter:string;tick:number;
+ usesState:boolean;helpers:Set<string>;users:string[];
+ /** The lookups its filter reads through: [local name, Object, type]. */
+ links:Array<[string,string,string]>};
+let selectors:Selector[]=[];
+
+/** The selector of a source and a filter: the first hook that asks names it, the rest share it. */
+function selectorFor(given:{source:string;object:string;typeName:string;filter:string;tick:number;
+ name:string}):Selector{
+ const found=selectors.find(item=>item.source===given.source&&item.filter===given.filter);
+ if(found){found.users.push(given.name);return found;}
+ let hook='use'+pascal(given.name)+'Rows',count=2;
+ while(selectors.some(item=>item.hook===hook))hook='use'+pascal(given.name)+'Rows'+String(count++);
+ const made:Selector={hook,source:given.source,object:given.object,typeName:given.typeName,
+  filter:given.filter,tick:given.tick,usesState:/\bstate\./.test(given.filter),
+  helpers:new Set([...currentHelpers].filter(helper=>new RegExp('\\b'+helper+'\\(').test(given.filter))),
+  users:[given.name],
+  links:[...currentLinks].map(([field,target]):[string,string,string]=>[lowerFirst(camel(field))+'ById',target,
+   currentModels.get(target)?.typeName??'Row']).filter(([local])=>given.filter.includes(local+' '))};
+ selectors.push(made);
+ return made;
+}
+
+/** The page's selectors file: one memoised read per source and filter its hooks share. */
+function selectorFile(input:HooksInput):{path:string;content:string}|null{
+ const list=selectors;
+ selectors=[];
+ if(!list.length)return null;
+ const dataFromHooks=input.dataPath.startsWith('.')?'../'+input.dataPath:input.dataPath;
+ const types=[...new Set([...list.map(item=>item.typeName),...list.flatMap(item=>item.links.map(link=>link[2]))])].sort();
+ const helpers=[...new Set(list.flatMap(item=>[...item.helpers]))].sort();
+ const stateUsed=list.some(item=>item.usesState)&&input.statePath&&input.stateType;
+ const lines=['/**',' * The rows this page\'s components show, by source and filter: each read once, memoised,',
+  ' * and shared by every component that shows the same rows.',' */',
+  "import { useMemo } from 'react';",
+  'import { '+[...(list.some(item=>item.tick)?['useClockTick']:[]),'useRows',
+   ...(list.some(item=>item.links.length)?['useRowsById']:[]),
+   ...(list.some(item=>/\bsession\./.test(item.filter))?['useSession']:[])].join(', ')+' } from '+q(dataFromHooks)+';',
+  'import type { '+types.join(', ')+' } from '+q(dataFromHooks.replace(/data$/,'models'))+';',
+  ...(helpers.length?['import { '+helpers.join(', ')+' } from '+q(dataFromHooks.replace(/data$/,'lib/formulas'))+';']:[]),
+  ...(stateUsed?['import type { '+input.stateType+' } from '+q(input.statePath!)+';']:[])];
+ for(const item of list){
+  const deps=[...new Set(item.filter.match(/\b(?:state|session)\.[A-Za-z_$][\w$]*/g)??[])].sort();
+  const session=/\bsession\./.test(item.filter);
+  lines.push('','/** The '+item.object+' rows '+item.users.join(', ')+' show'+(item.users.length>1?'':'s')+'. */',
+   'export function '+item.hook+'('+(item.usesState?'state: '+input.stateType:'')+'): '+item.typeName+'[] {',
+   ...(item.tick?['  const tick = useClockTick('+String(item.tick)+');']:[]),
+   ...(session?['  const session = useSession();']:[]),
+   '  const all = useRows<'+item.typeName+'>('+q(item.object)+', '+q(item.source)+');',
+   ...item.links.map(([local,target,type])=>'  const '+local+' = useRowsById<'+type+'>('+q(target)+');'),
+   '  return useMemo(',
+   ...(item.tick?['    () => {','      // Read again on every tick: TODAY() and NOW() move on by themselves.','      void tick;',
+    '      return all.filter((row) => '+item.filter+');','    },']
+    :['    () => all.filter((row) => '+item.filter+'),']),
+   '    ['+['all',...item.links.map(link=>link[0]),...(item.tick?['tick']:[]),...deps].join(', ')+'],',
+   '  );','}');
+ }
+ return {path:'hooks/../selectors.ts',content:lines.join('\n')+'\n'};
+}
+
+/** An import of the names a hook uses from one module: none, no line. */
+const importLine=(names:string[],from:string):string[]=>names.length
+ ?['import { '+names.join(', ')+' } from '+q(from)+';']:[];
 
 /** A required string of the item shape: the row's value, or nothing. */
 // A blank field reads as '' (never the word "undefined", which a picture would fetch as a file).

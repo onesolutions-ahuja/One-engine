@@ -146,7 +146,7 @@ export function takeSandboxSlotNow():(()=>void)|null{
 
 /** The record API an action is given, made INSIDE the isolate: one call = one JSON pair. */
 const DB_METHODS=['get','list','count','sum','average','min','max','create','update','remove',
- 'updateWhere','removeWhere','verifyPin',
+ 'updateWhere','removeWhere','createMany','updateMany','verifyPin',
  // After the save commits (serverActionRuntime.ts): messages, a Flow, a PDF, a guest link, and
  // a callout (which runs outside the transaction and starts the action again with its answer).
  'sendEmail','sendWhatsApp','sendSms','runFlow','createPdf','guestLink','callout'];

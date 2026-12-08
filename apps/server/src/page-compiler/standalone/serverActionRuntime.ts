@@ -549,6 +549,11 @@ function serverDb(deps:ServerActionDeps,actor:Actor,changes:ServerActionChange[]
   if(kind==='MIN')return Math.min(...numbers);
   return Math.max(...numbers);
  };
+ /** Updates in ONE batch call of the record engine (one at a time when it has no batch). */
+ const updateAll=async(object:string,items:Array<{id:string;values:Record<string,unknown>}>):Promise<void>=>{
+  if(typeof records.updateMany==='function'){await records.updateMany(actor.tenant_id,actor.user_id,object,items);return;}
+  for(const item of items)await records.update(actor.tenant_id,actor.user_id,object,item.id,item.values);
+ };
  const saved=async(object:string,id:string,operation:'create'|'update'):Promise<Row>=>{
   let row:Row={Id:id};
   try{row=await records.get(actor.tenant_id,actor.user_id,object,id) as Row;}
@@ -635,13 +640,42 @@ function serverDb(deps:ServerActionDeps,actor:Actor,changes:ServerActionChange[]
    const name=objectOf(object);
    const rows=await read(name,where,RECORD_SET_LIMIT);
    const values2=valuesOf(values);
-   for(const row of rows){
-    const id=String(row.Id??'');
-    if(!uuid.test(id))throw Error('UPDATERECORD needs a record Id');
-    await records.update(actor.tenant_id,actor.user_id,name,id,values2);
-    await saved(name,id,'update');
-   }
+   const ids=rows.map(row=>String(row.Id??''));
+   if(ids.some(id=>!uuid.test(id)))throw Error('UPDATERECORD needs a record Id');
+   // ONE batch for every row the criteria match.
+   if(ids.length)await updateAll(name,ids.map(id=>({id,values:values2})));
+   for(const id of ids)await saved(name,id,'update');
    return rows.length;
+  },
+  /** A batch of creates: ONE call of the record engine (set-based when the Object allows). */
+  async createMany(object:unknown,list:unknown):Promise<Row[]>{
+   deadline?.check();
+   const name=objectOf(object);
+   if(!Array.isArray(list))throw Error('CREATERECORD needs a list of values');
+   if(!list.length)return [];
+   const values=list.map(valuesOf);
+   // A record engine with no batch (a test double): one create each, in order.
+   const ids=typeof records.createMany==='function'
+    ?await records.createMany(actor.tenant_id,actor.user_id,name,values)
+    :await (async()=>{const made:string[]=[];for(const one of values)made.push(String(await records.create(actor.tenant_id,actor.user_id,name,one)));return made;})();
+   const rows:Row[]=[];
+   for(const id of ids)rows.push(await saved(name,String(id),'create'));
+   return rows;
+  },
+  /** A batch of updates: ONE call of the record engine, in order. */
+  async updateMany(object:unknown,items:unknown):Promise<number>{
+   deadline?.check();
+   const name=objectOf(object);
+   if(!Array.isArray(items))throw Error('UPDATERECORD needs a list of records');
+   const list=items.map(item=>{
+    const given=(item&&typeof item==='object'?item:{}) as {id?:unknown;values?:unknown};
+    if(typeof given.id!=='string'||!uuid.test(given.id))throw Error('UPDATERECORD needs a record Id');
+    return {id:given.id,values:valuesOf(given.values)};
+   });
+   if(!list.length)return 0;
+   await updateAll(name,list);
+   for(const item of list)await saved(name,item.id,'update');
+   return list.length;
   },
   async removeWhere(object:unknown,where:unknown):Promise<number>{
    const name=objectOf(object);

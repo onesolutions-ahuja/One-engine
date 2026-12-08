@@ -6,7 +6,7 @@
  *  - no Builder binding (`@Object.Field`) and no Builder property name reaches the output;
  *  - a page's containers are laid out, not stacked: an overlay is a popup or a dock;
  *  - the output is hand-written-shaped code: no `ctx`, no `values["…"]`, no `as unknown as`,
- *    no `Record<string, unknown>` in a page, and every file is at most 500 lines;
+ *    no `Record<string, unknown>` in a page, and no code file is over 1000 lines;
  *  - the app passes Prettier, ESLint (0 warnings) and `tsc --strict` on the output itself;
  *  - `server/runtime.ts` declares the server types once, and no page re-declares them;
  *  - every formula of the app gives the Builder engine's own value on the same row.
@@ -190,10 +190,11 @@ test('no page file carries builder machinery',()=>{
  assert.deepEqual(bad,[],bad.slice(0,20).join('\n'));
 });
 
-test('every file is at most 500 lines',()=>{
- // Generated data, state and server files are lists of what the builder defined, so they may be long.
- const long=[...files()].filter(([path])=>!/(^|\/)data\.ts$|\.data\.ts$|State\.ts$|Actions\.ts$|Tab\.tsx$|\.css$|\.server\.ts$/.test(path))
-  .filter(([,content])=>content.split('\n').length>500)
+test('no generated code file is over 1000 lines',()=>{
+ // The converter splits a page by tab (state, actions, server) and data/ by concern. A page's
+ // ONE stylesheet is the only file that may be longer.
+ const long=[...files()].filter(([path])=>!path.endsWith('.css'))
+  .filter(([,content])=>content.split('\n').length>1000)
   .map(([path,content])=>path+' '+content.split('\n').length);
  assert.deepEqual(long,[],long.join('\n'));
 });

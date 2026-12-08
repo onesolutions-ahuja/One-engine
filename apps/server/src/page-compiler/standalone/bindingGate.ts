@@ -152,7 +152,8 @@ function eventSlot(base:string,event:string,call:(arg:string)=>string,find:strin
    if(custom)return {prop:'onRowAction',key:customKey,
     expr:call('{ record: row, recordId: String(row.Id ?? \'\') }')};
    return event==='rowselect'||event==='click'||event==='select'
-    ?{prop:'onRowSelect',expr:'(row: Record<string, any>) => '+call('{ record: row, recordId: String(row.Id ?? \'\') }')}:undefined;
+    // The row is the table's own type: its fields are read as they are, its Id when it has one.
+    ?{prop:'onRowSelect',expr:'(row) => '+call('{ record: { ...row }, recordId: \'Id\' in row ? String(row.Id ?? \'\') : \'\' }')}:undefined;
   case 'card_grid':case 'cart':case 'ticket_board':case 'profile_grid':case 'spacemap':
    if(custom)return {prop:'onAction',key:customKey,
     expr:call('{ recordId: id, record: '+record+' }')};

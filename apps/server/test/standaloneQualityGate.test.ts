@@ -187,7 +187,7 @@ test('a converted app carries no builder words, in any file', () => {
 test('the app is one folder per page, and a page has its own files', () => {
  const app=generateStandaloneApp({appApi:'shop',title:'Shop',objects,
   pages:[pageOf([componentOf('smart_button')])]});
- for(const path of ['package.json','index.html','main.tsx','App.tsx','data.ts','models.ts',
+ for(const path of ['package.json','index.html','main.tsx','App.tsx','data/index.ts','data/records.ts','models.ts',
   'app.css','vite.config.ts','tsconfig.json','eslint.config.js','.prettierrc.json',
   'print.tsx','pages/billing/BillingPage.tsx','pages/billing/billing.css','pages/billing/billing.data.ts','pages/billing/useBillingState.ts'])
   assert.ok(app.files.some(file=>file.path===path),'the app has '+path);

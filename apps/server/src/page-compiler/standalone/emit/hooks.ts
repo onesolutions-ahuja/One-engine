@@ -727,7 +727,7 @@ const importLine=(names:string[],from:string):string[]=>names.length
 
 /** A required string of the item shape: the row's value, or nothing. */
 // A blank field reads as '' (never the word "undefined", which a picture would fetch as a file).
-const fieldRead=/^[A-Za-z_$][\w$]*\.[A-Za-z0-9_$]+$/;
+const fieldRead=/^[A-Za-z_$][\w$]*\??\.[A-Za-z0-9_$]+$/;
 const blankSafe=(expr:string):string=>fieldRead.test(expr)?'String('+expr+' ?? \'\')':'String('+expr+')';
 const str=(expr:string,fallback:string):string=>expr==='undefined'?fallback:blankSafe(expr);
 /** Any value as the text a prop shows. */

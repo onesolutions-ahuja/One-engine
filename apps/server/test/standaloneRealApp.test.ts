@@ -347,7 +347,8 @@ test('a tapped staff card is remembered for sign in, and a blank photo is never 
  const login=files().get('pages/login/LoginBg/LoginBg.tsx')??'';
  assert.match(login,/selectedId=\{state\.staffGridId\}/);
  assert.match(login,/state\.set\('StaffGrid', 'Id', id\);\s*state\.set\('StaffGrid', 'Name'/);
- assert.match(files().get('pages/login/LoginBg/useStaffGrid.ts')??'',/image: String\(row\.Photo \?\? ''\)/);
+ // A row read is optional now (`row?.Photo`), and a photo the record does not have is ''.
+ assert.match(files().get('pages/login/LoginBg/useStaffGrid.ts')??'',/image: String\(row\??\.Photo \?\? ''\)/);
 });
 
 test('sign in works as Une: errors show, staff PIN sign-in, dotted values, home page first', () => {

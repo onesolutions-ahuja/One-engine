@@ -141,9 +141,11 @@ const rowPlain=(expr:string):string=>String(expr)
  .replace(/\bfield\(ctx\.company,\s*/g,()=>{currentUsesSession=true;return 'field(session.company, ';})
  .replace(/\bfield\(ctx\.user,\s*/g,()=>{currentUsesSession=true;return 'field(session.user, ';})
  // The row is the one the component draws, not the page's selected record.
- .replace(/\bctx\.row\??\./g,()=>{currentUsesRow=true;return 'row.';})
+ // The row may not have arrived yet (the first render of a list): every read of it is
+ // optional, so an empty list draws nothing instead of throwing the whole page away.
+ .replace(/\bctx\.row\??\./g,()=>{currentUsesRow=true;return 'row?.';})
  .replace(/\bctx\.row\b/g,()=>{currentUsesRow=true;return 'row';})
- .replace(/field\((\w+),\s*"([^"]+)"\)/g,'$1.$2')
+ .replace(/field\((\w+),\s*"([^"]+)"\)/g,(_match:string,name:string,field2:string)=>name+'?.'+field2)
  .replace(/lookup\((\w+),\s*"([^"]+)"\)/g,'lookup($1, "$2")')
  // A page value a row formula reads is the page's typed state.
  .replace(/ctx\.page\.values\["([^"]+)"\]/g,(_match:string,reference:string)=>{
@@ -321,7 +323,9 @@ export function emitHooks(input:HooksInput):HookEmission{
    // instead of its own words, as in Une's page runtime.
    const given=input.names.get(id)&&currentStateFor.stateFor?.(input.names.get(id)+'.Value')
     ?valueOf(input.names.get(id)+'.Value',''):'';
-   returns.push('    text: String('+(given?given+' || ('+text+')':text)+'),');
+   // `text(...)`: a value the record does not have shows nothing, never the word "undefined".
+   currentHelpers.add('text');
+   returns.push('    text: text('+(given?given+' || ('+text+')':text)+'),');
    keys.push('text');
    title='the words this label shows';
   }else if(valueLike&&base==='qr'){
@@ -329,7 +333,8 @@ export function emitHooks(input:HooksInput):HookEmission{
    const value=firstFormula(component,object,['textSource','value','qrValue']);
    if(!value)continue;
    readsRows=currentUsesRow;
-   returns.push('    value: String('+value+'),');
+   currentHelpers.add('text');
+   returns.push('    value: text('+value+'),');
    keys.push('value');
    title='the words this code stands for';
   }else if(valueLike){
@@ -337,7 +342,9 @@ export function emitHooks(input:HooksInput):HookEmission{
    const src=firstFormula(component,object,['imageSource','src']);
    const caption=firstFormula(component,object,['textSource','title','caption']);
    if(!src)continue;
-   returns.push('    images: [{ src: String('+src+'), alt: '
+   // A picture with no source draws nothing: `undefined` is not a file name.
+   currentHelpers.add('text');
+   returns.push('    images: [{ src: text('+src+'), alt: '
     +(caption?textValue(caption):"''")+' }],');
    keys.push('images');
    title='the picture this image shows';

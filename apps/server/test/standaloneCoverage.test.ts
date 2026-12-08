@@ -24,7 +24,8 @@ const CODE_DIR = path.join(ROOT, 'apps/server/src/page-compiler/code');
 
 /** The generated files a plain version lives in, as their generator's source. */
 const WHERE: Record<string, string> = {
-  'data.ts': read('apps/server/src/page-compiler/standalone/appFiles.ts'),
+  'data.ts': ['auth','records','queries','values','writes','actions','screens','live']
+    .map((name) => read('apps/server/src/page-compiler/standalone/dataRuntime/' + name + '.ts')).join('\n'),
   'page.logic.ts': read('apps/server/src/page-compiler/standalone/pageFiles.ts'),
   'helpers.ts': read('apps/server/src/page-compiler/standalone/helpers.ts'),
 };

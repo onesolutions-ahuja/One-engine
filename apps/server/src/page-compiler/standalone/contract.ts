@@ -38,13 +38,17 @@ export type ComponentBindings = {
  * TypeScript type ("string", "number", "boolean", "Status[]"), so a page can be typed
  * without reading the record set again.
  */
-export type ModelIndex = Map<string, {typeName: string; fields: Record<string, string>}>;
+export type ModelIndex = Map<string, {typeName: string; fields: Record<string, string>;
+  /** A lookup field -> the Object its value is the Id of (CartLine.Product -> Product). */
+  targets?: Record<string, string>}>;
 
 /** An Object of the app as the converter reads it (`appPackageObjects`). */
 export type AppObject = {
   apiName: string;
   label?: string;
-  fields?: ReadonlyArray<{apiName: string; dataType?: string; label?: string}>;
+  fields?: ReadonlyArray<{apiName: string; dataType?: string; label?: string;
+    /** A lookup: the Object its value is the Id of. */
+    relationship?: {targetObject?: string} | null}>;
 };
 
 /**
@@ -88,7 +92,8 @@ export type PageLogicOutput = {
   /** `use<PageName>State.ts`: the values the page keeps, as typed state. */
   state?: {path: string; content: string};
   /** The variable each page value is kept in, by the component and property it names. */
-  stateValues?: Array<{variable: string; setter: string; component: string; property: string}>;
+  stateValues?: Array<{variable: string; setter: string; component: string; property: string;
+    type?: string; initial?: string}>;
   /** One entry per component event: its name, the server action it runs, and its record. */
   handlers?: Array<{name: string; key: string; event: string; object: string; server: boolean;
    /** The component whose event it is. */

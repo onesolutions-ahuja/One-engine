@@ -13,6 +13,7 @@
  */
 import {createHash} from 'node:crypto';
 import {cp,mkdir,mkdtemp,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {createRequire} from 'node:module';
@@ -20,7 +21,7 @@ import {build as esbuild} from 'esbuild';
 import type {SqlPersistence} from '../../system-files/sql-persistence.js';
 import {appCodeExport} from '../../system-support/app-code-export.js';
 import {generateStandaloneApp} from './standaloneApp.js';
-import {serverModuleIssue,serverModuleJs} from './serverActions.js';
+import {joinServerFiles,serverModuleIssue,serverModuleJs} from './serverActions.js';
 import {pageCodeRoot} from '../source/pageCodeFolder.js';
 import {latestPageCodeVersion} from '../source/pageCodeVersionStore.js';
 import {recordPublishedPageCode} from '../source/publishedPageCode.js';
@@ -41,9 +42,12 @@ const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):P
   if(!/^(pages|popups|prints)\/[^/]+\/[^/]+\.server\.ts$/.test(file.path))continue;
   const declared=declaredPage.exec(file.content);
   if(!declared)continue;
+  // A page's tab server files join its own: ONE module per page, as the server runs it.
+  const folder=file.path.slice(0,file.path.lastIndexOf('/')+1);
+  const joined=joinServerFiles(file.content,module=>files.find(other=>other.path===folder+module)?.content);
   // Stored as plain JavaScript (the types stripped): the endpoint loads it as it is.
   try{
-   modules[declared[1]!]=await serverModuleJs(file.content);
+   modules[declared[1]!]=await serverModuleJs(joined);
   }catch(error){
    // The page that failed, not only "Transform failed with 3 errors".
    throw new Error('page.server.ts of '+declared[1]+': '+failureDetail(error));
@@ -64,7 +68,11 @@ async function folderServerModules(folder:string):Promise<ServerModules|undefine
    if(!entry.isDirectory())continue;
    const names=await readdir(join(pages,entry.name)).catch(()=>[] as string[]);
    const file=names.find(name=>name.endsWith('.server.ts'));
-   const content=file?await readFile(join(pages,entry.name,file),'utf8').catch(()=>''):'';
+   const own=file?await readFile(join(pages,entry.name,file),'utf8').catch(()=>''):'';
+   // Its tabs' server files join it: ONE module per page, as the server runs it.
+   const content=joinServerFiles(own,module=>{
+    try{return readFileSync(join(pages,entry.name,module),'utf8');}catch{return undefined;}
+   });
    const declared=declaredPage.exec(content);
    if(!declared)continue;
    // Checked on save, as the page's own code is: no imports, and nothing of the browser.

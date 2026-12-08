@@ -1,0 +1,288 @@
+/** data/auth.ts of a converted app: the session, its token and the one request function. */
+export const AUTH=`/**
+ * Who is signed in: the session, its token, the till this device was saved as, and the one
+ * request every other module sends through.
+ */
+import { useEffect, useMemo, useState } from 'react';
+import type { Row } from './records';
+
+export const base = (import.meta.env?.VITE_API_BASE as string | undefined) ?? '/api';
+/** The app this bundle belongs to, read from the address (/s/<APP> or .../apps/<APP>/standalone). */
+const addressParts = location.pathname.split('/').filter(Boolean);
+export const appName = addressParts[0] === 's' ? addressParts[1] ?? ''
+  : addressParts[0] === 'api' && addressParts[1] === 'apps' ? addressParts[2] ?? '' : '';
+
+/**
+ * The session /login already made: its refresh cookie makes an access token, exactly as
+ * apps/web does after sign-in. There is no login screen here; a browser without a session
+ * goes to the existing /login, which brings it back to this app.
+ */
+let token: string | undefined;
+/** A token the server refused: the next request makes a fresh one. */
+export function forgetToken(): void { token = undefined; }
+let refreshing: Promise<string | undefined> | undefined;
+function freshToken(): Promise<string | undefined> {
+  if (!refreshing) {
+    refreshing = fetch(base + '/auth/refresh', { method: 'POST', credentials: 'include' })
+      .then(async answer => answer.ok ? ((await answer.json()) as { access_token?: string }).access_token : undefined)
+      .catch(() => undefined)
+      .finally(() => { refreshing = undefined; });
+  }
+  return refreshing;
+}
+export async function signedIn(): Promise<string> {
+  token ??= await freshToken();
+  if (!token) {
+    location.replace(appName ? '/une/apps/' + appName + '/home' : '/login');
+    throw new Error('Sign in to open this app');
+  }
+  return token;
+}
+
+/**
+ * The picture a page shows for a saved source: asset:<id> (or the bare id) is a file of the
+ * tenant, read with the person's own sign-in and shown from memory; a web address or an inline
+ * image shows as it is; a builder binding (@Product.ImageUrl) is never an address.
+ */
+const ASSET = /^(?:asset:)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+export function useAssetUrl(source: unknown, width?: number): string {
+  const text = typeof source === 'string' ? source.trim() : '';
+  const id = ASSET.exec(text)?.[1] ?? '';
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!id) return undefined;
+    let made = '';
+    let gone = false;
+    void (async () => {
+      try {
+        const response = await fetch(base + '/media-assets/' + id + '/raw' + (width ? '?w=' + String(width) : ''), {
+          credentials: 'include',
+          headers: { Authorization: 'Bearer ' + (await signedIn()) },
+        });
+        if (!response.ok || gone) return;
+        made = URL.createObjectURL(await response.blob());
+        setUrl(made);
+      } catch {
+        setUrl('');
+      }
+    })();
+    return () => {
+      gone = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [id, width]);
+  if (id) return url;
+  if (!text || /^[@=]/.test(text)) return '';
+  return text;
+}
+
+export async function request(path: string, init?: RequestInit): Promise<unknown> {
+  const call = (auth?: string) => fetch(base + path, {
+    ...init,
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...init?.headers,
+      ...(auth ? { Authorization: 'Bearer ' + auth } : {}) },
+  });
+  let response = await call(await signedIn());
+  // A token that ran out while the page was open: one refresh, one retry.
+  if (response.status === 401) { token = undefined; response = await call(await signedIn()); }
+  if (!response.ok) {
+    // The server answers {"error": "..."}: show its words, never the raw JSON.
+    const body = await response.text();
+    let message = body;
+    try { const parsed = JSON.parse(body) as { error?: unknown }; if (typeof parsed.error === 'string') message = parsed.error; } catch { /* plain text */ }
+    throw new Error(message || response.statusText);
+  }
+  return response.status === 204 ? undefined : response.json();
+}
+
+export const send = (method: string, path: string, body?: unknown) =>
+  request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
+/** The session this page belongs to: its Id, who is signed in and what they may do. */
+export function useSession(): Session & { sessionId: string } {
+  const sessionId = pageSessionId('');
+  return useMemo(() => ({ ...sessionOf(), sessionId }), [sessionId]);
+}
+
+let clientKey = '';
+
+/** This window, so the live stream can say which save was its own (no reload for it). */
+export function clientId(): string {
+  if (!clientKey) {
+    try {
+      clientKey = sessionStorage.getItem('app.client') ?? '';
+      if (!clientKey) { clientKey = randomId(); sessionStorage.setItem('app.client', clientKey); }
+    } catch { clientKey = randomId(); }
+  }
+  return clientKey;
+}
+
+/** The till device this browser was saved as (localStorage, set at sign-in). */
+const TILL_KEY = 'app.till.device';
+export const savedTill = (): string => {
+  try { return localStorage.getItem(TILL_KEY) ?? ''; } catch { return ''; }
+};
+const rememberTill = (answer: unknown): void => {
+  const key = (answer as { till_device?: unknown } | undefined)?.till_device;
+  if (typeof key === 'string' && key) {
+    try { localStorage.setItem(TILL_KEY, key); } catch { /* a browser that keeps no storage */ }
+  }
+};
+
+/** LOCKSCREEN(): the till covers this screen until its PIN is typed (App.tsx LockScreen). */
+export function lockScreen(): void {
+  window.dispatchEvent(new CustomEvent('app:lock'));
+}
+
+/** App.tsx: run when a page of the app runs LOCKSCREEN(). */
+export function onLock(run: () => void): () => void {
+  const listen = () => run();
+  window.addEventListener('app:lock', listen);
+  return () => window.removeEventListener('app:lock', listen);
+}
+
+/** The lock screen's Unlock: this device's till PIN (/auth/till-device/unlock). */
+export async function unlockTill(pin: unknown): Promise<void> {
+  const key = savedTill();
+  if (!key) throw new Error('This device is not signed in as a till: reload to sign in');
+  await send('POST', '/auth/till-device/unlock', { key, pin: String(pin ?? '') });
+}
+
+/** SIGNIN(user, pin): 4-8 digits are a saved till's PIN, anything else a password. */
+export async function signIn(user: unknown, pin: unknown): Promise<void> {
+  const secret = String(pin ?? '');
+  const key = savedTill();
+  if (key && /^d{4,8}$/.test(secret)) {
+    await send('POST', '/auth/till-device/unlock', { key, pin: secret });
+    return;
+  }
+  const email = String(user ?? '');
+  // Sign in as this till too, so it gets a device key (pairing a display needs one). A person
+  // with no till PIN yet is signed in without it, as before.
+  try {
+    rememberTill(await send('POST', '/auth/login', { email, password: secret, tillDevice: true }));
+  } catch (error) {
+    if (!/till PIN/i.test(error instanceof Error ? error.message : '')) throw error;
+    rememberTill(await send('POST', '/auth/login', { email, password: secret }));
+  }
+}
+
+/** Who is signed in, their company, their rights and the tenant's settings. */
+export type Session = {
+  user: Row;
+  company: Row;
+  tenantId: string;
+  permissions: string[];
+  settings: Row;
+};
+
+let session: Session = { user: {}, company: {}, tenantId: '', permissions: [], settings: {} };
+
+/** The session the pages read: filled once by loadSession(). */
+export const sessionOf = (): Session => session;
+
+/**
+ * tenant("key"), as UNE's own tenant(name) reads it: a tenant setting (the company profile),
+ * then a Company field of the same name, ignoring case.
+ */
+export function tenantValue(name: unknown): unknown {
+  const key = String(name ?? '').trim();
+  if (!key) return undefined;
+  if (key in session.settings) return session.settings[key];
+  const lower = key.toLowerCase();
+  for (const [setting, value] of Object.entries(session.settings))
+    if (setting.toLowerCase() === lower) return value;
+  for (const [field, value] of Object.entries(session.company))
+    if (field.toLowerCase() === lower) return value;
+  return undefined;
+}
+
+/** The session of one page in this tab, kept across reloads (as a UNE page session is). */
+export function pageSessionId(pageKey: string): string {
+  const key = 'app.page.' + pageKey + '.session';
+  try {
+    const saved = sessionStorage.getItem(key);
+    if (saved) return saved;
+    const made = randomId();
+    sessionStorage.setItem(key, made);
+    return made;
+  } catch {
+    return randomId();
+  }
+}
+
+export const randomId = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : String(Date.now()) + Math.random().toString(16).slice(2);
+
+/**
+ * Read the session once, before the pages are drawn: the person and their permissions
+ * (/auth/me), the tenant's settings (/tenant/company-profile) and the Company record.
+ */
+export async function loadSession(): Promise<void> {
+  const me = (await request('/auth/me')) as { user?: Row } | undefined;
+  const user = (me?.user ?? {}) as Row;
+  const settings: Row = {};
+  let company: Row = {};
+  try {
+    const profile = (await request('/tenant/company-profile')) as
+      { profile?: Row; companyRecordId?: string | null } | undefined;
+    Object.assign(settings, profile?.profile ?? {});
+  } catch { /* a tenant with no company profile */ }
+  try {
+    const found = (await request('/records/Company?limit=1')) as { records?: Row[] } | undefined;
+    company = found?.records?.[0] ?? {};
+  } catch { /* a tenant with no Company object */ }
+  session = {
+    // The Company record wins; the profile fills what the record does not have.
+    company: { ...settings, ...company },
+    user: { ...user, name: String(user.displayName ?? user.name ?? '') },
+    tenantId: String(user.tenantId ?? ''),
+    permissions: Array.isArray(user.permissions) ? user.permissions.map(String) : [],
+    settings,
+  };
+  const found = (user.connections ?? {}) as Partial<Connections>;
+  connections = {
+    systemAvailable: [...(found.systemAvailable ?? [])],
+    systemConnected: [...(found.systemConnected ?? [])],
+    customConnected: [...(found.customConnected ?? [])],
+  };
+}
+
+/** VERIFYPIN([user,] pin): the PIN is compared with its stored hash on the server. */
+export async function verifyPin(pin: unknown, user?: unknown): Promise<boolean> {
+  const answer = (await send('POST', '/action-formulas/verify-pin', {
+    pin: String(pin ?? ''),
+    ...(user === undefined || user === null || user === '' ? {} : { userId: String(user) }),
+  })) as { valid?: unknown } | undefined;
+  return answer?.valid === true;
+}
+
+/** The connections the tenant has: names only, never a secret. */
+export type Connections = { systemAvailable: string[]; systemConnected: string[]; customConnected: string[] };
+
+let connections: Connections | null = null;
+
+/** CONNECTED("whatsapp"): TRUE when that connector, or your own callout, is connected. */
+export function isConnected(name: unknown): boolean {
+  if (!connections) return false;
+  const given = typeof name === 'string' ? name.trim().toLowerCase().replace(/-/g, '_') : '';
+  const key = given.startsWith('onesys_') ? given.slice('onesys_'.length) : given;
+  if (!/^[a-z][a-z0-9_]{0,127}$/.test(key)) return false;
+  const system = given.startsWith('onesys_') || connections.systemAvailable.includes(key);
+  return (system ? connections.systemConnected : connections.customConnected).includes(key);
+}
+
+/** Read the connections once, before the pages are drawn (App.tsx waits for it). */
+export async function loadConnections(): Promise<void> {
+  const answer = (await request('/auth/me')) as { user?: { connections?: Partial<Connections> } } | undefined;
+  const found = answer?.user?.connections ?? {};
+  connections = {
+    systemAvailable: [...(found.systemAvailable ?? [])],
+    systemConnected: [...(found.systemConnected ?? [])],
+    customConnected: [...(found.customConnected ?? [])],
+  };
+}
+`;

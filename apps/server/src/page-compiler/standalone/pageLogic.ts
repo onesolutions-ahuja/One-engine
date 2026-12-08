@@ -54,7 +54,7 @@ const DATA_FUNCTIONS=['getRecord','list','create','update','remove','queueCreate
 
 /** data.ts functions the module's own hooks call, besides the ones a formula names. */
 const MODULE_FUNCTIONS=[...DATA_FUNCTIONS,'sessionOf','pageSessionId','pageRecordId','rowsNow',
- 'mergeRows','onRows','totalsNow','onTotals','clientId','objectsWithMore','loadMore',
+ 'readSources','refreshRecords','useRowsById','totalsNow','onTotals','clientId','sourcesWithMore','loadMore',
  'subscribeLive','actionWrites','runAction'];
 
 /** Component properties that are page machinery, never an attribute or a formula to bind. */
@@ -356,10 +356,18 @@ export function pageLogicSource(input:PageLogicInput):PageLogicOutput{
     // request), instead of the page loading a table to add it up itself.
     const compiled=withFieldTypes(input.objects,()=>withCurrencyFields(input.objects,()=>
      compileDisplayFormulaWithTotals(value,object,totalsOf).code));
-    const expr=plain(compiled.expr);
+    let expr=plain(compiled.expr);
     for(const helper of compiled.helpers)helpers.add(helper);
     addObject(object);
-    if(compiled.usesRow){
+    // A component with no Object of its own that names one (@Cart.Total) reads that Object's
+    // record on the page, never the rows of an Object with no name.
+    if(!object)expr=expr.replace(/lookup\(row,\s*"([A-Za-z][A-Za-z0-9_]*)\.([^"]+)"\)/g,
+     (match:string,named:string,rest:string)=>{
+      if(!(input.objects??[]).some(item=>item.apiName===named))return match;
+      pageReads.add(named);
+      return 'lookup('+rowLocal(named)+'[0], '+q(rest)+')';
+     });
+    if(compiled.usesRow&&/\brow\b/.test(expr)){
      // Drawn once, on the page itself: the record it reads is the page's own row of the Object.
      const local=rowLocal(object);
      pageReads.add(object);
@@ -638,7 +646,7 @@ const renders=false;
    ...(handler.server?{}:{lines:handler.lines.map(step=>step)})})),
   ...(state.file?{state:state.file,
    stateValues:state.values.map(value=>({variable:value.variable,setter:value.setter,component:value.component,
-    property:value.property}))}:{})};
+    property:value.property,type:value.type,initial:value.initial}))}:{})};
 }
 
 /**

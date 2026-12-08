@@ -305,7 +305,8 @@ export function renderWiredPage(input:{
   const props=piece.kind!=='page'&&usesState&&stateType?'{ state }: { state: '+stateType+' }':'';
   const body:string[]=[];
   if(piece.kind==='page'&&input.state)body.push('  const state = '+input.state.hook+'();');
-  if(piece.kind==='page'&&input.data)body.push('  '+input.data.hook+'();');
+  // The page's values go to its reads: a source filtered on one is read again when it changes.
+  if(piece.kind==='page'&&input.data)body.push('  '+input.data.hook+'('+(input.state?'state.page.values':'')+');');
   if(usesActions)body.push('  const actions = '+piece.area.actionsHook+'(state);');
   if(usesSession)body.push('  const session = useSession();');
   for(const read of reads)body.push('  const '+read.local+' = useRows<'+read.type+'>('+q(read.object)+');');

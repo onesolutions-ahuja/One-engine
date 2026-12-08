@@ -74,7 +74,9 @@ test('the billing page is a tree by area, with its taps and its data beside it',
 
 test('components draw what the builder draws: tabs one at a time, switches save, pictures resolve', () => {
  const app=convert();
- const text=(path:string)=>app.files.find(file=>file.path===path)?.content??'';
+ const text=(path:string)=>path==='data.ts'
+  ?app.files.filter(file=>file.path.startsWith('data/')).map(file=>file.content).join('\n')
+  :app.files.find(file=>file.path===path)?.content??'';
  const all=app.files.filter(file=>/\.tsx$/.test(file.path)&&/^(pages|popups|prints)\//.test(file.path))
   .map(file=>file.content).join('\n');
  // A MultiPage is told its tabs and draws only the open one; the tab bar is the builder's choice.

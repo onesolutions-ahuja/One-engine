@@ -38,13 +38,17 @@ const HELPERS:Record<string,Helper>={
   "  if (!related || typeof related !== 'object') return undefined;\n"+
   "  return field(related as Row, name.slice(dot + 1));\n};"},
  lookup:{needs:['field'],source:
-  // A record's field is whatever the row holds: its own type is the model's, not this file's.
-  "const lookup = (row: Row | undefined, path: string): any => {\n"+
+  // A lookup holds the related record's Id: the record itself is read from the rows the page
+  // holds by Id (`{ Product: productById }`); a row that carries the record reads it directly.
+  "const lookup = (row: Row | undefined, path: string,\n"+
+  "  linked: Readonly<Record<string, ReadonlyMap<string, object>>> = {}): unknown => {\n"+
   "  const dot = path.indexOf('.');\n"+
   "  if (dot < 0) return field(row, path);\n"+
-  "  const related = field(row, path.slice(0, dot));\n"+
+  "  const head = path.slice(0, dot);\n"+
+  "  const held = field(row, head);\n"+
+  "  const related = held && typeof held === 'object' ? held : linked[head]?.get(String(held ?? ''));\n"+
   "  if (!related || typeof related !== 'object') return undefined;\n"+
-  "  return lookup(related as Row, path.slice(dot + 1));\n};"},
+  "  return lookup(related as Row, path.slice(dot + 1), linked);\n};"},
  // A page value is whatever the person typed or a formula saved, so formulas may add and compare it.
  value:{source:"const value = (page: PageState, key: string): any => page.values[key];"},
  compare:{needs:['isBlank','isNumber','number','text'],source:

@@ -54,6 +54,12 @@ const pageCodeOf=(files:ReadonlyArray<{path:string;content:string}>):string=>
   .map(file=>file.content).join('\n');
 
 const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):string=>{
+ // data.ts is the data/ folder now: its files, read as one.
+ if(path==='data.ts'){
+  const data=files.filter(item=>item.path.startsWith('data/'));
+  assert.ok(data.length,'the app has data/');
+  return data.map(item=>item.content).join('\n');
+ }
  const file=files.find(item=>item.path===path);
  assert.ok(file,'the app has '+path);
  return file.content;
@@ -72,7 +78,7 @@ test('a data action is ONE browser call, and the browser keeps no write queue fo
  assert.doesNotMatch(code,/actionWrites\(/);
  assert.doesNotMatch(code,/await getRecord\(/);
  // The page's rows are ONE request on open, and the totals ride in that same request.
- assert.match(fileOf(app.files,'data.ts'),/loadRows\(/);
+ assert.match(fileOf(app.files,'data.ts'),/readSources\(/);
  // A double tap of the SAME row is dropped, and a tap on ANOTHER product never is: the tap the
  // browser ignores is keyed by the page, the action, the row's Id AND the item's index.
  assert.match(fileOf(app.files,'data.ts').replace(/\s+/g,' '),
@@ -110,6 +116,11 @@ test('the server runs read + loop + writes in one go, and answers its effects in
   remove:async()=>{calls.push('remove');},
   count:async()=>0,sum:async()=>0,average:async()=>0,min:async()=>0,max:async()=>0,
   updateWhere:async()=>0,removeWhere:async()=>0,
+  // A loop of creates is ONE batch call: each row's values, in order.
+  createMany:async(_object:unknown,list:unknown)=>(list as Row[]).map(values=>{
+   calls.push('create:'+String(values.Qty));return {Id:randomUUID(),...values};}),
+  updateMany:async(_object:unknown,items:unknown)=>{for(const _item of items as unknown[])calls.push('update');
+   return (items as unknown[]).length;},
  };
  const ran=await runSandboxedAction({code,action:'payButton.click',input:{values:{}},
   call:async(method,args)=>await api[method]!(...args)});
@@ -300,6 +311,8 @@ test('100 taps at once: every one succeeds, and the isolate limit queues them',a
   remove:async()=>undefined,
   count:async()=>0,sum:async()=>0,average:async()=>0,min:async()=>0,max:async()=>0,
   updateWhere:async()=>0,removeWhere:async()=>0,
+  createMany:async(_object:unknown,list:unknown)=>(list as Row[]).map(values=>({Id:randomUUID(),...values})),
+  updateMany:async(_object:unknown,items:unknown)=>(items as unknown[]).length,
  };
  const call=async(method:string,args:unknown[])=>await api[method]!(...args);
  const rss:number[]=[];

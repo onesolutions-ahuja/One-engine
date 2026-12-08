@@ -149,23 +149,35 @@ export async function unlockTill(pin: unknown): Promise<void> {
   await send('POST', '/auth/till-device/unlock', { key, pin: String(pin ?? '') });
 }
 
-/** SIGNIN(user, pin): 4-8 digits are a saved till's PIN, anything else a password. */
+/**
+ * SIGNIN(user, pin): a person of this shop takes over the device, as Une's own SIGNIN does
+ * (POST /me/staff-signin). A Staff Member keeps this session (only who is working changes);
+ * another user of the shop gets their own session.
+ */
 export async function signIn(user: unknown, pin: unknown): Promise<void> {
+  const userId = String(user ?? '');
   const secret = String(pin ?? '');
-  const key = savedTill();
-  if (key && /^d{4,8}$/.test(secret)) {
-    await send('POST', '/auth/till-device/unlock', { key, pin: secret });
-    return;
+  if (!userId) throw new Error('Pick a person first');
+  if (!secret) throw new Error('Enter the PIN or password');
+  // Not request(): a wrong PIN must count once, never be retried after a token refresh.
+  const auth = await signedIn();
+  const response = await fetch(base + '/me/staff-signin', {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: 'Bearer ' + auth } : {}) },
+    body: JSON.stringify({ userId, secret }),
+  });
+  if (!response.ok) {
+    const message = response.status === 401 ? 'Wrong PIN or password'
+      : response.status === 423 ? 'Too many wrong tries. Try again in 15 minutes'
+      : 'Sign-in failed';
+    window.alert(message);
+    throw new Error(message);
   }
-  const email = String(user ?? '');
-  // Sign in as this till too, so it gets a device key (pairing a display needs one). A person
-  // with no till PIN yet is signed in without it, as before.
-  try {
-    rememberTill(await send('POST', '/auth/login', { email, password: secret, tillDevice: true }));
-  } catch (error) {
-    if (!/till PIN/i.test(error instanceof Error ? error.message : '')) throw error;
-    rememberTill(await send('POST', '/auth/login', { email, password: secret }));
-  }
+  const answer = (await response.json()) as { access_token?: unknown; staff?: unknown };
+  if (answer.staff) return;
+  if (typeof answer.access_token !== 'string' || !answer.access_token) throw new Error('Sign-in failed');
+  token = answer.access_token;
+  rememberTill(answer);
 }
 
 /** Who is signed in, their company, their rights and the tenant's settings. */

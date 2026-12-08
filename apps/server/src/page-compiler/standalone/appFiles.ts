@@ -254,7 +254,9 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
  /** A page runs PAIRDISPLAY: the pairing box is mounted in App.tsx. */
  pairScreens?:boolean;
  /** The tenant's brand as CSS variables (A's themeCss): written once as theme.css. */
- themeCss?:string}):AppFile[]{
+ themeCss?:string;
+ /** The app's start page (its api name): "/" opens it, else the first page. */
+ home?:string}):AppFile[]{
  const name=String(input.appApi??'').toLowerCase().replace(/[^a-z0-9-]+/g,'-').replace(/^-+|-+$/g,'')||'app';
  // A developer's app: lint, format and a strict typecheck are part of it, not an extra.
  const packageJson=JSON.stringify({
@@ -309,10 +311,10 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '  </StrictMode>,',
   ');',
   ''].join('\n');
- // A route per page; "/" opens the first one. SCREEN(...) in an action goes to its path.
+ // A route per page; "/" opens the app's home page (else the first one). SCREEN(...) goes to its path.
  const imports=input.pages.map((page,index)=>importedModule('Page'+index,pageModule(page)));
  const routes:string[]=[];
- const open=input.pages[0];
+ const open=input.pages.find(page=>page.apiName===input.home)??input.pages[0];
  // A page is routed by its own name (/billing), not by where its files sit.
  if(open)routes.push(`      <Route path="/" element={<Navigate to=${q('/'+open.folder)} replace />} />`);
  input.pages.forEach((page,index)=>{

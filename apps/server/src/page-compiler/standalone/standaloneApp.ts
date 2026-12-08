@@ -116,6 +116,8 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
  objects?:ReadonlyArray<AppObject>;
  /** The tenant's brand, for theme.css (A decides the variables). */
  tenantBrand?:Record<string,string>;
+ /** The app's start page (App Studio > Home page): "/" opens it. */
+ home?:string;
 }):StandaloneApp{
  const issues:string[]=[],notes:string[]=[];
  // One page per folder: every layout it has, never twice.
@@ -436,7 +438,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   content:formulasLibrarySource(helperNames)});
  files.push({path:'server/runtime.ts',content:wiring.sharedServerSource()});
  files.unshift(...appFiles({appApi:input.appApi,title:input.title??input.appApi,pages,
-  screenSwitcher,pairScreens,...(theme?{themeCss:theme}:{})}));
+  screenSwitcher,pairScreens,...(theme?{themeCss:theme}:{}),...(input.home?{home:input.home}:{})}));
  if(components.length)notes.push('components written once, by type: '+components.length);
  return {files:cleanGeneratedFiles(files),issues,notes,bindings:reports};
 }

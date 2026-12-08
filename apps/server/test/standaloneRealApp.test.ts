@@ -349,3 +349,17 @@ test('a tapped staff card is remembered for sign in, and a blank photo is never 
  assert.match(login,/state\.set\('StaffGrid', 'Id', id\);\s*state\.set\('StaffGrid', 'Name'/);
  assert.match(files().get('pages/login/LoginBg/useStaffGrid.ts')??'',/image: String\(row\.Photo \?\? ''\)/);
 });
+
+test('sign in works as Une: errors show, staff PIN sign-in, dotted values, home page first', () => {
+ const all=files();
+ assert.match(all.get('pages/login/Panel/useLockError.ts')??'',/state\.lockErrorValue \|\|/);
+ const data=[...all.values()].find(text=>text.includes('export async function signIn'))??'';
+ assert.match(data,/'\/me\/staff-signin'/);
+ assert.doesNotMatch(data,/\/auth\/login', \{ email/);
+ const actions=[...all.values()].find(text=>text.includes('_DOT_\')'))??'';
+ assert.match(actions,/name\.replace\(\/\\\.\/g, '_DOT_'\)/);
+ const homed=generateStandaloneApp({appApi:fixture.appApi,title:fixture.appApi,
+  pages:pagesOf() as never,objects:fixture.objects,home:'smart_till_billing_mp'});
+ const appTsx=homed.files.find(file=>file.path==='App.tsx')?.content??'';
+ assert.match(appTsx,/path="\/" element=\{<Navigate to="\/smart_till_billing_mp"/);
+});

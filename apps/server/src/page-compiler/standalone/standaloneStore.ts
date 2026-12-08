@@ -214,7 +214,12 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
  }
  if(!pages.length)return null;
  // A and B write the components and the page logic when both halves are in this build.
- const app=generateStandaloneApp({appApi:input.appApi,title:input.appApi,pages,objects});
+ // "/" opens the app's home page: the live version's, else the newest version's.
+ const home=(await db.query<{home_page:string}>(`SELECT home_page FROM md_app_versions
+  WHERE tenant_id=$1 AND app_api=$2 ORDER BY published DESC,version DESC LIMIT 1`,
+  [input.tenantId,input.appApi]).catch(()=>({rows:[] as {home_page:string}[]}))).rows[0]?.home_page??'';
+ const app=generateStandaloneApp({appApi:input.appApi,title:input.appApi,pages,objects,
+  ...(home?{home}:{})});
  // One line per template that cannot print, exactly as the download reports it.
  const issues=[...app.issues];
  for(const template of exported.missingPrintTemplates)

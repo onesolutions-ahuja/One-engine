@@ -75,3 +75,32 @@ test('ISBLANK and NOT(ISBLANK) on a field compile to blank tests (Held sales lis
  const seated=compileRecordFilterFormula('NOT(ISBLANK(@Cart.ServicePoint))',cart,{});
  assert.deepEqual(seated.filters,[{field:'ServicePoint',operator:'isNotBlank',value:''}]);
 });
+
+const dateFields=[{apiName:'StartDateTime',label:'Start',dataType:'DateTime'}] as unknown as FieldMetadata[];
+
+test('NOW() in a record filter is stable within a minute (no request loop)',()=>{
+ const realNow=Date.now;
+ try{
+  const minute=Date.UTC(2026,10,10,9,13,0);
+  Date.now=()=>minute+1234;
+  const first=compileRecordFilterFormula('@StartDateTime >= NOW()',dateFields);
+  Date.now=()=>minute+58999;
+  const second=compileRecordFilterFormula('@StartDateTime >= NOW()',dateFields);
+  assert.equal(first.blocked,false,first.error);
+  assert.deepEqual(second,first,'same minute: identical server filter, so no new query');
+  assert.match(first.filters[0].value,/^2026-11-10T09:13:00/);
+  Date.now=()=>minute+60000;
+  const next=compileRecordFilterFormula('@StartDateTime >= NOW()',dateFields);
+  assert.match(next.filters[0].value,/^2026-11-10T09:14:00/,'moves on each minute');
+ }finally{Date.now=realNow;}
+});
+
+test('NOW() is to the minute everywhere; TIMENOW() keeps seconds',async()=>{
+ const {runFormulaText}=await import('../src/core/pages/PageCompiler/formulaText');
+ const {evaluateFlowFormula}=await import('../../server/src/system-files/flow-formula-runtime');
+ const now=new Date('2026-11-10T09:37:42.519Z');
+ assert.equal(runFormulaText('=NOW()',{},{now}).value,'2026-11-10T09:37:00.000Z');
+ assert.equal(runFormulaText('=TIMENOW()',{},{now}).value,'09:37:42.519');
+ assert.equal(evaluateFlowFormula('NOW()',()=>undefined,{now}),'2026-11-10T09:37:00.000Z');
+ assert.equal(evaluateFlowFormula('TIMENOW()',()=>undefined,{now,timeZone:'UTC'}),'09:37:42.519');
+});

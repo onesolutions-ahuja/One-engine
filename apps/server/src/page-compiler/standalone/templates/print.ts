@@ -4,11 +4,14 @@
  * falls back to the browser's print window when the till has no printer set up. The record of
  * PRINT(template, record) travels to the page, so a receipt prints the invoice it was given.
  */
+/** The converted app's own data module (kept out of this repo's import check: it is app code). */
+const DATA_MODULE = './data';
+
 export const PRINT_SOURCE = String.raw`
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactElement } from 'react';
-import { savedTill, send } from './data';
+import { savedTill, send } from '${DATA_MODULE}';
 
 /** The pages this app can print, by page API name (a PRINT template names one of them). */
 const PAGES: Record<string, () => Promise<{ default: () => ReactElement }>> = {

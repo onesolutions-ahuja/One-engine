@@ -108,31 +108,44 @@ export async function signedIn(): Promise<string> {
  * image shows as it is; a builder binding (@Product.ImageUrl) is never an address.
  */
 const ASSET = /^(?:asset:)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+/**
+ * One picture per asset and size for the whole app: fetched once, kept while the app runs and
+ * shared by every box that shows it. A picture on screen is never revoked under it (a list that
+ * draws again, a tab that opens twice), and a failed read is tried again next time.
+ */
+const pictures = new Map<string, Promise<string>>();
+function pictureOf(id: string, width?: number): Promise<string> {
+  const key = id + '|' + String(width ?? '');
+  let found = pictures.get(key);
+  if (!found) {
+    found = (async () => {
+      const response = await fetch(base + '/media-assets/' + id + '/raw' + (width ? '?w=' + String(width) : ''), {
+        credentials: 'include',
+        headers: { Authorization: 'Bearer ' + (await signedIn()) },
+      });
+      if (!response.ok) throw new Error('Picture ' + String(response.status));
+      const blob = await response.blob();
+      // Only a picture is shown: anything else is no picture, never a broken one.
+      if (!blob.type.startsWith('image/')) throw new Error('Not a picture');
+      return URL.createObjectURL(blob);
+    })().catch(() => {
+      pictures.delete(key);
+      return '';
+    });
+    pictures.set(key, found);
+  }
+  return found;
+}
+
 export function useAssetUrl(source: unknown, width?: number): string {
   const text = typeof source === 'string' ? source.trim() : '';
   const id = ASSET.exec(text)?.[1] ?? '';
   const [url, setUrl] = useState('');
   useEffect(() => {
     if (!id) return undefined;
-    let made = '';
-    let gone = false;
-    void (async () => {
-      try {
-        const response = await fetch(base + '/media-assets/' + id + '/raw' + (width ? '?w=' + String(width) : ''), {
-          credentials: 'include',
-          headers: { Authorization: 'Bearer ' + (await signedIn()) },
-        });
-        if (!response.ok || gone) return;
-        made = URL.createObjectURL(await response.blob());
-        setUrl(made);
-      } catch {
-        setUrl('');
-      }
-    })();
-    return () => {
-      gone = true;
-      if (made) URL.revokeObjectURL(made);
-    };
+    let live = true;
+    void pictureOf(id, width).then(made => { if (live) setUrl(made); });
+    return () => { live = false; };
   }, [id, width]);
   if (id) return url;
   if (!text || /^[@=]/.test(text)) return '';
@@ -310,6 +323,15 @@ export async function loadSession(): Promise<void> {
     const found = (await request('/records/Company?limit=1')) as { records?: Row[] } | undefined;
     company = found?.records?.[0] ?? {};
   } catch { /* a tenant with no Company object */ }
+  // @ThisTenant.Company.<Field> reads the same values Une's pages read: the Company record, the
+  // logo (Company Settings -> Branding), currency and VAT rate. Every signed-in user may read them.
+  try {
+    const brand = (await request('/tenant/brand')) as
+      { logo?: unknown; company?: Row } | undefined;
+    for (const [key, value] of Object.entries(brand?.company ?? {}))
+      if (!Object.keys(company).some((own) => own.toLowerCase() === key) && value !== '') company[key] = value;
+    if (typeof brand?.logo === 'string' && brand.logo) company.Logo = brand.logo;
+  } catch { /* the brand is optional */ }
   session = {
     // The Company record wins; the profile fills what the record does not have.
     company: { ...settings, ...company },

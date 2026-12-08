@@ -102,14 +102,22 @@ export function definitionOf(type: string): ComponentDefinition | undefined {
 }
 
 /**
- * A Smart Input Box (`smart_text`) is a box the person types in when its action is a change
- * (or it is not read-only), and the words it shows otherwise: the Builder draws it the same way.
+ * A Smart Input Box (`smart_text`) is drawn exactly as Une draws it: a box the person types in,
+ * unless it only shows a value (no change action, not marked editable, and its text is a formula
+ * or it is set to display). A plain caption such as "Qty" is the input's own label.
  */
 export function isEditableText(component: PageComponentLike): boolean {
   const props = propsOf(component);
   if (baseType(String(component?.type ?? '')) !== 'text') return false;
   const flows = props.actionFlows as Record<string, unknown> | undefined;
-  return props.readonly === false || Boolean(flows && typeof flows === 'object' && flows.change);
+  if (props.readonly === false || Boolean(flows && typeof flows === 'object' && flows.change)) return true;
+  const formula = (value: unknown): boolean => typeof value === 'string' && (
+    /^\s*=/.test(value) || /@[A-Za-z]/.test(value) || /^\s*"/.test(value)
+    || /^\s*-?(?:\d+(?:\.\d*)?|\.\d+)\s*[+\-*/&]/.test(value)
+    || /^\s*[A-Za-z][A-Za-z0-9_]*\s*\(/.test(value));
+  const bound = (typeof props.textSource === 'string' && props.textSource.trim().length > 0)
+    || ['label', 'defaultValue', 'value'].some(key => formula(props[key]));
+  return !(bound || props.displayMode === 'display');
 }
 
 /** The type a component is written as: an editable Smart Input Box is a text field. */

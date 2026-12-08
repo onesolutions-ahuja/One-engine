@@ -14,6 +14,7 @@ import {isIdentifier} from '../../source/pageCodeNames.js';
 import {looksLikeFormula} from '../../code/formulaTexts.js';
 import {isEditableText} from '../components/index.js';
 import {tabsOf} from '../bindingGate.js';
+import {designNames} from '../naming.js';
 import type {PageLogicInput} from '../contract.js';
 
 const q=(value:unknown)=>JSON.stringify(value);
@@ -68,7 +69,7 @@ function initialOf(component:PageComponentLike,property:string,type:string):stri
 
 /** The MultiPages the address can ask a tab of: their value, and the key of each tab id. */
 function multiPagesOf(values:ReadonlyArray<StateValue>,components:ReadonlyArray<PageComponentLike>)
- :Array<{name:string;setter:string;keys:Record<string,string>}>{
+ :Array<{name:string;names:string[];setter:string;keys:Record<string,string>}>{
  return values.flatMap(value=>{
   const owner=components.find(item=>(String(propsOf(item).navigatorName??'').trim()
    ||String(componentId(item)??''))===value.component);
@@ -76,7 +77,10 @@ function multiPagesOf(values:ReadonlyArray<StateValue>,components:ReadonlyArray<
    ||value.property!=='Value')return [];
   const keys:Record<string,string>={};
   for(const tab of tabsOf(String(componentId(owner)),components))keys[String(tab.id)]=tab.key;
-  return [{name:value.component,setter:value.setter,keys}];
+  // The names a SCREEN may give it: the app's name, the design's own name and its id.
+  const names=[...new Set([value.component,designNames.get(owner)??'',String(componentId(owner)??'')]
+   .filter(Boolean).map(name=>name.toLowerCase()))];
+  return [{name:value.component,names,setter:value.setter,keys}];
  });
 }
 
@@ -175,7 +179,7 @@ export function emitState(input:PageLogicInput&{refs?:ReadonlyArray<string>}):St
    '    if (at < 0) return;',
    '    const name = asked.slice(0, at).toLowerCase();',
    '    const id = asked.slice(at + 1);',
-   ...multiPages.flatMap(item=>['    if (name === '+q(item.name.toLowerCase())+') {',
+   ...multiPages.flatMap(item=>['    if ('+item.names.map(name=>'name === '+q(name)).join(' || ')+') {',
     '      const keys: Record<string, string> = '+JSON.stringify(item.keys)+';',
     '      '+item.setter+'(keys[id] ?? \'\');','    }']),
    '  }, [asked]);',''
@@ -318,7 +322,7 @@ export function groupedStateFiles(input:{page:string;values:ReadonlyArray<StateV
    '  const [search] = useSearchParams();','  const asked = search.get(\'tab\') ?? \'\';',
    '  useEffect(() => {','    const at = asked.lastIndexOf(\':\');','    if (at < 0) return;',
    '    const name = asked.slice(0, at).toLowerCase();','    const id = asked.slice(at + 1);',
-   ...multiPages.flatMap(item=>['    if (name === '+q(item.name.toLowerCase())+') {',
+   ...multiPages.flatMap(item=>['    if ('+item.names.map(name=>'name === '+q(name)).join(' || ')+') {',
     '      const keys: Record<string, string> = '+JSON.stringify(item.keys)+';',
     '      '+item.setter+'(keys[id] ?? \'\');','    }']),
    '  }, [asked]);','']:[]),

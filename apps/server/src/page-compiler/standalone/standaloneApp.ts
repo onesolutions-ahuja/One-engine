@@ -105,11 +105,14 @@ const wiring:StandaloneWiring={componentTemplates,renderComponent,layoutTree,the
 /** page.css of a page A laid out: the frame only, the components bring their own look. */
 const layoutCss=(pageClass:string,designWidth=0,designHeight=0):string=>['/* The frame of this screen: a column of rows, a row of columns. */',
  '/* The page is the designed canvas: its children keep their designed size and place. */',
- '.'+'page-'+pageClass+' { display: flex; flex-direction: column; gap: 0; padding: 0;',
- '  position: relative; container-type: inline-size; overflow: hidden;',
- ...(designWidth>0&&designHeight>0?['  width: 100%; height: calc('+Math.round(designHeight)
-  +' * 100cqw / '+Math.round(designWidth)+');']:[]),
- '}',
+ ...(designWidth>0&&designHeight>0
+  // The designed canvas at its own size; the app scales the whole page to the screen (zoom),
+  // like a slide: nothing moves, wraps or stretches.
+  ?['.'+'page-'+pageClass+' { position: relative; overflow: hidden; padding: 0; margin: 0 auto;',
+    '  width: '+Math.round(designWidth)+'px; height: '+Math.round(designHeight)+'px;',
+    '  --design-width: '+Math.round(designWidth)+'; --design-height: '+Math.round(designHeight)+'; }']
+  :['.'+'page-'+pageClass+' { display: flex; flex-direction: column; gap: 0; padding: 0;',
+    '  position: relative; overflow: hidden; }']),
  '/* A designed row never wraps: the right side stays beside the left. */',
  '.layout-row { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 8px; }',
  '.layout-column { display: flex; flex-direction: column; gap: 8px; }',
@@ -361,7 +364,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const placed=absoluteRules(layoutTree(components,designWidth),classes,designWidth);
   // ONE stylesheet for the page: each selector once, theme values as theme variables, a colour
   // used twice or more as a variable of the page.
-  out.push({path:at('',loc.kebab+'.css'),content:pageStylesheet({page:loc.kebab,theme:themeLookup,
+  out.push({path:at('',loc.kebab+'.css'),content:pageStylesheet({page:loc.kebab,theme:themeLookup,scope:'.page-'+folder,
    css:[layoutCss(folder,designWidth,designHeight),placed.join('\n'),looks]
     .filter(text=>text.trim()).join('\n'),
    comment:['/* The frame of this screen: a column of rows, a row of columns; what floats on it, placed. */']})});

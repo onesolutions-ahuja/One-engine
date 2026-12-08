@@ -109,7 +109,7 @@ import {AppSignInService} from './app-sign-in-service.js';
 import {registerAppSignInPublicRoutes,registerAppSignInSignedInRoutes,type AppSignInRouteDeps} from './app-sign-in-routes.js';
 import {registerStaffPinResetRoutes} from './staff-pin-reset.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
-import {latestStandalone,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey} from '../page-compiler/standalone/standaloneStore.js';
+import {latestStandalone,madeByThisConverter,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey} from '../page-compiler/standalone/standaloneStore.js';
 import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
 import {BackendPrintTemplatePdfService} from './backend-print-template-pdf-service.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
@@ -1829,14 +1829,17 @@ export function createSystemServer(db:SqlPersistence) {
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
     let found=await latestStandalone(db,actor.tenant_id,appApi);
     let buildError:string|null=null;
-    if(!found){
+    // No build yet, or one made by an older converter: build it now with this one, so the app
+    // switcher always opens the latest published version with the latest converter fixes.
+    // A failed rebuild keeps serving the build the app already had.
+    if(!found||!madeByThisConverter(found.html)){
       // An app published before these builds existed: build it once, the first time it is opened.
       // rebuildStandalone opens its own transaction (a savepoint inside a publish), so the plain
       // db this route passes is valid and a failure rolls back alone.
       const outcome=await rebuildStandalone(db,{tenantId:actor.tenant_id,appApi,
        loadPage:(page,variant)=>pages.metadata(actor.tenant_id,page,variant)});
       buildError=outcome.error;
-      found=await latestStandalone(db,actor.tenant_id,appApi);
+      found=await latestStandalone(db,actor.tenant_id,appApi)??found;
     }
     return {appApi,found,buildError};
   };

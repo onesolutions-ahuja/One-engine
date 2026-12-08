@@ -155,11 +155,10 @@ test('every box of the billing page keeps its designed width and height',()=>{
  const css=pageFiles(BILLING).filter(([path])=>path.endsWith('.css'))
   .map(([,content])=>content).join('\n');
  const rules=[...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map(match=>match[2]!);
- // The three boxes of the Sale tab keep the size they were drawn at in Page Builder,
- // scaled with the screen.
- const sizeOf=(n:number,side:'width'|'height')=>new RegExp(side+':\\s*min\\('+n+'px, calc\\('+n+' \\* 100cqw / 1920\\)\\)');
+ // The three boxes of the Sale tab keep the size they were drawn at in Page Builder, in design
+ // pixels: the app scales the whole page to the screen at once.
  for(const [width,height] of [[659,951],[1214,810],[660,689]])
-  assert.ok(rules.some(body=>sizeOf(width,'width').test(body)&&sizeOf(height,'height').test(body)),
+  assert.ok(rules.some(body=>new RegExp('width:\\s*'+width+'px').test(body)&&new RegExp('height:\\s*'+height+'px').test(body)),
    'no box keeps its designed '+width+' x '+height);
 });
 
@@ -375,4 +374,29 @@ test('sign in works as Une: errors show, staff PIN sign-in, dotted values, home 
   pages:pagesOf() as never,objects:fixture.objects,home:'smart_till_billing_mp'});
  const appTsx=homed.files.find(file=>file.path==='App.tsx')?.content??'';
  assert.match(appTsx,/path="\/" element=\{<Navigate to="\/smart_till_billing_mp"/);
+});
+
+test('every page is its design: saved parent, saved place, own scope, fitted as a whole',()=>{
+ const css=pageFiles(BILLING).filter(([path])=>path.endsWith('.css')).map(([,content])=>content).join('\n');
+ // Each rule is kept inside its page, so another page's .clock never moves the till's clock.
+ assert.match(css,/\.page-smart_till_billing_mp \.clock \{[^}]*left: 1550px;\s*top: 998px;/);
+ // A box sits where the design saved it inside its own parent (no guessed rows or adopted parents).
+ assert.match(css,/\.page-smart_till_billing_mp \.button-open-drawer \{[^}]*position: absolute;\s*left: 1036px;\s*top: 17px;/);
+ // The page is its canvas, and the app fits it to the screen as a whole.
+ assert.match(css,/\.page-smart_till_billing_mp \{[^}]*width: 1920px;\s*height: 1080px;/);
+ assert.doesNotMatch(css,/cqw/);
+ assert.match(files().get('main.tsx')!,/function fitPages\(\)/);
+});
+
+test('an Input Box with a plain caption is a box you type in, and a record filter never hides it',()=>{
+ const tab=[...files()].filter(([path])=>path.startsWith(BILLING)&&path.endsWith('Tab.tsx'))
+  .map(([,content])=>content).join('\n');
+ assert.match(tab,/<TextField\s+className="qn50"/);
+});
+
+test('every page with data actions is found by the server, whatever quotes the formatter used',async()=>{
+ const {pageServerFiles}=await import('../src/page-compiler/standalone/standaloneStore.js');
+ const modules=await pageServerFiles(app().files);
+ for(const page of ['smart_till_billing_mp','smart_till_customer_edit','login','settings'])
+  assert.ok(modules[page]?.trim(),page+' has no server actions in the build');
 });

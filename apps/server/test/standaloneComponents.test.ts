@@ -17,7 +17,7 @@ import {fileURLToPath} from 'node:url';
 import {COMPONENTS, componentClassName, componentFor, componentTemplates, definitionOf,
   pageLookCss, renderComponent} from '../src/page-compiler/standalone/components/index.js';
 import {themeCss, themeVariables} from '../src/page-compiler/standalone/css.js';
-import {layoutTree, sizeRules, type LayoutNode} from '../src/page-compiler/standalone/layout.js';
+import {absoluteRules, layoutTree, sizeRules, type LayoutNode} from '../src/page-compiler/standalone/layout.js';
 import {PLAIN_COMPONENTS, baseType} from '../src/page-compiler/standalone/tags.js';
 import type {PageComponentLike} from '../src/page-compiler/source/generatePageSource.js';
 import {componentCss, compositeProps, dynamicLookKeys, lookSelector, propertyTarget}
@@ -218,6 +218,27 @@ test('a small box pinned over a bigger one stays absolute', () => {
   const overlay = tree[0]!;
   assert.equal(overlay.kind, 'overlay');
   assert.equal(overlay.kind === 'overlay' ? overlay.children.every(node => node.kind === 'component' && node.absolute) : false, true);
+});
+
+test('a box drawn on a container is placed inside it, at its own place', () => {
+  const panel = component('panel', 'Custom:smart_container', {x: 1249, y: 4, width: 659, height: 951});
+  const cart = component('cart', 'Custom:smart_cart', {x: 1253, y: 66, width: 660, height: 689});
+  const pay = component('pay', 'Custom:smart_button', {x: 1536, y: 841, width: 125, height: 105});
+  const tree = layoutTree([panel, cart, pay]);
+  // One box (the panel) holding the cart and the button, never a row of three.
+  assert.equal(tree.length, 1);
+  const root = tree[0]!;
+  assert.equal(root.kind, 'component');
+  const inside = root.kind === 'component' ? root.children : [];
+  assert.deepEqual(inside.map(node => node.kind === 'component' && String(node.component.id)),
+    ['cart', 'pay']);
+  assert.ok(inside.every(node => node.kind === 'component' && node.absolute));
+  const css = absoluteRules(tree, new Map([[panel, 'sale-panel'], [cart, 'sale-cart'],
+    [pay, 'pay-button']])).join('\n');
+  // The panel is the box they are placed in, and each keeps its designed offset from it.
+  assert.match(css, /\.sale-panel \{ position: relative; \}/);
+  assert.match(css, /\.sale-cart \{ position: absolute; left: 4px; top: 62px; width: 660px; height: 689px; \}/);
+  assert.match(css, /\.pay-button \{ position: absolute; left: 287px; top: 837px;/);
 });
 
 test('two boxes of the same size are laid out, never stacked', () => {

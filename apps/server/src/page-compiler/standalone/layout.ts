@@ -4,8 +4,10 @@
  * A screen is designed by dragging boxes. Two boxes next to each other are a row, two
  * boxes above each other are a column, and the empty space between them is the flex
  * `gap`. A page with several rows is a column of rows; boxes grouped inside a container
- * are arranged the same way, one level deeper. Only boxes that really sit on top of
- * each other (a popup, a badge over a picture) stay absolutely positioned.
+ * are arranged the same way, one level deeper. A box drawn on top of a container (a cart
+ * and its buttons over a panel) is that container's child, taken out of the flow and put
+ * at its own place. Only boxes that really sit on top of each other (a popup, a badge over
+ * a picture) stay absolutely positioned against the page.
  *
  * The result is a tree a page can render as nested flex boxes:
  *
@@ -188,6 +190,24 @@ const allPanels = (items: readonly Item[]): boolean => items.length > 0
   && items.every(item => panelIndex(item) !== null);
 
 /**
+ * The container a box is drawn on, if any: a container that really covers it and is bigger
+ * than it. The smallest such container wins (the innermost one). Two boxes of the same size
+ * cover each other and none of them is drawn on the other, so they are laid out.
+ */
+function hostOf(items: readonly Item[], item: Item): Item | undefined {
+  // A tab panel belongs to its MultiPage (by its page index), never to a container.
+  if (panelIndex(item) !== null) return undefined;
+  let best: Item | undefined;
+  for (const other of items) {
+    if (other === item || !holdsChildren(other.component)) continue;
+    if (area(item.bounds) >= area(other.bounds)) continue;
+    if (overlapRatio(other.bounds, item.bounds) < OVERLAP_RATIO) continue;
+    if (!best || area(other.bounds) < area(best.bounds)) best = other;
+  }
+  return best;
+}
+
+/**
  * Arrange one group of sibling boxes.
  *
  * Order matters: rows first when a page is a grid (a shop's tiles are rows of tiles), and
@@ -195,6 +215,34 @@ const allPanels = (items: readonly Item[]): boolean => items.length > 0
  * into fewer lines wins, which is what a person reading the screen sees.
  */
 function arrange(items: Item[], leafOf: (item: Item, absolute: boolean) => LayoutLeaf): LayoutNode {
+  // The tabs of one MultiPage are kept in tab order, one at a time.
+  if (allPanels(items)) return arrangeGroup(items, leafOf);
+  // Boxes drawn on top of a container sibling (a cart and the Pay/Hold buttons over a panel)
+  // go INSIDE that container, each at its own place: they are never a row beside it.
+  const inside = new Map<Item, Item[]>();
+  const roots: Item[] = [];
+  for (const item of items) {
+    const host = hostOf(items, item);
+    if (host) inside.set(host, [...(inside.get(host) ?? []), item]);
+    else roots.push(item);
+  }
+  if (roots.length && roots.length < items.length) {
+    /** The container itself, holding the boxes drawn on it at their own place. */
+    const heldBy = (item: Item, absolute: boolean): LayoutLeaf => {
+      const leaf = leafOf(item, absolute);
+      const held = inside.get(item);
+      return held
+        ? {...leaf, children: [...leaf.children, ...held.map(child => heldBy(child, true))]}
+        : leaf;
+    };
+    return arrangeGroup(roots, heldBy);
+  }
+  return arrangeGroup(items, leafOf);
+}
+
+/** The flow of one group of sibling boxes: rows, columns, or one over another. */
+function arrangeGroup(items: Item[],
+ leafOf: (item: Item, absolute: boolean) => LayoutLeaf): LayoutNode {
   if (items.length === 1) return leafOf(items[0]!, false);
   // The tabs of one MultiPage: one child per tab, in tab order, drawn one at a time.
   if (allPanels(items)) {
@@ -333,27 +381,33 @@ export function sizeRules(nodes: readonly LayoutNode[],
 /**
  * The CSS rules that place the boxes drawn on top of the page: each floating component sits at
  * its own place, with its own class, so page.css says where it is and a developer can change it.
+ *
+ * A box drawn on a container is placed from that container's corner (`origin`), and the
+ * container becomes the box it is placed in (`position: relative`), so the pair keeps its
+ * designed place wherever the container ends up on the screen.
  */
 export function absoluteRules(nodes: readonly LayoutNode[],
  classes: ReadonlyMap<PageComponentLike, string>): string[] {
  const rules: string[] = [];
- const place = (node: LayoutLeaf): void => {
-  const name = classes.get(node.component);
-  if (!node.absolute || !name) return;
-  const b = node.bounds;
-  rules.push('.' + name + ' { position: absolute; left: ' + Math.round(b.x) + 'px; top: '
-   + Math.round(b.y) + 'px; width: ' + Math.round(b.width) + 'px; height: '
-   + Math.round(b.height) + 'px; }');
- };
- const walk = (node: LayoutNode): void => {
+ const walk = (node: LayoutNode, origin: Bounds): void => {
   if (node.kind === 'component') {
-   place(node);
-   node.children.forEach(walk);
+   const name = classes.get(node.component);
+   const b = node.bounds;
+   if (name && node.absolute)
+    rules.push('.' + name + ' { position: absolute; left: ' + Math.round(b.x - origin.x)
+     + 'px; top: ' + Math.round(b.y - origin.y) + 'px; width: ' + Math.round(b.width)
+     + 'px; height: ' + Math.round(b.height) + 'px; }');
+   const holds = node.children.some(child => child.kind === 'component' && child.absolute);
+   // An absolutely placed box already holds its own children; a flow box needs to be the
+   // box they are placed in.
+   if (name && holds && !node.absolute) rules.push('.' + name + ' { position: relative; }');
+   node.children.forEach(child => walk(child, b));
    return;
   }
-  node.children.forEach(walk);
+  node.children.forEach(child => walk(child, origin));
  };
- nodes.forEach(walk);
+ const page: Bounds = {x: 0, y: 0, width: 0, height: 0};
+ nodes.forEach(node => walk(node, page));
  return rules;
 }
 

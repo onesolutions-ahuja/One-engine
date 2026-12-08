@@ -1,4 +1,5 @@
 import { fillPageComponentDefaults } from '../fillComponentDefaults';
+import { fillAppPageDefaults } from './fillAppPageDefaults';
 import { restoreAppVersion as restoreAppVersionRequest, type AppVersion } from './appVersions';
 import { appRoutePath } from '../../../../workspace/Navigation/appRouting';
 import {downloadPageExcel} from '../../pageInventoryExcel';
@@ -73,7 +74,9 @@ export function usePageManagement(
       // Pages saved before tab ids were checked can hold two tabs with one id: renumber the later one.
       const tabIds = fixDuplicateTabIds(stored.components);
       if (tabIds.renumbered.length) onNotify(stored.label + ': ' + renumberedTabsMessage(tabIds.renumbered));
-      const draft = tabIds.renumbered.length ? { ...stored, components: tabIds.components } : stored;
+      const renumbered = tabIds.renumbered.length ? tabIds.components : stored.components;
+      // Save the effective value of every property, defaults included, as Save does for the open page.
+      const draft = { ...stored, components: fillPageComponentDefaults(renumbered, libraryComponents, ribbonCatalog) };
       const variant = draft.layoutVariant ?? 'Desktop';
       const duplicateId = duplicatePageComponentId(draft.components);
       if (duplicateId) { failed.push(draft.label + ': ' + duplicateId); return; }
@@ -260,6 +263,9 @@ export function usePageManagement(
     const recorded=await recordAppVersion(request,appId,names,errors,menu,home);
     return {...recorded,errors};
   };
+  /** True when the open layout has a component that is missing a default value. */
+  const openPageNeedsDefaults=()=>fillPageComponentDefaults(page.components,libraryComponents,ribbonCatalog)
+    .some((item,index)=>item!==page.components[index]);
   const linkWarning=(errors:readonly AppLinkError[])=>errors.length
     ?errors.length+' broken link'+(errors.length===1?'':'s')+' (red on the canvas) — fix before publishing: '+describeLinkErrors(errors):'';
   /** Save button. Editing the whole app saves every changed page of the app together. */
@@ -285,11 +291,21 @@ export function usePageManagement(
       // Publish the app: save every changed page, record the app version, and make it live.
       // Nothing is published while any page of the app has a broken link.
       const deleting=new Set(pendingAppPageDeletes(appModeId));
-      const saved=undoStack.length||!page.draftRevision?await savePage():page;
+      const saved=undoStack.length||!page.draftRevision||openPageNeedsDefaults()?await savePage():page;
       if(!saved)return;
       await saveOtherAppPages(false);
       setSaving(true);
       try{
+        // Every page and every layout of the app (open or not, edited or not) is stored with all its
+        // property values, defaults included, before the version is recorded and made live.
+        const names=appPageNames(appModeId,apps,pagesExcept(pages,deleting),[saved.apiName])
+          .filter(name=>!deleting.has(name));
+        const open={apiName:saved.apiName,variant:saved.layoutVariant??'Desktop'};
+        const skip=new Set([open.apiName+'/'+open.variant,...otherAppDrafts(appModeId,open)
+          .map(({page:draft})=>draft.apiName+'/'+(draft.layoutVariant??'Desktop'))]);
+        const summaries=new Map((await fetchLayoutSummaries(names)).map(row=>[row.apiName,row]));
+        const filled=await fillAppPageDefaults(request,names,summaries,libraryComponents,ribbonCatalog,skip);
+        if(filled.failed.length){onNotify('Not published. Could not save default values: '+filled.failed.join('; '));return;}
         const {version,errors}=await recordVersion(appModeId,saved,deleting);
         if(errors.length){onNotify('Not published (saved as version '+version+'). '+linkWarning(errors));return;}
         const published=await publishAppVersion(request,appModeId,version);
@@ -312,7 +328,7 @@ export function usePageManagement(
       onNotify('Not published. '+linkWarning(pageErrors.map(item=>({page:page.label,component:item.component,message:item.message}))));
       return;
     }
-    if(undoStack.length||!page.draftRevision){
+    if(undoStack.length||!page.draftRevision||openPageNeedsDefaults()){
       const saved=await savePage();
       if(!saved)return;
       const published=await onPublish(saved.apiName,saved.layoutVariant??'Desktop',saved.draftRevision||undefined);

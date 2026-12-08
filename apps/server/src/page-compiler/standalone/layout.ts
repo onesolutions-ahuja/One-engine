@@ -379,6 +379,48 @@ export function layoutTree(components: PageComponentLike[], designWidth = 0): La
   return overlays;
 }
 
+/** The design canvas a page was drawn on: every size is a share of it. */
+export type DesignCanvas = {width?: number; height?: number};
+
+/**
+ * Every box keeps the size it was designed with, as a share of the box that holds it: its
+ * width is `designed width / the design width it sits in`, and the designed width:height
+ * ratio keeps its height in step. The design therefore scales with the screen instead of
+ * being dropped, so a 1920-wide design fills a 1920-wide till and shrinks on a smaller one.
+ *
+ * A box drawn at its own place (a popup, a dock) already has its size in `absoluteRules`.
+ */
+export function sizeRules(nodes: readonly LayoutNode[],
+ classes: ReadonlyMap<PageComponentLike, string>, canvas: DesignCanvas = {}): string[] {
+ const rules: string[] = [];
+ // The page's canvas is the design width; a page that does not say falls back to its boxes.
+ const edges = nodes.map(node => right(node.bounds));
+ const designWidth = canvas.width && canvas.width > 0 ? canvas.width : Math.max(0, ...edges);
+ const place = (node: LayoutNode, available: number): void => {
+  if (node.kind === 'component') {
+   const name = classes.get(node.component);
+   const b = node.bounds;
+   const base = available > 0 ? available : designWidth;
+   if (name && !node.absolute && b.width > 0 && base > 0) {
+    // A width that is part of its parent, and the designed ratio for the height.
+    const share = Math.round((b.width / base) * 10000) / 100;
+    const size = ['width: ' + share + '%'];
+    if (b.height > 0) size.push('aspect-ratio: ' + Math.round(b.width) + ' / ' + Math.round(b.height));
+    rules.push('.' + name + ' { ' + size.join('; ') + '; }');
+   }
+   // The boxes it holds are sized against its own designed width.
+   const inside = b.width > 0 ? b.width : available;
+   node.children.forEach(child => place(child, inside));
+   return;
+  }
+  // A row, a column, a panel or an overlay fills the space it is given: the boxes it holds
+  // are still sized against the design width of the box around it.
+  node.children.forEach(child => place(child, available));
+ };
+ nodes.forEach(node => place(node, designWidth));
+ return rules;
+}
+
 /**
  * The CSS rules that place the boxes drawn on top of the page: each floating component sits at
  * its own place, with its own class, so page.css says where it is and a developer can change it.

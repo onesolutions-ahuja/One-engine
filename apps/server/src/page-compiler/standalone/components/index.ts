@@ -75,8 +75,9 @@ import {ticketBoard} from './templates/TicketBoard.js';
 import {video} from './templates/Video.js';
 
 export * from './define.js';
-export {layoutTree, layoutComponents, absoluteRules, boundsOf, overlapRatio,
- type Bounds, type LayoutNode, type LayoutLeaf, type LayoutBox, type LayoutOverlay} from '../layout.js';
+export {layoutTree, layoutComponents, absoluteRules, sizeRules, boundsOf, overlapRatio,
+ type Bounds, type DesignCanvas, type LayoutNode, type LayoutLeaf, type LayoutBox,
+ type LayoutOverlay} from '../layout.js';
 export {themeCss, themeVariables, type TenantBrand} from '../css.js';
 
 /** Every component, in the order a page is likely to use them. */

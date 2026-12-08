@@ -17,7 +17,7 @@ import {fileURLToPath} from 'node:url';
 import {COMPONENTS, componentClassName, componentFor, componentTemplates, definitionOf,
   pageLookCss, renderComponent} from '../src/page-compiler/standalone/components/index.js';
 import {themeCss, themeVariables} from '../src/page-compiler/standalone/css.js';
-import {layoutTree, type LayoutNode} from '../src/page-compiler/standalone/layout.js';
+import {layoutTree, sizeRules, type LayoutNode} from '../src/page-compiler/standalone/layout.js';
 import {PLAIN_COMPONENTS, baseType} from '../src/page-compiler/standalone/tags.js';
 import type {PageComponentLike} from '../src/page-compiler/source/generatePageSource.js';
 import {componentCss, compositeProps, dynamicLookKeys, lookSelector, propertyTarget}
@@ -134,6 +134,31 @@ test('a container holds the boxes inside it', () => {
   const inside = childrenOf(root)[0]!;
   assert.equal(inside.kind, 'row');
   assert.equal(ids(inside).join(','), 'title,amount');
+});
+
+test('every box keeps the width and height it was designed with', () => {
+  const panel = component('panel', 'Custom:smart_container', {x: 0, y: 0, width: 960, height: 1080});
+  const grid = component('grid', 'Custom:smart_card_grid', {x: 0, y: 0, width: 480, height: 810},
+    {layoutParentId: 'panel'});
+  const classes = new Map([[panel, 'sale-panel'], [grid, 'product-grid']]);
+  const rules = sizeRules(layoutTree([panel, grid]), classes);
+  // A top-level box is the whole design width, at the design's own ratio.
+  assert.ok(rules.includes('.sale-panel { width: 100%; aspect-ratio: 960 / 1080; }'), rules.join('\n'));
+  // A box inside it keeps its share of that box, so the size scales with the screen.
+  assert.ok(rules.includes('.product-grid { width: 50%; aspect-ratio: 480 / 810; }'), rules.join('\n'));
+  // The page's saved canvas is the design width, not the boxes' own extent.
+  const wide = component('wide', 'Custom:smart_button', {x: 0, y: 0, width: 192, height: 48});
+  assert.deepEqual(sizeRules(layoutTree([wide]), new Map([[wide, 'pay-button']]), {width: 1920}),
+    ['.pay-button { width: 10%; aspect-ratio: 192 / 48; }']);
+  // A box drawn at its own place is placed (and sized) by absoluteRules, never by a share.
+  const buttons = [
+    component('a', 'Custom:smart_button', {x: 0, y: 0, width: 180, height: 48}),
+    component('b', 'Custom:smart_button', {x: 0, y: 0, width: 180, height: 48}),
+    component('box', 'Custom:smart_popup', {x: 100, y: 100, width: 600, height: 400}),
+  ];
+  const floating = sizeRules(layoutTree(buttons),
+    new Map([[buttons[0]!, 'a'], [buttons[1]!, 'b'], [buttons[2]!, 'popup-box']]));
+  assert.ok(!floating.some(rule => rule.startsWith('.popup-box ')), floating.join('\n'));
 });
 
 test('an image is written without a closing tag, a box with its children', () => {

@@ -1,5 +1,6 @@
 import { fillPageComponentDefaults } from '../fillComponentDefaults';
 import { fillAppPageDefaults } from './fillAppPageDefaults';
+import { startPublishQuiet, endPublishQuiet, publishErrorText } from './publishQuiet';
 import { restoreAppVersion as restoreAppVersionRequest, type AppVersion } from './appVersions';
 import { appRoutePath } from '../../../../workspace/Navigation/appRouting';
 import {downloadPageExcel} from '../../pageInventoryExcel';
@@ -7,7 +8,7 @@ import { availableComponentSettings, resolveComponentSettings, validateComponent
 import { pagePropertyIssues } from '../../../../components/Properties/pagePropertyContract';
 import { generateMetadataApiName, metadataNameConflictExcept, suggestMetadataApiName } from '../../../../metadata/Definitions/metadataApiNames';
 import { reconcileNavigationOrder } from '../../../../workspace/Navigation/appNavigation';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { duplicatePageComponentId } from '../../componentIdentity';
 import { fixDuplicateTabIds, renumberedTabsMessage } from '../../multiPageBuilder';
 import { remapComponentInteractionTargets } from '../../pageComponentTree';
@@ -285,68 +286,76 @@ export function usePageManagement(
     }
     return saved;
   };
+  /** Publish button. The builder is frozen (spinner) until Publish has finished, then one clear
+   *  message says what happened: published, or not published and why. */
+  const [publishing,setPublishing]=useState(false);
+  const publishingRef=useRef(false);
   const publishCurrentLayout=async()=>{
-    if(saving)return;
+    if(saving||publishingRef.current)return;
+    publishingRef.current=true;
+    setPublishing(true);
+    startPublishQuiet();
+    let message='';
+    try{message=await publishSteps();}
+    catch(error){message='Not published. '+publishErrorText(error);}
+    finally{
+      setSaving(false);
+      publishingRef.current=false;
+      setPublishing(false);
+      endPublishQuiet();
+    }
+    if(message)onNotify(message);
+  };
+  /** The Publish steps. Returns the message to show ('' when a step already showed its own). */
+  const publishSteps=async():Promise<string>=>{
     if(appModeId){
       // Publish the app: save every changed page, record the app version, and make it live.
       // Nothing is published while any page of the app has a broken link.
       const deleting=new Set(pendingAppPageDeletes(appModeId));
       const saved=undoStack.length||!page.draftRevision||openPageNeedsDefaults()?await savePage():page;
-      if(!saved)return;
+      if(!saved)return '';
       await saveOtherAppPages(false);
       setSaving(true);
-      try{
-        // Every page and every layout of the app (open or not, edited or not) is stored with all its
-        // property values, defaults included, before the version is recorded and made live.
-        const names=appPageNames(appModeId,apps,pagesExcept(pages,deleting),[saved.apiName])
-          .filter(name=>!deleting.has(name));
-        const open={apiName:saved.apiName,variant:saved.layoutVariant??'Desktop'};
-        const skip=new Set([open.apiName+'/'+open.variant,...otherAppDrafts(appModeId,open)
-          .map(({page:draft})=>draft.apiName+'/'+(draft.layoutVariant??'Desktop'))]);
-        const summaries=new Map((await fetchLayoutSummaries(names)).map(row=>[row.apiName,row]));
-        const filled=await fillAppPageDefaults(request,names,summaries,libraryComponents,ribbonCatalog,skip);
-        // The open layout is built on its page's Desktop: if Desktop was just saved, show the open
-        // layout as the server has it now, so the next Save is not refused ("Desktop parent changed").
-        if(open.variant!=='Desktop'&&filled.saved.includes(open.apiName+' (Desktop)')){
-          const reloaded=await request<{page:LightningPageMetadata}>(
-            `/metadata/pages/${encodeURIComponent(open.apiName)}/layouts/${open.variant}/editor`).catch(()=>null);
-          if(reloaded?.page&&reloaded.page.apiName===page.apiName)props.onChange(reloaded.page);
-        }
-        if(filled.failed.length){onNotify('Not published. Could not save default values: '+filled.failed.join('; '));return;}
-        const {version,errors}=await recordVersion(appModeId,saved,deleting);
-        if(errors.length){onNotify('Not published (saved as version '+version+'). '+linkWarning(errors));return;}
-        const published=await publishAppVersion(request,appModeId,version);
-        // The open page is now live: show it as the server has it.
-        const variant=saved.layoutVariant??'Desktop';
-        const fresh=await request<{page:LightningPageMetadata}>(
-          `/metadata/pages/${encodeURIComponent(saved.apiName)}/layouts/${variant}/editor`).catch(()=>null);
-        if(fresh?.page&&fresh.page.apiName===page.apiName)props.onChange(fresh.page);
-        // Live, but the app link has nothing to open: say why instead of a green toast.
-        const buildError=published.standalone?.error??'';
-        onNotify(buildError?'Build failed: '+buildError:'Published app version '+version);
-        if(!buildError){setSavedFeedback(true);setShowLayoutHistory(false);}
-      }catch(error){
-        onNotify(error instanceof Error?error.message:'Unable to publish the app');
-      }finally{setSaving(false);}
-      return;
+      // Every page and every layout of the app (open or not, edited or not) is stored with all its
+      // property values, defaults included, before the version is recorded and made live.
+      const names=appPageNames(appModeId,apps,pagesExcept(pages,deleting),[saved.apiName])
+        .filter(name=>!deleting.has(name));
+      const open={apiName:saved.apiName,variant:saved.layoutVariant??'Desktop'};
+      const skip=new Set([open.apiName+'/'+open.variant,...otherAppDrafts(appModeId,open)
+        .map(({page:draft})=>draft.apiName+'/'+(draft.layoutVariant??'Desktop'))]);
+      const summaries=new Map((await fetchLayoutSummaries(names)).map(row=>[row.apiName,row]));
+      const filled=await fillAppPageDefaults(request,names,summaries,libraryComponents,ribbonCatalog,skip);
+      // The open layout is built on its page's Desktop: if Desktop was just saved, show the open
+      // layout as the server has it now, so the next Save is not refused ("Desktop parent changed").
+      if(open.variant!=='Desktop'&&filled.saved.includes(open.apiName+' (Desktop)')){
+        const reloaded=await request<{page:LightningPageMetadata}>(
+          `/metadata/pages/${encodeURIComponent(open.apiName)}/layouts/${open.variant}/editor`).catch(()=>null);
+        if(reloaded?.page&&reloaded.page.apiName===page.apiName)props.onChange(reloaded.page);
+      }
+      if(filled.failed.length)return 'Not published. These pages could not be saved: '+filled.failed.join('; ');
+      const {version,errors}=await recordVersion(appModeId,saved,deleting);
+      if(errors.length)return 'Not published. '+linkWarning(errors);
+      const published=await publishAppVersion(request,appModeId,version);
+      // The open page is now live: show it as the server has it.
+      const fresh=await request<{page:LightningPageMetadata}>(
+        `/metadata/pages/${encodeURIComponent(saved.apiName)}/layouts/${open.variant}/editor`).catch(()=>null);
+      if(fresh?.page&&fresh.page.apiName===page.apiName)props.onChange(fresh.page);
+      // Live, but the app link has nothing to open: say why instead of a green toast.
+      const buildError=published.standalone?.error??'';
+      if(buildError)return 'Published version '+version+', but the app could not be built: '+buildError;
+      setSavedFeedback(true);setShowLayoutHistory(false);
+      return 'Published version '+version+'.';
     }
     const pageErrors=brokenPageLinks(page.components,pages);
-    if(pageErrors.length){
-      onNotify('Not published. '+linkWarning(pageErrors.map(item=>({page:page.label,component:item.component,message:item.message}))));
-      return;
-    }
-    if(undoStack.length||!page.draftRevision||openPageNeedsDefaults()){
-      const saved=await savePage();
-      if(!saved)return;
-      const published=await onPublish(saved.apiName,saved.layoutVariant??'Desktop',saved.draftRevision||undefined);
-      if(published){setSavedFeedback(true);setShowLayoutHistory(false);}
-      return;
-    }
+    if(pageErrors.length)
+      return 'Not published. '+linkWarning(pageErrors.map(item=>({page:page.label,component:item.component,message:item.message})));
+    const saved=undoStack.length||!page.draftRevision||openPageNeedsDefaults()?await savePage():page;
+    if(!saved)return '';
     setSaving(true);
-    try{
-      const published=await onPublish(page.apiName,page.layoutVariant??'Desktop',page.draftRevision);
-      if(published){setSavedFeedback(true);setShowLayoutHistory(false);}
-    }finally{setSaving(false);}
+    // onPublish shows its own message (published, or why not).
+    const published=await onPublish(saved.apiName,saved.layoutVariant??'Desktop',saved.draftRevision||undefined);
+    if(published){setSavedFeedback(true);setShowLayoutHistory(false);}
+    return '';
   };
   const clonePage = async () => {
     const baseApiName = `${page.apiName}_Copy`;
@@ -720,7 +729,7 @@ export function usePageManagement(
   };
 
   return {
-    savePage, saveCurrent, activateListedPage, deletePagePermanently, restoreAppVersionHere, pageAppIds, publishCurrentLayout, pageDeviceLabel, archiveSavedPage, pageAppTabs, visiblePages,
+    savePage, saveCurrent, publishing, activateListedPage, deletePagePermanently, restoreAppVersionHere, pageAppIds, publishCurrentLayout, pageDeviceLabel, archiveSavedPage, pageAppTabs, visiblePages,
     showRelatedObjectColumn, pageListPageCount, safePageListPage, paginatedPages, openPageDesign,
     layoutBadges, copyLayoutFrom, downloadPageInventory, downloadAllPageFormulas, downloadCompiledPageScript, openCreatePage, createPage, addAppPage,
   };

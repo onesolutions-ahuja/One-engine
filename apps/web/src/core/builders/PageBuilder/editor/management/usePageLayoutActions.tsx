@@ -1,3 +1,4 @@
+import { publishQuiet } from './publishQuiet';
 import * as React from 'react';
 import { useEffect, useRef } from 'react';
 import { isCanvasLocked, ungroupCanvasComponent } from '../../canvasInteractions';
@@ -125,6 +126,9 @@ export function usePageLayoutActions(
      setTimeout(()=>{if(!stopped&&newer())react();},1500);
     });
     function react(){
+     // Publish saves the app's pages itself: those saves are not "someone else".
+     if(publishQuiet()){if(!dirtyRef.current)void request<{page:LightningPageMetadata}>(`/metadata/pages/${encodeURIComponent(page.apiName)}/layouts/${variant}/editor`)
+      .then(result=>{if(!stopped&&!dirtyRef.current)onChange(result.page);}).catch(()=>undefined);return;}
      if(dirtyRef.current){onNotify('Someone else saved this page. Your edits are kept; Save will ask before replacing their version.');return;}
      void request<{page:LightningPageMetadata}>(`/metadata/pages/${encodeURIComponent(page.apiName)}/layouts/${variant}/editor`)
       .then(result=>{if(!stopped&&!dirtyRef.current){onChange(result.page);onNotify('Updated: someone else saved this page');}})

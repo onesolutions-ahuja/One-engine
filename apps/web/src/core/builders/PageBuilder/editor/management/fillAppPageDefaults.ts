@@ -49,7 +49,7 @@ export async function fillAppPageDefaults(request:Request,names:readonly string[
       }
     }
   };
-  // A few pages at a time: an app can have many pages.
-  await Promise.all(Array.from({length:Math.min(4,pageCount)},worker));
+  // Two pages at a time: an app can have many pages, and the server must stay responsive.
+  await Promise.all(Array.from({length:Math.min(2,pageCount)},worker));
   return {saved,failed};
 }

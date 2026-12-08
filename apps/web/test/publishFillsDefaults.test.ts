@@ -98,3 +98,11 @@ test('Desktop is saved before the other layouts of the same page, which are read
   assert.deepEqual(result.failed,[]);
   assert.deepEqual(order,['Desktop','Custom']);
 });
+
+test('a failed Publish says plainly that the server did not answer',async()=>{
+  const {publishErrorText,startPublishQuiet,endPublishQuiet,publishQuiet}=await import('../src/core/builders/PageBuilder/editor/management/publishQuiet');
+  assert.match(publishErrorText(new TypeError('Failed to fetch')),/server did not answer/);
+  assert.equal(publishErrorText(new Error('Fix the 2 broken links')),'Fix the 2 broken links');
+  startPublishQuiet();assert.equal(publishQuiet(),true);
+  endPublishQuiet();assert.equal(publishQuiet(),true); // still quiet for a few seconds after
+});

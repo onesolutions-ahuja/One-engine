@@ -148,7 +148,7 @@ export const createPdf = (template: unknown, recordId: unknown) =>
 
 /** PRINT(template, value): the page named by the template prints, in this browser (see print.tsx). */
 export async function printTemplate(template: unknown, value: unknown): Promise<void> {
-  const { printPage } = await import("../print");
+  const { printPage } = await import(${JSON.stringify(["..","print"].join("/"))});
   await printPage(String(template ?? ''), value);
 }
 

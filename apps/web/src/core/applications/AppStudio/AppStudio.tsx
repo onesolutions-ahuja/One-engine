@@ -8,7 +8,7 @@ import './AppStudio.css';
 
 type Request = <T>(path: string, init?: RequestInit) => Promise<T>;
 
-/** Save a downloaded file (the code JSON, or the plain-app .zip). */
+/** Save a downloaded file (the input JSON, or the plain-app .zip). */
 function saveFile(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -102,18 +102,18 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
     } finally { setBusy(false); }
   };
 
-  /** Download this tenant's published page code of the app as one JSON file (to check converter output). */
+  /**
+   * Download this app's saved version as the converter's INPUT file: "app" (its Settings) and one
+   * "<pageApi>.<variant>" key per screen, each holding that page's design.
+   */
   const downloadCode = async (app: LightningAppMetadata) => {
     try {
-      // { rows, printTemplates, missingPrintTemplates }: the templates the app PRINTs travel with it.
-      const answer = await request<{ rows?: unknown[]; missingPrintTemplates?: string[] }>(
+      const input = await request<Record<string, unknown>>(
         '/metadata/apps/' + encodeURIComponent(app.apiName) + '/code-export');
-      const rows = Array.isArray(answer) ? answer : answer.rows ?? [];
-      if (!rows.length) { window.alert('No published code for ' + app.label + ' yet. Publish the app first.'); return; }
-      const url = URL.createObjectURL(new Blob([JSON.stringify(answer, null, 1)], { type: 'application/json' }));
-      const link = Object.assign(document.createElement('a'), { href: url, download: app.apiName + '-code.json' });
-      document.body.appendChild(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const pages = Object.keys(input ?? {}).filter(key => key !== 'app');
+      if (!pages.length) { window.alert('Publish the app first'); return; }
+      saveFile(new Blob([JSON.stringify(input, null, 2)], { type: 'application/json' }),
+        app.apiName + '-input.json');
     } catch (err) {
       window.alert(err instanceof Error ? err.message : 'Download failed');
     }
@@ -159,7 +159,7 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
               aria-label={'Download the app as a plain React app: ' + app.label}
               title="Download the app as a plain React + TypeScript app (.zip)"><FolderDown size={15} /></button>
             <button type="button" onClick={() => open({ kind: 'rename', app })} aria-label={'Rename ' + app.label} title="Rename"><Pencil size={15} /></button>
-            <button type="button" onClick={() => void downloadCode(app)} aria-label={'Download code of ' + app.label} title="Download code (JSON)"><FileJson size={15} /></button>
+            <button type="button" onClick={() => void downloadCode(app)} aria-label={'Download saved version (input JSON): ' + app.label} title="Download saved version (input JSON)"><FileJson size={15} /></button>
             <button type="button" onClick={() => onSettings(app)} aria-label={'Settings of ' + app.label} title="Settings (menu, colours, lock screen)"><Settings2 size={15} /></button>
             <button type="button" className="is-danger" onClick={() => open({ kind: 'delete', app })} aria-label={'Delete ' + app.label} title="Delete"><Trash2 size={15} /></button>
           </div>

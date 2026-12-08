@@ -21,8 +21,11 @@ const baseOf=(component:PageComponentLike,effective=false):string=>
  String(effective?effectiveType(component):component.type??'').replace(/^[^:]*:/,'')
   .replace(/^smart_/,'').toLowerCase();
 
-/** The conditions a component is drawn under. */
-const VISIBLE=new Set(['visibleFormula','tableShowWhen','filterFormula']);
+/**
+ * The conditions a component is drawn under. A filterFormula is never one: in Une it picks the
+ * records a component reads, it does not hide the component.
+ */
+const VISIBLE=new Set(['visibleFormula','tableShowWhen']);
 
 /** A formula property the converter never draws: it is data the builder keeps, not a binding. */
 const NOT_A_BINDING=new Set(['navigatorName','layoutParentId','pageLayer','actionFlows']);
@@ -269,7 +272,9 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
      continue;
     }
    }
-   if(VISIBLE.has(key)&&(key!=='filterFormula'||!LISTS.has(base))){
+   // A record filter on a box that shows one value (an input, a label): the box is always drawn.
+   if(key==='filterFormula'&&!LISTS.has(base)){delete binding.props[key];bump(id,key,true,base);continue;}
+   if(VISIBLE.has(key)){
     conditions.push(expr);
     delete binding.props[key];
     bump(id,key,true,base);

@@ -358,11 +358,7 @@ export function layoutTree(components: PageComponentLike[], designWidth = 0): La
   // A designed page is a canvas: every box at the top level keeps the place it was drawn at, so
   // the clock, the logo, the dock and the navigation sit on the bottom bar instead of flowing
   // into a row beside the whole screen.
-  if (designWidth > 0) {
-    const placed = roots.map(component => leafOf({component, bounds: boundsOf(component)}, true));
-    return [{kind: 'canvas', bounds: union(placed.map(node => node.bounds)),
-      children: placed.map(flatten)}];
-  }
+  if (designWidth > 0) return designedTree(list);
   // A MultiPage is the screen; a box drawn over it keeps its own place, never a row beside it.
   const surfaces = roots.filter(isSurface).map(component => boundsOf(component));
   for (const component of roots) {
@@ -428,12 +424,12 @@ export function sizeRules(nodes: readonly LayoutNode[],
 export function absoluteRules(nodes: readonly LayoutNode[],
  classes: ReadonlyMap<PageComponentLike, string>, designWidth = 0): string[] {
  const rules: string[] = [];
- // A designed size is kept, and scaled down with the screen when the page is narrower
- // than the canvas it was drawn on (100cqw is the page's own width).
+ // Design pixels: the app scales the whole page to the screen at once (zoom).
  const sized = (px: number): string => {
   const n = Math.round(px);
-  if (!(designWidth > 0) || n <= 0) return n + 'px';
-  return 'min(' + n + 'px, calc(' + n + ' * 100cqw / ' + Math.round(designWidth) + '))';
+  // Design pixels: the app scales the whole page to the screen at once (zoom).
+  void designWidth;
+  return n + 'px';
  };
  const place = (node: LayoutLeaf): void => {
   const name = classes.get(node.component);
@@ -449,10 +445,69 @@ export function absoluteRules(nodes: readonly LayoutNode[],
    node.children.forEach(walk);
    return;
   }
+  // A tab of a MultiPage fills it, whatever place the tab container was saved with: its own
+  // boxes are placed from the tab's corner, as Page Builder draws them.
+  if (node.kind === 'panels')
+   for (const child of node.children) {
+    const name = child.kind === 'component' ? classes.get(child.component) : undefined;
+    if (name) rules.push('.' + name + ' { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }');
+   }
   node.children.forEach(walk);
  };
  nodes.forEach(walk);
  return rules;
+}
+
+/**
+ * A designed page exactly as Page Builder draws it: each box sits in the parent the design saved
+ * for it (`layoutParentId`), at its saved place and size inside that parent. Nothing is guessed
+ * from where boxes happen to sit and nothing flows into rows, so nothing moves, wraps or overlaps
+ * that did not in the design. A MultiPage's tabs are drawn one at a time and each fills it.
+ */
+function designedTree(components: readonly PageComponentLike[]): LayoutNode[] {
+  const byId = new Map<string, PageComponentLike>();
+  for (const component of components) {
+    const id = componentId(component);
+    if (id && !byId.has(id)) byId.set(id, component);
+  }
+  const parentOf = (component: PageComponentLike): string => {
+    const parent = propsOf(component).layoutParentId;
+    const id = componentId(component);
+    if (typeof parent !== 'string' || parent === id || !byId.has(parent)) return '';
+    // A loop in saved parents puts the box on the page.
+    const seen = new Set<string>([id]);
+    for (let at: string = parent; at;) {
+      if (seen.has(at)) return '';
+      seen.add(at);
+      const next = propsOf(byId.get(at)!).layoutParentId;
+      at = typeof next === 'string' && byId.has(next) ? next : '';
+    }
+    return parent;
+  };
+  const kids = new Map<string, PageComponentLike[]>();
+  const roots: PageComponentLike[] = [];
+  for (const component of components) {
+    const parent = parentOf(component);
+    if (parent) kids.set(parent, [...(kids.get(parent) ?? []), component]);
+    else roots.push(component);
+  }
+  const leaf = (component: PageComponentLike, absolute: boolean): LayoutLeaf => {
+    const inside = kids.get(componentId(component)) ?? [];
+    let children: LayoutNode[] = [];
+    if (isSurface(component)) {
+      const tabs = inside.filter(child => panelIndex({component: child, bounds: boundsOf(child)}) !== null)
+        .sort((a, b) => panelIndex({component: a, bounds: boundsOf(a)})! - panelIndex({component: b, bounds: boundsOf(b)})!);
+      const others = inside.filter(child => !tabs.includes(child));
+      if (tabs.length) {
+        const panels = tabs.map(tab => leaf(tab, false));
+        children.push({kind: 'panels', bounds: union(panels.map(node => node.bounds)), children: panels});
+      }
+      children.push(...others.map(child => leaf(child, true)));
+    } else children = inside.map(child => leaf(child, true));
+    return {kind: 'component', component, bounds: boundsOf(component), absolute, children};
+  };
+  const placed = roots.map(component => leaf(component, true));
+  return [{kind: 'canvas', bounds: union(placed.map(node => node.bounds)), children: placed}];
 }
 
 /** Every component of a layout tree, in drawing order. */

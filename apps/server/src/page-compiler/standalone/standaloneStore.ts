@@ -35,8 +35,8 @@ export type StandaloneBuild={appApi:string;version:number;hash:string;fileCount:
 /** One page's server actions, as its page.server.ts declares them. */
 export type ServerModules=Record<string,string>;
 /** The page API name a page.server.ts declares (the key its actions are called by). */
-const declaredPage=/export const pageApi = "([A-Za-z0-9_.-]{1,120})"/;
-const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):Promise<ServerModules>=>{
+const declaredPage=/export const pageApi = ["']([A-Za-z0-9_.-]{1,120})["']/;
+export const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):Promise<ServerModules>=>{
  const modules:ServerModules={};
  for(const file of files){
   if(!/^(pages|popups|prints)\/[^/]+\/[^/]+\.server\.ts$/.test(file.path))continue;
@@ -102,11 +102,22 @@ export function standaloneFolder(tenantId:string,appApi:string,version:number):s
 const hashOf=(js:string,css:string)=>createHash('sha256').update(js).update('\u0000').update(css)
  .digest('base64url').slice(0,32);
 
+/**
+ * The converter that made a build. Raise it with every change to the converter: a build made by
+ * an older one is made again the first time the app is opened, so a deploy alone brings every
+ * app its fixes (no republish needed).
+ */
+export const CONVERTER_VERSION='2026-12-08.2';
+/** True when a build was made by this converter. */
+export const madeByThisConverter=(html:string):boolean=>
+ html.includes('<meta name="converter" content="'+CONVERTER_VERSION+'" />');
+
 /** The page of a served bundle: one file, drawn by the browser at its own address. */
 export const standaloneHtml=(title:string):string=>`<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="converter" content="${CONVERTER_VERSION}" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${title.replace(/[<>&]/g,'')}</title>
     <link rel="stylesheet" href="app.css" />

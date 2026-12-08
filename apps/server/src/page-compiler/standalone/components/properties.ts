@@ -327,9 +327,8 @@ export function lookSelector(type: string, instanceClass: string, part: string):
 }
 
 /**
- * The size a box was designed at, in CSS pixels. The page is drawn on a fixed canvas (1920×1080),
- * so a size is written as `min(<n>px, calc(<n> * 100cqw / <canvas width>))`: the box keeps its
- * designed size on a wide screen and shrinks with the page on a narrower one.
+ * The size a box was designed at, in CSS pixels. The page is drawn on its fixed canvas
+ * (1920×1080) and the app scales the whole page to the screen, like a slide.
  */
 function sizeDeclarations(size: {width?: unknown; height?: unknown} | undefined,
  designWidth: number): string[] {
@@ -338,8 +337,9 @@ function sizeDeclarations(size: {width?: unknown; height?: unknown} | undefined,
     const n = Number(raw);
     if (!Number.isFinite(n) || n <= 0) return null;
     const px = Math.round(n);
-    if (!(designWidth > 0)) return px + 'px';
-    return 'min(' + px + 'px, calc(' + px + ' * 100cqw / ' + Math.round(designWidth) + '))';
+    // The whole page is scaled to the screen at once (zoom), so a size stays in design pixels.
+    void designWidth;
+    return px + 'px';
   };
   const width = sized(size?.width), height = sized(size?.height);
   if (width) out.push('width: ' + width);

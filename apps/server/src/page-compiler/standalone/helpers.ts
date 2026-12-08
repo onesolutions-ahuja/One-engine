@@ -32,6 +32,9 @@ const HELPERS:Record<string,Helper>={
   "  if (!source || typeof source !== 'object') return undefined;\n"+
   "  const row = source as Row;\n"+
   "  if (Object.getOwnPropertyDescriptor(row, name)) return row[name];\n"+
+  // A field name is read whatever its case, as Une reads it (@ThisTenant.Company.Logo -> logo).
+  "  const lower = name.toLowerCase();\n"+
+  "  for (const [key, value] of Object.entries(row)) if (key.toLowerCase() === lower) return value;\n"+
   "  const dot = name.indexOf('.');\n"+
   "  if (dot < 0) return undefined;\n"+
   "  const related = field(row, name.slice(0, dot) + '__r') ?? field(row, name.slice(0, dot));\n"+

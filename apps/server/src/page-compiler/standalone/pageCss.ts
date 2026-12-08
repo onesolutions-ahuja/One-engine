@@ -78,7 +78,15 @@ const COLOR=/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g;
  * The page's one stylesheet: its rules merged by selector, its theme values as variables, its
  * repeated colours as variables of the page. `comment` heads the file.
  */
-export function pageStylesheet(input:{css:string;theme:ThemeValues;page:string;comment:string[]}):string{
+/** A selector kept inside the page's root class (the root itself and :root stay as they are). */
+const scoped=(selector:string,scope:string|undefined):string=>!scope?selector:selector.split(',')
+ .map(part=>part.trim()).map(part=>part===scope||part.startsWith(scope+' ')||part.startsWith(scope+'.')
+  ||part.startsWith(scope+':')||part.startsWith(':root')||part.startsWith('@')?part:scope+' '+part).join(', ');
+
+export function pageStylesheet(input:{css:string;theme:ThemeValues;page:string;comment:string[];
+ /** The page's own root class (.page-x): every rule is kept inside it, so two pages that use
+  *  the same component name (a Clock on the till and on the customer display) never collide. */
+ scope?:string}):string{
  const merged:Rule[]=[];
  const bySelector=new Map<string,Map<string,string>>();
  for(const rule of parse(input.css)){
@@ -112,7 +120,7 @@ export function pageStylesheet(input:{css:string;theme:ThemeValues;page:string;c
  for(const rule of merged){
   if('raw' in rule){lines.push(rule.raw);continue;}
   if(!rule.body.size)continue;
-  lines.push(rule.selector+' { '+[...rule.body].map(([property,value])=>property+': '+value+';').join(' ')+' }');
+  lines.push(scoped(rule.selector,input.scope)+' { '+[...rule.body].map(([property,value])=>property+': '+value+';').join(' ')+' }');
  }
  return lines.join('\n')+'\n';
 }

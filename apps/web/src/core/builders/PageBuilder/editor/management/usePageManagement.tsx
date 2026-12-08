@@ -305,6 +305,13 @@ export function usePageManagement(
           .map(({page:draft})=>draft.apiName+'/'+(draft.layoutVariant??'Desktop'))]);
         const summaries=new Map((await fetchLayoutSummaries(names)).map(row=>[row.apiName,row]));
         const filled=await fillAppPageDefaults(request,names,summaries,libraryComponents,ribbonCatalog,skip);
+        // The open layout is built on its page's Desktop: if Desktop was just saved, show the open
+        // layout as the server has it now, so the next Save is not refused ("Desktop parent changed").
+        if(open.variant!=='Desktop'&&filled.saved.includes(open.apiName+' (Desktop)')){
+          const reloaded=await request<{page:LightningPageMetadata}>(
+            `/metadata/pages/${encodeURIComponent(open.apiName)}/layouts/${open.variant}/editor`).catch(()=>null);
+          if(reloaded?.page&&reloaded.page.apiName===page.apiName)props.onChange(reloaded.page);
+        }
         if(filled.failed.length){onNotify('Not published. Could not save default values: '+filled.failed.join('; '));return;}
         const {version,errors}=await recordVersion(appModeId,saved,deleting);
         if(errors.length){onNotify('Not published (saved as version '+version+'). '+linkWarning(errors));return;}

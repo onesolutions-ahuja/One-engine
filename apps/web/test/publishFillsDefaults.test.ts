@@ -73,3 +73,28 @@ test('own layouts: Desktop, the layout the page opens in, and saved layouts',()=
   assert.deepEqual(ownPageLayouts(summary('P','Custom',[])),['Desktop','Custom']);
   assert.deepEqual(ownPageLayouts(summary('P','Desktop',['Tablet','Mobile'])),['Desktop','Tablet','Mobile']);
 });
+
+test('Desktop is saved before the other layouts of the same page, which are read after it',async()=>{
+  // Like the server: a device layout carries the Desktop revision it was read on; a stale one is refused.
+  let desktopRevision=1;
+  const store=new Map<string,any>([
+    ['P/Desktop',layout('P','Desktop',[component('a',{})])],
+    ['P/Custom',layout('P','Custom',[component('c',{})])],
+  ]);
+  const order:string[]=[];
+  const request=async(path:string,init?:RequestInit)=>{
+    const [,,variant,end]=path.match(/^\/metadata\/pages\/([^/]+)\/layouts\/([^/]+)\/(editor|draft)$/)!;
+    if(end==='editor')return {page:{...structuredClone(store.get('P/'+variant)),
+      ...(variant==='Desktop'?{}:{desktopDraftRevision:desktopRevision})}} as never;
+    const body=JSON.parse(String(init?.body));
+    if(variant!=='Desktop'&&body.desktopDraftRevision!==desktopRevision)
+      throw new Error('Desktop parent changed; reload this device layout before saving');
+    if(variant==='Desktop')desktopRevision++;
+    order.push(variant);
+    store.set('P/'+variant,body);
+    return {page:body} as never;
+  };
+  const result=await fillAppPageDefaults(request,['P'],new Map([['P',summary('P','Custom',['Custom'])]]),library,catalog);
+  assert.deepEqual(result.failed,[]);
+  assert.deepEqual(order,['Desktop','Custom']);
+});

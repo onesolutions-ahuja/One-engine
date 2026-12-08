@@ -25,26 +25,31 @@ export async function fillAppPageDefaults(request:Request,names:readonly string[
   ribbonCatalog?:SharedRibbonCatalog|null,skip:ReadonlySet<string>=new Set()){
   const saved:string[]=[];
   const failed:string[]=[];
-  const jobs=names.flatMap(name=>ownPageLayouts(summaries.get(name)).map(variant=>({name,variant})))
-    .filter(job=>!skip.has(job.name+'/'+job.variant));
   const path=(name:string,variant:string,end:string)=>
     `/metadata/pages/${encodeURIComponent(name)}/layouts/${variant}/${end}`;
-  // A few at a time: an app can have many pages.
-  const queue=[...jobs];
+  // One page at a time per worker, its layouts one after another with Desktop first: the other
+  // layouts are built on Desktop, so saving Desktop changes their base. Each is read only after
+  // Desktop is saved, otherwise the server refuses it ("Desktop parent changed").
+  const queue=names.map(name=>ownPageLayouts(summaries.get(name)).filter(variant=>!skip.has(name+'/'+variant))
+    .map(variant=>({name,variant}))).filter(jobs=>jobs.length);
+  const pageCount=queue.length;
   const worker=async()=>{
-    for(let job=queue.shift();job;job=queue.shift()){
-      try{
-        const {page}=await request<{page:LightningPageMetadata}>(path(job.name,job.variant,'editor'));
-        const components=fillPageComponentDefaults(page.components,libraryComponents,ribbonCatalog);
-        if(components.every((item,index)=>item===page.components[index]))continue;
-        await request(path(job.name,job.variant,'draft'),
-          {method:'PUT',body:JSON.stringify({...page,layoutVariant:job.variant,components})});
-        saved.push(job.name+' ('+job.variant+')');
-      }catch(error){
-        failed.push(job.name+' ('+job.variant+'): '+(error instanceof Error?error.message:'error'));
+    for(let jobs=queue.shift();jobs;jobs=queue.shift()){
+      for(const job of jobs){
+        try{
+          const {page}=await request<{page:LightningPageMetadata}>(path(job.name,job.variant,'editor'));
+          const components=fillPageComponentDefaults(page.components,libraryComponents,ribbonCatalog);
+          if(components.every((item,index)=>item===page.components[index]))continue;
+          await request(path(job.name,job.variant,'draft'),
+            {method:'PUT',body:JSON.stringify({...page,layoutVariant:job.variant,components})});
+          saved.push(job.name+' ('+job.variant+')');
+        }catch(error){
+          failed.push(job.name+' ('+job.variant+'): '+(error instanceof Error?error.message:'error'));
+        }
       }
     }
   };
-  await Promise.all(Array.from({length:Math.min(4,jobs.length)},worker));
+  // A few pages at a time: an app can have many pages.
+  await Promise.all(Array.from({length:Math.min(4,pageCount)},worker));
   return {saved,failed};
 }

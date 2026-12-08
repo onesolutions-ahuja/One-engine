@@ -77,6 +77,11 @@ export type PlaceInput={
  hookVariable(id:string):string|undefined;
  /** The page value a component keeps (`state.productSearchValue`), by component id. */
  valueOf(id:string):{read:string;set:string}|undefined;
+ /**
+  * The page values a list keeps about its tapped item (`StaffGrid.Id`, `StaffGrid.Name`): the
+  * name formulas use for the list, each property, and the state read of its Id.
+  */
+ selectionOf?(id:string):{component:string;properties:string[];idRead?:string}|undefined;
  definitionOf(component:PageComponentLike):ComponentDefinition|undefined;
 };
 
@@ -95,9 +100,25 @@ const CHANGE_PROP:Readonly<Record<string,string>>={textbox:'onChange',search:'on
  lookup:'onChange',toggle:'onChange',tabs:'onChange',multipage:'onChange',calendar:'onSelect'};
 const change_arg=(base:string):string=>base==='toggle'?'checked':base==='calendar'?'date':'value';
 
+/** Lists whose tapped item the builder kept as the list's own values (`StaffGrid.Id`). */
+const SELECTS=new Set(['card_grid','profile_grid','spacemap']);
+
+/**
+ * The builder kept a tapped card's record on its list (`StaffGrid.Id`, `StaffGrid.Name`): the
+ * page writes those values before the tap's action runs, so later actions can read them.
+ */
+function rememberTapped(selection:{component:string;properties:string[]},hookVar:string|undefined):string{
+ const component=JSON.stringify(selection.component);
+ return selection.properties.map(property=>{
+  const value=property==='Id'?'id'
+   :hookVar?'String('+hookVar+'.find(id)?.['+JSON.stringify(property)+'] ?? \'\')':'';
+  return value?'state.set('+component+', '+JSON.stringify(property)+', '+value+'); ':'';
+ }).join('');
+}
+
 /** Which prop of a component an event is, and the function it is given. */
 function eventSlot(base:string,event:string,call:(arg:string)=>string,find:string,
- value:{read:string;set:string}|undefined):{prop:string;expr:string;key?:string}|undefined{
+ value:{read:string;set:string}|undefined,remember=''):{prop:string;expr:string;key?:string}|undefined{
  const custom=/^custombutton(\d)$/.exec(event)??(event==='cardbutton'?['','']:null);
  const customKey=event==='cardbutton'?'cardButton':'customButton'+(custom?.[1]??'');
  const record=find?find+'(id)':'undefined';
@@ -144,7 +165,9 @@ function eventSlot(base:string,event:string,call:(arg:string)=>string,find:strin
     return {prop:'onLongPress',expr:'(id: string) => '+call('{ recordId: id, record: '+record+' }')};
    return event==='click'||event==='select'||event==='rowselect'||event==='tap'
     ?{prop:base==='ticket_board'?'onOpen':'onSelect',
-     expr:'(id: string) => '+call('{ recordId: id, record: '+record+' }')}:undefined;
+     expr:remember
+      ?'(id: string) => { '+remember+call('{ recordId: id, record: '+record+' }')+'; }'
+      :'(id: string) => '+call('{ recordId: id, record: '+record+' }')}:undefined;
   case 'id_card':
    return event==='click'?{prop:'onAction',expr:'(label: string) => '+call('{ label }')}:undefined;
   case 'image':
@@ -211,7 +234,9 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
     const hookVar=input.hookVariable(id);
     let ok=false;
     for(const handler of found){
-     const slot=eventSlot(base,event,call(handler.name),hookVar?hookVar+'.find':'',input.valueOf(id));
+     const selection=SELECTS.has(base)?input.selectionOf?.(id):undefined;
+     const slot=eventSlot(base,event,call(handler.name),hookVar?hookVar+'.find':'',input.valueOf(id),
+      selection?rememberTapped(selection,hookVar):undefined);
      if(!slot||(definition&&definition.props[slot.prop]!=='handler'))continue;
      const list=handlerProps.get(slot.prop)??[];
      list.push(slot.key===undefined?{expr:slot.expr}:{key:slot.key,expr:slot.expr});
@@ -291,6 +316,10 @@ export function placeBindings(input:PlaceInput):{in:number;out:number;missing:st
    if(bar===false||String(bar).toLowerCase()==='false')binding.props.tabBar='false';
   }
   // A box, a switch or a tab strip keeps its value in the page whatever else it does.
+  // A list shows the card its page remembers as tapped.
+  const selection=SELECTS.has(base)?input.selectionOf?.(id):undefined;
+  if(selection?.idRead&&definition?.props.selectedId&&binding.props.selectedId===undefined)
+   binding.props.selectedId=selection.idRead;
   const own=input.valueOf(id);
   const change=CHANGE_PROP[base];
   if(own&&change&&definition?.props[change]==='handler'&&!binding.handlers[change])

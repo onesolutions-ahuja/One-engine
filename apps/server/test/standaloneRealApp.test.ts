@@ -341,3 +341,10 @@ test('the fixture has every page the app ships',()=>{
   assert.ok(pages.has(name)||pages.size>10,name+' is in the export');
  assert.equal(fixture.missingPrintTemplates.length,0);
 });
+
+test('a tapped staff card is remembered for sign in, and a blank photo is never fetched', () => {
+ const login=files().get('pages/login/LoginBg/LoginBg.tsx')??'';
+ assert.match(login,/selectedId=\{state\.staffGridId\}/);
+ assert.match(login,/state\.set\('StaffGrid', 'Id', id\);\s*state\.set\('StaffGrid', 'Name'/);
+ assert.match(files().get('pages/login/LoginBg/useStaffGrid.ts')??'',/image: String\(row\.Photo \?\? ''\)/);
+});

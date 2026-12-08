@@ -571,8 +571,11 @@ export function emitHooks(input:HooksInput):HookEmission{
 }
 
 /** A required string of the item shape: the row's value, or nothing. */
-const str=(expr:string,fallback:string):string=>expr==='undefined'?fallback:'String('+expr+')';
+// A blank field reads as '' (never the word "undefined", which a picture would fetch as a file).
+const fieldRead=/^[A-Za-z_$][\w$]*\.[A-Za-z0-9_$]+$/;
+const blankSafe=(expr:string):string=>fieldRead.test(expr)?'String('+expr+' ?? \'\')':'String('+expr+')';
+const str=(expr:string,fallback:string):string=>expr==='undefined'?fallback:blankSafe(expr);
 /** Any value as the text a prop shows. */
-const textValue=(expr:string):string=>expr==='undefined'?"''":'String('+expr+')';
+const textValue=(expr:string):string=>expr==='undefined'?"''":blankSafe(expr);
 /** The rows a component draws: its own filter over the Object's rows, or all of them. */
 const rowsExpr=(filter:string):string=>filter?'rows':'all';

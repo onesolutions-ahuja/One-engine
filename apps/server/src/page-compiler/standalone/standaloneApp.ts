@@ -197,8 +197,18 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
    const found=(logic.stateValues??[]).find(value=>value.component===reference&&value.property==='Value');
    return found?{read:'state.'+found.variable,set:'state.'+found.setter}:undefined;
   };
+  const selectionOfComponent=(id:string):{component:string;properties:string[];idRead?:string}|undefined=>{
+   const component=components.find(item=>componentId(item)===id);
+   const reference=String(propsOf(component??{}).navigatorName??'').trim()||id;
+   const kept=(logic.stateValues??[]).filter(value=>value.component===reference&&value.property!=='Value');
+   if(!kept.length)return undefined;
+   const idValue=kept.find(value=>value.property==='Id');
+   return {component:reference,properties:kept.map(value=>value.property),
+    ...(idValue?{idRead:'state.'+idValue.variable}:{})};
+  };
   const placement=placeBindings({components,bindings:logic.bindings,handlers:logic.handlers??[],
    consumed:hooks.consumed,hookVariable:id=>hookVariable.get(id),valueOf:valueOfComponent,
+   selectionOf:selectionOfComponent,
    definitionOf:definitionOfComponent});
   reports.push({page:apiName,variant:page.variant,in:placement.in,out:placement.out,
    missing:placement.missing});

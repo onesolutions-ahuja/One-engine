@@ -26,7 +26,7 @@ import {pageServerFiles,type PlacedServerEntry} from './serverActions.js';
 import {componentNames,namedComponents} from './naming.js';
 import {modelTypes} from './models.js';
 import type {AppObject,StandaloneWiring} from './contract.js';
-import {componentTemplates,definitionOfComponent,effectiveType,renderComponent,layoutTree,absoluteRules,themeCss,componentClassName,pageLookCss}
+import {componentTemplates,definitionOfComponent,effectiveType,renderComponent,layoutTree,absoluteRules,sizeRules,themeCss,componentClassName,pageLookCss}
  from './components/index.js';
 import {pageLogicSource,sharedServerSource} from './pageLogic.js';
 import {emitHooks,numbers} from './emit/hooks.js';
@@ -62,6 +62,13 @@ const labelOf=(page:StandalonePageInput['page']|undefined):string=>{
  const label=page?.label;
  return typeof label==='string'&&label.trim()?label.trim():'';
 };
+/** A saved canvas size of a page (1920 x 1080), as a number of pixels. */
+const canvasOf=(page:unknown,key:'canvasWidth'|'canvasHeight'):number|undefined=>{
+ const value=(page as Record<string,unknown>|undefined)?.[key];
+ const number=typeof value==='string'?Number(value.replace(/px$/,'')):typeof value==='number'?value:NaN;
+ return Number.isFinite(number)&&number>0?number:undefined;
+};
+
 /** "Mobile" -> "mobile": the folder of one layout of a page. */
 const slugOf=(variant:string):string=>
  String(variant??'').toLowerCase().replace(/[^a-z0-9_-]+/g,'_')||'screen';
@@ -334,13 +341,19 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   out.push({path:at('',loc.kebab+'.data.ts'),content:emitPageData({page:apiName,dataPath,sources,
    popup:loc.kind==='popup',totals:logic.totals??[]})});
   const looks=wiring.pageLookCss(components,classes);
+  const tree=layoutTree(components);
   // What floats on the page (a popup, a dock) keeps its own place, in its own class.
-  const placed=absoluteRules(layoutTree(components),classes);
+  const placed=absoluteRules(tree,classes);
+  // Every box keeps the size it was designed with, scaled with the screen (its share of the
+  // page's canvas, and the design's own width:height ratio).
+  const sized=sizeRules(tree,classes,{width:canvasOf(page.page,'canvasWidth'),
+   height:canvasOf(page.page,'canvasHeight')});
   // ONE stylesheet for the page: each selector once, theme values as theme variables, a colour
   // used twice or more as a variable of the page.
   out.push({path:at('',loc.kebab+'.css'),content:pageStylesheet({page:loc.kebab,theme:themeLookup,
-   css:[layoutCss(folder),placed.join('\n'),looks].filter(text=>text.trim()).join('\n'),
-   comment:['/* The frame of this screen: a column of rows, a row of columns; what floats on it, placed. */']})});
+   css:[layoutCss(folder),placed.join('\n'),sized.join('\n'),looks].filter(text=>text.trim()).join('\n'),
+   comment:['/* The frame of this screen: a column of rows, a row of columns; what floats on it, placed;',
+    '   every box at the size it was designed with. */']})});
   // Each server action belongs to the area (a tab's folder) its component is drawn in.
   const serverEntries:PlacedServerEntry[]=(logic.serverActions??[]).map(entry=>{
    const handler=handlers.find(item=>item.key===entry.key);

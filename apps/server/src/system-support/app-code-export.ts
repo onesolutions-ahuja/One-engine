@@ -6,13 +6,20 @@ import {appPackageObjects,appPackagePageApis,latestAppPackage,resolveAppId,type 
 import type {CompilerObject,CompilerPage} from '../page-compiler/compilePage.js';
 
 /**
- * App Studio's code download, read only:
+ * App Studio's downloads, read only:
  *
- *  GET  /api/metadata/apps/:apiName/code-export       the app's page code rows, plus the
+ *  GET  /api/metadata/apps/:apiName/code-export       the app's INPUT file (what the Go converter
+ *                                                     reads): one top-level "app" object with
+ *                                                     its Settings (home pages per device, sign-in,
+ *                                                     guest access, menu, colours), then the page
+ *                                                     designs of its newest published package keyed
+ *                                                     "<pageApi>.<variant>". "Publish the app first"
+ *                                                     when the app has no published package.
+ *  POST /api/metadata/apps/:apiName/code-export/zip   the app's page code rows, plus the
  *                                                     published code of every Print Template
- *                                                     the app PRINTs (same tenant, any app)
- *  POST /api/metadata/apps/:apiName/code-export/zip   the same rows run through the plain
- *                                                     converter, as a .zip of a React + TS app
+ *                                                     the app PRINTs (same tenant, any app), run
+ *                                                     through the plain converter as a .zip of a
+ *                                                     React + TS app
  *
  * Same permission as publishing an app version (PageDefinition manage + App:<api> manage).
  * A template that has no published code in the tenant is listed in missingPrintTemplates,
@@ -91,6 +98,101 @@ async function appPageRows(db:SqlPersistence,tenantId:string,appApi:string):
  const rows:AppCodeRow[]=[];
  for(const pageApi of pageApis)rows.push(...await newestPageRows(db,tenantId,pageApi));
  return {rows,designs:[]};
+}
+
+/* ---------------- the input file (the app's Settings and the page designs the Go converter reads) ---------------- */
+
+/** The app's chosen start page on each device (md_app_home_pages, by form factor). */
+export type AppInputHomePages={desktop:string;tablet:string;phone:string;custom:string};
+/** The app's Settings, read-only: everything App Settings (AppManager, embedded in App Studio) can change. */
+export type AppInputApp={apiName:string;label:string;homePages:AppInputHomePages;
+ /** Sign-in settings: lock this app (PIN sign-in) and lock after idle minutes (0 = LOCKSCREEN() only). */
+ signIn:{enabled:boolean;idleMinutes:number};
+ settings:{description:string;brandColor:string;
+  guestAccess:{enabled:boolean;pageApiName:string;profile:string;objectApiName:string};
+  /** The menu: Objects then App Pages, in the order the app shows them, and its utilities. */
+  navigationItems:string[];navigationPageApiNames:string[];
+  navigationOrder:Array<{type:string;apiName:string}>;
+  utilityItems:string[];runPublishedCode:boolean;revision:number}};
+/**
+ * The app's INPUT file: "app" (its Settings) and one key per screen of its newest published
+ * package ("<pageApi>.<variant>", the keys the package stores), each holding that page design.
+ * No code files: the .zip download carries the converted output. null when the app has no
+ * published package yet.
+ */
+export type AppInputExport={app:AppInputApp}&Record<string,unknown>;
+
+const HOME_DEVICES=['desktop','tablet','phone','custom'] as const;
+type AppSettingsRow={app_id:string;api_name:string;label:string;description:string|null;brand_color:string|null;
+ revision:number|null;lock_enabled:boolean|null;lock_idle_minutes:number|null;guest_enabled:boolean|null;
+ guest_page:string|null;guest_profile:string|null;guest_object:string|null;run_published_code:boolean|null};
+
+/** The app's Settings as the App Settings dialog reads them (page apiNames, never ids). */
+async function appSettingsExport(db:SqlPersistence,tenantId:string,appApi:string):Promise<AppInputApp>{
+ const found=await db.query<AppSettingsRow>(
+  `SELECT a.id AS app_id,COALESCE(m.api_name,a.api_name) AS api_name,COALESCE(m.label,a.label) AS label,
+    COALESCE(m.description,'') AS description,COALESCE(m.brand_color,'#2563eb') AS brand_color,
+    m.revision,m.lock_enabled,m.lock_idle_minutes,m.guest_enabled,
+    m.guest_page,m.guest_profile,m.guest_object,m.run_published_code
+   FROM md_apps a
+   JOIN md_app_installations i ON i.tenant_id=$1 AND i.app_id=a.id
+   LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=$1 AND m.app_id=a.id
+   WHERE COALESCE(m.api_name,a.api_name)=$2 AND a.enabled=true LIMIT 1`,[tenantId,appApi]);
+ const row=found.rows[0];
+ const homePages:AppInputHomePages={desktop:'',tablet:'',phone:'',custom:''};
+ const navigation:Array<{entry_type:string;api_name:string}>=[],utilities:string[]=[];
+ if(row){
+  const [homes,menu,utilityRows]=await Promise.all([
+   db.query<{form_factor:string;api_name:string}>(
+    `SELECT h.form_factor,p.api_name FROM md_app_home_pages h
+     JOIN md_page_definitions p ON p.tenant_id=h.tenant_id AND p.id=h.page_id
+     WHERE h.tenant_id=$1 AND h.app_id=$2`,[tenantId,row.app_id]),
+   db.query<{entry_type:string;api_name:string}>(
+    `SELECT entry_type,api_name FROM md_tenant_app_navigation
+     WHERE tenant_id=$1 AND app_id=$2 ORDER BY sort_order`,[tenantId,row.app_id]),
+   db.query<{utility_name:string}>(
+    `SELECT utility_name FROM md_tenant_app_utilities
+     WHERE tenant_id=$1 AND app_id=$2 ORDER BY sort_order`,[tenantId,row.app_id])
+  ]);
+  for(const home of homes.rows){
+   const device=String(home.form_factor).toLowerCase();
+   if((HOME_DEVICES as readonly string[]).includes(device))
+    homePages[device as keyof AppInputHomePages]=String(home.api_name??'');
+  }
+  navigation.push(...menu.rows.map(item=>({entry_type:String(item.entry_type),api_name:String(item.api_name)})));
+  utilities.push(...utilityRows.rows.map(item=>String(item.utility_name)));
+ }
+ const navigationOrder=navigation.map(item=>({type:item.entry_type,apiName:item.api_name}));
+ return {
+  apiName:String(row?.api_name??appApi),
+  label:String(row?.label??appApi),
+  homePages,
+  signIn:{enabled:row?.lock_enabled===true,idleMinutes:Number(row?.lock_idle_minutes??5)},
+  settings:{
+   description:String(row?.description??''),
+   brandColor:String(row?.brand_color??'#2563eb'),
+   guestAccess:{enabled:row?.guest_enabled===true,pageApiName:String(row?.guest_page??''),
+    profile:String(row?.guest_profile??''),objectApiName:String(row?.guest_object??'')},
+   navigationItems:navigationOrder.filter(item=>item.type==='Object').map(item=>item.apiName),
+   navigationPageApiNames:navigationOrder.filter(item=>item.type==='App Page').map(item=>item.apiName),
+   navigationOrder,utilityItems:utilities,
+   runPublishedCode:true,
+   revision:Number(row?.revision??0)
+  }
+ };
+}
+
+export async function appInputExport(db:SqlPersistence,tenantId:string,appApi:string):
+ Promise<AppInputExport|null>{
+ const [stored,app]=await Promise.all([
+  latestAppPackage(db,tenantId,appApi).catch(()=>null),
+  appSettingsExport(db,tenantId,appApi)
+ ]);
+ if(!stored)return null;
+ const pages:Record<string,unknown>={};
+ for(const [key,screen] of Object.entries(stored.pages))pages[key]=screen.page;
+ if(!Object.keys(pages).length)return null;
+ return {app,...pages};
 }
 
 export async function appCodeExport(db:SqlPersistence,tenantId:string,appApi:string):Promise<AppCodeExport>{
@@ -198,9 +300,11 @@ export function registerAppCodeExport(app:Express,db:SqlPersistence,rbac:RbacEng
  app.get('/api/metadata/apps/:apiName/code-export',route(async(req,res)=>{
   const name=appName(req);
   const actor=await allowed(req,name);
-  const exported=await appCodeExport(db,actor.tenant_id,name);
+  // The saved version as the converter's input, not its output: the zip is the output.
+  const input=await appInputExport(db,actor.tenant_id,name);
   res.setHeader('Cache-Control','private, no-store');
-  res.json(exported);
+  if(!input){res.status(400).json({error:'Publish the app first'});return;}
+  res.json(input);
  }));
  app.post('/api/metadata/apps/:apiName/code-export/zip',route(async(req,res)=>{
   const name=appName(req);

@@ -13,6 +13,9 @@
  *  2. The page code a tenant's database holds (one row per file):
  *       [ { "page_api": "shop_front", "layout_variant": "Desktop",
  *           "path": "shop_front.tsx", "content": "…" }, … ]
+ *  3. App Studio's download, the app's saved version (its converter input):
+ *       { "app": { …settings… }, "<pageApi>.<Layout>": { …components… }, … }
+ *     The "app" settings are not read here: the pages are.
  *     Every variant of every page is read back (readPageSource), so a formula that only
  *     fails on one variant is still reported.
  *
@@ -86,8 +89,8 @@ for (const source of args) {
   if (read.cut) cuts.push({ source, ...read.cut });
 }
 const spec = specs[0] ?? {};
-// App Studio's new download is one object: { appApi, rows, printTemplates, missingPrintTemplates }.
-// The old download was the rows array itself. Both are read here.
+// An older App Studio download was one object { appApi, rows, printTemplates, missingPrintTemplates },
+// or the rows array itself. Both are read here.
 if (!merged.size && Array.isArray(spec?.rows)) {
   for (const row of spec.rows) {
     if (!row || typeof row.path !== 'string' || typeof row.content !== 'string') continue;
@@ -131,7 +134,15 @@ function fromCodeRows(all) {
 const asSpecPages = (all) => (Array.isArray(all?.pages) ? all.pages : [])
   .map(page => asPage(page.apiName ?? page.page?.apiName, page.variant, page.page));
 
-const pages = rows.length ? fromCodeRows(rows) : asSpecPages(spec);
+/** App Studio's download: "app" settings plus one object keyed "<pageApi>.<Layout>", each a page design. */
+const asKeyedPages = (all) => Object.entries(all ?? {}).flatMap(([key, page]) => {
+  const match = /^([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)$/.exec(key);
+  return match && page && typeof page === 'object' && Array.isArray(page.components)
+    ? [asPage(match[1], match[2], page)] : [];
+});
+
+const specPages = asSpecPages(spec);
+const pages = rows.length ? fromCodeRows(rows) : specPages.length ? specPages : asKeyedPages(spec);
 if (!pages.length) {
   console.error('No page found: expected "pages" or an array of page code rows');
   process.exit(2);

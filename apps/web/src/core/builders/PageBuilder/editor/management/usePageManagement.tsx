@@ -1,3 +1,4 @@
+import { fillPageComponentDefaults } from '../fillComponentDefaults';
 import { restoreAppVersion as restoreAppVersionRequest, type AppVersion } from './appVersions';
 import { appRoutePath } from '../../../../workspace/Navigation/appRouting';
 import {downloadPageExcel} from '../../pageInventoryExcel';
@@ -37,7 +38,7 @@ export function usePageManagement(
     onPrepareApp, appModeId, flows,
   } = props;
   const {
-    savedPageApiName, builderAppApiName, setSaving, setSavedFeedback, setUndoStack,
+    ribbonCatalog, savedPageApiName, builderAppApiName, setSaving, setSavedFeedback, setUndoStack,
     setSelectionUndoStack, setSelectionRedoStack, setRedoStack, saving, undoStack,
     setShowLayoutHistory, setSelectedId, setPageSettingsOpen, setPreviewMode,
     setArchivingPageApiName, setPendingArchivePageApiName, pageListTypeTab, pageListAppTab,
@@ -123,6 +124,8 @@ export function usePageManagement(
       onNotify('Create a Lightning app before activating an App Page');
       return;
     }
+    // Save the effective value of every property, defaults included, so the stored page is complete.
+    candidate={...candidate,components:fillPageComponentDefaults(candidate.components,libraryComponents,ribbonCatalog)};
     const nextPage = status ? { ...candidate, status } : candidate;
     // List activation uses this row's persisted membership, never a different open page.
     const preferredAppId = listActivation

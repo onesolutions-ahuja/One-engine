@@ -1,3 +1,4 @@
+import { fillComponentDefaults } from './fillComponentDefaults';
 import { renamePageComponent } from '../componentRename';
 import { componentInstanceNames } from '../../../../../../server/src/system-support/page-component-names';
 import { placeNewCanvasComponent, visibleCanvasBounds } from '../canvasInsertPlacement';
@@ -205,6 +206,7 @@ export function usePageComponentActions(
       const host=components.findIndex(item=>item.id===parentId);
       if(host>=0)components[host]={...components[host],properties:{...components[host].properties,multiPageNextTab:tabId+1}};
     }
+    inserted.properties=fillComponentDefaults(type,inserted.properties,libraryComponents,ribbonCatalog);
     const authored = inserted.properties.visualStyle && typeof inserted.properties.visualStyle === 'object'
       && !Array.isArray(inserted.properties.visualStyle)
       ? inserted.properties.visualStyle as Record<string,unknown> : {};

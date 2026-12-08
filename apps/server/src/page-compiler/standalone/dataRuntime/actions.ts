@@ -61,7 +61,7 @@ const serverValues = (values: Record<string, unknown>): Record<string, unknown> 
   const out: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(values))
     if (value === null || ['string', 'number', 'boolean'].includes(typeof value))
-      out[name.replace(/./g, '_DOT_')] = value;
+      out[name.replace(/\\./g, '_DOT_')] = value;
   return out;
 };
 

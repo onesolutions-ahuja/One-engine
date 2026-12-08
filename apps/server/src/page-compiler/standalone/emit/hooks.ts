@@ -317,7 +317,11 @@ export function emitHooks(input:HooksInput):HookEmission{
    const text=firstFormula(component,object,['label','text','textSource','caption']);
    if(!text)continue;
    readsRows=currentUsesRow;
-       returns.push('    text: String('+text+'),');
+   // A value an action gives the label (`@ThisPage.LockError.Value = "Wrong PIN"`) is shown
+   // instead of its own words, as in Une's page runtime.
+   const given=input.names.get(id)&&currentStateFor.stateFor?.(input.names.get(id)+'.Value')
+    ?valueOf(input.names.get(id)+'.Value',''):'';
+   returns.push('    text: String('+(given?given+' || ('+text+')':text)+'),');
    keys.push('text');
    title='the words this label shows';
   }else if(valueLike&&base==='qr'){

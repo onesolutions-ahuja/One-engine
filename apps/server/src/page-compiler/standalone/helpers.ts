@@ -330,6 +330,48 @@ const HELPERS:Record<string,Helper>={
   "const maxRows = (rows: Row[], name: string, criteria: Record<string, unknown>): number => {\n"+
   "  const values = rows.filter((row) => match(row, criteria)).map((row) => number(field(row, name) ?? 0));\n"+
   "  return values.length ? Math.max(...values) : 0;\n};"},
+ // = and <> as the Page Builder reads them: text ignores case, a typed "5" is 5, blank is 0, and
+ // a * in either text is a wildcard ("*cola*" contains, "cola*" starts with, "*cola" ends with).
+ sameValue:{needs:['text'],source:
+  "const sameValue = (left: unknown, right: unknown): boolean => {\n"+
+  "  if (left === right) return true;\n"+
+  "  const blank = (value: unknown): boolean => value === null || value === undefined || value === '';\n"+
+  "  if (blank(left) || blank(right)) {\n"+
+  "    const other = blank(left) ? right : left;\n"+
+  "    return blank(other) || other === 0 || other === false;\n"+
+  "  }\n"+
+  "  if (typeof left === 'boolean' || typeof right === 'boolean') {\n"+
+  "    const shown = (value: unknown): string =>\n"+
+  "      typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : text(value).trim().toUpperCase();\n"+
+  "    return shown(left) === shown(right);\n"+
+  "  }\n"+
+  "  const numeric = (value: unknown): number | null => {\n"+
+  "    const raw = typeof value === 'number' ? value : typeof value === 'string' ? value.trim() : '';\n"+
+  "    return raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;\n"+
+  "  };\n"+
+  "  if (typeof left === 'number' || typeof right === 'number') {\n"+
+  "    const a = numeric(left);\n"+
+  "    const b = numeric(right);\n"+
+  "    return a !== null && b !== null && a === b;\n"+
+  "  }\n"+
+  "  if (typeof left === 'string' && typeof right === 'string')\n"+
+  "    return left.localeCompare(right, undefined, { sensitivity: 'accent' }) === 0;\n"+
+  "  return false;\n"+
+  "};"},
+ equalValue:{needs:['text','sameValue'],source:
+  "const equalValue = (left: unknown, right: unknown): boolean => {\n"+
+  "  // A text with a wildcard is a pattern: * matches any run, anchored at both ends.\n"+
+  "  const pattern = typeof right === 'string' ? right : typeof left === 'string' ? left : '';\n"+
+  "  const value = typeof right === 'string' ? left : right;\n"+
+  "  if (pattern && /[*?]/.test(pattern) && (value === null || value === undefined || typeof value !== 'object')) {\n"+
+  "    const wildcard = pattern\n"+
+  "      .replace(/[.+^${}()|[\\]\\\\]/g, '\\\\$&')\n"+
+  "      .replace(/\\*/g, '.*')\n"+
+  "      .replace(/\\?/g, '.');\n"+
+  "    return new RegExp('^' + wildcard + '$', 'i').test(text(value));\n"+
+  "  }\n"+
+  "  return sameValue(left, right);\n"+
+  "};"},
  totalAt:{source:
   "const totalAt = (totals: unknown[], index: number): unknown =>\n"+
   "  Array.isArray(totals) ? totals[index] : undefined;"},

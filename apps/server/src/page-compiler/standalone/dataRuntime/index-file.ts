@@ -10,5 +10,7 @@ export * from './values';
 export * from './writes';
 export * from './actions';
 export * from './screens';
+export * from './dialog';
+export * from './popup';
 export * from './live';
 `;

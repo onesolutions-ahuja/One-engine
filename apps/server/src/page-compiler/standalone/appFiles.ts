@@ -16,6 +16,7 @@ export type AppPage={apiName:string;folder:string;title:string;navigates:boolean
  module:string};
 
 import {DATA_FILES} from './dataRuntime/index.js';
+import {PRINT_SOURCE} from './templates/print.js';
 import {simplifyCode} from './simplify.js';
 
 const q=(value:unknown)=>JSON.stringify(value);
@@ -192,61 +193,8 @@ export function PairScreens() {
 `;
 
 /** print.tsx: PRINT(template, value) draws that page of the app in a hidden frame, then prints it. */
-const printSource=(pages:AppPage[]):string=>`${HEADER}
-import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
-import type { ReactElement } from 'react';
-
-/** The pages this app can print, by page API name (a PRINT template names one of them). */
-const PAGES: Record<string, () => Promise<{ default: () => ReactElement }>> = {
-${pages.map(page=>'  '+q(page.apiName)+': () => import('+q(pageModule(page))+'),').join('\n')}
-};
-
-/** PRINT(template, value): render the print page, wait for its rows, print, then clean up. */
-export async function printPage(template: string, value: unknown): Promise<void> {
-  const load = PAGES[template];
-  if (!load) throw new Error('This app has no page "' + template + '" to print');
-  const frame = document.createElement('iframe');
-  frame.setAttribute('aria-hidden', 'true');
-  frame.tabIndex = -1;
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none';
-  document.body.appendChild(frame);
-  const win = frame.contentWindow, doc = frame.contentDocument;
-  if (!win || !doc) { frame.remove(); throw new Error('Unable to open the print window'); }
-  doc.open();
-  doc.write('<!doctype html><html><head><meta charset="utf-8"><title></title></head><body></body></html>');
-  doc.close();
-  doc.title = template.replace(/[_-]+/g, ' ');
-  const host = doc.createElement('div');
-  doc.body.appendChild(host);
-  // The page's own code and styles are loaded now, so its CSS can be copied with the rest.
-  const Page = (await load()).default;
-  for (const sheet of document.querySelectorAll('link[rel="stylesheet"],style'))
-    doc.head.appendChild(doc.importNode(sheet, true));
-  const style = doc.createElement('style');
-  style.textContent = '@page{margin:0}body{margin:0}'
-    + '@media print{button,input[type="checkbox"],.data-row-actions{display:none!important}}';
-  doc.head.appendChild(style);
-  // The record the page prints (PRINT's second argument), for a template that reads it.
-  if (value !== undefined && value !== null)
-    doc.body.setAttribute('data-record', typeof value === 'string' ? value : JSON.stringify(value));
-  const root = createRoot(host);
-  root.render(<MemoryRouter><Page /></MemoryRouter>);
-  // Its rows come from the server: give them a moment to arrive before printing.
-  await new Promise<void>(resolve => setTimeout(resolve, 700));
-  let removed = false;
-  const remove = () => {
-    if (removed) return;
-    removed = true;
-    try { root.unmount(); } catch { /* already gone */ }
-    frame.remove();
-  };
-  win.addEventListener('afterprint', () => setTimeout(remove, 500), { once: true });
-  win.focus();
-  win.print();
-  setTimeout(remove, 60000);
-}
-`;
+const printSource=(pages:AppPage[]):string=>PRINT_SOURCE.replace('__PAGES__',
+ pages.map(page=>'  '+q(page.apiName)+': () => import('+q(pageModule(page))+'),').join('\n'));
 
 export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
  /** A page has more than one layout: the width picks it. */
@@ -294,8 +242,8 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '    <meta name="viewport" content="width=device-width, initial-scale=1" />',
   '    <title>'+input.title+'</title>','  </head>','  <body>','    <div id="root"></div>',
   '    <script type="module" src="/main.tsx"></script>','  </body>','</html>',''].join('\n');
+ // No StrictMode: it runs every page-data effect twice, which doubles every read of the till.
  const main=[HEADER,'',
-  "import { StrictMode } from 'react';",
   "import { createRoot } from 'react-dom/client';",
   // HashRouter: the same app runs from a folder, a file server or the app link, at any path.
   "import { HashRouter } from 'react-router-dom';",
@@ -304,11 +252,9 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   ...(input.themeCss?[importedFile('./theme.css')]:[]),
   '',
   "createRoot(document.getElementById('root')!).render(",
-  '  <StrictMode>',
-  '    <HashRouter>',
-  '      <App />',
-  '    </HashRouter>',
-  '  </StrictMode>,',
+  '  <HashRouter>',
+  '    <App />',
+  '  </HashRouter>,',
   ');',
   ''].join('\n');
  // A route per page; "/" opens the app's home page (else the first one). SCREEN(...) goes to its path.
@@ -319,22 +265,44 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
  if(open)routes.push(`      <Route path="/" element={<Navigate to=${q('/'+open.folder)} replace />} />`);
  input.pages.forEach((page,index)=>{
   routes.push(`      <Route path=${q('/'+page.folder)} element={<Page${index} />} />`);
-  // A link written the old way (/pages/billing) still opens the page it names.
+  // A link written the old way (/pages/billing?tab=…&recordId=…) opens the page it names and
+  // keeps its query: the tab and the record must reach the page.
   routes.push(`      <Route path=${q('/pages/'+page.folder)}
-        element={<Navigate to=${q('/'+page.folder)} replace />} />`);
+        element={<LegacyPath to=${q('/'+page.folder)} />} />`);
  });
  // CONNECTED(...) is answered from the connections read once, so the app waits for them.
  const app=[HEADER,'',
   "import { useEffect, useState } from 'react';",
-  "import { Navigate, Route, Routes } from 'react-router-dom';",
-  importedModule('{ loadSession, onLock, unlockTill }','./data'),
+  "import type { FormEvent, ReactElement } from 'react';",
+  "import { MemoryRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';",
+  importedModule('{ appName, closeScreen, loadSession, onLock, rowsNow, signInApp, unlockTill }','./data'),
+  importedModule('{ AppDialog }','./dialog'),
   ...(input.pairScreens?[importedModule('{ PairScreens }','./pairScreens')]:[]),
   ...imports,
+  '',
+  '/** The pages of the app, so a popup draws one over the page the person is on. */',
+  'const screens: Record<string, () => ReactElement> = {',
+  ...input.pages.map((page,index)=>'  '+q('/'+page.folder)+': () => <Page'+index+' />,'),
+  '};',
   '',
   'export default function App() {',
   '  const [ready, setReady] = useState(false);',
   '  // A page ran LOCKSCREEN(): the till stays covered until its PIN is typed (LockScreen).',
   '  const [locked, setLocked] = useState(false);',
+  '  // A page asked for the session and there is none: the app\'s own sign-in is shown.',
+  '  const [signIn, setSignIn] = useState(false);',
+  '  // SCREEN(page, popup): the page drawn over this one.',
+  '  const [popup, setPopup] = useState(\'\');',
+  '  useEffect(() => {',
+  '    const ask = () => setSignIn(true);',
+  '    const done = () => setSignIn(false);',
+  "    window.addEventListener('app:sign-in', ask);",
+  "    window.addEventListener('app:signed-in', done);",
+  '    return () => {',
+  "      window.removeEventListener('app:sign-in', ask);",
+  "      window.removeEventListener('app:signed-in', done);",
+  '    };',
+  '  }, []);',
   '  useEffect(() => {',
   '    let live = true;',
   '    void loadSession()',
@@ -343,6 +311,47 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '    return () => { live = false; };',
   '  }, []);',
   '  useEffect(() => onLock(() => setLocked(true)), []);',
+  '  // A newer published build: the till moves to it, unless a sale is in progress.',
+  '  useEffect(() => {',
+  '    let stopped = false;',
+  '    const build = /\\/standalone\\/([^/]+)\\//.exec(location.pathname)?.[1] ?? \'\';',
+  '    const check = async () => {',
+  '      if (stopped || !build || !appName) return;',
+  '      const selling = Object.entries(rowsNow()).some(',
+  '        ([object, rows]) => rows.length > 0 && /(cart|sale|order)/i.test(object),',
+  '      );',
+  '      if (selling) return;',
+  '      try {',
+  "        const answer = await fetch('/api/apps/' + encodeURIComponent(appName) + '/standalone', {",
+  "          credentials: 'include',",
+  '        });',
+  '        if (!answer.ok) return;',
+  '        const latest = (await answer.json()) as { hash?: unknown; url?: unknown };',
+  '        if (typeof latest.hash !== \'string\' || latest.hash === build) return;',
+  '        if (typeof latest.url !== \'string\' || !latest.url) return;',
+  '        stopped = true;',
+  '        location.replace(latest.url);',
+  '      } catch {',
+  '        // Offline or the server is restarting: the till keeps the build it has.',
+  '      }',
+  '    };',
+  '    const first = window.setTimeout(() => void check(), 15000);',
+  '    const timer = window.setInterval(() => void check(), 3 * 60 * 1000);',
+  '    return () => { stopped = true; window.clearTimeout(first); window.clearInterval(timer); };',
+  '  }, []);',
+  '  // A popup draws its page over this one; closing it leaves the till exactly where it was.',
+  '  useEffect(() => {',
+  '    const open = (event: Event) =>',
+  '      setPopup(String((event as CustomEvent<{ to?: string }>).detail?.to ?? \'\'));',
+  '    const close = () => setPopup(\'\');',
+  "    window.addEventListener('app:popup', open);",
+  "    window.addEventListener('app:popup-closed', close);",
+  '    return () => {',
+  "      window.removeEventListener('app:popup', open);",
+  "      window.removeEventListener('app:popup-closed', close);",
+  '    };',
+  '  }, []);',
+  '  if (signIn) return <SignIn />;',
   '  if (!ready) return null;',
   '  if (locked) return <LockScreen onOpen={() => setLocked(false)} />;',
   '  return (',
@@ -351,8 +360,77 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   ...routes.map(route=>'  '+route),
   '      </Routes>',
   ...(input.pairScreens?['      <PairScreens />']:[]),
+  '      {popup ? <Popup to={popup} /> : null}',
+  '      <AppDialog />',
   '    </>',
   '  );',
+  '}',
+  '',
+  '/** SCREEN(page, popup): the page is drawn over the current one; CLOSESCREEN() removes it. */',
+  'function Popup({ to }: { to: string }) {',
+  "  const [path, query] = to.split('?');",
+  "  const Screen = screens[(path ?? '').replace(/^\\/pages\\//, '/')];",
+  '  if (!Screen) return null;',
+  "  const fullscreen = (query ?? '').includes('fullscreen=1');",
+  '  return (',
+  '    <div className="app-popup" role="dialog" aria-modal="true">',
+  '      <MemoryRouter initialEntries={[to]}>',
+  '        <div className="app-popup__frame">',
+  '          {fullscreen ? null : (',
+  '            <button type="button" className="app-popup__close" aria-label="Close"',
+  '              onClick={() => closeScreen()}>',
+  '              ×',
+  '            </button>',
+  '          )}',
+  '          <Screen />',
+  '        </div>',
+  '      </MemoryRouter>',
+  '    </div>',
+  '  );',
+  '}',
+  '',
+  '/** The app\'s own sign-in: the till comes back to the page it was on afterwards. */',
+  'function SignIn() {',
+  "  const [email, setEmail] = useState('');",
+  "  const [password, setPassword] = useState('');",
+  "  const [error, setError] = useState('');",
+  '  const [busy, setBusy] = useState(false);',
+  '  const submit = async (event?: FormEvent<HTMLFormElement>) => {',
+  '    event?.preventDefault();',
+  '    setBusy(true);',
+  "    setError('');",
+  '    try {',
+  '      await signInApp(email, password);',
+  '      // The same address: the till comes back to the page it was on.',
+  '      location.reload();',
+  '    } catch (failure) {',
+  "      setError(failure instanceof Error ? failure.message : 'Sign-in failed');",
+  '      setBusy(false);',
+  '    }',
+  '  };',
+  '  return (',
+  '    <form className="app-signin" onSubmit={(event) => void submit(event)}>',
+  '      <h1>Sign in</h1>',
+  '      <label>',
+  '        Email',
+  '        <input type="email" autoComplete="username" value={email}',
+  '          onChange={(event) => setEmail(event.target.value)} />',
+  '      </label>',
+  '      <label>',
+  '        Password',
+  '        <input type="password" autoComplete="current-password" value={password}',
+  '          onChange={(event) => setPassword(event.target.value)} />',
+  '      </label>',
+  '      {error ? <p role="alert" className="app-signin__error">{error}</p> : null}',
+  '      <button type="submit" disabled={busy}>{busy ? \'Signing in…\' : \'Sign in\'}</button>',
+  '    </form>',
+  '  );',
+  '}',
+  '',
+  '/** A link written the old way (/pages/x?tab=…&recordId=…): its query reaches the page. */',
+  'function LegacyPath({ to }: { to: string }) {',
+  '  const { search, hash } = useLocation();',
+  '  return <Navigate to={{ pathname: to, search, hash }} replace />;',
   '}',
   '',
   '/** LOCKSCREEN(): the screen is covered until the PIN of the till that locked it is typed. */',
@@ -379,6 +457,48 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '  );',
   '}',
   ''].join('\n');
+ // INFOSCREEN / CONFIRMSCREEN / a failed action: the app's own dialog, over any page.
+ const dialog=[HEADER,'',
+  "import { useEffect, useState } from 'react';",
+  importedModule('{ answerDialog }','./data'),
+  '',
+  "type Request = { id: string; kind: 'info' | 'confirm'; message: string };",
+  '',
+  '/** The app\'s own message box and question, never window.alert or window.confirm. */',
+  'export function AppDialog() {',
+  '  const [request, setRequest] = useState<Request | null>(null);',
+  '  useEffect(() => {',
+  '    const ask = (event: Event) => {',
+  '      const detail = (event as CustomEvent<Request>).detail;',
+  '      if (detail && detail.id) setRequest(detail);',
+  '    };',
+  "    window.addEventListener('app:dialog', ask);",
+  "    return () => window.removeEventListener('app:dialog', ask);",
+  '  }, []);',
+  '  if (!request) return null;',
+  '  const answer = (value: boolean) => {',
+  '    const asked = request;',
+  '    setRequest(null);',
+  '    answerDialog(asked.id, value);',
+  '  };',
+  '  return (',
+  '    <div className="app-dialog" role="alertdialog" aria-modal="true"',
+  "      aria-label={request.kind === 'confirm' ? 'Please confirm' : 'Message'}>",
+  '      <div className="app-dialog__box">',
+  '        <p className="app-dialog__message">{request.message}</p>',
+  '        <div className="app-dialog__actions">',
+  "          {request.kind === 'confirm' ? (",
+  '            <button type="button" onClick={() => answer(false)}>No</button>',
+  '          ) : null}',
+  '          <button type="button" autoFocus onClick={() => answer(true)}>',
+  "            {request.kind === 'confirm' ? 'Yes' : 'OK'}",
+  '          </button>',
+  '        </div>',
+  '      </div>',
+  '    </div>',
+  '  );',
+  '}',
+  ''].join('\n');
  const css=['/* This app\'s own look: the page styles build on these values. */','',
   ':root { font-family: system-ui, sans-serif; }',
   'body { margin: 0; overflow: hidden; }','#root { padding: 0; }',
@@ -396,7 +516,32 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '.card img { width: 100%; height: 72px; object-fit: cover; border-radius: 6px; }',
   '.card-field { font-size: 12px; color: #475467; }',
   '.card-buttons { display: flex; gap: 6px; margin-top: 4px; }',
-  '/* A Dock\'s items. */','.dock { display: flex; gap: 6px; flex-wrap: wrap; }',''].join('\n');
+  '/* A Dock\'s items. */','.dock { display: flex; gap: 6px; flex-wrap: wrap; }',
+  '/* A popup (SCREEN page popup) draws its page over the current one. */',
+  '.app-popup { position: fixed; inset: 0; z-index: 2147482000; display: grid; place-items: center;',
+  '  background: rgba(16, 24, 40, 0.45); }',
+  '.app-popup__frame { position: relative; width: min(96vw, 1200px); height: min(92vh, 900px);',
+  '  overflow: auto; background: #fff; border-radius: 10px; box-shadow: 0 20px 60px rgba(16, 24, 40, 0.35); }',
+  '.app-popup__close { position: absolute; top: 6px; right: 6px; z-index: 1; width: 32px; height: 32px;',
+  '  border: 0; border-radius: 16px; background: #F2F4F7; font-size: 20px; line-height: 1; cursor: pointer; }',
+  '/* The app\'s own dialog: one message or question, over the page. */',
+  '.app-dialog { position: fixed; inset: 0; z-index: 2147482500; display: grid; place-items: center;',
+  '  background: rgba(16, 24, 40, 0.45); }',
+  '.app-dialog__box { width: min(420px, 92vw); padding: 18px; border-radius: 10px; background: #fff;',
+  '  box-shadow: 0 20px 60px rgba(16, 24, 40, 0.35); }',
+  '.app-dialog__message { margin: 0 0 16px; font-size: 16px; white-space: pre-wrap; }',
+  '.app-dialog__actions { display: flex; gap: 8px; justify-content: flex-end; }',
+  '.app-dialog__actions button { font: inherit; padding: 8px 16px; border: 1px solid #D0D5DD;',
+  '  border-radius: 6px; background: #fff; cursor: pointer; }',
+  '.app-dialog__actions button:last-child { background: #2453D6; border-color: #2453D6; color: #fff; }',
+  '/* The app\'s own sign-in. */',
+  '.app-signin { display: grid; gap: 12px; width: min(360px, 90vw); margin: 12vh auto 0; }',
+  '.app-signin h1 { margin: 0; font-size: 22px; }',
+  '.app-signin label { display: grid; gap: 4px; font-size: 14px; color: #475467; }',
+  '.app-signin input { padding: 10px; font: inherit; border: 1px solid #D0D5DD; border-radius: 6px; }',
+  '.app-signin button { padding: 10px; font: inherit; border: 0; border-radius: 6px;',
+  '  background: #2453D6; color: #fff; cursor: pointer; }',
+  '.app-signin__error { margin: 0; color: #B42318; }',''].join('\n');
  const config=[HEADER,'',"import react from '@vitejs/plugin-react';","import { defineConfig } from 'vite';",'',
   '// The One-engine server this app reads from: set UNE_API_URL (e.g. http://127.0.0.1:4000).',
   'const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;',
@@ -424,7 +569,8 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '  return width;',
   '}',''].join('\n');
  return [{path:'package.json',content:packageJson},{path:'index.html',content:indexHtml},
-  {path:'main.tsx',content:main},{path:'App.tsx',content:app},...DATA_FILES,
+  {path:'main.tsx',content:main},{path:'App.tsx',content:app},
+  {path:'dialog.tsx',content:dialog},...DATA_FILES,
   {path:'app.css',content:css},{path:'vite.config.ts',content:config},{path:'tsconfig.json',content:tsconfig},
   {path:'eslint.config.js',content:eslintConfig},{path:'.prettierrc.json',content:prettierConfig},
   ...(input.themeCss?[{path:'theme.css',content:input.themeCss}]:[]),

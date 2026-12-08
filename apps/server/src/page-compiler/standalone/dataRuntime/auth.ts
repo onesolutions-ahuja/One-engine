@@ -5,6 +5,7 @@ export const AUTH=`/**
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { Row } from './records';
+import { showInfo } from './dialog';
 
 export const base = (import.meta.env?.VITE_API_BASE as string | undefined) ?? '/api';
 /** The app this bundle belongs to, read from the address (/s/<APP> or .../apps/<APP>/standalone). */
@@ -13,28 +14,90 @@ export const appName = addressParts[0] === 's' ? addressParts[1] ?? ''
   : addressParts[0] === 'api' && addressParts[1] === 'apps' ? addressParts[2] ?? '' : '';
 
 /**
- * The session /login already made: its refresh cookie makes an access token, exactly as
- * apps/web does after sign-in. There is no login screen here; a browser without a session
- * goes to the existing /login, which brings it back to this app.
+ * The app's own session. An app runs on its own (/api/apps/<APP>/standalone or /s/<APP>) and has
+ * its own sign-in: the App shell asks for it (the app:sign-in event) and signs in with
+ * POST /auth/app/sign-in, which issues an app token and an HttpOnly cookie. When that ends, the
+ * app asks for a new one here (the cookie first, then the platform session) and comes back to
+ * the very page the till was on. Une's own site is never opened.
  */
 let token: string | undefined;
 /** A token the server refused: the next request makes a fresh one. */
 export function forgetToken(): void { token = undefined; }
 let refreshing: Promise<string | undefined> | undefined;
+/** One POST that may carry a body, with the cookie the app's sign-in set. */
+function post(path: string, body?: unknown): Promise<Response> {
+  return fetch(base + path, {
+    method: 'POST',
+    credentials: 'include',
+    ...(body === undefined ? {} : {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  });
+}
+/** The app token: from this app's cookie, then from the platform's sign-in. */
+async function appToken(): Promise<string | undefined> {
+  const tries: Array<[string, unknown]> = appName
+    ? [['/auth/app/session', { app: appName }], ['/auth/app/refresh', { app: appName }],
+      ['/auth/refresh', undefined]]
+    : [['/auth/refresh', undefined]];
+  for (const [path, body] of tries) {
+    try {
+      const answer = await post(path, body);
+      if (!answer.ok) continue;
+      const found = (await answer.json()) as { access_token?: unknown };
+      if (typeof found.access_token === 'string' && found.access_token) return found.access_token;
+    } catch {
+      // The next way of asking may still work.
+    }
+  }
+  return undefined;
+}
 function freshToken(): Promise<string | undefined> {
   if (!refreshing) {
-    refreshing = fetch(base + '/auth/refresh', { method: 'POST', credentials: 'include' })
-      .then(async answer => answer.ok ? ((await answer.json()) as { access_token?: string }).access_token : undefined)
-      .catch(() => undefined)
-      .finally(() => { refreshing = undefined; });
+    refreshing = appToken().finally(() => { refreshing = undefined; });
   }
   return refreshing;
+}
+/** A page asked for the session and there is none: the App shell shows the app's sign-in. */
+export class SignInRequired extends Error {}
+let asking = false;
+/**
+ * SIGNIN(email, password) on the app's own sign-in screen: an app token, kept for this tab.
+ * The App shell then goes back to the page the person was on.
+ */
+export async function signInApp(email: unknown, password: unknown): Promise<void> {
+  if (!appName) throw new Error('This app has no sign-in of its own');
+  const address = String(email ?? '').trim();
+  const secret = String(password ?? '');
+  if (!address || !secret) throw new Error('Enter your email and password');
+  const answer = await post('/auth/app/sign-in', { app: appName, email: address, password: secret });
+  if (!answer.ok) {
+    let message = 'Sign-in failed';
+    try {
+      const body = (await answer.json()) as { error?: unknown };
+      if (typeof body.error === 'string' && body.error) message = body.error;
+    } catch {
+      // The status is all the server said.
+    }
+    throw new Error(message);
+  }
+  const found = (await answer.json()) as { access_token?: unknown; till_device?: unknown };
+  if (typeof found.access_token !== 'string' || !found.access_token) throw new Error('Sign-in failed');
+  token = found.access_token;
+  rememberTill(found);
+  asking = false;
+  window.dispatchEvent(new CustomEvent('app:signed-in'));
 }
 export async function signedIn(): Promise<string> {
   token ??= await freshToken();
   if (!token) {
-    location.replace(appName ? '/une/apps/' + appName + '/home' : '/login');
-    throw new Error('Sign in to open this app');
+    // The app's own sign-in, over the app: no trip to Une's site, and the till comes back here.
+    if (!asking) {
+      asking = true;
+      window.dispatchEvent(new CustomEvent('app:sign-in'));
+    }
+    throw new SignInRequired('Sign in to open this app');
   }
   return token;
 }
@@ -170,7 +233,7 @@ export async function signIn(user: unknown, pin: unknown): Promise<void> {
     const message = response.status === 401 ? 'Wrong PIN or password'
       : response.status === 423 ? 'Too many wrong tries. Try again in 15 minutes'
       : 'Sign-in failed';
-    window.alert(message);
+    void showInfo(message);
     throw new Error(message);
   }
   const answer = (await response.json()) as { access_token?: unknown; staff?: unknown };

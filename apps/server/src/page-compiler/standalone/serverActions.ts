@@ -74,7 +74,13 @@ export type Effect = {go: string | number}
   | {print: {template: string; value: unknown}}
   | {set: {component: string; property: string; value: unknown}}
   | {dialog: {kind: 'info'; message: string}}
-  | {lockscreen: true};
+  | {lockscreen: true}
+  /** CLOSESCREEN(): the browser closes the popup, never the till. */
+  | {close: true}
+  /** SCREEN(page, popup, …): the browser opens the page over this one. */
+  | {popup: {to: string}}
+  /** SCREEN of a paired display: that display shows the page, the till stays where it is. */
+  | {display: {page: string; sub: string}};
 /** The record API, inside this action's one transaction (the user's rights apply). */
 export type ServerDb = {
   get(object: string, where: Where): Promise<Row>;

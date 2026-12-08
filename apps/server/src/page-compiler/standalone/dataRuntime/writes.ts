@@ -4,6 +4,7 @@ export const WRITES=`/**
  * and the single create / update / remove a page's code calls.
  */
 import { send } from './auth';
+import { actionFailed } from './dialog';
 import type { Row, Where } from './records';
 
 export async function create(object: string, values: Where): Promise<Row | undefined> {
@@ -39,6 +40,18 @@ let turn: Promise<unknown> = Promise.resolve();
  * An action's writes: kept together and saved in ONE transaction, all of them or none.
  * The generated action wraps its body in this (page.logic.ts: actionWrites).
  */
+/**
+ * One tap: its writes are saved together, and a tap that fails shows its error in the app's
+ * dialog instead of failing silently.
+ */
+export async function writeAction(run: () => Promise<void>): Promise<void> {
+  try {
+    await actionWrites(run);
+  } catch (error) {
+    actionFailed(error);
+  }
+}
+
 export function actionWrites<T>(run: () => Promise<T>): Promise<T> {
   // An action started by another action: the same writes, and nothing is left unsent.
   if (pending) return run().then(async value => { await flushWrites(); return value; });

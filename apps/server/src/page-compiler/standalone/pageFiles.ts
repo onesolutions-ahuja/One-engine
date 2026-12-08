@@ -76,6 +76,8 @@ export function renderWiredPage(input:{
  /** Whether the page reads who is signed in (a total filtered by this session). */
  usesSession?:boolean;
  dataPath?:string;
+ /** The width the page was designed at: a designed page keeps every box at its place. */
+ designWidth?:number;
 }):WiredPage{
  const dataFile=input.dataPath??'../../data';
  const componentsPath=dataFile.replace(/data$/,'components');
@@ -83,7 +85,7 @@ export function renderWiredPage(input:{
  const empty:ComponentBindings={props:{},handlers:{}};
  const pad=(text:string,indent:string):string[]=>
   text.split('\n').map(line=>line.trim()?indent+line:line);
- const trees=input.wiring.layoutTree(input.components);
+ const trees=input.wiring.layoutTree(input.components,input.designWidth??0);
 
  // How the page is cut into areas: by the tabs of a MultiPage, else by its top-level containers.
  const hasPanels=(node:LayoutNode):boolean=>node.kind==='panels'||node.children.some(hasPanels);
@@ -206,6 +208,8 @@ export function renderWiredPage(input:{
     }
     return node.children.flatMap(child=>render(child,indent,piece,depth));
    }
+   // The designed canvas: its boxes keep their own place, with no wrapper between them.
+   if(node.kind==='canvas')return node.children.flatMap(child=>render(child,indent,piece,depth));
    const children=node.children.flatMap(child=>render(child,
     node.kind==='overlay'?indent+'    ':indent+'  ',piece,depth));
    if(!children.length)return [];
@@ -257,8 +261,10 @@ export function renderWiredPage(input:{
   const own=new Set(piece.ids);
   const myHooks=hooks.filter(hook=>hook.componentIds.some(id=>own.has(id)));
   const usesActions=/(?<![\w$.])actions\./.test(text);
+  // A tab reads its own data when it is opened: its sources are read then, never at page open.
+  const usesTabData=piece.kind==='tab'&&Boolean(input.data)&&Boolean(stateType);
   const usesState=piece.kind==='page'?Boolean(input.state)
-   :readsName(text,'state')||usesActions||myHooks.some(hook=>hook.usesState);
+   :readsName(text,'state')||usesActions||usesTabData||myHooks.some(hook=>hook.usesState);
   const usesSession=/(?<![\w$.])session\./.test(text);
   const reads=(input.reads??[]).filter(read=>readsName(text,read.local));
   needsState.set(piece.name,usesState);
@@ -294,6 +300,7 @@ export function renderWiredPage(input:{
   }
   if(usesActions)imports.push(importedModule('{ '+piece.area.actionsHook+' }',
    './'+piece.area.actionsHook));
+  if(usesTabData&&input.data)imports.push(importedModule('{ useTabData }',here(input.data.path)));
   for(const hook of myHooks)imports.push(importedModule('{ '+hook.hook+' }','./'+hook.hook));
   if(helperImports.length)imports.push('import { '+helperImports.join(', ')+' } from '+q(libHere)+';');
   if(dataNames.length)imports.push('import { '+[...new Set(dataNames)].join(', ')
@@ -306,7 +313,10 @@ export function renderWiredPage(input:{
   const body:string[]=[];
   if(piece.kind==='page'&&input.state)body.push('  const state = '+input.state.hook+'();');
   // The page's values go to its reads: a source filtered on one is read again when it changes.
-  if(piece.kind==='page'&&input.data)body.push('  '+input.data.hook+'('+(input.state?'state.page.values':'')+');');
+  if(piece.kind==='page'&&input.data)body.push('  const data = '+input.data.hook+'('
+   +(input.state?'state.page.values':'')+');');
+  // A tab's own reads: made when the tab is opened, not when the page is.
+  if(usesTabData)body.push('  const tabData = useTabData('+q(piece.dir)+', state.page.values);');
   if(usesActions)body.push('  const actions = '+piece.area.actionsHook+'(state);');
   if(usesSession)body.push('  const session = useSession();');
   for(const read of reads)body.push('  const '+read.local+' = useRows<'+read.type+'>('+q(read.object)+');');
@@ -316,7 +326,14 @@ export function renderWiredPage(input:{
    'export default function '+piece.name+'('+props+') {',...body,
    '  return (',
    piece.kind==='page'?'    <div className='+q('page-'+input.pageApi.replace(/[^A-Za-z0-9_-]+/g,'_'))+'>':'    <>',
-   ...(piece.kind==='page'?lines:lines),
+   // A failed read is shown where it happened; the rest of the page still draws.
+   ...(piece.kind==='page'?['      {data.error ? (',
+    '        <p className="page-data-error" role="alert">{data.error}</p>',
+    '      ) : null}']:[]),
+   ...(usesTabData?['      {tabData.error ? (',
+    '        <p className="page-data-error" role="alert">{tabData.error}</p>',
+    '      ) : null}']:[]),
+   ...lines,
    piece.kind==='page'?'    </div>':'    </>',
    '  );','}',''].join('\n');
   files.push({path:fileOf(piece),content});

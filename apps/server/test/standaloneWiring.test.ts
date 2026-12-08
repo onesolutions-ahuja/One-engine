@@ -59,7 +59,8 @@ test('the page logic is its own file, and the page is the shell around the layou
  // A page whose every binding is state, hook or action has no context at all.
  assert.doesNotMatch(page,/\bctx\b/);
  assert.doesNotMatch(page,/page\.logic/);
- assert.match(page,/className="layout-column"/);
+ // A designed page is its own canvas: every box at its drawn place (page.css), no wrapper rows.
+ assert.match(page,/className="page-billing"/);
  assert.doesNotMatch(page,/usePageFit/);
  assert.doesNotMatch(page,/position: absolute/);
  // The page has no markup of its own beyond the layout: no component is written twice.
@@ -102,8 +103,8 @@ test('the app that comes out has no builder header, id or vocabulary', () => {
   assert.doesNotMatch(text,/\bune[-.:]/,file.path+' still has a une- name');
   assert.doesNotMatch(text,/smartbutton\d+/,file.path+' still has a builder id in it');
  }
- // The platform's own address is part of the app API: it is untouched.
- assert.match(fileOf(app.files,'data.ts'),/\/une\/apps\//);
+ // The app talks to the platform through its own app API (/apps/<app>/...).
+ assert.match(fileOf(app.files,'data.ts'),/'\/apps\/'/);
 });
 
 test('a page is routed by its own name, and an old link still opens it', () => {

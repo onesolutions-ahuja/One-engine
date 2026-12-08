@@ -27,13 +27,18 @@ import {componentCss} from './properties.js';
 export function pageLookCss(
   components: readonly PageComponentLike[],
   classes: ReadonlyMap<PageComponentLike, string>,
+  designWidth = 0,
 ): string {
   return components
-    .flatMap(component => componentCss(
-      effectiveType(component),
-      classes.get(component) ?? 'component',
-      propsOf(component),
-    ))
+    .flatMap(component => {
+      const props = propsOf(component);
+      const position = component.position && typeof component.position === 'object'
+        ? component.position as Record<string, unknown> : {};
+      // The box it was designed in: its own position, or a width/height saved as a property.
+      const size = {width: position.width ?? props.width, height: position.height ?? props.height};
+      return componentCss(effectiveType(component), classes.get(component) ?? 'component',
+        props, size, designWidth);
+    })
     .join('\n');
 }
 

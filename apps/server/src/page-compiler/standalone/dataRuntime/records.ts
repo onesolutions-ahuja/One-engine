@@ -34,6 +34,8 @@ export type ReadSource = {
   criteria?: Where;
   parent?: { object: string; field: string };
   linked?: { object: string; field: string };
+  /** The tab (its folder) whose components read this source: it is read when that tab opens. */
+  tab?: string;
 };
 /** The rows the app holds, by object. */
 export type Rows = Record<string, Row[]>;
@@ -239,10 +241,31 @@ export async function readSources(sources: readonly ReadSource[], totals: readon
   context: ReadContext & { reuse?: boolean } = {}): Promise<void> {
   await flushWrites();
   let wantedTotals = await totalRequests(totals, context);
+  // One list that cannot be read is that list's error: every other list is still read and
+  // shown, and the page draws the error beside its rows (usePageData's error).
+  const failures: string[] = [];
+  const note = (error: unknown): void => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message) failures.push(message);
+  };
+  const attempt = async (run: () => Promise<void>): Promise<void> => {
+    try {
+      await run();
+    } catch (error) {
+      note(error);
+    }
+  };
   const phase = async (list: readonly ReadSource[]) => {
     const reads: Array<{ source: ReadSource; filters: Filter[] }> = [];
     for (const source of list) {
-      const filters = await resolvedFilters([...criteriaFilters(source.criteria), ...source.filters ?? []], context);
+      // A filter this list cannot work out is the error of this list alone.
+      let filters: Filter[];
+      try {
+        filters = await resolvedFilters([...criteriaFilters(source.criteria), ...source.filters ?? []], context);
+      } catch (error) {
+        note(error);
+        continue;
+      }
       if (source.parent) {
         const ids = idsIn(source.parent.object, 'Id');
         if (!ids.length) { took(source, filters, {}); continue; }
@@ -264,17 +287,25 @@ export async function readSources(sources: readonly ReadSource[], totals: readon
     const seen = new Set<string>();
     reads.forEach((item, at) => {
       const answer = answers.answers[at];
-      if (!answer || answer.ok === false) throw new Error(answer?.error || 'Unable to load ' + item.source.object);
+      if (!answer || answer.ok === false) {
+        note(answer?.error || 'Unable to load ' + item.source.object);
+        return;
+      }
       took(item.source, item.filters, answer.data ?? {}, seen.has(item.source.id));
       seen.add(item.source.id);
     });
   };
-  await phase(sources.filter(source => !source.parent && !source.linked));
-  const children = sources.filter(source => source.parent);
-  if (children.length) await phase(children);
-  for (const source of sources.filter(item => item.linked)) linkedReads.set(source.id, source);
-  await readLinked();
-  changed();
+  try {
+    await attempt(() => phase(sources.filter(source => !source.parent && !source.linked)));
+    const children = sources.filter(source => source.parent);
+    if (children.length) await attempt(() => phase(children));
+    for (const source of sources.filter(item => item.linked)) linkedReads.set(source.id, source);
+    await attempt(readLinked);
+  } finally {
+    // Whatever was read is drawn: one failed list never leaves the whole page blank.
+    changed();
+  }
+  if (failures.length) throw new Error([...new Set(failures)].join(' · '));
 }
 
 /**

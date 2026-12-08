@@ -58,7 +58,7 @@ export type AppObject = {
  */
 export type LayoutNode =
   | {kind: 'component'; component: PageComponentLike; name?: string; children: LayoutNode[]}
-  | {kind: 'row' | 'column' | 'overlay'; children: LayoutNode[]; gap?: number}
+  | {kind: 'row' | 'column' | 'overlay' | 'canvas'; children: LayoutNode[]; gap?: number}
   /** The tabs of one MultiPage: drawn in tab order, one at a time, never stacked. */
   | {kind: 'panels'; children: LayoutNode[]};
 
@@ -128,10 +128,13 @@ export type StandaloneWiring = {
   renderComponent(c: PageComponentLike, name: string, children: string, props: ComponentBindings): string;
   /** One instance's own class (`pay-button`): the class the page's CSS positions. */
   componentClassName(name: string): string;
-  /** A page's saved looks, as CSS rules for its own stylesheet, one rule per instance. */
+  /**
+   * A page's saved looks, as CSS rules for its own stylesheet, one rule per instance. The
+   * designed width/height of each box is kept, scaled with the page when the canvas is wider.
+   */
   pageLookCss(components: readonly PageComponentLike[],
-   classes: ReadonlyMap<PageComponentLike, string>): string;
-  layoutTree(components: PageComponentLike[]): LayoutNode[];
+   classes: ReadonlyMap<PageComponentLike, string>, designWidth?: number): string;
+  layoutTree(components: PageComponentLike[], designWidth?: number): LayoutNode[];
   themeCss(tenantBrand: Record<string, string>): string;
   pageLogicSource(input: PageLogicInput): PageLogicOutput;
   sharedServerSource(): string;

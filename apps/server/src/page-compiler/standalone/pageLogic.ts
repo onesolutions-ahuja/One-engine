@@ -55,7 +55,7 @@ const DATA_FUNCTIONS=['getRecord','list','create','update','remove','queueCreate
 /** data.ts functions the module's own hooks call, besides the ones a formula names. */
 const MODULE_FUNCTIONS=[...DATA_FUNCTIONS,'sessionOf','pageSessionId','pageRecordId','rowsNow',
  'readSources','refreshRecords','useRowsById','totalsNow','onTotals','clientId','sourcesWithMore','loadMore',
- 'subscribeLive','actionWrites','runAction'];
+ 'subscribeLive','actionWrites','writeAction','actionFailed','runAction'];
 
 /** Component properties that are page machinery, never an attribute or a formula to bind. */
 const SKIP=new Set(['navigatorName','layoutParentId','actionFlows','pageLayer']);

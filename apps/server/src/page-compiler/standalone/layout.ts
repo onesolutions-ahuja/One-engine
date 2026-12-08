@@ -54,7 +54,13 @@ export type LayoutPanels = {
   children: LayoutNode[];
 };
 
-export type LayoutNode = LayoutLeaf | LayoutBox | LayoutOverlay | LayoutPanels;
+/**
+ * A designed page: every box at the top level sits at the place it was drawn. It is drawn as a
+ * fragment (the page itself is the canvas), never as a wrapper: an overlay is a popup or a dock.
+ */
+export type LayoutCanvas = {kind: 'canvas'; bounds: Bounds; children: LayoutNode[]};
+
+export type LayoutNode = LayoutLeaf | LayoutBox | LayoutOverlay | LayoutPanels | LayoutCanvas;
 
 /** One box as it is arranged: its component and where it sits. */
 type Item = {component: PageComponentLike; bounds: Bounds};
@@ -163,9 +169,29 @@ const anyOverlap = (items: readonly Item[]): boolean => items.some((item, index)
 
 const area = (b: Bounds): number => Math.max(0, b.width) * Math.max(0, b.height);
 
+/** A type's plain name: `Custom:smart_container` -> `container`, `smart_container` -> `container`. */
+const plainType = (component: PageComponentLike): string =>
+  String(component.type ?? '').replace(/^[^:]*:/, '').replace(/^smart_/, '').toLowerCase();
+/** A container holds other boxes: it is part of the flow, never something drawn over it. */
+const isContainer = (component: PageComponentLike): boolean => plainType(component) === 'container';
+/** A MultiPage is the screen the tabs are drawn on: the rest of the page may sit over it. */
+const isSurface = (component: PageComponentLike): boolean => plainType(component) === 'multipage';
 /** A box that holds other boxes: it is part of the flow, never something drawn over it. */
 const holdsChildren = (component: PageComponentLike): boolean =>
-  /(?:^|:)smart_(?:container|multipage|tabs|popup)$/.test(String(component.type ?? ''));
+  ['container', 'multipage', 'popup'].includes(plainType(component));
+
+/** How much of a box lies inside another one (0 … 1). */
+export function containedRatio(inner: Bounds, outer: Bounds): number {
+  const width = Math.min(right(inner), right(outer)) - Math.max(inner.x, outer.x);
+  const height = Math.min(bottom(inner), bottom(outer)) - Math.max(inner.y, outer.y);
+  if (width <= 0 || height <= 0) return 0;
+  const own = area(inner);
+  return own > 0 ? (width * height) / own : 0;
+}
+
+/** A box drawn inside a container's area belongs to it, whatever its saved parent says. */
+const sitsInside = (inner: Bounds, outer: Bounds): boolean =>
+  area(outer) > area(inner) * 1.0001 && containedRatio(inner, outer) >= 0.8;
 
 /** A small box pinned over a much bigger one: a badge, a picture's caption, a status chip. */
 function hasBadge(items: readonly Item[]): boolean {
@@ -224,34 +250,85 @@ function arrange(items: Item[], leafOf: (item: Item, absolute: boolean) => Layou
     : line('column', items.map(item => leafOf(item, false)));
 }
 
-/** The boxes a component holds, from their `layoutParentId`. */
+/** The boxes a component holds, from their `layoutParentId` and from where they are drawn. */
 function childrenOf(components: readonly PageComponentLike[]): {roots: PageComponentLike[]; byParent: Map<string, PageComponentLike[]>} {
   const byId = new Map<string, PageComponentLike>();
   for (const component of components) {
     const id = componentId(component);
     if (id && !byId.has(id)) byId.set(id, component);
   }
-  const inside = (id: string, parent: string): boolean => {
+  const inside = (id: string, parent: string, parentOf: ReadonlyMap<string, string>): boolean => {
     const seen = new Set<string>();
     for (let at = parent; at && !seen.has(at);) {
       if (at === id) return true;
       seen.add(at);
-      const next = propsOf(byId.get(at)!).layoutParentId;
-      at = typeof next === 'string' ? next : '';
+      at = parentOf.get(at) ?? '';
     }
     return false;
   };
-  const roots: PageComponentLike[] = [];
-  const byParent = new Map<string, PageComponentLike[]>();
+  // The saved parent first: a container keeps the children the design gave it.
+  const parentOf = new Map<string, string>();
   for (const component of components) {
     const parent = propsOf(component).layoutParentId;
     const id = componentId(component);
-    if (typeof parent === 'string' && parent !== id && byId.has(parent) && !inside(id, parent)) {
+    if (typeof parent === 'string' && parent !== id && byId.has(parent)
+     && !inside(id, parent, parentOf)) parentOf.set(id, parent);
+    else parentOf.set(id, '');
+  }
+  const panelOf = (component: PageComponentLike): boolean =>
+    panelIndex({component, bounds: boundsOf(component)}) !== null;
+  /**
+   * A box drawn over a container's area is that container's child, even when the design saved
+   * no `layoutParentId` for it: the cart sits on the sale panel, the pay/hold/discount buttons
+   * sit on the cart's panel. Its own place says which box holds it.
+   */
+  for (let round = 0; round < 8; round++) {
+    let moved = false;
+    for (const component of components) {
+      const id = componentId(component);
+      if (!id || panelOf(component) || isSurface(component) || isPopup(component)) continue;
+      const parent = parentOf.get(id) ?? '';
+      for (const holder of components) {
+        const holderId = componentId(holder);
+        if (!holderId || holderId === id || !isContainer(holder) || panelOf(holder)) continue;
+        // Only a sibling can adopt: a box is arranged among the boxes it was drawn with.
+        if ((parentOf.get(holderId) ?? '') !== parent) continue;
+        if (inside(holderId, id, parentOf)) continue;
+        if (!sitsInside(boundsOf(component), boundsOf(holder))) continue;
+        parentOf.set(id, holderId);
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) break;
+  }
+  const roots: PageComponentLike[] = [];
+  const byParent = new Map<string, PageComponentLike[]>();
+  for (const component of components) {
+    const parent = parentOf.get(componentId(component)) ?? '';
+    if (parent && byId.has(parent)
+     && !inside(componentId(component), parent, parentOf)) {
       byParent.set(parent, [...(byParent.get(parent) ?? []), component]);
     } else roots.push(component);
   }
   return {roots, byParent};
 }
+
+/**
+ * On a designed canvas a stack is a fragment too: its boxes keep their own place, and their
+ * place is the page's own (an overlay's inset: 0 changed nothing but the wrapper).
+ */
+const flatten = (node: LayoutNode): LayoutNode => {
+  if (node.kind === 'canvas')
+    return {kind: 'canvas', bounds: node.bounds, children: node.children.map(flatten)};
+  if (node.kind === 'overlay')
+    return {kind: 'canvas', bounds: node.bounds, children: node.children.map(flatten)};
+  if (node.kind === 'component')
+    return {...node, children: node.children.map(flatten)};
+  if (node.kind === 'panels')
+    return {kind: 'panels', bounds: node.bounds, children: node.children.map(flatten)};
+  return {...node, children: node.children.map(flatten)};
+};
 
 /**
  * One screen -> its layout tree.
@@ -260,7 +337,7 @@ function childrenOf(components: readonly PageComponentLike[]): {roots: PageCompo
  * `children`, so the page can render `<Component>{children}</Component>` without any
  * reference to coordinates. Popups are collected in one overlay at the end.
  */
-export function layoutTree(components: PageComponentLike[]): LayoutNode[] {
+export function layoutTree(components: PageComponentLike[], designWidth = 0): LayoutNode[] {
   const list = (Array.isArray(components) ? components : [])
     .filter((component): component is PageComponentLike => Boolean(component) && typeof component === 'object');
   const {roots, byParent} = childrenOf(list);
@@ -277,14 +354,28 @@ export function layoutTree(components: PageComponentLike[]): LayoutNode[] {
   };
   const flow: Item[] = [];
   const overlays: LayoutNode[] = [];
-  const popups: LayoutNode[] = [];
+  const floating: LayoutNode[] = [];
+  // A designed page is a canvas: every box at the top level keeps the place it was drawn at, so
+  // the clock, the logo, the dock and the navigation sit on the bottom bar instead of flowing
+  // into a row beside the whole screen.
+  if (designWidth > 0) {
+    const placed = roots.map(component => leafOf({component, bounds: boundsOf(component)}, true));
+    return [{kind: 'canvas', bounds: union(placed.map(node => node.bounds)),
+      children: placed.map(flatten)}];
+  }
+  // A MultiPage is the screen; a box drawn over it keeps its own place, never a row beside it.
+  const surfaces = roots.filter(isSurface).map(component => boundsOf(component));
   for (const component of roots) {
     const item = {component, bounds: boundsOf(component)};
-    if (isPopup(component)) popups.push(leafOf(item, true));
+    if (isPopup(component)) floating.push(leafOf(item, true));
+    else if (isSurface(component)) flow.push(item);
+    else if (surfaces.some(surface => area(surface) > area(item.bounds)
+     && overlapRatio(surface, item.bounds) > 0))
+      floating.push(leafOf(item, true));
     else flow.push(item);
   }
   if (flow.length) overlays.push(arrange(flow, leafOf));
-  if (popups.length) overlays.push(stack(popups));
+  if (floating.length) overlays.push(stack(floating));
   return overlays;
 }
 
@@ -335,15 +426,22 @@ export function sizeRules(nodes: readonly LayoutNode[],
  * its own place, with its own class, so page.css says where it is and a developer can change it.
  */
 export function absoluteRules(nodes: readonly LayoutNode[],
- classes: ReadonlyMap<PageComponentLike, string>): string[] {
+ classes: ReadonlyMap<PageComponentLike, string>, designWidth = 0): string[] {
  const rules: string[] = [];
+ // A designed size is kept, and scaled down with the screen when the page is narrower
+ // than the canvas it was drawn on (100cqw is the page's own width).
+ const sized = (px: number): string => {
+  const n = Math.round(px);
+  if (!(designWidth > 0) || n <= 0) return n + 'px';
+  return 'min(' + n + 'px, calc(' + n + ' * 100cqw / ' + Math.round(designWidth) + '))';
+ };
  const place = (node: LayoutLeaf): void => {
   const name = classes.get(node.component);
   if (!node.absolute || !name) return;
   const b = node.bounds;
-  rules.push('.' + name + ' { position: absolute; left: ' + Math.round(b.x) + 'px; top: '
-   + Math.round(b.y) + 'px; width: ' + Math.round(b.width) + 'px; height: '
-   + Math.round(b.height) + 'px; }');
+  rules.push('.' + name + ' { position: absolute; left: ' + sized(b.x) + '; top: '
+   + sized(b.y) + '; width: ' + sized(b.width) + '; height: '
+   + sized(b.height) + '; }');
  };
  const walk = (node: LayoutNode): void => {
   if (node.kind === 'component') {

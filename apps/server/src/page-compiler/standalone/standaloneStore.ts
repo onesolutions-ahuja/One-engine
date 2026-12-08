@@ -134,6 +134,10 @@ export async function bundleApp(folder:string):Promise<{js:string;css:string}>{
   // The browser installs nothing and the page carries no import map, so React and the router are
   // bundled into app.js: one file that resolves no bare import.
   nodePaths:dependencyModules(),
+  // A production build: React's development build is four times the size and checks every
+  // render. Minified, the app is one small file instead of 2.3 MB of development code.
+  minify:true,legalComments:'none',
+  define:{'process.env.NODE_ENV':'"production"'},
   logLevel:'silent'});
  return {js:await readFile(join(out,'app.js'),'utf8'),css:await readFile(join(out,'app.css'),'utf8')
   .catch(()=>'')};

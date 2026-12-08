@@ -10,8 +10,12 @@ import type { Filter, Row, SourceFilter, Where } from './records';
 /**
  * The record this page shows, when the address names one (/pages/bill?recordId=…): a popup
  * opened for a row, a table's own screen. Both the hash route and the address are read.
+ * A page printed by PRINT(template, record) is drawn in a frame: the record it was given is
+ * the one it prints, never the record of the till's own address.
  */
 export function pageRecordId(): string {
+  const printed = (globalThis as { __appPrintRecordId?: unknown }).__appPrintRecordId;
+  if (typeof printed === 'string' && printed) return printed;
   const from = (text: string): string => {
     const at = text.indexOf('?');
     if (at < 0) return '';

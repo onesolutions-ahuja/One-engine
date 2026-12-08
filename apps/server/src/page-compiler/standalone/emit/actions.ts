@@ -87,7 +87,8 @@ function line(line:string,scope:Scope):string{
 export const DATA_FUNCTIONS=['totalsNow','getRecord','list','create','update','remove','queueCreate','queueUpdate',
  'queueRemove','signIn','lockScreen','whereIAm','pageRecordId','createPdf','printTemplate',
  'pairDisplay','pairGuest','guestLink','sendEmail','sendWhatsApp','sendSms','callout','pageValue',
- 'runOnPage','deviceCommand','runFlow','waitFor','isConnected','verifyPin','tenantValue'];
+ 'runOnPage','deviceCommand','runFlow','waitFor','isConnected','verifyPin','tenantValue',
+ 'openPopup','closeScreen','showInfo','askConfirm'];
 
 /** The data.ts functions a line calls. */
 function dataCalledIn(text:string):string[]{
@@ -119,10 +120,11 @@ export function emitActions(input:ActionsInput):{path:string;content:string}|nul
   if(scope.usesRow)inner.unshift('        const row = event?.record;');
   return {
    key:handler.name.replace(/^handle/,'')||handler.name,
+   // A tap that fails shows its own error in the app's dialog: it never fails silently.
    text:[
     '    /** '+handler.name+': the steps this screen runs; its writes are saved together, or not at all. */',
     '    '+(handler.name.replace(/^handle/,'')||handler.name)+': async (event?: PageEvent) =>',
-    '      actionWrites(async () => {',
+    '      writeAction(async () => {',
     ...inner,
     '      }),'
    ].join('\n')
@@ -145,7 +147,7 @@ export function emitActions(input:ActionsInput):{path:string;content:string}|nul
   "import { useNavigate } from 'react-router-dom';",
   ...(dataCalls.size?['import { '+[...dataCalls].sort().join(', ')+' } from '
    +q(input.dataPath)+';']:[]),
-  'import { '+(screen.length?'actionWrites, ':'')
+  'import { '+('actionFailed, writeAction, ')
    +'actionInput, runAction, useRows'+(scope.usesSession?', useSession':'')
    +', type PageEvent } from '+q(input.dataPath)+';',
   ...(rowTypes.length?['import type { '+[...new Set(rowTypes)].join(', ')+' } from '
@@ -180,7 +182,7 @@ export function emitActions(input:ActionsInput):{path:string;content:string}|nul
     '        '+q(handler.key)+',',
     '        '+q(handler.object)+',',
     '        go,',
-    '      ),'].join('\n');
+    '      ).catch(actionFailed),'].join('\n');
   }),
   ...bodies.map(body=>body.text),
   '  };','}',''

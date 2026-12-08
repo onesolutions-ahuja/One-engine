@@ -281,6 +281,15 @@ function aggregate(name:string,node:Extract<Expression,{kind:'call'}>,scope:Scop
 const AGGREGATE_CALLS:Readonly<Record<string,string>>={COUNTIFS:'count',SUMIFS:'sum',
  AVERAGEIFS:'average',MINIFS:'min',MAXIFS:'max'};
 
+/** A literal text of this expression holds a wildcard (* or ?). */
+const hasWildcard=(node:Expression):boolean=>{
+ if(node.kind==='literal')return typeof node.value==='string'&&/[*?]/.test(node.value);
+ if(node.kind==='unary')return hasWildcard(node.value);
+ if(node.kind==='binary')return hasWildcard(node.left)||hasWildcard(node.right);
+ if(node.kind==='call')return node.args.some(hasWildcard);
+ return false;
+};
+
 export function expression(node:Expression,scope:Scope):string{
  switch(node.kind){
   case 'literal':return node.value===null?'null':q(node.value);
@@ -301,11 +310,19 @@ export function expression(node:Expression,scope:Scope):string{
     scope.helpers.add('text');
     return '(`${text('+left()+')}${text('+right()+')}`)';
    }
-   if(['=','==','<>','!=','<','<=','>','>='].includes(node.operator)){
-    const op=node.operator==='='||node.operator==='=='?'==='
-     :node.operator==='<>'||node.operator==='!='?'!==':node.operator;
-    return '('+left()+' '+op+' '+right()+')';
+   if(['=','==','<>','!='].includes(node.operator)){
+    const not=node.operator==='<>'||node.operator==='!=';
+    // A * or ? in either text is a wildcard ("*cola*" contains, "cola*" starts with, "*cola"
+    // ends with), read case-insensitively as the Page Builder reads it.
+    const wildcard=hasWildcard(node.left)||hasWildcard(node.right);
+    // A server action compares plain values as it always has; the wildcard rule is read where
+    // it is written, so a page.server.ts only carries that helper when a formula uses one.
+    if(!wildcard&&scope.server)return '('+left()+(not?' !== ':' === ')+right()+')';
+    scope.helpers.add('equalValue');
+    return '('+(not?'!':'')+'equalValue('+left()+', '+right()+'))';
    }
+   if(['<','<=','>','>='].includes(node.operator))
+    return '('+left()+' '+node.operator+' '+right()+')';
    if(node.operator==='^')return '('+left()+' ** '+right()+')';
    if(!['+','-','*','/','%'].includes(node.operator))fail('Operator '+node.operator+' has no plain conversion');
    return '('+left()+' '+node.operator+' '+right()+')';
@@ -600,7 +617,6 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     }
   case 'SCREEN':{
    const page=literal(args[0],'SCREEN page');
-   scope.flags.navigates=true;
    // SCREEN(page, popup, recordId): the row the page is opened for travels in the address
    // (/pages/<page>?recordId=…), where the page and its record sets read it. A mode word
    // (popup, current, fullscreen…) and a MultiPage's tab come before it, so only a field of a
@@ -613,17 +629,41 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    const record=shown?shown.record:args.slice(1).find(arg=>arg.kind==='reference'
     ?arg.value.includes('.')&&!MODES.has(arg.value.toLowerCase()):arg.kind!=='literal');
    const tab=shown?.multiPage!==undefined?'tab='+encodeURIComponent(shown.multiPage)+':'+String(shown.tab):'';
-   const path='/pages/'+page+(tab?'?'+tab:'');
-   out.push(record?'go('+q(path+(tab?'&':'?')+'recordId=')+'+encodeURIComponent(String('
-    +value(record)+')));':'go('+q(path)+');');
+   // A SCREEN of a paired display (the customer display, or a tab of DisplayPages) updates
+   // THAT display: it never moves the till to the display's page.
+   const display=/(?:^|_)(?:customer_)?display/i.test(page)
+    ||/display/i.test(String(shown?.multiPage??''));
+   if(display){
+    scope.flags.data=true;
+    const sub=shown?.tab!==undefined?String(shown.tab):'';
+    if(scope.server)out.push('effects.push({display: {page: '+q(page)+', sub: '+q(sub)+'}});');
+    else out.push('await runOnPage('+q(page)+', '+q(sub)+');');
+    return;
+   }
+   const popup=shown?.mode==='popup'||shown?.mode==='fullscreen';
+   const query=[...(tab?[tab]:[]),...(popup?['popup=1']:[])];
+   const base='/pages/'+page+(query.length?'?'+query.join('&'):'');
+   const target=record?'\''+base+(query.length?'&':'?')+"recordId=' + encodeURIComponent(String("
+    +value(record)+'))':q(base);
+   // A popup opens over the page the person is on: the till keeps its state and comes back
+   // when CLOSESCREEN() closes it. It is not a route change.
+   if(popup){
+    out.push(scope.server?'effects.push({popup: {to: '+target+'}});':'openPopup('+target+');');
+    return;
+   }
+   scope.flags.navigates=true;
+   out.push('go('+target+');');
    return;
   }
-  case 'CLOSESCREEN':out.push('go(-1);');return;
+  // CLOSESCREEN(): the popup closes; with no popup open nothing happens (the till stays).
+  case 'CLOSESCREEN':
+   out.push(scope.server?'effects.push({close: true});':'closeScreen();');
+   return;
   case 'INFOSCREEN':{
    const message=value(args[0]);
    // On the server the message is an effect the browser shows, in order with the rest.
    const show=scope.server?'effects.push({dialog: {kind: \'info\', message: text('+message+')}});'
-    :'window.alert(text('+message+'));';
+    :'await showInfo(text('+message+'));';
    if(blankStep(args[1])){out.push(show);scope.helpers.add('text');return;}
    const inner:string[]=[];
    steps(args[1]!,scope,inner);
@@ -639,7 +679,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    // A question needs the person: the server asks it, nothing is saved, then the action runs
    // again from the start with the answer (one transaction either way).
    const question=scope.server?'await ask(\'confirm\', text('+value(args[0])+'))'
-    :'window.confirm(text('+value(args[0])+'))';
+    :'await askConfirm(text('+value(args[0])+'))';
    out.push('if ('+question+') {',...indent(yes.length?yes:['// nothing to do']),
     '} else {',...indent(no.length?no:['// nothing to do']),'}');
    return;

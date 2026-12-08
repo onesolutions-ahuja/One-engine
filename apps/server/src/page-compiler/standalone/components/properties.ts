@@ -327,12 +327,39 @@ export function lookSelector(type: string, instanceClass: string, part: string):
 }
 
 /**
+ * The size a box was designed at, in CSS pixels. The page is drawn on a fixed canvas (1920×1080),
+ * so a size is written as `min(<n>px, calc(<n> * 100cqw / <canvas width>))`: the box keeps its
+ * designed size on a wide screen and shrinks with the page on a narrower one.
+ */
+function sizeDeclarations(size: {width?: unknown; height?: unknown} | undefined,
+ designWidth: number): string[] {
+  const out: string[] = [];
+  const sized = (raw: unknown): string | null => {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    const px = Math.round(n);
+    if (!(designWidth > 0)) return px + 'px';
+    return 'min(' + px + 'px, calc(' + px + ' * 100cqw / ' + Math.round(designWidth) + '))';
+  };
+  const width = sized(size?.width), height = sized(size?.height);
+  if (width) out.push('width: ' + width);
+  if (height) out.push('height: ' + height);
+  if (out.length) out.push('box-sizing: border-box');
+  return out;
+}
+
+/**
  * The CSS of ONE instance's saved looks, as rules for the page's stylesheet.
  * Each part of the component gets its own rule, so a developer can open page.css
  * and change the header colour of this cart without touching any component.
+ * Its designed box (`position`) is kept: the instance's own rule carries its width and height.
  */
-export function componentCss(type: string, instanceClass: string, properties: Record<string, unknown>): string[] {
+export function componentCss(type: string, instanceClass: string, properties: Record<string, unknown>,
+ size?: {width?: unknown; height?: unknown}, designWidth = 0): string[] {
   const rules = new Map<string, string[]>();
+  const own = rules.get('.' + instanceClass) ?? [];
+  own.push(...sizeDeclarations(size, designWidth));
+  rules.set('.' + instanceClass, own);
   for (const [key, raw] of Object.entries(properties ?? {})) {
     const target = propertyTarget(type, key);
     if (!target || target.kind !== 'css') continue;
@@ -344,7 +371,8 @@ export function componentCss(type: string, instanceClass: string, properties: Re
     if (!list.includes(written)) list.push(written);
     rules.set(selector, list);
   }
-  return [...rules].map(([selector, list]) => selector + ' { ' + list.join('; ') + '; }');
+  return [...rules].filter(([, list]) => list.length)
+    .map(([selector, list]) => selector + ' { ' + list.join('; ') + '; }');
 }
 
 /** The saved looks that are formulas: their value can only be known at run time. */

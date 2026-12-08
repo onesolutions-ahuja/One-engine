@@ -6,6 +6,8 @@ export const ACTIONS=`/**
 import { appName, clientId, lockScreen, pageSessionId, randomId, request, savedTill, send } from './auth';
 import { applyChanges } from './records';
 import type { Change, Row, Where } from './records';
+import { askConfirm, showInfo } from './dialog';
+import { closeScreen, openPopup } from './popup';
 
 /* ---------- a page's actions ---------- */
 
@@ -39,7 +41,33 @@ export type Effect = { go: string | number }
   | { print: { template: string; value: unknown } }
   | { set: { component: string; property: string; value: unknown } }
   | { dialog: { kind: 'info'; message: string } }
-  | { lockscreen: true };
+  | { lockscreen: true }
+  /** A SCREEN of a paired screen: the other display shows the page, the till stays where it is. */
+    | {display: { page: string; sub: string }}
+  /** CLOSESCREEN() run by a server action: the browser closes the popup, never the till. */
+  | {close: true}
+  /** SCREEN(page, popup, …) run by a server action: the browser opens the page over this one. */
+  | {popup: {to: string}};
+
+/**
+ * A SCREEN that names a paired display opens on that display, never on the till. The page's own
+ * name (customer_display) or the MultiPage it opens (DisplayPages) says it is one.
+ */
+function displayTarget(target: string): { page: string; sub: string } | null {
+  const at = target.indexOf('?');
+  const path = at < 0 ? target : target.slice(0, at);
+  if (!path.startsWith('/pages/')) return null;
+  const page = decodeURIComponent(path.slice(7));
+  const query = new URLSearchParams(at < 0 ? '' : target.slice(at + 1));
+  const tab = query.get('tab') ?? '';
+  const multiPage = tab.split(':')[0] ?? '';
+  if (!/(?:^|_)(?:customer_)?display/i.test(page) && !/display/i.test(multiPage)) return null;
+  return { page, sub: tab.includes(':') ? tab.slice(tab.indexOf(':') + 1) : '' };
+}
+
+/** PAGEVALUE / RUNONPAGE for the screens paired to this till (/screens/run). */
+const runOnPairedScreen = (page: string, sub: string) =>
+  step('/screens/run', { deviceKey: savedTill(), page, sub });
 
 /** What a data action reads from the page it was tapped on. */
 export type ActionContext = {
@@ -99,16 +127,25 @@ export async function runAction(ctx: ActionContext, pageApi: string, action: str
       needs?: { kind: string; message?: string } } | undefined;
     if (!answer || answer.ok === false) {
       const needs = answer?.needs;
-      if (needs?.kind === 'confirm') { answers.confirm = window.confirm(needs.message ?? 'Continue?'); continue; }
+      if (needs?.kind === 'confirm') { answers.confirm = await askConfirm(needs.message ?? 'Continue?'); continue; }
       if (needs?.kind === 'location') { device.LOCATION = await whereIAm(); continue; }
       throw new Error(answer?.error || 'The action failed');
     }
     applyChanges(answer.changes ?? []);
     for (const effect of answer.effects ?? []) {
-      if ('go' in effect) { if (effect.go === -1) go(-1); else go(effect.go); }
+      if ('display' in effect) await runOnPairedScreen(effect.display.page, effect.display.sub);
+      else if ('popup' in effect) openPopup(effect.popup.to);
+      else if ('close' in effect) closeScreen();
+      else if ('go' in effect) {
+        // A SCREEN of a paired display updates that display; the till is left where it is.
+        const display = typeof effect.go === 'string' ? displayTarget(effect.go) : null;
+        if (display) await runOnPairedScreen(display.page, display.sub);
+        else if (effect.go === -1) go(-1);
+        else go(effect.go);
+      }
       else if ('print' in effect) await printTemplate(effect.print.template, effect.print.value);
       else if ('set' in effect) ctx.page.set(effect.set.component, effect.set.property, effect.set.value);
-      else if ('dialog' in effect) window.alert(effect.dialog.message);
+      else if ('dialog' in effect) await showInfo(effect.dialog.message);
       else if ('lockscreen' in effect) lockScreen();
     }
     return;

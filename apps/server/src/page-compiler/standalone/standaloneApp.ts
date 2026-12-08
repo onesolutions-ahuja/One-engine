@@ -26,7 +26,7 @@ import {pageServerFiles,type PlacedServerEntry} from './serverActions.js';
 import {componentNames,namedComponents} from './naming.js';
 import {modelTypes} from './models.js';
 import type {AppObject,StandaloneWiring} from './contract.js';
-import {componentTemplates,definitionOfComponent,effectiveType,renderComponent,layoutTree,absoluteRules,sizeRules,themeCss,componentClassName,pageLookCss}
+import {componentTemplates,definitionOfComponent,effectiveType,renderComponent,layoutTree,absoluteRules,themeCss,componentClassName,pageLookCss}
  from './components/index.js';
 import {pageLogicSource,sharedServerSource} from './pageLogic.js';
 import {emitHooks,numbers} from './emit/hooks.js';
@@ -62,13 +62,6 @@ const labelOf=(page:StandalonePageInput['page']|undefined):string=>{
  const label=page?.label;
  return typeof label==='string'&&label.trim()?label.trim():'';
 };
-/** A saved canvas size of a page (1920 x 1080), as a number of pixels. */
-const canvasOf=(page:unknown,key:'canvasWidth'|'canvasHeight'):number|undefined=>{
- const value=(page as Record<string,unknown>|undefined)?.[key];
- const number=typeof value==='string'?Number(value.replace(/px$/,'')):typeof value==='number'?value:NaN;
- return Number.isFinite(number)&&number>0?number:undefined;
-};
-
 /** "Mobile" -> "mobile": the folder of one layout of a page. */
 const slugOf=(variant:string):string=>
  String(variant??'').toLowerCase().replace(/[^a-z0-9_-]+/g,'_')||'screen';
@@ -110,13 +103,23 @@ const wiring:StandaloneWiring={componentTemplates,renderComponent,layoutTree,the
 
 
 /** page.css of a page A laid out: the frame only, the components bring their own look. */
-const layoutCss=(pageClass:string):string=>['/* The frame of this screen: a column of rows, a row of columns. */',
- '/* Only what sits on top of the page (an overlay) is absolutely placed. */',
- '.'+'page-'+pageClass+' { display: flex; flex-direction: column; gap: 8px; padding: 12px; }',
- '.layout-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }',
+const layoutCss=(pageClass:string,designWidth=0,designHeight=0):string=>['/* The frame of this screen: a column of rows, a row of columns. */',
+ '/* The page is the designed canvas: its children keep their designed size and place. */',
+ '.'+'page-'+pageClass+' { display: flex; flex-direction: column; gap: 0; padding: 0;',
+ '  position: relative; container-type: inline-size; overflow: hidden;',
+ ...(designWidth>0&&designHeight>0?['  width: 100%; height: calc('+Math.round(designHeight)
+  +' * 100cqw / '+Math.round(designWidth)+');']:[]),
+ '}',
+ '/* A designed row never wraps: the right side stays beside the left. */',
+ '.layout-row { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 8px; }',
  '.layout-column { display: flex; flex-direction: column; gap: 8px; }',
+ '/* A designed size is kept: a box never shrinks to fit its row. */',
+ '.layout-row > *, .layout-column > * { flex: 0 0 auto; }',
  '.layout-overlay { position: absolute; inset: 0; pointer-events: none; }',
- '.layout-overlay > * { pointer-events: auto; }',''].join('\n');
+ '.layout-overlay > * { pointer-events: auto; }',
+ '/* A read or an action that failed: one line above the page, never a blank screen. */',
+ '.page-data-error { position: relative; z-index: 2; margin: 4px 8px; padding: 6px 10px;',
+ '  border-radius: 6px; background: #FEF3F2; color: #B42318; font-size: 13px; }',''].join('\n');
 
 export function generateStandaloneApp(input:{appApi:string;title?:string;pages:StandalonePageInput[];
  /** The Objects' fields, so a number stays a number in the plain code. */
@@ -159,6 +162,9 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const rootPath=rootFrom(dir);
   const dataPath=rootPath+'data';
   const folder=folderOf(apiName);
+  // The size the page was designed at: a size in pixels is kept, scaled by the screen width.
+  const designWidth=Math.max(0,Math.round(Number((page.page as {canvasWidth?:unknown})?.canvasWidth)||0));
+  const designHeight=Math.max(0,Math.round(Number((page.page as {canvasHeight?:unknown})?.canvasHeight)||0));
    const raw=(Array.isArray(page.page?.components)?page.page.components:[])
    .filter((component):component is PageComponentLike=>Boolean(component)&&typeof component==='object');
   const components=namedComponents(raw);
@@ -200,10 +206,13 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   })();
   const compiledSources:ReadSourceLike[]=[];
   const sourceOfComponent=new Map<string,{id:string;browser:string}>();
+  /** The components a source is drawn for: its rows are read by the tab it opens with. */
+  const sourceComponents=new Map<string,string[]>();
   for(const source of compiled?.dataSources??[]){
    const split=splitSourceFilter({object:source.objectApiName,filters:source.filters,
     filterLogic:source.filterLogic,filterFormula:source.filterFormula,stored:stored(source.objectApiName)});
    compiledSources.push({id:source.id,object:source.objectApiName,...(split.server.length?{filters:split.server}:{})});
+   sourceComponents.set(source.id,[...source.components]);
    for(const component of source.components)sourceOfComponent.set(component,{id:source.id,browser:split.browser});
   }
   // The hooks are written beside the area their component is drawn in; they are first written
@@ -283,7 +292,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   const wiredPage=renderWiredPage({pageApi:folder,pageName:loc.pascal,componentName:loc.component,
    cssFile:loc.kebab+'.css',components,classes:classOf,wiring,bindings:logic.bindings,
    hooks:hooks.calls,helpers:[...(logic.helpers??[]),...placement.helpers],reads:pageReads,usesSession:pageUsesSession,
-   dataPath,data:{hook:'usePageData',path:'./'+loc.kebab+'.data'},
+   dataPath,data:{hook:'usePageData',path:'./'+loc.kebab+'.data'},designWidth,
    ...(stateBase?{state:{hook:stateBase,path:'./'+stateBase,type:stateType}}:{})});
   const out:Array<{path:string;content:string}>=[];
   const at=(areaDir:string,file:string)=>dir+(areaDir?'/'+areaDir:'')+'/'+file;
@@ -336,24 +345,26 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
     if(!covered.has(match[1]!))read.add(match[1]!);
   const linkSources:ReadSourceLike[]=hooks.links.map(link=>({id:'link.'+link.object+'.'+link.field,
    object:link.target,linked:{object:link.object,field:link.field}}));
+  // A source drawn only by one tab is that tab's read: it is made when the tab opens, not when
+  // the page does (60 reads became the open tab's few). A source used across areas stays opening.
+  const tabOfSource=(id:string):string|undefined=>{
+   const dirs=[...new Set((sourceComponents.get(id)??[]).map(component=>wiredPage.dirOf.get(component)??''))];
+   return dirs.length===1&&dirs[0]?dirs[0]:undefined;
+  };
   const sources=mergeSources(compiledSources,setSources,
-   [...read].sort().map(object=>({id:'all.'+object,object})),linkSources);
+   [...read].sort().map(object=>({id:'all.'+object,object})),linkSources)
+   .map(source=>{const tab=tabOfSource(source.id);return tab?{...source,tab}:source;});
   out.push({path:at('',loc.kebab+'.data.ts'),content:emitPageData({page:apiName,dataPath,sources,
    popup:loc.kind==='popup',totals:logic.totals??[]})});
-  const looks=wiring.pageLookCss(components,classes);
-  const tree=layoutTree(components);
-  // What floats on the page (a popup, a dock) keeps its own place, in its own class.
-  const placed=absoluteRules(tree,classes);
-  // Every box keeps the size it was designed with, scaled with the screen (its share of the
-  // page's canvas, and the design's own width:height ratio).
-  const sized=sizeRules(tree,classes,{width:canvasOf(page.page,'canvasWidth'),
-   height:canvasOf(page.page,'canvasHeight')});
+  const looks=wiring.pageLookCss(components,classes,designWidth);
+  // Every box of a designed page keeps its own place, in its own class.
+  const placed=absoluteRules(layoutTree(components,designWidth),classes,designWidth);
   // ONE stylesheet for the page: each selector once, theme values as theme variables, a colour
   // used twice or more as a variable of the page.
   out.push({path:at('',loc.kebab+'.css'),content:pageStylesheet({page:loc.kebab,theme:themeLookup,
-   css:[layoutCss(folder),placed.join('\n'),sized.join('\n'),looks].filter(text=>text.trim()).join('\n'),
-   comment:['/* The frame of this screen: a column of rows, a row of columns; what floats on it, placed;',
-    '   every box at the size it was designed with. */']})});
+   css:[layoutCss(folder,designWidth,designHeight),placed.join('\n'),looks]
+    .filter(text=>text.trim()).join('\n'),
+   comment:['/* The frame of this screen: a column of rows, a row of columns; what floats on it, placed. */']})});
   // Each server action belongs to the area (a tab's folder) its component is drawn in.
   const serverEntries:PlacedServerEntry[]=(logic.serverActions??[]).map(entry=>{
    const handler=handlers.find(item=>item.key===entry.key);

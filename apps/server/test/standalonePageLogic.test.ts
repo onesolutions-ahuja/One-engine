@@ -156,8 +156,9 @@ test('the wrappers are JavaScript itself, and give the builder value', async()=>
 
 test('an operator is plain JavaScript, not a helper', async()=>{
  const cases:Array<{source:string;code:RegExp;value:unknown}>=[
-  {source:'=@ThisPage.Qty.Value = ""',code:/=== ""/,value:true},
-  {source:'=1 <> 2',code:/!==/,value:true},
+  // = and <> compare the way Une does (case-insensitive, "5" = 5, * wildcards): equalValue.
+  {source:'=@ThisPage.Qty.Value = ""',code:/equalValue\(/,value:true},
+  {source:'=1 <> 2',code:/!equalValue\(|!\(?equalValue\(/,value:true},
   {source:'=1 < 2',code:/1 < 2/,value:true},
   {source:'=1 + 2 * 3',code:/1 \+ \(2 \* 3\)/,value:7},
   {source:'="a" & "b"',code:/`\$\{/,value:'ab'},
@@ -271,7 +272,7 @@ test('one typed state per component value, one handler per event, short formulas
  assert.doesNotMatch(logic.logic,/compare\(/);
  const pay=logic.bindings.get('pay')!;
  // The wire renames these to the page's typed state (checked in standaloneWiring).
- assert.equal(pay.props.visibleFormula,'(ctx.page.values["QtyBox.Value"] === "")');
+ assert.equal(pay.props.visibleFormula,'(equalValue(ctx.page.values["QtyBox.Value"], ""))');
  // Its tap is one handler of the page; the converter wires it to the button's onClick.
  assert.ok(logic.handlers?.some(handler=>handler.name==='handlePayButtonClick'&&handler.event==='click'&&handler.componentId==='pay'));
  // A field shows its own typed value.

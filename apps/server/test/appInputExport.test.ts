@@ -188,3 +188,18 @@ test('the zip route still answers the converted app',async()=>{
  // A zip local file header: the route still returns a real archive, not JSON.
  assert.equal(Buffer.from(body.base64,'base64').readUInt32LE(0),0x04034b50);
 });
+
+test('a component Go cannot convert yet becomes a grey box that still builds',async()=>{
+ // The Go converter is not in every branch: run it when it is there.
+ const modulePath='../src/go/index.js';
+ const go=await import(modulePath).catch(()=>null) as null|{runGo:(raw:unknown,o:{appApi:string})=>
+  {files:Array<{path:string;content:string}>}};
+ if(!go)return;
+ const {transformSync}=await import('esbuild');
+ const page={...design('login','Desktop'),components:[{id:'pad',type:'Custom:smart_numpad',label:'Pad',
+  visible:true,position:{x:0,y:0,width:200,height:200},properties:{navigatorName:'Pad'}}]};
+ const run=go.runGo({app:expectedApp,'login.Desktop':page},{appApi:'SMARTTILL'});
+ const tsx=run.files.filter(file=>file.path.endsWith('.tsx'));
+ assert.ok(tsx.some(file=>file.content.includes('Not supported: smart_numpad')));
+ for(const file of tsx)assert.doesNotThrow(()=>transformSync(file.content,{loader:'tsx'}),file.path);
+});

@@ -137,6 +137,7 @@ import {NativeTenantRecordReader} from './native-tenant-records.js';
 import {rotateFirstLoginPassword} from './first-login-rotation.js';
 import {registerAppVersionRoutes} from './app-version-service.js';
 import {registerAppCodeExport} from './app-code-export.js';
+import {registerPublishGoRoute} from './publish-go-route.js';
 import {reconcileBootstrapPassword} from './bootstrap-password-sync.js';
 import {mediaWidthStep,resizeMediaImage} from './media-resize.js';
 
@@ -2269,6 +2270,7 @@ export function createSystemServer(db:SqlPersistence) {
   // App Studio code download: the app's code rows (+ the Print Templates it uses), and a .zip
   // of the plain React app the converter builds from them. Same permission as publishing.
   registerAppCodeExport(app,db,rbac);
+  registerPublishGoRoute(app,db,rbac);
   // Page runtime errors: browser reports in, Setup list out.
   registerPageErrorRoutes(app,db,rbac);
   // The layout a page opens in (Page settings > Default layout). Stored as the page's creation layout.

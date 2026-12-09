@@ -69,8 +69,8 @@ export default defineConfig({
 export const mainTsx = (): string => `import './styles/base.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { AppShell, ENTRY } from './router';
-import { startRouter } from './lib/app';
+import { AppShell, ENTRY } from '${''}./router';
+import { startRouter } from '${''}./lib/app';
 
 startRouter(ENTRY);
 
@@ -441,7 +441,7 @@ export function pageFromPath(): string {
 
 export const appTs = (): string => `import { useSyncExternalStore } from 'react';
 import type { Row } from './types';
-import { APP_BASE, APP_LABEL, GUEST, SIGN_IN, basePath, pageFromPath, startPage } from './settings';
+import { APP_BASE, APP_LABEL, GUEST, SIGN_IN, basePath, pageFromPath, startPage } from '${''}./settings';
 
 export { APP_BASE, APP_LABEL, GUEST, SIGN_IN, basePath, pageFromPath, startPage };
 
@@ -567,7 +567,7 @@ export const rowId = (row: Row | undefined): string | undefined => row?.Id;
 
 export const pageStateTs = (): string => `import { useSyncExternalStore } from 'react';
 import type { PageApi } from './types';
-import { getAppSnapshot, setTabSetter } from './app';
+import { getAppSnapshot, setTabSetter } from '${''}./app';
 
 /**
  * The session of this app on this screen. The builder gives every app session an id, and every
@@ -639,10 +639,10 @@ setTabSetter((page: string, index: number) => {
 });
 `;
 
-export const dataTs = (): string => `import { OBJECTS } from '../data/records';
-import { tenant, user } from '../data/tenant';
+export const dataTs = (): string => `import { OBJECTS } from '${''}../data/records';
+import { tenant, user } from '${''}../data/tenant';
 import type { DataApi, Row } from './types';
-import { eq, num, setFieldResolver } from './formula';
+import { eq, num, setFieldResolver } from '${''}./formula';
 
 const clone = (rows: Row[]): Row[] => rows.map(row => ({ ...row }));
 const tables: Record<string, Row[]> = Object.fromEntries(

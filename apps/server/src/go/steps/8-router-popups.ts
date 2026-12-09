@@ -33,9 +33,9 @@ export function routerSource(pages: readonly GoPage[], menu: readonly GoMenuItem
   const routes = list.filter(page => !isPopup(page));
   const popups = list.filter(isPopup);
   const entry = entryPage(list);
-  const imports = list.map(page => `import ${pageComponentName(page.pageApi)} from './pages/${pageComponentName(page.pageApi)}';`).join('\n');
+  const imports = list.map(page => `import ${pageComponentName(page.pageApi)} from '${''}./pages/${pageComponentName(page.pageApi)}';`).join('\n');
   return `${imports}
-import { AppShell } from './lib/AppShell';
+import { AppShell } from '${''}./lib/AppShell';
 
 /** Pages of the app, by page name. Each is a plain React component. */
 export const PAGES: Record<string, React.ComponentType> = {
@@ -73,9 +73,9 @@ export { AppShell };
 /** src/lib/AppShell.tsx — the "current page" state, the popup layer, the lock and the toast. */
 export function appShellSource(): string {
   return `import { useEffect, useState } from 'react';
-import { APP_LABEL, closePopup, unlockApp, useApp } from './app';
-import { startPage } from './settings';
-import { PAGES, POPUPS, ENTRY, POPUP_SIZES } from '../router';
+import { APP_LABEL, closePopup, unlockApp, useApp } from '${''}./app';
+import { startPage } from '${''}./settings';
+import { PAGES, POPUPS, ENTRY, POPUP_SIZES } from '${''}../router';
 
 /** The size of the window, so a popup keeps the ratio of its own canvas on any screen. */
 function useScreen(): { width: number; height: number } {

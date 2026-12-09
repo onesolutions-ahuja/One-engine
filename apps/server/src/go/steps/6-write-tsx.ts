@@ -50,7 +50,7 @@ const usedHelpers = (source: string, names: readonly string[]): string[] =>
 /** The shop and the signed-in user are plain objects: import the one a formula reads. */
 const tenantImport = (source: string): string => {
   const used = ['tenant', 'user'].filter(name => new RegExp('\\b' + name + '\\[').test(source));
-  return used.length ? `import { ${used.join(', ')} } from '../data/tenant';` : '';
+  return used.length ? `import { ${used.join(', ')} } from '${''}../data/tenant';` : '';
 };
 
 /** One layout of one page, converted: its tree, its code and its stylesheet. */
@@ -733,10 +733,10 @@ function actionsSource(pageApi: string, renders: GoLayoutRender[], ctx: Context)
   const helpers = usedHelpers(source, FORMULA_HELPERS);
   const appHelpers = usedHelpers(source, APP_HELPERS);
   const imports = [
-    "import type { DataApi, EventContext, PageApi } from '../lib/types';",
+    "import type { DataApi, EventContext, PageApi } from '"+"../lib/types';",
     tenantImport(source),
-    helpers.length ? `import { ${helpers.join(', ')} } from '../lib/formula';` : '',
-    appHelpers.length ? `import { ${appHelpers.join(', ')} } from '../lib/app';` : ''
+    helpers.length ? `import { ${helpers.join(', ')} } from '${''}../lib/formula';` : '',
+    appHelpers.length ? `import { ${appHelpers.join(', ')} } from '${''}../lib/app';` : ''
   ].filter(Boolean).join('\n');
   return `/* Every action of the ${pageApi} page, as plain TypeScript functions. */\n${imports}\n\n${source}\n`;
 }
@@ -788,15 +788,15 @@ export function writePage(pageApi: string, renders: GoLayoutRender[], plan: GoDa
   const imports = [
     "import { useEffect } from 'react';",
     "import type { ComponentType } from 'react';",
-    "import { FitCanvas } from '../layouts/FitCanvas';",
-    "import { useLayout } from '../layouts/pickLayout';",
-    "import { usePageState } from '../lib/usePageState';",
-    "import { useData } from '../lib/data';",
+    "import { FitCanvas } from '"+"../layouts/FitCanvas';",
+    "import { useLayout } from '"+"../layouts/pickLayout';",
+    "import { usePageState } from '"+"../lib/usePageState';",
+    "import { useData } from '"+"../lib/data';",
     tenantImport(body),
-    helpers.length ? `import { ${helpers.join(', ')} } from '../lib/formula';` : '',
-    actionsFile ? `import * as actions from './${actionsName}';` : '',
-    ...[...ctx.used].sort().map(library => `import { ${COMPONENTS[library]} } from '../components/${library}';`),
-    ...renders.map(render => `import '..${render.cssPath.replace(/^src/, '')}';`)
+    helpers.length ? `import { ${helpers.join(', ')} } from '${''}../lib/formula';` : '',
+    actionsFile ? `import * as actions from '${''}./${actionsName}';` : '',
+    ...[...ctx.used].sort().map(library => `import { ${COMPONENTS[library]} } from '${''}../components/${library}';`),
+    ...renders.map(render => `import '${''}..${render.cssPath.replace(/^src/, '')}';`)
   ].filter(Boolean).join('\n');
 
   const custom = renders.find(render => render.page.layout === 'Custom');

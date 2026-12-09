@@ -72,7 +72,8 @@ test('Page Builder loads current frame geometry from position, not stale instanc
 });
 
 test('selected-part styles are actually consumed by the correct component renderers',()=>{
- const card=read('../src/component-libraries/smart/shared/SmartRuntime.jsx');
+ const card=read('../src/component-libraries/smart/shared/SmartRuntime.jsx')
+  +read('../src/component-libraries/smart/shared/SmartResolvedProperties.mjs');
  const cart=read('../src/component-libraries/smart_cart/SmartCart.jsx');
  const table=read('../src/component-libraries/smart_table/SmartTable.jsx');
  const chart=read('../src/component-libraries/smart_chart/SmartChart.jsx');

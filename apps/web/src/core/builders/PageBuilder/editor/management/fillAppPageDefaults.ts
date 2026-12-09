@@ -1,10 +1,10 @@
-import {fillPageComponentDefaults} from '../fillComponentDefaults';
+import {resolvePageComponentProperties} from '../resolveSavedProperties';
 import type {LightningPageMetadata} from '../../../../metadata/Definitions/metadata';
 import type {PageLayoutSummary,PageLayoutVariantName} from '../../pageLayoutSummary';
 import type {SharedRibbonCatalog} from '../../builderPropertyInventory';
 
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
-type Library=Parameters<typeof fillPageComponentDefaults>[1];
+type Library=Parameters<typeof resolvePageComponentProperties>[2];
 
 /** The layouts of a page that have their own saved design: Desktop, the layout the page opens in,
  * and every other layout saved on its own. Layouts that follow Desktop are left alone (they show
@@ -16,9 +16,10 @@ export function ownPageLayouts(summary?:PageLayoutSummary|null):PageLayoutVarian
   return [...own];
 }
 
-/** Publish: every property of every component on every page and layout of the app is stored with
- * its value (defaults included), so the downloaded input file is complete. Values already set are
- * never changed. Only layouts that gain a value are saved. `skip` holds "apiName/variant" keys that
+/** Save and Publish: every property of every component on every page and layout of the app is stored
+ * with its final value (see resolveSavedProperties), so the downloaded input file is complete.
+ * Values typed in the builder are never changed; worked-out values are worked out again.
+ * Only layouts whose values change are saved. `skip` holds "apiName/variant" keys that
  * are saved another way (the open layout, edits not yet saved). */
 export async function fillAppPageDefaults(request:Request,names:readonly string[],
   summaries:ReadonlyMap<string,PageLayoutSummary>,libraryComponents:Library,
@@ -38,7 +39,7 @@ export async function fillAppPageDefaults(request:Request,names:readonly string[
       for(const job of jobs){
         try{
           const {page}=await request<{page:LightningPageMetadata}>(path(job.name,job.variant,'editor'));
-          const components=fillPageComponentDefaults(page.components,libraryComponents,ribbonCatalog);
+          const components=resolvePageComponentProperties(page.components,job.variant,libraryComponents,ribbonCatalog);
           if(components.every((item,index)=>item===page.components[index]))continue;
           await request(path(job.name,job.variant,'draft'),
             {method:'PUT',body:JSON.stringify({...page,layoutVariant:job.variant,components})});

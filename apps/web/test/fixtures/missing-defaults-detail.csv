@@ -1,0 +1,1017 @@
+component,property,value_key,kind,code_fallback,status,where
+smart_button,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_button,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_button,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_button,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_button,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_button,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_button,shapeFill,iconFillColor,color,"""string""",code default,smart_icon/SmartComponent.jsx:20
+smart_button,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_calendar,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_calendar,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_calendar,calendarEndSource,calendarEndSource,expression,"""""",code default,smart_calendar/SmartScheduleCalendar.jsx:65
+smart_calendar,calendarStartSource,calendarStartSource,expression,,"read, no JS fallback; absent = CSS default or off",smart_calendar/SmartScheduleCalendar.jsx:62
+smart_calendar,calendarStatusSource,calendarStatusSource,expression,"""string""",code default,smart_calendar/SmartScheduleCalendar.jsx:125
+smart_calendar,calendarTimeZone,calendarTimeZone,expression,companyZone(,code default,smart_calendar/SmartScheduleCalendar.jsx:91
+smart_calendar,calendarTitleSource,calendarTitleSource,expression,"""string""",code default,smart_calendar/SmartScheduleCalendar.jsx:122
+smart_calendar,defaultValueColor,defaultValueColor,color,undefined:p.defaultValueColor||p.labelCo,code default,smart/shared/SmartRuntime.jsx:313
+smart_calendar,headerBodyColor,headerBodyColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:311
+smart_calendar,headerBorderColor,headerBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:94
+smart_calendar,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_calendar,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_calendar,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_calendar,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_calendar,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_calendar,selectedDate,selectedDate,expression,p.defaultValue,code default,smart_calendar/SmartScheduleCalendar.jsx:79
+smart_calendar,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_calendar,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_card_grid,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_card_grid,badgeAlignment,badgeAlignment,choice,"""image-top-right""",code default,smart/shared/SmartRuntime.jsx:494
+smart_card_grid,badgeBodyColor,badgeBodyColor,color,SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:496
+smart_card_grid,badgeBorderColor,badgeBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:498
+smart_card_grid,badgeHeight,badgeHeight,number,0,code default,smart/shared/SmartRuntime.jsx:504
+smart_card_grid,badgeRadius,badgeRadius,number,0,code default,smart/shared/SmartRuntime.jsx:500
+smart_card_grid,badgeText,badgeText,expression,"""""",code default,smart/shared/SmartRuntime.jsx:231
+smart_card_grid,badgeTextAlignment,badgeTextAlignment,align,undefined,code default,smart/shared/SmartRuntime.jsx:506
+smart_card_grid,badgeTextColor,badgeTextColor,color,undefined,code default,smart_ticket_board/SmartComponent.jsx:139
+smart_card_grid,badgeWidth,badgeWidth,number,0,code default,smart/shared/SmartRuntime.jsx:502
+smart_card_grid,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_card_grid,cardBodyHeight,cardBodyHeight,number,96,code default,smart/shared/SmartRuntime.jsx:1402
+smart_card_grid,cardBodyWidth,cardBodyWidth,number,180,code default,smart/shared/SmartRuntime.jsx:1404
+smart_card_grid,cardButtonAlignment,cardButtonAlignment,align,"""left""",code default,smart/shared/SmartRuntime.jsx:480
+smart_card_grid,cardButtonBold,cardButtonBold,boolean,"""boolean""",code default,smart/shared/SmartRuntime.jsx:474
+smart_card_grid,cardButtonBorderColor,cardButtonBorderColor,color,p.cardButtonFill||p.accentColor||SMART_B,code default,smart/shared/SmartRuntime.jsx:462
+smart_card_grid,cardButtonFill,cardButtonFill,color,p.accentColor||SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:461
+smart_card_grid,cardButtonHeight,cardButtonHeight,number,0,code default,smart/shared/SmartRuntime.jsx:473
+smart_card_grid,cardButtonRadius,cardButtonRadius,number,8,code default,smart/shared/SmartRuntime.jsx:465
+smart_card_grid,cardButtonShadow,cardButtonShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:469
+smart_card_grid,cardButtonText,cardButtonText,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:1461
+smart_card_grid,cardButtonTextColor,cardButtonTextColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:467
+smart_card_grid,cardButtonWidth,cardButtonWidth,number,0,code default,smart/shared/SmartRuntime.jsx:471
+smart_card_grid,cardButtonWrapText,cardButtonWrapText,boolean,false,code default,smart/shared/SmartRuntime.jsx:475
+smart_card_grid,cardPadding,cardPadding,number,10,code default,smart/shared/SmartRuntime.jsx:260
+smart_card_grid,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_card_grid,customButton1Alignment,customButton1Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton1Bold,customButton1Bold,boolean,true,code default,smart_keyboard/SmartKeyboard.jsx:163
+smart_card_grid,customButton1BorderColor,customButton1BorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:162
+smart_card_grid,customButton1Fill,customButton1Fill,color,"""#abb0ba""",code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_card_grid,customButton1Height,customButton1Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton1Label,customButton1Label,expression,"""Custom Button 1""",code default,smart_cart/SmartCart.jsx:97
+smart_card_grid,customButton1Radius,customButton1Radius,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:164
+smart_card_grid,customButton1Shape,customButton1Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton1TextColor,customButton1TextColor,color,letterStyle.color,code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_card_grid,customButton1TextSize,customButton1TextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:163
+smart_card_grid,customButton1Width,customButton1Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton1WrapText,customButton1WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2Alignment,customButton2Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2Bold,customButton2Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2BorderColor,customButton2BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2Fill,customButton2Fill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2Height,customButton2Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2Label,customButton2Label,expression,"""Custom Button 2""",code default,smart_cart/SmartCart.jsx:98
+smart_card_grid,customButton2Radius,customButton2Radius,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2Shape,customButton2Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2TextColor,customButton2TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2TextSize,customButton2TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2Width,customButton2Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,customButton2WrapText,customButton2WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_card_grid,defaultValueColor,defaultValueColor,color,undefined:p.defaultValueColor||p.labelCo,code default,smart/shared/SmartRuntime.jsx:313
+smart_card_grid,focusedCardBorderColor,focusedCardBorderColor,color,p.focusedCardShadow||,code default,smart/shared/SmartRuntime.jsx:1417
+smart_card_grid,focusedCardHeight,focusedCardHeight,number,0,code default,smart/shared/SmartRuntime.jsx:263
+smart_card_grid,focusedCardShadow,focusedCardShadow,shadow,,code default,smart/shared/SmartRuntime.jsx:1417
+smart_card_grid,focusedCardWidth,focusedCardWidth,number,0,code default,smart/shared/SmartRuntime.jsx:262
+smart_card_grid,focusedTextBold,focusedTextBold,boolean,"""boolean""",code default,smart/shared/SmartRuntime.jsx:277
+smart_card_grid,focusedTextColor,focusedTextColor,color,p.focusedTextBold!==undefined||p.focused,code default,smart/shared/SmartRuntime.jsx:1418
+smart_card_grid,focusedTextSize,focusedTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:270
+smart_card_grid,footerAlignment,footerAlignment,align,"""center""",code default,smart/shared/SmartRuntime.jsx:447
+smart_card_grid,footerBackgroundColor,footerBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:435
+smart_card_grid,footerBorderColor,footerBorderColor,color,undefined,code default,smart_cart/SmartCart.jsx:409
+smart_card_grid,footerHeight,footerHeight,number,0,code default,smart/shared/SmartRuntime.jsx:441
+smart_card_grid,footerRadius,footerRadius,number,0,code default,smart/shared/SmartRuntime.jsx:437
+smart_card_grid,footerShadow,footerShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:438
+smart_card_grid,footerTextColor,footerTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:452
+smart_card_grid,footerTextSize,footerTextSize,number,19,code default,smart/shared/SmartRuntime.jsx:455
+smart_card_grid,footerWidth,footerWidth,number,0,code default,smart/shared/SmartRuntime.jsx:445
+smart_card_grid,gridBackgroundColor,gridBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:1455
+smart_card_grid,gridBorderColor,gridBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1438
+smart_card_grid,gridRadius,gridRadius,number,0,code default,smart/shared/SmartRuntime.jsx:1439
+smart_card_grid,gridShadow,gridShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:1440
+smart_card_grid,headerAlignment,headerAlignment,align,p.labelAlignment,code default,smart/shared/SmartRuntime.jsx:303
+smart_card_grid,headerBodyColor,headerBodyColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:311
+smart_card_grid,headerBorderColor,headerBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:94
+smart_card_grid,headerBoxWidth,headerBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:297
+smart_card_grid,headerRadius,headerRadius,number,0,code default,smart/shared/SmartRuntime.jsx:309
+smart_card_grid,headerShadow,headerShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:310
+smart_card_grid,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_card_grid,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_card_grid,headerWrapText,headerWrapText,boolean,p.wrapText,code default,smart/shared/SmartRuntime.jsx:289
+smart_card_grid,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_card_grid,imageBackgroundColor,imageBackgroundColor,color,"p.backgroundColor??""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_card_grid,imageBorderColor,imageBorderColor,color,(single?p.borderColor:undefined,code default,smart/shared/SmartRuntime.jsx:283
+smart_card_grid,imageIconColor,imageIconColor,color,"""#FFFFFF""",code default,smart/shared/SmartRuntime.jsx:395
+smart_card_grid,imageIconSize,imageIconSize,number,48,code default,smart/shared/SmartRuntime.jsx:337
+smart_card_grid,imagePlacement,imagePlacement,choice,"(idCard?""left"":p.imagePlacement",code default,smart/shared/SmartRuntime.jsx:247
+smart_card_grid,imageShape,imageShape,choice,"""string""",code default,smart/shared/SmartRuntime.jsx:325
+smart_card_grid,imageSource,imageSource,expression,p.src??'',code default,smart/shared/SmartRuntime.jsx:164
+smart_card_grid,imageWidth,imageWidth,number,"""""",code default,smart/shared/SmartRuntime.jsx:252
+smart_card_grid,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_card_grid,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_card_grid,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_card_grid,selectedCardColor,selectedCardColor,color,p.focusedCardWidth||p.focusedCardHeight|,code default,smart/shared/SmartRuntime.jsx:1417
+smart_card_grid,selectionMode,selectionMode,choice,"""single""",code default,smart/shared/SmartRuntime.jsx:1420
+smart_card_grid,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_card_grid,supportingAlignment,supportingAlignment,align,p.headerAlignment,code default,smart/shared/SmartRuntime.jsx:1290
+smart_card_grid,supportingBackgroundColor,supportingBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:423
+smart_card_grid,supportingBorderColor,supportingBorderColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:1280
+smart_card_grid,supportingBoxWidth,supportingBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:428
+smart_card_grid,supportingRadius,supportingRadius,number,0,code default,smart/shared/SmartRuntime.jsx:430
+smart_card_grid,supportingShadow,supportingShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:431
+smart_card_grid,supportingTextColor,supportingTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:422
+smart_card_grid,supportingTextSize,supportingTextSize,number,14,code default,smart/shared/SmartRuntime.jsx:427
+smart_card_grid,supportingWrapText,supportingWrapText,boolean,false,code default,smart/shared/SmartRuntime.jsx:432
+smart_card_grid,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_card_grid,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_cart,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_cart,badgeText,badgeText,expression,"""""",code default,smart/shared/SmartRuntime.jsx:231
+smart_cart,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_cart,cartColumn1Alignment,cartColumn1Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn1Bold,cartColumn1Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn1CellFill,cartColumn1CellFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn1CellTextColor,cartColumn1CellTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn1Header,cartColumn1Header,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn1HeaderFill,cartColumn1HeaderFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn1HeaderTextColor,cartColumn1HeaderTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn1TextSize,cartColumn1TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn1Width,cartColumn1Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn2Alignment,cartColumn2Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn2Bold,cartColumn2Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn2CellFill,cartColumn2CellFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn2CellTextColor,cartColumn2CellTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn2Header,cartColumn2Header,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn2HeaderFill,cartColumn2HeaderFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn2HeaderTextColor,cartColumn2HeaderTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn2TextSize,cartColumn2TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn2Width,cartColumn2Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn3Alignment,cartColumn3Alignment,align,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:351
+smart_cart,cartColumn3Bold,cartColumn3Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn3CellFill,cartColumn3CellFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn3CellTextColor,cartColumn3CellTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn3Header,cartColumn3Header,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn3HeaderFill,cartColumn3HeaderFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn3HeaderTextColor,cartColumn3HeaderTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn3TextSize,cartColumn3TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn3Width,cartColumn3Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn4Alignment,cartColumn4Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn4Bold,cartColumn4Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn4CellFill,cartColumn4CellFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn4CellTextColor,cartColumn4CellTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn4Header,cartColumn4Header,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn4HeaderFill,cartColumn4HeaderFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn4HeaderTextColor,cartColumn4HeaderTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn4TextSize,cartColumn4TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn4Width,cartColumn4Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn5Alignment,cartColumn5Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn5Bold,cartColumn5Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn5CellFill,cartColumn5CellFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn5CellTextColor,cartColumn5CellTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn5Header,cartColumn5Header,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn5HeaderFill,cartColumn5HeaderFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn5HeaderTextColor,cartColumn5HeaderTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn5TextSize,cartColumn5TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartColumn5Width,cartColumn5Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,cartSupportingSource,cartSupportingSource,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:191
+smart_cart,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_cart,column2Source,column2Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_chart/SmartComponent.jsx:49
+smart_cart,column3Source,column3Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:52
+smart_cart,column4Source,column4Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:193
+smart_cart,column5Source,column5Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:193
+smart_cart,customButton1Alignment,customButton1Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton1Bold,customButton1Bold,boolean,true,code default,smart_keyboard/SmartKeyboard.jsx:163
+smart_cart,customButton1BorderColor,customButton1BorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:162
+smart_cart,customButton1Fill,customButton1Fill,color,"""#abb0ba""",code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_cart,customButton1Height,customButton1Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton1Label,customButton1Label,expression,"""Custom Button 1""",code default,smart_cart/SmartCart.jsx:97
+smart_cart,customButton1Radius,customButton1Radius,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:164
+smart_cart,customButton1Shape,customButton1Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton1TextColor,customButton1TextColor,color,letterStyle.color,code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_cart,customButton1TextSize,customButton1TextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:163
+smart_cart,customButton1Width,customButton1Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton1WrapText,customButton1WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2Alignment,customButton2Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2Bold,customButton2Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2BorderColor,customButton2BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2Fill,customButton2Fill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2Height,customButton2Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2Label,customButton2Label,expression,"""Custom Button 2""",code default,smart_cart/SmartCart.jsx:98
+smart_cart,customButton2Radius,customButton2Radius,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2Shape,customButton2Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2TextColor,customButton2TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2TextSize,customButton2TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2Width,customButton2Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,customButton2WrapText,customButton2WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,discountLabel,discountLabel,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,discountValue,discountValue,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:159
+smart_cart,footerAlignment,footerAlignment,align,"""center""",code default,smart/shared/SmartRuntime.jsx:447
+smart_cart,footerBackgroundColor,footerBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:435
+smart_cart,footerBorderColor,footerBorderColor,color,undefined,code default,smart_cart/SmartCart.jsx:409
+smart_cart,footerHeight,footerHeight,number,0,code default,smart/shared/SmartRuntime.jsx:441
+smart_cart,footerTextColor,footerTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:452
+smart_cart,footerTextSize,footerTextSize,number,19,code default,smart/shared/SmartRuntime.jsx:455
+smart_cart,footerWidth,footerWidth,number,0,code default,smart/shared/SmartRuntime.jsx:445
+smart_cart,headerAlignment,headerAlignment,align,p.labelAlignment,code default,smart/shared/SmartRuntime.jsx:303
+smart_cart,headerBodyColor,headerBodyColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:311
+smart_cart,headerBorderColor,headerBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:94
+smart_cart,headerBoxWidth,headerBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:297
+smart_cart,headerRadius,headerRadius,number,0,code default,smart/shared/SmartRuntime.jsx:309
+smart_cart,headerShadow,headerShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:310
+smart_cart,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_cart,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_cart,headerWrapText,headerWrapText,boolean,p.wrapText,code default,smart/shared/SmartRuntime.jsx:289
+smart_cart,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_cart,imageBackgroundColor,imageBackgroundColor,color,"p.backgroundColor??""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_cart,imageBorderColor,imageBorderColor,color,(single?p.borderColor:undefined,code default,smart/shared/SmartRuntime.jsx:283
+smart_cart,imageSource,imageSource,expression,p.src??'',code default,smart/shared/SmartRuntime.jsx:164
+smart_cart,imageWidth,imageWidth,number,"""""",code default,smart/shared/SmartRuntime.jsx:252
+smart_cart,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_cart,qtyDecreaseAlignment,qtyDecreaseAlignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyDecreaseBold,qtyDecreaseBold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyDecreaseBorderColor,qtyDecreaseBorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyDecreaseFill,qtyDecreaseFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyDecreaseHeight,qtyDecreaseHeight,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyDecreaseRadius,qtyDecreaseRadius,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyDecreaseShape,qtyDecreaseShape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyDecreaseTextColor,qtyDecreaseTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyDecreaseTextSize,qtyDecreaseTextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyDecreaseWidth,qtyDecreaseWidth,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseAlignment,qtyIncreaseAlignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseBold,qtyIncreaseBold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseBorderColor,qtyIncreaseBorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseFill,qtyIncreaseFill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseHeight,qtyIncreaseHeight,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseRadius,qtyIncreaseRadius,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseShadow,qtyIncreaseShadow,shadow,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseShape,qtyIncreaseShape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseTextColor,qtyIncreaseTextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseTextSize,qtyIncreaseTextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,qtyIncreaseWidth,qtyIncreaseWidth,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,rowAlignment,rowAlignment,align,undefined,code default,smart_table/SmartTable.jsx:93
+smart_cart,rowBackgroundColor,rowBackgroundColor,color,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:304
+smart_cart,rowBold,rowBold,boolean,true,code default,smart_cart/SmartCart.jsx:182
+smart_cart,rowBorderColor,rowBorderColor,color,undefined,code default,smart_ticket_board/SmartComponent.jsx:136
+smart_cart,rowLabelColor,rowLabelColor,color,"""#263b56""",code default,smart_cart/SmartCart.jsx:315
+smart_cart,rowSupportingAlignment,rowSupportingAlignment,align,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:345
+smart_cart,rowSupportingBackgroundColor,rowSupportingBackgroundColor,color,undefined,code default,smart_cart/SmartCart.jsx:337
+smart_cart,rowSupportingBold,rowSupportingBold,boolean,true,code default,smart_cart/SmartCart.jsx:344
+smart_cart,rowSupportingBorderColor,rowSupportingBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:338
+smart_cart,rowSupportingHeight,rowSupportingHeight,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:340
+smart_cart,rowSupportingRadius,rowSupportingRadius,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:339
+smart_cart,rowSupportingShadow,rowSupportingShadow,shadow,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:341
+smart_cart,rowSupportingSource,rowSupportingSource,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:288
+smart_cart,rowSupportingTextColor,rowSupportingTextColor,color,undefined,code default,smart_cart/SmartCart.jsx:342
+smart_cart,rowSupportingTextSize,rowSupportingTextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:343
+smart_cart,rowSupportingWrapText,rowSupportingWrapText,boolean,false,code default,smart_cart/SmartCart.jsx:346
+smart_cart,rowTextSize,rowTextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:181
+smart_cart,rowWidth,rowWidth,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:300
+smart_cart,selectedRowColor,selectedRowColor,color,"""#f2f7ff""",code default,smart_cart/SmartCart.jsx:303
+smart_cart,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_cart,subtotalLabel,subtotalLabel,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,subtotalValue,subtotalValue,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:158
+smart_cart,summary2Alignment,summary2Alignment,align,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:405
+smart_cart,summary2TextColor,summary2TextColor,color,"""#1c3558""",code default,smart_cart/SmartCart.jsx:407
+smart_cart,summaryAlignment,summaryAlignment,align,undefined,code default,smart_table/SmartTable.jsx:191
+smart_cart,summaryBackgroundColor,summaryBackgroundColor,color,"""#f7f9fc""",code default,smart_cart/SmartCart.jsx:386
+smart_cart,summaryBorderColor,summaryBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:387
+smart_cart,summaryShadow,summaryShadow,shadow,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:388
+smart_cart,summaryTextColor,summaryTextColor,color,"""#52657d""",code default,smart_cart/SmartCart.jsx:397
+smart_cart,summaryWidth,summaryWidth,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:389
+smart_cart,supportingAlignment,supportingAlignment,align,p.headerAlignment,code default,smart/shared/SmartRuntime.jsx:1290
+smart_cart,supportingBackgroundColor,supportingBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:423
+smart_cart,supportingBorderColor,supportingBorderColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:1280
+smart_cart,supportingBoxWidth,supportingBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:428
+smart_cart,supportingRadius,supportingRadius,number,0,code default,smart/shared/SmartRuntime.jsx:430
+smart_cart,supportingTextColor,supportingTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:422
+smart_cart,supportingTextSize,supportingTextSize,number,14,code default,smart/shared/SmartRuntime.jsx:427
+smart_cart,tableBackgroundColor,tableBackgroundColor,color,"""#fff""",code default,smart_cart/SmartCart.jsx:252
+smart_cart,tableBorderColor,tableBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:252
+smart_cart,tableHeight,tableHeight,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:257
+smart_cart,tableShadow,tableShadow,shadow,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:253
+smart_cart,tableWidth,tableWidth,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:255
+smart_cart,taxLabel,taxLabel,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,taxValue,taxValue,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:160
+smart_cart,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_cart,totalLabel,totalLabel,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_cart,totalValue,totalValue,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:161
+smart_cart,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_chart,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_chart,chartValuePrefix,chartValuePrefix,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_chart,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_chart,column2Source,column2Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_chart/SmartComponent.jsx:49
+smart_chart,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_chart,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_chart,plotBackgroundColor,plotBackgroundColor,color,undefined,code default,smart_chart/SmartChart.jsx:123
+smart_chart,plotBorderColor,plotBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_chart/SmartChart.jsx:123
+smart_chart,plotRadius,plotRadius,number,,"read, no JS fallback; absent = CSS default or off",smart_chart/SmartChart.jsx:124
+smart_chart,plotShadow,plotShadow,shadow,,"read, no JS fallback; absent = CSS default or off",smart_chart/SmartChart.jsx:125
+smart_chart,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_chart,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_container,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_container,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_container,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_container,imageBackgroundColor,imageBackgroundColor,color,"p.backgroundColor??""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_container,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_container,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_dock,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_dock,dockActiveItem,dockActiveItem,expression,,"read, no JS fallback; absent = CSS default or off",smart_dock/SmartDock.jsx:18
+smart_dock,dockItem10Badge,dockItem10Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem10Visible,dockItem10Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem11Badge,dockItem11Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem11Visible,dockItem11Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem12Badge,dockItem12Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem12Visible,dockItem12Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem1Badge,dockItem1Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem1Visible,dockItem1Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem2Badge,dockItem2Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem2Visible,dockItem2Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem3Badge,dockItem3Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem3Visible,dockItem3Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem4Badge,dockItem4Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem4Visible,dockItem4Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem5Badge,dockItem5Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem5Visible,dockItem5Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem6Badge,dockItem6Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem6Visible,dockItem6Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem7Badge,dockItem7Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem7Visible,dockItem7Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem8Badge,dockItem8Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem8Visible,dockItem8Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem9Badge,dockItem9Badge,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,dockItem9Visible,dockItem9Visible,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_dock,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_dock,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_dock,numpadKeyBorderColor,numpadKeyBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:101
+smart_dock,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_icon,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_icon,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_icon,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_icon,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_icon,shapeFill,iconFillColor,color,"""string""",code default,smart_icon/SmartComponent.jsx:20
+smart_icon,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_id_card,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_id_card,badgeAlignment,badgeAlignment,choice,"""image-top-right""",code default,smart/shared/SmartRuntime.jsx:494
+smart_id_card,badgeBodyColor,badgeBodyColor,color,SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:496
+smart_id_card,badgeBorderColor,badgeBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:498
+smart_id_card,badgeHeight,badgeHeight,number,0,code default,smart/shared/SmartRuntime.jsx:504
+smart_id_card,badgeRadius,badgeRadius,number,0,code default,smart/shared/SmartRuntime.jsx:500
+smart_id_card,badgeText,badgeText,expression,"""""",code default,smart/shared/SmartRuntime.jsx:231
+smart_id_card,badgeTextAlignment,badgeTextAlignment,align,undefined,code default,smart/shared/SmartRuntime.jsx:506
+smart_id_card,badgeTextColor,badgeTextColor,color,undefined,code default,smart_ticket_board/SmartComponent.jsx:139
+smart_id_card,badgeWidth,badgeWidth,number,0,code default,smart/shared/SmartRuntime.jsx:502
+smart_id_card,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_id_card,cardBodyHeight,cardBodyHeight,number,96,code default,smart/shared/SmartRuntime.jsx:1402
+smart_id_card,cardBodyWidth,cardBodyWidth,number,180,code default,smart/shared/SmartRuntime.jsx:1404
+smart_id_card,cardButtonBorderColor,cardButtonBorderColor,color,p.cardButtonFill||p.accentColor||SMART_B,code default,smart/shared/SmartRuntime.jsx:462
+smart_id_card,cardButtonFill,cardButtonFill,color,p.accentColor||SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:461
+smart_id_card,cardButtonText,cardButtonText,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:1461
+smart_id_card,cardButtonTextColor,cardButtonTextColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:467
+smart_id_card,cardPadding,cardPadding,number,10,code default,smart/shared/SmartRuntime.jsx:260
+smart_id_card,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_id_card,defaultValueColor,defaultValueColor,color,undefined:p.defaultValueColor||p.labelCo,code default,smart/shared/SmartRuntime.jsx:313
+smart_id_card,field10Alignment,field10Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field10BackgroundColor,field10BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field10Bold,field10Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field10BorderColor,field10BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field10Label,field10Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field10Source,field10Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field10TextColor,field10TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field10TextSize,field10TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field10WrapText,field10WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field1Alignment,field1Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field1BackgroundColor,field1BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field1Bold,field1Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field1BorderColor,field1BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field1Label,field1Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field1Source,field1Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field1TextColor,field1TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field1TextSize,field1TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field1WrapText,field1WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field2Alignment,field2Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field2BackgroundColor,field2BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field2Bold,field2Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field2BorderColor,field2BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field2Label,field2Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field2Source,field2Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field2TextColor,field2TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field2TextSize,field2TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field2WrapText,field2WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field3Alignment,field3Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field3BackgroundColor,field3BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field3Bold,field3Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field3BorderColor,field3BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field3Label,field3Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field3Source,field3Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field3TextColor,field3TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field3TextSize,field3TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field3WrapText,field3WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field4Alignment,field4Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field4BackgroundColor,field4BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field4Bold,field4Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field4BorderColor,field4BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field4Label,field4Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field4Source,field4Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field4TextColor,field4TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field4TextSize,field4TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field4WrapText,field4WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field5Alignment,field5Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field5BackgroundColor,field5BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field5Bold,field5Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field5BorderColor,field5BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field5Label,field5Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field5Source,field5Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field5TextColor,field5TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field5TextSize,field5TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field5WrapText,field5WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field6Alignment,field6Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field6BackgroundColor,field6BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field6Bold,field6Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field6BorderColor,field6BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field6Label,field6Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field6Source,field6Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field6TextColor,field6TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field6TextSize,field6TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field6WrapText,field6WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field7Alignment,field7Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field7BackgroundColor,field7BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field7Bold,field7Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field7BorderColor,field7BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field7Label,field7Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field7Source,field7Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field7TextColor,field7TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field7TextSize,field7TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field7WrapText,field7WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field8Alignment,field8Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field8BackgroundColor,field8BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field8Bold,field8Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field8BorderColor,field8BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field8Label,field8Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field8Source,field8Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field8TextColor,field8TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field8TextSize,field8TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field8WrapText,field8WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field9Alignment,field9Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field9BackgroundColor,field9BackgroundColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field9Bold,field9Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field9BorderColor,field9BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field9Label,field9Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field9Source,field9Source,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field9TextColor,field9TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field9TextSize,field9TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,field9WrapText,field9WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,focusedCardBorderColor,focusedCardBorderColor,color,p.focusedCardShadow||,code default,smart/shared/SmartRuntime.jsx:1417
+smart_id_card,focusedCardHeight,focusedCardHeight,number,0,code default,smart/shared/SmartRuntime.jsx:263
+smart_id_card,focusedCardShadow,focusedCardShadow,shadow,,code default,smart/shared/SmartRuntime.jsx:1417
+smart_id_card,focusedCardWidth,focusedCardWidth,number,0,code default,smart/shared/SmartRuntime.jsx:262
+smart_id_card,focusedTextBold,focusedTextBold,boolean,"""boolean""",code default,smart/shared/SmartRuntime.jsx:277
+smart_id_card,focusedTextColor,focusedTextColor,color,p.focusedTextBold!==undefined||p.focused,code default,smart/shared/SmartRuntime.jsx:1418
+smart_id_card,focusedTextSize,focusedTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:270
+smart_id_card,footerAlignment,footerAlignment,align,"""center""",code default,smart/shared/SmartRuntime.jsx:447
+smart_id_card,footerBackgroundColor,footerBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:435
+smart_id_card,footerBorderColor,footerBorderColor,color,undefined,code default,smart_cart/SmartCart.jsx:409
+smart_id_card,footerHeight,footerHeight,number,0,code default,smart/shared/SmartRuntime.jsx:441
+smart_id_card,footerRadius,footerRadius,number,0,code default,smart/shared/SmartRuntime.jsx:437
+smart_id_card,footerShadow,footerShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:438
+smart_id_card,footerTextColor,footerTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:452
+smart_id_card,footerTextSize,footerTextSize,number,19,code default,smart/shared/SmartRuntime.jsx:455
+smart_id_card,footerWidth,footerWidth,number,0,code default,smart/shared/SmartRuntime.jsx:445
+smart_id_card,gridBackgroundColor,gridBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:1455
+smart_id_card,gridBorderColor,gridBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1438
+smart_id_card,gridRadius,gridRadius,number,0,code default,smart/shared/SmartRuntime.jsx:1439
+smart_id_card,gridShadow,gridShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:1440
+smart_id_card,headerAlignment,headerAlignment,align,p.labelAlignment,code default,smart/shared/SmartRuntime.jsx:303
+smart_id_card,headerBodyColor,headerBodyColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:311
+smart_id_card,headerBorderColor,headerBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:94
+smart_id_card,headerBoxWidth,headerBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:297
+smart_id_card,headerRadius,headerRadius,number,0,code default,smart/shared/SmartRuntime.jsx:309
+smart_id_card,headerShadow,headerShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:310
+smart_id_card,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_id_card,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_id_card,headerWrapText,headerWrapText,boolean,p.wrapText,code default,smart/shared/SmartRuntime.jsx:289
+smart_id_card,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_id_card,idCardLabelColor,idCardLabelColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,idCardLabelSize,idCardLabelSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_id_card,imageBackgroundColor,imageBackgroundColor,color,"p.backgroundColor??""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_id_card,imageBorderColor,imageBorderColor,color,(single?p.borderColor:undefined,code default,smart/shared/SmartRuntime.jsx:283
+smart_id_card,imageIconColor,imageIconColor,color,"""#FFFFFF""",code default,smart/shared/SmartRuntime.jsx:395
+smart_id_card,imageIconSize,imageIconSize,number,48,code default,smart/shared/SmartRuntime.jsx:337
+smart_id_card,imageShape,imageShape,choice,"""string""",code default,smart/shared/SmartRuntime.jsx:325
+smart_id_card,imageSource,imageSource,expression,p.src??'',code default,smart/shared/SmartRuntime.jsx:164
+smart_id_card,imageWidth,imageWidth,number,"""""",code default,smart/shared/SmartRuntime.jsx:252
+smart_id_card,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_id_card,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_id_card,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_id_card,selectedCardColor,selectedCardColor,color,p.focusedCardWidth||p.focusedCardHeight|,code default,smart/shared/SmartRuntime.jsx:1417
+smart_id_card,selectionMode,selectionMode,choice,"""single""",code default,smart/shared/SmartRuntime.jsx:1420
+smart_id_card,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_id_card,supportingAlignment,supportingAlignment,align,p.headerAlignment,code default,smart/shared/SmartRuntime.jsx:1290
+smart_id_card,supportingBackgroundColor,supportingBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:423
+smart_id_card,supportingBorderColor,supportingBorderColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:1280
+smart_id_card,supportingBoxWidth,supportingBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:428
+smart_id_card,supportingRadius,supportingRadius,number,0,code default,smart/shared/SmartRuntime.jsx:430
+smart_id_card,supportingShadow,supportingShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:431
+smart_id_card,supportingTextColor,supportingTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:422
+smart_id_card,supportingTextSize,supportingTextSize,number,14,code default,smart/shared/SmartRuntime.jsx:427
+smart_id_card,supportingWrapText,supportingWrapText,boolean,false,code default,smart/shared/SmartRuntime.jsx:432
+smart_id_card,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_id_card,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_image,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_image,badgeAlignment,badgeAlignment,choice,"""image-top-right""",code default,smart/shared/SmartRuntime.jsx:494
+smart_image,badgeBodyColor,badgeBodyColor,color,SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:496
+smart_image,badgeBorderColor,badgeBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:498
+smart_image,badgeHeight,badgeHeight,number,0,code default,smart/shared/SmartRuntime.jsx:504
+smart_image,badgeRadius,badgeRadius,number,0,code default,smart/shared/SmartRuntime.jsx:500
+smart_image,badgeText,badgeText,expression,"""""",code default,smart/shared/SmartRuntime.jsx:231
+smart_image,badgeTextAlignment,badgeTextAlignment,align,undefined,code default,smart/shared/SmartRuntime.jsx:506
+smart_image,badgeTextColor,badgeTextColor,color,undefined,code default,smart_ticket_board/SmartComponent.jsx:139
+smart_image,badgeWidth,badgeWidth,number,0,code default,smart/shared/SmartRuntime.jsx:502
+smart_image,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_image,cardButtonBorderColor,cardButtonBorderColor,color,p.cardButtonFill||p.accentColor||SMART_B,code default,smart/shared/SmartRuntime.jsx:462
+smart_image,cardButtonFill,cardButtonFill,color,p.accentColor||SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:461
+smart_image,cardButtonText,cardButtonText,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:1461
+smart_image,cardButtonTextColor,cardButtonTextColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:467
+smart_image,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_image,defaultValueColor,defaultValueColor,color,undefined:p.defaultValueColor||p.labelCo,code default,smart/shared/SmartRuntime.jsx:313
+smart_image,footerAlignment,footerAlignment,align,"""center""",code default,smart/shared/SmartRuntime.jsx:447
+smart_image,footerBackgroundColor,footerBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:435
+smart_image,footerBorderColor,footerBorderColor,color,undefined,code default,smart_cart/SmartCart.jsx:409
+smart_image,footerHeight,footerHeight,number,0,code default,smart/shared/SmartRuntime.jsx:441
+smart_image,footerRadius,footerRadius,number,0,code default,smart/shared/SmartRuntime.jsx:437
+smart_image,footerShadow,footerShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:438
+smart_image,footerTextColor,footerTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:452
+smart_image,footerTextSize,footerTextSize,number,19,code default,smart/shared/SmartRuntime.jsx:455
+smart_image,footerWidth,footerWidth,number,0,code default,smart/shared/SmartRuntime.jsx:445
+smart_image,gridBackgroundColor,gridBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:1455
+smart_image,gridBorderColor,gridBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1438
+smart_image,gridRadius,gridRadius,number,0,code default,smart/shared/SmartRuntime.jsx:1439
+smart_image,gridShadow,gridShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:1440
+smart_image,headerAlignment,headerAlignment,align,p.labelAlignment,code default,smart/shared/SmartRuntime.jsx:303
+smart_image,headerBodyColor,headerBodyColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:311
+smart_image,headerBorderColor,headerBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:94
+smart_image,headerBoxWidth,headerBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:297
+smart_image,headerShadow,headerShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:310
+smart_image,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_image,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_image,headerWrapText,headerWrapText,boolean,p.wrapText,code default,smart/shared/SmartRuntime.jsx:289
+smart_image,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_image,imageBackgroundColor,imageBackgroundColor,color,"p.backgroundColor??""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_image,imageBorderColor,imageBorderColor,color,(single?p.borderColor:undefined,code default,smart/shared/SmartRuntime.jsx:283
+smart_image,imagePlacement,imagePlacement,choice,"(idCard?""left"":p.imagePlacement",code default,smart/shared/SmartRuntime.jsx:247
+smart_image,imageSource,imageSource,expression,p.src??'',code default,smart/shared/SmartRuntime.jsx:164
+smart_image,imageWidth,imageWidth,number,"""""",code default,smart/shared/SmartRuntime.jsx:252
+smart_image,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_image,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_image,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_image,selectedCardColor,selectedCardColor,color,p.focusedCardWidth||p.focusedCardHeight|,code default,smart/shared/SmartRuntime.jsx:1417
+smart_image,selectionMode,selectionMode,choice,"""single""",code default,smart/shared/SmartRuntime.jsx:1420
+smart_image,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_image,supportingAlignment,supportingAlignment,align,p.headerAlignment,code default,smart/shared/SmartRuntime.jsx:1290
+smart_image,supportingBackgroundColor,supportingBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:423
+smart_image,supportingBorderColor,supportingBorderColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:1280
+smart_image,supportingBoxWidth,supportingBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:428
+smart_image,supportingRadius,supportingRadius,number,0,code default,smart/shared/SmartRuntime.jsx:430
+smart_image,supportingShadow,supportingShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:431
+smart_image,supportingTextColor,supportingTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:422
+smart_image,supportingTextSize,supportingTextSize,number,14,code default,smart/shared/SmartRuntime.jsx:427
+smart_image,supportingWrapText,supportingWrapText,boolean,false,code default,smart/shared/SmartRuntime.jsx:432
+smart_image,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_image,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_keyboard,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_keyboard,customButton1Bold,customButton1Bold,boolean,true,code default,smart_keyboard/SmartKeyboard.jsx:163
+smart_keyboard,customButton1BorderColor,customButton1BorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:162
+smart_keyboard,customButton3BorderColor,customButton3BorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:168
+smart_keyboard,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_keyboard,numpadKeyBorderColor,numpadKeyBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:101
+smart_keyboard,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_label,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_label,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_label,defaultValue,defaultValue,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:562
+smart_label,defaultValueColor,defaultValueColor,color,undefined:p.defaultValueColor||p.labelCo,code default,smart/shared/SmartRuntime.jsx:313
+smart_label,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_label,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_label,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_label,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_label,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_label,shapeFill,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_label,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_label,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_line_items,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_line_items,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_line_items,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_line_items,column2Source,column2Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_chart/SmartComponent.jsx:49
+smart_line_items,column3Source,column3Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:52
+smart_line_items,column4Source,column4Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:193
+smart_line_items,column5Source,column5Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:193
+smart_line_items,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_line_items,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_line_items,rowBold,rowBold,boolean,true,code default,smart_cart/SmartCart.jsx:182
+smart_line_items,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_line_items,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_line_items,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_lookup,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_lookup,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_lookup,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_lookup,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_lookup,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_lookup,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_lookup,lookupValueFormula,lookupValueFormula,expression,"""""",code default,smart/shared/SmartRuntime.jsx:649
+smart_lookup,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_lookup,selectedRowColor,selectedRowColor,color,"""#f2f7ff""",code default,smart_cart/SmartCart.jsx:303
+smart_lookup,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_lookup,shapeFill,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_lookup,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_lookup,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_multipage,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_multipage,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_multipage,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_multipage,multiPageActive,multiPageActive,expression,"""""",code default,smart_multipage/SmartComponent.jsx:30
+smart_multipage,multiPageEmptyText,multiPageEmptyText,expression,"""""",code default,smart_multipage/SmartComponent.jsx:98
+smart_multipage,multiPageVisible,multiPageVisible,expression,,"read, no JS fallback; absent = CSS default or off",smart_multipage/SmartComponent.jsx:29
+smart_multipage,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_multipage,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_navigation,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_navigation,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_navigation,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_navigation,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_navigation,imageBackgroundColor,imageBackgroundColor,color,"p.backgroundColor??""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_navigation,imageBorderColor,imageBorderColor,color,(single?p.borderColor:undefined,code default,smart/shared/SmartRuntime.jsx:283
+smart_navigation,imageSource,imageSource,expression,p.src??'',code default,smart/shared/SmartRuntime.jsx:164
+smart_navigation,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_navigation,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_navigation,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_navigation,selectedTabColor,selectedTabColor,color,SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:895
+smart_navigation,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_navigation,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_navigation,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_numpad,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_numpad,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_numpad,customButton1Alignment,customButton1Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton1Bold,customButton1Bold,boolean,true,code default,smart_keyboard/SmartKeyboard.jsx:163
+smart_numpad,customButton1BorderColor,customButton1BorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:162
+smart_numpad,customButton1Fill,customButton1Fill,color,"""#abb0ba""",code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_numpad,customButton1Height,customButton1Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton1Label,customButton1Label,expression,"""Custom Button 1""",code default,smart_cart/SmartCart.jsx:97
+smart_numpad,customButton1Radius,customButton1Radius,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:164
+smart_numpad,customButton1Shape,customButton1Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton1TextColor,customButton1TextColor,color,letterStyle.color,code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_numpad,customButton1TextSize,customButton1TextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:163
+smart_numpad,customButton1Width,customButton1Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2Alignment,customButton2Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2Bold,customButton2Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2BorderColor,customButton2BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2Fill,customButton2Fill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2Height,customButton2Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2Label,customButton2Label,expression,"""Custom Button 2""",code default,smart_cart/SmartCart.jsx:98
+smart_numpad,customButton2Radius,customButton2Radius,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2Shape,customButton2Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2TextColor,customButton2TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2TextSize,customButton2TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton2Width,customButton2Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_numpad,customButton3BorderColor,customButton3BorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:168
+smart_numpad,customButton3Fill,customButton3Fill,color,"""#007aff""",code default,smart_keyboard/SmartKeyboard.jsx:167
+smart_numpad,customButton3TextColor,customButton3TextColor,color,"""#fff""",code default,smart_keyboard/SmartKeyboard.jsx:167
+smart_numpad,defaultValue,defaultValue,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:562
+smart_numpad,headerAlignment,headerAlignment,align,p.labelAlignment,code default,smart/shared/SmartRuntime.jsx:303
+smart_numpad,headerBodyColor,headerBodyColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:311
+smart_numpad,headerBorderColor,headerBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:94
+smart_numpad,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_numpad,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_numpad,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_numpad,numpadKeyTextColor,numpadKeyTextColor,color,"""#0f172a""",code default,smart_numpad/SmartNumpad.jsx:102
+smart_numpad,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_numpad,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_numpad,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_numpad,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_paired_screens,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_paired_screens,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_paired_screens,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_paired_screens,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_paired_screens,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_paired_screens,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_profile_grid,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_profile_grid,badgeAlignment,badgeAlignment,choice,"""image-top-right""",code default,smart/shared/SmartRuntime.jsx:494
+smart_profile_grid,badgeBodyColor,badgeBodyColor,color,SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:496
+smart_profile_grid,badgeBorderColor,badgeBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:498
+smart_profile_grid,badgeHeight,badgeHeight,number,0,code default,smart/shared/SmartRuntime.jsx:504
+smart_profile_grid,badgeRadius,badgeRadius,number,0,code default,smart/shared/SmartRuntime.jsx:500
+smart_profile_grid,badgeText,badgeText,expression,"""""",code default,smart/shared/SmartRuntime.jsx:231
+smart_profile_grid,badgeTextAlignment,badgeTextAlignment,align,undefined,code default,smart/shared/SmartRuntime.jsx:506
+smart_profile_grid,badgeTextColor,badgeTextColor,color,undefined,code default,smart_ticket_board/SmartComponent.jsx:139
+smart_profile_grid,badgeWidth,badgeWidth,number,0,code default,smart/shared/SmartRuntime.jsx:502
+smart_profile_grid,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_profile_grid,cardBodyHeight,cardBodyHeight,number,96,code default,smart/shared/SmartRuntime.jsx:1402
+smart_profile_grid,cardBodyWidth,cardBodyWidth,number,180,code default,smart/shared/SmartRuntime.jsx:1404
+smart_profile_grid,cardPadding,cardPadding,number,10,code default,smart/shared/SmartRuntime.jsx:260
+smart_profile_grid,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_profile_grid,defaultValueColor,defaultValueColor,color,undefined:p.defaultValueColor||p.labelCo,code default,smart/shared/SmartRuntime.jsx:313
+smart_profile_grid,focusedCardBorderColor,focusedCardBorderColor,color,p.focusedCardShadow||,code default,smart/shared/SmartRuntime.jsx:1417
+smart_profile_grid,focusedCardHeight,focusedCardHeight,number,0,code default,smart/shared/SmartRuntime.jsx:263
+smart_profile_grid,focusedCardShadow,focusedCardShadow,shadow,,code default,smart/shared/SmartRuntime.jsx:1417
+smart_profile_grid,focusedCardWidth,focusedCardWidth,number,0,code default,smart/shared/SmartRuntime.jsx:262
+smart_profile_grid,focusedTextBold,focusedTextBold,boolean,"""boolean""",code default,smart/shared/SmartRuntime.jsx:277
+smart_profile_grid,focusedTextColor,focusedTextColor,color,p.focusedTextBold!==undefined||p.focused,code default,smart/shared/SmartRuntime.jsx:1418
+smart_profile_grid,focusedTextSize,focusedTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:270
+smart_profile_grid,gridBackgroundColor,gridBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:1455
+smart_profile_grid,gridBorderColor,gridBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1438
+smart_profile_grid,gridRadius,gridRadius,number,0,code default,smart/shared/SmartRuntime.jsx:1439
+smart_profile_grid,gridShadow,gridShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:1440
+smart_profile_grid,headerBodyColor,headerBodyColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:311
+smart_profile_grid,headerBorderColor,headerBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:94
+smart_profile_grid,headerBoxWidth,headerBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:297
+smart_profile_grid,headerRadius,headerRadius,number,0,code default,smart/shared/SmartRuntime.jsx:309
+smart_profile_grid,headerShadow,headerShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:310
+smart_profile_grid,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_profile_grid,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_profile_grid,headerWrapText,headerWrapText,boolean,p.wrapText,code default,smart/shared/SmartRuntime.jsx:289
+smart_profile_grid,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_profile_grid,imageBorderColor,imageBorderColor,color,(single?p.borderColor:undefined,code default,smart/shared/SmartRuntime.jsx:283
+smart_profile_grid,imageSource,imageSource,expression,p.src??'',code default,smart/shared/SmartRuntime.jsx:164
+smart_profile_grid,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_profile_grid,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_profile_grid,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_profile_grid,selectedCardColor,selectedCardColor,color,p.focusedCardWidth||p.focusedCardHeight|,code default,smart/shared/SmartRuntime.jsx:1417
+smart_profile_grid,selectionMode,selectionMode,choice,"""single""",code default,smart/shared/SmartRuntime.jsx:1420
+smart_profile_grid,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_profile_grid,supportingBackgroundColor,supportingBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:423
+smart_profile_grid,supportingBorderColor,supportingBorderColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:1280
+smart_profile_grid,supportingBoxWidth,supportingBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:428
+smart_profile_grid,supportingRadius,supportingRadius,number,0,code default,smart/shared/SmartRuntime.jsx:430
+smart_profile_grid,supportingShadow,supportingShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:431
+smart_profile_grid,supportingTextColor,supportingTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:422
+smart_profile_grid,supportingTextSize,supportingTextSize,number,14,code default,smart/shared/SmartRuntime.jsx:427
+smart_profile_grid,supportingWrapText,supportingWrapText,boolean,false,code default,smart/shared/SmartRuntime.jsx:432
+smart_profile_grid,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_profile_grid,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_qr,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_qr,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_qr,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_qr,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_qr,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_qr,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_qr,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_scanner,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_scanner,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_scanner,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_scanner,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_scanner,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_scanner,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_search,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_search,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_search,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_search,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_search,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_search,selectedRowColor,selectedRowColor,color,"""#f2f7ff""",code default,smart_cart/SmartCart.jsx:303
+smart_search,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_search,shapeFill,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_search,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_selector,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_selector,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_selector,defaultValue,defaultValue,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:562
+smart_selector,defaultValueColor,defaultValueColor,color,undefined:p.defaultValueColor||p.labelCo,code default,smart/shared/SmartRuntime.jsx:313
+smart_selector,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_selector,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_selector,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_selector,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_selector,selectorOptionsFormula,selectorOptionsFormula,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:534
+smart_selector,selectorPicklistField,selectorPicklistField,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:542
+smart_selector,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_selector,shapeFill,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_selector,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_selector,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_spacemap,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_spacemap,badgeFormula,badgeFormula,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_spacemap,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_spacemap,borderFormula,borderFormula,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_spacemap,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_spacemap,colourFormula,colourFormula,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_spacemap,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_spacemap,heightField,heightField,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_spacemap,imageSource,imageSource,expression,p.src??'',code default,smart/shared/SmartRuntime.jsx:164
+smart_spacemap,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_spacemap,labelField,labelField,expression,,"read, no JS fallback; absent = CSS default or off",smart_spacemap/SmartComponent.jsx:82
+smart_spacemap,mapBackgroundAsset,mapBackgroundAsset,expression,,"read, no JS fallback; absent = CSS default or off",smart_spacemap/SmartComponent.jsx:15
+smart_spacemap,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_spacemap,pulseWhen,pulseWhen,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_spacemap,rotationField,rotationField,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_spacemap,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_spacemap,shapeField,shapeField,expression,,"read, no JS fallback; absent = CSS default or off",smart_spacemap/SmartComponent.jsx:93
+smart_spacemap,subLabelField,subLabelField,expression,,"read, no JS fallback; absent = CSS default or off",smart_spacemap/SmartComponent.jsx:103
+smart_spacemap,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_spacemap,widthField,widthField,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_spacemap,xField,xField,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_spacemap,yField,yField,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_table,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_table,column2Source,column2Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_chart/SmartComponent.jsx:49
+smart_table,column3Source,column3Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:52
+smart_table,column4Source,column4Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:193
+smart_table,column5Source,column5Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:193
+smart_table,customButton1Alignment,customButton1Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton1Bold,customButton1Bold,boolean,true,code default,smart_keyboard/SmartKeyboard.jsx:163
+smart_table,customButton1BorderColor,customButton1BorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:162
+smart_table,customButton1Fill,customButton1Fill,color,"""#abb0ba""",code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_table,customButton1Height,customButton1Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton1Label,customButton1Label,expression,"""Custom Button 1""",code default,smart_cart/SmartCart.jsx:97
+smart_table,customButton1Radius,customButton1Radius,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:164
+smart_table,customButton1Shape,customButton1Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton1TextColor,customButton1TextColor,color,letterStyle.color,code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_table,customButton1TextSize,customButton1TextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:163
+smart_table,customButton1Width,customButton1Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton1WrapText,customButton1WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2Alignment,customButton2Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2Bold,customButton2Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2BorderColor,customButton2BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2Fill,customButton2Fill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2Height,customButton2Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2Label,customButton2Label,expression,"""Custom Button 2""",code default,smart_cart/SmartCart.jsx:98
+smart_table,customButton2Radius,customButton2Radius,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2Shape,customButton2Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2TextColor,customButton2TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2TextSize,customButton2TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2Width,customButton2Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton2WrapText,customButton2WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton3BorderColor,customButton3BorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:168
+smart_table,customButton3Fill,customButton3Fill,color,"""#007aff""",code default,smart_keyboard/SmartKeyboard.jsx:167
+smart_table,customButton3TextColor,customButton3TextColor,color,"""#fff""",code default,smart_keyboard/SmartKeyboard.jsx:167
+smart_table,customButton3WrapText,customButton3WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4Alignment,customButton4Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4Bold,customButton4Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4BorderColor,customButton4BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4Fill,customButton4Fill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4Height,customButton4Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4Label,customButton4Label,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4Radius,customButton4Radius,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4Shape,customButton4Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4TextColor,customButton4TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4TextSize,customButton4TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4Width,customButton4Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,customButton4WrapText,customButton4WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_table,footerAlignment,footerAlignment,align,"""center""",code default,smart/shared/SmartRuntime.jsx:447
+smart_table,footerBackgroundColor,footerBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:435
+smart_table,footerBorderColor,footerBorderColor,color,undefined,code default,smart_cart/SmartCart.jsx:409
+smart_table,footerHeight,footerHeight,number,0,code default,smart/shared/SmartRuntime.jsx:441
+smart_table,footerTextColor,footerTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:452
+smart_table,footerTextSize,footerTextSize,number,19,code default,smart/shared/SmartRuntime.jsx:455
+smart_table,footerWidth,footerWidth,number,0,code default,smart/shared/SmartRuntime.jsx:445
+smart_table,headerAlignment,headerAlignment,align,p.labelAlignment,code default,smart/shared/SmartRuntime.jsx:303
+smart_table,headerBodyColor,headerBodyColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:311
+smart_table,headerBorderColor,headerBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:94
+smart_table,headerShadow,headerShadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:310
+smart_table,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_table,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_table,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_table,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_table,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_table,rowAlignment,rowAlignment,align,undefined,code default,smart_table/SmartTable.jsx:93
+smart_table,rowBackgroundColor,rowBackgroundColor,color,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:304
+smart_table,rowBold,rowBold,boolean,true,code default,smart_cart/SmartCart.jsx:182
+smart_table,rowBorderColor,rowBorderColor,color,undefined,code default,smart_ticket_board/SmartComponent.jsx:136
+smart_table,rowLabelColor,rowLabelColor,color,"""#263b56""",code default,smart_cart/SmartCart.jsx:315
+smart_table,rowTextSize,rowTextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:181
+smart_table,rowWidth,rowWidth,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:300
+smart_table,selectedRowColor,selectedRowColor,color,"""#f2f7ff""",code default,smart_cart/SmartCart.jsx:303
+smart_table,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_table,summaryAlignment,summaryAlignment,align,undefined,code default,smart_table/SmartTable.jsx:191
+smart_table,summaryBackgroundColor,summaryBackgroundColor,color,"""#f7f9fc""",code default,smart_cart/SmartCart.jsx:386
+smart_table,summaryBorderColor,summaryBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:387
+smart_table,summaryShadow,summaryShadow,shadow,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:388
+smart_table,summaryTextColor,summaryTextColor,color,"""#52657d""",code default,smart_cart/SmartCart.jsx:397
+smart_table,summaryWidth,summaryWidth,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:389
+smart_table,tableBackgroundColor,tableBackgroundColor,color,"""#fff""",code default,smart_cart/SmartCart.jsx:252
+smart_table,tableBorderColor,tableBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:252
+smart_table,tableColumns,tableColumns,expression,"""string""",code default,smart_table/SmartTable.jsx:34
+smart_table,tableShadow,tableShadow,shadow,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:253
+smart_table,tableShowWhen,tableShowWhen,expression,,"read, no JS fallback; absent = CSS default or off",smart_table/SmartTable.jsx:108
+smart_table,tableSort,tableSort,expression,,"read, no JS fallback; absent = CSS default or off",smart_table/SmartTable.jsx:117
+smart_table,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_table,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_tabs,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_tabs,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_tabs,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_tabs,defaultValue,defaultValue,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:562
+smart_tabs,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_tabs,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_tabs,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_tabs,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_tabs,selectedTabColor,selectedTabColor,color,SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:895
+smart_tabs,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_tabs,tabCaptionFormula,tabs,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:723
+smart_tabs,tabColor,tabColor,color,"""#fff""",code default,smart/shared/SmartRuntime.jsx:896
+smart_tabs,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_tabs,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_text,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_text,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_text,defaultValue,defaultValue,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:562
+smart_text,defaultValueColor,defaultValueColor,color,undefined:p.defaultValueColor||p.labelCo,code default,smart/shared/SmartRuntime.jsx:313
+smart_text,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_text,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_text,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_text,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_text,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_text,shapeFill,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_text,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_text,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_textbox,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_textbox,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_textbox,headerAlignment,headerAlignment,align,p.labelAlignment,code default,smart/shared/SmartRuntime.jsx:303
+smart_textbox,headerBodyColor,headerBodyColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:311
+smart_textbox,headerBorderColor,headerBorderColor,color,"""#cbd5e1""",code default,smart_numpad/SmartNumpad.jsx:94
+smart_textbox,headerBoxWidth,headerBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:297
+smart_textbox,headerRadius,headerRadius,number,0,code default,smart/shared/SmartRuntime.jsx:309
+smart_textbox,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_textbox,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_textbox,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_textbox,labelAlignment,labelAlignment,align,p.headerAlignment:p.headerAlignment||p.l,code default,smart/shared/SmartRuntime.jsx:303
+smart_textbox,labelColor,labelColor,color,p.defaultValueColor||undefined:p.default,code default,smart/shared/SmartRuntime.jsx:313
+smart_textbox,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_textbox,supportingAlignment,supportingAlignment,align,p.headerAlignment,code default,smart/shared/SmartRuntime.jsx:1290
+smart_textbox,supportingBackgroundColor,supportingBackgroundColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:423
+smart_textbox,supportingBorderColor,supportingBorderColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:1280
+smart_textbox,supportingBoxWidth,supportingBoxWidth,number,0,code default,smart/shared/SmartRuntime.jsx:428
+smart_textbox,supportingRadius,supportingRadius,number,0,code default,smart/shared/SmartRuntime.jsx:430
+smart_textbox,supportingTextColor,supportingTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:422
+smart_textbox,supportingTextSize,supportingTextSize,number,14,code default,smart/shared/SmartRuntime.jsx:427
+smart_textbox,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_textbox,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_ticket_board,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_ticket_board,badgeBodyColor,badgeBodyColor,color,SMART_BLUE,code default,smart/shared/SmartRuntime.jsx:496
+smart_ticket_board,badgeBorderColor,badgeBorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:498
+smart_ticket_board,badgeRadius,badgeRadius,number,0,code default,smart/shared/SmartRuntime.jsx:500
+smart_ticket_board,badgeText,badgeText,expression,"""""",code default,smart/shared/SmartRuntime.jsx:231
+smart_ticket_board,badgeTextColor,badgeTextColor,color,undefined,code default,smart_ticket_board/SmartComponent.jsx:139
+smart_ticket_board,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_ticket_board,cardPadding,cardPadding,number,10,code default,smart/shared/SmartRuntime.jsx:260
+smart_ticket_board,column2Source,column2Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_chart/SmartComponent.jsx:49
+smart_ticket_board,column3Source,column3Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:52
+smart_ticket_board,column4Source,column4Source,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:193
+smart_ticket_board,customButton1Alignment,customButton1Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton1Bold,customButton1Bold,boolean,true,code default,smart_keyboard/SmartKeyboard.jsx:163
+smart_ticket_board,customButton1BorderColor,customButton1BorderColor,color,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:162
+smart_ticket_board,customButton1Fill,customButton1Fill,color,"""#abb0ba""",code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_ticket_board,customButton1Height,customButton1Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton1Label,customButton1Label,expression,"""Custom Button 1""",code default,smart_cart/SmartCart.jsx:97
+smart_ticket_board,customButton1Radius,customButton1Radius,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:164
+smart_ticket_board,customButton1Shape,customButton1Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton1TextColor,customButton1TextColor,color,letterStyle.color,code default,smart_keyboard/SmartKeyboard.jsx:161
+smart_ticket_board,customButton1TextSize,customButton1TextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_keyboard/SmartKeyboard.jsx:163
+smart_ticket_board,customButton1Width,customButton1Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton1WrapText,customButton1WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2Alignment,customButton2Alignment,align,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2Bold,customButton2Bold,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2BorderColor,customButton2BorderColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2Fill,customButton2Fill,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2Height,customButton2Height,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2Label,customButton2Label,expression,"""Custom Button 2""",code default,smart_cart/SmartCart.jsx:98
+smart_ticket_board,customButton2Radius,customButton2Radius,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2Shape,customButton2Shape,choice,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2TextColor,customButton2TextColor,color,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2TextSize,customButton2TextSize,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2Width,customButton2Width,number,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,customButton2WrapText,customButton2WrapText,boolean,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,headerTextColor,headerTextColor,color,(single?p.labelColor||p.defaultValueColo,code default,smart/shared/SmartRuntime.jsx:313
+smart_ticket_board,headerTextSize,headerTextSize,number,16,code default,smart/shared/SmartRuntime.jsx:307
+smart_ticket_board,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_ticket_board,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_ticket_board,rowBold,rowBold,boolean,true,code default,smart_cart/SmartCart.jsx:182
+smart_ticket_board,rowBorderColor,rowBorderColor,color,undefined,code default,smart_ticket_board/SmartComponent.jsx:136
+smart_ticket_board,rowLabelColor,rowLabelColor,color,"""#263b56""",code default,smart_cart/SmartCart.jsx:315
+smart_ticket_board,rowSupportingSource,rowSupportingSource,expression,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:288
+smart_ticket_board,rowSupportingTextColor,rowSupportingTextColor,color,undefined,code default,smart_cart/SmartCart.jsx:342
+smart_ticket_board,rowSupportingTextSize,rowSupportingTextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:343
+smart_ticket_board,rowTextSize,rowTextSize,number,,"read, no JS fallback; absent = CSS default or off",smart_cart/SmartCart.jsx:181
+smart_ticket_board,selectedRowColor,selectedRowColor,color,"""#f2f7ff""",code default,smart_cart/SmartCart.jsx:303
+smart_ticket_board,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_ticket_board,supportingTextColor,supportingTextColor,color,undefined,code default,smart/shared/SmartRuntime.jsx:422
+smart_ticket_board,supportingTextSize,supportingTextSize,number,14,code default,smart/shared/SmartRuntime.jsx:427
+smart_ticket_board,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_ticket_board,ticketAccent,ticketAccent,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,ticketGroupField,ticketGroupField,expression,,"read, no JS fallback; absent = CSS default or off",smart_ticket_board/SmartComponent.jsx:72
+smart_ticket_board,ticketLineVisible,ticketLineVisible,expression,"""""",code default,smart_ticket_board/SmartComponent.jsx:68
+smart_ticket_board,ticketSection,ticketSection,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,ticketSelected,ticketSelected,expression,"""""",code default,smart_ticket_board/SmartComponent.jsx:93
+smart_ticket_board,ticketTime,ticketTime,expression,"""""",code default,smart_ticket_board/SmartComponent.jsx:50
+smart_ticket_board,ticketTitle,ticketTitle,expression,,part key (read as key+Suffix); absent = CSS default in smart.css,smart/shared/SmartCustomButtonAppearance.js / SmartRuntime.jsx
+smart_ticket_board,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_toggle,backgroundColor,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_toggle,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_toggle,defaultValue,defaultValue,expression,"""string""",code default,smart/shared/SmartRuntime.jsx:562
+smart_toggle,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_toggle,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_toggle,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_toggle,shapeFill,backgroundColor,color,"""transparent""",code default,smart/shared/SmartRuntime.jsx:348
+smart_toggle,textSource,textSource,expression,"p.title??p.label??""""",code default,smart/shared/SmartRuntime.jsx:229
+smart_toggle,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575
+smart_video,borderColor,borderColor,color,"""#e2e8f0""",code default,smart/shared/SmartRuntime.jsx:288
+smart_video,collectionFormula,collectionFormula,expression,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:687
+smart_video,height,height,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1576
+smart_video,imageSource,imageSource,expression,p.src??'',code default,smart/shared/SmartRuntime.jsx:164
+smart_video,objectApiName,objectApiName,object,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:129
+smart_video,shadow,shadow,shadow,"""large""",code default,smart/shared/SmartRuntime.jsx:579
+smart_video,width,width,position,,"read, no JS fallback; absent = CSS default or off",smart/shared/SmartRuntime.jsx:1575

@@ -15,12 +15,16 @@ test('Card Grid and ID Card cards never follow the resized component frame',()=>
  const grid=runtime.slice(runtime.indexOf('else if(isGridKind(name)){'),runtime.indexOf('{previewRows.map('));
  assert.doesNotMatch(grid,/1fr|calc\(\(100%/);
  // Authored Card height / width still win over the default.
- assert.match(runtime,/const cardWidth=authoredCardWidth\?\?/);
- assert.match(runtime,/const cardHeight=authoredCardHeight\?\?/);
+ // (the width and height come from the shared SmartResolvedProperties functions, which the Page Builder also uses to save them)
+ assert.match(runtime,/const cardWidth=gridCardWidth\(p,name\);/);
+ assert.match(runtime,/const cardHeight=gridCardHeight\(p,name\);/);
+ const shared=read('../src/component-libraries/smart/shared/SmartResolvedProperties.mjs');
+ assert.match(shared,/isTyped\(p\.cardBodyWidth\)\)return number\(p\.cardBodyWidth/);
+ assert.match(shared,/isTyped\(p\.cardBodyHeight\)\)return number\(p\.cardBodyHeight/);
 });
 
 test('default card size is derived from each component\'s default footprint',()=>{
- const match=runtime.match(/const gridCardFootprint=(\{[^;]+\});/);
+ const match=read('../src/component-libraries/smart/shared/SmartResolvedProperties.mjs').match(/export const gridCardFootprint=(\{[^;]+\});/);
  assert.ok(match,'gridCardFootprint must be declared');
  const footprint=Function('return '+match[1])();
  for(const api of ['smart_card_grid','smart_id_card']){

@@ -11,6 +11,7 @@ import SmartSearch from "../../smart_search/SmartSearch.jsx";
 import icons from "../../smart_icon/iconCatalog.json";
 import {smartIconPaint} from "../../smart_icon/iconPaint.js";
 import {smartShapeAppearance} from "./SmartShapeAppearance.js";
+import {gridCardHeight,gridCardWidth,smartRenderProperties} from "./SmartResolvedProperties.mjs";
 import {smartCustomButtonAppearance} from "./SmartCustomButtonAppearance.js";
 import {smartPartOffsetStyle,smartPartOrderStyle} from "./SmartPartPlacement.js";
 import {isSelectedSqlFormula} from "../../shared/formulaKinds.js";
@@ -26,7 +27,6 @@ const isGridKind=kind=>kind==="smart_card_grid"||kind==="smart_id_card"||kind===
 const inertOn=node=>{if(node)node.inert=true;};
 // Default component footprint (component.json resize.defaultWidth/Height).
 // Unsized cards are derived from this, never from the resized frame.
-const gridCardFootprint={smart_card_grid:[600,350],smart_id_card:[720,420],smart_profile_grid:[600,350]};
 const number=(v,f,min=0,max=2000)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):f;
 const text=(v)=>v===null||v===undefined?"":String(v);
 const formulaSourceFields=objects=>Array.isArray(objects)?Object.fromEntries(objects
@@ -1098,7 +1098,10 @@ function useFieldRule(p,name){
  };
  return {hidden,locked,required,missing,label,boxRef,seen,typed,wrap};
 }
-export default function SmartRuntime(p){
+export default function SmartRuntime(rawProperties){
+ // Values the Page Builder saved on its own (final values worked out for the converter) are not typed:
+ // the component draws only what was typed, exactly as before they were saved.
+ let p=smartRenderProperties(rawProperties);
  // Page code: the page converter turned this component's formulas into plain functions.
  // There is no other formula engine on a published page: rows still loading show blank.
  const code=p.__formulaCode&&p.__formulaCode.functions instanceof Map?p.__formulaCode.functions:null;
@@ -1394,25 +1397,12 @@ export default function SmartRuntime(p){
   // One visible row: the card fills the grid, so a short grid no longer gets a
   // scrollbar from a fixed 96px card floor. Several rows keep the 96px default.
   // A Card Min Height the builder sets is honoured down to 24px either way.
-  const minimumCardHeight=number(p.cardMinHeight,rows===1?24:96,24,1200);
-  // The requested column count remains exact, but cards never collapse below
-  // a usable minimum width. Excess columns scroll horizontally in this grid.
-  const minimumCardWidth=number(p.cardMinWidth??p.cardWidth,180,96,1200);
-  const authoredCardHeight=p.cardBodyHeight!==undefined&&p.cardBodyHeight!==null&&p.cardBodyHeight!==''
-   ?number(p.cardBodyHeight,96,24,1200):null;
-  const authoredCardWidth=p.cardBodyWidth!==undefined&&p.cardBodyWidth!==null&&p.cardBodyWidth!==''
-   ?number(p.cardBodyWidth,180,96,1200):null;
-  // A card's size never follows the component's frame. Resizing the
-  // component in the Page Builder only changes how many cards are in view;
-  // the card body, image, header and fields (positioned by X/Y) stay put.
-  // Without an authored Card height/width, Columns/Rows split the
-  // component's DEFAULT footprint (component.json resize defaults), so a
-  // component at its default size looks exactly as before.
-  const [footprintWidth,footprintHeight]=gridCardFootprint[name];
-  const cardWidth=authoredCardWidth??Math.max(minimumCardWidth,
-   Math.floor((footprintWidth-8-(columns-1)*gap)/columns));
-  const cardHeight=authoredCardHeight??Math.max(minimumCardHeight,
-   Math.floor((footprintHeight-8-(rows-1)*gap)/rows));
+  // A card's size never follows the component's frame. Resizing the component in the Page Builder
+  // only changes how many cards are in view. The size comes from SmartResolvedProperties, the same
+  // functions the Page Builder uses to save the card width: Card width/height when typed, otherwise
+  // Columns/Rows split the component's DEFAULT footprint, so a default component looks as before.
+  const cardWidth=gridCardWidth(p,name);
+  const cardHeight=gridCardHeight(p,name);
   const boundRows=recordsOf(p);
   const selection=p.selectedCardColor||p.focusedCardWidth||p.focusedCardHeight||p.focusedCardBorderColor||p.focusedCardShadow||
    p.focusedTextColor||p.focusedTextBold!==undefined||p.focusedTextSize

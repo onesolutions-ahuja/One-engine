@@ -39,12 +39,13 @@ const expectedApp={apiName:'SMARTTILL',label:'Smart Till',
   utilityItems:['Notes'],runPublishedCode:true,revision:4}};
 
 type Fixture={packages?:unknown[];app?:Record<string,unknown>|null;homes?:unknown[];
- navigation?:unknown[];utilities?:string[]};
+ navigation?:unknown[];utilities?:string[];versionPages?:unknown[]};
 
 /** A database that answers each of the export's read-only queries from the fixture. */
 function database(fixture:Fixture):SqlPersistence{
  const app=fixture.app===undefined?appRow:fixture.app;
  return {query:async(sql:string)=>{
+  if(/FROM md_app_version_pages/.test(sql))return {rows:fixture.versionPages??[]};
   if(/FROM md_app_packages/.test(sql))return {rows:fixture.packages??[]};
   if(/FROM md_app_home_pages/.test(sql))return {rows:fixture.homes??[]};
   if(/FROM md_tenant_app_navigation/.test(sql))return {rows:fixture.navigation??[]};
@@ -55,8 +56,10 @@ function database(fixture:Fixture):SqlPersistence{
  }} as unknown as SqlPersistence;
 }
 
+/** The pages of the published app version: login on Desktop, version 7. */
+const loginVersion=[{page_api:'login',layout_variant:'Desktop',page_version:7}];
 /** The fixture a published app has: one package, login on every device, a menu and Notes. */
-const fixture=(packages:unknown[]):Fixture=>({packages,
+const fixture=(packages:unknown[],versionPages:unknown[]=loginVersion):Fixture=>({packages,versionPages,
  homes:['desktop','tablet','phone','custom'].map(form_factor=>({form_factor,api_name:'login'})),
  navigation:[{entry_type:'App Page',api_name:'login'},{entry_type:'Object',api_name:'Product'}],
  utilities:['Notes']});
@@ -64,10 +67,18 @@ const fixture=(packages:unknown[]):Fixture=>({packages,
 const onePage=[packageRow({'login.Desktop':{pageApi:'login',variant:'Desktop',version:7,
  page:design('login','Desktop')}})];
 
+/** Published page versions as PageRuntime.version answers them (with its row-only fields). */
+const loader=(designs:Record<string,unknown>={'login.Desktop.7':design('login','Desktop')})=>
+ async(tenantId:string,pageApi:string,variant:string,version:number)=>{
+  assert.equal(tenantId,'tenant-1');
+  const found=designs[pageApi+'.'+variant+'.'+version];
+  return found?{...found as object,updatedAt:'2026-12-09T21:00:00Z',draftRevision:9,readonlyVersion:true}:null;
+ };
+
 function client(db:SqlPersistence){
  const app=express();
  app.use((req,_res,next)=>{ (req as unknown as {actor?:unknown}).actor={tenant_id:'tenant-1',user_id:'user-1'}; next(); });
- registerAppCodeExport(app,db,{require:async()=>{}} as never);
+ registerAppCodeExport(app,db,{require:async()=>{}} as never,loader());
  return app;
 }
 /** Answer one request with its own server, then close it: no port is left behind. */
@@ -82,7 +93,7 @@ async function ask(db:SqlPersistence,path:string,init?:RequestInit){
 }
 
 test('the input JSON carries the app settings, then one design per "<page>.<Layout>"',async()=>{
- const input=await appInputExport(database(fixture(onePage)),'tenant-1','SMARTTILL');
+ const input=await appInputExport(database(fixture(onePage)),'tenant-1','SMARTTILL',loader());
  assert.ok(input);
  assert.deepEqual(input.app,expectedApp);
  assert.deepEqual(Object.keys(input).filter(key=>key!=='app'),['login.Desktop']);
@@ -92,7 +103,7 @@ test('the input JSON carries the app settings, then one design per "<page>.<Layo
 });
 
 test('an app with no settings row still exports the page designs, with defaults',async()=>{
- const input=await appInputExport(database({packages:onePage,app:null}),'tenant-1','SMARTTILL');
+ const input=await appInputExport(database({packages:onePage,app:null,versionPages:loginVersion}),'tenant-1','SMARTTILL',loader());
  assert.ok(input);
  assert.equal(input.app.apiName,'SMARTTILL');
  assert.equal(input.app.label,'SMARTTILL');
@@ -120,11 +131,27 @@ test('the input JSON is what the Go converter reads: "app" is settings, not a pa
   ['app.guest','app.settings.guestAccess']]);
 });
 
-test('no published package is no input file',async()=>{
- assert.equal(await appInputExport(database(fixture([])),'tenant-1','SMARTTILL'),null);
- // A package from before code files (page metadata only) is not a usable input file either.
- assert.equal(await appInputExport(database(fixture([packageRow({'login.Desktop':
-  {pageApi:'login',variant:'Desktop',version:1,page:design('login','Desktop')}},null)])),'tenant-1','SMARTTILL'),null);
+test('no published version is no input file',async()=>{
+ assert.equal(await appInputExport(database(fixture(onePage,[])),'tenant-1','SMARTTILL',loader()),null);
+ // A version whose page cannot be loaded is not a usable input file either.
+ assert.equal(await appInputExport(database(fixture(onePage)),'tenant-1','SMARTTILL',loader({})),null);
+});
+
+test('every page of the published version is in the file, as saved, even when its code did not build',async()=>{
+ // The package (built from code) holds only "kds"; the published version has three pages.
+ const kds=[packageRow({'kds.Custom':{pageApi:'kds',variant:'Custom',version:2,page:design('kds','Custom')}})];
+ const till={...design('till','Custom'),components:[{id:'HoldButton',type:'Custom:smart_button',label:'Hold',
+  visible:true,position:{x:1,y:2,width:100,height:40},
+  properties:{radius:12,borderWidth:1,borderColor:'#5b6f8e',shadow:'medium',headerBold:true,shapeId:'pause'}}]};
+ const input=await appInputExport(database(fixture(kds,[
+  {page_api:'kds',layout_variant:'Custom',page_version:2},
+  {page_api:'till',layout_variant:'Custom',page_version:118},
+  {page_api:'till',layout_variant:'Desktop',page_version:118}])),'tenant-1','SMARTTILL',
+  loader({'kds.Custom.2':design('kds','Custom'),'till.Custom.118':till,'till.Desktop.118':design('till','Desktop')}));
+ assert.ok(input);
+ assert.deepEqual(Object.keys(input).filter(key=>key!=='app'),['kds.Custom','till.Custom','till.Desktop']);
+ // The design exactly as saved: every property, and no row-only fields.
+ assert.deepEqual(input['till.Custom'],till);
 });
 
 test('the code-export route answers the app settings and the page designs as JSON',async()=>{
@@ -134,8 +161,8 @@ test('the code-export route answers the app settings and the page designs as JSO
  assert.equal(answer.headers.get('cache-control'),'private, no-store');
 });
 
-test('the code-export route says to publish when there is no package',async()=>{
- const answer=await ask(database(fixture([])),'/code-export');
+test('the code-export route says to publish when there is no published version',async()=>{
+ const answer=await ask(database(fixture([],[])),'/code-export');
  assert.equal(answer.status,400);
  assert.deepEqual(answer.body,{error:'Publish the app first'});
 });

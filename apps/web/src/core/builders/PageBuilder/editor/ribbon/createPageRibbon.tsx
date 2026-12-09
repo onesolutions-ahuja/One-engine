@@ -88,7 +88,7 @@ export function createPageRibbon(
     cutSelected, copySelected, pasteComponent, deleteTargets, deleteBlockedByLock, removeSelected,
     undo, redo, alignSelected, distributeSelected, moveSelected, addComponent,
   } = componentActions;
-  const { saveCurrent, publishCurrentLayout, copyLayoutFrom } = management;
+  const { saveCurrent, publishCurrentLayout, publishGoCurrent, copyLayoutFrom } = management;
   const { paletteComponents, renderPaletteIcon } = palette;
 
   const selectedRelatedLists = selected
@@ -191,6 +191,13 @@ export function createPageRibbon(
         title={props.appModeId?'Publish all changed pages of the app':live?'Make the saved edits live':'Activate page'}
         disabled={saving||switchingLayout}
         onClick={()=>void publishCurrentLayout()}><Check size={17}/><span className="office-ribbon-quick-text">{label}</span></button>;}
+      // PublishGO: Publish the app, then make its separate Go app ("<APP_API>_GO").
+      case 'publishGo':
+        if(!props.appModeId)return null;
+        return <button className="office-ribbon-icon-button" aria-label="Publish app and make Go app"
+        title="Publish the app, then make it a plain React app (its own app, <APP>_GO)"
+        disabled={saving||switchingLayout}
+        onClick={()=>void publishGoCurrent()}><Check size={17}/><span className="office-ribbon-quick-text">PublishGO</span></button>;
       default:return null;
     }
   };
@@ -242,7 +249,7 @@ export function createPageRibbon(
   };
   // Top bar: Preview, Save, Publish. Undo/Redo/Cut/Copy/Paste keep their keyboard shortcuts; Delete is the
   // bin on the selected row of Page structure (and the Delete key).
-  const quickAccessOrder=['preview','exitPreview','save','activate'] as const;
+  const quickAccessOrder=['preview','exitPreview','save','activate','publishGo'] as const;
   const journeyTabs: Array<typeof ribbonTab> = // Advanced and View controls live in Actions and Design.
   ['Add Block','Component Design 2','Component Action','Page Settings'];
   const ribbonTabsVisible: Array<typeof ribbonTab> = [...journeyTabs];

@@ -334,6 +334,32 @@ export function usePageManagement(
     }
     if(message)onNotify(message);
   };
+  /** PublishGO button (app mode only): the normal Publish first, then the Go converter makes
+   *  the published app into "<APP_API>_GO", a separate app with its own versions. */
+  const publishGoCurrent=async()=>{
+    if(!appModeId||saving||publishingRef.current)return;
+    publishingRef.current=true;
+    setPublishing(true);
+    startPublishQuiet();
+    let message='';
+    try{
+      message=await publishSteps();
+      if(message.startsWith('Published version ')){
+        const go=await request<{appApi:string;version:number;url:string;issues:unknown[]}>(
+          '/metadata/apps/'+encodeURIComponent(appModeId)+'/publish-go',{method:'POST',body:'{}'});
+        message+=' Go app '+go.appApi+' version '+go.version+' is live at '+go.url
+          +(go.issues.length?' ('+go.issues.length+' notes)':'')+'.';
+      }else if(message)message+=' Go app not made.';
+    }
+    catch(error){message=(message?message+' ':'')+'Go app not made. '+publishErrorText(error);}
+    finally{
+      setSaving(false);
+      publishingRef.current=false;
+      setPublishing(false);
+      endPublishQuiet();
+    }
+    if(message)onNotify(message);
+  };
   /** The Publish steps. Returns the message to show ('' when a step already showed its own). */
   const publishSteps=async():Promise<string>=>{
     if(appModeId){
@@ -746,7 +772,7 @@ export function usePageManagement(
   };
 
   return {
-    savePage, saveCurrent, publishing, activateListedPage, deletePagePermanently, restoreAppVersionHere, pageAppIds, publishCurrentLayout, pageDeviceLabel, archiveSavedPage, pageAppTabs, visiblePages,
+    savePage, saveCurrent, publishing, activateListedPage, deletePagePermanently, restoreAppVersionHere, pageAppIds, publishCurrentLayout, publishGoCurrent, pageDeviceLabel, archiveSavedPage, pageAppTabs, visiblePages,
     showRelatedObjectColumn, pageListPageCount, safePageListPage, paginatedPages, openPageDesign,
     layoutBadges, copyLayoutFrom, downloadPageInventory, downloadAllPageFormulas, downloadCompiledPageScript, openCreatePage, createPage, addAppPage,
   };

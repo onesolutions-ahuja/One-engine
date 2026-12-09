@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPageCode,serverPageCode} from '../../server/src/page-compiler/code/pageCode';
+import {buildPageCode} from '../../server/src/page-compiler/code/pageCode';
+import {serverPageCode} from '../../server/src/page-compiler/code/serverPageCode';
 import {executePageCodeAction} from '../../server/src/system-support/page-code-runtime';
 
 type Row=Record<string,unknown>;

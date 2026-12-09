@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** The screen itself: its heading, its content and the width it is drawn at. */
 export const page = defineComponent({
@@ -10,8 +10,7 @@ export const page = defineComponent({
     width: 'text',
   },
   children: true,
-  tsx: `import type {ReactNode} from 'react';
-import './Page.css';
+  tsx: cssImport('Page') + `import type {ReactNode} from 'react';
 
 export type PageProps = {
   title?: string;
@@ -23,9 +22,9 @@ export type PageProps = {
   className?: string;
 };
 
-export default function Page({title, brand, width = 'standard', children, className}: PageProps) {
+export default function Page({title, brand, width = 'standard', children, className,}: PageProps) {
   return (
-    <main className={['page', 'page--' + width, className].filter(Boolean).join(' ')}>
+    <main className={['page', 'page--' + width, className].filter(Boolean).join(' ')} >
       {title || brand ? (
         <header className="page__header">
           {brand ? <span className="page__brand">{brand}</span> : null}

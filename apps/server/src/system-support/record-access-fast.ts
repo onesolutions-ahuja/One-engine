@@ -39,6 +39,23 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
  ),false)
 $$;
 `;
+/**
+ * The same predicate as fastRecordAccess(), for a caller that already asked
+ * md_object_access_fast() once for this user and Object (a page action does: the answer is the
+ * same for every record of the Object). `fastParam` is a boolean query parameter.
+ */
+export function decidedRecordAccess(tenant:string,user:string,act:'read'|'edit'|'delete',
+ alias:string,fastParam:string){
+ if(!/^\$\d+$/.test(tenant)||!/^\$\d+$/.test(user)||!/^\$\d+$/.test(fastParam)||!/^[a-z]+$/.test(alias))
+  throw Error('Invalid access parameters');
+ const fast=act==='delete'?'true':`NOT ${alias}.is_deleted`;
+ const typeCheck=act==='read'
+  ?` AND (${alias}.record_type_id IS NULL OR md_rbac_allowed(${tenant},${user},'RecordType:'||${alias}.object_api||'.'||${alias}.record_type_id,'read'))`
+  :'';
+ return `(CASE WHEN ${fastParam}::boolean THEN (${fast}${typeCheck})`
+  +` ELSE md_record_access(${tenant},${user},${alias}.id,'${act}') END)`;
+}
+
 /** Row predicate for alias r when the query's CTE "access_fast" holds md_object_access_fast(). */
 export function fastRecordAccess(tenant:string,user:string,act:'read'|'edit'|'delete',alias='r'){
  if(!/^\$\d+$/.test(tenant)||!/^\$\d+$/.test(user)||!/^[a-z]+$/.test(alias))throw Error('Invalid access parameters');

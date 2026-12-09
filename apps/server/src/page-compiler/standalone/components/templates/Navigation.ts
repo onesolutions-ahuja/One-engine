@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_navigation` -> the app's menu, as links or buttons. */
 export const navigation = defineComponent({
@@ -12,7 +12,7 @@ export const navigation = defineComponent({
   },
   alias: {label: 'title'},
   empty: true,
-  tsx: `import './Navigation.css';
+  tsx: cssImport('Navigation') + `
 
 export type NavigationItem = {key: string; label: string; href?: string};
 
@@ -24,9 +24,9 @@ export type NavigationProps = {
   className?: string;
 };
 
-export default function Navigation({items = [], active, title, onSelect, className}: NavigationProps) {
+export default function Navigation({items = [], active, title, onSelect, className,}: NavigationProps) {
   return (
-    <nav className={['navigation', className].filter(Boolean).join(' ')} aria-label={title ?? 'Menu'}>
+    <nav className={['navigation', className].filter(Boolean).join(' ')} aria-label={title ?? 'Menu'} >
       {title ? <span className="navigation__title">{title}</span> : null}
       <ul className="navigation__list">
         {items.map((item) => {

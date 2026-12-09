@@ -28,7 +28,50 @@ function SecretValue({value}:{value:string}){
   <CopyButton value={value} label="Copy secret"/>
  </span>;
 }
+type AccessKey={id:string;label:string;last4:string;created_at:string;last_used_at:string|null};
 const fresh=():Client=>({label:'',enabled:false,client_type:'public',require_mfa:true,redirects:[],scopes:['records:read'],users:[]});
+/** Personal keys for scripts and agents: list, create (shown once) and revoke. */
+function AccessKeys({request}:{request:Request}){
+ const [keys,setKeys]=useState<AccessKey[]>([]),[label,setLabel]=useState(''),[created,setCreated]=useState<{label:string;key:string}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const load=()=>request<AccessKey[]>('/me/access-keys').then(setKeys);
+ useEffect(()=>{void load().catch(e=>setMessage(String(e)));},[]);
+ const create=()=>{
+  if(!label.trim()||busy)return;
+  setBusy(true);setMessage('');
+  void request<{id:string;label:string;key:string}>('/me/access-keys',{method:'POST',body:JSON.stringify({label:label.trim()})})
+   .then(async r=>{setCreated({label:r.label,key:r.key});setLabel('');await load();})
+   .catch(e=>setMessage(String(e))).finally(()=>setBusy(false));
+ };
+ const revoke=(id:string)=>{
+  if(busy||!window.confirm('Revoke this access key? Scripts using it stop working.'))return;
+  setBusy(true);setMessage('');
+  void request('/me/access-keys/'+id,{method:'DELETE'}).then(load).catch(e=>setMessage(String(e))).finally(()=>setBusy(false));
+ };
+ return <section className="connected-apps-mcp" aria-label="Access keys">
+  <div className="connected-apps-mcp-row"><strong>Access keys</strong></div>
+  <p className="connected-apps-help">A personal key lets a script or agent call the MCP server URL with an
+   <code>Authorization: Bearer une_pat_…</code> header instead of the browser sign-in. A key works only on
+   <code>/api/mcp</code>, has your permissions, and is shown once.</p>
+  {message&&<p role="status" className="connected-apps-status">{message}</p>}
+  {created&&<div role="status" className="connected-apps-status connected-apps-secret">
+   <span>Save this key for “{created.label}” now. It is shown only once.</span>
+   <span className="connected-apps-secret-value"><code>{created.key}</code></span>
+   <CopyButton value={created.key} label="Copy access key"/>
+   <button type="button" className="btn" onClick={()=>setCreated(null)}>Dismiss</button></div>}
+  <div className="connected-apps-mcp-row">
+   <input className="form-control" aria-label="New access key label" placeholder="Label, for example Build agent"
+    maxLength={100} value={label} onChange={e=>setLabel(e.target.value)}/>
+   <button type="button" className="btn btn-brand" disabled={busy||!label.trim()} onClick={create}>New key</button>
+  </div>
+  {keys.length>0&&<table className="data-table md-admin-table"><thead><tr><th scope="col">Label</th><th scope="col">Key</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Actions</th></tr></thead><tbody>
+   {keys.map(k=><tr key={k.id}><td data-label="Label">{k.label}</td><td data-label="Key">{'••••••••'+k.last4}</td>
+    <td data-label="Created">{new Date(k.created_at).toLocaleString()}</td>
+    <td data-label="Last used">{k.last_used_at?new Date(k.last_used_at).toLocaleString():'Never'}</td>
+    <td><button type="button" className="btn" disabled={busy} onClick={()=>revoke(k.id)}>Revoke</button></td></tr>)}
+  </tbody></table>}
+  {keys.length===0&&<p className="connected-apps-help">No access keys yet.</p>}
+ </section>;
+}
 export default function TenantConnectedApps({request}:{request:Request}){
  const [data,setData]=useState<Data|null>(null),[draft,setDraft]=useState<Client>(fresh),[message,setMessage]=useState(''),[secret,setSecret]=useState(''),[busy,setBusy]=useState(false),[scopeSearch,setScopeSearch]=useState('');
  const [directoryOpen,setDirectoryOpen]=useState(true),[appSearch,setAppSearch]=useState(''),[userSearch,setUserSearch]=useState('');
@@ -75,6 +118,7 @@ export default function TenantConnectedApps({request}:{request:Request}){
    <p className="connected-apps-help">Paste this URL into an AI assistant's custom connector, with this app's Client ID and secret.
     Give the app the <code>mcp:access</code> scope and add the assistant's redirect URL, for example {AI_REDIRECTS.map((uri,i)=><span key={uri}>{i?' and ':''}<code>{uri}</code></span>)}.</p>
   </div>}
+  <AccessKeys request={request}/>
   {data.clients.length>0&&<div className="connected-apps-directory" aria-label="Existing OAuth applications">
    <div className="md-admin-actions"><button type="button" className="btn btn-brand" onClick={()=>{setDraft(fresh());setDirectoryOpen(false);setSecret('');}}>New connected app</button>
     {!directoryOpen&&<button type="button" className="btn" onClick={discard}>Browse applications</button>}</div>

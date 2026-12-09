@@ -1,8 +1,10 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_search` -> a search box with a submit button. */
 export const searchField = defineComponent({
   type: 'search',
+  // A Smart Scanner becomes a search box: USB/Bluetooth scanners type into it and press Enter.
+  also: ['scanner'],
   name: 'SearchField',
   props: {
     value: 'text',
@@ -13,8 +15,7 @@ export const searchField = defineComponent({
   },
   alias: {defaultValue: 'value', caption: 'label'},
   empty: true,
-  tsx: `import {useId} from 'react';
-import './SearchField.css';
+  tsx: cssImport('SearchField') + `import {useId} from 'react';
 
 export type SearchFieldProps = {
   value?: string;
@@ -43,7 +44,7 @@ export default function SearchField({
         event.preventDefault();
         onSubmit?.();
       }}
-    >
+     >
       <label className="search-field__label" htmlFor={id}>
         {label}
       </label>

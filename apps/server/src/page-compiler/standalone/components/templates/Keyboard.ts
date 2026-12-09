@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_keyboard` -> an on-screen keyboard that reports the key tapped. */
 export const keyboard = defineComponent({
@@ -6,27 +6,30 @@ export const keyboard = defineComponent({
   name: 'Keyboard',
   props: {
     value: 'text',
+    label: 'text',
     onKey: 'handler',
     onBackspace: 'handler',
   },
   alias: {defaultValue: 'value'},
   empty: true,
-  tsx: `import './Keyboard.css';
+  tsx: cssImport('Keyboard') + `
 
 const ROWS = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
 
 export type KeyboardProps = {
   /** The text typed so far, shown above the keys. */
   value?: string;
+  label?: string;
   onKey?: (key: string) => void;
   onBackspace?: () => void;
   className?: string;
 };
 
-export default function Keyboard({value = '', onKey, onBackspace, className}: KeyboardProps) {
+export default function Keyboard({value = '', label, onKey, onBackspace, className,}: KeyboardProps) {
   return (
-    <div className={['keyboard', className].filter(Boolean).join(' ')}>
-      <output className="keyboard__value" aria-live="polite">
+    <div className={['keyboard', className].filter(Boolean).join(' ')} >
+      {label ? <span className="keyboard__label" >{label}</span> : null}
+      <output className="keyboard__value" aria-live="polite" >
         {value || ' '}
       </output>
       <div className="keyboard__rows">
@@ -37,6 +40,7 @@ export default function Keyboard({value = '', onKey, onBackspace, className}: Ke
                 key={letter}
                 type="button"
                 className="keyboard__key"
+                
                 onClick={onKey ? () => onKey(letter) : undefined}
               >
                 {letter}

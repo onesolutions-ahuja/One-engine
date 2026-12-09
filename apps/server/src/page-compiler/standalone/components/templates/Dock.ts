@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_dock` -> a row of large buttons at the foot of the screen. */
 export const dock = defineComponent({
@@ -7,29 +7,43 @@ export const dock = defineComponent({
   props: {
     items: 'options',
     active: 'text',
+    title: 'text',
+    itemCount: 'number',
     onSelect: 'handler',
+    itemsVisible: 'options',
   },
+  alias: {dockActiveItem: 'active'},
   empty: true,
-  tsx: `import './Dock.css';
+  tsx: cssImport('Dock') + `
 
 export type DockItem = {key: string; label: string};
 
 export type DockProps = {
   items?: readonly DockItem[];
   active?: string;
+  title?: string;
+  /** How many items the saved dock shows; the rest are dropped. */
+  itemCount?: number;
   onSelect?: (key: string) => void;
+  /** Per item key: whether it shows (its Visible formula); missing means shown. */
+  itemsVisible?: Readonly<Record<string, unknown>>;
   className?: string;
 };
 
-export default function Dock({items = [], active, onSelect, className}: DockProps) {
+export default function Dock({items = [], active, title, itemCount, onSelect, itemsVisible, className,
+}: DockProps) {
+  const counted = itemCount && itemCount > 0 ? items.slice(0, itemCount) : items;
+  const shown = counted.filter(item => itemsVisible?.[item.key] === undefined || Boolean(itemsVisible[item.key]));
   return (
-    <nav className={['dock', className].filter(Boolean).join(' ')} aria-label="Dock">
-      {items.map((item) => (
+    <nav className={['dock', className].filter(Boolean).join(' ')} aria-label={title ?? 'Dock'} >
+      {title ? <span className="dock__title" >{title}</span> : null}
+      {shown.map(item => (
         <button
           key={item.key}
           type="button"
           className={'dock__item' + (item.key === active ? ' dock__item--active' : '')}
           aria-current={item.key === active ? 'page' : undefined}
+          
           onClick={onSelect ? () => onSelect(item.key) : undefined}
         >
           {item.label}

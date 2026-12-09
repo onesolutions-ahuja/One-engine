@@ -1,57 +1,97 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_multipage` -> a screen with several pages and a page strip. */
 export const multiPage = defineComponent({
   type: 'multipage',
   name: 'MultiPage',
   props: {
-    pages: 'list',
+    onStart: 'handler',
+    pages: 'options',
     active: 'text',
+    requested: 'text',
+    shown: 'text',
+    tabBar: 'boolean',
     onChange: 'handler',
   },
   children: true,
-  tsx: `import {Children, useState} from 'react';
+  tsx: cssImport('MultiPage') + `import {Children, useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
-import './MultiPage.css';
+
+export type MultiPageTab = {key: string; label: string; icon?: string};
 
 export type MultiPageProps = {
-  /** The page names, in drawing order. */
-  pages?: readonly string[];
-  /** The open page's name. Without it the component keeps the open page itself. */
+  /** The tabs, in drawing order; each is drawn by the child at the same place. */
+  pages?: readonly MultiPageTab[];
+  /** The tab the page's formula says is open; a tapped tab wins until this changes. */
   active?: string;
+  /** The tab the page asked for (a SCREEN that names this MultiPage and a tab). */
+  requested?: string;
+  /** The keys of the tabs to show, separated by commas; blank shows every tab. */
+  shown?: string;
+  /** False when the tabs are switched only by the page's formula. */
+  tabBar?: boolean;
   children?: ReactNode;
-  onChange?: (page: string) => void;
+  onChange?: (key: string) => void;
+  /** Runs once when this part of the screen first shows (its Start event). */
+  onStart?: () => void;
   className?: string;
 };
 
-export default function MultiPage({pages = [], active, children, onChange, className}: MultiPageProps) {
-  const [own, setOwn] = useState(0);
-  const chosen = active === undefined ? own : Math.max(0, pages.indexOf(active));
-  const current = Math.min(chosen, Math.max(0, pages.length - 1));
+export default function MultiPage({
+  pages = [],
+  active,
+  requested,
+  shown,
+  tabBar = true,
+  children,
+  onChange,
+  onStart,
+  className,
+}: MultiPageProps) {
+  useEffect(() => {
+    onStart?.();
+    // Once, on first show: the Start event does not run again on a redraw.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const [picked, setPicked] = useState<string | null>(requested || null);
+  const mounted = useRef(false);
+  // A new asked-for tab takes over; so does a new value of the page's formula (not on first paint).
+  useEffect(() => {
+    if (requested) setPicked(requested);
+  }, [requested]);
+  useEffect(() => {
+    if (mounted.current) setPicked(null);
+    mounted.current = true;
+  }, [active]);
+  const wanted = shown ? shown.split(',').map((key) => key.trim()).filter(Boolean) : null;
+  const tabs = wanted ? pages.filter((page) => wanted.includes(page.key)) : pages;
+  const open = tabs.find((page) => page.key === picked) ?? tabs.find((page) => page.key === active) ?? tabs[0];
   const panels = Children.toArray(children);
-  const choose = (index: number) => {
-    if (active === undefined) setOwn(index);
-    const page = pages[index];
-    if (page !== undefined) onChange?.(page);
+  // Only the open tab is drawn: the others are never made.
+  const panel = open ? panels[pages.findIndex((page) => page.key === open.key)] : null;
+  const choose = (key: string) => {
+    setPicked(key);
+    onChange?.(key);
   };
   return (
-    <section className={['multi-page', className].filter(Boolean).join(' ')}>
-      {pages.length > 1 ? (
-        <nav className="multi-page__strip" aria-label="Pages">
-          {pages.map((page, index) => (
+    <section className={['multi-page', className].filter(Boolean).join(' ')} >
+      {tabBar && tabs.length > 0 ? (
+        <nav className="multi-page__strip" role="tablist" aria-label="Pages">
+          {tabs.map((page) => (
             <button
-              key={page}
+              key={page.key}
               type="button"
-              className={'multi-page__page' + (index === current ? ' multi-page__page--active' : '')}
-              aria-current={index === current ? 'page' : undefined}
-              onClick={() => choose(index)}
+              role="tab"
+              aria-selected={page.key === open?.key}
+              className={'multi-page__page' + (page.key === open?.key ? ' multi-page__page--active' : '')}
+              onClick={() => choose(page.key)}
             >
-              {page}
+              {page.label}
             </button>
           ))}
         </nav>
       ) : null}
-      <div className="multi-page__panel">{panels[current] ?? null}</div>
+      <div className="multi-page__panel" role="tabpanel">{panel ?? null}</div>
     </section>
   );
 }

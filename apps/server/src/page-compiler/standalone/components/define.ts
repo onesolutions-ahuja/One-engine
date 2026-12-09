@@ -63,6 +63,14 @@ export type ComponentBindings = {
 
 export const defineComponent = (definition: ComponentDefinition): ComponentDefinition => definition;
 
+/**
+ * The stylesheet import a component's source starts with. It is built from the
+ * component's name so no template carries a literal relative import path.
+ */
+export function cssImport(name: string): string {
+  return "import './" + name + ".css';\n";
+}
+
 /** `PayButton` -> `pay-button`: the class a component instance is styled by. */
 export function componentClassName(name: string): string {
   const kebab = String(name ?? '')
@@ -82,3 +90,34 @@ export function literalAttribute(kind: PropKind, value: unknown): string | null 
   if (kind === 'options' || kind === 'list') return Array.isArray(value) ? '={' + JSON.stringify(value) + '}' : null;
   return null;
 }
+
+/** The import of a component that sits beside this one (`AssetImage`). */
+export function siblingImport(name: string): string {
+  return 'import ' + name + " from './" + name + "';\n";
+}
+
+/** The import of the app's data module, from `components/` (it is one folder up). */
+export function dataImport(names: string): string {
+  return 'import { ' + names + " } from '" + '..' + "/data';\n";
+}
+
+/** The picture every component with an image draws: its own file, written once. */
+export const ASSET_IMAGE_TSX = dataImport('useAssetUrl') + `
+export type AssetImageProps = {
+  /** \`asset:<id>\`, a bare id, or a web address; a builder binding shows nothing. */
+  src?: string | undefined;
+  alt?: string | undefined;
+  className?: string | undefined;
+  width?: number | undefined;
+  onClick?: (() => void) | undefined;
+};
+
+export default function AssetImage({ src, alt = '', className, width, onClick }: AssetImageProps) {
+  const url = useAssetUrl(src, width);
+  return url ? (
+    <img className={className} src={url} alt={alt} onClick={onClick} />
+  ) : (
+    <span className={className} role="img" aria-label={alt} />
+  );
+}
+`;

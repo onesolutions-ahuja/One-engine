@@ -79,7 +79,8 @@ test -f "$RELEASE/apps/server/dist-system/system-support/job-worker-entrypoint.j
 # Fail before switching services if a migration dependency is absent or unreadable.
 runuser -u metadrive -- test -r "$RELEASE/scripts/cart/migrate-cart-session-to-cart.mjs"
 
-# isolated-vm (the page-action sandbox) needs Node 24 and a native prebuild. A release that
+# isolated-vm 6 (the page-action sandbox) and AsyncLocalStorage.snapshot() need Node 22.7, plus
+# a native prebuild. A release that
 # cannot load it would start and then fail every page action, so stop BEFORE anything is
 # switched: the running release stays as it is and this one is simply not activated.
 NODE_BIN="$(command -v node || true)"
@@ -87,9 +88,8 @@ if [ -z "$NODE_BIN" ]; then
   echo "Refusing to deploy: no node on PATH." >&2
   exit 1
 fi
-NODE_MAJOR="$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')"
-if [ "${NODE_MAJOR:-0}" -lt 24 ]; then
-  echo "Refusing to deploy: this host has node $("$NODE_BIN" -v), and this release needs Node 24 or newer (isolated-vm 7)." >&2
+if ! "$NODE_BIN" -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(major>22||(major===22&&minor>=7)?0:1)'; then
+  echo "Refusing to deploy: this host has node $("$NODE_BIN" -v), and this release needs Node 22.7 or newer (AsyncLocalStorage.snapshot, isolated-vm 6)." >&2
   exit 1
 fi
 if ! (cd "$RELEASE" && runuser -u metadrive -- "$NODE_BIN" -e "require('isolated-vm')") >/dev/null 2>&1; then

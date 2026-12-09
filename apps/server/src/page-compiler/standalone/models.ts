@@ -23,12 +23,18 @@ export const MODELS_HEADER=['/**',' * The Objects of this app, as TypeScript typ
 const FIELD_TYPE:Readonly<Record<string,string>>=Object.freeze({
  number:'number',currency:'number',percent:'number',integer:'number',decimal:'number',
  double:'number',float:'number',rollup:'number',rollupsummary:'number',summary:'number',
+ // A formula field says what it returns: Formula(Number), Formula(Text), Formula(Boolean).
+ formulanumber:'number',formulacurrency:'number',formulapercent:'number',
+ formulatext:'string',formulaboolean:'boolean',formula:'string',
+ // A picture, a file or an attachment is a URL or an id, written as text.
+ image:'string',file:'string',attachment:'string',photo:'string',
  boolean:'boolean',checkbox:'boolean',switch:'boolean',
  date:'string',datetime:'string',time:'string',
  text:'string',string:'string',textarea:'string',longtext:'string',longtextarea:'string',
  richtext:'string',richtextarea:'string',email:'string',phone:'string',url:'string',
  picklist:'string',multipicklist:'string',picklistmultiselect:'string',multiselectpicklist:'string',
- reference:'string',lookup:'string',masterdetail:'string',autonumber:'string',id:'string'
+ // A lookup holds the related record the formula reads through (`row.Order.Name`).
+ reference:'Ref',lookup:'Ref',masterdetail:'Ref',autonumber:'string',id:'string'
 });
 
 /** "Cart Line" / "cart_line" / "cartLine" -> "CartLine". */
@@ -73,8 +79,13 @@ function interfaceBody(object:AppObject):string[]{
   const declared=(object.fields??[]).find(field=>String(field?.apiName??'').trim()===name);
   const label=typeof declared?.label==='string'&&declared.label.trim()
    ?'  /** '+declared.label.trim().replace(/\*\//g,'')+' */\n':'';
-  lines.push(label+'  '+fieldNameOf(name)+'?: '+type+';');
+  // A field a row does not carry reads as undefined; the type says what it is when it is there.
+  lines.push(label+'  '+fieldNameOf(name)+': '+type+';');
  }
+ // Every record carries when it was made and last changed, whether or not the Object lists them.
+ const own=fieldTypesOf(object);
+ for(const system of ['CreatedAt','LastModifiedDate'])
+  if(!(system in own))lines.push('  /** Set by the platform when the record is saved. */','  '+system+': string;');
  return lines;
 }
 
@@ -82,44 +93,79 @@ function interfaceBody(object:AppObject):string[]{
  * The app's Objects -> `models.ts` (`source`) and the index the page logic is given.
  * Every Object keeps its own interface, even when two Objects share a field name.
  */
-export function modelTypes(objects:readonly AppObject[]):{source:string;index:ModelIndex}{
- const index:ModelIndex=new Map<string,{typeName:string;fields:Record<string,string>}>();
+/** The longest models.ts a person reads before the Objects are split by file. */
+const MAX_MODELS=420;
+/** What a lookup holds: the related record's id, and the fields a formula reads. */
+const REF_LINES=['/** A related record, as a lookup holds it: its id, and the fields a formula reads. */',
+ 'export type Ref = string & { [field: string]: Ref };',''];
+/** The index of a models file: every Object by the name its pages use. */
+const indexLines=(items:Array<{apiName:string;typeName:string;map?:string}>):string[]=>[
+ '/** Every Object of the app, by the name its pages use. */','export type Models = {',
+ ...items.map(item=>'  '+JSON.stringify(item.apiName)+': '+(item.map??item.typeName)+';'),'};','',
+ 'export type ModelName = keyof Models;','',
+ '/** The rows a page holds: an Object -> its rows (an Object the page does not read is absent). */',
+ 'export type ModelRows = { [K in ModelName]?: Models[K][] };','',
+ '/** The rows of one Object of this page (empty when the page does not read it). */',
+ 'export function rowsOf<K extends ModelName>(rows: ModelRows, name: K): Models[K][] {',
+ '  return rows[name] ?? [];','}'];
+
+export function modelTypes(objects:readonly AppObject[]):{source:string;
+ files:Array<{path:string;content:string}>;index:ModelIndex}{
+ const index:ModelIndex=new Map();
  const used=new Set<string>();
- const interfaces:string[]=[];
- const modelLines:string[]=[];
+ const items:Array<{apiName:string;typeName:string;text:string}>=[]; 
  for(const object of objects??[]){
   const apiName=String(object?.apiName??'').trim();
   if(!apiName||!/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/.test(apiName)||index.has(apiName))continue;
   let typeName=typeNameOf(apiName);
-  // Two Objects can spell the same type name ("Cart Line" and "cart_line"): the interfaces
+  // Two Objects can spell the same type name ("Cart Line" and "cart_line"): the types
   // keep both, so a page cannot type one Object's rows as another's.
   for(let suffix=2;used.has(typeName);suffix++)typeName=typeNameOf(apiName)+String(suffix);
   used.add(typeName);
-  index.set(apiName,{typeName,fields:fieldTypesOf(object)});
-  interfaces.push('export interface '+typeName+' {\n'+interfaceBody(object).join('\n')+'\n}');
-  modelLines.push('  '+JSON.stringify(apiName)+': '+typeName+';');
+  const targets:Record<string,string>={};
+  for(const field of object.fields??[]){
+   const target=field.relationship?.targetObject;
+   if(typeof target==='string'&&target)targets[field.apiName]=target;
+  }
+  index.set(apiName,{typeName,fields:fieldTypesOf(object),...(Object.keys(targets).length?{targets}:{})});
+  // A type alias (not an interface): an Object's rows are a plain record, so a helper that
+  // takes `Row[]` can be given `CartLine[]` without a cast.
+  items.push({apiName,typeName,
+   text:'export type '+typeName+' = {\n'+interfaceBody(object).join('\n')+'\n};'});
  }
- if(!interfaces.length)return {source:[MODELS_HEADER,'',
+ const tail:Array<{apiName:string;typeName:string;map?:string}>=items;
+ if(!items.length)return {source:[MODELS_HEADER,'',
   '/** This app declares no Object: no page has rows of its own. */',
   'export type Models = Record<never, never>;',
   'export type ModelName = keyof Models;',
   'export type ModelRows = { [K in ModelName]?: Models[K][] };','',
   '/** The rows of one Object of this page (empty: the app declares no Object). */',
   'export function rowsOf<K extends ModelName>(rows: ModelRows, name: K): Models[K][] {',
-  '  return rows[name] ?? [];',
-  '}',''].join('\n'),index};
- return {source:[MODELS_HEADER,'',
+  '  return rows[name] ?? [];','}',''].join('\n'),files:[],index};
+ const lines=items.reduce((total,item)=>total+item.text.split('\n').length+1,0);
+ if(lines<=MAX_MODELS)return {source:[MODELS_HEADER,'',...REF_LINES,
   '/** The rows of an Object the app reads and saves: typed from its own fields. */',
-  ...interfaces.flatMap(text=>[text,'']),
-  '/** Every Object of the app, by the name its pages use. */',
-  'export type Models = {',
-  ...modelLines,
-  '};','',
-  'export type ModelName = keyof Models;','',
-  '/** The rows a page holds: an Object -> its rows (an Object the page does not read is absent). */',
-  'export type ModelRows = { [K in ModelName]?: Models[K][] };','',
-  '/** The rows of one Object of this page (empty when the page does not read it). */',
-  'export function rowsOf<K extends ModelName>(rows: ModelRows, name: K): Models[K][] {',
-  '  return rows[name] ?? [];',
-  '}',''].join('\n'),index};
+  ...items.flatMap(item=>[item.text,'']),
+  ...indexLines(tail),''].join('\n'),files:[],index};
+ // A long list of Objects is split by file: models.ts re-exports them and keeps the index.
+ const chunks:Array<typeof items>=[];
+ let current:typeof items=[],currentLines=0;
+ for(const item of items){
+  const size=item.text.split('\n').length+1;
+  if(current.length&&currentLines+size>MAX_MODELS){chunks.push(current);current=[];currentLines=0;}
+  current.push(item);currentLines+=size;
+ }
+ if(current.length)chunks.push(current);
+ const files=chunks.map((chunk,at)=>({path:'models/model-'+(at+1)+'.ts',content:[
+  MODELS_HEADER,'',
+  ...(at===0?REF_LINES:["import type { Ref } from '"+'.'+"/model-1';",'']),
+  ...chunk.flatMap(item=>[item.text,''])].join('\n')}));
+ const map=items.map(item=>{
+  const at=chunks.findIndex(chunk=>chunk.some(other=>other.typeName===item.typeName));
+  return {...item,typeName:item.typeName,
+   map:'import('+JSON.stringify('./models/model-'+(at+1))+').'+item.typeName};
+ });
+ return {source:[MODELS_HEADER,'',
+  ...files.map(file=>'export * from '+JSON.stringify('./'+file.path.replace(/\.ts$/,''))+';'),'',
+  ...indexLines(map),''].join('\n'),files,index};
 }

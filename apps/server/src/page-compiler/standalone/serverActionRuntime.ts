@@ -22,9 +22,18 @@ import {withRecordReadScope} from '../../system-support/record-read-scope.js';
 import {trustedFormulaSession} from '../../system-support/formula-data-action-runtime.js';
 import {loadConnectionSnapshot} from '../../system-support/tenant-connections.js';
 import {toPairs} from '../code/formulaLibrary.js';
-import {runSandboxedAction,sandboxDeadline,SANDBOX_TIMEOUT_MS,
- type SandboxDeadline} from '../../system-support/script-sandbox.js';
 import {serverSteps} from './serverSteps.js';
+import {randomUUID} from 'node:crypto';
+// The same services the page-code runtime uses: a message and a Flow run AFTER the commit, a PDF
+// and a guest link run INSIDE the action (their result is used by the formula), and a callout runs
+// outside it (system-support/page-code-runtime.ts:636-654, 893-903).
+import {sendActionCommunication} from '../../system-support/action-formula-communication-service.js';
+import {runActionCallout} from '../../system-support/action-formula-callout-service.js';
+import {FlowRecordQuery} from '../../system-files/flow-record-query.js';
+import type {GuestAccessService} from '../../system-support/guest-access-service.js';
+import type {NamedCredentialService} from '../../system-support/named-credential-service.js';
+import {runSandboxedAction,sandboxDeadline,withSandboxSlot,SANDBOX_TIMEOUT_MS,
+ type SandboxDeadline} from '../../system-support/script-sandbox.js';
 
 type Actor={tenant_id:string;user_id:string};
 type Row=Record<string,unknown>;
@@ -47,6 +56,8 @@ export type ServerActionAnswer={ok:boolean;error?:string;
 export type ServerActionRequest={page:string;action:string;
  /** This window's id: its own live change is not read back. */
  clientId?:string;
+ /** This site's address, seen by the server: a guest link is made for it. */
+ origin?:string;
  /** This tap's id (made once per tap): the same id again gets the same answer, run once. */
  requestId?:string;
  input:{values:Record<string,unknown>;recordId:string;rowObject:string;
@@ -57,12 +68,18 @@ export type ServerActionDeps={
  db:Pick<SqlPersistence,'transaction'|'query'>;
  records:RecordEngine;
  rbac?:Pick<RbacEngine,'allowedMany'>;
+ /** The same services page-code-runtime uses (893-903): messages and Flows after the commit, a
+  * PDF and a guest link inside the action (their result is used). */
+ namedCredentials?:NamedCredentialService;
+ guests?:Pick<GuestAccessService,'link'>;
+ flows?:{execute(tenantId:string,apiName:string,userId:string,inputs:unknown):Promise<unknown>};
+ pdf?:(actor:{tenant_id:string;user_id:string},template:unknown,recordId:unknown)=>Promise<unknown>;
 };
 
 const scalar=(value:unknown):boolean=>value===null||['string','number','boolean'].includes(typeof value);
 
 /** The body of POST /api/apps/:appId/actions, checked: names, page values, the tap, the answers. */
-export function parseServerActionRequest(body:unknown):ServerActionRequest{
+export function parseServerActionRequest(body:unknown,seen:{origin?:unknown}={}):ServerActionRequest{
  const raw=(body&&typeof body==='object'&&!Array.isArray(body)?body:{}) as Record<string,unknown>;
  if(typeof raw.page!=='string'||!pagePattern.test(raw.page))throw Error('Invalid page');
  if(typeof raw.action!=='string'||!actionPattern.test(raw.action))throw Error('Invalid action');
@@ -83,6 +100,8 @@ export function parseServerActionRequest(body:unknown):ServerActionRequest{
   &&Number.isFinite(Number(position.longitude)))
   device.LOCATION={latitude:Number(position.latitude),longitude:Number(position.longitude)};
  return {page:raw.page,action:raw.action,
+  ...(typeof seen.origin==='string'&&/^https?:\/\/[A-Za-z0-9.:-]{1,200}$/.test(seen.origin)
+   ?{origin:seen.origin}:{}),
   ...(typeof raw.clientId==='string'&&clientPattern.test(raw.clientId)?{clientId:raw.clientId}:{}),
   ...(typeof raw.requestId==='string'&&clientPattern.test(raw.requestId)
    ?{requestId:raw.requestId}:{}),
@@ -119,51 +138,170 @@ export async function runServerAction(deps:ServerActionDeps,actor:Actor,_build:s
  if(started.state==='busy')
   return {ok:false,error:'That action is already running; nothing was done twice',effects:[],
    changes:[]};
- const changes:ServerActionChange[]=[];
  // The whole action has a time limit: a step that reads or writes records checks it, so a loop
  // stops instead of holding the transaction open.
  const deadline=sandboxDeadline();
- // What the action may call: every record call it makes is one of the user's own, and it
- // throws when it is out of time.
- const api=serverDb(deps.records,actor,changes,deadline);
- let answer:ServerActionAnswer;
- try{
-  const effects=(await deps.db.transaction(()=>withRecordReadScope(async()=>{
-   // This window's own save: its live event can be told apart (the page does not read it back).
-   if(request.clientId)
-    await deps.db.query('SELECT set_config($1,$2,true)',['une.client_id',request.clientId]);
-   // The action runs in ITS OWN V8 isolate: no host value goes in (db and input are made in
-   // there from JSON text), and a loop inside it is stopped at the time limit, after an await
-   // too. Its record calls come back here, one at a time, as JSON.
-   const ran=await runSandboxedAction({code:text,action:request.action,filename:'page.server.js',
-    timeoutMs:SANDBOX_TIMEOUT_MS,
-    prepare:source=>actionInput(deps,actor,request,permissionsOf(source)),
-    call:async(method,args)=>{
-     // Only the record calls this API OWNS: a name it inherits (toString, constructor, …) is
-     // not a call the page may make, whatever it is called with.
-     const fn=Object.getOwnPropertyDescriptor(api as object,method)?.value as
-      ((...params:unknown[])=>unknown)|undefined;
-     if(typeof fn!=='function')throw Error('Unknown record call: '+method);
-     return await fn(...args);
-    }});
-   deadline.check();
-   return cleanEffects(ran?.effects);
-  }))) as ServerActionEffect[];
-  answer={ok:true,effects,changes};
- }catch(error){
-  // The transaction rolled back: nothing was saved, so nothing is reported as changed.
-  const needs=(error as {needs?:unknown}).needs;
-  if(needs&&typeof needs==='object'){
-   const step=needs as {kind?:unknown;message?:unknown};
-   answer={ok:false,needs:{kind:String(step.kind??'').slice(0,40),
-    message:typeof step.message==='string'?step.message.slice(0,500):''},effects:[],changes:[]};
-  }else{
-   answer={ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
-    effects:[],changes:[]};
+ let answer:ServerActionAnswer={ok:false,error:'The action did not run; nothing was saved',
+  effects:[],changes:[]};
+ // A callout rolls the transaction back, runs OUTSIDE it on the server, and the action starts
+ // again from the start with its answer (page-code-runtime.ts:869-886): same tap, same save.
+ const outside:PostCommit={queue:[],answers:new Map()};
+ for(let attempt=0;;attempt++){
+  // Every attempt collects its own work again: a rolled back attempt sends no message and runs
+  // no Flow, no PDF and no guest link.
+  const collected:PostCommitStep[]=[];
+  const changes:ServerActionChange[]=[];
+  // The n-th callout of THIS run: the same n on the run that answers it (page-code-runtime:639).
+  const seenCallouts={n:0};
+  // What the action may call: every record call it makes is one of the user's own, and it
+  // throws when it is out of time.
+  const api=serverDb(deps,actor,changes,deadline,collected,outside,seenCallouts,request);
+  try{
+   // The slot comes BEFORE the transaction: a tap waiting for its turn holds no connection, so
+   // one action's PIN check can always take the second connection it needs (script-sandbox.ts).
+   const effects=(await withSandboxSlot(()=>deps.db.transaction(()=>withRecordReadScope(async()=>{
+    // This window's own save: its live event can be told apart (the page does not read it back).
+    if(request.clientId)
+     await deps.db.query('SELECT set_config($1,$2,true)',['une.client_id',request.clientId]);
+    // The action runs in ITS OWN V8 isolate: no host value goes in (db and input are made in
+    // there from JSON text), and a loop inside it is stopped at the time limit, after an await
+    // too. Its record calls come back here, one at a time, as JSON.
+    const ran=await runSandboxedAction({code:text,action:request.action,filename:'page.server.js',
+     timeoutMs:SANDBOX_TIMEOUT_MS,
+     // Its slot is held by withSandboxSlot, before the transaction's connection.
+     slotHeld:true,
+     prepare:source=>actionInput(deps,actor,request,permissionsOf(source),source),
+     call:async(method,args)=>{
+      // Only the record calls this API OWNS: a name it inherits (toString, constructor, …) is
+      // not a call the page may make, whatever it is called with.
+      const fn=Object.getOwnPropertyDescriptor(api as object,method)?.value as
+       ((...params:unknown[])=>unknown)|undefined;
+      if(typeof fn!=='function')throw Error('Unknown record call: '+method);
+      return await fn(...args);
+     }});
+    deadline.check();
+    return cleanEffects(ran?.effects);
+   })))) as ServerActionEffect[];
+   // COMMITTED. The steps the action collected run now, in the order it asked for them: no
+   // message or Flow can undo (or be undone by) the save above.
+   outside.queue=collected;
+   const failed=await runPostCommit(deps,actor,collected);
+   answer={ok:true,effects,changes};
+   // A failed message does not undo the committed save; it is reported with the result
+   // (the same wording page-code-runtime.ts:903 uses).
+   if(failed.length)answer.error='Saved, but not sent - '+failed.join('; ');
+   break;
+  }catch(error){
+   // The transaction rolled back: nothing was saved, so nothing is reported as changed.
+   const needs=(error as {needs?:unknown}).needs;
+   const callout=needs&&typeof needs==='object'
+    &&(needs as {kind?:unknown}).kind==='callout'
+    ?calloutOf((needs as {message?:unknown}).message):null;
+   if(callout){
+    // The connector answers now: no database connection and no lock is held while it does.
+    if(attempt>=MAX_OUTSIDE_STEPS){
+     answer={ok:false,error:'This action calls out too many times; nothing was saved',
+      effects:[],changes:[]};
+     break;
+    }
+    try{outside.answers.set(callout.key,await runOutsideCallout(deps,actor,callout.operation,
+     callout.values));}
+    catch(failed){
+     answer={ok:false,error:failed instanceof Error?failed.message
+      :'The callout failed; nothing was saved',effects:[],changes:[]};
+     break;
+    }
+    continue;
+   }
+   if(needs&&typeof needs==='object'){
+    const step=needs as {kind?:unknown;message?:unknown};
+    answer={ok:false,needs:{kind:String(step.kind??'').slice(0,40),
+     message:typeof step.message==='string'?step.message.slice(0,500):''},effects:[],changes:[]};
+   }else{
+    answer={ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
+     effects:[],changes:[]};
+   }
+   break;
   }
  }
  await rememberActionRequest(deps,actor,request,answer);
  return answer;
+}
+
+/** A message of EMAIL / WHATSAPP / SMS, sent once the save has committed. */
+type QueuedCommunication={kind:'EMAIL'|'WHATSAPP'|'SMS';credential:string;values:string[]};
+/** A Flow: run once the save has committed. A PDF and a guest link are NOT here: the formula uses
+ * their result (GUESTLINK's x.Url is printed as a QR code), so they run inside the action. */
+type QueuedStep={kind:'FLOW';args:unknown[]};
+type PostCommitStep=QueuedCommunication|QueuedStep;
+/** What one action collected for after its commit, and this tap's callout answers. */
+type PostCommit={queue:PostCommitStep[];answers:Map<string,unknown>};
+/** Most callouts one tap may make (page-code-runtime.ts:93 uses the same limit). */
+const MAX_OUTSIDE_STEPS=250;
+
+/**
+ * The work collected during the action, run AFTER its transaction committed, in its order: the
+ * message goes through the Named Credential that sends it, the Flow runs as the button would.
+ * Only what LEAVES the system is here: a PDF and a guest link return a value the formula uses, so
+ * they run inside the action (serverDb below). A failure here is reported with the answer; it
+ * never rolls the save back (page-code-runtime.ts:893-903).
+ */
+async function runPostCommit(deps:ServerActionDeps,actor:Actor,queue:readonly PostCommitStep[])
+ :Promise<string[]>{
+ const failed:string[]=[];
+ for(const step of queue){
+  try{
+   if(step.kind==='FLOW'){
+    if(!deps.flows)throw Error('Flows are unavailable');
+    await deps.flows.execute(actor.tenant_id,String(step.args[0]??''),actor.user_id,{});
+   }else{
+    if(!deps.namedCredentials||!deps.rbac)throw Error('delivery service unavailable');
+    await sendActionCommunication(deps.db as SqlPersistence,deps.rbac as unknown as RbacEngine,
+     deps.namedCredentials,actor.tenant_id,actor.user_id,step.kind,step.credential,step.values,
+     randomUUID());
+   }
+  }catch(error){
+   failed.push(step.kind+': '+(error instanceof Error?error.message:'did not run'));
+  }
+ }
+ return failed;
+}
+
+/** One callout: the connector call, and the key its answer is kept under for the next run. */
+type PendingCallout={key:string;operation:unknown;values:Record<string,unknown>};
+/**
+ * CALLOUT('Connector.Operation', 'Field', Value, …): the connector's operation fills its blanks
+ * from named fields, so the pairs become one object (action-formula-callout-service.ts:44-48).
+ */
+function calloutValuesOf(values:unknown[]):Record<string,unknown>{
+ const only=values.length===1?values[0]:undefined;
+ if(only&&typeof only==='object'&&!Array.isArray(only))return only as Record<string,unknown>;
+ const pairs:Record<string,unknown>={};
+ for(let at=0;at+1<values.length;at+=2)pairs[String(values[at])]=values[at+1];
+ return pairs;
+}
+/** The callout a `needs` asks for, or null when the action asks the browser something else. */
+function calloutOf(message:unknown):PendingCallout|null{
+ if(typeof message!=='string'||!message.startsWith('CALLOUT#'))return null;
+ const at=message.indexOf(':');
+ if(at<0)return null;
+ try{
+  const [operation,values]=JSON.parse(message.slice(at+1)) as [unknown,unknown];
+  return {key:message,operation,
+   values:values&&typeof values==='object'&&!Array.isArray(values)
+    ?values as Record<string,unknown>:{}};
+ }catch{return null;}
+}
+
+/** The connector call itself: the same one /api/action-formulas/callout makes (server.ts:2350). */
+async function runOutsideCallout(deps:ServerActionDeps,actor:Actor,operation:unknown,
+ values:Record<string,unknown>):Promise<unknown>{
+ if(!deps.rbac||!deps.namedCredentials)throw Error('CALLOUT is unavailable');
+ return runActionCallout({db:deps.db as SqlPersistence,rbac:deps.rbac as unknown as RbacEngine,
+  query:new FlowRecordQuery(deps.db as SqlPersistence,deps.rbac as unknown as RbacEngine),
+  callout:(tenantId,userId,config,variables,calloutKey)=>
+   deps.namedCredentials!.callout(tenantId,userId,config,variables,calloutKey)},
+  actor.tenant_id,actor.user_id,operation,values,randomUUID());
 }
 
 /** How long a tap's id is kept: a repeat after this is a new tap. */
@@ -177,37 +315,52 @@ type Started={state:'run'}|{state:'done';answer:ServerActionAnswer}|{state:'busy
  * instead of saving twice. The key is tenant + USER + tap id: two people never share one
  * answer. A row whose answer never came is treated as free after 10 minutes.
  */
+/** When the old tap ids of this process were last cleared (one clean-up a minute, not one a tap). */
+let requestsCleanedAt=0;
+
 async function startActionRequest(deps:ServerActionDeps,actor:Actor,
  request:ServerActionRequest):Promise<Started>{
  if(!request.requestId)return {state:'run'};
  const tenantId=actor.tenant_id,userId=actor.user_id;
- try{
-  const found=await deps.db.query<{answer:ServerActionAnswer|null}>(
-   'SELECT answer FROM md_action_request WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',
-   [tenantId,userId,request.requestId]);
-  const kept=found.rows[0];
-  if(kept){
-   if(kept.answer)return {state:'done',answer:kept.answer};
-   // Another copy of this tap is running: its answer is this tap's answer too.
-   for(let wait=0;wait<40;wait++){
-    await new Promise(resolve=>setTimeout(resolve,250));
-    const again=await deps.db.query<{answer:ServerActionAnswer|null}>(
-     'SELECT answer FROM md_action_request WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',
-     [tenantId,userId,request.requestId]);
-    const answer=again.rows[0]?.answer;
-    if(answer)return {state:'done',answer};
-   }
-   return {state:'busy'};
+ const look=async()=>deps.db.query<{answer:ServerActionAnswer|null}>(
+  'SELECT answer FROM md_action_request WHERE tenant_id=$1 AND user_id=$2 AND request_id=$3',
+  [tenantId,userId,request.requestId]);
+ // Its answer is this tap's answer too: wait for it OUTSIDE any transaction (no connection held).
+ const waitForAnswer=async():Promise<Started>=>{
+  for(let wait=0;wait<40;wait++){
+   await new Promise(resolve=>setTimeout(resolve,250));
+   const answer=(await look()).rows[0]?.answer;
+   if(answer)return {state:'done',answer};
   }
-  const claimed=await deps.db.query<{request_id:string}>(
-   'INSERT INTO md_action_request(tenant_id,user_id,request_id,page,action) '
-   +'VALUES($1,$2,$3,$4,$5) '
-   +'ON CONFLICT (tenant_id,user_id,request_id) DO NOTHING RETURNING request_id',
-   [tenantId,userId,request.requestId,request.page,request.action]);
-  if(!claimed.rows.length)return {state:'busy'};
-  await deps.db.query('DELETE FROM md_action_request WHERE tenant_id=$1 AND started_at < now() - '
-   +REQUEST_TTL,[tenantId]);
-  return {state:'run'};
+  return {state:'busy'};
+ };
+ try{
+  // A tap usually knows its own id already: one statement, no transaction at all.
+  const known=(await look()).rows[0];
+  if(known?.answer)return {state:'done',answer:known.answer};
+  if(known)return await waitForAnswer();
+  // The claim is ONE transaction (BEGIN + SET + the statements + COMMIT), not one per statement:
+  // a tap pays for its own round trips, not for the guard's bookkeeping.
+  type Claim={state:'run'}|{state:'wait'}|{state:'busy'};
+  const claim=await deps.db.transaction(async():Promise<Claim>=>{
+   // Re-read inside the claim: two copies of the tap may have passed the read above together.
+   if((await look()).rows[0])return {state:'wait'};
+   const claimed=await deps.db.query<{request_id:string}>(
+    'INSERT INTO md_action_request(tenant_id,user_id,request_id,page,action) '
+    +'VALUES($1,$2,$3,$4,$5) '
+    +'ON CONFLICT (tenant_id,user_id,request_id) DO NOTHING RETURNING request_id',
+    [tenantId,userId,request.requestId,request.page,request.action]);
+   if(!claimed.rows.length)return {state:'busy'};
+   // Old ids are cleared once a minute for this process, never on every tap.
+   const now=Date.now();
+   if(now-requestsCleanedAt>60_000){
+    requestsCleanedAt=now;
+    await deps.db.query('DELETE FROM md_action_request WHERE tenant_id=$1 AND started_at < now() - '
+     +REQUEST_TTL,[tenantId]);
+   }
+   return {state:'run'};
+  });
+  return claim.state==='wait'?await waitForAnswer():claim;
  }catch(error){
   // A deployment without the guard's table still runs its actions (it only loses the guard).
   console.error('action request id not kept: '+(error instanceof Error?error.message:String(error)));
@@ -236,16 +389,38 @@ async function rememberActionRequest(deps:ServerActionDeps,actor:Actor,
 }
 
 /** What the action is given: page values, the tapped row (read again), the user, the till. */
+/** The signed-in identity (the user's fields and the tenant's company values) is the same for a
+ *  burst of taps: it is read once and kept for a few seconds, so a tap does not pay five reads for
+ *  what the page already shows. Only display values live here: every write is still checked. */
+const IDENTITY_TTL_MS=5000;
+type Identity=Awaited<ReturnType<typeof trustedFormulaSession>>;
+const identities=new Map<string,{at:number;value:Identity}>();
+function cachedIdentity(db:never,actor:Actor):Promise<Identity>{
+ const key=actor.tenant_id+'|'+actor.user_id+'|'+String((actor as {staff_id?:string}).staff_id??'');
+ const held=identities.get(key);
+ if(held&&Date.now()-held.at<IDENTITY_TTL_MS)return Promise.resolve(held.value);
+ return trustedFormulaSession(db,actor).then(value=>{
+  // Never unbounded: a long-lived process keeps the last few hundred identities at most.
+  if(identities.size>500)identities.clear();
+  identities.set(key,{at:Date.now(),value});
+  return value;
+ });
+}
+
 async function actionInput(deps:ServerActionDeps,actor:Actor,request:ServerActionRequest,
- permissions:readonly string[]):Promise<Record<string,unknown>>{
+ permissions:readonly string[],source:string):Promise<Record<string,unknown>>{
  const input:Record<string,unknown>={
   values:request.input.values,recordId:request.input.recordId,rowObject:request.input.rowObject,
   event:request.input.event,sessionId:request.input.sessionId,deviceKey:request.input.deviceKey??'',
   answers:request.input.answers,device:request.input.device,
  };
+ // A page that never asks CONNECTED(...) has no reason to read the connections: one less read a tap.
+ const wantsConnections=/CONNECTED\s*\(/.test(source);
  const [identity,connections,allowed]=await Promise.all([
-  trustedFormulaSession(deps.db as never,actor).catch(()=>null),
-  loadConnectionSnapshot(deps.db as never,actor.tenant_id).catch(()=>null),
+  cachedIdentity(deps.db as never,actor).catch(()=>null),
+  wantsConnections
+   ?loadConnectionSnapshot(deps.db as never,actor.tenant_id).catch(()=>null)
+   :Promise.resolve(null),
   deps.rbac&&permissions.length
    ?deps.rbac.allowedMany(actor.tenant_id,actor.user_id,permissions.map(permissionCheck)).catch(()=>[])
    :Promise.resolve([] as boolean[]),
@@ -321,9 +496,19 @@ const objectOf=(object:unknown):string=>{
 };
 
 /** The record API a server action is given: every call is one of the user's own record calls. */
-function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
- deadline?:SandboxDeadline){
+function serverDb(deps:ServerActionDeps,actor:Actor,changes:ServerActionChange[],
+ deadline:SandboxDeadline|undefined,collected:PostCommitStep[],outside:PostCommit,
+ seenCallouts:{n:number},request:ServerActionRequest){
+ const records=deps.records;
  const filtersOf=(where:unknown):RecordFilter[]=>criteriaFilters(pairsOf(where));
+ // A message is collected here and sent after COMMIT: never inside the transaction.
+ const queueCommunication=(kind:'EMAIL'|'WHATSAPP'|'SMS',credential:unknown,values:unknown[])=>{
+  if(typeof credential!=='string'||!credential)throw Error(kind+' needs a Named Credential');
+  // The server takes text: a blank part (a missing attachment) is left out, as data.ts does.
+  collected.push({kind,credential,
+   values:values.filter(value=>value!==undefined&&value!==null&&value!=='').map(String)});
+  return {queued:true as const};
+ };
  const read=async(object:string,where:unknown,limit:number):Promise<Row[]>=>{
   deadline?.check();
   const page=(await records.list(actor.tenant_id,actor.user_id,object,limit,0,
@@ -364,6 +549,11 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
   if(kind==='MIN')return Math.min(...numbers);
   return Math.max(...numbers);
  };
+ /** Updates in ONE batch call of the record engine (one at a time when it has no batch). */
+ const updateAll=async(object:string,items:Array<{id:string;values:Record<string,unknown>}>):Promise<void>=>{
+  if(typeof records.updateMany==='function'){await records.updateMany(actor.tenant_id,actor.user_id,object,items);return;}
+  for(const item of items)await records.update(actor.tenant_id,actor.user_id,object,item.id,item.values);
+ };
  const saved=async(object:string,id:string,operation:'create'|'update'):Promise<Row>=>{
   let row:Row={Id:id};
   try{row=await records.get(actor.tenant_id,actor.user_id,object,id) as Row;}
@@ -373,6 +563,52 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
  };
  return {
   ...serverSteps(records,actor),
+  // ---- the steps the server runs: a message and a Flow after the commit, a PDF and a guest link
+  // ---- inside it (their result is used) ------------------------------------------------------
+  sendEmail:(credential:unknown,to:unknown,subject:unknown,body:unknown,attachment?:unknown)=>
+   queueCommunication('EMAIL',credential,[to,subject,body,attachment]),
+  sendWhatsApp:(credential:unknown,to:unknown,message:unknown)=>
+   queueCommunication('WHATSAPP',credential,[to,message]),
+  sendSms:(credential:unknown,to:unknown,message:unknown)=>
+   queueCommunication('SMS',credential,[to,message]),
+  async runFlow(name:unknown):Promise<{queued:true}>{
+   collected.push({kind:'FLOW',args:[name]});
+   return {queued:true};
+  },
+  /**
+   * CREATEPDF(template, recordId): the print service draws the PDF NOW, inside the action, so the
+   * step after it can use the file (`AS(f)` -> f.FileId). Its row is written in this transaction:
+   * a rolled back action saves no file.
+   */
+  async createPdf(template:unknown,recordId:unknown):Promise<unknown>{
+   if(!deps.pdf)throw Error('the print service is unavailable');
+   return await deps.pdf(actor,template,recordId);
+  },
+  /**
+   * GUESTLINK(App, RecordId): the record's guest link, made NOW, inside the action, because the
+   * formula prints it and an action's answer cannot carry a result back to the page. The service
+   * joins this transaction (SqlPersistence.transaction is a savepoint), so a rolled back action
+   * leaves no link and the record's old link keeps working. The names are the ones the page's
+   * GUESTLINK helper gives: x.Url, x.Path, x.Id (appFiles.ts:719-727).
+   */
+  async guestLink(app:unknown,recordId:unknown):Promise<{Id:string;Path:string;Url:string}>{
+   if(!deps.guests)throw Error('guest access is unavailable');
+   const link=await deps.guests.link(actor,{appId:app,recordId,origin:request.origin});
+   return {Id:link.id,Path:link.path,Url:link.url};
+  },
+  /**
+   * CALLOUT: the action stops here. The transaction is rolled back, the connector runs OUTSIDE
+   * it, and the action runs again from the start with the answer (page-code-runtime.ts:636-642,
+   * 869-886). The n-th callout of a run keeps the same key, so the answer is found again.
+   */
+  async callout(operation:unknown,...values:unknown[]):Promise<unknown>{
+   const payload=JSON.stringify([operation,calloutValuesOf(values)]);
+   const calloutKey='CALLOUT#'+(seenCallouts.n++)+':'+payload;
+   if(outside.answers.has(calloutKey))return outside.answers.get(calloutKey);
+   if(calloutKey.length>480)throw Error('CALLOUT arguments are too long for a server action');
+   throw Object.assign(new Error('CALLOUT runs outside the save'),
+    {needs:{kind:'callout',message:calloutKey}});
+  },
   get,
   list,
   count:(object:unknown,where:unknown={})=>total('COUNT',objectOf(object),'',where),
@@ -404,13 +640,42 @@ function serverDb(records:RecordEngine,actor:Actor,changes:ServerActionChange[],
    const name=objectOf(object);
    const rows=await read(name,where,RECORD_SET_LIMIT);
    const values2=valuesOf(values);
-   for(const row of rows){
-    const id=String(row.Id??'');
-    if(!uuid.test(id))throw Error('UPDATERECORD needs a record Id');
-    await records.update(actor.tenant_id,actor.user_id,name,id,values2);
-    await saved(name,id,'update');
-   }
+   const ids=rows.map(row=>String(row.Id??''));
+   if(ids.some(id=>!uuid.test(id)))throw Error('UPDATERECORD needs a record Id');
+   // ONE batch for every row the criteria match.
+   if(ids.length)await updateAll(name,ids.map(id=>({id,values:values2})));
+   for(const id of ids)await saved(name,id,'update');
    return rows.length;
+  },
+  /** A batch of creates: ONE call of the record engine (set-based when the Object allows). */
+  async createMany(object:unknown,list:unknown):Promise<Row[]>{
+   deadline?.check();
+   const name=objectOf(object);
+   if(!Array.isArray(list))throw Error('CREATERECORD needs a list of values');
+   if(!list.length)return [];
+   const values=list.map(valuesOf);
+   // A record engine with no batch (a test double): one create each, in order.
+   const ids=typeof records.createMany==='function'
+    ?await records.createMany(actor.tenant_id,actor.user_id,name,values)
+    :await (async()=>{const made:string[]=[];for(const one of values)made.push(String(await records.create(actor.tenant_id,actor.user_id,name,one)));return made;})();
+   const rows:Row[]=[];
+   for(const id of ids)rows.push(await saved(name,String(id),'create'));
+   return rows;
+  },
+  /** A batch of updates: ONE call of the record engine, in order. */
+  async updateMany(object:unknown,items:unknown):Promise<number>{
+   deadline?.check();
+   const name=objectOf(object);
+   if(!Array.isArray(items))throw Error('UPDATERECORD needs a list of records');
+   const list=items.map(item=>{
+    const given=(item&&typeof item==='object'?item:{}) as {id?:unknown;values?:unknown};
+    if(typeof given.id!=='string'||!uuid.test(given.id))throw Error('UPDATERECORD needs a record Id');
+    return {id:given.id,values:valuesOf(given.values)};
+   });
+   if(!list.length)return 0;
+   await updateAll(name,list);
+   for(const item of list)await saved(name,item.id,'update');
+   return list.length;
   },
   async removeWhere(object:unknown,where:unknown):Promise<number>{
    const name=objectOf(object);

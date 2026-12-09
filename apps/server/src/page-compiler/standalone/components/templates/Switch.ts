@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_toggle` -> a switch backed by a checkbox. */
 export const switchControl = defineComponent({
@@ -7,35 +7,39 @@ export const switchControl = defineComponent({
   props: {
     label: 'text',
     checked: 'boolean',
+    defaultChecked: 'boolean',
     disabled: 'boolean',
     onChange: 'handler',
   },
   alias: {on: 'checked', caption: 'label'},
   empty: true,
-  tsx: `import {useId} from 'react';
-import './Switch.css';
+  tsx: cssImport('Switch') + `import {useId, useState} from 'react';
 
 export type SwitchProps = {
   label?: string;
   checked?: boolean;
+  /** What shows until the person first changes the switch. */
+  defaultChecked?: boolean;
   disabled?: boolean;
   onChange?: (checked: boolean) => void;
   className?: string;
 };
 
-export default function Switch({label, checked = false, disabled = false, onChange, className}: SwitchProps) {
+export default function Switch({label, checked = false, defaultChecked, disabled = false, onChange, className,}: SwitchProps) {
   const id = useId();
+  const [touched, setTouched] = useState(false);
+  const shown = touched || defaultChecked === undefined ? checked : defaultChecked;
   return (
-    <label className={['switch', className].filter(Boolean).join(' ')} htmlFor={id}>
+    <label className={['switch', className].filter(Boolean).join(' ')} htmlFor={id} >
       <input
         id={id}
         className="switch__input"
         type="checkbox"
         role="switch"
-        checked={checked}
+        checked={shown}
         disabled={disabled}
         readOnly={!onChange}
-        onChange={onChange ? (event) => onChange(event.target.checked) : undefined}
+        onChange={onChange ? (event) => { setTouched(true); onChange(event.target.checked); } : undefined}
       />
       <span className="switch__track" aria-hidden="true">
         <span className="switch__thumb" />

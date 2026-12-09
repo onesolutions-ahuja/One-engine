@@ -1,6 +1,6 @@
 /**
  * What the standalone converter covers, in one place, so a gap is a failing test
- * (apps/server/test/standaloneCoverage.test.ts) instead of a broken exported app:
+ * (apps/server/test/standaloneQualityGate.test.ts) instead of a broken exported app:
  *
  *  - every `$.` function the page generator can emit (page-compiler/code/*.ts),
  *  - every formula of formulaDictionary.ts,

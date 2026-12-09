@@ -48,7 +48,18 @@ function appOf(formula:string){
     recordSets:[],formulas:[]} as never}]});
 }
 
+/** A page's own code: its actions file, and the logic module where it still has one. */
+const pageCodeOf=(files:ReadonlyArray<{path:string;content:string}>):string=>
+ files.filter(file=>/^pages\/shop\/(page\.logic|useShopActions)\.ts$/.test(file.path))
+  .map(file=>file.content).join('\n');
+
 const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):string=>{
+ // data.ts is the data/ folder now: its files, read as one.
+ if(path==='data.ts'){
+  const data=files.filter(item=>item.path.startsWith('data/'));
+  assert.ok(data.length,'the app has data/');
+  return data.map(item=>item.content).join('\n');
+ }
  const file=files.find(item=>item.path===path);
  assert.ok(file,'the app has '+path);
  return file.content;
@@ -56,41 +67,43 @@ const fileOf=(files:ReadonlyArray<{path:string;content:string}>,path:string):str
 
 test('a data action is ONE browser call, and the browser keeps no write queue for it',()=>{
  const app=appOf(pay);
- const logic=fileOf(app.files,'pages/shop/page.logic.ts');
+ const code=pageCodeOf(app.files);
  // Exactly one place where the action is run: runAction (one fetch, then its effects).
- assert.equal((logic.match(/runAction\(/g)??[]).length,1);
- assert.match(logic,/return runAction\(ctx, "shop", "payButton\.click", "Cart", go\);/);
+ assert.equal((code.match(/runAction\(/g)??[]).length,1);
+ assert.match(code,/actionInput\(state\.page, ['"]shop['"], event\)/);
+ assert.match(code,/['"]shop['"],\s+['"]payButton\.click['"],\s+['"]Cart['"],/);
  // The step-by-step browser path is not used for it: no queued writes, no read calls.
- assert.doesNotMatch(logic,/queueCreate\(/);
- assert.doesNotMatch(logic,/queueUpdate\(/);
- assert.doesNotMatch(logic,/actionWrites\(/);
- assert.doesNotMatch(logic,/await getRecord\(/);
+ assert.doesNotMatch(code,/queueCreate\(/);
+ assert.doesNotMatch(code,/queueUpdate\(/);
+ assert.doesNotMatch(code,/actionWrites\(/);
+ assert.doesNotMatch(code,/await getRecord\(/);
  // The page's rows are ONE request on open, and the totals ride in that same request.
- assert.match(logic,/await loadRows\(wanted, totals\)/);
- assert.match(logic,/onScroll/);
+ assert.match(fileOf(app.files,'data.ts'),/readSources\(/);
  // A double tap of the SAME row is dropped, and a tap on ANOTHER product never is: the tap the
  // browser ignores is keyed by the page, the action, the row's Id AND the item's index.
- assert.match(fileOf(app.files,'data.ts'),
+ assert.match(fileOf(app.files,'data.ts').replace(/\s+/g,' '),
   /const key = pageApi \+ '\.' \+ action \+ '\|' \+ \(ctx\.event\?\.recordId \?\? ''\) \+ '\|' \+ \(ctx\.event\?\.index \?\? ''\);/);
 });
 
 test('the page has a server module with one action: plain TypeScript, no imports',()=>{
  const app=appOf(pay);
- const server=fileOf(app.files,'pages/shop/page.server.ts');
+ const server=fileOf(app.files,'pages/shop/shop.server.ts');
  assert.equal((server.match(/async \(db: ServerDb/g)??[]).length,1);
- assert.match(server,/"payButton\.click": async \(db: ServerDb, input: ServerActionInput\)/);
- // No import, no Une package, no `$` runtime: only db and input are given to it.
- assert.doesNotMatch(server,/^\s*import /m);
+ assert.match(server,/['"]payButton\.click['"]: async \(db: ServerDb, input: ServerActionInput\)/);
+ // One type-only import of the server types, no Une package, no `$` runtime:
+ // only db and input are given to it.
+ assert.deepEqual([...server.matchAll(/^\s*import [\s\S]*?;$/gm)].map(match=>match[0].replace(/\s+/g,' ').replace(/,? \}/,' }').replace(/\{ /,'{ ').replace(/'/g,'"').trim()),
+  ['import type { Effect, Row, ServerAction, ServerActionInput, ServerDb } from "'+'../..'+'/server/runtime";']);
  assert.doesNotMatch(server,/\bwindow\./);
  assert.doesNotMatch(server,/@une\//);
  // The records it touches are read by the server, never loaded with the page.
- const logic=fileOf(app.files,'pages/shop/page.logic.ts');
- assert.doesNotMatch(logic,/loadedObjects: ReadSource\[\] = \[\{"object":"InvoiceLine"/);
+ assert.doesNotMatch(pageCodeOf(app.files),
+  /loadedObjects: ReadSource\[\] = \[\{\s*"?object"?:\s*['"]InvoiceLine['"]/);
 });
 
 test('the server runs read + loop + writes in one go, and answers its effects in order',async()=>{
  const app=appOf(pay);
- const code=await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts'));
+ const code=await serverModuleJs(fileOf(app.files,'pages/shop/shop.server.ts'));
  const calls:string[]=[];
  // The record API lives on the HOST only: the isolate calls it by name, with JSON.
  const api:Record<string,(...args:unknown[])=>Promise<unknown>>={
@@ -103,6 +116,11 @@ test('the server runs read + loop + writes in one go, and answers its effects in
   remove:async()=>{calls.push('remove');},
   count:async()=>0,sum:async()=>0,average:async()=>0,min:async()=>0,max:async()=>0,
   updateWhere:async()=>0,removeWhere:async()=>0,
+  // A loop of creates is ONE batch call: each row's values, in order.
+  createMany:async(_object:unknown,list:unknown)=>(list as Row[]).map(values=>{
+   calls.push('create:'+String(values.Qty));return {Id:randomUUID(),...values};}),
+  updateMany:async(_object:unknown,items:unknown)=>{for(const _item of items as unknown[])calls.push('update');
+   return (items as unknown[]).length;},
  };
  const ran=await runSandboxedAction({code,action:'payButton.click',input:{values:{}},
   call:async(method,args)=>await api[method]!(...args)});
@@ -195,7 +213,7 @@ test('the check still refuses the words that reach the server, before any isolat
   action:'x.tap',input:{},call:async()=>null}),/Cannot convert undefined or null to object/);
  // The code the converter writes still passes the check (it is plain, checked names only).
  const app=appOf(pay);
- const js=await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts'));
+ const js=await serverModuleJs(fileOf(app.files,'pages/shop/shop.server.ts'));
  assert.doesNotThrow(()=>checkScriptCode(js,'converted code'));
 });
 
@@ -284,7 +302,7 @@ test('page code files: checked at save, never run, and only a platform operator 
 });
 
 test('100 taps at once: every one succeeds, and the isolate limit queues them',async()=>{
- const code=await serverModuleJs(fileOf(appOf(pay).files,'pages/shop/page.server.ts'));
+ const code=await serverModuleJs(fileOf(appOf(pay).files,'pages/shop/shop.server.ts'));
  const api:Record<string,(...args:unknown[])=>Promise<unknown>>={
   get:async()=>({Id:CART,Status:'Open'}),
   list:async()=>[{Id:LINE1,Quantity:2},{Id:randomUUID(),Quantity:3}],
@@ -293,6 +311,8 @@ test('100 taps at once: every one succeeds, and the isolate limit queues them',a
   remove:async()=>undefined,
   count:async()=>0,sum:async()=>0,average:async()=>0,min:async()=>0,max:async()=>0,
   updateWhere:async()=>0,removeWhere:async()=>0,
+  createMany:async(_object:unknown,list:unknown)=>(list as Row[]).map(values=>({Id:randomUUID(),...values})),
+  updateMany:async(_object:unknown,items:unknown)=>(items as unknown[]).length,
  };
  const call=async(method:string,args:unknown[])=>await api[method]!(...args);
  const rss:number[]=[];
@@ -348,7 +368,7 @@ test('a double tap runs once: the same tap id gets the same answer',async()=>{
  const deps={records:records as unknown as RecordEngine,db:{async transaction<T>(run:()=>Promise<T>){
   began++;return run();},query:ids.query} as never};
  const actor={tenant_id:'tenant',user_id:'user'};
- const modules={'shop':await serverModuleJs(fileOf(appOf(pay).files,'pages/shop/page.server.ts'))};
+ const modules={'shop':await serverModuleJs(fileOf(appOf(pay).files,'pages/shop/shop.server.ts'))};
  const tap=parseServerActionRequest({page:'shop',action:'payButton.click',requestId:'tap-12345678',
   input:{values:{},recordId:CART,rowObject:'Cart'}});
  assert.equal(tap.requestId,'tap-12345678');
@@ -357,7 +377,8 @@ test('a double tap runs once: the same tap id gets the same answer',async()=>{
  // The tap is sent a second time (a double tap, a retry): same answer, nothing ran again.
  const second=await runServerAction(deps,actor,'shop:tap',modules,tap);
  assert.deepEqual(second,first);
- assert.equal(began,1);
+ // The claim's transaction and the action's: the second tap opened neither.
+ assert.equal(began,2);
  assert.equal(store.InvoiceLine.length,1);
 });
 
@@ -419,7 +440,7 @@ test('the whole action is ONE transaction: a failure rolls back every write',asy
  const actor={tenant_id:'tenant',user_id:'user'};
  // It saves its line, then fails on an Id that is not one: nothing may survive.
  const failingApp=appOf(failing);
- const modules={'shop':await serverModuleJs(fileOf(failingApp.files,'pages/shop/page.server.ts'))};
+ const modules={'shop':await serverModuleJs(fileOf(failingApp.files,'pages/shop/shop.server.ts'))};
  const request=parseServerActionRequest({page:'shop',action:'payButton.click',input:{values:{}}});
  const answer=await runServerAction(deps,actor,'shop:1',modules,request);
  assert.equal(answer.ok,false);
@@ -438,7 +459,7 @@ test('a saved action reports every change, so the page updates its rows without 
   async query(){throw Error('no database in this test');},
  };
  const app=appOf(pay);
- const modules={'shop':await serverModuleJs(fileOf(app.files,'pages/shop/page.server.ts'))};
+ const modules={'shop':await serverModuleJs(fileOf(app.files,'pages/shop/shop.server.ts'))};
  const answer=await runServerAction({db:db as never,records:records as unknown as RecordEngine},
   {tenant_id:'tenant',user_id:'user'},'shop:2',modules,
   parseServerActionRequest({page:'shop',action:'payButton.click',
@@ -456,9 +477,9 @@ test('a saved action reports every change, so the page updates its rows without 
 test('an action step only the person or the device can answer comes back as needs',()=>{
  const app=appOf('=ACTIONS(CONFIRMSCREEN("Delete this line?", CREATERECORD(InvoiceLine, Item, "x")), '+
   'UPDATERECORD(Cart, @event.recordId, Status, "Paid"))');
- const server=fileOf(app.files,'pages/shop/page.server.ts');
+ const server=fileOf(app.files,'pages/shop/shop.server.ts');
  // The question is asked, and the action runs again with the answer: nothing is saved before it.
- assert.match(server,/await ask\('confirm', text\(/);
+ assert.match(server,/await ask\(\s*['"]confirm['"],\s*text\(/);
  const request=parseServerActionRequest({page:'shop',action:'payButton.click',input:{values:{}}});
  assert.deepEqual(Object.keys(request.input.answers),[]);
 });

@@ -15,17 +15,17 @@ import type {RecordEngine} from '../system-files/record-engine.js';
 import {recordWriteListeners} from './record-write-listeners.js';
 import type {RecordFilter} from '../object-engine/QueryBuilder.js';
 import {hasExcelWildcardCriteria} from '../expression-engine/FormulaWildcard.js';
-import {F,O,aggregateRows,fieldValue,rowMatches,toPairs} from '../page-compiler/code/formulaLibrary.js';
+import {aggregateRows,fieldValue,rowMatches,toPairs} from '../page-compiler/code/formulaLibrary.js';
 import {readComponentState} from '../expression-engine/FormulaComponentState.js';
 import {COMPONENT_VALUES} from '../expression-engine/PageReferences.js';
 import {COMPONENT_PROPERTIES,readComponentProperty,uiProperty,uiPropertyValue,withComponentProperties} from '../expression-engine/FormulaComponentState.js';
 import {isConnected,type ConnectionSnapshot} from '../expression-engine/FormulaConnections.js';
-import type {ServerPageCode} from '../page-compiler/code/pageCode.js';
+import type {ServerPageCode} from '../page-compiler/code/serverPageCode.js';
 import {trustedFormulaSession,type TrustedFormulaSession} from './formula-data-action-runtime.js';
 import {permissionNames} from './tenant-formula-values.js';
 import {loadConnectionSnapshot} from './tenant-connections.js';
 import {withRecordReadScope} from './record-read-scope.js';
-import {sandboxedFunction} from './legacy-vm-sandbox.js';
+import {legacyExpression} from './legacy-isolate.js';
 import {randomUUID} from 'node:crypto';
 import {ScheduledActionService} from './scheduled-action-service.js';
 import {sendActionCommunication,type CommunicationChannel} from './action-formula-communication-service.js';
@@ -491,6 +491,31 @@ class ServerScope{
   for(const row of rows)this.pending.push({kind:'create',object,values:await this.rowValues(fields,row)});
   await this.flush();
  }
+ /**
+  * A loop's saves with the values already worked out per row. The page code runs in a V8
+  * isolate (legacy-isolate.ts) and its field values may be functions of the row; those are
+  * worked out in there, so what arrives here is plain data — saved like any loop save: in
+  * order, before anything else reads or writes, one bulk statement per Object.
+  */
+ async applyRows(payload:unknown){
+  const item=(payload&&typeof payload==='object'?payload:{}) as {object?:unknown;kind?:unknown;rows?:unknown};
+  const object=typeof item.object==='string'?item.object:'';
+  if(!key.test(object))throw Error('Invalid Object for a loop save');
+  if(!Array.isArray(item.rows)||!item.rows.length)return;
+  const kind=item.kind==='create'?'create':'update';
+  await this.flush();
+  this.forget(object);
+  for(const raw of item.rows.slice(0,RECORD_SET_LIMIT)){
+   const row=(raw&&typeof raw==='object'?raw:{}) as {id?:unknown;values?:unknown};
+   const values=this.values(toPairs(row.values));
+   if(kind==='update'){
+    const id=String(row.id??'');
+    if(!uuid.test(id))throw Error('UPDATERECORD needs a record Id');
+    this.pending.push({kind,object,id,values});
+   }else this.pending.push({kind,object,values});
+  }
+  await this.flush();
+ }
  /** FOREACH(Object) UPDATERECORD(item.Id, …): one bulk update of the loop's rows. */
  async updateWhere(object:string,rows:readonly Row[],given:unknown){
   const fields=toPairs<(row:Row)=>unknown>(given);
@@ -887,6 +912,10 @@ export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPag
      changes:[],state:{},effects:[],sets:{}};}
     continue;
    }
+   // lock_timeout (sql-persistence.ts): the tap before this one is still saving; nothing was saved.
+   if((error as {code?:unknown})?.code==='55P03')
+    return {ok:false,error:'The till is still saving the previous tap; nothing was saved, please try again',
+     changes:[],state:{},effects:[],sets:{}};
    return {ok:false,error:error instanceof Error?error.message:'The action failed; nothing was saved',
     changes:[],state:{},effects:[],sets:{}};
   }
@@ -1040,9 +1069,10 @@ export async function runPageCodeContinuation(deps:Deps&{flow?:(actor:Actor,name
  scope:{rowObject?:unknown;recordId?:unknown;timeZone?:unknown;state?:unknown}}):Promise<PageCodeResult>{
  const rowObject=typeof job.scope.rowObject==='string'&&key.test(job.scope.rowObject)?job.scope.rowObject:'';
  const code=compileActionNode(parseFormula(job.formula),rowObject,'',null,{carried:Object.keys(job.variables)});
- // Built here from the saved formula by the converter, checked and run in the sandbox: only the
- // formula library is there, and the call has a time limit.
- const run=sandboxedFunction(code.js,{F,O},'scheduled page action') as
+ // Built here from the saved formula by the converter, checked and run in its own V8 isolate:
+ // the formula library and `$` are made in there, the call has a time limit, and the steps it
+ // takes run here, in this action's transaction.
+ const run=legacyExpression(code.js,'scheduled page action') as
   (scope:unknown)=>Promise<void>;
  const server:ServerPageCode={actions:{resume:{data:true,reads:code.reads,writes:code.writes,ui:code.ui,run}},recordSets:[]};
  const request=parsePageCodeRequest({sessionId:job.sessionId,state:job.scope.state,

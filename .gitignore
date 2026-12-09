@@ -5,3 +5,7 @@ coverage
 *.log
 .DS_Store
 .artifacts/
+apps/server/dist-system/
+
+# Converter scratch scripts
+apps/server/.tmp-*

@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_qr` -> an SVG code drawn from the value, or the picture of a real code. */
 export const qrCode = defineComponent({
@@ -12,7 +12,7 @@ export const qrCode = defineComponent({
   },
   alias: {qrValue: 'value', imageSource: 'src', textSource: 'value', caption: 'label'},
   empty: true,
-  tsx: `import './QrCode.css';
+  tsx: cssImport('QrCode') + `
 
 /** A stable block pattern for a value: the same value always draws the same code. */
 function blocks(value: string, size: number): boolean[] {
@@ -37,7 +37,7 @@ export type QrCodeProps = {
   className?: string;
 };
 
-export default function QrCode({value = '', src, size = 21, label, className}: QrCodeProps) {
+export default function QrCode({value = '', src, size = 21, label, className,}: QrCodeProps) {
   const classes = ['qr-code', className].filter(Boolean).join(' ');
   if (src) return <img className={classes} src={src} alt={label ?? 'Code'} />;
   const cells = blocks(value, size);
@@ -48,7 +48,7 @@ export default function QrCode({value = '', src, size = 21, label, className}: Q
       role="img"
       aria-label={label ?? value}
       shapeRendering="crispEdges"
-    >
+     >
       <rect width={size} height={size} fill="var(--color-surface)" />
       {cells.map((on, index) =>
         on ? (

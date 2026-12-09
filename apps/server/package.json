@@ -2,7 +2,7 @@
   "name": "@metadrive/server",
   "private": true,
   "engines": {
-    "node": ">=24"
+    "node": ">=22.7"
   },
   "version": "0.1.0",
   "type": "module",
@@ -12,7 +12,7 @@
     "test": "npm run test:unit --prefix ../..",
     "start": "node dist-system/system-support/entrypoint.js",
     "build:system": "tsc -p tsconfig.system-files.json && node scripts/copy-system-migrations.mjs",
-    "test:system": "node --import tsx --test test/appPackage.test.ts test/appInputExport.test.ts test/profileGridMetadata.test.ts test/ownerStaff.test.ts test/appHomeLayout.test.ts test/pageWiringShare.test.ts test/pageCodeSetBased.test.ts test/standaloneCoverage.test.ts test/standaloneServerActions.test.ts test/standaloneComponents.test.ts test/standalonePageLogic.test.ts test/standaloneNaming.test.ts test/standaloneModels.test.ts test/standaloneWiring.test.ts test/standaloneQualityGate.test.ts test/standaloneCleanOutput.test.ts test/standaloneApps.test.ts test/recordTransactionRefs.test.ts test/system/backend.test.mjs",
+    "test:system": "node --import tsx --test test/accessKeys.test.ts test/appPackage.test.ts test/appInputExport.test.ts test/profileGridMetadata.test.ts test/ownerStaff.test.ts test/appHomeLayout.test.ts test/pageWiringShare.test.ts test/pageCodeSetBased.test.ts test/standaloneServerActions.test.ts test/standaloneComponents.test.ts test/standalonePageLogic.test.ts test/standaloneNaming.test.ts test/standaloneModels.test.ts test/standaloneWiring.test.ts test/standaloneQualityGate.test.ts test/standaloneApps.test.ts test/standaloneBindings.test.ts test/standaloneServerSteps.test.ts test/standaloneBuild.test.ts test/standaloneRebuildRuns.test.ts test/recordTransactionRefs.test.ts test/system/backend.test.mjs test/standaloneRealApp.test.ts test/standaloneReview.test.ts test/appBuildAssets.test.ts",
     "provision:tenant": "node dist-system/system-support/provision-cli.js",
     "formula:modernize": "node dist-system/system-support/modernize-formula-cli.js",
     "preflight:sql": "tsx src/system-support/cutover-cli.ts",
@@ -29,7 +29,7 @@
     "cors": "^2.8.5",
     "esbuild": "^0.28.2",
     "express": "^4.21.1",
-    "isolated-vm": "^7.0.2",
+    "isolated-vm": "6.2.0",
     "jose": "^5.9.6",
     "nodemailer": "^10.2.1",
     "pg": "^8.13.0",

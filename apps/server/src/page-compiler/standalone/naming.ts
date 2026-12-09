@@ -131,6 +131,10 @@ export function componentNames(components:readonly PageComponentLike[]):Map<stri
  * The same components, each carrying its name as `navigatorName`: the CSS generator and the
  * page both read the name from there, so a class and a component file always agree.
  */
+/** The name a renamed component had in the design: a formula (SCREEN(page, smartmultipage1, 4))
+ *  still says it. */
+export const designNames=new WeakMap<object,string>();
+
 export function namedComponents(components:readonly PageComponentLike[]):PageComponentLike[]{
  const names=componentNames(components);
  return components.map(component=>{
@@ -139,6 +143,8 @@ export function namedComponents(components:readonly PageComponentLike[]):PageCom
   if(!name)return component;
   const props=propsOf(component);
   if(props.navigatorName===name)return component;
-  return {...component,properties:{...props,navigatorName:name}};
+  const renamed={...component,properties:{...props,navigatorName:name}};
+  if(typeof props.navigatorName==='string'&&props.navigatorName.trim())designNames.set(renamed,props.navigatorName.trim());
+  return renamed;
  });
 }

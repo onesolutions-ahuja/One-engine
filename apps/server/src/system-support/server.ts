@@ -6,6 +6,7 @@ import {PROFILE_TO_COMPANY_FIELD} from '../app-seeders/core-company.js';
 import {registerRevolutCheckoutRoutes} from './revolut-checkout-service.js';
 import {FlowRecordQuery} from '../system-files/flow-record-query.js';
 import {registerMcpRoutes} from './mcp-routes.js';
+import {registerAccessKeyRoutes,isAccessKey,personalAccessKeyActor} from './access-key-routes.js';
 import {TillPinService,StaffPinService} from './till-pin-service.js';
 import {TillDeviceService,TILL_DEVICE_EXPIRED} from './till-device-service.js';
 import {ScreenPairingService,SCREEN_GONE,UserActionError} from './screen-pairing-service.js';
@@ -90,6 +91,7 @@ import {registerVersionedApiRoutes} from './versioned-api-routes.js';
 import {registerPlatformEventStreamRoutes} from './platform-event-stream-routes.js';
 import {LiveChangeHub,recordRowReader,registerLiveChangeRoutes} from './live-changes.js';
 import {registerBusinessContextRoutes} from './business-context-routes.js';
+import {registerStoreStockRoutes} from './store-stock-routes.js';
 import {registerOutboundWebhookRoutes} from './outbound-webhook-service.js';
 import {registerDockerMailAdminRoutes} from './docker-mail-admin-routes.js';
 import {registerDockerMailWebRoutes} from './docker-mail-web-routes.js';
@@ -103,9 +105,13 @@ import {registerCloudPrntPublicRoutes,queueDeviceJob} from './cloudprnt-routes.j
 import {sendActionCommunication} from './action-formula-communication-service.js';
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
+import {AppSignInService} from './app-sign-in-service.js';
+import {registerAppSignInPublicRoutes,registerAppSignInSignedInRoutes,type AppSignInRouteDeps} from './app-sign-in-routes.js';
+import {registerStaffPinResetRoutes} from './staff-pin-reset.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
-import {latestStandalone,rebuildStandalone,refreshStandaloneFromFolder} from '../page-compiler/standalone/standaloneStore.js';
+import {latestStandalone,madeByThisConverter,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey} from '../page-compiler/standalone/standaloneStore.js';
 import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
+import {BackendPrintTemplatePdfService} from './backend-print-template-pdf-service.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
 import {registerPlatformDeploymentRoutes} from './platform-deployment-routes.js';
 import {assertMetadataPackageEditable,MetadataPackageService} from './metadata-package-service.js';
@@ -135,7 +141,7 @@ import {reconcileBootstrapPassword} from './bootstrap-password-sync.js';
 import {mediaWidthStep,resizeMediaImage} from './media-resize.js';
 
 type Actor={tenant_id:string;user_id:string};
-type AuthenticatedRequest=Request<Record<string,string>> & {actor?:Actor};
+type AuthenticatedRequest=Request<Record<string,string>> & {actor?:Actor;personalAccessKey?:boolean};
 const authorizeFormulaReferences=async(rbac:RbacEngine,actor:Actor,expression:string)=>{
   for(const reference of flowFormulaReferences(expression)){
     const match=/^([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)$/.exec(reference);
@@ -421,8 +427,18 @@ export function createSystemServer(db:SqlPersistence) {
       const bearer=req.get('authorization')??'';
       if(!/^Bearer [a-zA-Z0-9_-]+$/.test(bearer)) {res.status(401).json({error:'Bearer access token required'});return;}
       const path=req.originalUrl.split('?')[0],started=Date.now();
+      const token=bearer.slice(7);
+      // A personal access key belongs to one user and works only on /api/mcp. Every
+      // other /api path still requires a signed-in session (or its OAuth grant).
+      if(isAccessKey(token)){
+        const keyActor=path==='/api/mcp'?await personalAccessKeyActor(db,token):null;
+        if(!keyActor){res.status(401).json({error:'Invalid personal access key'});return;}
+        req.actor=keyActor;req.personalAccessKey=true;
+        setAuditActor(keyActor.tenant_id,keyActor.user_id);
+        next();return;
+      }
       const authStarted=performance.now();
-      req.actor=await auth.authenticate(bearer.slice(7),{ip:req.ip,path,method:req.method});
+      req.actor=await auth.authenticate(token,{ip:req.ip,path,method:req.method});
       setAuditActor(req.actor.tenant_id,req.actor.user_id);
       const event=await securityMonitor.enforce({actor:req.actor,correlationId:auditContext()!.correlationId,eventType:path.startsWith('/api/metadata/')?'metadata':'api',path,method:req.method,ip:normalizedLoginIp(req.ip)});
       res.once('finish',()=>{void securityMonitor.complete(req.actor!.tenant_id,event.id,res.statusCode,Date.now()-started).catch(()=>console.error('Security monitoring completion failed'));});
@@ -725,7 +741,23 @@ export function createSystemServer(db:SqlPersistence) {
       res.setHeader('Set-Cookie',[...(Array.isArray(previous)?previous:previous?[String(previous)]:[]),`${tokenCookie}=${session.refreshToken}; ${cookieOptions(req)}`]);
       res.json({access_token:session.accessToken,expires_in:session.expiresIn});
     }});
+  // App sign-in: an app opened on its own signs in by email + password, or reuses the platform sign-in (see app-sign-in-routes.ts).
+  const appSignIn=new AppSignInService(db,auth,rbac,async(tenantId,appApi)=>(await apps.listMetadata(tenantId)).some(item=>item.apiName===appApi));
+  const appSignInDeps:AppSignInRouteDeps={service:appSignIn,platformCookie:req=>getCookie(req,tokenCookie),
+    landingPreference:landingPreference,secureCookies:()=>process.env.NODE_ENV==='production',
+    landingApps:async actor=>(await permittedApps(rbac,actor.tenant_id,actor.user_id,await apps.listMetadata(actor.tenant_id))).map(item=>({apiName:item.apiName,label:item.label})),
+    resolveSignInTenant:async(req,tenantSlug,email,password)=>{
+      // Same tenant choice as /api/auth/login: the host, an explicit tenant, or the tenant whose password matches a shared email.
+      let tenantId=await resolveTenant(db,req,tenantSlug,email);
+      if(tenantId&&tenantSlug===undefined&&isPlatformHost(req)){
+        const candidates=await platformEmailTenants(db,email);
+        if(candidates.length>1)for(const candidate of candidates)if(await auth.passwordMatches(candidate,email,password)){tenantId=candidate;break;}
+      }
+      return tenantId;
+    }};
+  registerAppSignInPublicRoutes(app,appSignInDeps);
   registerMcpRoutes(app,{db,rbac,records,definitions,flows,pages,platform:platformTenants},authorize);
+  registerAccessKeyRoutes(app,db,authorize);
   registerConnectedPublicRoutes(app,connected);
   // Provider webhooks are public: each becomes an IncomingWebhook record for Flows and formulas.
   registerInboundWebhookRoutes(app,db,records);
@@ -747,9 +779,29 @@ export function createSystemServer(db:SqlPersistence) {
       return tillPins.verify(actor.tenant_id,id,pin,actor.user_id);
     }};
   registerPageScriptPublicRoute(app,pageScriptDeps);
+  // A build's own files are opened by the BROWSER at their address (/api/apps/APP/standalone/
+  // <hash>/index.html): a navigation cannot carry the API's bearer token, and the refresh cookie
+  // is scoped to /api/auth. The address carries the build's content hash, so only a published
+  // build is served, only its three files, and never a record: the app's data calls still need
+  // the session's own token.
+  app.get('/api/apps/:appId/standalone/:buildKey/:file',route(async(req,res)=>{
+    const path=parseStandaloneAssetPath('/api/apps/'+String(req.params.appId)+'/standalone/'
+      +String(req.params.buildKey)+'/'+String(req.params.file));
+    if(!path){res.status(404).json({error:'Not a file of this app'});return;}
+    const build=await standaloneByKey(db,path.appApi,path.buildKey);
+    if(!build){res.status(404).json({error:'This app build is not published'});return;}
+    const body=path.file==='app.js'?build.js:path.file==='app.css'?build.css:build.html;
+    res.setHeader('Cache-Control','public, max-age=31536000, immutable');
+    res.setHeader('Content-Type',path.file==='app.js'?'text/javascript; charset=utf-8'
+      :path.file==='app.css'?'text/css; charset=utf-8':'text/html; charset=utf-8');
+    res.send(body);
+  }));
   app.use('/api',authorize);
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
+  registerAppSignInSignedInRoutes(app,appSignInDeps);
+  // OneTill Forgot PIN: a code to the staff member's parent user, sent through a Named Credential.
+  registerStaffPinResetRoutes(app,{db,rbac,records,namedCredentials});
   registerRevolutCheckoutRoutes(app,db,records,namedCredentials,rbac,integrationActivityWriter);
   registerGovernanceRoutes(app,db,rbac,auth,connected,securityMonitor);
   registerIdentityAdminRoutes(app,{sessions:sessionPolicies,federation,passkeys,backups});
@@ -1776,26 +1828,34 @@ export function createSystemServer(db:SqlPersistence) {
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
     let found=await latestStandalone(db,actor.tenant_id,appApi);
-    if(!found){
+    let buildError:string|null=null;
+    // No build yet, or one made by an older converter: build it now with this one, so the app
+    // switcher always opens the latest published version with the latest converter fixes.
+    // A failed rebuild keeps serving the build the app already had.
+    if(!found||!madeByThisConverter(found.html)){
       // An app published before these builds existed: build it once, the first time it is opened.
-      await rebuildStandalone(db,{tenantId:actor.tenant_id,appApi,
-       loadPage:(page,variant)=>pages.metadata(actor.tenant_id,page,variant)})
-       .catch(error=>console.error('standalone build failed',appApi,error));
-      found=await latestStandalone(db,actor.tenant_id,appApi);
+      // rebuildStandalone opens its own transaction (a savepoint inside a publish), so the plain
+      // db this route passes is valid and a failure rolls back alone.
+      const outcome=await rebuildStandalone(db,{tenantId:actor.tenant_id,appApi,
+       loadPage:(page,variant)=>pages.metadata(actor.tenant_id,page,variant)});
+      buildError=outcome.error;
+      found=await latestStandalone(db,actor.tenant_id,appApi)??found;
     }
-    return {appApi,found};
+    return {appApi,found,buildError};
   };
   app.get('/api/apps/:appId/standalone',route(async(req,res)=>{
-    const {appApi,found}=await standaloneOf(req);
+    const {appApi,found,buildError}=await standaloneOf(req);
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
-    if(!found){res.json({appApi,version:0,url:'',issues:['This app has no standalone build yet: publish it.']});return;}
+    if(!found){res.json({appApi,version:0,url:'',
+     issues:[buildError?'Build failed: '+buildError:'This app has no standalone build yet: publish it.']});return;}
     res.json({appApi,version:found.version,hash:found.hash,issues:found.issues,
-     url:'/api/apps/'+encodeURIComponent(appApi)+'/standalone/index.html'});
+     url:standaloneAssetPath(appApi,found.hash,'index.html')});
   }));
   app.get('/api/apps/:appId/standalone/:file',route(async(req,res)=>{
-    const {appApi,found}=await standaloneOf(req);
-    if(!found)throw new Error('This app has no standalone build yet: publish it');
+    const {appApi,found,buildError}=await standaloneOf(req);
+    if(!found)throw new Error(buildError?'Build failed: '+buildError
+     :'This app has no standalone build yet: publish it');
     const file=String(req.params.file);
     const body=file==='app.js'?found.js:file==='app.css'?found.css
      :file==='index.html'?found.html:null;
@@ -1816,7 +1876,7 @@ export function createSystemServer(db:SqlPersistence) {
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
     const found=await latestStandalone(db,actor.tenant_id,appApi);
     if(!found)throw new Error('This app has no standalone build yet: publish it');
-    res.redirect(303,'/api/apps/'+encodeURIComponent(appApi)+'/standalone/index.html');
+    res.redirect(303,standaloneAssetPath(appApi,found.hash,'index.html'));
   }));
   // A page's data action: ONE request, run from this tenant's newest standalone build
   // (page.server.js) in ONE transaction, with the user's own record rights. Every record it
@@ -1828,10 +1888,21 @@ export function createSystemServer(db:SqlPersistence) {
     const appApi=String(req.params.appId);
     if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(appApi))throw new Error('Invalid app');
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
-    const request=parseServerActionRequest(req.body);
+    // The site's own address, seen by the server: a GUESTLINK the action makes points at it.
+    const sent=req.get('origin')??'';
+    const host=req.get('host')??'';
+    const origin=/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(sent)?sent
+      :host&&/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)?(req.secure?'https://':'http://')+host:'';
+    const request=parseServerActionRequest(req.body,{origin});
     const build=await latestStandalone(db,actor.tenant_id,appApi);
     if(!build)throw new Error('This app has no standalone build yet: publish it');
-    const answer=await runServerAction({db,records,rbac},actor,
+    // A message and a Flow run here, after the transaction committed; a PDF and a guest link run
+    // inside the action itself, since the formula uses their result. All use the same services
+    // the /action-formulas routes use.
+    const pdf=new BackendPrintTemplatePdfService(db,rbac,records);
+    const answer=await runServerAction({db,records,rbac,namedCredentials,guests,flows,
+      pdf:(who,template,recordId)=>pdf.create(who.tenant_id,who.user_id,String(template??''),
+        String(recordId??''))},actor,
       actor.tenant_id+':'+appApi+':'+String(build.version),build.server,request);
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
@@ -2322,7 +2393,8 @@ export function createSystemServer(db:SqlPersistence) {
     if(userId!==undefined&&(typeof userId!=='string'||!/^[0-9a-f-]{36}$/i.test(userId)))
       throw Error('VERIFYPIN requires a valid user ID');
     // Compares against the stored scrypt hash with per-user lockout; the PIN is never stored or echoed.
-    const valid=await new TillPinService(db).verify(actor.tenant_id,userId??actor.user_id,pin,actor.user_id);
+    // A Staff Member id (OneTill sign-in, clock in/out) is checked against that staff member's PIN.
+    const valid=await pageScriptDeps.verifyPin(actor,pin,userId);
     res.setHeader('Cache-Control','private, no-store');
     res.json({valid});
   }));
@@ -3284,6 +3356,10 @@ export function createSystemServer(db:SqlPersistence) {
   app.post('/api/records-transaction',route(async(req,res)=>{
     const actor=req.actor!;
     const raw=(req.body as {writes?:unknown}|undefined)?.writes;
+    // An offline till's batch id: a batch already saved is answered with its saved ids, never saved twice.
+    const batchId=(req.body as {batchId?:unknown}|undefined)?.batchId;
+    if(batchId!==undefined&&(typeof batchId!=='string'||!/^[A-Za-z0-9_-]{8,64}$/.test(batchId)))
+      throw new Error('Invalid record transaction');
     // A till action can write a whole sale (its header and every line): 500 writes at most,
     // which the 256 KB body limit keeps small enough for one transaction.
     if(!Array.isArray(raw)||!raw.length||raw.length>500)throw new Error('Invalid record transaction');
@@ -3307,8 +3383,14 @@ export function createSystemServer(db:SqlPersistence) {
         id:write.id as string|RecordWrite['id'],values:write.values as Record<string,unknown>|undefined};
     }) as RecordWrite[];
     if(JSON.stringify(writes).length>256000)throw new Error('Invalid record transaction');
-    const ids=await db.transaction(async client=>
-      saveRecordWrites(writes,async write=>{
+    const ids=await db.transaction(async client=>{
+      if(batchId){
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[actor.tenant_id+':'+batchId]);
+        const done=await client.query<{ids:Array<string|null>}>(
+          'SELECT ids FROM md_record_batches WHERE tenant_id=$1 AND batch_id=$2',[actor.tenant_id,batchId]);
+        if(done.rows[0])return done.rows[0].ids;
+      }
+      const saved=await saveRecordWrites(writes,async write=>{
         if(write.op==='create')
           // The engine's own save joins this transaction (nested savepoint), as on its route.
           return records.create(actor.tenant_id,actor.user_id,write.object,write.values!);
@@ -3320,7 +3402,11 @@ export function createSystemServer(db:SqlPersistence) {
         }
         await records.remove(actor.tenant_id,actor.user_id,write.object,write.id!,client);
         return null;
-      }));
+      });
+      if(batchId)await client.query('INSERT INTO md_record_batches(tenant_id,batch_id,ids) VALUES($1,$2,$3)',
+        [actor.tenant_id,batchId,JSON.stringify(saved)]);
+      return saved;
+    });
     res.setHeader('Cache-Control','private, no-store');
     res.json({ok:true,ids});
   }));
@@ -3514,6 +3600,8 @@ export function createSystemServer(db:SqlPersistence) {
     return rows[0]?.name??'';
   });
   registerBusinessContextRoutes(app,db,rbac,records);
+  // OneTill stock per store: read-only figures for one Location.
+  registerStoreStockRoutes(app,db,rbac);
   registerOutboundWebhookRoutes(app,db,rbac);
   registerDockerMailAdminRoutes(app,db,rbac,adminMailAccess,platformTenants);
   app.use('/api',(_req,res)=>{res.status(404).json({error:'API endpoint not implemented in SQL runtime'});});

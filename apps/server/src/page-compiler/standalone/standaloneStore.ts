@@ -13,13 +13,15 @@
  */
 import {createHash} from 'node:crypto';
 import {cp,mkdir,mkdtemp,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
+import {createRequire} from 'node:module';
 import {build as esbuild} from 'esbuild';
 import type {SqlPersistence} from '../../system-files/sql-persistence.js';
 import {appCodeExport} from '../../system-support/app-code-export.js';
-import {generateStandaloneAppAsync} from './standaloneApp.js';
-import {serverModuleIssue,serverModuleJs} from './serverActions.js';
+import {generateStandaloneApp} from './standaloneApp.js';
+import {joinServerFiles,serverModuleIssue,serverModuleJs} from './serverActions.js';
 import {pageCodeRoot} from '../source/pageCodeFolder.js';
 import {latestPageCodeVersion} from '../source/pageCodeVersionStore.js';
 import {recordPublishedPageCode} from '../source/publishedPageCode.js';
@@ -33,37 +35,61 @@ export type StandaloneBuild={appApi:string;version:number;hash:string;fileCount:
 /** One page's server actions, as its page.server.ts declares them. */
 export type ServerModules=Record<string,string>;
 /** The page API name a page.server.ts declares (the key its actions are called by). */
-const declaredPage=/export const pageApi = "([A-Za-z0-9_.-]{1,120})"/;
-const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):Promise<ServerModules>=>{
+const declaredPage=/export const pageApi = ["']([A-Za-z0-9_.-]{1,120})["']/;
+export const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):Promise<ServerModules>=>{
  const modules:ServerModules={};
  for(const file of files){
-  if(!/^pages\/[^/]+\/page\.server\.ts$/.test(file.path))continue;
+  if(!/^(pages|popups|prints)\/[^/]+\/[^/]+\.server\.ts$/.test(file.path))continue;
   const declared=declaredPage.exec(file.content);
+  if(!declared)continue;
+  // A page's tab server files join its own: ONE module per page, as the server runs it.
+  const folder=file.path.slice(0,file.path.lastIndexOf('/')+1);
+  const joined=joinServerFiles(file.content,module=>files.find(other=>other.path===folder+module)?.content);
   // Stored as plain JavaScript (the types stripped): the endpoint loads it as it is.
-  if(declared)modules[declared[1]!]=await serverModuleJs(file.content);
+  try{
+   modules[declared[1]!]=await serverModuleJs(joined);
+  }catch(error){
+   // The page that failed, not only "Transform failed with 3 errors".
+   throw new Error('page.server.ts of '+declared[1]+': '+failureDetail(error));
+  }
  }
  return modules;
 };
 /** The page.server.ts files of a build's folder (a developer's edits are read back). */
 async function folderServerModules(folder:string):Promise<ServerModules|undefined>{
- const pages=join(folder,'pages');
- const exists=await stat(pages).then(()=>true,()=>false);
- if(!exists)return undefined;
  const modules:ServerModules={};
- for(const entry of await readdir(pages,{withFileTypes:true})){
-  if(!entry.isDirectory())continue;
-  const content=await readFile(join(pages,entry.name,'page.server.ts'),'utf8').catch(()=>'');
-  const declared=declaredPage.exec(content);
-  if(!declared)continue;
-  // Checked on save, as the page's own code is: no imports, and nothing of the browser.
-  const issue=serverModuleIssue(content);
-  if(issue){
-   console.error('page.server.ts of '+entry.name+' not used: '+issue);
-   return undefined;
+ let found=false;
+ for(const root of ['pages','popups','prints']){
+  const pages=join(folder,root);
+  const exists=await stat(pages).then(()=>true,()=>false);
+  if(!exists)continue;
+  found=true;
+  for(const entry of await readdir(pages,{withFileTypes:true})){
+   if(!entry.isDirectory())continue;
+   const names=await readdir(join(pages,entry.name)).catch(()=>[] as string[]);
+   const file=names.find(name=>name.endsWith('.server.ts'));
+   const own=file?await readFile(join(pages,entry.name,file),'utf8').catch(()=>''):'';
+   // Its tabs' server files join it: ONE module per page, as the server runs it.
+   const content=joinServerFiles(own,module=>{
+    try{return readFileSync(join(pages,entry.name,module),'utf8');}catch{return undefined;}
+   });
+   const declared=declaredPage.exec(content);
+   if(!declared)continue;
+   // Checked on save, as the page's own code is: no imports, and nothing of the browser.
+   const issue=serverModuleIssue(content);
+   if(issue){
+    // Only this page keeps the actions it had: the app's other pages still run theirs.
+    console.error(file+' of '+entry.name+' not used: '+issue);
+    continue;
+   }
+   try{
+    modules[declared[1]!]=await serverModuleJs(content);
+   }catch(error){
+    console.error(file+' of '+entry.name+' not used: '+failureDetail(error));
+   }
   }
-  modules[declared[1]!]=await serverModuleJs(content);
  }
- return modules;
+ return found?modules:undefined;
 }
 
 /** The folder of one build. `<root>/<tenantId>/<APP>/standalone/v<N>`. */
@@ -76,11 +102,22 @@ export function standaloneFolder(tenantId:string,appApi:string,version:number):s
 const hashOf=(js:string,css:string)=>createHash('sha256').update(js).update('\u0000').update(css)
  .digest('base64url').slice(0,32);
 
+/**
+ * The converter that made a build. Raise it with every change to the converter: a build made by
+ * an older one is made again the first time the app is opened, so a deploy alone brings every
+ * app its fixes (no republish needed).
+ */
+export const CONVERTER_VERSION='2026-12-08.2';
+/** True when a build was made by this converter. */
+export const madeByThisConverter=(html:string):boolean=>
+ html.includes('<meta name="converter" content="'+CONVERTER_VERSION+'" />');
+
 /** The page of a served bundle: one file, drawn by the browser at its own address. */
 export const standaloneHtml=(title:string):string=>`<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="converter" content="${CONVERTER_VERSION}" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${title.replace(/[<>&]/g,'')}</title>
     <link rel="stylesheet" href="app.css" />
@@ -92,15 +129,26 @@ export const standaloneHtml=(title:string):string=>`<!doctype html>
 </html>
 `;
 
-/** The app's plain files -> one .js and one .css (esbuild; React stays with the browser). */
-async function bundleApp(folder:string):Promise<{js:string;css:string}>{
+/** This server's own node_modules: where the served bundle reads React from. */
+function dependencyModules():string[]{
+ try{ return [dirname(dirname(createRequire(import.meta.url).resolve('react')))]; }
+ catch{ return []; }
+}
+
+/** The app's plain files -> one .js and one .css (esbuild; React is bundled in). */
+export async function bundleApp(folder:string):Promise<{js:string;css:string}>{
  const out=join(folder,'build');
  await mkdir(out,{recursive:true});
  await esbuild({entryPoints:[join(folder,'main.tsx')],absWorkingDir:folder,outdir:out,
   entryNames:'app',bundle:true,format:'esm',platform:'browser',target:'es2020',jsx:'automatic',
-  loader:{'.css':'css'},assetNames:'[name]',
-  // The plain app has no library to install: these are the browser's own copies.
-  external:['react','react-dom','react-dom/client','react/jsx-runtime','react-router-dom'],
+  loader:{'.css':'css'},  assetNames:'[name]',
+  // The browser installs nothing and the page carries no import map, so React and the router are
+  // bundled into app.js: one file that resolves no bare import.
+  nodePaths:dependencyModules(),
+  // A production build: React's development build is four times the size and checks every
+  // render. Minified, the app is one small file instead of 2.3 MB of development code.
+  minify:true,legalComments:'none',
+  define:{'process.env.NODE_ENV':'"production"'},
   logLevel:'silent'});
  return {js:await readFile(join(out,'app.js'),'utf8'),css:await readFile(join(out,'app.css'),'utf8')
   .catch(()=>'')};
@@ -157,7 +205,9 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
    exported=await appCodeExport(db,input.tenantId,input.appApi);
   }
  }
- if(!exported.rows.length || !exported.rows.some(row=>row.page_api===input.appApi))return null;
+ // An app's pages need not include one named after the app (SMARTTILL's start at login):
+ // any published page is enough to build it.
+ if(!exported.rows.length)return null;
  const {readPageSource}=await import('../source/readPageSource.js');
  const {compilePage}=await import('../compilePage.js');
  const {buildPageCode}=await import('../code/pageCode.js');
@@ -179,7 +229,12 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
  }
  if(!pages.length)return null;
  // A and B write the components and the page logic when both halves are in this build.
- const app=await generateStandaloneAppAsync({appApi:input.appApi,title:input.appApi,pages,objects});
+ // "/" opens the app's home page: the live version's, else the newest version's.
+ const home=(await db.query<{home_page:string}>(`SELECT home_page FROM md_app_versions
+  WHERE tenant_id=$1 AND app_api=$2 ORDER BY published DESC,version DESC LIMIT 1`,
+  [input.tenantId,input.appApi]).catch(()=>({rows:[] as {home_page:string}[]}))).rows[0]?.home_page??'';
+ const app=generateStandaloneApp({appApi:input.appApi,title:input.appApi,pages,objects,
+  ...(home?{home}:{})});
  // One line per template that cannot print, exactly as the download reports it.
  const issues=[...app.issues];
  for(const template of exported.missingPrintTemplates)
@@ -220,6 +275,43 @@ export async function trimStandalone(db:SqlPersistence,tenantId:string,appApi:st
   const folder=standaloneFolder(tenantId,appApi,Number(row.version));
   if(folder)await rm(folder,{recursive:true,force:true}).catch(()=>{});
  }
+}
+
+/** The files one build serves: the app page, its styles and its code. */
+export const STANDALONE_FILES=['index.html','app.js','app.css'] as const;
+export type StandaloneFile=typeof STANDALONE_FILES[number];
+const BUILD_KEY=/^[A-Za-z0-9_-]{16,64}$/;
+
+/**
+ * The address of one file of a build. The browser opens this as a page: a navigation carries no
+ * bearer token, so the address names the build by its content hash instead of a session.
+ */
+export const standaloneAssetPath=(appApi:string,buildKey:string,file:StandaloneFile):string=>
+ '/api/apps/'+encodeURIComponent(appApi)+'/standalone/'+encodeURIComponent(buildKey)+'/'+file;
+
+/** The app, the build key and the file an address names, or null for anything else. */
+export function parseStandaloneAssetPath(path:string):
+ {appApi:string;buildKey:string;file:StandaloneFile}|null{
+ const match=/^\/api\/apps\/([A-Za-z][A-Za-z0-9_]{0,79})\/standalone\/([A-Za-z0-9_-]{16,64})\/(index\.html|app\.js|app\.css)$/
+  .exec(path);
+ if(!match)return null;
+ return {appApi:match[1]!,buildKey:match[2]!,file:match[3] as StandaloneFile};
+}
+
+/**
+ * One build by its content hash. Its key is not a secret: it names one immutable build, and its
+ * files are code and styles, never a record.
+ */
+export async function standaloneByKey(db:SqlPersistence,appApi:string,buildKey:string):
+ Promise<{version:number;hash:string;js:string;css:string;html:string}|null>{
+ if(!SAFE.test(appApi)||!BUILD_KEY.test(buildKey))return null;
+ const {rows}=await db.query<{version:number;hash:string;js:string;css:string;html:string}>(
+  `SELECT version,hash,js,css,html FROM md_app_standalone WHERE app_api=$1 AND hash=$2
+   ORDER BY version DESC LIMIT 1`,[appApi,buildKey]);
+ const row=rows[0];
+ if(!row)return null;
+ return {version:Number(row.version),hash:String(row.hash),js:String(row.js),
+  css:String(row.css),html:String(row.html)};
 }
 
 /** The newest build of the app, or null. */
@@ -288,25 +380,57 @@ export async function refreshStandaloneFromFolder(db:SqlPersistence,input:{tenan
 }
 
 /**
- * Publish the app's standalone build INSIDE the publish transaction, like the app package:
- * a failure is logged and never blocks the publish, and a version with the same js and css is
- * not stored twice.
+ * esbuild's own failure, as one line: what is wrong, where, and how many more of the same.
+ * A build used to say only "Transform failed with 3 errors:", which names neither the page nor
+ * the line, so nobody could fix it from App Studio.
  */
-export async function rebuildStandalone(client:SqlPersistence,input:{tenantId:string;appApi:string;
- loadPage?:(pageApi:string,variant:'Desktop'|'Tablet'|'Mobile'|'Custom')=>Promise<unknown>}):
- Promise<StandaloneBuild|null>{
- if(!input.appApi)return null;
- let saved=false;
+function failureDetail(error:unknown):string{
+ const failures=error&&typeof error==='object'
+  ?(error as {errors?:ReadonlyArray<{text?:unknown;
+   location?:{file?:unknown;line?:unknown}}>}).errors
+  :undefined;
+ const first=Array.isArray(failures)?failures[0]:undefined;
+ if(!first)return '';
+ const text=typeof first.text==='string'&&first.text.trim()
+  ?first.text.trim().replace(/\s+/g,' '):'the build failed';
+ const file=typeof first.location?.file==='string'?first.location.file:'';
+ const line=Number(first.location?.line);
+ const where=file&&file!=='<stdin>'?' ('+file+(Number.isFinite(line)?':'+line:'')+')'
+  :Number.isFinite(line)?' (line '+line+')':'';
+ const others=Array.isArray(failures)&&failures.length>1
+  ?' (+'+(failures.length-1)+' more)':'';
+ return text+where+others;
+}
+
+/** The build's own error, as one line App Studio can show: never empty, never a stack trace. */
+export function standaloneFailure(error:unknown):string{
+ const text=error instanceof Error?error.message:String(error??'');
+ const line=failureDetail(error)||text.split('\n').map(part=>part.trim()).find(Boolean)||'';
+ return line.length>300?line.slice(0,297)+'…':line||'unknown error';
+}
+
+export type StandaloneInput={tenantId:string;appApi:string;
+ loadPage?:(pageApi:string,variant:'Desktop'|'Tablet'|'Mobile'|'Custom')=>Promise<unknown>};
+/** The build itself; tests pass their own to watch the transaction and the stored row. */
+export type StandaloneBuilder=(db:SqlPersistence,input:StandaloneInput)=>Promise<StandaloneBuild|null>;
+/** What a rebuild did: the stored build, or the reason it failed (logged and returned, never thrown). */
+export type StandaloneOutcome={build:StandaloneBuild|null;error:string|null};
+
+/**
+ * Publish the app's standalone build INSIDE ONE TRANSACTION, like the app package: a failure is
+ * logged and returned (never blocks the publish), and the row it stores commits with the publish
+ * it belongs to. The transaction is opened here, so every caller works — the publish transaction
+ * (a savepoint there) and the plain pool-backed db the app link passes (a real transaction, where
+ * SAVEPOINT is valid).
+ */
+export async function rebuildStandalone(client:SqlPersistence,input:StandaloneInput,
+ build:StandaloneBuilder=buildStandalone):Promise<StandaloneOutcome>{
+ if(!input.appApi)return {build:null,error:null};
  try{
-  await client.query('SAVEPOINT app_standalone');
-  saved=true;
-  const built=await buildStandalone(client,input);
-  await client.query('RELEASE SAVEPOINT app_standalone');
-  return built;
+  return {build:await client.transaction(()=>build(client,input)),error:null};
  }catch(error){
   console.error('standalone app build failed',input.appApi,error);
-  try{if(saved)await client.query('ROLLBACK TO SAVEPOINT app_standalone');}catch{/* the publish goes on */}
-  return null;
+  return {build:null,error:standaloneFailure(error)};
  }
 }
 

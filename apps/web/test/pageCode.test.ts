@@ -6,7 +6,8 @@ import {readFileSync} from 'node:fs';
 import {compileDisplayFormula,compileActionFormula} from '../../server/src/page-compiler/code/generateCode';
 import {F,O} from '../../server/src/page-compiler/code/formulaLibrary';
 import {FORMULA_DICTIONARY} from '../../server/src/page-compiler/code/formulaDictionary';
-import {buildPageCode,pageCodeModule,serverPageCode} from '../../server/src/page-compiler/code/pageCode';
+import {buildPageCode,pageCodeModule} from '../../server/src/page-compiler/code/pageCode';
+import {serverPageCode} from '../../server/src/page-compiler/code/serverPageCode';
 import {executePageCodeAction,parsePageCodeRequest} from '../../server/src/system-support/page-code-runtime';
 import {createPageCodeRuntime,type PageCode} from '../src/core/pages/PageCompiler/pageCodeRuntime';
 import {resolveCollectionMentionRows,resolveComponentMentionRows} from '../src/component-libraries/shared/primitives/SmartFieldInput/smartFieldMentions';
@@ -710,4 +711,20 @@ test('the server sends a held set with only its listed fields', async ()=>{
  assert.ok(cart?.rows.length);
  assert.equal(cart!.rows[0].Total,5);
  assert.equal('CustomerNotes' in cart!.rows[0],false);
+});
+
+test('CALLOUT and REPEAT compile to server steps with a bounded wait',()=>{
+ const code=compileActionFormula("=ACTIONS(CALLOUT('QR.CreateOrder', 'Amount', 5, 'Reference', \"Sale 1\", AS(qo)), "
+  +"REPEAT(CALLOUT('QR.GetOrder', 'OrderId', qo.Id, AS(qk)), qk.Result <> \"Pending\", 3, 100), "
+  +"IF(qk.Result = \"Paid\", @ThisPage.Note.Value = \"Paid\", @ThisPage.Note.Value = \"Not paid\"))",'');
+ assert.equal(code.data,true);
+ assert.match(code.js,/\$\.service\("CALLOUT", \["QR\.CreateOrder", \{"Amount": 5, "Reference": "Sale 1"\}\]\)/);
+ assert.match(code.js,/for \(let tries = 0, most = /);
+ assert.match(code.js,/\$\.service\("SLEEP", \[3\]\)\)\.timeUp\) break;/);
+});
+
+test('CALLOUT needs Connector.Operation and pairs; REPEAT cannot nest',()=>{
+ assert.throws(()=>compileActionFormula("=CALLOUT('QR', 'Amount', 5)",''),/Connector\.Operation/);
+ assert.throws(()=>compileActionFormula("=CALLOUT('QR.CreateOrder', 'Amount')",''),/pairs/);
+ assert.throws(()=>compileActionFormula("=REPEAT(REPEAT(CLOSESCREEN(), TRUE), TRUE)",''),/REPEAT cannot be nested/);
 });

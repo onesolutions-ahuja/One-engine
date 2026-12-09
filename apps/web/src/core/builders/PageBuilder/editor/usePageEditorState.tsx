@@ -1,3 +1,4 @@
+import { resolveComponentProperties } from './resolveSavedProperties';
 import { takeCodeOnPage } from '../codeEditor/codeOpen';
 import { useFormFactor } from '../../../workspace/Responsive/useFormFactor';
 import { partSnapRule } from '../canvasPartSnap';
@@ -511,7 +512,16 @@ export function usePageEditorState(
     const bounded=page.layoutMode==='free-canvas'&&nextUpdate.position
       ?{...nextUpdate,position:constrainCanvasRect(nextUpdate.position,
         {width:page.canvasWidth,height:page.canvasHeight})}:nextUpdate;
-    applyPage({ ...page, components: page.components.map((component) => component.id === id ? { ...component, ...bounded } : component) });
+    // A Smart component keeps every value worked out from its other settings and its size: after a change,
+    // values that were only following the old settings are worked out again (typed values stay).
+    const merged = { ...target, ...bounded };
+    const sizeChanged = Boolean(bounded.position) && (bounded.position?.width !== target.position?.width
+      || bounded.position?.height !== target.position?.height);
+    const resolved = target.type.startsWith('Custom:smart_') && ribbonCatalog && (bounded.properties || sizeChanged)
+      ? { ...merged, properties: resolveComponentProperties(merged.type, merged.properties, merged.position,
+          page.layoutVariant ?? 'Desktop', libraryComponents, ribbonCatalog, target.properties) }
+      : merged;
+    applyPage({ ...page, components: page.components.map((component) => component.id === id ? resolved : component) });
   };
   const openComponentInspector = (tab: typeof inspectorTab = 'Design') => {
     setInspectorTab(tab); setPageSettingsOpen(false); setActivePanel('properties'); setComponentMenuId('');

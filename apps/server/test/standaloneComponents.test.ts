@@ -15,17 +15,33 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {COMPONENTS, componentClassName, componentFor, componentTemplates, definitionOf,
-  renderComponent} from '../src/page-compiler/standalone/components/index.js';
+  pageLookCss, renderComponent} from '../src/page-compiler/standalone/components/index.js';
 import {themeCss, themeVariables} from '../src/page-compiler/standalone/css.js';
-import {layoutTree, type LayoutNode} from '../src/page-compiler/standalone/layout.js';
+import {layoutTree, sizeRules, type LayoutNode} from '../src/page-compiler/standalone/layout.js';
 import {PLAIN_COMPONENTS, baseType} from '../src/page-compiler/standalone/tags.js';
 import type {PageComponentLike} from '../src/page-compiler/source/generatePageSource.js';
+import {componentCss, compositeProps, dynamicLookKeys, lookSelector, propertyTarget}
+  from '../src/page-compiler/standalone/components/properties.js';
+import {applySmartBuilderPropertyParity, BUILDER_SMART_APIS}
+  from '../src/system-support/smart-builder-property-parity.js';
+import {CARD_PART_SLOTS, SUPPORTED_RIBBON_RULES, SUPPORTED_RIBBON_SLOTS}
+  from '../src/system-support/smart-ribbon-supported-properties.js';
+import {SMART_CHART_PROPERTY_SPECS} from '../src/system-support/smart-chart.js';
+import {SMART_ID_CARD_PROPERTY_SPECS} from '../src/system-support/smart-id-card.js';
+import {SMART_IOS_PROPERTY_SPECS} from '../src/system-support/smart-ios-keyboard-dock.js';
+import {SMART_LINE_ITEMS_PROPERTY_SPECS} from '../src/system-support/smart-line-items.js';
+import {multiPageIconProperties, multiPageLookProperties, multiPageProperties,
+  pageIconProperty, pageKeyProperty} from '../src/system-support/smart-multipage.js';
+import {PROFILE_IMAGE_SPECS} from '../src/system-support/smart-profile-grid.js';
+import {mapProperties} from '../src/system-support/smart-spacemap.js';
+import {SMART_TABLE_ROW_BUTTON_SPECS} from '../src/system-support/smart-table-row-buttons.js';
+import {TICKET_BOARD_PROPERTY_SPECS} from '../src/system-support/smart-ticket-board.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const LIBRARIES = readdirSync(path.join(ROOT, 'apps/web/src/component-libraries'))
   .filter(name => name.startsWith('smart_'))
   .sort();
-/** Every type the converter must cover: the 30 libraries, the page and the popup. */
+/** Every type the converter must cover: the 31 libraries, the page and the popup. */
 const TYPES = [...LIBRARIES, 'page', 'popup'];
 
 /** A saved component, as the page metadata holds it. */
@@ -39,8 +55,8 @@ const ids = (node: LayoutNode): string[] => node.kind === 'component'
   : node.children.flatMap(ids);
 
 test('every component type has one React component with its own CSS', () => {
-  assert.equal(LIBRARIES.length, 30, 'Expected the Builder\'s 30 component libraries');
-  assert.equal(TYPES.length, 32);
+  assert.equal(LIBRARIES.length, 31, 'Expected the Builder\'s 31 component libraries');
+  assert.equal(TYPES.length, 33);
   for (const type of TYPES) {
     const base = baseType(type);
     const definition = definitionOf(type);
@@ -120,6 +136,31 @@ test('a container holds the boxes inside it', () => {
   assert.equal(ids(inside).join(','), 'title,amount');
 });
 
+test('every box keeps the width and height it was designed with', () => {
+  const panel = component('panel', 'Custom:smart_container', {x: 0, y: 0, width: 960, height: 1080});
+  const grid = component('grid', 'Custom:smart_card_grid', {x: 0, y: 0, width: 480, height: 810},
+    {layoutParentId: 'panel'});
+  const classes = new Map([[panel, 'sale-panel'], [grid, 'product-grid']]);
+  const rules = sizeRules(layoutTree([panel, grid]), classes);
+  // A top-level box is the whole design width, at the design's own ratio.
+  assert.ok(rules.includes('.sale-panel { width: 100%; aspect-ratio: 960 / 1080; }'), rules.join('\n'));
+  // A box inside it keeps its share of that box, so the size scales with the screen.
+  assert.ok(rules.includes('.product-grid { width: 50%; aspect-ratio: 480 / 810; }'), rules.join('\n'));
+  // The page's saved canvas is the design width, not the boxes' own extent.
+  const wide = component('wide', 'Custom:smart_button', {x: 0, y: 0, width: 192, height: 48});
+  assert.deepEqual(sizeRules(layoutTree([wide]), new Map([[wide, 'pay-button']]), {width: 1920}),
+    ['.pay-button { width: 10%; aspect-ratio: 192 / 48; }']);
+  // A box drawn at its own place is placed (and sized) by absoluteRules, never by a share.
+  const buttons = [
+    component('a', 'Custom:smart_button', {x: 0, y: 0, width: 180, height: 48}),
+    component('b', 'Custom:smart_button', {x: 0, y: 0, width: 180, height: 48}),
+    component('box', 'Custom:smart_popup', {x: 100, y: 100, width: 600, height: 400}),
+  ];
+  const floating = sizeRules(layoutTree(buttons),
+    new Map([[buttons[0]!, 'a'], [buttons[1]!, 'b'], [buttons[2]!, 'popup-box']]));
+  assert.ok(!floating.some(rule => rule.startsWith('.popup-box ')), floating.join('\n'));
+});
+
 test('an image is written without a closing tag, a box with its children', () => {
   const image = renderComponent(component('logo', 'Custom:smart_image', {x: 0, y: 0, width: 80, height: 80},
     {imageSource: '/logo.png'}), 'Logo', '<Text text="x" />', {props: {}, handlers: {}});
@@ -169,14 +210,22 @@ test('a grid becomes a column of rows', () => {
   assert.equal(grid.kind === 'column' ? grid.children.flatMap(ids).join(',') : '', 'a,b,c,d');
 });
 
-test('boxes on top of each other stay absolute', () => {
+test('a small box pinned over a bigger one stays absolute', () => {
   const tree = layoutTree([
     component('photo', 'Custom:smart_image', {x: 0, y: 0, width: 300, height: 200}),
-    component('badge', 'Custom:smart_label', {x: 20, y: 20, width: 300, height: 200}),
+    component('badge', 'Custom:smart_label', {x: 20, y: 20, width: 60, height: 24}),
   ]);
   const overlay = tree[0]!;
   assert.equal(overlay.kind, 'overlay');
   assert.equal(overlay.kind === 'overlay' ? overlay.children.every(node => node.kind === 'component' && node.absolute) : false, true);
+});
+
+test('two boxes of the same size are laid out, never stacked', () => {
+  const tree = layoutTree([
+    component('left', 'Custom:smart_container', {x: 0, y: 0, width: 300, height: 200}),
+    component('right', 'Custom:smart_container', {x: 0, y: 0, width: 300, height: 200}),
+  ]);
+  assert.notEqual(tree[0]!.kind, 'overlay');
 });
 
 test('a popup is drawn over the page, never in its flow', () => {
@@ -217,7 +266,12 @@ test('every component template compiles with strict TypeScript', () => {
     const types = new Set(TYPES);
     for (const file of componentTemplates(types)) writeFileSync(path.join(dir, file.path), file.content);
     writeFileSync(path.join(dir, 'css.d.ts'), "declare module '*.css';\n");
-    const imports = COMPONENTS.map(definition => "import " + definition.name + " from './components/" + definition.name + "';");
+    // The pictures read the app's data module, one folder up.
+    writeFileSync(path.join(dir, 'data.ts'),
+      'export function useAssetUrl(source: unknown, width?: number): string { return String(source ?? width ?? \'\'); }\n');
+    const folder = 'components';
+    const imports = COMPONENTS.map(definition =>
+      "import " + definition.name + " from './" + folder + "/" + definition.name + "';");
     const uses = COMPONENTS.map(definition => {
       if (definition.name === 'Table') return '      <Table rows={rows} columns={columns} />';
       if (definition.name === 'LineItems') return '      <LineItems lines={rows} columns={columns} />';
@@ -244,7 +298,7 @@ test('every component template compiles with strict TypeScript', () => {
         moduleResolution: 'Bundler', jsx: 'react-jsx', strict: true, skipLibCheck: true,
         noEmit: true, types: [], esModuleInterop: true, allowSyntheticDefaultImports: true,
       },
-      include: ['components/**/*.tsx', 'usage.tsx', 'css.d.ts'],
+      include: ['components/**/*.tsx', 'components/**/*.ts', 'usage.tsx', 'css.d.ts'],
     }, null, 2));
     const tsc = path.join(ROOT, 'node_modules/typescript/bin/tsc');
     try {
@@ -260,4 +314,157 @@ test('every component template compiles with strict TypeScript', () => {
   const all = componentTemplates(new Set(TYPES)).map(file => file.content).join('\n');
   assert.ok(!/\bune\b/i.test(all));
   assert.ok(!/GENERATED|data-library-component-id/i.test(all));
+});
+
+/**
+ * The Page Builder's property catalog, read from the same modules the Builder
+ * itself installs: the parity slot mapping, the ribbon rules and slots, the card
+ * parts and each component's own settings. It is the list a template must cover.
+ */
+async function builderCatalog(): Promise<Map<string, Set<string>>> {
+  const byComponent = new Map<string, Set<string>>();
+  const add = (api: string, key: string): void => {
+    if (!api.startsWith('smart_') || !key) return;
+    byComponent.set(api, (byComponent.get(api) ?? new Set()).add(key));
+  };
+  const calls: string[] = [];
+  await applySmartBuilderPropertyParity({query: async (sql: string) => { calls.push(sql); }});
+  for (const sql of calls) {
+    for (const match of sql.matchAll(/\('smart_([^']+)','([^']+)','([^']+)','([^']+)'\)/g)) {
+      add('smart_' + match[1], match[4]!);
+    }
+  }
+  for (const api of BUILDER_SMART_APIS) for (const key of ['x', 'y', 'width', 'height']) add(api, key);
+  for (const [api, property] of SUPPORTED_RIBBON_RULES) add(api, property);
+  for (const [api, , , property] of SUPPORTED_RIBBON_SLOTS) add(api, property);
+  for (const [api, , , property] of CARD_PART_SLOTS) add(api, property);
+  const specs: Readonly<Record<string, ReadonlyArray<readonly [string, ...unknown[]]>>> = {
+    smart_chart: SMART_CHART_PROPERTY_SPECS,
+    smart_id_card: SMART_ID_CARD_PROPERTY_SPECS,
+    smart_numpad: SMART_IOS_PROPERTY_SPECS,
+    smart_line_items: SMART_LINE_ITEMS_PROPERTY_SPECS,
+    smart_multipage: [...multiPageProperties, ...multiPageLookProperties,
+      ...multiPageIconProperties, pageKeyProperty, pageIconProperty],
+    smart_profile_grid: PROFILE_IMAGE_SPECS,
+    smart_spacemap: mapProperties,
+    smart_ticket_board: TICKET_BOARD_PROPERTY_SPECS,
+  };
+  for (const [api, list] of Object.entries(specs)) for (const spec of list) add(api, spec[0]);
+  for (const row of SMART_TABLE_ROW_BUTTON_SPECS) add('smart_table', row[0]);
+  return byComponent;
+}
+
+test('every Page Builder property maps to a template prop or a declared handling', async () => {
+  const catalog = await builderCatalog();
+  assert.equal(catalog.size, 31, 'Expected properties for the Builder\'s 31 libraries');
+  const sample: Readonly<Record<string, unknown>> = {
+    fill: '#2563eb', borderColor: '#e4e7ec', textColor: '#101828', radius: 10,
+    width: 120, height: 44, textSize: 16, bold: true, wrap: true,
+    alignment: 'left', shadow: 'small', shape: 'pill', gap: 8,
+    maxHeight: 560, minHeight: 40, fontFamily: 'Inter',
+  };
+  const problems: string[] = [];
+  let mapped = 0;
+  let rules = 0;
+  for (const [api, keys] of catalog) {
+    const definition = definitionOf(api);
+    if (!definition) {
+      problems.push(api + ': no component');
+      continue;
+    }
+    // A saved look is never a prop: it is a rule in page.css for this instance.
+    if (definition.props.appearance !== undefined) {
+      problems.push(api + ': still takes an appearance prop');
+    }
+    if (/\bappearance\b|partStyle\(/.test(definition.tsx)) {
+      problems.push(api + ': the template still builds inline looks');
+    }
+    for (const key of keys) {
+      mapped += 1;
+      const target = propertyTarget(api, key);
+      if (!target) {
+        problems.push(api + '.' + key + ': no prop, CSS rule, logic or layout entry');
+        continue;
+      }
+      if (target.kind === 'prop' && definition.props[target.prop] === undefined) {
+        problems.push(api + '.' + key + ': template has no prop ' + target.prop);
+      }
+      if (target.kind === 'css') {
+        const css = componentCss(api, 'instance', {[key]: sample[target.style]});
+        if (css.length !== 1) problems.push(api + '.' + key + ': writes no CSS rule');
+        else rules += 1;
+      }
+    }
+  }
+  assert.deepEqual(problems, [], 'Builder properties lost in conversion:\n' + problems.join('\n'));
+  assert.ok(mapped >= 800, 'The catalog read only ' + mapped + ' properties');
+  assert.ok(rules >= 550, 'Only ' + rules + ' looks became CSS');
+  console.log(mapped + ' builder properties mapped across ' + catalog.size + ' libraries ('
+    + rules + ' as page CSS)');
+});
+
+test('a saved component carries its looks and lists into the generated app', () => {
+  const cart = definitionOf('cart')!;
+  for (const prop of ['columns', 'columnVisibility', 'subtotalLabel', 'discountLabel', 'taxLabel',
+    'totalLabel', 'actions', 'emptyTitle', 'emptySubtitle', 'supportingText', 'currencyCode',
+    'onQuantity', 'onAction', 'totalLines']) {
+    assert.ok(cart.props[prop] !== undefined, 'Cart lost the prop ' + prop);
+  }
+  const jsx = renderComponent(
+    component('cart', 'Custom:smart_cart', {x: 0, y: 0, width: 600, height: 480}, {
+      label: 'Sale', headerBodyColor: '#255d9d', headerRadius: '12', selectedRowColor: '#eef',
+      subtotalLabel: 'Net', totalLabel: 'Due', customButton1Fill: '#111', customButton2Radius: '4',
+    }),
+    'Cart', '', {props: {}, handlers: {}},
+  );
+  assert.match(jsx, /title="Sale"/);
+  assert.match(jsx, /subtotalLabel="Net"/);
+  assert.match(jsx, /totalLabel="Due"/);
+  // Point 7: a page with saved looks is plain JSX — no style attribute at all.
+  assert.doesNotMatch(jsx, /style=/);
+  assert.doesNotMatch(jsx, /appearance/);
+  // The same looks are CSS for this instance's class and its parts.
+  const css = componentCss('cart', 'sale-cart', {
+    headerBodyColor: '#255d9d', headerRadius: 12, selectedRowColor: '#eef',
+    customButton1Fill: '#111', customButton2Radius: 4, shadow: 'huge', headerShadow: '',
+  });
+  assert.ok(css.includes('.sale-cart .cart__header { background: #255d9d; border-radius: 12px; }'), css.join('\n'));
+  assert.ok(css.includes('.sale-cart .cart__row { background: #eef; }'), css.join('\n'));
+  assert.ok(css.includes('.sale-cart .cart__button { background: #111; }'), css.join('\n'));
+  assert.ok(css.includes('.sale-cart .cart__button--2 { border-radius: 4px; }'), css.join('\n'));
+  // A theme value is written as the theme's variable, so a brand change is one edit.
+  assert.ok(componentCss('cart', 'c', {headerBodyColor: '#2563eb', headerRadius: 10})
+    .includes('.c .cart__header { background: var(--color-brand); border-radius: var(--radius-md); }'));
+  // A look saved as a formula changes with the data: it stays with page logic.
+  assert.deepEqual(componentCss('cart', 'c', {headerBodyColor: '=ctx.row.colour'}), []);
+  assert.deepEqual(dynamicLookKeys('cart', {headerBodyColor: '=ctx.row.colour'}), ['headerBodyColor']);
+  assert.equal(lookSelector('cart', 'c', 'header'), '.c .cart__header');
+  assert.deepEqual(compositeProps('chart', {chartColor1: '#1', chartColor2: '#2'}),
+    [['colors', '["#1","#2"]']]);
+  assert.deepEqual(compositeProps('table', {customButton1Label: 'View', customButton1Display: 'text'}),
+    [['rowButtons', '[{"label":"View","icon":"","display":"text"}]']]);
+});
+
+test('a page with saved looks has no inline style, only rules for its classes', () => {
+  const looks = {
+    headerBodyColor: '#2563eb', headerRadius: 10, supportingTextColor: '#667085',
+    badgeBodyColor: '#f4f6fa', footerBorderColor: '#e4e7ec', customButton1Fill: '#101828',
+    customButton2Radius: 10, selectedRowColor: '#f4f6fa', rowShadow: 'small',
+    focusedCardBorderColor: '#2563eb', plotBorderColor: '#e4e7ec', gridRadius: 10,
+    imageRadius: 10, cardButtonFill: '#2563eb', qtyIncreaseFill: '#f4f6fa',
+  };
+  for (const type of TYPES) {
+    const jsx = renderComponent(
+      component('instance', type, {x: 0, y: 0, width: 320, height: 200}, looks),
+      'Instance', '', {props: {}, handlers: {}},
+    );
+    assert.doesNotMatch(jsx, /style=/, type + ' writes an inline style');
+    assert.doesNotMatch(jsx, /appearance/, type + ' still passes an appearance object');
+  }
+  const sale = component('sale', 'Custom:smart_cart', {x: 0, y: 0, width: 600, height: 480}, {
+    headerBodyColor: '#255d9d', headerRadius: 12, supportingTextColor: '#667085',
+  });
+  const css = pageLookCss([sale], new Map([[sale, 'sale-cart']]));
+  assert.match(css, /\.sale-cart \.cart__header \{ background: #255d9d; border-radius: 12px; \}/);
+  assert.match(css, /\.sale-cart \.cart__supporting \{ color: var\(--color-text-muted\); \}/);
 });

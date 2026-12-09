@@ -1,7 +1,8 @@
 import {createHash,randomBytes} from 'node:crypto';
 import {compilePage,type CompiledPage,type CompilerObject,type CompilerPage} from './compilePage.js';
 import {generatePageScript} from './generatePageScript.js';
-import {buildPageCode,pageCodeModule,serverPageCode,PAGE_CODE_VERSION,type PageCode,type ServerPageCode} from './code/pageCode.js';
+import {buildPageCode,pageCodeModule,PAGE_CODE_VERSION,type PageCode} from './code/pageCode.js';
+import {serverPageCode,type ServerPageCode} from './code/serverPageCode.js';
 import {serverCodeFromFiles} from './source/serverPageCodeFromFiles.js';
 
 /**

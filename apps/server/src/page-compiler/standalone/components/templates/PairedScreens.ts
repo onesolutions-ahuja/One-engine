@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_paired_screens` -> the till screen beside the customer display. */
 export const pairedScreens = defineComponent({
@@ -10,8 +10,7 @@ export const pairedScreens = defineComponent({
   },
   alias: {label: 'title'},
   children: true,
-  tsx: `import type {ReactNode} from 'react';
-import './PairedScreens.css';
+  tsx: cssImport('PairedScreens') + `import type {ReactNode} from 'react';
 
 export type PairedScreensProps = {
   title?: string;
@@ -23,9 +22,9 @@ export type PairedScreensProps = {
   className?: string;
 };
 
-export default function PairedScreens({title, primary, secondary, children, className}: PairedScreensProps) {
+export default function PairedScreens({title, primary, secondary, children, className,}: PairedScreensProps) {
   return (
-    <div className={['paired-screens', className].filter(Boolean).join(' ')}>
+    <div className={['paired-screens', className].filter(Boolean).join(' ')} >
       {title ? <h2 className="paired-screens__title">{title}</h2> : null}
       <div className="paired-screens__panes">
         <div className="paired-screens__pane paired-screens__pane--main">{primary ?? children}</div>

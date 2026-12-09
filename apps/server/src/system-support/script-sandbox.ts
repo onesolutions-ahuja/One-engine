@@ -19,9 +19,10 @@
  * The time limit covers code AFTER an `await` too (the isolate is stopped when it runs out), and
  * the server keeps answering while an action runs.
  */
-import {freemem} from 'node:os';
 import ivm from 'isolated-vm';
-import {parse} from 'acorn';
+import {checkScriptCode} from './script-check.js';
+
+export {checkScriptCode,refuse} from './script-check.js';
 
 /** How long one piece of page code may run: a loop stops instead of freezing the server. */
 export const SANDBOX_TIMEOUT_MS=5000;
@@ -29,15 +30,44 @@ export const SANDBOX_TIMEOUT_MS=5000;
 export const SANDBOX_MEMORY_MB=64;
 
 /**
- * How many isolates may run at once: half the free memory, at 64 MB each, and never fewer than
- * 8. `METADRIVE_SANDBOX_MAX_ISOLATES` sets it by hand. A tap that finds them all busy WAITS for
- * one (it never fails): the queue is the whole point, a peak of taps is not a peak of errors.
+ * How many SQL connections the pool holds: the same setting SqlPersistence reads
+ * (system-files/sql-persistence.ts:28-38), 20 unless `METADRIVE_DB_POOL_MAX` says 1-50. Parsed
+ * here because the web build typechecks this file too (the page code editor shares `pageCode.ts`);
+ * it must not import the database.
+ */
+function sqlPoolSize(host:{env?:Record<string,string|undefined>}|undefined):number{
+ const raw=host?.env?.METADRIVE_DB_POOL_MAX?.trim()??'';
+ if(!/^[1-9][0-9]*$/.test(raw))return 20;
+ const value=Number(raw);
+ return Number.isSafeInteger(value)&&value<=50?value:20;
+}
+
+/**
+ * How many isolates may run at once: half the free memory, at 64 MB each (at least 8), but never
+ * more than half the SQL connection pool. `METADRIVE_SANDBOX_MAX_ISOLATES` sets it by hand, and
+ * is capped too. A tap that finds them all busy WAITS for one (it never fails): the queue is the
+ * whole point, a peak of taps is not a peak of errors.
+ *
+ * Half the pool, because a PIN check inside an action takes a SECOND connection for its own
+ * transaction (serverSteps.ts verifyPin -> SqlPersistence.transactionIsolated: a wrong try is
+ * counted even when the action rolls back). With more running actions than half the pool,
+ * every one would hold a connection and wait for a second that no other action can give back:
+ * 30 PIN taps would fill the pool and all time out. The slot is also taken BEFORE the action's
+ * transaction (withSandboxSlot), so a tap waiting for its turn holds no connection at all.
  */
 export function sandboxIsolateLimit():number{
- const configured=Number(process.env.METADRIVE_SANDBOX_MAX_ISOLATES??'');
- if(Number.isFinite(configured)&&configured>=1)return Math.floor(configured);
- const freeMb=freemem()/1024/1024;
- return Math.max(8,Math.floor((freeMb*0.5)/SANDBOX_MEMORY_MB));
+ // No `node:` import and no bare `process` here: the web build typechecks this file too (the page
+ // code editor shares `pageCode.ts`), and it has no node types. A runtime without them answers 0
+ // and the limit falls back to its minimum.
+ const host=(globalThis as {process?:{env?:Record<string,string|undefined>;
+  getBuiltinModule?:(id:string)=>unknown}}).process;
+ const configured=Number(host?.env?.METADRIVE_SANDBOX_MAX_ISOLATES??'');
+ const os=host?.getBuiltinModule?.('node:os') as {freemem?:()=>number}|undefined;
+ const freeMb=os?.freemem?os.freemem()/1024/1024:0;
+ const memory=Math.max(8,Math.floor((freeMb*0.5)/SANDBOX_MEMORY_MB));
+ const wanted=Number.isFinite(configured)&&configured>=1?Math.floor(configured):memory;
+ const poolCap=Math.max(1,Math.floor(sqlPoolSize(host)/2));
+ return Math.max(1,Math.min(wanted,poolCap));
 }
 
 let sandboxLimit=0;
@@ -54,6 +84,22 @@ function releaseSlot(){
   if(next)next();
   else sandboxRunning-=1;
  };
+}
+
+type ContextRunner=<T>(run:()=>T)=>T;
+let asyncHooks:Promise<{snapshot?:()=>ContextRunner}|null>|undefined;
+/**
+ * The async context this call was made in (AsyncLocalStorage.snapshot(), Node 22.7+). It is loaded
+ * by name: the web build type-checks this file with no Node types, and must keep passing.
+ */
+async function callerContext():Promise<ContextRunner|undefined>{
+ asyncHooks??=import('node:'+'async_hooks').then(
+  (hooks:{AsyncLocalStorage?:{snapshot?:()=>ContextRunner}})=>{
+   const store=hooks.AsyncLocalStorage;
+   return store&&typeof store.snapshot==='function'
+    ?{snapshot:store.snapshot.bind(store)}:null;
+  },()=>null);
+ return (await asyncHooks)?.snapshot?.();
 }
 
 /** One slot of the isolate limit: a tap WAITS (in order) while every slot is taken. */
@@ -73,194 +119,37 @@ export function sandboxStats(){
  return {running:sandboxRunning,limit:sandboxLimit,waiting:sandboxWaiting.length};
 }
 
-
 /**
- * Names a module may never mention. `module` and `exports` stay allowed: they are the module
- * wrapper's own objects, made INSIDE the isolate by the generated code itself.
+ * Run `run` while holding one sandbox slot. `runSandboxedAction` is then told the slot is already
+ * held (`slotHeld`), so it does not ask for a second one. Taking the slot BEFORE the action's
+ * transaction is what keeps a tap that is waiting for its turn from holding a connection: ten
+ * running actions each take one connection plus one for a PIN check, and the taps still queued
+ * hold none.
  */
-const BANNED=new Set(['process','global','globalThis','require','eval','Function','constructor',
- 'prototype','__proto__','Reflect','Proxy']);
-
-type Node={type:string;[key:string]:unknown};
-
-export const refuse=(what:string):never=>{
- throw new Error('This code cannot run on the server: it uses '+what);
-};
-
-/**
- * The sandbox's own names (`__une_call`, `__une_input`, …) may not be named by page code. The
- * ONE exception is the slot the generated module writes its own exports into: it is the
- * module's own object, and naming it cannot reach the server.
- */
-const sandboxName=(name:string):boolean=>name.startsWith('__une_')&&name!=='__une_exports';
-
-/** Names that are safe when read as a property (`x.length`), refused as an identifier. */
-const bannedKey=(node:Node|undefined):string=>{
- if(!node)return '';
- if(node.type==='Identifier'&&BANNED.has(String(node.name)))return String(node.name);
- if(node.type==='Literal'&&typeof node.value==='string'&&BANNED.has(node.value))return node.value;
- return '';
-};
-
-/**
- * A computed key must be plain: a variable, a number, or a string literal that is not one of
- * the names above. A key BUILT by an expression (`["con" + "structor"]`, a template, a call) is
- * refused, which is what stops a banned name being assembled out of pieces.
- */
-function computedKeyIsPlain(node:Node|undefined,scopes:Scopes):boolean{
- if(!node)return false;
- // A name that was BUILT somewhere (`k = "con" + "structor"`) may never be a key.
- if(node.type==='Identifier')return !isTainted(scopes,String(node.name));
- if(node.type==='Literal')return typeof node.value==='number'||
-  (typeof node.value==='string'&&!BANNED.has(node.value));
- if(node.type==='UnaryExpression'&&node.operator==='-')
-  return (node.argument as Node|undefined)?.type==='Literal'
-   &&typeof (node.argument as Node).value==='number';
- return false;
-}
-
-/** `Object.prototype` and nothing else: the compiler's own module wrapper uses it. */
-function ownPrototypeOfObject(object:Node|undefined):boolean{
- return object?.type==='Identifier'&&object.name==='Object';
-}
-
-/** One scope's names: true when the value there was built, false when it came in whole. */
-type Scope=Map<string,boolean>;
-type Scopes=Scope[];
-const FUNCTIONS=new Set(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression']);
-
-/** A value that is not built by an expression: a plain name, a literal, or nothing. */
-const isPlainValue=(node:Node|undefined):boolean=>
- !node||node.type==='Identifier'||node.type==='Literal';
-
-/** The names of one function (or of the module): its parameters, and what its own code builds. */
-function scopeOf(params:ReadonlyArray<Node>,body:Node|undefined):Scope{
- const scope:Scope=new Map();
- for(const param of params)if(param.type==='Identifier')scope.set(String(param.name),false);
- const declare=(id:unknown,built:boolean)=>
-  {const target=id as Node|undefined;
-   if(target?.type==='Identifier')scope.set(String(target.name),built);};
- const visit=(value:unknown,depth=0):void=>{
-  if(!value||typeof value!=='object'||depth>200)return;
-  if(Array.isArray(value)){for(const item of value)visit(item,depth+1);return;}
-  const node=value as Node;
-  // A nested function has names of its own: they are its scope's business.
-  if(FUNCTIONS.has(node.type))return;
-  if(node.type==='VariableDeclarator')declare(node.id,!isPlainValue(node.init as Node|undefined));
-  else if(node.type==='AssignmentExpression')
-   declare(node.left,!isPlainValue(node.right as Node|undefined));
-  else if(node.type==='ForOfStatement'||node.type==='ForInStatement'){
-   // `for (const k of Object.keys(x))` is a name from a call; `of [a + b]` is a built one.
-   const right=node.right as Node|undefined;
-   const whole=right&&['Identifier','MemberExpression','CallExpression'].includes(right.type);
-   const declaration=node.left as Node|undefined;
-   const names=declaration?.type==='VariableDeclaration'
-    ?((declaration.declarations as Node[]|undefined)??[]):[];
-   for(const item of names)declare(item.id,!whole);
-  }else if(node.type==='CatchClause'){
-   const param=node.param as Node|undefined;
-   if(param?.type==='Identifier')scope.set(String(param.name),false);
-  }
-  for(const [name,child] of Object.entries(node))
-   if(name!=='type'&&name!=='start'&&name!=='end'&&name!=='loc')visit(child,depth+1);
- };
- visit(body);
- return scope;
-}
-
-/** The name's value in the innermost scope that declares it. */
-function isTainted(scopes:Scopes,name:string):boolean{
- for(let at=scopes.length-1;at>=0;at--){
-  const scope=scopes[at]!;
-  if(scope.has(name))return scope.get(name)===true;
- }
- return false;
-}
-
-function walk(value:unknown,scopes:Scopes,depth=0):void{
- if(!value||typeof value!=='object'||depth>200)return;
- if(Array.isArray(value)){for(const item of value)walk(item,scopes,depth+1);return;}
- const node=value as Node;
- switch(node.type){
-  case 'Identifier':
-   if(BANNED.has(String(node.name)))refuse('"'+String(node.name)+'"');
-   // The sandbox's own names are not the code's business: no `__une_*` anywhere, except the
-   // one slot the generated module writes its own exports into.
-   if(sandboxName(String(node.name)))refuse('the sandbox name "'+String(node.name)+'"');
-   break;
-  case 'Literal':
-   // A banned name written as a string is refused wherever it is (a key, an argument to a
-   // helper that reads a field, …).
-   if(typeof node.value==='string'&&BANNED.has(node.value))refuse('"'+node.value+'"');
-   if(typeof node.value==='string'&&sandboxName(node.value))
-    refuse('the sandbox name "'+node.value+'"');
-   break;
-  case 'ThisExpression':refuse('"this"');
-  case 'Super':refuse('"super"');
-  case 'MetaProperty':refuse('import.meta / new.target');
-  case 'ImportExpression':refuse('"import"');
-  case 'FunctionDeclaration':case 'FunctionExpression':case 'ArrowFunctionExpression':{
-   const params=[...((node.params as Node[]|undefined)??[])];
-   scopes.push(scopeOf(params,node.body as Node|undefined));
-   for(const param of params)walk(param,scopes,depth+1);
-   if(node.body)walk(node.body,scopes,depth+1);
-   scopes.pop();
-   return;
-  }
-  case 'MemberExpression':{
-   const computed=node.computed===true;
-   const property=node.property as Node|undefined;
-   if(computed){if(!computedKeyIsPlain(property,scopes))refuse('a computed member read');}
-   else{
-    const name=bannedKey(property);
-    // The ONE exception, and it is harmless: the module wrapper the compiler writes reads
-    // `Object.prototype.hasOwnProperty`. `.constructor` is still refused, so this cannot be
-    // turned into a Function, and every computed key is checked too.
-    if(name&&!(name==='prototype'&&ownPrototypeOfObject(node.object as Node|undefined)))
-     refuse('.'+name);
-   }
-   break;
-  }
-  case 'Property':{
-   const computed=node.computed===true;
-   const key=node.key as Node|undefined;
-   if(computed){if(!computedKeyIsPlain(key,scopes))refuse('a computed property key');}
-   else{
-    const name=bannedKey(key);
-    if(name)refuse('the property "'+name+'"');
-   }
-   break;
-  }
- }
- // A member's name and an object literal's key are checked above (as names, not as identifiers):
- // they are not walked again, so `x.prototype` is judged by the member rule alone.
- const keyName=node.type==='MemberExpression'?'property'
-  :node.type==='Property'||node.type==='MethodDefinition'||node.type==='PropertyDefinition'
-   ?'key':'';
- for(const [name,child] of Object.entries(node))
-  if(name!=='type'&&name!=='start'&&name!=='end'&&name!=='loc'&&name!==keyName)
-   walk(child,scopes,depth+1);
+export async function withSandboxSlot<T>(run:()=>Promise<T>):Promise<T>{
+ const release=await isolateSlot();
+ try{return await run();}finally{release();}
 }
 
 /**
- * Refuse code before it is compiled: it is parsed (acorn), and every name, member read and
- * property key is checked. Throws with the reason; returns nothing when the code may run.
+ * A slot for code that must answer NOW and cannot wait for one (a record set's criteria): a free
+ * slot when there is one, otherwise none — the caller then runs its isolate anyway, bounded by the
+ * isolate's own timeout, because the answer cannot be deferred. Never exceeds the limit either way.
  */
-export function checkScriptCode(code:string,filename='page code'):void{
- let tree:unknown;
- try{
-  tree=parse(code,{ecmaVersion:'latest',sourceType:'script',allowHashBang:false});
- }catch(error){
-  throw new Error('The code of '+filename+' does not parse: '
-   +(error instanceof Error?error.message:String(error)));
- }
- const program=tree as Node;
- walk(program,[scopeOf([],program.type==='Program'?program:undefined)],0);
+export function takeSandboxSlotNow():(()=>void)|null{
+ if(!sandboxLimit)sandboxLimit=sandboxIsolateLimit();
+ if(sandboxRunning>=sandboxLimit)return null;
+ sandboxRunning+=1;
+ return releaseSlot();
 }
+
 
 /** The record API an action is given, made INSIDE the isolate: one call = one JSON pair. */
 const DB_METHODS=['get','list','count','sum','average','min','max','create','update','remove',
- 'updateWhere','removeWhere','verifyPin'];
+ 'updateWhere','removeWhere','createMany','updateMany','verifyPin',
+ // After the save commits (serverActionRuntime.ts): messages, a Flow, a PDF, a guest link, and
+ // a callout (which runs outside the transaction and starts the action again with its answer).
+ 'sendEmail','sendWhatsApp','sendSms','runFlow','createPdf','guestLink','callout'];
 
 export type SandboxHostCall=(method:string,args:unknown[])=>Promise<unknown>;
 
@@ -279,6 +168,8 @@ export type SandboxedActionOptions={
  memoryMb?:number;
  /** The check is a wall of its own; only its own test switches it off (to prove the isolate). */
  check?:boolean;
+ /** The caller already holds a slot (withSandboxSlot): do not take or release another. */
+ slotHeld?:boolean;
  filename?:string;
 };
 
@@ -394,7 +285,8 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
  }
  // A tap that finds every slot busy waits for one (in order) instead of failing. The slot is
  // released in `finally` whatever happens below, isolate or not: a thrown create cannot leak it.
- const release=await isolateSlot();
+ // A caller that already holds one (withSandboxSlot) keeps it and releases it itself.
+ const release=options.slotHeld?()=>{}:await isolateSlot();
  let isolate:ivm.Isolate|undefined;
  let guard:ReturnType<typeof setTimeout>|undefined;
  try{
@@ -408,7 +300,13 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
   // The only door: one function, a name and a JSON string in, a JSON string out. It is put in
   // as a global for ONE small script (BRIDGE), which copies it into a closure and deletes the
   // global again, so the page's code never finds a bridge on its global object.
-  context.global.setSync('__une_bridge',new ivm.Reference(async(method:unknown,argsJson:unknown)=>{
+  // The isolate runs on its OWN thread, which has none of this action's async context: without
+  // putting it back, every record call the page makes would miss the action's transaction and
+  // open a second connection and a second BEGIN of its own. With it, a tap is one transaction.
+  const captured=await callerContext();
+  const inActionContext=<T>(run:()=>T):T=>captured?captured(run):run();
+  context.global.setSync('__une_bridge',new ivm.Reference(async(method:unknown,argsJson:unknown)=>
+   inActionContext(async()=>{
    try{
     const value=await call(String(method),JSON.parse(String(argsJson)) as unknown[]);
     return JSON.stringify({ok:true,value:value===undefined?null:value});
@@ -420,7 +318,7 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
      needs:step?{kind:String(step.kind??'').slice(0,40),
       message:String(step.message??'').slice(0,500)}:null}});
    }
-  }));
+  })));
   isolate.compileScriptSync(BRIDGE,{filename:'une-sandbox'}).runSync(context,{timeout});
   context.global.setSync('__une_action',action);
   context.global.setSync('__une_names',JSON.stringify(DB_METHODS));

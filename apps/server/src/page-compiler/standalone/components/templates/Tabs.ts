@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_tabs` -> a tab strip with one panel shown at a time. */
 export const tabs = defineComponent({
@@ -10,9 +10,8 @@ export const tabs = defineComponent({
     onChange: 'handler',
   },
   children: true,
-  tsx: `import {Children, useState} from 'react';
+  tsx: cssImport('Tabs') + `import {Children, useState} from 'react';
 import type {ReactNode} from 'react';
-import './Tabs.css';
 
 export type TabItem = {key?: string; label: string};
 
@@ -25,7 +24,7 @@ export type TabsProps = {
   className?: string;
 };
 
-export default function Tabs({items = [], active, children, onChange, className}: TabsProps) {
+export default function Tabs({items = [], active, children, onChange, className,}: TabsProps) {
   const [own, setOwn] = useState(0);
   const keys = items.map((item, index) => item.key ?? String(index));
   const chosen = active === undefined ? own : Math.max(0, keys.indexOf(active));
@@ -37,8 +36,8 @@ export default function Tabs({items = [], active, children, onChange, className}
     if (key !== undefined) onChange?.(key);
   };
   return (
-    <div className={['tabs', className].filter(Boolean).join(' ')}>
-      <div className="tabs__strip" role="tablist">
+    <div className={['tabs', className].filter(Boolean).join(' ')} >
+      <div className="tabs__strip" role="tablist" >
         {items.map((item, index) => (
           <button
             key={keys[index]}
@@ -46,6 +45,7 @@ export default function Tabs({items = [], active, children, onChange, className}
             role="tab"
             aria-selected={index === current}
             className={'tabs__tab' + (index === current ? ' tabs__tab--active' : '')}
+            
             onClick={() => choose(index)}
           >
             {item.label}

@@ -1,5 +1,6 @@
 import {generateMetadataApiName} from '../../metadata/Definitions/metadataApiNames';
 import AppVersions from './AppVersions';
+import AppSignInExpiry from './AppSignInExpiry';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react';
 import AppManagerList from '../AppManagerList/AppManagerList';
@@ -380,6 +381,8 @@ export default function AppManager({
           <p className="permission-help">Profile: <strong>{guest.profile || (draft.apiName || 'App') + '_Guest'}</strong> (made automatically)<br/>
             Each table gets its own link: GUESTLINK({draft.apiName||'App'}, @recordId, AS(g))</p>
         </section>
+
+        {!creating && request && draft.apiName && <AppSignInExpiry appApiName={draft.apiName} request={request}/>}
       </div>
 
       <div className="app-settings-grid">

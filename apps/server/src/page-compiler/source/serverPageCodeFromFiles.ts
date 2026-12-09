@@ -1,9 +1,9 @@
 import {build,type Plugin} from 'esbuild';
-import {F,O} from '../code/formulaLibrary.js';
-import type {PageCode,ServerPageCode} from '../code/pageCode.js';
+import type {PageCode} from '../code/pageCode.js';
+import type {ServerPageCode} from '../code/serverPageCode.js';
 import {flatEntries,readNames} from './pageCodeNames.js';
-import {loadSandboxModule} from '../../system-support/legacy-vm-sandbox.js';
-import {checkScriptCode} from '../../system-support/script-sandbox.js';
+import {loadIsolatedModule} from '../../system-support/legacy-isolate.js';
+import {checkScriptCode} from '../../system-support/script-check.js';
 
 /**
  * A page's .actions.ts and .data.ts (and any of the page's own files they import) -> the code
@@ -60,21 +60,23 @@ export async function checkServerPageFiles(files:Record<string,string>,pageApi:s
 export async function serverCodeFromFiles(files:Record<string,string>,pageApi:string):Promise<{serverCode:ServerPageCode;
  actions:PageCode['actions'];codeText:string}>{
  const codeText=await bundleFiles(files,pageApi);
- // Checked and run in the sandbox: only the formula library is given, and every call is timed.
- const loaded=loadSandboxModule(codeText,{une_formula_library:{F,O}},'page code');
+ // Checked and loaded in a V8 isolate: the formula library is built in there, and every step
+ // the code takes is run by the server, in the caller's transaction (legacy-isolate.ts).
+ const loaded=await loadIsolatedModule(codeText,'page code');
  // Grouped by component name ({ pay: { click: {…} } }); older files are flat ("<id>:click").
- const raw=flatEntries<Record<string,unknown>>(loaded.exports.actions as Record<string,unknown>,readNames(files['manifest.json']));
- const sets=Array.isArray(loaded.exports.recordSets)?loaded.exports.recordSets as ServerPageCode['recordSets']:[];
+ const raw=flatEntries<Record<string,unknown>>(loaded.actions,readNames(files['manifest.json']));
+ const sets=loaded.recordSets as unknown as ServerPageCode['recordSets'];
  const list=(value:unknown)=>Array.isArray(value)?value.map(String):[];
  const serverActions:ServerPageCode['actions']={};
  const actions:PageCode['actions']=[];
  for(const {runtimeKey:key,componentId,part,entry:entryValue} of raw){
   if(!entryValue||typeof entryValue.run!=='function')continue;
   const action={data:entryValue.data===true,reads:list(entryValue.reads),writes:list(entryValue.writes),ui:list(entryValue.ui),
-   run:(scope:unknown)=>loaded.call<Promise<void>>(entryValue.run as (s:unknown)=>Promise<void>,[scope])};
+   run:(scope:unknown)=>(entryValue.run as (s:unknown)=>Promise<void>)(scope)};
   serverActions[key]=action;
   actions.push({key,componentId:String(entryValue.component??componentId),event:String(entryValue.event??part),
-   objectApiName:'',js:String(entryValue.run),data:action.data,reads:action.reads,writes:action.writes,ui:action.ui});
+   objectApiName:'',js:String(entryValue.js??entryValue.run),data:action.data,reads:action.reads,
+   writes:action.writes,ui:action.ui});
  }
  return {serverCode:{actions:serverActions,recordSets:sets},actions,codeText};
 }

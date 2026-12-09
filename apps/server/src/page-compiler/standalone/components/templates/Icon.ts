@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_icon` -> an inline SVG from a named set (no icon package). */
 export const icon = defineComponent({
@@ -11,7 +11,7 @@ export const icon = defineComponent({
   },
   alias: {iconName: 'name'},
   empty: true,
-  tsx: `import './Icon.css';
+  tsx: cssImport('Icon') + `
 
 const PATHS: Record<string, string> = {
   check: 'M20 6 9 17l-5-5',
@@ -44,7 +44,7 @@ export type IconProps = {
   className?: string;
 };
 
-export default function Icon({name = 'star', size = 20, label, className}: IconProps) {
+export default function Icon({name = 'star', size = 20, label, className,}: IconProps) {
   const path = PATHS[name] ?? PATHS.star;
   return (
     <svg
@@ -60,7 +60,7 @@ export default function Icon({name = 'star', size = 20, label, className}: IconP
       role={label ? 'img' : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
-    >
+     >
       <path d={path} />
     </svg>
   );

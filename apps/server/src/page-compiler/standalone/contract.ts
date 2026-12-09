@@ -38,13 +38,17 @@ export type ComponentBindings = {
  * TypeScript type ("string", "number", "boolean", "Status[]"), so a page can be typed
  * without reading the record set again.
  */
-export type ModelIndex = Map<string, {typeName: string; fields: Record<string, string>}>;
+export type ModelIndex = Map<string, {typeName: string; fields: Record<string, string>;
+  /** A lookup field -> the Object its value is the Id of (CartLine.Product -> Product). */
+  targets?: Record<string, string>}>;
 
 /** An Object of the app as the converter reads it (`appPackageObjects`). */
 export type AppObject = {
   apiName: string;
   label?: string;
-  fields?: ReadonlyArray<{apiName: string; dataType?: string; label?: string}>;
+  fields?: ReadonlyArray<{apiName: string; dataType?: string; label?: string;
+    /** A lookup: the Object its value is the Id of. */
+    relationship?: {targetObject?: string} | null}>;
 };
 
 /**
@@ -54,7 +58,9 @@ export type AppObject = {
  */
 export type LayoutNode =
   | {kind: 'component'; component: PageComponentLike; name?: string; children: LayoutNode[]}
-  | {kind: 'row' | 'column' | 'overlay'; children: LayoutNode[]; gap?: number};
+  | {kind: 'row' | 'column' | 'overlay' | 'canvas'; children: LayoutNode[]; gap?: number}
+  /** The tabs of one MultiPage: drawn in tab order, one at a time, never stacked. */
+  | {kind: 'panels'; children: LayoutNode[]};
 
 /** One file of the exported app. */
 export type GeneratedFile = {path: string; content: string};
@@ -83,6 +89,25 @@ export type PageLogicOutput = {
   bindings: Map<string, ComponentBindings>;
   /** The page's server steps: `<page>.server.ts` entries, no runtime copied in. */
   serverActions: Array<{key: string; code: string}>;
+  /** `use<PageName>State.ts`: the values the page keeps, as typed state. */
+  state?: {path: string; content: string};
+  /** The variable each page value is kept in, by the component and property it names. */
+  stateValues?: Array<{variable: string; setter: string; component: string; property: string;
+    type?: string; initial?: string}>;
+  /** One entry per component event: its name, the server action it runs, and its record. */
+  handlers?: Array<{name: string; key: string; event: string; object: string; server: boolean;
+   /** The component whose event it is. */
+   componentId: string;
+   /** A screen-only action's steps, already compiled. */
+   lines?: string[]}>;
+  /** The formula helpers this page imports from the app's lib/formulas.ts. */
+  helpers?: string[];
+  /** What the page reads when it opens: its Objects with the criteria of their record sets. */
+  sources?: Array<{object: string; criteria?: Record<string, unknown>; parent?: {object: string; field: string}}>;
+  /** The totals the server adds up with the page's rows. */
+  totals?: Array<{kind: string; object: string; field: string; criteria: Record<string, unknown>}>;
+  /** The Objects the page itself reads, for a value it draws once. */
+  reads?: string[];
   /** Anything the half could not write: reported, never dropped silently. */
   issues?: string[];
 };
@@ -101,12 +126,15 @@ export type StandaloneWiring = {
    * are in scope, and its first tag names the component file it comes from.
    */
   renderComponent(c: PageComponentLike, name: string, children: string, props: ComponentBindings): string;
-  /** One instance's own class (`pay-button`), when A names it. */
-  componentClassName?(name: string): string;
-  /** A page's saved looks, as CSS rules for its own stylesheet (A writes them). */
-  pageLookCss?(components: readonly PageComponentLike[],
-   classes: ReadonlyMap<PageComponentLike, string>): string;
-  layoutTree(components: PageComponentLike[]): LayoutNode[];
+  /** One instance's own class (`pay-button`): the class the page's CSS positions. */
+  componentClassName(name: string): string;
+  /**
+   * A page's saved looks, as CSS rules for its own stylesheet, one rule per instance. The
+   * designed width/height of each box is kept, scaled with the page when the canvas is wider.
+   */
+  pageLookCss(components: readonly PageComponentLike[],
+   classes: ReadonlyMap<PageComponentLike, string>, designWidth?: number): string;
+  layoutTree(components: PageComponentLike[], designWidth?: number): LayoutNode[];
   themeCss(tenantBrand: Record<string, string>): string;
   pageLogicSource(input: PageLogicInput): PageLogicOutput;
   sharedServerSource(): string;

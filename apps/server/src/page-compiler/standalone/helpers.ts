@@ -27,23 +27,33 @@ const HELPERS:Record<string,Helper>={
   "  const raw = text(value).trim().toUpperCase();\n"+
   "  return raw !== '' && raw !== 'FALSE' && raw !== '0';\n};"},
  field:{source:
-  "const field = (source: unknown, name: string): unknown => {\n"+
+  // A row's field is whatever the record holds: a sum of two numbers stays arithmetic.
+  "const field = (source: unknown, name: string): any => {\n"+
   "  if (!source || typeof source !== 'object') return undefined;\n"+
   "  const row = source as Row;\n"+
   "  if (Object.getOwnPropertyDescriptor(row, name)) return row[name];\n"+
+  // A field name is read whatever its case, as Une reads it (@ThisTenant.Company.Logo -> logo).
+  "  const lower = name.toLowerCase();\n"+
+  "  for (const [key, value] of Object.entries(row)) if (key.toLowerCase() === lower) return value;\n"+
   "  const dot = name.indexOf('.');\n"+
   "  if (dot < 0) return undefined;\n"+
   "  const related = field(row, name.slice(0, dot) + '__r') ?? field(row, name.slice(0, dot));\n"+
   "  if (!related || typeof related !== 'object') return undefined;\n"+
   "  return field(related as Row, name.slice(dot + 1));\n};"},
  lookup:{needs:['field'],source:
-  "const lookup = (row: Row | undefined, path: string): unknown => {\n"+
+  // A lookup holds the related record's Id: the record itself is read from the rows the page
+  // holds by Id (`{ Product: productById }`); a row that carries the record reads it directly.
+  "const lookup = (row: Row | undefined, path: string,\n"+
+  "  linked: Readonly<Record<string, ReadonlyMap<string, object>>> = {}): unknown => {\n"+
   "  const dot = path.indexOf('.');\n"+
   "  if (dot < 0) return field(row, path);\n"+
-  "  const related = field(row, path.slice(0, dot));\n"+
+  "  const head = path.slice(0, dot);\n"+
+  "  const held = field(row, head);\n"+
+  "  const related = held && typeof held === 'object' ? held : linked[head]?.get(String(held ?? ''));\n"+
   "  if (!related || typeof related !== 'object') return undefined;\n"+
-  "  return lookup(related as Row, path.slice(dot + 1));\n};"},
- value:{source:"const value = (page: PageState, key: string): unknown => page.values[key];"},
+  "  return lookup(related as Row, path.slice(dot + 1), linked);\n};"},
+ // A page value is whatever the person typed or a formula saved, so formulas may add and compare it.
+ value:{source:"const value = (page: PageState, key: string): any => page.values[key];"},
  compare:{needs:['isBlank','isNumber','number','text'],source:
   "const compare = (operator: string, left: unknown, right: unknown): boolean => {\n"+
   "  const blank = isBlank(left) || isBlank(right);\n"+
@@ -68,6 +78,10 @@ const HELPERS:Record<string,Helper>={
   // Exported: the page's screen draws one <option> per item.
   "export const collectionItems = (value: unknown): unknown[] =>\n"+
   "  Array.isArray(value) ? value : Array.isArray((value as {items?: unknown[]} | null)?.items) ? (value as {items: unknown[]}).items : [];"},
+ minutesSince:{source:
+  "const minutesSince = (value: unknown): number | undefined => {\n"+
+  "  const at = new Date(String(value ?? '')).getTime();\n"+
+  "  return Number.isNaN(at) ? undefined : Math.max(0, Math.round((Date.now() - at) / 60000));\n};"},
  upper:{needs:['text'],source:"const upper = (value: unknown): string => text(value).toUpperCase();"},
  lower:{needs:['text'],source:"const lower = (value: unknown): string => text(value).toLowerCase();"},
  proper:{needs:['text'],source:
@@ -123,6 +137,8 @@ const HELPERS:Record<string,Helper>={
  pickval:{needs:['text'],source:"const pickval = (value: unknown, option: unknown): boolean => text(value) === text(option);"},
  includes:{needs:['text'],source:
   "const includes = (value: unknown, option: unknown): boolean => text(value).split(';').filter(Boolean).includes(text(option));"},
+ blankValue:{needs:[],source:"const blankValue = (value: any, fallback: any): any =>\n value === null || value === undefined || value === '' ? fallback : value;"},
+ nullValue:{needs:[],source:"const nullValue = <T>(value: T, fallback: T): T =>\n value === null || value === undefined ? fallback : value;"},
  roundValue:{needs:['number'],source:
   "const roundValue = (value: unknown, digits: unknown = 0): number => {\n"+
   "  const places = Math.trunc(number(digits));\n"+
@@ -220,7 +236,7 @@ const HELPERS:Record<string,Helper>={
   "  return date.toISOString().slice(0, 10);\n};"},
  today:{needs:['dayValue'],source:"const today = (): string => dayValue(new Date());"},
  nowValue:{source:
-  "const nowValue = (): string => { const date = new Date(); date.setSeconds(0, 0); return date.toISOString().slice(0, 16) + 'Z'; };"},
+  "const nowValue = (): any => { const date = new Date(); date.setSeconds(0, 0); return date.toISOString().slice(0, 16) + 'Z'; };"},
  timeNow:{source:"const timeNow = (): string => new Date().toISOString().slice(11, 19);"},
  day:{needs:['dayValue'],source:
   "const day = (value: unknown): number => { const raw = dayValue(value); return Number(raw.slice(8, 10)); };"},
@@ -231,14 +247,19 @@ const HELPERS:Record<string,Helper>={
  hour:{needs:['timePart'],source:"const hour = (value: unknown): number => Number(timePart(value).slice(0, 2));"},
  minute:{needs:['timePart'],source:"const minute = (value: unknown): number => Number(timePart(value).slice(3, 5));"},
  second:{needs:['timePart'],source:"const second = (value: unknown): number => Number(timePart(value).slice(6, 8));"},
+ // A time may be written without seconds (TIMEVALUE("09:05")), as the Page Builder engine takes
+ // it: the missing seconds are 00, and HOUR/MINUTE/SECOND still slice a full clock out of it.
  timePart:{source:
   "const timePart = (value: unknown): string => {\n"+
   "  const raw = String(value ?? '');\n"+
-  "  const clock = /(\\d{2}:\\d{2}:\\d{2})/.exec(raw);\n"+
-  "  return clock ? clock[1] : '00:00:00';\n};"},
+  "  const clock = /([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?/.exec(raw);\n"+
+  "  return clock ? clock[1] + ':' + clock[2] + ':' + (clock[3] ?? '00') : '00:00:00';\n};"},
  weekday:{needs:['dayValue'],source:
   "const weekday = (value: unknown): number => new Date(dayValue(value) + 'T00:00:00Z').getUTCDay() + 1;"},
- timeValue:{needs:['timePart'],source:"const timeValue = (value: unknown): string => timePart(value) + '.000';"},
+ timeValue:{needs:['timePart'],source:
+  "const timeValue = (value: unknown): string => {\n"+
+  "  const fraction = /\\.(\\d{1,3})/.exec(String(value ?? ''))?.[1] ?? '';\n"+
+  "  return timePart(value) + '.' + fraction.padEnd(3, '0');\n};"},
  dateValue:{needs:['dayValue'],source:"const dateValue = (value: unknown): string => dayValue(value);"},
  addDays:{needs:['dayValue','number'],source:
   "const addDays = (value: unknown, days: unknown): string => {\n"+
@@ -312,13 +333,85 @@ const HELPERS:Record<string,Helper>={
   "const maxRows = (rows: Row[], name: string, criteria: Record<string, unknown>): number => {\n"+
   "  const values = rows.filter((row) => match(row, criteria)).map((row) => number(field(row, name) ?? 0));\n"+
   "  return values.length ? Math.max(...values) : 0;\n};"},
+ // = and <> as the Page Builder reads them: text ignores case, a typed "5" is 5, blank is 0, and
+ // a * in either text is a wildcard ("*cola*" contains, "cola*" starts with, "*cola" ends with).
+ sameValue:{needs:['text'],source:
+  "const sameValue = (left: unknown, right: unknown): boolean => {\n"+
+  "  if (left === right) return true;\n"+
+  "  const blank = (value: unknown): boolean => value === null || value === undefined || value === '';\n"+
+  "  if (blank(left) || blank(right)) {\n"+
+  "    const other = blank(left) ? right : left;\n"+
+  "    return blank(other) || other === 0 || other === false;\n"+
+  "  }\n"+
+  "  if (typeof left === 'boolean' || typeof right === 'boolean') {\n"+
+  "    const shown = (value: unknown): string =>\n"+
+  "      typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : text(value).trim().toUpperCase();\n"+
+  "    return shown(left) === shown(right);\n"+
+  "  }\n"+
+  "  const numeric = (value: unknown): number | null => {\n"+
+  "    const raw = typeof value === 'number' ? value : typeof value === 'string' ? value.trim() : '';\n"+
+  "    return raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;\n"+
+  "  };\n"+
+  "  if (typeof left === 'number' || typeof right === 'number') {\n"+
+  "    const a = numeric(left);\n"+
+  "    const b = numeric(right);\n"+
+  "    return a !== null && b !== null && a === b;\n"+
+  "  }\n"+
+  "  if (typeof left === 'string' && typeof right === 'string')\n"+
+  "    return left.localeCompare(right, undefined, { sensitivity: 'accent' }) === 0;\n"+
+  "  return false;\n"+
+  "};"},
+ equalValue:{needs:['text','sameValue'],source:
+  "const equalValue = (left: unknown, right: unknown): boolean => {\n"+
+  "  // A text with a wildcard is a pattern: * matches any run, anchored at both ends.\n"+
+  "  const pattern = typeof right === 'string' ? right : typeof left === 'string' ? left : '';\n"+
+  "  const value = typeof right === 'string' ? left : right;\n"+
+  "  if (pattern && /[*?]/.test(pattern) && (value === null || value === undefined || typeof value !== 'object')) {\n"+
+  "    const wildcard = pattern\n"+
+  "      .replace(/[.+^${}()|[\\]\\\\]/g, '\\\\$&')\n"+
+  "      .replace(/\\*/g, '.*')\n"+
+  "      .replace(/\\?/g, '.');\n"+
+  "    return new RegExp('^' + wildcard + '$', 'i').test(text(value));\n"+
+  "  }\n"+
+  "  return sameValue(left, right);\n"+
+  "};"},
  totalAt:{source:
   "const totalAt = (totals: unknown[], index: number): unknown =>\n"+
   "  Array.isArray(totals) ? totals[index] : undefined;"},
+ // The value and the fallback may be different types (IFERROR(1/0, "unknown")), as the Page
+ // Builder engine allows: the result is the union of the two, never a type error in the app.
  tryOr:{source:
-  "const tryOr = <T,>(value: () => T, fallback: () => T): T => {\n"+
+  "const tryOr = <T, U>(value: () => T, fallback: () => U): T | U => {\n"+
   "  try { return value(); } catch { return fallback(); }\n};"}
 };
+
+/** Every helper of the app, as one shared module: lib/formulas.ts. */
+export const ALL_HELPERS:ReadonlyArray<string>=Object.keys(HELPERS).sort();
+
+/**
+ * lib/formulas.ts: every helper a converted app needs, written ONCE for the whole app, so a
+ * page's logic imports the one function its formula became instead of carrying its own copy.
+ *
+ * `money` reads the tenant's currency (data.ts tenantValue), so the module imports it. The
+ * caller names the helpers the app uses; with none named, every helper is written.
+ */
+export function formulasLibrarySource(names:Iterable<string>=ALL_HELPERS):string{
+ const seen=new Set<string>(),wanted=[...new Set(names)].sort();
+ const blocks=wanted.map(name=>helperSource(name,new Set(),seen)).filter(Boolean);
+ const body=blocks.join('\n').split('\n')
+  .map(line=>/^(const|function)\s/.test(line)?'export '+line:line)
+  .join('\n');
+ const standard="/** The standard types a helper reads. */\nexport type Row = Record<string, unknown>;\n"+
+  "export type PageState = {values: Record<string, unknown>;\n"+
+  "  set?: (component: string, property: string, value: unknown) => void};\n";
+ return ['/**',
+  ' * The formula helpers of this app: one plain function per formula, no library to',
+  ' * install. A page imports the ones its formulas became.',
+  ' */',
+  // The helper reads the tenant's currency, so the module it lands in imports data.ts's.
+  ...(body.includes('tenantValue(')?['import { tenantValue } from '+JSON.stringify('../data')+';','']:[]),
+  standard,'',body,'' ].join('\n');
+}
 
 /** The helper's code, and the code of every helper it needs, in dependency order. */
 export function helperSource(name:string,used:Set<string>,seen=new Set<string>()):string{

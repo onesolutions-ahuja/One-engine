@@ -22,8 +22,11 @@ import {compileDisplayFormula as convertDisplay}
  from '../src/page-compiler/standalone/plainFormulas.js';
 import {helperSource} from '../src/page-compiler/standalone/helpers.js';
 import {assertCleanOutput} from '../src/page-compiler/standalone/appFiles.js';
-import {generateStandaloneAppAsync,loadStandaloneWiring}
+import {generateStandaloneApp}
  from '../src/page-compiler/standalone/standaloneApp.js';
+import {readPageSource} from '../src/page-compiler/source/readPageSource.js';
+import {compilePage} from '../src/page-compiler/compilePage.js';
+import {buildPageCode} from '../src/page-compiler/code/pageCode.js';
 
 const ROOT=join(import.meta.dirname,'..','..','..');
 const FIXTURES=join(import.meta.dirname,'fixtures','apps');
@@ -103,12 +106,12 @@ async function builderOps(object:string,source:string):Promise<Op[]>{
 
 /** The operations the converted server action performs (read from its own file). */
 function convertedOps(server:string,event:string):Op[]{
- const at=server.indexOf('"'+event+'":');
+ const at=Math.max(server.indexOf('"'+event+'":'),server.indexOf("'"+event+"':"));
  assert.ok(at>=0,'the converted app has an action for '+event);
  const end=server.indexOf('\n  },',at);
  const section=server.slice(at,end<0?undefined:end);
  const ops:Op[]=[];
- for(const match of section.matchAll(/db\.(create|update|delete)\("([^"]+)"(?:,\s*([^;]+))?/g)){
+ for(const match of section.matchAll(/db\.(create|update|delete)\(\s*["']([^"']+)["'](?:,\s*([^;]+))?/g)){
   const op=match[1]!;
   const rest=(match[3]??'').trim();
   // The payload is the last object argument: `{Status: "Paid"}` (an id may come first).
@@ -155,24 +158,20 @@ function toolchain(dir:string):void{
 for(const name of APPS){
  test('a real app converts, formats, lints and typechecks: '+name,async () => {
   const app=fixture(name);
-  const converted=await generateStandaloneAppAsync({appApi:app.appApi,title:app.title,
+  const converted=generateStandaloneApp({appApi:app.appApi,title:app.title,
    objects:app.objects,pages:app.pages as never,
    tenantBrand:{Primary:'#123456',Ink:'#101828'}});
   assert.deepEqual(converted.issues,[],name+' reported: '+converted.issues.join(' | '));
-  // With both halves in this tree the app ships A's components and its brand; on a branch
-  // that has only this one, the page files are written by pageFiles.ts alone.
-  const wiring=await loadStandaloneWiring();
-  if(wiring){
-   assert.ok(converted.files.some(file=>file.path==='theme.css'),'the brand is a theme');
-   assert.ok(converted.files.some(file=>file.path.startsWith('components/')),
-    'one component file per type used');
-   // A's saved looks are the page's own CSS, per instance (the fixture sets a colour).
-   if(wiring.pageLookCss){
-    const css=converted.files.filter(file=>file.path.endsWith('page.css'))
-     .map(file=>file.content).join('\n');
-    assert.match(css,/background:/,'the saved look is a rule in page.css');
-   }
-  }
+  // The app ships the components and its brand, from the one converter path.
+  assert.ok(converted.files.some(file=>file.path==='theme.css'),'the brand is a theme');
+  assert.ok(converted.files.some(file=>file.path.startsWith('components/')),
+   'one component file per type used');
+  // The saved looks are the page's own CSS, per instance (the fixture sets a colour).
+  const css=converted.files.filter(file=>file.path.endsWith('.css'))
+   .map(file=>file.content).join('\n');
+  assert.match(css,/background:/,'the saved look is a rule in page.css');
+  // Each fixture names its own button, so the rule is the class that button's instance got.
+  assert.match(css,/\.[a-z][a-z0-9-]*-button[^{]*\{/,"the rule is the instance's own class");
   assertCleanOutput(converted.files);
   const dir=mkdtempSync(join(ROOT,'.tmp-app-'));
   try{
@@ -207,12 +206,12 @@ test('every fixture action touches what the builder\'s action touches',async () 
  const failures:string[]=[];
  for(const name of APPS){
   const app=fixture(name);
-  const converted=await generateStandaloneAppAsync({appApi:app.appApi,title:app.title,
+  const converted=generateStandaloneApp({appApi:app.appApi,title:app.title,
    objects:app.objects,pages:app.pages as never});
-  const server=converted.files.filter(file=>file.path.endsWith('page.server.ts'))
+  const server=converted.files.filter(file=>file.path.endsWith('.server.ts'))
    .map(file=>file.content).join('\n');
-  const events=converted.files.filter(file=>file.path.endsWith('page.logic.ts'))
-   .flatMap(file=>[...file.content.matchAll(/runAction\(ctx, "[^"]+", "([^"]+)"/g)])
+  const events=converted.files.filter(file=>/Actions\.ts$/.test(file.path))
+   .flatMap(file=>[...file.content.matchAll(/runAction\([\s\S]*?['"][^'"]+['"],\s*['"]([^'"]+)['"],\s*['"][^'"]+['"],/g)])
    .map(match=>match[1]!);
   let index=0;
   for(const check of app.checks.actions){
@@ -231,3 +230,56 @@ test('every fixture action touches what the builder\'s action touches',async () 
  }
  assert.deepEqual(failures,[]);
 });
+
+// Publishing bundles the app with esbuild: a page that imports a name its logic does not export
+// (a formula helper, a field name) fails the bundle, and the app has no build to open.
+test('every fixture app bundles the way publishing bundles it',async () => {
+ for(const name of APPS){
+  const app=fixture(name);
+  const converted=generateStandaloneApp({appApi:app.appApi,title:app.title,
+   objects:app.objects,pages:app.pages as never});
+  await bundles(name,converted.files);
+ }
+ // The real SMARTTILL design (its code export, read-only), the way publishing reads it.
+ await bundles('smarttill-real',realApp('smarttill-real').files);
+});
+
+/** The code export of a real app -> its pages, exactly as the publish build reads them. */
+function realApp(name:string):{files:Array<{path:string;content:string}>}{
+ const exported=JSON.parse(readFileSync(join(FIXTURES,name+'.json'),'utf8')) as {appApi:string;
+  objects:unknown[];rows:Array<{page_api:string;layout_variant:string;path:string;content:string}>};
+ const groups=new Map<string,Record<string,string>>();
+ for(const row of exported.rows){
+  const key=row.page_api+'|'+row.layout_variant;
+  groups.set(key,{...groups.get(key),[row.path]:row.content});
+ }
+ const pages=[...groups].map(([key,files])=>{
+  const [apiName,variant]=key.split('|') as [string,string];
+  const read=readPageSource(files,apiName);
+  return {apiName,variant,page:read.page,
+   pageCode:buildPageCode(compilePage(read.page as never,exported.objects as never)),issues:read.issues};
+ });
+ return generateStandaloneApp({appApi:exported.appApi,title:exported.appApi,pages:pages as never,
+  objects:exported.objects as never});
+}
+
+async function bundles(name:string,files:ReadonlyArray<{path:string;content:string}>):Promise<void>{
+ const {build}=await import('esbuild');
+ const dir=mkdtempSync(join(ROOT,'.tmp-bundle-'));
+ try{
+  for(const file of files){
+   mkdirSync(dirname(join(dir,file.path)),{recursive:true});
+   writeFileSync(join(dir,file.path),file.content);
+  }
+  await build({entryPoints:[join(dir,'main.tsx')],absWorkingDir:dir,outdir:join(dir,'build'),
+   entryNames:'app',bundle:true,format:'esm',platform:'browser',target:'es2020',jsx:'automatic',
+   loader:{'.css':'css'},logLevel:'silent',
+   external:['react','react-dom','react-dom/client','react/jsx-runtime','react-router-dom']})
+   .catch((error:{errors?:Array<{text:string;location?:{file:string}}>})=>{
+    assert.fail(name+' does not bundle: '+(error.errors??[]).slice(0,5)
+     .map(item=>(item.location?.file??'')+' '+item.text).join(' | '));
+   });
+  for(const file of files.filter(file=>/Page\.tsx$/.test(file.path)))
+   assert.doesNotMatch(file.content,/\(row, ctx\)/,name+' '+file.path+': no row outside a list');
+ }finally{rmSync(dir,{recursive:true,force:true});}
+}

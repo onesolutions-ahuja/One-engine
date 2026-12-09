@@ -1,0 +1,8 @@
+.cashup .count-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.cashup .count-cell { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 6px; }
+.cashup .count-cell .sub { grid-column: 1 / -1; text-align: right; font-size: 12px; color: var(--muted); }
+.cashup .totals { display: flex; flex-wrap: wrap; gap: 16px; align-items: baseline; font-size: 18px; }
+.cashup .short { color: #b3261e; }
+.cashup .over { color: #8a5a00; }
+.cashup .state { font-size: 16px; }
+.cashup .modal-amount { font-size: 28px; text-align: center; min-height: 48px; }

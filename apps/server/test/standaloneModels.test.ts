@@ -19,14 +19,14 @@ const objects=[
 
 test('an interface per Object, with the Id the page keys its rows by', () => {
  const {source}=modelTypes(objects);
- assert.match(source,/export interface Cart \{/);
- assert.match(source,/export interface CartLine \{/);
+ assert.match(source,/export type Cart = \{/);
+ assert.match(source,/export type CartLine = \{/);
  assert.match(source,/^\s*Id: string;$/m);
  // A field keeps the type it declares, and appears once.
- assert.match(source,/Total\?: number;/);
- assert.match(source,/Status\?: string;/);
- assert.match(source,/Paid\?: boolean;/);
- assert.match(source,/Quantity\?: number;/);
+ assert.match(source,/Total: number;/);
+ assert.match(source,/Status: string;/);
+ assert.match(source,/Paid: boolean;/);
+ assert.match(source,/Quantity: number;/);
  assert.equal((source.match(/Id: string;/g)??[]).length,2,'one Id per interface');
 });
 
@@ -43,9 +43,9 @@ test('the app has one Models map and one row type, not a bag of unknown fields',
 test('the index tells the page logic the TypeScript name and the type of every field', () => {
  const {index}=modelTypes(objects);
  assert.deepEqual(index.get('Cart'),{typeName:'Cart',
-  fields:{Id:'string',Status:'string',Total:'number',Paid:'boolean',Customer:'string',CreatedAt:'string'}});
+  fields:{Id:'string',Status:'string',Total:'number',Paid:'boolean',Customer:'Ref',CreatedAt:'string'}});
  assert.deepEqual(index.get('CartLine'),{typeName:'CartLine',
-  fields:{Id:'string',Cart:'string',Quantity:'number'}});
+  fields:{Id:'string',Cart:'Ref',Quantity:'number'}});
 });
 
 test('a data type maps to the type a page can add up or compare', () => {
@@ -55,7 +55,7 @@ test('a data type maps to the type a page can add up or compare', () => {
  assert.equal(fieldTypeOf('boolean'),'boolean');
  assert.equal(fieldTypeOf('date'),'string');
  assert.equal(fieldTypeOf('Date/Time'),'string');
- assert.equal(fieldTypeOf('reference'),'string');
+ assert.equal(fieldTypeOf('reference'),'Ref');
  assert.equal(fieldTypeOf('picklist'),'string');
  assert.equal(fieldTypeOf('something-new'),'unknown');
 });
@@ -66,15 +66,15 @@ test('an Object name and a field name become TypeScript that compiles', () => {
  assert.equal(typeNameOf('cartLine'),'CartLine');
  assert.equal(typeNameOf('2 Cart'),'Row2Cart');
  const {source}=modelTypes([{apiName:'Cart',fields:[{apiName:'odd-field',dataType:'text'}]}]);
- assert.match(source,/"odd-field"\?: string;/);
+ assert.match(source,/"odd-field": string;/);
 });
 
 test('two Objects that spell the same name keep two interfaces', () => {
  const {source,index}=modelTypes([{apiName:'cart_line'},{apiName:'cartLine'}]);
  const names=[index.get('cart_line')!.typeName,index.get('cartLine')!.typeName];
  assert.notEqual(names[0],names[1]);
- assert.match(source,new RegExp('export interface '+names[0]+' \\{'));
- assert.match(source,new RegExp('export interface '+names[1]+' \\{'));
+ assert.match(source,new RegExp('export type '+names[0]+' = \\{'));
+ assert.match(source,new RegExp('export type '+names[1]+' = \\{'));
 });
 
 test('an app with no Object still writes a models file a page can import', () => {

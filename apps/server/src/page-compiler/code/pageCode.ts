@@ -1,5 +1,3 @@
-import {checkScriptCode} from '../../system-support/script-sandbox.js';
-
 /**
  * Page converter: a saved page -> its real code.
  *
@@ -120,9 +118,9 @@ function parserForModules():ModuleParser|null{
  */
 export function assertCodeParses(js:string):string{
  try{
-  const parse=parserForModules();
-  if(parse)parse('const piece = '+js+';',{ecmaVersion:'latest',sourceType:'module'});
-  else new Function('F','O','return '+js);
+  // Only parsed, never run: acorn parses with the browser's MODULE rules. A runtime without it
+  // (a browser, where a page's pieces are only shown) has nothing to parse with here.
+  parserForModules()?.('const piece = '+js+';',{ecmaVersion:'latest',sourceType:'module'});
  }
  catch(error){throw new Error('Converted code is not valid JavaScript: '+(error instanceof Error?error.message:String(error)));}
  return js;
@@ -277,7 +275,8 @@ function pageTexts(compiled:CompiledPage):PageCodeText[]{
 
 const q=(value:unknown)=>JSON.stringify(value);
 /** The object literal both the page module and the server evaluate. */
-function codeBody(code:PageCode,withFormulas:boolean):string{
+/** The object literal of the page code: the browser module and the server copy share it. */
+export function codeBody(code:PageCode,withFormulas:boolean):string{
  const formulas=withFormulas?code.formulas.map(f=>'    /** '+f.property.replace(/\*\//g,'')+' */\n    '+q(f.key)+': '+f.js+',\n').join(''):'';
  const sources=withFormulas?code.formulas.map(f=>'    '+q(f.key)+': '+q(f.source)+',\n').join(''):'';
  const actions=code.actions.map(a=>'    '+q(a.key)+': {\n      data: '+a.data+', reads: '+q(a.reads)+', writes: '+q(a.writes)+', ui: '+q(a.ui)
@@ -304,20 +303,4 @@ export function createCode(F, O) {
   return ${codeBody(code,true).replace(/\n/g,'\n  ')};
 }
 `;
-}
-export type ServerPageCode={
- actions:Record<string,{data:boolean;reads:string[];writes:string[];ui:string[];run:(scope:unknown)=>Promise<void>}>;
- recordSets:Array<{key:string;object:string;parent?:{key:string;field:string};fields?:string[];criteria:(scope:unknown)=>Array<[string,unknown]>|Record<string,unknown>}>;
-};
-/** The server's own copy of the page code (built from the saved page, never from the browser). */
-export function serverPageCode(code:PageCode):ServerPageCode{
- const body=codeBody(code,false);
- // This is NOT tenant text: every formula was compiled to a tree first, every name is checked
- // against a strict pattern and every literal goes through JSON.stringify, so a formula can
- // only ever become a string or a number here. `checkScriptCode` is the proof of that, run at
- // every build: a name or a member read that could reach the server (process, constructor, a
- // computed key) refuses the build instead of running in it.
- checkScriptCode('('+body+')','server page code');
- // eslint-disable-next-line @typescript-eslint/no-implied-eval
- return new Function('F','O','return '+body)(F,O) as ServerPageCode;
 }

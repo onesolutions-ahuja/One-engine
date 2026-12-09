@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_button` -> a real <button> with the page's own words. */
 export const button = defineComponent({
@@ -14,7 +14,7 @@ export const button = defineComponent({
   },
   alias: {caption: 'label', text: 'label', textSource: 'label'},
   empty: true,
-  tsx: `import './Button.css';
+  tsx: cssImport('Button') + `
 
 export type ButtonProps = {
   /** The words on the button. */
@@ -38,7 +38,7 @@ export default function Button({
 }: ButtonProps) {
   const classes = ['button', 'button--' + variant, 'button--' + size, className].filter(Boolean).join(' ');
   return (
-    <button className={classes} type={type} disabled={disabled} onClick={onClick}>
+    <button className={classes} type={type} disabled={disabled} onClick={onClick} >
       {label}
     </button>
   );

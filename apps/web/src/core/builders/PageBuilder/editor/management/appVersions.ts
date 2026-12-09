@@ -75,7 +75,11 @@ export async function deleteAppPage(request:Request,appId:string,pageApi:string)
 export async function listAppVersions(request:Request,appId:string){
  return (await request<{versions:AppVersion[]}>('/metadata/apps/'+encodeURIComponent(appId)+'/versions')).versions;
 }
+/** Publishing also builds the app's standalone app: a build failure comes back here (the
+ * version is still live) so the builder shows "Build failed: <reason>" instead of a green toast. */
+export type AppPublishResult={versions:AppVersion[];
+ standalone?:{version:number|null;issues:string[];error:string|null}};
 export async function publishAppVersion(request:Request,appId:string,version:number){
- return (await request<{versions:AppVersion[]}>('/metadata/apps/'+encodeURIComponent(appId)+'/versions/'+version+'/publish',
-  {method:'POST',body:'{}'})).versions;
+ return request<AppPublishResult>('/metadata/apps/'+encodeURIComponent(appId)+'/versions/'+version+'/publish',
+  {method:'POST',body:'{}'});
 }

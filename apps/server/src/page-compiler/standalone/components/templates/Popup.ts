@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** A popup: the one thing that is drawn over a page rather than in its flow. */
 export const popup = defineComponent({
@@ -12,8 +12,7 @@ export const popup = defineComponent({
   },
   alias: {label: 'title'},
   children: true,
-  tsx: `import type {ReactNode} from 'react';
-import './Popup.css';
+  tsx: cssImport('Popup') + `import type {ReactNode} from 'react';
 
 export type PopupProps = {
   open?: boolean;
@@ -34,7 +33,7 @@ export default function Popup({
 }: PopupProps) {
   if (!open) return null;
   return (
-    <div className={['popup', className].filter(Boolean).join(' ')}>
+    <div className={['popup', className].filter(Boolean).join(' ')} >
       <div
         className="popup__backdrop"
         aria-hidden="true"

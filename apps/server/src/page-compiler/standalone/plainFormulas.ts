@@ -14,6 +14,7 @@
  * as an issue, never left as formula text in a prop.
  */
 import {Parser,type Expression} from '../../expression-engine/FormulaParser.js';
+import {screenArguments} from '../../expression-engine/screenTarget.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../expression-engine/FormulaTokenizer.js';
 import {parsePageReference,isBrowserOnlyReference,USER_FIELDS,assignedComponent,assignedProperty,
  type PageReference} from '../../expression-engine/PageReferences.js';
@@ -207,6 +208,14 @@ const DATA_STEPS:Readonly<Record<string,string>>={
  PRINT:'printTemplate',PAIRDISPLAY:'pairDisplay',
  // PAIRGUEST(App, RecordId): the same pairing box, as the record's guest (a table's tablet).
  PAIRGUEST:'pairGuest'};
+/**
+ * Steps the server runs on its own (`db.<step>`), instead of the browser making a second request
+ * for each. A message and a Flow are collected and run AFTER the commit; a PDF and a guest link
+ * run INSIDE the action, because the formula uses their result (x.Url). A callout stops the
+ * action and is answered outside it (serverActionRuntime.ts).
+ */
+export const SERVER_STEP_CALLS:ReadonlySet<string>=new Set(['CALLOUT','EMAIL','WHATSAPP','SMS',
+ 'FLOW','CREATEPDF','GUESTLINK']);
 /** Steps the server has no route for: reported, so nothing is silently dropped.
  * LOCKSCREEN and LOCATION run in the browser (data.ts lockScreen / whereIAm), so every
  * action step of the formula dictionary now has a plain conversion. */
@@ -272,41 +281,51 @@ function aggregate(name:string,node:Extract<Expression,{kind:'call'}>,scope:Scop
 const AGGREGATE_CALLS:Readonly<Record<string,string>>={COUNTIFS:'count',SUMIFS:'sum',
  AVERAGEIFS:'average',MINIFS:'min',MAXIFS:'max'};
 
+/** A literal text of this expression holds a wildcard (* or ?). */
+const hasWildcard=(node:Expression):boolean=>{
+ if(node.kind==='literal')return typeof node.value==='string'&&/[*?]/.test(node.value);
+ if(node.kind==='unary')return hasWildcard(node.value);
+ if(node.kind==='binary')return hasWildcard(node.left)||hasWildcard(node.right);
+ if(node.kind==='call')return node.args.some(hasWildcard);
+ return false;
+};
+
 export function expression(node:Expression,scope:Scope):string{
  switch(node.kind){
   case 'literal':return node.value===null?'null':q(node.value);
   case 'reference':return reference(node.value,scope);
   case 'unary':{
-   if(node.operator==='NOT'){scope.helpers.add('truth');return '(!truth('+expression(node.value,scope)+'))';}
-   scope.helpers.add('number');
-   return node.operator==='-'?'(-number('+expression(node.value,scope)+'))':'number('+expression(node.value,scope)+')';
+   // Plain JavaScript: NOT -> !, - -> -x, + -> +x. An operator is never a helper.
+   if(node.operator==='NOT')return '(!'+expression(node.value,scope)+')';
+   return '('+node.operator+expression(node.value,scope)+')';
   }
   case 'binary':{
    const left=()=>expression(node.left,scope),right=()=>expression(node.right,scope);
-   if(node.operator==='AND'||node.operator==='OR'){
-    scope.helpers.add('truth');
-    const joiner=node.operator==='AND'?' && ':' || ';
-    return '('+left()+joiner+right()+')';
+   // Plain JavaScript operators: && || === !== < <= > >= + - * / % ** and one template string.
+   if(node.operator==='AND'||node.operator==='OR')
+    return '('+left()+(node.operator==='AND'?' && ':' || ')+right()+')';
+   // A value joined into text is read once, blank as the empty string: never a cast
+   // around a literal, which the compiler can see is already a string.
+   if(node.operator==='&'){
+    scope.helpers.add('text');
+    return '(`${text('+left()+')}${text('+right()+')}`)';
    }
-   if(node.operator==='&'){scope.helpers.add('join');return 'join('+left()+', '+right()+')';}
-   if(['=','==','<>','!=','<','<=','>','>='].includes(node.operator)){
-    scope.helpers.add('compare');
-    const op=node.operator==='=='?'=':node.operator==='!='?'<>':node.operator;
-    return 'compare('+q(op)+', '+left()+', '+right()+')';
+   if(['=','==','<>','!='].includes(node.operator)){
+    const not=node.operator==='<>'||node.operator==='!=';
+    // A * or ? in either text is a wildcard ("*cola*" contains, "cola*" starts with, "*cola"
+    // ends with), read case-insensitively as the Page Builder reads it.
+    const wildcard=hasWildcard(node.left)||hasWildcard(node.right);
+    // A server action compares plain values as it always has; the wildcard rule is read where
+    // it is written, so a page.server.ts only carries that helper when a formula uses one.
+    if(!wildcard&&scope.server)return '('+left()+(not?' !== ':' === ')+right()+')';
+    scope.helpers.add('equalValue');
+    return '('+(not?'!':'')+'equalValue('+left()+', '+right()+'))';
    }
-   if(node.operator==='/'){
-    scope.helpers.add('divide');
-    return 'divide('+expression(node.left,scope)+', '+expression(node.right,scope)+')';
-   }
-   if(node.operator==='%'){
-    scope.helpers.add('modValue');
-    return 'modValue('+expression(node.left,scope)+', '+expression(node.right,scope)+')';
-   }
-   if(node.operator==='^'){scope.helpers.add('number');return '(number('+left()+') ** number('+right()+'))';}
-   if(!['+','-','*'].includes(node.operator))fail('Operator '+node.operator+' has no plain conversion');
-   scope.helpers.add('number');
-   const sum='(number('+left()+') '+node.operator+' number('+right()+'))';
-   return sum;
+   if(['<','<=','>','>='].includes(node.operator))
+    return '('+left()+' '+node.operator+' '+right()+')';
+   if(node.operator==='^')return '('+left()+' ** '+right()+')';
+   if(!['+','-','*','/','%'].includes(node.operator))fail('Operator '+node.operator+' has no plain conversion');
+   return '('+left()+' '+node.operator+' '+right()+')';
   }
   case 'call':{
    const entry=formulaEntry(node.name);
@@ -330,39 +349,37 @@ export function expression(node:Expression,scope:Scope):string{
    switch(node.name){
     case 'IF':{
      if(node.args.length<2||node.args.length>3)fail('IF needs a test, a then value and an else value');
-     scope.helpers.add('truth');
      return '('+expression(node.args[0],scope)+' ? '+expression(node.args[1],scope)+' : '
       +(node.args[2]?expression(node.args[2],scope):'null')+')';
     }
     case 'AND':case 'OR':{
      if(!node.args.length)fail(node.name+' needs at least one value');
-     scope.helpers.add('truth');
      return '('+node.args.map(arg=>expression(arg,scope)).join(node.name==='AND'?' && ':' || ')+')';
     }
     case 'NOT':{
      if(node.args.length!==1)fail('NOT needs one value');
-     scope.helpers.add('truth');
-     return '(!truth('+expression(node.args[0],scope)+'))';
+     return '(!'+expression(node.args[0],scope)+')';
     }
     case 'BLANKVALUE':{
      if(node.args.length!==2)fail('BLANKVALUE needs a value and a fallback');
-     scope.helpers.add('isBlank');
-     const given=expression(node.args[0],scope);
-     return '(isBlank('+given+') ? '+expression(node.args[1],scope)+' : '+given+')';
+     // Plain JavaScript, read once: blank is null, undefined or the empty string.
+     scope.helpers.add('blankValue');
+     return 'blankValue('+expression(node.args[0],scope)+', '
+      +expression(node.args[1],scope)+')';
     }
     case 'NULLVALUE':{
      if(node.args.length!==2)fail('NULLVALUE needs a value and a fallback');
-     scope.helpers.add('isNull');
-     const given=expression(node.args[0],scope);
-     return '(isNull('+given+') ? '+expression(node.args[1],scope)+' : '+given+')';
+     scope.helpers.add('nullValue');
+     return 'nullValue('+expression(node.args[0],scope)+', '
+      +expression(node.args[1],scope)+')';
     }
     case 'IFERROR':{
      if(node.args.length!==2)fail('IFERROR needs a value and a fallback');
-     // On the server a value may await a total: both sides are async functions there.
-     if(scope.server)return '(await tryOrAsync(async () => '+expression(node.args[0],scope)
-      +', async () => '+expression(node.args[1],scope)+'))';
-     scope.helpers.add('tryOr');
-     return 'tryOr(() => '+expression(node.args[0],scope)+', () => '+expression(node.args[1],scope)+')';
+     // Plain try/catch: a server value may await a total, so its arrow is async there.
+     if(scope.server)return '(await (async () => { try { return '+expression(node.args[0],scope)
+      +'; } catch { return '+expression(node.args[1],scope)+'; } })())';
+     return '((() => { try { return '+expression(node.args[0],scope)
+      +'; } catch { return '+expression(node.args[1],scope)+'; } })())';
     }
     // CONNECTED("whatsapp"): TRUE when that connector or callout is connected (data.ts).
     // The name may be a value (CONNECTED(BLANKVALUE(@ThisTenant.Company.X, "email"))), as
@@ -526,14 +543,29 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
   case 'LET':{
    const name=literal(args[0],'variable name');
    if(RESERVED.has(name))fail('Reserved variable '+name);
+   // A variable belongs to the action, not to the block: inside a loop the name already exists
+   // (the loop declares it before itself when the body first names it), so every round ASSIGNS
+   // it. A let here would make a fresh variable each round, and LET(n, n + 1) would read the one
+   // it is declaring (TDZ) instead of the previous round's value.
+   const declared=scope.aliases.has(name);
    scope.aliases.add(name);
-   out.push('let '+name+' = '+value(args[1])+';');
+   out.push((scope.loops>0&&declared?'':'let ')+name+' = '+value(args[1])+';');
    return;
   }
   case 'WHILE':{
+   // A LET inside the body is the action's variable: a name first seen in the body is declared
+   // once, here, before the loop, so every round assigns it (the one variable Page Builder keeps
+   // in its map). Without this the body's LET(n, n + 1) declared a new n inside the block and
+   // read it before it existed.
+   const names=new Set<string>();
+   letNamesIn(args[1]!,names);
+   const fresh=[...names].filter(name=>!scope.aliases.has(name));
+   if(fresh.length)out.push('let '+fresh.join(', ')+';');
+   for(const name of names)scope.aliases.add(name);
    const inner:string[]=[];
-   steps(args[1]!,{...scope,loops:scope.loops+1},inner);
-   out.push('for (let rounds = 0; '+expression(args[0]!,scope)+'; rounds++) {',
+   const loopScope:Scope={...scope,loops:scope.loops+1};
+   steps(args[1]!,loopScope,inner);
+   out.push('for (let rounds = 0; '+expression(args[0]!,loopScope)+'; rounds++) {',
     '  if (rounds >= 1000) throw new Error("Do loop stopped after 1000 rounds");',...indent(inner),'}');
    return;
   }
@@ -569,13 +601,12 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    out.push('break;');
    return;
   case 'EXITSUB':out.push('return;');return;
-     // STATE(name, value): the retired way of setting a component's value; the component
-     // keeps it (React state), exactly as @ThisPage.Name.Value = value does.
-    case 'STATE':{
-     const name=literal(args[0],'STATE component');
-     out.push('ctx.page.set('+q(name)+", 'Value', "+value(args[1])+');');
-     return;
-    }
+     // STATE(name, value): retired, refused here as the Page Builder refuses it
+     // (code/generateCode.ts:762): a component holds its own value, and a name set here would be
+     // a second place to look that never refreshes. The message is the Page Builder's own.
+    case 'STATE':
+     fail('STATE is no longer used. Give the value to a component instead, e.g. @ThisPage.CashBox.Value = '
+      +(args[1]?'…':'"1"')+', and read it with @ThisPage.CashBox.Value');
     // LOCKSCREEN(): the till covers this screen until its PIN is typed (data.ts lockScreen).
     case 'LOCKSCREEN':out.push('lockScreen();');return;
     // LOCATION(AS(x)): the device's position (data.ts whereIAm, the browser asks for it).
@@ -586,24 +617,53 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     }
   case 'SCREEN':{
    const page=literal(args[0],'SCREEN page');
-   scope.flags.navigates=true;
    // SCREEN(page, popup, recordId): the row the page is opened for travels in the address
    // (/pages/<page>?recordId=…), where the page and its record sets read it. A mode word
    // (popup, current, fullscreen…) and a MultiPage's tab come before it, so only a field of a
    // record (sc.Id, line.Id) or a worked-out value counts as the row.
+   // SCREEN(page, [mode], [record], [MultiPage, tab]) in any order: the tab travels in the
+   // address too (?tab=<MultiPage>:<id>), and the page opens that tab of that MultiPage.
+   let shown:ReturnType<typeof screenArguments>|undefined;
+   try{shown=screenArguments(args.slice(1));}catch{shown=undefined;}
    const MODES=new Set(['current','popup','fullscreen','newwindow','second']);
-   const record=args.slice(1).find(arg=>arg.kind==='reference'
+   const record=shown?shown.record:args.slice(1).find(arg=>arg.kind==='reference'
     ?arg.value.includes('.')&&!MODES.has(arg.value.toLowerCase()):arg.kind!=='literal');
-   out.push(record?'go('+q('/pages/'+page+'?recordId=')+'+encodeURIComponent(String('
-    +value(record)+')));':'go('+q('/pages/'+page)+');');
+   const tab=shown?.multiPage!==undefined?'tab='+encodeURIComponent(shown.multiPage)+':'+String(shown.tab):'';
+   // A SCREEN of a paired display (the customer display, or a tab of DisplayPages) updates
+   // THAT display: it never moves the till to the display's page.
+   const display=/(?:^|_)(?:customer_)?display/i.test(page)
+    ||/display/i.test(String(shown?.multiPage??''));
+   if(display){
+    scope.flags.data=true;
+    const sub=shown?.tab!==undefined?String(shown.tab):'';
+    if(scope.server)out.push('effects.push({display: {page: '+q(page)+', sub: '+q(sub)+'}});');
+    else out.push('await runOnPage('+q(page)+', '+q(sub)+');');
+    return;
+   }
+   const popup=shown?.mode==='popup'||shown?.mode==='fullscreen';
+   const query=[...(tab?[tab]:[]),...(popup?['popup=1']:[])];
+   const base='/pages/'+page+(query.length?'?'+query.join('&'):'');
+   const target=record?'\''+base+(query.length?'&':'?')+"recordId=' + encodeURIComponent(String("
+    +value(record)+'))':q(base);
+   // A popup opens over the page the person is on: the till keeps its state and comes back
+   // when CLOSESCREEN() closes it. It is not a route change.
+   if(popup){
+    out.push(scope.server?'effects.push({popup: {to: '+target+'}});':'openPopup('+target+');');
+    return;
+   }
+   scope.flags.navigates=true;
+   out.push('go('+target+');');
    return;
   }
-  case 'CLOSESCREEN':out.push('go(-1);');return;
+  // CLOSESCREEN(): the popup closes; with no popup open nothing happens (the till stays).
+  case 'CLOSESCREEN':
+   out.push(scope.server?'effects.push({close: true});':'closeScreen();');
+   return;
   case 'INFOSCREEN':{
    const message=value(args[0]);
    // On the server the message is an effect the browser shows, in order with the rest.
    const show=scope.server?'effects.push({dialog: {kind: \'info\', message: text('+message+')}});'
-    :'window.alert(text('+message+'));';
+    :'await showInfo(text('+message+'));';
    if(blankStep(args[1])){out.push(show);scope.helpers.add('text');return;}
    const inner:string[]=[];
    steps(args[1]!,scope,inner);
@@ -619,7 +679,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    // A question needs the person: the server asks it, nothing is saved, then the action runs
    // again from the start with the answer (one transaction either way).
    const question=scope.server?'await ask(\'confirm\', text('+value(args[0])+'))'
-    :'window.confirm(text('+value(args[0])+'))';
+    :'await askConfirm(text('+value(args[0])+'))';
    out.push('if ('+question+') {',...indent(yes.length?yes:['// nothing to do']),
     '} else {',...indent(no.length?no:['// nothing to do']),'}');
    return;
@@ -628,6 +688,14 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     case 'CREATEPDF':{
      const last=args.at(-1);
      const alias=last?.kind==='call'&&last.name==='AS'?takeAlias(args.pop(),scope,'AS needs one name'):'';
+     if(scope.server){
+      // On the server, inside the action (serverActionRuntime.ts): the print service draws it
+      // and the step keeps the file it made.
+      scope.flags.data=true;
+      out.push((alias?declare(scope)+alias+' = ':'')+'await db.createPdf('
+       +args.map(value).join(', ')+');');
+      return;
+     }
      out.push((alias?'const '+alias+' = ':'')+'await createPdf('
       +args.map(value).join(', ')+');');
      return;
@@ -654,6 +722,15 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
      if(args.length>2){scope.flags.navigates=true;out.push('go('+q('/pages/'+literalName(args[2],'SIGNIN page'))+');');}
      return;
     }
+    // CALLOUT, a message, a Flow, a PDF and a guest link: `db.<step>` runs on the server (a
+    // message and a Flow after the commit; a PDF and a guest link inside the action, since the
+    // formula uses their result — serverActionRuntime.ts).
+    if(scope.server&&SERVER_STEP_CALLS.has(node.name)){
+     scope.flags.data=true;
+     out.push((alias?declare(scope)+alias+' = ':'')+'await db.'+call+'('
+      +args.map(value).join(', ')+');');
+     return;
+    }
     out.push((alias?declare(scope)+alias+' = ':'')+'await '+call+'('
      +args.map(value).join(', ')+');');
    return;
@@ -678,6 +755,22 @@ function aliasNamesIn(node:Expression,out:Set<string>):void{
  if(record.right)aliasNamesIn(record.right,out);
  const inside=record.value as {kind?:unknown}|undefined;
  if(inside&&typeof inside==='object'&&'kind' in inside)aliasNamesIn(inside as Expression,out);
+}
+
+/** Every LET name inside a step: a loop declares them before it and assigns them each round. */
+function letNamesIn(node:Expression,out:Set<string>):void{
+ if(!node||typeof node!=='object')return;
+ const record=node as {name?:string;args?:Expression[];left?:Expression;right?:Expression;value?:unknown};
+ if(record.name==='LET'&&Array.isArray(record.args)&&record.args.length>=1){
+  const arg=record.args[0]!;
+  const given=arg.kind==='literal'||arg.kind==='reference'?String(arg.value):'';
+  if(NAME.test(given)&&!RESERVED.has(given))out.add(given);
+ }
+ for(const arg of record.args??[])letNamesIn(arg,out);
+ if(record.left)letNamesIn(record.left,out);
+ if(record.right)letNamesIn(record.right,out);
+ const inside=record.value as {kind?:unknown}|undefined;
+ if(inside&&typeof inside==='object'&&'kind' in inside)letNamesIn(inside as Expression,out);
 }
 
 /** A bare name: a quoted string, or a name Page Builder writes bare (Cart, shop_front). */

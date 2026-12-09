@@ -1,6 +1,6 @@
 import {smartShapeAppearance} from "../smart/shared/SmartShapeAppearance.js";
 import {applyNumpadKey,normalizeNumpadValue,numpadSettings} from "./numpadValue.mjs";
-import {numpadKeyAction,onNumpadSelection,selectedNumpad,typingElsewhere} from "./numpadKeyboard.mjs";
+import {numpadKeyAction,onNumpadSelection,registerAlwaysNumpad,takesKeys,typingElsewhere} from "./numpadKeyboard.mjs";
 let numpadIds=0;
 const BackspaceIcon=()=><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/></svg>;
 const size=(value,defaultValue,min=0,max=2000)=>{
@@ -61,10 +61,18 @@ export default function SmartNumpad({p,fire,sourceValue,buttonLabels,given}){
   if(key==="enter"){if(p.actionFlows?.click)fire("click",valueRef.current);return;}
   press(key);
  };
+ // Keyboard without tap: this numpad takes keys while no other numpad is tapped.
+ React.useEffect(()=>{
+  if(p.builderPreview||p.previewOnly||p.numpadKeyboardAlways!==true)return;
+  return registerAlwaysNumpad(numpadId,()=>{
+   const root=rootRef.current;
+   return !!root&&root.isConnected&&!root.closest("[inert]")&&root.getClientRects().length>0;
+  });
+ },[numpadId,p.builderPreview,p.previewOnly,p.numpadKeyboardAlways]);
  React.useEffect(()=>{
   if(p.builderPreview||p.previewOnly)return;
   const onKey=event=>{
-   if(selectedNumpad()!==numpadId||event.ctrlKey||event.metaKey||event.altKey)return;
+   if(!takesKeys(numpadId)||event.ctrlKey||event.metaKey||event.altKey)return;
    const root=rootRef.current;
    // Disabled (property or Disabled formula, which makes the frame inert) ignores keys.
    if(!root||!root.isConnected||root.closest("[inert]")||p.disabled===true||p.readonly===true)return;

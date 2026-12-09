@@ -60,7 +60,8 @@ test('Company Settings keys map onto the one Company object',()=>{
 });
 
 test('server actions check limits and permissions from SQL, not the browser',async()=>{
- const {buildPageCode,serverPageCode}=await import('../../server/src/page-compiler/code/pageCode');
+ const {buildPageCode}=await import('../../server/src/page-compiler/code/pageCode');
+ const {serverPageCode}=await import('../../server/src/page-compiler/code/serverPageCode');
  const {executePageCodeAction}=await import('../../server/src/system-support/page-code-runtime');
  const cartId='22222222-2222-4222-8222-222222222222';
  const code=buildPageCode({apiName:'refund',components:[{id:'btn',objectApiName:'Cart',formulas:[],

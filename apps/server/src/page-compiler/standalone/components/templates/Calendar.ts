@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_calendar` -> a month grid with marked days. */
 export const calendar = defineComponent({
@@ -13,7 +13,7 @@ export const calendar = defineComponent({
   },
   alias: {label: 'title', calendarMonth: 'month'},
   empty: true,
-  tsx: `import './Calendar.css';
+  tsx: cssImport('Calendar') + `
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -29,7 +29,7 @@ export type CalendarProps = {
   className?: string;
 };
 
-export default function Calendar({month, selected, marked = [], title, onSelect, className}: CalendarProps) {
+export default function Calendar({month, selected, marked = [], title, onSelect, className,}: CalendarProps) {
   const today = new Date();
   const base = month && /^\\d{4}-\\d{2}$/.test(month)
     ? month
@@ -46,8 +46,8 @@ export default function Calendar({month, selected, marked = [], title, onSelect,
     cells.push(base + '-' + String(day).padStart(2, '0'));
   }
   return (
-    <section className={['calendar', className].filter(Boolean).join(' ')}>
-      <header className="calendar__header">
+    <section className={['calendar', className].filter(Boolean).join(' ')} >
+      <header className="calendar__header" >
         <h3 className="calendar__title">{title ?? first.toLocaleString('en', {month: 'long', year: 'numeric'})}</h3>
       </header>
       <div className="calendar__grid" role="grid">
@@ -70,6 +70,7 @@ export default function Calendar({month, selected, marked = [], title, onSelect,
                 .filter(Boolean)
                 .join(' ')}
               aria-pressed={date === selected}
+              
               onClick={onSelect ? () => onSelect(date) : undefined}
             >
               {Number(date.slice(8))}

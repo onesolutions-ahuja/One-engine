@@ -6,6 +6,9 @@
  *  - every formula of formulaDictionary.ts has a plain version;
  *  - a converted app passes a strict typecheck (the app's own tsconfig, `tsc --noEmit`);
  *  - no app carries a builder header, a builder id or the word Une;
+ *  - the clean-output helpers report builder words with file and line (merged here
+ *    from standaloneCleanOutput.test.ts), and every `$.` function has a plain
+ *    version (merged here from standaloneCoverage.test.ts).
  *  - a page's rows are typed by the app's models, not by `Record<string, unknown>`.
  */
 import assert from 'node:assert/strict';
@@ -17,10 +20,14 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {FORMULA_DICTIONARY} from '../src/page-compiler/code/formulaDictionary.js';
 import type {PageComponentLike} from '../src/page-compiler/source/generatePageSource.js';
-import {componentCoverage,missingFormulas}
+import {AGGREGATE_METHODS} from '../src/page-compiler/code/generateCode.js';
+import {PLAIN_SCOPES,componentCoverage,missingFormulas,plainFormulaSupport}
  from '../src/page-compiler/standalone/coverage.js';
-import {domTag} from '../src/page-compiler/standalone/tags.js';
-import {generateStandaloneApp,generateStandaloneAppAsync,loadStandaloneWiring}
+import {PLAIN_DATA_STEPS} from '../src/page-compiler/standalone/plainFormulas.js';
+import {PLAIN_COMPONENTS} from '../src/page-compiler/standalone/tags.js';
+import {assertCleanOutput,builderWordsIn,cleanGeneratedFile}
+ from '../src/page-compiler/standalone/appFiles.js';
+import {generateStandaloneApp}
  from '../src/page-compiler/standalone/standaloneApp.js';
 
 const ROOT=fileURLToPath(new URL('../../../',import.meta.url));
@@ -83,10 +90,15 @@ test('every component library the builder offers is drawn by the converted app',
   const app=generateStandaloneApp({appApi:'shop',title:'Shop',objects,
    pages:[pageOf([componentOf(library)])]});
   assert.deepEqual(app.issues,[],library+' reported: '+app.issues.join(' | '));
-  const page=app.files.find(file=>file.path==='pages/billing/page.tsx');
+  const page=app.files.find(file=>file.path==='pages/billing/BillingPage.tsx');
   assert.ok(page,'there is a page for '+library);
-  const tag=domTag(library).tag;
-  assert.ok(page.content.includes('<'+tag),library+' is not drawn as <'+tag+'>: '+page.content);
+  // The page imports the component of that type, and its file is written once with the app.
+  const pageFiles=app.files.filter(file=>/^pages\/billing\/.*\.tsx$/.test(file.path));
+  const used=pageFiles.flatMap(file=>[...file.content.matchAll(/import (\w+) from ['"](?:\.\.\/)+components\/\w+['"];/g)].map(match=>match[1]!));
+  assert.ok(used.length>0,library+' is not imported from components/: '+pageFiles.map(file=>file.content).join('\n'));
+  for(const name of used)
+   assert.ok(app.files.some(file=>file.path==='components/'+name+'.tsx'),
+    library+' has no components/'+name+'.tsx');
   // The page it writes is the app's own code, whatever the component.
   assert.doesNotMatch(page.content,/GENERATED|\bUne\b|data-library-component-id/);
  }
@@ -105,14 +117,10 @@ test('the page rows are the app models, not a bag of unknown fields', () => {
   pages:[pageOf([componentOf('smart_table')])]});
  const models=app.files.find(file=>file.path==='models.ts');
  assert.ok(models,'models.ts is written for the app');
- const logic=app.files.find(file=>file.path==='pages/billing/page.logic.ts');
- assert.ok(logic);
- assert.match(logic.content,/import type \{ ModelRows \} from '\.\.\/\.\.\/models';/);
- assert.match(logic.content,/export type Rows = ModelRows & \{ \[object: string\]: Row\[\] \| undefined \};/);
- assert.doesNotMatch(logic.content,/Record<string, unknown>/);
- const page=app.files.find(file=>file.path==='pages/billing/page.tsx');
+ assert.match(models.content,/export type Cart = \{/);
+ assert.match(models.content,/export type Cart = \{[^}]*\bId: string/);
+ const page=app.files.find(file=>file.path==='pages/billing/BillingPage.tsx');
  assert.ok(page);
- assert.match(page.content,/rows: Rows;/);
  assert.doesNotMatch(page.content,/Record<string, unknown>/);
 });
 
@@ -148,10 +156,7 @@ test('a converted app passes a strict typecheck (its own tsconfig, tsc --noEmit)
  typecheckApp(app);
 });
 
-test('the app A and B write together passes the same strict typecheck', async () => {
- // Both halves have to be in this tree; on a branch that has only one, the app is written
- // by pageFiles.ts alone and the fallback above is what is checked.
- if(!await loadStandaloneWiring())return;
+test('the app A and B write together passes the same strict typecheck', () => {
  const all=componentLibraries().map(library=>componentOf(library));
  all.push({id:'pay',type:'smart_button',position:{x:20,y:20,width:120,height:40},
   properties:{navigatorName:'payButton',label:'Pay',objectApiName:'Cart',
@@ -160,7 +165,7 @@ test('the app A and B write together passes the same strict typecheck', async ()
  all.push({id:'qty',type:'smart_textbox',position:{x:20,y:80,width:120,height:40},
   properties:{navigatorName:'qtyBox',label:'Quantity',defaultValue:'2',
    objectApiName:'Cart',valueField:'Quantity'}});
- const app=await generateStandaloneAppAsync({appApi:'shop',title:'Shop',
+ const app=generateStandaloneApp({appApi:'shop',title:'Shop',
   objects:[...objects,{apiName:'InvoiceLine',fields:[{apiName:'Item',dataType:'text'},
    {apiName:'Qty',dataType:'number'}]}],
   tenantBrand:{Primary:'#123456'},
@@ -190,8 +195,115 @@ test('a converted app carries no builder words, in any file', () => {
 test('the app is one folder per page, and a page has its own files', () => {
  const app=generateStandaloneApp({appApi:'shop',title:'Shop',objects,
   pages:[pageOf([componentOf('smart_button')])]});
- for(const path of ['package.json','index.html','main.tsx','App.tsx','data.ts','models.ts',
-  'app.css','vite.config.ts','tsconfig.json','eslint.config.js','.prettierrc.json','usePageFit.ts',
-  'print.tsx','pages/billing/page.tsx','pages/billing/page.css','pages/billing/page.logic.ts'])
+ for(const path of ['package.json','index.html','main.tsx','App.tsx','data/index.ts','data/records.ts','models.ts',
+  'app.css','vite.config.ts','tsconfig.json','eslint.config.js','.prettierrc.json',
+  'print.tsx','pages/billing/BillingPage.tsx','pages/billing/billing.css','pages/billing/billing.data.ts','pages/billing/useBillingState.ts'])
   assert.ok(app.files.some(file=>file.path===path),'the app has '+path);
+});
+
+const clean=(path:string,content:string)=>
+ cleanGeneratedFile(path,content);
+
+test('a real word that only looks like the builder\'s is left alone',()=>{
+ const text=[
+  'export const label = "June.";',
+  'export const promo = "A tune-up week: 10% off.";',
+  'export const note = "Fortune-tellers and tunes.";',
+  'export const cls = "tune-up";'
+ ].join('\n');
+ const out=clean('components/Promo.tsx',text+'\n');
+ for(const line of text.split('\n'))assert.ok(out.includes(line),line+' was changed');
+ assert.deepEqual(builderWordsIn([{path:'components/Promo.tsx',content:out}]),[]);
+});
+
+test('the builder\'s header comment and id attribute are removed',()=>{
+ const out=clean('pages/shop/page.tsx',[
+  '/**',
+  ' * GENERATED by the Une converter. Do not edit this file by hand.',
+  ' */',
+  "import { Button } from 'components/Button';",
+  '',
+  'export const Shop = () => <div data-library-component-id="c4">',
+  '  <Button label="Pay" />',
+  '</div>;',''].join('\n'));
+ assert.doesNotMatch(out,/GENERATED/);
+ assert.doesNotMatch(out,/Une/);
+ assert.doesNotMatch(out,/data-library-component-id/);
+ assert.match(out,/import \{ Button \}/);
+ assert.match(out,/<Button label="Pay" \/>/);
+});
+
+test('a builder word left in code is reported, with its file and line',()=>{
+ const files=[{path:'app.css',content:'a { color: red; }\n.une-card { padding: 8px; }\n'}];
+ assert.deepEqual(builderWordsIn(files),['app.css:2: .une-card { padding: 8px; }']);
+ assert.throws(()=>assertCleanOutput(files),/app\.css:2/);
+ assert.deepEqual(builderWordsIn([{path:'a.ts',content:"import x from '@une/runtime';\n"}]).length,1);
+ assert.deepEqual(builderWordsIn([{path:'a.ts',content:'const p = "/une/apps/X/page";\n'}]),[]);
+});
+
+test('a clean app raises nothing',()=>{
+ assertCleanOutput([{path:'main.tsx',content:'export const x = "June";\n'}]);
+});
+
+const CODE_DIR = join(ROOT, 'apps/server/src/page-compiler/code');
+
+/** The generated files a plain version lives in, as their generator's source. */
+const WHERE: Record<string, string> = {
+  'data.ts': ['auth','records','queries','values','writes','actions','screens','live']
+    .map((name) => read('apps/server/src/page-compiler/standalone/dataRuntime/' + name + '.ts')).join('\n'),
+  'page.logic.ts': read('apps/server/src/page-compiler/standalone/pageFiles.ts'),
+  'helpers.ts': read('apps/server/src/page-compiler/standalone/helpers.ts'),
+};
+
+/** Every `$.name(` the page generator writes out, plus the set totals it builds by name. */
+function emittedScopes(): string[] {
+  const names = new Set<string>();
+  for (const file of readdirSync(CODE_DIR)) {
+    if (!file.endsWith('.ts')) continue;
+    const text = readFileSync(join(CODE_DIR, file), 'utf8');
+    for (const match of text.matchAll(/\$\.([A-Za-z][A-Za-z0-9]*)\(/g)) names.add(match[1]!);
+  }
+  // COUNTIFS -> $.count(…): the call name comes from AGGREGATE_METHODS, not from source text.
+  for (const method of Object.values(AGGREGATE_METHODS)) names.add(method);
+  return [...names].sort();
+}
+
+test('every $. function the page generator emits has a plain version', () => {
+  const scopes = emittedScopes();
+  const missing = scopes.filter(name => !PLAIN_SCOPES[name]?.plain);
+  assert.deepEqual(missing, [], 'No plain version for $.' + missing.join(', $.'));
+  // The mapping names the code that does it: at least one name it mentions is in that file.
+  for (const name of scopes) {
+    const scope = PLAIN_SCOPES[name]!;
+    const source = WHERE[scope.where] ?? '';
+    const words = (scope.plain.match(/[A-Za-z_][A-Za-z0-9_]{3,}/g) ?? []).map(word => word.toLowerCase());
+    assert.ok(words.some(word => source.toLowerCase().includes(word)),
+      '$.' + name + ' says it is ' + scope.where + ', but that file never mentions it: ' + scope.plain);
+  }
+  console.log('$. functions covered: ' + scopes.length + ' of ' + scopes.length);
+});
+
+test('every formula of the formula dictionary has a plain version', () => {
+  const names = Object.keys(FORMULA_DICTIONARY);
+  const missing = missingFormulas(names);
+  assert.deepEqual(missing, [], 'No plain version for: ' + missing.join(', '));
+  // An action with its own case: the case is really in the step converter, not only in a list.
+  const steps = read('apps/server/src/page-compiler/standalone/plainFormulas.ts');
+  for (const [name, entry] of Object.entries(FORMULA_DICTIONARY)) {
+    if (entry.kind !== 'action' || PLAIN_DATA_STEPS[name] || name === 'AS') continue;
+    // A step is a case of the switch, or a check of its own name (ACTIONS runs its steps in order).
+    assert.ok(steps.includes("case '" + name + "'") || steps.includes("node.name==='" + name + "'"),
+      name + ' is listed as covered, but plainFormulas.steps() has no case for it');
+  }
+  const converted = names.filter(name => plainFormulaSupport(name) === 'converted');
+  console.log('formulas covered: ' + converted.length + ' of ' + names.length);
+});
+
+test('every component library has a plain element', () => {
+  const libraries = componentLibraries();
+  const missing = libraries.filter(name => !PLAIN_COMPONENTS[name.replace(/^smart_/, '')]);
+  assert.deepEqual(missing, [], 'No plain element for: ' + missing.join(', '));
+  assert.ok(libraries.length >= 30, 'Expected the Builder\'s 30 component libraries, found '
+    + libraries.length);
+  console.log('component libraries covered: ' + libraries.length + ' of ' + libraries.length);
 });

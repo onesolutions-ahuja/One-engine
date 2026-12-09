@@ -2,6 +2,7 @@ import {applySpaceMap} from './smart-spacemap.js';
 import {applySmartTicketBoard} from './smart-ticket-board.js';
 import {applySmartMultiPage} from './smart-multipage.js';
 import {applySmartNumpadRound} from './smart-numpad-round.js';
+import {applySmartSavedPropertyDefaults} from './smart-saved-property-defaults.js';
 import {NATIVE_OBJECT_DDL,applyNativeObjectStorage} from './native-object-storage.js';
 import {RECORD_ACCESS_FAST_DDL} from './record-access-fast.js';
 import {createHash} from 'node:crypto';
@@ -17,6 +18,7 @@ import {GUEST_ACCESS_DDL} from './guest-access-service.js';
 import {LIVE_CHANGES_DDL} from './live-changes.js';
 import {PAGE_CODE_VERSION_DDL} from '../page-compiler/source/pageCodeVersionDdl.js';
 import {APP_CODE_MODULE_DDL} from './app-code-modules.js';
+import {APP_SIGN_IN_DDL} from './app-sign-in-service.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {STANDALONE_DDL} from '../page-compiler/standalone/standaloneDdl.js';
 import {APP_VERSION_DDL} from './app-version-ddl.js';
@@ -29,6 +31,7 @@ import {PAGE_ERROR_DDL} from './page-error-log.js';
 import {applySmartChart} from './smart-chart.js';
 import {applySmartSearch} from './smart-search.js';
 import {applySmartQr} from './smart-qr.js';
+import {applySmartScanner} from './smart-scanner.js';
 import {applySmartVideo} from './smart-video.js';
 import {applySmartLineItems} from './smart-line-items.js';
 import {applySmartTableRowButtons} from './smart-table-row-buttons.js';
@@ -166,6 +169,8 @@ export async function applySystemMigrations(db:SqlPersistence) {
   // Publish to code: last 10 generated code versions per page layout (idempotent).
   await client.query(PAGE_CODE_VERSION_DDL);
   await client.query(APP_CODE_MODULE_DDL);
+  // App sign-in: sessions tagged with their app, and each app's "Sign-in expires after" (idempotent).
+  await client.query(APP_SIGN_IN_DDL);
   // Run app from published code: per-tenant switch + the one-file app package (idempotent).
   await client.query(APP_PACKAGE_DDL);
   // The app's own standalone build, per tenant (see standaloneStore.ts).
@@ -219,6 +224,14 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
 CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES md_tenants(id), family_id uuid NOT NULL,
  staff_member_id uuid NOT NULL, staff_name text NOT NULL DEFAULT '', signed_in_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,family_id));`);
+  // OneTill Forgot PIN: one-time codes (hash only) for a staff member's new PIN.
+  await client.query(`CREATE TABLE IF NOT EXISTS md_staff_pin_resets(tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ staff_member_id uuid NOT NULL, code_salt text NOT NULL, code_hash text NOT NULL, expires_at timestamptz NOT NULL,
+ tries integer NOT NULL DEFAULT 0, sent_in_hour integer NOT NULL DEFAULT 1, hour_start timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,staff_member_id));`);
+  // Offline tills resend a batch whose answer was lost: its id makes the second send a no-op.
+  await client.query(`CREATE TABLE IF NOT EXISTS md_record_batches(tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ batch_id text NOT NULL, ids jsonb NOT NULL, saved_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(tenant_id,batch_id));`);
   // App lock screen (any app): lock after idle minutes on that app's pages only.
   await client.query(`ALTER TABLE md_tenant_app_metadata
     ADD COLUMN IF NOT EXISTS lock_enabled boolean NOT NULL DEFAULT false,
@@ -236,6 +249,20 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
   // Connected Apps: last 4 characters of a client secret (the secret itself is only ever hashed).
   await client.query(`ALTER TABLE md_oauth_clients ADD COLUMN IF NOT EXISTS secret_last4 text
     CHECK(secret_last4 IS NULL OR length(secret_last4)=4)`);
+  // Personal access keys: a script or agent calls /api/mcp with "Bearer une_pat_..."
+  // instead of the browser OAuth sign-in. Only the sha256 hash is stored (idempotent).
+  await client.query(`CREATE TABLE IF NOT EXISTS md_personal_access_tokens(
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+    user_id uuid NOT NULL,
+    label text NOT NULL CHECK(length(label) BETWEEN 1 AND 100),
+    token_hash text NOT NULL UNIQUE,
+    last4 text NOT NULL CHECK(length(last4)=4),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    revoked_at timestamptz,
+    UNIQUE(tenant_id,id),
+    FOREIGN KEY(tenant_id,user_id) REFERENCES md_users(tenant_id,id) ON DELETE CASCADE)`);
   // Upgrade-safe account recovery additions (idempotent; the SQL baseline is immutable).
   // platform_default: the platform tenant offers its SMS/WhatsApp callout to all tenants.
   // delivery_channel 'admin': audited set-password links issued by an admin or platform support.
@@ -278,6 +305,29 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
       property_key=EXCLUDED.property_key,fallback_key=EXCLUDED.fallback_key;
     INSERT INTO md_builder_design2_slot_rules(component_api,area,slot_key,property_key)
     VALUES('smart_cart','Table','extra_tableSidePadding','tableSidePadding')
+    ON CONFLICT(component_api,area,slot_key) DO UPDATE SET property_key=EXCLUDED.property_key;
+  `);
+  // Smart Numpad "Keyboard without tap": the keyboard types into this numpad without tapping it
+  // first (e.g. a sign-in PIN pad). Header section, next to Mask value.
+  await client.query(`
+    INSERT INTO md_builder_shared_properties
+     (property_key,label,tab,section_group,control_kind,sort_order,default_value,
+      choices,scope,min_value,max_value,field_select,design_row,design_order,
+      design_width,design_height,design_caption_width,design_display)
+    SELECT 'numpadKeyboardAlways','Keyboard without tap','Design2','Header','boolean',
+      COALESCE(MAX(sort_order),0)+1,'false'::jsonb,'[]'::jsonb,'component',NULL,NULL,false,2,1,28,26,0,'buttons'
+    FROM md_builder_shared_properties
+    ON CONFLICT(property_key) DO NOTHING;
+    INSERT INTO md_builder_ribbon_component_rules(component_api,property_key,enabled)
+    VALUES('smart_numpad','numpadKeyboardAlways',true)
+    ON CONFLICT(component_api,property_key) DO UPDATE SET enabled=true;
+    INSERT INTO md_builder_design2_slots
+     (area,area_order,slot_key,row_no,order_no,width_px,height_px,property_key,fallback_key)
+    SELECT 'Header',MIN(area_order),'extra_numpadKeyboardAlways',1,38,40,26,'numpadKeyboardAlways','numpadKeyboardAlways'
+    FROM md_builder_design2_slots WHERE area='Header'
+    ON CONFLICT(area,slot_key) DO NOTHING;
+    INSERT INTO md_builder_design2_slot_rules(component_api,area,slot_key,property_key)
+    VALUES('smart_numpad','Header','extra_numpadKeyboardAlways','numpadKeyboardAlways')
     ON CONFLICT(component_api,area,slot_key) DO UPDATE SET property_key=EXCLUDED.property_key;
   `);
   // Smart Tabs: Tab Index -1 means no tab is selected when the page opens
@@ -892,6 +942,7 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
   await applySmartChart(client);
   await applySmartSearch(client);
   await applySmartQr(client);
+  await applySmartScanner(client);
   await applySmartVideo(client);
   await applySmartLineItems(client);
   await applySmartTableRowButtons(client);
@@ -922,6 +973,8 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   await applySmartPairedScreens(client);
   // Last writer: reconcile the visible Design 2 cells with the real rendered parts.
   await applySmartBuilderPropertyParity(client);
+  // After the parity pass: the 20 properties missing from the catalog and the defaults the code always used.
+  await applySmartSavedPropertyDefaults(client);
   // Retire the duplicate Key Gap control. Existing page JSON keeps numpadGap
   // until authored again; all three renderers and the ribbon read that legacy
   // value only when the new shared gap property has not been set.

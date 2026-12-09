@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_video` -> a video player, or its title when there is no file. */
 export const video = defineComponent({
@@ -15,7 +15,7 @@ export const video = defineComponent({
   },
   alias: {videoSource: 'src', label: 'title'},
   empty: true,
-  tsx: `import './Video.css';
+  tsx: cssImport('Video') + `
 
 export type VideoProps = {
   src?: string;
@@ -41,7 +41,7 @@ export default function Video({
   const classes = ['video', className].filter(Boolean).join(' ');
   if (!src) {
     return (
-      <div className={classes + ' video--empty'} role="img" aria-label={title}>
+      <div className={classes + ' video--empty'} role="img" aria-label={title} >
         <span>{title}</span>
       </div>
     );

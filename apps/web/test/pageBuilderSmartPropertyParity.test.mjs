@@ -6,14 +6,14 @@ import {applySmartBuilderPropertyParity,BUILDER_SMART_APIS}
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 
-test('property parity upgrade registers all 28 smart components and stays idempotent',async()=>{
+test('property parity upgrade registers all 29 smart components and stays idempotent',async()=>{
  const calls=[];
  await applySmartBuilderPropertyParity({query:async(sql,params)=>{calls.push({sql,params});}});
  const statements=calls.map(call=>call.sql);
  const registered=statements.find(sql=>sql.includes('INSERT INTO md_builder_ribbon_components(component_api)'));
  assert.ok(registered);
- assert.equal(BUILDER_SMART_APIS.length,28);
- assert.equal(new Set(BUILDER_SMART_APIS).size,28);
+ assert.equal(BUILDER_SMART_APIS.length,29);
+ assert.equal(new Set(BUILDER_SMART_APIS).size,29);
  for(const api of BUILDER_SMART_APIS)
   assert.ok(registered.includes("'"+api+"'"),'missing '+api);
  assert.ok(statements.every(sql=>/ON CONFLICT|UPDATE md_builder_ribbon_component_rules|DELETE FROM md_builder_design2_slot_rules/.test(sql)),
@@ -72,7 +72,8 @@ test('Page Builder loads current frame geometry from position, not stale instanc
 });
 
 test('selected-part styles are actually consumed by the correct component renderers',()=>{
- const card=read('../src/component-libraries/smart/shared/SmartRuntime.jsx');
+ const card=read('../src/component-libraries/smart/shared/SmartRuntime.jsx')
+  +read('../src/component-libraries/smart/shared/SmartResolvedProperties.mjs');
  const cart=read('../src/component-libraries/smart_cart/SmartCart.jsx');
  const table=read('../src/component-libraries/smart_table/SmartTable.jsx');
  const chart=read('../src/component-libraries/smart_chart/SmartChart.jsx');

@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_selector` and `smart_lookup` -> a labelled list of choices. */
 export const selectField = defineComponent({
@@ -8,21 +8,23 @@ export const selectField = defineComponent({
   props: {
     label: 'text',
     value: 'text',
+    defaultValue: 'text',
     options: 'options',
     placeholder: 'text',
     disabled: 'boolean',
     onChange: 'handler',
   },
-  alias: {caption: 'label', defaultValue: 'value', selectorOptions: 'options'},
+  alias: {caption: 'label', selectorOptions: 'options'},
   empty: true,
-  tsx: `import {useId} from 'react';
-import './SelectField.css';
+  tsx: cssImport('SelectField') + `import {useId, useState} from 'react';
 
 export type SelectOption = string | {value: string; label?: string};
 
 export type SelectFieldProps = {
   label?: string;
   value?: string;
+  /** What shows until the person first chooses. */
+  defaultValue?: string;
   options?: readonly SelectOption[];
   placeholder?: string;
   disabled?: boolean;
@@ -37,6 +39,7 @@ const optionLabel = (option: SelectOption): string =>
 export default function SelectField({
   label,
   value,
+  defaultValue,
   options = [],
   placeholder,
   disabled = false,
@@ -44,15 +47,17 @@ export default function SelectField({
   className,
 }: SelectFieldProps) {
   const id = useId();
+  const [touched, setTouched] = useState(false);
+  const shown = touched || defaultValue === undefined ? value : defaultValue;
   return (
-    <label className={['select-field', className].filter(Boolean).join(' ')} htmlFor={id}>
+    <label className={['select-field', className].filter(Boolean).join(' ')} htmlFor={id} >
       {label ? <span className="select-field__label">{label}</span> : null}
       <select
         id={id}
         className="select-field__input"
-        value={value ?? ''}
+        value={shown ?? ''}
         disabled={disabled}
-        onChange={(event) => onChange?.(event.target.value)}
+        onChange={(event) => { setTouched(true); onChange?.(event.target.value); }}
       >
         {placeholder ? <option value="">{placeholder}</option> : null}
         {options.map((option) => (

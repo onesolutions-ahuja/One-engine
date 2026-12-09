@@ -1,21 +1,22 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_text` -> a paragraph, a heading or a span, styled by size and tone. */
 export const text = defineComponent({
   type: 'text',
   name: 'Text',
   props: {
+    onStart: 'handler',
     text: 'text',
     size: 'text',
     tone: 'text',
     align: 'text',
     as: 'text',
   },
-  alias: {textSource: 'text', label: 'text', caption: 'text', textSize: 'size', labelColor: 'tone', labelAlignment: 'align'},
+  // The saved looks (size, colour, alignment) are CSS for the instance, never props.
+  alias: {textSource: 'text', label: 'text', caption: 'text'},
   empty: true,
-  tsx: `import {createElement} from 'react';
+  tsx: cssImport('Text') + `import {createElement, useEffect} from 'react';
 import type {ReactNode} from 'react';
-import './Text.css';
 
 export type TextProps = {
   /** The words to show. Children win over \`text\` when both are given. */
@@ -25,6 +26,8 @@ export type TextProps = {
   tone?: 'default' | 'muted' | 'brand' | 'danger';
   align?: 'left' | 'center' | 'right';
   as?: 'p' | 'span' | 'h1' | 'h2' | 'h3';
+  /** Runs once when this part of the screen first shows (its Start event). */
+  onStart?: () => void;
   className?: string;
 };
 
@@ -35,8 +38,14 @@ export default function Text({
   tone = 'default',
   align = 'left',
   as: Element = 'p',
+  onStart,
   className,
 }: TextProps) {
+  useEffect(() => {
+    onStart?.();
+    // Once, on first show: the Start event does not run again on a redraw.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const classes = ['text', 'text--' + size, 'text--' + tone, 'text--' + align, className].filter(Boolean).join(' ');
   return createElement(Element, {className: classes}, children ?? text);
 }

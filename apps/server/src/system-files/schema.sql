@@ -2594,6 +2594,14 @@ CREATE TABLE IF NOT EXISTS md_oauth_tokens(
  token_hash text PRIMARY KEY,tenant_id uuid NOT NULL,consent_id uuid NOT NULL,kind text NOT NULL CHECK(kind IN ('access','refresh')),
  FOREIGN KEY(tenant_id,consent_id) REFERENCES md_oauth_consents(tenant_id,id)
 );
+-- Personal access keys for scripts and agents on /api/mcp (only the hash is stored).
+CREATE TABLE IF NOT EXISTS md_personal_access_tokens(
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id uuid NOT NULL REFERENCES md_tenants(id),user_id uuid NOT NULL,
+ label text NOT NULL CHECK(length(label) BETWEEN 1 AND 100),token_hash text NOT NULL UNIQUE,
+ last4 text NOT NULL CHECK(length(last4)=4),created_at timestamptz NOT NULL DEFAULT now(),
+ last_used_at timestamptz,revoked_at timestamptz,UNIQUE(tenant_id,id),
+ FOREIGN KEY(tenant_id,user_id) REFERENCES md_users(tenant_id,id) ON DELETE CASCADE
+);
 CREATE OR REPLACE FUNCTION md_oauth_token_allowed(t uuid,u uuid,h text,path text,verb text) RETURNS boolean LANGUAGE sql STABLE AS $$
  SELECT NOT EXISTS(SELECT 1 FROM md_oauth_tokens WHERE token_hash=h)
  OR EXISTS(SELECT 1 FROM md_oauth_tokens b
@@ -2983,6 +2991,11 @@ DROP TRIGGER IF EXISTS md_protect_app_objects ON md_object_definitions;
 CREATE TRIGGER md_protect_app_objects BEFORE UPDATE OR DELETE ON md_object_definitions
  FOR EACH ROW EXECUTE FUNCTION md_protect_app_objects();
 
+-- OneTill Forgot PIN: one-time codes (hash only) for a staff member's new PIN.
+CREATE TABLE IF NOT EXISTS md_staff_pin_resets(tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ staff_member_id uuid NOT NULL, code_salt text NOT NULL, code_hash text NOT NULL, expires_at timestamptz NOT NULL,
+ tries integer NOT NULL DEFAULT 0, sent_in_hour integer NOT NULL DEFAULT 1, hour_start timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,staff_member_id));
 -- Staff Members: PIN hashes and who is working on a signed-in device (session family).
 CREATE TABLE IF NOT EXISTS md_staff_pins(tenant_id uuid NOT NULL REFERENCES md_tenants(id), staff_member_id uuid NOT NULL,
  pin_hash text NOT NULL, failures integer NOT NULL DEFAULT 0, locked_until timestamptz, PRIMARY KEY(tenant_id,staff_member_id));

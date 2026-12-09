@@ -1,4 +1,4 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent, siblingImport} from '../define.js';
 
 /** Une `smart_profile_grid` -> people as tiles with their picture and role. */
 export const profileGrid = defineComponent({
@@ -8,18 +8,20 @@ export const profileGrid = defineComponent({
     title: 'text',
     people: 'options',
     empty: 'text',
+    selectedId: 'text',
     onSelect: 'handler',
   },
   alias: {label: 'title'},
   empty: true,
-  tsx: `import './ProfileGrid.css';
+  tsx: cssImport('ProfileGrid') + siblingImport('AssetImage') + `
 
-export type Profile = {id: string; name: string; role?: string; image?: string};
+export type Profile = {id: string; name: string; role?: string; image?: string; badge?: string};
 
 export type ProfileGridProps = {
   title?: string;
   people?: readonly Profile[];
   empty?: string;
+  selectedId?: string;
   onSelect?: (id: string) => void;
   className?: string;
 };
@@ -28,32 +30,35 @@ export default function ProfileGrid({
   title,
   people = [],
   empty = 'Nobody to show',
+  selectedId,
   onSelect,
   className,
 }: ProfileGridProps) {
   return (
-    <section className={['profile-grid', className].filter(Boolean).join(' ')}>
-      {title ? <h2 className="profile-grid__title">{title}</h2> : null}
+    <section className={['profile-grid', className].filter(Boolean).join(' ')} >
+      {title ? <h2 className="profile-grid__title" >{title}</h2> : null}
       {people.length === 0 ? (
         <p className="profile-grid__empty">{empty}</p>
       ) : (
-        <ul className="profile-grid__list">
-          {people.map((person) => (
+        <ul className="profile-grid__list" >
+          {people.map(person => (
             <li key={person.id} className="profile-grid__profile">
               <button
                 type="button"
-                className="profile-grid__button"
+                className={'profile-grid__button' + (selectedId === person.id ? ' is-selected' : '')}
+                
                 onClick={onSelect ? () => onSelect(person.id) : undefined}
               >
                 {person.image ? (
-                  <img className="profile-grid__image" src={person.image} alt="" />
+                  <AssetImage className="profile-grid__image" src={person.image} />
                 ) : (
-                  <span className="profile-grid__initials" aria-hidden="true">
+                  <span className="profile-grid__initials" aria-hidden="true" >
                     {person.name.slice(0, 1).toUpperCase()}
                   </span>
                 )}
                 <span className="profile-grid__name">{person.name}</span>
-                {person.role ? <span className="profile-grid__role">{person.role}</span> : null}
+                {person.role ? <span className="profile-grid__role" >{person.role}</span> : null}
+                {person.badge ? <span className="profile-grid__badge" >{person.badge}</span> : null}
               </button>
             </li>
           ))}

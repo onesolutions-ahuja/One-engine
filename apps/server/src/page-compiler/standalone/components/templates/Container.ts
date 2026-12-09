@@ -1,10 +1,11 @@
-import {defineComponent} from '../define.js';
+import {cssImport, defineComponent} from '../define.js';
 
 /** Une `smart_container` -> a box that holds other boxes, in a row or a column. */
 export const container = defineComponent({
   type: 'container',
   name: 'Container',
   props: {
+    onStart: 'handler',
     title: 'text',
     direction: 'text',
     gap: 'text',
@@ -12,8 +13,8 @@ export const container = defineComponent({
   },
   alias: {label: 'title'},
   children: true,
-  tsx: `import type {ReactNode} from 'react';
-import './Container.css';
+  tsx: cssImport('Container') + `import {useEffect} from 'react';
+import type {ReactNode} from 'react';
 
 export type ContainerProps = {
   title?: string;
@@ -21,6 +22,8 @@ export type ContainerProps = {
   gap?: 'none' | 'sm' | 'md' | 'lg';
   padding?: 'none' | 'sm' | 'md' | 'lg';
   children?: ReactNode;
+  /** Runs once when this part of the screen first shows (its Start event). */
+  onStart?: () => void;
   className?: string;
 };
 
@@ -30,8 +33,14 @@ export default function Container({
   gap = 'md',
   padding = 'md',
   children,
+  onStart,
   className,
 }: ContainerProps) {
+  useEffect(() => {
+    onStart?.();
+    // Once, on first show: the Start event does not run again on a redraw.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const classes = [
     'container',
     'container--' + direction,
@@ -42,7 +51,7 @@ export default function Container({
     .filter(Boolean)
     .join(' ');
   return (
-    <section className={classes}>
+    <section className={classes} >
       {title ? <h2 className="container__title">{title}</h2> : null}
       {children}
     </section>

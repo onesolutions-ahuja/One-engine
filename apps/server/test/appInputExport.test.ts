@@ -107,13 +107,17 @@ test('the input JSON is what the Go converter reads: "app" is settings, not a pa
  // The Go converter is not in every branch: read it when it is there.
  const modulePath='../src/go/steps/1-read-file.js';
  const go=await import(modulePath).catch(()=>null) as null|{readGoInput:(raw:unknown)=>
-  {pages:Array<{key:string}>;issues:unknown[]}};
+  {pages:Array<{key:string}>;issues:Array<{code:string;where:string}>}};
  if(!go)return;
  const read=go.readGoInput({app:expectedApp,
   'login.Desktop':design('login','Desktop'),
   'pay_popup.Custom':design('pay_popup','Custom')});
  assert.deepEqual(read.pages.map(page=>page.key),['login.Desktop','pay_popup.Custom']);
- assert.deepEqual(read.issues,[]);
+ // The sample menu has an Object ("Product") and a guest page that is not in the file:
+ // the reader notes both, and nothing else.
+ assert.deepEqual(read.issues.map(issue=>[issue.code,issue.where]),[
+  ['app.menu-object','app.settings.navigationOrder'],
+  ['app.guest','app.settings.guestAccess']]);
 });
 
 test('no published package is no input file',async()=>{

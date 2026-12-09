@@ -1,0 +1,148 @@
+import type { GoMenuItem, GoPage } from '../types.js';
+
+const clean = (text: string): string => {
+  const ascii = text.replace(/[^A-Za-z0-9]+/g, ' ').trim();
+  if (!ascii) return 'Page';
+  return ascii.split(/\s+/).map(word => word[0]!.toUpperCase() + word.slice(1)).join('');
+};
+
+/** The component name a page gets in the generated app. */
+export const pageComponentName = (pageApi: string): string => clean(pageApi) + 'Page';
+
+/** The URL path of a page: /login, /sale, /smart_till_billing_mp. */
+export const pagePath = (pageApi: string): string => '/' + pageApi;
+
+/** True for the pages the design marks as popups (In-Screen Page). */
+export const isPopup = (page: GoPage): boolean => page.pageType === 'In-Screen Page';
+
+/** The page the app opens first: the first App Page of the design, else the first page. */
+export function entryPage(pages: readonly GoPage[]): string {
+  const app = pages.find(page => !isPopup(page));
+  return (app ?? pages[0])?.pageApi ?? 'home';
+}
+
+/**
+ * Step 8: the tiny router. A "current page" state with the URL kept in step
+ * (/s/APP/v3/login), so Back works; In-Screen Pages open as a layer on top, dimming what is
+ * behind them, with a close button. The menu of the app comes from its Settings.
+ */
+export function routerSource(pages: readonly GoPage[], menu: readonly GoMenuItem[] = []): string {
+  const unique = new Map<string, GoPage>();
+  for (const page of pages) if (!unique.has(page.pageApi)) unique.set(page.pageApi, page);
+  const list = [...unique.values()];
+  const routes = list.filter(page => !isPopup(page));
+  const popups = list.filter(isPopup);
+  const entry = entryPage(list);
+  const imports = list.map(page => `import ${pageComponentName(page.pageApi)} from '${''}./pages/${pageComponentName(page.pageApi)}';`).join('\n');
+  return `${imports}
+import { AppShell } from '${''}./lib/AppShell';
+
+/** Pages of the app, by page name. Each is a plain React component. */
+export const PAGES: Record<string, React.ComponentType> = {
+${routes.map(page => `  ${JSON.stringify(page.pageApi)}: ${pageComponentName(page.pageApi)}`).join(',\n')}
+};
+
+/** In-Screen Pages: they open on top of a page, never as a page of their own. */
+export const POPUPS: Record<string, React.ComponentType> = {
+${popups.map(page => `  ${JSON.stringify(page.pageApi)}: ${pageComponentName(page.pageApi)}`).join(',\n')}
+};
+
+/** The page the app opens first. */
+export const ENTRY = ${JSON.stringify(entry)};
+
+/** The canvas of each In-Screen Page: its size in the file. The popup box is drawn at it. */
+export const POPUP_SIZES: Record<string, { width: number; height: number; fill: string }> = {
+${popups.map(page => '  ' + JSON.stringify(page.pageApi) + ': { width: ' + page.canvasWidth
+    + ', height: ' + page.canvasHeight + ', fill: ' + JSON.stringify(page.canvasFillColor || '#FFFFFF') + ' }')
+    .join(',\n')}
+};
+
+/** The app menu, in the order the Settings give it: only pages of this app are in it. */
+export const MENU = [
+${menu.filter(item => list.some(page => page.pageApi === item.apiName))
+    .map((item) => {
+      const page = list.find(candidate => candidate.pageApi === item.apiName)!;
+      return `  { apiName: ${JSON.stringify(item.apiName)}, label: ${JSON.stringify(page.label)} }`;
+    }).join(',\n')}
+];
+
+export { AppShell };
+`;
+}
+
+/** src/lib/AppShell.tsx — the "current page" state, the popup layer, the lock and the toast. */
+export function appShellSource(): string {
+  return `import { useEffect, useState } from 'react';
+import { APP_LABEL, closePopup, unlockApp, useApp } from '${''}./app';
+import { startPage } from '${''}./settings';
+import { PAGES, POPUPS, ENTRY, POPUP_SIZES } from '${''}../router';
+
+/** The size of the window, so a popup keeps the ratio of its own canvas on any screen. */
+function useScreen(): { width: number; height: number } {
+  const [screen, setScreen] = useState(() => ({
+    width: typeof window === 'undefined' ? 1440 : window.innerWidth,
+    height: typeof window === 'undefined' ? 900 : window.innerHeight
+  }));
+  useEffect(() => {
+    const onResize = () => setScreen({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return screen;
+}
+
+/**
+ * The app window: one page at a time, a popup layer on top, the lock screen of the design and
+ * a toast for messages. A popup is drawn at the canvas size of its own page, scaled to fit the
+ * window, so its design is the size the builder gives it.
+ */
+export function AppShell() {
+  const app = useApp();
+  const screen = useScreen();
+  // A page the app does not have opens the home page of the app, never the login page.
+  const home = startPage(screen.width) || ENTRY;
+  const Page = PAGES[app.page] ?? PAGES[home];
+  const Popup = app.popup ? POPUPS[app.popup.name] : undefined;
+  const popupSize = app.popup ? POPUP_SIZES[app.popup.name] : undefined;
+  const popupScale = popupSize
+    ? Math.min((screen.width * 0.92) / popupSize.width, (screen.height * 0.92) / popupSize.height, 1)
+    : 1;
+  useEffect(() => {
+    document.title = APP_LABEL || app.page;
+  }, [app.page]);
+  return (
+    <div className="go-shell">
+      <div className="go-body">
+        {Page ? <Page /> : <p className="go-missing">Page {app.page} is not in this app.</p>}
+        {Popup && popupSize ? (
+          <div className="go-dim" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) closePopup(); }}>
+            <div className="go-popup" role="dialog" aria-modal="true" aria-label={app.popup?.name}
+              style={{
+                width: popupSize.width * popupScale, height: popupSize.height * popupScale,
+                background: popupSize.fill
+              }}>
+              <div className="go-canvas" style={{
+                width: popupSize.width, height: popupSize.height, background: popupSize.fill,
+                transform: 'scale(' + popupScale + ')'
+              }}>
+                <Popup />
+              </div>
+              <button type="button" className="go-popup-close" aria-label="Close" onClick={closePopup}>×</button>
+            </div>
+          </div>
+        ) : null}
+        {app.locked ? (
+          <div className="go-lock" role="dialog" aria-modal="true" aria-label="Lock screen">
+            <span className="go-lock-title">{APP_LABEL}</span>
+            <span className="go-lock-hint">This app locks after a time of no use. Sign in to continue.</span>
+            {/* TODO: Une checks the password on its server; this plain app has no sign-in of its own. */}
+            <button type="button" className="go-lock-button" onClick={unlockApp}>Sign in</button>
+          </div>
+        ) : null}
+        {app.toast ? <div className="go-toast" role="status">{app.toast}</div> : null}
+      </div>
+    </div>
+  );
+}
+`;
+}

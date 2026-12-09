@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 // Builds apps/web/src/component-libraries/smart/shared/savedPropertyManifest.mjs from the property
 // audit: for every Smart component, every property Save/Publish must write and how it gets its value
-// ('catalog' | 'constant' | 'derived' | 'unset'). Run again when the audit or the rules change.
+// as [class, control kind]: class 'catalog' (has a catalog default) or 'open'. Run again when the audit or the rules change.
 import {readFileSync,writeFileSync} from 'node:fs';
-import {SMART_CONSTANTS,SMART_DERIVED} from '../apps/web/src/component-libraries/smart/shared/SmartResolvedProperties.mjs';
 
 const fixtures='apps/web/test/fixtures/';
 const parse=text=>{
@@ -37,13 +36,22 @@ const SHARED={
   rowShadow:['smart_cart','smart_table'],searchMinChars:['smart_search'],
   selectedTextColor:['smart_tabs','smart_navigation'],displayMode:['smart_textbox']
 };
-const probe={wrapText:true,defaultValue:'today',borderColor:'#000000'};
-const position={x:0,y:0,width:100,height:50};
+// Control kind of each property: from the live catalog dump, else the audit detail, else (the 20) here.
+const SHARED_KINDS={badgeShadow:'shadow',badgeWrapText:'boolean',calendarShadowColor:'color',cardMinWidth:'number',
+  cardWidth:'number',currencyCode:'choice',customButton1Visible:'boolean',customButton2Visible:'boolean',
+  displayMode:'choice',emptySubtitle:'data',emptyText:'data',iconId:'data',imageRadius:'number',imageShadow:'shadow',
+  imageSourceMode:'choice',qtyDecreaseVisible:'boolean',qtyIncreaseVisible:'boolean',rowShadow:'shadow',
+  searchMinChars:'number',selectedTextColor:'color'};
+const catalog=JSON.parse(readFileSync(fixtures+'ribbon-catalog.json','utf8'));
+const catalogKind=new Map(catalog.map(r=>[r.component_api+'/'+(r.value_key||r.property_key),r.control_kind]));
+const detailKind=new Map(detail.map(r=>[r.component+'/'+r.value_key,r.kind]));
+const DATA=new Set(['expression','object','readonly','command','weekdays']);
+const DATA_KEYS=new Set(['contextApiName','tabs','iconId']);
 const plan={};
 const put=(kind,key,saved)=>{
-  const how=saved?'catalog':SMART_DERIVED[key]&&SMART_DERIVED[key]({p:probe,kind,position})!==undefined?'derived'
-    :Object.prototype.hasOwnProperty.call(SMART_CONSTANTS[kind]??{},key)?'constant':'unset';
-  (plan[kind]??={})[key]=how;
+  let control=catalogKind.get(kind+'/'+key)??detailKind.get(kind+'/'+key)??SHARED_KINDS[key]??'data';
+  if(DATA.has(control)||DATA_KEYS.has(key))control='data';
+  (plan[kind]??={})[key]=[saved?'catalog':'open',control];
 };
 for(const row of audit){
   if(!row.component.startsWith('smart_'))continue;

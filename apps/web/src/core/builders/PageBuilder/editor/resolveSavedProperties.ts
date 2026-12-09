@@ -1,5 +1,5 @@
 import {fillComponentDefaults} from './fillComponentDefaults';
-import {resolveSmartValues,smartPropertyPlan,typedProperties}
+import {resolveSmartValues,smartPropertyPlan}
   from '../../../../component-libraries/smart/shared/SmartResolvedProperties.mjs';
 import type {LightningPageMetadata} from '../../../metadata/Definitions/metadata';
 import type {SharedRibbonCatalog} from '../builderPropertyInventory';
@@ -13,25 +13,23 @@ type Position=Component['position'];
 const stable=(value:unknown):string=>JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)
   ?Object.fromEntries(Object.entries(item as Record<string,unknown>).sort(([a],[b])=>a<b?-1:a>b?1:0)):item);
 
-/** The final value of every property of one component, as plain values: typed values stay,
- * catalog defaults, the values the Smart code has always used, and values worked out from other
- * properties, the position and the layout are written. Values the resolver wrote itself are
- * listed in `derivedProperties`, so the next Save works them out again (a changed card width
- * changes the image width) while a value typed in the builder is never replaced.
- * The Page Builder draws from the same functions (SmartResolvedProperties.mjs). */
+/** The final value of every property of one component, as plain values: typed values stay;
+ * everything else gets the value the builder draws for it (catalog default, the Smart code's fallback,
+ * the CSS default, or a value worked out from other properties and the position of this layout).
+ * Every Save works all values out again. The builder draws from the same functions
+ * (SmartResolvedProperties.mjs): a value equal to the default of an unset property draws the same
+ * either way, so the look does not change. */
 export function resolveComponentProperties(type:string,properties:Record<string,unknown>|undefined,
   position:Position,layout:string|undefined,libraryComponents:Library,
   ribbonCatalog?:SharedRibbonCatalog|null):Record<string,unknown>{
   const current=properties??{};
   if(!type.startsWith('Custom:'))return current;
   const api=type.slice('Custom:'.length);
-  if(Object.keys(smartPropertyPlan(api)).length===0)
+  // Catalog defaults (card counts, gaps, sizes) come from the catalog: without it nothing is worked out.
+  if(!ribbonCatalog||Object.keys(smartPropertyPlan(api)).length===0)
     return fillComponentDefaults(type,current,libraryComponents,ribbonCatalog);
-  const base=fillComponentDefaults(type,typedProperties(current),libraryComponents,ribbonCatalog);
-  const {values,written}=resolveSmartValues(api,base,position,layout);
-  const next:Record<string,unknown>={...values};
-  delete next.derivedProperties;
-  if(Object.keys(written).length)next.derivedProperties=written;
+  const base=fillComponentDefaults(type,current,libraryComponents,ribbonCatalog);
+  const {values:next}=resolveSmartValues(api,base,position,layout);
   return stable(next)===stable(current)?current:next;
 }
 

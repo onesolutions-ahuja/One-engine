@@ -48,89 +48,181 @@ export const SMART_CONSTANTS={
   smart_search:{searchMinChars:3}
 };
 
-/** Values worked out from other properties, the position or the layout. `ctx` is
- * {p, kind, position, layout}; p already holds the typed values and the catalog defaults.
- * Returning undefined means "nothing to work out": the value stays unset. */
-const placementOf=({p,kind})=>isTyped(p.imagePlacement)?p.imagePlacement:kind==='smart_id_card'?'left':'top';
-const headerAlignmentOf=({p})=>isTyped(p.headerAlignment)?p.headerAlignment:isTyped(p.labelAlignment)?p.labelAlignment:'left';
-const buttonFillOf=({p})=>isTyped(p.cardButtonFill)?p.cardButtonFill:isTyped(p.accentColor)?p.accentColor:SMART_BLUE;
-export const SMART_DERIVED={
-  width:({position})=>Number.isFinite(position?.width)?Math.round(position.width):undefined,
-  height:({position})=>Number.isFinite(position?.height)?Math.round(position.height):undefined,
-  imagePlacement:ctx=>CARD_KINDS.includes(ctx.kind)?placementOf(ctx):undefined,
-  // Image width: typed value as it is. Image on top/bottom spans the card, so it is the card width.
-  // Left/right with nothing typed has no fixed number in the builder (it splits the card): left unset.
-  imageWidth:ctx=>{
-    if(!CARD_KINDS.includes(ctx.kind))return undefined;
-    if(isTyped(ctx.p.imageWidth))return number(ctx.p.imageWidth,0,0,1200);
-    if(['left','right'].includes(placementOf(ctx)))return undefined;
-    if(ctx.kind==='smart_image')return Number.isFinite(ctx.position?.width)?Math.round(ctx.position.width):undefined;
-    return gridCardWidth(ctx.p,ctx.kind);
-  },
-  headerAlignment:ctx=>GRID_KINDS.includes(ctx.kind)?headerAlignmentOf(ctx):undefined,
-  supportingAlignment:ctx=>GRID_KINDS.includes(ctx.kind)?(isTyped(ctx.p.supportingAlignment)?ctx.p.supportingAlignment:headerAlignmentOf(ctx)):undefined,
-  labelAlignment:ctx=>ctx.kind==='smart_image'?(isTyped(ctx.p.labelAlignment)?ctx.p.labelAlignment:isTyped(ctx.p.headerAlignment)?ctx.p.headerAlignment:'left'):undefined,
-  headerWrapText:ctx=>CARD_KINDS.includes(ctx.kind)?(typeof ctx.p.headerWrapText==='boolean'?ctx.p.headerWrapText:typeof ctx.p.wrapText==='boolean'?ctx.p.wrapText:undefined):undefined,
-  cardButtonFill:ctx=>CARD_KINDS.includes(ctx.kind)?buttonFillOf(ctx):undefined,
-  cardButtonBorderColor:ctx=>CARD_KINDS.includes(ctx.kind)?(isTyped(ctx.p.cardButtonBorderColor)?ctx.p.cardButtonBorderColor:buttonFillOf(ctx)):undefined,
-  cardButtonShape:ctx=>CARD_KINDS.includes(ctx.kind)?(isTyped(ctx.p.cardButtonShape)?ctx.p.cardButtonShape:'shape:round-rectangle'):undefined,
-  cardButtonRadius:ctx=>CARD_KINDS.includes(ctx.kind)?(isTyped(ctx.p.cardButtonRadius)?number(ctx.p.cardButtonRadius,8,0,200)
-    :ctx.p.cardButtonShape==='shape:rectangle'?0:8):undefined,
-  imageBackgroundColor:ctx=>ctx.kind==='smart_image'?(isTyped(ctx.p.imageBackgroundColor)?ctx.p.imageBackgroundColor
-    :isTyped(ctx.p.backgroundColor)?ctx.p.backgroundColor:'transparent'):undefined,
-  imageBorderColor:ctx=>ctx.kind==='smart_image'?(isTyped(ctx.p.imageBorderColor)?ctx.p.imageBorderColor:isTyped(ctx.p.borderColor)?ctx.p.borderColor:undefined):undefined,
-  selectedDate:ctx=>ctx.kind==='smart_calendar'?(isTyped(ctx.p.selectedDate)?ctx.p.selectedDate:isTyped(ctx.p.defaultValue)?ctx.p.defaultValue:undefined):undefined
+const TEXT_COLOR='#1d1d1f';
+const isGrid=kind=>GRID_KINDS.includes(kind);
+const pos=ctx=>{
+  const width=Number(ctx.position?.width),height=Number(ctx.position?.height);
+  return {width:Number.isFinite(width)?Math.round(width):0,height:Number.isFinite(height)?Math.round(height):0};
 };
+const cardWidthOf=ctx=>isGrid(ctx.kind)?gridCardWidth(ctx.p,ctx.kind):pos(ctx).width;
+const cardHeightOf=ctx=>isGrid(ctx.kind)?gridCardHeight(ctx.p,ctx.kind):pos(ctx).height;
+const first=(...values)=>values.find(isTyped);
+const defaultPlacement=ctx=>ctx.kind==='smart_id_card'||ctx.kind==='smart_cart'?'left':'top';
+const placementOf=ctx=>isTyped(ctx.p.imagePlacement)?ctx.p.imagePlacement:defaultPlacement(ctx);
+const headerAlignmentOf=ctx=>first(ctx.p.labelAlignment)??'left';
+const buttonFillOf=ctx=>first(ctx.p.accentColor)??SMART_BLUE;
 
-/** What the manifest says about every property of a component: key -> how it gets its value
- * ('catalog' | 'constant' | 'derived' | 'unset'). */
+/** Keys whose final value follows the layout position (they are worked out again on every Save
+ * while the saved value is still what the old position gave). */
+export const POSITION_KEYS=new Set(['width','height','imageWidth']);
+
+/** Rules for values that follow other properties, the position or the layout. */
+const RULES={
+  width:ctx=>pos(ctx).width,
+  height:ctx=>pos(ctx).height,
+  // Image on top/bottom spans the card: its width is the card width. Left/right: the builder splits the
+  // card 50/50 (ID card 34%) when no width is typed, so the default is that share in px.
+  imageWidth:ctx=>{
+    if(ctx.kind==='smart_cart')return 22;
+    const side=['left','right'].includes(placementOf(ctx));
+    const width=ctx.kind==='smart_image'?pos(ctx).width:cardWidthOf(ctx);
+    return side?Math.round(width*(ctx.kind==='smart_id_card'?0.34:0.5)):width;
+  },
+  imagePlacement:defaultPlacement,
+  headerAlignment:headerAlignmentOf,
+  supportingAlignment:ctx=>first(ctx.p.headerAlignment,ctx.p.labelAlignment)??'left',
+  labelAlignment:ctx=>first(ctx.p.headerAlignment)??
+    (['smart_tabs','smart_navigation','smart_button','smart_toggle'].includes(ctx.kind)?'center':'left'),
+  headerWrapText:ctx=>typeof ctx.p.wrapText==='boolean'?ctx.p.wrapText:false,
+  headerTextColor:ctx=>first(ctx.kind==='smart_image'?ctx.p.labelColor:ctx.p.defaultValueColor,
+    ctx.kind==='smart_image'?ctx.p.defaultValueColor:ctx.p.labelColor)??TEXT_COLOR,
+  labelColor:ctx=>first(ctx.p.defaultValueColor)??TEXT_COLOR,
+  textSource:ctx=>first(ctx.p.title,ctx.p.label)??'',
+  selectedDate:ctx=>first(ctx.p.defaultValue)??'',
+  cardButtonFill:buttonFillOf,
+  cardButtonBorderColor:ctx=>first(ctx.p.cardButtonFill,ctx.p.accentColor)??SMART_BLUE,
+  cardButtonShape:()=>'shape:round-rectangle',
+  cardButtonRadius:ctx=>ctx.p.cardButtonShape==='shape:rectangle'?0:8,
+  cardButtonTextColor:()=>'#ffffff',
+  imageBackgroundColor:ctx=>ctx.kind==='smart_image'?first(ctx.p.backgroundColor)??'transparent':'transparent',
+  imageBorderColor:ctx=>ctx.kind==='smart_image'?first(ctx.p.borderColor)??'transparent':'transparent',
+  // The size the grid gives a card when Card width/height is not typed (never read from the key itself).
+  cardBodyWidth:ctx=>isGrid(ctx.kind)?gridCardWidth({...ctx.p,cardBodyWidth:undefined},ctx.kind):pos(ctx).width,
+  cardBodyHeight:ctx=>isGrid(ctx.kind)?gridCardHeight({...ctx.p,cardBodyHeight:undefined},ctx.kind):pos(ctx).height,
+  focusedCardWidth:cardWidthOf,
+  focusedCardHeight:cardHeightOf,
+  focusedTextSize:ctx=>number(ctx.p.textSize,16,8),
+  focusedTextColor:ctx=>first(ctx.p.headerTextColor,ctx.p.labelColor)??TEXT_COLOR,
+  backgroundColor:ctx=>isGrid(ctx.kind)?'#ffffff':'transparent',
+  borderColor:ctx=>isGrid(ctx.kind)?'#e2e8f0':'transparent',
+  badgeRadius:()=>999,
+  badgeTextColor:()=>'#ffffff',
+  badgeTextAlignment:()=>'center',
+  cardPadding:()=>10,
+  imageIconSize:()=>48,
+  imageIconColor:()=>'#FFFFFF',
+  cardMinWidth:()=>180,
+  cardWidth:()=>180,
+  displayMode:()=>'edit',
+  imageSourceMode:()=>'url',
+  selectedTextColor:()=>'#ffffff',
+  headerTextSize:()=>16,
+  supportingTextSize:()=>14,
+  footerTextSize:()=>16,
+  rowTextSize:()=>13,
+  rowSupportingTextSize:()=>12,
+  idCardLabelSize:()=>14,
+  iconFillColor:()=>'#000000'
+};
+/** What a component draws for a property that is not set, where it differs from the general rules below
+ * (read from the component's renderer). */
+const KIND_DEFAULTS={
+  smart_cart:{headerBodyColor:'#255d9d',headerTextColor:'#ffffff',headerTextSize:18,supportingTextColor:'#586a81',
+    supportingTextSize:13,backgroundColor:'#ffffff',supportingBackgroundColor:'transparent',headerRadius:12},
+  smart_numpad:{headerBodyColor:'#ffffff',headerBorderColor:'#cbd5e1',headerTextColor:'#0f172a',headerTextSize:26},
+  smart_textbox:{labelColor:'#334155',supportingTextSize:14}
+};
+const BOX_PARTS=/^(header|supporting|footer|summary2?|row|rowSupporting|table|plot|grid)(Box)?(Width|Height)$/;
+
+/** The value the builder draws when `key` is not set, as a plain value. */
+export function smartDefault(kind,key,ctx){
+  const constants=SMART_CONSTANTS[kind];
+  if(constants&&Object.prototype.hasOwnProperty.call(constants,key))return constants[key];
+  const own=KIND_DEFAULTS[kind];
+  if(own&&Object.prototype.hasOwnProperty.call(own,key))return own[key];
+  const rule=RULES[key];
+  if(rule)return rule(ctx);
+  const control=(manifest[kind]??{})[key]?.[1];
+  const name=key.replace(/\d+/g,'#');
+  if(control==='data')return '';
+  if(control==='shadow'||/Shadow$/.test(name))return 'none';
+  if(control==='boolean'||/(Bold|WrapText|Visible)$/.test(name))return /Visible$/.test(name);
+  if(control==='align'||/Alignment$/.test(name))return /^customButton|^qty|^cartColumn|^field/.test(name)?'center':'left';
+  if(control==='color'||/Color$/.test(name)||/(Fill|Background)$/.test(name)){
+    if(/Border/.test(name))return 'transparent';
+    if(/(Fill|Background|BodyColor|CellFill|HeaderFill|selected)/i.test(name)&&!/Text/.test(name))
+      return /^customButton\d?Fill$|^qty\w+Fill$/.test(name)?SMART_BLUE:'transparent';
+    if(/^(customButton|qty)/.test(name))return '#ffffff';
+    return TEXT_COLOR;
+  }
+  if(control==='choice')return 'none';
+  if(control==='position'||control==='number'){
+    if(/Radius$/.test(name))return /^(customButton|qty)/.test(name)?8:0;
+    if(/TextSize$|Size$/.test(name))return 16;
+    if(BOX_PARTS.test(name)||/^(table|row|summary)(Width|Height)$/.test(name)){
+      return /Width$/.test(name)?(isGrid(kind)?cardWidthOf(ctx):pos(ctx).width):0;
+    }
+    return 0;
+  }
+  return '';
+}
+
+/** What the plan says about a key: ['catalog'|'open', control kind]. */
 export const smartPropertyPlan=kind=>manifest[kind]??{};
 
-/** Drop what is not typed, so the runtime draws exactly what it drew before values were saved:
- * every value the resolver wrote itself is listed in derivedProperties (key -> value) and is
- * ignored while it still has that value. A value changed in the builder no longer matches, so it counts. */
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+/** A saved card size that is only what the grid gave for some number of columns/rows is a default,
+ * not a typed size: it follows Cards per row/column again (as it did before values were saved). */
+function followsGrid(kind,key,value,ctx){
+  if(!isGrid(kind)||!['cardBodyWidth','cardBodyHeight','focusedCardWidth','focusedCardHeight'].includes(key))return false;
+  const width=/Width$/.test(key);
+  for(let n=1;n<=12;n++){
+    const p={...ctx.p,cardBodyWidth:undefined,cardBodyHeight:undefined,cardsPerRow:n,cardsPerColumn:n};
+    if(same(value,width?gridCardWidth(p,kind):gridCardHeight(p,kind)))return true;
+  }
+  return false;
+}
+const isDefault=(kind,key,value,ctx)=>same(value,smartDefault(kind,key,ctx))||followsGrid(kind,key,value,ctx);
+const contextOf=(p,kind,position)=>({p,kind,position:position??{width:p.width,height:p.height}});
+
+/** What the builder draws: a value equal to the default of an open property is "not set" (it draws the
+ * same either way), so it is dropped before drawing. Everything typed is drawn as typed. */
 export function smartRenderProperties(p){
-  const derived=p?.derivedProperties;
-  if(!derived||typeof derived!=='object')return p;
-  const next={...p};
-  delete next.derivedProperties;
-  for(const key of Object.keys(derived)){
-    if(Object.prototype.hasOwnProperty.call(next,key)&&JSON.stringify(next[key])===JSON.stringify(derived[key]))delete next[key];
+  const kind=p?.kind;
+  const plan=manifest[kind];
+  if(!plan)return p;
+  const ctx=contextOf(p,kind);
+  let next=p;
+  for(const [key,[cls]] of Object.entries(plan)){
+    if(!Object.prototype.hasOwnProperty.call(p,key)||(cls!=='open'&&key!=='imageWidth')||key==='width'||key==='height')continue;
+    if(isDefault(kind,key,p[key],ctx)){
+      if(next===p)next={...p};
+      delete next[key];
+    }
   }
   return next;
 }
 
-/** The typed values of a saved component: the saved value stays unless the resolver worked it out. */
-export function typedProperties(properties){
-  const derived=properties?.derivedProperties;
-  const next={};
-  for(const [key,value] of Object.entries(properties??{})){
-    if(key==='derivedProperties')continue;
-    if(derived&&Object.prototype.hasOwnProperty.call(derived,key)&&JSON.stringify(derived[key])===JSON.stringify(value))continue;
-    next[key]=value;
-  }
-  return next;
-}
-
-/** All final values of one component. `base` = typed values + catalog defaults.
- * values has every property of the manifest as a plain value. `written` lists what the resolver
- * wrote because nothing was typed and no constant exists (worked out or blank): saved as derivedProperties. */
+/** All final values of one component: `base` = typed values plus catalog defaults. Every save works
+ * the values out again: typed values stay; a value that is only the old default follows the position. */
 export function resolveSmartValues(kind,base,position,layout){
   const plan=smartPropertyPlan(kind);
   const values={...base};
-  const written={};
   const ctx={p:base,kind,position,layout};
-  const constants=SMART_CONSTANTS[kind]??{};
+  const stored=contextOf(base,kind);
+  void layout;
   for(const key of Object.keys(plan)){
-    const rule=SMART_DERIVED[key];
-    // The 100% or auto the catalog gives width/height is not a typed size: the layout's position is.
-    const blank=!isTyped(base[key])||((key==='width'||key==='height')&&['100%','auto'].includes(base[key]));
-    const worked=rule&&blank?rule(ctx):undefined;
-    if(worked!==undefined){values[key]=worked;written[key]=worked;continue;}
-    if(base[key]!==undefined&&base[key]!==null)continue;
-    if(Object.prototype.hasOwnProperty.call(constants,key)){values[key]=constants[key];continue;}
-    values[key]='';
-    written[key]=values[key];
+    const current=base[key];
+    if(key==='width'||key==='height'){
+      if(position||!isTyped(current))values[key]=smartDefault(kind,key,ctx);
+      continue;
+    }
+    if(isTyped(current)){
+      const old=POSITION_KEYS.has(key)&&smartDefault(kind,key,stored);
+      const staleVertical=key==='imageWidth'&&!['left','right'].includes(placementOf(ctx));
+      if(!(staleVertical||(old!==false&&same(current,old))||followsGrid(kind,key,current,stored)))continue;
+    }
+    values[key]=smartDefault(kind,key,ctx);
   }
-  return {values,written};
+  return {values};
 }

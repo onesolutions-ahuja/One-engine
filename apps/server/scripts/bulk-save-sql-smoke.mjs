@@ -16,8 +16,11 @@ import {withAuditContext,auditContext} from '../src/system-support/audit-context
 const url=process.env.METADRIVE_SQL_TEST_DATABASE_URL;
 if(!url||new URL(url).pathname!=='/metadrive_native_copy_test')throw Error('Disposable SQL database required');
 const setup=new Pool({connectionString:url});
-await setup.query('CREATE SCHEMA bulk_probe');await setup.end();
-const isolated=new URL(url);isolated.searchParams.set('options','-c search_path=bulk_probe,native_api_test,public');
+await setup.query('CREATE SCHEMA bulk_probe');
+// pgcrypto lives in whichever schema an earlier probe created it in: keep it reachable.
+const crypto=(await setup.query("SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='pgcrypto'")).rows[0]?.nspname;
+await setup.end();
+const isolated=new URL(url);isolated.searchParams.set('options','-c search_path=bulk_probe,native_api_test,public'+(crypto?','+crypto:''));
 const db=new SqlPersistence(isolated.toString());
 try{
  await db.query(readFileSync(new URL('../src/system-files/schema.sql',import.meta.url),'utf8'));

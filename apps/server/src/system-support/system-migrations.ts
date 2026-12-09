@@ -2,6 +2,7 @@ import {applySpaceMap} from './smart-spacemap.js';
 import {applySmartTicketBoard} from './smart-ticket-board.js';
 import {applySmartMultiPage} from './smart-multipage.js';
 import {applySmartNumpadRound} from './smart-numpad-round.js';
+import {applySmartSavedPropertyDefaults} from './smart-saved-property-defaults.js';
 import {NATIVE_OBJECT_DDL,applyNativeObjectStorage} from './native-object-storage.js';
 import {RECORD_ACCESS_FAST_DDL} from './record-access-fast.js';
 import {createHash} from 'node:crypto';
@@ -972,6 +973,8 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   await applySmartPairedScreens(client);
   // Last writer: reconcile the visible Design 2 cells with the real rendered parts.
   await applySmartBuilderPropertyParity(client);
+  // After the parity pass: the 20 properties missing from the catalog and the defaults the code always used.
+  await applySmartSavedPropertyDefaults(client);
   // Retire the duplicate Key Gap control. Existing page JSON keeps numpadGap
   // until authored again; all three renderers and the ribbon read that legacy
   // value only when the new shared gap property has not been set.

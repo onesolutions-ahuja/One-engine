@@ -1,4 +1,4 @@
-import { fillPageComponentDefaults } from '../fillComponentDefaults';
+import { resolvePageComponentProperties } from '../resolveSavedProperties';
 import { fillAppPageDefaults } from './fillAppPageDefaults';
 import { startPublishQuiet, endPublishQuiet, publishErrorText } from './publishQuiet';
 import { restoreAppVersion as restoreAppVersionRequest, type AppVersion } from './appVersions';
@@ -77,7 +77,7 @@ export function usePageManagement(
       if (tabIds.renumbered.length) onNotify(stored.label + ': ' + renumberedTabsMessage(tabIds.renumbered));
       const renumbered = tabIds.renumbered.length ? tabIds.components : stored.components;
       // Save the effective value of every property, defaults included, as Save does for the open page.
-      const draft = { ...stored, components: fillPageComponentDefaults(renumbered, libraryComponents, ribbonCatalog) };
+      const draft = { ...stored, components: resolvePageComponentProperties(renumbered, stored.layoutVariant ?? 'Desktop', libraryComponents, ribbonCatalog) };
       const variant = draft.layoutVariant ?? 'Desktop';
       const duplicateId = duplicatePageComponentId(draft.components);
       if (duplicateId) { failed.push(draft.label + ': ' + duplicateId); return; }
@@ -129,7 +129,7 @@ export function usePageManagement(
       return;
     }
     // Save the effective value of every property, defaults included, so the stored page is complete.
-    candidate={...candidate,components:fillPageComponentDefaults(candidate.components,libraryComponents,ribbonCatalog)};
+    candidate={...candidate,components:resolvePageComponentProperties(candidate.components,candidate.layoutVariant??'Desktop',libraryComponents,ribbonCatalog)};
     const nextPage = status ? { ...candidate, status } : candidate;
     // List activation uses this row's persisted membership, never a different open page.
     const preferredAppId = listActivation
@@ -265,10 +265,31 @@ export function usePageManagement(
     return {...recorded,errors};
   };
   /** True when the open layout has a component that is missing a default value. */
-  const openPageNeedsDefaults=()=>fillPageComponentDefaults(page.components,libraryComponents,ribbonCatalog)
+  const openPageNeedsDefaults=()=>resolvePageComponentProperties(page.components,page.layoutVariant??'Desktop',libraryComponents,ribbonCatalog)
     .some((item,index)=>item!==page.components[index]);
   const linkWarning=(errors:readonly AppLinkError[])=>errors.length
     ?errors.length+' broken link'+(errors.length===1?'':'s')+' (red on the canvas) — fix before publishing: '+describeLinkErrors(errors):'';
+  /** Every page and every layout of the app (open or not, edited or not; for a single page, all its
+   *  layouts) is stored with the final value of every property, before the version is recorded or
+   *  made live. The open layout and edits kept in this browser are saved their own way. */
+  const resolveStoredPages=async(saved:LightningPageMetadata,deleting:ReadonlySet<string>)=>{
+    const names=appModeId
+      ?appPageNames(appModeId,apps,pagesExcept(pages,deleting),[saved.apiName]).filter(name=>!deleting.has(name))
+      :[saved.apiName];
+    const open={apiName:saved.apiName,variant:saved.layoutVariant??'Desktop'};
+    const skip=new Set([open.apiName+'/'+open.variant,...(appModeId?otherAppDrafts(appModeId,open)
+      .map(({page:draft})=>draft.apiName+'/'+(draft.layoutVariant??'Desktop')):[])]);
+    const summaries=new Map((await fetchLayoutSummaries(names)).map(row=>[row.apiName,row]));
+    const filled=await fillAppPageDefaults(request,names,summaries,libraryComponents,ribbonCatalog,skip);
+    // The open layout is built on its page's Desktop: if Desktop was just saved, show the open
+    // layout as the server has it now, so the next Save is not refused ("Desktop parent changed").
+    if(open.variant!=='Desktop'&&filled.saved.includes(open.apiName+' (Desktop)')){
+      const reloaded=await request<{page:LightningPageMetadata}>(
+        `/metadata/pages/${encodeURIComponent(open.apiName)}/layouts/${open.variant}/editor`).catch(()=>null);
+      if(reloaded?.page&&reloaded.page.apiName===page.apiName)props.onChange(reloaded.page);
+    }
+    return filled;
+  };
   /** Save button. Editing the whole app saves every changed page of the app together. */
   const saveCurrent=async()=>{
     const deleting=new Set(pendingAppPageDeletes(appModeId));
@@ -277,8 +298,15 @@ export function usePageManagement(
     const fromCode=codeSave?await codeSave():undefined;
     if(codeSave&&!fromCode)return false;
     const saved=fromCode&&typeof fromCode==='object'?fromCode as LightningPageMetadata:await savePage();
+    if(saved&&!appModeId){
+      // A single page: its other layouts are written with their final values too.
+      const filled=await resolveStoredPages(saved,deleting).catch(error=>({saved:[],failed:[error instanceof Error?error.message:'error']}));
+      if(filled.failed.length)onNotify('Saved, but final values were not written for: '+filled.failed.join('; '));
+    }
     if(saved&&appModeId){
       await saveOtherAppPages(false);
+      const filled=await resolveStoredPages(saved,deleting).catch(error=>({saved:[],failed:[error instanceof Error?error.message:'error']}));
+      if(filled.failed.length)onNotify('Saved, but final values were not written for: '+filled.failed.join('; '));
       try{
         const {version,errors}=await recordVersion(appModeId,saved,deleting);
         onNotify('Saved app version '+version+(errors.length?'. '+linkWarning(errors):''));
@@ -316,22 +344,8 @@ export function usePageManagement(
       if(!saved)return '';
       await saveOtherAppPages(false);
       setSaving(true);
-      // Every page and every layout of the app (open or not, edited or not) is stored with all its
-      // property values, defaults included, before the version is recorded and made live.
-      const names=appPageNames(appModeId,apps,pagesExcept(pages,deleting),[saved.apiName])
-        .filter(name=>!deleting.has(name));
       const open={apiName:saved.apiName,variant:saved.layoutVariant??'Desktop'};
-      const skip=new Set([open.apiName+'/'+open.variant,...otherAppDrafts(appModeId,open)
-        .map(({page:draft})=>draft.apiName+'/'+(draft.layoutVariant??'Desktop'))]);
-      const summaries=new Map((await fetchLayoutSummaries(names)).map(row=>[row.apiName,row]));
-      const filled=await fillAppPageDefaults(request,names,summaries,libraryComponents,ribbonCatalog,skip);
-      // The open layout is built on its page's Desktop: if Desktop was just saved, show the open
-      // layout as the server has it now, so the next Save is not refused ("Desktop parent changed").
-      if(open.variant!=='Desktop'&&filled.saved.includes(open.apiName+' (Desktop)')){
-        const reloaded=await request<{page:LightningPageMetadata}>(
-          `/metadata/pages/${encodeURIComponent(open.apiName)}/layouts/${open.variant}/editor`).catch(()=>null);
-        if(reloaded?.page&&reloaded.page.apiName===page.apiName)props.onChange(reloaded.page);
-      }
+      const filled=await resolveStoredPages(saved,deleting);
       if(filled.failed.length)return 'Not published. These pages could not be saved: '+filled.failed.join('; ');
       const {version,errors}=await recordVersion(appModeId,saved,deleting);
       if(errors.length)return 'Not published. '+linkWarning(errors);
@@ -352,6 +366,9 @@ export function usePageManagement(
     const saved=undoStack.length||!page.draftRevision||openPageNeedsDefaults()?await savePage():page;
     if(!saved)return '';
     setSaving(true);
+    // Every layout of this page is stored with all its final values before it goes live.
+    const filled=await resolveStoredPages(saved,new Set());
+    if(filled.failed.length)return 'Not published. These layouts could not be saved: '+filled.failed.join('; ');
     // onPublish shows its own message (published, or why not).
     const published=await onPublish(saved.apiName,saved.layoutVariant??'Desktop',saved.draftRevision||undefined);
     if(published){setSavedFeedback(true);setShowLayoutHistory(false);}

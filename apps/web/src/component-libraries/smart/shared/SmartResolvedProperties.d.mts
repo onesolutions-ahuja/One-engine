@@ -11,4 +11,6 @@ export function smartDefault(kind:string,key:string,ctx:{p:Record<string,unknown
 /** key -> [class ('catalog' has a catalog default, 'open' had none), control kind ('data' = formula or binding)]. */
 export function smartPropertyPlan(kind:string):Record<string,['catalog'|'open',string]>;
 export function smartRenderProperties<T extends Record<string,unknown>>(p:T):T;
-export function resolveSmartValues(kind:string,base:Record<string,unknown>,position:Position|undefined,layout:string|undefined):{values:Record<string,unknown>};
+export function resolveSmartValues(kind:string,base:Record<string,unknown>,position:Position|undefined,layout:string|undefined,previous?:Record<string,unknown>):{values:Record<string,unknown>};
+export function readableText(fill:unknown,preferred?:unknown):string|undefined;
+export function selectedTabText(fill:unknown,explicit?:unknown):string;

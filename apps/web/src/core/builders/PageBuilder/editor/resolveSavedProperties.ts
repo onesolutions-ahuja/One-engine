@@ -21,7 +21,7 @@ const stable=(value:unknown):string=>JSON.stringify(value,(_key,item)=>item&&typ
  * either way, so the look does not change. */
 export function resolveComponentProperties(type:string,properties:Record<string,unknown>|undefined,
   position:Position,layout:string|undefined,libraryComponents:Library,
-  ribbonCatalog?:SharedRibbonCatalog|null):Record<string,unknown>{
+  ribbonCatalog?:SharedRibbonCatalog|null,previous?:Record<string,unknown>):Record<string,unknown>{
   const current=properties??{};
   if(!type.startsWith('Custom:'))return current;
   const api=type.slice('Custom:'.length);
@@ -29,7 +29,7 @@ export function resolveComponentProperties(type:string,properties:Record<string,
   if(!ribbonCatalog||Object.keys(smartPropertyPlan(api)).length===0)
     return fillComponentDefaults(type,current,libraryComponents,ribbonCatalog);
   const base=fillComponentDefaults(type,current,libraryComponents,ribbonCatalog);
-  const {values:next}=resolveSmartValues(api,base,position,layout);
+  const {values:next}=resolveSmartValues(api,base,position,layout,previous);
   return stable(next)===stable(current)?current:next;
 }
 

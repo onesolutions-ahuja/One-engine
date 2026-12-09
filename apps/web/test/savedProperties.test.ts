@@ -169,3 +169,56 @@ test('page helper returns the same components when nothing changes',()=>{
   const again=resolvePageComponentProperties(once,'Desktop',library,catalog);
   assert.ok(again.every((item,index)=>item===once[index]));
 });
+
+test('values that follow another setting are worked out again on every save; typed values stay fixed',()=>{
+  const kind='Custom:smart_card_grid';
+  const first=resolveComponentProperties(kind,{labelAlignment:'left'},position,'Desktop',library,catalog);
+  assert.equal(first.headerAlignment,'left');
+  // The user changes Label Alignment: the saved header alignment (it only followed) moves with it.
+  const second=resolveComponentProperties(kind,{...first,labelAlignment:'right'},position,'Desktop',library,catalog,first);
+  assert.equal(second.headerAlignment,'right');
+  // A header alignment that was typed stays.
+  const typed=resolveComponentProperties(kind,{...first,headerAlignment:'center'},position,'Desktop',library,catalog,first);
+  const typedThen=resolveComponentProperties(kind,{...typed,labelAlignment:'right'},position,'Desktop',library,catalog,typed);
+  assert.equal(typedThen.headerAlignment,'center');
+  // A card width that only followed Cards per row moves with it; a typed one does not.
+  const columns=resolveComponentProperties(kind,{cardsPerRow:2},position,'Desktop',library,catalog);
+  const more=resolveComponentProperties(kind,{...columns,cardsPerRow:4},position,'Desktop',library,catalog,columns);
+  assert.notEqual(more.cardBodyWidth,columns.cardBodyWidth);
+  const fixed=resolveComponentProperties(kind,{...columns,cardBodyWidth:222},position,'Desktop',library,catalog,columns);
+  assert.equal(resolveComponentProperties(kind,{...fixed,cardsPerRow:4},position,'Desktop',library,catalog,fixed).cardBodyWidth,222);
+});
+
+test('defaults are what the CSS and the components draw, not general guesses',()=>{
+  const value=(component:string,key:string,props:Record<string,unknown>={})=>
+    resolveComponentProperties('Custom:'+component,props,position,'Desktop',library,catalog)[key];
+  // smart_cart/SmartComponent.css and SmartCart.jsx
+  assert.equal(value('smart_cart','headerBodyColor'),'#255d9d');
+  assert.equal(value('smart_cart','cartColumn1HeaderTextColor'),'#6b7a8e');
+  assert.equal(value('smart_cart','footerBorderColor'),'#dce4ee');
+  assert.equal(value('smart_cart','qtyIncreaseBorderColor'),'#bdccdc');
+  // smart_table: iOS defaults in SmartTable.jsx / smart-ios.css
+  assert.equal(value('smart_table','headerBodyColor'),'#f9f9fb');
+  assert.equal(value('smart_table','headerTextColor'),'#6e6e73');
+  assert.equal(value('smart_table','customButton1Fill'),'rgba(118, 118, 128, 0.12)');
+  // card parts: smart.css (.smart-card-description colour, .smart-card-footer space-between, 0.85em / 1.2em text)
+  assert.equal(value('smart_card_grid','supportingTextColor'),'#667085');
+  assert.equal(value('smart_card_grid','footerAlignment'),'space-between');
+  assert.equal(value('smart_card_grid','supportingTextSize'),13.6);
+  assert.equal(value('smart_card_grid','footerTextSize'),19.2);
+  // smart-ios.css and the component code
+  assert.equal(value('smart_search','backgroundColor'),'#e9e9ee');
+  assert.equal(value('smart_tabs','backgroundColor'),'rgba(118, 118, 128, 0.12)');
+  assert.equal(value('smart_ticket_board','badgeBodyColor'),'#1c1c1e');
+  assert.equal(value('smart_numpad','headerAlignment'),'right');
+  // No design property of any component keeps one of the old general guesses where the code says otherwise.
+  assert.equal(value('smart_textbox','headerBodyColor'),'#ffffff');
+  assert.equal(value('smart_toggle','backgroundColor'),'#34c759');
+});
+
+test('a button with an icon and no label alignment stays blank: no stored value draws that look',()=>{
+  const out=resolveComponentProperties('Custom:smart_button',{shapeId:'arrow-right'},position,'Desktop',library,catalog);
+  assert.equal(out.labelAlignment,'');
+  const plainButton=resolveComponentProperties('Custom:smart_button',{},position,'Desktop',library,catalog);
+  assert.equal(plainButton.labelAlignment,'left');
+});

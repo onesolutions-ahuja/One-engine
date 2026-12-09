@@ -2269,8 +2269,11 @@ export function createSystemServer(db:SqlPersistence) {
   registerAppVersionRoutes(app,db,rbac,pages);
   // App Studio code download: the app's code rows (+ the Print Templates it uses), and a .zip
   // of the plain React app the converter builds from them. Same permission as publishing.
-  registerAppCodeExport(app,db,rbac);
-  registerPublishGoRoute(app,db,rbac);
+  // The input file: each page of the app's published version, as saved (not read back from code).
+  const publishedPage=(tenantId:string,pageApi:string,variant:string,version:number)=>
+    pages.version(tenantId,pageApi,pageLayoutVariant(variant),version);
+  registerAppCodeExport(app,db,rbac,publishedPage);
+  registerPublishGoRoute(app,db,rbac,publishedPage);
   // Page runtime errors: browser reports in, Setup list out.
   registerPageErrorRoutes(app,db,rbac);
   // The layout a page opens in (Page settings > Default layout). Stored as the page's creation layout.

@@ -2,7 +2,7 @@ import type {Express,NextFunction,Request,Response} from 'express';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {AppRuntime} from '../system-files/app-runtime.js';
-import {appInputExport} from './app-code-export.js';
+import {appInputExport,type PublishedPageLoader} from './app-code-export.js';
 import {runGo} from '../go/index.js';
 import {readGoInput} from '../go/steps/1-read-file.js';
 import {loadSnapshot,resolveData} from '../go/steps/3-resolve-data.js';
@@ -13,8 +13,8 @@ import {saveGoApp} from '../go/steps/9-save-go-app.js';
  *
  *   POST /api/metadata/apps/:apiName/publish-go
  *
- * The builder runs the normal Publish first; this then converts the app's latest published
- * version with the Go converter and saves it as its own app "<APP_API>_GO", which keeps its
+ * The builder runs the normal Publish first; this then converts the app's published
+ * version (its page designs as saved) with the Go converter and saves it as its own app "<APP_API>_GO", which keeps its
  * own versions (newest 10). The original app is not changed.
  */
 type Actor={tenant_id:string;user_id:string};
@@ -33,7 +33,7 @@ const appName=(req:Request):string=>{
  return name;
 };
 
-export function registerPublishGoRoute(app:Express,db:SqlPersistence,rbac:RbacEngine){
+export function registerPublishGoRoute(app:Express,db:SqlPersistence,rbac:RbacEngine,loadPage:PublishedPageLoader){
  const apps=new AppRuntime(db);
  app.post('/api/metadata/apps/:apiName/publish-go',route(async(req,res)=>{
   const name=appName(req);
@@ -42,7 +42,7 @@ export function registerPublishGoRoute(app:Express,db:SqlPersistence,rbac:RbacEn
   await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
   await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'manage');
   res.setHeader('Cache-Control','private, no-store');
-  const upload=await appInputExport(db,actor.tenant_id,name);
+  const upload=await appInputExport(db,actor.tenant_id,name,loadPage);
   if(!upload){res.status(400).json({error:'Publish the app first'});return;}
   const input=readGoInput(upload);
   const issues=[...input.issues];

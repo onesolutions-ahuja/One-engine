@@ -180,7 +180,7 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
   if (!component) {
     ctx.issues.push(issue('component.unsupported', where,
       'The component type "' + node.type + '" has no plain React version yet: it shows as a grey box.'));
-    const box = `${pad}<div${attr('className', ((className ?? '') + ' go-component go-unsupported').trim(), true)}>${'{'}/* TODO: no plain React version of ${library} */{'}'}Not supported: ${library}</div>`;
+    const box = `${pad}<div${attr('className', ((className ?? '') + ' go-component go-unsupported').trim(), true)}>${'{'}/* TODO: no plain React version of ${library} */${'}'}Not supported: ${library}</div>`;
     return [box];
   }
   ctx.used.add(library);

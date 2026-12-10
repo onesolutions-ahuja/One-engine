@@ -27,7 +27,7 @@ function asText(value: unknown): ReactNode {
  */
 export function SmartTable({ className, visible = true, records = [], columns = [], filter,
   selectedId, onSelect, onCustomButton, customButtons = [], buttons = [], rowHeight = 44,
-  headerHeight, tableFill, tableBorder, tableRadius, footerVisible = true, sort }: {
+  headerHeight, tableFill, tableBorder, tableRadius, footerVisible = true, sort, emptyText = 'No records found' }: {
   className?: string; visible?: boolean;
   records?: Array<Record<string, any>>;
   columns?: TableColumn[];
@@ -44,6 +44,8 @@ export function SmartTable({ className, visible = true, records = [], columns = 
   tableRadius?: number;
   footerVisible?: boolean;
   sort?: { field: string; desc?: boolean };
+  /** What the table says when it has no row. */
+  emptyText?: string;
 }) {
   if (!visible) return null;
   let rows = filter ? records.filter(row => filter(row)) : [...records];
@@ -104,7 +106,7 @@ export function SmartTable({ className, visible = true, records = [], columns = 
               <span className="go-table-cell" style={{ flex: '0 0 auto' }}>
                 {actions.map(action => (
                   <button type="button" key={action.name}
-                    className={'go-table-action' + (/2$/.test(action.name) ? ' go-table-action-2' : '')}
+                    className={'go-table-action' + (/[2-4]$/.test(action.name) ? ' go-table-action-' + action.name.slice(-1) : '')}
                     style={{ padding: '0 10px', cursor: 'pointer' }}
                     onClick={event => { event.stopPropagation(); onCustomButton?.(action.name, row); }}>
                     {action.label}
@@ -115,7 +117,7 @@ export function SmartTable({ className, visible = true, records = [], columns = 
           </div>
         );
       })}
-      {!rows.length ? <p className="go-table-empty">No records</p> : null}
+      {!rows.length ? <p className="go-table-empty">{emptyText}</p> : null}
       {footerVisible ? <div style={{ height: 10 }} /> : null}
     </div>
   );

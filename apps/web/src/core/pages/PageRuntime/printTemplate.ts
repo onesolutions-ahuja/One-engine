@@ -1,4 +1,4 @@
-import {renderTemplateCanvas} from './renderTemplatePages';
+import {renderTemplateCanvas} from '../../../../../server/src/expression-engine/renderTemplatePages.js';
 import {printPageCss,printPageSize,type PrintPageSize} from './printPaper';
 import {openTemplateRender} from './createTemplatePdf';
 import {DIRECT_PRINT_CONNECTIONS,designedWidthToDots,findDefaultDevice,printImageOnDevice,rasterBits}

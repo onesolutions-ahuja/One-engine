@@ -30,7 +30,7 @@ export type CardAction = { name?: string; label: string; fill?: string; ink?: st
  */
 export function SmartCardGrid({ className, visible = true, records = [], filter, title, subtitle, image,
   selectedId, onSelect, cardsPerRow = 4, cardsPerColumn = 0, gap = 12,
-  imagePlacement = 'top', badge, supporting, actions = [], onAction }: {
+  imagePlacement = 'top', badge, supporting, actions = [], onAction, emptyText = 'Nothing to show' }: {
   className?: string; visible?: boolean;
   records?: Array<Record<string, any>>;
   filter?: (row: Record<string, any>) => boolean;
@@ -47,6 +47,8 @@ export function SmartCardGrid({ className, visible = true, records = [], filter,
   /** top (photo above the text), left (photo beside it) or none. */
   imagePlacement?: string;
   actions?: CardAction[];
+  /** What the grid says when it has no card. */
+  emptyText?: string;
 }) {
   if (!visible) return null;
   const rows = filter ? records.filter(row => filter(row)) : records;
@@ -105,7 +107,7 @@ export function SmartCardGrid({ className, visible = true, records = [], filter,
           </div>
         );
       })}
-      {!rows.length ? <p className="go-table-empty">Nothing to show</p> : null}
+      {!rows.length ? <p className="go-table-empty">{emptyText}</p> : null}
     </div>
   );
 }

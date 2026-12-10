@@ -2,12 +2,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { GoFile, GoIssue, GoPage, GoPropertyUse, GoRun } from './types.js';
 import { goAppApi, issue } from './types.js';
-import { propertyReport, propertyReportMd } from './properties.js';
+import { drawnVariables, propertyReport, propertyReportMd } from './properties.js';
+import { iconsTs, usedIcons } from './icons.js';
 import { readGoInput, pagesByName, type GoInput } from './steps/1-read-file.js';
 import { dataModules, resolveData, type GoSnapshot } from './steps/3-resolve-data.js';
 import { preparePage, writePage, type GoLayoutRender } from './steps/6-write-tsx.js';
 import { layoutSource, planLayouts } from './steps/7-layouts.js';
 import { appShellSource, isPopup, routerSource } from './steps/8-router-popups.js';
+import { serverRuntimeFiles } from './server-runtime.js';
 import { projectFiles } from './steps/10-zip.js';
 import { appTs, baseCss, dataTs, fitCanvasTsx, formulaTs, pageStateTs, settingsTs, typesTs } from './templates.js';
 
@@ -40,10 +42,14 @@ function componentDirectory(): string {
   throw new Error('The component folder of Go is missing: expected apps/server/src/go/components.');
 }
 
+/** A file of the component folder, as it is copied into the app. */
+export function componentFile(name: string): string {
+  return readFileSync(join(componentDirectory(), name), 'utf8');
+}
+
 /** The component file of one library type, as it is copied into the app. */
 export function componentSource(library: string): string {
-  const directory = componentDirectory();
-  return readFileSync(join(directory, library + '.tsx'), 'utf8');
+  return componentFile(library + '.tsx');
 }
 
 /**
@@ -90,10 +96,20 @@ export function runGo(raw: string | unknown, options: GoOptions): GoRun {
   files.push({ path: 'src/lib/data.ts', content: dataTs() });
   files.push({ path: 'src/lib/app.ts', content: appTs() });
   files.push({ path: 'src/lib/usePageState.ts', content: pageStateTs() });
+  const runtime = serverRuntimeFiles(base, options.appApi);
+  files.push(...runtime.files);
+  if (runtime.error) issues.push(issue('component.copy', 'ActionDevices', runtime.error));
   files.push({ path: 'src/styles/base.css', content: baseCss(input.app.brandColor) });
   files.push(...dataModules(plan, options.snapshot ?? {}, title));
-  // What every property of the design became, and the ones that do nothing.
-  const properties = propertyReport(input);
+  // Exactly the icons the design draws, copied from the builder's icon library: no icon package in the app.
+  files.push({ path: 'src/components/icons.ts', content: iconsTs(componentFile('icons.ts'), usedIcons(input)) });
+  // What every property of the design became, and the ones that do nothing. A look counts as drawn when the
+  // stylesheet or one of the components this app uses reads its custom property.
+  const sources: string[] = [baseCss(input.app.brandColor)];
+  for (const library of used) {
+    try { sources.push(componentSource(library)); } catch { /* reported below, where the file is copied */ }
+  }
+  const properties = propertyReport(input, drawnVariables(...sources));
   files.push({ path: 'PROPERTIES.md', content: propertyReportMd(properties) });
 
   for (const library of [...used].sort()) {
@@ -109,7 +125,8 @@ export function runGo(raw: string | unknown, options: GoOptions): GoRun {
     pageApis.length + ' page(s), ' + input.pages.length + ' layout(s), ' + used.size + ' component type(s).',
     'The app menu, the start page of each screen, the lock screen and the colour come from the app Settings in the file.',
     'The records of this app are a copy taken when it was generated; it does not write back to Une.',
-    'A customer display, printing and server PIN checks are Une services: the plain app stands in for them.'
+    'Connectors (CALLOUT), email, PDFs, guest links, staff sign-in, printing and customer displays call the Une server (/api) and sign in the way Une apps do: open Une in the same browser first.',
+    'Devices (cash drawer, printer) use Une\'s own ActionDevices code in src/lib/ActionDevices.ts.'
   ];
   for (const entry of plan.objects) {
     const count = options.snapshot?.objects?.[entry.apiName]?.length ?? 0;

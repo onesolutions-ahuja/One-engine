@@ -1,6 +1,6 @@
 import type { GoIssue, GoPage } from '../types.js';
 import { issue } from '../types.js';
-import { compileActions, emitExpression, parseFormula, FormulaError } from '../formulas/parser.js';
+import { cleanFormula, compileActions, emitExpression, parseFormula, FormulaError } from '../formulas/parser.js';
 
 /** One generated action function: its name and its body, already plain TS. */
 export type GoAction = { name: string; event: string; componentId: string; statements: string[] };
@@ -55,6 +55,8 @@ const safeName = (text: string): string => {
 /** A value formula becomes one plain expression; a formula that cannot be read becomes a TODO. */
 export function convertValue(text: string, where: string, issues: GoIssue[],
   record?: { object: string; name: string }, rename?: Record<string, string>): string {
+  // "=" alone is a blank formula: it has no value and nothing to report.
+  if (!cleanFormula(text)) return 'undefined';
   try {
     return emitExpression(parseFormula(text), { issues, where, record, rename });
   } catch (error) {
@@ -87,7 +89,7 @@ export function convertPage(page: GoPage): GoPageCode {
 
     const events = new Map<string, string>();
     for (const [event, flow] of Object.entries(component.actionFlows)) {
-      const source = flow.formula ?? '';
+      const source = cleanFormula(flow.formula ?? '') ? flow.formula ?? '' : '';
       if (!source) {
         if (flow.code) {
           issues.push(issue('action.vb-code', where + ' · ' + event,
@@ -96,7 +98,7 @@ export function convertPage(page: GoPage): GoPageCode {
         continue;
       }
       const name = safeName(component.properties.navigatorName as string || component.label) + '_' + safeName(event);
-      const statements = compileActions(source, { issues, where: where + ' · ' + event, rename, event: true });
+      const statements = compileActions(source, { issues, where: where + ' · ' + event, rename });
       actions.push({ name, event, componentId: component.id, statements });
       events.set(event, name);
     }

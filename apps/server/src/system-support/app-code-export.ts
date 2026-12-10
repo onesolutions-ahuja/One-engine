@@ -115,10 +115,11 @@ export type AppInputApp={apiName:string;label:string;homePages:AppInputHomePages
   navigationOrder:Array<{type:string;apiName:string}>;
   utilityItems:string[];runPublishedCode:boolean;revision:number}};
 /**
- * The app's INPUT file: "app" (its Settings) and one key per screen of its newest published
- * package ("<pageApi>.<variant>", the keys the package stores), each holding that page design.
- * No code files: the .zip download carries the converted output. null when the app has no
- * published package yet.
+ * The app's INPUT file: "app" (its Settings) and one key per page of its published app version
+ * ("<pageApi>.<variant>"), each holding that page design exactly as Page Builder saved and
+ * published it (read from the database, not back from generated code, so no page or property
+ * is lost). No code files: the .zip download carries the converted output. null when the app
+ * has no published version yet.
  */
 export type AppInputExport={app:AppInputApp}&Record<string,unknown>;
 
@@ -182,15 +183,37 @@ async function appSettingsExport(db:SqlPersistence,tenantId:string,appApi:string
  };
 }
 
-export async function appInputExport(db:SqlPersistence,tenantId:string,appApi:string):
- Promise<AppInputExport|null>{
- const [stored,app]=await Promise.all([
-  latestAppPackage(db,tenantId,appApi).catch(()=>null),
+/** Loads one published page version (PageRuntime.version). */
+export type PublishedPageLoader=(tenantId:string,pageApi:string,variant:string,version:number)=>Promise<unknown>;
+/** Fields of a stored page that only describe the saved row, not the design. */
+const ROW_ONLY=['updatedAt','draftRevision','readonlyVersion'];
+
+/** The page rows of one app version; no version given = the published one. */
+export async function appVersionPageRows(db:SqlPersistence,tenantId:string,appApi:string,version?:number){
+ const byVersion=version!==undefined;
+ return db.query<{page_api:string;layout_variant:string;page_version:number}>(
+  `SELECT p.page_api,p.layout_variant,p.page_version FROM md_app_version_pages p
+   JOIN md_app_versions v ON v.tenant_id=p.tenant_id AND v.app_api=p.app_api AND v.version=p.version
+   WHERE v.tenant_id=$1 AND v.app_api=$2 AND `+(byVersion?'v.version=$3':'v.published=true')+`
+   ORDER BY p.page_api,p.layout_variant`,byVersion?[tenantId,appApi,version]:[tenantId,appApi])
+  .then(found=>found.rows).catch(()=>[]);
+}
+
+/** The input file of an app version (given), or of its published version (not given). */
+export async function appInputExport(db:SqlPersistence,tenantId:string,appApi:string,
+ loadPage:PublishedPageLoader,version?:number):Promise<AppInputExport|null>{
+ const [rows,app]=await Promise.all([
+  appVersionPageRows(db,tenantId,appApi,version),
   appSettingsExport(db,tenantId,appApi)
  ]);
- if(!stored)return null;
  const pages:Record<string,unknown>={};
- for(const [key,screen] of Object.entries(stored.pages))pages[key]=screen.page;
+ for(const row of rows){
+  const page=await loadPage(tenantId,row.page_api,row.layout_variant,Number(row.page_version));
+  if(!page||typeof page!=='object')continue;
+  const design={...page as Record<string,unknown>};
+  for(const key of ROW_ONLY)delete design[key];
+  pages[row.page_api+'.'+row.layout_variant]=design;
+ }
  if(!Object.keys(pages).length)return null;
  return {app,...pages};
 }
@@ -289,7 +312,7 @@ export async function buildStandaloneAppZip(db:SqlPersistence,tenantId:string,ap
  return {zip:zipFiles(files),files:files.length,issues};
 }
 
-export function registerAppCodeExport(app:Express,db:SqlPersistence,rbac:RbacEngine){
+export function registerAppCodeExport(app:Express,db:SqlPersistence,rbac:RbacEngine,loadPage:PublishedPageLoader){
  // The permission publishing an app version needs: reading the app's code is the same right.
  const allowed=async(req:Request&{actor?:Actor},name:string)=>{
   const actor=actorOf(req);
@@ -301,7 +324,7 @@ export function registerAppCodeExport(app:Express,db:SqlPersistence,rbac:RbacEng
   const name=appName(req);
   const actor=await allowed(req,name);
   // The saved version as the converter's input, not its output: the zip is the output.
-  const input=await appInputExport(db,actor.tenant_id,name);
+  const input=await appInputExport(db,actor.tenant_id,name,loadPage);
   res.setHeader('Cache-Control','private, no-store');
   if(!input){res.status(400).json({error:'Publish the app first'});return;}
   res.json(input);

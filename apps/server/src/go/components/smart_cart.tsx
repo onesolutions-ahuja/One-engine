@@ -46,11 +46,11 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
   visibleColumns = [], rowHeight = 64, showDecrease = true, showIncrease = true, title = 'Smart Cart',
   supporting, totals = [], onRowClick, image, imageHeight = 40, buttons = [], onButton, selectedId,
   rowSupporting,
-  tableFill, tableBorder, tableRadius, headerHeight }: {
+  tableFill, tableBorder, tableRadius, headerHeight, emptyText = 'No items yet' }: {
   className?: string; visible?: boolean;
   rows?: Array<Record<string, any>>;
   filter?: (row: Record<string, any>) => boolean;
-  columns?: Array<{ header?: string; field?: string; align?: string; value?: (row: Record<string, any>) => unknown }>;
+  columns?: Array<{ header?: string; field?: string; align?: string }>;
   widths?: number[];
   visibleColumns?: string[];
   rowHeight?: number;
@@ -70,6 +70,8 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
   selectedId?: unknown;
   tableFill?: string; tableBorder?: string; tableRadius?: number;
   headerHeight?: number;
+  /** What the cart says when it has no line. */
+  emptyText?: string;
 }) {
   if (!visible) return null;
   const lines = filter ? rows.filter(row => filter(row)) : rows;
@@ -82,13 +84,7 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
   };
   const grid = { display: 'grid', gridTemplateColumns: shown.map(track).join(' '), alignItems: 'center' } as const;
   const alignOf = (index: number): string => columns[index]?.align || '';
-  const cellValue = (row: Record<string, any>, column: { header?: string; field?: string; value?: (row: Record<string, any>) => unknown }, index: number): string => {
-    // A column the design gives a formula shows its value as written: text stays text, a
-    // number stays a number (the builder's FORMAT(…) already puts the money sign on an amount).
-    if (typeof column.value === 'function') {
-      const shown = column.value(row);
-      return shown === null || shown === undefined || shown === '' ? '—' : String(shown);
-    }
+  const cellValue = (row: Record<string, any>, column: { header?: string; field?: string }, index: number): string => {
     const field = column.field || '';
     if (field) return asMoney(row[field]);
     if (index === 0) return String(row['Name'] ?? row['Item'] ?? row['Product'] ?? '—');
@@ -103,7 +99,9 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
     borderRadius: tableRadius ? tableRadius : undefined
   };
   return (
-    <div className={(className ?? '') + ' go-component go-cart'} style={box}>
+    // The table box (tableBackgroundColor, tableBorderColor, tableRadius) is the list of lines inside
+    // the cart, as the builder draws it; the cart's own border and fill stay on the component.
+    <div className={(className ?? '') + ' go-component go-cart'}>
       <div className="go-cart-header" style={headerHeight ? { height: headerHeight, minHeight: headerHeight } : undefined}>
         <span>{title}</span>
       </div>
@@ -118,7 +116,7 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
           </span>
         ))}
       </div>
-      <div className="go-cart-lines">
+      <div className="go-cart-lines" style={box}>
         {lines.map((row, position) => {
           const chosen = selectedId !== undefined && selectedId !== null && selectedId !== ''
             && String(row.Id) === String(selectedId);
@@ -166,7 +164,7 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
             </div>
           );
         })}
-        {!lines.length ? <p className="go-cart-empty">No items</p> : null}
+        {!lines.length ? <p className="go-cart-empty">{emptyText}</p> : null}
       </div>
       {totals.length ? (
         <div className="go-cart-summary">

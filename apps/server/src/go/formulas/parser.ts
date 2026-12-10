@@ -21,10 +21,10 @@ export type FormulaNode =
 /** `record` is set while a per-record formula is emitted (a card's title, a row filter). */
 export type EmitContext = {
   issues: GoIssue[]; where: string; record?: { object: string; name: string };
-  /** True while an action is emitted: @record and @recordId are the event's own row. */
-  event?: boolean;
   /** AS(name) variables of the page, renamed when the name would collide with the app's own. */
   rename?: Record<string, string>;
+  /** How many LOOP/REPEAT loops the statement being written sits inside (names its counters). */
+  loops?: number;
 };
 export type EmitFn = (node: FormulaNode, ctx: EmitContext) => string;
 
@@ -39,7 +39,9 @@ export function tokenize(source: string): Token[] {
   while (i < source.length) {
     const ch = source[i]!;
     if (/\s/.test(ch)) { i++; continue; }
-    if (ch === '"') {
+    if (ch === '"' || ch === "'") {
+      // Both quotes write text ('Card.StartPayment' in CALLOUT); a doubled quote is one quote.
+      const quote = ch;
       i++;
       let text = '';
       while (i < source.length) {
@@ -50,8 +52,8 @@ export function tokenize(source: string): Token[] {
           i += 2;
           continue;
         }
-        if (c === '"') {
-          if (source[i + 1] === '"') { text += '"'; i += 2; continue; }
+        if (c === quote) {
+          if (source[i + 1] === quote) { text += quote; i += 2; continue; }
           i++;
           break;
         }
@@ -279,7 +281,9 @@ function emitCall(name: string, args: FormulaNode[], ctx: EmitContext): string {
   if (name === 'ACTIONS') {
     // A value formula that also acts: run the actions, then hand back their last value (none).
     const statements = args.flatMap(arg => emitStatementNode(arg, ctx));
-    return `runActions(() => {\n${indent(statements)}})`;
+    // A step that waits for the server (CALLOUT, EMAIL…) makes the group wait too.
+    const waits = statements.some(line => /\bawait\b/.test(line));
+    return `runActions(${waits ? 'async ' : ''}() => {\n${indent(statements).join('\n')}\n})`;
   }
   const data = dataExpression(name, args, ctx, emitExpression);
   if (data !== null) return data;
@@ -293,6 +297,8 @@ function emitCall(name: string, args: FormulaNode[], ctx: EmitContext): string {
 
 /** Every statement a formula performs, one string per line (already indented by the caller). */
 export function compileActions(source: string, ctx: EmitContext): string[] {
+  // A blank formula ("=" or only spaces) is "no action": nothing to write, nothing to report.
+  if (!cleanFormula(source)) return [];
   let node: FormulaNode;
   try {
     node = parseFormula(source);
@@ -319,6 +325,14 @@ export function emitStatementNode(node: FormulaNode, ctx: EmitContext): string[]
       return lines;
     }
     if (node.name === 'FOREACH') return emitForeach(node.args, ctx);
+    if (node.name === 'LET') return emitLet(node.args, ctx);
+    if (node.name === 'LOOP') return emitLoop(node.args, ctx);
+    if (node.name === 'REPEAT') return emitRepeat(node.args, ctx);
+    if (node.name === 'EXITLOOP') {
+      if (!ctx.loops) ctx.issues.push(issue('formula.exitloop', ctx.where, 'EXITLOOP() is used outside a loop.'));
+      return ctx.loops ? ['break;'] : [];
+    }
+    if (node.name === 'EXITSUB') return ['return;'];
     const data = dataStatements(node.name, node.args, ctx, emitExpression);
     if (data) return data;
     const action = actionStatements(node.name, node.args, ctx, emitExpression);
@@ -350,6 +364,71 @@ function emitForeach(args: FormulaNode[], ctx: EmitContext): string[] {
   const where = filters.length ? `, [${filters.join(', ')}]` : '';
   const lines = emitStatementNode(body ?? { k: 'null' }, ctx);
   return [`for (const ${alias} of d.records('${object}'${where})) {`, ...indent(lines), '}'];
+}
+
+/** The name an AS(name) / LET(name) is written as in the output (a reserved word is renamed). */
+const localName = (node: FormulaNode | undefined, ctx: EmitContext, what: string): string | null => {
+  const raw = node && node.k === 'call' && node.name === 'AS' ? node.args[0] : node;
+  if (!raw || raw.k !== 'path' || raw.at || raw.parts.length !== 1) {
+    ctx.issues.push(issue('formula.name', ctx.where, what + ' needs a plain name.'));
+    return null;
+  }
+  const name = raw.parts[0]!;
+  return ctx.rename?.[name] ?? name;
+};
+
+/** LET(name, value): a named value for the steps after it (declared once at the top of the action). */
+function emitLet(args: FormulaNode[], ctx: EmitContext): string[] {
+  reportArity('LET', args.length, 2, 2, ctx);
+  const name = localName(args[0], ctx, 'LET');
+  if (!name) return [];
+  return [`${name} = ${emitExpression(args[1] ?? { k: 'null' }, ctx)};`];
+}
+
+/** LOOP(Times, AS(i), Action): the action Times times (0 to 500); i.Index is 1, 2, 3… */
+function emitLoop(args: FormulaNode[], ctx: EmitContext): string[] {
+  reportArity('LOOP', args.length, 3, 3, ctx);
+  const alias = localName(args[1], ctx, 'LOOP');
+  const depth = (ctx.loops ?? 0) + 1;
+  const counter = 'index' + (depth > 1 ? depth : '');
+  const most = 'most' + (depth > 1 ? depth : '');
+  ctx.loops = depth;
+  const body = emitStatementNode(args[2] ?? { k: 'null' }, ctx);
+  ctx.loops = depth - 1;
+  const lines = [`for (let ${counter} = 1, ${most} = loopTimes(${emitExpression(args[0] ?? { k: 'num', v: 0 }, ctx)}); ${counter} <= ${most}; ${counter}++) {`];
+  if (alias) lines.push(`  ${alias} = { Index: ${counter} };`);
+  lines.push(...indent(body), '}');
+  return lines;
+}
+
+/**
+ * REPEAT(Action, UntilCondition, EverySeconds, MaxTimes): run the action, stop when the condition
+ * is TRUE, else wait and run it again (at most MaxTimes, 55 seconds of waiting in all). The action
+ * keeps its AS(name) answer, so the formula after the loop reads the last one.
+ */
+function emitRepeat(args: FormulaNode[], ctx: EmitContext): string[] {
+  reportArity('REPEAT', args.length, 4, 4, ctx);
+  if (ctx.loops) ctx.issues.push(issue('formula.repeat', ctx.where, 'REPEAT cannot sit inside another loop.'));
+  const depth = (ctx.loops ?? 0) + 1;
+  const sfx = depth > 1 ? String(depth) : '';
+  ctx.loops = depth;
+  const body = emitStatementNode(args[0] ?? { k: 'null' }, ctx);
+  ctx.loops = depth - 1;
+  const until = emitExpression(args[1] ?? { k: 'bool', v: true }, ctx);
+  const every = args[2] ? emitExpression(args[2], ctx) : '2';
+  const times = args[3] ? emitExpression(args[3], ctx) : '10';
+  return [
+    `for (let tries${sfx} = 0, most${sfx} = repeatTimes(${times}), slept${sfx} = 0; tries${sfx} < most${sfx}; tries${sfx}++) {`,
+    ...indent(body),
+    `  if (${until}) break;`,
+    `  if (tries${sfx} < most${sfx} - 1) {`,
+    `    const wait${sfx} = repeatPause(${every}, slept${sfx});`,
+    `    if (wait${sfx} < 0) break;`,
+    `    await pause(wait${sfx});`,
+    `    slept${sfx} += wait${sfx};`,
+    '  }',
+    '}'
+  ];
 }
 
 /** @ThisPage.X.Value = … becomes a page-state write; anything else is reported. */

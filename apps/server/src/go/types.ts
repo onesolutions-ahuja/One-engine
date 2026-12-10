@@ -63,7 +63,7 @@ export type GoPropertyUse = {
   component: string;
   property: string;
   /** "css": a rule of the page's stylesheet. "behaviour": a prop of the component. */
-  used: 'css' | 'behaviour' | 'data' | 'layout' | 'not used';
+  used: 'css' | 'behaviour' | 'data' | 'layout' | 'not implemented' | 'not used';
   /** What it becomes in the generated app, or why nothing happens. */
   effect: string;
 };

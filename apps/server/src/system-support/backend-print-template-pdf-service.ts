@@ -392,7 +392,8 @@ async function chromiumPdf(html:string):Promise<Buffer|null>{
 export class BackendPrintTemplatePdfService {
  constructor(private readonly db:SqlPersistence,private readonly rbac:RbacEngine,
   private readonly records:RecordEngine){}
- async create(tenantId:string,userId:string,template:string,recordId:string){
+ /** The Print Template drawn for one record: its HTML (absolutely placed parts) and size. */
+ async document(tenantId:string,userId:string,template:string,recordId:string){
   if(!identifier.test(template)||!uuid.test(recordId))throw Error('Invalid Print Template or record ID');
   const loaded=await new PageRuntime(this.db).load(tenantId,template,'Desktop');
   const page=loaded?.page as PrintPage|undefined;
@@ -424,6 +425,11 @@ export class BackendPrintTemplatePdfService {
    }
    throw Error('Print Table exceeds 5000 records');
   },await loadCompanyValues(this.db,tenantId));
+  return doc;
+ }
+ async create(tenantId:string,userId:string,template:string,recordId:string){
+  const doc=await this.document(tenantId,userId,template,recordId);
+  const media=new TenantMediaService(this.db,this.rbac);
   const binary=await chromiumPdf(doc.html)??vectorPdf(doc);
   if(binary.length>5*1024*1024)throw Error('Generated PDF exceeds file size limit');
   const saved=await media.upload(tenantId,userId,{

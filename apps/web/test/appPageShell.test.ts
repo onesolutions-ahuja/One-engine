@@ -5,6 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {publishedAppIdFromPath,readAppRuntimeMetadata,cachedAppRuntimeMetadata,rememberAppRuntimeMetadata,
  pageCanvasOf,appRuntimeCacheKey} from '../src/core/workspace/AppShell/appRuntimeMetadata.ts';
+import {isGoAppId,goAppPath,appRoutePathWithoutBase} from '../src/core/workspace/Navigation/appRouting.ts';
 import {rememberBootAppRuntime,takeBootAppRuntime} from '../src/core/workspace/AppShell/bootAppRuntime.ts';
 
 const src=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../src');
@@ -105,6 +106,38 @@ test('App opens published app pages in the app shell and leaves it for anything 
  assert.match(shell,/\/standalone/);
  assert.match(shell,/role="alert"/);
  assert.doesNotMatch(shell,/WorkspaceFormulaScreen|CompiledPageRuntime|LightningAppRuntime/);
+});
+
+test('a Go app lives at /s/<app>, a normal app at /une/apps/<APP>/home',()=>{
+ assert.equal(isGoAppId('SMARTTILL_GO'),true);
+ assert.equal(isGoAppId('SMARTTILL'),false);
+ assert.equal(goAppPath('SMARTTILL_GO'),'/s/smarttill_go');
+ assert.equal(appRoutePathWithoutBase({kind:'app-home',appId:'SMARTTILL_GO'}),'/s/smarttill_go');
+ assert.equal(appRoutePathWithoutBase({kind:'app-home',appId:'SMARTTILL'}),'/une/apps/SMARTTILL/home');
+ assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'SMARTTILL_GO',pageApiName:'kds'}),'/s/smarttill_go?page=kds');
+ assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'SMARTTILL',pageApiName:'kds'}),'/une/apps/SMARTTILL/pages/kds');
+});
+
+test('the app address never changes to the build hash address',()=>{
+ const shell=read('core/workspace/AppShell/AppPageShell.tsx');
+ // The build is shown in a frame at /une/apps/<APP>/home; the hash address is only the frame's source.
+ assert.match(shell,/<iframe/);
+ assert.match(shell,/setOpening\(\{ url: answer\.url/);
+ assert.doesNotMatch(shell,/window\.location\.replace\(answer\.url/);
+ // A Go app link is a full page load to /s/<app>, never a pushState the workspace would render.
+ const setup=read('core/workspace/SetupShell/setupAppShell.tsx');
+ assert.match(setup,/isGoAppId\(routeWithApp\.appId\)/);
+ assert.match(setup,/window\.location\.assign\(appRoutePath\(routeWithApp\)\)/);
+ // /s/<app> serves the newest build's page directly, with no-store, instead of redirecting to it.
+ const server=readFileSync(path.resolve(src,'../../server/src/system-support/server.ts'),'utf8');
+ assert.match(server,/app\.get\('\/s\/:appApi'/);
+ assert.doesNotMatch(server,/res\.redirect\(303,standaloneAssetPath\(appApi,found\.hash,'index\.html'\)\)/);
+ assert.match(server,/res\.setHeader\('Cache-Control','private, no-store'\)/);
+ // The frame would be blank under the global DENY headers, so the build's own page allows it.
+ assert.match(server,/frame_policy:'SAMEORIGIN'/);
+ // A newer build keeps the page in the hash (#/kds), instead of dropping the till on home.
+ const appFiles=readFileSync(path.resolve(src,'../../server/src/page-compiler/standalone/appFiles.ts'),'utf8');
+ assert.match(appFiles,/location\.replace\(latest\.url \+ window\.location\.hash\)/);
 });
 
 test('server: runtime metadata route and refresh option use the same permissions as the bootstrap',()=>{

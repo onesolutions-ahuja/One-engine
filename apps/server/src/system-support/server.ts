@@ -792,6 +792,11 @@ export function createSystemServer(db:SqlPersistence) {
     const build=await standaloneByKey(db,path.appApi,path.buildKey);
     if(!build){res.status(404).json({error:'This app build is not published'});return;}
     const body=path.file==='app.js'?build.js:path.file==='app.css'?build.css:build.html;
+    if(path.file==='index.html'){
+      // This page is shown in a frame at the app's own address (/une/apps/<APP>/home):
+      // the global security headers say DENY, which would leave the frame blank.
+      res.set(browserSecurityHeaders({frame_policy:'SAMEORIGIN',csp_enabled:true}));
+    }
     res.setHeader('Cache-Control','public, max-age=31536000, immutable');
     res.setHeader('Content-Type',path.file==='app.js'?'text/javascript; charset=utf-8'
       :path.file==='app.css'?'text/css; charset=utf-8':'text/html; charset=utf-8');
@@ -1861,6 +1866,11 @@ export function createSystemServer(db:SqlPersistence) {
     const body=file==='app.js'?found.js:file==='app.css'?found.css
      :file==='index.html'?found.html:null;
     if(body===null)throw new Error('Not a file of this app');
+    if(file==='index.html'){
+      // This page is shown in a frame at the app's own address (/une/apps/<APP>/home):
+      // the global security headers say DENY, which would leave the frame blank.
+      res.set(browserSecurityHeaders({frame_policy:'SAMEORIGIN',csp_enabled:true}));
+    }
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
     res.setHeader('Content-Type',file==='app.js'?'text/javascript; charset=utf-8'
@@ -1869,6 +1879,13 @@ export function createSystemServer(db:SqlPersistence) {
     void appApi;
   }));
   // The app link: /s/<app> opens that tenant's newest standalone build.
+  // The one address of this app: /s/<appname>, lower case, newest build. It never
+  // changes, so the newest build is served here directly, never redirected to its
+  // hash address (/api/apps/<APP>/standalone/<hash>/index.html). A redirect makes
+  // the address change on every refresh, and an old hash address can 404 once older
+  // builds are trimmed. A Go build names its own files by absolute hash addresses
+  // (/api/apps/<APP>/standalone/<hash>/app.js and app.css), so serving its page
+  // here still loads them. No-store, so a refresh always gets the newest build.
   app.get('/s/:appApi',route(async(req,res)=>{
     const actor=req.actor!;
     // App names are stored in capitals (SMARTTILL_GO), but the link a Go app writes
@@ -1880,7 +1897,10 @@ export function createSystemServer(db:SqlPersistence) {
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
     const found=await latestStandalone(db,actor.tenant_id,appApi);
     if(!found)throw new Error('This app has no standalone build yet: publish it');
-    res.redirect(303,standaloneAssetPath(appApi,found.hash,'index.html'));
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Vary','Authorization, Cookie');
+    res.setHeader('Content-Type','text/html; charset=utf-8');
+    res.send(found.html);
   }));
   // A page's data action: ONE request, run from this tenant's newest standalone build
   // (page.server.js) in ONE transaction, with the user's own record rights. Every record it

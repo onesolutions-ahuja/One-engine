@@ -1,6 +1,8 @@
 import type {Design2Slot,Design2SlotRule} from './builderPropertyInventory';
 
 // These are retired from the ribbon presentation, not from metadata or saved pages.
+// imageBorderColor stays listed here; SmartRibbon exempts a component with an
+// enabled Image-border rule for it (six components save an image border value).
 export const HIDDEN_RIBBON_PROPERTY_KEYS=new Set(['imageBorderColor','defaultCheck','columnVisibility','badgeVisible','tabIndex','numpadGap','visualStyle']);
 
 /** A Layout control may disappear only if every selected component can edit that

@@ -852,7 +852,9 @@ CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES m
      ('smart_cart','Button','placement','customButton1Placement'),
      ('smart_cart','Button 2','placement','customButton2Placement'),
      ('smart_cart','Button 4','placement','qtyIncreasePlacement'),
-     ('smart_cart','Button 5','placement','qtyDecreasePlacement')
+     ('smart_cart','Button 5','placement','qtyDecreasePlacement'),
+     ('smart_table','Button','placement','customButton1Placement'),
+     ('smart_table','Button 2','placement','customButton2Placement')
     ), usable AS (
       SELECT v.* FROM specs v
       JOIN md_builder_shared_properties p ON p.property_key=v.property_key
@@ -986,7 +988,17 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
     FROM (VALUES
       ('smart_numpad','8'),
       ('smart_keyboard','6'),
-      ('smart_dock','6')
+      ('smart_dock','6'),
+      -- Panel blank-box fixes (Dec 2026 audit): the Size & spacing Gap box
+      -- reads the shared gap key, so these components need the rule too.
+      -- NULL default means "use the shared gap default"; nothing rendered
+      -- changes for components that never set a gap.
+      ('smart_button',NULL),('smart_cart',NULL),('smart_container',NULL),
+      ('smart_icon',NULL),('smart_label',NULL),('smart_lookup',NULL),
+      ('smart_multipage',NULL),('smart_qr',NULL),('smart_scanner',NULL),
+      ('smart_search',NULL),('smart_selector',NULL),('smart_spacemap',NULL),
+      ('smart_table',NULL),('smart_tabs',NULL),('smart_text',NULL),
+      ('smart_textbox',NULL),('smart_toggle',NULL)
     ) AS spec(api,default_gap)
     JOIN md_builder_ribbon_components c ON c.component_api=spec.api
     JOIN md_builder_shared_properties p ON p.property_key='gap'

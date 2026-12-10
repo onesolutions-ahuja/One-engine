@@ -10,6 +10,17 @@ import {
 } from '../../page-compiler/standalone/standaloneStore.js';
 import type { GoFile, GoIssue } from '../types.js';
 import { goAppApi, issue } from '../types.js';
+import { GO_PRINT_META } from '../../system-support/print-template-lock.js';
+
+/** ",name1,name2," — the templates the pages print by name (printTemplate / createPdf). */
+export function printTemplatesOf(files: readonly GoFile[]): string {
+  const names = new Set<string>();
+  for (const file of files) {
+    if (!file.path.endsWith('.actions.ts')) continue;
+    for (const match of file.content.matchAll(/\b(?:printTemplate|createPdf)\(\s*"([A-Za-z][A-Za-z0-9_]*)"/g)) names.add(match[1]!);
+  }
+  return names.size ? ',' + [...names].sort().join(',') + ',' : '';
+}
 
 /** What step 9 needs: the database, the app service, and a bundler (esbuild by default). */
 export type GoSaveDeps = {
@@ -136,6 +147,8 @@ export async function saveGoApp(deps: GoSaveDeps, files: readonly GoFile[],
     .replace('href="app.css"', 'href="' + asset('app.css') + '"')
     .replace('src="app.js"', 'src="' + asset('app.js') + '"')
     .replace('<head>', '<head>\n    <meta name="go-app" content="' + appApi + '" />'
+      // The Print Templates this build prints: the server refuses to delete one of them.
+      + '\n    <meta name="' + GO_PRINT_META + '" content="' + printTemplatesOf(files) + '" />'
       + '\n    <meta name="go-version" content="' + version + '" />');
   await deps.db.query(
     `INSERT INTO md_app_standalone(tenant_id,app_api,version,hash,js,css,html,issues,file_count)

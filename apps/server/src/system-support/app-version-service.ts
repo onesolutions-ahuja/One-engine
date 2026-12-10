@@ -7,6 +7,7 @@ import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js'
 import {rebuildStandalone,type StandaloneBuilder} from '../page-compiler/standalone/standaloneStore.js';
 import {assertMetadataPackageEditable} from './metadata-package-service.js';
 import {deletePagePermanently} from './page-permanent-delete.js';
+import {assertPrintTemplateUnused} from './print-template-lock.js';
 import type {PoolClient} from 'pg';
 import {exportInventoryCsv,inventoryDefinitions,type InventoryPage} from './page-inventory-csv.js';
 
@@ -134,6 +135,7 @@ export async function deleteAppPage(db:SqlPersistence,tenant:string,app:string,p
    WHERE p.tenant_id=$1 AND p.api_name=$2`,[tenant,page]);
   if(!found.rowCount)throw new Error('Page not found');
   if(found.rows[0].page_type==='Record Page')throw new Error('Record pages are not deleted from App Studio');
+  await assertPrintTemplateUnused(client,tenant,page);
   await client.query('UPDATE md_page_definitions SET enabled=false WHERE tenant_id=$1 AND id=$2',[tenant,found.rows[0].id]);
   await client.query(`UPDATE md_lightning_page_details SET status='Draft' WHERE tenant_id=$1 AND page_id=$2`,
    [tenant,found.rows[0].id]);

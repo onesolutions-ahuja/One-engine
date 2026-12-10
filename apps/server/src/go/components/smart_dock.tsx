@@ -1,3 +1,4 @@
+import { findIcon } from './icons.js';
 import { SmartIcon } from './smart_icon.js';
 
 /** A row of big shortcut buttons along the bottom of the screen. */
@@ -19,9 +20,10 @@ export function SmartDock({ className, visible = true, items = [], active, iconS
         <button key={item.label + index} type="button"
           className={'go-dock-item' + (String(active ?? '') === String(index + 1) ? ' is-active' : '')}
           onClick={() => onSelect?.(index, item)}>
-          {item.icon ? <span className="go-dock-icon" style={{ width: iconSize, height: iconSize }}>
-            <SmartIcon icon={item.icon} bare />
-          </span> : null}
+          {/* An icon the library does not have shows the first letter of the label, as the builder's dock does. */}
+          <span className="go-dock-icon" style={{ width: iconSize, height: iconSize }}>
+            {findIcon(item.icon) ? <SmartIcon icon={item.icon} bare /> : <span aria-hidden="true">{(item.label || String(index + 1)).slice(0, 1)}</span>}
+          </span>
           <span className="go-dock-label">{item.label}</span>
         </button>
       ))}

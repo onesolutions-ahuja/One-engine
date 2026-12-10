@@ -1,4 +1,4 @@
-import {renderTemplatePages} from './renderTemplatePages';
+import {renderTemplatePages} from '../../../../../server/src/expression-engine/renderTemplatePages.js';
 import {printPageSize} from './printPaper';
 
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;

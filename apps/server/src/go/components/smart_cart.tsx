@@ -46,7 +46,7 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
   visibleColumns = [], rowHeight = 64, showDecrease = true, showIncrease = true, title = 'Smart Cart',
   supporting, totals = [], onRowClick, image, imageHeight = 40, buttons = [], onButton, selectedId,
   rowSupporting,
-  tableFill, tableBorder, tableRadius, headerHeight }: {
+  tableFill, tableBorder, tableRadius, headerHeight, emptyText = 'No items yet' }: {
   className?: string; visible?: boolean;
   rows?: Array<Record<string, any>>;
   filter?: (row: Record<string, any>) => boolean;
@@ -70,6 +70,8 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
   selectedId?: unknown;
   tableFill?: string; tableBorder?: string; tableRadius?: number;
   headerHeight?: number;
+  /** What the cart says when it has no line. */
+  emptyText?: string;
 }) {
   if (!visible) return null;
   const lines = filter ? rows.filter(row => filter(row)) : rows;
@@ -160,7 +162,7 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
             </div>
           );
         })}
-        {!lines.length ? <p className="go-cart-empty">No items</p> : null}
+        {!lines.length ? <p className="go-cart-empty">{emptyText}</p> : null}
       </div>
       {totals.length ? (
         <div className="go-cart-summary">

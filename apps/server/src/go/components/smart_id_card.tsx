@@ -72,10 +72,10 @@ export function SmartIdCard({ className, visible = true, records = [], fields = 
               </span>
             ) : null}
             {headerHeight > 0 ? <span style={{ height: headerHeight }} /> : null}
-            {rows.map(entry => (
-              <div className="go-id-card-row" key={entry.field}>
-                <span style={{ color: labelColor, fontSize: labelSize }}>{entry.label}</span>
-                <strong style={{ color: labelColor, fontSize: labelSize }}>
+            {rows.map((entry, position) => (
+              <div className={'go-id-card-row go-id-card-field-' + (position + 1)} key={entry.field}>
+                <span style={{ color: labelColor || undefined, fontSize: labelSize || undefined }}>{entry.label}</span>
+                <strong>
                   {String(row[entry.field] ?? '')}
                 </strong>
               </div>

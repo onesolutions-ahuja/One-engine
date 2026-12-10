@@ -380,7 +380,11 @@ export const TODO_FUNCTION = (name: string): any => {
 };
 
 /** Runs a group of actions and hands back their value (none). */
-export const runActions = (run: () => void): undefined => { run(); return undefined; };
+export const runActions = (run: () => void | Promise<void>): undefined => {
+  const out = run();
+  if (out && typeof (out as Promise<void>).catch === 'function') (out as Promise<void>).catch(error => { console.error(error); });
+  return undefined;
+};
 
 export const sameRow = (row: Row | undefined, id: any): boolean => Boolean(row) && eq(row?.Id, id);
 `;
@@ -434,7 +438,10 @@ export function basePath(): string {
 
 /** The page is not in the address: it lives in the app's memory (see openPage). */
 export function pageFromPath(): string {
-  return '';
+  // A window opened by SCREEN(page, second) or SCREEN(page, newwindow) names its page: ?page=name.
+  if (typeof window === 'undefined') return '';
+  const page = new URLSearchParams(window.location.search).get('page') ?? '';
+  return /^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(page) ? page : '';
 }
 `;
 };
@@ -507,6 +514,24 @@ export function closePopup(): void {
 let tabSetter: ((page: string, index: number) => void) | null = null;
 export const setTabSetter = (setter: (page: string, index: number) => void): void => { tabSetter = setter; };
 
+/** SCREEN(page, Tabs, n): switch the tab only if this window shows that page now. */
+export function showTabHere(page: string, index: unknown): void {
+  if (state.page === page && tabSetter) tabSetter(page, Math.max(0, Math.trunc(Number(index) || 0)));
+}
+
+let secondWindow: Window | null = null;
+/** SCREEN(page, second): one window (reused) on the second monitor; newwindow: a new one each time. */
+export function openWindow(page: string, mode: string): void {
+  const url = basePath() + '?page=' + encodeURIComponent(page);
+  if (mode === 'second') {
+    if (secondWindow && !secondWindow.closed) { secondWindow.location.href = url; secondWindow.focus(); return; }
+    const left = window.screenX + window.outerWidth;
+    secondWindow = window.open(url, 'go-second-screen', 'popup,left=' + left + ',top=0,width=' + screen.availWidth + ',height=' + screen.availHeight);
+    return;
+  }
+  window.open(url, '_blank', 'noopener');
+}
+
 /** Switch a MultiPage to one of its tabs (SCREEN(page, current, Tabs, n)). */
 export function goTab(page: string, _tabs: string | undefined, index: number): void {
   if (tabSetter) tabSetter(page, index);
@@ -545,7 +570,7 @@ export function unlockApp(): void { state = { ...state, locked: false }; emit();
 export function startRouter(entry: string): void {
   trail.length = 0;
   state = {
-    ...state, page: startPage(window.innerWidth) || entry, popup: null,
+    ...state, page: pageFromPath() || startPage(window.innerWidth) || entry, popup: null,
     locked: SIGN_IN.enabled && !GUEST.enabled
   };
   if (SIGN_IN.enabled && SIGN_IN.idleMinutes > 0) {
@@ -759,6 +784,29 @@ export function FitCanvas({ width, height, fill, children }: {
   );
 }
 `;
+
+/** One heading and one cell of each cart column take the fill and the text colour the design saves for it. */
+const cartColumnRules = (): string => [1, 2, 3, 4, 5].map(index =>
+  `.go-cart-head-cell:nth-child(${index}) { background: var(--go-col${index}-headFill, transparent); color: var(--go-col${index}-ink, inherit); }\n`
+  + `.go-cart-row .go-cart-cell:nth-child(${index}) { background: var(--go-col${index}-cellFill, transparent); color: var(--go-col${index}-cellInk, var(--go-row-ink, #101828)); }`
+).join('\n');
+
+/** The small buttons of a row (first to fourth) keep the alignment, shadow and wrapping the design saves. */
+const buttonRules = (): string => [1, 2, 3, 4].map(index => {
+  const name = index === 1 ? 'button' : 'button' + index;
+  const classes = ['cart', 'table', 'card'].map(kind => '.go-' + kind + '-action' + (index === 1 ? '' : '-' + index)).join(', ');
+  const own = index > 2
+    ? `${classes} { height: var(--go-${name}-height, 28px); min-width: var(--go-${name}-width, 0); border: 1px solid var(--go-${name}-border, transparent);\n  border-radius: var(--go-${name}-radius, 8px); background: var(--go-${name}-fill, #f2f4f7); color: var(--go-${name}-ink, #101828);\n  font-size: var(--go-${name}-size, 12px); font-weight: var(--go-${name}-bold, 600); }\n`
+    : '';
+  return own + `${classes} { text-align: var(--go-${name}-align, center); box-shadow: var(--go-${name}-shadow, none); white-space: var(--go-${name}-wrap, nowrap); }`;
+}).join('\n');
+
+/** The fields of an ID card (first to twelfth): fill, border, text colour, size, weight, alignment and wrapping. */
+const fieldRules = (): string => Array.from({ length: 12 }, (_, index) => {
+  const name = 'field' + (index + 1);
+  return `.go-id-card-field-${index + 1} { background: var(--go-${name}-fill, transparent); border: 1px solid var(--go-${name}-border, transparent);\n  color: var(--go-${name}-ink, inherit); font-size: var(--go-${name}-size, inherit); font-weight: var(--go-${name}-bold, inherit);\n  text-align: var(--go-${name}-align, left); white-space: var(--go-${name}-wrap, normal); }\n`
+    + `.go-id-card-field-${index + 1} > * { color: inherit; font-size: inherit; }`;
+}).join('\n');
 
 /** Every look that is not a colour of the design: kept in one place, readable and editable. */
 export const baseCss = (brand = '#2453d6'): string => `/* Base look of the generated app. Each page adds its own styles/<page>.css. */
@@ -1051,6 +1099,73 @@ body {
 .go-toggle-knob { top: 3px; left: 3px; width: 24px; height: 24px; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
 .go-toggle.is-on .go-toggle-track { background: var(--go-brand); }
 .go-toggle.is-on .go-toggle-knob { left: calc(100% - 27px); }
+
+/* The rest of the saved looks of the Page Builder's catalog: each part reads the custom property its
+   own look is saved in (see properties.ts), and keeps its plain look where the design saves none. */
+/* A card's title takes the heading colour, else the value colour, else the label colour (the builder's order). */
+.go-card-title { color: var(--go-header-ink, var(--go-defaultValue-ink, var(--go-cardBody-ink, inherit))); }
+.go-card-title, .go-cart-header, .go-table-head { box-shadow: var(--go-header-shadow, none); }
+.go-card-title { white-space: var(--go-header-wrap, nowrap); }
+.go-card-subtitle { text-align: var(--go-footer-align, left); border: 1px solid var(--go-footer-border, transparent);
+  border-radius: var(--go-footer-radius, 0); box-shadow: var(--go-footer-shadow, none);
+  white-space: var(--go-footer-wrap, normal); }
+.go-card-supporting { border: 1px solid var(--go-supporting-border, transparent); border-radius: var(--go-supporting-radius, 0);
+  box-shadow: var(--go-supporting-shadow, none); white-space: var(--go-supporting-wrap, normal);
+  height: var(--go-supporting-height, auto); width: var(--go-supporting-width, auto); }
+.go-card-grid { border: 1px solid var(--go-grid-border, transparent); border-radius: var(--go-grid-radius, 0);
+  box-shadow: var(--go-grid-shadow, none); }
+.go-card-media { box-shadow: var(--go-image-shadow, none); }
+.go-card-badge, .go-id-card-badge { border: 1px solid var(--go-badge-border, transparent); box-shadow: var(--go-badge-shadow, none);
+  width: var(--go-badge-width, auto); white-space: var(--go-badge-wrap, nowrap); text-align: var(--go-badge-align, left); }
+/* A selected card keeps the design's focused look: border, shadow and text. */
+.go-card.is-selected { border: 1px solid var(--go-focusedCard-border, transparent);
+  box-shadow: var(--go-focusedCard-shadow, 0 0 0 2px var(--go-accent, #2453d6) inset);
+  color: var(--go-focusedText-ink, inherit); font-size: var(--go-focusedText-size, inherit);
+  font-weight: var(--go-focusedText-bold, inherit); }
+
+/* The boxes of a table and a cart, and the lines inside them. */
+.go-table { background: var(--go-table-fill, #fff); border: 1px solid var(--go-table-border, transparent);
+  border-radius: var(--go-table-radius, 0); box-shadow: var(--go-table-shadow, none); }
+.go-cart { box-shadow: var(--go-table-shadow, none); padding: 0 var(--go-tableSide-pad, 0); }
+.go-table-row, .go-cart-row { box-shadow: var(--go-row-shadow, none); }
+.go-table-row { width: var(--go-row-width, 100%); }
+.go-cart-row-supporting { background: var(--go-rowSupporting-fill, transparent);
+  border: 1px solid var(--go-rowSupporting-border, transparent); border-radius: var(--go-rowSupporting-radius, 0);
+  box-shadow: var(--go-rowSupporting-shadow, none); text-align: var(--go-rowSupporting-align, left);
+  min-height: var(--go-rowSupporting-height, 0); white-space: var(--go-rowSupporting-wrap, normal); }
+.go-cart-summary { font-weight: var(--go-summary-bold, 400); text-align: var(--go-summary-align, left);
+  width: var(--go-summary-width, 100%); white-space: var(--go-summary-wrap, normal); }
+.go-cart-total:last-child { font-weight: var(--go-summary2-bold, 700); text-align: var(--go-summary2-align, left); }
+/* The plus and minus of a cart line. */
+.go-cart-qty button[aria-label^="Decrease"] { background: var(--go-stepDown-fill, #fff);
+  color: var(--go-stepDown-ink, inherit); border-color: var(--go-stepDown-border, #d0d5dd);
+  border-radius: var(--go-stepDown-radius, 6px); width: var(--go-stepDown-width, 22px);
+  height: var(--go-stepDown-height, 22px); font-size: var(--go-stepDown-size, inherit);
+  font-weight: var(--go-stepDown-bold, 400); text-align: var(--go-stepDown-align, center); }
+.go-cart-qty button[aria-label^="Increase"] { background: var(--go-stepUp-fill, #fff);
+  color: var(--go-stepUp-ink, inherit); border-color: var(--go-stepUp-border, #d0d5dd);
+  border-radius: var(--go-stepUp-radius, 6px); width: var(--go-stepUp-width, 22px);
+  height: var(--go-stepUp-height, 22px); font-size: var(--go-stepUp-size, inherit);
+  font-weight: var(--go-stepUp-bold, 400); box-shadow: var(--go-stepUp-shadow, none);
+  text-align: var(--go-stepUp-align, center); }
+${cartColumnRules()}
+${buttonRules()}
+${fieldRules()}
+
+/* A chart: the plot is the box the bars stand in; the six series colours of the design take the bars in turn. */
+.go-chart { background: var(--go-plot-fill, #fff); border: 1px solid var(--go-plot-border, transparent);
+  border-radius: var(--go-plot-radius, 0); box-shadow: var(--go-plot-shadow, none); }
+.go-chart-bar { background: var(--go-brand); }
+${[1, 2, 3, 4, 5, 6].map(index => `.go-chart > div:nth-child(6n+${index % 6}) .go-chart-bar { background: var(--go-series${index}-fill, var(--go-brand)); }`).join('\n')}
+
+/* The dock: the look of one item and of the one that is chosen. */
+.go-dock { padding: var(--go-numpad-pad, 0); }
+.go-dock-item { background: var(--go-key-fill, transparent); border: 1px solid var(--go-key-border, transparent);
+  border-radius: var(--go-key-radius, 0); font-weight: var(--go-key-bold, 400); }
+.go-dock-item.is-active { color: var(--go-keyFocused-ink, var(--go-dock-ink, var(--go-brand))); }
+/* The map of a space map, and the chosen tab's text. */
+.go-spacemap { background: var(--go-map-fill, var(--go-map, #eef2f6)); }
+.go-tab.is-active { color: var(--go-selected-ink, var(--go-tab-ink, inherit)); }
 `;
 
 export const readme = (appApi: string, title: string, notes: string[]): string => `# ${title} (${appApi})

@@ -137,6 +137,7 @@ import {NativeTenantRecordReader} from './native-tenant-records.js';
 import {rotateFirstLoginPassword} from './first-login-rotation.js';
 import {registerAppVersionRoutes} from './app-version-service.js';
 import {registerAppCodeExport} from './app-code-export.js';
+import {registerPublishGoRoute} from './publish-go-route.js';
 import {reconcileBootstrapPassword} from './bootstrap-password-sync.js';
 import {mediaWidthStep,resizeMediaImage} from './media-resize.js';
 
@@ -1870,7 +1871,10 @@ export function createSystemServer(db:SqlPersistence) {
   // The app link: /s/<app> opens that tenant's newest standalone build.
   app.get('/s/:appApi',route(async(req,res)=>{
     const actor=req.actor!;
-    const appApi=String(req.params.appApi);
+    // App names are stored in capitals (SMARTTILL_GO), but the link a Go app writes
+    // for itself is lowercase (/s/smarttill_go). Read the name in capitals, or the
+    // lookup below finds no build and the link looks dead.
+    const appApi=String(req.params.appApi).toUpperCase();
     if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(appApi))throw new Error('Invalid app');
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
@@ -2268,7 +2272,12 @@ export function createSystemServer(db:SqlPersistence) {
   registerAppVersionRoutes(app,db,rbac,pages);
   // App Studio code download: the app's code rows (+ the Print Templates it uses), and a .zip
   // of the plain React app the converter builds from them. Same permission as publishing.
-  registerAppCodeExport(app,db,rbac);
+  // The input file: each page of the app's published version, as saved (not read back from code).
+  const publishedPage=(tenantId:string,pageApi:string,variant:string,version:number)=>
+    pages.version(tenantId,pageApi,pageLayoutVariant(variant),version);
+  registerAppCodeExport(app,db,rbac,publishedPage);
+  registerPublishGoRoute(app,db,rbac,publishedPage,
+   (tenantId,pageApi,variant,version)=>pages.assertFormulas(tenantId,pageApi,pageLayoutVariant(variant),version));
   // Page runtime errors: browser reports in, Setup list out.
   registerPageErrorRoutes(app,db,rbac);
   // The layout a page opens in (Page settings > Default layout). Stored as the page's creation layout.

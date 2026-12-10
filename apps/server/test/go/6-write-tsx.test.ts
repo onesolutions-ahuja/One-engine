@@ -34,8 +34,7 @@ test('step 6: the page is plain React with a fixed canvas and its components', (
   assert.match(tsx.content, /<SmartText className="c-login-ShopName" text=\{tenant\["name"\]\} \/>/);
   assert.match(tsx.content, /<SmartCardGrid className="c-login-StaffGrid"/);
   assert.match(tsx.content, /filter=\{\(r\) => eq\(fld\(r, "Active"\), true\)\}/);
-  // The row that was chosen is the action's record: @record and @recordId read it.
-  assert.match(tsx.content, /onSelect=\{\(row\) => \{ p\.setObj\("StaffGrid.Selected", row\); actions\.staffGrid_click\(p, d, undefined, \{ recordId: row\.Id, record: row \}\); \}\}/);
+  assert.match(tsx.content, /onSelect=\{\(row\) => \{ p\.setObj\("StaffGrid.Selected", row\); actions\.staffGrid_click\(p, d\); \}\}/);
   assert.match(tsx.content, /import '\.\.\/styles\/login\.css';/);
   assert.ok(!tsx.content.includes('@ThisPage'), 'no binding syntax in the page');
 });
@@ -58,6 +57,52 @@ test('step 6: the table box uses the radius of the design, not the inner grid ra
   assert.match(tsx.content, /tableRadius=\{16\}/);
 });
 
+test('step 6: the cart box uses the radius of the design, not the inner grid radius', () => {
+  const raw = structuredClone(sampleInput) as Record<string, any>;
+  raw['login.Custom'].components.push({
+    id: 'c9', type: 'Custom:smart_cart', label: 'SaleCart', visible: true,
+    position: { x: 0, y: 0, width: 800, height: 300 },
+    properties: { navigatorName: 'SaleCart', objectApiName: 'Cart', radius: 12, tableRadius: 0 }
+  });
+  const { tsx } = build(raw);
+  assert.match(tsx.content, /tableRadius=\{12\}/);
+});
+
+test('step 6: a multipage carries the design numbers of its tabs', () => {
+  const raw = structuredClone(sampleInput) as Record<string, any>;
+  raw['login.Custom'].components.push(
+    {
+      id: 'm1', type: 'Custom:smart_multipage', label: 'BillingPages', visible: true,
+      position: { x: 0, y: 0, width: 800, height: 300 },
+      properties: { navigatorName: 'BillingPages', libraryComponentId: 'smart_multipage' }
+    },
+    {
+      id: 'm2', type: 'Custom:smart_container', label: 'Till', visible: true,
+      position: { x: 0, y: 0, width: 800, height: 300 },
+      properties: { navigatorName: 'Till', layoutParentId: 'm1', pageIndex: 0, libraryComponentId: 'smart_container' }
+    },
+    {
+      id: 'm3', type: 'Custom:smart_container', label: 'Dashboard', visible: true,
+      position: { x: 0, y: 0, width: 800, height: 300 },
+      properties: { navigatorName: 'Dashboard', layoutParentId: 'm1', pageIndex: 5, libraryComponentId: 'smart_container' }
+    },
+    {
+      id: 'm4', type: 'Custom:smart_container', label: 'Reports', visible: true,
+      position: { x: 0, y: 0, width: 800, height: 300 },
+      properties: { navigatorName: 'Reports', layoutParentId: 'm1', pageIndex: 9, libraryComponentId: 'smart_container' }
+    }
+  );
+  const { tsx } = build(raw);
+  assert.match(tsx.content, /tabs=\{\["Till", "Dashboard", "Reports"\]\}/);
+  assert.match(tsx.content, /tabIndexes=\{\[0, 5, 9\]\}/);
+});
+
+test('step 6: the page passes how many components each layout draws to the picker', () => {
+  const { tsx } = build();
+  assert.match(tsx.content, /layoutCounts: Record<string, number> = \{\n  "Custom": 4\n\};/);
+  assert.match(tsx.content, /useLayout\(Object\.keys\(layouts\), 320, 10000, layoutCounts\)/);
+});
+
 test('step 6: an unknown component type becomes a grey box, never a crash', () => {
   const raw = structuredClone(sampleInput) as Record<string, any>;
   raw['login.Custom'].components.push({
@@ -72,7 +117,7 @@ test('step 6: an unknown component type becomes a grey box, never a crash', () =
 test('step 6: the actions file holds plain functions and imports only what it calls', () => {
   const { actions } = build();
   assert.ok(actions);
-  assert.match(actions!.content, /export function key1_click\(p: PageApi, d: DataApi, value\?: any, event: EventContext = \{\}\)/);
+  assert.match(actions!.content, /export function key1_click\(p: PageApi, d: DataApi, eventValue\?: any, event: EventContext = \{\}\)/);
   assert.match(actions!.content, /import \{ cat, gte, len \} from '\.\.\/lib\/formula';/);
   assert.ok(!actions!.content.includes('=IF('));
 });

@@ -5,6 +5,7 @@ import { buildTree } from './2-build-tree.js';
 import { convertPage, convertValue, type GoPageCode } from './4-convert-formulas.js';
 import { convertCss, cssPath } from './5-convert-css.js';
 import { pageComponentName } from './8-router-popups.js';
+import { defaultOf } from '../properties.js';
 
 /** The component file copied for each library type the design uses. */
 const COMPONENTS: Record<string, string> = {
@@ -42,7 +43,11 @@ const FORMULA_HELPERS = [
   'isNumber', 'blankValue', 'not', 'and', 'or', 'ifError', 'eq', 'ne', 'lt', 'gt', 'lte', 'gte',
   'connected', 'geo', 'dist', 'TODO_FUNCTION', 'runActions'
 ];
-const APP_HELPERS = ['openPage', 'openPopup', 'closePopup', 'goTab', 'toast', 'printMessage', 'pairDisplay'];
+const APP_HELPERS = ['openPage', 'openPopup', 'closePopup', 'goTab', 'showTabHere', 'setPageTab', 'openWindow', 'toast', 'printMessage', 'pairDisplay'];
+/** src/lib/server.ts (the Une server) and src/lib/actions.ts (loops, waits). */
+const SERVER_HELPERS = ['callout', 'sendEmail', 'sendWhatsApp', 'sendSms', 'createPdf', 'guestLink', 'signIn',
+  'deviceCommand', 'printTemplate', 'showOnScreens', 'pairDisplayScreen', 'pairGuestScreen'];
+const ACTION_HELPERS = ['loopTimes', 'repeatTimes', 'repeatPause', 'pause', 'runAsync'];
 
 const usedHelpers = (source: string, names: readonly string[]): string[] =>
   names.filter(name => new RegExp('\\b' + name + '\\s*\\(').test(source)).sort();
@@ -157,7 +162,16 @@ function propertyExpression(render: GoLayoutRender, node: GoNode, property: stri
 function visibleAttribute(render: GoLayoutRender, node: GoNode): string {
   const formula = render.code.values.get(node.id)?.get('visibleFormula');
   if (formula) return attr('visible', formula);
-  return node.visible ? '' : attr('visible', 'false');
+  // A component hidden in the builder, or one whose own Visible property is off.
+  return node.visible && node.properties.visible !== false ? '' : attr('visible', 'false');
+}
+
+/** A text the design saves as plain text (not a formula), else the builder's own default for it. */
+function plainText(node: GoNode, key: string): string | undefined {
+  const saved = textOf(node.properties[key]).trim();
+  if (saved && !saved.startsWith('=')) return saved;
+  const fallback = defaultOf(node.library, key);
+  return typeof fallback === 'string' && fallback ? fallback : undefined;
 }
 
 const handlerName = (render: GoLayoutRender, node: GoNode, event: string): string | undefined =>
@@ -170,6 +184,12 @@ function callHandler(render: GoLayoutRender, node: GoNode, event: string, args: 
   return `actions.${name}(${args})`;
 }
 
+/** @ThisTenant.Company.Name → tenant["name"] (the company values the app carries), else ''. */
+function tenantValue(source: string): string {
+  const match = /^@ThisTenant\.Company\.([A-Za-z][A-Za-z0-9_]*)$/.exec(source.trim());
+  return match ? 'tenant[' + JSON.stringify(match[1]!.toLowerCase()) + ']' : '';
+}
+
 /** Renders one node and everything under it. */
 function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: number): string[] {
   const library = node.library;
@@ -180,7 +200,7 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
   if (!component) {
     ctx.issues.push(issue('component.unsupported', where,
       'The component type "' + node.type + '" has no plain React version yet: it shows as a grey box.'));
-    const box = `${pad}<div${attr('className', ((className ?? '') + ' go-component go-unsupported').trim(), true)}>${'{'}/* TODO: no plain React version of ${library} */{'}'}Not supported: ${library}</div>`;
+    const box = `${pad}<div${attr('className', ((className ?? '') + ' go-component go-unsupported').trim(), true)}>${'{'}/* TODO: no plain React version of ${library} */${'}'}Not supported: ${library}</div>`;
     return [box];
   }
   ctx.used.add(library);
@@ -238,6 +258,17 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const source = render.code.values.get(node.id)?.get('imageSource');
       attributes.push(attr('src', source ?? JSON.stringify(textOf(node.properties.imageSource))));
       attributes.push(attr('alt', textOf(node.label), true));
+      const fill = textOf(node.properties.imageFill);
+      if (fill) attributes.push(attr('fit', JSON.stringify(fill)));
+      const imageRadius = Number(node.properties.imageRadius);
+      if (node.properties.imageRadius !== undefined && Number.isFinite(imageRadius)) attributes.push(attr('radius', String(imageRadius)));
+      // The text beside the image (textSource): a formula value, or the company's own value.
+      const caption = render.code.values.get(node.id)?.get('textSource')
+        ?? tenantValue(textOf(node.properties.textSource));
+      if (caption) {
+        attributes.push(attr('text', caption));
+        attributes.push(attr('placement', JSON.stringify(textOf(node.properties.imagePlacement) || 'left')));
+      }
       break;
     }
     case 'smart_card_grid': {
@@ -252,7 +283,7 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       if (image) attributes.push(attr('image', `(r) => ${record(image)}`));
       const state = textOf(node.properties.navigatorName) + '.Selected';
       attributes.push(attr('selectedId', `p.obj(${JSON.stringify(state)})?.Id`));
-      const click = callHandler(render, node, 'click', 'p, d, undefined, { recordId: row.Id, record: row }', ctx);
+      const click = callHandler(render, node, 'click', 'p, d', ctx);
       attributes.push(attr('onSelect', `(row) => { p.setObj(${JSON.stringify(state)}, row);${click ? ' ' + click + ';' : ''} }`));
       attributes.push(attr('cardsPerRow', String(Number(node.properties.cardsPerRow) || 4)));
       if (Number(node.properties.cardsPerColumn) > 0)
@@ -365,6 +396,9 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const bound = textOf(node.properties.boundField) || textOf(node.properties.navigatorName);
       attributes.push(attr('value', `p.get(${JSON.stringify(bound)})`));
       attributes.push(attr('placeholder', textOf(node.properties.placeholder) || 'Search', true));
+      // The builder only searches once this many letters are typed (3 unless the design says another).
+      const minChars = Math.trunc(Number(node.properties.searchMinChars ?? defaultOf('smart_search', 'searchMinChars')));
+      if (minChars > 0) attributes.push(attr('minChars', String(minChars)));
       const change = callHandler(render, node, 'change', 'p, d, next, { value: next }', ctx);
       attributes.push(attr('onChange', `(next) => { p.set(${JSON.stringify(bound)}, next);${change ? ' ' + change + ';' : ''} }`));
       break;
@@ -373,6 +407,9 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const options = collectionValues(node.properties.selectorOptionsFormula)
         .concat(listOf(node.properties.selectorOptions));
       attributes.push(attr('options', `[${options.map(option => `{ value: ${JSON.stringify(option)}, label: ${JSON.stringify(option)} }`).join(', ')}]`));
+      // The box shows the Placeholder of the design, else its Label, else "Select" (as the builder does).
+      const hint = plainText(node, 'placeholder') ?? plainText(node, 'label');
+      if (hint) attributes.push(attr('placeholder', hint, true));
       const bound = textOf(node.properties.boundField) || textOf(node.properties.navigatorName);
       attributes.push(attr('value', `p.get(${JSON.stringify(bound)})`));
       const change = callHandler(render, node, 'change', 'p, d, next, { value: next }', ctx);
@@ -429,6 +466,11 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
         (Number(a.properties.pageIndex) || 0) - (Number(b.properties.pageIndex) || 0));
       const names = pages.map(child => child.label);
       attributes.push(attr('tabs', `[${names.map(name => JSON.stringify(name)).join(', ')}]`));
+      // The design numbers its tabs by pageIndex (BillingPages: 0, 1, 3, 5, 6, 7, 9, 10, 16),
+      // and SCREEN(page, Tabs, n) uses that number. The tabs here are packed into positions
+      // 0..n-1, so the number must travel with the tabs or Dashboard (5) lands on Cash Count.
+      const indexes = pages.map(child => Number(child.properties.pageIndex) || 0);
+      attributes.push(attr('tabIndexes', `[${indexes.join(', ')}]`));
       const boundFormula = textOf(node.properties.multiPageActive);
       const boundState = boundFormula ? stateNameOf(boundFormula) : '';
       const active = render.code.values.get(node.id)?.get('multiPageActive')
@@ -445,6 +487,8 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const bound = textOf(node.properties.boundField) || textOf(node.properties.navigatorName);
       attributes.push(attr('value', `p.get(${JSON.stringify(bound)})`));
       attributes.push(attr('labelField', textOf(node.properties.selectorPicklistField) || 'Name', true));
+      const lookupHint = plainText(node, 'placeholder');
+      if (lookupHint) attributes.push(attr('placeholder', lookupHint, true));
       const change = callHandler(render, node, 'change', 'p, d, next, { value: next?.Id, recordId: next?.Id, record: next }', ctx);
       attributes.push(attr('onChange', `(row) => { p.set(${JSON.stringify(bound)}, row?.Id ?? '');${change ? ' ' + change + ';' : ''} }`));
       break;
@@ -568,22 +612,10 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
         const saved = index === 0 ? firstSource : textOf(node.properties['column' + (index + 1) + 'Source']);
         return /@?([A-Za-z][A-Za-z0-9_]*)$/.exec(saved.trim())?.[1] ?? '';
       };
-      // A column the design gives a formula shows that formula's value for each line, as the
-      // builder does: *Each* and *Total* are written with FORMAT(…) in the design, not a field.
-      const cartObject = textOf(node.properties.objectApiName);
-      const valueOfColumn = (index: number): string | undefined => {
-        const raw = (index === 0 ? firstSource : textOf(node.properties['column' + (index + 1) + 'Source'])).trim();
-        if (!raw || !/^[=@]/.test(raw)) return undefined;
-        const value = recordExpression(raw, cartObject, ctx,
-          where + ' · column' + (index + 1) + 'Source', render.code.rename);
-        return `(r) => ${value}`;
-      };
-      attributes.push(attr('columns', `[${headings.map((heading, index) => {
-        const value = valueOfColumn(index);
-        return '{ ' + (heading === undefined ? '' : `header: ${JSON.stringify(heading)}, `)
-          + (value ? `value: ${value}` : `field: ${JSON.stringify(sourceOf(index))}`)
-          + (aligns[index] ? `, align: ${JSON.stringify(aligns[index])}` : '') + ' }';
-      }).join(', ')}]`));
+      attributes.push(attr('columns', `[${headings.map((heading, index) =>
+        '{ ' + (heading === undefined ? '' : `header: ${JSON.stringify(heading)}, `)
+        + `field: ${JSON.stringify(sourceOf(index))}`
+        + (aligns[index] ? `, align: ${JSON.stringify(aligns[index])}` : '') + ' }').join(', ')}]`));
       const widths = [1, 2, 3, 4, 5].map(index => Number(node.properties['cartColumn' + index + 'Width']) || 0);
       attributes.push(attr('widths', `[${widths.join(', ')}]`));
       const shown = listOf(node.properties.columnVisibility);
@@ -652,8 +684,12 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       if (cartFill) attributes.push(attr('tableFill', JSON.stringify(cartFill)));
       const cartBorder = textOf(node.properties.tableBorderColor);
       if (cartBorder) attributes.push(attr('tableBorder', JSON.stringify(cartBorder)));
-      if (Number(node.properties.tableRadius) > 0)
-        attributes.push(attr('tableRadius', String(Math.round(Number(node.properties.tableRadius)))));
+      // The cart box uses the radius of the component itself, as the Page Builder draws
+      // it; tableRadius is the inner grid and must not win over the design (same as a table).
+      const cartBoxRadius = Number(node.properties.radius) > 0
+        ? Number(node.properties.radius) : Number(node.properties.tableRadius);
+      if (cartBoxRadius > 0)
+        attributes.push(attr('tableRadius', String(Math.round(cartBoxRadius))));
       if (Number(node.properties.headerBoxHeight) > 0)
         attributes.push(attr('headerHeight', String(Math.round(Number(node.properties.headerBoxHeight)))));
       const cartState = textOf(node.properties.navigatorName) + '.Selected';
@@ -677,7 +713,7 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
         const constant = typeof visible === 'string' && visible.trim().toUpperCase() === '=FALSE' ? false
           : typeof visible === 'string' && visible.trim().toUpperCase() === '=TRUE' ? true : undefined;
         if (constant === false) continue;
-        items.push(`{ label: ${JSON.stringify(label)}, icon: ${JSON.stringify(icon)}`
+        items.push(`{ item: ${index}, label: ${JSON.stringify(label)}, icon: ${JSON.stringify(icon)}`
           + (shown ? `, visible: Boolean(${shown})` : '') + ' }');
       }
       attributes.push(attr('items', `[${items.join(', ')}]`));
@@ -687,7 +723,14 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       if (iconSize > 0) attributes.push(attr('iconSize', String(Math.round(iconSize))));
       const active = render.code.values.get(node.id)?.get('dockActiveItem');
       if (active) attributes.push(attr('active', active));
-      attributes.push(attr('onSelect', '(index) => p.set("DockIndex", index)'));
+      // Each item runs its own action (dockItem<n>), by the item's number in the design: hidden
+      // items do not shift the others.
+      const calls: string[] = [];
+      for (let index = 1; index <= count; index++) {
+        const call = callHandler(render, node, 'dockItem' + index, 'p, d, undefined, { value: item.label }', ctx);
+        if (call) calls.push(`if (item.item === ${index}) ${call};`);
+      }
+      attributes.push(attr('onSelect', `(index, item) => { p.set("DockIndex", item.item ?? index + 1);${calls.length ? ' ' + calls.join(' ') : ''} }`));
       break;
     }
     case 'smart_spacemap': {
@@ -715,6 +758,12 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       close = false;
   }
 
+  // What a list says when it has nothing to show: the design's Empty text, else the builder's own words.
+  if (['smart_cart', 'smart_table', 'smart_card_grid', 'smart_ticket_board'].includes(library)) {
+    const empty = plainText(node, 'emptyText');
+    if (empty) attributes.push(attr('emptyText', empty, true));
+  }
+
   const tag = component;
   const attributeText = attributes.filter(Boolean).join('');
   if (!children.length) return [`${pad}<${tag}${attributeText} />`];
@@ -736,10 +785,16 @@ function actionsSource(pageApi: string, renders: GoLayoutRender[], ctx: Context)
       seen.add(action.name);
       const statements = action.statements;
       const declared = aliasDeclarations(pageAliases, statements.join('\n')).map(line => '  ' + line);
+      // A step that waits for the server (CALLOUT, EMAIL, PRINT…) makes the action wait: it runs
+      // inside runAsync, which shows a failure to the person and stops the steps after it.
+      const waits = statements.some(line => /\bawait\b/.test(line));
+      const body = waits
+        ? ['  return runAsync(async () => {', ...statements.map(line => '    ' + line), '  });']
+        : statements.map(line => '  ' + line);
       bodies.push(
         `/** ${action.event} of ${render.page.label} (${render.page.layout}). */\n` +
-        `export function ${action.name}(p: PageApi, d: DataApi, value?: any, event: EventContext = {}) {\n` +
-        [...declared, ...statements.map(line => '  ' + line)].join('\n') +
+        `export function ${action.name}(p: PageApi, d: DataApi, eventValue?: any, event: EventContext = {}) {\n` +
+        [...declared, ...body].join('\n') +
         '\n}'
       );
     }
@@ -748,11 +803,15 @@ function actionsSource(pageApi: string, renders: GoLayoutRender[], ctx: Context)
   const source = bodies.join('\n\n');
   const helpers = usedHelpers(source, FORMULA_HELPERS);
   const appHelpers = usedHelpers(source, APP_HELPERS);
+  const serverHelpers = usedHelpers(source, SERVER_HELPERS);
+  const actionHelpers = usedHelpers(source, ACTION_HELPERS);
   const imports = [
     "import type { DataApi, EventContext, PageApi } from '"+"../lib/types';",
     tenantImport(source),
     helpers.length ? `import { ${helpers.join(', ')} } from '${''}../lib/formula';` : '',
-    appHelpers.length ? `import { ${appHelpers.join(', ')} } from '${''}../lib/app';` : ''
+    appHelpers.length ? `import { ${appHelpers.join(', ')} } from '${''}../lib/app';` : '',
+    serverHelpers.length ? `import { ${serverHelpers.join(', ')} } from '${''}../lib/server';` : '',
+    actionHelpers.length ? `import { ${actionHelpers.join(', ')} } from '${''}../lib/actions';` : ''
   ].filter(Boolean).join('\n');
   return `/* Every action of the ${pageApi} page, as plain TypeScript functions. */\n${imports}\n\n${source}\n`;
 }
@@ -819,10 +878,16 @@ export function writePage(pageApi: string, renders: GoLayoutRender[], plan: GoDa
   const map = renders.map(render =>
     `  ${JSON.stringify(render.page.layout)}: ${pageModule.replace(/Page$/, '')}${render.page.layout.replace(/[^A-Za-z0-9]/g, '')}`
   ).join(',\n');
+  // How many components each layout draws: the picker falls back to a layout with
+  // components when the width rule would pick an empty one (blank below 1200px).
+  const counts = renders.map(render =>
+    `  ${JSON.stringify(render.page.layout)}: ${render.page.components.length}`
+  ).join(',\n');
   const source = `${imports}\n\n${body}\n\n/** The layout to draw: one layout is always used; more are picked by screen width. */\n` +
     `const layouts: Record<string, ComponentType> = {\n${map}\n};\n\n` +
+    `const layoutCounts: Record<string, number> = {\n${counts}\n};\n\n` +
     `export default function ${pageModule}() {\n` +
-    `  const layout = useLayout(Object.keys(layouts), ${custom?.page.customTargetMinWidth ?? 320}, ${custom?.page.customTargetMaxWidth ?? 10000});\n` +
+    `  const layout = useLayout(Object.keys(layouts), ${custom?.page.customTargetMinWidth ?? 320}, ${custom?.page.customTargetMaxWidth ?? 10000}, layoutCounts);\n` +
     '  const View = layouts[layout] ?? layouts[Object.keys(layouts)[0] as string];\n' +
     '  return View ? <View /> : null;\n' +
     '}\n';

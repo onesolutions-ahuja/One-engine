@@ -15,9 +15,13 @@ export const pagePath = (pageApi: string): string => '/' + pageApi;
 /** True for the pages the design marks as popups (In-Screen Page). */
 export const isPopup = (page: GoPage): boolean => page.pageType === 'In-Screen Page';
 
-/** The page the app opens first: the first App Page of the design, else the first page. */
+/** The page the app opens first: the first App Page of the design that has components,
+ *  else the first App Page, else the first page. Never an empty page: with the pages in
+ *  name order the old rule took kds first, which has no components, so the app opened
+ *  blank white. (The app's chosen home page, when the design sets one, wins over this.) */
 export function entryPage(pages: readonly GoPage[]): string {
-  const app = pages.find(page => !isPopup(page));
+  const withContent = pages.find(page => !isPopup(page) && (page.components?.length ?? 0) > 0);
+  const app = withContent ?? pages.find(page => !isPopup(page));
   return (app ?? pages[0])?.pageApi ?? 'home';
 }
 

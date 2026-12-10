@@ -18,8 +18,12 @@ export type AppRuntimeMetadata = {
 };
 
 const appPath = /^\/une\/apps\/([A-Za-z][A-Za-z0-9_]*)(?:\/pages\/[A-Za-z][A-Za-z0-9_]*|\/home)\/?$/;
-/** The app whose published page this address opens (/une/apps/<APP>/pages/<page> or /home), if any. */
+const goAppPath = /^\/s\/([a-z][a-z0-9_]*_go)\/?$/;
+/** The app whose published page this address opens (/une/apps/<APP>/pages/<page> or /home,
+ *  or a Go app at /s/<app>), if any. */
 export function publishedAppIdFromPath(pathname: string): string | undefined {
+  const go = goAppPath.exec(pathname);
+  if (go) return go[1]!.toUpperCase();
   return appPath.exec(pathname)?.[1];
 }
 

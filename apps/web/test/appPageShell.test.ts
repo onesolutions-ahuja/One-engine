@@ -5,7 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {publishedAppIdFromPath,readAppRuntimeMetadata,cachedAppRuntimeMetadata,rememberAppRuntimeMetadata,
  pageCanvasOf,appRuntimeCacheKey} from '../src/core/workspace/AppShell/appRuntimeMetadata.ts';
-import {isGoAppId,goAppPath,appRoutePathWithoutBase} from '../src/core/workspace/Navigation/appRouting.ts';
+import {isGoAppId,goAppPath,appRoutePathWithoutBase,parseAppRoute} from '../src/core/workspace/Navigation/appRouting.ts';
 import {rememberBootAppRuntime,takeBootAppRuntime} from '../src/core/workspace/AppShell/bootAppRuntime.ts';
 
 const src=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../src');
@@ -116,6 +116,26 @@ test('a Go app lives at /s/<app>, a normal app at /une/apps/<APP>/home',()=>{
  assert.equal(appRoutePathWithoutBase({kind:'app-home',appId:'SMARTTILL'}),'/une/apps/SMARTTILL/home');
  assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'SMARTTILL_GO',pageApiName:'kds'}),'/s/smarttill_go?page=kds');
  assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'SMARTTILL',pageApiName:'kds'}),'/une/apps/SMARTTILL/pages/kds');
+});
+
+test('/s/<app> opens the Go app in the app shell, never Setup Home',()=>{
+ assert.deepEqual(parseAppRoute('/s/smarttill_go'),{kind:'app-home',appId:'SMARTTILL_GO'});
+ assert.deepEqual(parseAppRoute('/s/smarttill_go','?page=kds'),{kind:'app-page',appId:'SMARTTILL_GO',pageApiName:'kds'});
+ assert.equal(publishedAppIdFromPath('/s/smarttill_go'),'SMARTTILL_GO');
+ assert.equal(publishedAppIdFromPath('/s/smarttill_go/'),'SMARTTILL_GO');
+ // Anything that is not a Go app still falls through to Setup Home.
+ assert.deepEqual(parseAppRoute('/s/smarttill'),{kind:'setup',workspace:'home'});
+ assert.deepEqual(parseAppRoute('/s/'),{kind:'setup',workspace:'home'});
+ assert.equal(publishedAppIdFromPath('/s/smarttill'),undefined);
+});
+
+test('the outer address never gains a hash from the app inside the frame',()=>{
+ const shell=read('core/workspace/AppShell/AppPageShell.tsx');
+ // The frame's source carries the search (?page=) but never the hash.
+ assert.doesNotMatch(shell,/window\.location\.hash/);
+ assert.doesNotMatch(shell,/syncHash|setInterval/);
+ // A refresh opens the app at its home page; the address stays clean.
+ assert.match(shell,/setOpening\(\{ url: answer\.url \+ \(window\.location\.search \|\| ''\) \}\)/);
 });
 
 test('the app address never changes to the build hash address',()=>{

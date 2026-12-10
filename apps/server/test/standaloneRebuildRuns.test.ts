@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {publishAppVersion} from '../src/system-support/app-version-service.js';
-import {rebuildStandalone,type StandaloneBuilder,
+import {rebuildStandalone,resolveStandaloneHome,type StandaloneBuilder,
  type StandaloneInput} from '../src/page-compiler/standalone/standaloneStore.js';
 
 type Stored={appApi:string;version:number;issues:string[]};
@@ -90,6 +90,28 @@ test('a failed build is logged, rolled back and returned, never thrown',async()=
  assert.equal(outcome.build,null);
  assert.equal(outcome.error,'Could not resolve "./pages/SMARTTILL_POS/page.tsx"');
  assert.deepEqual(db.committed,[],'a failed build must not leave a row behind');
+});
+
+test('the app opens on its home page, never on an empty first page',async()=>{
+ // A db that answers only the home-page questions, in the order they are asked.
+ const homeDb=(versionHome:string,chosenHome:string)=>({query:async(sql:string)=>{
+  if(sql.includes('FROM md_app_versions'))return {rows:versionHome?[{home_page:versionHome}]:[],rowCount:versionHome?1:0};
+  if(sql.includes('FROM md_app_home_pages'))return {rows:chosenHome?[{api_name:chosenHome}]:[],rowCount:chosenHome?1:0};
+  return {rows:[],rowCount:0};
+ }});
+ const pages=[{apiName:'kds',page:{components:[]}},{apiName:'smart_till_billing_mp',page:{components:[{}]}}];
+ // The live version's home page wins when it is set.
+ assert.equal(await resolveStandaloneHome(homeDb('login', 'smart_till_billing_mp') as never,
+  TENANT,'SMARTTILL',pages),'login');
+ // With no version home, the app's chosen home page wins (SmartTill: the till).
+ assert.equal(await resolveStandaloneHome(homeDb('', 'smart_till_billing_mp') as never,
+  TENANT,'SMARTTILL',pages),'smart_till_billing_mp');
+ // With no home set anywhere, the first page that has components wins — never kds,
+ // which has none, so the app does not open blank white.
+ assert.equal(await resolveStandaloneHome(homeDb('', '') as never,
+  TENANT,'SMARTTILL',pages),'smart_till_billing_mp');
+ assert.equal(await resolveStandaloneHome(homeDb('', '') as never,
+  TENANT,'SMARTTILL',[]),'');
 });
 
 test('publishing an app whose pages are already live still builds the standalone',async()=>{

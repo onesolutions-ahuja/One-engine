@@ -39,3 +39,14 @@ test('Popups open like a macOS sheet: short fade and slight scale, no genie pinc
  assert.match(dialog,/duration:closing\?120:160/);
  assert.doesNotMatch(dialog,/translateY\(55vh\)/);
 });
+
+test('A toggle never shows its checkbox: only the track and knob draw',()=>{
+ const runtime=read('../src/component-libraries/smart/shared/SmartRuntime.jsx');
+ // The checkbox is the switch's real on/off value, but it must stay invisible.
+ // It is hidden inline, not only in smart.css, so a page that draws the toggle
+ // without that stylesheet still shows no blue box.
+ assert.match(runtime,/className="smart-switch"/);
+ assert.match(runtime,/type="checkbox" role="switch"/);
+ assert.match(runtime,/opacity:0,appearance:"none"/);
+ assert.match(read('../src/component-libraries/smart/shared/smart.css'),/\.smart-switch>input\{[^}]*opacity:0;appearance:none/);
+});

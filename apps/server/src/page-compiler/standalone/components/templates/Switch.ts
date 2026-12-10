@@ -68,6 +68,12 @@ export default function Switch({label, checked = false, defaultChecked, disabled
   overflow: hidden;
   clip: rect(0 0 0 0);
   border: 0;
+  /* The checkbox is the switch's real on/off value, but it must never be seen:
+     only the track and knob draw. Hide it twice (clip + opacity + no native
+     look), so a partial stylesheet still shows no blue box. */
+  opacity: 0;
+  appearance: none;
+  -webkit-appearance: none;
 }
 
 .switch__track {

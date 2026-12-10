@@ -908,7 +908,11 @@ function SmartToggle({p,fire}){
  };
  return <label data-md-bind={p.builderPreview?"textSource":undefined} data-md-bind-titles={p.builderPreview?"Boolean field":undefined} className="smart-switch" title={p.toggleFieldError||undefined}>
   <input type="checkbox" role="switch" aria-label={p.toggleFieldError||"Toggle"}
-   aria-busy={saving} checked={checked} disabled={disabled} onChange={change}/>
+   aria-busy={saving} checked={checked} disabled={disabled} onChange={change}
+   // The checkbox is the switch's real on/off value, but it must never be seen:
+   // only the track and knob draw. Hide it inline, not only in smart.css, so a
+   // page that draws the toggle without that stylesheet still shows no blue box.
+   style={{opacity:0,appearance:"none",WebkitAppearance:"none",position:"absolute",inset:0,width:"100%",height:"100%",margin:0,cursor:"pointer",zIndex:1}}/>
   <span className="smart-switch-track" style={{background:checked?(p.backgroundColor||"#34c759"):"#e5e5ea",
    border:p.borderColor?"1px solid "+p.borderColor:undefined,
    ...smartShapeAppearance(p.shapeId,p.shapeId==='shape:rectangle'?0:number(p.radius,999)),

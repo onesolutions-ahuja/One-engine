@@ -468,3 +468,18 @@ test('a page with saved looks has no inline style, only rules for its classes', 
   assert.match(css, /\.sale-cart \.cart__header \{ background: #255d9d; border-radius: 12px; \}/);
   assert.match(css, /\.sale-cart \.cart__supporting \{ color: var\(--color-text-muted\); \}/);
 });
+
+test('a toggle never shows its checkbox: only the track and knob draw', () => {
+  const files = componentTemplates(new Set(['smart_toggle']));
+  const css = files.find(file => file.path === 'components/Switch.css');
+  assert.ok(css, 'smart_toggle has no components/Switch.css');
+  // The checkbox is the switch's real on/off value, but it must stay invisible:
+  // clipped to 1px, fully transparent, and with no native checkbox look.
+  assert.match(css.content, /\.switch__input \{[^}]*clip: rect\(0 0 0 0\)/);
+  assert.match(css.content, /\.switch__input \{[^}]*opacity: 0/);
+  assert.match(css.content, /\.switch__input \{[^}]*appearance: none/);
+  const tsx = files.find(file => file.path === 'components/Switch.tsx');
+  assert.ok(tsx, 'smart_toggle has no components/Switch.tsx');
+  assert.match(tsx.content, /className="switch__input"/);
+  assert.match(tsx.content, /className="switch__track"/);
+});

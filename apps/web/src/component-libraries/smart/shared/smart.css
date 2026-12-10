@@ -34,7 +34,7 @@
 .smart-runtime.smart_tabs,.smart-runtime.smart_toggle{background:transparent!important;border:0!important;box-shadow:none!important}
 .smart-tabs-shell{width:100%;height:100%}.smart-tabs{align-content:start}
 .smart-switch{display:flex;align-items:center;justify-content:center;width:100%;height:100%;position:relative;cursor:pointer}
-.smart-switch>input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;z-index:1;margin:0}
+.smart-switch>input{position:absolute;inset:0;opacity:0;appearance:none;-webkit-appearance:none;width:100%;height:100%;cursor:pointer;z-index:1;margin:0}
 .smart-switch-track{display:block;position:relative;width:54px;height:32px;max-width:100%;max-height:100%;border-radius:999px;transition:background .2s,box-shadow .2s}
 .smart-switch-thumb{position:absolute;top:3px;left:3px;width:24px;height:24px;max-height:calc(100% - 6px);aspect-ratio:1;background:white;border-radius:50%;box-shadow:0 1px 3px #0003;transition:left .2s}
 .smart-switch>input:checked+.smart-switch-track .smart-switch-thumb{left:calc(100% - 27px)}

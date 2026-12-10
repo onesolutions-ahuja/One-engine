@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
   AppWindow, ChevronDown, ChevronRight, Copy, FileText, Pencil, Plus, RotateCcw, Search, Square, Trash2,
 } from 'lucide-react';
-import type { LightningAppMetadata, LightningPageMetadata, LibraryComponentMetadata, PageComponentMetadata } from '../../../../metadata/Definitions/metadata';
+import type { LightningAppMetadata, LightningPageMetadata, LibraryComponentMetadata, PageComponentMetadata, PageLayoutVariant } from '../../../../metadata/Definitions/metadata';
 import { childrenOf, multiPageName, multiPageTabId } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
 import { componentInstanceNames } from '../../../../../../../server/src/system-support/page-component-names';
 import { libraryComponentLabel } from '../../../../components/Registry/componentLibraryDiscovery';
@@ -20,7 +20,7 @@ type AddType = 'App Page' | 'In-Screen Page';
  *  tree, and a MultiPage's tabs with their fixed ids (the old MultiPage bar). It only calls the same
  *  actions the bars and the component picker used: open page, select, rename, add, delete. */
 export default function PageStructurePanel({
-  app, pages, page, components, libraryComponents, renderIcon, selectedId, selectionIds, openTabs,
+  app, pages, page, components, libraryComponents, renderIcon, selectedId, selectionIds, openTabs, request,
   onPickPage, onAddPage, onRenamePage, onDeletePage, deletingPages, onRestorePage,
   onSelect, onRenameComponent, onDeleteSelected, deleteDisabled,
   onOpenTab, onAddTab, onRenameTab, onDeleteTab, onOpenCode,
@@ -30,6 +30,9 @@ export default function PageStructurePanel({
   page: LightningPageMetadata;
   components: Components;
   libraryComponents: LibraryComponentMetadata[];
+  /** Same request helper the editor uses (GET /metadata/pages/:apiName/layouts/:variant/editor).
+   *  Without it the search can only use the components already loaded for each page. */
+  request?: <T>(path: string, init?: RequestInit) => Promise<T>;
   /** Same icon as the component's Insert tile (Button, Card Grid…). */
   renderIcon?: (component: { type: string; label: string }) => React.ReactNode;
   selectedId: string;
@@ -70,6 +73,27 @@ export default function PageStructurePanel({
     }
   }, [page.apiName, components, onSelect]);
 
+  // App-wide search: the `pages` list only carries full components for the open
+  // page, so the other pages' components are fetched on demand the first time
+  // the user searches, then cached for the rest of this editor session. The
+  // open page always uses its live `components` (which may hold unsaved edits).
+  const [fetchedComponents, setFetchedComponents] = React.useState<Record<string, Components>>({});
+  const fetchedRef = React.useRef(new Map<string, Components>());
+  const fetchingRef = React.useRef(new Set<string>());
+  const [searchLoading, setSearchLoading] = React.useState(false);
+  // A cached copy of a page goes stale once that page is opened and edited, so
+  // drop it when it becomes the open page; the next search refetches it.
+  React.useEffect(() => {
+    if (!fetchedRef.current.has(page.apiName)) return;
+    fetchedRef.current.delete(page.apiName);
+    setFetchedComponents(prev => {
+      if (!(page.apiName in prev)) return prev;
+      const next = { ...prev };
+      delete next[page.apiName];
+      return next;
+    });
+  }, [page.apiName]);
+
   const labels = React.useMemo(() => Object.fromEntries(libraryComponents.map(item => [item.apiName, libraryComponentLabel(item)])), [libraryComponents]);
   const typeLabel = (item: PageComponentMetadata) => item.type.startsWith('Custom:')
     ? labels[item.type.slice(7)] ?? item.type.slice(7).replace(/^smart_/, '').replace(/_/g, ' ')
@@ -84,6 +108,56 @@ export default function PageStructurePanel({
     return (live[at + 1] ?? live[at - 1])?.apiName;
   };
   const q = query.trim().toLocaleLowerCase();
+  // Which other pages still need their components for this search. A plain
+  // string key (not the `live` array itself) keeps this effect from refiring
+  // on every render, so one search fetches each page once.
+  const searchTargetsKey = live
+    .filter(item => item.apiName !== page.apiName && !(item.components?.length))
+    .map(item => item.apiName).join(',');
+  React.useEffect(() => {
+    if (!q || !request || !searchTargetsKey) { if (!q) setSearchLoading(false); return; }
+    const targets = live.filter(item => item.apiName !== page.apiName
+      && !(item.components?.length)
+      && !fetchedRef.current.has(item.apiName)
+      && !fetchingRef.current.has(item.apiName));
+    if (!targets.length) return;
+    // No cancel-on-keystroke here: the fetched components are the same
+    // whatever the user has typed by the time they arrive, so a batch
+    // started for "p" is still the right data for "pay". Cancelling it
+    // would leave the fetch stranded and "Searching…" stuck on.
+    setSearchLoading(true);
+    for (const item of targets) fetchingRef.current.add(item.apiName);
+    const fetchOne = async (item: LightningPageMetadata): Promise<readonly [string, Components]> => {
+      // Each page's own layout first (Smart Till pages are Custom), then
+      // Desktop, then Custom: the first layout that has any components wins.
+      // A layout with no components is not an error, it just is not the design.
+      const variants: PageLayoutVariant[] = [];
+      for (const variant of [item.layoutVariant, 'Desktop', 'Custom'] as const) {
+        if (variant && !variants.includes(variant)) variants.push(variant);
+      }
+      for (const variant of variants) {
+        try {
+          const result = await request<{ page: LightningPageMetadata }>(
+            `/metadata/pages/${encodeURIComponent(item.apiName)}/layouts/${variant}/editor`);
+          const list = result?.page?.components ?? [];
+          if (list.length) return [item.apiName, list] as const;
+        } catch { /* Try the next layout; a failed page simply stays unsearched. */ }
+      }
+      return [item.apiName, []] as const;
+    };
+    void Promise.all(targets.map(fetchOne)).then(entries => {
+      for (const [apiName, list] of entries) {
+        fetchedRef.current.set(apiName, list);
+        fetchingRef.current.delete(apiName);
+      }
+      setFetchedComponents(prev => {
+        const next = { ...prev };
+        for (const [apiName, list] of entries) next[apiName] = list;
+        return next;
+      });
+    }).finally(() => { if (!fetchingRef.current.size) setSearchLoading(false); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, request, searchTargetsKey, page.apiName]);
   // The API name follows the name while typing (taken → _2, _3…); fixed once the screen is added.
   const newApiName = suggestMetadataApiName(generateMetadataApiName(newName), pages.map(item => item.apiName));
 
@@ -205,7 +279,9 @@ export default function PageStructurePanel({
 
   const pageRow = (item: LightningPageMetadata) => {
     const current = item.apiName === page.apiName;
-    const list = current ? components : item.components ?? [];
+    // Other pages: the components fetched for this search, if any, else the
+    // components the page list already carried (usually none).
+    const list = current ? components : fetchedComponents[item.apiName] ?? item.components ?? [];
     const open = q ? true : current ? expandedPages[item.apiName] !== false : expandedPages[item.apiName] === true;
     const isRenaming = renaming?.kind === 'page' && renaming.id === item.apiName;
     const popup = item.pageType === 'In-Screen Page';
@@ -258,6 +334,7 @@ export default function PageStructurePanel({
         onChange={event => setQuery(event.target.value)} /></label>
     <div className="ps-tree" role="tree" aria-label="Pages and components">
       {live.map(pageRow)}
+      {q && searchLoading && <div className="ps-row ps-empty" style={{ paddingLeft: 8 }} role="status">Searching other pages…</div>}
       {!q && removed.map(item => <div key={item.apiName} className="ps-row ps-page is-deleted" style={{ paddingLeft: 8 }}
         title={item.label + ' will be deleted when you Save'}>
         <span className="ps-chevron" /><span className="ps-icon"><FileText size={14} /></span>

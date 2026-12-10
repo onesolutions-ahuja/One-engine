@@ -381,3 +381,25 @@ test('Go prints a roll-paper template straight to the receipt printer, else the 
  assert.match(server,/if \(await printOnReceiptPrinter\(template, recordId\)\) return;/);
  assert.match(server,/printPdf\(/);
 });
+
+test('Go opens a popup at the MultiPage tab the formula names, with its record',async()=>{
+ const tab=(await goActions('SCREEN(smart_till_age_check, popup, smartmultipage1, 5)')).actions;
+ assert.match(tab,/openPopup\("smart_till_age_check", undefined\);/);
+ assert.match(tab,/setPageTab\("smart_till_age_check", 5\);/);
+ const withRecord=(await goActions('SCREEN(smart_till_age_check, popup, @event.recordId, smartmultipage1, 4)')).actions;
+ assert.match(withRecord,/openPopup\("smart_till_age_check", event\?\.\["recordId"\]\);/);
+ assert.match(withRecord,/setPageTab\("smart_till_age_check", 4\);/);
+ const current=(await goActions('SCREEN(smart_till_billing_mp, current, BillingPages, 7)')).actions;
+ assert.match(current,/goTab\("smart_till_billing_mp", "BillingPages", 7\);/);
+});
+
+test('Go runs each dock item\'s own action, by its number in the design (hidden items do not shift it)',async()=>{
+ const go=await import('../src/go/index.js');
+ const dock={id:'dock',type:'Custom:smart_dock',label:'Dock',visible:true,position:{x:0,y:0,width:400,height:60},
+  properties:{navigatorName:'Dock',dockItemCount:3,dockItem1Label:'Till',dockItem2Label:'Clock',dockItem2Visible:'=FALSE',
+   dockItem3Label:'Settings',actionFlows:{dockItem3:{actionType:'Formula',formula:'SCREEN(settings, current)'}}}};
+ const run=go.runGo({app:expectedApp,'login.Desktop':{...design('login','Desktop'),components:[dock]}},{appApi:'SMARTTILL'});
+ const page=run.files.find(file=>file.path==='src/pages/LoginPage.tsx')?.content??'';
+ assert.match(page,/\{ item: 3, label: "Settings"/);
+ assert.match(page,/if \(item\.item === 3\) actions\.dock_dockItem3\(/);
+});

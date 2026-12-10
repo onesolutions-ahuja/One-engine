@@ -143,6 +143,23 @@ export async function request(path: string, init?: { method?: string; body?: str
   return response.status === 204 ? undefined : response.json();
 }
 
+/** A Une tenant image ("asset:<id>": product photos, logos), read with this session once and
+ * kept as a local address. The image components ask for it through window.__goAsset. */
+const assetUrls = new Map<string, Promise<string>>();
+export function readAsset(id: string): Promise<string> {
+  const known = assetUrls.get(id);
+  if (known) return known;
+  const made = request('/media-assets/' + encodeURIComponent(id)).then((file: any) => {
+    if (!file?.contentBase64) throw new Error('No image');
+    const bytes = Uint8Array.from(atob(String(file.contentBase64)), char => char.charCodeAt(0));
+    return URL.createObjectURL(new Blob([bytes], { type: String(file.contentType || 'image/png') }));
+  });
+  made.catch(() => assetUrls.delete(id));
+  assetUrls.set(id, made);
+  return made;
+}
+(globalThis as { __goAsset?: (id: string) => Promise<string> }).__goAsset = readAsset;
+
 const send = (path: string, body: unknown): Promise<any> =>
   request(path, { method: 'POST', body: JSON.stringify(body) });
 

@@ -314,7 +314,7 @@ test('Go reads the builder\'s own property catalog: a look it never listed becom
  const {run,file}=await convert([
   {id:'cart',type:'Custom:smart_cart',label:'Cart',visible:true,position:{x:0,y:0,width:400,height:300},
    properties:{navigatorName:'Cart',cartColumn2CellFill:'#ff0000',cartColumn2HeaderFill:'#00ff00',currencyCode:'GBP',opacity:100}},
-  // No Border width on a button: the builder draws 1px whenever a border colour is set.
+  // A Border width a button saves is drawn: 5px here, 1px when none is saved.
   {id:'pay',type:'Custom:smart_button',label:'Pay',visible:true,position:{x:0,y:0,width:100,height:40},
    properties:{navigatorName:'Pay',label:'Pay',borderColor:'#112233',borderWidth:5}},
   // Nothing typed: the builder draws its default fill (#007aff) for a button.
@@ -323,7 +323,7 @@ test('Go reads the builder\'s own property catalog: a look it never listed becom
  const css=file('src/styles/login-Desktop.css');
  assert.match(css,/--go-col2-cellFill:#ff0000/);
  assert.match(css,/--go-col2-headFill:#00ff00/);
- assert.match(css,/c-login-Pay \{[^}]*border:1px solid #112233/);
+ assert.match(css,/c-login-Pay \{[^}]*border:5px solid #112233/);
  assert.match(css,/c-login-Bare \{[^}]*background:#007aff/);
  const use=(component:string,property:string)=>run.properties.find(row=>row.component===component&&row.property===property);
  assert.equal(use('smart_cart','cartColumn2CellFill')?.used,'css');
@@ -331,7 +331,7 @@ test('Go reads the builder\'s own property catalog: a look it never listed becom
  assert.equal(use('smart_cart','currencyCode')?.used,'not implemented');
  assert.match(use('smart_cart','currencyCode')?.effect??'',/not implemented yet/);
  assert.equal(use('smart_cart','opacity')?.used,'not used');
- assert.equal(use('smart_button','borderWidth')?.used,'not used');
+ assert.equal(use('smart_button','borderWidth')?.used,'css');
 });
 
 test('Go copies exactly the icons the app uses from the builder\'s icon library, and draws them',async()=>{

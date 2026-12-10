@@ -354,8 +354,12 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       if (tableFill) attributes.push(attr('tableFill', JSON.stringify(tableFill)));
       const tableBorder = textOf(node.properties.tableBorderColor);
       if (tableBorder) attributes.push(attr('tableBorder', JSON.stringify(tableBorder)));
-      if (Number(node.properties.tableRadius) > 0)
-        attributes.push(attr('tableRadius', String(Math.round(Number(node.properties.tableRadius)))));
+      // The table box uses the radius of the component itself, as the Page Builder draws
+      // it; tableRadius is the inner grid and must not win over the design.
+      const tableBoxRadius = Number(node.properties.radius) > 0
+        ? Number(node.properties.radius) : Number(node.properties.tableRadius);
+      if (tableBoxRadius > 0)
+        attributes.push(attr('tableRadius', String(Math.round(tableBoxRadius))));
       if (Number(node.properties.headerBoxHeight) > 0)
         attributes.push(attr('headerHeight', String(Math.round(Number(node.properties.headerBoxHeight)))));
       if (node.properties.footerVisible === false) attributes.push(attr('footerVisible', 'false'));
@@ -462,6 +466,11 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
         (Number(a.properties.pageIndex) || 0) - (Number(b.properties.pageIndex) || 0));
       const names = pages.map(child => child.label);
       attributes.push(attr('tabs', `[${names.map(name => JSON.stringify(name)).join(', ')}]`));
+      // The design numbers its tabs by pageIndex (BillingPages: 0, 1, 3, 5, 6, 7, 9, 10, 16),
+      // and SCREEN(page, Tabs, n) uses that number. The tabs here are packed into positions
+      // 0..n-1, so the number must travel with the tabs or Dashboard (5) lands on Cash Count.
+      const indexes = pages.map(child => Number(child.properties.pageIndex) || 0);
+      attributes.push(attr('tabIndexes', `[${indexes.join(', ')}]`));
       const boundFormula = textOf(node.properties.multiPageActive);
       const boundState = boundFormula ? stateNameOf(boundFormula) : '';
       const active = render.code.values.get(node.id)?.get('multiPageActive')
@@ -619,9 +628,10 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const supporting = render.code.values.get(node.id)?.get('cartSupportingSource')
         ?? (textOf(node.properties.cartSupportingSource) ? JSON.stringify(textOf(node.properties.cartSupportingSource)) : undefined);
       if (supporting) attributes.push(attr('supporting', supporting));
-      // A small line under each row, for example "Age restricted 18+".
-      const rowSupporting = render.code.values.get(node.id)?.get('rowSupportingSource');
-      if (rowSupporting) attributes.push(attr('rowSupporting', `(r) => ${rowSupporting}`));
+      // A small line under each row, for example "Age restricted 18+": the line reads its own
+      // row, so @CartLine.Product.AgeRestricted is that line's product, not the first one.
+      const rowSupporting = textOf(node.properties.rowSupportingSource).trim();
+      if (rowSupporting) attributes.push(attr('rowSupporting', `(r) => ${record(rowSupporting)}`));
       const totals: string[] = [];
       const pairs: Array<[string, string]> = [
         ['subtotalLabel', 'subtotalValue'], ['discountLabel', 'discountValue'],
@@ -675,8 +685,12 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       if (cartFill) attributes.push(attr('tableFill', JSON.stringify(cartFill)));
       const cartBorder = textOf(node.properties.tableBorderColor);
       if (cartBorder) attributes.push(attr('tableBorder', JSON.stringify(cartBorder)));
-      if (Number(node.properties.tableRadius) > 0)
-        attributes.push(attr('tableRadius', String(Math.round(Number(node.properties.tableRadius)))));
+      // The cart box uses the radius of the component itself, as the Page Builder draws
+      // it; tableRadius is the inner grid and must not win over the design (same as a table).
+      const cartBoxRadius = Number(node.properties.radius) > 0
+        ? Number(node.properties.radius) : Number(node.properties.tableRadius);
+      if (cartBoxRadius > 0)
+        attributes.push(attr('tableRadius', String(Math.round(cartBoxRadius))));
       if (Number(node.properties.headerBoxHeight) > 0)
         attributes.push(attr('headerHeight', String(Math.round(Number(node.properties.headerBoxHeight)))));
       const cartState = textOf(node.properties.navigatorName) + '.Selected';
@@ -865,10 +879,16 @@ export function writePage(pageApi: string, renders: GoLayoutRender[], plan: GoDa
   const map = renders.map(render =>
     `  ${JSON.stringify(render.page.layout)}: ${pageModule.replace(/Page$/, '')}${render.page.layout.replace(/[^A-Za-z0-9]/g, '')}`
   ).join(',\n');
+  // How many components each layout draws: the picker falls back to a layout with
+  // components when the width rule would pick an empty one (blank below 1200px).
+  const counts = renders.map(render =>
+    `  ${JSON.stringify(render.page.layout)}: ${render.page.components.length}`
+  ).join(',\n');
   const source = `${imports}\n\n${body}\n\n/** The layout to draw: one layout is always used; more are picked by screen width. */\n` +
     `const layouts: Record<string, ComponentType> = {\n${map}\n};\n\n` +
+    `const layoutCounts: Record<string, number> = {\n${counts}\n};\n\n` +
     `export default function ${pageModule}() {\n` +
-    `  const layout = useLayout(Object.keys(layouts), ${custom?.page.customTargetMinWidth ?? 320}, ${custom?.page.customTargetMaxWidth ?? 10000});\n` +
+    `  const layout = useLayout(Object.keys(layouts), ${custom?.page.customTargetMinWidth ?? 320}, ${custom?.page.customTargetMaxWidth ?? 10000}, layoutCounts);\n` +
     '  const View = layouts[layout] ?? layouts[Object.keys(layouts)[0] as string];\n' +
     '  return View ? <View /> : null;\n' +
     '}\n';

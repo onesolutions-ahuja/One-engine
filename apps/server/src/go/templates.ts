@@ -181,7 +181,13 @@ export const isPickVal = (input: any, expected: any): boolean => eq(input, expec
 export const includes = (input: any, expected: any): boolean =>
   Array.isArray(input) ? input.some(item => eq(item, expected)) : contains(input, expected);
 export const cat = (left: any, right: any): string => toText(left) + toText(right);
-export const fld = (row: any, field: string): any => (row === null || row === undefined ? undefined : row[field]);
+/** A field of a row. "Product.AgeRestricted" walks the relation the row holds. */
+export const fld = (row: any, field: string): any => {
+  if (row === null || row === undefined) return undefined;
+  if (field.indexOf('.') < 0) return row[field];
+  return field.split('.').reduce((value: any, key: string) =>
+    (value === null || value === undefined ? undefined : value[key]), row);
+};
 
 /* Records: "@Object.Field" reads the record the app already holds. */
 let fieldResolver: (object: string, field: string) => any = () => undefined;
@@ -681,14 +687,22 @@ const tables: Record<string, Row[]> = Object.fromEntries(
   Object.entries(OBJECTS).map(([name, rows]) => [name, clone(rows)])
 );
 
+/** A field of a row. "Product.AgeRestricted" walks the relation the row holds. */
+const read = (row: Row | undefined, field: string): any => {
+  if (!row) return undefined;
+  if (field.indexOf('.') < 0) return row[field];
+  return field.split('.').reduce((value: any, key: string) =>
+    (value === null || value === undefined ? undefined : value[key]), row);
+};
+
 const matches = (row: Row, filters: Record<string, any>): boolean =>
   Object.entries(filters).every(([field, wanted]) =>
-    wanted === undefined ? true : eq(row[field], wanted));
+    wanted === undefined ? true : eq(read(row, field), wanted));
 
 const rowsOf = (object: string): Row[] => tables[object] ?? (tables[object] = []);
 
 /** A record read by @Object.Field when the formula does not name a row: the first one it holds. */
-setFieldResolver((object: string, name: string) => rowsOf(object)[0]?.[name]);
+setFieldResolver((object: string, name: string) => read(rowsOf(object)[0], name));
 
 let sequence = 1;
 const newId = (): string => 'local-' + sequence++ + '-' + Date.now().toString(36);
@@ -727,18 +741,18 @@ export const data: DataApi = {
   sumifs(object: string, field: string, filters: Record<string, any>): number | null {
     const rows = rowsOf(object).filter(row => matches(row, filters));
     if (!rows.length) return null;
-    return rows.reduce((total, row) => total + num(row[field]), 0);
+    return rows.reduce((total, row) => total + num(read(row, field)), 0);
   },
   averageifs(object: string, field: string, filters: Record<string, any>): number | null {
     const rows = rowsOf(object).filter(row => matches(row, filters));
-    return rows.length ? rows.reduce((total, row) => total + num(row[field]), 0) / rows.length : null;
+    return rows.length ? rows.reduce((total, row) => total + num(read(row, field)), 0) / rows.length : null;
   },
   minifs(object: string, field: string, filters: Record<string, any>): number {
-    const values = rowsOf(object).filter(row => matches(row, filters)).map(row => num(row[field]));
+    const values = rowsOf(object).filter(row => matches(row, filters)).map(row => num(read(row, field)));
     return values.length ? Math.min(...values) : 0;
   },
   maxifs(object: string, field: string, filters: Record<string, any>): number {
-    const values = rowsOf(object).filter(row => matches(row, filters)).map(row => num(row[field]));
+    const values = rowsOf(object).filter(row => matches(row, filters)).map(row => num(read(row, field)));
     return values.length ? Math.max(...values) : 0;
   },
   verifypin(a: any, b?: any): boolean {
@@ -822,17 +836,17 @@ export const baseCss = (brand = '#2453d6'): string => `/* Base look of the gener
 html, body, #root { height: 100%; margin: 0; }
 body {
   font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  background: #0b1220;
+  background: #ffffff;
   color: #101828;
   -webkit-font-smoothing: antialiased;
 }
-.go-app { position: fixed; inset: 0; overflow: hidden; background: #0b1220; }
+.go-app { position: fixed; inset: 0; overflow: hidden; background: #ffffff; }
 /* The canvas keeps its design size and is scaled into a frame of the scaled size, so it is
    centred on every screen and its ratio never changes. */
 .go-fit { position: absolute; inset: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 .go-frame { position: relative; overflow: hidden; }
 .go-canvas { position: absolute; left: 0; top: 0; transform-origin: top left; overflow: hidden; }
-.go-missing { color: #fff; padding: 24px; }
+.go-missing { color: #101828; padding: 24px; }
 
 /* Every component is placed by its own class, from the page's stylesheet. */
 .go-component { position: absolute; box-sizing: border-box; overflow: hidden; }
@@ -921,7 +935,7 @@ body {
   width: 100%; height: 100%; border: 0; background: transparent; font: inherit; color: inherit; padding: 0 10px; outline: none;
 }
 .go-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; border: 0; background: transparent; font: inherit; color: inherit; }
-.go-toggle-track { width: 46px; height: 26px; border-radius: 13px; background: #d0d5dd; position: relative; transition: background .15s ease; }
+.go-toggle-track { width: 46px; height: 26px; border-radius: var(--go-toggle-radius, 13px); background: #d0d5dd; position: relative; transition: background .15s ease; }
 .go-toggle.is-on .go-toggle-track { background: var(--go-accent, #12b76a); }
 .go-toggle-knob { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s ease; }
 .go-toggle.is-on .go-toggle-knob { left: 23px; }
@@ -959,12 +973,11 @@ body {
 /* A popup is drawn at the canvas size of its own page, scaled to fit the window. */
 .go-popup { position: relative; overflow: hidden; background: #fff; border-radius: 12px; box-shadow: 0 24px 60px rgba(2, 6, 23, .45); }
 .go-popup > .go-canvas { position: absolute; left: 0; top: 0; transform-origin: top left; overflow: hidden; }
-.go-popup-close { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(15, 23, 42, .08); font-size: 18px; cursor: pointer; }
 .go-toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #101828; color: #fff; padding: 10px 18px; border-radius: 10px; z-index: 80; font-size: 15px; }
 .go-unsupported { display: flex; align-items: center; justify-content: center; background: #f2f4f7; color: #667085; border: 1px dashed #d0d5dd; font-size: 12px; text-align: center; padding: 4px; }
 
 /* The app menu: the App Pages of the design's menu, in its order. */
-.go-shell { position: absolute; inset: 0; display: flex; flex-direction: column; background: #0b1220; }
+.go-shell { position: absolute; inset: 0; display: flex; flex-direction: column; background: #ffffff; }
 .go-menu { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 10px; background: var(--go-brand); color: #fff; flex: 0 0 auto; }
 .go-menu-title { font-weight: 700; font-size: 14px; margin-right: 10px; white-space: nowrap; }
 .go-menu-item { border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; cursor: pointer; opacity: .85; }
@@ -1108,8 +1121,11 @@ body {
   overflow: hidden; text-overflow: ellipsis; }
 .go-tab.is-active { border-radius: inherit; color: var(--go-tab-ink, inherit); }
 
-/* A switch, the size of the builder's: 54 x 32 with a 24 white thumb. */
-.go-toggle-track { width: 54px; height: 32px; border-radius: 999px; background: #e4e7ec; }
+/* A switch, the size of the builder's: 54 x 32 with a 24 white thumb. The track radius
+   is the design's (--go-toggle-radius, 12px on the SmartTill toggles); with none saved
+   it stays a pill. This rule comes after the earlier toggle rule, so it must read the
+   same var: the fixed 999px it had here won over the design radius. */
+.go-toggle-track { width: 54px; height: 32px; border-radius: var(--go-toggle-radius, 999px); background: #e4e7ec; }
 .go-toggle-knob { top: 3px; left: 3px; width: 24px; height: 24px; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
 .go-toggle.is-on .go-toggle-track { background: var(--go-brand); }
 .go-toggle.is-on .go-toggle-knob { left: calc(100% - 27px); }
@@ -1172,10 +1188,12 @@ ${fieldRules()}
 .go-chart-bar { background: var(--go-brand); }
 ${[1, 2, 3, 4, 5, 6].map(index => `.go-chart > div:nth-child(6n+${index % 6}) .go-chart-bar { background: var(--go-series${index}-fill, var(--go-brand)); }`).join('\n')}
 
-/* The dock: the look of one item and of the one that is chosen. */
+/* The dock: the look of one item and of the one that is chosen. A tile has its own
+   fill, border and radius (--go-dock-*); it must not reuse the numpad key vars, which
+   painted the tiles dark (#1d1d1f) with the numpad key radius (14px). */
 .go-dock { padding: var(--go-numpad-pad, 0); }
-.go-dock-item { background: var(--go-key-fill, transparent); border: 1px solid var(--go-key-border, transparent);
-  border-radius: var(--go-key-radius, 0); font-weight: 500; }
+.go-dock-item { background: var(--go-dock-fill, transparent); border: 1px solid var(--go-dock-border, transparent);
+  border-radius: var(--go-dock-radius, 0); font-weight: 500; }
 .go-dock-item.is-active { font-weight: 600; }
 .go-dock-item.is-active { color: var(--go-keyFocused-ink, var(--go-dock-ink, var(--go-brand))); }
 /* The map of a space map, and the chosen tab's text. */

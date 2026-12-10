@@ -295,11 +295,6 @@ const IGNORED: Readonly<Record<string, string>> = {
   defaultValue: 'the page sets the value when it opens',
 };
 
-/** The components whose builder code reads a Border width (every other component draws 1px when a border colour is set). */
-export const OWN_BORDER_WIDTH: ReadonlySet<string> = new Set([
-  'smart_text', 'smart_textbox', 'smart_label', 'smart_image', 'smart_card_grid', 'smart_id_card', 'smart_profile_grid'
-]);
-
 /** The shapes the page's own CSS draws (a circle, an oval, a rectangle, a rounded rectangle). */
 const DRAWN_SHAPES = new Set(['shape:circle', 'shape:oval', 'shape:rectangle', 'shape:round-rectangle']);
 
@@ -416,10 +411,10 @@ export function useOf(component: GoComponent, key: string, drawn?: GoDrawn): GoP
   if (!behaviour)
     return { ...base, used: 'not implemented', effect: 'the component is not converted yet: the plain app draws a grey box for it' };
   const pending = NOT_YET[library]?.includes(key);
+  // A border width the design saves is drawn for every component (0 takes the border
+  // away); with none saved the builder draws 1px whenever a border colour is set.
   if (key === 'borderWidth')
-    return OWN_BORDER_WIDTH.has(library)
-      ? { ...base, used: 'css', effect: BODY_LOOKS.borderWidth! }
-      : { ...base, used: 'not used', effect: 'the builder gives this component no Border width: it draws 1px whenever a border colour is set' };
+    return { ...base, used: 'css', effect: BODY_LOOKS.borderWidth! };
   // The shape of the component: the page's CSS draws four of them; the others are masks the plain app does not draw.
   if (key === 'shapeId') {
     const shape = String(value ?? '').trim().toLowerCase();

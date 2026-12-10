@@ -96,7 +96,7 @@ export function convertPage(page: GoPage): GoPageCode {
         continue;
       }
       const name = safeName(component.properties.navigatorName as string || component.label) + '_' + safeName(event);
-      const statements = compileActions(source, { issues, where: where + ' · ' + event, rename });
+      const statements = compileActions(source, { issues, where: where + ' · ' + event, rename, event: true });
       actions.push({ name, event, componentId: component.id, statements });
       events.set(event, name);
     }

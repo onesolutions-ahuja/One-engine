@@ -14,6 +14,8 @@ export type DataNode =
 
 export type DataContext = {
   issues: GoIssue[]; where: string; record?: { object: string; name: string };
+  /** True while an action is emitted: @record and @recordId are the event's own row. */
+  event?: boolean;
   rename?: Record<string, string>;
 };
 export type DataEmit = (node: DataNode, ctx: DataContext) => string;
@@ -68,6 +70,14 @@ export function emitPath(node: { parts: string[]; at: boolean }, ctx: DataContex
       const rest = parts.slice(2);
       return rest.reduce((code, key) => `${code}?.[${JSON.stringify(key)}]`, `p.obj(${JSON.stringify(name)})`);
     }
+    // An action's own record: the row the app passed as the event (a card, a cart line).
+    if (ctx.event && head === 'record') {
+      const rest = parts.slice(1);
+      return rest.length
+        ? rest.reduce((code, key) => `fld(${code}, ${JSON.stringify(key)})`, 'event.record')
+        : 'event.record';
+    }
+    if (ctx.event && head === 'recordId') return 'event.recordId';
     if (head === 'event') {
       const rest = parts.slice(1);
       if (!rest.length) return 'event';

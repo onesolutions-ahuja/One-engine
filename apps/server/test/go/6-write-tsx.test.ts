@@ -34,7 +34,8 @@ test('step 6: the page is plain React with a fixed canvas and its components', (
   assert.match(tsx.content, /<SmartText className="c-login-ShopName" text=\{tenant\["name"\]\} \/>/);
   assert.match(tsx.content, /<SmartCardGrid className="c-login-StaffGrid"/);
   assert.match(tsx.content, /filter=\{\(r\) => eq\(fld\(r, "Active"\), true\)\}/);
-  assert.match(tsx.content, /onSelect=\{\(row\) => \{ p\.setObj\("StaffGrid.Selected", row\); actions\.staffGrid_click\(p, d\); \}\}/);
+  // The row that was chosen is the action's record: @record and @recordId read it.
+  assert.match(tsx.content, /onSelect=\{\(row\) => \{ p\.setObj\("StaffGrid.Selected", row\); actions\.staffGrid_click\(p, d, undefined, \{ recordId: row\.Id, record: row \}\); \}\}/);
   assert.match(tsx.content, /import '\.\.\/styles\/login\.css';/);
   assert.ok(!tsx.content.includes('@ThisPage'), 'no binding syntax in the page');
 });

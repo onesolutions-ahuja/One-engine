@@ -21,6 +21,8 @@ export type FormulaNode =
 /** `record` is set while a per-record formula is emitted (a card's title, a row filter). */
 export type EmitContext = {
   issues: GoIssue[]; where: string; record?: { object: string; name: string };
+  /** True while an action is emitted: @record and @recordId are the event's own row. */
+  event?: boolean;
   /** AS(name) variables of the page, renamed when the name would collide with the app's own. */
   rename?: Record<string, string>;
 };

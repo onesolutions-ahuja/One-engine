@@ -252,7 +252,7 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       if (image) attributes.push(attr('image', `(r) => ${record(image)}`));
       const state = textOf(node.properties.navigatorName) + '.Selected';
       attributes.push(attr('selectedId', `p.obj(${JSON.stringify(state)})?.Id`));
-      const click = callHandler(render, node, 'click', 'p, d', ctx);
+      const click = callHandler(render, node, 'click', 'p, d, undefined, { recordId: row.Id, record: row }', ctx);
       attributes.push(attr('onSelect', `(row) => { p.setObj(${JSON.stringify(state)}, row);${click ? ' ' + click + ';' : ''} }`));
       attributes.push(attr('cardsPerRow', String(Number(node.properties.cardsPerRow) || 4)));
       if (Number(node.properties.cardsPerColumn) > 0)
@@ -568,10 +568,22 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
         const saved = index === 0 ? firstSource : textOf(node.properties['column' + (index + 1) + 'Source']);
         return /@?([A-Za-z][A-Za-z0-9_]*)$/.exec(saved.trim())?.[1] ?? '';
       };
-      attributes.push(attr('columns', `[${headings.map((heading, index) =>
-        '{ ' + (heading === undefined ? '' : `header: ${JSON.stringify(heading)}, `)
-        + `field: ${JSON.stringify(sourceOf(index))}`
-        + (aligns[index] ? `, align: ${JSON.stringify(aligns[index])}` : '') + ' }').join(', ')}]`));
+      // A column the design gives a formula shows that formula's value for each line, as the
+      // builder does: *Each* and *Total* are written with FORMAT(…) in the design, not a field.
+      const cartObject = textOf(node.properties.objectApiName);
+      const valueOfColumn = (index: number): string | undefined => {
+        const raw = (index === 0 ? firstSource : textOf(node.properties['column' + (index + 1) + 'Source'])).trim();
+        if (!raw || !/^[=@]/.test(raw)) return undefined;
+        const value = recordExpression(raw, cartObject, ctx,
+          where + ' · column' + (index + 1) + 'Source', render.code.rename);
+        return `(r) => ${value}`;
+      };
+      attributes.push(attr('columns', `[${headings.map((heading, index) => {
+        const value = valueOfColumn(index);
+        return '{ ' + (heading === undefined ? '' : `header: ${JSON.stringify(heading)}, `)
+          + (value ? `value: ${value}` : `field: ${JSON.stringify(sourceOf(index))}`)
+          + (aligns[index] ? `, align: ${JSON.stringify(aligns[index])}` : '') + ' }';
+      }).join(', ')}]`));
       const widths = [1, 2, 3, 4, 5].map(index => Number(node.properties['cartColumn' + index + 'Width']) || 0);
       attributes.push(attr('widths', `[${widths.join(', ')}]`));
       const shown = listOf(node.properties.columnVisibility);

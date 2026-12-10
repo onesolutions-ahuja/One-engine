@@ -1871,7 +1871,10 @@ export function createSystemServer(db:SqlPersistence) {
   // The app link: /s/<app> opens that tenant's newest standalone build.
   app.get('/s/:appApi',route(async(req,res)=>{
     const actor=req.actor!;
-    const appApi=String(req.params.appApi);
+    // App names are stored in capitals (SMARTTILL_GO), but the link a Go app writes
+    // for itself is lowercase (/s/smarttill_go). Read the name in capitals, or the
+    // lookup below finds no build and the link looks dead.
+    const appApi=String(req.params.appApi).toUpperCase();
     if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(appApi))throw new Error('Invalid app');
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+appApi,'read');
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);

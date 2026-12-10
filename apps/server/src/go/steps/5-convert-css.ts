@@ -1,6 +1,6 @@
 import type { GoComponent, GoIssue, GoPage } from '../types.js';
 import { issue } from '../types.js';
-import { OWN_BORDER_WIDTH, effectiveProperties, isLiteral, lookFor, varName } from '../properties.js';
+import { effectiveProperties, isLiteral, lookFor, varName } from '../properties.js';
 
 /** Step 5's result: the class name every component gets, and the page's stylesheet. */
 export type GoCss = { classes: Map<string, string>; css: string };
@@ -34,10 +34,12 @@ export function shadowCss(value: unknown): string {
   if (typeof value !== 'string' || !value || value.toLowerCase() === 'none') return '';
   const text = value.trim();
   if (/(px|rgba?\(|#)/.test(text) && text.includes(' ')) return text;
+  // The Page Builder's own shadow tokens: the converted app must show the shadow the
+  // design shows. (pageComponentLayout.ts in the app.)
   const tokens: Record<string, string> = {
-    small: '0 1px 4px rgba(0, 0, 0, .2)',
-    medium: '0 3px 9px rgba(0, 0, 0, .2)',
-    large: '0 8px 20px rgba(0, 0, 0, .2)',
+    small: '0 1px 3px rgba(15, 23, 42, .12)',
+    medium: '0 4px 12px rgba(15, 23, 42, .14)',
+    large: '0 10px 24px rgba(15, 23, 42, .17)',
     sm: '0 1px 2px rgba(15, 23, 42, .10)',
     soft: '0 2px 8px rgba(15, 23, 42, .08)',
     card: '0 4px 14px rgba(15, 23, 42, .10)',
@@ -114,11 +116,12 @@ function declarations(component: GoComponent): string[] {
   push('top', px(component.position.y));
   push('width', px(component.position.width));
   push('height', px(component.position.height));
-  // The builder draws a border of 1px whenever a border colour is set. Only the text, label, image and card
-  // components read a Border width of their own (0 takes the border away); a button has none.
+  // The builder draws a border of 1px whenever a border colour is set. A width the design
+  // saves is honoured for every component (0 takes the border away); when none is saved
+  // the border is 1px, as the builder draws it.
   const border = colour(p.borderColor);
-  const typedWidth = OWN_BORDER_WIDTH.has(component.library) && p.borderWidth !== undefined && p.borderWidth !== null && p.borderWidth !== '';
-  const borderWidth = typedWidth ? px(p.borderWidth) : border ? '1px' : '';
+  const borderWidth = p.borderWidth !== undefined && p.borderWidth !== null && p.borderWidth !== ''
+    ? px(p.borderWidth) : border ? '1px' : '';
   if (border && borderWidth && borderWidth !== '0px') push('border', borderWidth + ' solid ' + border);
   if (p.transparent === true) push('background', 'transparent');
   if (p.layoutContainer === true) out.push('--go-container:1');
@@ -142,16 +145,63 @@ function declarations(component: GoComponent): string[] {
     vars.set(varName(target), value);
   }
   for (const [name, value] of vars) out.push(name + ':' + value);
+  // The bare padding the design saves (16px on the SmartTill components) is the
+  // component's own padding: it was dropped, so .go-button { padding: 0 } won.
+  // A named padding (cardPadding and friends) already wrote a padding line above.
+  if (!out.some(line => line.startsWith('padding:'))) {
+    const pad = px(p.padding);
+    if (pad) out.push('padding:' + pad);
+  }
+  // The glass blur the design saves: frosted glass, as backdrop-filter.
+  const blur = px(p.glassBlur);
+  if (blur && blur !== '0px') {
+    out.push('backdrop-filter:blur(' + blur + ')');
+    out.push('-webkit-backdrop-filter:blur(' + blur + ')');
+  }
+  // A row of tabs reads its font size from --go-tab-size, which the converter never
+  // wrote, so it fell back to 14px while the design saves 15px.
+  if (component.library === 'smart_tabs' || component.library === 'smart_multipage') {
+    const tabSize = px(p.textSize);
+    if (tabSize) out.push('--go-tab-size:' + tabSize);
+  }
+  // A dock tile has its own radius: the dock's design radius. The base stylesheet used
+  // to read the numpad key radius here, which painted the tiles with the numpad look.
+  if (component.library === 'smart_dock') {
+    const dockRadius = px(p.radius);
+    if (dockRadius) out.push('--go-dock-radius:' + dockRadius);
+  }
+  // A button and a toggle put their label where the design says: the label's own
+  // alignment first, then the component alignment. text-align alone does not move
+  // the label: .go-button is flex with justify-content:center, so the flex
+  // alignment must be set too (flex-start for left, flex-end for right).
+  if (component.library === 'smart_button' || component.library === 'smart_toggle') {
+    const side = align(String(p.labelAlignment ?? '').trim() || String(p.align ?? '').trim());
+    if (side) {
+      if (!out.some(line => line.startsWith('text-align:'))) out.push('text-align:' + side);
+      if (!out.some(line => line.startsWith('justify-content:'))) {
+        out.push('justify-content:' + (side === 'left' ? 'flex-start' : side === 'right' ? 'flex-end' : 'center'));
+      }
+    }
+  }
+  // A toggle draws its track with the radius of the design.
+  if (component.library === 'smart_toggle') {
+    const trackRadius = px(p.radius);
+    if (trackRadius) out.push('--go-toggle-radius:' + trackRadius);
+  }
   // The shape of the component, as the builder draws it (SmartShapeAppearance.js): an oval and a circle are
   // round, a rounded rectangle has a radius of at least 14, a rectangle keeps the radius of the design.
   // It is drawn last, so it wins over the radius of the design where the builder lets it.
+  // A toggle is skipped here: in the Page Builder the circle/oval is the knob, not the
+  // switch box, and the box keeps the design radius (12px on the real toggles, shape:oval).
   const shape = typeof p.shapeId === 'string' ? p.shapeId.trim().toLowerCase() : '';
   const radius = Number.isFinite(Number(p.radius)) && p.radius !== '' ? Number(p.radius) : 12;
-  // A circle stays round in any box, centred and as big as the shorter side (the builder masks it with
-  // preserveAspectRatio "meet"); an oval fills the box.
-  if (shape === 'shape:circle') out.push('border-radius:0', 'clip-path:circle(closest-side at 50% 50%)');
-  else if (shape === 'shape:oval') out.push('border-radius:50%');
-  else if (shape === 'shape:round-rectangle') out.push('border-radius:' + Math.max(14, Math.round(radius)) + 'px');
+  if (component.library !== 'smart_toggle') {
+    // A circle stays round in any box, centred and as big as the shorter side (the builder masks it with
+    // preserveAspectRatio "meet"); an oval fills the box.
+    if (shape === 'shape:circle') out.push('border-radius:0', 'clip-path:circle(closest-side at 50% 50%)');
+    else if (shape === 'shape:oval') out.push('border-radius:50%');
+    else if (shape === 'shape:round-rectangle') out.push('border-radius:' + Math.max(14, Math.round(radius)) + 'px');
+  }
   return out;
 }
 

@@ -22,9 +22,25 @@ export function entryPage(pages: readonly GoPage[]): string {
 }
 
 /**
+ * The radius of an In-Screen Page's box: the radius of its full-canvas background card
+ * (a smart_container that covers the whole canvas), else the plain 12px. The design saves
+ * no radius on the page itself; the card is what the builder draws as the popup's box.
+ * (SmartTill: 12px on the age-check and customer-edit popups, 28px on the confirm popup.)
+ */
+export function popupRadius(page: GoPage): number {
+  const cards = page.components.filter(component =>
+    component.library === 'smart_container'
+    && component.position.x === 0 && component.position.y === 0
+    && component.position.width === page.canvasWidth && component.position.height === page.canvasHeight);
+  const radii = cards.map(component => Number(component.properties.radius) || 0).filter(radius => radius > 0);
+  return radii.length ? Math.max(...radii) : 12;
+}
+
+/**
  * Step 8: the tiny router. A "current page" state with the URL kept in step
  * (/s/APP/v3/login), so Back works; In-Screen Pages open as a layer on top, dimming what is
- * behind them, with a close button. The menu of the app comes from its Settings.
+ * behind them. No close button is added: the design's own buttons close a popup, or a tap
+ * on the dim does. The menu of the app comes from its Settings.
  */
 export function routerSource(pages: readonly GoPage[], menu: readonly GoMenuItem[] = []): string {
   const unique = new Map<string, GoPage>();
@@ -51,9 +67,10 @@ ${popups.map(page => `  ${JSON.stringify(page.pageApi)}: ${pageComponentName(pag
 export const ENTRY = ${JSON.stringify(entry)};
 
 /** The canvas of each In-Screen Page: its size in the file. The popup box is drawn at it. */
-export const POPUP_SIZES: Record<string, { width: number; height: number; fill: string }> = {
+export const POPUP_SIZES: Record<string, { width: number; height: number; fill: string; radius: number }> = {
 ${popups.map(page => '  ' + JSON.stringify(page.pageApi) + ': { width: ' + page.canvasWidth
-    + ', height: ' + page.canvasHeight + ', fill: ' + JSON.stringify(page.canvasFillColor || '#FFFFFF') + ' }')
+    + ', height: ' + page.canvasHeight + ', fill: ' + JSON.stringify(page.canvasFillColor || '#FFFFFF')
+    + ', radius: ' + popupRadius(page) + ' }')
     .join(',\n')}
 };
 
@@ -120,7 +137,7 @@ export function AppShell() {
             <div className="go-popup" role="dialog" aria-modal="true" aria-label={app.popup?.name}
               style={{
                 width: popupSize.width * popupScale, height: popupSize.height * popupScale,
-                background: popupSize.fill
+                background: popupSize.fill, borderRadius: popupSize.radius
               }}>
               <div className="go-canvas" style={{
                 width: popupSize.width, height: popupSize.height, background: popupSize.fill,
@@ -128,7 +145,6 @@ export function AppShell() {
               }}>
                 <Popup />
               </div>
-              <button type="button" className="go-popup-close" aria-label="Close" onClick={closePopup}>×</button>
             </div>
           </div>
         ) : null}

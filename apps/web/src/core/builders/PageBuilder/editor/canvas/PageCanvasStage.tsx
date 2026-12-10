@@ -168,7 +168,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
           </nav>
           <div className="page-builder-left-content">
             {leftPanel==='pages'&&<PageStructurePanel app={structureApp} pages={pages} page={page}
-              components={page.components} libraryComponents={libraryComponents} renderIcon={ribbon.renderPaletteIcon}
+              components={page.components} libraryComponents={libraryComponents} request={props.request} renderIcon={ribbon.renderPaletteIcon}
               selectedId={selectedId} selectionIds={selectionIds} openTabs={openBuilderTabs}
               onPickPage={structureApp && onSwitchPage ? apiName => {
                 // Pages panel: one click = that page's DESIGN (Code closes). The Code panel opens code.

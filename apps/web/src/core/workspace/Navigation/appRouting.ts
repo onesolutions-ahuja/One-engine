@@ -156,6 +156,13 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
   return { kind: 'setup', workspace: 'home' };
 }
 
+/** A Go app ("<APP>_GO", SMARTTILL -> SMARTTILL_GO) lives at one address, /s/<app>,
+ *  lower case. It never changes: a Go app is opened by a full page load to /s/<app>,
+ *  never through the workspace's /une/apps/<APP>/home address (the workspace would
+ *  try to render it and the app would end up on its hash build address instead). */
+export const isGoAppId = (appId: string): boolean => /_GO$/i.test(appId);
+export const goAppPath = (appId: string): string => '/s/' + encodeURIComponent(appId.toLowerCase());
+
 export function appRoutePath(route: AppRoute): string {
   const path = appRoutePathWithoutBase(route);
   const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -184,10 +191,12 @@ export function appRoutePathWithoutBase(route: AppRoute): string {
     return segments.join('/');
   }
   if (route.kind === 'app-home') {
+    if (isGoAppId(route.appId)) return goAppPath(route.appId);
     const standalone=standaloneEntryForAppId(route.appId);
     return standalone?`/${standalone.slug}`:`/une/apps/${encodeURIComponent(route.appId)}/home`;
   }
   if (route.kind === 'app-page') {
+    if (isGoAppId(route.appId)) return `${goAppPath(route.appId)}?page=${encodeURIComponent(route.pageApiName)}`;
     const standalone=standaloneEntryForAppId(route.appId);
     return standalone?`/${standalone.slug}?page=${encodeURIComponent(route.pageApiName)}`:
       `/une/apps/${encodeURIComponent(route.appId)}/pages/${encodeURIComponent(route.pageApiName)}`;

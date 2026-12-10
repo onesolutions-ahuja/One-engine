@@ -11,7 +11,7 @@ import {workspaceShortcut,isTypingShortcutTarget} from '../Navigation/workspaceS
 import { relatedLookupFilterOperators } from '../../records/RecordWorkspace/recordMetadataUtils';
 
 
-import { objectSettings, parseAppRoute, appRoutePath, keepScreenParams, type AppRoute } from '../Navigation/appRouting';
+import { objectSettings, parseAppRoute, appRoutePath, keepScreenParams, isGoAppId, type AppRoute } from '../Navigation/appRouting';
 import {standaloneEntryForAppId} from '../Standalone/standaloneEntries';
 import { NavigationLoadTime, resolveCurrentAppNavigation } from '../Navigation/appNavigationView';
 import { reconcileNavigationOrder } from '../Navigation/appNavigation';
@@ -594,6 +594,12 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
   const navigateRoute = (nextRoute: AppRoute, skipFlowConfirmation = false) => {
     if (!skipFlowConfirmation && !confirmFlowNavigation(nextRoute)) return false;
     const routeWithApp = nextRoute.kind === 'setup' ? nextRoute : { ...nextRoute, appId: nextRoute.appId ?? currentAppId };
+    // A Go app lives at /s/<app>, outside the workspace: pushState alone would leave
+    // SetupApp mounted trying to render it, so a Go app link is a full page load.
+    if ((routeWithApp.kind === 'app-home' || routeWithApp.kind === 'app-page') && isGoAppId(routeWithApp.appId)) {
+      window.location.assign(appRoutePath(routeWithApp));
+      return true;
+    }
     // Standalone frontends must replace the workspace document; pushState alone
     // leaves SetupApp mounted and renders the wrong (admin) application shell.
     if (routeWithApp.kind === 'app-home' || routeWithApp.kind === 'app-page' || routeWithApp.kind === 'route-alias') {

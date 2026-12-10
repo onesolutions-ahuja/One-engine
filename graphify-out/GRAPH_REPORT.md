@@ -1,15 +1,15 @@
-# Graph Report - One-engine  (2026-12-09)
+# Graph Report - One-engine  (2026-12-10)
 
 ## Corpus Check
 - cluster-only mode — file stats not available
 
 ## Summary
-- 14658 nodes · 40858 edges · 489 communities (345 shown, 144 thin omitted)
+- 14658 nodes · 40859 edges · 489 communities (345 shown, 144 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 2121 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `834c643e`
+- Built from commit: `ae2193f1`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1897,7 +1897,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `createSystemServer` be split into smaller, more focused modules?**
   _Cohesion score 0.016200840959683403 - nodes in this community are weakly interconnected._
 - **Why does `lucide-react` connect `ref_react` to `objectManagerView.tsx`, `useFlowEditorState.tsx`, `pageRuntimeViews.tsx`, `PageCanvasStage.tsx`, `authClient.ts`, `SmartIconGallery.tsx`, `MarketingSite.tsx`, `ObjectMetadata`, `setup-ux-fixture.jsx`, `usePageEditorState.tsx`, `SetupApp`, `createPageCanvasRenderer.tsx`, `UniversalDataLoaderWorkspace.tsx`, `NamedCredentials.tsx`, `sheetChrome.ts`, `FieldMetadata`, `loginView.tsx`, `SmartRibbon.tsx`, `PageComponentNavigator.tsx`, `PlatformPageSlot`, `web/package.json`, `CanvasDataBindingIcons.tsx`, `SmartIconDropdown.tsx`, `usePageLayoutActions.tsx`, `MailWebmail.tsx`, `SmartFormulaField.tsx`, `rawLayoutParentId`, `createPageRibbon.tsx`, `useFlowGraphActions.tsx`, `appNavigationView.tsx`, `Design2IconDropdown.tsx`, `ArrangeRibbonProps`, `setupShellPresentation.tsx`, `PageBuilderActionRibbon.tsx`, `TenantUsersPanel.tsx`, `Permissions`, `FlowReferenceInput.tsx`, `PropertyPanel.tsx`, `FlowToolbox.tsx`, `PageCodeEditor.tsx`, `BusinessCalendarSettings.tsx`, `App`, `FlowElementSettings.tsx`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
+  _High betweenness centrality (0.028) - this node is a cross-community bridge._
 - **Should `ref_node_assert` be split into smaller, more focused modules?**
   _Cohesion score 0.012621023513139696 - nodes in this community are weakly interconnected._
 - **Why does `RbacEngine` connect `RbacEngine` to `createSystemServer`, `flow-action-runtime.ts`, `live-changes.ts`, `page-code-runtime.ts`, `ref_pg`, `ref_node_crypto`, `sql-persistence.ts`, `FlowEngineCore.ts`, `SqlPersistence`, `business-process-routes.ts`, `flow-formula-runtime.ts`, `NamedCredentialService`, `QueryBuilder.ts`, `versioned-api-routes.ts`, `metadata-package-service.ts`, `server.ts`, `PageScriptController.ts`, `backend.test.mjs`, `rbac-contract.ts`, `metadata-loader-routes.ts`, `backend-print-template-pdf-service.ts`, `record-engine.ts`, `nativeTableSql`, `platform-tenant-user-service.ts`, `object-manager-metadata.ts`, `RecordEngine`, `account-assist-service.ts`, `platform-deployment-routes.ts`, `password-reset-service.ts`, `app-code-export.ts`, `docker-mail-admin-routes.ts`, `global-value-set-service.ts`, `publish-go-route.ts`, `data-loader-ribbon.ts`, `serverActionRuntime.ts`, `guest-access-service.ts`, `ValidationRuleEngine.ts`?**

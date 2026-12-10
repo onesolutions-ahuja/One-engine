@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readGoInput } from '../../src/go/steps/1-read-file.js';
 import { resolveData } from '../../src/go/steps/3-resolve-data.js';
 import { preparePage, writePage } from '../../src/go/steps/6-write-tsx.js';
+import { dataTs } from '../../src/go/templates.js';
 import type { GoIssue } from '../../src/go/types.js';
 import { sampleInput } from './fixtures.js';
 
@@ -112,6 +113,29 @@ test('step 6: an unknown component type becomes a grey box, never a crash', () =
   const { tsx, output } = build(raw);
   assert.match(tsx.content, /Not supported: smart_hologram/);
   assert.ok(output.issues.some(issue => issue.code === 'component.unsupported'));
+});
+
+test('step 6: a cart row line reads its own row, not the first record', () => {
+  const raw = structuredClone(sampleInput) as Record<string, any>;
+  raw['login.Custom'].components.push({
+    id: 'cart', type: 'Custom:smart_cart', label: 'SaleCart', visible: true,
+    position: { x: 20, y: 500, width: 400, height: 300 },
+    properties: {
+      navigatorName: 'SaleCart', layoutParentId: 'c1', objectApiName: 'CartLine',
+      textSource: '@CartLine.Name', cartColumn2Source: '=FORMAT(@CartLine.UnitPrice, "£0.00")',
+      rowSupportingSource: '=IF(@CartLine.Product.AgeRestricted, "Age restricted 18+", "")',
+      libraryComponentId: 'smart_cart'
+    }
+  });
+  const { tsx } = build(raw);
+  // The line under a row is that row's product, so the app reads the row it is drawing.
+  assert.match(tsx.content, /rowSupporting=\{\(r\) => \(fld\(r, "Product\.AgeRestricted"\) \? "Age restricted 18\+" : ""\)\}/);
+});
+
+test('step 6: the app data reads a relation field of a row', () => {
+  const text = dataTs();
+  assert.match(text, /const read = \(row: Row \| undefined, field: string\)/);
+  assert.match(text, /eq\(read\(row, field\), wanted\)/);
 });
 
 test('step 6: the actions file holds plain functions and imports only what it calls', () => {

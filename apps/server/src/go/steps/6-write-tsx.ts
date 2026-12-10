@@ -628,9 +628,10 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const supporting = render.code.values.get(node.id)?.get('cartSupportingSource')
         ?? (textOf(node.properties.cartSupportingSource) ? JSON.stringify(textOf(node.properties.cartSupportingSource)) : undefined);
       if (supporting) attributes.push(attr('supporting', supporting));
-      // A small line under each row, for example "Age restricted 18+".
-      const rowSupporting = render.code.values.get(node.id)?.get('rowSupportingSource');
-      if (rowSupporting) attributes.push(attr('rowSupporting', `(r) => ${rowSupporting}`));
+      // A small line under each row, for example "Age restricted 18+": the line reads its own
+      // row, so @CartLine.Product.AgeRestricted is that line's product, not the first one.
+      const rowSupporting = textOf(node.properties.rowSupportingSource).trim();
+      if (rowSupporting) attributes.push(attr('rowSupporting', `(r) => ${record(rowSupporting)}`));
       const totals: string[] = [];
       const pairs: Array<[string, string]> = [
         ['subtotalLabel', 'subtotalValue'], ['discountLabel', 'discountValue'],

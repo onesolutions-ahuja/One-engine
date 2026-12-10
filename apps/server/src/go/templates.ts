@@ -181,7 +181,13 @@ export const isPickVal = (input: any, expected: any): boolean => eq(input, expec
 export const includes = (input: any, expected: any): boolean =>
   Array.isArray(input) ? input.some(item => eq(item, expected)) : contains(input, expected);
 export const cat = (left: any, right: any): string => toText(left) + toText(right);
-export const fld = (row: any, field: string): any => (row === null || row === undefined ? undefined : row[field]);
+/** A field of a row. "Product.AgeRestricted" walks the relation the row holds. */
+export const fld = (row: any, field: string): any => {
+  if (row === null || row === undefined) return undefined;
+  if (field.indexOf('.') < 0) return row[field];
+  return field.split('.').reduce((value: any, key: string) =>
+    (value === null || value === undefined ? undefined : value[key]), row);
+};
 
 /* Records: "@Object.Field" reads the record the app already holds. */
 let fieldResolver: (object: string, field: string) => any = () => undefined;
@@ -681,14 +687,22 @@ const tables: Record<string, Row[]> = Object.fromEntries(
   Object.entries(OBJECTS).map(([name, rows]) => [name, clone(rows)])
 );
 
+/** A field of a row. "Product.AgeRestricted" walks the relation the row holds. */
+const read = (row: Row | undefined, field: string): any => {
+  if (!row) return undefined;
+  if (field.indexOf('.') < 0) return row[field];
+  return field.split('.').reduce((value: any, key: string) =>
+    (value === null || value === undefined ? undefined : value[key]), row);
+};
+
 const matches = (row: Row, filters: Record<string, any>): boolean =>
   Object.entries(filters).every(([field, wanted]) =>
-    wanted === undefined ? true : eq(row[field], wanted));
+    wanted === undefined ? true : eq(read(row, field), wanted));
 
 const rowsOf = (object: string): Row[] => tables[object] ?? (tables[object] = []);
 
 /** A record read by @Object.Field when the formula does not name a row: the first one it holds. */
-setFieldResolver((object: string, name: string) => rowsOf(object)[0]?.[name]);
+setFieldResolver((object: string, name: string) => read(rowsOf(object)[0], name));
 
 let sequence = 1;
 const newId = (): string => 'local-' + sequence++ + '-' + Date.now().toString(36);
@@ -727,18 +741,18 @@ export const data: DataApi = {
   sumifs(object: string, field: string, filters: Record<string, any>): number | null {
     const rows = rowsOf(object).filter(row => matches(row, filters));
     if (!rows.length) return null;
-    return rows.reduce((total, row) => total + num(row[field]), 0);
+    return rows.reduce((total, row) => total + num(read(row, field)), 0);
   },
   averageifs(object: string, field: string, filters: Record<string, any>): number | null {
     const rows = rowsOf(object).filter(row => matches(row, filters));
-    return rows.length ? rows.reduce((total, row) => total + num(row[field]), 0) / rows.length : null;
+    return rows.length ? rows.reduce((total, row) => total + num(read(row, field)), 0) / rows.length : null;
   },
   minifs(object: string, field: string, filters: Record<string, any>): number {
-    const values = rowsOf(object).filter(row => matches(row, filters)).map(row => num(row[field]));
+    const values = rowsOf(object).filter(row => matches(row, filters)).map(row => num(read(row, field)));
     return values.length ? Math.min(...values) : 0;
   },
   maxifs(object: string, field: string, filters: Record<string, any>): number {
-    const values = rowsOf(object).filter(row => matches(row, filters)).map(row => num(row[field]));
+    const values = rowsOf(object).filter(row => matches(row, filters)).map(row => num(read(row, field)));
     return values.length ? Math.max(...values) : 0;
   },
   verifypin(a: any, b?: any): boolean {

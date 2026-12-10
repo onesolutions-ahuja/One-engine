@@ -53,6 +53,7 @@ const STYLE_SUFFIX: Readonly<Record<string, string>> = {
   Alignment: 'alignment',
   Bold: 'bold',
   TextBold: 'bold',
+  TextWeight: 'bold',
   WrapText: 'wrap',
   TextSize: 'textSize',
   BoxHeight: 'height',
@@ -74,7 +75,9 @@ const PART_PREFIX: ReadonlyArray<[string, string]> = [
   ['plot', 'plot'],
   ['row', 'row'],
   ['summary', 'summary'],
+  ['summary2', 'total'],
   ['focused', 'focused'],
+  ['numpadKey', 'key'],
   ['customButton1', 'button'],
   ['customButton2', 'button2'],
   ['customButton3', 'button3'],
@@ -97,6 +100,9 @@ function lookOf(key: string): {part: string; style: string} | null {
 
 /** The single part a whole property names (`selectedCardColor` -> focused/fill). */
 const PART_ALIAS: Readonly<Record<string, [string, string]>> = {
+  // The shape of a whole component body, and the toggle's on-state colour.
+  shapeId: ['body', 'shape'],
+  accentColor: ['focused', 'fill'],
   backgroundColor: ['body', 'fill'],
   borderColor: ['body', 'borderColor'],
   radius: ['body', 'radius'],
@@ -145,6 +151,9 @@ const PART_SELECTOR: Readonly<Record<string, {suffix?: string; state?: string}>>
   plot: {suffix: '__plot'},
   row: {suffix: '__row'},
   summary: {suffix: '__summary'},
+  total: {suffix: '__total'},
+  table: {suffix: '__table'},
+  key: {suffix: '__key'},
   focused: {state: 'is-selected'},
   button: {suffix: '__button'},
   button2: {suffix: '__button--2'},
@@ -174,7 +183,7 @@ const LOGIC = new Set([
   'lineItemsSeparator', 'visualStyle', 'keyboardLayout', 'keyboardReturnLabel',
   'keyboardAutoCapitalize', 'keyboardHideDeviceKeyboard', 'keyboardShowOnFocus',
   'dockItemCount', 'dockActiveItem', 'dockMagnify', 'dockShowIndicator', 'dockShowLabels',
-  'dockIconSize', 'idCardFieldCount', 'idCardFieldLayout', 'idCardFieldColumns',
+  'dockIconSize', 'navigationDirection', 'idCardFieldCount', 'idCardFieldLayout', 'idCardFieldColumns',
   'idCardLabelColor', 'idCardLabelSize', 'imageIcon', 'imageIconColor', 'imageIconSize',
   'imageShape', 'multiPageEmptyText', 'multiPageTabBar', 'multiPageTabStyle',
   'multiPageTabShape', 'multiPageTabSize', 'multiPageTabAlign', 'multiPageVisible',
@@ -241,6 +250,12 @@ export function propertyTarget(type: string, key: string): PropertyTarget | unde
   if (alias) return {kind: 'css', part: alias[0], style: alias[1]};
   const look = lookOf(key);
   if (look) return {kind: 'css', ...look};
+  // The cart's items table is a part of the cart; a table component IS its table,
+  // so its Table looks land on the instance itself.
+  if (key.startsWith('table')) {
+    const style = STYLE_SUFFIX[key.slice('table'.length)];
+    if (style) return {kind: 'css', part: api === 'smart_table' ? 'body' : 'table', style};
+  }
   if (LOGIC.has(key)) return {kind: 'logic'};
   if (LOGIC_PATTERN.test(key)) return {kind: 'logic'};
   return undefined;

@@ -437,7 +437,10 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
  // only where every selected component has an enabled, reachable Design control.
  const selectedComponentApis=selectedApis?.length?selectedApis:[api];
  const displayProperties=contextualVisible.filter(p=>!retiredTabs.has(p.id)&&
-   !HIDDEN_RIBBON_PROPERTY_KEYS.has(p.id)&&
+   // imageBorderColor stays retired except for a component with an enabled
+   // Image-border rule for it (its api is in the definition's components list):
+   // six components save an image border value, so their box must show.
+   (!HIDDEN_RIBBON_PROPERTY_KEYS.has(p.id)||(p.id==='imageBorderColor'&&p.components.includes(api)))&&
    p.id!=='autoRecordScope'&&p.id!=='collectionFormula'&&
    !(tab==='Data'&&p.id==='contextApiName')&&
    !(tab==='Layout'&&hasDesign2LayoutEquivalent(

@@ -36,7 +36,24 @@ const PROPERTIES:Spec[]=[
  setting('plotRadius','Plot radius','number','Body',0,600),
  setting('plotShadow','Plot shadow','shadow','Body'),
  ...['customButton1','customButton2','cardButton','qtyIncrease','qtyDecrease']
-  .map(key=>setting(key+'Shadow',key+' shadow','shadow','Button'))
+  .map(key=>setting(key+'Shadow',key+' shadow','shadow','Button')),
+ // Panel blank-box fixes (Dec 2026 audit): shared definitions for keys the
+ // panel binds to but that never got a row in md_builder_shared_properties.
+ setting('rowHeight','Row height','number','Row',0,1200),
+ setting('summaryBackgroundColor','Summary fill','color','Summary'),
+ setting('summaryBorderColor','Summary border','color','Summary'),
+ setting('summaryHeight','Summary height','number','Summary',0,1200),
+ setting('summaryRadius','Summary radius','number','Summary',0,600),
+ setting('summaryShadow','Summary shadow','shadow','Summary'),
+ setting('summaryWidth','Summary width','number','Summary',0,1200),
+ setting('summary2TextWeight','Summary 2 bold','boolean','Summary 2'),
+ setting('summary2TextSize','Summary 2 text size','number','Summary 2'),
+ setting('summary2TextColor','Summary 2 text colour','color','Summary 2'),
+ setting('tableBackgroundColor','Table fill','color','Table'),
+ setting('tableBorderColor','Table border','color','Table'),
+ setting('tableRadius','Table radius','number','Table',0,600),
+ setting('tableShadow','Table shadow','shadow','Table'),
+ setting('accentColor','Accent colour','color','Focused')
 ];
 export const BUILDER_SMART_APIS=[
  'smart_numpad','smart_button','smart_toggle','smart_lookup','smart_search',
@@ -164,11 +181,85 @@ const special:Mapping[]=[
   map(api,'Focused','fill','numpadFocusedFill'),
   map(api,'Focused','text','numpadFocusedTextColor')])
 ];
+// Panel blank-box fixes (Dec 2026 audit, 103 template slots): one binding per
+// panel cell that showed blank while the component saves a value for it.
+// Appended last in `mappings` below so these win the (component, area, slot)
+// dedup. Cart Body wrap follows the Smart Table precedent: Body wrap edits
+// wrapText, which the renderer reads as the header-wrap fallback.
+// Smart Table Summary edits the summary* keys the table reads as footer
+// fallbacks (SmartTable.jsx:184-192).
+const blankBoxFixes: Mapping[] = [
+ // Body shape for the grid/image components (no Body shape rule yet).
+ map('smart_card_grid','Body','shape','shapeId'),
+ map('smart_id_card','Body','shape','shapeId'),
+ map('smart_image','Body','shape','shapeId'),
+ map('smart_cart','Body','wrap','wrapText'),
+ map('smart_dock','Body','orientation','navigationDirection'),
+ // Numpad digit keys and custom buttons, mirroring KEYBOARD_DESIGN for
+ // smart_keyboard (smart-ios-keyboard-dock.ts).
+ ...part('smart_numpad','Button','numpadKey',[
+  ['fill','Fill'],['border','BorderColor'],['radius','Radius'],
+  ['height','Height'],['shadow','Shadow'],['text','TextColor'],
+  ['bold','Bold'],['size','TextSize']]),
+ ...part('smart_numpad','Button 2','customButton1',[
+  ['fill','Fill'],['border','BorderColor'],['radius','Radius'],
+  ['text','TextColor'],['size','TextSize']]),
+ ...part('smart_numpad','Button 4','customButton3',[
+  ['fill','Fill'],['border','BorderColor'],['radius','Radius'],
+  ['text','TextColor'],['bold','Bold'],['size','TextSize']]),
+ ...part('smart_numpad','Header','header',[
+  ['fill','BodyColor'],['border','BorderColor'],['height','BoxHeight'],
+  ['text','TextColor'],['alignment','Alignment'],['size','TextSize']]),
+ // Ticket board: explicit part bindings (its generic copy only bound slots
+ // whose key already matched).
+ ...part('smart_ticket_board','Badge','badge',[
+  ['text','TextColor'],['size','TextSize']]),
+ ...part('smart_ticket_board','Button','customButton1',[
+  ['shape','Shape'],['shadow','Shadow'],['text','TextColor'],
+  ['alignment','Alignment'],['wrap','WrapText'],['size','TextSize']]),
+ ...part('smart_ticket_board','Button 2','customButton2',[
+  ['shape','Shape'],['text','TextColor'],['alignment','Alignment'],
+  ['wrap','WrapText'],['size','TextSize']]),
+ ...part('smart_ticket_board','Header','header',[
+  ['text','TextColor'],['size','TextSize']]),
+ ...part('smart_ticket_board','Header Supporting','supporting',[
+  ['text','TextColor'],['size','TextSize']]),
+ ...part('smart_ticket_board','Row','row',[
+  ['text','LabelColor'],['size','TextSize']]),
+ // Cart: Header / Header Supporting / Row / Summary / Summary 2 / Table.
+ map('smart_cart','Header','text','headerTextColor'),
+ ...part('smart_cart','Header Supporting','supporting',[
+  ['alignment','Alignment'],['bold','Bold']]),
+ ...part('smart_cart','Row','row',[
+  ['border','BorderColor'],['radius','Radius'],['height','Height'],['text','LabelColor']]),
+ ...part('smart_cart','Summary','summary',[
+  ['fill','BackgroundColor'],['border','BorderColor'],['radius','Radius'],
+  ['height','Height'],['width','Width'],['shadow','Shadow'],
+  ['text','TextColor'],['bold','TextWeight'],['size','TextSize']]),
+ ...part('smart_cart','Summary 2','summary2',[
+  ['text','TextColor'],['bold','TextWeight'],['size','TextSize']]),
+ ...part('smart_cart','Table','table',[
+  ['fill','BackgroundColor'],['border','BorderColor'],['radius','Radius'],['shadow','Shadow']]),
+ // Table: Header / Row / Summary / Table.
+ map('smart_table','Header','text','headerTextColor'),
+ ...part('smart_table','Row','row',[
+  ['border','BorderColor'],['radius','Radius'],['height','Height'],['text','LabelColor']]),
+ ...part('smart_table','Summary','summary',[
+  ['text','TextColor'],['alignment','Alignment'],['size','TextSize']]),
+ ...part('smart_table','Table','table',[
+  ['fill','BackgroundColor'],['border','BorderColor'],['radius','Radius'],['shadow','Shadow']]),
+ // Textbox Header / Header Supporting.
+ map('smart_textbox','Header','text','headerTextColor'),
+ ...part('smart_textbox','Header Supporting','supporting',[
+  ['border','BorderColor'],['text','TextColor'],['alignment','Alignment'],['bold','Bold']]),
+ // Toggle focused fill.
+ map('smart_toggle','Focused','fill','accentColor')
+];
 // A later, more-specific part binding replaces a generic Body binding. PostgreSQL
 // must never receive duplicate (component,area,slot) UPSERT input rows.
 // ID Card renders fields instead of Card Grid's supporting/footer DOM. Never expose
 // a control with no actual target, even if Card Grid shares the underlying engine.
-const mappings=[...new Map([...body,...geometry,...grid,...actions,...special]
+const mappings=[...new Map([...body,...geometry,...grid,...actions,...special,...blankBoxFixes]
  .filter(item=>!(item[0]==='smart_id_card'&&
    (item[1]==='Header Supporting'||item[1]==='Footer')))
  // Profile Grid draws no footer (no value, no buttons).
@@ -189,6 +280,31 @@ export async function applySmartBuilderPropertyParity(client:Query){
    width_px,height_px,property_key,fallback_key
   FROM md_builder_design2_slots WHERE area='Body' AND row_no BETWEEN 1 AND 3
    AND slot_key NOT LIKE 'extra_%'
+  ON CONFLICT(area,slot_key) DO NOTHING`);
+ // The Button area has no shadow slot row (Button 2/3/4 do), so the parity
+ // mappings for Button shadow are JOIN-gated out. Mirror Button 2's shadow
+ // row (row 2, order 2, 40x26) so those bindings take effect.
+ await client.query(`INSERT INTO md_builder_design2_slots
+  (area,area_order,slot_key,row_no,order_no,width_px,height_px,property_key,fallback_key)
+  SELECT 'Button',area_order,'shadow',2,2,40,26,'shadow','shadow'
+  FROM md_builder_design2_slots WHERE area='Button' AND slot_key='fill'
+  ON CONFLICT(area,slot_key) DO NOTHING`);
+ // Button 2/4 have only fill/border/shape/radius/height/width slot rows, so
+ // the parity mappings for their text/size/bold/alignment/wrap cells are
+ // JOIN-gated out the same way. Mirror Button's rows for exactly the slots
+ // the new mappings need (same row, order, size and fallback key; each area
+ // keeps its own area_order). Without these rows the numpad Button 2/4 and
+ // ticket-board Button 2 text/size/bold/alignment/wrap boxes stay blank.
+ await client.query(`INSERT INTO md_builder_design2_slots
+  (area,area_order,slot_key,row_no,order_no,width_px,height_px,property_key,fallback_key)
+  VALUES
+   ('Button 2',10,'text',3,1,40,26,'labelColor','labelColor'),
+   ('Button 2',10,'alignment',3,2,40,26,'labelAlignment','labelAlignment'),
+   ('Button 2',10,'wrap',3,4,40,26,'wrapText','wrapText'),
+   ('Button 2',10,'size',3,5,80,26,'textSize','textSize'),
+   ('Button 4',12,'text',3,1,40,26,'labelColor','labelColor'),
+   ('Button 4',12,'bold',3,3,40,26,'headerBold','headerBold'),
+   ('Button 4',12,'size',3,5,80,26,'textSize','textSize')
   ON CONFLICT(area,slot_key) DO NOTHING`);
  await client.query(`INSERT INTO md_builder_ribbon_components(component_api)
   VALUES ${rows(BUILDER_SMART_APIS.map(api=>[api]))}
@@ -223,6 +339,44 @@ export async function applySmartBuilderPropertyParity(client:Query){
    (VALUES ('smart_id_card'),('smart_card_grid'),('smart_profile_grid')) c(api)
   CROSS JOIN (VALUES ('cardBodyHeight'),('cardBodyWidth')) v(property_key)
   JOIN md_builder_shared_properties p ON p.property_key=v.property_key
+  ON CONFLICT(component_api,property_key) DO UPDATE SET enabled=true`);
+ // Panel blank-box fixes (Dec 2026 audit): the Image area has no height slot
+ // row by design (the grid Image height/width/radius/shadow bindings stay
+ // unbound), so the cart's Image height rule cannot come from the mappings
+ // above — create it directly.
+ await client.query(`INSERT INTO md_builder_design2_slot_rules(component_api,area,slot_key,property_key)
+  VALUES ('smart_cart','Image','height','imageHeight')
+  ON CONFLICT(component_api,area,slot_key) DO UPDATE SET property_key=EXCLUDED.property_key`);
+ // Same audit: enable every component rule the panel needs for a saved value,
+ // including the ones whose slot rows are missing (Footer/Row/Summary/Table
+ // radius and shadow), so the fix does not depend on slot-row coverage.
+ // (smart_numpad, numpadPadding) is the Size & spacing Padding box.
+ await client.query(`INSERT INTO md_builder_ribbon_component_rules(component_api,property_key,enabled)
+  SELECT c.api,p.property_key,true FROM (VALUES
+   ('smart_cart','headerTextColor'),('smart_cart','supportingAlignment'),
+   ('smart_cart','supportingBold'),('smart_cart','imageHeight'),
+   ('smart_cart','rowBorderColor'),('smart_cart','rowRadius'),
+   ('smart_cart','rowLabelColor'),('smart_cart','summaryTextWeight'),
+   ('smart_cart','summaryTextSize'),('smart_cart','summaryTextColor'),
+   ('smart_cart','rowHeight'),('smart_cart','summaryBorderColor'),
+   ('smart_cart','summaryBackgroundColor'),('smart_cart','summaryHeight'),
+   ('smart_cart','summaryRadius'),('smart_cart','summaryShadow'),
+   ('smart_cart','summaryWidth'),('smart_cart','summary2TextWeight'),
+   ('smart_cart','summary2TextSize'),('smart_cart','summary2TextColor'),
+   ('smart_cart','tableBorderColor'),('smart_cart','tableBackgroundColor'),
+   ('smart_cart','tableRadius'),('smart_cart','tableShadow'),
+   ('smart_table','headerTextColor'),('smart_table','rowBorderColor'),
+   ('smart_table','rowRadius'),('smart_table','rowLabelColor'),
+   ('smart_table','summaryRadius'),('smart_table','summaryShadow'),
+   ('smart_table','rowHeight'),('smart_table','tableBorderColor'),
+   ('smart_table','tableBackgroundColor'),('smart_table','tableRadius'),
+   ('smart_table','tableShadow'),
+   ('smart_textbox','headerTextColor'),('smart_textbox','supportingBorderColor'),
+   ('smart_textbox','supportingTextColor'),('smart_textbox','supportingAlignment'),
+   ('smart_textbox','supportingBold'),
+   ('smart_toggle','accentColor'),('smart_numpad','numpadPadding')
+  ) c(api,property_key)
+  JOIN md_builder_shared_properties p ON p.property_key=c.property_key
   ON CONFLICT(component_api,property_key) DO UPDATE SET enabled=true`);
  await client.query(`UPDATE md_builder_ribbon_component_rules SET enabled=false
   WHERE property_key='shapeFill' AND component_api=ANY($1::text[])`,[BUILDER_SMART_APIS]);

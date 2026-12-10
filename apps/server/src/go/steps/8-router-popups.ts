@@ -75,6 +75,7 @@ export function appShellSource(): string {
   return `import { useEffect, useState } from 'react';
 import { APP_LABEL, closePopup, unlockApp, useApp } from '${''}./app';
 import { startPage } from '${''}./settings';
+import { PairScreens } from '${''}./PairScreens';
 import { PAGES, POPUPS, ENTRY, POPUP_SIZES } from '${''}../router';
 
 /** The size of the window, so a popup keeps the ratio of its own canvas on any screen. */
@@ -139,6 +140,7 @@ export function AppShell() {
             <button type="button" className="go-lock-button" onClick={unlockApp}>Sign in</button>
           </div>
         ) : null}
+        <PairScreens />
         {app.toast ? <div className="go-toast" role="status">{app.toast}</div> : null}
       </div>
     </div>

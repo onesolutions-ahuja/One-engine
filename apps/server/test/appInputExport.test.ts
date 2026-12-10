@@ -3,6 +3,8 @@ import test from 'node:test';
 import express from 'express';
 import type {SqlPersistence} from '../src/system-files/sql-persistence.js';
 import {appInputExport,registerAppCodeExport} from '../src/system-support/app-code-export.js';
+import {registerPublishGoRoute} from '../src/system-support/publish-go-route.js';
+import {PublishFormulaError} from '../src/page-compiler/source/publishedPageCode.js';
 import {generatePageSource} from '../src/page-compiler/source/generatePageSource.js';
 import {buildPageCode} from '../src/page-compiler/code/pageCode.js';
 import {compilePage} from '../src/page-compiler/compilePage.js';
@@ -39,13 +41,16 @@ const expectedApp={apiName:'SMARTTILL',label:'Smart Till',
   utilityItems:['Notes'],runPublishedCode:true,revision:4}};
 
 type Fixture={packages?:unknown[];app?:Record<string,unknown>|null;homes?:unknown[];
- navigation?:unknown[];utilities?:string[];versionPages?:unknown[]};
+ navigation?:unknown[];utilities?:string[];versionPages?:unknown[];asked?:Array<{published:boolean;params:unknown[]}>};
 
 /** A database that answers each of the export's read-only queries from the fixture. */
 function database(fixture:Fixture):SqlPersistence{
  const app=fixture.app===undefined?appRow:fixture.app;
- return {query:async(sql:string)=>{
-  if(/FROM md_app_version_pages/.test(sql))return {rows:fixture.versionPages??[]};
+ return {query:async(sql:string,params?:unknown[])=>{
+  if(/FROM md_app_version_pages/.test(sql)){
+   fixture.asked?.push({published:/published=true/.test(sql),params:params??[]});
+   return {rows:fixture.versionPages??[]};
+  }
   if(/FROM md_app_packages/.test(sql))return {rows:fixture.packages??[]};
   if(/FROM md_app_home_pages/.test(sql))return {rows:fixture.homes??[]};
   if(/FROM md_tenant_app_navigation/.test(sql))return {rows:fixture.navigation??[]};
@@ -187,4 +192,192 @@ test('the zip route still answers the converted app',async()=>{
  assert.ok(body.files>0);
  // A zip local file header: the route still returns a real archive, not JSON.
  assert.equal(Buffer.from(body.base64,'base64').readUInt32LE(0),0x04034b50);
+});
+
+test('a component Go cannot convert yet becomes a grey box that still builds',async()=>{
+ // The Go converter is not in every branch: run it when it is there.
+ const modulePath='../src/go/index.js';
+ const go=await import(modulePath).catch(()=>null) as null|{runGo:(raw:unknown,o:{appApi:string})=>
+  {files:Array<{path:string;content:string}>}};
+ if(!go)return;
+ const {transformSync}=await import('esbuild');
+ const page={...design('login','Desktop'),components:[{id:'pad',type:'Custom:smart_numpad',label:'Pad',
+  visible:true,position:{x:0,y:0,width:200,height:200},properties:{navigatorName:'Pad'}}]};
+ const run=go.runGo({app:expectedApp,'login.Desktop':page},{appApi:'SMARTTILL'});
+ const tsx=run.files.filter(file=>file.path.endsWith('.tsx'));
+ assert.ok(tsx.some(file=>file.content.includes('Not supported: smart_numpad')));
+ for(const file of tsx)assert.doesNotThrow(()=>transformSync(file.content,{loader:'tsx'}),file.path);
+});
+
+test('a given version is read whatever its published flag; no version reads the published one',async()=>{
+ const asked:NonNullable<Fixture['asked']>=[];
+ const db=database({...fixture(onePage),asked});
+ const input=await appInputExport(db,'tenant-1','SMARTTILL',loader(),161);
+ assert.ok(input);
+ assert.deepEqual(Object.keys(input).filter(key=>key!=='app'),['login.Desktop']);
+ await appInputExport(db,'tenant-1','SMARTTILL',loader());
+ assert.deepEqual(asked,[
+  {published:false,params:['tenant-1','SMARTTILL',161]},
+  {published:true,params:['tenant-1','SMARTTILL']}]);
+});
+
+async function publishGo(body:unknown,assertFormulas:(...args:unknown[])=>Promise<void>=async()=>{}){
+ const app=express();
+ app.use(express.json());
+ app.use((req,_res,next)=>{ (req as unknown as {actor?:unknown}).actor={tenant_id:'tenant-1',user_id:'user-1'}; next(); });
+ registerPublishGoRoute(app,database(fixture(onePage)),{require:async()=>{}} as never,loader(),assertFormulas as never);
+ const server=app.listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ try{
+  const response=await fetch('http://127.0.0.1:'+(server.address() as {port:number}).port+
+   '/api/metadata/apps/SMARTTILL/publish-go',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  return {status:response.status,body:await response.json() as {error?:string}};
+ }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
+}
+
+test('publish-go needs a positive whole version number',async()=>{
+ for(const body of [{},{version:0},{version:-3},{version:1.5},{version:'x'}]){
+  const answer=await publishGo(body);
+  assert.equal(answer.status,400,JSON.stringify(body));
+  assert.match(answer.body.error??'',/version/i);
+ }
+});
+
+test('publish-go refuses a version with formula errors, naming the page',async()=>{
+ const answer=await publishGo({version:161},async()=>{throw new PublishFormulaError(['Pay: bad formula'],'login');});
+ assert.equal(answer.status,400);
+ assert.match(answer.body.error??'',/Go app not made.*login: .*Pay: bad formula/);
+});
+
+/** A page with one button whose click runs `formula`: the converter's actions file. */
+async function goActions(formula:string){
+ const go=await import('../src/go/index.js');
+ const {transformSync}=await import('esbuild');
+ const page={...design('login','Desktop'),components:[{id:'b',type:'Custom:smart_button',label:'Go',
+  visible:true,position:{x:0,y:0,width:200,height:60},properties:{navigatorName:'Go',
+   actionFlows:{click:{actionType:'Formula',formula}}}}]};
+ const run=go.runGo({app:expectedApp,'login.Desktop':page},{appApi:'SMARTTILL'});
+ for(const file of run.files.filter(item=>/\.tsx?$/.test(item.path)))
+  assert.doesNotThrow(()=>transformSync(file.content,{loader:file.path.endsWith('x')?'tsx':'ts'}),file.path);
+ const actions=run.files.find(file=>file.path.endsWith('.actions.ts'))?.content??'';
+ return {run,actions};
+}
+
+test('Go writes LOOP, REPEAT and LET as plain code',async()=>{
+ const {run,actions}=await goActions('=ACTIONS(LET(n, 3), LOOP(n, AS(i), CREATERECORD(Row, Name, "A" & i.Index)), '
+  +'REPEAT(CALLOUT(\'Card.CheckStatus\', \'PaymentId\', "x", AS(ck)), ck.Result <> "Pending", 2, 5))');
+ assert.match(actions,/n = 3;/);
+ assert.match(actions,/for \(let index = 1, most = loopTimes\(n\)/);
+ assert.match(actions,/i = \{ Index: index \};/);
+ assert.match(actions,/for \(let tries = 0, most = repeatTimes\(5\)/);
+ assert.match(actions,/ck = await callout\("Card.CheckStatus", \{ "PaymentId": "x" \}\)/);
+ assert.match(actions,/runAsync\(async \(\) =>/);
+ assert.equal(run.issues.filter(item=>/unsupported|parse/.test(item.code)).length,0);
+ assert.ok(run.files.some(file=>file.path==='src/lib/server.ts'));
+ assert.ok(run.files.some(file=>file.path==='src/lib/ActionDevices.ts'));
+});
+
+test('Go ignores a blank formula "=" without an issue',async()=>{
+ const {run,actions}=await goActions('=');
+ assert.equal(run.issues.filter(item=>item.code.startsWith('formula.')).length,0);
+ assert.equal(actions.includes('Go_click'),false);
+});
+
+test('Go sends DEVICE, PRINT and CREATEPDF to the server helpers',async()=>{
+ const {actions}=await goActions('=ACTIONS(DEVICE("Cash Drawer", "Open"), CREATEPDF(my_receipt, @event.recordId, AS(pdf)), PRINT(my_receipt, @event.recordId))');
+ assert.match(actions,/await deviceCommand\("Cash Drawer", "Open"\)/);
+ assert.match(actions,/pdf = await createPdf\("my_receipt"/);
+ assert.match(actions,/await printTemplate\("my_receipt"/);
+});
+
+test('a Print Template used by a published app cannot be deleted',async()=>{
+ const {assertPrintTemplateUnused,appsUsingPrintTemplate}=await import('../src/system-support/print-template-lock.js');
+ const tenant='11111111-1111-4111-8111-111111111111';
+ const fake=(type:string,builder:string[],go:string[])=>({query:async(sql:string)=>({rows:
+  /page_type FROM/.test(sql)?[{page_type:type}]:/md_app_versions/.test(sql)?builder.map(app_api=>({app_api})):go.map(app_api=>({app_api}))})}) as never;
+ await assert.rejects(assertPrintTemplateUnused(fake('Print Template',['TILL'],[]),tenant,'receipt'),
+  /Print Template "receipt" is used by the published version of app TILL/);
+ await assert.rejects(assertPrintTemplateUnused(fake('Print Template',[],['TILL_GO']),tenant,'receipt'),/TILL_GO/);
+ await assert.doesNotReject(assertPrintTemplateUnused(fake('Print Template',[],[]),tenant,'receipt'));
+ // Only Print Templates are locked.
+ assert.deepEqual(await appsUsingPrintTemplate(fake('App Page',['TILL'],[]),tenant,'receipt'),[]);
+});
+
+/** Runs Go on one page of the sample app: the files by path, and what it did with every property. */
+async function convert(components:unknown[]){
+ const go=await import('../src/go/index.js');
+ const run=go.runGo({app:expectedApp,'login.Desktop':{...design('login','Desktop'),components}},{appApi:'SMARTTILL'});
+ return {run,file:(path:string)=>run.files.find(item=>item.path===path)?.content??''};
+}
+
+test('Go reads the builder\'s own property catalog: a look it never listed becomes CSS, with the builder\'s default',async()=>{
+ const {run,file}=await convert([
+  {id:'cart',type:'Custom:smart_cart',label:'Cart',visible:true,position:{x:0,y:0,width:400,height:300},
+   properties:{navigatorName:'Cart',cartColumn2CellFill:'#ff0000',cartColumn2HeaderFill:'#00ff00',currencyCode:'GBP',opacity:100}},
+  // No Border width on a button: the builder draws 1px whenever a border colour is set.
+  {id:'pay',type:'Custom:smart_button',label:'Pay',visible:true,position:{x:0,y:0,width:100,height:40},
+   properties:{navigatorName:'Pay',label:'Pay',borderColor:'#112233',borderWidth:5}},
+  // Nothing typed: the builder draws its default fill (#007aff) for a button.
+  {id:'bare',type:'Custom:smart_button',label:'Bare',visible:true,position:{x:0,y:0,width:100,height:40},
+   properties:{navigatorName:'Bare',label:'Bare'}}]);
+ const css=file('src/styles/login-Desktop.css');
+ assert.match(css,/--go-col2-cellFill:#ff0000/);
+ assert.match(css,/--go-col2-headFill:#00ff00/);
+ assert.match(css,/c-login-Pay \{[^}]*border:1px solid #112233/);
+ assert.match(css,/c-login-Bare \{[^}]*background:#007aff/);
+ const use=(component:string,property:string)=>run.properties.find(row=>row.component===component&&row.property===property);
+ assert.equal(use('smart_cart','cartColumn2CellFill')?.used,'css');
+ // A behaviour the plain component does not have is said so; a generic builder setting no Smart component draws is "not used".
+ assert.equal(use('smart_cart','currencyCode')?.used,'not implemented');
+ assert.match(use('smart_cart','currencyCode')?.effect??'',/not implemented yet/);
+ assert.equal(use('smart_cart','opacity')?.used,'not used');
+ assert.equal(use('smart_button','borderWidth')?.used,'not used');
+});
+
+test('Go copies exactly the icons the app uses from the builder\'s icon library, and draws them',async()=>{
+ const {file}=await convert([
+  // scan-barcode and list-filter were not in the 31 icons Go used to carry.
+  {id:'scan',type:'Custom:smart_button',label:'Scan',visible:true,position:{x:0,y:0,width:100,height:40},
+   properties:{navigatorName:'Scan',label:'Scan',shapeId:'scan-barcode'}},
+  {id:'filter',type:'Custom:smart_icon',label:'Filter',visible:true,position:{x:0,y:0,width:40,height:40},
+   properties:{navigatorName:'Filter',iconId:'list-filter',iconFillColor:'#336699'}},
+  // A shape is not an icon.
+  {id:'round',type:'Custom:smart_button',label:'Round',visible:true,position:{x:0,y:0,width:40,height:40},
+   properties:{navigatorName:'Round',label:'Round',shapeId:'shape:circle'}}]);
+ const icons=file('src/components/icons.ts');
+ assert.deepEqual([...icons.matchAll(/^  "([a-z0-9-]+)": \{ body/gm)].map(match=>match[1]),['list-filter','scan-barcode']);
+ assert.ok(!/lucide-react/.test(file('package.json')),'no icon package in the app');
+ assert.match(icons,/<path d=/);
+ assert.match(file('src/components/smart_icon.tsx'),/from '\.\/icons\.js'/);
+ assert.match(file('src/pages/LoginPage.tsx'),/icon=\{"scan-barcode"\}/);
+});
+
+test('the Go catalog and icon library are the builder\'s current ones (run apps/server/scripts/build-go-catalog.mjs)',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const {catalogSource,iconLibrarySource}=await import('../scripts/build-go-catalog.mjs') as
+  {catalogSource:()=>string;iconLibrarySource:()=>string};
+ const read=(name:string)=>readFileSync(new URL('../src/go/'+name,import.meta.url),'utf8');
+ assert.equal(read('catalog.ts'),catalogSource());
+ assert.equal(read('icon-library.ts'),iconLibrarySource());
+});
+
+test('Go opens SCREEN as Une does: second monitor, no MultiPage = the page itself, a MultiPage tab where it shows',async()=>{
+ const second=(await goActions('SCREEN(smart_till_customer_display, "second")')).actions;
+ assert.match(second,/openWindow\("smart_till_customer_display", "second"\);/);
+ const plain=(await goActions('SCREEN(smart_till_customer_display, 0)')).actions;
+ assert.match(plain,/openPage\("smart_till_customer_display"\);/);
+ const tab=(await goActions('SCREEN(smart_till_customer_display, DisplayPages, 2)')).actions;
+ assert.match(tab,/showTabHere\("smart_till_customer_display", 2\);/);
+ assert.match(tab,/await showOnScreens\("smart_till_customer_display", "DisplayPages", 2\);/);
+ for(const actions of [second,plain,tab])assert.doesNotMatch(actions,/TODO/);
+});
+
+test('Go prints a roll-paper template straight to the receipt printer, else the print window',async()=>{
+ const {run}=await goActions('PRINT(receipt, "00000000-0000-4000-8000-000000000001")');
+ const server=run.files.find(file=>file.path==='src/lib/server.ts')?.content??'';
+ assert.ok(run.files.some(file=>file.path==='src/lib/renderTemplatePages.ts'),'Une\'s template painter is copied in');
+ assert.match(server,/findDefaultDevice\(request as never, 'Receipt Printer'\)/);
+ assert.match(server,/\/action-formulas\/print-html/);
+ assert.match(server,/if \(await printOnReceiptPrinter\(template, recordId\)\) return;/);
+ assert.match(server,/printPdf\(/);
 });

@@ -73,7 +73,7 @@ export function emitPath(node: { parts: string[]; at: boolean }, ctx: DataContex
       if (!rest.length) return 'event';
       return rest.reduce((code, key) => `${code}?.[${JSON.stringify(key)}]`, 'event');
     }
-    if (head === 'value') return 'value';
+    if (head === 'value') return 'eventValue';
     if (head === 'Pages') {
       ctx.issues.push(issue('formula.pages', ctx.where,
         '@Pages (another page\'s value) is not available in a plain React app.'));
@@ -85,7 +85,10 @@ export function emitPath(node: { parts: string[]; at: boolean }, ctx: DataContex
     return `field(${JSON.stringify(objectName([head]))}, ${JSON.stringify(fieldName)})`;
   }
   if (parts.length === 1) {
-    // A bare name is a literal keyword the formula writer used (popup, current, a tab id…).
+    // A name the page made with AS(name) / LET(name, …) is that variable.
+    const variable = ctx.rename?.[parts[0]!];
+    if (variable) return variable;
+    // Any other bare name is a literal keyword the formula writer used (popup, current, a tab id…).
     return JSON.stringify(parts[0]);
   }
   const head = ctx.rename?.[parts[0]!] ?? parts[0]!;
@@ -176,10 +179,10 @@ export function dataStatements(name: string, args: DataNode[], ctx: DataContext,
       return [`d.deleterecord(${JSON.stringify(first)}, ${id});`];
     }
     case 'PRINT': {
-      ctx.issues.push(issue('action.print', ctx.where,
-        'PRINT() needs the Une print service: the plain app shows a message instead.'));
-      const target = args.slice(1).map(arg => emit(arg, ctx)).join(', ');
-      return [`// TODO: printing needs the Une print service\nprintMessage(${target});`];
+      // PRINT(template, record): the server draws the Print Template (by name) and the browser prints it.
+      const template = args[0] && (args[0].k === 'str' || (args[0].k === 'path' && !args[0].at && args[0].parts.length === 1))
+        ? JSON.stringify(args[0].k === 'str' ? args[0].v : args[0].parts[0]) : args[0] ? emit(args[0], ctx) : '""';
+      return [`await printTemplate(${template}, ${args[1] ? emit(args[1], ctx) : '""'});`];
     }
     default: return null;
   }

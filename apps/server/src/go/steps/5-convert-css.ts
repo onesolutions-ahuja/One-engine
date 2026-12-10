@@ -1,6 +1,6 @@
 import type { GoComponent, GoIssue, GoPage } from '../types.js';
 import { issue } from '../types.js';
-import { isLiteral, lookOf, varName } from '../properties.js';
+import { OWN_BORDER_WIDTH, effectiveProperties, isLiteral, lookFor, varName } from '../properties.js';
 
 /** Step 5's result: the class name every component gets, and the page's stylesheet. */
 export type GoCss = { classes: Map<string, string>; css: string };
@@ -62,6 +62,9 @@ export function lookValue(style: string, raw: unknown): string {
     case 'fill':
     case 'ink':
     case 'border':
+    case 'cellFill':
+    case 'cellInk':
+    case 'headFill':
       return colour(raw);
     case 'radius':
     case 'size':
@@ -103,23 +106,27 @@ const BODY_STYLE: Readonly<Record<string, [string, string]>> = {
  * property for every look it saves for a part of itself (`--go-header-fill`, `--go-row-size`).
  */
 function declarations(component: GoComponent): string[] {
-  const p = component.properties;
+  // What the builder draws: the saved values, and its own default for what is not typed.
+  const p = effectiveProperties(component);
   const out: string[] = [];
   const push = (property: string, value: string) => { if (value) out.push(property + ':' + value); };
   push('left', px(component.position.x));
   push('top', px(component.position.y));
   push('width', px(component.position.width));
   push('height', px(component.position.height));
+  // The builder draws a border of 1px whenever a border colour is set. Only the text, label, image and card
+  // components read a Border width of their own (0 takes the border away); a button has none.
   const border = colour(p.borderColor);
-  const borderWidth = px(p.borderWidth) || (border ? '1px' : '');
-  if (border && borderWidth) push('border', borderWidth + ' solid ' + border);
+  const typedWidth = OWN_BORDER_WIDTH.has(component.library) && p.borderWidth !== undefined && p.borderWidth !== null && p.borderWidth !== '';
+  const borderWidth = typedWidth ? px(p.borderWidth) : border ? '1px' : '';
+  if (border && borderWidth && borderWidth !== '0px') push('border', borderWidth + ' solid ' + border);
   if (p.transparent === true) push('background', 'transparent');
   if (p.layoutContainer === true) out.push('--go-container:1');
 
   const vars = new Map<string, string>();
   for (const [key, raw] of Object.entries(p)) {
-    if (!isLiteral(raw)) continue;
-    const target = lookOf(key);
+    if (!isLiteral(raw) || key === 'borderWidth') continue;
+    const target = lookFor(component.library, key);
     if (!target) continue;
     const value = lookValue(target.style, raw);
     if (!value) continue;
@@ -135,11 +142,13 @@ function declarations(component: GoComponent): string[] {
     vars.set(varName(target), value);
   }
   for (const [name, value] of vars) out.push(name + ':' + value);
-  // The shape of the component, as the file saves it: a circle, a rounded rectangle or a
-  // rectangle. It is drawn last, so a radius of the design is obeyed too.
+  // The shape of the component, as the builder draws it (SmartShapeAppearance.js): an oval and a circle are
+  // round, a rounded rectangle has a radius of at least 14, a rectangle keeps the radius of the design.
+  // It is drawn last, so it wins over the radius of the design where the builder lets it.
   const shape = typeof p.shapeId === 'string' ? p.shapeId.trim().toLowerCase() : '';
-  if (shape === 'shape:circle') out.push('border-radius:50%');
-  else if (shape === 'shape:rectangle') out.push('border-radius:0');
+  const radius = Number.isFinite(Number(p.radius)) && p.radius !== '' ? Number(p.radius) : 12;
+  if (shape === 'shape:circle' || shape === 'shape:oval') out.push('border-radius:50%');
+  else if (shape === 'shape:round-rectangle') out.push('border-radius:' + Math.max(14, Math.round(radius)) + 'px');
   return out;
 }
 

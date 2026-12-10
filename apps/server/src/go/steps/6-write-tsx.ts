@@ -5,6 +5,7 @@ import { buildTree } from './2-build-tree.js';
 import { convertPage, convertValue, type GoPageCode } from './4-convert-formulas.js';
 import { convertCss, cssPath } from './5-convert-css.js';
 import { pageComponentName } from './8-router-popups.js';
+import { defaultOf } from '../properties.js';
 
 /** The component file copied for each library type the design uses. */
 const COMPONENTS: Record<string, string> = {
@@ -42,7 +43,11 @@ const FORMULA_HELPERS = [
   'isNumber', 'blankValue', 'not', 'and', 'or', 'ifError', 'eq', 'ne', 'lt', 'gt', 'lte', 'gte',
   'connected', 'geo', 'dist', 'TODO_FUNCTION', 'runActions'
 ];
-const APP_HELPERS = ['openPage', 'openPopup', 'closePopup', 'goTab', 'toast', 'printMessage', 'pairDisplay'];
+const APP_HELPERS = ['openPage', 'openPopup', 'closePopup', 'goTab', 'showTabHere', 'openWindow', 'toast', 'printMessage', 'pairDisplay'];
+/** src/lib/server.ts (the Une server) and src/lib/actions.ts (loops, waits). */
+const SERVER_HELPERS = ['callout', 'sendEmail', 'sendWhatsApp', 'sendSms', 'createPdf', 'guestLink', 'signIn',
+  'deviceCommand', 'printTemplate', 'showOnScreens', 'pairDisplayScreen', 'pairGuestScreen'];
+const ACTION_HELPERS = ['loopTimes', 'repeatTimes', 'repeatPause', 'pause', 'runAsync'];
 
 const usedHelpers = (source: string, names: readonly string[]): string[] =>
   names.filter(name => new RegExp('\\b' + name + '\\s*\\(').test(source)).sort();
@@ -157,7 +162,16 @@ function propertyExpression(render: GoLayoutRender, node: GoNode, property: stri
 function visibleAttribute(render: GoLayoutRender, node: GoNode): string {
   const formula = render.code.values.get(node.id)?.get('visibleFormula');
   if (formula) return attr('visible', formula);
-  return node.visible ? '' : attr('visible', 'false');
+  // A component hidden in the builder, or one whose own Visible property is off.
+  return node.visible && node.properties.visible !== false ? '' : attr('visible', 'false');
+}
+
+/** A text the design saves as plain text (not a formula), else the builder's own default for it. */
+function plainText(node: GoNode, key: string): string | undefined {
+  const saved = textOf(node.properties[key]).trim();
+  if (saved && !saved.startsWith('=')) return saved;
+  const fallback = defaultOf(node.library, key);
+  return typeof fallback === 'string' && fallback ? fallback : undefined;
 }
 
 const handlerName = (render: GoLayoutRender, node: GoNode, event: string): string | undefined =>
@@ -180,7 +194,7 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
   if (!component) {
     ctx.issues.push(issue('component.unsupported', where,
       'The component type "' + node.type + '" has no plain React version yet: it shows as a grey box.'));
-    const box = `${pad}<div${attr('className', ((className ?? '') + ' go-component go-unsupported').trim(), true)}>${'{'}/* TODO: no plain React version of ${library} */{'}'}Not supported: ${library}</div>`;
+    const box = `${pad}<div${attr('className', ((className ?? '') + ' go-component go-unsupported').trim(), true)}>${'{'}/* TODO: no plain React version of ${library} */${'}'}Not supported: ${library}</div>`;
     return [box];
   }
   ctx.used.add(library);
@@ -361,6 +375,9 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const bound = textOf(node.properties.boundField) || textOf(node.properties.navigatorName);
       attributes.push(attr('value', `p.get(${JSON.stringify(bound)})`));
       attributes.push(attr('placeholder', textOf(node.properties.placeholder) || 'Search', true));
+      // The builder only searches once this many letters are typed (3 unless the design says another).
+      const minChars = Math.trunc(Number(node.properties.searchMinChars ?? defaultOf('smart_search', 'searchMinChars')));
+      if (minChars > 0) attributes.push(attr('minChars', String(minChars)));
       const change = callHandler(render, node, 'change', 'p, d, next, { value: next }', ctx);
       attributes.push(attr('onChange', `(next) => { p.set(${JSON.stringify(bound)}, next);${change ? ' ' + change + ';' : ''} }`));
       break;
@@ -369,6 +386,9 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const options = collectionValues(node.properties.selectorOptionsFormula)
         .concat(listOf(node.properties.selectorOptions));
       attributes.push(attr('options', `[${options.map(option => `{ value: ${JSON.stringify(option)}, label: ${JSON.stringify(option)} }`).join(', ')}]`));
+      // The box shows the Placeholder of the design, else its Label, else "Select" (as the builder does).
+      const hint = plainText(node, 'placeholder') ?? plainText(node, 'label');
+      if (hint) attributes.push(attr('placeholder', hint, true));
       const bound = textOf(node.properties.boundField) || textOf(node.properties.navigatorName);
       attributes.push(attr('value', `p.get(${JSON.stringify(bound)})`));
       const change = callHandler(render, node, 'change', 'p, d, next, { value: next }', ctx);
@@ -441,6 +461,8 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const bound = textOf(node.properties.boundField) || textOf(node.properties.navigatorName);
       attributes.push(attr('value', `p.get(${JSON.stringify(bound)})`));
       attributes.push(attr('labelField', textOf(node.properties.selectorPicklistField) || 'Name', true));
+      const lookupHint = plainText(node, 'placeholder');
+      if (lookupHint) attributes.push(attr('placeholder', lookupHint, true));
       const change = callHandler(render, node, 'change', 'p, d, next, { value: next?.Id, recordId: next?.Id, record: next }', ctx);
       attributes.push(attr('onChange', `(row) => { p.set(${JSON.stringify(bound)}, row?.Id ?? '');${change ? ' ' + change + ';' : ''} }`));
       break;
@@ -699,6 +721,12 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       close = false;
   }
 
+  // What a list says when it has nothing to show: the design's Empty text, else the builder's own words.
+  if (['smart_cart', 'smart_table', 'smart_card_grid', 'smart_ticket_board'].includes(library)) {
+    const empty = plainText(node, 'emptyText');
+    if (empty) attributes.push(attr('emptyText', empty, true));
+  }
+
   const tag = component;
   const attributeText = attributes.filter(Boolean).join('');
   if (!children.length) return [`${pad}<${tag}${attributeText} />`];
@@ -720,10 +748,16 @@ function actionsSource(pageApi: string, renders: GoLayoutRender[], ctx: Context)
       seen.add(action.name);
       const statements = action.statements;
       const declared = aliasDeclarations(pageAliases, statements.join('\n')).map(line => '  ' + line);
+      // A step that waits for the server (CALLOUT, EMAIL, PRINT…) makes the action wait: it runs
+      // inside runAsync, which shows a failure to the person and stops the steps after it.
+      const waits = statements.some(line => /\bawait\b/.test(line));
+      const body = waits
+        ? ['  return runAsync(async () => {', ...statements.map(line => '    ' + line), '  });']
+        : statements.map(line => '  ' + line);
       bodies.push(
         `/** ${action.event} of ${render.page.label} (${render.page.layout}). */\n` +
-        `export function ${action.name}(p: PageApi, d: DataApi, value?: any, event: EventContext = {}) {\n` +
-        [...declared, ...statements.map(line => '  ' + line)].join('\n') +
+        `export function ${action.name}(p: PageApi, d: DataApi, eventValue?: any, event: EventContext = {}) {\n` +
+        [...declared, ...body].join('\n') +
         '\n}'
       );
     }
@@ -732,11 +766,15 @@ function actionsSource(pageApi: string, renders: GoLayoutRender[], ctx: Context)
   const source = bodies.join('\n\n');
   const helpers = usedHelpers(source, FORMULA_HELPERS);
   const appHelpers = usedHelpers(source, APP_HELPERS);
+  const serverHelpers = usedHelpers(source, SERVER_HELPERS);
+  const actionHelpers = usedHelpers(source, ACTION_HELPERS);
   const imports = [
     "import type { DataApi, EventContext, PageApi } from '"+"../lib/types';",
     tenantImport(source),
     helpers.length ? `import { ${helpers.join(', ')} } from '${''}../lib/formula';` : '',
-    appHelpers.length ? `import { ${appHelpers.join(', ')} } from '${''}../lib/app';` : ''
+    appHelpers.length ? `import { ${appHelpers.join(', ')} } from '${''}../lib/app';` : '',
+    serverHelpers.length ? `import { ${serverHelpers.join(', ')} } from '${''}../lib/server';` : '',
+    actionHelpers.length ? `import { ${actionHelpers.join(', ')} } from '${''}../lib/actions';` : ''
   ].filter(Boolean).join('\n');
   return `/* Every action of the ${pageApi} page, as plain TypeScript functions. */\n${imports}\n\n${source}\n`;
 }

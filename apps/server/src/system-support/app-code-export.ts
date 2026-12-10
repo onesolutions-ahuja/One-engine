@@ -188,14 +188,22 @@ export type PublishedPageLoader=(tenantId:string,pageApi:string,variant:string,v
 /** Fields of a stored page that only describe the saved row, not the design. */
 const ROW_ONLY=['updatedAt','draftRevision','readonlyVersion'];
 
+/** The page rows of one app version; no version given = the published one. */
+export async function appVersionPageRows(db:SqlPersistence,tenantId:string,appApi:string,version?:number){
+ const byVersion=version!==undefined;
+ return db.query<{page_api:string;layout_variant:string;page_version:number}>(
+  `SELECT p.page_api,p.layout_variant,p.page_version FROM md_app_version_pages p
+   JOIN md_app_versions v ON v.tenant_id=p.tenant_id AND v.app_api=p.app_api AND v.version=p.version
+   WHERE v.tenant_id=$1 AND v.app_api=$2 AND `+(byVersion?'v.version=$3':'v.published=true')+`
+   ORDER BY p.page_api,p.layout_variant`,byVersion?[tenantId,appApi,version]:[tenantId,appApi])
+  .then(found=>found.rows).catch(()=>[]);
+}
+
+/** The input file of an app version (given), or of its published version (not given). */
 export async function appInputExport(db:SqlPersistence,tenantId:string,appApi:string,
- loadPage:PublishedPageLoader):Promise<AppInputExport|null>{
+ loadPage:PublishedPageLoader,version?:number):Promise<AppInputExport|null>{
  const [rows,app]=await Promise.all([
-  db.query<{page_api:string;layout_variant:string;page_version:number}>(
-   `SELECT p.page_api,p.layout_variant,p.page_version FROM md_app_version_pages p
-    JOIN md_app_versions v ON v.tenant_id=p.tenant_id AND v.app_api=p.app_api AND v.version=p.version
-    WHERE v.tenant_id=$1 AND v.app_api=$2 AND v.published=true
-    ORDER BY p.page_api,p.layout_variant`,[tenantId,appApi]).then(found=>found.rows).catch(()=>[]),
+  appVersionPageRows(db,tenantId,appApi,version),
   appSettingsExport(db,tenantId,appApi)
  ]);
  const pages:Record<string,unknown>={};

@@ -30,6 +30,15 @@ export function registerScheduledActionRoutes(app:Express,db:SqlPersistence,rbac
   noStore(res);
   res.status(201).json(await pdf.create(user.tenant_id,user.user_id,body.template,body.recordId));
  }));
+ // The same drawing as create-pdf, as HTML: a plain app (Go) paints it for the receipt printer.
+ app.post('/api/action-formulas/print-html',wrap(async(req,res)=>{
+  const user=actor(req),body=req.body??{};
+  if(typeof body.template!=='string'||typeof body.recordId!=='string')
+   throw Error('Template API name and record ID are required');
+  const doc=await pdf.document(user.tenant_id,user.user_id,body.template,body.recordId);
+  noStore(res);
+  res.json({html:doc.html,width:doc.width,height:doc.height});
+ }));
  app.post('/api/action-formulas/schedule',wrap(async(req,res)=>{
   const user=actor(req),data=req.body??{};
   const scheduled=await actions.schedule(user.tenant_id,user.user_id,{

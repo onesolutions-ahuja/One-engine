@@ -2,7 +2,8 @@ import type {Express,NextFunction,Request,Response} from 'express';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {AppRuntime} from '../system-files/app-runtime.js';
-import {appInputExport,type PublishedPageLoader} from './app-code-export.js';
+import {appInputExport,appVersionPageRows,type PublishedPageLoader} from './app-code-export.js';
+import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
 import {runGo} from '../go/index.js';
 import {readGoInput} from '../go/steps/1-read-file.js';
 import {loadSnapshot,resolveData} from '../go/steps/3-resolve-data.js';
@@ -13,10 +14,12 @@ import {saveGoApp} from '../go/steps/9-save-go-app.js';
  *
  *   POST /api/metadata/apps/:apiName/publish-go
  *
- * The builder runs the normal Publish first; this then converts the app's published
- * version (its page designs as saved) with the Go converter and saves it as its own app "<APP_API>_GO", which keeps its
- * own versions (newest 10). The original app is not changed.
+ * The builder saves the app and records a version (not made live), then sends that version here:
+ * body {version}. Its page designs, as saved, go through the Go converter and are saved as the
+ * app "<APP_API>_GO", which keeps its own versions (newest 10). The original app is not changed.
  */
+/** Refuses (PublishFormulaError) while a page version has formula errors. */
+export type FormulaCheck=(tenantId:string,pageApi:string,variant:string,version:number)=>Promise<void>;
 type Actor={tenant_id:string;user_id:string};
 type Handler=(req:Request&{actor?:Actor},res:Response)=>Promise<void>;
 const route=(handler:Handler)=>(req:Request,res:Response,next:NextFunction)=>{
@@ -33,7 +36,7 @@ const appName=(req:Request):string=>{
  return name;
 };
 
-export function registerPublishGoRoute(app:Express,db:SqlPersistence,rbac:RbacEngine,loadPage:PublishedPageLoader){
+export function registerPublishGoRoute(app:Express,db:SqlPersistence,rbac:RbacEngine,loadPage:PublishedPageLoader,assertFormulas:FormulaCheck){
  const apps=new AppRuntime(db);
  app.post('/api/metadata/apps/:apiName/publish-go',route(async(req,res)=>{
   const name=appName(req);
@@ -42,8 +45,20 @@ export function registerPublishGoRoute(app:Express,db:SqlPersistence,rbac:RbacEn
   await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
   await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'manage');
   res.setHeader('Cache-Control','private, no-store');
-  const upload=await appInputExport(db,actor.tenant_id,name,loadPage);
-  if(!upload){res.status(400).json({error:'Publish the app first'});return;}
+  const version=Number((req.body as {version?:unknown}|undefined)?.version);
+  if(!Number.isInteger(version)||version<1){res.status(400).json({error:'A version number is required'});return;}
+  // Formula errors on any page of this version stop the conversion.
+  const problems:string[]=[];
+  for(const row of await appVersionPageRows(db,actor.tenant_id,name,version)){
+   try{await assertFormulas(actor.tenant_id,row.page_api,row.layout_variant,Number(row.page_version));}
+   catch(error){
+    if(error instanceof PublishFormulaError)problems.push(...error.issues.map(issue=>row.page_api+': '+issue));
+    else throw error;
+   }
+  }
+  if(problems.length){res.status(400).json({error:'Go app not made. Formula errors: '+problems.join('; ')});return;}
+  const upload=await appInputExport(db,actor.tenant_id,name,loadPage,version);
+  if(!upload){res.status(400).json({error:'Version '+version+' has no pages'});return;}
   const input=readGoInput(upload);
   const issues=[...input.issues];
   const plan=resolveData(input,issues);

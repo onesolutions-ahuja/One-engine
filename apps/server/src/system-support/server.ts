@@ -2273,7 +2273,8 @@ export function createSystemServer(db:SqlPersistence) {
   const publishedPage=(tenantId:string,pageApi:string,variant:string,version:number)=>
     pages.version(tenantId,pageApi,pageLayoutVariant(variant),version);
   registerAppCodeExport(app,db,rbac,publishedPage);
-  registerPublishGoRoute(app,db,rbac,publishedPage);
+  registerPublishGoRoute(app,db,rbac,publishedPage,
+   (tenantId,pageApi,variant,version)=>pages.assertFormulas(tenantId,pageApi,pageLayoutVariant(variant),version));
   // Page runtime errors: browser reports in, Setup list out.
   registerPageErrorRoutes(app,db,rbac);
   // The layout a page opens in (Page settings > Default layout). Stored as the page's creation layout.

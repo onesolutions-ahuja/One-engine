@@ -17,6 +17,7 @@ import {requirePagePropertyContract} from '../system-support/page-property-contr
 import {validatePageComponentContracts} from '../system-support/component-contract-store.js';
 import {loadPageLayoutSummaries} from '../system-support/page-layout-summary.js';
 import {deletePagePermanently} from '../system-support/page-permanent-delete.js';
+import {assertPrintTemplateUnused} from '../system-support/print-template-lock.js';
 import {listPageCodeVersions,readPageCodeFile} from '../page-compiler/source/pageCodeVersionStore.js';
 import {saveEditedPageCode,restorePageCodeVersion} from '../page-compiler/source/editedPageCode.js';
 import {hasPlatformOneEngine} from '../system-files/platform-tenant-service.js';
@@ -417,6 +418,8 @@ export function registerPageApiController(app:Express,db:SqlPersistence,rbac:Rba
         if(!replacement[0]?.available)throw new Error(
           'Publish a replacement Record '+activeRecord.rows[0].record_mode+' Page before archiving this one');
       }
+      // A Print Template that a published app still prints stays (deleting and deactivating both break PRINT).
+      await assertPrintTemplateUnused(client,actor.tenant_id,name);
       // ?permanent=1 (Page Builder's red X): the page, its layouts, versions and history are
       // removed for good. Business records are never touched.
       if(req.query.permanent==='1'){

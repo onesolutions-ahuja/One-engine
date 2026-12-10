@@ -76,6 +76,8 @@ export function registerGoRoutes(app: Express, db: SqlPersistence) {
     });
     // Every property of the design that does nothing: the app says so instead of hiding it.
     const notUsed = run.properties.filter(row => row.used === 'not used');
+    // The ones the builder draws or does that the plain app does not do yet: said apart, never dropped.
+    const notImplemented = run.properties.filter(row => row.used === 'not implemented');
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({
       appApi: saved.appApi,
@@ -85,6 +87,7 @@ export function registerGoRoutes(app: Express, db: SqlPersistence) {
       issues: [...issues, ...saved.issues],
       files: run.files.length,
       notUsed,
+      notImplemented,
       properties: run.properties.length
     });
   }));

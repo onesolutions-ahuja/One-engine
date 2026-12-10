@@ -5,8 +5,8 @@
  */
 export function SmartTicketBoard({ className, visible = true, records = [], titleField = 'Name',
   timeField = '', sectionField = '', onSelect, filter, columns = [], supporting, columnWidth = 300,
-  maxHeight = 0, lineVisible = true, badge, description, buttons = [], onButton }: {
-  className?: string; visible?: boolean;
+  maxHeight = 0, lineVisible = true, badge, description, buttons = [], onButton, emptyText = 'No open tickets' }: {
+  className?: string; visible?: boolean; emptyText?: string;
   records?: Array<Record<string, any>>; titleField?: string; timeField?: string;
   sectionField?: string; onSelect?: (row: Record<string, any>) => void;
   filter?: (row: Record<string, any>) => boolean;
@@ -87,7 +87,7 @@ export function SmartTicketBoard({ className, visible = true, records = [], titl
           })}
         </div>
       ))}
-      {!rows.length ? <p className="go-table-empty">Nothing to show</p> : null}
+      {!rows.length ? <p className="go-table-empty">{emptyText}</p> : null}
     </div>
   );
 }

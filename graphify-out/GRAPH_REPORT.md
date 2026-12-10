@@ -4,12 +4,12 @@
 - cluster-only mode — file stats not available
 
 ## Summary
-- 14738 nodes · 41095 edges · 505 communities (358 shown, 147 thin omitted)
+- 14738 nodes · 41096 edges · 505 communities (358 shown, 147 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 2124 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0fa89029`
+- Built from commit: `1ffd3cd3`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -1964,7 +1964,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **What connects `RFC-6749`, `RFC-7591`, `PATH` to the rest of the system?**
   _22 weakly-connected nodes found - possible missing edges._
 - **Should `createPageCanvasRenderer.tsx` be split into smaller, more focused modules?**
-  _Cohesion score 0.016397292443707693 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.01641110650642354 - nodes in this community are weakly interconnected._
 - **Why does `lucide-react` connect `lucide-react` to `createPageCanvasRenderer.tsx`, `objectManagerView.tsx`, `FlowElementSettings.tsx`, `pageRuntimeViews.tsx`, `MobileSheet.tsx`, `CanvasDataBindingIcons.tsx`, `ref_react`, `usePageManagement.tsx`, `useFlowEditorState.tsx`, `ScreenPicker.tsx`, `setup-ux-fixture.jsx`, `web/package.json`, `AppManager.tsx`, `pageBuilderView.tsx`, `loginView.tsx`, `UniversalDataLoaderWorkspace.tsx`, `SmartIconDropdown.tsx`, `SmartIconGallery.tsx`, `PageBuilderActionRibbon.tsx`, `SmartFieldInput`, `web/src/main.tsx`, `MailWebmail.tsx`, `useFlowGraphActions.tsx`, `ChecklistMultiSelect.tsx`, `UniversalRibbonInventory.tsx`, `FieldMetadata`, `App/App.tsx`, `ArrangeRibbonProps`, `PropertyPanel.tsx`, `TenantUsersPanel.tsx`, `FlowDefinitionMetadata`, `SmartRibbon.tsx`, `PageCodeEditor.tsx`, `pageDependencies.ts`, `FlowReferenceInput.tsx`, `BusinessCalendarSettings.tsx`, `App`, `FlowToolbox.tsx`?**
   _High betweenness centrality (0.023) - this node is a cross-community bridge._
 - **Should `objectManagerView.tsx` be split into smaller, more focused modules?**

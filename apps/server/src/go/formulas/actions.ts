@@ -55,31 +55,45 @@ const pageName = (node: ActionNode | undefined, ctx: ActionContext): string => {
 export function actionStatements(name: string, args: ActionNode[], ctx: ActionContext, emit: ActionEmit): string[] | null {
   switch (name) {
     case 'SCREEN': {
+      // The inputs after the page, read the way Une reads them (screenTarget.ts screenArguments):
+      // a mode word is the mode; a plain name followed by a whole number is MultiPage + tab;
+      // anything else is the record the page opens with. They may come in any order.
       const page = pageName(args[0], ctx);
-      const mode = literal(args[1]);
-      if (mode === 'popup') {
-        const record = args[2] ? emit(args[2], ctx) : 'undefined';
-        return [`openPopup(${JSON.stringify(page)}, ${record});`];
+      let mode: string | null = null;
+      let multi: string | null = null;
+      let tab: string | null = null;
+      let record: ActionNode | undefined;
+      for (let i = 1; i < args.length; i++) {
+        const arg = args[i]!;
+        const word = literal(arg);
+        if (word !== null && isMode(word) && mode === null) { mode = word.toLowerCase(); continue; }
+        const next = args[i + 1];
+        if (word !== null && /^[A-Za-z][A-Za-z0-9_]*$/.test(word) && arg.k === 'path' && multi === null
+          && next && (next.k === 'num' || (next.k === 'str' && /^\d{1,4}$/.test(next.v)))) {
+          multi = word;
+          tab = emit(next, ctx);
+          i++;
+          continue;
+        }
+        if (record === undefined) record = arg;
       }
-      if (mode === 'current') {
-        const tabs = literal(args[2]) ?? '';
-        const index = args[3] ? emit(args[3], ctx) : '0';
-        return [`goTab(${JSON.stringify(page)}, ${JSON.stringify(tabs)}, ${index});`];
+      const name = JSON.stringify(page);
+      const recordCode = record ? emit(record, ctx) : 'undefined';
+      if (mode === 'popup' || mode === 'fullscreen') {
+        const lines = [`openPopup(${name}, ${recordCode});`];
+        if (multi) lines.push(`setPageTab(${name}, ${tab});`);
+        return lines;
       }
       // SCREEN(page, second): the page in one window on the second monitor; newwindow: a new window.
-      if (mode === 'second' || mode === 'newwindow') {
-        return [`openWindow(${JSON.stringify(page)}, ${JSON.stringify(mode)});`];
-      }
-      // SCREEN(page, MultiPage, n), as Une does it: tab n shows wherever the page already shows
-      // (this window and the screens paired with this till); the till itself never moves.
-      const multi = args[1] && args[1].k !== 'num' && args[2] && !isMode(mode) ? literal(args[1]) : null;
+      if (mode === 'second' || mode === 'newwindow') return [`openWindow(${name}, ${JSON.stringify(mode)});`];
+      if (mode === 'current') return [`goTab(${name}, ${JSON.stringify(multi ?? '')}, ${tab ?? '0'});`];
+      // SCREEN(page, MultiPage, n) with no mode, as Une does it: tab n shows wherever the page
+      // already shows (this window and the screens paired with this till); the till never moves.
       if (multi) {
-        const tab = emit(args[2]!, ctx);
-        return [`showTabHere(${JSON.stringify(page)}, ${tab});`,
-          `await showOnScreens(${JSON.stringify(page)}, ${JSON.stringify(multi)}, ${tab});`];
+        return [`showTabHere(${name}, ${tab});`, `await showOnScreens(${name}, ${JSON.stringify(multi)}, ${tab});`];
       }
       // Anything else (SCREEN(page), SCREEN(page, 0), a record) opens the page here, at its first tab.
-      return [`openPage(${JSON.stringify(page)});`];
+      return [`openPage(${name});`];
     }
     case 'CLOSESCREEN': return ['closePopup();'];
     case 'INFOSCREEN': case 'ERRORSCREEN': case 'MSGBOX': case 'MESSAGEBOX':

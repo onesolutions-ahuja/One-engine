@@ -99,7 +99,9 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
     borderRadius: tableRadius ? tableRadius : undefined
   };
   return (
-    <div className={(className ?? '') + ' go-component go-cart'} style={box}>
+    // The table box (tableBackgroundColor, tableBorderColor, tableRadius) is the list of lines inside
+    // the cart, as the builder draws it; the cart's own border and fill stay on the component.
+    <div className={(className ?? '') + ' go-component go-cart'}>
       <div className="go-cart-header" style={headerHeight ? { height: headerHeight, minHeight: headerHeight } : undefined}>
         <span>{title}</span>
       </div>
@@ -114,7 +116,7 @@ export function SmartCart({ className, visible = true, rows = [], filter, column
           </span>
         ))}
       </div>
-      <div className="go-cart-lines">
+      <div className="go-cart-lines" style={box}>
         {lines.map((row, position) => {
           const chosen = selectedId !== undefined && selectedId !== null && selectedId !== ''
             && String(row.Id) === String(selectedId);

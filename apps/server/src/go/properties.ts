@@ -167,7 +167,6 @@ const WHOLE: Readonly<Record<string, LookTarget>> = {
   shadow: { part: 'body', style: 'shadow' },
   wrapText: { part: 'body', style: 'wrap' },
   shapeFill: { part: 'body', style: 'fill' },
-  imageFill: { part: 'image', style: 'fill' },
   iconFillColor: { part: 'icon', style: 'fill' },
   mapBackground: { part: 'map', style: 'fill' },
   gridBackgroundColor: { part: 'grid', style: 'fill' },
@@ -194,7 +193,8 @@ const BEHAVIOUR: Readonly<Record<string, readonly string[]>> = {
   smart_label: ['label', 'textSource'],
   smart_button: ['label', 'iconId', 'iconFillColor', 'visible'],
   smart_icon: ['iconId', 'iconFillColor'],
-  smart_image: ['imageSource', 'imageShape', 'imagePlacement', 'imageIcon', 'imageSourceMode'],
+  // imageFill is how the image fits its box (fit, fill, stretch), never a colour.
+  smart_image: ['imageSource', 'imageShape', 'imagePlacement', 'imageIcon', 'imageSourceMode', 'imageFill', 'imageRadius', 'textSource'],
   smart_card_grid: ['objectApiName', 'collectionFormula', 'filterFormula', 'textSource', 'cardValue', 'cardDescription',
     'imageSource', 'cardsPerRow', 'cardsPerColumn', 'gap', 'selectionMode', 'emptyText', 'visualStyle',
     'imagePlacement', 'imageShape', 'imageIcon', 'badgeText', 'badgeVisible', 'filterMode',

@@ -147,7 +147,10 @@ function declarations(component: GoComponent): string[] {
   // It is drawn last, so it wins over the radius of the design where the builder lets it.
   const shape = typeof p.shapeId === 'string' ? p.shapeId.trim().toLowerCase() : '';
   const radius = Number.isFinite(Number(p.radius)) && p.radius !== '' ? Number(p.radius) : 12;
-  if (shape === 'shape:circle' || shape === 'shape:oval') out.push('border-radius:50%');
+  // A circle stays round in any box, centred and as big as the shorter side (the builder masks it with
+  // preserveAspectRatio "meet"); an oval fills the box.
+  if (shape === 'shape:circle') out.push('border-radius:0', 'clip-path:circle(closest-side at 50% 50%)');
+  else if (shape === 'shape:oval') out.push('border-radius:50%');
   else if (shape === 'shape:round-rectangle') out.push('border-radius:' + Math.max(14, Math.round(radius)) + 'px');
   return out;
 }

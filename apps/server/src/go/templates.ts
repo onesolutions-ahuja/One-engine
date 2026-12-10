@@ -71,6 +71,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AppShell, ENTRY } from '${''}./router';
 import { startRouter } from '${''}./lib/app';
+// The Une session: tenant images (asset:<id>) load through it (window.__goAsset).
+import '${''}./lib/server';
 
 startRouter(ENTRY);
 
@@ -514,6 +516,11 @@ export function closePopup(): void {
 let tabSetter: ((page: string, index: number) => void) | null = null;
 export const setTabSetter = (setter: (page: string, index: number) => void): void => { tabSetter = setter; };
 
+/** The tab a page's MultiPage shows (a popup opened at a tab: SCREEN(page, popup, Tabs, n)). */
+export function setPageTab(page: string, index: unknown): void {
+  if (tabSetter) tabSetter(page, Math.max(0, Math.trunc(Number(index) || 0)));
+}
+
 /** SCREEN(page, Tabs, n): switch the tab only if this window shows that page now. */
 export function showTabHere(page: string, index: unknown): void {
   if (state.page === page && tabSetter) tabSetter(page, Math.max(0, Math.trunc(Number(index) || 0)));
@@ -846,6 +853,11 @@ body {
 .go-icon svg { width: 62%; height: 62%; }
 .go-image { display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .go-image img { width: 100%; height: 100%; object-fit: cover; }
+.go-image-with-text { display: flex; align-items: center; gap: 10px; padding: 0 10px; overflow: hidden; }
+.go-image-right { flex-direction: row-reverse; }
+.go-image-top { flex-direction: column; justify-content: center; }
+.go-image-bottom { flex-direction: column-reverse; justify-content: center; }
+.go-image-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .go-image-empty { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #98a2b3; }
 
 /* Card grid */
@@ -923,7 +935,9 @@ body {
 .go-cart-cell { flex: 1; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .go-cart-summary { display: flex; align-items: stretch; justify-content: space-between; font-weight: 400; }
 .go-dock { display: flex; align-items: center; justify-content: space-around; gap: 6px; }
-.go-dock-item { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 0; background: transparent; cursor: pointer; font: inherit; color: inherit; }
+.go-dock-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 0; background: transparent; cursor: pointer; font: inherit; color: inherit;
+  /* As the builder's dock (smart_dock/SmartComponent.css): tiles share the width, at most 96px each. */
+  flex: 1 1 0; max-width: 96px; min-width: 0; height: 100%; padding: 4px 2px; }
 .go-dock-icon { display: flex; align-items: center; justify-content: center; }
 .go-icon-bare { display: block; width: 100%; height: 100%; }
 .go-icon-bare svg { width: 100%; height: 100%; }
@@ -1161,7 +1175,8 @@ ${[1, 2, 3, 4, 5, 6].map(index => `.go-chart > div:nth-child(6n+${index % 6}) .g
 /* The dock: the look of one item and of the one that is chosen. */
 .go-dock { padding: var(--go-numpad-pad, 0); }
 .go-dock-item { background: var(--go-key-fill, transparent); border: 1px solid var(--go-key-border, transparent);
-  border-radius: var(--go-key-radius, 0); font-weight: var(--go-key-bold, 400); }
+  border-radius: var(--go-key-radius, 0); font-weight: 500; }
+.go-dock-item.is-active { font-weight: 600; }
 .go-dock-item.is-active { color: var(--go-keyFocused-ink, var(--go-dock-ink, var(--go-brand))); }
 /* The map of a space map, and the chosen tab's text. */
 .go-spacemap { background: var(--go-map-fill, var(--go-map, #eef2f6)); }

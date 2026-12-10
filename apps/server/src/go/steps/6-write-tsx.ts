@@ -43,7 +43,7 @@ const FORMULA_HELPERS = [
   'isNumber', 'blankValue', 'not', 'and', 'or', 'ifError', 'eq', 'ne', 'lt', 'gt', 'lte', 'gte',
   'connected', 'geo', 'dist', 'TODO_FUNCTION', 'runActions'
 ];
-const APP_HELPERS = ['openPage', 'openPopup', 'closePopup', 'goTab', 'showTabHere', 'openWindow', 'toast', 'printMessage', 'pairDisplay'];
+const APP_HELPERS = ['openPage', 'openPopup', 'closePopup', 'goTab', 'showTabHere', 'setPageTab', 'openWindow', 'toast', 'printMessage', 'pairDisplay'];
 /** src/lib/server.ts (the Une server) and src/lib/actions.ts (loops, waits). */
 const SERVER_HELPERS = ['callout', 'sendEmail', 'sendWhatsApp', 'sendSms', 'createPdf', 'guestLink', 'signIn',
   'deviceCommand', 'printTemplate', 'showOnScreens', 'pairDisplayScreen', 'pairGuestScreen'];
@@ -184,6 +184,12 @@ function callHandler(render: GoLayoutRender, node: GoNode, event: string, args: 
   return `actions.${name}(${args})`;
 }
 
+/** @ThisTenant.Company.Name → tenant["name"] (the company values the app carries), else ''. */
+function tenantValue(source: string): string {
+  const match = /^@ThisTenant\.Company\.([A-Za-z][A-Za-z0-9_]*)$/.exec(source.trim());
+  return match ? 'tenant[' + JSON.stringify(match[1]!.toLowerCase()) + ']' : '';
+}
+
 /** Renders one node and everything under it. */
 function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: number): string[] {
   const library = node.library;
@@ -252,6 +258,17 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       const source = render.code.values.get(node.id)?.get('imageSource');
       attributes.push(attr('src', source ?? JSON.stringify(textOf(node.properties.imageSource))));
       attributes.push(attr('alt', textOf(node.label), true));
+      const fill = textOf(node.properties.imageFill);
+      if (fill) attributes.push(attr('fit', JSON.stringify(fill)));
+      const imageRadius = Number(node.properties.imageRadius);
+      if (node.properties.imageRadius !== undefined && Number.isFinite(imageRadius)) attributes.push(attr('radius', String(imageRadius)));
+      // The text beside the image (textSource): a formula value, or the company's own value.
+      const caption = render.code.values.get(node.id)?.get('textSource')
+        ?? tenantValue(textOf(node.properties.textSource));
+      if (caption) {
+        attributes.push(attr('text', caption));
+        attributes.push(attr('placement', JSON.stringify(textOf(node.properties.imagePlacement) || 'left')));
+      }
       break;
     }
     case 'smart_card_grid': {
@@ -683,7 +700,7 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
         const constant = typeof visible === 'string' && visible.trim().toUpperCase() === '=FALSE' ? false
           : typeof visible === 'string' && visible.trim().toUpperCase() === '=TRUE' ? true : undefined;
         if (constant === false) continue;
-        items.push(`{ label: ${JSON.stringify(label)}, icon: ${JSON.stringify(icon)}`
+        items.push(`{ item: ${index}, label: ${JSON.stringify(label)}, icon: ${JSON.stringify(icon)}`
           + (shown ? `, visible: Boolean(${shown})` : '') + ' }');
       }
       attributes.push(attr('items', `[${items.join(', ')}]`));
@@ -693,7 +710,14 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       if (iconSize > 0) attributes.push(attr('iconSize', String(Math.round(iconSize))));
       const active = render.code.values.get(node.id)?.get('dockActiveItem');
       if (active) attributes.push(attr('active', active));
-      attributes.push(attr('onSelect', '(index) => p.set("DockIndex", index)'));
+      // Each item runs its own action (dockItem<n>), by the item's number in the design: hidden
+      // items do not shift the others.
+      const calls: string[] = [];
+      for (let index = 1; index <= count; index++) {
+        const call = callHandler(render, node, 'dockItem' + index, 'p, d, undefined, { value: item.label }', ctx);
+        if (call) calls.push(`if (item.item === ${index}) ${call};`);
+      }
+      attributes.push(attr('onSelect', `(index, item) => { p.set("DockIndex", item.item ?? index + 1);${calls.length ? ' ' + calls.join(' ') : ''} }`));
       break;
     }
     case 'smart_spacemap': {

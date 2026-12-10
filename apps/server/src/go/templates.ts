@@ -861,7 +861,7 @@ body {
   width: 100%; height: 100%; border: 0; background: transparent; font: inherit; color: inherit; padding: 0 10px; outline: none;
 }
 .go-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; border: 0; background: transparent; font: inherit; color: inherit; }
-.go-toggle-track { width: 46px; height: 26px; border-radius: 13px; background: #d0d5dd; position: relative; transition: background .15s ease; }
+.go-toggle-track { width: 46px; height: 26px; border-radius: var(--go-toggle-radius, 13px); background: #d0d5dd; position: relative; transition: background .15s ease; }
 .go-toggle.is-on .go-toggle-track { background: var(--go-accent, #12b76a); }
 .go-toggle-knob { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s ease; }
 .go-toggle.is-on .go-toggle-knob { left: 23px; }

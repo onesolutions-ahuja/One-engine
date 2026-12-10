@@ -323,8 +323,12 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       if (tableFill) attributes.push(attr('tableFill', JSON.stringify(tableFill)));
       const tableBorder = textOf(node.properties.tableBorderColor);
       if (tableBorder) attributes.push(attr('tableBorder', JSON.stringify(tableBorder)));
-      if (Number(node.properties.tableRadius) > 0)
-        attributes.push(attr('tableRadius', String(Math.round(Number(node.properties.tableRadius)))));
+      // The table box uses the radius of the component itself, as the Page Builder draws
+      // it; tableRadius is the inner grid and must not win over the design.
+      const tableBoxRadius = Number(node.properties.radius) > 0
+        ? Number(node.properties.radius) : Number(node.properties.tableRadius);
+      if (tableBoxRadius > 0)
+        attributes.push(attr('tableRadius', String(Math.round(tableBoxRadius))));
       if (Number(node.properties.headerBoxHeight) > 0)
         attributes.push(attr('headerHeight', String(Math.round(Number(node.properties.headerBoxHeight)))));
       if (node.properties.footerVisible === false) attributes.push(attr('footerVisible', 'false'));

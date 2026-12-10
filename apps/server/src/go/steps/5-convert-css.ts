@@ -34,10 +34,12 @@ export function shadowCss(value: unknown): string {
   if (typeof value !== 'string' || !value || value.toLowerCase() === 'none') return '';
   const text = value.trim();
   if (/(px|rgba?\(|#)/.test(text) && text.includes(' ')) return text;
+  // The Page Builder's own shadow tokens: the converted app must show the shadow the
+  // design shows. (pageComponentLayout.ts in the app.)
   const tokens: Record<string, string> = {
-    small: '0 1px 4px rgba(0, 0, 0, .2)',
-    medium: '0 3px 9px rgba(0, 0, 0, .2)',
-    large: '0 8px 20px rgba(0, 0, 0, .2)',
+    small: '0 1px 3px rgba(15, 23, 42, .12)',
+    medium: '0 4px 12px rgba(15, 23, 42, .14)',
+    large: '0 10px 24px rgba(15, 23, 42, .17)',
     sm: '0 1px 2px rgba(15, 23, 42, .10)',
     soft: '0 2px 8px rgba(15, 23, 42, .08)',
     card: '0 4px 14px rgba(15, 23, 42, .10)',
@@ -135,10 +137,22 @@ function declarations(component: GoComponent): string[] {
     vars.set(varName(target), value);
   }
   for (const [name, value] of vars) out.push(name + ':' + value);
+  // A button and a toggle put their label where the design says: the label's own
+  // alignment first, then the component alignment. The base stylesheet centres them.
+  if (component.library === 'smart_button' || component.library === 'smart_toggle') {
+    const side = align(String(p.labelAlignment ?? '').trim() || String(p.align ?? '').trim());
+    if (side && !out.some(line => line.startsWith('text-align:'))) out.push('text-align:' + side);
+  }
+  // A toggle draws its track with the radius of the design.
+  if (component.library === 'smart_toggle') {
+    const trackRadius = px(p.radius);
+    if (trackRadius) out.push('--go-toggle-radius:' + trackRadius);
+  }
   // The shape of the component, as the file saves it: a circle, a rounded rectangle or a
-  // rectangle. It is drawn last, so a radius of the design is obeyed too.
+  // rectangle. It is drawn last, so a radius of the design is obeyed too. A toggle keeps
+  // its own radius: in the Page Builder the circle is the knob, not the switch box.
   const shape = typeof p.shapeId === 'string' ? p.shapeId.trim().toLowerCase() : '';
-  if (shape === 'shape:circle') out.push('border-radius:50%');
+  if (shape === 'shape:circle' && component.library !== 'smart_toggle') out.push('border-radius:50%');
   else if (shape === 'shape:rectangle') out.push('border-radius:0');
   return out;
 }

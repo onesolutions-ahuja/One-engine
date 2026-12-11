@@ -113,6 +113,12 @@ function specialLook(api: string, key: string): {part: string; style: string} | 
   // The cart's five columns each carry their own header and cell looks.
   const column = /^cartColumn([1-5])(?:Header|Cell)(Fill|TextColor)$/.exec(key);
   if (column) return {part: 'column' + column[1], style: STYLE_SUFFIX[column[2]!]!};
+  // The tab strip draws each tab with the radius, weight and shadow (as the Builder does).
+  if (api === 'smart_tabs' && (key === 'radius' || key === 'headerBold' || key === 'shadow')) {
+    return {part: 'tab', style: key === 'headerBold' ? 'bold' : key};
+  }
+  // A button has no header: its Bold makes its own words bold.
+  if (api === 'smart_button' && key === 'headerBold') return {part: 'body', style: 'bold'};
   // The button and the icon draw their glyph in the saved colour.
   if (key === 'iconFillColor') return api === 'smart_button' ? {part: 'glyph', style: 'textColor'} : {part: 'body', style: 'textColor'};
   return null;
@@ -152,6 +158,8 @@ const PART_ALIAS: Readonly<Record<string, [string, string]>> = {
   footerAlignment: ['footer', 'alignment'],
   // The tab strip: each tab's size and its off colour.
   tabWidth: ['tab', 'minWidth'],
+  // The width of the border, on any component.
+  borderWidth: ['body', 'borderWidth'],
   tabHeight: ['tab', 'minHeight'],
   tabColor: ['tab', 'fill'],
   // The dock, the numpad and the keyboard share one box padding.
@@ -225,7 +233,7 @@ const LOGIC = new Set([
   'displayMode', 'mandatory', 'tabIndex', 'imageSourceMode',
   'qtyIncreasePlacement', 'qtyDecreasePlacement',
   // Data ranges and order: the page logic reads them, the template draws no part.
-  'tableSort', 'chartDays', 'iconId', 'cardsPerRow', 'cardsPerColumn', 'imagePlacement',
+  'tableSort', 'iconId', 'cardsPerRow', 'cardsPerColumn', 'imagePlacement',
   'badgeVisible', 'badgeAlignment', 'cardPadding', 'cardMinWidth', 'cardWidth',
   'cardButtonPlacement',
   'calendarStartHour', 'calendarEndHour', 'calendarSlotMinutes', 'calendarTimeZone',
@@ -252,7 +260,7 @@ const PROP: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     badgeVisible: 'badgeVisible'},
   smart_chart: {chartType: 'type', chartMaxItems: 'maxItems', chartDecimals: 'decimals',
     chartShowValues: 'showValues', chartShowGrid: 'showGrid', chartShowLegend: 'showLegend',
-    chartSort: 'sort', chartValuePrefix: 'valuePrefix', colors: 'colors'},
+    chartSort: 'sort', chartValuePrefix: 'valuePrefix', colors: 'colors', chartDays: 'days'},
   smart_tabs: {defaultValue: 'active', tabs: 'items', tabCount: 'count',
     tabOrientation: 'orientation'},
   smart_icon: {iconId: 'name'},
@@ -275,11 +283,11 @@ const PROP: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     videoMuted: 'muted', videoControls: 'controls'},
   smart_spacemap: {label: 'title', mapShape: 'shape', mapMode: 'mode', gridSize: 'gridSize',
     mapBackground: 'background', zoomToFit: 'zoomToFit'},
-  smart_search: {label: 'placeholder', caption: 'label', searchMinChars: 'minChars',
+  smart_search: {label: 'placeholder', placeholder: 'placeholder', caption: 'label', searchMinChars: 'minChars',
     scannerAutoStart: 'autoStart', scannerContinuous: 'continuous'},
   smart_scanner: {label: 'placeholder', caption: 'label', searchMinChars: 'minChars',
     scannerAutoStart: 'autoStart', scannerContinuous: 'continuous'},
-  smart_lookup: {label: 'placeholder', caption: 'caption'},
+  smart_lookup: {label: 'placeholder', placeholder: 'placeholder', caption: 'caption'},
   smart_selector: {selectorMultiSelect: 'multiSelect'},
 };
 
@@ -301,8 +309,8 @@ const LIST_PROP: Readonly<Record<string, ReadonlyArray<readonly [RegExp, string]
     [/^cartColumn[1-5](Header|Alignment|Width|Bold|TextSize)$/, 'columns'],
     [/^customButton[12](Label|Visible|Placement)$/, 'actions'],
   ],
-  smart_card_grid: [[/^customButton[12](Label|Visible|Placement)$/, 'actions']],
-  smart_ticket_board: [[/^customButton[12](Label|Visible|Placement)$/, 'actions']],
+  smart_card_grid: [[/^customButton[12](Label|Icon|Visible|Placement)$/, 'actions']],
+  smart_ticket_board: [[/^customButton[12](Label|Icon|Visible|Placement)$/, 'actions']],
   smart_table: [[/^customButton[1-4](Display|Icon|Label|Placement)$/, 'rowButtons']],
   smart_chart: [[/^chartColor[1-9]$/, 'colors']],
   smart_id_card: [[/^field\d+Label$/, 'labels']],
@@ -312,6 +320,13 @@ const LIST_PROP: Readonly<Record<string, ReadonlyArray<readonly [RegExp, string]
 const LOGIC_PATTERN = /(Source|Formula|Field|Value|pulseWhen|ShowWhen)$/;
 /** The data source and rule keys every component saves. */
 const LOGIC_KEY = /^(autoRecordScope|contextApiName|objectApiName\d*)$/;
+/**
+ * The Builder's own bookkeeping, never drawn: which library a component came from, the
+ * next free layer of a multi-page, the filter editor's mode, a layer's place.
+ */
+const BUILDER_ONLY = new Set(['libraryComponentId', 'multiPageNextTab', 'filterMode', 'pageIndex']);
+/** A table's column N heading, alignment and colour: the page's data step builds the columns. */
+const TABLE_COLUMN = /^column\d+(Header|Align|Color)$/;
 
 export type ComponentPropertyKind = PropertyTarget;
 
@@ -345,6 +360,8 @@ export function propertyTarget(type: string, key: string): PropertyTarget | unde
   if (look) return {kind: 'css', ...look};
   if (LOGIC.has(key)) return {kind: 'logic'};
   if (LOGIC_KEY.test(key)) return {kind: 'logic'};
+  if (BUILDER_ONLY.has(key)) return {kind: 'logic'};
+  if (api === 'smart_table' && TABLE_COLUMN.test(key)) return {kind: 'logic'};
   if (LOGIC_PATTERN.test(key)) return {kind: 'logic'};
   return undefined;
 }
@@ -497,8 +514,36 @@ export function componentCss(type: string, instanceClass: string, properties: Re
     if (!list.includes(written)) list.push(written);
     rules.set(selector, list);
   }
+  // The selected tab's words stay readable on its saved colour (white or near-black), as in the
+  // Builder, unless the page saved its own colour for them.
+  if (String(type).replace(/^[^:]*:/, '') === 'smart_tabs') {
+    const selector = lookSelector(type, instanceClass, 'focused');
+    const words = saved.selectedTextColor ? null : readableOn(saved.selectedTabColor);
+    if (words && selector) rules.set(selector, [...(rules.get(selector) ?? []), 'color: ' + words]);
+    // A saved tab colour with no selected colour: the open tab keeps the Builder's blue.
+    if (selector && saved.tabColor && !saved.selectedTabColor) {
+      rules.set(selector, [...(rules.get(selector) ?? []),
+        'background: var(--color-brand)', ...(saved.selectedTextColor ? [] : ['color: var(--color-on-brand)'])]);
+    }
+  }
+  // The selected state is written last: its rule weighs the same as a part's own rule
+  // (`.x .is-selected` and `.x .tabs__tab`), so the later one is the one the page shows.
+  const selected = (selector: string): number => (selector.includes('.is-selected') ? 1 : 0);
   return [...rules].filter(([, list]) => list.length)
+    .sort(([left], [right]) => selected(left) - selected(right))
     .map(([selector, list]) => selector + ' { ' + list.join('; ') + '; }');
+}
+
+/** White or near-black, whichever the Builder writes on a saved #rrggbb fill. */
+function readableOn(fill: unknown): string | null {
+  const hex = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(String(fill ?? '').trim())?.[1];
+  if (!hex) return null;
+  const full = hex.length === 3 ? hex.split('').map(digit => digit + digit).join('') : hex;
+  const [r, g, b] = [0, 2, 4].map(at => {
+    const channel = parseInt(full.slice(at, at + 2), 16) / 255;
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? '#1d1d1f' : '#fff';
 }
 
 /** The saved looks that are formulas: their value can only be known at run time. */
@@ -541,6 +586,22 @@ function tabLabels(properties: Record<string, unknown>): string[] {
   if (labels.length > 0) return labels;
   const collection = properties.collectionFormula;
   return typeof collection === 'string' ? collectionLabels(collection) : [];
+}
+
+/**
+ * A card grid's or a ticket board's two extra buttons: words, an icon, or both (the icon is
+ * drawn, never its name). A button saved as not visible is left out.
+ */
+function extraButtons(properties: Record<string, unknown>): Array<{key: string; label: string; icon?: string}> {
+  return [1, 2].flatMap(index => {
+    const prefix = 'customButton' + index;
+    const shown = properties[prefix + 'Visible'];
+    if (shown === false || shown === 'false') return [];
+    const label = textOf(properties, prefix + 'Label');
+    const icon = textOf(properties, prefix + 'Icon');
+    if (!label && !icon) return [];
+    return [{key: prefix, label, ...(icon ? {icon} : {})}];
+  });
 }
 
 /** One saved text value, for the lists built from separate keys. */
@@ -615,6 +676,8 @@ export function compositeProps(type: string, properties: Record<string, unknown>
       const n = index + 1;
       return {
         key: text('dockItem' + n + 'Label') || 'dockItem' + n,
+        // The item's place in the saved dock (1 = first): the active item names it.
+        slot: n,
         label: text('dockItem' + n + 'Label'),
         icon: text('dockItem' + n + 'Icon'),
         badge: text('dockItem' + n + 'Badge'),
@@ -652,20 +715,11 @@ export function compositeProps(type: string, properties: Record<string, unknown>
     list('rowButtons', buttons);
   }
   if (base === 'ticket_board') {
-    // A ticket button may have an icon but no words.
-    const actions = [1, 2].map(index => ({
-      key: 'customButton' + index,
-      label: text('customButton' + index + 'Label') || text('customButton' + index + 'Icon'),
-    })).filter(action => action.label !== '');
-    list('actions', actions);
+    list('actions', extraButtons(properties));
   }
   if (base === 'card_grid') {
     // The grid's two extra buttons are drawn on every card.
-    const actions = [1, 2].map(index => ({
-      key: 'customButton' + index,
-      label: text('customButton' + index + 'Label') || text('customButton' + index + 'Icon'),
-    })).filter(action => action.label !== '');
-    list('actions', actions);
+    list('actions', extraButtons(properties));
   }
   if (base === 'id_card') {
     const labels = Array.from({length: 10}, (_, index) => text('field' + (index + 1) + 'Label'))

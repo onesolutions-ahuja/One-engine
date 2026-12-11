@@ -27,7 +27,9 @@ export type IconProps = {
 };
 
 export default function Icon({name = 'star', size = 20, label, className}: IconProps) {
-  const glyph = ICONS[name] ?? ICONS['star'] ?? ICONS['circle'] ?? null;
+  // An id the icon set does not have draws nothing: never a stand-in.
+  const glyph = ICONS[name];
+  if (!glyph) return null;
   return (
     <svg
       className={['icon', className].filter(Boolean).join(' ')}

@@ -1,4 +1,4 @@
-import {cssImport, defineComponent} from '../define.js';
+import {cssImport, defineComponent, siblingImport} from '../define.js';
 
 /** Une `smart_ticket_board` -> tickets as cards, each with its status. */
 export const ticketBoard = defineComponent({
@@ -22,7 +22,7 @@ export const ticketBoard = defineComponent({
   },
   alias: {label: 'title'},
   empty: true,
-  tsx: cssImport('TicketBoard') + `
+  tsx: cssImport('TicketBoard') + siblingImport('Icon') + `
 
 export type Ticket = {
   id: string;
@@ -50,7 +50,8 @@ export type TicketBoardProps = {
   /** The ticket the page has selected. */
   selectedId?: string;
   /** The saved custom buttons, drawn on every ticket. */
-  actions?: readonly {key: string; label: string}[];
+  /** The two saved buttons: words, an icon (its id), or both. */
+  actions?: readonly {key: string; label: string; icon?: string}[];
   /** Whether the saved badge draws on each ticket. */
   badgeVisible?: boolean;
   /** Padding inside each ticket, in pixels. */
@@ -121,8 +122,9 @@ export default function TicketBoard({
                 {(onAction || onChange) && actions.length > 0 ? (
                   <div className="ticket-board__actions">
                     {actions.map(action => (
-                      <button key={action.key} type="button" className={'ticket-board__button' + (action.key === 'customButton2' ? ' ticket-board__button--2' : '')} onClick={() => { onAction?.(action.key, ticket.id); onChange?.(ticket.id, action.key); }}>
-                        {action.label}
+                      <button key={action.key} type="button" className={'ticket-board__button' + (action.key === 'customButton2' ? ' ticket-board__button--2' : '')} onClick={() => { onAction?.(action.key, ticket.id); onChange?.(ticket.id, action.key); }} aria-label={action.label || action.icon}>
+                        {action.icon ? <Icon name={action.icon} size={18} /> : null}
+                        {action.label ? <span>{action.label}</span> : null}
                       </button>
                     ))}
                   </div>

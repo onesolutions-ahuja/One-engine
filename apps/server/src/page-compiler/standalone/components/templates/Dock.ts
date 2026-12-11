@@ -19,6 +19,8 @@ export const dock = defineComponent({
 
 export type DockItem = {
   key: string;
+  /** Its place in the saved dock (1 = first). */
+  slot?: number;
   label: string;
   /** The icon saved for this item (its id, e.g. \`house\`). */
   icon?: string;
@@ -30,6 +32,7 @@ export type DockItem = {
 
 export type DockProps = {
   items?: readonly DockItem[];
+  /** The active item: its place in the saved dock (1 = first), or its key. */
   active?: string;
   title?: string;
   /** How many items the saved dock shows; the rest are dropped. */
@@ -50,12 +53,15 @@ export default function Dock({items = [], active, title, itemCount, iconSize = 2
     <nav className={['dock', className].filter(Boolean).join(' ')} aria-label={title ?? 'Dock'} >
       {title ? <span className="dock__title" >{title}</span> : null}
       <div className="dock__grid">
-      {shown.map(item => (
+      {shown.map(item => {
+        const current = active !== undefined && active !== ''
+          && (String(item.slot) === String(active) || item.key === active);
+        return (
         <button
           key={item.key}
           type="button"
-          className={'dock__key dock__item' + (item.key === active ? ' dock__item--active' : '')}
-          aria-current={item.key === active ? 'page' : undefined}
+          className={'dock__key dock__item' + (current ? ' dock__item--active is-selected' : '')}
+          aria-current={current ? 'page' : undefined}
           aria-label={item.label || item.key}
           title={item.label || undefined}
           onClick={onSelect ? () => onSelect(item.key) : undefined}
@@ -68,7 +74,8 @@ export default function Dock({items = [], active, title, itemCount, iconSize = 2
           </span>
           {item.label ? <span className="dock__label">{item.label}</span> : null}
         </button>
-      ))}
+        );
+      })}
       </div>
     </nav>
   );

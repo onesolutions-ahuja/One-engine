@@ -17,6 +17,7 @@ export const chart = defineComponent({
     title: 'text',
     colors: 'options',
     maxItems: 'number',
+    days: 'number',
     decimals: 'number',
     showValues: 'boolean',
     showGrid: 'boolean',
@@ -40,6 +41,11 @@ export type ChartProps = {
   /** The six colours the design lets a series take. */
   colors?: readonly string[];
   maxItems?: number;
+  /**
+   * The last N days (0 = off): one point per day ending today, labelled "13 Nov", with 0 on a
+   * day that has no rows. The points' labels must be in that form.
+   */
+  days?: number;
   decimals?: number;
   showValues?: boolean;
   showGrid?: boolean;
@@ -49,6 +55,23 @@ export type ChartProps = {
   className?: string;
 };
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** One point per day of the last \`count\` days, ending today; a day's points are added up. */
+function lastDays(points: readonly ChartPoint[], count: number): ChartPoint[] {
+  const byDay = new Map<string, number>();
+  for (const point of points) {
+    const key = point.label.trim().toLowerCase();
+    byDay.set(key, (byDay.get(key) ?? 0) + (Number.isFinite(point.value) ? point.value : 0));
+  }
+  const today = new Date();
+  return Array.from({length: count}, (_, index) => {
+    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (count - 1 - index));
+    const label = String(day.getDate()).padStart(2, '0') + ' ' + MONTHS[day.getMonth()];
+    return {label, value: byDay.get(label.toLowerCase()) ?? 0};
+  });
+}
+
 const PALETTE = ['#007aff', '#34c759', '#ff9500', '#af52de', '#ff3b30', '#5ac8fa'];
 
 export default function Chart({
@@ -57,6 +80,7 @@ export default function Chart({
   title,
   colors = PALETTE,
   maxItems,
+  days = 0,
   decimals = 0,
   showValues = true,
   showGrid = true,
@@ -67,9 +91,10 @@ export default function Chart({
 }: ChartProps) {
   const palette = colors.length > 0 ? colors : PALETTE;
   let points = [...data];
-  if (sort === 'asc') points = points.sort((left, right) => left.value - right.value);
-  if (sort === 'desc') points = points.sort((left, right) => right.value - left.value);
-  if (maxItems && maxItems > 0) points = points.slice(0, maxItems);
+  if (days > 0) points = lastDays(points, Math.min(60, Math.trunc(days)));
+  else if (sort === 'asc') points = points.sort((left, right) => left.value - right.value);
+  else if (sort === 'desc') points = points.sort((left, right) => right.value - left.value);
+  if (days <= 0 && maxItems && maxItems > 0) points = points.slice(0, maxItems);
   const max = Math.max(1, ...points.map(point => Math.abs(point.value)));
   const shown = (value: number): string => valuePrefix + value.toFixed(Math.max(0, decimals));
   const colour = (index: number): string => palette[index % palette.length]!;

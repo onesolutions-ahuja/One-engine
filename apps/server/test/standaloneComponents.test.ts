@@ -556,7 +556,7 @@ test('a dock item carries its icon and badge, not only its words', () => {
     dockItem1Visible: true, dockItem2Label: 'Hidden', dockItem2Visible: false,
   });
   assert.deepEqual(JSON.parse(items[0]![1]), [
-    {key: 'Home', label: 'Home', icon: 'house', badge: '3', visible: true},
+    {key: 'Home', slot: 1, label: 'Home', icon: 'house', badge: '3', visible: true},
   ]);
   const dockCss = filesOf('smart_dock');
   assert.match(dockCss.tsx, /item\.icon/, 'the dock template ignores the item icon');
@@ -677,3 +677,59 @@ function filesOf(type: string): {tsx: string; css: string} {
     css: files.find(file => file.path === 'components/' + name + '.css')?.content ?? '',
   };
 }
+
+test('the till looks as in the Builder: tabs, dock highlight, bold buttons, icons and placeholders', () => {
+  // Tabs: each tab is round, the selected words stay readable, the selected rule comes last.
+  const tabs = componentCss('Custom:smart_tabs', 'status', {
+    selectedTabColor: '#007AFF', tabColor: '#F2F2F7', radius: 12, tabWidth: 220,
+  }).join('\n');
+  assert.match(tabs, /\.status \.tabs__tab \{[^}]*border-radius: 12px/);
+  assert.match(tabs, /\.status \.is-selected \{[^}]*color: #fff/);
+  assert.ok(tabs.indexOf('.is-selected') > tabs.indexOf('.tabs__tab'), 'the selected rule is written last');
+  assert.match(componentCss('Custom:smart_tabs', 'light', {selectedTabColor: '#E5F0FF'}).join('\n'),
+    /\.is-selected \{[^}]*color: #1d1d1f/);
+  assert.match(componentCss('Custom:smart_tabs', 'plain', {tabColor: '#fff'}).join('\n'),
+    /\.is-selected \{[^}]*background: var\(--color-brand\)/);
+  const strip = componentTemplates(new Set(['Custom:smart_tabs']))
+    .find(file => file.path === 'components/Tabs.css')!.content;
+  assert.match(strip, /\.tabs__tab \{[^}]*border-radius: 10px[^}]*\}/);
+  assert.ok(!/border-bottom: 2px/.test(strip), 'no underline: the tabs are pills');
+
+  // Dock: the active item is its place in the dock (1 = first), as the Builder saves it.
+  const dock = compositeProps('Custom:smart_dock', {dockItemCount: 2, dockItem1Label: 'Till', dockItem2Label: 'Tables'});
+  assert.match(dock[0]![1], /"slot":2/);
+  const dockTsx = componentTemplates(new Set(['Custom:smart_dock']))
+    .find(file => file.path === 'components/Dock.tsx')!.content;
+  assert.match(dockTsx, /String\(item\.slot\) === String\(active\)/);
+
+  // Button: Bold makes its words bold; a border width is kept.
+  const button = componentCss('Custom:smart_button', 'pay', {headerBold: true, borderWidth: 2}).join('\n');
+  assert.match(button, /\.pay \{[^}]*font-weight/);
+  assert.match(button, /border-width: 2px/);
+
+  // An unknown icon draws nothing, and there is one icon set.
+  const icon = componentTemplates(new Set(['Custom:smart_icon']))
+    .find(file => file.path === 'components/Icon.tsx')!.content;
+  assert.ok(!/ICONS\['star'\]/.test(icon), 'no stand-in star');
+  assert.match(icon, /"receipts-gbp": \(<g strokeWidth=\{1\.5\}>/);
+
+  // Search: a saved placeholder wins over the label.
+  const search = renderComponent(
+    component('find', 'Custom:smart_search', {x: 0, y: 0, width: 300, height: 44},
+      {label: 'Search', placeholder: 'Scan or type'}),
+    'FindBox', '', {props: {}, handlers: {}},
+  );
+  assert.match(search, /placeholder="Scan or type"/);
+
+  // Card grid and ticket board: an icon-only button draws its icon; a hidden one is left out.
+  const grid = compositeProps('Custom:smart_card_grid', {
+    customButton1Icon: 'printer', customButton2Label: 'Void', customButton2Visible: false,
+  });
+  assert.deepEqual(JSON.parse(grid.find(([prop]) => prop === 'actions')![1]),
+    [{key: 'customButton1', label: '', icon: 'printer'}]);
+
+  // Chart: the last N days; Table: the saved sort reaches the page's data step.
+  assert.deepEqual(propertyTarget('smart_chart', 'chartDays'), {kind: 'prop', prop: 'days'});
+  for (const key of ['libraryComponentId', 'multiPageNextTab', 'filterMode', 'pageIndex'])
+    assert.equal(propertyTarget('smart_container', key)?.kind, 'logic', key);
+});

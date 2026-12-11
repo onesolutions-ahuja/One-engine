@@ -109,7 +109,7 @@ import {AppSignInService} from './app-sign-in-service.js';
 import {registerAppSignInPublicRoutes,registerAppSignInSignedInRoutes,type AppSignInRouteDeps} from './app-sign-in-routes.js';
 import {registerStaffPinResetRoutes} from './staff-pin-reset.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
-import {latestStandalone,madeByThisConverter,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey} from '../page-compiler/standalone/standaloneStore.js';
+import {latestStandalone,madeByThisConverter,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey,standaloneChunk} from '../page-compiler/standalone/standaloneStore.js';
 import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
 import {BackendPrintTemplatePdfService} from './backend-print-template-pdf-service.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
@@ -791,14 +791,16 @@ export function createSystemServer(db:SqlPersistence) {
     if(!path){res.status(404).json({error:'Not a file of this app'});return;}
     const build=await standaloneByKey(db,path.appApi,path.buildKey);
     if(!build){res.status(404).json({error:'This app build is not published'});return;}
-    const body=path.file==='app.js'?build.js:path.file==='app.css'?build.css:build.html;
+    const chunk=standaloneChunk(build,path.file);
+    if(path.file.startsWith('chunk-')&&chunk===null){res.status(404).json({error:'Not a file of this app'});return;}
+    const body=chunk??(path.file==='app.js'?build.js:path.file==='app.css'?build.css:build.html);
     if(path.file==='index.html'){
       // This page is shown in a frame at the app's own address (/une/apps/<APP>/home):
       // the global security headers say DENY, which would leave the frame blank.
       res.set(browserSecurityHeaders({frame_policy:'SAMEORIGIN',csp_enabled:true}));
     }
     res.setHeader('Cache-Control','public, max-age=31536000, immutable');
-    res.setHeader('Content-Type',path.file==='app.js'?'text/javascript; charset=utf-8'
+    res.setHeader('Content-Type',path.file.endsWith('.js')?'text/javascript; charset=utf-8'
       :path.file==='app.css'?'text/css; charset=utf-8':'text/html; charset=utf-8');
     res.send(body);
   }));
@@ -1864,7 +1866,7 @@ export function createSystemServer(db:SqlPersistence) {
      :'This app has no standalone build yet: publish it');
     const file=String(req.params.file);
     const body=file==='app.js'?found.js:file==='app.css'?found.css
-     :file==='index.html'?found.html:null;
+     :file==='index.html'?found.html:standaloneChunk(found,file);
     if(body===null)throw new Error('Not a file of this app');
     if(file==='index.html'){
       // This page is shown in a frame at the app's own address (/une/apps/<APP>/home):
@@ -1873,7 +1875,7 @@ export function createSystemServer(db:SqlPersistence) {
     }
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
-    res.setHeader('Content-Type',file==='app.js'?'text/javascript; charset=utf-8'
+    res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript; charset=utf-8'
      :file==='app.css'?'text/css; charset=utf-8':'text/html; charset=utf-8');
     res.send(body);
     void appApi;

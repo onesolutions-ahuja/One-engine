@@ -279,10 +279,18 @@ export function renderWiredPage(input:{
   // The app's own data functions a formula calls (is a connection made, who is signed in).
   const dataCalls=DATA_FUNCTIONS.filter(name=>new RegExp('(?<![\\w$.])'+name+'\\s*\\(').test(text));
   const dataNames=[...(reads.length?['useRows']:[]),...(usesSession?['useSession']:[]),...dataCalls];
-  const childImports=piece.children.map(child=>{
-   const sub=child.dir!==piece.dir&&child.dir.startsWith(piece.dir)?child.dir.slice(piece.dir.length).replace(/^\//,'')+'/':'';
-   return importedModule(child.name,'./'+sub+child.name);
-  });
+  const pathOf=(child:typeof piece.children[number])=>'./'+(child.dir!==piece.dir&&child.dir.startsWith(piece.dir)
+   ?child.dir.slice(piece.dir.length).replace(/^\//,'')+'/':'')+child.name;
+  // A MultiPage draws only its open tab, so each tab is its own file, loaded when it is
+  // first opened (and quietly a moment after the page, so a tap never waits for it).
+  const tabs=piece.kind==='page'?piece.children.filter(child=>child.kind==='tab'):[];
+  const childImports=[
+   ...piece.children.filter(child=>!tabs.includes(child)).map(child=>importedModule(child.name,pathOf(child))),
+   ...(tabs.length?["import { lazy } from 'react';",'',
+    '/** Each tab\'s file: loaded when the tab first opens, or soon after this page. */',
+    'const tabFiles = [',...tabs.map(child=>'  () => import('+q(pathOf(child))+'),'),'];',
+    ...tabs.map((child,index)=>'const '+child.name+' = lazy(tabFiles['+index+']!);'),
+    'window.setTimeout(() => { for (const load of tabFiles) void load().catch(() => {}); }, 2000);']:[])];
   const header=[
    '/**',
    piece.kind==='page'?' * This screen: the layout comes from the design, the components from ../components.'

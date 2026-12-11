@@ -204,7 +204,9 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
  /** The tenant's brand as CSS variables (A's themeCss): written once as theme.css. */
  themeCss?:string;
  /** The app's start page (its api name): "/" opens it, else the first page. */
- home?:string}):AppFile[]{
+ home?:string;
+ /** components/<Type>.css of the app, in the order they are written. */
+ componentCss?:readonly string[]}):AppFile[]{
  const name=String(input.appApi??'').toLowerCase().replace(/[^a-z0-9-]+/g,'-').replace(/^-+|-+$/g,'')||'app';
  // A developer's app: lint, format and a strict typecheck are part of it, not an extra.
  const packageJson=JSON.stringify({
@@ -262,11 +264,18 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   ' * whole, like a slide: width and height both fit, nothing moves, wraps or stretches. A popup',
   ' * fits inside its frame and is never drawn bigger than the page under it.',
   ' */',
+  '/** Each page\'s design size, read once: reading styles on every tap redraws the whole till. */',
+  'const designSizes = new WeakMap<HTMLElement, { width: number; height: number }>();',
   'function fitPages(): void {',
   '  for (const element of document.querySelectorAll<HTMLElement>(\'[class^="page-"], [class*=" page-"]\')) {',
-  '    const style = getComputedStyle(element);',
-  "    const width = Number(style.getPropertyValue('--design-width'));",
-  "    const height = Number(style.getPropertyValue('--design-height'));",
+  '    let size = designSizes.get(element);',
+  '    if (!size) {',
+  '      const style = getComputedStyle(element);',
+  "      size = { width: Number(style.getPropertyValue('--design-width')),",
+  "        height: Number(style.getPropertyValue('--design-height')) };",
+  '      designSizes.set(element, size);',
+  '    }',
+  '    const { width, height } = size;',
   '    if (!(width > 0 && height > 0)) continue;',
   "    const popup = element.closest('.app-popup__frame') !== null;",
   '    const screen = Math.min(innerWidth / width, innerHeight / height);',
@@ -275,12 +284,24 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   '    if (element.style.zoom !== zoom) element.style.zoom = zoom;',
   '  }',
   '}',
-  "addEventListener('resize', fitPages);",
-  'new MutationObserver(fitPages).observe(document.body, { childList: true, subtree: true });',
+  '// Many changes in one tap (a cart line, its totals) are fitted once, on the next frame.',
+  'let fitting = 0;',
+  'const fitSoon = (): void => {',
+  '  if (!fitting) fitting = requestAnimationFrame(() => { fitting = 0; fitPages(); });',
+  '};',
+  "addEventListener('resize', fitSoon);",
+  'new MutationObserver(fitSoon).observe(document.body, { childList: true, subtree: true });',
   'fitPages();',
   ''].join('\n');
  // A route per page; "/" opens the app's home page (else the first one). SCREEN(...) goes to its path.
- const imports=input.pages.map((page,index)=>importedModule('Page'+index,pageModule(page)));
+ // Each page is its own file, loaded when it is first shown (the build splits them): the app
+ // starts with only the page it opens. The rest load quietly a moment later, so a popup or a
+ // dock tap never waits for its file.
+ const imports=['','/** Each page\'s file: loaded the first time it shows, or once the app is idle. */',
+  'const pageFiles = [',
+  ...input.pages.map(page=>'  () => import('+q(pageModule(page))+'),'),
+  '];',
+  ...input.pages.map((_page,index)=>'const Page'+index+' = lazy(pageFiles['+index+']!);')];
  const routes:string[]=[];
  const open=input.pages.find(page=>page.apiName===input.home)??input.pages[0];
  // A page is routed by its own name (/billing), not by where its files sit.
@@ -294,12 +315,15 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
  });
  // CONNECTED(...) is answered from the connections read once, so the app waits for them.
  const app=[HEADER,'',
-  "import { useEffect, useState } from 'react';",
+  "import { lazy, Suspense, useEffect, useState } from 'react';",
   "import type { FormEvent, ReactElement } from 'react';",
   "import { Navigate, Route, Routes, useLocation } from 'react-router-dom';",
   importedModule('{ appName, closeScreen, loadSession, onLock, rowsNow, signInApp, unlockTill }','./data'),
   importedModule('{ AppDialog }','./dialog'),
   ...(input.pairScreens?[importedModule('{ PairScreens }','./pairScreens')]:[]),
+  // Every component's own look first, then each page's (in its page's file): a page that
+  // restyles a component always wins, whichever page or tab loads first.
+  ...(input.componentCss??[]).map(path=>importedFile('./'+path)),
   ...imports,
   '',
   '/** The pages of the app, so a popup draws one over the page the person is on. */',
@@ -375,16 +399,26 @@ export function appFiles(input:{appApi:string;title:string;pages:AppPage[];
   "      window.removeEventListener('app:popup-closed', close);",
   '    };',
   '  }, []);',
+  '  // Once the first page is up, the other pages\' files load in the background.',
+  '  useEffect(() => {',
+  '    if (!ready) return;',
+  '    const timer = window.setTimeout(() => {',
+  '      for (const load of pageFiles) void load().catch(() => {});',
+  '    }, 1500);',
+  '    return () => window.clearTimeout(timer);',
+  '  }, [ready]);',
   '  if (signIn) return <SignIn />;',
   '  if (!ready) return null;',
   '  if (locked) return <LockScreen onOpen={() => setLocked(false)} />;',
   '  return (',
   '    <>',
+  '      <Suspense fallback={null}>',
   '      <Routes>',
   ...routes.map(route=>'  '+route),
   '      </Routes>',
+  '      </Suspense>',
   ...(input.pairScreens?['      <PairScreens />']:[]),
-  '      {popup ? <Popup to={popup} /> : null}',
+  '      {popup ? <Suspense fallback={null}><Popup to={popup} /></Suspense> : null}',
   '      <AppDialog />',
   '    </>',
   '  );',

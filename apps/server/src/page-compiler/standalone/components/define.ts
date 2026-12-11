@@ -23,7 +23,7 @@ export type PropKind =
   | 'text'
   /** `size={4}`. */
   | 'number'
-  /** `disabled` when true, the attribute is left out when false. */
+  /** `disabled={true}` or `disabled={false}`: the saved value is always said. */
   | 'boolean'
   /** A list of choices or items: `options={options}`. */
   | 'options'
@@ -84,7 +84,8 @@ export function componentClassName(name: string): string {
 /** A literal as a JSX attribute value: `="Pay"`, `={4}`, or nothing for false. */
 export function literalAttribute(kind: PropKind, value: unknown): string | null {
   if (value === undefined || value === null) return null;
-  if (kind === 'boolean') return value === true ? '' : null;
+  // A saved false is written too: a template whose default is on must see it.
+  if (kind === 'boolean') return typeof value === 'boolean' ? '={' + String(value) + '}' : null;
   if (kind === 'number') return typeof value === 'number' && Number.isFinite(value) ? '={' + String(value) + '}' : null;
   if (kind === 'text') return typeof value === 'string' ? '=' + JSON.stringify(value) : null;
   if (kind === 'options' || kind === 'list') return Array.isArray(value) ? '={' + JSON.stringify(value) + '}' : null;

@@ -246,7 +246,7 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
   const variant=pageLayoutVariant(row.layout_variant);
   await assertMetadataPackageEditable(db,tenant,'page',row.page_api);
   if(row.draft_version!==row.page_version)await pages.rollbackLayout(tenant,row.page_api,variant,row.page_version,actor);
-  await pages.publishLayout(tenant,row.page_api,variant,row.page_version,actor);
+    await pages.publishLayout(tenant,row.page_api,variant,row.page_version,actor,true);
  }
  await db.transaction(async client=>{
   await client.query(`UPDATE md_app_versions SET published=(version=$3),
@@ -255,6 +255,7 @@ export async function publishAppVersion(db:SqlPersistence,pages:PageRuntime,tena
    WHERE tenant_id=$1 AND app_api=$2`,[tenant,app,version,actor]);
   await pruneAppVersions(client,tenant,app);
  });
+  await pages.rebuildAppPackage(tenant,app);
  // Always, after the version is live: the app link opens this build, and publishing with no page
  // change used to leave the app with no build at all (version 0, "publish it" forever).
  const standalone=await rebuildStandalone(db,{tenantId:tenant,appApi:app,

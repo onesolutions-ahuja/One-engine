@@ -483,3 +483,51 @@ test('an action step only the person or the device can answer comes back as need
  const request=parseServerActionRequest({page:'shop',action:'payButton.click',input:{values:{}}});
  assert.deepEqual(Object.keys(request.input.answers),[]);
 });
+
+/** Run one formula of the shop's Pay button on the server, against a fake store. */
+async function runPay(formula:string,values:Row={}){
+ const store:Record<string,Row[]>={Cart:[{Id:CART,Status:'Open'}],
+  CartLine:[{Id:LINE1,Cart:CART,Quantity:2}],InvoiceLine:[]};
+ const db={async transaction<T>(run:()=>Promise<T>):Promise<T>{return run();},
+  async query(){throw Error('no database in this test');}};
+ const app=appOf(formula);
+ const modules={'shop':await serverModuleJs(fileOf(app.files,'pages/shop/shop.server.ts'))};
+ const answer=await runServerAction({db:db as never,records:fakeRecords(store) as unknown as RecordEngine},
+  {tenant_id:'tenant',user_id:'user'},'shop:3',modules,
+  parseServerActionRequest({page:'shop',action:'payButton.click',input:{values,recordId:CART,rowObject:'Cart'}}));
+ return {answer,store};
+}
+
+test('a server action opens its popup and closes it: SCREEN(…, popup) and CLOSESCREEN reach the browser',async()=>{
+ // Pay saves the cart, then opens the payment popup: the popup step was dropped by the server,
+ // so the till saved and nothing opened.
+ const {answer}=await runPay('=ACTIONS(GETRECORD(Cart, Status, "Open", AS(c)), UPDATERECORD(Cart, c.Id, Status, "Paid"), '
+  +'SCREEN(smart_till_customer_edit, popup, c.Id, smartmultipage1, 6))');
+ assert.equal(answer.ok,true,answer.error);
+ assert.deepEqual(answer.effects,[{popup:{to:'/pages/smart_till_customer_edit?tab=smartmultipage1:6&popup=1&recordId='+CART}}]);
+ const closed=await runPay('=ACTIONS(GETRECORD(Cart, Status, "Open", AS(c)), UPDATERECORD(Cart, c.Id, Status, "Paid"), CLOSESCREEN())');
+ assert.deepEqual(closed.answer.effects,[{close:true}]);
+});
+
+test('a SCREEN of the customer display opens that tab there, and never moves the till',async()=>{
+ const {answer}=await runPay('=ACTIONS(GETRECORD(Cart, Status, "Open", AS(c)), UPDATERECORD(Cart, c.Id, Status, "Paid"), '
+  +'SCREEN(smart_till_customer_display, DisplayPages, 1))');
+ assert.equal(answer.ok,true,answer.error);
+ assert.deepEqual(answer.effects,[{go:'/pages/smart_till_customer_display?tab=DisplayPages:1'}]);
+ // The browser sends that address to the paired displays (/screens/tab), and a till with none
+ // still finishes its own action.
+ const data=fileOf(appOf('=SCREEN(smart_till_customer_display, DisplayPages, 1)').files,'data.ts');
+ assert.match(data,/step\('\/screens\/tab'/);
+ assert.match(data,/if \(display\) await showOnDisplays\(display\.page, display\.multiPage, display\.tab\);/);
+ assert.doesNotMatch(data,/'\/screens\/run', \{ deviceKey: savedTill\(\), page, sub \}/);
+});
+
+test('a value the action sets is the value its later steps read (the price of THIS tap)',async()=>{
+ // ProductGrid: "uP.Value = @record.Price", then the cart line saves UnitPrice = uP.Value. The
+ // line used the value the browser sent: the price of the item tapped before, or blank.
+ const {answer,store}=await runPay('=ACTIONS(GETRECORD(Cart, Status, "Open", AS(c)), @ThisPage.uP.Value = 7, '
+  +'CREATERECORD(InvoiceLine, Item, c.Id, Qty, @ThisPage.uP.Value))',{uP_DOT_Value:1});
+ assert.equal(answer.ok,true,answer.error);
+ assert.equal(store.InvoiceLine[0]!.Qty,7);
+ assert.deepEqual(answer.effects,[{set:{component:'uP',property:'Value',value:7}}]);
+});

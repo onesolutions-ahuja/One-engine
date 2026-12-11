@@ -87,7 +87,7 @@ function line(line:string,scope:Scope):string{
 export const DATA_FUNCTIONS=['totalsNow','getRecord','list','create','update','remove','queueCreate','queueUpdate',
  'queueRemove','signIn','lockScreen','whereIAm','pageRecordId','createPdf','printTemplate',
  'pairDisplay','pairGuest','guestLink','sendEmail','sendWhatsApp','sendSms','callout','pageValue',
- 'runOnPage','deviceCommand','runFlow','waitFor','isConnected','verifyPin','tenantValue',
+ 'runOnPage','showOnDisplays','deviceCommand','runFlow','waitFor','isConnected','verifyPin','tenantValue',
  'openPopup','closeScreen','showInfo','askConfirm'];
 
 /** The data.ts functions a line calls. */

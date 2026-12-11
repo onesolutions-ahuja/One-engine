@@ -50,7 +50,7 @@ import type {ComponentBindings,ModelIndex,PageLogicInput,PageLogicOutput}
 const DATA_FUNCTIONS=['getRecord','list','create','update','remove','queueCreate','queueUpdate','queueRemove',
  'signIn','lockScreen','whereIAm','pageRecordId','createPdf','printTemplate',
  'pairDisplay','pairGuest','guestLink','sendEmail','sendWhatsApp','sendSms','callout',
- 'pageValue','runOnPage','deviceCommand','runFlow','waitFor','isConnected','verifyPin','tenantValue'];
+ 'pageValue','runOnPage','showOnDisplays','deviceCommand','runFlow','waitFor','isConnected','verifyPin','tenantValue'];
 
 /** data.ts functions the module's own hooks call, besides the ones a formula names. */
 const MODULE_FUNCTIONS=[...DATA_FUNCTIONS,'sessionOf','pageSessionId','pageRecordId','rowsNow',

@@ -42,8 +42,9 @@ export type Effect = { go: string | number }
   | { set: { component: string; property: string; value: unknown } }
   | { dialog: { kind: 'info'; message: string } }
   | { lockscreen: true }
-  /** A SCREEN of a paired screen: the other display shows the page, the till stays where it is. */
-    | {display: { page: string; sub: string }}
+  /** A SCREEN of a paired screen: the other display shows the page (its MultiPage at that tab),
+   * the till stays where it is. Builds before the tab was kept sent only "sub". */
+  | {display: { page: string; multiPage?: string; tab?: string | number; sub?: string }}
   /** CLOSESCREEN() run by a server action: the browser closes the popup, never the till. */
   | {close: true}
   /** SCREEN(page, popup, …) run by a server action: the browser opens the page over this one. */
@@ -53,7 +54,7 @@ export type Effect = { go: string | number }
  * A SCREEN that names a paired display opens on that display, never on the till. The page's own
  * name (customer_display) or the MultiPage it opens (DisplayPages) says it is one.
  */
-function displayTarget(target: string): { page: string; sub: string } | null {
+function displayTarget(target: string): { page: string; multiPage: string; tab: string } | null {
   const at = target.indexOf('?');
   const path = at < 0 ? target : target.slice(0, at);
   if (!path.startsWith('/pages/')) return null;
@@ -62,12 +63,24 @@ function displayTarget(target: string): { page: string; sub: string } | null {
   const tab = query.get('tab') ?? '';
   const multiPage = tab.split(':')[0] ?? '';
   if (!/(?:^|_)(?:customer_)?display/i.test(page) && !/display/i.test(multiPage)) return null;
-  return { page, sub: tab.includes(':') ? tab.slice(tab.indexOf(':') + 1) : '' };
+  return { page, multiPage, tab: tab.includes(':') ? tab.slice(tab.indexOf(':') + 1) : '' };
 }
 
-/** PAGEVALUE / RUNONPAGE for the screens paired to this till (/screens/run). */
-const runOnPairedScreen = (page: string, sub: string) =>
-  step('/screens/run', { deviceKey: savedTill(), page, sub });
+/**
+ * SCREEN(display page, MultiPage, n): the screens paired to this till open tab n of that MultiPage
+ * (/screens/tab, as the Builder's SCREEN does). A display is extra: a till with no paired screen,
+ * or no device key yet, still finishes its own action (the sale is saved, the popup opens).
+ */
+export async function showOnDisplays(page: unknown, multiPage: unknown, tab: unknown): Promise<void> {
+  const number = Number(tab);
+  if (!multiPage || tab === '' || tab === undefined || tab === null || !Number.isInteger(number) || number < 0) return;
+  try {
+    await step('/screens/tab', { deviceKey: savedTill(), page: String(page ?? ''), multiPage: String(multiPage),
+      tab: number });
+  } catch {
+    // No paired display answered: nothing on the till depends on it.
+  }
+}
 
 /** What a data action reads from the page it was tapped on. */
 export type ActionContext = {
@@ -133,13 +146,14 @@ export async function runAction(ctx: ActionContext, pageApi: string, action: str
     }
     applyChanges(answer.changes ?? []);
     for (const effect of answer.effects ?? []) {
-      if ('display' in effect) await runOnPairedScreen(effect.display.page, effect.display.sub);
+      if ('display' in effect)
+        await showOnDisplays(effect.display.page, effect.display.multiPage ?? '', effect.display.tab ?? '');
       else if ('popup' in effect) openPopup(effect.popup.to);
       else if ('close' in effect) closeScreen();
       else if ('go' in effect) {
         // A SCREEN of a paired display updates that display; the till is left where it is.
         const display = typeof effect.go === 'string' ? displayTarget(effect.go) : null;
-        if (display) await runOnPairedScreen(display.page, display.sub);
+        if (display) await showOnDisplays(display.page, display.multiPage, display.tab);
         else if (effect.go === -1) go(-1);
         else go(effect.go);
       }

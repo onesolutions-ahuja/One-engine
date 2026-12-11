@@ -135,14 +135,17 @@ function dependencyModules():string[]{
  catch{ return []; }
 }
 
-/** The app's plain files -> app.js, its page files (chunk-*.js) and one .css (esbuild; React is bundled in). */
+/** The app's plain files -> one app.js and one .css (esbuild; React is bundled in). Old split builds keep their chunk-*.js. */
 export async function bundleApp(folder:string):Promise<{js:string;css:string;chunks:Record<string,string>}>{
  const out=join(folder,'build');
  await mkdir(out,{recursive:true});
  await esbuild({entryPoints:[join(folder,'main.tsx')],absWorkingDir:folder,outdir:out,
   entryNames:'app',bundle:true,format:'esm',platform:'browser',target:'es2020',jsx:'automatic',
-  // Each page is its own file (App.tsx imports pages when they show): app.js stays small.
-  splitting:true,chunkNames:'chunk-[hash]',
+  // ONE file (about 180 KB zipped, cached for good by its hash). A split build was ~200 tiny
+  // page files fetched in ~10 rounds (each import found only after the one before loaded):
+  // ~7 s to open the till, and a popup waited for its own files the first time it opened.
+  // App.tsx still writes each page as import(): in one file that import is already there.
+  splitting:false,
   loader:{'.css':'css'},  assetNames:'[name]',
   // The browser installs nothing and the page carries no import map, so React and the router are
   // bundled into app.js: one file that resolves no bare import.

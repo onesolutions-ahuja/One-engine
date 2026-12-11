@@ -468,6 +468,19 @@ function cleanEffects(value:unknown):ServerActionEffect[]{
    out.push({dialog:{kind:dialog.kind==='info'?'info':'info',
     message:String(dialog.message??'').slice(0,2000)}});
   }else if(effect.lockscreen===true)out.push({lockscreen:true});
+  // SCREEN(page, popup, …), a paired display's SCREEN and CLOSESCREEN() of a server action: the
+  // page's own code asks for them (Pay opens the payment popup), so they reach the browser too.
+  else if(effect.close===true)out.push({close:true});
+  else if(effect.popup&&typeof effect.popup==='object'){
+   const to=(effect.popup as {to?:unknown}).to;
+   if(typeof to==='string'&&to.startsWith('/')&&!to.startsWith('//')&&to.length<=500)out.push({popup:{to}});
+  }else if(effect.display&&typeof effect.display==='object'){
+   const display=effect.display as {page?:unknown;multiPage?:unknown;tab?:unknown};
+   const multiPage=typeof display.multiPage==='string'&&key.test(display.multiPage)?display.multiPage:'';
+   const tab=String(display.tab??'');
+   if(typeof display.page==='string'&&key.test(display.page))
+    out.push({display:{page:display.page,multiPage,tab:/^\d{1,4}$/.test(tab)?tab:''}});
+  }
  }
  return out;
 }

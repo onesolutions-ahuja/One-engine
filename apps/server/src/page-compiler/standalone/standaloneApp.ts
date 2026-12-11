@@ -465,7 +465,8 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   content:formulasLibrarySource(helperNames)});
  files.push({path:'server/runtime.ts',content:wiring.sharedServerSource()});
  files.unshift(...appFiles({appApi:input.appApi,title:input.title??input.appApi,pages,
-  screenSwitcher,pairScreens,...(theme?{themeCss:theme}:{}),...(input.home?{home:input.home}:{})}));
+  screenSwitcher,pairScreens,...(theme?{themeCss:theme}:{}),...(input.home?{home:input.home}:{}),
+  componentCss:components.filter(file=>/^components\/[A-Za-z0-9_]+\.css$/.test(file.path)).map(file=>file.path)}));
  if(components.length)notes.push('components written once, by type: '+components.length);
  return {files:cleanGeneratedFiles(files),issues,notes,bindings:reports};
 }

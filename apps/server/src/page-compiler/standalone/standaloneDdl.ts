@@ -22,6 +22,9 @@ CREATE INDEX IF NOT EXISTS md_app_standalone_recent
 -- The page.server.ts of every page ({page: code}): its data actions run on the server, in one
 -- transaction each (no imports in that code: only db and input are given to it).
 ALTER TABLE md_app_standalone ADD COLUMN IF NOT EXISTS server jsonb NOT NULL DEFAULT '{}';
+-- The page files of a split build ({"chunk-<hash>.js": code}): app.js loads each page's file
+-- when it first shows. Builds made before the split have none.
+ALTER TABLE md_app_standalone ADD COLUMN IF NOT EXISTS chunks jsonb NOT NULL DEFAULT '{}';
 -- Each action request's id (made per tap), so a double tap runs once and the repeat gets the
 -- same answer. Kept 10 minutes; the key is the tenant AND the user, so two people never share
 -- one answer. Written outside the action's transaction.

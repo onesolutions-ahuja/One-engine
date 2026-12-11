@@ -14,7 +14,7 @@ export const multiPage = defineComponent({
     onChange: 'handler',
   },
   children: true,
-  tsx: cssImport('MultiPage') + `import {Children, useEffect, useRef, useState} from 'react';
+  tsx: cssImport('MultiPage') + `import {Children, Suspense, useEffect, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 
 export type MultiPageTab = {key: string; label: string; icon?: string};
@@ -91,7 +91,7 @@ export default function MultiPage({
           ))}
         </nav>
       ) : null}
-      <div className="multi-page__panel" role="tabpanel">{panel ?? null}</div>
+      <div className="multi-page__panel" role="tabpanel"><Suspense fallback={null}>{panel ?? null}</Suspense></div>
     </section>
   );
 }

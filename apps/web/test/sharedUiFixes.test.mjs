@@ -50,3 +50,10 @@ test('A toggle never shows its checkbox: only the track and knob draw',()=>{
  assert.match(runtime,/opacity:0,appearance:"none"/);
  assert.match(read('../src/component-libraries/smart/shared/smart.css'),/\.smart-switch>input\{[^}]*opacity:0;appearance:none/);
 });
+
+test('Page settings shows the page width and height boxes',()=>{
+ const ribbon=readFileSync(new URL('../src/core/builders/PageBuilder/editor/ribbon/createPageRibbon.tsx',import.meta.url),'utf8');
+ const panel=ribbon.slice(ribbon.indexOf('const pageSettingsPanel'),ribbon.indexOf('const designInPanel'));
+ assert.match(panel,/homeValue\('canvasWidth'\)/);
+ assert.match(panel,/homeValue\('canvasHeight'\)/);
+});

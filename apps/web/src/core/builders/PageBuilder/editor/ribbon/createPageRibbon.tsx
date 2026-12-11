@@ -385,6 +385,11 @@ export function createPageRibbon(
   const pageSettingsPanel = (<div className="page-settings-ribbon">
             <label className="page-settings-ribbon-field"><span>API name</span>
               <input className="form-control" aria-label="Selected page API name" value={page.apiName} readOnly title="Fixed: formulas, CSV and links use it"/></label>
+            {page.layoutMode==='free-canvas'&&<>
+              <label className="page-settings-ribbon-field" data-ribbon-property="canvasWidth"><span>Width</span>{homeValue('canvasWidth')}</label>
+              <label className="page-settings-ribbon-field" data-ribbon-property="canvasHeight"><span>Height</span>{homeValue('canvasHeight')}</label>
+              <small>Page size in pixels. Width can change on the Custom layout only.</small>
+            </>}
             <label className="page-settings-ribbon-field"><span>Page type</span>
               <select aria-label="Page type" value={page.pageType}
                 disabled={page.pageType!=='App Page'&&page.pageType!=='In-Screen Page'}

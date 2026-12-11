@@ -3,7 +3,7 @@
  *
  *  - `COMPONENTS` lists one React component per component type, each with its own CSS.
  *  - `componentTemplates(usedTypes)` writes the files a page uses.
- *  - `renderComponent(…)\` writes the JSX for ONE instance: the component, its class, the
+ *  - `renderComponent(…)` writes the JSX for ONE instance: the component, its class, the
  *    props the page gives it and the boxes drawn inside it.
  *
  * A page never repeats markup: a pay button and a back button are both `<Button />` with

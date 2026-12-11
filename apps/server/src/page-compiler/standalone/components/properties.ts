@@ -13,16 +13,21 @@
  * A look saved as a formula (`=ctx.row.colour`) cannot be a CSS rule: it changes
  * with the data. `dynamicLookKeys` reports it so the page logic can pass the value
  * it computes, and the static CSS is left out.
+ *
+ * A key listed here is a key the Builder really saves (see
+ * `component-libraries/smart/shared/savedPropertyManifest.mjs`). Every saved key of
+ * every component must have a target: a key the converter does not know is a look
+ * the app never shows.
  */
 import {themeVariables} from '../css.js';
 
 /** The BEM block of a component type; the same class its own stylesheet uses. */
 const CSS_BLOCK: Readonly<Record<string, string>> = {
   textbox: 'text-field', selector: 'select-field', lookup: 'select-field',
-  search: 'search-field', qr: 'qr-code', label: 'field-label', field_label: 'field-label',
-  multipage: 'multi-page', card_grid: 'card-grid', line_items: 'line-items',
-  ticket_board: 'ticket-board', profile_grid: 'profile-grid', id_card: 'id-card',
-  paired_screens: 'paired-screens', spacemap: 'spacemap',
+  search: 'search-field', scanner: 'search-field', qr: 'qr-code', label: 'field-label',
+  field_label: 'field-label', multipage: 'multi-page', card_grid: 'card-grid',
+  line_items: 'line-items', ticket_board: 'ticket-board', profile_grid: 'profile-grid',
+  id_card: 'id-card', paired_screens: 'paired-screens', spacemap: 'spacemap',
 };
 const blockOf = (type: string): string => {
   const base = String(type).replace(/^[^:]*:/, '').replace(/^smart_/, '').toLowerCase();
@@ -41,6 +46,7 @@ const STYLE_SUFFIX: Readonly<Record<string, string>> = {
   BodyColor: 'fill',
   BackgroundColor: 'fill',
   BorderColor: 'borderColor',
+  BorderWidth: 'borderWidth',
   Radius: 'radius',
   CardBorderColor: 'borderColor',
   CardHeight: 'height',
@@ -63,11 +69,13 @@ const STYLE_SUFFIX: Readonly<Record<string, string>> = {
   BodyHeight: 'height',
   Width: 'width',
   Shape: 'shape',
+  Padding: 'padding',
 };
 
 const PART_PREFIX: ReadonlyArray<[string, string]> = [
   ['header', 'header'],
   ['supporting', 'supporting'],
+  ['rowSupporting', 'rowSupporting'],
   ['badge', 'badge'],
   ['footer', 'footer'],
   ['grid', 'grid'],
@@ -76,7 +84,9 @@ const PART_PREFIX: ReadonlyArray<[string, string]> = [
   ['row', 'row'],
   ['summary', 'summary'],
   ['summary2', 'total'],
+  ['table', 'table'],
   ['focused', 'focused'],
+  ['numpadHeader', 'header'],
   ['numpadKey', 'key'],
   ['customButton1', 'button'],
   ['customButton2', 'button2'],
@@ -95,6 +105,16 @@ function lookOf(key: string): {part: string; style: string} | null {
     const style = STYLE_SUFFIX[key.slice(prefix.length)];
     if (style) return {part, style};
   }
+  return null;
+}
+
+/** A look that only some components have: the key names the part it draws. */
+function specialLook(api: string, key: string): {part: string; style: string} | null {
+  // The cart's five columns each carry their own header and cell looks.
+  const column = /^cartColumn([1-5])(?:Header|Cell)(Fill|TextColor)$/.exec(key);
+  if (column) return {part: 'column' + column[1], style: STYLE_SUFFIX[column[2]!]!};
+  // The button and the icon draw their glyph in the saved colour.
+  if (key === 'iconFillColor') return api === 'smart_button' ? {part: 'glyph', style: 'textColor'} : {part: 'body', style: 'textColor'};
   return null;
 }
 
@@ -128,7 +148,14 @@ const PART_ALIAS: Readonly<Record<string, [string, string]>> = {
   headerBold: ['header', 'bold'],
   headerShadow: ['header', 'shadow'],
   rowShadow: ['row', 'shadow'],
+  rowTextSize: ['row', 'textSize'],
   footerAlignment: ['footer', 'alignment'],
+  // The tab strip: each tab's size and its off colour.
+  tabWidth: ['tab', 'minWidth'],
+  tabHeight: ['tab', 'minHeight'],
+  tabColor: ['tab', 'fill'],
+  // The dock, the numpad and the keyboard share one box padding.
+  numpadPadding: ['body', 'padding'],
   numpadFocusedFill: ['focused', 'fill'],
   numpadFocusedTextColor: ['focused', 'textColor'],
   numpadFocusedBorderColor: ['focused', 'borderColor'],
@@ -136,6 +163,8 @@ const PART_ALIAS: Readonly<Record<string, [string, string]>> = {
   numpadFocusedShadow: ['focused', 'shadow'],
   numpadFocusedBold: ['focused', 'bold'],
   numpadFocusedTextSize: ['focused', 'textSize'],
+  // The cart's table owns its side padding, not its whole padding.
+  tableSidePadding: ['table', 'sidePadding'],
 };
 
 /** The BEM part of a component's own stylesheet, and the state a part is drawn in. */
@@ -150,10 +179,13 @@ const PART_SELECTOR: Readonly<Record<string, {suffix?: string; state?: string}>>
   image: {suffix: '__image'},
   plot: {suffix: '__plot'},
   row: {suffix: '__row'},
+  rowSupporting: {suffix: '__row-supporting'},
   summary: {suffix: '__summary'},
   total: {suffix: '__total'},
   table: {suffix: '__table'},
   key: {suffix: '__key'},
+  tab: {suffix: '__tab'},
+  glyph: {suffix: '__glyph'},
   focused: {state: 'is-selected'},
   button: {suffix: '__button'},
   button2: {suffix: '__button--2'},
@@ -183,52 +215,103 @@ const LOGIC = new Set([
   'lineItemsSeparator', 'visualStyle', 'keyboardLayout', 'keyboardReturnLabel',
   'keyboardAutoCapitalize', 'keyboardHideDeviceKeyboard', 'keyboardShowOnFocus',
   'dockItemCount', 'dockActiveItem', 'dockMagnify', 'dockShowIndicator', 'dockShowLabels',
-  'dockIconSize', 'navigationDirection', 'idCardFieldCount', 'idCardFieldLayout', 'idCardFieldColumns',
-  'idCardLabelColor', 'idCardLabelSize', 'imageIcon', 'imageIconColor', 'imageIconSize',
-  'imageShape', 'multiPageEmptyText', 'multiPageTabBar', 'multiPageTabStyle',
+  'navigationDirection', 'idCardFieldCount', 'idCardFieldLayout',
+  'idCardFieldColumns', 'idCardLabelColor', 'idCardLabelSize', 'imageIcon', 'imageIconColor',
+  'imageIconSize', 'multiPageEmptyText', 'multiPageTabBar', 'multiPageTabStyle',
   'multiPageTabShape', 'multiPageTabSize', 'multiPageTabAlign', 'multiPageVisible',
   'multiPageIconColor', 'multiPageSelectedIconColor', 'mapBackgroundAsset',
   'pageLayer', 'layoutParentId',
+    // Field rules, a data source name or a compatibility switch: never drawn itself.
+  'displayMode', 'mandatory', 'tabIndex', 'imageSourceMode',
+  'qtyIncreasePlacement', 'qtyDecreasePlacement',
+  // Data ranges and order: the page logic reads them, the template draws no part.
+  'tableSort', 'chartDays', 'iconId', 'cardsPerRow', 'cardsPerColumn', 'imagePlacement',
+  'badgeVisible', 'badgeAlignment', 'cardPadding', 'cardMinWidth', 'cardWidth',
+  'cardButtonPlacement',
+  'calendarStartHour', 'calendarEndHour', 'calendarSlotMinutes', 'calendarTimeZone',
+  'calendarFreeColor', 'calendarBlockedColor',
 ]);
 
-/** Keys that are drawn by a prop the template really has, not by a CSS rule. */
+/** Keys whose prop is a small value the template reads. */
 const PROP: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  smart_button: {shapeId: 'icon'},
   smart_cart: {label: 'title', cartSupportingSource: 'supportingText', emptyText: 'emptyTitle',
     emptySubtitle: 'emptySubtitle', columnVisibility: 'columnVisibility', totalLabel: 'totalLabel',
-    subtotalLabel: 'subtotalLabel', discountLabel: 'discountLabel', taxLabel: 'taxLabel'},
-  smart_card_grid: {label: 'title', emptyText: 'empty'},
+    subtotalLabel: 'subtotalLabel', discountLabel: 'discountLabel', taxLabel: 'taxLabel',
+    subtotalValue: 'subtotalValue', discountValue: 'discountValue', taxValue: 'taxValue',
+    totalValue: 'totalValue', summaryVisible: 'summaryVisible', currencyCode: 'currencyCode'},
+  smart_card_grid: {label: 'title', emptyText: 'empty', cardButtonText: 'actionLabel',
+    ...cardSettings()},
   smart_id_card: {label: 'name', cardValue: 'name', cardDescription: 'role'},
-  smart_image: {label: 'title', emptyText: 'empty'},
-  smart_table: {label: 'caption', emptyText: 'empty', labelAlignment: 'captionAlignment'},
+  smart_profile_grid: {},
+  smart_table: {label: 'caption', emptyText: 'empty', labelAlignment: 'captionAlignment',
+    footerVisible: 'footerVisible'},
   smart_line_items: {lineItemsSeparator: 'separator', label: 'caption'},
   smart_ticket_board: {ticketWarnMinutes: 'warnMinutes',
-    ticketLateMinutes: 'lateMinutes', ticketNewSeconds: 'newSeconds'},
+    ticketLateMinutes: 'lateMinutes', ticketNewSeconds: 'newSeconds', cardPadding: 'cardPadding',
+    badgeVisible: 'badgeVisible'},
   smart_chart: {chartType: 'type', chartMaxItems: 'maxItems', chartDecimals: 'decimals',
     chartShowValues: 'showValues', chartShowGrid: 'showGrid', chartShowLegend: 'showLegend',
     chartSort: 'sort', chartValuePrefix: 'valuePrefix', colors: 'colors'},
-  smart_tabs: {defaultValue: 'active'},
+  smart_tabs: {defaultValue: 'active', tabs: 'items', tabCount: 'count',
+    tabOrientation: 'orientation'},
   smart_icon: {iconId: 'name'},
-  smart_numpad: {label: 'label', defaultValue: 'value', dockItemCount: 'itemCount'},
+  smart_numpad: {label: 'label', defaultValue: 'value', dockItemCount: 'itemCount',
+    customButton3Label: 'submitLabel', dockIconSize: 'iconSize',
+    numpadDecimalPlaces: 'decimalPlaces', numpadInputMode: 'inputMode', numpadMask: 'mask',
+    numpadMaxDigits: 'maxDigits', numpadPlaceholder: 'placeholder', numpadPrefix: 'prefix',
+    numpadSuffix: 'suffix', numpadKeyboardAlways: 'keyboardAlways'},
   smart_keyboard: {label: 'label'},
-  smart_dock: {label: 'title', dockItemCount: 'itemCount'},
+  smart_dock: {label: 'title', dockItemCount: 'itemCount', dockIconSize: 'iconSize'},
   smart_navigation: {label: 'title'},
-  smart_calendar: {label: 'title'},
+  smart_calendar: {label: 'title', calendarView: 'view', calendarShowHeader: 'showHeader',
+    calendarShowDateStrip: 'showDateStrip', calendarShowEvents: 'showEvents',
+    calendarFirstDay: 'firstDay',
+    selectedDate: 'selected',
+    firstDay: 'firstDay', showDays: 'showDays',
+    calendarEventColor: 'eventColor', calendarShadowColor: 'shadowColor'},
   smart_container: {label: 'title'},
-  smart_video: {label: 'title'},
+  smart_video: {label: 'title', videoAutoplay: 'autoPlay', videoLoop: 'loop',
+    videoMuted: 'muted', videoControls: 'controls'},
   smart_spacemap: {label: 'title', mapShape: 'shape', mapMode: 'mode', gridSize: 'gridSize',
     mapBackground: 'background', zoomToFit: 'zoomToFit'},
+  smart_search: {label: 'placeholder', caption: 'label', searchMinChars: 'minChars',
+    scannerAutoStart: 'autoStart', scannerContinuous: 'continuous'},
+  smart_scanner: {label: 'placeholder', caption: 'label', searchMinChars: 'minChars',
+    scannerAutoStart: 'autoStart', scannerContinuous: 'continuous'},
+  smart_lookup: {label: 'placeholder', caption: 'caption'},
+  smart_selector: {selectorMultiSelect: 'multiSelect'},
 };
 
-/** Properties whose prop is a small list built from several saved keys. */
-const COMPOSITE: ReadonlyArray<[RegExp, string]> = [
-  [/^chartColor[1-9]$/, 'colors'],
-  [/^dockItem\d+(Badge|Icon|Label|Visible)$/, 'items'],
-  [/^customButton[1-9](Display|Icon|Label)$/, 'rowButtons'],
-  [/^field\d+Label$/, 'labels'],
-];
+/** The card settings the image, the card grid, the ID card and the profile grid share. */
+function cardSettings(): Readonly<Record<string, string>> {
+  return {
+    cardsPerRow: 'columns', cardsPerColumn: 'rows', cardPadding: 'padding',
+    cardButtonPlacement: 'cardButtonPlacement',
+    cardMinWidth: 'minWidth', cardWidth: 'cardWidth', imagePlacement: 'imagePlacement',
+    badgeVisible: 'badgeVisible', badgeAlignment: 'badgeAlignment',
+  };
+}
+
+/** Saved keys that build one list prop: the dock's items, the cart's columns. */
+const LIST_PROP: Readonly<Record<string, ReadonlyArray<readonly [RegExp, string]>>> = {
+  smart_dock: [[/^dockItem\d+(Badge|Icon|Label|Visible)$/, 'items']],
+  smart_numpad: [[/^dockItem\d+(Badge|Icon|Label|Visible)$/, 'items']],
+  smart_cart: [
+    [/^cartColumn[1-5](Header|Alignment|Width|Bold|TextSize)$/, 'columns'],
+    [/^customButton[12](Label|Visible|Placement)$/, 'actions'],
+  ],
+  smart_card_grid: [[/^customButton[12](Label|Visible|Placement)$/, 'actions']],
+  smart_ticket_board: [[/^customButton[12](Label|Visible|Placement)$/, 'actions']],
+  smart_table: [[/^customButton[1-4](Display|Icon|Label|Placement)$/, 'rowButtons']],
+  smart_chart: [[/^chartColor[1-9]$/, 'colors']],
+  smart_id_card: [[/^field\d+Label$/, 'labels']],
+};
 
 /** A formula, record field, or page setting the page logic reads and the template does not. */
-const LOGIC_PATTERN = /(Source|Formula|Field|Value|pulseWhen)$/;
+const LOGIC_PATTERN = /(Source|Formula|Field|Value|pulseWhen|ShowWhen)$/;
+/** The data source and rule keys every component saves. */
+const LOGIC_KEY = /^(autoRecordScope|contextApiName|objectApiName\d*)$/;
 
 export type ComponentPropertyKind = PropertyTarget;
 
@@ -242,21 +325,26 @@ export function propertyTarget(type: string, key: string): PropertyTarget | unde
   if (prop) return {kind: 'prop', prop};
   // The gap separates the parts of one component's own grid or plot.
   if (key === 'gap') return {kind: 'css', part: base === 'chart' ? 'plot' : 'grid', style: 'gap'};
-  for (const [pattern, target] of COMPOSITE) if (pattern.test(key)) return {kind: 'prop', prop: target};
+  for (const [pattern, target] of LIST_PROP[api] ?? []) {
+    if (pattern.test(key)) return {kind: 'prop', prop: target};
+  }
   if (/^field\d+(Alignment|BackgroundColor|Bold|BorderColor|TextColor|TextSize|WrapText)$/.test(key)) {
     return {kind: 'css', part: 'fields', style: STYLE_SUFFIX[key.replace(/^field\d+/, '')]!};
   }
+  const special = specialLook(api, key);
+  if (special) return {kind: 'css', ...special};
   const alias = PART_ALIAS[key];
   if (alias) return {kind: 'css', part: alias[0], style: alias[1]};
-  const look = lookOf(key);
-  if (look) return {kind: 'css', ...look};
   // The cart's items table is a part of the cart; a table component IS its table,
   // so its Table looks land on the instance itself.
   if (key.startsWith('table')) {
     const style = STYLE_SUFFIX[key.slice('table'.length)];
     if (style) return {kind: 'css', part: api === 'smart_table' ? 'body' : 'table', style};
   }
+  const look = lookOf(key);
+  if (look) return {kind: 'css', ...look};
   if (LOGIC.has(key)) return {kind: 'logic'};
+  if (LOGIC_KEY.test(key)) return {kind: 'logic'};
   if (LOGIC_PATTERN.test(key)) return {kind: 'logic'};
   return undefined;
 }
@@ -288,7 +376,9 @@ function declaration(style: string, raw: unknown): string | null {
     return 'border: 1px solid ' + value;
   }
   if (style === 'radius' || style === 'width' || style === 'height' || style === 'textSize'
-    || style === 'gap' || style === 'maxHeight' || style === 'minHeight') {
+    || style === 'gap' || style === 'maxHeight' || style === 'minHeight'
+    || style === 'minWidth' || style === 'borderWidth' || style === 'padding'
+    || style === 'sidePadding') {
     const number = Number(text.replace(/px$/, ''));
     if (!Number.isFinite(number) || number < 0) return null;
     if (style === 'radius') {
@@ -303,6 +393,10 @@ function declaration(style: string, raw: unknown): string | null {
     if (style === 'gap') return 'gap: ' + number + 'px';
     if (style === 'maxHeight') return 'max-height: ' + number + 'px';
     if (style === 'minHeight') return 'min-height: ' + number + 'px';
+    if (style === 'minWidth') return 'min-width: ' + number + 'px';
+    if (style === 'borderWidth') return 'border-width: ' + number + 'px; border-style: solid';
+    if (style === 'padding') return 'padding: ' + number + 'px';
+    if (style === 'sidePadding') return 'padding-left: ' + number + 'px; padding-right: ' + number + 'px';
     return style + ': ' + number + 'px';
   }
   if (style === 'shadow') {
@@ -323,9 +417,12 @@ function declaration(style: string, raw: unknown): string | null {
     return 'text-align: ' + text;
   }
   if (style === 'shape') {
-    if (text === 'pill') return 'border-radius: var(--radius-pill)';
-    if (text === 'square') return 'border-radius: 0';
+    // The shapes the Layout gallery offers, by the same names the Builder saves.
+    if (text === 'pill' || text === 'shape:oval' || text === 'shape:circle') return 'border-radius: 50%';
+    if (text === 'square' || text === 'shape:rectangle') return 'border-radius: 0';
     if (text === 'rounded') return 'border-radius: var(--radius-md)';
+    if (text === 'shape:round-rectangle') return 'border-radius: 14px';
+    if (/^shape:/.test(text)) return 'border-radius: var(--radius-md)';
     return null;
   }
   return null;
@@ -334,8 +431,15 @@ function declaration(style: string, raw: unknown): string | null {
 /** The selector of one part of one instance: `.sale-cart`, `.sale-cart .cart__header`. */
 export function lookSelector(type: string, instanceClass: string, part: string): string | null {
   const rule = PART_SELECTOR[part];
-  if (!rule) return null;
   const instance = '.' + instanceClass;
+  // The cart's columns: the heading and the cell in the same place of the row.
+  const column = /^column([1-5])$/.exec(part);
+  if (column) {
+    const block = '.' + blockOf(type);
+    return instance + ' ' + block + '__column-heading:nth-child(' + column[1] + '), '
+      + instance + ' ' + block + '__cell:nth-child(' + column[1] + ')';
+  }
+  if (!rule) return null;
   if (rule.state) return instance + ' .' + rule.state;
   if (!rule.suffix) return instance;
   return instance + ' .' + blockOf(type) + rule.suffix;
@@ -375,7 +479,14 @@ export function componentCss(type: string, instanceClass: string, properties: Re
   const own = rules.get('.' + instanceClass) ?? [];
   own.push(...sizeDeclarations(size, designWidth));
   rules.set('.' + instanceClass, own);
-  for (const [key, raw] of Object.entries(properties ?? {})) {
+  const saved = properties ?? {};
+  // A button's `shapeId` is usually its icon. Only a shape token is a look.
+  if (String(type).replace(/^[^:]*:/, '') === 'smart_button'
+    && typeof saved.shapeId === 'string' && saved.shapeId.startsWith('shape:')) {
+    const written = declaration('shape', saved.shapeId);
+    if (written) own.push(written);
+  }
+  for (const [key, raw] of Object.entries(saved)) {
     const target = propertyTarget(type, key);
     if (!target || target.kind !== 'css') continue;
     const written = declaration(target.style, raw);
@@ -406,32 +517,56 @@ function collectionLabels(formula: string): string[] {
   return [...formula.matchAll(/"([^"]*)"/g)].map(match => match[1]!).slice(1);
 }
 
-/** The tabs a strip shows: a saved JSON list, or the labels of a collection. */
+/** The tabs a strip shows: a saved list of labels, or the labels of a collection. */
 function tabLabels(properties: Record<string, unknown>): string[] {
   const saved = properties.tabs;
-  if (typeof saved === 'string' && saved.trim()) {
+  const list: unknown[] = Array.isArray(saved) ? saved : (() => {
+    if (typeof saved !== 'string' || !saved.trim()) return [];
     try {
       const parsed: unknown = JSON.parse(saved);
-      if (Array.isArray(parsed)) return parsed.map(label => String(label)).filter(Boolean);
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
-      // Not JSON: the strip has no labels to show.
+      // A plain caption is one tab; anything else leaves the strip empty.
+      return saved.trim() ? [saved] : [];
     }
-  }
+  })();
+  const labels = list.map(item => {
+    if (typeof item === 'string' || typeof item === 'number') return String(item);
+    if (item && typeof item === 'object') {
+      const record = item as Record<string, unknown>;
+      return String(record.label ?? record.Label ?? record.caption ?? record.name ?? '');
+    }
+    return '';
+  }).filter(Boolean);
+  if (labels.length > 0) return labels;
   const collection = properties.collectionFormula;
   return typeof collection === 'string' ? collectionLabels(collection) : [];
 }
+
+/** One saved text value, for the lists built from separate keys. */
+const textOf = (properties: Record<string, unknown>, key: string): string => {
+  const value = properties[key];
+  return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '';
+};
+/** A saved number, or undefined when the Builder saved nothing. */
+const numberOf = (properties: Record<string, unknown>, key: string): number | undefined => {
+  const value = properties[key];
+  if (value === undefined || value === null || value === '') return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
+};
 
 /** Props built from several saved keys: the chart's palette, a dock's items, row buttons. */
 export function compositeProps(type: string, properties: Record<string, unknown>): Array<[string, string]> {
   const base = String(type).replace(/^[^:]*:/, '').replace(/^smart_/, '').toLowerCase();
   const out: Array<[string, string]> = [];
-  const text = (key: string): string => {
-    const value = properties[key];
-    return typeof value === 'string' ? value : '';
+  const text = (key: string): string => textOf(properties, key);
+  const list = (prop: string, items: unknown[]): void => {
+    if (items.length > 0) out.push([prop, JSON.stringify(items)]);
   };
   if (base === 'chart') {
     const colors = Array.from({length: 6}, (_, index) => text('chartColor' + (index + 1))).filter(Boolean);
-    if (colors.length > 0) out.push(['colors', JSON.stringify(colors)]);
+    list('colors', colors);
   }
   if (base === 'cart') {
     // The columns switched on are indices of the cart's five columns.
@@ -450,51 +585,92 @@ export function compositeProps(type: string, properties: Record<string, unknown>
         // Not JSON: every column is shown.
       }
     }
+    // The five column headings, their width, their alignment, their bold text and size.
+    const columns = Array.from({length: 5}, (_, index) => {
+      const n = index + 1;
+      return {
+        label: text('cartColumn' + n + 'Header'),
+        align: text('cartColumn' + n + 'Alignment'),
+        width: numberOf(properties, 'cartColumn' + n + 'Width'),
+        bold: properties['cartColumn' + n + 'Bold'] === true,
+        textSize: numberOf(properties, 'cartColumn' + n + 'TextSize'),
+      };
+    }).filter(column => column.label || column.align || column.width !== undefined
+      || column.bold || column.textSize !== undefined);
+    list('columns', columns);
+    // The cart's two extra buttons.
+    const buttons = [1, 2].map(index => ({
+      key: 'customButton' + index,
+      label: text('customButton' + index + 'Label'),
+      placement: text('customButton' + index + 'Placement'),
+    })).filter((button, at) => button.label && properties['customButton' + (at + 1) + 'Visible'] !== false);
+    list('actions', buttons);
   }
   if (base === 'tabs') {
     const labels = tabLabels(properties);
-    if (labels.length > 0)
-      out.push(['items', JSON.stringify(labels.map(label => ({key: label, label})))]);
+    if (labels.length > 0) list('items', labels.map(label => ({key: label, label})));
   }
   if (base === 'dock') {
-    const items = Array.from({length: 12}, (_, index) => ({
-      key: text('dockItem' + (index + 1) + 'Label'),
-      label: text('dockItem' + (index + 1) + 'Label'),
-    })).filter(item => item.label !== '');
-    if (items.length > 0) out.push(['items', JSON.stringify(items)]);
+    const items = Array.from({length: 12}, (_, index) => {
+      const n = index + 1;
+      return {
+        key: text('dockItem' + n + 'Label') || 'dockItem' + n,
+        label: text('dockItem' + n + 'Label'),
+        icon: text('dockItem' + n + 'Icon'),
+        badge: text('dockItem' + n + 'Badge'),
+        visible: properties['dockItem' + n + 'Visible'] !== false,
+      };
+    }).filter(item => item.visible && (item.label || item.icon || item.badge));
+    list('items', items);
   }
   if (base === 'selector' || base === 'lookup') {
     const options = collectionLabels(text('selectorOptionsFormula'));
-    if (options.length > 0) out.push(['options', JSON.stringify(options)]);
+    list('options', options);
   }
   if (base === 'numpad') {
-    const items = Array.from({length: 12}, (_, index) => ({
-      label: text('dockItem' + (index + 1) + 'Label'),
-      icon: text('dockItem' + (index + 1) + 'Icon'),
-      badge: text('dockItem' + (index + 1) + 'Badge'),
-      visible: properties['dockItem' + (index + 1) + 'Visible'] !== false,
-    })).filter(item => item.label || item.icon || item.badge);
-    if (items.length > 0) out.push(['items', JSON.stringify(items)]);
+    const items = Array.from({length: 12}, (_, index) => {
+      const n = index + 1;
+      return {
+        label: text('dockItem' + n + 'Label'),
+        icon: text('dockItem' + n + 'Icon'),
+        badge: text('dockItem' + n + 'Badge'),
+        visible: properties['dockItem' + n + 'Visible'] !== false,
+      };
+    }).filter(item => (item.label || item.icon || item.badge) && item.visible);
+    list('items', items);
   }
   if (base === 'table') {
-    const buttons = Array.from({length: 4}, (_, index) => ({
-      label: text('customButton' + (index + 1) + 'Label'),
-      icon: text('customButton' + (index + 1) + 'Icon'),
-      display: text('customButton' + (index + 1) + 'Display') || 'text',
-    })).filter(button => button.label || button.icon);
-    if (buttons.length > 0) out.push(['rowButtons', JSON.stringify(buttons)]);
+    const buttons = Array.from({length: 4}, (_, index) => {
+      const n = index + 1;
+      return {
+        label: text('customButton' + n + 'Label'),
+        icon: text('customButton' + n + 'Icon'),
+        display: text('customButton' + n + 'Display') || 'text',
+        placement: text('customButton' + n + 'Placement'),
+      };
+    }).filter(button => button.label || button.icon);
+    list('rowButtons', buttons);
   }
   if (base === 'ticket_board') {
-    const actions = Array.from({length: 2}, (_, index) => ({
-      key: 'customButton' + (index + 1),
-      label: text('customButton' + (index + 1) + 'Label'),
+    // A ticket button may have an icon but no words.
+    const actions = [1, 2].map(index => ({
+      key: 'customButton' + index,
+      label: text('customButton' + index + 'Label') || text('customButton' + index + 'Icon'),
     })).filter(action => action.label !== '');
-    if (actions.length > 0) out.push(['actions', JSON.stringify(actions)]);
+    list('actions', actions);
+  }
+  if (base === 'card_grid') {
+    // The grid's two extra buttons are drawn on every card.
+    const actions = [1, 2].map(index => ({
+      key: 'customButton' + index,
+      label: text('customButton' + index + 'Label') || text('customButton' + index + 'Icon'),
+    })).filter(action => action.label !== '');
+    list('actions', actions);
   }
   if (base === 'id_card') {
     const labels = Array.from({length: 10}, (_, index) => text('field' + (index + 1) + 'Label'))
       .filter(label => label !== '');
-    if (labels.length > 0) out.push(['labels', JSON.stringify(labels)]);
+    list('labels', labels);
   }
   return out;
 }

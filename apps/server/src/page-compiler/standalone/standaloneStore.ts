@@ -107,7 +107,7 @@ const hashOf=(js:string,css:string)=>createHash('sha256').update(js).update('\u0
  * an older one is made again the first time the app is opened, so a deploy alone brings every
  * app its fixes (no republish needed).
  */
-export const CONVERTER_VERSION='2026-12-11.1';
+export const CONVERTER_VERSION='2026-12-11.2';
 /** True when a build was made by this converter. */
 export const madeByThisConverter=(html:string):boolean=>
  html.includes('<meta name="converter" content="'+CONVERTER_VERSION+'" />');

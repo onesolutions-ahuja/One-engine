@@ -189,6 +189,25 @@ export async function publishPrintTemplates(db:SqlPersistence,input:{tenantId:st
  return published;
 }
 
+/** The page "/" opens: the live version's home page, else the newest version's, else
+ *  the app's chosen home page (App Manager / App Studio, same row the runtime reads),
+ *  else the first page that has components. Never an empty page: with no home set, the
+ *  old fallback took the first page by name, which for SmartTill is kds — a page with
+ *  no components, so the app opened blank white. */
+export async function resolveStandaloneHome(db:SqlPersistence,tenantId:string,appApi:string,
+ pages:readonly {apiName:string;page:{components?:readonly unknown[]}}[]):Promise<string>{
+ let home=(await db.query<{home_page:string}>(`SELECT home_page FROM md_app_versions
+  WHERE tenant_id=$1 AND app_api=$2 ORDER BY published DESC,version DESC LIMIT 1`,
+  [tenantId,appApi]).catch(()=>({rows:[] as {home_page:string}[]}))).rows[0]?.home_page??'';
+ if(!home)home=(await db.query<{api_name:string}>(`SELECT p.api_name FROM md_app_home_pages h
+   JOIN md_page_definitions p ON p.tenant_id=h.tenant_id AND p.id=h.page_id
+   JOIN md_apps a ON a.tenant_id=h.tenant_id AND a.id=h.app_id
+   WHERE h.tenant_id=$1 AND a.api_name=$2 AND h.form_factor='desktop'`,
+   [tenantId,appApi]).catch(()=>({rows:[] as {api_name:string}[]}))).rows[0]?.api_name??'';
+ if(!home)home=pages.find(page=>(page.page.components?.length??0)>0)?.apiName??'';
+ return home;
+}
+
 /** What the app's PRINT(name) needs published first: the app's own page code, templates too. */
 export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;appApi:string;
  /** Publishes a print template the app uses (the page runtime of this server). */
@@ -229,10 +248,7 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
  }
  if(!pages.length)return null;
  // A and B write the components and the page logic when both halves are in this build.
- // "/" opens the app's home page: the live version's, else the newest version's.
- const home=(await db.query<{home_page:string}>(`SELECT home_page FROM md_app_versions
-  WHERE tenant_id=$1 AND app_api=$2 ORDER BY published DESC,version DESC LIMIT 1`,
-  [input.tenantId,input.appApi]).catch(()=>({rows:[] as {home_page:string}[]}))).rows[0]?.home_page??'';
+ const home=await resolveStandaloneHome(db,input.tenantId,input.appApi,pages);
  const app=generateStandaloneApp({appApi:input.appApi,title:input.appApi,pages,objects,
   ...(home?{home}:{})});
  // One line per template that cannot print, exactly as the download reports it.

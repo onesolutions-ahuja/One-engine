@@ -38,7 +38,9 @@ export default function AppPageShell({ onLeave }: {
   // to the build's hash address (/api/apps/<APP>/standalone/<hash>/index.html): that
   // address is only the frame's source, so a hard refresh fetches the newest build here
   // again, and an old hash link can never 404. The frame carries the search (?page=,
-  // ?mirror=, ?screenSession=, ?tab=) and the hash (#/kds) this window opened with.
+  // ?mirror=, ?screenSession=, ?tab=) this window opened with. It does NOT carry the
+  // hash: the page inside the frame keeps its own page (#/kds, #/tables...), and the
+  // outer address must never gain a hash — a refresh opens the app at its home page.
   useEffect(() => {
     if (!appId) return;
     let active = true;
@@ -47,7 +49,7 @@ export default function AppPageShell({ onLeave }: {
       .then(answer => {
         if (!active) return;
         if (answer?.url) {
-          setOpening({ url: answer.url + (window.location.search || '') + (window.location.hash || '') });
+          setOpening({ url: answer.url + (window.location.search || '') });
           return;
         }
         const issues = Array.isArray(answer?.issues) ? answer.issues.filter(issue => typeof issue === 'string' && issue.trim()) : [];
@@ -58,23 +60,6 @@ export default function AppPageShell({ onLeave }: {
       });
     return () => { active = false; };
   }, [appId]);
-  // The page inside the frame is the app's page (#/kds, #/tables...): keep this window's
-  // hash on it, so a hard refresh opens the same page again. Only the hash changes; the
-  // address itself stays /une/apps/<APP>/home. (HashRouter moves the hash with pushState,
-  // which fires no event, so the frame's hash is checked, not listened for.)
-  useEffect(() => {
-    if (!opening.url) return;
-    const syncHash = () => {
-      try {
-        const hash = frameRef.current?.contentWindow?.location.hash ?? '';
-        const want = window.location.pathname + window.location.search + hash;
-        if (window.location.pathname + window.location.search + window.location.hash !== want)
-          window.history.replaceState({}, '', want);
-      } catch { /* The frame is same-origin; a failure leaves the address as it is. */ }
-    };
-    const timer = window.setInterval(syncHash, 1000);
-    return () => window.clearInterval(timer);
-  }, [opening.url]);
   useEffect(() => {
     const sync = () => setRoute(parseAppRoute(window.location.pathname, window.location.search));
     window.addEventListener('popstate', sync);

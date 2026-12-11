@@ -1887,7 +1887,13 @@ export function createSystemServer(db:SqlPersistence) {
   // (/api/apps/<APP>/standalone/<hash>/app.js and app.css), so serving its page
   // here still loads them. No-store, so a refresh always gets the newest build.
   app.get('/s/:appApi',route(async(req,res)=>{
-    const actor=req.actor!;
+    // A browser navigation to /s/ carries no bearer token, and no non-/api middleware
+    // sets an actor: without a signed-in session this address cannot know whose build
+    // to serve, so send the visitor to sign in instead of failing on an empty actor.
+    // (The workspace app shell normally opens a Go app at /s/<app> for a signed-in user;
+    // this route is the direct link and the dev path.)
+    const actor=req.actor;
+    if(!actor){res.redirect('/login');return;}
     // App names are stored in capitals (SMARTTILL_GO), but the link a Go app writes
     // for itself is lowercase (/s/smarttill_go). Read the name in capitals, or the
     // lookup below finds no build and the link looks dead.

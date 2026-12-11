@@ -73,7 +73,8 @@ export type AppRoute =
   | { kind: 'record-detail'; objectApiName: string; recordId: string; appId?: string };
 
 export function parseAppRoute(pathname: string, search = ''): AppRoute {
-  const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
+  // Under the node test runner there is no Vite env; the app is served at root there.
+  const basePath = (import.meta.env?.BASE_URL ?? '').replace(/\/$/, '');
   if (basePath && pathname.startsWith(basePath + '/')) pathname = pathname.slice(basePath.length);
   const pathSegments = pathname.split('/').filter(Boolean);
   const segments = pathSegments[0] === 'une' ? pathSegments.slice(1) : [];
@@ -82,6 +83,19 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
   // The authenticated app runtime still enforces tenant licence, installation and RBAC.
   const shortEntry=shortAppEntry(pathname);
   if(shortEntry)return {kind:'app-home',appId:shortEntry};
+  // A Go app lives at /s/<app>, lower case: a full page load to that address opens
+  // it in the app shell (a frame at this address, like any published app), never in
+  // the Setup workspace. The frame's source is the build's hash address; the outer
+  // address stays /s/<app> and never gains a hash.
+  if (pathSegments[0] === 's' && pathSegments[1] && pathSegments.length === 2) {
+    const appId = decodeURIComponent(pathSegments[1]).toUpperCase();
+    if (/^[A-Z][A-Z0-9_]*_GO$/.test(appId) && pathSegments[1] === appId.toLowerCase()) {
+      const page = new URLSearchParams(search).get('page');
+      return page && /^[A-Za-z][A-Za-z0-9_]*$/.test(page)
+        ? { kind: 'app-page', appId, pageApiName: page }
+        : { kind: 'app-home', appId };
+    }
+  }
   try {
     if (segments.length === 3 && segments[0] === 'apps' && segments[2] === 'home') {
       return { kind: 'app-home', appId: decodeURIComponent(segments[1]) };
@@ -158,8 +172,9 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
 
 /** A Go app ("<APP>_GO", SMARTTILL -> SMARTTILL_GO) lives at one address, /s/<app>,
  *  lower case. It never changes: a Go app is opened by a full page load to /s/<app>,
- *  never through the workspace's /une/apps/<APP>/home address (the workspace would
- *  try to render it and the app would end up on its hash build address instead). */
+ *  never through the workspace's /une/apps/<APP>/home address. The app shell opens
+ *  it in a frame at /s/<app>; the frame's source is the build's hash address, but
+ *  the outer address stays /s/<app> and never gains a hash. */
 export const isGoAppId = (appId: string): boolean => /_GO$/i.test(appId);
 export const goAppPath = (appId: string): string => '/s/' + encodeURIComponent(appId.toLowerCase());
 

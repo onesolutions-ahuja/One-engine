@@ -400,3 +400,8 @@ test('every page with data actions is found by the server, whatever quotes the f
  for(const page of ['smart_till_billing_mp','smart_till_customer_edit','login','settings'])
   assert.ok(modules[page]?.trim(),page+' has no server actions in the build');
 });
+
+test('a table\'s saved sort orders its rows in the app',()=>{
+ const sorted=[...files()].filter(([path,content])=>path.endsWith('.ts')&&content.includes('const sortedRows = '));
+ assert.ok(sorted.length>0,'no table hook sorts its rows');
+});

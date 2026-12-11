@@ -33,7 +33,7 @@ export const cardGrid = defineComponent({
   },
   alias: {label: 'title', textSource: 'title'},
   empty: true,
-  tsx: cssImport('CardGrid') + siblingImport('AssetImage') + `
+  tsx: cssImport('CardGrid') + siblingImport('AssetImage') + siblingImport('Icon') + `
 
 export type CardGridItem = {
   id?: string;
@@ -48,6 +48,8 @@ export type CardGridItem = {
 export type CardGridAction = {
   key: 'customButton1' | 'customButton2' | 'cardButton';
   label: string;
+  /** The icon saved for the button (its id); drawn before the words. */
+  icon?: string;
 };
 
 export type CardGridProps = {
@@ -170,7 +172,8 @@ export default function CardGrid({
                           onAction?.(action.key, id);
                         }}
                       >
-                        {action.label}
+                        {action.icon ? <Icon name={action.icon} size={18} /> : null}
+                        {action.label ? <span>{action.label}</span> : null}
                       </button>
                     ))}
                     {onSelect ? (

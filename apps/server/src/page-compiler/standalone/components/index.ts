@@ -160,7 +160,7 @@ export function componentTemplates(usedTypes: Set<string>): Array<{path: string;
   if (['Image', 'CardGrid', 'Cart', 'IdCard', 'ProfileGrid'].some(name => names.has(name)))
     files.push({path: 'components/AssetImage.tsx', content: ASSET_IMAGE_TSX});
   // A button and a dock draw the Builder's own icon set, which is one file.
-  if (names.has('Button') || names.has('Dock')) names.add('Icon');
+  if (['Button', 'Dock', 'CardGrid', 'TicketBoard'].some(name => names.has(name))) names.add('Icon');
   for (const definition of COMPONENTS) {
     if (!names.has(definition.name)) continue;
     files.push({path: 'components/' + definition.name + '.tsx', content: definition.tsx});
@@ -217,6 +217,8 @@ export function renderComponent(
       const target = definition.alias?.[property]
         ?? (mapped?.kind === 'prop' ? mapped.prop : property);
       if (target === 'className') continue;
+      // A saved placeholder wins over the label, as in the Builder (`placeholder ?? label`).
+      if (property === 'label' && target === 'placeholder' && propsOf(component).placeholder) continue;
       const kind = definition.props[target];
       if (!kind || kind === 'handler') continue;
       const written = literalAttribute(kind, value);

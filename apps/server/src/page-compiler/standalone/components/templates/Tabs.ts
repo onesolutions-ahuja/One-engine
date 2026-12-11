@@ -75,16 +75,18 @@ export default function Tabs({items = [], active, count, orientation, children, 
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-md);
 }
 
 .tabs__strip {
+  /* One row that scrolls sideways; the tabs share the row and never wrap. */
   display: flex;
   flex-wrap: nowrap;
   gap: var(--space-1);
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  border-bottom: 1px solid var(--color-border);
   scrollbar-width: none;
 }
 
@@ -101,42 +103,43 @@ export default function Tabs({items = [], active, count, orientation, children, 
   flex-wrap: nowrap;
   overflow-x: hidden;
   overflow-y: auto;
-  border-bottom: 0;
-  border-right: 1px solid var(--color-border);
 }
 
+/* Each tab is a pill: at least 120 by 44, white, its words in the strip's colour and size. */
 .tabs__tab {
-  flex: 0 0 auto;
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--color-text-muted);
+  flex: 1 0 auto;
+  min-width: 120px;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: inherit;
   font-family: inherit;
-  font-size: var(--font-size-md);
+  font-size: inherit;
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .tabs--vertical .tabs__tab {
-  border-bottom: 0;
-  border-left: 1px solid transparent;
+  flex: 0 0 auto;
+  min-width: 0;
+  border-left: 4px solid transparent;
   text-align: left;
 }
 
 .tabs__tab:hover {
-  color: var(--color-text);
+  filter: brightness(0.97);
 }
 
+/* The open tab: filled, its words white. */
 .tabs__tab.is-selected {
-  border-bottom-color: var(--color-brand);
-  color: var(--color-brand);
+  background: var(--color-brand);
+  color: var(--color-on-brand);
 }
 
 .tabs--vertical .tabs__tab.is-selected {
-  border-bottom-color: transparent;
   border-left-color: var(--color-brand);
 }
 

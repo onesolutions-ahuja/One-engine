@@ -461,6 +461,21 @@ export function emitHooks(input:HooksInput):HookEmission{
       '    : '+rowsOut+';');
      rowsOut='shownRows';
     }
+    // The saved order, "InStock asc": the rows are drawn in it (numbers as numbers).
+    const sortSaved=saved_(component,'tableSort');
+    const [sortKey,sortDir]=(typeof sortSaved==='string'&&!looksLikeFormula(sortSaved)?sortSaved:'')
+     .trim().split(/\s+/);
+    if(sortKey&&/^[A-Za-z][A-Za-z0-9_]*$/.test(sortKey)){
+     const flip=/^desc/i.test(sortDir??'')?-1:1;
+     pre.push('  const sortedRows = [...'+rowsOut+'].sort((left, right) => {',
+      '    const a = Reflect.get(left, '+q(sortKey)+') as unknown;',
+      '    const b = Reflect.get(right, '+q(sortKey)+') as unknown;',
+      '    const order = typeof a === \'number\' && typeof b === \'number\' ? a - b',
+      '      : String(a ?? \'\').localeCompare(String(b ?? \'\'), undefined, { numeric: true });',
+      '    return order * '+String(flip)+';',
+      '  });');
+     rowsOut='sortedRows';
+    }
     returns.push('    rows: '+rowsOut+',');
     if(columnLines.length&&(listed.length||extras.length))
      returns.push('    columns: [\n'+columnLines.join('\n')+'\n    ] as const,');

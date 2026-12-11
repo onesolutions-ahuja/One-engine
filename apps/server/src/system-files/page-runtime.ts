@@ -190,7 +190,7 @@ export class PageRuntime {
     await this.assertPageLinks(tenantId,pageApi,variant);
     return this.publishLayout(tenantId,pageApi,variant,expected,actor);
   }
-  async publishLayout(tenantId:string,pageApi:string,variant:PageLayoutVariant,expected?:number,actor?:string){
+    async publishLayout(tenantId:string,pageApi:string,variant:PageLayoutVariant,expected?:number,actor?:string,skipAppRebuild=false){
     // One transaction: the publish and its generated code version commit together.
     // Publish to code never blocks a publish: its own failures are logged and skipped.
     const rebuilt:string[]=[];

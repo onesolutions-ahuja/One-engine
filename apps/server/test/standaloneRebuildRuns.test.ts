@@ -125,7 +125,7 @@ test('publishing an app whose pages are already live still builds the standalone
  });
  const built:string[]=[];
  const published=await publishAppVersion(db as never,
-  {metadata:async()=>null} as never,TENANT,'SMARTTILL',7,USER,
+  {metadata:async()=>null,rebuildAppPackage:async()=>null} as never,TENANT,'SMARTTILL',7,USER,
   async (_client,page)=>{built.push(page.appApi);
    return {appApi:page.appApi,version:4,hash:'hash',fileCount:9,issues:[],builtAt:new Date().toISOString()};});
  // Every layout is already published, so no page publish ran: the build must still run.

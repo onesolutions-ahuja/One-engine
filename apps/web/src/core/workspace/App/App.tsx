@@ -11,7 +11,7 @@ import { apiBase, getAccessToken, setAccessToken, setSessionUserId, forgetLandin
 
 
 
-import { parseAppRoute, appRoutePath } from '../Navigation/appRouting';
+import { parseAppRoute, appRoutePath, isGoAppId } from '../Navigation/appRouting';
 import {resolveStandaloneEntry,standaloneCanonicalPath,standaloneEntryForAppId} from '../Standalone/standaloneEntries';
 import {publishedAppIdFromPath} from '../AppShell/appRuntimeMetadata';
 import {rememberBootAppRuntime} from '../AppShell/bootAppRuntime';
@@ -124,9 +124,13 @@ function App() {
   React.useLayoutEffect(()=>{
     if(legacyStandalonePath)window.history.replaceState({},'',legacyStandalonePath);
   },[legacyStandalonePath]);
-  // Published app pages run in the app shell (runtime only); anything else, or leaving the
-  // app runtime, uses the full Setup workspace.
-  const [fullWorkspace, setFullWorkspace] = useState(()=>standaloneEntry!==null||!publishedAppIdFromPath(entryPath));
+  // Published apps (/une/apps/<APP>) run in the page runtime Page Builder's Preview uses, full
+  // screen, with the published pages (not the converted standalone build). Only a Go app
+  // (/s/<app>) still opens in the app shell.
+  const [fullWorkspace, setFullWorkspace] = useState(()=>{
+    const appId=publishedAppIdFromPath(entryPath);
+    return standaloneEntry!==null||!appId||!isGoAppId(appId);
+  });
   const leaveAppShell = React.useCallback(()=>setFullWorkspace(true),[]);
   // App pages are their published standalone build: only the gate is downloaded here, in
   // parallel with the sign-in refresh. The page runtime is Preview's and Page Builder's.

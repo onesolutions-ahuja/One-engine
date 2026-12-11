@@ -89,10 +89,17 @@ test('the app shell does not load the Setup shell or the landing bootstrap',()=>
  assert.doesNotMatch(shell,/runtime-metadata/);
 });
 
-test('App opens published app pages in the app shell and leaves it for anything else',()=>{
+test('a published app runs in the page runtime full screen; only a Go app opens in the app shell',()=>{
  const app=read('core/workspace/App/App.tsx');
  assert.match(app,/const LazyAppPageShell = React\.lazy\(\(\) => import\('\.\.\/AppShell\/AppPageShell'\)\)/);
- assert.match(app,/useState\(\(\)=>standaloneEntry!==null\|\|!publishedAppIdFromPath\(entryPath\)\)/);
+ assert.match(app,/return standaloneEntry!==null\|\|!appId\|\|!isGoAppId\(appId\);/);
+ // Opening an app from Setup renders it here (no reload into the build), and moving between
+ // its pages replaces the address: Back does not step through the app's pages.
+ const setupShell=read('core/workspace/SetupShell/setupAppShell.tsx');
+ assert.doesNotMatch(setupShell,/publishedAppIdFromPath\(path\) === routeWithApp\.appId/);
+ assert.match(setupShell,/if \(withinApp\) window\.history\.replaceState\(\{\}, '', path\);/);
+ // The runtime hides the platform header and fills the screen for a running app.
+ assert.match(read('core/workspace/SetupShell/setupShellPresentation.tsx'),/' md-app-runtime'/);
  assert.match(app,/fullWorkspace\?<SetupApp/);
  // The refresh carries the app's runtime metadata; the Setup bootstrap is not requested.
  assert.match(app,/refreshQuery\.set\('app', bootApp\)/);

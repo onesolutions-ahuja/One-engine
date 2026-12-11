@@ -59,7 +59,8 @@ const CLOSE:Keyframe[]=[{transform:'scale(1)',opacity:1},{transform:'scale(.97)'
 const reducedMotion=()=>typeof window!=='undefined'&&typeof window.matchMedia==='function'
  &&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 export function genie(el:HTMLElement|null|undefined,closing:boolean,done?:()=>void){
- if(!el||typeof el.animate!=='function'||reducedMotion()){el?.classList.add('formula-screen-ready');done?.();return;}
+ // Popups open and close instantly: no animation.
+ if(true||!el||typeof el.animate!=='function'||reducedMotion()){el?.classList.add('formula-screen-ready');done?.();return;}
  el.style.transformOrigin='50% 50%';
  if(closing)el.classList.remove('formula-screen-ready');
  const animation=el.animate(closing?CLOSE:OPEN,

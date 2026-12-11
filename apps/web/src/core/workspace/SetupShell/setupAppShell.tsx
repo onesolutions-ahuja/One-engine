@@ -13,6 +13,7 @@ import { relatedLookupFilterOperators } from '../../records/RecordWorkspace/reco
 
 import { objectSettings, parseAppRoute, appRoutePath, keepScreenParams, isGoAppId, type AppRoute } from '../Navigation/appRouting';
 import {standaloneEntryForAppId} from '../Standalone/standaloneEntries';
+import {publishedAppIdFromPath} from '../AppShell/appRuntimeMetadata';
 import { NavigationLoadTime, resolveCurrentAppNavigation } from '../Navigation/appNavigationView';
 import { reconcileNavigationOrder } from '../Navigation/appNavigation';
 import { isStandalonePagePresentation } from '../../pages/PageRuntime/pageRuntimePresentation';
@@ -614,6 +615,14 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
       }
     }
     const path = appRoutePath(routeWithApp);
+    // A published app opens as its published build (AppPageShell), as it does from its own
+    // address: never in the Setup page runtime, which is Page Builder's and Preview's. Opening it
+    // here ran the app in a second, different runtime (the cart blinked, popups loaded late).
+    if ((routeWithApp.kind === 'app-home' || routeWithApp.kind === 'app-page')
+      && routeWithApp.appId !== 'Records' && publishedAppIdFromPath(path) === routeWithApp.appId) {
+      window.location.assign(path);
+      return true;
+    }
     if (`${window.location.pathname}${window.location.search}` !== path) {
       setRouteTiming({ routeKey: path, startedAt: performance.now(), kind: 'navigation', authMs: null });
       window.history.pushState({}, '', path);

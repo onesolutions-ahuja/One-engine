@@ -635,9 +635,14 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     ||/display/i.test(String(shown?.multiPage??''));
    if(display){
     scope.flags.data=true;
-    const sub=shown?.tab!==undefined?String(shown.tab):'';
-    if(scope.server)out.push('effects.push({display: {page: '+q(page)+', sub: '+q(sub)+'}});');
-    else out.push('await runOnPage('+q(page)+', '+q(sub)+');');
+    // The display opens tab n of its MultiPage (/screens/tab), never a Sub named "1": the
+    // MultiPage's name travels with the tab, as the Builder's SCREEN sends it.
+    const multiPage=shown?.multiPage!==undefined?String(shown.multiPage):'';
+    const displayTab=shown?.tab!==undefined?String(shown.tab):'';
+    // On the server it is the display's address: the browser sends it to the displays (data/actions.ts
+    // displayTarget), never to the till itself.
+    if(scope.server)out.push('effects.push({ go: '+q('/pages/'+page+(tab?'?'+tab:''))+' });');
+    else out.push('await showOnDisplays('+q(page)+', '+q(multiPage)+', '+q(displayTab)+');');
     return;
    }
    const popup=shown?.mode==='popup'||shown?.mode==='fullscreen';

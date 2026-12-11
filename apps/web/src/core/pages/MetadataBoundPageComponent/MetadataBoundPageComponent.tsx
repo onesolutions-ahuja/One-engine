@@ -324,7 +324,8 @@ export default function MetadataBoundPageComponent({
   const [collectionMentions,setCollectionMentions]=useState<{key:string;rows:Record<string,unknown>[]} | null>(null);
   useEffect(()=>{
     let active=true;
-    setCollectionMentions(null);
+    // The values read last time stay on screen until the new ones arrive (see sourceRecords):
+    // blanking them here made a cart's pictures and names blink on every save.
     if(!objectApiName||!currentRecords.length||
       !referencedMentionPaths(mentionInputs,objects,objectApiName).length)return()=>{active=false;};
     const getRecord=async(target:string,id:string)=>{
@@ -341,7 +342,17 @@ export default function MetadataBoundPageComponent({
       .catch(()=>{if(active)setCollectionMentions(null);});
     return()=>{active=false;};
   },[collectionKey,currentRecords,objects,objectApiName,apiRequest]);
-  const sourceRecords=collectionMentions?.key===collectionKey?collectionMentions.rows:currentRecords;
+  const sourceRecords=useMemo(()=>{
+    if(!collectionMentions)return currentRecords;
+    if(collectionMentions.key===collectionKey)return collectionMentions.rows;
+    // Rows were read again (a save, a live change): a row still on screen keeps the related values
+    // (@CartLine.Product.ImageUrl…) it had, under its own new values, until the new ones arrive.
+    const before=new Map(collectionMentions.rows.map(row=>[String(row.Id??''),row]));
+    return currentRecords.map(row=>{
+      const kept=before.get(String(row.Id??''));
+      return kept?{...kept,...row}:row;
+    });
+  },[collectionMentions,collectionKey,currentRecords]);
   const filteredRecords=recordQuery.filters?sourceRecords:filterPageComponentRecords(
     sourceRecords,selectedRecordFilters.filters,filterFields,{pageState,recordId,sessionId},properties.filterLogic==='OR'?'OR':'AND');
   const visibleRecords=relatedField?filterRelatedRecords(filteredRecords,parentId,relatedField):filteredRecords;

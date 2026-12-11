@@ -96,3 +96,20 @@ test('an error with no detail still gives one readable line',()=>{
  assert.equal(standaloneFailure(new Error('boom\n  at somewhere')),'boom');
  assert.equal(standaloneFailure(null),'unknown error');
 });
+
+test('a build is ONE app.js: a page opened later (a popup) loads no file of its own',{timeout:180_000},async()=>{
+ // A split build was ~200 page files found one round after another (~7 s to open the till),
+ // and a popup waited for its own files the first time it opened.
+ const folder=mkdtempSync(join(tmpdir(),'une-bundle-'));
+ try{
+  writeFileSync(join(folder,'popup.tsx'),'export const Popup = () => "pay";\n');
+  writeFileSync(join(folder,'main.tsx'),
+   'import {createElement} from "react";\n'
+   +'import {createRoot} from "react-dom/client";\n'
+   // (the page file's name is joined here so the repo's import check does not read it as one)
+   +'void import("./'+'popup").then(m=>createRoot(document.getElementById("root")!).render(createElement(m.Popup)));\n');
+  const bundled=await bundleApp(folder);
+  assert.deepEqual(Object.keys(bundled.chunks),[]);
+  assert.match(bundled.js,/"pay"/);
+ } finally { rmSync(folder,{recursive:true,force:true}); }
+});

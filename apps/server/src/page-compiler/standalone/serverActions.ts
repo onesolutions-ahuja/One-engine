@@ -133,14 +133,15 @@ export type ServerActionInput = {
 export type ServerAction = (db: ServerDb, input: ServerActionInput) => Promise<{effects: Effect[]}>;`;
 
 /**
+ * ctx.page.set also writes the value into ctx.page.values: a later step of the same action reads
+ * what the action set (uP.Value = @record.Price, then CartLine.UnitPrice = uP.Value), as the
+ * Builder does. Before, it read the value the browser sent: the price of the item tapped before.
+ *
  * The body of `actionScope(db, input)`: the page values, `ctx`, the effects, the navigation, and
  * the plain helpers an action uses. Written once per page.server.ts file; every action
  * destructures what it calls from it.
  */
-const SCOPE=`  /**
-   * The page's values. Its own keys carry a dot ("Pin.Value"); the request takes plain names, so
-   * the browser writes the dot as _DOT_ (appFiles.ts serverValues) and it is read back here.
-   */
+const SCOPE=`  /** The page's values: the browser sends "Pin.Value" as Pin_DOT_Value (appFiles.ts serverValues). */
   const pageValues = (values: Record<string, unknown>): Record<string, unknown> =>
     Object.fromEntries(Object.entries(values)
       .map(([name, value]) => [name.split('_DOT_').join('.'), value]));
@@ -175,6 +176,7 @@ const SCOPE=`  /**
     page: {
       values: pageValues(input.values ?? {}),
       set: (component: string, property: string, value: unknown): void => {
+        Object.assign(ctx.page.values, Object.fromEntries([[component + '.' + property, value]]));
         effects.push({set: {component, property, value}});
       },
     },

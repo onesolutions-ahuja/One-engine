@@ -18,6 +18,8 @@ export const table = defineComponent({
     rowButtons: 'options',
     selectedKey: 'text',
     captionAlignment: 'text',
+    sort: 'text',
+    footerVisible: 'boolean',
     onRowSelect: 'handler',
     onRowAction: 'handler',
     className: 'text',
@@ -38,6 +40,8 @@ export type TableRowButton = {
   label: string;
   icon?: string;
   display?: 'text' | 'icon' | 'icon+text';
+  /** Where the saved button sits in the row: start, center or end. */
+  placement?: 'start' | 'center' | 'end' | string;
 };
 
 export type TableProps<Row extends object> = {
@@ -50,6 +54,10 @@ export type TableProps<Row extends object> = {
   selectedKey?: string;
   /** Where the caption sits; the cells carry their column's alignment as a class. */
   captionAlignment?: 'left' | 'center' | 'right';
+  /** The saved sort, e.g. "Name ASC"; the page logic has already ordered the rows. */
+  sort?: string;
+  /** Whether the saved footer strip draws under the rows. */
+  footerVisible?: boolean;
   onRowSelect?: (row: Row) => void;
   onRowAction?: (key: 'customButton1' | 'customButton2' | 'customButton3' | 'customButton4', row: Row) => void;
   className?: string;
@@ -86,12 +94,14 @@ export default function Table<Row extends object>({
   rowButtons = [],
   selectedKey,
   captionAlignment,
+  sort,
+  footerVisible = false,
   onRowSelect,
   onRowAction,
   className,
 }: TableProps<Row>) {
   return (
-    <figure className={['table', className].filter(Boolean).join(' ')} >
+    <figure className={['table', className].filter(Boolean).join(' ')} data-sort={sort || undefined}>
       <div className="table__scroll">
         {caption ? (
           <div className={'table__caption table__caption--' + (captionAlignment ?? 'left')}>{caption}</div>
@@ -137,7 +147,7 @@ export default function Table<Row extends object>({
                       </td>
                     ))}
                     {rowButtons.length > 0 ? (
-                      <td className="table__actions">
+                      <td className={'table__actions' + (rowButtons[0]?.placement ? ' table__actions--' + rowButtons[0].placement : '')}>
                         {rowButtons.map((button, at) => (
                           <button
                             key={at}
@@ -160,6 +170,7 @@ export default function Table<Row extends object>({
             )}
           </tbody>
         </table>
+        {footerVisible ? <div className="table__footer" role="presentation" /> : null}
       </div>
     </figure>
   );
@@ -250,6 +261,14 @@ tbody tr {
   display: flex;
   gap: var(--space-1);
   justify-content: flex-end;
+}
+
+.table__actions--start {
+  justify-content: flex-start;
+}
+
+.table__actions--center {
+  justify-content: center;
 }
 
 .table__action {

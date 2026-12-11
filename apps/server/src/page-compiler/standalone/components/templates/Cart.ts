@@ -49,8 +49,18 @@ export type CartColumn = {
   label?: string;
   visible?: boolean;
   width?: number;
-  align?: CartAlign;
+  align?: CartAlign | '';
+  /** The saved bold heading, and its text size in pixels. */
+  bold?: boolean;
+  textSize?: number;
 };
+
+/** The saved width, weight and size of one column, as a CSS style. */
+const columnStyle = (column: CartColumn): {width?: string; fontWeight?: number; fontSize?: string} => ({
+  ...(column.width ? {width: column.width + 'px'} : {}),
+  ...(column.bold ? {fontWeight: 700} : {}),
+  ...(column.textSize ? {fontSize: column.textSize + 'px'} : {}),
+});
 
 export type CartLine = {
   id: string;
@@ -69,7 +79,8 @@ export type CartLine = {
 export type CartAction = {
   key: string;
   label: string;
-  placement?: CartAlign;
+  /** Where the page saved the button; empty when it saved no place. */
+  placement?: CartAlign | '';
 };
 
 export type CartProps = {
@@ -147,6 +158,8 @@ export default function Cart({
     }
   };
   const column = (index: number): CartColumn => columns[index] ?? {label: COLUMN_HEADINGS[index]};
+  // An empty saved alignment is the left edge, never a broken class name.
+  const alignOf = (index: number): CartAlign => column(index).align || 'left';
   const visible = [0, 1, 2, 3, 4].filter(index =>
     columnVisibility ? columnVisibility.some(item => item === index || item === 'Column ' + (index + 1)) : column(index).visible !== false);
   const cellValue = (line: CartLine, index: number): string | number | null | undefined =>
@@ -167,8 +180,8 @@ export default function Cart({
           {visible.map(index => (
             <span
               key={index}
-              className={'cart__column-heading cart__align--' + (column(index).align ?? 'left')}
-              style={column(index).width ? {width: column(index).width + 'px'} : undefined}
+              className={'cart__column-heading cart__align--' + alignOf(index)}
+              style={columnStyle(column(index))}
             >
               {column(index).label ?? COLUMN_HEADINGS[index]}
             </span>
@@ -206,8 +219,8 @@ export default function Cart({
                     }}
                   >
                     {visible.map(index => {
-                      const align = column(index).align ?? 'left';
-                      const width = column(index).width ? {width: column(index).width + 'px'} : undefined;
+                      const align = alignOf(index);
+                      const width = columnStyle(column(index));
                       if (index === 0) {
                         return (
                           <div key={index} className={'cart__product cart__align--' + align} style={width}>
@@ -245,6 +258,7 @@ export default function Cart({
                       const value = cellValue(line, index);
                       return (
                         <span key={index} className={'cart__cell cart__align--' + align} style={width}>
+
                           {value === null || value === undefined || value === '' ? '—' : amount(value)}
                         </span>
                       );
@@ -293,6 +307,7 @@ export default function Cart({
           </div>
         </section>
       ) : null}
+      <footer className="cart__footer" />
     </section>
   );
 }
@@ -503,6 +518,14 @@ export default function Cart({
   padding: var(--space-2) var(--space-4);
   color: var(--color-text-subtle);
   font-size: var(--font-size-xs);
+}
+
+.cart__footer {
+  border-top: 1px solid var(--color-border);
+}
+
+.cart__footer:empty {
+  display: none;
 }
 
 .cart__summary {

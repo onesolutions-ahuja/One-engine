@@ -48,7 +48,7 @@ export type TextFieldProps = {
   /** 'number' opens the saved keypad while the field has focus. */
   keypad?: 'none' | 'number' | 'decimal' | 'date';
   error?: string;
-  /** Called with the typed value; without it the field is read-only. */
+  /** Called with the typed value; without it the box keeps what is typed itself. */
   onChange?: (value: string) => void;
   onEnter?: () => void;
   className?: string;
@@ -75,16 +75,20 @@ export default function TextField({
 }: TextFieldProps) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const editable = Boolean(onChange) && !disabled;
+  // Always typeable unless disabled: a read-only box never opens a touch keyboard.
+  const editable = !disabled;
   const [touched, setTouched] = useState(false);
-  const shown = touched || defaultValue === undefined ? value : defaultValue;
+  const [typed, setTyped] = useState<string | undefined>(undefined);
+  const shown = !onChange && typed !== undefined ? typed
+    : touched || defaultValue === undefined ? value : defaultValue;
   const current = shown === undefined ? '' : String(shown);
   const change = (next: string): void => {
     setTouched(true);
+    if (!onChange) setTyped(next);
     onChange?.(next);
   };
   const press = (key: string): void => {
-    if (!onChange) return;
+    if (!editable) return;
     change(key === '⌫' ? current.slice(0, -1) : current + key);
   };
   return (
@@ -106,7 +110,6 @@ export default function TextField({
             rows={inputRows}
             disabled={disabled}
             required={required}
-            readOnly={!editable}
             onChange={event => change(event.target.value)}
             
           />
@@ -120,9 +123,7 @@ export default function TextField({
             placeholder={placeholder}
             disabled={disabled}
             required={required}
-            readOnly={!editable}
-            
-            onChange={editable ? event => change(event.target.value) : undefined}
+            onChange={event => change(event.target.value)}
             onFocus={keypad === 'number' ? () => setOpen(true) : undefined}
             onKeyDown={onEnter ? event => { if (event.key === 'Enter') onEnter(); } : undefined}
           />

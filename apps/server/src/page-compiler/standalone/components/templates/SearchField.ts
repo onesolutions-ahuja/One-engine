@@ -15,7 +15,7 @@ export const searchField = defineComponent({
   },
   alias: {defaultValue: 'value', caption: 'label'},
   empty: true,
-  tsx: cssImport('SearchField') + `import {useId} from 'react';
+  tsx: cssImport('SearchField') + `import {useId, useState} from 'react';
 
 export type SearchFieldProps = {
   value?: string;
@@ -36,6 +36,10 @@ export default function SearchField({
   className,
 }: SearchFieldProps) {
   const id = useId();
+  // Always typeable: a read-only box never opens a touch keyboard. Without onChange it keeps
+  // what is typed itself.
+  const [typed, setTyped] = useState<string | undefined>(undefined);
+  const shown = !onChange && typed !== undefined ? typed : value ?? '';
   return (
     <form
       className={['search-field', className].filter(Boolean).join(' ')}
@@ -52,10 +56,9 @@ export default function SearchField({
         id={id}
         className="search-field__input"
         type="search"
-        value={value ?? ''}
+        value={shown}
         placeholder={placeholder}
-        readOnly={!onChange}
-        onChange={onChange ? (event) => onChange(event.target.value) : undefined}
+        onChange={(event) => (onChange ? onChange(event.target.value) : setTyped(event.target.value))}
       />
       <button className="search-field__submit" type="submit" aria-label={label}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">

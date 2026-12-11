@@ -13,6 +13,8 @@ export const ticketBoard = defineComponent({
     newSeconds: 'number',
     selectedId: 'text',
     actions: 'options',
+    badgeVisible: 'boolean',
+    cardPadding: 'number',
     onOpen: 'handler',
     onAction: 'handler',
     onLongPress: 'handler',
@@ -49,6 +51,10 @@ export type TicketBoardProps = {
   selectedId?: string;
   /** The saved custom buttons, drawn on every ticket. */
   actions?: readonly {key: string; label: string}[];
+  /** Whether the saved badge draws on each ticket. */
+  badgeVisible?: boolean;
+  /** Padding inside each ticket, in pixels. */
+  cardPadding?: number;
   onOpen?: (id: string) => void;
   onAction?: (key: string, id: string) => void;
   /** A ticket moved on (an action tapped): its id and the action, for its Change event. */
@@ -67,6 +73,8 @@ export default function TicketBoard({
   newSeconds = 60,
   selectedId,
   actions = [],
+  badgeVisible = true,
+  cardPadding,
   onOpen,
   onAction,
   onChange,
@@ -75,7 +83,7 @@ export default function TicketBoard({
 }: TicketBoardProps) {
   return (
     <section className={['ticket-board', className].filter(Boolean).join(' ')} >
-      {title ? <h2 className="ticket-board__title">{title}</h2> : null}
+      {title ? <h2 className="ticket-board__header">{title}</h2> : null}
       {tickets.length === 0 ? (
         <p className="ticket-board__empty">{empty}</p>
       ) : (
@@ -89,14 +97,15 @@ export default function TicketBoard({
               <li
                 key={ticket.id}
                 className={'ticket-board__ticket ticket-board__row' + (ticket.id === selectedId ? ' is-selected' : '')}
+                style={cardPadding !== undefined ? {padding: cardPadding + 'px'} : undefined}
                 onContextMenu={onLongPress ? (event) => { event.preventDefault(); onLongPress(ticket.id); } : undefined}
               >
                 <div className="ticket-board__head">
                   <div className="ticket-board__body">
                     <span className="ticket-board__name">{ticket.title}</span>
-                    {ticket.subtitle ? <span className="ticket-board__subtitle">{ticket.subtitle}</span> : null}
+                    {ticket.subtitle ? <span className="ticket-board__row-supporting">{ticket.subtitle}</span> : null}
                   </div>
-                  {ticket.badge ? <span className="ticket-board__badge">{ticket.badge}</span> : null}
+                  {ticket.badge && badgeVisible !== false ? <span className="ticket-board__badge">{ticket.badge}</span> : null}
                   {isNew ? <span className="ticket-board__new" >New</span> : null}
                   {ticket.status ? (
                     <span className={'ticket-board__status ticket-board__status--' + tone} >
@@ -112,14 +121,14 @@ export default function TicketBoard({
                 {(onAction || onChange) && actions.length > 0 ? (
                   <div className="ticket-board__actions">
                     {actions.map(action => (
-                      <button key={action.key} type="button" className="ticket-board__open" onClick={() => { onAction?.(action.key, ticket.id); onChange?.(ticket.id, action.key); }}>
+                      <button key={action.key} type="button" className={'ticket-board__button' + (action.key === 'customButton2' ? ' ticket-board__button--2' : '')} onClick={() => { onAction?.(action.key, ticket.id); onChange?.(ticket.id, action.key); }}>
                         {action.label}
                       </button>
                     ))}
                   </div>
                 ) : null}
                 {onOpen ? (
-                  <button type="button" className="ticket-board__open"  onClick={() => onOpen(ticket.id)}>
+                  <button type="button" className="ticket-board__button ticket-board__button--open" onClick={() => onOpen(ticket.id)}>
                     Open
                   </button>
                 ) : null}
@@ -139,7 +148,7 @@ export default function TicketBoard({
   min-width: 0;
 }
 
-.ticket-board__title {
+.ticket-board__header {
   margin: 0;
   color: var(--color-text);
   font-size: var(--font-size-lg);
@@ -195,7 +204,7 @@ export default function TicketBoard({
   font-weight: var(--font-weight-medium);
 }
 
-.ticket-board__subtitle {
+.ticket-board__row-supporting {
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
 }
@@ -230,7 +239,7 @@ export default function TicketBoard({
   color: var(--color-danger);
 }
 
-.ticket-board__open {
+.ticket-board__button {
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -241,7 +250,7 @@ export default function TicketBoard({
   cursor: pointer;
 }
 
-.ticket-board__open:hover {
+.ticket-board__button:hover {
   background: var(--color-brand-soft);
 }
 

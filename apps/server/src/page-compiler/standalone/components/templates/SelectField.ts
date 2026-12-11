@@ -12,6 +12,7 @@ export const selectField = defineComponent({
     options: 'options',
     placeholder: 'text',
     disabled: 'boolean',
+    multiSelect: 'boolean',
     onChange: 'handler',
   },
   alias: {caption: 'label', selectorOptions: 'options'},
@@ -28,6 +29,9 @@ export type SelectFieldProps = {
   options?: readonly SelectOption[];
   placeholder?: string;
   disabled?: boolean;
+  /** The saved Multi-select setting: more than one choice can be picked. */
+  multiSelect?: boolean;
+  /** One value, or the picked values joined by a comma when Multi-select is on. */
   onChange?: (value: string) => void;
   className?: string;
 };
@@ -43,6 +47,7 @@ export default function SelectField({
   options = [],
   placeholder,
   disabled = false,
+  multiSelect = false,
   onChange,
   className,
 }: SelectFieldProps) {
@@ -54,10 +59,17 @@ export default function SelectField({
       {label ? <span className="select-field__label">{label}</span> : null}
       <select
         id={id}
-        className="select-field__input"
-        value={shown ?? ''}
+        className='select-field__input'
+        multiple={multiSelect}
+        value={multiSelect ? undefined : shown ?? ''}
         disabled={disabled}
-        onChange={(event) => { setTouched(true); onChange?.(event.target.value); }}
+        onChange={(event) => {
+          setTouched(true);
+          if (!multiSelect) { onChange?.(event.target.value); return; }
+          // More than one choice: hand the picked values over as one comma list.
+          const picked = Array.from(event.target.selectedOptions).map(option => option.value);
+          onChange?.(picked.join(','));
+        }}
       >
         {placeholder ? <option value="">{placeholder}</option> : null}
         {options.map((option) => (
@@ -100,6 +112,11 @@ export default function SelectField({
   outline: none;
   border-color: var(--color-brand);
   box-shadow: 0 0 0 3px var(--color-brand-soft);
+}
+
+.select-field__input[multiple] {
+  min-height: calc(var(--control-height) * 3);
+  padding: var(--space-1) var(--space-2);
 }
 
 .select-field__input:disabled {

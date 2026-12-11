@@ -159,6 +159,8 @@ export function componentTemplates(usedTypes: Set<string>): Array<{path: string;
   // The pictures of images, cards, lines and people are read by one file, written once.
   if (['Image', 'CardGrid', 'Cart', 'IdCard', 'ProfileGrid'].some(name => names.has(name)))
     files.push({path: 'components/AssetImage.tsx', content: ASSET_IMAGE_TSX});
+  // A button and a dock draw the Builder's own icon set, which is one file.
+  if (names.has('Button') || names.has('Dock')) names.add('Icon');
   for (const definition of COMPONENTS) {
     if (!names.has(definition.name)) continue;
     files.push({path: 'components/' + definition.name + '.tsx', content: definition.tsx});

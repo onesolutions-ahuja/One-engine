@@ -15,7 +15,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {COMPONENTS, componentClassName, componentFor, componentTemplates, definitionOf,
-  pageLookCss, renderComponent} from '../src/page-compiler/standalone/components/index.js';
+  isEditableText, pageLookCss, renderComponent} from '../src/page-compiler/standalone/components/index.js';
 import {themeCss, themeVariables} from '../src/page-compiler/standalone/css.js';
 import {layoutTree, sizeRules, type LayoutNode} from '../src/page-compiler/standalone/layout.js';
 import {PLAIN_COMPONENTS, baseType} from '../src/page-compiler/standalone/tags.js';
@@ -442,7 +442,7 @@ test('a saved component carries its looks and lists into the generated app', () 
   assert.deepEqual(compositeProps('chart', {chartColor1: '#1', chartColor2: '#2'}),
     [['colors', '["#1","#2"]']]);
   assert.deepEqual(compositeProps('table', {customButton1Label: 'View', customButton1Display: 'text'}),
-    [['rowButtons', '[{"label":"View","icon":"","display":"text"}]']]);
+    [['rowButtons', '[{"label":"View","icon":"","display":"text","placement":""}]']]);
 });
 
 test('a page with saved looks has no inline style, only rules for its classes', () => {
@@ -483,3 +483,197 @@ test('a toggle never shows its checkbox: only the track and knob draw', () => {
   assert.match(tsx.content, /className="switch__input"/);
   assert.match(tsx.content, /className="switch__track"/);
 });
+
+/**
+ * The Builder saves more settings than the converter used to know. Each saved key
+ * must reach the app, and the app must draw it: a mapping to a prop no template
+ * reads is as lost as no mapping at all.
+ */
+test('every saved Builder setting has a target, and every prop target exists', async () => {
+  const manifest = (await import(
+    '../../web/src/component-libraries/smart/shared/savedPropertyManifest.mjs'
+  )).default as Record<string, Record<string, readonly [string, string]>>;
+  const problems: string[] = [];
+  let total = 0;
+  for (const [api, keys] of Object.entries(manifest)) {
+    const definition = definitionOf(api);
+    if (!definition) {
+      problems.push(api + ': no component');
+      continue;
+    }
+    for (const key of Object.keys(keys)) {
+      total += 1;
+      const target = propertyTarget(api, key);
+      if (!target) {
+        problems.push(api + '.' + key + ': no target');
+        continue;
+      }
+      if (target.kind === 'prop' && definition.props[target.prop] === undefined) {
+        problems.push(api + '.' + key + ': the template has no prop ' + target.prop);
+      }
+    }
+  }
+  assert.deepEqual(problems, [], 'Saved settings lost in conversion:\n' + problems.join('\n'));
+  assert.ok(total >= 1600, 'The saved setting list read only ' + total + ' keys');
+});
+
+test('a button draws its saved icon, and its shape is still a look', () => {
+  const jsx = renderComponent(
+    component('pay', 'Custom:smart_button', {x: 0, y: 0, width: 120, height: 44},
+      {label: 'Pay', shapeId: 'lock'}),
+    'Pay', '', {props: {}, handlers: {}},
+  );
+  assert.match(jsx, /icon="lock"/, 'the saved icon is not drawn: ' + jsx);
+  assert.doesNotMatch(jsx, /style=/);
+  // A shape token on the button is still a corner, never an icon.
+  assert.deepEqual(componentCss('smart_button', 'pay', {shapeId: 'shape:round-rectangle'}),
+    ['.pay { border-radius: 14px; }']);
+  assert.deepEqual(componentCss('smart_button', 'pay', {shapeId: 'shape:rectangle'}),
+    ['.pay { border-radius: 0; }']);
+  assert.deepEqual(componentCss('smart_button', 'pay', {shapeId: 'shape:oval'}),
+    ['.pay { border-radius: 50%; }']);
+  // The glyph colour and a saved border width are rules, not dropped values.
+  assert.ok(componentCss('smart_button', 'pay', {iconFillColor: '#fff'})
+    .includes('.pay .button__glyph { color: #fff; }'));
+  assert.ok(componentCss('cart', 'c', {customButton1BorderWidth: 2})
+    .includes('.c .cart__button { border-width: 2px; border-style: solid; }'));
+});
+
+test('a container, a card button and an image keep their saved shape', () => {
+  for (const [type, block] of [['smart_container', 'container'], ['smart_card_grid', 'card-grid'],
+    ['smart_image', 'image']] as const) {
+    const css = componentCss(type, 'box', {shapeId: 'shape:round-rectangle'});
+    assert.ok(css.some(rule => rule.includes('border-radius: 14px')), type + ' lost its corner');
+    const oval = componentCss(type, 'box', {shapeId: 'shape:oval'});
+    assert.ok(oval.some(rule => rule.includes('border-radius: 50%')), type + ' lost its oval');
+    void block;
+  }
+});
+
+test('a dock item carries its icon and badge, not only its words', () => {
+  const items = compositeProps('dock', {
+    dockItem1Label: 'Home', dockItem1Icon: 'house', dockItem1Badge: '3',
+    dockItem1Visible: true, dockItem2Label: 'Hidden', dockItem2Visible: false,
+  });
+  assert.deepEqual(JSON.parse(items[0]![1]), [
+    {key: 'Home', label: 'Home', icon: 'house', badge: '3', visible: true},
+  ]);
+  const dockCss = filesOf('smart_dock');
+  assert.match(dockCss.tsx, /item\.icon/, 'the dock template ignores the item icon');
+  assert.match(dockCss.tsx, /item\.badge/, 'the dock template ignores the item badge');
+  assert.match(dockCss.tsx, /<Icon name=\{item\.icon\}/, 'the dock template does not draw the icon');
+});
+
+test('the tab strip keeps its saved width, height and colours on one row', () => {
+  const css = componentCss('tabs', 'strip', {
+    tabWidth: 120, tabHeight: 48, tabColor: '#eef', selectedTabColor: '#123456',
+  });
+  assert.ok(css.includes('.strip .tabs__tab { min-width: 120px; min-height: 48px; background: #eef; }'),
+    css.join('\n'));
+  assert.ok(css.includes('.strip .is-selected { background: #123456; }'), css.join('\n'));
+  const tabsCss = filesOf('smart_tabs');
+  assert.match(tabsCss.css, /\.tabs__tab\.is-selected/, 'the page CSS targets a class the strip never uses');
+  assert.match(tabsCss.css, /flex-wrap: nowrap/, 'the strip wraps onto a second row');
+  assert.deepEqual(compositeProps('tabs', {tabs: ['Pizza', 'Drinks']}),
+    [['items', '[{"key":"Pizza","label":"Pizza"},{"key":"Drinks","label":"Drinks"}]']]);
+  assert.deepEqual(compositeProps('tabs', {tabs: '[{"label":"Pizza"}]'}),
+    [['items', '[{"key":"Pizza","label":"Pizza"}]']]);
+});
+
+test('a cart keeps its column headings, alignment, bold text, size and extra buttons', () => {
+  const props = compositeProps('cart', {
+    cartColumn1Header: 'Item', cartColumn1Width: 240,
+    cartColumn2Header: 'Price', cartColumn2Alignment: 'right',
+    cartColumn2Bold: true, cartColumn2TextSize: 14,
+    customButton1Label: 'Void', customButton2Label: 'Refund', customButton2Visible: true,
+  });
+  const columns = JSON.parse(props.find(([name]) => name === 'columns')?.[1] ?? '[]');
+  assert.deepEqual(columns[0], {label: 'Item', align: '', width: 240, bold: false});
+  assert.deepEqual(columns[1], {label: 'Price', align: 'right', bold: true, textSize: 14});
+  const actions = JSON.parse(props.find(([name]) => name === 'actions')?.[1] ?? '[]');
+  assert.deepEqual(actions.map((action: {key: string}) => action.key), ['customButton1', 'customButton2']);
+});
+
+test('a card grid keeps its columns, padding, image placement, badge and extra buttons', () => {
+  const jsx = renderComponent(
+    component('grid', 'Custom:smart_card_grid', {x: 0, y: 0, width: 800, height: 400}, {
+      label: 'Menu', cardsPerRow: 4, cardsPerColumn: 2, cardPadding: 8,
+      imagePlacement: 'left', badgeVisible: false, badgeAlignment: 'left',
+      customButton1Label: 'Edit', customButton2Label: 'Hide',
+    }),
+    'MenuGrid', '', {props: {}, handlers: {}},
+  );
+  assert.match(jsx, /columns=\{4\}/, jsx);
+  assert.match(jsx, /rows=\{2\}/, jsx);
+  assert.match(jsx, /padding=\{8\}/, jsx);
+  assert.match(jsx, /imagePlacement="left"/, jsx);
+  assert.match(jsx, /badgeVisible=\{false\}/, jsx);
+  assert.match(jsx, /badgeAlignment="left"/, jsx);
+  assert.match(jsx, /actions=\{\[.*"customButton1".*\]\}/, jsx);
+  assert.match(filesOf('smart_card_grid').tsx, /gridTemplateColumns/, 'the grid ignores its columns');
+});
+
+test('a ticket board keeps its two buttons and its row text size', () => {
+  const actions = compositeProps('ticket_board', {customButton1Label: 'Done', customButton2Label: 'Void'});
+  assert.deepEqual(JSON.parse(actions[0]![1]), [
+    {key: 'customButton1', label: 'Done'}, {key: 'customButton2', label: 'Void'},
+  ]);
+  const rowCss = componentCss('ticket_board', 'board', {rowTextSize: 13});
+  assert.ok(rowCss.some(rule => rule.startsWith('.board .ticket-board__row {')
+    && rule.includes('font-size:')), rowCss.join('\n'));
+  assert.match(filesOf('smart_ticket_board').tsx, /ticket-board__button--2/);
+});
+
+test('a table keeps its footer strip, sort and button placement', () => {
+  const buttons = compositeProps('table', {customButton1Label: 'View', customButton1Placement: 'start'});
+  assert.equal(JSON.parse(buttons[0]![1])[0].placement, 'start');
+  const jsx = renderComponent(
+    component('rows', 'Custom:smart_table', {x: 0, y: 0, width: 600, height: 300},
+      {footerVisible: true, customButton1Label: 'View', customButton1Placement: 'start'}),
+    'Rows', '', {props: {}, handlers: {}},
+  );
+  assert.match(jsx, /footerVisible=\{true\}/, jsx);
+  assert.match(jsx, /rowButtons=\{\[.*"placement":"start".*\]\}/, jsx);
+});
+
+test('a search and a lookup show the saved placeholder, and a selector its multi-select', () => {
+  const search = renderComponent(
+    component('find', 'Custom:smart_search', {x: 0, y: 0, width: 300, height: 44},
+      {label: 'Find a product', searchMinChars: 2}),
+    'Find', '', {props: {}, handlers: {}},
+  );
+  assert.match(search, /placeholder="Find a product"/, search);
+  assert.match(search, /minChars=\{2\}/, search);
+  const lookup = renderComponent(
+    component('pick', 'Custom:smart_lookup', {x: 0, y: 0, width: 300, height: 44},
+      {label: 'Pick a customer'}),
+    'Pick', '', {props: {}, handlers: {}},
+  );
+  assert.match(lookup, /placeholder="Pick a customer"/, lookup);
+  const selector = renderComponent(
+    component('size', 'Custom:smart_selector', {x: 0, y: 0, width: 300, height: 44},
+      {selectorMultiSelect: true}),
+    'Size', '', {props: {}, handlers: {}},
+  );
+  assert.match(selector, /multiSelect=\{true\}/, selector);
+});
+
+test('a text keeps its saved display mode', () => {
+  // A display-mode text is never turned into a typed box, even when it holds a formula.
+  assert.equal(isEditableText(component('total', 'Custom:smart_text', {x: 0, y: 0, width: 100, height: 24},
+    {label: '=SUM(total)', displayMode: 'display'})), false);
+  // An input marked false for Read Only stays an input, as the page saved it.
+  assert.equal(isEditableText(component('total', 'Custom:smart_text', {x: 0, y: 0, width: 100, height: 24},
+    {label: 'Total', readonly: false})), true);
+  assert.equal(propertyTarget('smart_text', 'displayMode')?.kind, 'logic');
+});
+
+/** The generated source of one component, as the app gets it. */
+function filesOf(type: string): {tsx: string; css: string} {
+  const name = componentFor(type);
+  const files = componentTemplates(new Set([type]));
+  return {
+    tsx: files.find(file => file.path === 'components/' + name + '.tsx')?.content ?? '',
+    css: files.find(file => file.path === 'components/' + name + '.css')?.content ?? '',
+  };
+}

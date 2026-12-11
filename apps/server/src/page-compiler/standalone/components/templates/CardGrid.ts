@@ -18,6 +18,15 @@ export const cardGrid = defineComponent({
     actions: 'options',
     empty: 'text',
     selectedId: 'text',
+    columns: 'number',
+    rows: 'number',
+    padding: 'number',
+    minWidth: 'number',
+    cardWidth: 'number',
+    imagePlacement: 'text',
+    badgeVisible: 'boolean',
+    badgeAlignment: 'text',
+    cardButtonPlacement: 'text',
     onSelect: 'handler',
     onAction: 'handler',
     className: 'text',
@@ -51,6 +60,24 @@ export type CardGridProps = {
   actions?: readonly CardGridAction[];
   empty?: string;
   selectedId?: string;
+  /** Cards across the grid; 0 or absent lets the cards flow by their own width. */
+  columns?: number;
+  /** Cards down the grid; 0 or absent shows every card. */
+  rows?: number;
+  /** Padding inside each card, in pixels. */
+  padding?: number;
+  /** The narrowest a card may be, in pixels. */
+  minWidth?: number;
+  /** A fixed card width in pixels. */
+  cardWidth?: number;
+  /** Where the picture sits: top, bottom, left or right of the text. */
+  imagePlacement?: string;
+  /** Whether the saved badge draws on each card. */
+  badgeVisible?: boolean;
+  /** Where the badge sits in the card's title row. */
+  badgeAlignment?: string;
+  /** Where the card's own button sits: start or end of the button row. */
+  cardButtonPlacement?: string;
   onSelect?: (id: string) => void;
   onAction?: (action: CardGridAction['key'], id: string) => void;
   className?: string;
@@ -64,31 +91,59 @@ export default function CardGrid({
   actions = [],
   empty = 'Nothing to show',
   selectedId,
+  columns,
+  rows,
+  padding,
+  minWidth,
+  cardWidth,
+  imagePlacement,
+  badgeVisible = true,
+  badgeAlignment,
+  cardButtonPlacement,
   onSelect,
   onAction,
   className,
 }: CardGridProps) {
+  const across = columns && columns > 0 ? Math.floor(columns) : 0;
+  const down = rows && rows > 0 ? Math.floor(rows) : 0;
+  const limit = across && down ? across * down : 0;
+  const shown = limit > 0 ? items.slice(0, limit) : items;
+  const gridStyle = across || cardWidth || minWidth
+    ? {
+        gridTemplateColumns: across
+          ? 'repeat(' + across + ', minmax(0, 1fr))'
+          : cardWidth
+            ? 'repeat(auto-fill, ' + cardWidth + 'px)'
+            : 'repeat(auto-fill, minmax(' + (minWidth ?? 210) + 'px, 1fr))',
+      }
+    : undefined;
+  const bodyStyle = padding !== undefined ? {padding: padding + 'px'} : undefined;
+  const placement = imagePlacement === 'bottom' ? 'bottom'
+    : imagePlacement === 'left' ? 'left'
+      : imagePlacement === 'right' ? 'right' : 'top';
   return (
     <section className={['card-grid', className].filter(Boolean).join(' ')} >
       {title ? <h2 className="card-grid__heading" >{title}</h2> : null}
       {supporting ? <p className="card-grid__supporting" >{supporting}</p> : null}
-      {items.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="card-grid__empty">{empty}</p>
       ) : (
-        <div className="card-grid__grid" >
-          {items.map((item, index) => {
+        <div className="card-grid__grid" style={gridStyle} >
+          {shown.map((item, index) => {
             const id = item.id ?? String(index);
             return (
               <article
                 key={id}
-                className={'card-grid__card' + (selectedId === id ? ' is-selected' : '')}
+                className={'card-grid__card card-grid__card--image-' + placement + (selectedId === id ? ' is-selected' : '')}
                 onClick={() => onSelect?.(id)}
               >
                 {item.image ? <AssetImage className="card-grid__image" src={item.image} /> : null}
-                <div className="card-grid__body">
-                  <div className="card-grid__title-row">
+                <div className="card-grid__body" style={bodyStyle}>
+                  <div className="card-grid__header">
+                  <div className={'card-grid__title-row' + (badgeAlignment === 'left' ? ' card-grid__title-row--badge-left' : '')}>
                     <h3 className="card-grid__title">{item.title}</h3>
-                    {item.badge ? <span className="card-grid__badge" >{item.badge}</span> : null}
+                    {item.badge && badgeVisible !== false ? <span className="card-grid__badge" >{item.badge}</span> : null}
+                  </div>
                   </div>
                   {item.description ? <p className="card-grid__description">{item.description}</p> : null}
                   {item.values && item.values.length > 0 ? (
@@ -104,13 +159,12 @@ export default function CardGrid({
                 </div>
                 {item.footer ? <div className="card-grid__footer" >{item.footer}</div> : null}
                 {actions.length > 0 ? (
-                  <div className="card-grid__actions">
+                  <div className={'card-grid__actions' + (cardButtonPlacement === 'start' ? ' card-grid__actions--start' : '')}>
                     {actions.map(action => (
                       <button
                         key={action.key}
                         type="button"
-                        className="card-grid__action"
-                        
+                        className={'card-grid__button' + (action.key === 'customButton2' ? ' card-grid__button--2' : '')}
                         onClick={event => {
                           event.stopPropagation();
                           onAction?.(action.key, id);
@@ -120,13 +174,13 @@ export default function CardGrid({
                       </button>
                     ))}
                     {onSelect ? (
-                      <button type="button" className="card-grid__action card-grid__action--main" onClick={event => { event.stopPropagation(); onSelect(id); }}>
+                      <button type="button" className="card-grid__card-button" onClick={event => { event.stopPropagation(); onSelect(id); }}>
                         {actionLabel}
                       </button>
                     ) : null}
                   </div>
                 ) : onSelect ? (
-                  <button type="button" className="card-grid__action card-grid__action--main" onClick={event => { event.stopPropagation(); onSelect(id); }}>
+                  <button type="button" className="card-grid__card-button" onClick={event => { event.stopPropagation(); onSelect(id); }}>
                     {actionLabel}
                   </button>
                 ) : null}
@@ -164,6 +218,7 @@ export default function CardGrid({
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: var(--space-4);
+  min-width: 0;
 }
 
 .card-grid__card {
@@ -175,6 +230,37 @@ export default function CardGrid({
   background: var(--color-surface);
   box-shadow: var(--shadow-sm);
   cursor: pointer;
+}
+
+.card-grid__card.is-selected {
+  border-color: var(--color-brand);
+}
+
+.card-grid__card--image-left,
+.card-grid__card--image-right {
+  flex-wrap: wrap;
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.card-grid__card--image-left .card-grid__body,
+.card-grid__card--image-right .card-grid__body {
+  flex: 1 1 55%;
+}
+
+.card-grid__card--image-right .card-grid__image {
+  order: 2;
+}
+
+.card-grid__card--image-bottom .card-grid__image {
+  order: 2;
+}
+
+.card-grid__card--image-left .card-grid__image,
+.card-grid__card--image-right .card-grid__image {
+  flex: 0 0 40%;
+  width: 40%;
+  height: auto;
 }
 
 .card-grid__image {
@@ -197,6 +283,11 @@ export default function CardGrid({
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.card-grid__title-row--badge-left {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
 }
 
 .card-grid__title {
@@ -255,7 +346,18 @@ export default function CardGrid({
   padding: 0 var(--space-4) var(--space-3);
 }
 
-.card-grid__action {
+.card-grid__actions--start {
+  flex-direction: row-reverse;
+}
+
+.card-grid__header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.card-grid__button,
+.card-grid__card-button {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
@@ -265,10 +367,15 @@ export default function CardGrid({
   cursor: pointer;
 }
 
-.card-grid__action--main {
+.card-grid__card-button {
   margin-left: auto;
   border-color: var(--color-brand);
   color: var(--color-brand);
+}
+
+.card-grid__actions--start .card-grid__card-button {
+  margin-left: 0;
+  margin-right: auto;
 }
 
 .card-grid__empty {

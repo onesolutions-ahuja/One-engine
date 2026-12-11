@@ -1,11 +1,12 @@
-import {cssImport, defineComponent} from '../define.js';
+import {cssImport, defineComponent, siblingImport} from '../define.js';
 
-/** Une `smart_button` -> a real <button> with the page's own words. */
+/** Une `smart_button` -> a real <button> with the page's own words and icon. */
 export const button = defineComponent({
   type: 'button',
   name: 'Button',
   props: {
     label: 'text',
+    icon: 'text',
     variant: 'text',
     size: 'text',
     type: 'text',
@@ -14,32 +15,44 @@ export const button = defineComponent({
   },
   alias: {caption: 'label', text: 'label', textSource: 'label'},
   empty: true,
-  tsx: cssImport('Button') + `
+  tsx: cssImport('Button') + siblingImport('Icon') + `
+import type {ReactNode} from 'react';
 
 export type ButtonProps = {
   /** The words on the button. */
   label?: string;
+  /** The icon saved for this button (its id, e.g. \`lock\`). */
+  icon?: string;
   variant?: 'primary' | 'secondary' | 'quiet';
   size?: 'sm' | 'md';
   type?: 'button' | 'submit' | 'reset';
   disabled?: boolean;
   onClick?: () => void;
   className?: string;
+  children?: ReactNode;
 };
 
 export default function Button({
   label = '',
+  icon,
   variant = 'primary',
   size = 'md',
   type = 'button',
   disabled = false,
   onClick,
   className,
+  children,
 }: ButtonProps) {
   const classes = ['button', 'button--' + variant, 'button--' + size, className].filter(Boolean).join(' ');
   return (
-    <button className={classes} type={type} disabled={disabled} onClick={onClick} >
-      {label}
+    <button className={classes} type={type} disabled={disabled} onClick={onClick} aria-label={label || icon || 'Button'}>
+      {icon ? (
+        <span className="button__glyph" aria-hidden="true">
+          <Icon name={icon} />
+        </span>
+      ) : null}
+      {label ? <span className="button__label">{label}</span> : null}
+      {children}
     </button>
   );
 }
@@ -59,6 +72,19 @@ export default function Button({
   line-height: var(--line-height-tight);
   cursor: pointer;
   transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.button__glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.button__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .button--sm {

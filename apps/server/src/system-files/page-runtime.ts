@@ -206,12 +206,14 @@ export class PageRuntime {
         .map((item:{appId?:string|null})=>item?.appId).filter((id):id is string=>typeof id==='string'&&Boolean(id)));
       // ...and every app whose package already holds this page (e.g. a popup it opens).
       for(const appApi of await appsWithPackagedPage(this.db,tenantId,pageApi).catch(()=>[]))apps.add(appApi);
+      if(!skipAppRebuild){
       for(const appApi of apps)await rebuildAppPackage(this.db,{tenantId,appApi,resolver:this.appPackageResolver(tenantId,appApi)});
       // The app's own standalone build (plain React, no Une runtime) is rebuilt too: an app
       // publish publishes the print templates it uses first, then bundles them with the app.
       for(const appApi of apps)await rebuildStandalone(this.db,{tenantId,appApi,
        loadPage:(page,variant)=>this.metadata(tenantId,page,variant)});
       rebuilt.push(...apps);
+            }
     });
     this.invalidatePublishedCache(tenantId,pageApi);
     // The code folder on the server gets the new files (after the save is committed).

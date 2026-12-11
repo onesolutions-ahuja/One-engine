@@ -79,6 +79,16 @@ async function newestPageRows(db:SqlPersistence,tenantId:string,pageApi:string):
  return rows;
 }
 
+/** The pages of the app's live App Studio version (else its newest), as App Studio lists them. */
+async function appVersionPageApis(db:SqlPersistence,tenantId:string,appApi:string):Promise<string[]>{
+ const found=await db.query<{page_api:string}>(
+  `SELECT DISTINCT page_api FROM md_app_version_pages WHERE tenant_id=$1 AND app_api=$2
+   AND version=(SELECT version FROM md_app_versions WHERE tenant_id=$1 AND app_api=$2
+    ORDER BY published DESC,version DESC LIMIT 1)
+   ORDER BY page_api`,[tenantId,appApi]).catch(()=>({rows:[] as {page_api:string}[]}));
+ return found.rows.map(row=>String(row.page_api));
+}
+
 /** The app's own pages: the newest stored package when there is one, else the newest code. */
 async function appPageRows(db:SqlPersistence,tenantId:string,appApi:string):
  Promise<{rows:AppCodeRow[];designs:unknown[]}>{
@@ -91,6 +101,12 @@ async function appPageRows(db:SqlPersistence,tenantId:string,appApi:string):
     rows.push({page_api:String(screen.pageApi),layout_variant:String(screen.variant),
      version:Number(screen.version),path:String(path),content:String(content)});
   }
+  // The package leaves out a screen it could not build (SMARTTILL's package kept only kds and
+  // settings_2, so the app opened on a blank KDS with no till). Every page of the app's
+  // version is still in the app: a missing one is read from its newest code.
+  const packaged=new Set(rows.map(row=>row.page_api));
+  for(const pageApi of await appVersionPageApis(db,tenantId,appApi))
+   if(!packaged.has(pageApi))rows.push(...await newestPageRows(db,tenantId,pageApi));
   return {rows,designs};
  }
  const appId=await resolveAppId(db,tenantId,appApi);

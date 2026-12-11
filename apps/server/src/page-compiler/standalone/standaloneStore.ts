@@ -240,19 +240,29 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
   groups.set(key,files);
  }
  const pages=[];
+ // A page that cannot be read is left out and named in the build's issues, never dropped silently.
+ const leftOut:string[]=[];
  for(const [key,files] of groups){
-  const [pageApi]=key.split('|') as [string,string];
-  const read=readPageSource(files,pageApi);
-  pages.push({apiName:pageApi,variant:key.split('|')[1]!,page:read.page,
-   pageCode:buildPageCode(compilePage(read.page as never,objects as never)),issues:read.issues});
+  const [pageApi,variant]=key.split('|') as [string,string];
+  try{
+   const read=readPageSource(files,pageApi);
+   pages.push({apiName:pageApi,variant,page:read.page,
+    pageCode:buildPageCode(compilePage(read.page as never,objects as never)),issues:read.issues});
+  }catch(error){
+   leftOut.push(pageApi+' ('+variant+'): left out, it does not build: '+(error instanceof Error?error.message:String(error)));
+  }
  }
  if(!pages.length)return null;
  // A and B write the components and the page logic when both halves are in this build.
  const home=await resolveStandaloneHome(db,input.tenantId,input.appApi,pages);
+ // An app without its home page opens on some other page (a blank KDS, not the till):
+ // that build never goes live, the app keeps its last build and the publish shows why.
+ if(home&&!pages.some(page=>page.apiName===home))
+  throw new Error('Home page '+home+' is not in the build'+(leftOut.length?': '+leftOut.join('; '):''));
  const app=generateStandaloneApp({appApi:input.appApi,title:input.appApi,pages,objects,
   ...(home?{home}:{})});
  // One line per template that cannot print, exactly as the download reports it.
- const issues=[...app.issues];
+ const issues=[...leftOut,...app.issues];
  for(const template of exported.missingPrintTemplates)
   issues.push('PRINT '+template+': no published code in this company, so it cannot print');
  const {rows}=await db.query<{version:number}>(`SELECT COALESCE(max(version),0) AS version

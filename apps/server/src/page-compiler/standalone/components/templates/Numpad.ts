@@ -18,6 +18,16 @@ export const numpad = defineComponent({
     itemCount: 'number',
     activeItem: 'text',
     showLabels: 'boolean',
+    iconSize: 'number',
+    decimalPlaces: 'number',
+    inputMode: 'text',
+    keyboardAlways: 'boolean',
+    mask: 'boolean',
+    maxDigits: 'number',
+    placeholder: 'text',
+    prefix: 'text',
+    suffix: 'text',
+    submitLabel: 'text',
     onKey: 'handler',
     onItem: 'handler',
     className: 'text',
@@ -46,6 +56,25 @@ export type NumpadProps = {
   itemCount?: number;
   activeItem?: string;
   showLabels?: boolean;
+  /** The saved size of a dock item's icon, in pixels. */
+  iconSize?: number;
+  /** How many decimals the value line shows. */
+  decimalPlaces?: number;
+  /** The saved keypad kind: number, decimal or date. */
+  inputMode?: string;
+  /** The device keyboard stays open under the saved keys. */
+  keyboardAlways?: boolean;
+  /** Show the digits as dots (a PIN). */
+  mask?: boolean;
+  /** The most digits the field takes. */
+  maxDigits?: number;
+  /** The words shown until the first digit. */
+  placeholder?: string;
+  /** The saved words on either side of the value. */
+  prefix?: string;
+  suffix?: string;
+  /** The saved word on the submit key. */
+  submitLabel?: string;
   onKey?: (key: string) => void;
   onItem?: (label: string, index: number) => void;
   className?: string;
@@ -59,18 +88,44 @@ export default function Numpad({
   itemCount,
   activeItem,
   showLabels = true,
+  iconSize = 24,
+  decimalPlaces,
+  inputMode,
+  keyboardAlways,
+  mask,
+  maxDigits,
+  placeholder,
+  prefix,
+  suffix,
+  submitLabel,
   onKey,
   onItem,
   className,
 }: NumpadProps) {
+  // A date or a whole number needs no decimal point on the keys.
+  const shownKeys = inputMode === 'number' || inputMode === 'date'
+    ? keys.filter(key => key !== '.') : keys;
+  const typed = maxDigits && maxDigits > 0 ? value.slice(0, maxDigits) : value;
+  const amount = decimalPlaces !== undefined && !mask && typed !== ''
+    ? (() => {
+      const number = Number(typed);
+      return Number.isFinite(number) ? number.toFixed(Math.max(0, decimalPlaces)) : typed;
+    })()
+    : typed;
+  const written = mask ? '•'.repeat(typed.length) : amount || placeholder || '0';
   return (
-    <div className={['numpad', className].filter(Boolean).join(' ')} >
+    <div className={['numpad', keyboardAlways ? 'numpad--keyboard' : '', className].filter(Boolean).join(' ')} >
       {label ? <span className="numpad__label" >{label}</span> : null}
       <output className="numpad__value" aria-live="polite" >
-        {value || '0'}
+        {prefix ? <span className="numpad__prefix">{prefix}</span> : null}
+        <span className={typed || placeholder ? undefined : 'numpad__placeholder'}>{written}</span>
+        {suffix ? <span className="numpad__suffix">{suffix}</span> : null}
       </output>
+      {submitLabel ? (
+        <button type="button" className="numpad__submit" onClick={() => onKey?.('submit')}>{submitLabel}</button>
+      ) : null}
       <div className="numpad__keys">
-        {keys.map(key => (
+        {shownKeys.map(key => (
           <button
             key={key}
             type="button"
@@ -92,6 +147,7 @@ export default function Numpad({
                 key={index}
                 type="button"
                 className={'numpad__dock-item' + (active ? ' is-active' : '')}
+                style={{fontSize: (iconSize ?? 24) + 'px'}}
                 
                 onClick={onItem ? () => onItem(item.label ?? String(index), index) : undefined}
               >
@@ -121,6 +177,27 @@ export default function Numpad({
 .numpad__label {
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
+}
+
+.numpad__prefix,
+.numpad__suffix {
+  color: var(--color-text-muted);
+}
+
+.numpad__placeholder {
+  color: var(--color-text-subtle);
+}
+
+.numpad__submit {
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-brand);
+  color: var(--color-on-brand);
+  font-family: inherit;
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
 }
 
 .numpad__value {

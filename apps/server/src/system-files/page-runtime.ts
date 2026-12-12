@@ -394,6 +394,30 @@ export class PageRuntime {
     return this.metadata(tenantId,p.apiName);
   }
 
+  /** Replace only a page's App Default activation rules (which apps it belongs to).
+   * Components, layouts and every other activation rule stay as they are. */
+  async setAppActivation(tenantId:string,pageApi:string,apps:string[],formFactors:string[]){
+    if(!apps.every(app=>typeof app==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,127}$/.test(app))
+      ||!formFactors.length||formFactors.some(v=>!['Desktop','Phone','Tablet','Custom'].includes(v)))
+      throw new Error('Invalid Page activation');
+    await this.db.transaction(async client=>{
+      const found=await client.query<{id:string}>(
+        'SELECT id FROM md_page_definitions WHERE tenant_id=$1 AND api_name=$2 AND enabled=true FOR UPDATE',[tenantId,pageApi]);
+      const pageId=found.rows[0]?.id;if(!pageId)throw new Error('Page not found');
+      await client.query(`DELETE FROM md_lightning_page_activation WHERE tenant_id=$1 AND page_id=$2 AND scope='App Default'`,[tenantId,pageId]);
+      const next=await client.query<{n:number}>(
+        'SELECT COALESCE(MAX(sort_order)+1,0)::int AS n FROM md_lightning_page_activation WHERE tenant_id=$1 AND page_id=$2',[tenantId,pageId]);
+      let order=next.rows[0]?.n??0;
+      for(const app of [...new Set(apps)])await client.query(`INSERT INTO md_lightning_page_activation
+        (tenant_id,page_id,assignment_id,scope,app_api,profile_id,record_type_id,desktop,phone,tablet,custom,sort_order)
+        VALUES($1,$2,$3,'App Default',$4,NULL,NULL,$5,$6,$7,$8,$9)`,
+        [tenantId,pageId,'app-'+app,app,formFactors.includes('Desktop'),formFactors.includes('Phone'),
+          formFactors.includes('Tablet'),formFactors.includes('Custom'),order++]);
+    });
+    this.invalidatePublishedCache(tenantId,pageApi);
+    return this.metadata(tenantId,pageApi);
+  }
+
   /** Specific assignments take precedence over the org default; Draft pages cannot render. */
   async resolveRecordPage(tenantId:string,objectApi:string,appId:string,profileId:string,
     recordTypeId:string,device:string,mode:'View'|'Edit'='View',viewportWidth?:number,strictCustom=false):Promise<Awaited<ReturnType<PageRuntime['metadata']>>|null>{

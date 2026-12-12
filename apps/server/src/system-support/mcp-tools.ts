@@ -56,6 +56,8 @@ const schemas={
  get_app:z.object({app:identifier}).strict(),
  run_flow:z.object({flow:identifier,inputs:values.default({})}).strict(),
  create_page:z.object({page:identifier,definition:values}).strict(),
+ set_page_apps:z.object({page:identifier,apps:z.array(identifier).max(20),
+  formFactors:z.array(z.enum(['Desktop','Phone','Tablet','Custom'])).min(1).max(4).default(['Desktop'])}).strict(),
  get_page_layout:z.object({page:identifier,variant:layout.default('Desktop'),view:z.enum(['draft','published']).default('draft')}).strict(),
  get_flow_definition:z.object({flow:identifier}).strict(),
  create_flow_draft:z.object({flow:identifier,definition:values}).strict(),
@@ -89,6 +91,7 @@ const descriptions:Record<keyof typeof schemas,string>={
  get_app:'Read-only: list one app\'s App Studio versions (version, published, homePage, and pageList with each page apiName and whether it is a menu page), marking the live one. Fails if the app is not available to this tenant. Use list_apps, then get_app, then the page tools with a page apiName; edits are drafts until publish_page_draft.',
  run_flow:'Execute a published MetaDrive flow with the signed-in user permissions.',
  create_page:'Create a new tenant Page Builder page as a draft through the shared SQL Page Runtime. Never overwrite an existing page.',
+ set_page_apps:'Set which apps an existing page belongs to (its App Default activation), the same as Page Properties > Activation. apps = app API names from list_apps; an empty list removes the page from every app. Other activation rules (Org Default, profile or record type) are kept. Does not publish layouts.',
  get_page_layout:'Read a tenant Page Builder draft or published layout through the shared SQL runtime and Page permissions.',
  get_flow_definition:'Read a tenant Flow graph through the existing versioned SQL Flow Editor and central RBAC.',
  create_flow_draft:'Create a missing Flow as a draft through the existing SQL Flow Editor; reject existing names and never activate implicitly.',
@@ -112,7 +115,7 @@ export function mcpToolScopes(name:string):readonly string[]{
  if(['list_objects','describe_object'].includes(name))return ['metadata:read','objects:read','fields:read'];
  if(name==='get_page_layout'||name==='get_page_components'||name==='list_apps'||name==='get_app')return ['metadata:read','pages:read'];
  if(name==='get_flow_definition')return ['metadata:read','flows:read'];
- if(name==='create_page'||name==='save_page_draft'||name==='publish_page_draft'||name==='update_page_components')return ['metadata:write','pages:manage'];
+ if(name==='create_page'||name==='set_page_apps'||name==='save_page_draft'||name==='publish_page_draft'||name==='update_page_components')return ['metadata:write','pages:manage'];
  if(name==='create_flow_draft')return ['metadata:write','flows:manage'];
  if(name==='create_object'||name==='create_field'||name==='update_field')return ['metadata:write'];
  if(name==='run_flow')return ['flows:execute'];
@@ -212,6 +215,12 @@ export async function callMcpTool(s:McpServices,a:McpActor,name:string,input:unk
   if(p.definition.apiName!==p.page||p.definition.status!=='Draft')
    throw Error('New Pages must be named draft definitions');
   return s.pages.save(t,p.page,p.definition,true);
+ }
+ if(name==='set_page_apps'){
+  const p=schemas.set_page_apps.parse(input);
+  await s.rbac.require(t,u,'PageDefinition','manage');
+  // Only the App Default rules change; components, layouts and other rules are untouched.
+  return s.pages.setAppActivation(t,p.page,p.apps,p.formFactors);
  }
  if(name==='get_page_layout'){
   const p=schemas.get_page_layout.parse(input);

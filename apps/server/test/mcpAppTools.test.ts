@@ -52,3 +52,20 @@ test('get_app refuses an app the tenant does not have', async()=>{
   /App Missing is not available to this tenant/);
  assert.deepEqual(required,[['t','u','PageDefinition','read']],'no App check for an unknown app');
 });
+
+test('set_page_apps changes only the App Default activation and needs Page manage', async()=>{
+ const tool=mcpTools.find(item=>item.name==='set_page_apps');
+ assert.ok(tool,'set_page_apps is listed');
+ assert.equal(tool.annotations.readOnlyHint,false);
+ assert.deepEqual(mcpToolScopes('set_page_apps'),['metadata:write','pages:manage']);
+ const required:string[][]=[],calls:unknown[][]=[];
+ const services={
+  rbac:{require:async(...args:string[])=>{required.push(args);},allowed:async()=>true},
+  pages:{setAppActivation:async(...args:unknown[])=>{calls.push(args);return {apiName:'smart_staff'};}}
+ } as unknown as McpServices;
+ const actor={tenant_id:'t',user_id:'u'};
+ await callMcpTool(services,actor,'set_page_apps',{page:'smart_staff',apps:['SMARTTILL']});
+ assert.deepEqual(required,[['t','u','PageDefinition','manage']]);
+ assert.deepEqual(calls,[['t','smart_staff',['SMARTTILL'],['Desktop']]]);
+ await assert.rejects(callMcpTool(services,actor,'set_page_apps',{page:'smart_staff',apps:['SMARTTILL'],formFactors:[]}));
+});

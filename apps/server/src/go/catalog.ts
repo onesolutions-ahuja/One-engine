@@ -854,7 +854,7 @@ export const GO_CATALOG: Readonly<Record<string, Readonly<Record<string, Catalog
   "imageBackgroundColor": ["open", "color", "transparent"],
   "imageBorderColor": ["open", "color", "none"],
   "imageFill": ["catalog", "choice", "fill"],
-  "imageHeight": ["catalog", "number"],
+  "imageHeight": ["catalog", "number", 220],
   "imagePlacement": ["open", "choice", "top"],
   "imageRadius": ["open", "number", 12],
   "imageShadow": ["open", "shadow", "none"],
@@ -1701,7 +1701,7 @@ export const GO_CATALOG: Readonly<Record<string, Readonly<Record<string, Catalog
   "pageIcon": ["catalog", "choice", "none"],
   "radius": ["catalog", "number"],
   "shadow": ["open", "shadow", "none"],
-  "shapeId": ["catalog", "choice"],
+  "shapeId": ["catalog", "choice", "shape:oval"],
   "textSource": ["open", "data"],
   "visualStyle": ["catalog", "choice", "iOS"],
   "width": ["open", "position"]

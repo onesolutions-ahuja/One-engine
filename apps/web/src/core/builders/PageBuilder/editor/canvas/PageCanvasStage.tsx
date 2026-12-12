@@ -413,7 +413,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                 if (ribbonTab !== 'Component Design 2') setRibbonTab('Component Design 2');
               }}
               design={parts.design} source={parts.source}
-              info={parts.info} iconPicker={parts.iconPicker} />;
+              info={parts.info} iconPicker={parts.iconPicker} pageSize={parts.pageSize} />;
           })()}
         </aside>}
     {appVersionsOpen && props.appModeId && <div className="modal-backdrop" role="presentation"

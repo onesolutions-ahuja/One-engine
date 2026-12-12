@@ -16,7 +16,7 @@
     "defaultWidth": 560,
     "defaultHeight": 380,
     "minWidth": 96,
-    "minHeight": 40
+    "minHeight": 4
   },
   "propertyDefinitions": [],
   "eventDefinitions": [

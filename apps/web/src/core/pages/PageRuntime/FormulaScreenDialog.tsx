@@ -51,27 +51,10 @@ export function formulaScreenWidth(canvas?:{canvasWidth?:number;canvasHeight?:nu
  return `min(94vw, ${Math.round(width)}px, calc((94vh - 4px) * ${(width/height).toFixed(4)}))`;
 }
 
-/** macOS-style sheet: a short fade with a slight scale (an alert opening), not a
- * genie: the old pinch into the bottom edge looked odd and took 200-300 ms.
- * Transform and opacity only, so the GPU composites it with no per-frame repaint. */
-const OPEN:Keyframe[]=[{transform:'scale(.96)',opacity:0},{transform:'scale(1)',opacity:1}];
-const CLOSE:Keyframe[]=[{transform:'scale(1)',opacity:1},{transform:'scale(.97)',opacity:0}];
-const reducedMotion=()=>typeof window!=='undefined'&&typeof window.matchMedia==='function'
- &&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-export function genie(el:HTMLElement|null|undefined,closing:boolean,done?:()=>void){
- if(!el||typeof el.animate!=='function'||reducedMotion()){el?.classList.add('formula-screen-ready');done?.();return;}
- el.style.transformOrigin='50% 50%';
- if(closing)el.classList.remove('formula-screen-ready');
- const animation=el.animate(closing?CLOSE:OPEN,
-  {duration:closing?120:160,easing:closing?'cubic-bezier(.4,0,1,1)':'cubic-bezier(.2,.8,.2,1)',fill:closing?'forwards':'none'});
- let finished=false;
- const finish=()=>{if(finished)return;finished=true;
-  // The backdrop blur turns on only once the popup is open: blurring during the
-  // animation made every frame redraw the whole page behind it.
-  if(!closing)el.classList.add('formula-screen-ready');
-  done?.();};
- animation.onfinish=finish;animation.oncancel=finish;
- window.setTimeout(finish,closing?200:240);
+/** Popups open and close instantly: no animation. The name stays so callers do not change. */
+export function genie(el:HTMLElement|null|undefined,_closing:boolean,done?:()=>void){
+ el?.classList.add('formula-screen-ready');
+ done?.();
 }
 
 

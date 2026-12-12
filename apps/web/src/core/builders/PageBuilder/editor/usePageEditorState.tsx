@@ -21,6 +21,7 @@ import { findRegisteredComponent } from '../../../components/Registry/componentR
 import { canvasOrientation } from '../../../pages/PageRuntime/pageCanvas';
 import { pageBuilderPaletteCategories } from '../pageBuilderPalette';
 import { fixDuplicateTabIds, multiPageTabsHolding, renumberedTabsMessage } from '../multiPageBuilder';
+import { arrangeLayerPopups } from '../layerPopups';
 import { loadRecentPageBlocks } from '../pageBuilderUx';
 import {
 type PageActivationAssignmentMetadata, type LightningPageTemplate, type LightningPageMetadata,
@@ -493,6 +494,9 @@ export function usePageEditorState(
     // Every edit (paste, move, drag into a MultiPage...) keeps tab ids unique within each MultiPage.
     const tabIds=fixDuplicateTabIds(nextPage.components);
     if(tabIds.renumbered.length){nextPage={...nextPage,components:tabIds.components};onNotify(renumberedTabsMessage(tabIds.renumbered));}
+    // Layer popups stay in the middle of their tab and on top of it.
+    const arranged=arrangeLayerPopups(nextPage.components);
+    if(arranged!==nextPage.components)nextPage={...nextPage,components:arranged};
     if (JSON.stringify(page) === JSON.stringify(nextPage)) return;
     setUndoStack((current) => [...current.slice(-49), page]);
     setRedoStack([]);

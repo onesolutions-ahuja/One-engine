@@ -42,7 +42,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
   canvasGestures: ReturnType<typeof useCanvasGestures>;
   canvasRenderer: ReturnType<typeof createPageCanvasRenderer>;
   componentProperties: ReturnType<typeof usePageComponentProperties>;
-  componentActions: { addMultiPageTab: (multiPageId: string) => void; renameTab: (tabId: string, name: string) => boolean; deleteTab: (tabId: string) => void };
+  componentActions: { addMultiPageTab: (multiPageId: string) => void; addLayerPopup: (tabId: string) => void; renameTab: (tabId: string, name: string) => boolean; deleteTab: (tabId: string) => void };
   /** Switch to another page of the app (asks before discarding unsaved edits). */
   onSwitchPage?: (apiName: string) => void;
   /** Add an App page or a Popup to the app (bottom bar +). */
@@ -103,7 +103,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
     }
     editorState.setCodeEditorTarget({ componentId: '__general' });
   };
-  const { addMultiPageTab, renameTab, deleteTab } = componentActions;
+  const { addMultiPageTab, addLayerPopup, renameTab, deleteTab } = componentActions;
   const { selectedGroupBounds, selectedGroupMembers } = componentProperties;
   // Preview runs the compiled page: compiled once per opened draft, not per component.
   const designBars = !previewMode;
@@ -207,6 +207,7 @@ export default function PageCanvasStage({ ribbon, editorState, placement, props,
                 showComponentPanel();
               }}
               onAddTab={multiPageId => addMultiPageTab(multiPageId)}
+              onAddPopup={tabId => { addLayerPopup(tabId); showComponentPanel(); }}
               onRenameTab={(tabId, name) => renameTab(tabId, name)}
               onDeleteTab={tabId => deleteTab(tabId)}
               onOpenCode={previewMode ? undefined : id => { setSelectedId(id); setSelectionIds([id]); editorState.setCodeEditorTarget({ componentId: id }); }} />}

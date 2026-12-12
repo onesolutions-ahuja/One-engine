@@ -216,13 +216,15 @@ function DesignView({ model }: { model: DesignModel }) {
   const otherExtras = extras.filter(item => item !== icon && item !== shows && !/^cartColumn\d/.test(item.id));
   const actions = design2CanvasActionList('Body', model.arrange);
   const position = model.position;
-  const box = (field: 'x' | 'y' | 'width' | 'height', letter: string) =>
-    <label className={'pp-box' + (position.set ? '' : ' is-off')} key={field}>
-      <span>{letter}</span>
-      <BuilderNumberInput className="pp-box-input" aria-label={letter} disabled={!position.set}
+  // X / Y: where the component sits on the page (same place for every part).
+  // A component with no Width/Height part setting uses its page box size instead.
+  const box = (field: 'x' | 'y' | 'width' | 'height', letter: string, icon?: ReactNode) =>
+    <div className={'pp-cell' + (position.set ? '' : ' is-off')} key={field} data-property={field}>
+      <span className="pp-label" title={letter}><span className="pp-glyph">{icon ?? letter}</span><span>{letter}</span></span>
+      <BuilderNumberInput className="pp-number" aria-label={letter} disabled={!position.set}
         value={typeof position[field] === 'number' ? position[field] as number : ''}
         onValueChange={value => position.set?.(field, value)} />
-    </label>;
+    </div>;
   const actionRow = (title: string, glyph: ReactNode, indices: number[]) =>
     <div className="pp-row"><span className="pp-label"><span className="pp-glyph">{glyph}</span><span>{title}</span></span>
       <span className="pp-buttons">{indices.map(index => {
@@ -232,9 +234,7 @@ function DesignView({ model }: { model: DesignModel }) {
       })}</span></div>;
   return <>
     <Section title="Layout" open={folds.open('Layout')} onToggle={() => folds.toggle('Layout')}>
-      <div className="pp-boxes">{box('x', 'X')}{box('y', 'Y')}{box('width', 'W')}{box('height', 'H')}</div>
-      {actionRow('Align', <AlignLeft size={ICON} />, [0, 1, 2, 3, 4, 5])}
-      {actionRow('Arrange', <Copy size={ICON} />, [6, 7, 8, 9, 10, 11])}
+      {/* W/H live in Size & spacing (Body), X/Y too; Align and Arrange were removed (Dec 2026). */}
       {actionRow('Size', <MoveHorizontal size={ICON} />, [12, 13, 14])}
     </Section>
     <Section title="Part" open={folds.open('Part')} onToggle={() => folds.toggle('Part')}>
@@ -284,8 +284,11 @@ function DesignView({ model }: { model: DesignModel }) {
     </Section>
     <Section title="Size & spacing" open={folds.open('Size')} onToggle={() => folds.toggle('Size')}>
       <div className="pp-grid">
-        <Cell state={s('width')} text="Width" icon={<MoveHorizontal size={ICON} />} />
-        <Cell state={s('height')} text="Height" icon={<MoveVertical size={ICON} />} />
+        {s('width') || active.base !== 'Body' ? <Cell state={s('width')} text="Width" icon={<MoveHorizontal size={ICON} />} />
+          : box('width', 'Width', <MoveHorizontal size={ICON} />)}
+        {s('height') || active.base !== 'Body' ? <Cell state={s('height')} text="Height" icon={<MoveVertical size={ICON} />} />
+          : box('height', 'Height', <MoveVertical size={ICON} />)}
+        {box('x', 'X')}{box('y', 'Y')}
         <Cell state={model.padding} text="Padding" icon={<Scan size={ICON} />} />
         <Cell state={model.gap} text="Gap" icon={<Columns2 size={ICON} />} />
       </div>
@@ -398,11 +401,36 @@ function VisibilityView({ info }: { info: PanelComponentInfo }) {
 }
 
 /** The whole right panel: header, tabs and the view of the chosen tab. */
-export default function PropertyPanel({ name, type, tab, onTab, design, source, info, iconPicker }: {
+export type PanelPageSize = {
+  width: number; height: number; widthEditable: boolean;
+  setWidth: (value: number) => void; setHeight: (value: number) => void;
+};
+
+/** Page selected (no component): the page's own Width / Height. */
+function PageSizeView({ size }: { size: PanelPageSize }) {
+  const folds = useFolds();
+  return <Section title="Size & spacing" open={folds.open('Size')} onToggle={() => folds.toggle('Size')}>
+    <div className="pp-grid">
+      <div className={'pp-cell' + (size.widthEditable ? '' : ' is-off')} data-property="canvasWidth">
+        <span className="pp-label" title={size.widthEditable ? 'Page width' : 'Page width is set by the device (choose Custom to change it)'}>
+          <span className="pp-glyph"><MoveHorizontal size={ICON} /></span><span>Width</span></span>
+        <BuilderNumberInput className="pp-number" aria-label="Page width" min={320} max={10000} step={1} integer
+          disabled={!size.widthEditable} value={size.width} onValueChange={size.setWidth} />
+      </div>
+      <div className="pp-cell" data-property="canvasHeight">
+        <span className="pp-label" title="Page height"><span className="pp-glyph"><MoveVertical size={ICON} /></span><span>Height</span></span>
+        <BuilderNumberInput className="pp-number" aria-label="Page height" min={320} max={10000} step={1} integer
+          value={size.height} onValueChange={size.setHeight} />
+      </div>
+    </div>
+  </Section>;
+}
+
+export default function PropertyPanel({ name, type, tab, onTab, design, source, info, iconPicker, pageSize }: {
   name: string; type: string; tab: PanelTab; onTab: (tab: PanelTab) => void;
   design: (render: (model: PropertyPanelModel) => ReactNode) => ReactNode;
   source: (render: (model: PropertyPanelModel) => ReactNode) => ReactNode;
-  info: PanelComponentInfo | null; iconPicker?: ReactNode;
+  info: PanelComponentInfo | null; iconPicker?: ReactNode; pageSize?: PanelPageSize;
 }) {
   const selected = Boolean(info);
   return <div className="pp-panel">
@@ -417,6 +445,7 @@ export default function PropertyPanel({ name, type, tab, onTab, design, source, 
           onClick={() => onTab(item)}>{item}</button>)}
     </nav>
     <div className="pp-body">
+      {!selected && pageSize && <PageSizeView size={pageSize} />}
       {!selected && <p className="pp-hint">Click a component on the canvas or in Page structure to see its properties.</p>}
       {selected && tab === 'Design' && <>
         {iconPicker && <section className="pp-section"><div className="pp-section-body pp-icon-picker">{iconPicker}</div></section>}

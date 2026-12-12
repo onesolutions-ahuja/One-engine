@@ -345,7 +345,10 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
   ...(focused&&(focusedWidth>0||focusedHeight>0)?{margin:"auto"}:{})
  }} data-selected={selected?"true":undefined}>
   {imageVisible&&<div data-design-area={p.builderPreview?"Image":undefined} data-md-bind={p.builderPreview?"imageSource":undefined} data-md-bind-titles={p.builderPreview?"Card image":undefined} style={{...smartPartOffsetStyle(p,"image"),order:["right","bottom"].includes(imagePlacement)?2:0,
-    flex:horizontal?(imageWidth!==null?"0 0 "+imageWidth+"px":idCard?"0 0 34%":"1 1 50%"):
+    // Standalone Image with no text area: the image is the whole card, so a set image
+    // width/height leaves no empty band of card behind it.
+    flex:single&&!headerNode?"1 1 auto":
+      horizontal?(imageWidth!==null?"0 0 "+imageWidth+"px":idCard?"0 0 34%":"1 1 50%"):
       single?(hasImageHeight?"0 1 "+imageHeight+"px":"1 1 auto"):
       // In a grid card the image takes what the name, price and buttons leave, never
       // their room: a 220px image in a shorter card hid them (Catalogue products).
@@ -915,7 +918,10 @@ function SmartToggle({p,fire}){
    style={{opacity:0,appearance:"none",WebkitAppearance:"none",position:"absolute",inset:0,width:"100%",height:"100%",margin:0,cursor:"pointer",zIndex:1}}/>
   <span className="smart-switch-track" style={{background:checked?(p.backgroundColor||"#34c759"):"#e5e5ea",
    border:p.borderColor?"1px solid "+p.borderColor:undefined,
-   ...smartShapeAppearance(p.shapeId,p.shapeId==='shape:rectangle'?0:number(p.radius,999)),
+   // Oval (a new Toggle's default) and circle mean the Apple capsule: straight sides,
+   // round ends. border-radius 50% would draw an egg-shaped ellipse instead.
+   ...(p.shapeId==='shape:oval'||p.shapeId==='shape:circle'?{borderRadius:999}
+    :smartShapeAppearance(p.shapeId,p.shapeId==='shape:rectangle'?0:number(p.radius,999))),
    boxShadow:p.shadow==="large"?"0 8px 20px #0003":p.shadow==="medium"?"0 3px 9px #0003":p.shadow==="small"?"0 1px 4px #0002":"none"}}>
    <span className="smart-switch-thumb"/></span></label>;
 }

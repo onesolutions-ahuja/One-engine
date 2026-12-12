@@ -584,6 +584,12 @@ export function createPageRibbon(
     design: (render: (model: PropertyPanelModel) => React.ReactNode) => renderSmartRibbon(undefined, render),
     source: (render: (model: PropertyPanelModel) => React.ReactNode) => dataRibbon('source', render),
     info: panelInfo,
+    // Nothing selected: the panel shows the page's own Size & spacing (same rules as Page settings).
+    pageSize: {
+      width: page.canvasWidth, height: page.canvasHeight, widthEditable: page.layoutVariant === 'Custom',
+      setWidth: (n: number) => applyPage({ ...page, canvasWidth: n }),
+      setHeight: (n: number) => applyPage({ ...page, canvasHeight: n }),
+    },
     iconPicker: selected?.type==='Custom:smart_icon'
       ? <SmartIconGallery value={String(selected.properties.iconId??'house')}
           disabled={ribbonSelectedMembers.some(item=>item.type!=='Custom:smart_icon'||isCanvasLocked(item))}

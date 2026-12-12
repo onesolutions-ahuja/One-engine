@@ -172,7 +172,7 @@
  background:repeating-linear-gradient(135deg,#f1f5f9 0 10px,#e9eff6 10px 20px);
 }
 .smart-editor-container-placeholder{
- display:flex;align-items:center;justify-content:center;min-height:48px;height:100%;
+ display:flex;align-items:center;justify-content:center;min-height:0;height:100%;overflow:hidden;
  color:#73839a;font-size:12px;text-align:center;
  background:repeating-linear-gradient(135deg,#fff 0 14px,#f8fafc 14px 28px);
  outline:1px dashed #cbd5e1;outline-offset:-2px;

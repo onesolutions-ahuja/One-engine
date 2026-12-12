@@ -34,3 +34,5 @@
 .page-structure-panel .ps-empty:hover{background:transparent}
 .page-structure-panel .is-deleted{color:#9ca3af;cursor:default}
 .page-structure-panel .ps-rename{flex:1;min-width:0;height:22px;padding:0 6px;border:1px solid var(--md-primary,#1d4ed8);border-radius:4px;font:inherit;font-weight:500}
+/* "Popups" section of a MultiPage tab (layer popups). */
+.page-structure-panel .ps-popups{color:#6d28d9;font-weight:600;font-size:12px}

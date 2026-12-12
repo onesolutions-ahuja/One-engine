@@ -7,6 +7,7 @@ import { childrenOf, multiPageName, multiPageTabId } from '../../../../pages/Tem
 import { componentInstanceNames } from '../../../../../../../server/src/system-support/page-component-names';
 import { libraryComponentLabel } from '../../../../components/Registry/componentLibraryDiscovery';
 import { MULTIPAGE_TYPE, multiPageTabs, openMultiPageTab } from '../../multiPageBuilder';
+import { isLayerPopup, layerPopupsOf } from '../../layerPopups';
 import { appPagesOf } from '../canvas/AppPageBar';
 import { generateMetadataApiName, suggestMetadataApiName } from '../../../../metadata/Definitions/metadataApiNames';
 import '../canvas/AppPageBar.css';
@@ -23,7 +24,7 @@ export default function PageStructurePanel({
   app, pages, page, components, libraryComponents, renderIcon, selectedId, selectionIds, openTabs, request,
   onPickPage, onAddPage, onRenamePage, onDeletePage, deletingPages, onRestorePage,
   onSelect, onRenameComponent, onDeleteSelected, deleteDisabled,
-  onOpenTab, onAddTab, onRenameTab, onDeleteTab, onOpenCode,
+  onOpenTab, onAddTab, onRenameTab, onDeleteTab, onOpenCode, onAddPopup,
 }: {
   app?: LightningAppMetadata;
   pages: readonly LightningPageMetadata[];
@@ -54,6 +55,8 @@ export default function PageStructurePanel({
   onAddTab: (multiPageId: string) => void;
   onRenameTab: (tabId: string, name: string) => boolean;
   onDeleteTab: (tabId: string) => void;
+  /** "+ Add popup" under a MultiPage tab: a popup box of that tab (layerPopups.ts). */
+  onAddPopup?: (tabId: string) => void;
 }) {
   const [query, setQuery] = React.useState('');
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>({});
@@ -181,14 +184,38 @@ export default function PageStructurePanel({
     }
     const visible = (item: PageComponentMetadata) => !keep || keep.has(item.id);
     const rows: React.ReactNode[] = [];
-    const walk = (parentId: string | null, depth: number) => {
+    // A tab lists its screen components first; its popups go in their own "Popups" section.
+    const walk = (parentId: string | null, depth: number, skipPopups = false) => {
       for (const item of childrenOf(list, parentId)) {
-        if (!visible(item)) continue;
+        if (!visible(item) || (skipPopups && isLayerPopup(item))) continue;
+        itemRows(item, depth);
+      }
+    };
+    const popupSection = (tab: PageComponentMetadata, depth: number) => {
+      const popups = layerPopupsOf(list, tab.id).filter(visible);
+      const canAdd = current && !q && Boolean(onAddPopup);
+      if (!popups.length && !canAdd) return;
+      const key = pageApi + ':' + tab.id + ':popups';
+      const open = q ? true : collapsed[key] !== true;
+      rows.push(<div key={key} role="treeitem" aria-expanded={open} tabIndex={-1} className="ps-row ps-popups"
+        style={{ paddingLeft: 8 + depth * 16 }} title="Popups of this tab: each has its own W and H"
+        onClick={() => toggle(key, open)}>
+        <span className="ps-chevron">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
+        <span className="ps-icon"><AppWindow size={14} /></span>
+        <span className="ps-name">Popups ({popups.length})</span></div>);
+      if (!open) return;
+      for (const popup of popups) itemRows(popup, depth + 1);
+      if (canAdd) rows.push(<button key={key + ':add'} type="button" className="ps-row ps-add"
+        style={{ paddingLeft: 8 + (depth + 1) * 16 }} onClick={() => onAddPopup?.(tab.id)}>
+        <span className="ps-chevron" /><Plus size={14} aria-hidden="true" />Add popup</button>);
+    };
+    const itemRows = (item: PageComponentMetadata, depth: number) => {
         const isMulti = item.type === MULTIPAGE_TYPE;
         const kids = childrenOf(list, item.id).filter(visible);
         const open = q ? true : !collapsed[pageApi + ':' + item.id];
-        rows.push(componentRow(pageApi, item, depth, kids.length > 0, open, current, isMulti ? 'MultiPage' : '', nameOf(item)));
-        if (!kids.length || !open) continue;
+        const size = isLayerPopup(item) && item.position ? item.position.width + '×' + item.position.height : '';
+        rows.push(componentRow(pageApi, item, depth, kids.length > 0, open, current, isMulti ? 'MultiPage' : size, nameOf(item)));
+        if (!kids.length || !open) return;
         if (isMulti) {
           const tabs = multiPageTabs(list, item.id);
           const shownTab = current ? openMultiPageTab(list, item.id, selectedId, openTabs[item.id])?.id : undefined;
@@ -197,13 +224,12 @@ export default function PageStructurePanel({
             const tabKids = childrenOf(list, tab.id).filter(visible);
             const tabOpen = q ? true : collapsed[pageApi + ':' + tab.id] === false || (collapsed[pageApi + ':' + tab.id] === undefined && tab.id === shownTab);
             rows.push(tabRow(pageApi, item, tab, tabs, depth + 1, tabKids.length > 0, tabOpen, current, tab.id === shownTab));
-            if (tabOpen) walk(tab.id, depth + 2);
+            if (tabOpen) { walk(tab.id, depth + 2, true); popupSection(tab, depth + 2); }
           }
           if (current && !q) rows.push(<button key={item.id + ':add'} type="button" className="ps-row ps-add"
             style={{ paddingLeft: 8 + (depth + 1) * 16 }} onClick={() => onAddTab(item.id)}>
             <span className="ps-chevron" /><Plus size={14} aria-hidden="true" />Add tab</button>);
         } else walk(item.id, depth + 1);
-      }
     };
     walk(null, 1);
     return rows;

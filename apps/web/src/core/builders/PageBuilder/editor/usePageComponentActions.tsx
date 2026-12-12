@@ -15,6 +15,7 @@ import { canvasAreaOf } from './canvas/canvasArea';
 import { MULTIPAGE_TYPE, isMultiPageTab, multiPageInsertParent, selectAllInArea, nextTabId, nextTabName, keepTabIds, renameMultiPageTab, stampAllTabIds, stampTabIds } from '../multiPageBuilder';
 import { findRegisteredComponent } from '../../../components/Registry/componentRegistryLookup';
 import { addRecentPageBlock } from '../pageBuilderUx';
+import { newLayerPopup, nextLayerPopupName } from '../layerPopups';
 import {
 type PageLayoutCustomLinkMetadata, type PageActivationAssignmentMetadata, type PageComponentMetadata,
 } from '../../../metadata/Definitions/metadata';
@@ -387,6 +388,26 @@ export function usePageComponentActions(
     void addComponent('Custom:smart_container', page.components.length, multiPage.region ?? 'main', undefined,
       multiPageId, {label: nextTabName(page.components, multiPageId), asNewTab: true});
   };
+  /** Tree "+ Add popup": a Popup1, Popup2... box in the middle of the tab, opened for design. */
+  const addLayerPopup = (tabId: string) => {
+    const tab = page.components.find(item => item.id === tabId && isMultiPageTab(page.components, item.id));
+    if (!tab) return;
+    if (isCanvasLocked(tab)) { onNotify('Unlock the tab before adding a popup'); return; }
+    if (!findRegisteredComponent(libraryComponents, 'smart_container', 'page')) {
+      onNotify('Smart Container is not available, so a popup cannot be added'); return;
+    }
+    const name = nextLayerPopupName(page.components, componentInstanceNames(page.components).values());
+    const defaults = isBuilderApi('smart_container', ribbonCatalog?.components ?? [])
+      ? builderDefaults('smart_container', ribbonCatalog?.properties ?? []) : {};
+    const popup = newLayerPopup(tab, name, `custom-smart-container-${crypto.randomUUID()}`, defaults);
+    applyPage({ ...page, components: [...page.components, popup] });
+    setSelectionIds([popup.id]); setSelectedId(popup.id); setSelectedRegion(null); setComponentMenuId('');
+    setPageSettingsOpen(false);
+    setActivePanel('properties');
+    setInspectorTab('Design');
+    setRibbonTab('Component Design 2');
+    onNotify(`${name} added. Set its W and H on the right; open it with @ThisPage.${name}.Visible = TRUE`);
+  };
   /** MultiPage bar red ×: delete one tab and everything on it (the bar asked first). One Undo brings it back. */
   const deleteTab = (tabId: string) => {
     const tab = page.components.find(item => item.id === tabId);
@@ -704,6 +725,6 @@ export function usePageComponentActions(
     recordPageActionVisibility, recordPageLinks, recordPageRelatedSettings, updateRecordPageRelatedList,
     deleteTargets, deleteBlockedByLock, removeSelected, addRecordAssignment, addHomeAssignment,
     removePageAssignment, copySelected, cutSelected, pasteComponent, duplicateSelected, alignSelected,
-    distributeSelected, moveSelected, undo, redo, addMultiPageTab, renameTab, deleteTab,
+    distributeSelected, moveSelected, undo, redo, addMultiPageTab, renameTab, deleteTab, addLayerPopup,
   };
 }

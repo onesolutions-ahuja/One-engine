@@ -12,6 +12,7 @@ import { pendingAppPageDeletes } from '../management/appDraftStore';
 import './canvasBrokenLink.css';
 import './canvasMoveDrop.css';
 import { MULTIPAGE_TYPE, isMultiPageTab, moveMultiPageTab, multiPageTabs, openMultiPageTab } from '../../multiPageBuilder';
+import { isLayerPopup, layerPopupInDesign } from '../../layerPopups';
 import { multiPageKey } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
 import { compactLayoutForRecord } from '../../../../records/RecordWorkspace/recordMetadataUtils';
 import { appRoutePath, type AppRoute } from '../../../../workspace/Navigation/appRouting';
@@ -133,7 +134,13 @@ export function createPageCanvasRenderer(
   const brokenLinks = mergeMarks(brokenLinkIds(page.components, pagesExcept(pages, pendingAppPageDeletes(props.appModeId))),
     formulaIssueIds(page, objects));
 
+  // Layer popups: the canvas shows a popup only while it (or something in it) is selected,
+  // and then hides the rest of its tab, so the popup is designed on its own like a popup page.
+  const designPopup = layerPopupInDesign(page.components, selectedId);
   const renderPageComponent = (component: LightningPageMetadata['components'][number], index: number, libraryPreview = false, interactivePreview = false) => {
+    if (!libraryPreview && isLayerPopup(component) && (previewMode || component.id !== designPopup?.id)) return null;
+    if (!libraryPreview && !previewMode && designPopup && component.id !== designPopup.id
+      && rawLayoutParentId(component) === rawLayoutParentId(designPopup)) return null;
     const showHiddenSelection = ribbonTab === 'Preview' && !previewMode && !libraryPreview && Boolean(selectedId) && (selectedId === component.id || isDescendantOf(page.components,selectedId,component.id));
     if (!component.visible && !showHiddenSelection) return null;
     const customDefinition = component.type.startsWith('Custom:')

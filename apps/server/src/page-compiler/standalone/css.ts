@@ -213,5 +213,11 @@ export function themeCss(tenantBrand: TenantBrand = {}): string {
     '  -webkit-font-smoothing: antialiased;',
     '}',
     '',
+    '/* Changing screen (SCREEN, a dock tap): the old screen fades into the new one (softGo). */',
+    '::view-transition-old(root),',
+    '::view-transition-new(root) {',
+    '  animation-duration: 180ms;',
+    '}',
+    '',
   ].join('\n');
 }

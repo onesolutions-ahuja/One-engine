@@ -1,9 +1,9 @@
 /**
  * `theme.css`: the one place a colour, a radius or a font size is written.
  *
- * Every component stylesheet uses `var(--…)`. The theme file defines those variables
- * once, from the tenant's brand settings, so the same page looks right for every tenant
- * and a change of brand colour is a change in one file. The widths are handled here too:
+ * Every component stylesheet uses `var(--…)` for what a page leaves unset. The theme file
+ * defines those variables once, with the same fixed defaults for every tenant: there is no
+ * app-wide brand colour, a colour saved on a component always wins. The widths are handled here too:
  * a tablet or a phone gets smaller display text, tighter page padding and a full-width
  * button, through media queries — the layout is never scaled with a transform.
  */
@@ -27,28 +27,6 @@ const DEFAULT_BRAND = {
   fontSize: 16,
 } as const;
 
-/** `<key>` compared without case, spaces or punctuation: PrimaryColour == primary colour. */
-const keyOf = (key: string): string => key.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-const COLOR = /^(#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)|[a-z]{3,24})$/i;
-const SIZE = /^-?\d+(?:\.\d+)?px?$/;
-const FONT = /^[A-Za-z0-9 ,'"\-_.]+$/;
-
-/** The first value the tenant gives for any of these names, when it is safe in CSS. */
-function valueOf(brand: TenantBrand, names: readonly string[], valid: (value: string) => boolean): string | undefined {
-  const wanted = new Set(names.map(keyOf));
-  for (const [key, value] of Object.entries(brand ?? {})) {
-    if (!wanted.has(keyOf(key))) continue;
-    const text = String(value ?? '').trim();
-    if (text && valid(text)) return text;
-  }
-  return undefined;
-}
-
-const isColor = (value: string): boolean => COLOR.test(value) && !/[;{}<>]/.test(value);
-const isSize = (value: string): boolean => SIZE.test(value) && !/[;{}<>]/.test(value);
-const isFont = (value: string): boolean => FONT.test(value) && !/[;{}<>]/.test(value);
-
 /** #rgb / #rrggbb -> its relative luminance (0 dark … 1 light). */
 function luminance(color: string): number | null {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[1];
@@ -67,42 +45,27 @@ function onBrand(brand: string): string {
   return level > 0.6 ? '#101828' : '#ffffff';
 }
 
-/** A branded size as a number of pixels: "14px", "14" and 14 all mean 14. */
-const pixels = (value: string | undefined, fallback: number): number => {
-  if (!value) return fallback;
-  const number = Number(value.replace(/px$/, '').trim());
-  return Number.isFinite(number) && number >= 0 ? number : fallback;
-};
-
 /**
  * The variables of the app, as name -> value. Exported so a caller can read one back
  * (or check a brand colour) without parsing the CSS.
  */
-export function themeVariables(tenantBrand: TenantBrand = {}): Record<string, string> {
-  const brand = valueOf(tenantBrand, ['brandColor', 'brandColour', 'primaryColor', 'primaryColour',
-    'themeColor', 'accentColor', 'accentColour', 'brand', 'color'], isColor) ?? DEFAULT_BRAND.brand;
-  const accent = valueOf(tenantBrand, ['accentColor', 'accentColour', 'secondaryColor', 'secondaryColour',
-    'highlightColor', 'accent'], isColor) ?? DEFAULT_BRAND.accent;
-  const surface = valueOf(tenantBrand, ['surfaceColor', 'surfaceColour', 'backgroundColor', 'background',
-    'cardColor', 'surface'], isColor) ?? DEFAULT_BRAND.surface;
-  const surfaceMuted = valueOf(tenantBrand, ['surfaceMuted', 'mutedSurface', 'panelColor', 'bodyColor',
-    'canvasColor'], isColor) ?? DEFAULT_BRAND.surfaceMuted;
-  const text = valueOf(tenantBrand, ['textColor', 'textColour', 'foregroundColor', 'foreground',
-    'fontColor', 'text'], isColor) ?? DEFAULT_BRAND.text;
-  const textMuted = valueOf(tenantBrand, ['textMuted', 'mutedColor', 'mutedTextColor',
-    'secondaryTextColor', 'subtleTextColor'], isColor) ?? DEFAULT_BRAND.textMuted;
-  const border = valueOf(tenantBrand, ['borderColor', 'borderColour', 'lineColor', 'border'], isColor)
-    ?? DEFAULT_BRAND.border;
-  const success = valueOf(tenantBrand, ['successColor', 'successColour', 'success'], isColor) ?? DEFAULT_BRAND.success;
-  const warning = valueOf(tenantBrand, ['warningColor', 'warningColour', 'warning'], isColor) ?? DEFAULT_BRAND.warning;
-  const danger = valueOf(tenantBrand, ['dangerColor', 'dangerColour', 'errorColor', 'error'], isColor)
-    ?? DEFAULT_BRAND.danger;
-  const radius = pixels(valueOf(tenantBrand, ['radius', 'cornerRadius', 'borderRadius', 'rounding'], isSize),
-    DEFAULT_BRAND.radius);
-  const fontSize = pixels(valueOf(tenantBrand, ['fontSize', 'baseFontSize', 'fontBaseSize', 'textSize'], isSize),
-    DEFAULT_BRAND.fontSize);
-  const fontFamily = valueOf(tenantBrand, ['fontFamily', 'fontName', 'font', 'typeface'], isFont)
-    ?? DEFAULT_BRAND.fontFamily;
+export function themeVariables(_tenantBrand: TenantBrand = {}): Record<string, string> {
+  // No app-wide brand colour: every component shows the colours saved on it in the Page
+  // Builder, and anything left unset uses the same fixed default for every tenant.
+  // The tenant's brand settings are not read, so they can never repaint a component.
+  const brand: string = DEFAULT_BRAND.brand;
+  const accent: string = DEFAULT_BRAND.accent;
+  const surface: string = DEFAULT_BRAND.surface;
+  const surfaceMuted: string = DEFAULT_BRAND.surfaceMuted;
+  const text: string = DEFAULT_BRAND.text;
+  const textMuted: string = DEFAULT_BRAND.textMuted;
+  const border: string = DEFAULT_BRAND.border;
+  const success: string = DEFAULT_BRAND.success;
+  const warning: string = DEFAULT_BRAND.warning;
+  const danger: string = DEFAULT_BRAND.danger;
+  const radius: number = DEFAULT_BRAND.radius;
+  const fontSize: number = DEFAULT_BRAND.fontSize;
+  const fontFamily: string = DEFAULT_BRAND.fontFamily;
   return {
     '--color-brand': brand,
     '--color-brand-strong': 'color-mix(in srgb, var(--color-brand) 82%, black)',

@@ -25,4 +25,48 @@ export function closeScreen(): void {
   open = '';
   window.dispatchEvent(new CustomEvent('app:popup-closed'));
 }
+
+/**
+ * A screen change (another page, or another tab of a MultiPage) without a white flash: the
+ * old screen stays on show while the new one draws, then fades into it (theme.css sets the
+ * fade). It waits until the new screen stops changing, at most a moment, so a slow load
+ * never holds the till. Browsers without screen transitions, and people who ask for less
+ * motion, just change screen.
+ */
+export function softGo(change: () => void): void {
+  const page = document as Document & { startViewTransition?: (update: () => Promise<void>) => unknown };
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (typeof page.startViewTransition !== 'function' || still) {
+    change();
+    return;
+  }
+  try {
+    page.startViewTransition(async () => {
+      change();
+      await drawn(450);
+    });
+  } catch {
+    change();
+  }
+}
+
+/** Resolves once the screen has not changed for a short while, or after \`limit\` ms. */
+function drawn(limit: number): Promise<void> {
+  return new Promise((resolve) => {
+    let quiet = 0;
+    const done = (): void => {
+      watch.disconnect();
+      window.clearTimeout(quiet);
+      window.clearTimeout(cap);
+      resolve();
+    };
+    const watch = new MutationObserver(() => {
+      window.clearTimeout(quiet);
+      quiet = window.setTimeout(done, 80);
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    quiet = window.setTimeout(done, 80);
+    const cap = window.setTimeout(done, limit);
+  });
+}
 `;

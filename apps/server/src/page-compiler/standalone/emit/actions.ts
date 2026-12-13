@@ -148,7 +148,7 @@ export function emitActions(input:ActionsInput):{path:string;content:string}|nul
   ...(dataCalls.size?['import { '+[...dataCalls].sort().join(', ')+' } from '
    +q(input.dataPath)+';']:[]),
   'import { '+('actionFailed, writeAction, ')
-   +'actionInput, runAction, useRows'+(scope.usesSession?', useSession':'')
+   +'actionInput, runAction, softGo, useRows'+(scope.usesSession?', useSession':'')
    +', type PageEvent } from '+q(input.dataPath)+';',
   ...(rowTypes.length?['import type { '+[...new Set(rowTypes)].join(', ')+' } from '
    +q(modelsFromActions)+';']:[]),
@@ -166,7 +166,8 @@ export function emitActions(input:ActionsInput):{path:string;content:string}|nul
   '  const navigate = useNavigate();',
   '  const go = (to: string | number): void => {',
   "    if (typeof to === 'number') navigate(to);",
-  '    else navigate(to);',
+  '    // The next screen fades in over the old one: no white flash between screens.',
+  '    else softGo(() => navigate(to));',
   '  };',
   ...(scope.usesSession?['  const session = useSession();']:[]),
   ...rowLines,'',

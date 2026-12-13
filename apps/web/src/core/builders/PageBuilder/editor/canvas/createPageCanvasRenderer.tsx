@@ -139,8 +139,9 @@ export function createPageCanvasRenderer(
   const designPopup = layerPopupInDesign(page.components, selectedId);
   const renderPageComponent = (component: LightningPageMetadata['components'][number], index: number, libraryPreview = false, interactivePreview = false) => {
     if (!libraryPreview && isLayerPopup(component) && (previewMode || component.id !== designPopup?.id)) return null;
-    if (!libraryPreview && !previewMode && designPopup && component.id !== designPopup.id
-      && rawLayoutParentId(component) === rawLayoutParentId(designPopup)) return null;
+        if (!libraryPreview && !previewMode && designPopup && component.id !== designPopup.id
+      && !isDescendantOf(page.components, component.id, designPopup.id)
+      && !isDescendantOf(page.components, designPopup.id, component.id)) return null;
     const showHiddenSelection = ribbonTab === 'Preview' && !previewMode && !libraryPreview && Boolean(selectedId) && (selectedId === component.id || isDescendantOf(page.components,selectedId,component.id));
     if (!component.visible && !showHiddenSelection) return null;
     const customDefinition = component.type.startsWith('Custom:')

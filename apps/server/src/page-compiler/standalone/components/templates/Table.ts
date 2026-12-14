@@ -70,6 +70,14 @@ const text = (row: object, key: string): string => {
   return value === undefined || value === null ? '' : String(value);
 };
 
+/** What a cell shows: a yes/no field is a tick or a dash, never the words true / false. */
+const cellText = (row: object, key: string): string => {
+  const value = (row as Record<string, unknown>)[key];
+  if (value === true) return '\u2713';
+  if (value === false) return '\u2014';
+  return text(row, key);
+};
+
 const keyOf = (row: object, index: number): string => {
   const id = (row as {Id?: unknown}).Id ?? (row as {id?: unknown}).id;
   return id === undefined || id === null ? String(index) : String(id);
@@ -143,7 +151,7 @@ export default function Table<Row extends object>({
                         className={'table__cell table__cell--' + (columns.find(column => column.key === cell)?.align ?? 'left')}
                         style={cellColor(row, columns.find(column => column.key === cell))}
                       >
-                        {text(row, cell)}
+                        {cellText(row, cell)}
                       </td>
                     ))}
                     {rowButtons.length > 0 ? (

@@ -241,21 +241,19 @@ test('a popup is drawn over the page, never in its flow', () => {
   assert.deepEqual(over.kind === 'overlay' ? over.children.map(node => node.kind === 'component' && node.absolute) : [], [true]);
 });
 
-test('the theme holds the variables, the tenant brand and the width breakpoints', () => {
+test('the theme holds fixed defaults and the width breakpoints; a tenant brand changes nothing', () => {
   const css = themeCss({PrimaryColour: '#ff6600', radius: '14px', fontFamily: 'Inter'});
-  assert.match(css, /--color-brand: #ff6600;/);
-  assert.match(css, /--radius-md: 14px;/);
-  assert.match(css, /--font-family: Inter;/);
+  // No app-wide brand: what a tenant saves as its brand never repaints a component.
+  assert.doesNotMatch(css, /#ff6600|Inter/);
+  assert.match(css, /--color-brand: #2563eb;/);
+  assert.match(css, /--radius-md: 10px;/);
   assert.match(css, /--font-size-md: 16px;/);
   assert.match(css, /@media \(max-width: 1024px\)/);
   assert.match(css, /@media \(max-width: 768px\)/);
   assert.match(css, /--color-on-brand: #ffffff;/);
-  // A brand value cannot leave its declaration.
   const injected = themeCss({brandColor: 'red;} body {display:none}', fontFamily: 'x<script>'});
   assert.doesNotMatch(injected, /display:none|<script>/);
-  assert.match(injected, /--color-brand: #2563eb;/);
-  // A light brand gets dark text on it.
-  assert.equal(themeVariables({brandColor: '#ffffff'})['--color-on-brand'], '#101828');
+  assert.deepEqual(themeVariables({brandColor: '#ffffff'}), themeVariables());
 });
 
 test('every component template compiles with strict TypeScript', () => {
@@ -432,9 +430,9 @@ test('a saved component carries its looks and lists into the generated app', () 
   assert.ok(css.includes('.sale-cart .cart__row { background: #eef; }'), css.join('\n'));
   assert.ok(css.includes('.sale-cart .cart__button { background: #111; }'), css.join('\n'));
   assert.ok(css.includes('.sale-cart .cart__button--2 { border-radius: 4px; }'), css.join('\n'));
-  // A theme value is written as the theme's variable, so a brand change is one edit.
+  // A saved colour is written as saved: no app-wide brand colour can repaint it.
   assert.ok(componentCss('cart', 'c', {headerBodyColor: '#2563eb', headerRadius: 10})
-    .includes('.c .cart__header { background: var(--color-brand); border-radius: var(--radius-md); }'));
+    .includes('.c .cart__header { background: #2563eb; border-radius: var(--radius-md); }'));
   // A look saved as a formula changes with the data: it stays with page logic.
   assert.deepEqual(componentCss('cart', 'c', {headerBodyColor: '=ctx.row.colour'}), []);
   assert.deepEqual(dynamicLookKeys('cart', {headerBodyColor: '=ctx.row.colour'}), ['headerBodyColor']);
@@ -466,7 +464,17 @@ test('a page with saved looks has no inline style, only rules for its classes', 
   });
   const css = pageLookCss([sale], new Map([[sale, 'sale-cart']]));
   assert.match(css, /\.sale-cart \.cart__header \{ background: #255d9d; border-radius: 12px; \}/);
-  assert.match(css, /\.sale-cart \.cart__supporting \{ color: var\(--color-text-muted\); \}/);
+  assert.match(css, /\.sale-cart \.cart__supporting \{ color: #667085; \}/);
+});
+
+test('a switch shows its own saved colour when on, and its box draws nothing', () => {
+  const css = componentCss('toggle', 'sw', {backgroundColor: '#ff3b30', shadow: 'large', radius: 12, borderColor: '#000'}).join('\n');
+  assert.match(css, /\.sw \.switch__input:checked \+ \.switch__track \{ background: #ff3b30; \}/);
+  assert.doesNotMatch(css, /^\.sw \{[^}]*background/m);
+  assert.doesNotMatch(css, /box-shadow|border/);
+  const template = componentTemplates(new Set(['Custom:smart_toggle'])).find(file => file.path.endsWith('.css'));
+  assert.match(String(template?.content), /\.switch__input:checked \+ \.switch__track \{[^}]*background: #34c759/);
+  assert.doesNotMatch(String(template?.content), /color-brand/);
 });
 
 test('a toggle never shows its checkbox: only the track and knob draw', () => {

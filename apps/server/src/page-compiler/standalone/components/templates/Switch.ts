@@ -49,10 +49,17 @@ export default function Switch({label, checked = false, defaultChecked, disabled
   );
 }
 `,
-  css: `.switch {
-  display: inline-flex;
+  css: `/* The box itself shows nothing: the switch keeps the iOS shape (51 x 31) at the
+   largest size that fits the box, in its middle. The on colour is the switch's own
+   saved colour (green unless the page saves another). */
+.switch {
+  display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
+  width: 100%;
+  height: 100%;
+  container-type: size;
   cursor: pointer;
   font-family: var(--font-family);
   font-size: var(--font-size-md);
@@ -78,35 +85,35 @@ export default function Switch({label, checked = false, defaultChecked, disabled
 
 .switch__track {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  width: 44px;
-  height: 26px;
-  padding: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--color-border);
+  justify-content: flex-start;
+  flex: none;
+  width: min(100cqw, 100cqh * 51 / 31);
+  height: min(100cqh, 100cqw * 31 / 51);
+  padding: 2px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: #e5e5ea;
   transition: background var(--transition-fast);
 }
 
 .switch__thumb {
-  width: 20px;
-  height: 20px;
+  height: 100%;
+  aspect-ratio: 1;
+  flex: none;
   border-radius: 50%;
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  transition: transform var(--transition-fast);
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 .switch__input:checked + .switch__track {
-  background: var(--color-brand);
-}
-
-.switch__input:checked + .switch__track .switch__thumb {
-  transform: translateX(18px);
+  justify-content: flex-end;
+  background: #34c759;
 }
 
 .switch__input:focus-visible + .switch__track {
-  outline: 2px solid var(--color-brand);
+  outline: 2px solid #2563eb;
   outline-offset: 2px;
 }
 

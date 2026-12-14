@@ -136,9 +136,10 @@ test('one stylesheet per page, each selector once',()=>{
   const twice=selectors.filter((selector,index)=>selectors.indexOf(selector)!==index);
   assert.deepEqual(twice,[],page+' repeats '+twice.join(', '));
  }
- // A theme value is the theme's variable.
+ // A saved colour is written as saved: it is never swapped for an app-wide theme colour.
  const sheets=[...files()].filter(([path])=>/^(pages|popups)\/.*\.css$/.test(path)).map(([,content])=>content).join('\n');
- assert.match(sheets,/var\(--color-surface\)/);
+ assert.match(sheets,/#ffffff/i);
+ assert.doesNotMatch(sheets,/background: var\(--color-(?:brand|surface)\)/);
 });
 
 test('a read made twice in one action is made once; steps several actions repeat are shared',()=>{

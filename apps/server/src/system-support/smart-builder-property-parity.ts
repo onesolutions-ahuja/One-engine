@@ -124,6 +124,8 @@ const actions=[
  ...part('smart_card_grid','Button 3','cardButton',btnSlots),
  ...part('smart_cart','Button','customButton1',btnSlots),
  ...part('smart_cart','Button 2','customButton2',btnSlots),
+ ...part('smart_cart','Button 3','customButton3',btnSlots),
+ ...part('smart_cart','Button 6','customButton4',btnSlots),
  ...part('smart_cart','Button 4','qtyIncrease',btnSlots),
  ...part('smart_cart','Button 5','qtyDecrease',btnSlots)
 ];
@@ -331,9 +333,6 @@ export async function applySmartBuilderPropertyParity(client:Query){
   JOIN md_builder_shared_properties p ON p.property_key=c.property_key
   JOIN md_builder_design2_slots s ON s.area=c.area AND s.slot_key=c.slot_key
   ON CONFLICT(component_api,area,slot_key) DO UPDATE SET property_key=EXCLUDED.property_key`);
- // There is no Cart Button 3 DOM target: keep the icon disabled.
- await client.query(`DELETE FROM md_builder_design2_slot_rules
-  WHERE component_api='smart_cart' AND area='Button 3'`);
  await client.query(`INSERT INTO md_builder_ribbon_component_rules(component_api,property_key,enabled)
   SELECT c.api,p.property_key,true FROM
    (VALUES ('smart_id_card'),('smart_card_grid'),('smart_profile_grid')) c(api)

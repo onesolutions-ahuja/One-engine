@@ -35,6 +35,18 @@
     {
       "apiName": "customButton2",
       "label": "Custom Button 2"
+    },
+    {
+      "apiName": "change",
+      "label": "On Change"
+    },
+    {
+      "apiName": "customButton3",
+      "label": "Custom Button 3"
+    },
+    {
+      "apiName": "customButton4",
+      "label": "Custom Button 4"
     }
   ]
 }

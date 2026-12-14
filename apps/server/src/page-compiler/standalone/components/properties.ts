@@ -27,7 +27,7 @@ const CSS_BLOCK: Readonly<Record<string, string>> = {
   search: 'search-field', scanner: 'search-field', qr: 'qr-code', label: 'field-label',
   field_label: 'field-label', multipage: 'multi-page', card_grid: 'card-grid',
   line_items: 'line-items', ticket_board: 'ticket-board', profile_grid: 'profile-grid',
-  id_card: 'id-card', paired_screens: 'paired-screens', spacemap: 'spacemap',
+  id_card: 'id-card', paired_screens: 'paired-screens', spacemap: 'spacemap', toggle: 'switch',
 };
 const blockOf = (type: string): string => {
   const base = String(type).replace(/^[^:]*:/, '').replace(/^smart_/, '').toLowerCase();
@@ -203,6 +203,8 @@ const PART_SELECTOR: Readonly<Record<string, {suffix?: string; state?: string}>>
   qtyIncrease: {suffix: '__step--increase'},
   qtyDecrease: {suffix: '__step--decrease'},
   fields: {suffix: '__field'},
+  // The switch's track while it is on.
+  switchOn: {suffix: '__input:checked + .switch__track'},
 };
 
 /** Layout and answer-from-logic properties, which no template draws itself. */
@@ -347,6 +349,14 @@ export function propertyTarget(type: string, key: string): PropertyTarget | unde
   if (/^field\d+(Alignment|BackgroundColor|Bold|BorderColor|TextColor|TextSize|WrapText)$/.test(key)) {
     return {kind: 'css', part: 'fields', style: STYLE_SUFFIX[key.replace(/^field\d+/, '')]!};
   }
+  // A switch is drawn as in the Builder: its Background colour is the colour it shows
+  // when on, and its box has no fill, border or shadow of its own.
+  if (api === 'smart_toggle') {
+    if (key === 'backgroundColor' || key === 'shapeFill') return {kind: 'css', part: 'switchOn', style: 'fill'};
+    if (['borderColor', 'borderWidth', 'radius', 'shadow', 'shapeId', 'accentColor', 'padding'].includes(key)) {
+      return {kind: 'logic'};
+    }
+  }
   const special = specialLook(api, key);
   if (special) return {kind: 'css', ...special};
   const alias = PART_ALIAS[key];
@@ -385,10 +395,8 @@ function declaration(style: string, raw: unknown): string | null {
   }
   if (style === 'fill' || style === 'textColor' || style === 'borderColor') {
     if (!/^(#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)|[a-z]{3,24})$/i.test(text)) return null;
-    const name = variable(text, ['--color-brand', '--color-accent', '--color-surface',
-      '--color-surface-muted', '--color-text', '--color-text-muted', '--color-border',
-      '--color-success', '--color-warning', '--color-danger', '--color-on-brand']);
-    const value = name ? 'var(' + name + ')' : text;
+    // The colour the page saved is the colour it shows: never swapped for an app-wide one.
+    const value = text;
     if (style === 'fill') return 'background: ' + value;
     if (style === 'textColor') return 'color: ' + value;
     return 'border: 1px solid ' + value;

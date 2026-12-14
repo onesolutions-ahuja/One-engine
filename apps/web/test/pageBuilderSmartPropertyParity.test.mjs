@@ -51,6 +51,8 @@ test('a single selected-part key is written for each SQL slot, with no duplicate
   ['smart_cart','Button 2','width','customButton2Width'],
   ['smart_cart','Button 4','width','qtyIncreaseWidth'],
   ['smart_cart','Button 5','width','qtyDecreaseWidth'],
+  ['smart_cart','Button 3','width','customButton3Width'],
+  ['smart_cart','Button 6','shape','customButton4Shape'],
   ['smart_cart','Footer','alignment','footerAlignment'],
   ['smart_textbox','Header','height','headerBoxHeight'],
   ['smart_textbox','Header','width','headerBoxWidth'],
@@ -59,8 +61,9 @@ test('a single selected-part key is written for each SQL slot, with no duplicate
   assert.ok(mappingQuery.includes("('"+[api,area,slot,key].join("','")+"')"),
    'missing binding '+[api,area,slot,key].join('/'));
  }
- assert.ok(calls.some(sql=>sql.includes("component_api='smart_cart' AND area='Button 3'")),
-  'Cart Button 3 has no rendered target and must stay disabled');
+ // Cart Custom Button 3 is drawn in the selected row's bar now (area Button 3): keep its cells.
+ assert.ok(!calls.some(sql=>sql.includes("component_api='smart_cart' AND area='Button 3'")),
+  'Cart Button 3 is a real target and must keep its cells');
 });
 
 test('Page Builder loads current frame geometry from position, not stale instance properties',()=>{

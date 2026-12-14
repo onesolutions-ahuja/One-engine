@@ -82,7 +82,9 @@ const cartSummaryLabels:Record<string,{key:string;slot:string}>={
 };
 // Left/right side of buttons inside a row; also set by dragging the button on the canvas.
 const partSidePropertyIds=['cardButtonPlacement','customButton1Placement','customButton2Placement',
- 'qtyIncreasePlacement','qtyDecreasePlacement'];
+ 'customButton3Placement','customButton4Placement','qtyIncreasePlacement','qtyDecreasePlacement',
+ // Smart Button icon side: left / top / right / bottom of the caption.
+ 'iconPlacement'];
 
 /** Any "…Shape" setting whose choices are shapes (cart +/− buttons, custom buttons, table and
  * ticket row buttons…) uses the same shape gallery as a Button, never a short dropdown.

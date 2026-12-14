@@ -80,11 +80,13 @@ export function readComponentState(selections:unknown,name:string,field:Componen
 export const COMPONENT_PROPERTIES='componentProperties';
 export const UI_PROPERTIES=['Caption','Disabled','Visible',
  // Look: @ThisPage.PayBtn.BackgroundColor = "#34C759", .TextColor, .BorderColor, .IconColor, .Icon = "check".
- 'BackgroundColor','TextColor','BorderColor','IconColor','Icon'] as const;
+ 'BackgroundColor','TextColor','BorderColor','IconColor','Icon',
+ // A button's bottom bar: @ThisPage.AllBtn.UnderlineColor = "#F5B700" (blank = the design's).
+ 'UnderlineColor'] as const;
 export type UiProperty=typeof UI_PROPERTIES[number];
 /** Properties whose value is text (the rest are TRUE/FALSE). */
-export const TEXT_UI_PROPERTIES:ReadonlySet<UiProperty>=new Set(['Caption','BackgroundColor','TextColor','BorderColor','IconColor','Icon']);
-const COLOR_PROPERTIES:ReadonlySet<UiProperty>=new Set(['BackgroundColor','TextColor','BorderColor','IconColor']);
+export const TEXT_UI_PROPERTIES:ReadonlySet<UiProperty>=new Set(['Caption','BackgroundColor','TextColor','BorderColor','IconColor','Icon','UnderlineColor']);
+const COLOR_PROPERTIES:ReadonlySet<UiProperty>=new Set(['BackgroundColor','TextColor','BorderColor','IconColor','UnderlineColor']);
 /** A colour a formula may set: #RGB/#RRGGBB(AA), rgb()/rgba()/hsl(), a CSS colour name, or blank (back to the design). */
 const COLOR_VALUE=/^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?)\([0-9.,%\s/]+\)|[a-z]{3,20})$/i;
 /** Component properties the look values above are drawn with (Icon: a button's icon, else an icon component's). */
@@ -96,6 +98,7 @@ export function uiPropertyProps(held:Partial<Record<UiProperty,unknown>>,compone
  if(held.TextColor!==undefined&&text(held.TextColor))out.labelColor=text(held.TextColor);
  if(held.BorderColor!==undefined&&text(held.BorderColor))out.borderColor=text(held.BorderColor);
  if(held.IconColor!==undefined&&text(held.IconColor))out.iconFillColor=text(held.IconColor);
+ if(held.UnderlineColor!==undefined&&text(held.UnderlineColor))out.underlineColor=text(held.UnderlineColor);
  if(held.Icon!==undefined&&text(held.Icon)){
   if(componentApi==='smart_button')out.shapeId=text(held.Icon);else out.iconId=text(held.Icon);
  }

@@ -462,7 +462,7 @@ export const COMPONENT_MEMBERS:ReadonlyArray<{name:string;label:string}>=[
  {name:'Selected',label:'what the user picked (.Id, .Name)'},{name:'Caption',label:'its caption'},
  {name:'Visible',label:'TRUE/FALSE'},{name:'Disabled',label:'TRUE/FALSE'},
  {name:'BackgroundColor',label:'colour'},{name:'TextColor',label:'colour'},{name:'BorderColor',label:'colour'},
- {name:'IconColor',label:'colour'},{name:'Icon',label:'icon name'}];
+ {name:'IconColor',label:'colour'},{name:'Icon',label:'icon name'},{name:'UnderlineColor',label:'colour'}];
 /** Properties one page can set on another page's component (@Pages.Page.Component.…). */
 const REMOTE_MEMBERS=COMPONENT_MEMBERS.filter(item=>!['recordId','Selected'].includes(item.name));
 

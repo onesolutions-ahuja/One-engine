@@ -548,7 +548,7 @@ test('a popup for a row the tap creates opens after the save, with the saved Id'
  assert.equal(earlyScreens(effects,[]).length,2);
 });
 
-test('browser: a decision over held rows opens the right popup, an unheld Object is a named miss', async ()=>{
+test('browser: a decision over held rows opens the right popup, an unheld Object is a named miss the server answers', async ()=>{
  // IF(COUNTIFS(Obj, F, …) = 0, SCREEN(p, popup), ACTIONS(UPDATERECORD(…), SCREEN(q, popup)))
  const code:PageCode={
   formulas:{},sources:{},
@@ -572,10 +572,13 @@ test('browser: a decision over held rows opens the right popup, an unheld Object
  assert.deepEqual(effects,['SCREEN:p']);
  assert.deepEqual(held.misses,[]);
  // Obj is not held (another session: rows held by an open screen of THIS session are shared):
- // the prediction cannot answer the COUNTIFS, and says which Object.
- const missing=createPageCodeRuntime(code,{...host({ok:true,sets:{}}),sessionId:()=>'s-2'});
+ // the prediction cannot answer the COUNTIFS, and says which Object; the server runs it
+ // (a read-only action is not an error) and its popup opens.
+ const missing=createPageCodeRuntime(code,{...host({ok:true,sets:{},changes:[],state:{},effects:[{name:'SCREEN',args:['p','popup']}]}),sessionId:()=>'s-2'});
  await missing.loadSets();
- await assert.rejects(()=>missing.run('pay:Click',{},'Obj',{show:()=>{},effects:async()=>{}}));
+ const served:string[]=[];
+ await missing.run('pay:Click',{},'Obj',{show:()=>{},effects:async list=>{for(const effect of list)served.push(effect.name+':'+String(effect.args[0]));}});
+ assert.deepEqual(served,['SCREEN:p']);
  assert.equal(missing.misses.length,1);
  assert.equal(missing.misses[0].componentName,'pay');
  assert.equal(missing.misses[0].event,'Click');

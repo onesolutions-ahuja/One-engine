@@ -8,7 +8,9 @@ export type PopupScreen={page:string;sessionId:string;recordId:string;instance:s
  /** Page session that opened the popup: refreshed when the popup closes. */
  parentKey?:string;print?:boolean;
  /** SCREEN(page, fullscreen): covers the screen; only CLOSESCREEN() inside it closes it. */
- locked?:boolean;ready?:()=>void;failed?:(reason:Error)=>void};
+ locked?:boolean;
+ /** SCREEN(page, forced): locked, but shown at popup size (not over the whole screen). */
+ forced?:boolean;ready?:()=>void;failed?:(reason:Error)=>void};
 /** SCREEN(Page[,mode[,record]][,MultiPage,tab]). The optional record (for example
  * @ThisPage.Cart2.recordId) is evaluated by the caller's resolveRecord with the
  * page's own formula context; the popup reads it as @ThisPage.Input.recordId. The
@@ -57,12 +59,12 @@ export function openScreen(parsed:ScreenTarget,context:PageActionRoutingContext,
  }
  // A popup or other window opens on that tab.
  if(parsed.multiPage!==undefined)rememberRequestedTab(page,parsed.multiPage,parsed.tab??0);
- const popupMode=mode==='popup'||mode==='fullscreen';
+ const popupMode=mode==='popup'||mode==='fullscreen'||mode==='forced';
  const inScreen=popupMode&&context.pages.some(item=>
   item.apiName===page&&item.pageType==='In-Screen Page'&&item.status==='Active');
  const route=inScreen?null:resolvePageActionRoute({navigationTargetType:'App Page',navigationPageApiName:page},context);
  if(popupMode){
-  const screen:PopupScreen={page,sessionId,recordId,instance:crypto.randomUUID(),inScreen,parentKey,...(mode==='fullscreen'?{locked:true}:{})};
+  const screen:PopupScreen={page,sessionId,recordId,instance:crypto.randomUUID(),inScreen,parentKey,...(mode==='fullscreen'?{locked:true}:mode==='forced'?{locked:true,forced:true}:{})};
   // A full-screen lock is remembered on this device until CLOSESCREEN(): refreshing the page opens it again.
   if(screen.locked)rememberLockedScreen(context.currentAppId,screen);
   const handled=!window.dispatchEvent(new CustomEvent('metadrive:open-formula-screen',{
@@ -200,14 +202,14 @@ export function closeFormulaScreen(pageSessionKey:string){
 export const LOCKED_SCREEN_KEY='une.lockedScreen';
 export function rememberLockedScreen(appId:string|undefined,screen:PopupScreen):void{
  try{localStorage.setItem(LOCKED_SCREEN_KEY,JSON.stringify({appId:appId??'',page:screen.page,recordId:screen.recordId,
-  sessionId:screen.sessionId,inScreen:screen.inScreen}));}catch{/* storage blocked */}
+  sessionId:screen.sessionId,inScreen:screen.inScreen,forced:Boolean(screen.forced)}));}catch{/* storage blocked */}
 }
 export function forgetLockedScreen():void{try{localStorage.removeItem(LOCKED_SCREEN_KEY);}catch{/* storage blocked */}}
 export function lockedScreen():{appId:string;screen:PopupScreen}|null{
  try{
-  const saved=JSON.parse(localStorage.getItem(LOCKED_SCREEN_KEY)||'null') as null|{appId:string;page:string;recordId:string;sessionId:string;inScreen:boolean};
+  const saved=JSON.parse(localStorage.getItem(LOCKED_SCREEN_KEY)||'null') as null|{appId:string;page:string;recordId:string;sessionId:string;inScreen:boolean;forced?:boolean};
   if(!saved?.page)return null;
   return {appId:saved.appId,screen:{page:saved.page,recordId:saved.recordId||'',sessionId:saved.sessionId||'',inScreen:Boolean(saved.inScreen),
-   instance:crypto.randomUUID(),locked:true}};
+   instance:crypto.randomUUID(),locked:true,...(saved.forced?{forced:true}:{})}};
  }catch{return null;}
 }

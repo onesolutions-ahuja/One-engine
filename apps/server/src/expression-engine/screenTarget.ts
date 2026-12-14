@@ -1,7 +1,8 @@
 import type {Expression} from './FormulaParser.js';
 
 /** fullscreen: a popup over the whole screen with no X, no swipe, no Escape and no Back (e.g. a till lock); only CLOSESCREEN() inside it closes it. */
-export const SCREEN_MODES=['current','popup','fullscreen','newwindow','second'] as const;
+/** forced: a popup (popup size) with no X, no swipe, no Escape and no Back; only CLOSESCREEN() inside it closes it. */
+export const SCREEN_MODES=['current','popup','fullscreen','forced','newwindow','second'] as const;
 
 const modeOf=(node:Expression)=>{
  const text=node.kind==='reference'||node.kind==='literal'&&typeof node.value==='string'?String(node.value).toLowerCase():'';

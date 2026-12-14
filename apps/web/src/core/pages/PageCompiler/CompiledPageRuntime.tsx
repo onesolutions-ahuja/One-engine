@@ -15,7 +15,6 @@ import {componentLayoutProps} from '../TemplatePageRuntime/pageComponentLayout';
 import {behaviorAction,behaviorValidation,pageBehaviors} from '../PageRuntime/pageBehaviorRuntime';
 import {notConvertedAction} from './notConverted';
 import {carriedPageState,pageStartKey,type CarriedPageState} from './pageStartAction';
-import {askWhichTill} from '../PageRuntime/tillPickerScreen';
 import {showScreenPairing,installPairedScreensBridge,autoOpenCustomerDisplay} from '../PageRuntime/displayPairingScreen';
 import {ensureTenantBrand,refreshTenantBrand} from '../../branding/tenantBrandLoader';
 import {adjustNumberRecord,type AdjustNumberBinding} from '../PageRuntime/adjustNumberRecord';
@@ -44,7 +43,7 @@ import {isLiveConnected,subscribeLiveChanges} from './liveChanges';
 import {startPermissionRefresh} from '../PageRuntime/permissionRefresh';
 import {connectPageLive,drawOwnTap,newTapLedger,waitingFor,type TapLedger} from './pageLiveWiring';
 import {startMirrorLiveRefresh,followMirroredSale,openedWithScreenSession,sellsBySession,mirrorSources,setFollowingSale} from './mirrorLiveRefresh';
-import {subscribeDeviceTill,mirrorDeviceKey,openerMirrorKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
+import {loadDeviceTill,subscribeDeviceTill,mirrorDeviceKey,openerMirrorKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 import {PURE_ACTION_FUNCTIONS} from '../../../../../server/src/page-compiler/runtimeHelpers.js';
 import {isCompiledStateReference,declarativeSource,COMPONENT_VALUES} from '../../../../../server/src/expression-engine/PageReferences.js';
 import type {LoadedPageScript} from './serverPageScript';
@@ -268,8 +267,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   void runtime.data.start();
   // While the app is open in this tab, the server knows this device's open sale is live.
   startDevicePresence();
-  // A page that reads @ThisPage.Till on a device not set up as a Till asks which one it is.
-  if(runtime.code?.asksTill)void askWhichTill(runtime.request);
+  // Which Till this device is: the app asks on its own pages (Page Builder), not the engine.
   // Smart Paired Screens components on this page list and pair screens through Core.
   installPairedScreensBridge(runtime.request);
   // @ThisTenant.Company.Logo / Name: compiled pages load the brand themselves.
@@ -943,6 +941,9 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
        dataSources:runtime.compiled.dataSources,data:runtime.data},
        update,runtime.ownTaps,listObjects);
       if(!update.optimistic)runtime.broadcastSaved({objectApiNames:[...new Set(update.changes.map(change=>change.objectApiName))]});
+      // A page set this device up as a Till (a Named Device edit): @ThisPage.Till reads it now.
+      if(!update.optimistic&&update.changes.some(change=>change.objectApiName==='NamedDevice'))
+       void loadDeviceTill(runtime.request,true);
      },
      effects:runEffects,
      device

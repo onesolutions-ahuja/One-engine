@@ -88,7 +88,7 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
  const inFrame=frameDevice==='Phone'||frameDevice==='Tablet';
  // On a phone (or the Phone Preview screen) a popup is a page you go Back from.
  const locked=Boolean(screen.locked);
- const [fullPage]=React.useState(()=>locked||frameDevice==='Phone'||(!inFrame&&phoneWidth()));
+ const [fullPage]=React.useState(()=>locked&&!screen.forced||frameDevice==='Phone'||(!inFrame&&phoneWidth()));
  const ref=React.useRef<HTMLDialogElement>(null);
  const frameRef=React.useRef<HTMLDivElement>(null);
  const closing=React.useRef(false);
@@ -181,7 +181,7 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
     <style>{modalStyles}</style>
     <div className="formula-screen-card" role="dialog" aria-modal="true" aria-label={screen.page}
      style={{width:formulaScreenWidth(canvas)}}>
-     <SheetCloseButton onClose={()=>close.current()}/>
+     {locked?null:<SheetCloseButton onClose={()=>close.current()}/>}
      <div className="formula-screen-scroll">{children}</div>
     </div>
    </div>;
@@ -191,7 +191,7 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
   onCancel={event=>{event.preventDefault();if(!locked)close.current();}}>
   <style>{modalStyles}</style>
   {fullPage?<>{bar}<div className="formula-screen-body">{children}</div></>:<>
-   <SheetCloseButton onClose={()=>close.current()}/>
+   {locked?null:<SheetCloseButton onClose={()=>close.current()}/>}
    <div className="formula-screen-scroll">{children}</div></>}
  </dialog>;
 }

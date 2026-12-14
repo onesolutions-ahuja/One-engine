@@ -2,7 +2,7 @@ import type {ScreenTarget} from './actionArgumentSuggestions';
 
 /** One MultiPage in the picker tree, with the MultiPages that sit inside each of its tabs. */
 export type ScreenTreeMultiPage={name:string;tabs:{id:number;label:string;inside:ScreenTreeMultiPage[]}[]};
-export const SCREEN_PICKER_MODES=['','current','popup','fullscreen'] as const;
+export const SCREEN_PICKER_MODES=['','current','popup','fullscreen','forced'] as const;
 export type ScreenPickerMode=typeof SCREEN_PICKER_MODES[number];
 
 /** Nest the MultiPages of a page: a MultiPage inside tab 10 of BillingPages shows under that tab. */

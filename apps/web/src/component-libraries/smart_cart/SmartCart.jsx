@@ -1,6 +1,7 @@
 
 /** Cart is presentation-only; expressions and actions use the existing shared runtimes. */
 import {groupCartRows} from './cartGrouping.js';
+import {cartRowScrollTarget} from './cartRowScroll.js';
 import SmartEmptyState from '../smart/shared/SmartEmptyState.jsx';
 import {smartCustomButtonAppearance} from '../smart/shared/SmartCustomButtonAppearance.js';
 import {smartPartOffsetStyle,smartPartOrderStyle,smartPartSide} from '../smart/shared/SmartPartPlacement.js';
@@ -108,19 +109,20 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
    const container=rowsRef.current;
    if(!container||!selectedKey)return;
 
-   const selected=[...container.children].find(
-     row=>row.dataset.rowKey===selectedKey
-   );
-   if(!selected)return;
-
-   const rowTop=selected.offsetTop-container.offsetTop;
-   const rowBottom=rowTop+selected.offsetHeight;
-
-   if(rowBottom>container.scrollTop+container.clientHeight){
-     container.scrollTop=rowBottom-container.clientHeight;
-   }else if(rowTop<container.scrollTop){
-     container.scrollTop=rowTop;
-   }
+   // Scroll a whole row at a time, so the top row is never cut in half.
+   // The last rows may need a little room below them to do that.
+   container.style.paddingBottom="";
+   const rowEls=[...container.children].filter(row=>row.dataset.rowKey);
+   const selected=rowEls.findIndex(row=>row.dataset.rowKey===selectedKey);
+   if(selected<0)return;
+   const target=cartRowScrollTarget({
+     rows:rowEls.map(row=>({top:row.offsetTop-container.offsetTop,height:row.offsetHeight})),
+     selected,scrollTop:container.scrollTop,viewHeight:container.clientHeight
+   });
+   if(target===null)return;
+   const room=target-(container.scrollHeight-container.clientHeight);
+   if(room>0)container.style.paddingBottom=Math.ceil(room)+"px";
+   container.scrollTop=target;
  },[selectedKey,rowSignature,p.builderPreview]);
 
  // Custom Button 1-2 show unless switched off; 3-4 are new, so they show once switched on

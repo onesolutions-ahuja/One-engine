@@ -51,6 +51,8 @@ export const PART_SNAP_RULES:Readonly<Record<string,Readonly<Record<string,PartS
   Footer:rule('footerAlignment','align','footer'),
   Button:rule('customButton1Placement','sides','customButton1'),
   'Button 2':rule('customButton2Placement','sides','customButton2'),
+  'Button 3':rule('customButton3Placement','sides','customButton3'),
+  'Button 6':rule('customButton4Placement','sides','customButton4'),
   'Button 4':rule('qtyIncreasePlacement','sides','qtyIncrease'),
   'Button 5':rule('qtyDecreasePlacement','sides','qtyDecrease')
  },

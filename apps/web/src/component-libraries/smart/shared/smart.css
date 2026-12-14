@@ -195,6 +195,16 @@
   gap:6px;padding:0 10px;align-items:safe center;
 }
 .smart-button-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Icon above/below the caption (Icon side = top/bottom): the icon keeps its size, the
+   caption sits under (or over) it, both centred unless the text is aligned left/right. */
+.smart-runtime.smart_button>.smart-button[data-icon-place="top"],
+.smart-runtime.smart_button>.smart-button[data-icon-place="bottom"]{gap:4px;padding:6px 8px}
+.smart-runtime.smart_button>.smart-button[data-icon-place="top"] .smart-button-label,
+.smart-runtime.smart_button>.smart-button[data-icon-place="bottom"] .smart-button-label{max-width:100%}
+/* Underline: a bar along the bottom edge, drawn inside the button (never changes its size). */
+.smart-runtime.smart_button>.smart-button[data-underline]{position:relative}
+.smart-runtime.smart_button>.smart-button[data-underline]::after{content:"";position:absolute;left:0;right:0;bottom:0;
+  height:var(--smart-underline-width,3px);background:var(--smart-underline-color);pointer-events:none}
 .smart-button-glyph{
   /* 24px for ordinary text; grows with large kiosk captions (1.1em). */
   display:block;flex:0 0 auto;width:min(65%,max(24px,1.1em));height:min(65%,max(24px,1.1em));

@@ -5,7 +5,7 @@ type Actions=Record<string,unknown>;
 const clickComponents=new Set(['smart_button','smart_toggle','smart_calendar','smart_cart','smart_card_grid','smart_id_card','smart_profile_grid','smart_spacemap','smart_ticket_board','smart_numpad',
  'smart_keyboard','smart_dock']);
 const selectComponents=new Set(['smart_lookup']);
-const changeComponents=new Set(['smart_ticket_board','smart_multipage','smart_calendar','smart_lookup','smart_search','smart_selector','smart_tabs','smart_toggle','smart_text','smart_card_grid','smart_id_card','smart_profile_grid','smart_spacemap','smart_numpad',
+const changeComponents=new Set(['smart_cart','smart_ticket_board','smart_multipage','smart_calendar','smart_lookup','smart_search','smart_selector','smart_tabs','smart_toggle','smart_text','smart_card_grid','smart_id_card','smart_profile_grid','smart_spacemap','smart_numpad',
  'smart_keyboard']);
 /** Smart Dock: one independent event per item, picked in the Event box ("Dock item", then On Click). */
 export const dockItemEvents=['dockItem1','dockItem2','dockItem3','dockItem4','dockItem5','dockItem6',
@@ -19,8 +19,8 @@ export const supportsSmartActionEvent=(api:string,event:string):boolean=>
  event==='start'?api.startsWith('smart_'):
  ['qtyIcon','qtyIncrease','qtyDecrease'].includes(event)?api==='smart_cart':
  ['customButton1','customButton2'].includes(event)?['smart_cart','smart_card_grid','smart_numpad','smart_table','smart_ticket_board'].includes(api):
- event==='customButton3'?api==='smart_numpad'||api==='smart_table':
- event==='customButton4'?api==='smart_table':
+ event==='customButton3'?api==='smart_numpad'||api==='smart_table'||api==='smart_cart':
+ event==='customButton4'?api==='smart_table'||api==='smart_cart':
  event==='clear'||event==='backspace'?api==='smart_numpad':
  event==='dismiss'?api==='smart_keyboard':
  event==='enter'?api==='smart_search':
@@ -47,8 +47,8 @@ export default function SmartEventActionsRibbon({api,actions,flows,onChange,sele
  const customSlots=[
   {key:'customButton1',label:'Custom Button 1',enabled:['smart_cart','smart_card_grid','smart_numpad','smart_table'].includes(api)},
   {key:'customButton2',label:'Custom Button 2',enabled:['smart_cart','smart_card_grid','smart_numpad','smart_table'].includes(api)},
-  {key:'customButton3',label:'Custom Button 3',enabled:api==='smart_numpad'||api==='smart_table'},
-  {key:'customButton4',label:'Custom Button 4',enabled:api==='smart_table'}
+  {key:'customButton3',label:'Custom Button 3',enabled:api==='smart_numpad'||api==='smart_table'||api==='smart_cart'},
+  {key:'customButton4',label:'Custom Button 4',enabled:api==='smart_table'||api==='smart_cart'}
  ];
  const active=flows.filter(flow=>flow.status==='Active'&&
   (flow.flowType==='Autolaunched Flow'||flow.flowType==='Screen Flow'||flow.flowType==='In-Screen Flow'));

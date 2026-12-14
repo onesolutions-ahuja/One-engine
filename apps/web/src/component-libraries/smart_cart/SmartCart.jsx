@@ -4,6 +4,32 @@ import {groupCartRows} from './cartGrouping.js';
 import SmartEmptyState from '../smart/shared/SmartEmptyState.jsx';
 import {smartCustomButtonAppearance} from '../smart/shared/SmartCustomButtonAppearance.js';
 import {smartPartOffsetStyle,smartPartOrderStyle,smartPartSide} from '../smart/shared/SmartPartPlacement.js';
+import icons from '../smart_icon/iconCatalog.json';
+import {smartIconPaint} from '../smart_icon/iconPaint.js';
+
+const knownIcons=new Set(icons.map(icon=>icon.id));
+/** Builder area of each row button: Custom 1-2 = Button / Button 2, Custom 3 = Button 3,
+ * Custom 4 = Button 6 (Button 4/5 are the cart's + and −). */
+const ACTION_AREA={customButton1:"Button",customButton2:"Button 2",customButton3:"Button 3",customButton4:"Button 6"};
+/** Quantity box: the quantity as a typing box. Enter (or leaving the box) with a new whole
+ * number fires the cart's On Change with that number as its value. */
+function QtyBox({value,disabled,label,onCommit,style}){
+ const [draft,setDraft]=React.useState(String(value??""));
+ React.useEffect(()=>setDraft(String(value??"")),[value]);
+ const commit=()=>{
+  const text=draft.trim();
+  const next=Number(text);
+  if(text===""||!Number.isInteger(next)||next<0||next>99999||next===Number(value)){setDraft(String(value??""));return;}
+  onCommit(next);
+ };
+ return <input type="text" inputMode="numeric" pattern="[0-9]*" className="smart-cart-qty-input" aria-label={label}
+  value={draft} disabled={disabled} style={style}
+  onChange={event=>setDraft(event.target.value.replace(/[^0-9]/g,"").slice(0,5))}
+  onFocus={event=>event.target.select()}
+  onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();event.currentTarget.blur();}
+   else if(event.key==="Escape"){setDraft(String(value??""));event.currentTarget.blur();}}}
+  onBlur={commit} onClick={event=>event.stopPropagation()}/>;
+}
 
 const n=(v,f,min=0,max=2000)=>v!==null&&v!==undefined&&v!==""&&Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):f;
 const shadow=v=>v==="large"?"0 8px 20px #0003":v==="medium"?"0 3px 9px #0003":v==="small"?"0 1px 4px #0002":"none";
@@ -45,6 +71,10 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
  const showDecrease=p.qtyDecreaseVisible!==false;
  const canIncrease=showIncrease&&Boolean(actions.qtyIncrease||actions.qtyIcon)&&!p.previewOnly&&!p.builderPreview;
  const canDecrease=showDecrease&&Boolean(actions.qtyDecrease||actions.qtyIcon)&&!p.previewOnly&&!p.builderPreview;
+ // Quantity side: "selected" puts − qty + in the selected row's button bar (the column shows the
+ // number only); blank/"row" keeps them in the Quantity column of every row, as before.
+ const qtyInSelected=p.qtyPlacement==="selected";
+ const canTypeQty=p.qtyInput===true&&Boolean(actions.change)&&!p.previewOnly&&!p.builderPreview;
 
  // Group the full authorised collection before limiting the visible rows.
  // Preserve the source records: row actions still use their real record IDs.
@@ -93,10 +123,16 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
    }
  },[selectedKey,rowSignature,p.builderPreview]);
 
- const expandedActions=[
-  {key:"customButton1",label:String(p.customButton1Label||"Custom Button 1"),visible:p.customButton1Visible!==false},
-  {key:"customButton2",label:String(p.customButton2Label||"Custom Button 2"),visible:p.customButton2Visible!==false}
- ].filter(action=>action.visible);
+ // Custom Button 1-2 show unless switched off; 3-4 are new, so they show once switched on
+ // (or once they have an action). Each can show text, an icon, or both (… shows).
+ const expandedActions=[1,2,3,4].map(index=>{
+  const key="customButton"+index;
+  const visible=index<=2?p[key+"Visible"]!==false
+   :p[key+"Visible"]===true||(p[key+"Visible"]!==false&&Boolean(actions[key]));
+  const icon=knownIcons.has(p[key+"Icon"])?p[key+"Icon"]:"";
+  return {key,label:String(p[key+"Label"]||"Custom Button "+index),visible,icon,
+   display:icon?(p[key+"Display"]||"icon+text"):"text"};
+ }).filter(action=>action.visible);
 
  // Row buttons set to the right side move to the far end of the row;
  // the first of them takes the free space. Blank keeps them on the left.
@@ -195,7 +231,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
  const quantityField=directField(p.column3Source);
  const field=quantityField?object?.fields?.find(item=>item.apiName===quantityField):null;
 
- const renderQuantity=(record,name,payload)=>{
+ const renderQuantity=(record,name,payload,bar=false)=>{
   const legacy=!p.column3Source;
   const legacyKey=['Quantity','quantity','Qty','qty'].find(key=>record?.[key]!==undefined);
   const fieldName=legacy?legacyKey:quantityField;
@@ -208,13 +244,18 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
    :field?numericType.test(field.dataType):typeof raw==='number'&&Number.isFinite(raw));
   const quantity=numeric&&computed!==null&&computed!==undefined&&computed!==''&&Number.isFinite(Number(computed))
     ?Number(computed):null;
-  if(!numeric)return <span className="smart-cart-qty-value">{display(computed)}</span>;
-  return <div className="smart-cart-qty-controls" aria-label={"Quantity controls for "+String(name||"Product")}>
+  if(!numeric||(qtyInSelected&&!bar))return <span className="smart-cart-qty-value">{display(computed)}</span>;
+  return <div className="smart-cart-qty-controls" data-in-bar={bar?"true":undefined} aria-label={"Quantity controls for "+String(name||"Product")}>
    {showDecrease&&<button type="button" data-design-area={p.builderPreview?"Button 5":undefined} className="smart-cart-qty-button" style={{...smartCustomButtonAppearance(p,"qtyDecrease"),...smartPartOrderStyle(p.qtyDecreasePlacement,"left"),...smartPartOffsetStyle(p,"qtyDecrease")}}
     aria-label={"Decrease quantity for "+String(name||"Product")}
     disabled={demo||!canDecrease||payload.recordId===null||quantity===null||quantity<=0}
     onClick={()=>fire?.(actions.qtyDecrease?'qtyDecrease':'qtyIcon',{...payload,delta:-1,operation:"decrement",fieldApiName:fieldName,quantity:Number(payload.record?.[fieldName]??quantity)})}>−</button>}
-   <span className="smart-cart-qty-value" aria-label={quantity===null?"Quantity not bound":"Quantity "+quantity}>{display(computed)}</span>
+   {p.qtyInput===true&&quantity!==null
+    ?<QtyBox value={quantity} disabled={demo||!canTypeQty||payload.recordId===null}
+      label={"Quantity for "+String(name||"Product")} style={smartPartOffsetStyle(p,"qtyBox")}
+      onCommit={next=>fire?.("change",{...payload,value:next,quantity:next,delta:next-quantity,
+       operation:"set",fieldApiName:fieldName})}/>
+    :<span className="smart-cart-qty-value" aria-label={quantity===null?"Quantity not bound":"Quantity "+quantity}>{display(computed)}</span>}
    {showIncrease&&<button type="button" data-design-area={p.builderPreview?"Button 4":undefined} className="smart-cart-qty-button" style={{...smartCustomButtonAppearance(p,"qtyIncrease"),...smartPartOrderStyle(p.qtyIncreasePlacement,"right"),...smartPartOffsetStyle(p,"qtyIncrease")}}
     aria-label={"Increase quantity for "+String(name||"Product")}
     disabled={demo||!canIncrease||payload.recordId===null||quantity===null}
@@ -355,24 +396,28 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
          {display(value)}</span>;
        })}
        </div>
-       {selected&&expandedActions.length>0&&<div className="smart-cart-expanded-actions" role="group"
+       {selected&&(expandedActions.length>0||qtyInSelected)&&<div className="smart-cart-expanded-actions" role="group"
          aria-label={"Actions for "+String(name||"selected item")}>
+         {qtyInSelected&&<div className="smart-cart-expanded-qty">{renderQuantity(record,name,payload,true)}</div>}
          {expandedActions.map(action=>{
           const raw=p[action.key+"Label"];
           const label=typeof raw==="string"&&raw.trim()
            ?fieldExpression(action.key+"Label",raw,record)
            :action.label;
-          return <button data-md-bind={p.builderPreview?(action.key+"Label"):undefined} data-md-bind-titles={p.builderPreview?(action.key==="customButton1"?"Custom Button 1 text":"Custom Button 2 text"):undefined} type="button" key={action.key}
-           data-design-area={p.builderPreview?(action.key==="customButton1"?"Button":"Button 2"):undefined}
-           className="smart-cart-custom-action"
+          const iconOnly=action.icon&&action.display==="icon";
+          return <button data-md-bind={p.builderPreview?(action.key+"Label"):undefined} data-md-bind-titles={p.builderPreview?("Custom Button "+action.key.slice(-1)+" text"):undefined} type="button" key={action.key}
+           data-design-area={p.builderPreview?ACTION_AREA[action.key]:undefined}
+           title={iconOnly?String(label||action.label):undefined}
+           className={"smart-cart-custom-action"+(action.icon?" has-icon":"")}
            style={{...smartCustomButtonAppearance(p,action.key),
             ...smartPartOrderStyle(p[action.key+"Placement"],"left"),
             ...smartPartOffsetStyle(p,action.key),
-            ...(action.key===firstRightAction?{marginLeft:"auto"}:{})}}
+            ...(action.key===firstRightAction&&!qtyInSelected?{marginLeft:"auto"}:{})}}
            disabled={demo||!actions[action.key]||itemId===null}
            aria-label={String(label||action.label)}
            onClick={()=>fire?.(action.key,{...payload,selectedRowIndex:i})}>
-           {label||action.label}
+           {action.icon&&<span className="smart-cart-action-icon" aria-hidden="true" style={smartIconPaint(action.icon,"currentColor")}/>}
+           {!iconOnly&&<span>{label||action.label}</span>}
           </button>;
          })}
        </div>}

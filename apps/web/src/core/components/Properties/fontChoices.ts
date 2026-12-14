@@ -1,10 +1,11 @@
 import type {CSSProperties} from 'react';
 
 /**
- * Font property (Design > Properties): the fonts macOS and Windows use in their own UI. Fonts are
- * never shipped with the app: each choice names the font installed on the device and falls back
- * to the matching font of the other system (SF on a Mac, Segoe on Windows, system-ui elsewhere),
- * so a page looks right on any till, tablet or PC.
+ * Font property (Design > Properties): the fonts macOS and Windows use in their own UI, plus
+ * Inter. System choices name the font installed on the device and fall back to the matching font
+ * of the other system (SF on a Mac, Segoe on Windows, system-ui elsewhere), so a page looks right
+ * on any till, tablet or PC. Inter is the one font shipped with the app (public/fonts, SIL OFL,
+ * declared in design-system.css), so it looks the same on every device.
  * Saved as properties.fontFamily (the whole component) and properties.partFonts[area] (one text
  * part: Header, Footer, Row...). A part without its own font uses the component's; a component
  * without one uses the page default (System).
@@ -29,6 +30,8 @@ export const FONT_CHOICES:readonly FontChoice[]=[
   stack:'"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",-apple-system,system-ui,sans-serif'},
  {key:'cascadia-mono',label:'Cascadia Mono / Consolas',from:'Windows',
   stack:'"Cascadia Mono",Consolas,ui-monospace,"SF Mono",Menlo,monospace'},
+ {key:'inter',label:'Inter',from:'built in: every device',
+  stack:'Inter,"Inter Variable",system-ui,-apple-system,"Segoe UI",sans-serif'},
 ];
 const byKey=new Map(FONT_CHOICES.map(choice=>[choice.key,choice]));
 

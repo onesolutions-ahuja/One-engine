@@ -1200,21 +1200,34 @@ export default function SmartRuntime(rawProperties){
  // Icon side follows an explicit text alignment: left text puts the icon at the
  // far right (e.g. "Start Order  →"), right text puts it at the far left, and
  // centred or unset text keeps the icon just before the caption.
- const iconSide=buttonIcon&&label?(p.labelAlignment==="left"?"end":p.labelAlignment==="right"?"start":"inline"):"inline";
+ // Icon side (iconPlacement) wins when set: left / right of the caption, or above / below it.
+ const iconPlace=buttonIcon&&label&&["left","top","right","bottom"].includes(p.iconPlacement)?p.iconPlacement:"";
+ const iconSide=iconPlace?"inline":buttonIcon&&label?(p.labelAlignment==="left"?"end":p.labelAlignment==="right"?"start":"inline"):"inline";
+ const stacked=iconPlace==="top"||iconPlace==="bottom";
+ // Underline: a bar along the bottom edge (e.g. the selected "All" filter). Blank, "none",
+ // "transparent" or width 0 = no bar. Colour can also be set by an action (.UnderlineColor).
+ const underlineColor=typeof p.underlineColor==="string"&&p.underlineColor.trim()&&!/^(none|transparent)$/i.test(p.underlineColor.trim())
+  ?p.underlineColor.trim():"";
+ const underlineWidth=underlineColor?number(p.underlineWidth,3,0,24):0;
  if(name==="smart_button")content=<button data-md-bind={p.builderPreview?"label":undefined} data-md-bind-titles={p.builderPreview?"Button text":undefined} type="button" className={"smart-button"+(p.wrapText===true?" is-wrapped":"")+(isDisabled?" is-disabled":"")}
    disabled={isDisabled} aria-disabled={isDisabled||undefined} aria-busy={working||undefined}
    title={label&&label.length>18?label:!label&&buttonIcon?.label?buttonIcon.label:undefined} aria-label={label||buttonIcon?.label||"Button"}
    onClick={()=>fire("click",record)} data-icon-side={iconSide==="inline"?undefined:iconSide}
+   data-icon-place={iconPlace||undefined} data-underline={underlineWidth>0?"true":undefined}
    style={{...style,...shadowStyle,...smartShapeAppearance(p.shapeId,number(p.radius,12)),
     padding:buttonIcon&&!label?"4px":undefined,
-    justifyContent:label?(p.labelAlignment==="right"?"flex-end":p.labelAlignment==="center"?"center":"flex-start"):"center",
+    ...(stacked?{flexDirection:"column",justifyContent:"center",
+      alignItems:p.labelAlignment==="left"?"flex-start":p.labelAlignment==="right"?"flex-end":"center"}
+     :{justifyContent:label?(p.labelAlignment==="right"?"flex-end":p.labelAlignment==="center"?"center":"flex-start"):"center"}),
+    ...(underlineWidth>0?{"--smart-underline-color":underlineColor,"--smart-underline-width":underlineWidth+"px"}:{}),
     ...(p.wrapText===true?{textAlign:p.labelAlignment==="right"?"right":p.labelAlignment==="center"?"center":"left"}:{}),
     fontWeight:typeof p.headerBold==="boolean"?(p.headerBold?700:400):undefined,
     background:p.backgroundColor||SMART_BLUE,color:p.labelColor||"#fff",borderColor:p.borderColor,
     ...(isDisabled?{opacity:.4,filter:"grayscale(.7)",cursor:"not-allowed"}:{})}}>
    {(buttonIcon||working)&&<span className="smart-button-glyph" aria-hidden="true" style={{
      ...smartIconPaint(working?"spinner":buttonIcon.id,p.labelColor||"#fff",working?"":p.iconFillColor),
-     ...(iconSide==="end"?{order:2,marginLeft:"auto"}:iconSide==="start"?{marginRight:"auto"}:{})
+     ...(iconPlace==="right"||iconPlace==="bottom"?{order:2}:
+      iconSide==="end"?{order:2,marginLeft:"auto"}:iconSide==="start"?{marginRight:"auto"}:{})
    }}/>}
    {label&&<span className="smart-button-label">{label}</span>}
  </button>;

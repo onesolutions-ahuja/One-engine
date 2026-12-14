@@ -9,6 +9,11 @@ type IconKind='align'|'shadow'|'imageFill'|'imagePlacement'|'badgeAlignment';
 // a short image-edge rule and two content rectangles, not a generic panel icon.
 // The control still uses the exact SQL 40x26 slot and stores top/left/right/bottom.
 function ImagePlacementIcon({value}:{value:string}){
+ // Overlay: a full picture with a small text box floating on its lower edge.
+ if(value==='overlay')return <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+   <rect x="2" y="2" width="20" height="20" rx="2" fill="currentColor" opacity=".35"/>
+   <rect x="4" y="14" width="16" height="6" rx="1.5" fill="currentColor"/>
+ </svg>;
  const horizontal=value==='top'||value==='bottom';
  return <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
    {horizontal
@@ -57,7 +62,8 @@ const choices=(kind:IconKind):Choice[]=>{
    {value:'top',label:'Top',icon:<ImagePlacementIcon value="top"/>},
    {value:'left',label:'Left',icon:<ImagePlacementIcon value="left"/>},
    {value:'right',label:'Right',icon:<ImagePlacementIcon value="right"/>},
-   {value:'bottom',label:'Bottom',icon:<ImagePlacementIcon value="bottom"/>}
+   {value:'bottom',label:'Bottom',icon:<ImagePlacementIcon value="bottom"/>},
+   {value:'overlay',label:'Overlay',icon:<ImagePlacementIcon value="overlay"/>}
  ];
  const icon=(direction:string)=>direction.endsWith('left')?<AlignLeft size={16}/>:
    direction.endsWith('right')?<AlignRight size={16}/>:<AlignCenter size={16}/>;
@@ -79,8 +85,10 @@ export default function SmartIconDropdown({kind,value,label,disabled,onChange,al
  const trigger=useRef<HTMLButtonElement>(null);
  const popup=useRef<HTMLDivElement>(null);
  const allOptions=choices(kind);
+ // Overlay is a Card Grid choice: listed only when the component's SQL choices include it.
  const options=allowedValues?.length
-   ?allOptions.filter(option=>allowedValues.includes(option.value)):allOptions;
+   ?allOptions.filter(option=>allowedValues.includes(option.value))
+   :allOptions.filter(option=>option.value!=='overlay');
  const selected=options.find(item=>item.value===value)??options[0]??{
    value:'',label:'Unavailable',icon:<span aria-hidden="true">—</span>
  };

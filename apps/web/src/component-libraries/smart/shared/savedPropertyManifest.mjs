@@ -513,6 +513,10 @@ export default {
    "open",
    "color"
   ],
+  "detailsReveal": [
+   "open",
+   "choice"
+  ],
   "focusedCardBorderColor": [
    "open",
    "color"
@@ -732,6 +736,14 @@ export default {
   "objectApiName3": [
    "open",
    "data"
+  ],
+  "overlayBlur": [
+   "open",
+   "number"
+  ],
+  "overlayFrosted": [
+   "open",
+   "boolean"
   ],
   "pageIcon": [
    "catalog",
@@ -4621,6 +4633,10 @@ export default {
    "open",
    "color"
   ],
+  "detailsReveal": [
+   "open",
+   "choice"
+  ],
   "focusedCardBorderColor": [
    "open",
    "color"
@@ -4796,6 +4812,14 @@ export default {
   "objectApiName3": [
    "open",
    "data"
+  ],
+  "overlayBlur": [
+   "open",
+   "number"
+  ],
+  "overlayFrosted": [
+   "open",
+   "boolean"
   ],
   "pageIcon": [
    "catalog",

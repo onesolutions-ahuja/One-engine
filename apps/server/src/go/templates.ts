@@ -898,6 +898,19 @@ body {
 .go-card-left .go-card-media, .go-card-right .go-card-media { height: 100%; width: var(--go-image-width, 96px); }
 .go-card-left .go-card-text, .go-card-right .go-card-text { flex: 1 1 auto; }
 .go-card-media img { width: 100%; height: 100%; object-fit: cover; }
+/* Overlay: the photo fills the card; the text box floats on its lower edge. */
+.go-card-overlay { padding: 0; min-height: 120px; }
+.go-card-overlay .go-card-media { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; }
+.go-card-float { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 1; display: flex;
+  flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 10px; text-align: left;
+  max-height: calc(100% - 16px); overflow-y: auto;
+  background: var(--go-cardBody-fill, #fff); box-shadow: 0 4px 14px #0002; }
+.go-card-float-frosted { background: color-mix(in srgb, var(--go-cardBody-fill, #fff) 60%, transparent);
+  -webkit-backdrop-filter: blur(var(--go-overlay-blur, 12px)) saturate(160%);
+  backdrop-filter: blur(var(--go-overlay-blur, 12px)) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, .35); box-shadow: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .go-card-float-frosted { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--go-cardBody-fill, #fff); } }
 .go-card-text { display: flex; flex-direction: column; align-items: stretch; min-width: 0; width: 100%;
   text-align: var(--go-header-align, left); }
 .go-card-title { width: var(--go-header-width, 100%); min-height: var(--go-header-height, 0); font-weight: 700;

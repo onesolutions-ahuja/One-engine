@@ -235,7 +235,7 @@ const LOGIC = new Set([
   // Data ranges and order: the page logic reads them, the template draws no part.
   'tableSort', 'iconId', 'cardsPerRow', 'cardsPerColumn', 'imagePlacement',
   'badgeVisible', 'badgeAlignment', 'cardPadding', 'cardMinWidth', 'cardWidth',
-  'cardButtonPlacement',
+  'cardButtonPlacement', 'overlayFrosted', 'overlayBlur', 'detailsReveal',
   'calendarStartHour', 'calendarEndHour', 'calendarSlotMinutes', 'calendarTimeZone',
   'calendarFreeColor', 'calendarBlockedColor',
 ]);
@@ -298,6 +298,7 @@ function cardSettings(): Readonly<Record<string, string>> {
     cardButtonPlacement: 'cardButtonPlacement',
     cardMinWidth: 'minWidth', cardWidth: 'cardWidth', imagePlacement: 'imagePlacement',
     badgeVisible: 'badgeVisible', badgeAlignment: 'badgeAlignment',
+    overlayFrosted: 'overlayFrosted', overlayBlur: 'overlayBlur', detailsReveal: 'detailsReveal',
   };
 }
 

@@ -40,6 +40,7 @@ import {applySmartVisibleFormula} from './smart-visible-formula.js';
 import {applySmartDisabledFormula,applySmartNumpadDateMode,applySmartCartSummaryVisible,applySmartTextKeypad,applySmartInputFieldRules,applySmartTableColumns,applySmartChartDays,applySmartTableFooterVisible,applySmartTableShowWhen} from './smart-disabled-formula.js';
 import {applySmartIdCard} from './smart-id-card.js';
 import {applySmartProfileGrid} from './smart-profile-grid.js';
+import {applySmartCardOverlay} from './smart-card-overlay.js';
 import {applySmartPairedScreens} from './smart-paired-screens.js';
 import {applySmartBuilderPropertyParity} from './smart-builder-property-parity.js';
 import {applySupportedRibbonProperties} from './smart-ribbon-supported-properties.js';
@@ -970,6 +971,9 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   await applySmartTableShowWhen(client);
   // Smart ID Card reuses the Card Grid rules, so it runs after every Card Grid step.
   await applySmartIdCard(client);
+  // Card Grid Overlay settings: after the ID card (which does not use them), before the
+  // Profile Grid, which copies them.
+  await applySmartCardOverlay(client);
   // Smart Profile Grid reuses the Card Grid rules too (after the ID card, before the parity pass).
   await applySmartProfileGrid(client);
   await applySmartPairedScreens(client);

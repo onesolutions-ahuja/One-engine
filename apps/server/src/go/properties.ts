@@ -198,6 +198,7 @@ const BEHAVIOUR: Readonly<Record<string, readonly string[]>> = {
   smart_card_grid: ['objectApiName', 'collectionFormula', 'filterFormula', 'textSource', 'cardValue', 'cardDescription',
     'imageSource', 'cardsPerRow', 'cardsPerColumn', 'gap', 'selectionMode', 'emptyText', 'visualStyle',
     'imagePlacement', 'imageShape', 'imageIcon', 'badgeText', 'badgeVisible', 'filterMode',
+    'overlayFrosted', 'overlayBlur', 'detailsReveal',
     'customButton1Label', 'customButton1Visible', 'customButton1Shape',
     'customButton2Label', 'customButton2Visible', 'customButton2Shape'],
   smart_table: ['objectApiName', 'collectionFormula', 'filterFormula', 'tableColumns', 'rowHeight', 'emptyText',

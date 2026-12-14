@@ -27,13 +27,16 @@ export const cardGrid = defineComponent({
     badgeVisible: 'boolean',
     badgeAlignment: 'text',
     cardButtonPlacement: 'text',
+    overlayFrosted: 'boolean',
+    overlayBlur: 'number',
+    detailsReveal: 'text',
     onSelect: 'handler',
     onAction: 'handler',
     className: 'text',
   },
   alias: {label: 'title', textSource: 'title'},
   empty: true,
-  tsx: cssImport('CardGrid') + siblingImport('AssetImage') + siblingImport('Icon') + `
+  tsx: cssImport('CardGrid') + siblingImport('AssetImage') + siblingImport('Icon') + `import type {CSSProperties} from 'react';
 
 export type CardGridItem = {
   id?: string;
@@ -72,7 +75,7 @@ export type CardGridProps = {
   minWidth?: number;
   /** A fixed card width in pixels. */
   cardWidth?: number;
-  /** Where the picture sits: top, bottom, left or right of the text. */
+  /** Where the picture sits: top, bottom, left or right of the text, or "overlay" (fills the card, text floats on it). */
   imagePlacement?: string;
   /** Whether the saved badge draws on each card. */
   badgeVisible?: boolean;
@@ -80,6 +83,12 @@ export type CardGridProps = {
   badgeAlignment?: string;
   /** Where the card's own button sits: start or end of the button row. */
   cardButtonPlacement?: string;
+  /** Overlay only: the text box is see-through with a blur of the picture behind it. */
+  overlayFrosted?: boolean;
+  /** Overlay only: blur strength in pixels (default 12). */
+  overlayBlur?: number;
+  /** "selected": the description and buttons show only on the selected card. */
+  detailsReveal?: string;
   onSelect?: (id: string) => void;
   onAction?: (action: CardGridAction['key'], id: string) => void;
   className?: string;
@@ -102,6 +111,9 @@ export default function CardGrid({
   badgeVisible = true,
   badgeAlignment,
   cardButtonPlacement,
+  overlayFrosted,
+  overlayBlur,
+  detailsReveal,
   onSelect,
   onAction,
   className,
@@ -122,7 +134,12 @@ export default function CardGrid({
   const bodyStyle = padding !== undefined ? {padding: padding + 'px'} : undefined;
   const placement = imagePlacement === 'bottom' ? 'bottom'
     : imagePlacement === 'left' ? 'left'
-      : imagePlacement === 'right' ? 'right' : 'top';
+      : imagePlacement === 'right' ? 'right'
+        : imagePlacement === 'overlay' ? 'overlay' : 'top';
+  const overlay = placement === 'overlay';
+  const blur = overlayBlur !== undefined && Number.isFinite(overlayBlur) ? Math.max(0, Math.min(60, overlayBlur)) : 12;
+  const overlayClass = 'card-grid__overlay' + (overlayFrosted ? ' card-grid__overlay--frosted' : '');
+  const overlayStyle = overlayFrosted ? ({'--card-grid-blur': blur + 'px'} as CSSProperties) : undefined;
   return (
     <section className={['card-grid', className].filter(Boolean).join(' ')} >
       {title ? <h2 className="card-grid__heading" >{title}</h2> : null}
@@ -133,13 +150,8 @@ export default function CardGrid({
         <div className="card-grid__grid" style={gridStyle} >
           {shown.map((item, index) => {
             const id = item.id ?? String(index);
-            return (
-              <article
-                key={id}
-                className={'card-grid__card card-grid__card--image-' + placement + (selectedId === id ? ' is-selected' : '')}
-                onClick={() => onSelect?.(id)}
-              >
-                {item.image ? <AssetImage className="card-grid__image" src={item.image} /> : null}
+            const content = (
+              <>
                 <div className="card-grid__body" style={bodyStyle}>
                   <div className="card-grid__header">
                   <div className={'card-grid__title-row' + (badgeAlignment === 'left' ? ' card-grid__title-row--badge-left' : '')}>
@@ -187,6 +199,17 @@ export default function CardGrid({
                     {actionLabel}
                   </button>
                 ) : null}
+              </>
+            );
+            return (
+              <article
+                key={id}
+                className={'card-grid__card card-grid__card--image-' + placement + (selectedId === id ? ' is-selected' : '')
+                  + (detailsReveal === 'selected' ? ' card-grid__card--reveal' : '')}
+                onClick={() => onSelect?.(id)}
+              >
+                {item.image ? <AssetImage className="card-grid__image" src={item.image} /> : null}
+                {overlay ? <div className={overlayClass} style={overlayStyle}>{content}</div> : content}
               </article>
             );
           })}
@@ -379,6 +402,55 @@ export default function CardGrid({
 .card-grid__actions--start .card-grid__card-button {
   margin-left: 0;
   margin-right: auto;
+}
+
+.card-grid__card--image-overlay {
+  position: relative;
+  min-height: 180px;
+}
+
+.card-grid__card--image-overlay .card-grid__image {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+
+.card-grid__overlay {
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  bottom: var(--space-2);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 2 * var(--space-2));
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.card-grid__overlay--frosted {
+  background: color-mix(in srgb, var(--color-surface) 60%, transparent);
+  -webkit-backdrop-filter: blur(var(--card-grid-blur, 12px)) saturate(160%);
+  backdrop-filter: blur(var(--card-grid-blur, 12px)) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .card-grid__overlay--frosted {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--color-surface);
+  }
+}
+
+.card-grid__card--reveal:not(.is-selected) .card-grid__description,
+.card-grid__card--reveal:not(.is-selected) .card-grid__actions,
+.card-grid__card--reveal:not(.is-selected) > .card-grid__card-button,
+.card-grid__card--reveal:not(.is-selected) .card-grid__overlay > .card-grid__card-button {
+  display: none;
 }
 
 .card-grid__empty {

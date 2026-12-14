@@ -6,6 +6,9 @@ type Mode='horizontal'|'vertical'|'placement'|'imageFill'|'orientation';
 type Item={value:string;label:string;icon:ReactNode};
 
 function PlacementGlyph({value}:{value:string}){
+ // Card Grid Overlay: the picture fills the card; a text box floats on its lower edge.
+ if(value==='overlay')return <svg width="22" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+  <rect x="2" y="2" width="20" height="20" rx="2" opacity=".35"/><rect x="4" y="14" width="16" height="6" rx="1.5"/></svg>;
  const vertical=value==='left'||value==='center'||value==='right';
  const guide=vertical?(value==='left'?3:value==='right'?21:12):(value==='top'?3:value==='bottom'?21:12);
  const bars=vertical?
@@ -31,7 +34,7 @@ function items(mode:Mode):Item[]{
   value,label:value[0].toUpperCase()+value.slice(1),icon:<PlacementGlyph value={value}/>}));
  if(mode==='vertical')return ['top','middle','bottom'].map(value=>({
   value,label:value[0].toUpperCase()+value.slice(1),icon:<PlacementGlyph value={value}/>}));
- if(mode==='placement')return ['top','middle','bottom','left','center','right'].map(value=>({
+ if(mode==='placement')return ['top','middle','bottom','left','center','right','overlay'].map(value=>({
   value,label:value[0].toUpperCase()+value.slice(1),icon:<PlacementGlyph value={value}/>}));
  if(mode==='orientation')return [
   {value:'horizontal',label:'Horizontal',icon:<Columns3 size={19}/>},
@@ -47,7 +50,8 @@ export default function Design2IconDropdown({mode,label,value,disabled,onChange,
  const [position,setPosition]=useState({top:0,left:0});
  const trigger=useRef<HTMLButtonElement>(null);
  const popup=useRef<HTMLDivElement>(null);
- const list=items(mode);
+ // Overlay is listed only where this component's SQL choices include it (Card Grid).
+ const list=items(mode).filter(option=>option.value!=='overlay'||Boolean(allowed?.includes('overlay')));
  const selected=list.find(item=>item.value===value)??list[0];
  useEffect(()=>{
   if(!open)return;

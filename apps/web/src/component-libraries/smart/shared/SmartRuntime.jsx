@@ -14,6 +14,7 @@ import {smartShapeAppearance} from "./SmartShapeAppearance.js";
 import {gridCardHeight,gridCardWidth,smartRenderProperties,readableText,selectedTabText} from "./SmartResolvedProperties.mjs";
 import {smartCustomButtonAppearance} from "./SmartCustomButtonAppearance.js";
 import {smartPartOffsetStyle,smartPartOrderStyle} from "./SmartPartPlacement.js";
+import {smartOverlayBoxStyle,smartDetailsHidden} from "./SmartCardOverlay.js";
 import {isSelectedSqlFormula} from "../../shared/formulaKinds.js";
 import {useTenantImageSource,useTenantImageWidth} from "../../shared/TenantImage.jsx";
 import SmartIdCardFields from "../../smart_id_card/SmartIdCardFields.jsx";
@@ -228,6 +229,8 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
  // An ID card shows its photo beside the details unless a placement is authored.
  const imagePlacement=p.imagePlacement||(idCard?"left":p.imagePlacement);
  const horizontal=["left","right"].includes(imagePlacement);
+ // Overlay: the photo fills the card and the title/details box floats on it.
+ const overlay=grid&&!idCard&&imagePlacement==="overlay";
  const imageHeight=number(p.imageHeight,220,0,1200);
  // Keep the historical automatic image fill/50-50 split until a dimension is
  // authored. The image area uses height for top/bottom, width for left/right.
@@ -304,7 +307,7 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
    }} data-design-area={p.builderPreview?"Header":undefined}>{header}</div>;
  // Image Shape (Profile Grid; any grid card when set): the image area is a fixed box in that
  // shape (circle, rounded…), centred beside or above the text. Unset: no change to the card.
- const shaped=grid&&typeof p.imageShape==="string"&&p.imageShape.startsWith("shape:");
+ const shaped=grid&&!overlay&&typeof p.imageShape==="string"&&p.imageShape.startsWith("shape:");
  const shapeWidth=horizontal?(imageWidth??120):(imageWidth??(hasImageHeight?imageHeight:120));
  const shapeHeight=horizontal?(hasImageHeight?imageHeight:shapeWidth):(hasImageHeight?imageHeight:shapeWidth);
  const shapeGap=cardPadding===null?10:cardPadding;
@@ -317,6 +320,102 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
  const showImageIcon=Boolean(imageIconId)&&!imageError&&!image;
  const imageIconSize=p.imageIconSize!==undefined&&p.imageIconSize!==null&&p.imageIconSize!==""
   ?number(p.imageIconSize,48,4,1200):"50%";
+ // Details: part "all" (description, value, buttons), or, for Show details = selected,
+ // "value" (always shown) and "rest" (description and buttons, shown on the selected card).
+ const renderDetails=part=>(grid&&!idCard&&(part==="value"?Boolean(value):part==="rest"
+   ?Boolean(description||buttonText||customButtons.length>0)
+   :(description||value||buttonText||customButtons.length>0||p.builderPreview))&&<div className="smart-card-details"
+   // After the title (order 1): name first, then price / description / buttons.
+   style={{order:2,...(cardPadding===null?{}:{padding:cardPadding+"px"})}}>
+   {part!=="value"&&description&&<span data-md-bind={p.builderPreview?"cardDescription":undefined} data-md-bind-titles={p.builderPreview?"Card description":undefined} className="smart-card-description" data-design-area={p.builderPreview?"Header Supporting":undefined} 
+     style={{...smartPartOffsetStyle(p,"supporting"),color:description==='FORMULAERROR'?formulaDisplayErrorColor:
+      focusedText||p.supportingTextColor||undefined,
+      backgroundColor:p.supportingBackgroundColor||undefined,
+      border:p.supportingBorderColor?"1px solid "+p.supportingBorderColor:undefined,
+      fontWeight:focusedWeight??(typeof p.supportingBold==="boolean"?(p.supportingBold?700:400):undefined),
+      fontSize:p.supportingTextSize!==undefined&&p.supportingTextSize!==null&&p.supportingTextSize!==""
+       ?number(p.supportingTextSize,14,8,96):undefined,
+      width:p.supportingBoxWidth!==undefined&&p.supportingBoxWidth!==null&&p.supportingBoxWidth!==""?number(p.supportingBoxWidth,0,0,1200)+"px":undefined,
+      minHeight:p.supportingBoxHeight!==undefined&&p.supportingBoxHeight!==null&&p.supportingBoxHeight!==""?number(p.supportingBoxHeight,0,0,1200)+"px":undefined,
+      borderRadius:p.supportingRadius!==undefined?number(p.supportingRadius,0,0,600):undefined,
+      boxShadow:p.supportingShadow==="large"?"0 8px 20px #0003":p.supportingShadow==="medium"?"0 3px 9px #0003":p.supportingShadow==="small"?"0 1px 4px #0002":undefined,
+      whiteSpace:p.supportingWrapText===false?"nowrap":p.supportingWrapText===true?"pre-line":undefined,
+      textAlign:["left","center","right"].includes(p.supportingAlignment)?p.supportingAlignment:undefined}}>{description}</span>}
+   {(part==="value"?value:part==="rest"?(buttonText||customButtons.length>0):(value||buttonText||customButtons.length>0))&&<div data-design-area={p.builderPreview?"Footer":undefined} className="smart-card-footer"
+    style={{...smartPartOffsetStyle(p,"footer"),backgroundColor:p.footerBackgroundColor||undefined,
+     border:p.footerBorderColor?"1px solid "+p.footerBorderColor:undefined,
+     borderRadius:p.footerRadius!==undefined?number(p.footerRadius,0,0,600):undefined,
+     boxShadow:p.footerShadow==="large"?"0 8px 20px #0003":p.footerShadow==="medium"?"0 3px 9px #0003":p.footerShadow==="small"?"0 1px 4px #0002":undefined,
+     whiteSpace:p.footerWrapText===false?"nowrap":p.footerWrapText===true?"normal":undefined,
+     height:p.footerHeight!==undefined&&p.footerHeight!==null&&p.footerHeight!==""
+      ?number(p.footerHeight,0,0,1200):undefined,
+     minHeight:p.footerHeight!==undefined&&p.footerHeight!==null&&p.footerHeight!==""
+      ?number(p.footerHeight,0,0,1200):undefined,
+     width:p.footerWidth!==undefined&&p.footerWidth!==null&&p.footerWidth!==""
+      ?number(p.footerWidth,0,0,1200)+"px":undefined,
+     maxWidth:"100%",
+     justifyContent:p.footerAlignment==="center"?"center":p.footerAlignment==="right"?"flex-end":
+      p.footerAlignment==="left"?"flex-start":undefined}}>
+    {part==="all"&&!value&&!buttonText&&!customButtons.length&&p.builderPreview&&<strong className="smart-card-value" style={{fontSize:12,opacity:.65}}>Footer</strong>}
+    {part!=="rest"&&value&&<strong data-md-bind={p.builderPreview?"cardValue":undefined} data-md-bind-titles={p.builderPreview?"Card value":undefined} className="smart-card-value"
+      style={{color:value==='FORMULAERROR'?formulaDisplayErrorColor:
+       focusedText||p.footerTextColor||undefined,
+       fontWeight:focusedWeight??(typeof p.footerBold==="boolean"?(p.footerBold?700:400):undefined),
+       fontSize:p.footerTextSize!==undefined&&p.footerTextSize!==null&&p.footerTextSize!==""
+        ?number(p.footerTextSize,19,8,96):undefined}}>{value}</strong>}
+    {part!=="value"&&buttonText&&<button data-md-bind={p.builderPreview?"cardButtonText":undefined} data-md-bind-titles={p.builderPreview?"Card button text":undefined} type="button" data-design-area={p.builderPreview?"Button 3":undefined} className="smart-card-button"
+      disabled={!onButtonClick||p.builderPreview} aria-label={buttonText||"Button"}
+      style={{
+       ...smartPartOrderStyle(p.cardButtonPlacement,"right"),
+       ...smartPartOffsetStyle(p,"cardButton"),
+       backgroundColor:p.cardButtonFill||p.accentColor||SMART_BLUE,
+       borderColor:p.cardButtonBorderColor||p.cardButtonFill||p.accentColor||SMART_BLUE,
+       ...smartShapeAppearance(p.cardButtonShape||"shape:round-rectangle",
+        p.cardButtonRadius!==undefined&&p.cardButtonRadius!==null&&p.cardButtonRadius!==""
+         ?number(p.cardButtonRadius,8,0,200)
+         :p.cardButtonShape==="shape:rectangle"?0:8),
+       color:readableText(p.cardButtonFill||p.accentColor||SMART_BLUE,p.cardButtonTextColor)||"#fff",
+       fontSize:number(p.cardButtonTextSize,14,8,48),
+       boxShadow:p.cardButtonShadow==="large"?"0 8px 20px #0003":p.cardButtonShadow==="medium"?"0 3px 9px #0003":p.cardButtonShadow==="small"?"0 1px 4px #0002":undefined,
+       width:p.cardButtonWidth!==undefined&&p.cardButtonWidth!==null&&p.cardButtonWidth!==""
+        ?number(p.cardButtonWidth,0,0,1200)+"px":undefined,
+       height:p.cardButtonHeight!==undefined&&p.cardButtonHeight!==null&&p.cardButtonHeight!==""
+        ?number(p.cardButtonHeight,0,0,1200)+"px":undefined,
+       fontWeight:typeof p.cardButtonBold==="boolean"?(p.cardButtonBold?700:400):undefined,
+       whiteSpace:p.cardButtonWrapText===false?"nowrap":
+        p.cardButtonWrapText===true?"normal":undefined,
+       // Design 2 Button R3C2 aligns the button caption, not the card header.
+       textAlign:["left","center","right"].includes(p.cardButtonAlignment)
+        ?p.cardButtonAlignment:undefined,
+       justifyContent:p.cardButtonAlignment==="left"?"flex-start":
+        p.cardButtonAlignment==="right"?"flex-end":
+        p.cardButtonAlignment==="center"?"center":undefined
+      }}
+      onClick={event=>{event.stopPropagation();onButtonClick?.();}}>{buttonText}</button>}
+    {(part==="value"?[]:customButtons).map(key=>{
+     const label=gridText(p,key+"Label",record)||(key==="customButton1"?"+":"−");
+     return <button key={key} data-md-bind={p.builderPreview?(key+"Label"):undefined} data-design-area={p.builderPreview?(key==="customButton1"?"Button":"Button 2"):undefined} type="button" className="smart-card-button smart-card-custom-action"
+      style={{...smartCustomButtonAppearance(p,key),...smartPartOrderStyle(p[key+"Placement"],"right"),...smartPartOffsetStyle(p,key)}} disabled={!p.actionFlows?.[key]||!onCustomButton||p.previewOnly||p.builderPreview}
+      aria-label={label}
+      onClick={event=>{event.stopPropagation();onCustomButton?.(key);}}>{label}</button>;
+    })}
+   </div>}
+  </div>);
+ const detailsHidden=smartDetailsHidden(p,selected);
+ // The Builder always shows every part open, so each stays editable.
+ const revealMode=p.detailsReveal==="selected"&&p.builderPreview!==true;
+ const revealRest=node=>node&&<div className="smart-card-reveal" data-open={detailsHidden?"false":"true"} style={{order:2,display:"grid",
+   gridTemplateRows:detailsHidden?"0fr":"1fr",transition:"grid-template-rows .25s ease",minHeight:0,minWidth:0}}>
+   <div style={{overflow:"hidden",minHeight:0,minWidth:0}} aria-hidden={detailsHidden?"true":undefined}
+    inert={detailsHidden?"":undefined}>{node}</div></div>;
+ const detailsNode=revealMode
+  ?<>{renderDetails("value")}{revealRest(renderDetails("rest"))}</>
+  :renderDetails("all");
+ const overlayInset=cardPadding===null?10:cardPadding;
+ const overlayNode=overlay&&<div className={"smart-card-overlay"+(p.overlayFrosted===true||p.overlayFrosted==="true"?" smart-card-overlay-frosted":"")}
+  style={smartOverlayBoxStyle(p,{inset:overlayInset,radius:number(p.radius,12),
+   color:selected&&p.selectedCardColor?p.selectedCardColor:p.backgroundColor})}>
+  {headerNode}{detailsNode}</div>;
  return <article className="smart-card"
   data-design-area={p.builderPreview&&grid?"Card Body":undefined}
   onClick={onSelect?event=>{if(event.target.closest("button"))return;onSelect();}:undefined}
@@ -363,7 +462,8 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
       backgroundColor:p.imageBackgroundColor||undefined}:{} ),
     borderRadius:p.imageRadius!==undefined?number(p.imageRadius,0,0,600):undefined,
     boxShadow:p.imageShadow==="large"?"0 8px 20px #0003":p.imageShadow==="medium"?"0 3px 9px #0003":p.imageShadow==="small"?"0 1px 4px #0002":undefined,
-    ...shapedImageStyle}}>
+    ...shapedImageStyle,
+    ...(overlay?{position:"absolute",inset:0,flex:"none",maxHeight:"none",order:0}:{})}}>
    {imageError?<span role="alert" style={{color:formulaDisplayErrorColor,padding:8}}>FORMULAERROR</span>
     :single&&p.builderPreview&&!image
      ?<div className="smart-image-empty smart-editor-image-placeholder" aria-label={missingImageLabel}
@@ -398,84 +498,8 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
     resolve={(key,source)=>scopedDisplayExpression(p,key,source,record)}
     offsetStyle={key=>smartPartOffsetStyle(p,key)}
     padding={cardPadding} focusedText={focusedText} errorColor={formulaDisplayErrorColor}/>
-  </div>:headerNode}
-  {grid&&!idCard&&(description||value||buttonText||customButtons.length>0||p.builderPreview)&&<div className="smart-card-details"
-   // After the title (order 1): name first, then price / description / buttons.
-   style={{order:2,...(cardPadding===null?{}:{padding:cardPadding+"px"})}}>
-   {description&&<span data-md-bind={p.builderPreview?"cardDescription":undefined} data-md-bind-titles={p.builderPreview?"Card description":undefined} className="smart-card-description" data-design-area={p.builderPreview?"Header Supporting":undefined} 
-     style={{...smartPartOffsetStyle(p,"supporting"),color:description==='FORMULAERROR'?formulaDisplayErrorColor:
-      focusedText||p.supportingTextColor||undefined,
-      backgroundColor:p.supportingBackgroundColor||undefined,
-      border:p.supportingBorderColor?"1px solid "+p.supportingBorderColor:undefined,
-      fontWeight:focusedWeight??(typeof p.supportingBold==="boolean"?(p.supportingBold?700:400):undefined),
-      fontSize:p.supportingTextSize!==undefined&&p.supportingTextSize!==null&&p.supportingTextSize!==""
-       ?number(p.supportingTextSize,14,8,96):undefined,
-      width:p.supportingBoxWidth!==undefined&&p.supportingBoxWidth!==null&&p.supportingBoxWidth!==""?number(p.supportingBoxWidth,0,0,1200)+"px":undefined,
-      minHeight:p.supportingBoxHeight!==undefined&&p.supportingBoxHeight!==null&&p.supportingBoxHeight!==""?number(p.supportingBoxHeight,0,0,1200)+"px":undefined,
-      borderRadius:p.supportingRadius!==undefined?number(p.supportingRadius,0,0,600):undefined,
-      boxShadow:p.supportingShadow==="large"?"0 8px 20px #0003":p.supportingShadow==="medium"?"0 3px 9px #0003":p.supportingShadow==="small"?"0 1px 4px #0002":undefined,
-      whiteSpace:p.supportingWrapText===false?"nowrap":p.supportingWrapText===true?"pre-line":undefined,
-      textAlign:["left","center","right"].includes(p.supportingAlignment)?p.supportingAlignment:undefined}}>{description}</span>}
-   {(value||buttonText||customButtons.length>0)&&<div data-design-area={p.builderPreview?"Footer":undefined} className="smart-card-footer"
-    style={{...smartPartOffsetStyle(p,"footer"),backgroundColor:p.footerBackgroundColor||undefined,
-     border:p.footerBorderColor?"1px solid "+p.footerBorderColor:undefined,
-     borderRadius:p.footerRadius!==undefined?number(p.footerRadius,0,0,600):undefined,
-     boxShadow:p.footerShadow==="large"?"0 8px 20px #0003":p.footerShadow==="medium"?"0 3px 9px #0003":p.footerShadow==="small"?"0 1px 4px #0002":undefined,
-     whiteSpace:p.footerWrapText===false?"nowrap":p.footerWrapText===true?"normal":undefined,
-     height:p.footerHeight!==undefined&&p.footerHeight!==null&&p.footerHeight!==""
-      ?number(p.footerHeight,0,0,1200):undefined,
-     minHeight:p.footerHeight!==undefined&&p.footerHeight!==null&&p.footerHeight!==""
-      ?number(p.footerHeight,0,0,1200):undefined,
-     width:p.footerWidth!==undefined&&p.footerWidth!==null&&p.footerWidth!==""
-      ?number(p.footerWidth,0,0,1200)+"px":undefined,
-     maxWidth:"100%",
-     justifyContent:p.footerAlignment==="center"?"center":p.footerAlignment==="right"?"flex-end":
-      p.footerAlignment==="left"?"flex-start":undefined}}>
-    {!value&&!buttonText&&!customButtons.length&&p.builderPreview&&<strong className="smart-card-value" style={{fontSize:12,opacity:.65}}>Footer</strong>}
-    {value&&<strong data-md-bind={p.builderPreview?"cardValue":undefined} data-md-bind-titles={p.builderPreview?"Card value":undefined} className="smart-card-value"
-      style={{color:value==='FORMULAERROR'?formulaDisplayErrorColor:
-       focusedText||p.footerTextColor||undefined,
-       fontWeight:focusedWeight??(typeof p.footerBold==="boolean"?(p.footerBold?700:400):undefined),
-       fontSize:p.footerTextSize!==undefined&&p.footerTextSize!==null&&p.footerTextSize!==""
-        ?number(p.footerTextSize,19,8,96):undefined}}>{value}</strong>}
-    {buttonText&&<button data-md-bind={p.builderPreview?"cardButtonText":undefined} data-md-bind-titles={p.builderPreview?"Card button text":undefined} type="button" data-design-area={p.builderPreview?"Button 3":undefined} className="smart-card-button"
-      disabled={!onButtonClick||p.builderPreview} aria-label={buttonText||"Button"}
-      style={{
-       ...smartPartOrderStyle(p.cardButtonPlacement,"right"),
-       ...smartPartOffsetStyle(p,"cardButton"),
-       backgroundColor:p.cardButtonFill||p.accentColor||SMART_BLUE,
-       borderColor:p.cardButtonBorderColor||p.cardButtonFill||p.accentColor||SMART_BLUE,
-       ...smartShapeAppearance(p.cardButtonShape||"shape:round-rectangle",
-        p.cardButtonRadius!==undefined&&p.cardButtonRadius!==null&&p.cardButtonRadius!==""
-         ?number(p.cardButtonRadius,8,0,200)
-         :p.cardButtonShape==="shape:rectangle"?0:8),
-       color:readableText(p.cardButtonFill||p.accentColor||SMART_BLUE,p.cardButtonTextColor)||"#fff",
-       fontSize:number(p.cardButtonTextSize,14,8,48),
-       boxShadow:p.cardButtonShadow==="large"?"0 8px 20px #0003":p.cardButtonShadow==="medium"?"0 3px 9px #0003":p.cardButtonShadow==="small"?"0 1px 4px #0002":undefined,
-       width:p.cardButtonWidth!==undefined&&p.cardButtonWidth!==null&&p.cardButtonWidth!==""
-        ?number(p.cardButtonWidth,0,0,1200)+"px":undefined,
-       height:p.cardButtonHeight!==undefined&&p.cardButtonHeight!==null&&p.cardButtonHeight!==""
-        ?number(p.cardButtonHeight,0,0,1200)+"px":undefined,
-       fontWeight:typeof p.cardButtonBold==="boolean"?(p.cardButtonBold?700:400):undefined,
-       whiteSpace:p.cardButtonWrapText===false?"nowrap":
-        p.cardButtonWrapText===true?"normal":undefined,
-       // Design 2 Button R3C2 aligns the button caption, not the card header.
-       textAlign:["left","center","right"].includes(p.cardButtonAlignment)
-        ?p.cardButtonAlignment:undefined,
-       justifyContent:p.cardButtonAlignment==="left"?"flex-start":
-        p.cardButtonAlignment==="right"?"flex-end":
-        p.cardButtonAlignment==="center"?"center":undefined
-      }}
-      onClick={event=>{event.stopPropagation();onButtonClick?.();}}>{buttonText}</button>}
-    {customButtons.map(key=>{
-     const label=gridText(p,key+"Label",record)||(key==="customButton1"?"+":"−");
-     return <button key={key} data-md-bind={p.builderPreview?(key+"Label"):undefined} data-design-area={p.builderPreview?(key==="customButton1"?"Button":"Button 2"):undefined} type="button" className="smart-card-button smart-card-custom-action"
-      style={{...smartCustomButtonAppearance(p,key),...smartPartOrderStyle(p[key+"Placement"],"right"),...smartPartOffsetStyle(p,key)}} disabled={!p.actionFlows?.[key]||!onCustomButton||p.previewOnly||p.builderPreview}
-      aria-label={label}
-      onClick={event=>{event.stopPropagation();onCustomButton?.(key);}}>{label}</button>;
-    })}
-   </div>}
-  </div>}
+  </div>:overlay?overlayNode:headerNode}
+  {!overlay&&detailsNode}
   {Boolean(badge)&&<span title={badgeResult.error||undefined} data-design-area={p.builderPreview?"Badge":undefined} data-md-bind={p.builderPreview?"badgeText":undefined} data-md-bind-titles={p.builderPreview?"Badge text":undefined} className={"smart-badge "+(p.badgeAlignment||"image-top-right")}
    style={{...smartPartOffsetStyle(p,"badge"),fontWeight:p.badgeBold===false?400:700,fontSize:number(p.badgeTextSize,12),
    color:badgeResult.error?formulaDisplayErrorColor:readableText(p.badgeBodyColor||SMART_BLUE,p.badgeTextColor)||"#fff",

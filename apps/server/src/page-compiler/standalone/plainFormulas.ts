@@ -625,7 +625,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    // address too (?tab=<MultiPage>:<id>), and the page opens that tab of that MultiPage.
    let shown:ReturnType<typeof screenArguments>|undefined;
    try{shown=screenArguments(args.slice(1));}catch{shown=undefined;}
-   const MODES=new Set(['current','popup','fullscreen','newwindow','second']);
+   const MODES=new Set(['current','popup','fullscreen','forced','newwindow','second']);
    const record=shown?shown.record:args.slice(1).find(arg=>arg.kind==='reference'
     ?arg.value.includes('.')&&!MODES.has(arg.value.toLowerCase()):arg.kind!=='literal');
    const tab=shown?.multiPage!==undefined?'tab='+encodeURIComponent(shown.multiPage)+':'+String(shown.tab):'';
@@ -645,7 +645,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     else out.push('await showOnDisplays('+q(page)+', '+q(multiPage)+', '+q(displayTab)+');');
     return;
    }
-   const popup=shown?.mode==='popup'||shown?.mode==='fullscreen';
+   const popup=shown?.mode==='popup'||shown?.mode==='fullscreen'||shown?.mode==='forced';
    const query=[...(tab?[tab]:[]),...(popup?['popup=1']:[])];
    const base='/pages/'+page+(query.length?'?'+query.join('&'):'');
    const target=record?'\''+base+(query.length?'&':'?')+"recordId=' + encodeURIComponent(String("

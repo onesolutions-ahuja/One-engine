@@ -157,7 +157,7 @@ export default function SmartFormulaField({value,onChange,fields,disabled,label,
   if(custom)return custom;
   if(flowReferences&&isScreenAction(next)){
    try{const {page,mode}=parseScreenAction(next);
-    if(!actionPages.some(item=>item.apiName===page&&item.status!=='Inactive'&&(item.pageType==='App Page'||(mode==='popup'||mode==='fullscreen')&&item.pageType==='In-Screen Page')))return 'Choose a page available for this window mode (In-Screen pages open as popup or full screen)';
+    if(!actionPages.some(item=>item.apiName===page&&item.status!=='Inactive'&&(item.pageType==='App Page'||(mode==='popup'||mode==='fullscreen'||mode==='forced')&&item.pageType==='In-Screen Page')))return 'Choose a page available for this window mode (In-Screen pages open as popup or full screen)';
     return null;}catch(error){return error instanceof Error?error.message:'Invalid screen';}
   }
   if(flowReferences&&isActionPlan(next)){

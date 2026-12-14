@@ -127,3 +127,11 @@ test('SCREEN( shows no page list (the tree picker chooses the page); PRINT( stil
  assert.equal(actionArgumentSuggestions('=SCREEN(ti',[],[],pages),null);
  assert.deepEqual(actionArgumentSuggestions('=PRINT(',[],[],pages)?.choices.map(item=>item.apiName),['receipt']);
 });
+
+test('SCREEN(page, forced, MultiPage, n): a popup with no close, on that tab; popup alone stays as it was',()=>{
+ const forced=parseScreenAction('SCREEN(popup_tall, forced, cashcount, 2)') as {mode:string;multiPage?:string;tab?:number};
+ assert.equal(forced.mode,'forced');
+ assert.equal(forced.multiPage,'cashcount');
+ assert.equal(forced.tab,2);
+ assert.equal((parseScreenAction('SCREEN(popup_tall, popup, cashcount, 2)') as {mode:string}).mode,'popup');
+});

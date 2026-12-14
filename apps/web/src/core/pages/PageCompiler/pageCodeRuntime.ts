@@ -804,8 +804,9 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     if(!(error instanceof NotHeld))throw error;
     note(key,error.object?'unheld:'+error.object:'unheld',error.object||undefined,error.criteria);
    }
-   if(!action.data){
-    // Screen-only action (STATE, SCREEN, LOCKSCREEN): nothing to save.
+   // Screen-only action (STATE, SCREEN, LOCKSCREEN): nothing to save. One that reads rows
+   // this screen does not hold (COUNTIFS on another Object, say) runs on the server instead.
+   if(!action.data&&(predicted||!action.reads.length)){
     if(!predicted)throw Error('This action needs the server');
     io.show({changes:[],state:{...tap.stateChanges}});
     timing.shown(true);

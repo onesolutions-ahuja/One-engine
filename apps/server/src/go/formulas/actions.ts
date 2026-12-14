@@ -31,7 +31,7 @@ const withAlias = (args: ActionNode[], ctx: ActionContext): { rest: ActionNode[]
 
 /** The mode words of SCREEN (Une's screenTarget.ts SCREEN_MODES). */
 const isMode = (word: string | null): boolean =>
-  !!word && ['current', 'popup', 'fullscreen', 'newwindow', 'second'].includes(word.toLowerCase());
+  !!word && ['current', 'popup', 'fullscreen', 'forced', 'newwindow', 'second'].includes(word.toLowerCase());
 
 const pageName = (node: ActionNode | undefined, ctx: ActionContext): string => {
   const name = literal(node);
@@ -79,7 +79,7 @@ export function actionStatements(name: string, args: ActionNode[], ctx: ActionCo
       }
       const name = JSON.stringify(page);
       const recordCode = record ? emit(record, ctx) : 'undefined';
-      if (mode === 'popup' || mode === 'fullscreen') {
+      if (mode === 'popup' || mode === 'fullscreen' || mode === 'forced') {
         const lines = [`openPopup(${name}, ${recordCode});`];
         if (multi) lines.push(`setPageTab(${name}, ${tab});`);
         return lines;

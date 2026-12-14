@@ -6,7 +6,7 @@ import {SCREEN_PICKER_MODES,screenArgs,screenTree,screenPickerGroups,type Screen
  type ScreenPickerMode,type ScreenTreeMultiPage} from './screenPickerTree';
 
 type PickerPage={apiName:string;label:string;pageType:string;status:string};
-const modeLabels:Record<ScreenPickerMode,string>={'':'Switch only',current:'Current',popup:'Popup',fullscreen:'Full screen'};
+const modeLabels:Record<ScreenPickerMode,string>={'':'Switch only',current:'Current',popup:'Popup',fullscreen:'Full screen',forced:'Popup (no close)'};
 
 /** The tree icon in the Actions formula: app > page > MultiPage > tab (MultiPages inside tabs, any depth)
  * and the mode; it writes SCREEN(page, [mode], MultiPage, tabId). Tabs are written by id, never by name.
@@ -63,7 +63,7 @@ export default function ScreenPicker({pages,apps,loadTargets,onPick,onClose,disa
  useEffect(()=>{if(open&&query.trim())screens.forEach(page=>load(page.apiName));},[open,query]); // eslint-disable-line react-hooks/exhaustive-deps
  const pick=(page:PickerPage,multiPage?:string,tab?:number)=>{
   // An In-Screen Page only opens as a popup.
-  const chosen:ScreenPickerMode=page.pageType==='In-Screen Page'&&mode!=='popup'&&mode!=='fullscreen'?'popup':mode;
+  const chosen:ScreenPickerMode=page.pageType==='In-Screen Page'&&mode!=='popup'&&mode!=='fullscreen'&&mode!=='forced'?'popup':mode;
   onPick(screenArgs(page.apiName,chosen,multiPage,tab));
   setOpenState(false);
  };

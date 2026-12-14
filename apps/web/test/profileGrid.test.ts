@@ -14,7 +14,7 @@ test('Profile Grid is a grid card component registered in the manifest',()=>{
 });
 
 test('image shape and centre icon only apply when set (Card Grid unchanged)',()=>{
- assert.match(runtime,/const shaped=grid&&typeof p\.imageShape==="string"&&p\.imageShape\.startsWith\("shape:"\);/);
+ assert.match(runtime,/const shaped=grid&&!overlay&&typeof p\.imageShape==="string"&&p\.imageShape\.startsWith\("shape:"\);/);
  assert.match(runtime,/const shapedImageStyle=shaped\?\{/);
  assert.match(runtime,/const showImageIcon=Boolean\(imageIconId\)&&!imageError&&!image;/);
  assert.match(runtime,/smartIconPaint\(imageIconId,p\.imageIconColor\|\|"#FFFFFF"\)/);

@@ -1630,3 +1630,9 @@ smart_video,width,No,"read, no JS fallback; absent = CSS default or off (smart/s
 (smart_* shared code),searchMinChars,No,Not in catalog; only in SmartRuntime.jsx
 (smart_* shared code),selectedTextColor,No,Not in catalog; only in SmartRuntime.jsx
 (smart_* shared code),displayMode,No,Not in catalog; only in SmartRuntime.jsx
+smart_card_grid,overlayFrosted,No,"Code fallback: ""false"" (smart/shared/SmartCardOverlay.js)"
+smart_card_grid,overlayBlur,No,"Code fallback: ""12"" (smart/shared/SmartCardOverlay.js)"
+smart_card_grid,detailsReveal,No,"Code fallback: ""always"" (smart/shared/SmartCardOverlay.js)"
+smart_profile_grid,overlayFrosted,No,"Code fallback: ""false"" (smart/shared/SmartCardOverlay.js)"
+smart_profile_grid,overlayBlur,No,"Code fallback: ""12"" (smart/shared/SmartCardOverlay.js)"
+smart_profile_grid,detailsReveal,No,"Code fallback: ""always"" (smart/shared/SmartCardOverlay.js)"

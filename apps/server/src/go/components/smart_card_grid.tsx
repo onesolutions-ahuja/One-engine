@@ -30,7 +30,8 @@ export type CardAction = { name?: string; label: string; fill?: string; ink?: st
  */
 export function SmartCardGrid({ className, visible = true, records = [], filter, title, subtitle, image,
   selectedId, onSelect, cardsPerRow = 4, cardsPerColumn = 0, gap = 12,
-  imagePlacement = 'top', badge, supporting, actions = [], onAction, emptyText = 'Nothing to show' }: {
+  imagePlacement = 'top', badge, supporting, actions = [], onAction, emptyText = 'Nothing to show',
+  overlayFrosted = false, overlayBlur, detailsReveal }: {
   className?: string; visible?: boolean;
   records?: Array<Record<string, any>>;
   filter?: (row: Record<string, any>) => boolean;
@@ -44,8 +45,14 @@ export function SmartCardGrid({ className, visible = true, records = [], filter,
   onSelect?: (row: Record<string, any>) => void;
   onAction?: (name: string, row: Record<string, any>) => void;
   cardsPerRow?: number; cardsPerColumn?: number; gap?: number;
-  /** top (photo above the text), left (photo beside it) or none. */
+  /** top, bottom, left, right, or overlay (photo fills the card, text floats on it). */
   imagePlacement?: string;
+  /** Overlay only: the text box is see-through with a blur of the photo behind it. */
+  overlayFrosted?: boolean;
+  /** Overlay only: blur strength in pixels (default 12). */
+  overlayBlur?: number;
+  /** "selected": the supporting line and the small buttons show only on the selected card. */
+  detailsReveal?: string;
   actions?: CardAction[];
   /** What the grid says when it has no card. */
   emptyText?: string;
@@ -53,7 +60,9 @@ export function SmartCardGrid({ className, visible = true, records = [], filter,
   if (!visible) return null;
   const rows = filter ? records.filter(row => filter(row)) : records;
   const saved = String(imagePlacement || 'top').toLowerCase();
-  const placement = saved === 'bottom' || saved === 'left' || saved === 'right' ? saved : 'top';
+  const placement = saved === 'bottom' || saved === 'left' || saved === 'right' || saved === 'overlay' ? saved : 'top';
+  const overlay = placement === 'overlay';
+  const blur = overlayBlur !== undefined && Number.isFinite(overlayBlur) ? Math.max(0, Math.min(60, overlayBlur)) : 12;
   // The design's rule for a card photo: on top or bottom it takes the card's width and its own
   // height; on the left or right it takes the card's height and its own width.
   const mediaFirst = placement === 'top' || placement === 'left';
@@ -74,25 +83,8 @@ export function SmartCardGrid({ className, visible = true, records = [], filter,
           ? <span className="go-card-media"><CardPhoto source={photo} /></span>
           : null;
         const badgeText = typeof badge === 'function' ? badge(row) : undefined;
-        const text = (
-          <span className="go-card-text">
-            <span className="go-card-title">{title ? title(row) : String(row.Name ?? '')}</span>
-            {subtitle ? <span className="go-card-subtitle">{subtitle(row)}</span> : null}
-            {supporting ? <span className="go-card-supporting">{supporting(row)}</span> : null}
-          </span>
-        );
-        return (
-          <div key={String(row.Id ?? index)} role="button" tabIndex={0}
-            className={'go-card go-card-' + placement
-              + (selected ? ' is-selected' : '')}
-            onClick={() => onSelect?.(row)}
-            onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') onSelect?.(row); }}>
-            {mediaFirst ? media : null}
-            {text}
-            {mediaFirst ? null : media}
-            {badgeText === undefined || badgeText === null || badgeText === '' ? null
-              : <span className="go-card-badge">{badgeText}</span>}
-            {buttons.length ? (
+        const showDetails = detailsReveal !== 'selected' || selected;
+        const actionRow = showDetails ? (buttons.length ? (
               <span className="go-card-actions">
                 {buttons.map(button => (
                   <button key={button.label} type="button"
@@ -103,7 +95,29 @@ export function SmartCardGrid({ className, visible = true, records = [], filter,
                   </button>
                 ))}
               </span>
-            ) : null}
+            ) : null) : null;
+        const text = (
+          <span className="go-card-text">
+            <span className="go-card-title">{title ? title(row) : String(row.Name ?? '')}</span>
+            {subtitle ? <span className="go-card-subtitle">{subtitle(row)}</span> : null}
+            {supporting && showDetails ? <span className="go-card-supporting">{supporting(row)}</span> : null}
+          </span>
+        );
+        return (
+          <div key={String(row.Id ?? index)} role="button" tabIndex={0}
+            className={'go-card go-card-' + placement
+              + (selected ? ' is-selected' : '')}
+            onClick={() => onSelect?.(row)}
+            onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') onSelect?.(row); }}>
+            {overlay ? media : mediaFirst ? media : null}
+            {overlay
+              ? <span className={'go-card-float' + (overlayFrosted ? ' go-card-float-frosted' : '')}
+                  style={overlayFrosted ? { ['--go-overlay-blur' as string]: blur + 'px' } : undefined}>{text}{actionRow}</span>
+              : text}
+            {overlay || mediaFirst ? null : media}
+            {badgeText === undefined || badgeText === null || badgeText === '' ? null
+              : <span className="go-card-badge">{badgeText}</span>}
+            {overlay ? null : actionRow}
           </div>
         );
       })}

@@ -291,6 +291,13 @@ function renderNode(render: GoLayoutRender, node: GoNode, ctx: Context, depth: n
       attributes.push(attr('gap', String(Number(node.properties.gap) || 12)));
       const placement = textOf(node.properties.imagePlacement);
       if (placement) attributes.push(attr('imagePlacement', JSON.stringify(placement)));
+      // Overlay box: frosted glass and its blur; details shown always or on the selected card.
+      if (node.properties.overlayFrosted === true || node.properties.overlayFrosted === 'true')
+        attributes.push(attr('overlayFrosted', 'true'));
+      if (Number.isFinite(Number(node.properties.overlayBlur)) && textOf(node.properties.overlayBlur) !== '')
+        attributes.push(attr('overlayBlur', String(Number(node.properties.overlayBlur))));
+      if (textOf(node.properties.detailsReveal) === 'selected')
+        attributes.push(attr('detailsReveal', JSON.stringify('selected')));
       const badge = textOf(node.properties.badgeText);
       if (badge && node.properties.badgeVisible !== false)
         attributes.push(attr('badge', `(r) => ${record(badge)}`));

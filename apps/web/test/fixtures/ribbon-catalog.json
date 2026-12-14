@@ -18272,5 +18272,65 @@
         "component_api": "smart_video",
         "default_value": null,
         "default_value_override": null
+    },
+    {
+        "tab": "Design2",
+        "enabled": true,
+        "value_key": null,
+        "control_kind": "boolean",
+        "property_key": "overlayFrosted",
+        "component_api": "smart_card_grid",
+        "default_value": null,
+        "default_value_override": null
+    },
+    {
+        "tab": "Design2",
+        "enabled": true,
+        "value_key": null,
+        "control_kind": "number",
+        "property_key": "overlayBlur",
+        "component_api": "smart_card_grid",
+        "default_value": null,
+        "default_value_override": null
+    },
+    {
+        "tab": "Design2",
+        "enabled": true,
+        "value_key": null,
+        "control_kind": "choice",
+        "property_key": "detailsReveal",
+        "component_api": "smart_card_grid",
+        "default_value": null,
+        "default_value_override": null
+    },
+    {
+        "tab": "Design2",
+        "enabled": true,
+        "value_key": null,
+        "control_kind": "boolean",
+        "property_key": "overlayFrosted",
+        "component_api": "smart_profile_grid",
+        "default_value": null,
+        "default_value_override": null
+    },
+    {
+        "tab": "Design2",
+        "enabled": true,
+        "value_key": null,
+        "control_kind": "number",
+        "property_key": "overlayBlur",
+        "component_api": "smart_profile_grid",
+        "default_value": null,
+        "default_value_override": null
+    },
+    {
+        "tab": "Design2",
+        "enabled": true,
+        "value_key": null,
+        "control_kind": "choice",
+        "property_key": "detailsReveal",
+        "component_api": "smart_profile_grid",
+        "default_value": null,
+        "default_value_override": null
     }
 ]

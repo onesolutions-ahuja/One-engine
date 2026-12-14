@@ -58,7 +58,9 @@
 }
 
 /* Selected item expands underneath its own row, without hiding other columns. */
-.smart-cart-row-wrap{min-width:0;margin:3px 0;border:1px solid transparent;border-radius:7px}
+.smart-cart-row-wrap{min-width:0;margin:3px 0;border:1px solid transparent;border-radius:7px;scroll-snap-align:start}
+/* Finger and wheel scrolling stop on a whole row, so the top row is never cut. */
+.smart-cart-rows{scroll-snap-type:y proximity}
 .smart-cart-row-wrap.is-selected{border-color:#8badde;background:#f2f7ff}
 .smart-cart-row-wrap .smart-cart-row{margin:0}
 .smart-cart-row[role="button"]{cursor:pointer}

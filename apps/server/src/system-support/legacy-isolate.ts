@@ -239,7 +239,11 @@ export type LegacyRead=(method:string,args:readonly unknown[])=>unknown;
 /** A step of the code: run by the host, in the caller's transaction. */
 export type LegacyStep=(method:string,args:readonly unknown[])=>Promise<unknown>;
 
-export type LegacyHost={read:LegacyRead;step:LegacyStep};
+/** `begin`: called before every pass. The code runs again from the top on each pass, so what it
+ * set on the page in an earlier pass (`@ThisPage.X.Value = …`) is undone first: a read must see
+ * the page as it was when the action started, or a field the action clears later would change
+ * an earlier step and the replay would not match. */
+export type LegacyHost={read:LegacyRead;step:LegacyStep;begin?:()=>void};
 
 /** The host side of `$` for one scope: the real ServerScope answers both halves. */
 export function legacyHost(scope:unknown):LegacyHost{
@@ -256,6 +260,15 @@ export function legacyHost(scope:unknown):LegacyHost{
    return member(method)(...args);
   },
   step:(method,args)=>Promise.resolve(member(method)(...args)),
+  // The page as it was when this run started, put back before every later pass.
+  begin:(()=>{
+   let start:unknown;
+   return ()=>{
+    if(typeof target.pageSnapshot!=='function'||typeof target.restorePage!=='function')return;
+    if(start===undefined)start=(target.pageSnapshot as ()=>unknown).call(target);
+    else (target.restorePage as (saved:unknown)=>void).call(target,start);
+   };
+  })(),
  };
 }
 
@@ -366,6 +379,7 @@ async function runLegacyActionInSlot(options:LegacyRunOptions):Promise<unknown>{
   const memo:Memo=[];
   for(let pass=0;pass<=MAX_PASSES;pass+=1){
    if(Date.now()>ends)throw new Error('The action took too long and was stopped');
+   options.host.begin?.();
    arm(context,memo);
    const script=isolate.compileScriptSync(driverText(options,false),{filename:'une-legacy-sandbox'});
    let answer:Answer;

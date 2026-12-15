@@ -88,7 +88,9 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
 
  // Select the most recently appended item by default. Preserve a manually
  // selected row until it is removed, and automatically follow newly added rows.
- const rowKeys=rows.map((row,i)=>String(row?.Id??row?.id??i));
+ // __rowKey: a line shown before its save finished keeps its key when the saved one replaces
+ // it, so the row (and its picture) stays on screen instead of being drawn again.
+ const rowKeys=rows.map((row,i)=>String(row?.__rowKey??row?.Id??row?.id??i));
  const rowSignature=rowKeys.join("\\u001f");
  const [selectedKey,setSelectedKey]=React.useState(()=>rowKeys.at(-1)??null);
  const previousKeys=React.useRef(rowKeys);

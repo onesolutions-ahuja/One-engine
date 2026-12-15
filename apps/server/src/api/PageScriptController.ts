@@ -31,7 +31,7 @@ import {UserActionError,type ScreenPairingService} from '../system-support/scree
  * Scripts are built only from SAVED page metadata, so nothing a browser sends
  * becomes code. Every request re-checks the user's permissions.
  */
-import {stampDeviceCarts,validDeviceKey,DEVICE_OFFLINE_AT} from '../system-support/device-presence-service.js';
+import {DevicePresence,stampDeviceCarts,validDeviceKey,DEVICE_OFFLINE_AT} from '../system-support/device-presence-service.js';
 /** This site's address as the browser used it (links made by an action, e.g. GUESTLINK). */
 function requestOrigin(req:Request):string{
  const origin=req.get('origin');
@@ -284,6 +284,16 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
   res.json(await deviceTill(deps,actor,body.deviceKey,body.attachedDevices));
  }));
  // Device presence: open while the app is open on this device (see device-presence-service).
+ const presence=new DevicePresence({
+  stamp:async(actor,deviceKey,online)=>{
+   const [,seen]=await Promise.all([
+    stampDeviceCarts(deps.records,actor,deviceKey,online?new Date().toISOString():DEVICE_OFFLINE_AT),
+    // Presence also decides whether a till is "in use" when another device asks for it.
+    deps.screens?.deviceSeen(actor,deviceKey,online).catch(()=>undefined)]);
+   return seen;
+  },
+  lastSeen:async(actor,deviceKey)=>deps.screens?.deviceLastSeen(actor,deviceKey).catch(()=>undefined)
+ });
  app.get('/api/device-presence',wrap(async(req,res)=>{
   const actor=authenticated(req);
   const deviceKey=req.query.key;
@@ -292,18 +302,17 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
   res.setHeader('Cache-Control','private, no-store');
   res.setHeader('X-Accel-Buffering','no');
   res.flushHeaders();
-  let closed=false,ticks=0;
-  const stamp=(at:string)=>Promise.all([stampDeviceCarts(deps.records,actor,deviceKey,at),
-   // Presence also decides whether a till is "in use" when another device asks for it.
-   deps.screens?.deviceSeen(actor,deviceKey,at!==DEVICE_OFFLINE_AT).catch(()=>undefined)]);
-  await stamp(new Date().toISOString());
+  // A refresh or a second tab opens another connection for this device: only the last one
+  // to close marks its sales Offline. Watched from the start, so a tab closed at once is counted.
+  const connection=presence.connect(actor,deviceKey);
+  let ticks=0;
   // A ping every 25 s keeps proxies from closing the line; the carts are stamped every minute.
   const timer=setInterval(()=>{
-   if(closed)return;
    res.write(': ping\n\n');
-   if(++ticks%2===0)void stamp(new Date().toISOString());
+   if(++ticks%2===0)void connection.beat().catch(()=>undefined);
   },25_000);
-  req.on('close',()=>{closed=true;clearInterval(timer);void stamp(DEVICE_OFFLINE_AT);});
+  req.on('close',()=>{clearInterval(timer);void connection.close().catch(()=>undefined);});
+  await connection.beat();
  }));
  app.post('/api/till-device/assign',wrap(async(req,res)=>{
   const actor=authenticated(req);

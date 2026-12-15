@@ -1,6 +1,7 @@
 import {reportPageError,reportedAs,installPageErrorReporter} from '../PageRuntime/pageErrorReporter';
 import type {CompiledDataSource} from './compilePage';
 import type {CompiledDataLayer} from './compiledPageStore';
+import {noteSavedAs} from '../PageRuntime/optimisticIds';
 import {noteOwnWrites,ownWriteAt,subscribeLiveChanges,type LiveChange,type LiveEvent,type LiveTap,type LiveTapChange} from './liveChanges';
 import {noteLiveDrawn,timingNow} from './pageTimings';
 import {onPermissionsChanged,refreshPermissions} from '../PageRuntime/permissionRefresh';
@@ -208,7 +209,7 @@ export function drawLiveTap(target:PageLiveTarget,kind:'preview'|'settled',tap:L
  for(const [object,list] of changes){
   const own=[...predicted?.get(object)??[]];
   const saved=list.filter(change=>change.operation==='create').map(change=>String(change.record.Id));
-  if(own.length&&own.length===saved.length)saved.forEach((id,index)=>remember(ledger.real,id,own[index]));
+  if(own.length&&own.length===saved.length)saved.forEach((id,index)=>{remember(ledger.real,id,own[index]);noteSavedAs(id,own[index]);});
  }
  const later=waitingFor(ledger,now);
  const provisionalOf=(id:string)=>ledger.real.get(id);

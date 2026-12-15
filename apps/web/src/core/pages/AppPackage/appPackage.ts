@@ -146,6 +146,9 @@ function routeKey(routes:Routes,pageApi:string,layout:string,inScreen:boolean,vi
  return routes.app[pageApi]?.[device];
 }
 
+/** The app's package is on this device already (it follows a republish by itself). */
+export const hasAppPackage=(appId:string):boolean=>byApp.has(keyOf(appId,PACKAGE_VARIANT));
+
 /** The loaded package's page (its saved metadata + plan), or null: the page is fetched as before. */
 export function appPackagePage(appId:string,pageApi:string|undefined,
  options:{layout:string;inScreen:boolean;viewportWidth?:number}):

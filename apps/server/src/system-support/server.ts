@@ -527,7 +527,10 @@ export function createSystemServer(db:SqlPersistence) {
         if(!await rbac.allowed(tenantId,userId,'PageDefinition','read'))return [];
         return (await pages.list(tenantId)).map(page=>{
           const {components,...rest}=page;
-          return {...rest,components:[],standalonePresentation:hasStandalonePresentation(components)};
+          // Reports and dashboards are loaded only for a page that shows one.
+          const reportComponents=['Dashboard','Report Chart'].filter(type=>components.some(item=>(item as {type?:unknown}).type===type));
+          return {...rest,components:[],standalonePresentation:hasStandalonePresentation(components),
+            ...(reportComponents.length?{reportComponents}:{})};
         });
       })(),
       (async()=>permittedApps(rbac,tenantId,userId,await apps.listMetadata(tenantId)))(),

@@ -25,7 +25,8 @@ import {lockTillScreen} from '../../authentication/TillDevice/tillDevice';
 import {runSequenceFlow} from '../PageRuntime/formulaFlowSequence';
 import {runtimeComponentLabel} from '../PageRuntime/smartComponentLabel';
 import {requestPageMediaAsset} from '../PageRuntime/pageMediaAssetCoalescer';
-import type {PageMutationDetail} from '../PageRuntime/pageMutationScope';
+import {withDependentObjects,type PageMutationDetail} from '../PageRuntime/pageMutationScope';
+import {firstShownAs,isOptimisticId} from '../PageRuntime/optimisticIds';
 import {scopedFieldAllows} from '../PageRuntime/fieldScopedRecordFilters';
 import {loadFlowScreenRecordPage,loadFlowScreenRecords,getAccessToken,currentSessionUserId} from '../../authentication/Client/authClient';
 import {fingerprint,readLocal,writeLocal} from './localCopy';
@@ -314,8 +315,10 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    // A Flow that started a new page session moves the whole page to it.
    if(detail.sessionId&&detail.sessionId!==runtime.sessionId()){runtime.resetSession(detail.sessionId);return;}
    void runtime.data.saved(detail);
-   // Another page part (a popup, a Flow) saved: the held rows are read again.
-   void runtime.code?.loadSets().catch(reportedAs('Record sets did not load'));
+   // Another page part (a popup, a Flow) saved: the held rows and totals over what it saved
+   // are read again (all of them when it does not say what it saved).
+   const written=detail.objectApiNames?.length?withDependentObjects(detail.objectApiNames,runtime.objects):undefined;
+   void (written?runtime.code?.liveChanged(written):runtime.code?.loadSets())?.catch(reportedAs('Record sets did not load'));
   };
   const onSelected=(event:Event)=>{
    const detail=(event as CustomEvent<{pageSessionKey?:string;name?:string;value?:unknown}>).detail;
@@ -544,6 +547,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   [objectApiName,source.records,mentionLookups,properties]);
  const [rowMentions,setRowMentions]=useState<{key:string;rows:Record<string,unknown>[]} |null>(null);
  const lastMentionValues=useRef(new Map<string,unknown>());
+ const [tappedShown,setTappedShown]=useState(0);
  useEffect(()=>{
   let active=true;
   if(!objectApiName||!source.records.length||
@@ -556,6 +560,19 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   };
   const getRecords=async(target:string,ids:readonly string[])=>
    (await loadFlowScreenRecordPage(target,{limit:100,filters:[{field:'Id',operator:'in',value:[...ids]}]})).records;
+  // A line just tapped: its product is already on this page (the grid it was tapped on), so its
+  // picture and name show with the line, not after the read below.
+  const tapped=source.records.filter(row=>isOptimisticId(row.Id)&&!lastMentionValues.current.has(String(row.Id)));
+  if(tapped.length){
+   const held=async(target:string,ids:readonly string[])=>runtime.compiled.dataSources.filter(item=>item.objectApiName===target)
+    .flatMap(item=>runtime.data.get(item.id).records).filter(row=>ids.includes(String(row.Id)));
+   void resolveCollectionMentionRows(runtime.objects,objectApiName,tapped,properties,
+    async(target,id)=>(await held(target,[id]))[0],held).then(rows=>{
+     if(!active)return;
+     for(const row of rows)lastMentionValues.current.set(String(row.Id),(row as {__mentionValues?:unknown}).__mentionValues);
+     setTappedShown(count=>count+1);
+    }).catch(()=>undefined);
+  }
   void Promise.all(Array.from({length:Math.ceil(source.records.length/100)},(_,i)=>
    resolveCollectionMentionRows(runtime.objects,objectApiName,source.records.slice(i*100,(i+1)*100),
     properties,getRecord,getRecords))).then(parts=>{
@@ -575,10 +592,14 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    ?new Map(rowMentions.rows.map(item=>[item.Id,(item as {__mentionValues?:unknown}).__mentionValues])):null;
   // Fresh row fields + the related values already read for that row.
   return source.records.map(row=>{
-   const values=fresh?fresh.get(row.Id):known.get(String(row.Id??''));
-   return values===undefined?row:{...row,__mentionValues:values};
+   const id=String(row.Id??'');
+   // A line just saved is the provisional line it replaces: same place, same related values.
+   const before=firstShownAs(id);
+   const values=fresh?fresh.get(row.Id):known.get(id)??(before?known.get(before):undefined);
+   return values===undefined&&!before?row:{...row,...(values===undefined?{}:{__mentionValues:values}),...(before?{__rowKey:before}:{})};
   });
- },[source.records,rowMentions,rowMentionKey]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[source.records,rowMentions,rowMentionKey,tappedShown]);
  // @Object.Field mentions: same authorised loader; it reads only when a record id is bound.
  const mentionRoot=runtime.compiled.targetObject||objectApiName;
  const boundRecordId=runtime.recordId||explicitMentionRecordId(properties);

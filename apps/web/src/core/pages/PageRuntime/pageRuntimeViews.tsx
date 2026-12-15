@@ -135,7 +135,7 @@ import {CompiledPageProvider,MemoizedCompiledComponentNode,PageCodeFormulas} fro
 import type {CompiledPage} from '../PageCompiler/compilePage';
 import {issuedAppPageScript,type LoadedPageScript} from '../PageCompiler/serverPageScript';
 import {preloadAppPageScript,primeAppPageScript,useAppPageScript} from '../PageCompiler/useAppPageScript';
-import {appPackageComponentTypes,appPackagePage,loadAppPackage,subscribeAppPackage} from '../AppPackage/appPackage';
+import {appPackageComponentTypes,appPackagePage,hasAppPackage,loadAppPackage,subscribeAppPackage} from '../AppPackage/appPackage';
 import {
   canvasDimensionsForOrientation,
   canvasBoundPosition,
@@ -1059,7 +1059,11 @@ function preloadPageRenderers(page:LightningPageMetadata,libraryComponents:reado
 }
 function prefetchLinkedPages(page:LightningPageMetadata,pages:readonly LightningPageMetadata[],appId:string,
   layout:string,viewportWidth:number,cache:PageDefinitionCache,navigationPageApiNames:readonly string[],
-  libraryComponents:readonly LibraryComponentMetadata[]):void{
+  libraryComponents:readonly LibraryComponentMetadata[],
+  /** Already on this device (the app package holds it): nothing to fetch. */
+  onDevice:(pageApiName:string,inScreen:boolean)=>boolean=()=>false,
+  /** A published app (a till) keeps its first load light: whole pages load when they are opened. */
+  popupsOnly=false):void{
   let text='';
   try{text=JSON.stringify(page.components);}catch{return;}
   const done=prefetchedPages.get(cache)??new Set<string>();
@@ -1069,9 +1073,10 @@ function prefetchLinkedPages(page:LightningPageMetadata,pages:readonly Lightning
   // they are opened most often and are expected to appear at once. Other popups of the
   // app still load only when first opened, so they never compete with this page.
   const popups=pages.filter(item=>item.apiName!==page.apiName&&item.pageType==='In-Screen Page'&&word(item.apiName));
-  const targets=[...popups,...pages.filter(item=>item.apiName!==page.apiName
+  const targets=[...popups,...popupsOnly?[]:pages.filter(item=>item.apiName!==page.apiName
     &&(item.pageType==='App Page'||item.pageType==='Home Page')
-    &&(navigationPageApiNames.includes(item.apiName)||word(item.apiName)))].slice(0,30);
+    &&(navigationPageApiNames.includes(item.apiName)||word(item.apiName)))]
+    .filter(item=>!onDevice(item.apiName,item.pageType==='In-Screen Page')).slice(0,30);
   const queue=targets.map(item=>{
     const inScreen=item.pageType==='In-Screen Page';
     const key=pageDefinitionCacheKey(appId,inScreen?'window:'+item.apiName:item.apiName,layout,viewportWidth);
@@ -1081,9 +1086,10 @@ function prefetchLinkedPages(page:LightningPageMetadata,pages:readonly Lightning
     if(ready&&entry.inScreen)preloadPageRenderers(ready,libraryComponents);
     return !done.has(entry.key)&&!ready;
   });
+  // One at a time: this page's own reads and the user's taps always come first.
   let running=0;
   const next=()=>{
-    while(running<3&&queue.length){
+    while(running<1&&queue.length){
       const {item,inScreen,key}=queue.shift()!;
       done.add(key);running++;
       void apiRequest<{page:LightningPageMetadata|null;script?:unknown}>(
@@ -1398,15 +1404,21 @@ function LightningAppRuntime({
   const pageReady=Boolean(page)&&appScript.status!=='loading';
   useEffect(()=>{
     if(!page||!pageReady||previewPage||printPreview||compiledPageProp)return;
-    // Published code: every screen is already in the app package, so nothing is prefetched.
-    if(runPublishedCode)return;
+    let live=true;
     const navigation=apps.find(item=>item.apiName===appId)?.navigationPageApiNames??[];
-    const run=()=>prefetchLinkedPages(page,pages,appId,requestedLayout,viewportWidth,pageDefinitionCache,navigation,libraryComponents);
+    // Published code: a screen in the app package is already here. The package can hold only
+    // some of the app's screens (the others open the normal way), and those are fetched ahead too.
+    const onDevice=(name:string,inScreen:boolean)=>runPublishedCode
+      &&Boolean(appPackagePage(appId,name,{layout:requestedLayout,inScreen,viewportWidth}));
+    const run=async()=>{
+      if(runPublishedCode&&!hasAppPackage(appId))await loadAppPackage(apiRequest,appId);
+      if(live)prefetchLinkedPages(page,pages,appId,requestedLayout,viewportWidth,pageDefinitionCache,navigation,libraryComponents,onDevice,runPublishedCode);
+    };
     const idle=(globalThis as {requestIdleCallback?:(run:()=>void,options?:{timeout:number})=>number}).requestIdleCallback;
     // After this page's own components and data (preloading ~14 popup pages at 0.8 s
     // competed with them); only the popups it opens itself and its linked pages load.
-    const timer=window.setTimeout(()=>idle?idle(run,{timeout:2000}):run(),1500);
-    return()=>window.clearTimeout(timer);
+    const timer=window.setTimeout(()=>idle?idle(()=>void run(),{timeout:2000}):void run(),1500);
+    return()=>{live=false;window.clearTimeout(timer);};
   },[page,pageReady,pages,apps,appId,requestedLayout,viewportWidth,pageDefinitionCache,previewPage,printPreview,compiledPageProp,libraryComponents,runPublishedCode]);
   // PRINT() waits until the template is on screen (or reports why it is not).
   useEffect(()=>{

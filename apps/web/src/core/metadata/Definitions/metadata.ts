@@ -477,6 +477,9 @@ export type LightningPageMetadata = {
   devices: Array<'Desktop' | 'Tablet' | 'Phone' | 'Custom'>;
   components: PageComponentMetadata[];
   activationAssignments?: PageActivationAssignmentMetadata[];
+  /** Page summaries only (a running app gets pages without components): what the components would say. */
+  standalonePresentation?: boolean;
+  reportComponents?: Array<'Dashboard' | 'Report Chart'>;
 };
 
 export type DashboardComponentMetadata = {

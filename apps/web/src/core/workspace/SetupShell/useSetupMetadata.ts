@@ -1,18 +1,27 @@
 // @ts-nocheck
 // Tenant-scoped bootstrap: core metadata first, optional admin metadata afterwards.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { rememberAppLocks } from '../../authentication/TillDevice/tillDevice';
-import { cachedLanding, rememberLanding, takeLandingPrefetch } from '../../authentication/Client/authClient';
+import { cachedLanding, currentSessionUserId, rememberLanding, setSessionUserId, takeLandingPrefetch } from '../../authentication/Client/authClient';
+import { cachedAppRuntimeMetadata, readAppRuntimeMetadata, rememberAppRuntimeMetadata } from '../AppShell/appRuntimeMetadata';
+import { takeBootAppRuntime } from '../AppShell/bootAppRuntime';
 import { resolveSqlComponentLibrary, prefetchSqlComponentIndex } from '../../components/Registry/bundledRegistryClient';
 import { setAuthenticatedFormulaBindingContext } from '../../components/RegisteredComponent/fieldExpressionRuntime';
 import { saveVerifiedMetadata, type MetadataPublicationResponse } from '../../metadata/Cache/verifiedMetadataCache';
-import { reconcileCurrentAppId, reconcileSelectedObject, reconcileSelectedPage } from './metadataSelection';
+import { keepUnchanged, reconcileCurrentAppId, reconcileSelectedObject, reconcileSelectedPage } from './metadataSelection';
 import type { ObjectMetadata, LightningPageMetadata, LightningAppMetadata, FlowDefinitionMetadata, PlatformEventMetadata, EmailAlertMetadata, ApprovalProcessMetadata, ConnectorProviderMetadata, IntegrationConnectionMetadata, LibraryComponentMetadata, DashboardFolderMetadata, DashboardTerritoryMetadata, ReportFolderMetadata, ReportMetadata, AccessControlMetadata } from '../../metadata/Definitions/metadata';
 
 export function shouldLoadFlowDefinitions(isAdmin: boolean, workspace: string, recordPageEditor=false): boolean {
   return isAdmin && (workspace === 'flow-builder' || workspace === 'page-builder'
     || workspace === 'scheduled-flows' || (workspace === 'object-manager' && recordPageEditor));
 }
+
+/** The app whose published page this route runs (the Records app lists records: it needs the full workspace). */
+export function runningAppId(route: { kind: string; appId?: string }): string | undefined {
+  return (route.kind === 'app-page' || route.kind === 'app-home') && route.appId && route.appId !== 'Records'
+    ? route.appId : undefined;
+}
+const browserStorage = () => { try { return window.localStorage; } catch { return undefined; } };
 
 export function useSetupMetadata(ctx: any) {
   const { setSetupPermissions, setSessionPermissionsLoaded, advancedMetadataLoaded, apiRequest, approvalProcesses, apps, currentAppId, dashboards, emailAlerts, entryTiming, flowSnapshots, flows, isAuthErrorMessage, object, objects, page, pages, platformEvents, reports, route, saveVerifiedMetadata, setAccessControl, setAccessControlError, setAccessControlLoaded, setAdvancedMetadataLoaded, setApprovalProcesses, setApps, setCanCreateDashboards, setCanManageApprovalProcesses, setCanManageApps, setCanReadMetadata, setCanReadSecurity, setCanManageDashboardTerritories, setCanManageDashboards, setCanManageFlows, setCanManageLibrary, setCanManagePlatformLicences, setCanManagePlatformTenants, setCanManageReportFolders, setCanManageUserIdentities, setCanRunFlows, setCanScheduleDashboards, setConnectorProviders, setCurrentAppId, setCurrentFieldAccess, setCurrentProfileId, setCurrentRecordTypeAccess, setDashboardFolders, setDashboardRunningUserIds, setDashboardTerritories, setDashboardUserId, setDashboards, setEmailAlerts, setFlow, setFlows, setFlowDefinitionsLoaded, setFlowDefinitionsError, setReportsLoaded, setReportsError, setDashboardsLoaded, setDashboardsError, setIntegrationConnections, setLibraryComponents, setMetadataLoadError, setMetadataLoaded, setObject, setObjects, setPage, setPages, setPlatformEvents, setReportFolders, setReports, setSelectedFlowId, setToast, toast, workspace } = ctx;
@@ -56,7 +65,9 @@ export function useSetupMetadata(ctx: any) {
         (page.activationAssignments ?? []).some((item) => item.appId === route.appId))
       || ((route.kind === 'record-list' || route.kind === 'record-detail') &&
         page.pageType === 'Record Page' && page.targetObject === route.objectApiName));
-    const components = currentPage.flatMap((page) => page.components ?? []);
+    // A running app has page summaries: they name the report components instead of carrying them.
+    const components = currentPage.flatMap((page) => [...page.components ?? [],
+      ...(page.reportComponents ?? []).map((type) => ({ type }))]);
     const adminDependencies = route.kind === 'setup' &&
       ['page-builder', 'object-manager'].includes(workspace);
     const dashboardNeeded = adminDependencies || components.some((component) => component.type === 'Dashboard');
@@ -147,7 +158,87 @@ export function useSetupMetadata(ctx: any) {
     }
   }, [advancedMetadataLoaded, route, workspace, pages]);
 
+  // A running app needs only its own light metadata (it comes with the sign-in refresh), not the
+  // full workspace: that one (~1 MB, every page with all its components) is asked for only when
+  // the user leaves the app for Setup or the record lists.
+  const [appOnly, setAppOnly] = useState(() => !entryTiming?.landing && Boolean(runningAppId(route)));
+  const bootRuntime = useRef(undefined);
+  if (appOnly && !runningAppId(route)) {
+    // Set while rendering, so nothing outside the app ever draws (or edits) a page summary:
+    // summaries have no components. Screens show their loading state until the full load is in.
+    setMetadataLoaded(false);
+    setAdvancedMetadataLoaded(false);
+    setPages([]);
+    setAppOnly(false);
+  }
   useEffect(() => {
+    if (!appOnly) return;
+    let active = true;
+    const appId = runningAppId(route);
+    if (!appId) return;
+    // Unchanged parts keep the same object: the page runtime is built again (all its data read
+    // again, the screen redrawn) whenever `objects` is a different array.
+    const apply = (data) => {
+      setAuthenticatedFormulaBindingContext(data.user);
+      setObjects(current => keepUnchanged(current, data.objects));
+      setPages(current => keepUnchanged(current, data.pages));
+      setApps(current => keepUnchanged(current, data.apps));
+      setCurrentAppId(current => reconcileCurrentAppId(current, data.apps));
+      const can = (...names: string[]) => names.some(name => data.user.permissions.includes(name));
+      setSetupPermissions(current => keepUnchanged(current, data.user.permissions));
+      setCurrentProfileId(data.user.profileId);
+      setCurrentFieldAccess(current => keepUnchanged(current, data.user.fieldAccess));
+      setCurrentRecordTypeAccess(current => keepUnchanged(current, data.user.recordTypeAccess));
+      setCanManageUserIdentities(can('security:manage'));
+      setCanManageApprovalProcesses(can('security:manage', 'metadata:write'));
+      setCanManagePlatformTenants(can('platform:tenants:manage'));
+      setCanManagePlatformLicences(can('licence:manage'));
+      setCanRunFlows(can('flows:run'));
+      setCanManageFlows(can('flows:manage', 'metadata:write'));
+      setCanManageApps(can('metadata:write'));
+      setCanReadMetadata(can('metadata:read', 'metadata:write'));
+      setCanReadSecurity(can('security:read', 'security:manage'));
+      setSessionPermissionsLoaded(true);
+      setMetadataLoaded(true);
+    };
+    prefetchSqlComponentIndex();
+    const library = apiRequest<{ components: LibraryComponentMetadata[]; registered?: { apiName: string; rendererKey: string }[]; canManage?: boolean }>('/component-library')
+      .then(async answer => ({ canManage: Boolean(answer.canManage),
+        components: [...answer.components, ...await resolveSqlComponentLibrary(answer.registered ?? [])] }));
+    library.then(answer => {
+      if (!active) return;
+      setLibraryComponents(answer.components);
+      setCanManageLibrary(answer.canManage);
+    }).catch((error: unknown) => {
+      if (active && !isAuthErrorMessage(error instanceof Error ? error.message : String(error)))
+        setToast(`Components could not load: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    void (async () => {
+      try {
+        bootRuntime.current ??= takeBootAppRuntime(appId);
+        const boot = bootRuntime.current;
+        // No answer with the sign-in (a PIN unlock, a form sign-in): this browser's last copy for
+        // the same user draws at once, then the server's answer replaces what changed.
+        const saved = boot ? undefined : cachedAppRuntimeMetadata(browserStorage(), currentSessionUserId(), appId);
+        if (boot ?? saved) apply(boot ?? saved);
+        const fresh = boot ?? readAppRuntimeMetadata(
+          await apiRequest<unknown>('/apps/' + encodeURIComponent(appId) + '/runtime-metadata'), appId);
+        if (!active) return;
+        if (!fresh) throw new Error('The app metadata is not complete');
+        if (fresh.user.id) setSessionUserId(fresh.user.id);
+        rememberAppRuntimeMetadata(browserStorage(), fresh.user.id, fresh);
+        if (!boot) apply(fresh);
+        setAdvancedMetadataLoaded(true);
+      } catch {
+        // The full workspace load reports what is wrong (no access, signed out, offline).
+        if (active) setAppOnly(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [appOnly]);
+
+  useEffect(() => {
+    if (appOnly) return;
     const loadMetadata = async () => {
       const failures: string[] = [];
       const pending = new Map<string, Promise<unknown>>();
@@ -307,17 +398,18 @@ export function useSetupMetadata(ctx: any) {
         // Resolve the component library before pages land, so a page never
         // renders against an empty library ("Component is no longer registered").
         const resolvedLibrary=[...libraryPayload.components, ...await resolveSqlComponentLibrary(libraryPayload.registered ?? [])];
-        setObjects(objectPayload.objects);
+        // Same metadata as the first stage: the same array, so an open page is not built again.
+        setObjects(current => keepUnchanged(current, objectPayload.objects));
         if(objectPayload.objects.length)setObject(current=>reconcileSelectedObject(current,objectPayload.objects));
         setPlatformEvents(platformEventPayload.platformEvents);
-        setPages(pagePayload.pages);
+        setPages(current => keepUnchanged(current, pagePayload.pages));
         if (pagePayload.pages.length) {
           const liveRoute = latest.current.route;
           const requestedPage = liveRoute.kind === 'setup' && liveRoute.workspace === 'page-builder'
             ? liveRoute.resourceApiName : undefined;
           setPage(current => reconcileSelectedPage(current, pagePayload.pages, requestedPage));
         }
-        setApps(appPayload.apps);rememberAppLocks(appPayload.apps);
+        setApps(current => keepUnchanged(current, appPayload.apps));rememberAppLocks(appPayload.apps);
         setCurrentAppId(current => reconcileCurrentAppId(current, appPayload.apps));
         // Named Credentials are owned by the dedicated authorised Setup loader.
         // Never overwrite its live result with this bootstrap's empty placeholder.
@@ -325,7 +417,7 @@ export function useSetupMetadata(ctx: any) {
         setApprovalProcesses(approvalProcessPayload.approvalProcesses);
         setConnectorProviders(providerPayload.providers);
         setIntegrationConnections(integrationPayload.connections);
-        setLibraryComponents(resolvedLibrary);
+        setLibraryComponents(current => keepUnchanged(current, resolvedLibrary));
         setCanManageLibrary(libraryPayload.canManage);
         setDashboards(dashboardPayload.dashboards);
         setDashboardFolders(folderPayload.folders);
@@ -391,5 +483,5 @@ export function useSetupMetadata(ctx: any) {
       }
     };
     void loadMetadata();
-  }, []);
+  }, [appOnly]);
 }

@@ -221,11 +221,19 @@ export class ScreenPairingService{
    SET session_key=EXCLUDED.session_key,session_at=now(),seen_at=now(),offline=false`,[actor.tenant_id,deviceKey,sessionId]);
   return {ok:true};
  }
- /** Device presence (the app open on that device, or closed). */
- async deviceSeen(actor:Actor,deviceKey:string,online:boolean):Promise<void>{
-  if(!deviceKeyPattern.test(deviceKey))return;
-  await this.db.query(`INSERT INTO md_screen_devices(tenant_id,device_key,seen_at,offline) VALUES($1,$2,now(),$3)
-   ON CONFLICT(tenant_id,device_key) DO UPDATE SET seen_at=now(),offline=EXCLUDED.offline`,[actor.tenant_id,deviceKey,!online]);
+ /** Device presence (the app open on that device, or closed). Answers the time it was saved with. */
+ async deviceSeen(actor:Actor,deviceKey:string,online:boolean):Promise<number|undefined>{
+  if(!deviceKeyPattern.test(deviceKey))return undefined;
+  const {rows}=await this.db.query<{seen_at:Date}>(`INSERT INTO md_screen_devices(tenant_id,device_key,seen_at,offline) VALUES($1,$2,now(),$3)
+   ON CONFLICT(tenant_id,device_key) DO UPDATE SET seen_at=now(),offline=EXCLUDED.offline RETURNING seen_at`,[actor.tenant_id,deviceKey,!online]);
+  return rows[0]?new Date(rows[0].seen_at).getTime():undefined;
+ }
+ /** When any server last heard from the device (its presence, or the sale it reported). */
+ async deviceLastSeen(actor:Actor,deviceKey:string):Promise<number|undefined>{
+  if(!deviceKeyPattern.test(deviceKey))return undefined;
+  const {rows}=await this.db.query<{seen_at:Date}>(
+   'SELECT seen_at FROM md_screen_devices WHERE tenant_id=$1 AND device_key=$2',[actor.tenant_id,deviceKey]);
+  return rows[0]?new Date(rows[0].seen_at).getTime():undefined;
  }
  /** The sale the mirrored device is on now ('' = none reported), and the MultiPage tab each
   * page should show on its screens (SCREEN(page, MultiPage, n) run on that device), keyed

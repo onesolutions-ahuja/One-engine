@@ -12,7 +12,7 @@ export type AppRuntimeUser = {
 export type AppRuntimeMetadata = {
   appId: string;
   objects: ObjectMetadata[];
-  pages: Array<LightningPageMetadata & { standalonePresentation?: boolean }>;
+  pages: LightningPageMetadata[];
   apps: LightningAppMetadata[];
   user: AppRuntimeUser;
 };

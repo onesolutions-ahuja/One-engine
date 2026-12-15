@@ -36,3 +36,14 @@ export function reconcileSelectedPage<T extends PageLike>(
     ?? pages.find((item) => item.targetObject === 'Account' && item.pageType === 'Record Page')
     ?? pages[0];
 }
+
+/**
+ * The value on screen when a fresh load brings exactly the same metadata, else the fresh one.
+ * React and the page runtime compare by identity: a new array with the same content would build
+ * the open page again (every list read twice, the cart redrawn).
+ */
+export function keepUnchanged<T>(current: T, fresh: T): T {
+  if (current === fresh) return current;
+  try { return JSON.stringify(current) === JSON.stringify(fresh) ? current : fresh; }
+  catch { return fresh; }
+}

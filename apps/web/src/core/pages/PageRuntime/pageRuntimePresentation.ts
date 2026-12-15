@@ -1,8 +1,10 @@
 import type { LightningPageMetadata, PageComponentMetadata } from '../../metadata/Definitions/metadata';
 
 /** Presentation derives from saved page metadata, never a component or app name. */
-export function isStandalonePagePresentation(page: Pick<LightningPageMetadata,'layoutMode'|'components'> | null | undefined): boolean {
+export function isStandalonePagePresentation(page: Pick<LightningPageMetadata,'layoutMode'|'components'|'standalonePresentation'> | null | undefined): boolean {
   if (!page) return false;
+  // A running app's page summary has no components: the server already answered it.
+  if (page.standalonePresentation === true) return true;
   return page.components.some((component: PageComponentMetadata) =>
     component.properties?.standalonePresentation === true);
 }

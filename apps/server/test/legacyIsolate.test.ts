@@ -185,3 +185,22 @@ test('a SmartTill page still saves the same rows, in one transaction, through th
  assert.equal(store.CartLine[1]!.Quantity,1);
  assert.equal(store.Cart[0]!.Total,3);
 });
+
+test('a field the action clears after a save is read as it was on every pass (the replay matches)',async()=>{
+ const server=serverCode('=ACTIONS(CREATERECORD(Cash, Amount, VALUE(@ThisPage.Float.Value)), '
+  +'@ThisPage.Float.Value = "", INFOSCREEN("Saved"))');
+ const calls:string[]=[];
+ const values:Record<string,unknown>=Object.create(null);
+ const page=scope(calls,[]) as Record<string,unknown>;
+ const held={Float:'50'} as Record<string,unknown>;
+ Object.assign(page,{
+  componentState:(name:string)=>Object.prototype.hasOwnProperty.call(values,name)?values[name]:held[name]??'',
+  m:(name:string)=>Object.prototype.hasOwnProperty.call(values,name)?values[name]:held[name]??'',
+  setValue:(name:string,value:unknown)=>{values[name]=value;},
+  pageSnapshot:()=>JSON.stringify(values),
+  restorePage:(saved:unknown)=>{for(const k of Object.keys(values))delete values[k];Object.assign(values,JSON.parse(String(saved)));},
+ });
+ await server.actions['pay:click'].run(page);
+ assert.ok(calls.some(call=>call.startsWith('create Cash')&&call.includes('"Amount":50')),calls.join('\n'));
+ assert.equal(values.Float,'');
+});

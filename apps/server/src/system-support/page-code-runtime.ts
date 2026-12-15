@@ -620,6 +620,14 @@ class ServerScope{
   this.written.add(object);
   this.forget(object);
  }
+ /** A new pass of the action (legacy-isolate.ts runs it again from the top): the page values,
+  * properties and state it set in the last pass are put back to how they were when it started,
+  * then this pass sets them again, in order. */
+ pageSnapshot(){return JSON.stringify(this.stateChanges);}
+ restorePage(saved:unknown){
+  for(const name of Object.keys(this.stateChanges))delete this.stateChanges[name];
+  Object.assign(this.stateChanges,JSON.parse(String(saved)));
+ }
  setState(name:string,value:unknown){
   if(!key.test(name))throw Error('Invalid Page State key');
   this.stateChanges[name]=value;

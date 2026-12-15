@@ -56,3 +56,10 @@ test('Page settings shows the page width and height boxes',()=>{
  assert.match(panel,/homeValue\('canvasWidth'\)/);
  assert.match(panel,/homeValue\('canvasHeight'\)/);
 });
+
+test('a locked popup (forced / fullscreen) stops Escape and reopens if the browser closes it',()=>{
+ const dialog=read('../src/core/pages/PageRuntime/FormulaScreenDialog.tsx');
+ assert.match(dialog,/if\(event\.key==='Escape'&&dialog\.open\)\{event\.preventDefault\(\);event\.stopPropagation\(\);\}/);
+ assert.match(dialog,/dialog\.addEventListener\('close',reopen\)/);
+ assert.match(dialog,/onCancel=\{event=>\{event\.preventDefault\(\);if\(!locked\)close\.current\(\);\}\}/);
+});

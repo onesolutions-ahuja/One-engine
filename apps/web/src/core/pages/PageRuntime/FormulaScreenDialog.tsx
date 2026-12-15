@@ -140,6 +140,19 @@ export function FormulaScreenDialog({screen,canvas,onClose,children,frameDevice}
   return ()=>window.removeEventListener('keydown',key);
  },[inFrame,screen.print]);
  React.useEffect(()=>{
+  // A locked screen (fullscreen / forced) ignores Escape. Chrome closes a modal dialog on a
+  // second Escape even when its cancel event is prevented, so the key itself is stopped and,
+  // if the browser closes the dialog anyway, it is shown again (only CLOSESCREEN() closes it).
+  const dialog=ref.current;
+  if(!dialog||inFrame||!locked||screen.print)return;
+  let alive=true;
+  const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&dialog.open){event.preventDefault();event.stopPropagation();}};
+  const reopen=()=>{if(alive&&!dialog.open){try{dialog.showModal();}catch{dialog.setAttribute('open','');}}};
+  document.addEventListener('keydown',key,true);
+  dialog.addEventListener('close',reopen);
+  return ()=>{alive=false;document.removeEventListener('keydown',key,true);dialog.removeEventListener('close',reopen);};
+ },[inFrame,locked,screen.print]);
+ React.useEffect(()=>{
   // A locked screen ignores the browser Back button: Back is pushed straight forward again.
   if(!locked)return;
   const hold=()=>window.history.pushState({uneLocked:screen.instance},'');

@@ -197,7 +197,7 @@ append_trail deploying "Full-stack backup + API + frontend"
 # Reuse the protected existing combined SQL-backup/API/worker/frontend deployment.
 # The common full-stack lock serialises this path with the normal Actions runner.
 if ! METADRIVE_OCI_DEPLOY_MONITOR=1 bash "$workspace/scripts/oracle/deploy-full-stack.sh" "$workspace" "$sha" 2>"$workspace/.deploy-err"; then
-  last_error="Full-stack deploy failed: $(tail -c 400 "$workspace/.deploy-err" | tr '\n' ' ')"
+  last_error="Full-stack deploy failed: $(tail -c 2000 "$workspace/.deploy-err" | tr '\n' ' ')"
   exit 1
 fi
 

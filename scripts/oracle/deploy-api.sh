@@ -31,9 +31,11 @@ restore_override() {
 rollback() {
   trap - ERR
   if [[ "$SWITCHED" == 1 ]]; then
-    echo "Oracle API/worker verification failed: capturing API startup diagnostics before rollback"
-    python3 -I "$SOURCE/scripts/oracle/diagnose-api-startup.py" || true
-    echo "Restoring both previous releases"
+    # Diagnostics go to stderr: the OCI runner only saves stderr as the deploy
+    # error, so stdout diagnostics were lost (2026-12-17 generic rollback line).
+    echo "Oracle API/worker verification failed: capturing API startup diagnostics before rollback" >&2
+    python3 -I "$SOURCE/scripts/oracle/diagnose-api-startup.py" >&2 || true
+    echo "Restoring both previous releases" >&2
     restore_override "$API_BACKUP" "$API_OVERRIDE" "$HAD_API_OVERRIDE"
     restore_override "$WORKER_BACKUP" "$WORKER_OVERRIDE" "$HAD_WORKER_OVERRIDE"
     systemctl daemon-reload

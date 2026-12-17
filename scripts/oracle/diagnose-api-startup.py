@@ -32,24 +32,32 @@ def sanitize(line):
 
 
 def main():
+    # Error lines first and few: the deploy runner keeps only the tail of
+    # stderr as the deploy error, so the real cause must not be buried.
     print("Oracle API startup diagnostics (sanitized, no customer records):")
+    logs = execute("journalctl", "-u", UNIT, "-n", "130", "--no-pager",
+                   "--output=cat")
+    errors = [line for line in logs.splitlines()
+              if re.search(r"(failed startup|error:|Error:|migration|SQLSTATE|fatal|ECONNREFUSED|uncaught)", line, re.I)]
+    # Most recent distinct errors only, never a full private journal.
+    seen = []
+    for line in reversed(errors):
+        summary = sanitize(line.strip())
+        if summary not in seen:
+            seen.append(summary)
+        if len(seen) >= 3:
+            break
+    for summary in reversed(seen):
+        digest = hashlib.sha256(summary.encode()).hexdigest()[:10]
+        print("API error " + digest + ": " + summary)
+    if not errors:
+        print("No allowlisted API startup error visible in recent journal.")
     systemd = execute("systemctl", "show", UNIT,
                       "--property=" + ",".join(FIELDS))
     for line in systemd.splitlines():
         key, separator, value = line.partition("=")
         if separator and key in FIELDS:
             print(key + "=" + re.sub(r"[^a-zA-Z0-9._-]", "", value)[:40])
-    logs = execute("journalctl", "-u", UNIT, "-n", "130", "--no-pager",
-                   "--output=cat")
-    errors = [line for line in logs.splitlines()
-              if re.search(r"(failed startup|error:|Error:|migration|SQLSTATE|fatal|ECONNREFUSED|uncaught)", line, re.I)]
-    # Most recent errors only, never a full private journal in public Actions.
-    for line in errors[-8:]:
-        summary = sanitize(line.strip())
-        digest = hashlib.sha256(line.encode()).hexdigest()[:10]
-        print("API error " + digest + ": " + summary)
-    if not errors:
-        print("No allowlisted API startup error visible in recent journal.")
     return 0
 
 

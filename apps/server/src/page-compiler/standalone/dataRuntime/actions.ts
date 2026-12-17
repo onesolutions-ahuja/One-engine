@@ -3,7 +3,7 @@ export const ACTIONS=`/**
  * What a tap runs: one server action (its changes put into the rows, its steps applied) and
  * the steps a page's code calls itself (print, email, a device, a flow).
  */
-import { appName, clientId, lockScreen, pageSessionId, randomId, request, savedTill, send } from './auth';
+import { appName, clientId, lockScreen, pageSessionId, randomId, deviceKey, request, send } from './auth';
 import { applyChanges } from './records';
 import type { Change, Row, Where } from './records';
 import { askConfirm, showInfo } from './dialog';
@@ -75,7 +75,7 @@ export async function showOnDisplays(page: unknown, multiPage: unknown, tab: unk
   const number = Number(tab);
   if (!multiPage || tab === '' || tab === undefined || tab === null || !Number.isInteger(number) || number < 0) return;
   try {
-    await step('/screens/tab', { deviceKey: savedTill(), page: String(page ?? ''), multiPage: String(multiPage),
+    await step('/screens/tab', { deviceKey: deviceKey(), page: String(page ?? ''), multiPage: String(multiPage),
       tab: number });
   } catch {
     // No paired display answered: nothing on the till depends on it.
@@ -127,7 +127,7 @@ export async function runAction(ctx: ActionContext, pageApi: string, action: str
     rowObject,
     event: { value: ctx.event?.value, index: ctx.event?.index, label: ctx.event?.label },
     sessionId: ctx.sessionId ?? '',
-    deviceKey: savedTill(),
+    deviceKey: deviceKey(),
   };
   const answers: Record<string, boolean> = {};
   const device: Record<string, unknown> = {};

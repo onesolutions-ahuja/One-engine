@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readBaselineMigration} from '../scripts/baseline-sql-section.mjs';
 import {AuthenticationService} from '../src/system-files/authentication.js';
+import {TILL_LOGIN_DDL} from '../src/system-support/till-login-service.js';
 import {APP_SIGN_IN_DDL,AppSignInService,AppSignInError,appSignInSeconds,isAppSignInExpiry} from '../src/system-support/app-sign-in-service.js';
 
 // Pure checks (always run).
@@ -50,6 +51,7 @@ test('app sign-in: issue, expiry, refresh, revoke, landing (PostgreSQL)',{skip:!
   await client.query('CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid,family_id uuid,staff_member_id uuid,staff_name text)');
   // The real upgrade DDL, twice: it must be safe to run again.
   await client.query(APP_SIGN_IN_DDL);await client.query(APP_SIGN_IN_DDL);
+  await client.query(TILL_LOGIN_DDL);await client.query(TILL_LOGIN_DDL);
 
   const auth=new AuthenticationService(db as never);
   const password='FirstPassword!2026';

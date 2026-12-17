@@ -17,6 +17,7 @@ import {executePageCodeAction,pageCodeAggregates,loadPageRecordSets,parsePageCod
 import {pageCodeGroups} from '../system-support/page-code-groups.js';
 import {deviceTill,setDeviceTill,pairingDevice} from '../system-support/till-assignment-service.js';
 import {readLiveRelay,relayChanges,type LiveRelay} from '../system-support/live-changes.js';
+import {LandingRequiredError,type LandingGateService} from '../system-support/landing-gate-service.js';
 import type {GuestAccessService} from '../system-support/guest-access-service.js';
 import {UserActionError,type ScreenPairingService} from '../system-support/screen-pairing-service.js';
 
@@ -39,7 +40,9 @@ function requestOrigin(req:Request):string{
  const host=req.get('host');
  return host&&/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)?(req.secure?'https://':'http://')+host:'';
 }
-export type PageScriptDeps={db:SqlPersistence;rbac:RbacEngine;records:RecordEngine;pages:PageRuntime;
+export type PageScriptDeps={
+ /** Apps that ask for their landing page first (App Manager). */
+ landingGates?:Pick<LandingGateService,'state'|'requirePage'>;db:SqlPersistence;rbac:RbacEngine;records:RecordEngine;pages:PageRuntime;
  definitions:ObjectDefinitionService;scripts:PageScriptService;screens?:ScreenPairingService;guests?:GuestAccessService;
  verifyPin?:(actor:{tenant_id:string;user_id:string},pin:unknown,userId?:unknown)=>Promise<boolean>;
  /** Live stream hub: a tap's predicted change and its saved answer reach the same login's
@@ -191,6 +194,13 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
  // Page code (v2). The build is the server's own copy of the saved/published page
  // (or this user's own Preview of unsaved edits); the browser names only the action.
  const codeBuild=async(actor:{tenant_id:string;user_id:string},appId:string,body:Record<string,unknown>)=>{
+  const found=await anyCodeBuild(actor,appId,body);
+  // Until the landing page is passed, only its own (and the open) pages' code runs.
+  if(found&&appId)await deps.landingGates?.requirePage(actor.tenant_id,appId,
+   String((found as {compiled?:{apiName?:unknown}}).compiled?.apiName??''));
+  return found;
+ };
+ const anyCodeBuild=async(actor:{tenant_id:string;user_id:string},appId:string,body:Record<string,unknown>)=>{
   if(appId){
    if(!api.test(appId))throw new Error('Invalid app');
    await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+appId,'read');
@@ -424,6 +434,9 @@ export function registerPageScriptRoutes(app:Express,deps:PageScriptDeps){
   const actor=authenticated(req),appId=String(req.params.appId);
   if(!api.test(appId))throw new Error('Invalid app');
   await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+appId,'read');
+  // The package is every page in one file: not before the landing page is passed.
+  const gate=await deps.landingGates?.state(actor.tenant_id,appId);
+  if(gate&&!gate.passed)throw new LandingRequiredError();
   let found=await latestAppPackage(deps.db,actor.tenant_id,appId);
   // First open after the switch was turned on: build it now (once; later publishes rebuild it).
   if(!found&&await runsPublishedCode(actor.tenant_id,appId)){

@@ -45,7 +45,7 @@ export function registerAppSignInPublicRoutes(app:Express,deps:AppSignInRouteDep
   noStore(res);
   res.setHeader('Set-Cookie',`${cookieName(session.app)}=${session.refreshToken}; HttpOnly; Path=/api/auth/app; Max-Age=${cookieSeconds(session)}; SameSite=Lax${secure()}`);
   res.json({access_token:session.accessToken,refresh_token:session.refreshToken,token_type:'Bearer',expires_in:session.expiresIn,
-   app:session.app,expires_after:session.expiresAfter,session_expires_at:session.sessionExpiresAt,
+   app:session.app,continued:session.continued,expires_after:session.expiresAfter,session_expires_at:session.sessionExpiresAt,
    landingAppApi:await deps.landingPreference(session.tenantId,session.userId)});
  };
  const context=(req:Request)=>({ip:req.ip});
@@ -71,7 +71,8 @@ export function registerAppSignInPublicRoutes(app:Express,deps:AppSignInRouteDep
   }
  }));
  app.post('/api/auth/app/session',route(async(req,res)=>{
-  await issueBody(req,res,await service.fromPlatformSession(deps.platformCookie(req),appOf(req),context(req)));
+  await issueBody(req,res,await service.fromPlatformSession(deps.platformCookie(req),appOf(req),context(req),
+   readCookie(req,cookieName(appOf(req)))));
  }));
  app.post('/api/auth/app/refresh',route(async(req,res)=>{
   const appApi=appOf(req);

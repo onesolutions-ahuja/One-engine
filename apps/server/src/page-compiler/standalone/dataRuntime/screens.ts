@@ -2,13 +2,13 @@
 export const SCREENS=`/**
  * The screens that follow this till: paired displays and a table's guest tablets.
  */
-import { savedTill } from './auth';
+import { deviceKey } from './auth';
 import { step } from './actions';
 import type { Where } from './records';
 
 /** A screen following this till that shows the page (PAGEVALUE / RUNONPAGE / PAIRDISPLAY). */
 const screens = (kind: 'value' | 'run' | 'list' | 'approve' | 'rename' | 'revoke', body: Where) =>
-  step('/screens/' + kind, { deviceKey: savedTill(), ...body });
+  step('/screens/' + kind, { deviceKey: deviceKey(), ...body });
 
 export const pageValue = (page: unknown, component: unknown, property: unknown, value: unknown) =>
   screens('value', { page: String(page ?? ''), component: String(component ?? ''),

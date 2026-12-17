@@ -3,8 +3,8 @@ export const VALUES=`/**
  * The values a read filters on, worked out when it is made: the page's record and values, its
  * session, this device's till, the tenant's settings.
  */
-import { pageSessionId, savedTill, sessionOf, tenantValue } from './auth';
-import { getRecord, read } from './queries';
+import { deviceKey, pageSessionId, send, sessionOf, tenantValue } from './auth';
+import { read } from './queries';
 import type { Filter, Row, SourceFilter, Where } from './records';
 
 /**
@@ -41,13 +41,16 @@ function sessionValue(path: string): string {
   return '';
 }
 
-/** This device's till: the active POS Terminal whose DeviceId this browser was saved as. */
+/** This device's till, as the server answers it: the one this login holds, or none. Asked again
+ * after 3 seconds, so a till just picked (or opened elsewhere) is never an old answer. */
 let tillLookup: Promise<Row | undefined> | undefined;
 function tillRecord(): Promise<Row | undefined> {
   return tillLookup ?? (tillLookup = (async () => {
-    const key = savedTill();
+    const key = deviceKey();
     if (!key) return undefined;
-    return getRecord('NamedDevice', { DeviceId: key, DeviceType: 'POS Terminal', Active: 'true' });
+    setTimeout(() => { tillLookup = undefined; }, 3000);
+    const answer = (await send('POST', '/till-device/current', { deviceKey: key })) as { till?: Row | null } | undefined;
+    return answer?.till ?? undefined;
   })().catch(() => undefined));
 }
 
@@ -55,7 +58,7 @@ function tillRecord(): Promise<Row | undefined> {
 let mirrorLookup: Promise<string> | undefined;
 function mirrorKey(): Promise<string> {
   return mirrorLookup ?? (mirrorLookup = (async () => {
-    const key = savedTill();
+    const key = deviceKey();
     if (!key) return '';
     const shown = await read('NamedDevice',
       { CustomerDisplayKey: key, DeviceType: 'POS Terminal', Active: 'true' }, 2);
@@ -88,7 +91,7 @@ export async function valueOf(marker: string, context: ReadContext = {}): Promis
     }
     case 'till': return textOf(rowField(await tillRecord(), name));
     case 'device':
-      if (name === 'Key') return savedTill();
+      if (name === 'Key') return deviceKey();
       if (name === 'MirrorKey') return await mirrorKey();
       return '';
     case 'session':

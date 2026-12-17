@@ -12,7 +12,7 @@ import {TillDeviceService,TILL_DEVICE_EXPIRED} from './till-device-service.js';
 import {ScreenPairingService,SCREEN_GONE,UserActionError} from './screen-pairing-service.js';
 import {duplicateMultiPageTabId} from './multipage-tab-ids.js';
 import {GuestAccessService,GUEST_LINK_GONE,GUEST_ACCESS_OFF} from './guest-access-service.js';
-import {withAuditContext,auditContext,setAuditActor} from './audit-context.js';
+import {withAuditContext,auditContext,setAuditActor,setAuditSession} from './audit-context.js';
 import {ConnectedAppService} from './connected-app-service.js';
 import {SecurityMonitorService} from './security-monitor-service.js';
 import {normalizedLoginIp} from './session-policy-service.js';
@@ -89,6 +89,8 @@ import {registerDeclarativeRuleRoutes} from './declarative-rule-routes.js';
 import {DeclarativeRuleError} from '../system-files/declarative-rules.js';
 import {registerVersionedApiRoutes} from './versioned-api-routes.js';
 import {registerPlatformEventStreamRoutes} from './platform-event-stream-routes.js';
+import {LandingGateService,LandingRequiredError,registerLandingGateRoutes} from './landing-gate-service.js';
+import {installTillLogins,joinLoginGroup,readTillLimit,saveTillLimit} from './till-login-service.js';
 import {LiveChangeHub,recordRowReader,registerLiveChangeRoutes} from './live-changes.js';
 import {registerBusinessContextRoutes} from './business-context-routes.js';
 import {registerStoreStockRoutes} from './store-stock-routes.js';
@@ -393,6 +395,9 @@ export function createSystemServer(db:SqlPersistence) {
   records.setRecordTriggerProbe((client,tenantId,objectApi,operation,phase)=>
     flowRecordTriggers.mayRun(client,tenantId,objectApi,operation,phase));
   const apps=new AppRuntime(db);
+  installTillLogins(db);
+  const landingGates=new LandingGateService(db,rbac,records);
+  landingGates.install();
   const appPublishing=new AppPublishingService(db,rbac,apps,metadataPackages,definitions,pages,library,flows);
   const platformTenants=new PlatformTenantService(db,rbac);
   const platformTenantUsers=new PlatformTenantUserService(db,rbac);
@@ -434,6 +439,7 @@ export function createSystemServer(db:SqlPersistence) {
       if(isAccessKey(token)){
         const keyActor=path==='/api/mcp'?await personalAccessKeyActor(db,token):null;
         if(!keyActor){res.status(401).json({error:'Invalid personal access key'});return;}
+        setAuditSession('');
         req.actor=keyActor;req.personalAccessKey=true;
         setAuditActor(keyActor.tenant_id,keyActor.user_id);
         next();return;
@@ -441,6 +447,7 @@ export function createSystemServer(db:SqlPersistence) {
       const authStarted=performance.now();
       req.actor=await auth.authenticate(token,{ip:req.ip,path,method:req.method});
       setAuditActor(req.actor.tenant_id,req.actor.user_id);
+      setAuditSession((req.actor as {family_id?:string}).family_id??'');
       const event=await securityMonitor.enforce({actor:req.actor,correlationId:auditContext()!.correlationId,eventType:path.startsWith('/api/metadata/')?'metadata':'api',path,method:req.method,ip:normalizedLoginIp(req.ip)});
       res.once('finish',()=>{void securityMonitor.complete(req.actor!.tenant_id,event.id,res.statusCode,Date.now()-started).catch(()=>console.error('Security monitoring completion failed'));});
       if(event.blocked){res.status(403).json({error:'Blocked by transaction security policy'});return;}
@@ -768,7 +775,7 @@ export function createSystemServer(db:SqlPersistence) {
   // Star CloudPRNT network printers poll here for receipts queued by DEVICE(...).
   registerCloudPrntPublicRoutes(app,db);
   // Compiled page scripts: the script fetch carries a one-time ticket instead of a bearer token.
-  const pageScriptDeps={db,rbac,records,pages,definitions,namedCredentials,scripts:new PageScriptService(),screens,guests,
+  const pageScriptDeps={landingGates,db,rbac,records,pages,definitions,namedCredentials,scripts:new PageScriptService(),screens,guests,
     verifyPin:async(actor:{tenant_id:string;user_id:string},pin:unknown,userId?:unknown)=>{
       const id=typeof userId==='string'&&/^[0-9a-f-]{36}$/i.test(userId)?userId:actor.user_id;
       // VERIFYPIN(StaffMemberId, PIN): a Staff Member of this email user (e.g. clock in / out).
@@ -811,6 +818,7 @@ export function createSystemServer(db:SqlPersistence) {
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
   registerAppSignInSignedInRoutes(app,appSignInDeps);
+  registerLandingGateRoutes(app,{gates:landingGates,rbac,rebuild:(tenantId,appApi)=>pages.rebuildStandalone(tenantId,appApi)});
   // OneTill Forgot PIN: a code to the staff member's parent user, sent through a Named Credential.
   registerStaffPinResetRoutes(app,{db,rbac,records,namedCredentials});
   registerRevolutCheckoutRoutes(app,db,records,namedCredentials,rbac,integrationActivityWriter);
@@ -1276,6 +1284,22 @@ export function createSystemServer(db:SqlPersistence) {
     const actor=req.actor!;
     res.json(await platformTenants.updateRetention(actor.tenant_id,actor.user_id,req.params.slug,req.body));
   }));
+  // How many tills a tenant paid for: only the platform owner reads or changes it.
+  const tillTenant=async(req:AuthenticatedRequest):Promise<string>=>{
+    const actor=req.actor!;
+    await platformTenants.requirePlatform(actor.tenant_id,actor.user_id);
+    const {rows}=await db.query<{id:string}>('SELECT id FROM md_tenants WHERE slug=$1',[req.params.slug]);
+    if(!rows[0])throw new Error('Tenant not found');
+    return rows[0].id;
+  };
+  app.get('/api/platform/tenants/:slug/tills',route(async(req,res)=>{
+    res.json(await readTillLimit(db,await tillTenant(req)));
+  }));
+  app.put('/api/platform/tenants/:slug/tills',route(async(req,res)=>{
+    const tenantId=await tillTenant(req);
+    await saveTillLimit(db,tenantId,req.actor!.user_id,req.body?.maxTills??null);
+    res.json(await readTillLimit(db,tenantId));
+  }));
   for(const operation of ['suspend','reactivate','archive','restore'] as const) {
     app.post('/api/platform/tenants/:slug/'+operation,route(async(req,res)=>{
       const actor=req.actor!;
@@ -1719,6 +1743,12 @@ export function createSystemServer(db:SqlPersistence) {
   };
   type PageQuery=Request['query'];
   type PageActor={tenant_id:string;user_id:string};
+  /** A gated app's page design: after the landing page is passed, or for a person who builds pages. */
+  const requireGatedPage=async(actor:PageActor,appId:string,page:string)=>{
+    const gate=await landingGates.state(actor.tenant_id,appId);
+    if(!gate||gate.passed||gate.openPages.includes(page))return;
+    if(!await rbac.allowed(actor.tenant_id,actor.user_id,'PageDefinition','manage'))throw new LandingRequiredError();
+  };
   const homePageAnswer=async(actor:PageActor,appId:string,query:PageQuery):Promise<{page:unknown;script?:unknown}>=>{
     const req={params:{appId},query,actor};
     const viewportWidth=Number(req.query.viewportWidth??0);
@@ -1772,6 +1802,7 @@ export function createSystemServer(db:SqlPersistence) {
   };
   const appPageAnswer=async(actor:PageActor,appId:string,pageApiName:string,query:PageQuery)=>{
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+appId,'read');
+    await requireGatedPage(actor,appId,pageApiName);
     const factor=String(query.formFactor??'Desktop');
     const viewportWidth=Number(query.viewportWidth??0);
     let page=await pages.resolveAppPage(actor.tenant_id,appId,pageApiName,factor,viewportWidth);
@@ -1813,6 +1844,7 @@ export function createSystemServer(db:SqlPersistence) {
   app.get(['/api/apps/:appId/in-screen-pages/:pageApiName','/api/apps/:appId/print-templates/:pageApiName'],route(async(req,res)=>{
     const actor=req.actor!;
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+req.params.appId,'read');
+    await requireGatedPage(actor,req.params.appId,req.params.pageApiName);
     const page=await pages.resolveInScreenPage(actor.tenant_id,req.params.appId,
       req.params.pageApiName,String(req.query.formFactor??'Desktop'),
       req.path.split('/').at(-2)==='print-templates'?'Print Template':'In-Screen Page');
@@ -1852,15 +1884,21 @@ export function createSystemServer(db:SqlPersistence) {
       buildError=outcome.error;
       found=await latestStandalone(db,actor.tenant_id,appApi)??found;
     }
-    return {appApi,found,buildError};
+    // A gated app: only its start build (the landing page alone) until this login has passed it.
+    const gate=await landingGates.state(actor.tenant_id,appApi);
+    if(found&&gate&&!gate.passed){
+      if(!found.landing)throw new Error('The start page of this app has no build yet: publish the app');
+      found={...found,...found.landing};
+    }
+    return {appApi,found,buildError,gated:Boolean(gate&&!gate.passed)};
   };
   app.get('/api/apps/:appId/standalone',route(async(req,res)=>{
-    const {appApi,found,buildError}=await standaloneOf(req);
+    const {appApi,found,buildError,gated}=await standaloneOf(req);
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
     if(!found){res.json({appApi,version:0,url:'',
      issues:[buildError?'Build failed: '+buildError:'This app has no standalone build yet: publish it.']});return;}
-    res.json({appApi,version:found.version,hash:found.hash,issues:found.issues,
+    res.json({appApi,version:found.version,hash:found.hash,issues:found.issues,...(gated?{landing:true}:{}),
      url:standaloneAssetPath(appApi,found.hash,'index.html')});
   }));
   app.get('/api/apps/:appId/standalone/:file',route(async(req,res)=>{
@@ -1908,6 +1946,8 @@ export function createSystemServer(db:SqlPersistence) {
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
     const found=await latestStandalone(db,actor.tenant_id,appApi);
     if(!found)throw new Error('This app has no standalone build yet: publish it');
+    const gate=await landingGates.state(actor.tenant_id,appApi);
+    if(gate&&!gate.passed)throw new LandingRequiredError();
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
     res.setHeader('Content-Type','text/html; charset=utf-8');
@@ -1929,6 +1969,7 @@ export function createSystemServer(db:SqlPersistence) {
     const origin=/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(sent)?sent
       :host&&/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)?(req.secure?'https://':'http://')+host:'';
     const request=parseServerActionRequest(req.body,{origin});
+    await landingGates.requirePage(actor.tenant_id,appApi,request.page);
     const build=await latestStandalone(db,actor.tenant_id,appApi);
     if(!build)throw new Error('This app has no standalone build yet: publish it');
     // A message and a Flow run here, after the transaction committed; a PDF and a guest link run
@@ -2699,7 +2740,7 @@ export function createSystemServer(db:SqlPersistence) {
       res.json({staff:{id:userId,name:String(staff.Name??'')}});return;
     }
     const failKey=actor.tenant_id+':'+userId,now=Date.now();
-    let session:{accessToken:string;refreshToken:string;expiresIn:number};
+    let session:{accessToken:string;refreshToken:string;expiresIn:number;familyId:string};
     try{
       if(/^\d{4,8}$/.test(secret)){
         if(person.till_pin_locked_until&&new Date(person.till_pin_locked_until).getTime()>now){res.status(423).json({error:'Locked'});return;}
@@ -2726,6 +2767,9 @@ export function createSystemServer(db:SqlPersistence) {
       if(message==='Invalid credentials'){res.status(401).json({error:'Wrong PIN or password'});return;}
       throw error;
     }
+    // The same device goes on as this person: its till stays, and the PIN counts as their sign-in.
+    const before=await auth.sessionFamily(actor.tenant_id,actor.user_id,(req.get('authorization')??'').slice(7));
+    if(before)await joinLoginGroup(db,actor.tenant_id,session.familyId,before,true);
     res.setHeader('Set-Cookie',`${tokenCookie}=${session.refreshToken}; ${cookieOptions(req)}`);
     res.json({access_token:session.accessToken,expires_in:session.expiresIn});
   }));
@@ -3638,7 +3682,7 @@ export function createSystemServer(db:SqlPersistence) {
   registerLiveChangeRoutes(app,liveChanges,rbac,async actor=>{
     const {rows}=await db.query<{name:string}>(`SELECT COALESCE(NULLIF(display_name,''),email,'') AS name FROM md_users WHERE id=$1 AND tenant_id=$2`,[actor.user_id,actor.tenant_id]);
     return rows[0]?.name??'';
-  });
+  },(tenantId,family)=>auth.familyIsLive(tenantId,family));
   registerBusinessContextRoutes(app,db,rbac,records);
   // OneTill stock per store: read-only figures for one Location.
   registerStoreStockRoutes(app,db,rbac);
@@ -3648,7 +3692,8 @@ export function createSystemServer(db:SqlPersistence) {
   registerSecurityWebHost(app,db,process.env.METADRIVE_WEB_DIST);
   app.use((err:Error,errorReq:Request,res:Response,_next:NextFunction)=>{
     // A message for the person (wrong pairing code, device not set up...): never an outage.
-    if(err instanceof UserActionError)res.status(err.status).json({error:err.message});
+    if(err instanceof LandingRequiredError)res.status(err.status).json({error:err.message,code:err.code});
+    else if(err instanceof UserActionError)res.status(err.status).json({error:err.message});
     else if(err instanceof DuplicateMatchError)res.status(409).json({error:err.message,ruleApi:err.ruleApi,code:'DUPLICATE_RULE_BLOCKED'});
     else if(err instanceof DeclarativeRuleError)res.status(400).json({
       error:err.message,ruleApi:err.ruleApi,

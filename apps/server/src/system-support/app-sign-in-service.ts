@@ -2,6 +2,7 @@ import type {SqlPersistence,SqlExecutor} from '../system-files/sql-persistence.j
 import type {AuthenticationService} from '../system-files/authentication.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import type {LoginContext} from './session-policy-service.js';
+import {joinLoginGroup} from './till-login-service.js';
 
 /**
  * App sign-in. Every app runs on the one domain (/une/apps/<APP>). An app opened while nobody is
@@ -40,7 +41,9 @@ export class AppSignInError extends Error{
  constructor(readonly status:number,message:string){super(message);}
 }
 export type AppSession={accessToken:string;refreshToken:string;expiresIn:number;tenantId:string;userId:string;
- app:string;expiresAfter:AppSignInExpiry;sessionExpiresAt:number|null};
+ app:string;expiresAfter:AppSignInExpiry;sessionExpiresAt:number|null;
+ /** It goes on with the sign-in this browser had (false: that one ended). */
+ continued:boolean};
 
 export class AppSignInService{
  constructor(private readonly db:SqlPersistence,private readonly auth:AuthenticationService,private readonly rbac:RbacEngine,
@@ -78,8 +81,8 @@ export class AppSignInService{
    throw new AppSignInError(403,'You do not have access to this app');
  }
  private async shape(tokens:{accessToken:string;refreshToken:string;expiresIn:number},tenantId:string,userId:string,app:string,
-  expiresAfter:AppSignInExpiry,secondsLeft:number):Promise<AppSession>{
-  return {...tokens,tenantId,userId,app,expiresAfter,sessionExpiresAt:expiresAfter==='never'?null:Math.floor(Date.now()/1000)+secondsLeft};
+  expiresAfter:AppSignInExpiry,secondsLeft:number,continued=false):Promise<AppSession>{
+  return {accessToken:tokens.accessToken,refreshToken:tokens.refreshToken,expiresIn:tokens.expiresIn,continued,tenantId,userId,app,expiresAfter,sessionExpiresAt:expiresAfter==='never'?null:Math.floor(Date.now()/1000)+secondsLeft};
  }
  /** Email + password (the tenant is already chosen by the route). */
  async signIn(tenantId:string,email:string,password:string,app:string,context:LoginContext={}):Promise<AppSession>{
@@ -92,16 +95,20 @@ export class AppSignInService{
  }
  /** "Check existing platform session": the platform refresh cookie is checked (not used up); when it is valid
   * the user gets an app token with no second login. */
- async fromPlatformSession(platformRefreshToken:string|undefined,app:string,context:LoginContext={}):Promise<AppSession>{
+ async fromPlatformSession(platformRefreshToken:string|undefined,app:string,context:LoginContext={},
+  appRefreshToken?:string):Promise<AppSession>{
   this.checkApp(app);
   if(!platformRefreshToken)throw new AppSignInError(401,'Not signed in');
-  let who:{tenant_id:string;user_id:string;mfa_verified:boolean};
+  let who:{tenant_id:string;user_id:string;mfa_verified:boolean;family_id:string};
   try{who=await this.auth.verifyPlatformSession(platformRefreshToken,context);}
   catch{throw new AppSignInError(401,'Not signed in');}
   await this.mayOpen(who.tenant_id,who.user_id,app);
   const expiresAfter=await this.expiry(who.tenant_id,app),seconds=appSignInSeconds(expiresAfter);
-  const tokens=await this.auth.issueAppSession(who.tenant_id,who.user_id,who.mfa_verified,{app,seconds},context);
-  return this.shape(tokens,who.tenant_id,who.user_id,app,expiresAfter,seconds);
+  // The same person in the same browser goes on with the app sign-in it has: its till stays.
+  const going=await this.auth.continuingAppFamily(appRefreshToken,app,who.tenant_id,who.user_id);
+  const tokens=await this.auth.issueAppSession(who.tenant_id,who.user_id,who.mfa_verified,{app,seconds,...(going?{family:going}:{})},context);
+  if(!going)await joinLoginGroup(this.db,who.tenant_id,tokens.familyId,who.family_id);
+  return this.shape(tokens,who.tenant_id,who.user_id,app,expiresAfter,seconds,Boolean(going));
  }
  async refresh(refreshToken:string|undefined,app:string,context:LoginContext={}):Promise<AppSession>{
   this.checkApp(app);
@@ -112,7 +119,7 @@ export class AppSignInService{
   try{await this.mayOpen(session.tenant_id,session.user_id,app);}
   catch(error){await this.auth.signOut(session.accessToken);throw error;}
   const expiresAfter=await this.expiry(session.tenant_id,app);
-  return this.shape(session,session.tenant_id,session.user_id,app,expiresAfter,session.sessionSecondsLeft);
+  return this.shape(session,session.tenant_id,session.user_id,app,expiresAfter,session.sessionSecondsLeft,true);
  }
  /** Ends this app sign-in only (the platform session and other apps are untouched). */
  async signOut(accessToken:string|undefined,refreshToken:string|undefined){

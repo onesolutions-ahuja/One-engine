@@ -1,5 +1,5 @@
 import {StaffPinService} from '../system-support/till-pin-service.js';
-import {recordWriteListeners} from '../system-support/record-write-listeners.js';
+import {recordWriteListeners,recordWriteGuards,recordSavedHooks} from '../system-support/record-write-listeners.js';
 import {setupObject,setupRecords,changeSetupRecord,editableSetupObject,updateSetupAccess} from '../system-support/setup-records.js';
 import {randomUUID} from 'node:crypto';
 import {auditContext} from '../system-support/audit-context.js';
@@ -127,6 +127,7 @@ export class RecordEngine {
   private async lockObjectForWrite(client:PoolClient,tenantId:string,objectApi:string) {
     // Every record write passes here: caches of that Object's records hear of it.
     for(const listener of recordWriteListeners)listener(tenantId,objectApi);
+    for(const guard of recordWriteGuards)await guard(client,tenantId,objectApi);
     // In one page action (one transaction) the Object lock taken first is held to the end.
     const scope=recordReadScope(),lockKey=tenantId+':'+objectApi;
     if(scope?.locked.has(lockKey)&&this.db.inTransaction())return;
@@ -1146,6 +1147,7 @@ export class RecordEngine {
           ...lifecycle,recordTypeId:finalValues.get('__RecordTypeId__')?.value_text??null
         });
       const id=await this.insertPrepared(client,tenantId,userId,objectApi,finalValues,isClone);
+      await recordSavedHooks.get(objectApi)?.(client,tenantId,id,Object.fromEntries([...finalValues].map(([field,value])=>[field,value.value_text])));
       // Records read before this write (e.g. the prior values) are now out of date.
       forgetScopedRecords();
       await this.recordMatching.save(client,tenantId,objectApi,id,matches);
@@ -1326,7 +1328,7 @@ export class RecordEngine {
   /** Can this batch be saved set-based without anything seeing it part-way? */
   private async bulkAllowed(client:PoolClient,tenantId:string,userId:string,objectApi:string,
     operation:'created'|'updated',lists:ReadonlyArray<Record<string,unknown>>){
-    if(objectApi==='CashLedger'||objectApi==='User'||setupObject(objectApi))return false;
+    if(objectApi==='CashLedger'||objectApi==='User'||setupObject(objectApi)||recordSavedHooks.has(objectApi))return false;
     if(lists.some(values=>Object.getPrototypeOf(values)!==Object.prototype&&Object.getPrototypeOf(values)!==null))return false;
     if(lists.some(values=>Object.hasOwn(values,'OwnerId')||Object.hasOwn(values,'RecordTypeId')))return false;
     if(await this.triggerMayRun(client,tenantId,objectApi,operation,'before-save')
@@ -2274,6 +2276,7 @@ export class RecordEngine {
         'ORDER BY h.ordinal',
         [tenantId,id,objectApi,userId,history.map(h=>h[0]),history.map(h=>h[1]),history.map(h=>h[2])]);
       await writeNativeValues(transactionClient,tenantId,objectApi,id,writeValues);
+      await recordSavedHooks.get(objectApi)?.(transactionClient,tenantId,id,Object.fromEntries([...writeValues].map(([field,value])=>[field,value.value_text])));
       if(this.richTextFilePruner){
         const richTextFields=(await this.fields(tenantId,objectApi,transactionClient))
           .filter(field=>field.data_type==='richtext'&&writeValues.has(field.api_name));
@@ -2650,6 +2653,8 @@ export class RecordEngine {
         deletion_group_id=NULL,deletion_root_id=NULL,updated_at=now()
         WHERE tenant_id=$1 AND deletion_group_id=$2 AND is_deleted=true`,
         [tenantId,record.deletion_group_id]);
+      // A restored record counts as added (a deleted till switched back on).
+      for(const item of rows)await recordSavedHooks.get(item.object_api)?.(client,tenantId,item.id,{Active:'true'});
       const {rows:links}=await client.query<{
         source_record_id:string;source_object_api:string;field_api:string;target_record_id:string
       }>(`SELECT source_record_id,source_object_api,field_api,target_record_id

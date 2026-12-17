@@ -21,6 +21,15 @@
  */
 import {themeVariables} from '../css.js';
 
+/** A saved gradient companion ('180:#2b3d55:#101a28', see fillGradient.mjs in the
+ * web component libraries) as CSS, or null. It sits beside the flat fill key:
+ * headerBodyColorGradient paints the same part as headerBodyColor and wins. */
+export function fillGradientCss(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const match = /^(180|135|90|45):(#[0-9a-f]{6}):(#[0-9a-f]{6})$/i.exec(raw.trim());
+  return match ? 'linear-gradient(' + match[1] + 'deg,' + match[2]!.toLowerCase() + ',' + match[3]!.toLowerCase() + ')' : null;
+}
+
 /** The BEM block of a component type; the same class its own stylesheet uses. */
 const CSS_BLOCK: Readonly<Record<string, string>> = {
   textbox: 'text-field', selector: 'select-field', lookup: 'select-field',
@@ -335,6 +344,11 @@ export type ComponentPropertyKind = PropertyTarget;
 
 /** What the generated app does with one Builder property. */
 export function propertyTarget(type: string, key: string): PropertyTarget | undefined {
+  // A gradient companion paints the same part as its flat fill key.
+  if (key.endsWith('Gradient')) {
+    const flat = propertyTarget(type, key.slice(0, -'Gradient'.length));
+    return flat?.kind === 'css' && flat.style === 'fill' ? flat : undefined;
+  }
   const base = String(type).replace(/^[^:]*:/, '').replace(/^smart_/, '').toLowerCase();
   const api = 'smart_' + base;
   if (LAYOUT.has(key)) return {kind: 'layout'};
@@ -394,6 +408,8 @@ function declaration(style: string, raw: unknown): string | null {
     return 'font-family: ' + text;
   }
   if (style === 'fill' || style === 'textColor' || style === 'borderColor') {
+    const gradient = style === 'fill' ? fillGradientCss(text) : null;
+    if (gradient) return 'background: ' + gradient;
     if (!/^(#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\)|[a-z]{3,24})$/i.test(text)) return null;
     // The colour the page saved is the colour it shows: never swapped for an app-wide one.
     const value = text;
@@ -512,7 +528,10 @@ export function componentCss(type: string, instanceClass: string, properties: Re
     const written = declaration('shape', saved.shapeId);
     if (written) own.push(written);
   }
-  for (const [key, raw] of Object.entries(saved)) {
+  // Gradients are written after their flat fill, so the later background wins.
+  const entries = Object.entries(saved).sort(([a], [b]) =>
+    Number(a.endsWith('Gradient')) - Number(b.endsWith('Gradient')));
+  for (const [key, raw] of entries) {
     const target = propertyTarget(type, key);
     if (!target || target.kind !== 'css') continue;
     const written = declaration(target.style, raw);

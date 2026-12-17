@@ -1,3 +1,4 @@
+import {fillStyle} from "./fillGradient.mjs";
 import {smartShapeAppearance} from './SmartShapeAppearance.js';
 const px=(value,min,max)=>{
  if(value===undefined||value===null||value===''||!Number.isFinite(Number(value)))return undefined;
@@ -9,7 +10,7 @@ export function smartCustomButtonAppearance(properties,key){
  const p=properties||{},style={};
  const fill=p[key+'Fill'],border=p[key+'BorderColor'],shape=p[key+'Shape'];
  const color=p[key+'TextColor'],alignment=p[key+'Alignment'];
- if(fill!==undefined&&fill!==null&&fill!=='')style.backgroundColor=fill;
+ if(fill!==undefined&&fill!==null&&fill!=='')Object.assign(style,fillStyle(fill));
  if(border!==undefined&&border!==null&&border!=='')style.borderColor=border;
  // Optional per-button radius (Design 2 Button dropdowns); absent keeps the 8px default.
  const radius=p[key+'Radius'];

@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import {fillGradientCss} from '../../../component-libraries/smart/shared/fillGradient.mjs';
 
 /** Shared, allowlisted appearance tokens for any registered component.
  * No customer-provided CSS strings, JS or unsafe URL values enter the runtime.
@@ -74,7 +75,7 @@ export function registeredComponentAppearance(props: Record<string, unknown>): A
   if(cardRadius!==undefined)put('--md-card-radius',cardRadius+'px');
   const cardHeight=numeric(props.cardMinHeight,0,1000);
   if(cardHeight!==undefined)put('--md-card-height',cardHeight+'px');
-  put('--md-card-background',color(props.cardBackgroundColor));
+  put('--md-card-background',fillGradientCss(props.cardBackgroundColorGradient)??color(props.cardBackgroundColor));
   put('--md-card-border',color(props.cardBorderColor));
   const cardBorder=numeric(props.cardBorderWidth,0,16);
   if(cardBorder!==undefined)put('--md-card-border-width',cardBorder+'px');

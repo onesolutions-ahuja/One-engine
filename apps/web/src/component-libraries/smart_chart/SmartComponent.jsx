@@ -1,3 +1,4 @@
+import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {runComponentFormula} from "../shared/formulaCodeLookup.js";
 import SmartChart from "./SmartChart.jsx";
 import {hiddenByShowWhen} from "../shared/showWhen.js";
@@ -35,7 +36,7 @@ function useServerChartRows(p){
 }
 
 /** Independent lazy-loaded renderer; records, formulas and permissions use the shared Core. */
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  const serverRows=useServerChartRows(p);
  if(hiddenByShowWhen(p))return <span data-smart-hidden="true" hidden/>;
  if(serverRows)return <SmartChart p={p} records={serverRows} labelOf={row=>row.label} valueOf={row=>row.value}/>;

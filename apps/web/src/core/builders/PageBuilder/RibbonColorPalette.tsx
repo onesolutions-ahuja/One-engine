@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Baseline,ChevronDown,PaintBucket,Square} from 'lucide-react';
+import {fillGradientCss,formatFillGradient,parseFillGradient} from '../../../component-libraries/smart/shared/fillGradient.mjs';
 
 type ColourKind='text'|'fill'|'border';
 const themeColumns=[
@@ -17,12 +18,24 @@ const themeColumns=[
 ];
 const standard=['#c00000','#ff0000','#ffc000','#ffff00','#92d050','#00b050','#00b0f0','#0070c0','#002060','#7030a0'];
 
-export default function RibbonColorPalette({kind,label,value,onChange,variant='icon',iconVariant,disabled=false}:{
+export default function RibbonColorPalette({kind,label,value,onChange,variant='icon',iconVariant,disabled=false,gradient,onGradientChange}:{
   kind:ColourKind;label:string;value:string;onChange:(color:string)=>void;
   variant?:'icon'|'capability'|'property'|'swatch';iconVariant?:'shape'|'focus';disabled?:boolean;
+  /** Fill pickers only: the saved gradient companion ('180:#2b3d55:#101a28') and its writer.
+   * The writer receives the flat colour to save beside it (the first stop) and the
+   * companion to save, or null to clear it (Solid / No fill). Without it the picker
+   * is exactly the flat picker it has always been (text, border, canvas). */
+  gradient?:string|null;onGradientChange?:(color:string,gradient:string|null)=>void;
 }){
   const [open,setOpen]=useState(false);
   const [customHex,setCustomHex]=useState(value);
+  const canGradient=kind==='fill'&&typeof onGradientChange==='function';
+  const savedGradient=canGradient?parseFillGradient(gradient):null;
+  const [mode,setMode]=useState<'solid'|'gradient'>(savedGradient?'gradient':'solid');
+  const [stop,setStop]=useState<1|2>(1);
+  const [stops,setStops]=useState<{from:string;to:string;angle:number}>(
+    savedGradient??{from:/^#[0-9a-f]{6}$/i.test(value)?value:'#44546a',to:'#101a28',angle:180});
+  const activeColour=mode==='gradient'?(stop===1?stops.from:stops.to):value;
   const [position,setPosition]=useState({top:0,left:0});
   const trigger=useRef<HTMLButtonElement>(null);
   const popup=useRef<HTMLDivElement>(null);
@@ -38,12 +51,40 @@ export default function RibbonColorPalette({kind,label,value,onChange,variant='i
        <path d="M2 6V4a2 2 0 0 1 2-2h2M14 2h2a2 2 0 0 1 2 2v2M18 14v2a2 2 0 0 1-2 2h-2M6 18H4a2 2 0 0 1-2-2v-2"
          stroke="#1668be" strokeWidth="1.8" strokeLinecap="round"/></svg>
     :kind==='text'?<Baseline size={17}/>:kind==='fill'?<PaintBucket size={17}/>:<Square size={17}/>;
-  const choose=(colour:string)=>{onChange(colour);setOpen(false);trigger.current?.focus();};
-  useEffect(()=>setCustomHex(value),[value]);
+  const writeGradient=(next:{from:string;to:string;angle:number})=>{
+    setStops(next);
+    const saved=formatFillGradient(next);
+    if(saved&&onGradientChange)onGradientChange(next.from,saved);
+  };
+  const choose=(colour:string)=>{
+    if(canGradient&&mode==='gradient'&&/^#[0-9a-f]{6}$/i.test(colour)){
+      // Gradient stays open: palette, HEX and More colours edit the selected stop.
+      writeGradient(stop===1?{...stops,from:colour.toLowerCase()}:{...stops,to:colour.toLowerCase()});
+      return;
+    }
+    if(canGradient&&onGradientChange)onGradientChange(colour,null);
+    else onChange(colour);
+    setOpen(false);trigger.current?.focus();
+  };
+  const chooseMode=(next:'solid'|'gradient')=>{
+    setMode(next);
+    if(!canGradient||!onGradientChange)return;
+    if(next==='solid')onGradientChange(value,null);
+    else writeGradient(stops);
+  };
+  useEffect(()=>setCustomHex(activeColour),[activeColour]);
+  useEffect(()=>{
+    if(!open)return;
+    const saved=canGradient?parseFillGradient(gradient):null;
+    setMode(saved?'gradient':'solid');setStop(1);
+    if(saved)setStops(saved);
+    else if(/^#[0-9a-f]{6}$/i.test(value))setStops(current=>({...current,from:value.toLowerCase()}));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[open]);
   const toggle=()=>{
     if(!open&&trigger.current){
       const rect=trigger.current.getBoundingClientRect();
-      const paletteHeight=390;
+      const paletteHeight=canGradient?500:390;
       setPosition({top:window.innerHeight-rect.bottom>=paletteHeight?rect.bottom+5:Math.max(8,rect.top-paletteHeight-5),
         left:Math.max(8,Math.min(rect.left,window.innerWidth-371))});
     }
@@ -68,8 +109,8 @@ export default function RibbonColorPalette({kind,label,value,onChange,variant='i
     };
   },[open]);
   const swatch=(colour:string,key:string)=>(
-    <button key={key} type="button" className={'office-ribbon-swatch'+(value.toLowerCase()===colour?' selected':'')}
-      title={colour} aria-label={label+': '+colour} aria-pressed={value.toLowerCase()===colour}
+    <button key={key} type="button" className={'office-ribbon-swatch'+(activeColour.toLowerCase()===colour?' selected':'')}
+      title={colour} aria-label={label+': '+colour} aria-pressed={activeColour.toLowerCase()===colour}
       style={{backgroundColor:colour==='transparent'?'#fff':colour}}
       onClick={()=>choose(colour)}/>
   );
@@ -78,16 +119,45 @@ export default function RibbonColorPalette({kind,label,value,onChange,variant='i
     {variant==='swatch'?<button ref={trigger} type="button" disabled={disabled} className="cc-swatch"
       title={disabled?'Not supported by selected component':label+(value?' ('+value+')':' (not set)')} aria-label={label+' colour palette'}
       aria-expanded={open} aria-haspopup="dialog" onClick={toggle}>
-      <span className={'cc-swatch-fill'+(value?'':' is-unset')} style={value?{background:value}:undefined}/>
+      <span className={'cc-swatch-fill'+(value?'':' is-unset')} style={value?{background:fillGradientCss(gradient)??value}:undefined}/>
     </button>:
     <button ref={trigger} type="button" disabled={disabled} className={variant==='capability'?'office-ribbon-capability-icon office-ribbon-direct-colour':variant==='property'?'office-ribbon-colour-property':'office-ribbon-icon-button office-ribbon-colour-command'}
       title={disabled?'Not supported by selected component':label+(value?' ('+value+')':' (not set)')} aria-label={label+' colour palette'} aria-expanded={open} aria-haspopup="dialog"
       onClick={toggle}>
-      <span className="office-ribbon-command-glyph">{icon}<span className={'office-ribbon-colour-underline'+(value?'':' is-unset')} style={value?{background:value}:undefined}/></span>
+      <span className="office-ribbon-command-glyph">{icon}<span className={'office-ribbon-colour-underline'+(value?'':' is-unset')} style={value?{background:fillGradientCss(gradient)??value}:undefined}/></span>
       {variant==='capability'?<span className="office-ribbon-command-label">{label}</span>:<ChevronDown size={11}/>}
     </button>}
     {open&&createPortal(<div ref={popup} className="office-ribbon-colour-palette" role="dialog"
       aria-label={label+' colour palette'} style={{top:position.top,left:position.left}}>
+      {canGradient&&<div className="office-ribbon-palette-fill-mode">
+        <b>Fill:</b>
+        <button type="button" className={mode==='solid'?'is-on':''} aria-pressed={mode==='solid'}
+          onClick={()=>chooseMode('solid')}>Solid</button>
+        <button type="button" className={mode==='gradient'?'is-on':''} aria-pressed={mode==='gradient'}
+          onClick={()=>chooseMode('gradient')}>Gradient</button>
+      </div>}
+      {canGradient&&mode==='gradient'&&<>
+        <div className="office-ribbon-palette-stops">
+          {([1,2] as const).map(which=><button key={which} type="button"
+            className={'office-ribbon-palette-stop'+(stop===which?' is-on':'')}
+            aria-pressed={stop===which} onClick={()=>setStop(which)}>
+            <span className="office-ribbon-palette-stop-chip"
+              style={{background:which===1?stops.from:stops.to}}/>
+            <span>Colour {which}<small>{(which===1?stops.from:stops.to).toUpperCase()}</small></span>
+          </button>)}
+        </div>
+        <div className="office-ribbon-palette-direction">
+          <label>Direction <select aria-label={'Gradient direction for '+label} value={stops.angle}
+            onChange={event=>writeGradient({...stops,angle:Number(event.target.value)})}>
+            <option value={180}>Top to bottom ↓</option>
+            <option value={135}>Diagonal ↘</option>
+            <option value={90}>Left to right →</option>
+            <option value={45}>Diagonal ↗</option>
+          </select></label>
+          <span className="office-ribbon-palette-preview"
+            style={{background:'linear-gradient('+stops.angle+'deg,'+stops.from+','+stops.to+')'}}/>
+        </div>
+      </>}
       <div className="office-ribbon-palette-heading">Theme colours</div>
       <div className="office-ribbon-palette-theme">
         {themeColumns.map((column,index)=><div className="office-ribbon-palette-column" key={index}>
@@ -108,7 +178,7 @@ export default function RibbonColorPalette({kind,label,value,onChange,variant='i
           {kind==='text'?'Automatic':kind==='fill'?'No fill':'No colour'}
         </button>
         <label>More colours… <input type="color" aria-label={'Custom '+label+' colour'}
-          value={/^#[0-9a-f]{6}$/i.test(value)?value:'#000000'}
+          value={/^#[0-9a-f]{6}$/i.test(activeColour)?activeColour:'#000000'}
           onChange={event=>choose(event.target.value)}/></label>
       </div>
     </div>,document.body)}

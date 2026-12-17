@@ -1,3 +1,4 @@
+import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {useTenantImageSource} from "../shared/TenantImage.jsx";
 import {runComponentFormula} from "../shared/formulaCodeLookup.js";
 import {disabledWhen,hiddenByShowWhen} from "../shared/showWhen.js";
@@ -11,7 +12,7 @@ function geometry(p,row){
   return [key,raw!=null&&Number.isFinite(Number(raw))?Number(raw):fallback];
  }));
 }
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  const image=useTenantImageSource(p.mapBackground==='Image'?p.mapBackgroundAsset:'',p.loadAsset);
  const rows=p.records??p.items??[], edit=p.mapMode==="Edit"&&!p.builderPreview&&!p.previewOnly;
  const viewport=React.useRef(null),gesture=React.useRef(null),timer=React.useRef(null);

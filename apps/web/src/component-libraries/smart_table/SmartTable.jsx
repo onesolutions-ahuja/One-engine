@@ -1,3 +1,4 @@
+import {fillStyle} from "../smart/shared/fillGradient.mjs";
 import {disabledWhen} from "../shared/showWhen.js";
 import SmartEmptyState from "../smart/shared/SmartEmptyState.jsx";
 import icons from "../smart_icon/iconCatalog.json";
@@ -71,7 +72,7 @@ export default function SmartTable({p,records,expression,fieldAllowed,fire}){
  const ios=true;
  const border=value=>value?"1px solid "+value:"1px solid transparent";
  const headingStyle={
-  backgroundColor:colour(p.headerBodyColor,ios?"#f9f9fb":"#f3f6fb"),
+  ...fillStyle(colour(p.headerBodyColor,ios?"#f9f9fb":"#f3f6fb")),
   // Default Value Color is retired for Smart Table; Header Label Color owns this.
   color:colour(p.headerTextColor,ios?"#6e6e73":"#172a45"),
   borderBottom:border(p.headerBorderColor),
@@ -181,7 +182,7 @@ export default function SmartTable({p,records,expression,fieldAllowed,fire}){
   :clientSort&&partial?realRows.length+" of "+all+" records, sorted among the "+realRows.length+" loaded"
   :total>shown?shown+" of "+total+" records":total===1?"1 record":total+" records";
  const footerStyle={
-  backgroundColor:colour(p.footerBackgroundColor??p.summaryBackgroundColor,ios?"#f9f9fb":"#f5f7fa"),
+  ...fillStyle(colour(p.footerBackgroundColor??p.summaryBackgroundColor,ios?"#f9f9fb":"#f5f7fa")),
   color:colour(p.footerTextColor??p.summaryTextColor,ios?"#8e8e93":"#33445d"),
   height:finite(p.footerHeight??p.summaryHeight,36,22,300),
   minHeight:finite(p.footerHeight??p.summaryHeight,36,22,300),

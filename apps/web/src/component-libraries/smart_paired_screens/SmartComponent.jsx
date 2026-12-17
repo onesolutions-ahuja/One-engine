@@ -1,3 +1,4 @@
+import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {runComponentFormula} from "../shared/formulaCodeLookup.js";
 import {hiddenByShowWhen} from "../shared/showWhen.js";
 
@@ -28,7 +29,7 @@ function pageToShow(p){
  return String(value??"").replace(/^=?"?|"?$/g,"").trim();
 }
 
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  const preview=Boolean(p.editing||p.designMode||p.builderPreview);
  const [screens,setScreens]=React.useState(preview?SAMPLE:[]);
  const [adding,setAdding]=React.useState(false);

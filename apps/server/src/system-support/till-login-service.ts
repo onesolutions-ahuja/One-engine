@@ -10,11 +10,14 @@ import {recordSavedHooks} from './record-write-listeners.js';
  * device key only says which till a browser asks for; it can be copied, so it never proves
  * anything. The login (session family) does.
  *
- *  - Picking a till, or taking one over, saves its DeviceId: that login now holds the till, and
- *    the login that held it before is signed out at once (browser or app, all its tokens).
+ *  - Picking a till, or taking one over, saves its DeviceId: that login now holds the till. The
+ *    device that had it before only loses the till (its key no longer matches the Named Device):
+ *    nobody is signed out, not of the platform and not of any app.
  *  - A login that only brings the till's device key gets the till when nobody holds it, and
  *    nothing when another live login does: it must pick the till again.
  *  - Logins of one browser (the platform sign-in and the apps opened from it) are one group.
+ *  - Any app and any type of Named Device (till, kiosk, display): the app sign-in that set the
+ *    device up is remembered, so signing out of that app frees that Named Device only.
  */
 export const TILL_LOGIN_DDL=`
 CREATE TABLE IF NOT EXISTS md_till_logins(
@@ -30,6 +33,14 @@ CREATE TABLE IF NOT EXISTS md_session_groups(
  login_group uuid NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,family_id));
+CREATE TABLE IF NOT EXISTS md_device_app_logins(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ device_id uuid NOT NULL,
+ app_api text NOT NULL,
+ family_id uuid NOT NULL,
+ linked_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,device_id));
+CREATE INDEX IF NOT EXISTS md_device_app_logins_family ON md_device_app_logins(tenant_id,family_id);
 ALTER TABLE md_session_groups DROP COLUMN IF EXISTS pin_verified;
 CREATE INDEX IF NOT EXISTS md_session_groups_group ON md_session_groups(tenant_id,login_group);
 -- The short-lived till limit is gone: whoever may create Named Devices adds as many tills as they want.
@@ -58,11 +69,26 @@ async function groupIsLive(db:SqlExecutor,tenantId:string,group:string):Promise<
   LIMIT 1`,[tenantId,group]);
  return rows.length>0;
 }
-/** Sign out every session of a browser: its next request, whatever it is, is refused. */
-async function signOutGroup(db:SqlExecutor,tenantId:string,group:string):Promise<void>{
- for(const table of ['md_sessions','md_refresh_sessions'])
-  await db.query(`UPDATE ${table} SET revoked_at=now() WHERE tenant_id=$1 AND revoked_at IS NULL
-   AND family_id IN (SELECT family_id FROM ${FAMILIES} f)`,[tenantId,group]);
+/** The app this login is a sign-in of; '' for the platform sign-in (or a key with no sign-in). */
+async function appOfLogin(db:SqlExecutor,tenantId:string,family:string):Promise<string>{
+ if(!family)return '';
+ const {rows}=await db.query<{app_api:string|null}>(
+  'SELECT app_api FROM md_refresh_sessions WHERE tenant_id=$1 AND family_id=$2 AND app_api IS NOT NULL LIMIT 1',[tenantId,family]);
+ return rows[0]?.app_api??'';
+}
+/** Remember which app sign-in uses this Named Device (or that none does). */
+async function linkDevice(db:SqlExecutor,tenantId:string,deviceId:string,family:string):Promise<void>{
+ const app=await appOfLogin(db,tenantId,family);
+ if(!app){await db.query('DELETE FROM md_device_app_logins WHERE tenant_id=$1 AND device_id=$2',[tenantId,deviceId]);return;}
+ await db.query(`INSERT INTO md_device_app_logins(tenant_id,device_id,app_api,family_id) VALUES($1,$2,$3,$4)
+  ON CONFLICT(tenant_id,device_id) DO UPDATE SET app_api=EXCLUDED.app_api,family_id=EXCLUDED.family_id,linked_at=now()`,
+  [tenantId,deviceId,app,family]);
+}
+/** The Named Devices an app sign-in uses. */
+export async function devicesOfAppLogin(db:SqlExecutor,tenantId:string,family:string):Promise<string[]>{
+ const {rows}=await db.query<{device_id:string}>(
+  'SELECT device_id FROM md_device_app_logins WHERE tenant_id=$1 AND family_id=$2',[tenantId,family]);
+ return rows.map(row=>row.device_id);
 }
 /** One till changes hands at a time. */
 const lockTill=(db:SqlExecutor,tenantId:string,tillId:string)=>
@@ -97,6 +123,8 @@ export async function mayUseTill(tenantId:string,tillId:string):Promise<boolean>
   const now=await holderOf(client,tenantId,tillId);
   if(now!==group&&now&&await groupIsLive(client,tenantId,now))return false;
   await hold(client,tenantId,tillId,group);
+  // The app signed in again on its device: the device is that new sign-in's now.
+  await linkDevice(client,tenantId,tillId,family);
   return true;
  });
 }
@@ -117,16 +145,17 @@ async function activeTills(db:SqlExecutor,tenantId:string,ids?:string[]):Promise
 export const tillIsActive=async(db:SqlExecutor,tenantId:string,tillId:string):Promise<boolean>=>
  (await activeTills(db,tenantId,[tillId])).length>0;
 
-/** A Named Device was saved with a device ID: that login now holds the till. */
+/** A Named Device was saved with a device ID: that login now uses the device, and holds the till.
+ * The login before it stays signed in: it only no longer has the device. */
 async function tillSaved(client:SqlExecutor,tenantId:string,id:string,values:Readonly<Record<string,unknown>>):Promise<void>{
  const family=auditContext()?.sessionFamily;
  if(!('DeviceId' in values)||family===undefined)return;
+ const used=Boolean(String(values.DeviceId??'').trim());
  const saved=await tillIsActive(client,tenantId,id);
  await lockTill(client,tenantId,id);
- const holder=await holderOf(client,tenantId,id);
+ await linkDevice(client,tenantId,id,used?family:'');
  const group=family?await loginGroup(client,tenantId,family):null;
- if(holder&&holder!==group)await signOutGroup(client,tenantId,holder);
- if(saved&&group&&String(values.DeviceId??'').trim())await hold(client,tenantId,id,group);
+ if(saved&&group&&used)await hold(client,tenantId,id,group);
  else await client.query('DELETE FROM md_till_logins WHERE tenant_id=$1 AND till_id=$2',[tenantId,id]);
 }
 

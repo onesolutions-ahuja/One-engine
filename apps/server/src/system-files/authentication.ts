@@ -182,6 +182,16 @@ export class AuthenticationService {
       [fingerprint(token),app,tenantId,userId]);
     return rows[0]?.family_id??null;
   }
+  /** The live APP sign-in these tokens belong to, or null (a platform sign-in, or one that ended). */
+  async appLogin(accessToken:string|undefined,refreshToken:string|undefined):Promise<{tenant_id:string;user_id:string;family_id:string}|null>{
+    for(const [table,token] of [['md_sessions',accessToken],['md_refresh_sessions',refreshToken]] as const){
+      if(!token||!/^[a-zA-Z0-9_-]{35,}$/.test(token))continue;
+      const {rows}=await this.db.query<{tenant_id:string;user_id:string;family_id:string}>(`SELECT tenant_id,user_id,family_id FROM ${table}
+        WHERE token_hash=$1 AND app_api IS NOT NULL AND revoked_at IS NULL AND expires_at>now()`,[fingerprint(token)]);
+      if(rows[0])return rows[0];
+    }
+    return null;
+  }
   /** True while an access token's session is still signed in (an open stream asks this). */
   async familyIsLive(tenantId:string,family:string):Promise<boolean>{
     const {rows}=await this.db.query('SELECT 1 FROM md_refresh_sessions WHERE tenant_id=$1 AND family_id=$2 AND revoked_at IS NULL AND expires_at>now() LIMIT 1',[tenantId,family]);

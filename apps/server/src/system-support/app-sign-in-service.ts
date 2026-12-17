@@ -2,7 +2,8 @@ import type {SqlPersistence,SqlExecutor} from '../system-files/sql-persistence.j
 import type {AuthenticationService} from '../system-files/authentication.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import type {LoginContext} from './session-policy-service.js';
-import {joinLoginGroup} from './till-login-service.js';
+import {devicesOfAppLogin,joinLoginGroup} from './till-login-service.js';
+import {withAuditContext} from './audit-context.js';
 
 /**
  * App sign-in. Every app runs on the one domain (/une/apps/<APP>). An app opened while nobody is
@@ -121,8 +122,23 @@ export class AppSignInService{
   const expiresAfter=await this.expiry(session.tenant_id,app);
   return this.shape(session,session.tenant_id,session.user_id,app,expiresAfter,session.sessionSecondsLeft,true);
  }
- /** Ends this app sign-in only (the platform session and other apps are untouched). */
+ /** Frees a Named Device (clears its DeviceId) as the user who signs out; set once at start-up. */
+ private freeDevice:((tenantId:string,userId:string,deviceId:string)=>Promise<unknown>)|null=null;
+ setDeviceRelease(run:(tenantId:string,userId:string,deviceId:string)=>Promise<unknown>){this.freeDevice=run;}
+ /** The Named Devices (till, kiosk, display) this app sign-in uses are free again. */
+ private async freeDevices(accessToken:string|undefined,refreshToken:string|undefined){
+  if(!this.freeDevice)return;
+  const login=await this.auth.appLogin(accessToken,refreshToken);
+  if(!login)return;
+  for(const id of await devicesOfAppLogin(this.db,login.tenant_id,login.family_id))
+   await withAuditContext({actorTenant:login.tenant_id,actorUser:login.user_id,sessionFamily:login.family_id},
+    ()=>this.freeDevice!(login.tenant_id,login.user_id,id));
+ }
+ /** Ends this app sign-in only (the platform session and other apps are untouched) and frees the
+  * Named Device it used. A device that cannot be freed never stops the sign-out. */
  async signOut(accessToken:string|undefined,refreshToken:string|undefined){
+  try{await this.freeDevices(accessToken,refreshToken);}
+  catch(error){console.error('app sign-out: its device was not freed',error);}
   if(accessToken)await this.auth.signOut(accessToken);
   if(refreshToken)await this.auth.signOutRefresh(refreshToken);
  }

@@ -749,6 +749,8 @@ export function createSystemServer(db:SqlPersistence) {
     }});
   // App sign-in: an app opened on its own signs in by email + password, or reuses the platform sign-in (see app-sign-in-routes.ts).
   const appSignIn=new AppSignInService(db,auth,rbac,async(tenantId,appApi)=>(await apps.listMetadata(tenantId)).some(item=>item.apiName===appApi));
+  // Signing out of an app frees the Named Device it used (till, kiosk, display), nothing else.
+  appSignIn.setDeviceRelease((tenantId,userId,id)=>records.update(tenantId,userId,'NamedDevice',id,{DeviceId:''}));
   const appSignInDeps:AppSignInRouteDeps={service:appSignIn,platformCookie:req=>getCookie(req,tokenCookie),
     landingPreference:landingPreference,secureCookies:()=>process.env.NODE_ENV==='production',
     landingApps:async actor=>(await permittedApps(rbac,actor.tenant_id,actor.user_id,await apps.listMetadata(actor.tenant_id))).map(item=>({apiName:item.apiName,label:item.label})),

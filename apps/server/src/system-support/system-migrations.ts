@@ -20,6 +20,7 @@ import {PAGE_CODE_VERSION_DDL} from '../page-compiler/source/pageCodeVersionDdl.
 import {APP_CODE_MODULE_DDL} from './app-code-modules.js';
 import {TILL_LOGIN_DDL} from './till-login-service.js';
 import {APP_SIGN_IN_DDL} from './app-sign-in-service.js';
+import {APP_DOMAIN_DDL} from './app-domain-service.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {STANDALONE_DDL} from '../page-compiler/standalone/standaloneDdl.js';
 import {APP_VERSION_DDL} from './app-version-ddl.js';
@@ -174,6 +175,8 @@ export async function applySystemMigrations(db:SqlPersistence) {
   await client.query(APP_CODE_MODULE_DDL);
   // App sign-in: sessions tagged with their app, and each app's "Sign-in expires after" (idempotent).
   await client.query(APP_SIGN_IN_DDL);
+  // Publish on domain: domain -> owner tenant + app + who may sign in there (idempotent).
+  await client.query(APP_DOMAIN_DDL);
   // One live login per till (idempotent).
   await client.query(TILL_LOGIN_DDL);
   // The landing page switch is gone.

@@ -107,6 +107,8 @@ import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScrip
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {AppSignInService} from './app-sign-in-service.js';
 import {registerAppSignInPublicRoutes,registerAppSignInSignedInRoutes,type AppSignInRouteDeps} from './app-sign-in-routes.js';
+import {AppDomainService} from './app-domain-service.js';
+import {registerAppDomainPublicRoutes,registerAppDomainSignedInRoutes,requestHost} from './app-domain-routes.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 import {latestStandalone,madeByThisConverter,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey,standaloneChunk} from '../page-compiler/standalone/standaloneStore.js';
 import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
@@ -157,7 +159,12 @@ const tenantDomainCache=new Map<string,{known:boolean;at:number}>();
 async function tenantDomainKnown(db:SqlPersistence,host:string):Promise<boolean>{
   const hit=tenantDomainCache.get(host);
   if(hit&&Date.now()-hit.at<60_000)return hit.known;
-  const {rows}=await db.query('SELECT tenant_id FROM md_tenant_domains WHERE domain=$1',[host]);
+  let rows:unknown[];
+  try{({rows}=await db.query(`SELECT tenant_id FROM md_tenant_domains WHERE domain=$1
+    UNION SELECT tenant_id FROM md_app_domains WHERE domain=$1 AND verified_at IS NOT NULL`,[host]));}
+  catch(error){ // Before the app-domain migration has run, tenant domains alone decide.
+   if((error as {code?:string}).code!=='42P01')throw error;
+   ({rows}=await db.query('SELECT tenant_id FROM md_tenant_domains WHERE domain=$1',[host]));}
   if(tenantDomainCache.size>=2000)tenantDomainCache.clear();
   tenantDomainCache.set(host,{known:rows.length>0,at:Date.now()});
   return rows.length>0;
@@ -748,13 +755,28 @@ export function createSystemServer(db:SqlPersistence) {
       res.json({access_token:session.accessToken,expires_in:session.expiresIn});
     }});
   // App sign-in: an app opened on its own signs in by email + password, or reuses the platform sign-in (see app-sign-in-routes.ts).
-  const appSignIn=new AppSignInService(db,auth,rbac,async(tenantId,appApi)=>(await apps.listMetadata(tenantId)).some(item=>item.apiName===appApi));
+  const appInstalledFor=async(tenantId:string,appApi:string)=>(await apps.listMetadata(tenantId)).some(item=>item.apiName===appApi);
+  const appSignIn=new AppSignInService(db,auth,rbac,appInstalledFor);
+  // Publish on domain: domain -> owner tenant + app; this server stays in control.
+  const appDomains=new AppDomainService(db,rbac,appInstalledFor,platformWebHost,undefined,
+   ()=>tenantDomainCache.clear());
   // Signing out of an app frees the Named Device it used (till, kiosk, display), nothing else.
   appSignIn.setDeviceRelease((tenantId,userId,id)=>records.update(tenantId,userId,'NamedDevice',id,{DeviceId:''}));
   const appSignInDeps:AppSignInRouteDeps={service:appSignIn,platformCookie:req=>getCookie(req,tokenCookie),
     landingPreference:landingPreference,secureCookies:()=>process.env.NODE_ENV==='production',
     landingApps:async actor=>(await permittedApps(rbac,actor.tenant_id,actor.user_id,await apps.listMetadata(actor.tenant_id))).map(item=>({apiName:item.apiName,label:item.label})),
-    resolveSignInTenant:async(req,tenantSlug,email,password)=>{
+    resolveSignInTenant:async(req,tenantSlug,email,password,appApi)=>{
+      // On a verified app domain the domain decides: its app only, and owner tenant
+      // only unless "allow all tenants" is on (then the email/password picks the tenant).
+      const domain=await appDomains.verifiedForHost(requestHost(req));
+      if(domain){
+       if(domain.app!==appApi)return undefined;
+       if(!domain.allowAllTenants)return domain.tenantId;
+       const candidates=await platformEmailTenants(db,email);
+       if(candidates.length>1)for(const candidate of candidates)
+        if(await auth.passwordMatches(candidate,email,password))return candidate;
+       return candidates[0]??domain.tenantId;
+      }
       // Same tenant choice as /api/auth/login: the host, an explicit tenant, or the tenant whose password matches a shared email.
       let tenantId=await resolveTenant(db,req,tenantSlug,email);
       if(tenantId&&tenantSlug===undefined&&isPlatformHost(req)){
@@ -762,8 +784,13 @@ export function createSystemServer(db:SqlPersistence) {
         if(candidates.length>1)for(const candidate of candidates)if(await auth.passwordMatches(candidate,email,password)){tenantId=candidate;break;}
       }
       return tenantId;
+    },
+    assertDomainAllowed:async(req,appApi,tenantId)=>{
+      const domain=await appDomains.verifiedForHost(requestHost(req));
+      if(domain)appDomains.assertAllowed(domain,appApi,tenantId);
     }};
   registerAppSignInPublicRoutes(app,appSignInDeps);
+  registerAppDomainPublicRoutes(app,appDomains);
   registerMcpRoutes(app,{db,rbac,records,definitions,flows,pages,platform:platformTenants},authorize);
   registerAccessKeyRoutes(app,db,authorize);
   registerConnectedPublicRoutes(app,connected);
@@ -812,9 +839,27 @@ export function createSystemServer(db:SqlPersistence) {
     res.send(body);
   }));
   app.use('/api',authorize);
+  // Publish on domain, enforced for every signed-in API call from that host too:
+  // a token from another tenant (or for another app) does not work on this domain
+  // unless "allow all tenants" is on. Platform-host requests skip this entirely.
+  app.use('/api',async(req,res,next)=>{
+   try{
+    const actor=(req as AuthenticatedRequest).actor;
+    const host=requestHost(req);
+    if(actor&&host&&host!==platformWebHost()){
+     const domain=await appDomains.verifiedForHost(host);
+     if(domain&&!domain.allowAllTenants&&domain.tenantId!==actor.tenant_id){
+      res.status(403).json({error:'This app domain is for its owner company only. Sign in on the platform address instead.'});
+      return;
+     }
+    }
+    next();
+   }catch(error){next(error);}
+  });
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
   registerAppSignInSignedInRoutes(app,appSignInDeps);
+  registerAppDomainSignedInRoutes(app,appDomains);
   registerRevolutCheckoutRoutes(app,db,records,namedCredentials,rbac,integrationActivityWriter);
   registerGovernanceRoutes(app,db,rbac,auth,connected,securityMonitor);
   registerIdentityAdminRoutes(app,{sessions:sessionPolicies,federation,passkeys,backups});

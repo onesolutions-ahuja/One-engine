@@ -1,8 +1,9 @@
 import {generateMetadataApiName} from '../../metadata/Definitions/metadataApiNames';
 import AppVersions from './AppVersions';
 import AppSignInExpiry from './AppSignInExpiry';
+import AppDomainDialog from './AppDomainDialog';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, Globe, Plus, Save, Trash2 } from 'lucide-react';
 import AppManagerList from '../AppManagerList/AppManagerList';
 import AppPagesExcelDialog from '../AppPagesExcel/AppPagesExcelDialog';
 import AppPublishDialog from '../AppPublishDialog/AppPublishDialog';
@@ -83,6 +84,7 @@ export default function AppManager({
   closeLabel?: string;
 }) {
   const [publishing, setPublishing] = useState('');
+  const [domainOpen, setDomainOpen] = useState(false);
   const [pagesExcelApp, setPagesExcelApp] = useState('');
   const linkedAppApiName=embedded?'':new URLSearchParams(window.location.search).get('editApp')??'';
   const initialApp=linkedAppApiName==='new'?undefined:apps.find(app=>app.apiName===(initialSelectedApiName||linkedAppApiName))??apps[0];
@@ -353,6 +355,11 @@ export default function AppManager({
           <p className="permission-help">{homeChoices.length
             ?'Lists this app\'s pages. Users land here when they open the app.'
             :'Add a page to the app in the builder first.'}</p>
+          {!creating && request && draft.apiName && <div>
+            <button className="btn" type="button" onClick={() => setDomainOpen(true)}>
+              <Globe size={14}/> Publish on domain</button>
+            <p className="permission-help">Open this app on your own domain (abc.com). Settings and DNS guide are in the popup.</p>
+          </div>}
         </section>
 
         <section className="app-settings-col" aria-labelledby="app-set-lock">
@@ -412,6 +419,8 @@ export default function AppManager({
         </button>
       </div></PlatformPageSlot>
     </form>
+    {domainOpen && request && draft.apiName && <AppDomainDialog appApiName={draft.apiName}
+      appLabel={draft.label || draft.apiName} request={request} onClose={() => setDomainOpen(false)}/>}
     </>}
   </div>;
 }

@@ -1,5 +1,6 @@
 /**
- * One live login per till, on a real server and a real database: a copied device key, a takeover.
+ * One live login per till, on a real server and a real database: a copied device key, a takeover
+ * (nobody is signed out), and an app's sign-out that frees its own device only.
  */
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -37,10 +38,12 @@ test('one login per till holds against the API (PostgreSQL)',{skip:!url,timeout:
   const text=(apiName:string)=>({apiName,label:apiName,dataType:'Text(255)'});
   await definitions.create(tenant,'NamedDevice','Named Device',[text('Name'),text('Code'),text('DeviceType'),text('DeviceId'),{apiName:'Active',label:'Active',dataType:'Checkbox'}] as never);
   await activateNativeObject(db,tenant,'NamedDevice');
-  // An installed app.
-  const appId=(await db.query<{id:string}>("INSERT INTO md_apps(api_name,label,enabled,tenant_owner_id) VALUES('GATED','Gated',true,$1) RETURNING id",[tenant])).rows[0]!.id;
-  await db.query('INSERT INTO md_app_entitlements(tenant_id,app_id,active) VALUES($1,$2,true)',[tenant,appId]);
-  await db.query('INSERT INTO md_app_installations(tenant_id,app_id) VALUES($1,$2)',[tenant,appId]);
+  // Two installed apps.
+  for(const name of ['GATED','KIOSKAPP']){
+   const appId=(await db.query<{id:string}>('INSERT INTO md_apps(api_name,label,enabled,tenant_owner_id) VALUES($2,$2,true,$1) RETURNING id',[tenant,name])).rows[0]!.id;
+   await db.query('INSERT INTO md_app_entitlements(tenant_id,app_id,active) VALUES($1,$2,true)',[tenant,appId]);
+   await db.query('INSERT INTO md_app_installations(tenant_id,app_id) VALUES($1,$2)',[tenant,appId]);
+  }
 
   server=createSystemServer(db).listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -80,12 +83,42 @@ test('one login per till holds against the API (PostgreSQL)',{skip:!url,timeout:
   const again=await http('POST','/auth/app/session',undefined,{app:'GATED'},a.cookie+'; '+opened.cookies.join('; '));
   assert.equal(again.body.continued,true);
 
-  // Device B takes the till over: A is signed out at once, everywhere in that browser.
-  assert.equal((await http('PUT','/records/NamedDevice/'+till,b.token,{DeviceId:'device-b-'.padEnd(36,'b')})).status,200);
-  assert.equal((await http('GET','/auth/me',a.token)).status,401,'the old device is signed out');
-  assert.equal((await http('GET','/auth/me',String(again.body.access_token))).status,401,'its app too');
-  assert.equal((await http('POST','/auth/refresh',undefined,undefined,a.cookie)).status,401,'and it cannot renew');
-  assert.equal(await current(b.token,'device-b-'.padEnd(36,'b')),till);
+  // Device B takes the till over: A only loses the till. Its platform and its app stay signed in.
+  const keyB='device-b-'.padEnd(36,'b'),appA=String(again.body.access_token);
+  assert.equal((await http('PUT','/records/NamedDevice/'+till,b.token,{DeviceId:keyB})).status,200);
+  assert.equal(await current(b.token,keyB),till);
+  assert.equal(await current(a.token,keyA),null,'the old device no longer has the till');
+  assert.equal(await current(appA,keyA),null,'nor does its app');
+  assert.equal((await http('GET','/auth/me',a.token)).status,200,'the platform stays signed in');
+  assert.equal((await http('GET','/auth/me',appA)).status,200,'the app stays signed in');
+  const renewed=await http('POST','/auth/refresh',undefined,undefined,a.cookie);
+  assert.equal(renewed.status,200,'and it can renew');
+  assert.equal(await current(a.token,keyB),null,'a copied key still gives nothing');
+
+  // Any app, any type of device: signing out of an app frees its own Named Device only.
+  const platform=await login();
+  const open=async(app:string)=>{
+   const answer=await http('POST','/auth/app/session',undefined,{app},platform.cookie);
+   assert.equal(answer.status,200,JSON.stringify(answer.body));
+   return {token:String(answer.body.access_token),refresh:String(answer.body.refresh_token)};
+  };
+  const tillApp=await open('GATED'),kioskApp=await open('KIOSKAPP');
+  const keyC='device-c-'.padEnd(36,'c');
+  const kiosk=idOf(await create(b.token,'NamedDevice',{Name:'Kiosk 1',DeviceType:'Kiosk',Active:true}));
+  const deviceId=async(id:string)=>{const row=(await http('GET','/records/NamedDevice/'+id,b.token)).body;return String(row.record?.DeviceId??row.DeviceId??'');};
+  assert.equal((await http('PUT','/records/NamedDevice/'+till,tillApp.token,{DeviceId:keyC})).status,200);
+  assert.equal((await http('PUT','/records/NamedDevice/'+kiosk,kioskApp.token,{DeviceId:keyC})).status,200);
+  assert.deepEqual([await deviceId(till),await deviceId(kiosk)],[keyC,keyC]);
+  assert.equal((await http('POST','/auth/app/sign-out',tillApp.token,{app:'GATED',refresh_token:tillApp.refresh})).status,204);
+  assert.equal(await deviceId(till),'','the till is free');
+  assert.equal(await deviceId(kiosk),keyC,'the kiosk app keeps its device');
+  assert.equal((await http('GET','/auth/me',tillApp.token)).status,401,'that app is signed out');
+  assert.equal((await http('GET','/auth/me',kioskApp.token)).status,200,'the other app is not');
+  assert.equal((await http('GET','/auth/me',platform.token)).status,200,'the platform is not');
+  // A device picked elsewhere since then is not freed by the old app's sign-out.
+  assert.equal((await http('PUT','/records/NamedDevice/'+kiosk,b.token,{DeviceId:keyB})).status,200);
+  assert.equal((await http('POST','/auth/app/sign-out',kioskApp.token,{app:'KIOSKAPP'})).status,204);
+  assert.equal(await deviceId(kiosk),keyB);
 
   // No limit on tills: whoever may create Named Devices adds as many as they want.
   for(const name of ['Till 2','Till 3'])

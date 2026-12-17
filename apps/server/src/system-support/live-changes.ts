@@ -309,7 +309,7 @@ export function readPageEdit(body:unknown):Record<string,unknown>{
 
 export function registerLiveChangeRoutes(app:Express,hub:LiveChangeHub,rbac?:Pick<RbacEngine,'require'>,
  nameOf?:(actor:Actor)=>Promise<string>,
- /** False once this login was signed out (another device took its till): its stream ends. */
+ /** False once this login was signed out: its stream ends. */
  stillSignedIn?:(tenantId:string,family:string)=>Promise<boolean>){
  // Page Builder co-editing: live edits and presence between designers (not saved).
  app.post('/api/page-edits',(req:Request,res:Response,next:NextFunction)=>{

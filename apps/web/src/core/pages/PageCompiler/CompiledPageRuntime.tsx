@@ -44,7 +44,7 @@ import {isLiveConnected,subscribeLiveChanges} from './liveChanges';
 import {startPermissionRefresh} from '../PageRuntime/permissionRefresh';
 import {connectPageLive,drawOwnTap,newTapLedger,waitingFor,type TapLedger} from './pageLiveWiring';
 import {startMirrorLiveRefresh,followMirroredSale,openedWithScreenSession,sellsBySession,mirrorSources,setFollowingSale} from './mirrorLiveRefresh';
-import {loadDeviceTill,subscribeDeviceTill,mirrorDeviceKey,openerMirrorKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
+import {loadDeviceTill,lostDeviceTill,subscribeDeviceTill,mirrorDeviceKey,openerMirrorKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 import {PURE_ACTION_FUNCTIONS} from '../../../../../server/src/page-compiler/runtimeHelpers.js';
 import {isCompiledStateReference,declarativeSource,COMPONENT_VALUES} from '../../../../../server/src/expression-engine/PageReferences.js';
 import type {LoadedPageScript} from './serverPageScript';
@@ -276,6 +276,10 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   // Company settings saved (here, on another till or in Setup): @ThisTenant.Company reads the new values.
   const stopBrand=subscribeLiveChanges(event=>{
    if(event.kind==='change'&&event.change.object==='Company')void refreshTenantBrand();
+   // This device's Till was picked on another device: this page opens again without it (its own
+   // Page Load then asks which till this is). Nobody is signed out.
+   if(event.kind==='change'&&event.change.object==='NamedDevice'&&runtime.code?.asksTill)
+    void lostDeviceTill(runtime.request).then(lost=>{if(lost)window.location.reload();},()=>undefined);
   });
   // Permissions: reloaded at once when roles change (live notice), and checked every 5 minutes.
   const stopPermissionRefresh=startPermissionRefresh();

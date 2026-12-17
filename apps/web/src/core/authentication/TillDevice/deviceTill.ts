@@ -94,6 +94,14 @@ export function loadDeviceTill(request:Request,force=false):Promise<DeviceTillSt
  return loading;
 }
 
+/** A Named Device changed somewhere: true when this device just lost its Till (it was picked on
+ * another device, or its app was signed out). The person stays signed in; the page then opens
+ * again without a Till, so the app can ask which one this is. */
+export async function lostDeviceTill(request:Request):Promise<boolean>{
+ if(state.status!=='set')return false;
+ return (await loadDeviceTill(request,true)).status==='unset';
+}
+
 /** Set this device up as one Till (needs edit access to Till, e.g. a manager). */
 export async function assignDeviceTill(request:Request,tillId:string,takeoverCode=''):Promise<DeviceTill>{
  const answer=await request<{till:DeviceTill}>('/till-device/assign',

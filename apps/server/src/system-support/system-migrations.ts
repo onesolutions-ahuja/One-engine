@@ -175,7 +175,7 @@ export async function applySystemMigrations(db:SqlPersistence) {
   await client.query(APP_CODE_MODULE_DDL);
   // App sign-in: sessions tagged with their app, and each app's "Sign-in expires after" (idempotent).
   await client.query(APP_SIGN_IN_DDL);
-  // One live login per till, paid number of tills, and "pass the landing page first" (idempotent).
+  // One live login per till, and "pass the landing page first" (idempotent).
   await client.query(TILL_LOGIN_DDL);
   await client.query(LANDING_GATE_DDL);
   // Run app from published code: per-tenant switch + the one-file app package (idempotent).

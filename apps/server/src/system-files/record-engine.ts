@@ -2653,8 +2653,6 @@ export class RecordEngine {
         deletion_group_id=NULL,deletion_root_id=NULL,updated_at=now()
         WHERE tenant_id=$1 AND deletion_group_id=$2 AND is_deleted=true`,
         [tenantId,record.deletion_group_id]);
-      // A restored record counts as added (a deleted till switched back on).
-      for(const item of rows)await recordSavedHooks.get(item.object_api)?.(client,tenantId,item.id,{Active:'true'});
       const {rows:links}=await client.query<{
         source_record_id:string;source_object_api:string;field_api:string;target_record_id:string
       }>(`SELECT source_record_id,source_object_api,field_api,target_record_id

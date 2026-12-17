@@ -1585,13 +1585,16 @@ export default function SmartRuntime(rawProperties){
  // Page code may already have run it (a total such as COUNTIFS): then it arrives as TRUE/FALSE/0.
  // Marker only: the page frame around a hidden component must not catch taps meant for what is under it.
  if(hiddenNow)return <span data-smart-hidden="true" hidden/>;
+ // A popup box in a MultiPage tab (layerPopup) is modal like a SCREEN popup:
+ // it dims and blurs the page behind and blocks taps behind it while it shows.
+ const layerPopupBackdrop=p.layerPopup===true&&!p.builderPreview&&!p.designMode;
  // Geometry-only technical host; the native Smart surface owns all visible styling.
  // An ID card is a Card Grid surface too: it shares the grid sizing/scroll CSS.
- return <div className={"smart-runtime "+name+(name==="smart_id_card"||name==="smart_profile_grid"?" smart_card_grid":"")+(ios?" smart-ios":"")+((name==="smart_tabs"||name==="smart_navigation")&&p.wrapText===true?" smart-wrap-text":"")}
+ return <div className={"smart-runtime "+name+(name==="smart_id_card"||name==="smart_profile_grid"?" smart_card_grid":"")+(ios?" smart-ios":"")+((name==="smart_tabs"||name==="smart_navigation")&&p.wrapText===true?" smart-wrap-text":"")+(layerPopupBackdrop?" layer-popup-popup":"")}
   data-builder-preview={p.builderPreview?"true":undefined} style={{
    display:"flex",flexDirection:"column",boxSizing:"border-box",border:0,
    background:"transparent",boxShadow:"none",padding:0,margin:0,
    minWidth:0,minHeight:0,width:p.canvasFrameSized===true?"100%":p.width!==undefined&&p.width!==''?number(parseFloat(p.width),undefined,0,10000):"100%",
    height:p.canvasFrameSized===true?"100%":p.height!==undefined&&p.height!==''?number(parseFloat(p.height),undefined,0,10000):"100%"
- }}>{content}</div>;
+ }}>{layerPopupBackdrop&&<div className="layer-popup-backdrop" aria-hidden="true"/>}{content}</div>;
 }

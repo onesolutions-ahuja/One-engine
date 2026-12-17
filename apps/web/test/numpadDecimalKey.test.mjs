@@ -14,10 +14,13 @@ test('A decimal Numpad has its own "." key (no page-made dot button needed)',()=
  assert.match(html,/hold to clear/);
 });
 
-test('Whole-number and PIN Numpads keep C',()=>{
- for(const mode of ['integer','pin']){
+test('Whole-number Numpads keep the calculator order; PIN Numpads use the phone order',()=>{
+ for(const [mode,expected] of [
+  ['integer',['7','8','9','4','5','6','1','2','3','C','0','backspace']],
+  ['pin',['1','2','3','4','5','6','7','8','9','C','0','backspace']]
+ ]){
   const html=renderToStaticMarkup(React.createElement(SmartNumpad,{p:{numpadInputMode:mode},fire:()=>{},sourceValue:'',buttonLabels:[]}));
-  assert.deepEqual(keys(html),['7','8','9','4','5','6','1','2','3','C','0','backspace']);
+  assert.deepEqual(keys(html),expected);
  }
 });
 

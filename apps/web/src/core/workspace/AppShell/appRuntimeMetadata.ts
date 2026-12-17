@@ -24,7 +24,9 @@ const goAppPath = /^\/s\/([a-z][a-z0-9_]*_go)\/?$/;
 export function publishedAppIdFromPath(pathname: string): string | undefined {
   const go = goAppPath.exec(pathname);
   if (go) return go[1]!.toUpperCase();
-  return appPath.exec(pathname)?.[1];
+  if (/^\/(quidtill|smarttill)\/?$/.test(pathname)) return 'quidtill';
+  const found=appPath.exec(pathname)?.[1];
+  return found?.toLowerCase()==='smarttill'?'quidtill':found;
 }
 
 /** A well-formed answer of GET /apps/<APP>/runtime-metadata (or the sign-in refresh's appRuntime). */

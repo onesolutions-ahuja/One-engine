@@ -97,7 +97,7 @@ export type GoTenantData = { tenant: Record<string, string | number | boolean>; 
 
 export const issue = (code: string, where: string, message: string): GoIssue => ({ code, where, message });
 
-/** The app a Go run creates: "<APP_API>_GO" (SMARTTILL → SMARTTILL_GO). */
+/** The app a Go run creates: "<APP_API>_GO" (quidtill → QUIDTILL_GO). */
 export const goAppApi = (appApi: string): string => {
   const clean = appApi.toUpperCase().replace(/[^A-Z0-9_]/g, '_').replace(/_+/g, '_')
     .replace(/^_|_$/g, '').replace(/_GO$/, '');

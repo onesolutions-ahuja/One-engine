@@ -116,7 +116,7 @@ export async function saveGoApp(deps: GoSaveDeps, files: readonly GoFile[],
   options: GoSaveOptions): Promise<GoSaveResult> {
   const issues: GoIssue[] = [];
   const appApi = goAppApi(options.appApi);
-  // The app's own name when the caller gives none ("SMARTTILL" → "SMARTTILL GO").
+  // The app's own name when the caller gives none ("quidtill" → "quidtill GO").
   const existingApps = await deps.apps.listMetadata(options.tenantId).catch(() => []);
   const own = existingApps.find(app => app.apiName === options.appApi);
   const base = (options.title || own?.label || options.appApi).replace(/\s*GO$/i, '');

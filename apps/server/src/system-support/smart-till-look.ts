@@ -30,7 +30,7 @@ const STYLE_SUFFIXES=['Fill','BorderColor','Radius','Width','Height','TextColor'
 /** Cart areas: Custom 3 = Button 3, Custom 4 = Button 6 (Button 4/5 are + and −). */
 export const CART_BUTTON_AREA:Record<number,string>={3:'Button 3',4:'Button 6'};
 
-export async function applySmartTillLook(client:Query){
+export async function applyquidtillLook(client:Query){
  // 1) New shared settings, in the Others section.
  await addSharedProperties(client,SMART_TILL_LOOK_SPECS);
  await addOthersSlots(client,SMART_TILL_LOOK_SPECS,2100);

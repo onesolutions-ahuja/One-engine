@@ -14,7 +14,7 @@ type Page={draftRevision?:number;inheritsDesktop?:boolean;components?:Block[]};
 export async function shareWiringWithDesktop(db:SqlPersistence,pages:PageRuntime,tenant:string,pageapi:string,
  variant:PageLayoutVariant,edited:Page,actor:string):Promise<unknown|null>{
  if(variant==='Desktop'||!Array.isArray(edited?.components))return null;
- // A layout with its own design (e.g. Smart Till's Custom) keeps its own actions: nothing to share.
+ // A layout with its own design (e.g. quidtill's Custom) keeps its own actions: nothing to share.
  if(edited.inheritsDesktop===false)return null;
  const desktop=await pages.editor(tenant,pageapi,'Desktop') as unknown as Page;
  if(!(desktop.draftRevision??0)||!Array.isArray(desktop.components))return null;

@@ -179,7 +179,7 @@ export default function AppStudio({ apps, pages, request, onOpen, onCreate, onRe
         <label className="app-studio-field">
           <span>{dialog.kind === 'delete' ? 'App name' : 'Name'}</span>
           <input autoFocus required maxLength={200} value={name} onChange={event => setName(event.target.value)}
-            placeholder={dialog.kind === 'new' ? 'e.g. Smart Till' : ''} />
+            placeholder={dialog.kind === 'new' ? 'e.g. quidtill' : ''} />
         </label>
         {dialog.kind === 'new' && name.trim() && <small className="app-studio-api">API name: <code>{newApiName || '—'}</code></small>}
         {error && <p className="form-error" role="alert">{error}</p>}

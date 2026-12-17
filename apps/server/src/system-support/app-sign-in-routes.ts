@@ -1,6 +1,7 @@
 import type {Express,Request,Response,NextFunction} from 'express';
 import type {AppSignInService,AppSession} from './app-sign-in-service.js';
 import {AppSignInError,isAppApiName} from './app-sign-in-service.js';
+import {AppDomainError} from './app-domain-service.js';
 
 /**
  * Sign-in for apps that run on their own (/une/apps/<APP>). Public routes (no bearer token needed):
@@ -18,8 +19,11 @@ type Actor={tenant_id:string;user_id:string};
 type Req=Request&{actor?:Actor};
 export type AppSignInRouteDeps={
  service:AppSignInService;
- /** Tenant for an email sign-in: the same choice as the platform login (host, tenant slug, shared email). */
- resolveSignInTenant:(req:Request,tenantSlug:unknown,email:string,password:string)=>Promise<string|undefined>;
+ /** Tenant for an email sign-in: the same choice as the platform login (host, tenant slug, shared email).
+  * On a verified app domain the domain decides (owner tenant only, or any tenant when allowed). */
+ resolveSignInTenant:(req:Request,tenantSlug:unknown,email:string,password:string,app:string)=>Promise<string|undefined>;
+ /** Publish on domain: refuse a session whose tenant may not use this host for this app. */
+ assertDomainAllowed?:(req:Request,app:string,tenantId:string)=>Promise<void>;
  /** Name of the platform refresh cookie and the way it is read. */
  platformCookie:(req:Request)=>string|undefined;
  landingApps:(actor:Actor)=>Promise<{apiName:string;label:string}[]>;
@@ -42,6 +46,11 @@ export function registerAppSignInPublicRoutes(app:Express,deps:AppSignInRouteDep
  const {service}=deps;
  const secure=()=>deps.secureCookies()?'; Secure':'';
  const issueBody=async(req:Request,res:Response,session:AppSession)=>{
+  // On an app domain the checkbox is checked before any token is handed out; a
+  // refused session is ended at once so it cannot be reused elsewhere.
+  try{await deps.assertDomainAllowed?.(req,session.app,session.tenantId);}
+  catch(error){await service.signOut(session.accessToken,session.refreshToken);
+   throw error instanceof AppDomainError?new AppSignInError(error.status,error.message):error;}
   noStore(res);
   res.setHeader('Set-Cookie',`${cookieName(session.app)}=${session.refreshToken}; HttpOnly; Path=/api/auth/app; Max-Age=${cookieSeconds(session)}; SameSite=Lax${secure()}`);
   res.json({access_token:session.accessToken,refresh_token:session.refreshToken,token_type:'Bearer',expires_in:session.expiresIn,
@@ -58,7 +67,7 @@ export function registerAppSignInPublicRoutes(app:Express,deps:AppSignInRouteDep
   const {email,password,tenantSlug}=req.body??{};
   const appApi=appOf(req);
   if(typeof email!=='string'||typeof password!=='string'||!email.trim())throw new AppSignInError(400,'Email and password required');
-  const tenantId=await deps.resolveSignInTenant(req,tenantSlug,email,password);
+  const tenantId=await deps.resolveSignInTenant(req,tenantSlug,email,password,appApi);
   if(!tenantId)throw new AppSignInError(401,'Invalid credentials or tenant domain');
   try{await issueBody(req,res,await service.signIn(tenantId,email,password,appApi,context(req)));}
   catch(error){

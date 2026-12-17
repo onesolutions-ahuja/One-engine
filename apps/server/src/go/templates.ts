@@ -1135,7 +1135,7 @@ body {
 .go-tab.is-active { border-radius: inherit; color: var(--go-tab-ink, inherit); }
 
 /* A switch, the size of the builder's: 54 x 32 with a 24 white thumb. The track radius
-   is the design's (--go-toggle-radius, 12px on the SmartTill toggles); with none saved
+   is the design's (--go-toggle-radius, 12px on the quidtill toggles); with none saved
    it stays a pill. This rule comes after the earlier toggle rule, so it must read the
    same var: the fixed 999px it had here won over the design radius. */
 .go-toggle-track { width: 54px; height: 32px; border-radius: var(--go-toggle-radius, 999px); background: #e4e7ec; }

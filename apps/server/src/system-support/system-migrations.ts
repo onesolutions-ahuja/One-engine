@@ -20,6 +20,7 @@ import {PAGE_CODE_VERSION_DDL} from '../page-compiler/source/pageCodeVersionDdl.
 import {APP_CODE_MODULE_DDL} from './app-code-modules.js';
 import {TILL_LOGIN_DDL} from './till-login-service.js';
 import {APP_SIGN_IN_DDL} from './app-sign-in-service.js';
+import {APP_DOMAIN_DDL} from './app-domain-service.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {STANDALONE_DDL} from '../page-compiler/standalone/standaloneDdl.js';
 import {APP_VERSION_DDL} from './app-version-ddl.js';
@@ -45,7 +46,8 @@ import {applySmartCardOverlay} from './smart-card-overlay.js';
 import {applySmartPairedScreens} from './smart-paired-screens.js';
 import {applySmartBuilderPropertyParity} from './smart-builder-property-parity.js';
 import {applySupportedRibbonProperties} from './smart-ribbon-supported-properties.js';
-import {applySmartTillLook} from './smart-till-look.js';
+import {applyquidtillLook} from './smart-till-look.js';
+import {applyQuidtillRename} from './quidtill-rename.js';
 
 /** Recover original migration files from the immutable SQL baseline.
  * The old runner accepted any subset of known versions and ran missing files
@@ -174,6 +176,8 @@ export async function applySystemMigrations(db:SqlPersistence) {
   await client.query(APP_CODE_MODULE_DDL);
   // App sign-in: sessions tagged with their app, and each app's "Sign-in expires after" (idempotent).
   await client.query(APP_SIGN_IN_DDL);
+  // Publish on domain: domain -> owner tenant + app + who may sign in there (idempotent).
+  await client.query(APP_DOMAIN_DDL);
   // One live login per till (idempotent).
   await client.query(TILL_LOGIN_DDL);
   // The landing page switch is gone.
@@ -985,7 +989,9 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   await applySmartProfileGrid(client);
   await applySmartPairedScreens(client);
   // Button icon side + underline, cart row buttons 3-4 and quantity box (before the parity pass).
-  await applySmartTillLook(client);
+  await applyquidtillLook(client);
+  // quidtill: rename the old quidtill app (ID, label, every app_api reference).
+  await applyQuidtillRename(client);
   // Last writer: reconcile the visible Design 2 cells with the real rendered parts.
   await applySmartBuilderPropertyParity(client);
   // After the parity pass: the 20 properties missing from the catalog and the defaults the code always used.

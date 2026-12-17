@@ -94,7 +94,7 @@ export default function PageInventoryImportDialog({request,onClose,onApplied,app
      <p className="page-inventory-help">Expected: pageapi, component_type, component_name, propertyid, value, layout (optional), ribbon_tab (optional).
       A blank or missing layout means Desktop. Ribbon Tab is a reference column and ignored during upload.</p>
      <p className="page-inventory-help">Example rows: SAMPLEAPP,smart_card_grid,mygrid,backgroundColor,#ffffff,Custom
-      and SMARTTILL,smart_button,PrintBill,label,Print Bill. Every page API must already exist.
+      and quidtill,smart_button,PrintBill,label,Print Bill. Every page API must already exist.
       Component types must be installed and existing names must match their current types.</p>
     </div>
    </div>

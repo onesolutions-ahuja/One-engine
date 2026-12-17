@@ -207,7 +207,7 @@ export async function publishPrintTemplates(db:SqlPersistence,input:{tenantId:st
 /** The page "/" opens: the live version's home page, else the newest version's, else
  *  the app's chosen home page (App Manager / App Studio, same row the runtime reads),
  *  else the first page that has components. Never an empty page: with no home set, the
- *  old fallback took the first page by name, which for SmartTill is kds — a page with
+ *  old fallback took the first page by name, which for quidtill is kds — a page with
  *  no components, so the app opened blank white. */
 export async function resolveStandaloneHome(db:SqlPersistence,tenantId:string,appApi:string,
  pages:readonly {apiName:string;page:{components?:readonly unknown[]}}[]):Promise<string>{
@@ -239,7 +239,7 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
    exported=await appCodeExport(db,input.tenantId,input.appApi);
   }
  }
- // An app's pages need not include one named after the app (SMARTTILL's start at login):
+ // An app's pages need not include one named after the app (quidtill's start at login):
  // any published page is enough to build it.
  if(!exported.rows.length)return null;
  const {readPageSource}=await import('../source/readPageSource.js');

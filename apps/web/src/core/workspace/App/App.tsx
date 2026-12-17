@@ -124,6 +124,22 @@ function App() {
   React.useLayoutEffect(()=>{
     if(legacyStandalonePath)window.history.replaceState({},'',legacyStandalonePath);
   },[legacyStandalonePath]);
+  // Publish on domain: the root of a tenant's own domain (abc.com) opens its app.
+  // The server only answers for a verified app domain, so the platform address and
+  // unknown hosts are untouched. The app then runs at abc.com/une/apps/<APP>/home,
+  // the same published app as on the platform address; sign-in is checked there.
+  React.useEffect(()=>{
+    const host=window.location.hostname.toLowerCase();
+    if(window.location.pathname!=='/'||host==='localhost'||host==='127.0.0.1'||host==='unesolutions.co.uk')return;
+    let active=true;
+    void fetch(`${apiBase}/auth/app-domain`,{credentials:'include'})
+      .then(async response=>response.ok?await response.json() as {app?:string}:null)
+      .then(found=>{
+        if(active&&found?.app&&/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(found.app))
+          window.location.replace('/une/apps/'+encodeURIComponent(found.app)+'/home');
+      }).catch(()=>undefined);
+    return ()=>{active=false;};
+  },[]);
   // Published apps (/une/apps/<APP>) run in the page runtime Page Builder's Preview uses, full
   // screen, with the published pages (not the converted standalone build). Only a Go app
   // (/s/<app>) still opens in the app shell.

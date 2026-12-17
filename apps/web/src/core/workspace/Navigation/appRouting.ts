@@ -98,13 +98,13 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
   }
   try {
     if (segments.length === 3 && segments[0] === 'apps' && segments[2] === 'home') {
-      return { kind: 'app-home', appId: decodeURIComponent(segments[1]) };
+      return { kind: 'app-home', appId: renamedAppId(decodeURIComponent(segments[1])) };
     }
     if (segments.length === 4 && segments[0] === 'apps' && segments[2] === 'routes') {
       return { kind: 'route-alias', appId: decodeURIComponent(segments[1]), slug: decodeURIComponent(segments[3]) };
     }
     if (segments.length === 4 && segments[0] === 'apps' && segments[2] === 'pages') {
-      return { kind: 'app-page', appId: decodeURIComponent(segments[1]), pageApiName: decodeURIComponent(segments[3]) };
+      return { kind: 'app-page', appId: renamedAppId(decodeURIComponent(segments[1])), pageApiName: decodeURIComponent(segments[3]) };
     }
     if (segments[0] === 'setup') {
       const workspace = decodeURIComponent(segments[1] ?? 'home') as WorkspaceId | 'connector-settings';
@@ -170,11 +170,13 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
   return { kind: 'setup', workspace: 'home' };
 }
 
-/** A Go app ("<APP>_GO", SMARTTILL -> SMARTTILL_GO) lives at one address, /s/<app>,
+/** A Go app ("<APP>_GO", quidtill -> QUIDTILL_GO) lives at one address, /s/<app>,
  *  lower case. It never changes: a Go app is opened by a full page load to /s/<app>,
  *  never through the workspace's /une/apps/<APP>/home address. The app shell opens
  *  it in a frame at /s/<app>; the frame's source is the build's hash address, but
  *  the outer address stays /s/<app> and never gains a hash. */
+/** quidtill was renamed from SMARTTILL (all lowercase now); old links still open it. */
+export const renamedAppId=(appId:string):string=>appId.toLowerCase()==='smarttill'?'quidtill':appId;
 export const isGoAppId = (appId: string): boolean => /_GO$/i.test(appId);
 export const goAppPath = (appId: string): string => '/s/' + encodeURIComponent(appId.toLowerCase());
 
@@ -206,11 +208,14 @@ export function appRoutePathWithoutBase(route: AppRoute): string {
     return segments.join('/');
   }
   if (route.kind === 'app-home') {
+    if (renamedAppId(route.appId)==='quidtill') return '/quidtill';
     if (isGoAppId(route.appId)) return goAppPath(route.appId);
     const standalone=standaloneEntryForAppId(route.appId);
     return standalone?`/${standalone.slug}`:`/une/apps/${encodeURIComponent(route.appId)}/home`;
   }
   if (route.kind === 'app-page') {
+    // Just /quidtill: the page name never goes in the address.
+    if (renamedAppId(route.appId)==='quidtill') return '/quidtill';
     if (isGoAppId(route.appId)) return `${goAppPath(route.appId)}?page=${encodeURIComponent(route.pageApiName)}`;
     const standalone=standaloneEntryForAppId(route.appId);
     return standalone?`/${standalone.slug}?page=${encodeURIComponent(route.pageApiName)}`:

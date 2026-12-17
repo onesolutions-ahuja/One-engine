@@ -7,5 +7,7 @@ export function shortAppEntry(pathname: string): string | null {
   const slug=segments[0];
   if(!/^[a-z][a-z0-9]*$/.test(slug) ||
     ['login','logout','oauth','api','une','index','s'].includes(slug))return null;
+  // quidtill is all lowercase, ID included; its old address still opens it.
+  if(slug==='quidtill'||slug==='smarttill')return 'quidtill';
   return slug[0].toUpperCase()+slug.slice(1);
 }

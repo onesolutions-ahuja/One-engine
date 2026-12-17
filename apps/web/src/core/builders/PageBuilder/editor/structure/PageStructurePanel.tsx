@@ -131,7 +131,7 @@ export default function PageStructurePanel({
     setSearchLoading(true);
     for (const item of targets) fetchingRef.current.add(item.apiName);
     const fetchOne = async (item: LightningPageMetadata): Promise<readonly [string, Components]> => {
-      // Each page's own layout first (Smart Till pages are Custom), then
+      // Each page's own layout first (quidtill pages are Custom), then
       // Desktop, then Custom: the first layout that has any components wins.
       // A layout with no components is not an error, it just is not the design.
       const variants: PageLayoutVariant[] = [];

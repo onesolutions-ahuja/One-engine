@@ -16,7 +16,7 @@ const sample=(appId='SMARTTILL')=>({appId,objects:[{apiName:'Product'}],apps:[{a
   {apiName:'payment_popup',pageType:'In-Screen Page',status:'Active',canvasWidth:600,canvasHeight:400}]});
 
 test('only published app page addresses open in the app shell',()=>{
- assert.equal(publishedAppIdFromPath('/une/apps/SMARTTILL/pages/smart_till_billing'),'SMARTTILL');
+ assert.equal(publishedAppIdFromPath('/une/apps/CRM/pages/billing'),'CRM');
  assert.equal(publishedAppIdFromPath('/une/apps/Kiosk/home'),'Kiosk');
  assert.equal(publishedAppIdFromPath('/une/apps/Kiosk/home/'),'Kiosk');
  for(const other of ['/une/setup/home','/une/o/Product/list','/une/r/Product/1/view','/une/apps/X/routes/y',
@@ -120,9 +120,9 @@ test('a Go app lives at /s/<app>, a normal app at /une/apps/<APP>/home',()=>{
  assert.equal(isGoAppId('SMARTTILL'),false);
  assert.equal(goAppPath('SMARTTILL_GO'),'/s/smarttill_go');
  assert.equal(appRoutePathWithoutBase({kind:'app-home',appId:'SMARTTILL_GO'}),'/s/smarttill_go');
- assert.equal(appRoutePathWithoutBase({kind:'app-home',appId:'SMARTTILL'}),'/une/apps/SMARTTILL/home');
+ assert.equal(appRoutePathWithoutBase({kind:'app-home',appId:'CRM'}),'/une/apps/CRM/home');
  assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'SMARTTILL_GO',pageApiName:'kds'}),'/s/smarttill_go?page=kds');
- assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'SMARTTILL',pageApiName:'kds'}),'/une/apps/SMARTTILL/pages/kds');
+ assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'CRM',pageApiName:'kds'}),'/une/apps/CRM/pages/kds');
 });
 
 test('/s/<app> opens the Go app in the app shell, never Setup Home',()=>{
@@ -142,7 +142,7 @@ test('the outer address never gains a hash from the app inside the frame',()=>{
  assert.doesNotMatch(shell,/window\.location\.hash/);
  assert.doesNotMatch(shell,/syncHash|setInterval/);
  // A refresh opens the app at its home page; the address stays clean.
- assert.match(shell,/setOpening\(\{ url: answer\.url \+ \(window\.location\.search \|\| ''\) \}\)/);
+ assert.match(shell,/initialSearch\.current/);
 });
 
 test('the app address never changes to the build hash address',()=>{
@@ -175,4 +175,16 @@ test('server: runtime metadata route and refresh option use the same permissions
  assert.match(server,/rbac\.allowed\(tenantId,userId,'PageDefinition','read'\)/);
  assert.match(server,/appRuntimeMetadata\(session\.tenant_id,session\.user_id,req\.query\.app\)/);
  assert.match(server,/components:\[\],\s*standalonePresentation:/);
+});
+
+test('quidtill lives at just /quidtill, page name never in the address, old links still open it',()=>{
+ assert.deepEqual(parseAppRoute('/quidtill'),{kind:'app-home',appId:'quidtill'});
+ assert.deepEqual(parseAppRoute('/smarttill'),{kind:'app-home',appId:'quidtill'});
+ assert.deepEqual(parseAppRoute('/une/apps/SMARTTILL/home'),{kind:'app-home',appId:'quidtill'});
+ assert.deepEqual(parseAppRoute('/une/apps/SMARTTILL/pages/kds'),{kind:'app-page',appId:'quidtill',pageApiName:'kds'});
+ assert.equal(appRoutePathWithoutBase({kind:'app-home',appId:'quidtill'}),'/quidtill');
+ assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'quidtill',pageApiName:'kds'}),'/quidtill');
+ assert.equal(publishedAppIdFromPath('/quidtill'),'quidtill');
+ assert.equal(publishedAppIdFromPath('/smarttill'),'quidtill');
+ assert.equal(publishedAppIdFromPath('/une/apps/SMARTTILL/pages/kds'),'quidtill');
 });

@@ -28,6 +28,7 @@ export default function AppPageShell({ onLeave }: {
   const appId = appRoute?.appId ?? '';
   const [opening, setOpening] = useState<Opening>({});
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const initialSearch = useRef(window.location.search);
   useEffect(() => { if (!appRoute) onLeave(); }, [appRoute, onLeave]);
   // Same address tidying as the Setup shell (keeps ?mirror=, ?screenSession=, ?layer=).
   useEffect(() => {
@@ -49,7 +50,10 @@ export default function AppPageShell({ onLeave }: {
       .then(answer => {
         if (!active) return;
         if (answer?.url) {
-          setOpening({ url: answer.url + (window.location.search || '') });
+          const frameSearch = new URLSearchParams(initialSearch.current);
+          if (appRoute?.kind === 'app-page' && !frameSearch.has('page')) frameSearch.set('page', appRoute.pageApiName);
+          const suffix = frameSearch.toString();
+          setOpening({ url: answer.url + (suffix ? '?' + suffix : '') });
           return;
         }
         const issues = Array.isArray(answer?.issues) ? answer.issues.filter(issue => typeof issue === 'string' && issue.trim()) : [];

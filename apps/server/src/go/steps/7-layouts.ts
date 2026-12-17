@@ -27,7 +27,7 @@ const ORDER = ['Desktop', 'Tablet', 'Mobile', 'Phone', 'Custom'];
  *   Two or more → picked by width: Mobile < 768, Tablet < 1200, else Desktop; Custom answers
  *                 inside its own min/max width. Each one is scaled to fit. No device is blocked.
  *   A layout with no components is never picked when another layout has some: the width
- *   rule alone rendered the app blank below 1200px, because most SmartTill pages have
+ *   rule alone rendered the app blank below 1200px, because most quidtill pages have
  *   components only in Custom while Tablet is empty.
  */
 export function planLayouts(input: GoInput): GoLayoutPlan {

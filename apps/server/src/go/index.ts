@@ -14,7 +14,7 @@ import { projectFiles } from './steps/10-zip.js';
 import { appTs, baseCss, dataTs, fitCanvasTsx, formulaTs, pageStateTs, settingsTs, typesTs } from './templates.js';
 
 export type GoOptions = {
-  /** The app the file was exported from, e.g. SMARTTILL: the new app is SMARTTILL_GO. */
+  /** The app the file was exported from, e.g. quidtill: the new app is QUIDTILL_GO. */
   appApi: string;
   title?: string;
   /** Tenant values and records read from Une when the app is converted. */

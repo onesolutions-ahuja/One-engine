@@ -25,7 +25,7 @@ export function appPageNames(appId:string,apps:readonly LightningAppMetadata[],p
 }
 
 /** Broken links on every page of the app. Pages being edited are checked as they are now; the
- * others as saved, in the layout the page opens in (its default layout, e.g. Custom for Smart Till;
+ * others as saved, in the layout the page opens in (its default layout, e.g. Custom for quidtill;
  * an unused Desktop copy must not block Publish). `layoutOf` defaults to Desktop. */
 export async function appBrokenLinks(request:Request,names:readonly string[],pages:readonly LightningPageMetadata[],
  edited:ReadonlyMap<string,readonly PageComponentMetadata[]>,

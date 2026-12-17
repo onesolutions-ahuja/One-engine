@@ -29,7 +29,7 @@ export function entryPage(pages: readonly GoPage[]): string {
  * The radius of an In-Screen Page's box: the radius of its full-canvas background card
  * (a smart_container that covers the whole canvas), else the plain 12px. The design saves
  * no radius on the page itself; the card is what the builder draws as the popup's box.
- * (SmartTill: 12px on the age-check and customer-edit popups, 28px on the confirm popup.)
+ * (quidtill: 12px on the age-check and customer-edit popups, 28px on the confirm popup.)
  */
 export function popupRadius(page: GoPage): number {
   const cards = page.components.filter(component =>

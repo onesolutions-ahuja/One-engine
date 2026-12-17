@@ -1,4 +1,4 @@
-// SmartTill tap speed: add-item and pay, through the real prefix of the live path —
+// quidtill tap speed: add-item and pay, through the real prefix of the live path —
 // POST /api/apps/:appId/actions -> runServerAction -> ONE transaction, one V8 isolate — on a real
 // PostgreSQL database. Prints, per tap: the wall time, every record call with its own ms, and the
 // number of SQL round trips.

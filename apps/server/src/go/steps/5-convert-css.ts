@@ -145,7 +145,7 @@ function declarations(component: GoComponent): string[] {
     vars.set(varName(target), value);
   }
   for (const [name, value] of vars) out.push(name + ':' + value);
-  // The bare padding the design saves (16px on the SmartTill components) is the
+  // The bare padding the design saves (16px on the quidtill components) is the
   // component's own padding: it was dropped, so .go-button { padding: 0 } won.
   // A named padding (cardPadding and friends) already wrote a padding line above.
   if (!out.some(line => line.startsWith('padding:'))) {

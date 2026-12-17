@@ -46,7 +46,8 @@ import {applySmartCardOverlay} from './smart-card-overlay.js';
 import {applySmartPairedScreens} from './smart-paired-screens.js';
 import {applySmartBuilderPropertyParity} from './smart-builder-property-parity.js';
 import {applySupportedRibbonProperties} from './smart-ribbon-supported-properties.js';
-import {applySmartTillLook} from './smart-till-look.js';
+import {applyquidtillLook} from './smart-till-look.js';
+import {applyQuidtillRename} from './quidtill-rename.js';
 
 /** Recover original migration files from the immutable SQL baseline.
  * The old runner accepted any subset of known versions and ran missing files
@@ -988,7 +989,9 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   await applySmartProfileGrid(client);
   await applySmartPairedScreens(client);
   // Button icon side + underline, cart row buttons 3-4 and quantity box (before the parity pass).
-  await applySmartTillLook(client);
+  await applyquidtillLook(client);
+  // quidtill: rename the old quidtill app (ID, label, every app_api reference).
+  await applyQuidtillRename(client);
   // Last writer: reconcile the visible Design 2 cells with the real rendered parts.
   await applySmartBuilderPropertyParity(client);
   // After the parity pass: the 20 properties missing from the catalog and the defaults the code always used.

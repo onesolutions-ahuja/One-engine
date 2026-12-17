@@ -1,4 +1,4 @@
-# SmartTill defect checklist
+# quidtill defect checklist
 
 Source: UI/UX audit (103 items). Fixed one by one in Page Builder, in severity order.
 Status: **Complete** = fixed and published. **Ignore** = data setup, not app logic. Blank = still to do.

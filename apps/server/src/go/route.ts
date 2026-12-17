@@ -68,7 +68,7 @@ export function registerGoRoutes(app: Express, db: SqlPersistence) {
     const name = appName(req);
     const actor = actorOf(req);
     const { run, issues } = await convert(req, name);
-    // The label comes from the app itself ("SMARTTILL" → "SMARTTILL GO").
+    // The label comes from the app itself ("quidtill" → "quidtill GO").
     const saved = await saveGoApp({ db, apps }, run.files, {
       appApi: name,
       tenantId: actor.tenant_id,

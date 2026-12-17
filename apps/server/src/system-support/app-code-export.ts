@@ -101,7 +101,7 @@ async function appPageRows(db:SqlPersistence,tenantId:string,appApi:string):
     rows.push({page_api:String(screen.pageApi),layout_variant:String(screen.variant),
      version:Number(screen.version),path:String(path),content:String(content)});
   }
-  // The package leaves out a screen it could not build (SMARTTILL's package kept only kds and
+  // The package leaves out a screen it could not build (quidtill's package kept only kds and
   // settings_2, so the app opened on a blank KDS with no till). Every page of the app's
   // version is still in the app: a missing one is read from its newest code.
   const packaged=new Set(rows.map(row=>row.page_api));

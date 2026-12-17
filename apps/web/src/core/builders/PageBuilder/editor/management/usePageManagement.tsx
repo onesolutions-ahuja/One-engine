@@ -247,7 +247,7 @@ export function usePageManagement(
       edited.set(draft.apiName,draft.components);
     const names=appPageNames(appId,apps,known,[current.apiName,...kept.map(item=>item.page.apiName)])
       .filter(name=>!deleted.has(name));
-    // Check each page in the layout it opens in (Smart Till pages use Custom; their Desktop may be an old copy).
+    // Check each page in the layout it opens in (quidtill pages use Custom; their Desktop may be an old copy).
     const summaries=new Map((await fetchLayoutSummaries(names).catch(()=>[])).map(row=>[row.apiName,row]));
     return {names,errors:await appBrokenLinks(request,names,known,edited,
       name=>primaryPageLayout(summaries.get(name)??layoutSummaries[name]))};

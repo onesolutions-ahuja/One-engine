@@ -172,7 +172,7 @@ export async function updatePageComponents(pages:PagesApi,tenant:string,actor:st
  const results:Array<{variant:PageLayoutVariant;matched:string[];draftRevision?:number;publishedRevision?:number;saved:boolean}>=[];
  const everMatched=new Set<string>();
  let desktopSaved=false;
- // A page built only in a device layout (e.g. Smart Till's Custom, with an empty Desktop) holds its
+ // A page built only in a device layout (e.g. quidtill's Custom, with an empty Desktop) holds its
  // components there: new ones go into that layout, never onto the empty Desktop.
  const desktopHolds=(desktop.components?.length??0)>0||variants.every(variant=>variant==='Desktop');
  for(const variant of variants){

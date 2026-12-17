@@ -1946,8 +1946,8 @@ export function createSystemServer(db:SqlPersistence) {
     // this route is the direct link and the dev path.)
     const actor=req.actor;
     if(!actor){res.redirect('/login');return;}
-    // App names are stored in capitals (SMARTTILL_GO), but the link a Go app writes
-    // for itself is lowercase (/s/smarttill_go). Read the name in capitals, or the
+    // App names are stored in capitals (QUIDTILL_GO), but the link a Go app writes
+    // for itself is lowercase (/s/quidtill_go). Read the name in capitals, or the
     // lookup below finds no build and the link looks dead.
     const appApi=String(req.params.appApi).toUpperCase();
     if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(appApi))throw new Error('Invalid app');

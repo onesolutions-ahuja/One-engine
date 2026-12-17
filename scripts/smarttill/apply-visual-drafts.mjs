@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 
 /**
- * One-time opt-in UI-only metadata patch for existing tenant-created SMARTTILL pages.
+ * One-time opt-in UI-only metadata patch for existing tenant-created quidtill pages.
  * No bindings, flows, actions, objects, published revisions, or app records are touched.
  * Run with: DATABASE_URL=... node scripts/smarttill/apply-visual-drafts.mjs
  *   --tenant <tenant UUID> --actor <authorised user UUID> --apply
@@ -14,8 +14,8 @@ const palettes={
 };
 const variantSize={Desktop:[1440,900],Custom:[1440,900],Tablet:[1024,768],Mobile:[390,844]};
 export const pageNames={
- customer:'SMARTTILL CUSTOMERDISPLAY',
- lock:'SMARTTILL LOCKSCREEN'
+ customer:'quidtill CUSTOMERDISPLAY',
+ lock:'quidtill LOCKSCREEN'
 };
 const frame=(x,y,width,height)=>({x,y,width,height});
 function node(id,api,label,rect,properties={},parent=null,visible=true){
@@ -79,7 +79,7 @@ export function visualBlocks(page,layout='Desktop'){
    node(root,'smart_container','Customer display canvas',frame(0,0,W,H),
     {layoutContainer:true,backgroundColor:c.background,radius:0}),
    node('stcd-welcome','ui_input','Welcome heading',spec.welcome,
-    typeText('Welcome to SMARTTILL',mobile?28:50,c.accent),root),
+    typeText('Welcome to quidtill',mobile?28:50,c.accent),root),
    node('stcd-order-title','ui_input','Order title',spec.order,
     typeText('Your order will appear here',mobile?22:28,c.ink),root),
    node('stcd-order-cart','smart_cart','Order lines and subtotal',spec.cart,
@@ -220,7 +220,7 @@ async function run(){
     assert(!('objectApiName' in b.properties)&&!('actionFlows' in b.properties));
    }
   }
-  console.log('SMARTTILL visual preflight passed: 2 pages x 4 layouts, no bindings/actions');
+  console.log('quidtill visual preflight passed: 2 pages x 4 layouts, no bindings/actions');
   return;
  }
  assert(argv.includes('--apply'),'Nothing changed. Explicit --apply required.');

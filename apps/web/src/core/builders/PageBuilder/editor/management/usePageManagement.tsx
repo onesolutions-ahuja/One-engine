@@ -18,7 +18,7 @@ import { designedPageLayouts, primaryPageLayout } from '../../pageLayoutSummary'
 import { pageActivationAppCandidates, resolvePageActivationApp, pageAppsWithPopups } from '../../pageAppMembership';
 import { checkPageFormulas } from '../../../../../../../server/src/page-compiler/code/checkPageFormulas.js';
 import { downloadPageCode } from '../../../../pages/AppPackage/pageCodeDownload';
-import { pendingCodeSave } from '../../codeEditor/codeDraftStore';
+import { hasCodeDrafts, pendingCodeSave } from '../../codeEditor/codeDraftStore';
 import { clearAppPageDelete, forgetAppDrafts, dropAppDraft, keepAppDraft, markAppPageDelete, otherAppDrafts, pendingAppPageDeletes } from './appDraftStore';
 import { appBrokenLinks, appPageNames, describeLinkErrors, publishAppVersion, recordAppVersion, type AppLinkError } from './appVersions';
 import { brokenPageLinks, pagesExcept } from '../../pageLinkCheck';
@@ -314,6 +314,18 @@ export function usePageManagement(
     }
     return saved;
   };
+  /** Publish and PublishGO: the open page, saved first. Typed code (Code mode) is saved as the Save
+   *  button does. Nothing (null) stops the publish, so old code never goes live in its place. */
+  const saveOpenPage=async():Promise<LightningPageMetadata|null>=>{
+    const codeSave=pendingCodeSave();
+    const fromCode=codeSave?await codeSave():undefined;
+    if(codeSave&&!fromCode){onNotify('Not published. The typed code could not be saved: see the Code Editor.');return null;}
+    if(appModeId&&hasCodeDrafts(appModeId)){
+      onNotify('Not published. Another page of this app has unsaved code: open its Code and press Save.');return null;
+    }
+    if(fromCode&&typeof fromCode==='object')return fromCode as LightningPageMetadata;
+    return undoStack.length||!page.draftRevision||openPageNeedsDefaults()?await savePage()??null:page;
+  };
   /** Publish button. The builder is frozen (spinner) until Publish has finished, then one clear
    *  message says what happened: published, or not published and why. */
   const [publishing,setPublishing]=useState(false);
@@ -356,7 +368,7 @@ export function usePageManagement(
   const publishGoSteps=async(appId:string):Promise<string>=>{
     const deleting=new Set(pendingAppPageDeletes(appId));
     // 1. Save the changed pages of the app (the open page and the other app pages).
-    const saved=undoStack.length||!page.draftRevision||openPageNeedsDefaults()?await savePage():page;
+    const saved=await saveOpenPage();
     if(!saved)return '';
     await saveOtherAppPages(false);
     setSaving(true);
@@ -385,7 +397,7 @@ export function usePageManagement(
       // Publish the app: save every changed page, record the app version, and make it live.
       // Nothing is published while any page of the app has a broken link.
       const deleting=new Set(pendingAppPageDeletes(appModeId));
-      const saved=undoStack.length||!page.draftRevision||openPageNeedsDefaults()?await savePage():page;
+      const saved=await saveOpenPage();
       if(!saved)return '';
       await saveOtherAppPages(false);
       setSaving(true);
@@ -408,7 +420,7 @@ export function usePageManagement(
     const pageErrors=brokenPageLinks(page.components,pages);
     if(pageErrors.length)
       return 'Not published. '+linkWarning(pageErrors.map(item=>({page:page.label,component:item.component,message:item.message})));
-    const saved=undoStack.length||!page.draftRevision||openPageNeedsDefaults()?await savePage():page;
+    const saved=await saveOpenPage();
     if(!saved)return '';
     setSaving(true);
     // Every layout of this page is stored with all its final values before it goes live.

@@ -4,8 +4,9 @@ import './AppDomainDialog.css';
 
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
 export type AppDomainSettings={app:string;domain:string;allowAllTenants:boolean;
- status:'none'|'pending'|'verified';verified:boolean;txtRecordName:string;txtRecordValue:string;
- cnameTarget:string;platformHost:string};
+ status:'none'|'pending'|'verified';verified:boolean;
+ liveStatus:'none'|'not-set-up'|'waiting-dns'|'making-ssl'|'live';message:string;
+ txtRecordName:string;txtRecordValue:string;cnameTarget:string;platformHost:string};
 export const appDomainPath=(appApiName:string)=>'/metadata/apps/'+encodeURIComponent(appApiName)+'/domain';
 
 /** Short DNS Name/Host value: the part before the domain itself (what GoDaddy etc. ask for). */
@@ -56,7 +57,7 @@ export default function AppDomainDialog({appApiName,appLabel,request,onClose}:{
  },[onClose]);
  const run=async(action:()=>Promise<AppDomainSettings>,done:string)=>{
   setBusy(true);setError('');setMessage('');
-  try{apply(await action());setMessage(done);setConfirmRemove(false);}
+  try{const result=await action();apply(result);setMessage(result.message||done);setConfirmRemove(false);}
   catch(failure){setError(failure instanceof Error?failure.message:'Something went wrong. Try again.');}
   finally{setBusy(false);}
  };
@@ -93,11 +94,16 @@ export default function AppDomainDialog({appApiName,appLabel,request,onClose}:{
     <p className="app-domain-help">{allowAll
      ?'Anyone with an account on this platform can sign in on your domain and use this app with their own company data.'
      :'Off (recommended): only your company\'s users can sign in on this domain. Other companies are refused.'}</p>
-    <p className="app-domain-status" role="status">Status: {saved.status==='verified'
-     ?<strong className="app-domain-ok">Verified — live on {saved.domain}</strong>
-     :saved.status==='pending'
-      ?<strong>Waiting for DNS — not live yet</strong>
-      :<strong>No domain saved yet</strong>}</p>
+    <p className="app-domain-status" role="status">Status: {saved.liveStatus==='live'
+     ?<strong className="app-domain-ok">Live on {saved.domain}</strong>
+     :saved.liveStatus==='making-ssl'
+      ?<strong>DNS found — making your SSL certificate, not live yet</strong>
+      :saved.liveStatus==='waiting-dns'
+       ?<strong>Waiting for DNS — not live yet</strong>
+       :saved.liveStatus==='not-set-up'
+        ?<strong>Saved — not live yet</strong>
+        :<strong>No domain saved yet</strong>}
+     {saved.message&&saved.liveStatus!=='live'&&<><br/><span className="app-domain-help">{saved.message}</span></>}</p>
 
     <ol className="app-domain-steps">
      <li><strong>Step 1 — Save.</strong> Type your domain above, choose the checkbox, press <strong>Save</strong>.
@@ -124,12 +130,14 @@ export default function AppDomainDialog({appApiName,appLabel,request,onClose}:{
        <br/>Name/Host: <CopyValue label="CNAME host" value={hostLabel}/>
        <br/>Value/Target: <CopyValue label="CNAME target" value={saved.cnameTarget}/>
       </>}
-      <br/><span className="app-domain-help">Delete any old A/CNAME record with the same Name/Host first, or the
-       domain will point to the old place. Do not change your email (MX) records.</span>
+      <br/><span className="app-domain-help">This points your domain to us through Cloudflare, who make the SSL
+       certificate (padlock) for you automatically. Delete any old A/CNAME record with the same Name/Host first,
+       or the domain will point to the old place. Do not change your email (MX) records.</span>
      </li>
      <li><strong>Step 4 — Wait, then Verify.</strong> DNS can take a few minutes, sometimes up to an hour.
-      Then press <strong>Verify</strong> below. The SSL certificate (the padlock) is made on our side
-      automatically once DNS points here — you do nothing for SSL, and there is nothing to upload.</li>
+      Then press <strong>Verify</strong> below. Status above shows waiting for DNS, then making SSL, then live.
+      The SSL certificate (the padlock) is made automatically — you do nothing for SSL,
+      and there is nothing to upload.</li>
      <li><strong>Done.</strong> After Verify succeeds, your app opens on your domain automatically.
       Publishing a new version here updates it there too. Nothing else to upload, ever.</li>
     </ol>

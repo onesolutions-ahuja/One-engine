@@ -343,7 +343,11 @@ test('verify never marks a changed domain verified on the old proof',async()=>{
 test('cloudflare client: fetch timeout, unknown count, gone detection',async()=>{
  const hanging=new CloudflareCustomHostnames('t','z',{CLOUDFLARE_TIMEOUT_MS:'100'},
   ((_url:string,init:RequestInit)=>new Promise((_resolve,reject)=>{
-   init.signal?.addEventListener('abort',()=>reject(new Error('aborted')));})) as never);
+   // A real fetch keeps the event loop alive until it aborts; Node 22's
+   // AbortSignal.timeout timer alone does not, so the test was cancelled.
+   const keepAlive=setInterval(()=>{},1000);
+   init.signal?.addEventListener('abort',()=>{
+    clearInterval(keepAlive);reject(new Error('aborted'));});})) as never);
  await assert.rejects(()=>hanging.count(),
   (e:unknown)=>e instanceof CloudflareError&&/Could not reach Cloudflare/.test(e.message));
  const noTotal=new CloudflareCustomHostnames('t','z',{},

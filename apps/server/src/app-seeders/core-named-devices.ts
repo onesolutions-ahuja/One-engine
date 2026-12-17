@@ -50,13 +50,8 @@ export const NAMED_DEVICE_OBJECTS=[
   {api:'Payload',label:'Payload',type:'longtext'}
  ]}
 ] as const;
-export const POS_TERMINAL_TYPE='POS Terminal';
-export const NAMED_DEVICE_PICKLISTS={
- 'NamedDevice.DeviceType':['POS Terminal','Kiosk','Customer Display','Card Reader','Receipt Printer','Label Printer','Cash Drawer','Barcode Scanner','Scale','Other'],
- 'NamedDevice.Connection':['Cloud API','USB','Bluetooth','Network','Serial'],
- 'NamedDevice.BaudRate':['9600','19200','38400','57600','115200'],
- 'IncomingWebhook.ProcessingStatus':['New','Processed','Failed']
-} as const;
+export {POS_TERMINAL_TYPE,NAMED_DEVICE_PICKLISTS} from './named-device-types.js';
+import {NAMED_DEVICE_PICKLISTS} from './named-device-types.js';
 
 export async function seedNamedDeviceObjects(client:PoolClient,tenantId:string):Promise<void>{
  for(const object of NAMED_DEVICE_OBJECTS){

@@ -7,7 +7,6 @@ import AdminPropertyControl from '../../builders/AdminPropertyControl/AdminPrope
 import TenantRecoveryPanel from '../TenantRecoveryPanel/TenantRecoveryPanel';
 import TenantUsersPanel from '../TenantUsersPanel/TenantUsersPanel';
 import SeederManager from './SeederManager';
-import TenantTillLimit from './TenantTillLimit';
 import {PlatformPageSlot} from '../Workspace/PlatformPageSlot';
 
 export type TenantSummary = {
@@ -400,7 +399,6 @@ export default function TenantManagement({ request, permitted }: { request: Requ
           </div>
           <p id="tenant-retention-help" className="tenant-help">Leave the date blank if no retention deadline applies. Changes are audited. Nothing is ever deleted automatically.</p>
         </section>
-        {permitted && <TenantTillLimit request={request} tenantSlug={selected.tenantId} />}
       </div>}
       {detailTab === "users" && <TenantUsersPanel request={request} tenantId={selected.tenantId} permitted={permitted} />}{detailTab === "seeders" && <SeederManager request={request} tenantId={selected.tenantId} />}{detailTab === "recovery" && <PlatformPageSlot slotKey="tenant-recovery"><TenantRecoveryPanel request={request} operator permitted={permitted} tenantId={selected.tenantId} /></PlatformPageSlot>}
       </div>

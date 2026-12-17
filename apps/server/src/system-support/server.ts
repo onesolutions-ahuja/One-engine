@@ -90,7 +90,7 @@ import {DeclarativeRuleError} from '../system-files/declarative-rules.js';
 import {registerVersionedApiRoutes} from './versioned-api-routes.js';
 import {registerPlatformEventStreamRoutes} from './platform-event-stream-routes.js';
 import {LandingGateService,LandingRequiredError,registerLandingGateRoutes} from './landing-gate-service.js';
-import {installTillLogins,joinLoginGroup,readTillLimit,saveTillLimit} from './till-login-service.js';
+import {installTillLogins,joinLoginGroup} from './till-login-service.js';
 import {LiveChangeHub,recordRowReader,registerLiveChangeRoutes} from './live-changes.js';
 import {registerBusinessContextRoutes} from './business-context-routes.js';
 import {registerStoreStockRoutes} from './store-stock-routes.js';
@@ -1283,22 +1283,6 @@ export function createSystemServer(db:SqlPersistence) {
   app.patch('/api/platform/tenants/:slug/retention',route(async(req,res)=>{
     const actor=req.actor!;
     res.json(await platformTenants.updateRetention(actor.tenant_id,actor.user_id,req.params.slug,req.body));
-  }));
-  // How many tills a tenant paid for: only the platform owner reads or changes it.
-  const tillTenant=async(req:AuthenticatedRequest):Promise<string>=>{
-    const actor=req.actor!;
-    await platformTenants.requirePlatform(actor.tenant_id,actor.user_id);
-    const {rows}=await db.query<{id:string}>('SELECT id FROM md_tenants WHERE slug=$1',[req.params.slug]);
-    if(!rows[0])throw new Error('Tenant not found');
-    return rows[0].id;
-  };
-  app.get('/api/platform/tenants/:slug/tills',route(async(req,res)=>{
-    res.json(await readTillLimit(db,await tillTenant(req)));
-  }));
-  app.put('/api/platform/tenants/:slug/tills',route(async(req,res)=>{
-    const tenantId=await tillTenant(req);
-    await saveTillLimit(db,tenantId,req.actor!.user_id,req.body?.maxTills??null);
-    res.json(await readTillLimit(db,tenantId));
   }));
   for(const operation of ['suspend','reactivate','archive','restore'] as const) {
     app.post('/api/platform/tenants/:slug/'+operation,route(async(req,res)=>{

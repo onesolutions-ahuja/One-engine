@@ -167,17 +167,9 @@ test('one login per till and the landing gate hold against the API (PostgreSQL)'
   assert.equal(await current(b.token,'device-b-'.padEnd(36,'b')),till);
   assert.equal((await sale(b.token)).status,403,'B still has to sign in with a PIN');
 
-  // Paid tills: one. A second one is refused on every way to make one.
-  await db.query('INSERT INTO md_tenant_till_limits(tenant_id,max_tills) VALUES($1,1)',[tenant]);
-  const more=await create(b.token,'NamedDevice',{Name:'Till 2',DeviceType:'POS Terminal',Active:true});
-  assert.equal(more.status,400,JSON.stringify(more.body));
-  assert.match(String(more.body.error),/Your plan has 1 till/);
-  const printer=idOf(await create(b.token,'NamedDevice',{Name:'Printer',DeviceType:'Receipt Printer',Active:true}));
-  assert.equal((await http('PUT','/records/NamedDevice/'+printer,b.token,{DeviceType:'POS Terminal'})).status,400,'a printer cannot become a till');
-  const spare=idOf(await create(b.token,'NamedDevice',{Name:'Old till',DeviceType:'POS Terminal',Active:false}));
-  assert.equal((await http('PUT','/records/NamedDevice/'+spare,b.token,{Active:true})).status,400,'an old till cannot be switched on');
-  assert.equal((await http('PUT','/records/NamedDevice/'+till,b.token,{Name:'Front till'})).status,200,'the paid till can be edited');
-  assert.equal((await http('GET','/platform/tenants/gate/tills',b.token)).status,403,'a tenant cannot change its number');
+  // No limit on tills: whoever may create Named Devices adds as many as they want.
+  for(const name of ['Till 2','Till 3'])
+   assert.ok((await create(b.token,'NamedDevice',{Name:name,DeviceType:'POS Terminal',Active:true})).status<300);
  }finally{
   server?.closeAllConnections();server?.close();
   await db.close().catch(()=>undefined);

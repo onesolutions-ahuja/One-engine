@@ -2,7 +2,6 @@ import type {SqlExecutor,SqlPersistence} from '../system-files/sql-persistence.j
 import {loadNativeFields,readNativeValueRows} from '../system-files/native-object-query.js';
 import {auditContext} from './audit-context.js';
 import {recordSavedHooks} from './record-write-listeners.js';
-import {UserActionError} from './screen-pairing-service.js';
 
 /**
  * One live login per till.
@@ -16,8 +15,6 @@ import {UserActionError} from './screen-pairing-service.js';
  *  - A login that only brings the till's device key gets the till when nobody holds it, and
  *    nothing when another live login does: it must pick the till again.
  *  - Logins of one browser (the platform sign-in and the apps opened from it) are one group.
- *
- * Also the tills a tenant paid for: the platform owner sets the number, every save checks it.
  */
 export const TILL_LOGIN_DDL=`
 CREATE TABLE IF NOT EXISTS md_till_logins(
@@ -35,11 +32,8 @@ CREATE TABLE IF NOT EXISTS md_session_groups(
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,family_id));
 CREATE INDEX IF NOT EXISTS md_session_groups_group ON md_session_groups(tenant_id,login_group);
-CREATE TABLE IF NOT EXISTS md_tenant_till_limits(
- tenant_id uuid PRIMARY KEY REFERENCES md_tenants(id),
- max_tills integer NOT NULL CHECK(max_tills BETWEEN 0 AND 10000),
- updated_by uuid,
- updated_at timestamptz NOT NULL DEFAULT now());
+-- The short-lived till limit is gone: whoever may create Named Devices adds as many tills as they want.
+DROP TABLE IF EXISTS md_tenant_till_limits;
 `;
 
 const TILL_OBJECT='NamedDevice',TILL_TYPE='POS Terminal';
@@ -131,19 +125,11 @@ async function activeTills(db:SqlExecutor,tenantId:string,ids?:string[]):Promise
 export const tillIsActive=async(db:SqlExecutor,tenantId:string,tillId:string):Promise<boolean>=>
  (await activeTills(db,tenantId,[tillId])).length>0;
 
-/** A Named Device was saved: the paid number of tills, then who holds this till. */
+/** A Named Device was saved with a device ID: that login now holds the till. */
 async function tillSaved(client:SqlExecutor,tenantId:string,id:string,values:Readonly<Record<string,unknown>>):Promise<void>{
- const limits=(await client.query<{max_tills:number}>(
-  'SELECT max_tills FROM md_tenant_till_limits WHERE tenant_id=$1 FOR UPDATE',[tenantId])).rows[0];
- // Only a save that can add a till is counted: a tenant already over its number can still edit its tills.
- const adds='DeviceType' in values||'Active' in values;
  const family=auditContext()?.sessionFamily;
- if(!(limits&&adds)&&!('DeviceId' in values))return;
- const tills=await activeTills(client,tenantId);
- const saved=tills.find(till=>till.id===id);
- if(limits&&adds&&saved&&tills.length>Number(limits.max_tills))
-  throw new UserActionError('Your plan has '+limits.max_tills+' till'+(Number(limits.max_tills)===1?'':'s')+'. Contact us to add another one.');
  if(!('DeviceId' in values)||family===undefined)return;
+ const saved=await tillIsActive(client,tenantId,id);
  await lockTill(client,tenantId,id);
  const holder=await holderOf(client,tenantId,id);
  const group=family?await loginGroup(client,tenantId,family):null;
@@ -155,18 +141,4 @@ async function tillSaved(client:SqlExecutor,tenantId:string,id:string,values:Rea
 export function installTillLogins(db:SqlPersistence):void{
  store=db;
  recordSavedHooks.set(TILL_OBJECT,(client,tenantId,id,values)=>tillSaved(client as unknown as SqlExecutor,tenantId,id,values));
-}
-
-/** Platform owner: how many tills a tenant paid for (null = no limit). */
-export async function readTillLimit(db:SqlExecutor,tenantId:string):Promise<{maxTills:number|null;activeTills:number}>{
- const {rows}=await db.query<{max_tills:number}>('SELECT max_tills FROM md_tenant_till_limits WHERE tenant_id=$1',[tenantId]);
- const used=await activeTills(db,tenantId).catch(()=>[] as Till[]);
- return {maxTills:rows[0]?Number(rows[0].max_tills):null,activeTills:used.length};
-}
-export async function saveTillLimit(db:SqlExecutor,tenantId:string,userId:string,value:unknown):Promise<void>{
- if(value===null){await db.query('DELETE FROM md_tenant_till_limits WHERE tenant_id=$1',[tenantId]);return;}
- if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>10000)
-  throw new UserActionError('Tills must be a whole number from 0 to 10000, or blank for no limit');
- await db.query(`INSERT INTO md_tenant_till_limits(tenant_id,max_tills,updated_by) VALUES($1,$2,$3)
-  ON CONFLICT(tenant_id) DO UPDATE SET max_tills=EXCLUDED.max_tills,updated_by=EXCLUDED.updated_by,updated_at=now()`,[tenantId,value,userId]);
 }

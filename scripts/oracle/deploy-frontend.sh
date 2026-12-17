@@ -49,8 +49,11 @@ fi
 bash "$(dirname "$0")/ensure-frontend-api-proxy.sh"
 # Tenant app domains are optional: never block the main deploy on them
 # (2026-12-17: a rival default_server vhost rolled back a full deploy).
-bash "$(dirname "$0")/ensure-app-domain-vhost.sh" || \
-  echo "WARNING: app-domain vhost step failed; main deploy continues, tenant domains pending" >&2
+# But pending/failed must surface on success, not vanish into stderr: the
+# helper records APP_DOMAIN_WARNING for the deploy trail and success line.
+# shellcheck source=app-domain-warning.sh
+source "$(dirname "$0")/app-domain-warning.sh"
+run_app_domain_vhost_step "$(dirname "$0")/ensure-app-domain-vhost.sh"
 bash "$(dirname "$0")/ensure-frontend-component-delivery.sh"
 PREVIOUS=$(readlink "$BASE/current" || true)
 ln -sfn "$RELEASE" "$BASE/.next"
@@ -85,4 +88,7 @@ find "$BASE/releases" -mindepth 1 -maxdepth 1 -type d ! -path "$RELEASE" -mtime 
   sort -nr | tail -n +4 | cut -d' ' -f2- | while IFS= read -r old; do
     if [ "$old" != "$PREVIOUS" ]; then rm -rf -- "$old"; fi
   done
-echo "Oracle frontend deployed: $SHA"
+# Success: a pending/failed tenant-domain step is written to the deploy
+# trail and repeated in this line, so a green deploy never hides it.
+report_app_domain_warning_to_trail
+echo "Oracle frontend deployed: $SHA${APP_DOMAIN_WARNING:+ — $APP_DOMAIN_WARNING}"

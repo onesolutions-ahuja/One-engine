@@ -10,12 +10,16 @@ import {restoreTillWork,setActiveTillUser,setTillLocked,stashTillWork} from './t
  * page reloads so everything runs with the new person's permissions.
  */
 /**
- * next: the page to open after a correct PIN (SIGNIN's Page); else this page reloads.
- * opensNext: the caller opens `next` itself (in-app, no reload). A Staff Member PIN keeps the same
- * session (only who is working changes), so then nothing reloads: the signed-in details
- * (@ThisTenant.User.StaffName) are read again and 'staff' is returned. Anything else reloads.
+ * next: where a reload would land (SIGNIN's Page, page-encoded by the caller:
+ * /quidtill?page=<page>, never bare /quidtill, which reopens the start/login page
+ * and loops the PIN prompt); else this page reloads.
+ * opensNext: the caller opens SIGNIN's Page itself, in-app by page identity (no
+ * reload). That holds for both paths: a Staff Member PIN (same session, only who
+ * is working changes) returns 'staff', and a full sign-in (new token) returns
+ * 'user' after the signed-in details (@ThisTenant.User.*) are read again with the
+ * new token. If that read fails, it falls back to reloading `next`.
  */
-export async function staffSignIn(userId:string,secret:string,next?:string,opensNext=false):Promise<'staff'|'reloading'>{
+export async function staffSignIn(userId:string,secret:string,next?:string,opensNext=false):Promise<'staff'|'user'|'reloading'>{
  if(!userId)throw Error('Pick a person first');
  if(!secret)throw Error('Enter the PIN or password');
  let session:{access_token?:string;staff?:{id:string;name:string}};
@@ -43,7 +47,13 @@ export async function staffSignIn(userId:string,secret:string,next?:string,opens
  setAccessToken(session.access_token);setSessionUserId(userId);
  restoreTillWork(userId);setActiveTillUser(userId);setTillLocked(false);
  forgetLockedScreen();
- // Another person: their permissions, menus and data load fresh.
+ if(opensNext){
+  // Open SIGNIN's Page in-app with the new token: read the signed-in details again
+  // so formulas run as this person; the page itself loads its data fresh. A reload
+  // to bare /quidtill would drop the page and loop back to the PIN prompt.
+  try{await apiRequest('/auth/me');return 'user';}catch{/* reload below */}
+ }
+ // No page to open in-app (or the read above failed): reload, landing on `next`.
  openAfterSignIn(next);
  return 'reloading';
 }

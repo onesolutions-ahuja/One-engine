@@ -17,6 +17,14 @@
 # (every frontend deploy re-runs it). If the existing default already serves
 # the SPA + /api for unknown Hosts, the checks below pass and tenant domains
 # work through it as-is.
+#
+# Exit codes, so the deploy can surface the outcome instead of swallowing it:
+#   0  tenant domains verified (through this catch-all or the existing default)
+#   3  ONLY the rival-default case: tenant domains pending, main deploy is
+#      unaffected — deploy-frontend.sh turns this into a warning on the
+#      deploy trail and in its success line, never a silent success
+#   1  anything else failed (nginx rejected the vhost, checks failed with no
+#      rival default, root/frontend missing): a real failure, warned loudly
 set -Eeuo pipefail
 # Env overrides exist for the shell test (test-ensure-app-domain-vhost.sh);
 # production uses every default below.
@@ -53,12 +61,9 @@ if [[ -f "$cert" && -f "$key" ]]; then
     ssl_certificate $cert;
     ssl_certificate_key $key;"
 fi
-if [[ -n "$blocked" ]]; then
-  echo "WARNING: another default_server vhost exists on port(s) $blocked;" \
-    "app-domain catch-all installed without default_server there." \
-    "Tenant domains are pending on those ports unless that vhost already" \
-    "serves the app; main deploy continues." >&2
-fi
+# No warning yet: if the existing default already serves the app, the checks
+# below verify tenant domains through it and there is nothing to warn about.
+# The pending warning is printed (and exit 3 returned) only when they do not.
 new="$(mktemp)"
 trap 'rm -f "$new"' EXIT
 cat > "$new" <<NGINX
@@ -127,12 +132,19 @@ spa="$("$curl_bin" --noproxy '*' --silent --max-time 8 -o /dev/null -w '%{http_c
 api="$("$curl_bin" --noproxy '*' --silent --max-time 8 -o /dev/null -w '%{http_code}' \
   -H 'Host: app-domain-check.invalid' http://127.0.0.1/api/auth/app-domain || echo 000)"
 if [[ "$spa" == "200" && "$api" == "404" ]]; then
-  echo "App-domain catch-all vhost verified (SPA + /api, Host preserved)."
+  if [[ -n "$blocked" ]]; then
+    echo "App-domain catch-all verified through the existing default_server" \
+      "vhost on port(s) $blocked (SPA + /api, Host preserved)."
+  else
+    echo "App-domain catch-all vhost verified (SPA + /api, Host preserved)."
+  fi
 elif [[ -n "$blocked" ]]; then
   echo "WARNING: tenant domains pending: unknown Host gets SPA HTTP $spa," \
     "API HTTP $api (want 200/404) because another default_server vhost on" \
     "port(s) $blocked intercepts it. Remove default_server from that vhost" \
     "and redeploy to enable tenant domains. Main site unaffected." >&2
+  # The one non-fatal outcome: pending, not failed (see exit codes above).
+  exit 3
 else
   echo "Catch-all check failed: SPA HTTP $spa, API HTTP $api (want 200/404)" >&2
   exit 1

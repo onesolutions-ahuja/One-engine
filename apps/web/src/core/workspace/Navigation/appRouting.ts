@@ -79,11 +79,19 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
   if (basePath && pathname.startsWith(basePath + '/')) pathname = pathname.slice(basePath.length);
   const pathSegments = pathname.split('/').filter(Boolean);
   const segments = pathSegments[0] === 'une' ? pathSegments.slice(1) : [];
-  const appId = new URLSearchParams(search).get('appId') || 'Records';
+  const appId = renamedAppId(new URLSearchParams(search).get('appId') || 'Records');
   // Single-segment tenant application routes are resolved through shared metadata.
   // The authenticated app runtime still enforces tenant licence, installation and RBAC.
   const shortEntry=shortAppEntry(pathname);
-  if(shortEntry)return {kind:'app-home',appId:shortEntry};
+  if(shortEntry){
+   // A canonical address (/quidtill) names no page in its path, so a window that must
+   // reopen on one page after a refresh (SCREEN second/new, a paired display, a guest
+   // tablet) carries it as ?page=. Normal in-app navigation stays just /quidtill.
+   const page=new URLSearchParams(search).get('page');
+   return page&&/^[A-Za-z][A-Za-z0-9_]*$/.test(page)
+    ?{kind:'app-page',appId:shortEntry,pageApiName:page}
+    :{kind:'app-home',appId:shortEntry};
+  }
   // A Go app lives at /s/<app>, lower case: a full page load to that address opens
   // it in the app shell (a frame at this address, like any published app), never in
   // the Setup workspace. The frame's source is the build's hash address; the outer
@@ -102,7 +110,7 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
       return { kind: 'app-home', appId: renamedAppId(decodeURIComponent(segments[1])) };
     }
     if (segments.length === 4 && segments[0] === 'apps' && segments[2] === 'routes') {
-      return { kind: 'route-alias', appId: decodeURIComponent(segments[1]), slug: decodeURIComponent(segments[3]) };
+      return { kind: 'route-alias', appId: renamedAppId(decodeURIComponent(segments[1])), slug: decodeURIComponent(segments[3]) };
     }
     if (segments.length === 4 && segments[0] === 'apps' && segments[2] === 'pages') {
       return { kind: 'app-page', appId: renamedAppId(decodeURIComponent(segments[1])), pageApiName: decodeURIComponent(segments[3]) };
@@ -127,7 +135,7 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
       }
       if (workspace === 'page-builder' && segments[2] === 'app' && segments[3]) {
         return {
-          kind: 'setup', workspace, appId: decodeURIComponent(segments[3]),
+          kind: 'setup', workspace, appId: renamedAppId(decodeURIComponent(segments[3])),
           ...(segments[4] ? { resourceApiName: decodeURIComponent(segments[4]) } : {}),
           ...(segments[4] && segments[5] ? { resourceId: decodeURIComponent(segments[5]) } : {})
         };
@@ -181,7 +189,7 @@ export const goAppPath = (appId: string): string => '/s/' + encodeURIComponent(a
 
 export function appRoutePath(route: AppRoute): string {
   const path = appRoutePathWithoutBase(route);
-  const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
+  const basePath = (import.meta.env?.BASE_URL ?? '').replace(/\/$/, '');
   return basePath + path;
 }
 
@@ -197,7 +205,7 @@ export function appRoutePathWithoutBase(route: AppRoute): string {
           segments.push(encodeURIComponent(route.resourceId));
       }
     } else if (route.workspace === 'page-builder' && route.appId) {
-      segments.push('app', encodeURIComponent(route.appId));
+      segments.push('app', encodeURIComponent(renamedAppId(route.appId)));
       if (route.resourceApiName) segments.push(encodeURIComponent(route.resourceApiName));
       if (route.resourceApiName && route.resourceId) segments.push(encodeURIComponent(route.resourceId));
     } else if (route.resourceApiName) {
@@ -220,10 +228,10 @@ export function appRoutePathWithoutBase(route: AppRoute): string {
     return standalone?`/${standalone.slug}?page=${encodeURIComponent(route.pageApiName)}`:
       `/une/apps/${encodeURIComponent(route.appId)}/pages/${encodeURIComponent(route.pageApiName)}`;
   }
-  if (route.kind === 'route-alias') return `/une/apps/${encodeURIComponent(route.appId)}/routes/${encodeURIComponent(route.slug)}`;
+  if (route.kind === 'route-alias') return `/une/apps/${encodeURIComponent(renamedAppId(route.appId))}/routes/${encodeURIComponent(route.slug)}`;
   if (route.kind === 'record-list') {
     const query = new URLSearchParams({ filterName: `All${route.objectApiName}s` });
-    if (route.appId) query.set('appId', route.appId);
+    if (route.appId) query.set('appId', renamedAppId(route.appId));
     if (route.globalCreation) query.set('globalActionId',route.globalCreation.actionId);
     if (route.relatedCreation) {
       query.set('sourceObjectApi',route.relatedCreation.sourceObjectApi);
@@ -234,9 +242,23 @@ export function appRoutePathWithoutBase(route: AppRoute): string {
   }
   if (route.kind === 'record-detail') {
     const path = `/une/r/${encodeURIComponent(route.objectApiName)}/${encodeURIComponent(route.recordId)}/view`;
-    return route.appId ? `${path}?${new URLSearchParams({ appId: route.appId }).toString()}` : path;
+    return route.appId ? `${path}?${new URLSearchParams({ appId: renamedAppId(route.appId) }).toString()}` : path;
   }
   return '/une/setup/home';
+}
+
+/** The address a NEW window (or a reload) opens a route at, so it lands on the same
+ *  page again. In-app navigation uses appRoutePath (just /quidtill, no page name);
+ *  a fresh window has no in-app state, so a canonical address must carry ?page= or
+ *  it reopens on the app's start page. Other addresses already name their page. */
+export function appRoutePathForWindow(route: AppRoute): string {
+  const path = appRoutePath(route);
+  if (route.kind !== 'app-page') return path;
+  const url = new URL(path, 'https://placeholder.invalid');
+  if (url.searchParams.get('page') === route.pageApiName
+    || url.pathname.endsWith('/pages/' + encodeURIComponent(route.pageApiName))) return path;
+  url.searchParams.set('page', route.pageApiName);
+  return url.pathname + url.search;
 }
 
 /** A second screen opened by SCREEN(Page,"second") carries ?mirror= (the till it follows) and
@@ -245,6 +267,13 @@ export function appRoutePathWithoutBase(route: AppRoute): string {
 export function keepScreenParams(path:string,search:string):string{
  const from=new URLSearchParams(search);
  const kept=new URLSearchParams();
+ // ?page= on a canonical address (/quidtill?page=…): the page this window opened on
+ // (SCREEN second/new, paired display, guest). Tidying it away would send a refresh
+ // to the app's start page. Only on a single-segment app address, never in Setup.
+ const page=from.get('page');
+ const segments=path.split('?')[0].split('/').filter(Boolean);
+ if(page&&/^[A-Za-z][A-Za-z0-9_]*$/.test(page)&&segments[0]!=='une'
+  &&shortAppEntry('/'+(segments.at(-1)??'')))kept.set('page',page);
  for(const name of ['mirror','screenSession']){
    const value=from.get(name);
    if(value&&/^[A-Za-z0-9_-]{16,128}$/.test(value))kept.set(name,value);

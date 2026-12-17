@@ -13,6 +13,7 @@ import './AppManagerLayout.css';
 import AppSetupGuide from '../AppSetupGuide/AppSetupGuide';
 import { suggestAppApiName, type SetupDestination } from '../AppSetupGuide/appSetupReadiness';
 import { reconcileNavigationOrder } from '../../workspace/Navigation/appNavigation';
+import { renamedAppId } from '../../workspace/Navigation/shortAppEntry';
 import {PlatformPageSlot} from '../../platform/Workspace/PlatformPageSlot';
 import {appManagerFieldDefinitions,validateAppManagerField,type AppManagerFieldKey} from './adminAppFieldMetadata';
 import type { DashboardMetadata, FlowDefinitionMetadata, LibraryComponentMetadata, LightningAppMetadata, LightningPageMetadata, ObjectMetadata, ReportMetadata } from '../../metadata/Definitions/metadata';
@@ -86,8 +87,9 @@ export default function AppManager({
   const [publishing, setPublishing] = useState('');
   const [domainOpen, setDomainOpen] = useState(false);
   const [pagesExcelApp, setPagesExcelApp] = useState('');
-  const linkedAppApiName=embedded?'':new URLSearchParams(window.location.search).get('editApp')??'';
-  const initialApp=linkedAppApiName==='new'?undefined:apps.find(app=>app.apiName===(initialSelectedApiName||linkedAppApiName))??apps[0];
+  // An old ?editApp=SMARTTILL link opens quidtill.
+  const linkedAppApiName=embedded?'':renamedAppId(new URLSearchParams(window.location.search).get('editApp')??'');
+  const initialApp=linkedAppApiName==='new'?undefined:apps.find(app=>app.apiName===renamedAppId(initialSelectedApiName||linkedAppApiName))??apps[0];
   const [selectedApiName, setSelectedApiName] = useState(initialApp?.apiName ?? '');
   const [draft, setDraft] = useState<AppDraft>(initialApp ? appDraftFromMetadata(initialApp) : emptyApp());
   const [creating, setCreating] = useState(linkedAppApiName==='new');
@@ -101,7 +103,7 @@ export default function AppManager({
   useEffect(()=>{
     if(embedded)return;
     const sync=()=>{
-      const selected=new URLSearchParams(window.location.search).get('editApp');
+      const selected=renamedAppId(new URLSearchParams(window.location.search).get('editApp')??'');
       const app=selected?apps.find(item=>item.apiName===selected):null;
       if(app){setSelectedApiName(app.apiName);setDraft(appDraftFromMetadata(app));setCreating(false);setView('form');}
       else if(selected==='new'){setSelectedApiName('');setDraft(emptyApp());setCreating(true);setView('form');}
@@ -334,11 +336,16 @@ export default function AppManager({
             <div className="form-label">
               <span>URL path</span>
               <div className="app-settings-path" aria-live="polite">
+                {/* quidtill lives at just /quidtill, not /une/apps/quidtill. */}
+                {!creating&&renamedAppId(draft.apiName)==='quidtill'
+                  ? <span className="app-settings-path-name">/quidtill</span>
+                  : <>
                 <span className="app-settings-path-base">/une/apps/</span>
                 {creating
                   ? <input aria-label="URL path" className="app-settings-path-input" maxLength={80} value={draft.apiName.toLowerCase()}
                       onChange={event => update('apiName', event.target.value.replace(/[^A-Za-z0-9_]/g, '').toLowerCase())}/>
                   : <span className="app-settings-path-name">{draft.apiName}</span>}
+                  </>}
                 {creating && draft.apiName && (pathTaken
                   ? <span className="app-settings-path-bad">In use</span>
                   : <span className="app-settings-path-ok">✓ Available</span>)}

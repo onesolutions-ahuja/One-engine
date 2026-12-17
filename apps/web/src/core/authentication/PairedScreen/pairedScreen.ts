@@ -1,4 +1,5 @@
 import {PAIRED_MIRROR,PAIRED_PATH} from '../TillDevice/deviceTill';
+import {renamedAppId,shortAppEntry} from '../../workspace/Navigation/shortAppEntry';
 
 /**
  * A paired screen (customer display, order-status screen...). /display pairs it; the screen
@@ -64,15 +65,42 @@ export function adoptSavedScreen(){
 }
 /** /display?new: this window becomes a new screen (a second display in the same browser). */
 export function startNewScreen(){saveWindow({id:newId()});}
-/** The app page this screen shows (where it opens after pairing or a restart). */
+/** The app page this screen shows (where it opens after pairing or a restart).
+ *  quidtill's canonical address is just /quidtill, so the page rides as ?page=:
+ *  without it, tidying the address (or a refresh) lands on the start/login page. */
 export function screenPagePath(appId:string,pageApiName:string):string{
- return '/une/apps/'+encodeURIComponent(appId)+'/pages/'+encodeURIComponent(pageApiName);
+ const app=renamedAppId(appId);
+ return app==='quidtill'
+  ?'/quidtill?page='+encodeURIComponent(pageApiName)
+  :'/une/apps/'+encodeURIComponent(app)+'/pages/'+encodeURIComponent(pageApiName);
+}
+/** The app+page an address names, in any of its forms: /une/apps/<APP>/pages/<page>
+ *  (SMARTTILL included) or canonical /quidtill?page=<page>. Null when it names none. */
+function appPageOf(address:string):{appId:string;pageApiName:string}|null{
+ const [pathname,search='']=address.split('?');
+ const legacy=/^\/une\/apps\/([^/]+)\/pages\/([^/]+)\/?$/.exec(pathname);
+ if(legacy){
+  try{return {appId:renamedAppId(decodeURIComponent(legacy[1])),
+   pageApiName:decodeURIComponent(legacy[2])};}catch{return null;}
+ }
+ const appId=shortAppEntry(pathname);
+ const page=new URLSearchParams(search).get('page');
+ return appId&&page&&pagePattern.test(page)?{appId,pageApiName:page}:null;
+}
+/** True when two addresses name the same app page, whatever form each is in
+ *  (a path stored before the rename vs the canonical address it tidied to). */
+export function sameAppPagePath(stored:string,current:string):boolean{
+ if(!stored||!current)return false;
+ const a=appPageOf(stored),b=appPageOf(current);
+ if(a&&b)return a.appId===b.appId&&a.pageApiName.toLowerCase()===b.pageApiName.toLowerCase();
+ return current.replace(/\/$/,'')===stored.replace(/\/$/,'');
 }
 /** True on this window's paired screen page: a lost sign-in goes back to /display, not /login. */
-export function onPairedScreenPage(pathname=window.location.pathname):boolean{
+export function onPairedScreenPage(
+ current=typeof window==='undefined'?'':window.location.pathname+window.location.search):boolean{
  const own=windowScreen();
  const path=own?.key?own.path:(savedScreenKey()?read(PAIRED_PATH):'');
- return Boolean(path&&pathname.replace(/\/$/,'')===path);
+ return Boolean(path&&sameAppPagePath(path,current));
 }
 /** Keep what the server sent; returns the page to open. */
 export function rememberScreen(answer:ScreenAnswer):string{

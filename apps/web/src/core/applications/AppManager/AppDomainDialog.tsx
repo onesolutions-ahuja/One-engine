@@ -12,10 +12,19 @@ export const appDomainPath=(appApiName:string)=>'/metadata/apps/'+encodeURICompo
 /** Short DNS Name/Host value: the part before the domain itself (what GoDaddy etc. ask for). */
 export const dnsHostLabel=(recordName:string,domain:string)=>
  recordName.endsWith('.'+domain)?recordName.slice(0,-domain.length-1):recordName;
-/** "app.abc.com" -> "app"; "abc.com" -> "@" (the root record name providers use). */
+/** Two-part public suffixes: the registrable domain has three labels, so
+ * "abc.co.uk" is the root ("@") and "app.abc.co.uk" -> "app", not "app.abc". */
+const TWO_PART_SUFFIXES=new Set(['co.uk','org.uk','ac.uk','gov.uk','me.uk','net.uk',
+ 'sch.uk','nhs.uk','police.uk','ltd.uk','plc.uk','com.au','net.au','org.au','co.nz',
+ 'org.nz','net.nz','com.br','com.cn','com.tw','co.jp','co.kr','co.in','com.sg',
+ 'com.hk','co.za','com.mx','com.ar','com.co','com.pl','com.tr','co.il','com.eg',
+ 'com.ng','com.pk','com.bd','com.vn','com.ph','com.my','co.id','co.th','com.pe',
+ 'com.ve','com.ua','com.ru','com.sa','com.ae','com.qa','com.kw','co.ke','com.gh']);
+/** "app.abc.com" -> "app"; "abc.com"/"abc.co.uk" -> "@" (the root record name providers use). */
 export const domainHostLabel=(domain:string)=>{
  const labels=domain.split('.');
- return labels.length>2?labels.slice(0,-2).join('.'):'@';
+ const rootLabels=TWO_PART_SUFFIXES.has(labels.slice(-2).join('.'))?3:2;
+ return labels.length>rootLabels?labels.slice(0,-rootLabels).join('.'):'@';
 };
 
 function CopyValue({label,value}:{label:string;value:string}){

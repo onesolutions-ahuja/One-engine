@@ -10,6 +10,7 @@
  *    printer fixed to one Till (Named Device "Attached to Till") then sets the device up with
  *    no question. See docs/APP-BUILD-CHECKLIST.md.
  */
+import {renamedAppId} from '../../workspace/Navigation/shortAppEntry';
 export type DeviceTill={Id:string;Name:string;Code:string;Location:string;LocationCode:string};
 export type DeviceTillChoice={Id:string;Name:string;Code:string;Location:string};
 export type DeviceTillState={status:'unknown'|'loading'|'set'|'unset'|'error';till:DeviceTill|null;
@@ -64,7 +65,17 @@ export function openerMirrorKey():string{
   // After a restart: only on the last paired screen's own page, never on the till's pages.
   const path=window.localStorage.getItem(PAIRED_PATH);
   const paired=window.localStorage.getItem(PAIRED_MIRROR);
-  return path&&window.location.pathname.replace(/\/$/,'')===path&&paired&&pattern.test(paired)?paired:'';
+  // Stored path may be legacy /une/apps/SMARTTILL/pages/<page>; current address is
+  // canonical /quidtill?page=<page>. Compare app+page identity, not the raw path.
+  const identity=(value:string)=>{
+   const url=new URL(value,'https://x.invalid');
+   const legacy=/^\/une\/apps\/([^/]+)\/pages\/([^/]+)\/?$/.exec(url.pathname);
+   if(legacy)return renamedAppId(decodeURIComponent(legacy[1]))+'/'+decodeURIComponent(legacy[2]).toLowerCase();
+   const page=url.searchParams.get('page');
+   const slug=url.pathname.replace(/^\/|\/$/g,'');
+   return page&&slug&&!slug.includes('/')?renamedAppId(slug)+'/'+page.toLowerCase():url.pathname.replace(/\/$/,'');
+  };
+  return path&&identity(path)===identity(window.location.pathname+window.location.search)&&paired&&pattern.test(paired)?paired:'';
  }catch{return '';}
 }
 /** Set by /display when a till pairs a screen (see pairedScreen.ts). */

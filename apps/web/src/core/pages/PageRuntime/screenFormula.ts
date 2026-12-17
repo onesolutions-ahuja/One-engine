@@ -1,6 +1,6 @@
 import './messageScreen';
 import {resolvePageActionRoute,type PageActionRoutingContext,type PageActionRoute} from './pageActionRouting';
-import {appRoutePath} from '../../workspace/Navigation/appRouting';
+import {appRoutePathForWindow} from '../../workspace/Navigation/appRouting';
 import {tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 import {SCREEN_TAB_EVENT,rememberRequestedTab,showMultiPageTab} from './multiPageScreens';
 
@@ -74,8 +74,10 @@ export function openScreen(parsed:ScreenTarget,context:PageActionRoutingContext,
  }else if(route){
   if(mode==='current')onNavigate(route);
   else{
-   // Another window reads its tab from the address (?tab=Pages:3).
-   const path=appRoutePath(route)+(parsed.multiPage!==undefined?(appRoutePath(route).includes('?')?'&':'?')
+   // Another window reads its page and tab from the address: at /quidtill the page
+   // must ride as ?page= (appRoutePathForWindow) or the window opens the start page.
+   const base=appRoutePathForWindow(route);
+   const path=base+(parsed.multiPage!==undefined?(base.includes('?')?'&':'?')
     +'tab='+encodeURIComponent(parsed.multiPage+':'+(parsed.tab??0)):'');
    if(mode==='second')void openSecondScreen(path,sessionId);
    else window.open(path,'_blank','noopener');
@@ -98,7 +100,10 @@ async function openPageTab(page:string,multiPage:string,tab:number,context:PageA
  let second=false;
  try{
   if(secondWindow&&!secondWindow.closed){
-   second=new URL(secondWindow.location.href).pathname.toLowerCase().endsWith('/pages/'+page.toLowerCase());
+   const there=new URL(secondWindow.location.href);
+   // /une/apps/<APP>/pages/<page>, or canonical /quidtill?page=<page>.
+   second=there.pathname.toLowerCase().endsWith('/pages/'+page.toLowerCase())
+    ||(there.searchParams.get('page')??'').toLowerCase()===page.toLowerCase();
    secondWindow.postMessage({type:SCREEN_TAB_EVENT,page,multiPage,tab},window.location.origin);
   }
  }catch{/* another site is open in it */}

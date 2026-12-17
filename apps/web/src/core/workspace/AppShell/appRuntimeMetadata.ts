@@ -24,7 +24,7 @@ const goAppPath = /^\/s\/([a-z][a-z0-9_]*_go)\/?$/;
 export function publishedAppIdFromPath(pathname: string): string | undefined {
   const go = goAppPath.exec(pathname);
   if (go) return go[1]!.toUpperCase();
-  if (/^\/(quidtill|smarttill)\/?$/.test(pathname)) return 'quidtill';
+  if (/^\/(quidtill|smarttill)\/?$/i.test(pathname)) return 'quidtill';
   const found=appPath.exec(pathname)?.[1];
   return found?.toLowerCase()==='smarttill'?'quidtill':found;
 }

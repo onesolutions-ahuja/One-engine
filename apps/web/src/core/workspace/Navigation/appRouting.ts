@@ -1,5 +1,6 @@
 import type { WorkspaceId } from '../../metadata/Definitions/metadata';
-import {shortAppEntry} from './shortAppEntry';
+import {renamedAppId,shortAppEntry} from './shortAppEntry';
+export {renamedAppId};
 import {standaloneEntryForAppId} from '../Standalone/standaloneEntries';
 
 
@@ -175,8 +176,6 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
  *  never through the workspace's /une/apps/<APP>/home address. The app shell opens
  *  it in a frame at /s/<app>; the frame's source is the build's hash address, but
  *  the outer address stays /s/<app> and never gains a hash. */
-/** quidtill was renamed from SMARTTILL (all lowercase now); old links still open it. */
-export const renamedAppId=(appId:string):string=>appId.toLowerCase()==='smarttill'?'quidtill':appId;
 export const isGoAppId = (appId: string): boolean => /_GO$/i.test(appId);
 export const goAppPath = (appId: string): string => '/s/' + encodeURIComponent(appId.toLowerCase());
 

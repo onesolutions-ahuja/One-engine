@@ -1,6 +1,16 @@
+import {renamedAppId} from '../../workspace/Navigation/shortAppEntry';
+
 /** Metadata-only navigation targets for configurable page component events.
  * Runtime handlers must still enforce page and record permissions via the server.
  */
+
+/** SIGNIN(user, pin, page): a staff PIN opens `page` in-app (no reload) when it is a
+ * different page of this app. Never compare URL paths: at a canonical address like
+ * /quidtill every page has the same path, so a path check forces a reload back to the
+ * app's start (login) page and the PIN prompt loops forever. */
+export function signInOpensInApp(targetPage:string,currentPage:string):boolean{
+ return Boolean(targetPage)&&targetPage.toLowerCase()!==currentPage.toLowerCase();
+}
 export type PageActionRoute =
   | { kind: 'record-list'; objectApiName: string; appId: string }
   | { kind: 'app-home'; appId: string }
@@ -25,7 +35,7 @@ export function pageIsAvailableInApp(
 ): boolean {
   return page.pageType === 'App Page' && page.status === 'Active' && (
     (app.navigationPageApiNames ?? []).includes(page.apiName)
-    || (page.activationAssignments ?? []).some((item) => item.appId === app.apiName)
+    || (page.activationAssignments ?? []).some((item) => item.appId !== null && renamedAppId(item.appId) === renamedAppId(app.apiName))
   );
 }
 
@@ -41,7 +51,7 @@ export function resolvePageActionRoute(
       throw new Error('Select an existing destination object in Page Builder.');
     }
     // Preserve the previously published Records-app destination for legacy bindings.
-    const appId = String(binding.navigationAppId || 'Records');
+    const appId = renamedAppId(String(binding.navigationAppId || 'Records'));
     if (binding.navigationAppId && !context.apps.some((app) => app.apiName === appId)) {
       throw new Error('Select an existing destination application in Page Builder.');
     }
@@ -50,7 +60,8 @@ export function resolvePageActionRoute(
   if (kind !== 'App Home' && kind !== 'App Page') {
     throw new Error('Unsupported navigation destination. Select a destination in Page Builder.');
   }
-  const appId = String(binding.navigationAppId || context.currentAppId);
+  // Saved bindings from before the rename still say SMARTTILL; resolve to quidtill.
+  const appId = renamedAppId(String(binding.navigationAppId || context.currentAppId));
   const app = context.apps.find((item) => item.apiName === appId);
   if (!app) throw new Error('Select an existing destination application in Page Builder.');
   if (kind === 'App Home') return { kind: 'app-home', appId };

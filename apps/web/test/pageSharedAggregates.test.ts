@@ -68,3 +68,47 @@ test('refreshing a data source with identical rows does not redraw its readers',
  assert.equal(redraws,1,'changed rows redraw exactly once');
  assert.equal(layer.get(id).records[1].Name,'C');
 });
+
+test('a cart change updates the badge dependency without reloading the product grid',async()=>{
+ // The live SmartTill grid: products oldest-first, quantity badge per card
+ // reading the cart lines. Every tap used to reload the whole product list
+ // (HAR-proven), resetting its loaded window/scroll under fast taps.
+ const badgePage={...page,components:[{id:'grid',type:'Custom:smart_card_grid',label:'Grid',visible:true,
+  properties:{objectApiName:'Product',titleFieldApiName:'Name',
+   badgeText:'=SUMIFS(CartLine, Quantity, Product, @Product.Id, Status, "Open")'}}]} as unknown as LightningPageMetadata;
+ const compiled=compilePage(badgePage,[...objects,{apiName:'CartLine',label:'Cart Line',pluralLabel:'Cart Lines',kind:'Custom Object',description:'',fields:[field('Quantity','Number'),field('Status')]}] as unknown as ObjectMetadata[]);
+ const grid=compiled.components.find(item=>item.id==='grid')!;
+ assert.ok(grid.objectReads?.includes('CartLine'),'badge dependency is known: '+JSON.stringify(grid.objectReads));
+ const products=Array.from({length:70},(_,i)=>({Id:'p'+i,Name:'P'+i}));
+ const loads:string[]=[];
+ const layer=createCompiledDataLayer(compiled,async(source,_state,window)=>{
+  loads.push(source.objectApiName+':'+window.offset+'+'+window.limit);
+  return {records:products.slice(window.offset,window.offset+window.limit).map(row=>({...row})),
+   total:products.length,predictable:true,paged:true};
+ },()=>({}));
+ const id=compiled.dataSources.find(source=>source.objectApiName==='Product')!.id;
+ await layer.start();
+ assert.equal(layer.get(id).records.length,50);
+ await layer.loadMore(id);
+ assert.equal(layer.get(id).records.length,70,'scrolled window loaded');
+ const before=layer.get(id);
+ loads.length=0;
+ // Add, increase, then clear (delete): the badge quantity path. None of
+ // these may re-read the product list or disturb its rows/order/window.
+ await layer.saved({objectApiNames:['Cart','CartLine'],recordChanges:[
+  {objectApiName:'CartLine',operation:'create',record:{Id:'l1',Product:'p3',Quantity:1,Status:'Open'}}]});
+ await layer.saved({objectApiNames:['CartLine'],recordChanges:[
+  {objectApiName:'CartLine',operation:'update',record:{Id:'l1',Product:'p3',Quantity:2,Status:'Open'}}]});
+ await layer.saved({objectApiNames:['CartLine'],recordChanges:[
+  {objectApiName:'CartLine',operation:'delete',record:{Id:'l1'}}]});
+ await layer.live({object:'CartLine',ids:['l2'],count:1,operation:'update'});
+ assert.deepEqual(loads,[],'cart changes never reload the product grid');
+ assert.equal(layer.get(id),before,'same snapshot: rows, order and window untouched');
+ assert.deepEqual(layer.get(id).records.map(row=>row.Id),products.map(row=>row.Id));
+ // A product change itself still refreshes the grid.
+ await layer.saved({objectApiNames:['Product']});
+ assert.ok(loads.some(load=>load.startsWith('Product:')),'product save still reloads the grid');
+ loads.length=0;
+ await layer.live({object:'Product',ids:['p3'],count:1,operation:'update'});
+ assert.ok(loads.some(load=>load.startsWith('Product:')),'live product change still reloads the grid');
+});

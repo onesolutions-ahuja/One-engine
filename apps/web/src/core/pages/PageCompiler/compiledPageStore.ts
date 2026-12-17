@@ -328,7 +328,14 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
      hasMore:moved.keepRows?current!.hasMore:false,relatedFilter:{...current!.relatedFilter!,value:moved.value},version:current!.version+1});
    }
    for(const source of compiled.dataSources){
-    if(written&&!readsObject(source,written))continue;
+    // Only a save of the list's own rows (or a roll-up parent of them, in
+    // `written`) can change which rows the list shows or their order. A
+    // display formula reading another Object — a quantity badge
+    // SUMIFS over the cart lines on a product grid — redraws from the page
+    // code's held rows and server totals, so the product list itself must
+    // not reload: reloading it on every tap reset its loaded window and
+    // scroll under fast taps (the grid looked shuffled; order never changed).
+    if(written&&!written.includes(source.objectApiName))continue;
     // Reads only a roll-up parent of what was saved: re-read it after the real save.
     if(own&&written&&!readsObject(source,own)){
      if(!detail.optimistic)work.push(reload(source.id,Boolean(detail.live)));
@@ -373,9 +380,12 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    const work:Promise<void>[]=[];
    load.invalidate?.([change.object]);
    for(const source of compiled.dataSources){
-    if(!readsObject(source,[change.object])&&source.objectApiName.toLowerCase()!==object)continue;
-    const current=snapshots.get(source.id);
+    // Same rule as saved(): a change to another Object a display formula
+    // reads (the cart lines behind a product grid's quantity badge) redraws
+    // that formula from held rows/totals; it does not re-read this list.
     const ownObject=source.objectApiName.toLowerCase()===object;
+    if(!ownObject)continue;
+    const current=snapshots.get(source.id);
     const fullyLoaded=Boolean(current&&!current.loading&&!current.hasMore&&current.records.length===current.total);
     if(exact&&ownObject&&fullyLoaded&&!current!.records.some(row=>changed.has(String(row.Id))))continue;
     work.push(reload(source.id,true));

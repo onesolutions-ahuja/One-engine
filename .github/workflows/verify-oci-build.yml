@@ -80,6 +80,10 @@ jobs:
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
         run: node --import tsx --test apps/server/test/appSignIn.test.ts
+      - name: Landing page gate and one login per till, real server (PostgreSQL)
+        env:
+          METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
+        run: node --import tsx --test apps/server/test/landingGate.test.ts
       - name: Shared payment order PostgreSQL tests
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test

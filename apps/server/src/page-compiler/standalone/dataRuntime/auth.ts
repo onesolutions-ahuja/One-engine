@@ -21,6 +21,8 @@ export const appName = addressParts[0] === 's' ? addressParts[1] ?? ''
  * the very page the till was on. Une's own site is never opened.
  */
 let token: string | undefined;
+/** This window has been signed in: a sign-in that is not the same one means it was signed out. */
+let hadToken = false;
 /** A token the server refused: the next request makes a fresh one. */
 export function forgetToken(): void { token = undefined; }
 let refreshing: Promise<string | undefined> | undefined;
@@ -45,8 +47,11 @@ async function appToken(): Promise<string | undefined> {
     try {
       const answer = await post(path, body);
       if (!answer.ok) continue;
-      const found = (await answer.json()) as { access_token?: unknown };
-      if (typeof found.access_token === 'string' && found.access_token) return found.access_token;
+      const found = (await answer.json()) as { access_token?: unknown; continued?: unknown };
+      if (typeof found.access_token !== 'string' || !found.access_token) continue;
+      // This window's sign-in was ended (its till was opened on another device): start again.
+      if (hadToken && found.continued === false) startAgain(true);
+      return found.access_token;
     } catch {
       // The next way of asking may still work.
     }
@@ -59,6 +64,52 @@ function freshToken(): Promise<string | undefined> {
   }
   return refreshing;
 }
+/** Open the app again at its start page. */
+let leaving = false;
+function startAgain(signedOut: boolean): void {
+  if (leaving) return;
+  leaving = true;
+  void openBuild(true).then(
+    (moved) => {
+      if (moved) return;
+      location.hash = '#/';
+      // The same build: a new sign-in draws it fresh; a refused step only goes to the start page.
+      if (signedOut) location.reload();
+      else leaving = false;
+    },
+    () => { leaving = false; },
+  );
+}
+/**
+ * The build this login may have now: the start page alone, or the whole app once the server says
+ * the start page is done. False when it is the one already open.
+ */
+async function openBuild(home: boolean): Promise<boolean> {
+  const answer = (await request('/apps/' + encodeURIComponent(appName) + '/standalone')) as
+    { url?: unknown; hash?: unknown } | undefined;
+  const here = /\\/standalone\\/([^/]+)\\//.exec(location.pathname)?.[1] ?? '';
+  if (typeof answer?.url !== 'string' || !answer.url) return false;
+  if (answer.hash === here) return false;
+  location.replace(answer.url + location.search + (home ? '' : location.hash));
+  return true;
+}
+/** Opened by an old link to the whole app before the start page is done: to the start page. */
+async function checkStart(): Promise<void> {
+  if (!appName || !location.pathname.includes('/standalone/')) return;
+  const answer = (await request('/apps/' + encodeURIComponent(appName) + '/standalone')) as { landing?: unknown } | undefined;
+  if (answer?.landing === true) await openBuild(true);
+}
+/** A page that is not in the start build was opened: the whole app, if the server agrees. */
+export async function openFullApp(): Promise<void> {
+  try {
+    if (await openBuild(false)) return;
+    void showInfo('Finish the start page first');
+  } catch (failure) {
+    void showInfo(failure instanceof Error ? failure.message : 'The app could not open');
+  }
+  location.hash = '#/';
+}
+
 /** A page asked for the session and there is none: the App shell shows the app's sign-in. */
 export class SignInRequired extends Error {}
 let asking = false;
@@ -91,6 +142,7 @@ export async function signInApp(email: unknown, password: unknown): Promise<void
 }
 export async function signedIn(): Promise<string> {
   token ??= await freshToken();
+  if (token) hadToken = true;
   if (!token) {
     // The app's own sign-in, over the app: no trip to Une's site, and the till comes back here.
     if (!asking) {
@@ -166,7 +218,12 @@ export async function request(path: string, init?: RequestInit): Promise<unknown
     // The server answers {"error": "..."}: show its words, never the raw JSON.
     const body = await response.text();
     let message = body;
-    try { const parsed = JSON.parse(body) as { error?: unknown }; if (typeof parsed.error === 'string') message = parsed.error; } catch { /* plain text */ }
+    try {
+      const parsed = JSON.parse(body) as { error?: unknown; code?: unknown };
+      if (typeof parsed.error === 'string') message = parsed.error;
+      // The start page is open again (the drawer was closed, the till moved): back to it.
+      if (parsed.code === 'LANDING_REQUIRED') startAgain(false);
+    } catch { /* plain text */ }
     throw new Error(message || response.statusText);
   }
   return response.status === 204 ? undefined : response.json();
@@ -199,8 +256,26 @@ const TILL_KEY = 'app.till.device';
 export const savedTill = (): string => {
   try { return localStorage.getItem(TILL_KEY) ?? ''; } catch { return ''; }
 };
+/**
+ * This device's own key: which till it was set up as (a Named Device's DeviceId). The installed
+ * app gives its own; a browser makes one and keeps it, the same one Une's own pages use. It only
+ * asks for a till: the server checks that this login holds it.
+ */
+export function deviceKey(): string {
+  const valid = /^[A-Za-z0-9_-]{16,128}$/;
+  const given = (window as { __uneDeviceKey?: unknown }).__uneDeviceKey;
+  if (typeof given === 'string' && valid.test(given)) return given;
+  try {
+    const saved = localStorage.getItem('md.device.key');
+    if (saved && valid.test(saved)) return saved;
+    const made = randomId();
+    localStorage.setItem('md.device.key', made);
+    return made;
+  } catch { return ''; }
+}
 const rememberTill = (answer: unknown): void => {
-  const key = (answer as { till_device?: unknown } | undefined)?.till_device;
+  const saved = (answer as { till_device?: unknown } | undefined)?.till_device;
+  const key = saved && typeof saved === 'object' ? (saved as { key?: unknown }).key : saved;
   if (typeof key === 'string' && key) {
     try { localStorage.setItem(TILL_KEY, key); } catch { /* a browser that keeps no storage */ }
   }
@@ -310,6 +385,7 @@ export const randomId = (): string =>
  * (/auth/me), the tenant's settings (/tenant/company-profile) and the Company record.
  */
 export async function loadSession(): Promise<void> {
+  void checkStart().catch(() => {});
   const me = (await request('/auth/me')) as { user?: Row } | undefined;
   const user = (me?.user ?? {}) as Row;
   const settings: Row = {};

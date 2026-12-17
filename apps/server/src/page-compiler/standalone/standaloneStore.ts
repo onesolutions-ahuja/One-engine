@@ -17,10 +17,11 @@ import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {createRequire} from 'node:module';
-import {build as esbuild} from 'esbuild';
+import {build as esbuild,type Plugin} from 'esbuild';
+import {landingBuildPages} from '../../system-support/landing-gate-service.js';
 import type {SqlPersistence} from '../../system-files/sql-persistence.js';
 import {appCodeExport} from '../../system-support/app-code-export.js';
-import {generateStandaloneApp} from './standaloneApp.js';
+import {generateStandaloneApp,standaloneFolderOf} from './standaloneApp.js';
 import {joinServerFiles,serverModuleIssue,serverModuleJs} from './serverActions.js';
 import {pageCodeRoot} from '../source/pageCodeFolder.js';
 import {latestPageCodeVersion} from '../source/pageCodeVersionStore.js';
@@ -107,7 +108,7 @@ const hashOf=(js:string,css:string)=>createHash('sha256').update(js).update('\u0
  * an older one is made again the first time the app is opened, so a deploy alone brings every
  * app its fixes (no republish needed).
  */
-export const CONVERTER_VERSION='2026-12-11.2';
+export const CONVERTER_VERSION='2026-12-17.1';
 /** True when a build was made by this converter. */
 export const madeByThisConverter=(html:string):boolean=>
  html.includes('<meta name="converter" content="'+CONVERTER_VERSION+'" />');
@@ -136,8 +137,10 @@ function dependencyModules():string[]{
 }
 
 /** The app's plain files -> one app.js and one .css (esbuild; React is bundled in). Old split builds keep their chunk-*.js. */
-export async function bundleApp(folder:string):Promise<{js:string;css:string;chunks:Record<string,string>}>{
- const out=join(folder,'build');
+export async function bundleApp(folder:string,
+ /** Only these pages are in the bundle; any other is a stand-in that asks for the full app. */
+ only?:readonly string[]):Promise<{js:string;css:string;chunks:Record<string,string>}>{
+ const out=join(folder,only?'build-landing':'build');
  await mkdir(out,{recursive:true});
  await esbuild({entryPoints:[join(folder,'main.tsx')],absWorkingDir:folder,outdir:out,
   entryNames:'app',bundle:true,format:'esm',platform:'browser',target:'es2020',jsx:'automatic',
@@ -154,10 +157,40 @@ export async function bundleApp(folder:string):Promise<{js:string;css:string;chu
   // render. Minified, the app is one small file instead of 2.3 MB of development code.
   minify:true,legalComments:'none',
   define:{'process.env.NODE_ENV':'"production"'},
+  ...(only?{plugins:[onlyPages(only)]}:{}),
   logLevel:'silent'});
  return {js:await readFile(join(out,'app.js'),'utf8'),css:await readFile(join(out,'app.css'),'utf8')
   .catch(()=>''),chunks:await chunksOf(out)};
 }
+
+/** Leaves every page that is not named out of the bundle: not its code, texts, styles or formulas. */
+const onlyPages=(only:readonly string[]):Plugin=>{
+ const kept=new Set(only.map(standaloneFolderOf));
+ return {name:'landing-pages',setup(build){
+  build.onResolve({filter:/^\.\/(?:pages|popups|prints)\//},args=>{
+   // App.tsx and print.tsx import the pages; inside a page every import is its own.
+   if(!/[\\/](?:App|print)\.tsx$/.test(args.importer))return undefined;
+   return kept.has(args.path.split('/')[2]??'')?undefined:{path:args.path,namespace:'landing'};
+  });
+  build.onLoad({filter:/.*/,namespace:'landing'},()=>({loader:'tsx',resolveDir:build.initialOptions.absWorkingDir,
+   contents:"import { useEffect } from 'react';\nimport { openFullApp } from 'landing-data';\n"
+    +'export default function NotYet() { useEffect(() => { void openFullApp(); }, []); return null; }\n'}));
+  build.onResolve({filter:/^landing-data$/},()=>({path:join(build.initialOptions.absWorkingDir??'','data','index.ts')}));
+ }};
+};
+export type LandingBuild={hash:string;js:string;css:string;html:string};
+/** The start build of an app with a landing gate, or null. */
+async function landingBuild(db:SqlPersistence,input:{tenantId:string;appApi:string},folder:string):Promise<LandingBuild|null>{
+ const pages=await landingBuildPages(db,input.tenantId,input.appApi);
+ if(!pages)return null;
+ const bundled=await bundleApp(folder,pages);
+ return {hash:hashOf(bundled.js,bundled.css),js:bundled.js,css:bundled.css,html:standaloneHtml(input.appApi)};
+}
+const readLanding=(value:unknown):LandingBuild|null=>{
+ const row=value as Partial<LandingBuild>|null;
+ return row&&typeof row==='object'&&typeof row.hash==='string'&&typeof row.js==='string'
+  ?{hash:row.hash,js:row.js,css:String(row.css??''),html:String(row.html??'')}:null;
+};
 
 /** The page files a split build wrote next to app.js (app.css already holds all their styles). */
 async function chunksOf(out:string):Promise<Record<string,string>>{
@@ -296,12 +329,13 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
  const hash=hashOf(bundled.js,bundled.css);
  // Every page's data actions, for POST /api/apps/:app/actions (one call, one transaction each).
  const server=await pageServerFiles(app.files);
- await db.query(`INSERT INTO md_app_standalone(tenant_id,app_api,version,hash,js,css,html,issues,file_count,server,chunks)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(tenant_id,app_api,version) DO UPDATE SET
+ const landing=await landingBuild(db,input,folder);
+ await db.query(`INSERT INTO md_app_standalone(tenant_id,app_api,version,hash,js,css,html,issues,file_count,server,chunks,landing)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(tenant_id,app_api,version) DO UPDATE SET
   hash=EXCLUDED.hash,js=EXCLUDED.js,css=EXCLUDED.css,html=EXCLUDED.html,
-  issues=EXCLUDED.issues,file_count=EXCLUDED.file_count,server=EXCLUDED.server,chunks=EXCLUDED.chunks,built_at=now()`,
+  issues=EXCLUDED.issues,file_count=EXCLUDED.file_count,server=EXCLUDED.server,chunks=EXCLUDED.chunks,landing=EXCLUDED.landing,built_at=now()`,
   [input.tenantId,input.appApi,version,hash,bundled.js,bundled.css,html,
-   JSON.stringify(issues),app.files.length,JSON.stringify(server),JSON.stringify(bundled.chunks)]);
+   JSON.stringify(issues),app.files.length,JSON.stringify(server),JSON.stringify(bundled.chunks),landing&&JSON.stringify(landing)]);
  await trimStandalone(db,input.tenantId,input.appApi);
  return {appApi:input.appApi,version,hash,fileCount:app.files.length,issues,builtAt:new Date().toISOString()};
 }
@@ -351,7 +385,12 @@ export async function standaloneByKey(db:SqlPersistence,appApi:string,buildKey:s
   `SELECT version,hash,js,css,html,chunks FROM md_app_standalone WHERE app_api=$1 AND hash=$2
    ORDER BY version DESC LIMIT 1`,[appApi,buildKey]);
  const row=rows[0];
- if(!row)return null;
+ if(!row){
+  const start=(await db.query<{version:number;landing:unknown}>(`SELECT version,landing FROM md_app_standalone
+   WHERE app_api=$1 AND landing->>'hash'=$2 ORDER BY version DESC LIMIT 1`,[appApi,buildKey])).rows[0];
+  const landing=readLanding(start?.landing);
+  return landing?{version:Number(start!.version),...landing,chunks:{}}:null;
+ }
  return {version:Number(row.version),hash:String(row.hash),js:String(row.js),
   css:String(row.css),html:String(row.html),chunks:chunkMap(row.chunks)};
 }
@@ -366,9 +405,9 @@ export const standaloneChunk=(build:{chunks?:Record<string,string>}|null|undefin
 /** The newest build of the app, or null. */
 export async function latestStandalone(db:SqlPersistence,tenantId:string,appApi:string):
  Promise<{version:number;hash:string;js:string;css:string;html:string;issues:string[];builtAt:string;
-  server:ServerModules;chunks:Record<string,string>}|null>{
+  server:ServerModules;chunks:Record<string,string>;landing:LandingBuild|null}|null>{
  const {rows}=await db.query<{version:number;hash:string;js:string;css:string;html:string;
-  issues:string[];built_at:Date;server:unknown;chunks:unknown}>(`SELECT version,hash,js,css,html,issues,built_at,server,chunks
+  issues:string[];built_at:Date;server:unknown;chunks:unknown;landing:unknown}>(`SELECT version,hash,js,css,html,issues,built_at,server,chunks,landing
   FROM md_app_standalone WHERE tenant_id=$1 AND app_api=$2 ORDER BY version DESC LIMIT 1`,
   [tenantId,appApi]);
  const row=rows[0];
@@ -376,7 +415,7 @@ export async function latestStandalone(db:SqlPersistence,tenantId:string,appApi:
  return {version:Number(row.version),hash:String(row.hash),js:String(row.js),css:String(row.css),
   html:String(row.html),issues:Array.isArray(row.issues)?row.issues.map(String):[],
   server:row.server&&typeof row.server==='object'?row.server as ServerModules:{},
-  chunks:chunkMap(row.chunks),builtAt:new Date(row.built_at).toISOString()};
+  chunks:chunkMap(row.chunks),landing:readLanding(row.landing),builtAt:new Date(row.built_at).toISOString()};
 }
 
 /** The newest file saved in the build's folder after the build: a developer edited the app. */
@@ -385,7 +424,7 @@ async function editedAfterBuild(folder:string,builtAt:string):Promise<boolean>{
  if(!Number.isFinite(since))return false;
  const walk=async(directory:string):Promise<boolean>=>{
   for(const entry of await readdir(directory,{withFileTypes:true})){
-   if(entry.name==='build')continue;
+   if(entry.name==='build'||entry.name==='build-landing')continue;
    const where=join(directory,entry.name);
    if(entry.isDirectory()){if(await walk(where))return true;continue;}
    if(!/\.(?:tsx|ts|css|json)$/.test(entry.name))continue;
@@ -415,12 +454,15 @@ export async function refreshStandaloneFromFolder(db:SqlPersistence,input:{tenan
   const hash=hashOf(bundled.js,bundled.css);
   // A page.server.ts edited in the build's folder is read back too (its actions run on it).
   const server=await folderServerModules(folder);
+  const landing=await landingBuild(db,input,folder);
   await db.query(`UPDATE md_app_standalone SET js=$4,css=$5,hash=$6,chunks=$7,built_at=now()`
    +(server?' , server=$8':'')
    +` WHERE tenant_id=$1 AND app_api=$2 AND version=$3`,
    server
     ?[input.tenantId,input.appApi,current.version,bundled.js,bundled.css,hash,JSON.stringify(bundled.chunks),JSON.stringify(server)]
     :[input.tenantId,input.appApi,current.version,bundled.js,bundled.css,hash,JSON.stringify(bundled.chunks)]);
+  await db.query('UPDATE md_app_standalone SET landing=$4 WHERE tenant_id=$1 AND app_api=$2 AND version=$3',
+   [input.tenantId,input.appApi,current.version,landing&&JSON.stringify(landing)]);
   return true;
  }catch(error){
   console.error('standalone rebuild from folder failed',input.appApi,error);

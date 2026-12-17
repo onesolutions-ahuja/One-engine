@@ -8,6 +8,8 @@ import {permissionCheck} from '../system-files/rbac-engine.js';
  * tenant isolation, object/field permissions, sharing, validation and triggers
  * apply exactly as for any other save. If any step fails, nothing is saved.
  */
+import {auditContext} from './audit-context.js';
+import {mayUseTill} from './till-login-service.js';
 import type {GuestAccessService} from './guest-access-service.js';
 import {SHOWN_ROWS,compileActionNode,parseFormula} from '../page-compiler/code/generateCode.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
@@ -289,7 +291,7 @@ class ServerScope{
   await this.flush();
   // This device's till and mirror key: 3 reads, once per 10 s per device and user (they were
   // read again on every tap, list read and total). A save of a Named Device forgets them.
-  const id=this.actor.tenant_id+'|'+this.actor.user_id+'|'+String(this.request.deviceKey)+'|'+this.request.mirrorKey;
+  const id=this.actor.tenant_id+'|'+this.actor.user_id+'|'+String(this.request.deviceKey)+'|'+this.request.mirrorKey+'|'+(auditContext()?.sessionFamily??'');
   // Kept per record engine (each server has one; a test's own fake store has its own).
   let tillLookups=tillLookupsBy.get(this.records);
   if(!tillLookups){tillLookups=new Map();tillLookupsBy.set(this.records,tillLookups);allTillLookups.add(tillLookups);}
@@ -822,7 +824,8 @@ export async function findDeviceTill(records:Pick<Records,'list'|'get'>,actor:Ac
  const page=await records.list(actor.tenant_id,actor.user_id,TILL_DEVICE_OBJECT,2,0,{filters:tillFilters(
   {field:'DeviceId',operator:'eq',value:deviceKey})}) as {records:Row[]};
  const till=page.records[0];
- if(!till)return null;
+ // The key can be copied: the login that holds the till is what counts (till-login-service.ts).
+ if(!till||!await mayUseTill(actor.tenant_id,String(till.Id)))return null;
  let locationCode='';
  if(typeof till.Location==='string'&&uuid.test(till.Location)){
   try{locationCode=String((await records.get(actor.tenant_id,actor.user_id,'Location',till.Location) as Row).Code??'');}

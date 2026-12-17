@@ -8,7 +8,9 @@ const scrypt = promisify(scryptCallback);
 const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex');
 const mintToken = () => randomBytes(32).toString('base64url');
 /** An app sign-in: the app it is for and how long it lasts (seconds). */
-export type AppScope={app:string;seconds:number};
+export type AppScope={app:string;seconds:number;
+  /** Continue this app sign-in (continuingAppFamily) instead of starting a new one. */
+  family?:string};
 /** An app's access token is short; the app refreshes it until its sign-in expires. */
 export const APP_ACCESS_SECONDS=900;
 export class AuthenticationService {
@@ -30,7 +32,7 @@ export class AuthenticationService {
   }
   private async issue(tenantId:string,userId:string,mfaVerified=false,context:LoginContext={},appScope?:AppScope) {
     setAuditActor(tenantId,userId);
-    const access=mintToken(),refresh=mintToken(),family=randomUUID();
+    const access=mintToken(),refresh=mintToken(),family=appScope?.family??randomUUID();
     const policy=await readSessionPolicy(this.db,tenantId);
     if(policy.require_mfa&&!mfaVerified)throw Error('MFA required');
     await enforceLoginBoundary(this.db,tenantId,userId,context);
@@ -52,7 +54,7 @@ export class AuthenticationService {
         [tenantId,userId,fingerprint(refresh),refreshSeconds,mfaVerified,normalizedLoginIp(context.ip),family,appApi]);
       await client.query("INSERT INTO md_security_events(tenant_id,actor_user_id,subject_user_id,action) VALUES($1,$2,$2,'LoginSucceeded')",[tenantId,userId]);
     });
-    return {accessToken:access,refreshToken:refresh,expiresIn:accessSeconds};
+    return {accessToken:access,refreshToken:refresh,expiresIn:accessSeconds,familyId:family};
   }
   async verifyIdentity(tenantId:string,email:string,password:string,sourceIp?:string):Promise<string> {
     if(email.length>254||password.length>1024)throw new Error('Invalid credentials');
@@ -155,10 +157,10 @@ export class AuthenticationService {
   }
   /** Read-only check of the platform sign-in cookie (the refresh token is NOT rotated or used up).
    * It gives an app the same answer a refresh would: who is signed in, and whether MFA passed. */
-  async verifyPlatformSession(token:string,context:LoginContext={}):Promise<{tenant_id:string;user_id:string;mfa_verified:boolean}>{
+  async verifyPlatformSession(token:string,context:LoginContext={}):Promise<{tenant_id:string;user_id:string;mfa_verified:boolean;family_id:string}>{
     if(!/^[a-zA-Z0-9_-]{35,}$/.test(token)) throw new Error('Invalid session');
-    const {rows}=await this.db.query<{tenant_id:string;user_id:string;mfa_verified:boolean;last_seen_at:Date}>(
-      'SELECT tenant_id,user_id,mfa_verified,last_seen_at FROM md_refresh_sessions WHERE token_hash=$1 AND app_api IS NULL AND revoked_at IS NULL AND expires_at>now() AND absolute_expires_at>now() AND md_oauth_refresh_allowed($1,NULL::uuid)',
+    const {rows}=await this.db.query<{tenant_id:string;user_id:string;mfa_verified:boolean;last_seen_at:Date;family_id:string}>(
+      'SELECT tenant_id,user_id,mfa_verified,last_seen_at,family_id FROM md_refresh_sessions WHERE token_hash=$1 AND app_api IS NULL AND revoked_at IS NULL AND expires_at>now() AND absolute_expires_at>now() AND md_oauth_refresh_allowed($1,NULL::uuid)',
       [fingerprint(token)]);
     const row=rows[0];
     if(!row) throw new Error('Invalid session');
@@ -166,7 +168,24 @@ export class AuthenticationService {
     if((policy.require_mfa&&!row.mfa_verified)||Date.now()-new Date(row.last_seen_at).getTime()>policy.idle_minutes*60000)throw Error('Invalid session');
     await enforceLoginBoundary(this.db,row.tenant_id,row.user_id,context);
     if(!await this.userMayRefresh(this.db,row.user_id,row.tenant_id,row.mfa_verified)) throw new Error('Invalid session');
-    return {tenant_id:row.tenant_id,user_id:row.user_id,mfa_verified:row.mfa_verified};
+    return {tenant_id:row.tenant_id,user_id:row.user_id,mfa_verified:row.mfa_verified,family_id:row.family_id};
+  }
+  /** The app sign-in this browser already has (its HttpOnly cookie, also one a refresh just used):
+   * the same person's new token continues it, so its till and staff member are kept. Null when it
+   * was signed out. */
+  async continuingAppFamily(token:string|undefined,app:string,tenantId:string,userId:string):Promise<string|null>{
+    if(!token||!/^[a-zA-Z0-9_-]{35,}$/.test(token))return null;
+    const {rows}=await this.db.query<{family_id:string}>(`SELECT r.family_id FROM md_refresh_sessions r
+      WHERE r.token_hash=$1 AND r.app_api=$2 AND r.tenant_id=$3 AND r.user_id=$4
+       AND EXISTS(SELECT 1 FROM md_refresh_sessions live WHERE live.tenant_id=r.tenant_id AND live.family_id=r.family_id
+        AND live.revoked_at IS NULL AND live.expires_at>now() AND live.absolute_expires_at>now())`,
+      [fingerprint(token),app,tenantId,userId]);
+    return rows[0]?.family_id??null;
+  }
+  /** True while an access token's session is still signed in (an open stream asks this). */
+  async familyIsLive(tenantId:string,family:string):Promise<boolean>{
+    const {rows}=await this.db.query('SELECT 1 FROM md_refresh_sessions WHERE tenant_id=$1 AND family_id=$2 AND revoked_at IS NULL AND expires_at>now() LIMIT 1',[tenantId,family]);
+    return rows.length>0;
   }
   /** Refresh of an APP sign-in: a new access and refresh token for the same app. The sign-in ends at
    * (time of sign-in + the app's CURRENT expiry), so shortening the setting also shortens live sign-ins. */
@@ -230,7 +249,7 @@ export class AuthenticationService {
     return { ...identity,accessToken:nextAccess,refreshToken:nextRefresh };
   }
   async authenticate(token:string,context:LoginContext={}) {
-    const {rows}=await this.db.query<{tenant_id:string;user_id:string;staff_id:string|null;staff_name:string|null}>(`WITH active AS (
+    const {rows}=await this.db.query<{tenant_id:string;user_id:string;family_id?:string;staff_id:string|null;staff_name:string|null}>(`WITH active AS (
       SELECT s.tenant_id,s.user_id,s.family_id,
              s.last_seen_at<now()-interval '5 seconds' AS stale
       FROM md_sessions s
@@ -261,7 +280,7 @@ export class AuthenticationService {
       UPDATE md_refresh_sessions r SET last_seen_at=now() FROM active a
       WHERE a.stale AND r.family_id=a.family_id AND r.tenant_id=a.tenant_id AND r.user_id=a.user_id
        AND r.revoked_at IS NULL AND r.expires_at>now() RETURNING r.id
-    ) SELECT a.tenant_id,a.user_id,st.staff_member_id AS staff_id,st.staff_name FROM active a
+    ) SELECT a.tenant_id,a.user_id,a.family_id,st.staff_member_id AS staff_id,st.staff_name FROM active a
       -- Staff Member signed in on this device (SIGNIN with a staff PIN): kept for the session family.
       LEFT JOIN md_session_staff st ON st.tenant_id=a.tenant_id AND st.family_id=a.family_id`,[fingerprint(token),normalizedLoginIp(context.ip),context.path??'',context.method??'']);
     if(!rows[0])throw Error('Invalid session');

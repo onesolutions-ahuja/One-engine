@@ -1,3 +1,4 @@
+import {auditContext} from './audit-context.js';
 import type {Express,NextFunction,Request,Response} from 'express';
 import type {PoolClient} from 'pg';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
@@ -307,7 +308,9 @@ export function readPageEdit(body:unknown):Record<string,unknown>{
 }
 
 export function registerLiveChangeRoutes(app:Express,hub:LiveChangeHub,rbac?:Pick<RbacEngine,'require'>,
- nameOf?:(actor:Actor)=>Promise<string>){
+ nameOf?:(actor:Actor)=>Promise<string>,
+ /** False once this login was signed out (another device took its till): its stream ends. */
+ stillSignedIn?:(tenantId:string,family:string)=>Promise<boolean>){
  // Page Builder co-editing: live edits and presence between designers (not saved).
  app.post('/api/page-edits',(req:Request,res:Response,next:NextFunction)=>{
   const actor=(req as Request&{actor?:Actor}).actor;
@@ -352,7 +355,11 @@ export function registerLiveChangeRoutes(app:Express,hub:LiveChangeHub,rbac?:Pic
   res.setHeader('X-Accel-Buffering','no');
   res.flushHeaders();
   if(!write('event: ready\ndata: {}\n\n'))return;
-  heartbeat=setInterval(()=>{write(': keepalive\n\n');},HEARTBEAT_MS);
+  const family=auditContext()?.sessionFamily;
+  heartbeat=setInterval(()=>{
+   write(': keepalive\n\n');
+   if(family&&stillSignedIn)void stillSignedIn(actor.tenant_id,family).then(live=>{if(!live)close();},()=>undefined);
+  },HEARTBEAT_MS);
   heartbeat.unref?.();
  });
 }

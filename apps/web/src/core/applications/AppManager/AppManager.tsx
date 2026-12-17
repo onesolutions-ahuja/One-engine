@@ -1,6 +1,7 @@
 import {generateMetadataApiName} from '../../metadata/Definitions/metadataApiNames';
 import AppVersions from './AppVersions';
 import AppSignInExpiry from './AppSignInExpiry';
+import AppLandingGate from './AppLandingGate';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react';
 import AppManagerList from '../AppManagerList/AppManagerList';
@@ -383,6 +384,8 @@ export default function AppManager({
         </section>
 
         {!creating && request && draft.apiName && <AppSignInExpiry appApiName={draft.apiName} request={request}/>}
+        {!creating && request && draft.apiName && <AppLandingGate appApiName={draft.apiName} homePage={homePage} request={request}
+          pages={appPagesOf({...draft,apiName:selectedApiName||draft.apiName},pages).map(page=>({apiName:page.apiName,label:page.label}))}/>}
       </div>
 
       <div className="app-settings-grid">

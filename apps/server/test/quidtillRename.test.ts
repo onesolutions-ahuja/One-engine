@@ -11,10 +11,19 @@ test('quidtill rename covers app id, label, references and permissions, idempote
  const seen:string[]=[];
  await applyQuidtillRename({query:async(sql:string)=>{seen.push(sql);return{};}});
  assert.deepEqual(seen,[QUIDTILL_RENAME_SQL]);
- for(const needle of ["information_schema.columns","'app_api','app_api_name','landing_app_api'",
+ for(const needle of ["information_schema.columns",
+  "'app_api','app_api_name','landing_app_api','app_id'",
+  "data_type IN ('text','character varying')", // text app_id only; uuid app_id untouched
   "UPDATE md_apps SET api_name = 'quidtill', label = 'quidtill'",
   "UPDATE md_tenant_app_metadata m SET api_name = 'quidtill', label = 'quidtill'",
-  "resource = 'App:quidtill'","lower(api_name) = 'smarttill'"])
+  "resource = ''App:quidtill''","lower(api_name) = 'smarttill'",
+  // Guest profile row + metadata value agree on quidtill_guest exactly.
+  "lower(s.api_name) IN (''smarttill_guest'',''quidtill_guest'')",
+  "guest_profile <> 'quidtill_guest'",
+  // Collision dedupe for the (tenant, app)-keyed tables and live guest links.
+  "DELETE FROM md_app_domains s","DELETE FROM md_app_sign_in_settings s",
+  "UPDATE md_guest_links s SET revoked_at = now()",
+  "UPDATE md_user_profiles up SET profile_id = q.id"])
   assert.ok(QUIDTILL_RENAME_SQL.includes(needle),needle);
 });
 
@@ -24,9 +33,11 @@ test('quidtill rename is FK-safe, fast-path and collision-safe',()=>{
  for(const needle of ['DEFERRABLE INITIALLY IMMEDIATE','SET CONSTRAINTS ALL DEFERRED',
   "c.contype = 'f'","table_schema = current_schema()"])
   assert.ok(QUIDTILL_RENAME_SQL.includes(needle),needle);
- // Fast path: no smarttill app/metadata row means no reference sweep.
+ // Fast path: skipped only when no reference anywhere still says smarttill,
+ // so SMARTTILL rows written after the first rename are still swept.
+ assert.ok(QUIDTILL_RENAME_SQL.includes('IF NOT needed THEN RETURN; END IF;'));
  assert.ok(QUIDTILL_RENAME_SQL.includes(
-  "IF NOT EXISTS (SELECT 1 FROM md_apps WHERE lower(api_name) = 'smarttill')"));
+  "EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I WHERE lower(%I) = $1)'"));
  // Collision: an existing quidtill app row is never overwritten or duplicated.
  assert.ok(QUIDTILL_RENAME_SQL.includes(
   "NOT EXISTS (SELECT 1 FROM md_apps q WHERE lower(q.api_name) = 'quidtill')"));

@@ -1,9 +1,9 @@
 import {randomBytes} from 'node:crypto';
-import type {SqlPersistence} from '../system-files/sql-persistence.js';
+import type {SqlPersistence,SqlExecutor} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {checkDnsTxtProof,dnsProofFailureMessage,type DnsTxtProofResult} from './dns-txt-proof.js';
 import {isAppApiName} from './app-sign-in-service.js';
-import {cloudflareFromEnv,appDomainCnameTarget,CloudflareError,
+import {cloudflareFromEnv,appDomainCnameTarget,CloudflareError,cloudflareHostnameGone,
  type CloudflareHostnames,type CloudflareHostname} from './cloudflare-custom-hostnames.js';
 
 /**
@@ -40,8 +40,19 @@ export class AppDomainError extends Error{
 }
 
 export type AppDomainRow={domain:string;tenant_id:string;app_api:string;allow_all_tenants:boolean;
- verification_token:string;verified_at:Date|string|null;
+ verification_token:string;verified_at:Date|string|null;created_at?:Date|string|null;
  cloudflare_hostname_id?:string|null;cloudflare_status?:string|null;cloudflare_ssl_status?:string|null};
+/** Unverified claims are squatting + Cloudflare hostnames, so they are bounded:
+ * at most this many fresh pending domains per tenant, and a pending claim
+ * older than the expiry may be taken over by whoever verifies ownership. */
+export const APP_DOMAIN_PENDING_LIMIT=5;
+export const APP_DOMAIN_PENDING_EXPIRY_DAYS=30;
+const pendingExpired=(row:{verified_at:unknown;created_at?:Date|string|null})=>{
+ if(row.verified_at||!row.created_at)return false;
+ const at=new Date(row.created_at).getTime();
+ return Number.isFinite(at)&&at<=Date.now()-APP_DOMAIN_PENDING_EXPIRY_DAYS*86400000;
+};
+type Executor=SqlExecutor;
 export type VerifiedAppDomain={domain:string;tenantId:string;app:string;allowAllTenants:boolean};
 
 /** The TXT record the tenant adds to prove they own the domain. */
@@ -102,43 +113,101 @@ export class AppDomainService{
  private cf():CloudflareHostnames|null{
   return this.cloudflare===undefined?cloudflareFromEnv():this.cloudflare;
  }
- private async rowFor(tenantId:string,app:string):Promise<AppDomainRow|null>{
-  const {rows}=await this.db.query<AppDomainRow>(
-   'SELECT domain,tenant_id,app_api,allow_all_tenants,verification_token,verified_at,cloudflare_hostname_id,cloudflare_status,cloudflare_ssl_status FROM md_app_domains WHERE tenant_id=$1 AND app_api=$2',
+ private async rowFor(tenantId:string,app:string,exec:Executor=this.db):Promise<AppDomainRow|null>{
+  const {rows}=await exec.query<AppDomainRow>(
+   'SELECT domain,tenant_id,app_api,allow_all_tenants,verification_token,verified_at,created_at,cloudflare_hostname_id,cloudflare_status,cloudflare_ssl_status FROM md_app_domains WHERE tenant_id=$1 AND app_api=$2',
    [tenantId,app]);
   return rows[0]??null;
  }
- private async storeCloudflare(tenantId:string,app:string,host:CloudflareHostname|null){
-  await this.db.query('UPDATE md_app_domains SET cloudflare_hostname_id=$3,cloudflare_status=$4,cloudflare_ssl_status=$5,updated_at=now() WHERE tenant_id=$1 AND app_api=$2',
-   [tenantId,app,host?.id||null,host?.status||null,host?.sslStatus||null]);
+ /** Guarded by domain: a slow save/verify for the old domain must never write
+  * its Cloudflare state (or anything else) onto a row that now holds a
+  * different domain. Returns false when the row moved on. */
+ private async storeCloudflare(tenantId:string,app:string,domain:string,
+  host:CloudflareHostname|null,exec:Executor=this.db):Promise<boolean>{
+  const {rows}=await exec.query<{domain:string}>(
+   'UPDATE md_app_domains SET cloudflare_hostname_id=$3,cloudflare_status=$4,cloudflare_ssl_status=$5,updated_at=now() WHERE tenant_id=$1 AND app_api=$2 AND domain=$6 RETURNING domain',
+   [tenantId,app,host?.id||null,host?.status||null,host?.sslStatus||null,domain]);
+  return rows.length>0;
  }
  /**
   * Make sure Cloudflare knows this domain (it makes the SSL certificate).
   * Returns a plain-words problem, or '' when Cloudflare has the hostname.
   * Hard cap: never create past the included hostnames, so there is no bill.
+  * The count + create run under one advisory lock in one transaction, so two
+  * saves at once cannot both see "one space left" and both create; if the
+  * count cannot be checked, nothing is created (never a DB-only guess).
   */
  private async ensureCloudflare(tenantId:string,app:string,row:AppDomainRow):Promise<string>{
   const cf=this.cf();
   if(!cf)return 'Saved, but not live yet: domain publishing is not finished on our side. '
    +'Your DNS records below are still correct to add; press Verify again later.';
   if(row.cloudflare_hostname_id){
-   try{await this.storeCloudflare(tenantId,app,await cf.get(row.cloudflare_hostname_id));return '';}
-   catch{/* gone or unreachable: fall through and create it again below */}
+   try{
+    const host=await cf.get(row.cloudflare_hostname_id);
+    if(host.hostname.toLowerCase()!==row.domain)
+     throw new CloudflareError('hostname not found for this domain',false,404);
+    return await this.storeCloudflare(tenantId,app,row.domain,host)?''
+     :'Saved, but the domain changed while we checked. Press Verify again.';
+   }catch(error){
+    if(!cloudflareHostnameGone(error))
+     return 'Saved, but not live yet: we could not check the domain with Cloudflare just now. Press Verify again in a few minutes.';
+    // Hostname is gone (deleted outside, or an old save half-finished):
+    // forget the dead id (only if the row still holds it) and create again.
+    await this.db.query(
+     'UPDATE md_app_domains SET cloudflare_hostname_id=NULL,cloudflare_status=NULL,cloudflare_ssl_status=NULL,verified_at=NULL,updated_at=now() WHERE tenant_id=$1 AND app_api=$2 AND domain=$3 AND cloudflare_hostname_id=$4',
+     [tenantId,app,row.domain,row.cloudflare_hostname_id]);
+   }
   }
   try{
-   const {rows}=await this.db.query<{n:number|string}>(
-    'SELECT count(*) AS n FROM md_app_domains WHERE cloudflare_hostname_id IS NOT NULL');
-   const ours=Number(rows[0]?.n??0);
-   const total=Math.max(ours,await cf.count().catch(()=>ours));
-   if(total>=cf.cap)return 'Saved, but not live: the free domain limit ('+cf.cap+') is full, '
-    +'so no new domain was created and nothing was charged. Remove an old domain first.';
-   await this.storeCloudflare(tenantId,app,await cf.create(row.domain));
-   return '';
+   return await this.db.transaction(async client=>{
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',
+     ['md_app_domains:cloudflare-cap']);
+    const fresh=await this.rowFor(tenantId,app,client as unknown as Executor);
+    if(!fresh||fresh.domain!==row.domain)
+     return 'Saved, but the domain changed while we checked. Press Verify again.';
+    if(fresh.cloudflare_hostname_id)return ''; // another save created it first
+    const {rows}=await client.query<{n:number|string}>(
+     'SELECT count(*) AS n FROM md_app_domains WHERE cloudflare_hostname_id IS NOT NULL');
+    const ours=Number(rows[0]?.n??0);
+    let total:number;
+    try{total=Math.max(ours,await cf.count());}
+    catch{return 'Saved, but not live yet: we could not check the free domain limit, '
+     +'so no new domain was created and nothing was charged. Press Verify again in a few minutes.';}
+    if(total>=cf.cap)return 'Saved, but not live: the free domain limit ('+cf.cap+') is full, '
+     +'so no new domain was created and nothing was charged. Remove an old domain first.';
+    const host=await cf.create(row.domain);
+    if(!await this.storeCloudflare(tenantId,app,row.domain,host,client as unknown as Executor)){
+     // Row moved to another domain while creating: remove the orphan so it
+     // can never count against the cap or bill.
+     try{await cf.remove(host.id);}catch{/* cap count still sees it; docs cleanup */}
+     return 'Saved, but the domain changed while we checked. Press Verify again.';
+    }
+    return '';
+   });
   }catch(error){
    if(error instanceof CloudflareError&&error.quota)
     return 'Saved, but not live: the free domain limit is full, so nothing was created and nothing was charged.';
    return 'Saved, but not live yet: we could not set the domain up with Cloudflare just now. Press Verify again in a few minutes.';
   }
+ }
+ /**
+  * A verified row whose Cloudflare hostname is gone (or was never stored) is
+  * not live, whatever verified_at says. On save/verify, drop it back to
+  * pending so it is created and verified again instead of claiming live.
+  * A transient Cloudflare error changes nothing.
+  */
+ private async healVerified(tenantId:string,app:string,row:AppDomainRow):Promise<AppDomainRow>{
+  const cf=this.cf();
+  if(!cf||!row.verified_at)return row;
+  if(row.cloudflare_hostname_id){
+   try{const host=await cf.get(row.cloudflare_hostname_id);
+    if(host.hostname.toLowerCase()===row.domain)return row;}
+   catch(error){if(!cloudflareHostnameGone(error))return row;}
+  }
+  await this.db.query(
+   'UPDATE md_app_domains SET verified_at=NULL,cloudflare_hostname_id=NULL,cloudflare_status=NULL,cloudflare_ssl_status=NULL,updated_at=now() WHERE tenant_id=$1 AND app_api=$2 AND domain=$3',
+   [tenantId,app,row.domain]);
+  return await this.rowFor(tenantId,app)??row;
  }
  /** Delete the Cloudflare hostname so a removed/changed domain can never bill. Best effort. */
  private async dropCloudflare(row:AppDomainRow|null){
@@ -171,7 +240,7 @@ export class AppDomainService{
   // Refresh Cloudflare status so the popup shows waiting/making-SSL/live honestly.
   const cf=this.cf();
   if(row&&!row.verified_at&&row.cloudflare_hostname_id&&cf){
-   try{await this.storeCloudflare(actor.tenant_id,app,await cf.get(row.cloudflare_hostname_id));
+   try{await this.storeCloudflare(actor.tenant_id,app,row.domain,await cf.get(row.cloudflare_hostname_id));
     row=await this.rowFor(actor.tenant_id,app);}catch{/* keep last known status */}
   }
   return this.shape(app,row);
@@ -189,15 +258,32 @@ export class AppDomainService{
   const allowAllTenants=input.allowAllTenants===true;
   const existing=await this.rowFor(actor.tenant_id,app);
   if(existing&&existing.domain===domain){
-   await this.db.query('UPDATE md_app_domains SET allow_all_tenants=$3,updated_at=now() WHERE tenant_id=$1 AND app_api=$2',
-    [actor.tenant_id,app,allowAllTenants]);
-   const problem=existing.verified_at?'':await this.ensureCloudflare(actor.tenant_id,app,existing);
+   await this.db.query('UPDATE md_app_domains SET allow_all_tenants=$3,updated_at=now() WHERE tenant_id=$1 AND app_api=$2 AND domain=$4',
+    [actor.tenant_id,app,allowAllTenants,domain]);
+   const healed=await this.healVerified(actor.tenant_id,app,existing);
+   const problem=healed.verified_at?'':await this.ensureCloudflare(actor.tenant_id,app,healed);
    this.onChange();
    return this.shape(app,await this.rowFor(actor.tenant_id,app),problem);
   }
-  const taken=await this.db.query<{tenant_id:string;app_api:string}>(
-   'SELECT tenant_id,app_api FROM md_app_domains WHERE domain=$1',[domain]);
-  if(taken.rows[0])throw new AppDomainError(409,taken.rows[0].tenant_id===actor.tenant_id
+  // Pending claims hold a domain (and a Cloudflare hostname) without proof,
+  // so one tenant may only hold a few fresh ones at a time.
+  const pending=await this.db.query<{n:number|string}>(
+   `SELECT count(*) AS n FROM md_app_domains WHERE tenant_id=$1 AND app_api<>$2
+    AND verified_at IS NULL AND created_at>now()-($3||' days')::interval`,
+   [actor.tenant_id,app,String(APP_DOMAIN_PENDING_EXPIRY_DAYS)]);
+  if(Number(pending.rows[0]?.n??0)>=APP_DOMAIN_PENDING_LIMIT)
+   throw new AppDomainError(409,'You already have '+APP_DOMAIN_PENDING_LIMIT
+    +' domains waiting for verification. Verify or remove one first, then save this domain.');
+  const taken=await this.db.query<AppDomainRow>(
+   'SELECT domain,tenant_id,app_api,allow_all_tenants,verification_token,verified_at,created_at,cloudflare_hostname_id,cloudflare_status,cloudflare_ssl_status FROM md_app_domains WHERE domain=$1',[domain]);
+  if(taken.rows[0]&&pendingExpired(taken.rows[0])){
+   // Stale unverified claim: it never proved ownership, so it frees the
+   // domain. Guarded delete: if it verified in the meantime, it stays.
+   const freed=await this.db.query<{domain:string}>(
+    'DELETE FROM md_app_domains WHERE domain=$1 AND verified_at IS NULL RETURNING domain',[domain]);
+   if(freed.rows[0])await this.dropCloudflare(taken.rows[0]);
+   else throw new AppDomainError(409,'That domain is already in use on this platform. If it is yours, remove it from the other account first, or use a different domain.');
+  }else if(taken.rows[0])throw new AppDomainError(409,taken.rows[0].tenant_id===actor.tenant_id
    ?'That domain is already used by your app '+taken.rows[0].app_api+'. Remove it there first, or use a different domain.'
    :'That domain is already in use on this platform. If it is yours, remove it from the other account first, or use a different domain.');
   const tenantDomain=await this.db.query<{tenant_id:string}>(
@@ -206,13 +292,11 @@ export class AppDomainService{
   if(tenantDomain.rows[0]&&!ownedTenantDomain)
    throw new AppDomainError(409,'That domain is already in use on this platform. If it is yours, remove it from the other account first, or use a different domain.');
   const token=randomBytes(24).toString('base64url');
-  // Domain changed: delete the old Cloudflare hostname so it can never bill.
-  if(existing)await this.dropCloudflare(existing);
   try{
    await this.db.query(`INSERT INTO md_app_domains(domain,tenant_id,app_api,allow_all_tenants,verification_token,verified_at,created_by,cloudflare_hostname_id,cloudflare_status,cloudflare_ssl_status)
     VALUES($1,$2,$3,$4,$5,NULL,$6,NULL,NULL,NULL)
     ON CONFLICT(tenant_id,app_api) DO UPDATE SET domain=$1,allow_all_tenants=$4,verification_token=$5,
-     verified_at=NULL,cloudflare_hostname_id=NULL,cloudflare_status=NULL,cloudflare_ssl_status=NULL,updated_at=now()`,
+     verified_at=NULL,created_at=now(),cloudflare_hostname_id=NULL,cloudflare_status=NULL,cloudflare_ssl_status=NULL,updated_at=now()`,
     [domain,actor.tenant_id,app,allowAllTenants,token,actor.user_id]);
   }catch(error){
    // Two saves raced for the same domain: the primary key is the final word.
@@ -220,8 +304,11 @@ export class AppDomainService{
     throw new AppDomainError(409,'That domain is already in use on this platform. Use a different domain.');
    throw error;
   }
+  // Domain changed and the new claim is saved: only now delete the old
+  // Cloudflare hostname, so a refused save never breaks the old domain.
+  if(existing&&existing.domain!==domain)await this.dropCloudflare(existing);
   const row=await this.rowFor(actor.tenant_id,app);
-  const problem=row?await this.ensureCloudflare(actor.tenant_id,app,row):'';
+  const problem=row&&row.domain===domain?await this.ensureCloudflare(actor.tenant_id,app,row):'';
   this.onChange();
   return this.shape(app,await this.rowFor(actor.tenant_id,app),problem);
  }
@@ -229,8 +316,9 @@ export class AppDomainService{
  /** Live only when our TXT proof passes AND Cloudflare hostname + SSL are both active. */
  async verify(actor:Actor,app:string){
   await this.requireManage(actor,app);
-  const row=await this.rowFor(actor.tenant_id,app);
-  if(!row)throw new AppDomainError(404,'Save a domain first, then add the DNS records and press Verify.');
+  const found=await this.rowFor(actor.tenant_id,app);
+  if(!found)throw new AppDomainError(404,'Save a domain first, then add the DNS records and press Verify.');
+  const row=await this.healVerified(actor.tenant_id,app,found);
   if(row.verified_at)return this.shape(app,row);
   // Ownership: our TXT record, or a tenant login domain this tenant already proved.
   const tenantDomain=await this.db.query<{tenant_id:string}>(
@@ -243,17 +331,26 @@ export class AppDomainService{
   const problem=await this.ensureCloudflare(actor.tenant_id,app,row);
   const fresh=await this.rowFor(actor.tenant_id,app);
   const cf=this.cf();
-  if(!problem&&fresh?.cloudflare_hostname_id&&cf){
-   try{await this.storeCloudflare(actor.tenant_id,app,await cf.get(fresh.cloudflare_hostname_id));}
+  if(!problem&&fresh&&fresh.domain===row.domain&&fresh.cloudflare_hostname_id&&cf){
+   try{await this.storeCloudflare(actor.tenant_id,app,row.domain,await cf.get(fresh.cloudflare_hostname_id));}
    catch{/* status stays as last known; popup says press Verify again */}
   }
   const now=await this.rowFor(actor.tenant_id,app);
-  if(now&&now.cloudflare_status==='active'&&now.cloudflare_ssl_status==='active'){
-   await this.db.query('UPDATE md_app_domains SET verified_at=now(),updated_at=now() WHERE tenant_id=$1 AND app_api=$2',
-    [actor.tenant_id,app]);
+  if(now&&now.domain===row.domain&&now.cloudflare_status==='active'&&now.cloudflare_ssl_status==='active'){
+   // Guarded by domain + active statuses: if the domain changed (or the
+   // hostname went away) during the checks, this update touches nothing
+   // and the new domain is never marked verified on the old one's proof.
+   const {rows}=await this.db.query<{domain:string}>(
+    `UPDATE md_app_domains SET verified_at=now(),updated_at=now()
+     WHERE tenant_id=$1 AND app_api=$2 AND domain=$3
+       AND cloudflare_status='active' AND cloudflare_ssl_status='active'
+     RETURNING domain`,
+    [actor.tenant_id,app,row.domain]);
    this.onChange();
-   return this.shape(app,await this.rowFor(actor.tenant_id,app),
+   if(rows[0])return this.shape(app,await this.rowFor(actor.tenant_id,app),
     'Verified. Your app now opens on your domain automatically. Nothing else to upload.');
+   return this.shape(app,await this.rowFor(actor.tenant_id,app),
+    'Saved, but the domain changed while we checked. Press Verify again.');
   }
   this.onChange();
   return this.shape(app,now,problem);
@@ -261,11 +358,16 @@ export class AppDomainService{
 
  async remove(actor:Actor,app:string){
   await this.requireManage(actor,app);
+  const row=await this.rowFor(actor.tenant_id,app);
+  if(!row)return this.shape(app,null);
   // Delete the Cloudflare hostname first so a removed domain can never bill.
-  await this.dropCloudflare(await this.rowFor(actor.tenant_id,app));
-  await this.db.query('DELETE FROM md_app_domains WHERE tenant_id=$1 AND app_api=$2',[actor.tenant_id,app]);
+  await this.dropCloudflare(row);
+  // Guarded by domain: a domain saved after this read is not deleted here.
+  const {rows}=await this.db.query<{domain:string}>(
+   'DELETE FROM md_app_domains WHERE tenant_id=$1 AND app_api=$2 AND domain=$3 RETURNING domain',
+   [actor.tenant_id,app,row.domain]);
   this.onChange();
-  return this.shape(app,null);
+  return this.shape(app,rows[0]?null:await this.rowFor(actor.tenant_id,app));
  }
 
  /** The verified app domain for a host, or null. Unverified domains never resolve. */

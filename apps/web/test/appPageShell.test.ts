@@ -5,7 +5,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {publishedAppIdFromPath,readAppRuntimeMetadata,cachedAppRuntimeMetadata,rememberAppRuntimeMetadata,
  pageCanvasOf,appRuntimeCacheKey} from '../src/core/workspace/AppShell/appRuntimeMetadata.ts';
-import {isGoAppId,goAppPath,appRoutePathWithoutBase,parseAppRoute} from '../src/core/workspace/Navigation/appRouting.ts';
+import {isGoAppId,goAppPath,appRoutePathWithoutBase,appRoutePathForWindow,keepScreenParams,parseAppRoute} from '../src/core/workspace/Navigation/appRouting.ts';
+import {shortAppEntry} from '../src/core/workspace/Navigation/shortAppEntry.ts';
 import {rememberBootAppRuntime,takeBootAppRuntime} from '../src/core/workspace/AppShell/bootAppRuntime.ts';
 
 const src=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../src');
@@ -187,4 +188,54 @@ test('quidtill lives at just /quidtill, page name never in the address, old link
  assert.equal(publishedAppIdFromPath('/quidtill'),'quidtill');
  assert.equal(publishedAppIdFromPath('/smarttill'),'quidtill');
  assert.equal(publishedAppIdFromPath('/une/apps/SMARTTILL/pages/kds'),'quidtill');
+});
+
+test('canonical /quidtill: any casing opens it, ?page= names the page a window reopens on',()=>{
+ for(const path of ['/Quidtill','/QUIDTILL','/SMARTTILL','/SmartTill','/quidtill/']){
+  assert.deepEqual(parseAppRoute(path),{kind:'app-home',appId:'quidtill'},path);
+  assert.equal(publishedAppIdFromPath(path),'quidtill',path);
+ }
+ assert.equal(shortAppEntry('/LOGIN'),null);
+ assert.equal(shortAppEntry('/Crm'),'Crm');
+ // A fresh window / refresh has no in-app state: ?page= is the page identity.
+ assert.deepEqual(parseAppRoute('/quidtill','?page=kds'),{kind:'app-page',appId:'quidtill',pageApiName:'kds'});
+ assert.deepEqual(parseAppRoute('/SMARTTILL','?page=kds'),{kind:'app-page',appId:'quidtill',pageApiName:'kds'});
+ assert.deepEqual(parseAppRoute('/quidtill','?page=bad page'),{kind:'app-home',appId:'quidtill'});
+ // In-app navigation stays just /quidtill; a new window carries the page.
+ assert.equal(appRoutePathForWindow({kind:'app-page',appId:'quidtill',pageApiName:'kds'}),'/quidtill?page=kds');
+ assert.equal(appRoutePathForWindow({kind:'app-page',appId:'SMARTTILL',pageApiName:'kds'}),'/quidtill?page=kds');
+ assert.equal(appRoutePathForWindow({kind:'app-page',appId:'CRM',pageApiName:'kds'}),'/une/apps/CRM/pages/kds');
+ assert.equal(appRoutePathForWindow({kind:'app-home',appId:'quidtill'}),'/quidtill');
+ // Tidying keeps ?page= (and mirror/tab) on the canonical address, drops junk.
+ assert.equal(keepScreenParams('/quidtill','?page=kds&tab=Pages:2&junk=1'),'/quidtill?page=kds&tab=Pages%3A2');
+ assert.equal(keepScreenParams('/une/setup/home','?page=kds'),'/une/setup/home');
+ assert.equal(keepScreenParams('/quidtill','?page=<script>'),'/quidtill');
+});
+
+test('renamed app id: route alias, page-builder app, ?appId= all resolve SMARTTILL to quidtill',()=>{
+ assert.deepEqual(parseAppRoute('/une/apps/SMARTTILL/routes/kds'),{kind:'route-alias',appId:'quidtill',slug:'kds'});
+ assert.deepEqual(parseAppRoute('/une/setup/page-builder/app/SMARTTILL/kds'),
+  {kind:'setup',workspace:'page-builder',appId:'quidtill',resourceApiName:'kds'});
+ assert.deepEqual(parseAppRoute('/une/o/Product/list','?appId=SMARTTILL'),
+  {kind:'record-list',objectApiName:'Product',appId:'quidtill'});
+ assert.equal(appRoutePathWithoutBase({kind:'route-alias',appId:'SMARTTILL',slug:'kds'}),
+  '/une/apps/quidtill/routes/kds');
+ assert.match(appRoutePathWithoutBase({kind:'record-list',objectApiName:'Product',appId:'SMARTTILL'}),
+  /appId=quidtill/);
+ // Route-alias destinations may be canonical; the shell must not demand /une/.
+ const setup=read('core/workspace/SetupShell/setupAppShell.tsx');
+ assert.doesNotMatch(setup,/!path\.startsWith\('\/une\/'\)/);
+ assert.match(setup,/renamedAppId\(destination\.appId\) !== renamedAppId\(pending\.appId\)/);
+});
+
+test('boot page endpoint: canonical /quidtill and ?page= bring the right page with the refresh',async()=>{
+ const {bootPageEndpointFor}=await import('../src/core/authentication/Client/authClient.ts');
+ assert.equal(bootPageEndpointFor('/quidtill','','Desktop',1920),
+  '/apps/quidtill/home-page?formFactor=Desktop&viewportWidth=1920&script=1');
+ assert.equal(bootPageEndpointFor('/Quidtill','?page=kds','Tablet',1024),
+  '/apps/quidtill/pages/kds?formFactor=Tablet&viewportWidth=1024&script=1');
+ assert.equal(bootPageEndpointFor('/une/apps/SMARTTILL/pages/kds','','Desktop',1920),
+  '/apps/quidtill/pages/kds?formFactor=Desktop&viewportWidth=1920&script=1');
+ assert.equal(bootPageEndpointFor('/display','','Desktop',1920),undefined);
+ assert.equal(bootPageEndpointFor('/login','','Desktop',1920),undefined);
 });

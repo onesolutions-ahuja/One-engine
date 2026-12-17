@@ -28,10 +28,15 @@ export function rememberRequestedTab(page:string,multiPage:string,tab:number){
   window.sessionStorage.setItem(key,JSON.stringify({...kept,[multiPage.toLowerCase()]:tab}));
  }catch{/* private window */}
 }
-/** True when the address bar is this page (/…/pages/<page>), or no page is named. */
-export function addressShowsPage(page:string,path=window.location.pathname):boolean{
+/** True when the address bar is this page (/…/pages/<page>, or canonical
+ *  /quidtill?page=<page>), or no page is named. */
+export function addressShowsPage(page:string,
+ path=typeof window==='undefined'?'':window.location.pathname+window.location.search):boolean{
  if(!page)return true;
- const last=decodeURIComponent(path.replace(/\/+$/,'').split('/').pop()??'');
+ const [pathname,search='']=path.split('?');
+ const named=new URLSearchParams(search).get('page');
+ if(named)return named.toLowerCase()===page.toLowerCase();
+ const last=decodeURIComponent(pathname.replace(/\/+$/,'').split('/').pop()??'');
  return last.toLowerCase()===page.toLowerCase();
 }
 /** Tabs a page opens on: the ones SCREEN asked for, else ?tab=MultiPage:n in its own address. */

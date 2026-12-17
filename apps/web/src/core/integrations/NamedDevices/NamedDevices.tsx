@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import {browserSupports,findLocalDevice,newCloudPrntKey} from './deviceAccess';
 import {SERIAL_BAUD_RATES,testPrint} from '../../../../../server/src/expression-engine/ActionDevices.js';
-import {NAMED_DEVICE_TYPES,NAMED_DEVICE_CONNECTIONS,isTerminalDeviceType,namedDeviceSaveValues,type NamedDeviceDraft} from './namedDeviceTypes';
+import {NAMED_DEVICE_TYPES,NAMED_DEVICE_CONNECTIONS,isTerminalDeviceType,needsTillSetup,namedDeviceDraftError,namedDeviceSaveValues,type NamedDeviceDraft} from './namedDeviceTypes';
 import './NamedDevices.css';
 
 /** Setup → Named Devices. One list for card readers reached through a connector (Cloud API)
@@ -31,6 +31,7 @@ export async function makeDefault(request:Request,devices:readonly NamedDevice[]
 export default function NamedDevices({request,canManage=true}:{request:Request;canManage?:boolean}){
  const [devices,setDevices]=useState<NamedDevice[]>([]);
  const [locations,setLocations]=useState<LocationOption[]>([]);
+ const [locationsError,setLocationsError]=useState(false);
  const [callouts,setCallouts]=useState<Callout[]>([]);
  const [draft,setDraft]=useState<NamedDevice|null>(null);
  const [status,setStatus]=useState('');
@@ -40,12 +41,17 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
  const reload=useCallback(async()=>{
   try{setDevices(await loadDevices(request));setError('');}catch(e){setError(message(e));}
  },[request]);
+ const loadLocations=useCallback(async()=>{
+  try{
+   const result=await request<{records?:LocationOption[]}>('/records/Location?limit=200');
+   setLocations(Array.isArray(result.records)?result.records:[]);setLocationsError(false);
+  }catch{setLocations([]);setLocationsError(true);}
+ },[request]);
  useEffect(()=>{
   void reload();
-  void request<{records?:LocationOption[]}>('/records/Location?limit=200')
-   .then(result=>setLocations(Array.isArray(result.records)?result.records:[])).catch(()=>setLocations([]));
+  void loadLocations();
   void request<Callout[]>('/action-formulas/callouts').then(items=>setCallouts(Array.isArray(items)?items:[])).catch(()=>setCallouts([]));
- },[reload,request]);
+ },[reload,loadLocations,request]);
  const connectors=useMemo(()=>[...new Set(callouts.map(item=>item.apiName.split('.')[0]))].sort(),[callouts]);
  const has=(connector:string,operation:string)=>callouts.some(item=>item.apiName===connector+'.'+operation);
  const callout=(operation:string,values:Record<string,unknown>)=>request<Record<string,unknown>>('/action-formulas/callout',
@@ -88,11 +94,10 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
  }
  async function save(){
   if(!draft)return;
-  if(!draft.Name.trim()){setError('Enter a name');return;}
-  if(isTerminalDeviceType(draft.DeviceType)&&!draft.Code.trim()){setError('Enter a code, like TILL2');return;}
-  if(isTerminalDeviceType(draft.DeviceType)&&!draft.Location){setError('Choose the store / location');return;}
-  if(!isTerminalDeviceType(draft.DeviceType)&&draft.Connection==='Cloud API'&&(!draft.Connector||!draft.DeviceId)){setError('Choose the connector and pair or type the Device ID');return;}
-  if(!isTerminalDeviceType(draft.DeviceType)&&draft.Connection==='Network'&&!draft.DeviceId){setError('Press Create printer link first');return;}
+  // A failed Location fetch must not block editing a till: it keeps its
+  // current Location (namedDeviceDraftError knows the rules).
+  const draftError=namedDeviceDraftError(draft,{locationsUnavailable:locationsError});
+  if(draftError){setError(draftError);return;}
   setBusy(true);setError('');
   try{
    const Id=draft.Id;
@@ -101,7 +106,10 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
     ?await request<{record:NamedDevice}>('/records/NamedDevice/'+encodeURIComponent(Id),{method:'PUT',body:JSON.stringify(values)})
     :await request<{record:NamedDevice}>('/records/NamedDevice',{method:'POST',body:JSON.stringify(values)});
    const record={...draft,...(saved.record??{})};
-   if(record.IsDefault)await makeDefault(request,devices,record);
+   // Terminals have no Default tick and saving one clears IsDefault; never
+   // un-default other devices on a terminal's behalf.
+   if(record.IsDefault&&!isTerminalDeviceType(record.DeviceType))
+    await makeDefault(request,devices,record);
    setDraft(null);setPairing(null);setStatus('Saved.');
    await reload();
   }catch(e){setError(message(e));}finally{setBusy(false);}
@@ -129,14 +137,19 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
   {status&&!error&&<p role="status" className="md-named-devices-status">{status}</p>}
   {draft&&<div className="md-named-devices-form" role="group" aria-label="Device details">
    <label>Name<input value={draft.Name} onChange={e=>edit({Name:e.target.value})} placeholder="Front till reader"/></label>
-   <label>Device type<select value={draft.DeviceType} onChange={e=>edit({DeviceType:e.target.value})}>{NAMED_DEVICE_TYPES.map(item=><option key={item}>{item}</option>)}</select></label>
+   <label>Device type<select value={draft.DeviceType} onChange={e=>edit({DeviceType:e.target.value,
+     ...(isTerminalDeviceType(e.target.value)?{IsDefault:false}:{})})}>{NAMED_DEVICE_TYPES.map(item=><option key={item}>{item}</option>)}</select></label>
    {terminal?<>
     <label>Code<input value={draft.Code} onChange={e=>edit({Code:e.target.value})} placeholder="TILL2"/></label>
     <label>Store / Location<select value={draft.Location} onChange={e=>edit({Location:e.target.value})}>
      <option value="">Choose…</option>
      {draft.Location&&!locations.some(item=>item.Id===draft.Location)&&<option value={draft.Location}>Current location</option>}
      {locations.map(item=><option key={item.Id} value={item.Id}>{item.Name}{item.Code?' ('+item.Code+')':''}</option>)}</select></label>
-    <p>Save, then set this device up once on the till itself (Which till is this?).</p>
+    {locationsError&&<p>Locations could not be loaded. {draft.Id?'Saving keeps the current location.':''}
+     <button type="button" className="btn btn-small" onClick={()=>void loadLocations()}>Try again</button></p>}
+    {needsTillSetup(draft.DeviceType)
+     ?<p>Save, then set this device up once on the till itself (Which till is this?).</p>
+     :<p>A kiosk is not set up as a till (Which till is this? lists POS Terminals only), so Code and Location are optional.</p>}
    </>:<label>Connection<select value={draft.Connection} onChange={e=>edit({Connection:e.target.value})}>{NAMED_DEVICE_CONNECTIONS.map(item=><option key={item}>{item}</option>)}</select></label>}
    {cloud&&<label>Connector<select value={draft.Connector} onChange={e=>edit({Connector:e.target.value})}>
     <option value="">Choose…</option>{connectors.map(item=><option key={item} value={item+'Connector'}>{item}</option>)}</select></label>}

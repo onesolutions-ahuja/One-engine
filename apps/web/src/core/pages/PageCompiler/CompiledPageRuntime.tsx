@@ -58,7 +58,7 @@ import {usePageCollectionFormula,namedCollectionRows} from '../PageRuntime/usePa
 import {resolveMentionProperties,referencedMentionPaths,resolveCollectionMentionRows} from '../../../component-libraries/shared/primitives/SmartFieldInput/smartFieldMentions';
 import {explicitMentionRecordId,useRelationshipMentionContext} from '../../records/RecordFormDialog/useRelationshipMentionContext';
 import {resolveSmartToggleFieldBinding,updateSmartToggleField} from '../PageRuntime/smartToggleFieldBinding';
-import {appRoutePath} from '../../workspace/Navigation/appRouting';
+import {appRoutePathForWindow} from '../../workspace/Navigation/appRouting';
 // Page runtime errors (window errors, failed loads) go to the server's page error log.
 installPageErrorReporter();
 
@@ -895,18 +895,21 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      else if(effect.name==='CLOSESCREEN'&&first==='second')closeSecondScreen();
      else if(effect.name==='CLOSESCREEN')await closeFormulaScreen(runtime.pageSessionKey);
      else if(effect.name==='LOCKSCREEN')await lockTillScreen();
-     // SIGNIN(UserId, PinOrPassword, [Page]): staff sign-in on this device; reloads as that person,
-     // or opens Page of this app (a login start page would only reload itself). A Staff Member PIN
-     // with a Page to open (not this one) opens it in-app: no reload, no "Restoring session…".
+     // SIGNIN(UserId, PinOrPassword, [Page]): sign-in on this device. With a Page to
+     // open (not this one) it opens in-app by page identity, for a Staff Member PIN
+     // and a full sign-in alike: no reload, no "Restoring session…".
      else if(effect.name==='SIGNIN'){
-      const next=third&&currentAppId?appRoutePath({kind:'app-page',appId:currentAppId,pageApiName:third}):undefined;
-      // Page-based, not path-based: /quidtill is the path of every page, so comparing
-      // paths reloads to the login start page and the PIN prompt loops (signInOpensInApp).
+      // The reload fallback must name the page (/quidtill?page=<page>): bare
+      // /quidtill is every page's path, so assigning it reopens the start/login
+      // page and the PIN prompt loops.
+      const next=third&&currentAppId?appRoutePathForWindow({kind:'app-page',appId:currentAppId,pageApiName:third}):undefined;
+      // Page-based, not path-based (signInOpensInApp).
       const inApp=Boolean(next&&signInOpensInApp(third,runtime.compiled.apiName));
       const result=await (await import('../../authentication/TillDevice/staffSignIn')).staffSignIn(first,second,next,inApp);
-      if(result==='staff'){
+      if(result==='staff'||result==='user'){
        try{closeFormulaScreen(runtime.pageSessionKey);}catch{/* not inside a popup */}
-       await navigateTo('page',currentAppId+'/'+third);
+       try{await navigateTo('page',currentAppId+'/'+third);}
+       catch{ if(next)window.location.assign(next); else throw Error('Select an active App Page assigned to the destination application.'); }
       }
      }
      // PAIRDISPLAY(Page): pair a /display screen to show Page of this app.

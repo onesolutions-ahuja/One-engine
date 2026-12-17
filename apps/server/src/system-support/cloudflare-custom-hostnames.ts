@@ -30,8 +30,11 @@ export interface CloudflareHostnames{
 }
 
 export class CloudflareError extends Error{
- constructor(message:string,readonly quota=false){super(message);}
+ constructor(message:string,readonly quota=false,readonly status?:number){super(message);}
 }
+/** True when Cloudflare says the hostname is gone (safe to create it again). */
+export const cloudflareHostnameGone=(error:unknown)=>
+ error instanceof CloudflareError&&(error.status===404||/not found|does not exist/i.test(error.message));
 
 export const appDomainCnameTarget=(env:NodeJS.ProcessEnv=process.env)=>
  (env.APP_DOMAIN_CNAME_TARGET??'customers.unesolutions.co.uk').trim().toLowerCase();
@@ -39,22 +42,30 @@ export const appDomainHostnameCap=(env:NodeJS.ProcessEnv=process.env)=>{
  const cap=Number(env.APP_DOMAIN_HOSTNAME_CAP??100);
  return Number.isInteger(cap)&&cap>0?cap:100;
 };
+/** A hung Cloudflare call must never hang Save/Verify (or hold the cap lock). */
+export const cloudflareTimeoutMs=(env:NodeJS.ProcessEnv=process.env)=>{
+ const ms=Number(env.CLOUDFLARE_TIMEOUT_MS??10000);
+ return Number.isFinite(ms)&&ms>=100&&ms<=60000?ms:10000;
+};
 
 type FetchFn=typeof fetch;
 
 export class CloudflareCustomHostnames implements CloudflareHostnames{
  readonly cnameTarget:string;
  readonly cap:number;
+ private readonly timeoutMs:number;
  constructor(private readonly token:string,private readonly zoneId:string,
   env:NodeJS.ProcessEnv=process.env,private readonly fetchFn:FetchFn=fetch){
   this.cnameTarget=appDomainCnameTarget(env);
   this.cap=appDomainHostnameCap(env);
+  this.timeoutMs=cloudflareTimeoutMs(env);
  }
  private async call(method:string,path:string,body?:unknown):Promise<any>{
   let response:Response;
   try{
    response=await this.fetchFn('https://api.cloudflare.com/client/v4/zones/'+this.zoneId+path,{
     method,headers:{Authorization:'Bearer '+this.token,'Content-Type':'application/json'},
+    signal:AbortSignal.timeout(this.timeoutMs),
     body:body===undefined?undefined:JSON.stringify(body)});
   }catch{throw new CloudflareError('Could not reach Cloudflare. Try Verify again in a few minutes.');}
   const data:any=await response.json().catch(()=>null);
@@ -63,7 +74,7 @@ export class CloudflareCustomHostnames implements CloudflareHostnames{
    const text=errors.map(e=>e.message??'').join(' ');
    // Quota / billing-limit answers must read as "cap", never as a raw API error.
    const quota=/quota|limit|exceed|maximum|billing|payment/i.test(text)||response.status===402;
-   throw new CloudflareError(text||('Cloudflare answered '+response.status),quota);
+   throw new CloudflareError(text||('Cloudflare answered '+response.status),quota,response.status);
   }
   return data;
  }
@@ -81,7 +92,7 @@ export class CloudflareCustomHostnames implements CloudflareHostnames{
    if(error instanceof CloudflareError&&/already exists/i.test(error.message)){
     const found=await this.call('GET','/custom_hostnames?hostname='+encodeURIComponent(hostname));
     const first=Array.isArray(found.result)?found.result[0]:undefined;
-    if(first)return this.shape(first);
+    if(first&&String(first.hostname??'').toLowerCase()===hostname.toLowerCase())return this.shape(first);
    }
    throw error;
   }
@@ -101,7 +112,8 @@ export class CloudflareCustomHostnames implements CloudflareHostnames{
  async count():Promise<number>{
   const data=await this.call('GET','/custom_hostnames?per_page=1');
   const total=Number(data?.result_info?.total_count);
-  return Number.isFinite(total)?total:(Array.isArray(data.result)?data.result.length:0);
+  if(!Number.isFinite(total))throw new CloudflareError('Cloudflare did not say how many domains exist.');
+  return total;
  }
 }
 

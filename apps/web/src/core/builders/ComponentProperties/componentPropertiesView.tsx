@@ -12,7 +12,7 @@ import { createSettingsViews } from '../../settings/SettingsWorkspace/settingsWo
 import { pageLayoutForRecord, compactLayoutForRecord, matchesLookupFilterGroup, relatedLookupFilterOperators, type RecordData } from '../../records/RecordWorkspace/recordMetadataUtils';
 import { formatRecordValue, parseCsvImport } from '../../records/RecordWorkspace/recordCsvUtils';
 import { initialScreenValues, screenFieldIsVisible } from '../../automation/FlowScreen/flowScreenRuntimeUtils';
-import { appRoutePath } from '../../workspace/Navigation/appRouting';
+import { appRoutePath, renamedAppId } from '../../workspace/Navigation/appRouting';
 import { NavigationLoadTime, resolveCurrentAppNavigation } from '../../workspace/Navigation/appNavigationView';
 import { isStandalonePagePresentation, pageCanvasPresentationStyle } from '../../pages/PageRuntime/pageRuntimePresentation';
 import { insertFlowElementAtPath } from '../FlowBuilder/flowInsertElement.mjs';
@@ -293,7 +293,8 @@ export function MetadataComponentProperties({ properties, objects, apps, pages, 
       const actionType = binding.actionType === 'Navigate' ? 'Navigate' : binding.actionType === 'SetFilter' ? 'SetFilter' : binding.actionType==='PageState'?'PageState':'Flow';
       const navigationTargetType = binding.navigationTargetType === 'App Home' || binding.navigationTargetType === 'App Page'
         ? binding.navigationTargetType : 'Record List';
-      const navigationAppId = String(binding.navigationAppId || (navigationTargetType === 'Record List' ? 'Records' : currentAppId));
+      // A binding saved before the rename says SMARTTILL: show/select quidtill.
+      const navigationAppId = renamedAppId(String(binding.navigationAppId || (navigationTargetType === 'Record List' ? 'Records' : currentAppId)));
       const navigationApp = apps.find((app) => app.apiName === navigationAppId);
       const navigationPages = navigationApp ? pages.filter((page) => pageIsAvailableInApp(page, navigationApp)) : [];
       const navigationPreview = actionType === 'Navigate' ? (() => {

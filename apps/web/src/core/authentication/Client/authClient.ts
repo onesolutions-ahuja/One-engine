@@ -1,4 +1,5 @@
 import { currentFormFactor } from '../../workspace/Responsive/useFormFactor';
+import {renamedAppId,shortAppEntry} from '../../workspace/Navigation/shortAppEntry';
 import {guestSessionHeaders} from '../GuestAccess/guestAccess';
 import {createRecordBatcher} from './recordBatch';
 import {createRecordPageCoalescer} from './recordPageCoalescer';
@@ -378,16 +379,26 @@ export function rememberBootPage(value: unknown) {
   const page = value as { endpoint?: unknown; body?: unknown } | undefined;
   bootPage = page && typeof page.endpoint === 'string' && page.body ? { endpoint: page.endpoint, body: page.body } : undefined;
 }
+/** The page request for an address: /une/apps/<APP>/pages/<page>, or canonical
+ *  /quidtill (its start page) and /quidtill?page=<page> (that page). */
+export function bootPageEndpointFor(pathname:string,search:string,layout:string,viewportWidth:number): string | undefined {
+  const match = /^\/une\/apps\/([A-Za-z][A-Za-z0-9_]*)(?:\/pages\/([A-Za-z][A-Za-z0-9_]*)|\/home)?\/?$/.exec(pathname);
+  // Only quidtill's canonical address: other single words (/display…) are not apps here.
+  const canonical = !match && shortAppEntry(pathname) === 'quidtill' ? 'quidtill' : undefined;
+  const appId = match ? renamedAppId(match[1]) : canonical;
+  if (!appId) return undefined;
+  const named = new URLSearchParams(search).get('page');
+  const page = match?.[2] ?? (named && /^[A-Za-z][A-Za-z0-9_]*$/.test(named) ? named : undefined);
+  const query = `?formFactor=${layout}&viewportWidth=${viewportWidth}&script=1`;
+  return page ? `/apps/${appId}/pages/${page}${query}` : `/apps/${appId}/home-page${query}`;
+}
 /** The page request the app runtime will make for this address (same text as appPageEndpoint). */
 export function bootPageEndpoint(): string | undefined {
   if (typeof window === 'undefined') return undefined;
-  const match = /^\/une\/apps\/([A-Za-z][A-Za-z0-9_]*)(?:\/pages\/([A-Za-z][A-Za-z0-9_]*)|\/home)?\/?$/.exec(window.location.pathname);
-  if (!match) return undefined;
   const custom = new URLSearchParams(window.location.search).get('pageLayout') === 'Custom';
   const device = currentFormFactor();
   const layout = custom ? 'Custom' : device === 'Tablet' ? 'Tablet' : device === 'Phone' ? 'Mobile' : 'Desktop';
-  const query = `?formFactor=${layout}&viewportWidth=${window.innerWidth}&script=1`;
-  return match[2] ? `/apps/${match[1]}/pages/${match[2]}${query}` : `/apps/${match[1]}/home-page${query}`;
+  return bootPageEndpointFor(window.location.pathname,window.location.search,layout,window.innerWidth);
 }
 
 // Page open: the landing bootstrap (objects, pages, apps, session) is requested as soon

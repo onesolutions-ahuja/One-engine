@@ -426,10 +426,18 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  // Only the lines on screen are drawn (a page can have thousands), placed exactly where the text
  // box has scrolled to: read from the box after every change, so the colours never drift.
  const [view,setView]=useState({top:0,left:0,height:600});
+ // Compare the text box with the last value set here, before calling setView. The state updater
+ // runs later, against React's stored state, which can be older than the box (a pending scroll
+ // update): reading the box inside the updater returned a new view object on every commit and
+ // looped (React #185, "Maximum update depth exceeded") after goTo scrolled.
+ const viewNow=useRef(view);viewNow.current=view;
  function scrolled(){
   const box=area.current;if(!box)return;
-  setView(old=>old.top===box.scrollTop&&old.left===box.scrollLeft&&old.height===box.clientHeight?old
-   :{top:box.scrollTop,left:box.scrollLeft,height:box.clientHeight});
+  const next={top:box.scrollTop,left:box.scrollLeft,height:box.clientHeight};
+  const old=viewNow.current;
+  if(old.top===next.top&&old.left===next.left&&old.height===next.height)return;
+  viewNow.current=next;
+  setView(next);
  }
  useLayoutEffect(scrolled);
  useEffect(()=>{

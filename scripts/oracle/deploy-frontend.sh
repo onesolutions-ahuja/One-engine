@@ -47,7 +47,10 @@ elif [ ! -e /etc/nginx/sites-enabled/metadrive-frontend ]; then
   ln -s "$SITE" /etc/nginx/sites-enabled/metadrive-frontend
 fi
 bash "$(dirname "$0")/ensure-frontend-api-proxy.sh"
-bash "$(dirname "$0")/ensure-app-domain-vhost.sh"
+# Tenant app domains are optional: never block the main deploy on them
+# (2026-12-17: a rival default_server vhost rolled back a full deploy).
+bash "$(dirname "$0")/ensure-app-domain-vhost.sh" || \
+  echo "WARNING: app-domain vhost step failed; main deploy continues, tenant domains pending" >&2
 bash "$(dirname "$0")/ensure-frontend-component-delivery.sh"
 PREVIOUS=$(readlink "$BASE/current" || true)
 ln -sfn "$RELEASE" "$BASE/.next"

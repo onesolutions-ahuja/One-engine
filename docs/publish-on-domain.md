@@ -45,6 +45,10 @@ and `/api` for any tenant Host (`scripts/oracle/ensure-app-domain-vhost.sh`).
    (frontend deploys run it automatically after that). It adds a catch-all
    nginx vhost serving the same SPA + `/api` for tenant Hosts, validates with
    `nginx -t` and rolls back on failure. The main site vhost is untouched.
+   If another vhost already holds `default_server`, the deploy still
+   succeeds and tenant domains report pending in the deploy log; remove
+   `default_server` from that vhost and redeploy to enable them (unless it
+   already serves the app for unknown Hosts, which the script verifies).
 
 Until step 5 is done the feature fails safe: domains save as pending with a
 plain "not live yet" message and never go live; nothing else breaks.

@@ -19,6 +19,7 @@ import {showScreenPairing,installPairedScreensBridge,autoOpenCustomerDisplay} fr
 import {ensureTenantBrand,refreshTenantBrand} from '../../branding/tenantBrandLoader';
 import {adjustNumberRecord,type AdjustNumberBinding} from '../PageRuntime/adjustNumberRecord';
 import {executeOpenPageActionNode} from '../PageRuntime/OpenPageActionNode';
+import {signInOpensInApp} from '../PageRuntime/pageActionRouting';
 import {previewPrintTemplate,openScreen,closeFormulaScreen,closeSecondScreen} from '../PageRuntime/screenFormula';
 import {SCREEN_MODES} from '../../../../../server/src/expression-engine/screenTarget.js';
 import {lockTillScreen} from '../../authentication/TillDevice/tillDevice';
@@ -899,7 +900,9 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      // with a Page to open (not this one) opens it in-app: no reload, no "Restoring session…".
      else if(effect.name==='SIGNIN'){
       const next=third&&currentAppId?appRoutePath({kind:'app-page',appId:currentAppId,pageApiName:third}):undefined;
-      const inApp=Boolean(next&&next!==window.location.pathname);
+      // Page-based, not path-based: /quidtill is the path of every page, so comparing
+      // paths reloads to the login start page and the PIN prompt loops (signInOpensInApp).
+      const inApp=Boolean(next&&signInOpensInApp(third,runtime.compiled.apiName));
       const result=await (await import('../../authentication/TillDevice/staffSignIn')).staffSignIn(first,second,next,inApp);
       if(result==='staff'){
        try{closeFormulaScreen(runtime.pageSessionKey);}catch{/* not inside a popup */}

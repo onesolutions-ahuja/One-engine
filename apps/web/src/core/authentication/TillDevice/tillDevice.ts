@@ -1,3 +1,5 @@
+import {renamedAppId,shortAppEntry} from '../../workspace/Navigation/shortAppEntry';
+
 /**
  * Shared-till saved sign-ins on this device. Each entry holds a random device key from the
  * server (never a password or PIN). The key + that person's PIN gives them their own session.
@@ -78,16 +80,20 @@ type LockApp={apiName:string;lockScreen?:{enabled:boolean;idleMinutes:number}};
 /** Remember (on this device) which apps have the lock screen on, so it also works while signed out. */
 export function rememberAppLocks(apps:LockApp[]){
  const on:Record<string,number>={};
- for(const app of apps)if(app?.lockScreen?.enabled)on[app.apiName]=Math.max(0,Number(app.lockScreen.idleMinutes)||0);
+ for(const app of apps)if(app?.lockScreen?.enabled)on[renamedAppId(app.apiName)]=Math.max(0,Number(app.lockScreen.idleMinutes)||0);
  write(local(),LOCK_APPS,Object.keys(on).length?JSON.stringify(on):null);
 }
 /** The lock-screen app whose page is open here, or undefined (Page Builder, Setup, apps without the lock). */
 export function appLockHere(pathname=typeof window==='undefined'?'':window.location.pathname):{app:string;idleMinutes:number}|undefined{
- const app=appInPath.exec(pathname)?.[1];
+ // /une/apps/<APP>/… and canonical short addresses (/quidtill) both count; without the
+ // short form the lock screen silently never applies at /quidtill.
+ const app=appInPath.exec(pathname)?.[1]??shortAppEntry(pathname)??undefined;
  if(!app)return undefined;
  try{
   const on=JSON.parse(read(local(),LOCK_APPS)??'{}') as Record<string,number>;
-  return typeof on[app]==='number'?{app,idleMinutes:on[app]}:undefined;
+  // Saved before the rename, the key may still say SMARTTILL.
+  const key=Object.keys(on).find(k=>renamedAppId(k)===renamedAppId(app));
+  return key&&typeof on[key]==='number'?{app:renamedAppId(app),idleMinutes:on[key]}:undefined;
  }catch{return undefined;}
 }
 /** Set when this tab was locked (LOCKSCREEN(), Lock button, idle); cleared on sign-in. */

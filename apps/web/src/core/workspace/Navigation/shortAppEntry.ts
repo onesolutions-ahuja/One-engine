@@ -1,3 +1,6 @@
+/** quidtill was renamed from SMARTTILL (all lowercase now); old saved references still resolve. */
+export const renamedAppId=(appId:string):string=>appId.toLowerCase()==='smarttill'?'quidtill':appId;
+
 /** Pure short app entry resolver used by the shared router and Node tests.
  * This only resolves an app name; tenant licence and RBAC are server-enforced.
  */

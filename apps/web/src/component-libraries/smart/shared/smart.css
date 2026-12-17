@@ -311,3 +311,11 @@
 .smart-runtime:not([data-builder-preview]) .smart-grid>.smart-card{content-visibility:auto;contain-intrinsic-size:auto 240px}
 /* Card Grid Overlay: a frosted box goes solid when the device asks for less transparency. */
 @media (prefers-reduced-transparency:reduce){.smart-card-overlay-frosted{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--smart-overlay-solid,#fff)!important}}
+
+/* A popup box in a MultiPage tab (layerPopup) dims and blurs the page behind it,
+   like a SCREEN popup, and blocks taps behind it until the popup is hidden. */
+.smart-runtime.layer-popup-popup{position:relative;isolation:isolate;z-index:100001}
+.smart-runtime.layer-popup-popup>.layer-popup-backdrop{position:fixed;inset:0;z-index:-1;
+ background:rgba(15,23,42,.45);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+/* A popup inside another popup (wizard steps) shares the outer popup's backdrop. */
+.smart-runtime.layer-popup-popup .smart-runtime.layer-popup-popup>.layer-popup-backdrop{display:none}

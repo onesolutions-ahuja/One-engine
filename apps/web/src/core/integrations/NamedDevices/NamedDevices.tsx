@@ -1,20 +1,18 @@
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import {browserSupports,findLocalDevice,newCloudPrntKey} from './deviceAccess';
 import {SERIAL_BAUD_RATES,testPrint} from '../../../../../server/src/expression-engine/ActionDevices.js';
+import {NAMED_DEVICE_TYPES,NAMED_DEVICE_CONNECTIONS,isTerminalDeviceType,namedDeviceSaveValues,type NamedDeviceDraft} from './namedDeviceTypes';
 import './NamedDevices.css';
 
 /** Setup → Named Devices. One list for card readers reached through a connector (Cloud API)
  * and local devices on USB, Bluetooth, serial or the network. Uses the normal Record API,
  * so Profiles and Permission Sets decide who can see or change devices. */
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
-export type NamedDevice={Id?:string;Name:string;DeviceType:string;Connection:string;Connector:string;
- DeviceId:string;Address:string;BaudRate:string;IsDefault:boolean;Active:boolean;Notes:string};
+export type NamedDevice=NamedDeviceDraft;
 type Callout={apiName:string;label:string;fields?:string[];outputs?:string[]};
-const TYPES=['Card Reader','Receipt Printer','Label Printer','Cash Drawer','Barcode Scanner','Customer Display','Scale','Other'];
-const CONNECTIONS=['Cloud API','USB','Bluetooth','Network','Serial'];
 const blank:NamedDevice={Name:'',DeviceType:'Card Reader',Connection:'Cloud API',Connector:'',DeviceId:'',
- Address:'',BaudRate:'9600',IsDefault:false,Active:true,Notes:''};
-const FIELDS=['Name','DeviceType','Connection','Connector','DeviceId','Address','BaudRate','IsDefault','Active','Notes'] as const;
+ Address:'',BaudRate:'9600',Code:'',Location:'',IsDefault:false,Active:true,Notes:''};
+type LocationOption={Id:string;Name:string;Code?:string};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 
 export async function loadDevices(request:Request):Promise<NamedDevice[]>{
@@ -32,6 +30,7 @@ export async function makeDefault(request:Request,devices:readonly NamedDevice[]
 
 export default function NamedDevices({request,canManage=true}:{request:Request;canManage?:boolean}){
  const [devices,setDevices]=useState<NamedDevice[]>([]);
+ const [locations,setLocations]=useState<LocationOption[]>([]);
  const [callouts,setCallouts]=useState<Callout[]>([]);
  const [draft,setDraft]=useState<NamedDevice|null>(null);
  const [status,setStatus]=useState('');
@@ -43,6 +42,8 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
  },[request]);
  useEffect(()=>{
   void reload();
+  void request<{records?:LocationOption[]}>('/records/Location?limit=200')
+   .then(result=>setLocations(Array.isArray(result.records)?result.records:[])).catch(()=>setLocations([]));
   void request<Callout[]>('/action-formulas/callouts').then(items=>setCallouts(Array.isArray(items)?items:[])).catch(()=>setCallouts([]));
  },[reload,request]);
  const connectors=useMemo(()=>[...new Set(callouts.map(item=>item.apiName.split('.')[0]))].sort(),[callouts]);
@@ -88,12 +89,14 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
  async function save(){
   if(!draft)return;
   if(!draft.Name.trim()){setError('Enter a name');return;}
-  if(draft.Connection==='Cloud API'&&(!draft.Connector||!draft.DeviceId)){setError('Choose the connector and pair or type the Device ID');return;}
-  if(draft.Connection==='Network'&&!draft.DeviceId){setError('Press Create printer link first');return;}
+  if(isTerminalDeviceType(draft.DeviceType)&&!draft.Code.trim()){setError('Enter a code, like TILL2');return;}
+  if(isTerminalDeviceType(draft.DeviceType)&&!draft.Location){setError('Choose the store / location');return;}
+  if(!isTerminalDeviceType(draft.DeviceType)&&draft.Connection==='Cloud API'&&(!draft.Connector||!draft.DeviceId)){setError('Choose the connector and pair or type the Device ID');return;}
+  if(!isTerminalDeviceType(draft.DeviceType)&&draft.Connection==='Network'&&!draft.DeviceId){setError('Press Create printer link first');return;}
   setBusy(true);setError('');
   try{
    const Id=draft.Id;
-   const values=Object.fromEntries(FIELDS.map(field=>[field,draft[field]]));
+   const values=namedDeviceSaveValues(draft);
    const saved=Id
     ?await request<{record:NamedDevice}>('/records/NamedDevice/'+encodeURIComponent(Id),{method:'PUT',body:JSON.stringify(values)})
     :await request<{record:NamedDevice}>('/records/NamedDevice',{method:'POST',body:JSON.stringify(values)});
@@ -114,7 +117,8 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
   try{await request('/records/NamedDevice/'+encodeURIComponent(device.Id),{method:'DELETE'});await reload();}
   catch(e){setError(message(e));}
  }
- const cloud=draft?.Connection==='Cloud API';
+ const terminal=!!draft&&isTerminalDeviceType(draft.DeviceType);
+ const cloud=!terminal&&draft?.Connection==='Cloud API';
  return <section className="setup-card md-named-devices" aria-label="Named Devices">
   <header className="md-named-devices-head">
    <div><h1>Named Devices</h1>
@@ -125,26 +129,33 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
   {status&&!error&&<p role="status" className="md-named-devices-status">{status}</p>}
   {draft&&<div className="md-named-devices-form" role="group" aria-label="Device details">
    <label>Name<input value={draft.Name} onChange={e=>edit({Name:e.target.value})} placeholder="Front till reader"/></label>
-   <label>Device type<select value={draft.DeviceType} onChange={e=>edit({DeviceType:e.target.value})}>{TYPES.map(item=><option key={item}>{item}</option>)}</select></label>
-   <label>Connection<select value={draft.Connection} onChange={e=>edit({Connection:e.target.value})}>{CONNECTIONS.map(item=><option key={item}>{item}</option>)}</select></label>
+   <label>Device type<select value={draft.DeviceType} onChange={e=>edit({DeviceType:e.target.value})}>{NAMED_DEVICE_TYPES.map(item=><option key={item}>{item}</option>)}</select></label>
+   {terminal?<>
+    <label>Code<input value={draft.Code} onChange={e=>edit({Code:e.target.value})} placeholder="TILL2"/></label>
+    <label>Store / Location<select value={draft.Location} onChange={e=>edit({Location:e.target.value})}>
+     <option value="">Choose…</option>
+     {draft.Location&&!locations.some(item=>item.Id===draft.Location)&&<option value={draft.Location}>Current location</option>}
+     {locations.map(item=><option key={item.Id} value={item.Id}>{item.Name}{item.Code?' ('+item.Code+')':''}</option>)}</select></label>
+    <p>Save, then set this device up once on the till itself (Which till is this?).</p>
+   </>:<label>Connection<select value={draft.Connection} onChange={e=>edit({Connection:e.target.value})}>{NAMED_DEVICE_CONNECTIONS.map(item=><option key={item}>{item}</option>)}</select></label>}
    {cloud&&<label>Connector<select value={draft.Connector} onChange={e=>edit({Connector:e.target.value})}>
     <option value="">Choose…</option>{connectors.map(item=><option key={item} value={item+'Connector'}>{item}</option>)}</select></label>}
-   {cloud?<label>Device / Reader ID<input value={draft.DeviceId} onChange={e=>edit({DeviceId:e.target.value})}/></label>
+   {terminal?null:cloud?<label>Device / Reader ID<input value={draft.DeviceId} onChange={e=>edit({DeviceId:e.target.value})}/></label>
     :draft.Connection==='Network'
      ?<label>CloudPRNT server URL (paste into the printer's CloudPRNT settings)
       <input readOnly value={draft.DeviceId?location.origin+'/api/cloudprnt/'+draft.DeviceId:''} placeholder="Press Create printer link"/></label>
      :<label>Address<input value={draft.Address} onChange={e=>edit({Address:e.target.value})} placeholder="Use Find device"/></label>}
-   {draft.Connection==='Serial'&&<label>Baud rate<select value={draft.BaudRate||'9600'} onChange={e=>edit({BaudRate:e.target.value})}>
+   {!terminal&&draft.Connection==='Serial'&&<label>Baud rate<select value={draft.BaudRate||'9600'} onChange={e=>edit({BaudRate:e.target.value})}>
     {SERIAL_BAUD_RATES.map(item=><option key={item}>{item}</option>)}</select></label>}
-   <label className="md-named-devices-check"><input type="checkbox" checked={draft.IsDefault} onChange={e=>edit({IsDefault:e.target.checked})}/>Default {draft.DeviceType.toLowerCase()}</label>
+   {!terminal&&<label className="md-named-devices-check"><input type="checkbox" checked={draft.IsDefault} onChange={e=>edit({IsDefault:e.target.checked})}/>Default {draft.DeviceType.toLowerCase()}</label>}
    <label className="md-named-devices-check"><input type="checkbox" checked={draft.Active} onChange={e=>edit({Active:e.target.checked})}/>Active</label>
    <div className="md-named-devices-actions">
-    {draft.Connection==='Network'&&<button type="button" className="btn" onClick={()=>{edit({DeviceId:newCloudPrntKey()});
+    {!terminal&&draft.Connection==='Network'&&<button type="button" className="btn" onClick={()=>{edit({DeviceId:newCloudPrntKey()});
      setStatus('Copy the URL into the printer (Star CloudPRNT, poll every 5 seconds), then Save.');}}>
      {draft.DeviceId?'New printer link':'Create printer link'}</button>}
-    {(cloud||browserSupports(draft.Connection))&&<button type="button" className="btn" disabled={busy} onClick={()=>void find()}>
+    {(!terminal&&(cloud||browserSupports(draft.Connection)))&&<button type="button" className="btn" disabled={busy} onClick={()=>void find()}>
      {cloud?(pairing?'Check pairing':'Find / pair'):'Find device'}</button>}
-    {['USB','Serial','Bluetooth'].includes(draft.Connection)&&draft.Address&&
+    {!terminal&&['USB','Serial','Bluetooth'].includes(draft.Connection)&&draft.Address&&
      <button type="button" className="btn" disabled={busy} onClick={()=>void test()}>Test print</button>}
     <button type="button" className="btn btn-brand" disabled={busy} onClick={()=>void save()}>Save</button>
     <button type="button" className="btn" onClick={()=>{setDraft(null);setPairing(null);}}>Cancel</button>
@@ -155,10 +166,10 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
    <tbody>{devices.length===0&&<tr><td colSpan={7}>No devices yet.</td></tr>}
     {devices.map(device=><tr key={device.Id}>
      <td>{device.Name}</td><td>{device.DeviceType}</td><td>{device.Connection}</td>
-     <td>{device.Connection==='Cloud API'?String(device.Connector??'').replace(/Connector$/,'')+' · '+(device.DeviceId??''):device.Connection==='Network'?'CloudPRNT':device.Address}</td>
+     <td>{isTerminalDeviceType(device.DeviceType)?(device.Code||''):device.Connection==='Cloud API'?String(device.Connector??'').replace(/Connector$/,'')+' · '+(device.DeviceId??''):device.Connection==='Network'?'CloudPRNT':device.Address}</td>
      <td>{device.IsDefault?'Yes':''}</td><td>{device.Active?'Yes':'No'}</td>
      <td className="md-named-devices-row-actions">{canManage&&<>
-      <button type="button" className="btn btn-small" onClick={()=>{setDraft({...blank,...device});setPairing(null);}}>Edit</button>
+      <button type="button" className="btn btn-small" onClick={()=>{setDraft({...blank,...device,Code:String(device.Code??''),Location:String(device.Location??'')});setPairing(null);}}>Edit</button>
       <button type="button" className="btn btn-small" onClick={()=>void remove(device)}>Remove</button></>}</td>
     </tr>)}</tbody>
   </table>

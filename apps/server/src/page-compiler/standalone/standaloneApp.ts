@@ -66,8 +66,7 @@ const labelOf=(page:StandalonePageInput['page']|undefined):string=>{
 const slugOf=(variant:string):string=>
  String(variant??'').toLowerCase().replace(/[^a-z0-9_-]+/g,'_')||'screen';
 /** The file a page keeps its folder under: its own API name, safe for a path. */
-export const standaloneFolderOf=(apiName:string):string=>apiName.replace(/[^A-Za-z0-9_-]+/g,'_');
-const folderOf=standaloneFolderOf;
+const folderOf=(apiName:string):string=>apiName.replace(/[^A-Za-z0-9_-]+/g,'_');
 
 /** The width bands, each with the layouts it prefers (the first the page has wins). */
 const BANDS:ReadonlyArray<{max:number;prefer:readonly string[]}>= [

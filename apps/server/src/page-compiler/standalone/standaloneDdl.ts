@@ -25,10 +25,6 @@ ALTER TABLE md_app_standalone ADD COLUMN IF NOT EXISTS server jsonb NOT NULL DEF
 -- The page files of a split build ({"chunk-<hash>.js": code}): app.js loads each page's file
 -- when it first shows. Builds made before the split have none.
 ALTER TABLE md_app_standalone ADD COLUMN IF NOT EXISTS chunks jsonb NOT NULL DEFAULT '{}';
--- The start build of an app that asks for its landing page first: {hash, js, css, html} with only
--- that page in it. The full build is named to a login only after it passed (landing-gate-service).
-ALTER TABLE md_app_standalone ADD COLUMN IF NOT EXISTS landing jsonb;
-CREATE INDEX IF NOT EXISTS md_app_standalone_landing ON md_app_standalone(app_api,(landing->>'hash')) WHERE landing IS NOT NULL;
 -- Each action request's id (made per tap), so a double tap runs once and the repeat gets the
 -- same answer. Kept 10 minutes; the key is the tenant AND the user, so two people never share
 -- one answer. Written outside the action's transaction.

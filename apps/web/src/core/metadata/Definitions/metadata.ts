@@ -8,6 +8,7 @@ import {
   Store,
   ShieldCheck,
   Workflow,
+  AppWindow,
   type LucideIcon
 } from 'lucide-react';
 export type WorkspaceId =
@@ -1216,7 +1217,7 @@ export const objectMetadata: ObjectMetadata[] = [
 export const setupShortcuts = [
   { title: 'Object Manager', description: 'Manage objects, fields, and relationships', workspace: 'object-manager' as const, icon: Database },
   { title: 'Page Builder', description: 'Create and edit app pages', workspace: 'page-builder' as const, icon: LayoutTemplate },
-  { title: 'Flows', description: 'Build automated business processes', workspace: 'flow-builder' as const, icon: Workflow },
+  { title: 'App Studio', description: 'Build and publish your apps', workspace: 'app-manager' as const, icon: AppWindow },
   { title: 'AppExchange', description: 'Discover and manage organization apps', workspace: 'app-exchange' as const, icon: Store },
   { title: 'Company Settings', description: 'Manage company settings, tax and currencies', workspace: 'company-settings' as const, icon: Building2 },
   { title: 'Permission Sets', description: 'Manage access to apps and data', workspace: 'rbac' as const, icon: ShieldCheck }

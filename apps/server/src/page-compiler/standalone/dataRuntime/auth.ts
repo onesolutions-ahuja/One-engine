@@ -50,7 +50,7 @@ async function appToken(): Promise<string | undefined> {
       const found = (await answer.json()) as { access_token?: unknown; continued?: unknown };
       if (typeof found.access_token !== 'string' || !found.access_token) continue;
       // This window's sign-in was ended (its till was opened on another device): start again.
-      if (hadToken && found.continued === false) startAgain(true);
+      if (hadToken && found.continued === false) startAgain();
       return found.access_token;
     } catch {
       // The next way of asking may still work.
@@ -64,50 +64,13 @@ function freshToken(): Promise<string | undefined> {
   }
   return refreshing;
 }
-/** Open the app again at its start page. */
+/** This window was signed out elsewhere: open the app again at its start page. */
 let leaving = false;
-function startAgain(signedOut: boolean): void {
+function startAgain(): void {
   if (leaving) return;
   leaving = true;
-  void openBuild(true).then(
-    (moved) => {
-      if (moved) return;
-      location.hash = '#/';
-      // The same build: a new sign-in draws it fresh; a refused step only goes to the start page.
-      if (signedOut) location.reload();
-      else leaving = false;
-    },
-    () => { leaving = false; },
-  );
-}
-/**
- * The build this login may have now: the start page alone, or the whole app once the server says
- * the start page is done. False when it is the one already open.
- */
-async function openBuild(home: boolean): Promise<boolean> {
-  const answer = (await request('/apps/' + encodeURIComponent(appName) + '/standalone')) as
-    { url?: unknown; hash?: unknown } | undefined;
-  const here = /\\/standalone\\/([^/]+)\\//.exec(location.pathname)?.[1] ?? '';
-  if (typeof answer?.url !== 'string' || !answer.url) return false;
-  if (answer.hash === here) return false;
-  location.replace(answer.url + location.search + (home ? '' : location.hash));
-  return true;
-}
-/** Opened by an old link to the whole app before the start page is done: to the start page. */
-async function checkStart(): Promise<void> {
-  if (!appName || !location.pathname.includes('/standalone/')) return;
-  const answer = (await request('/apps/' + encodeURIComponent(appName) + '/standalone')) as { landing?: unknown } | undefined;
-  if (answer?.landing === true) await openBuild(true);
-}
-/** A page that is not in the start build was opened: the whole app, if the server agrees. */
-export async function openFullApp(): Promise<void> {
-  try {
-    if (await openBuild(false)) return;
-    void showInfo('Finish the start page first');
-  } catch (failure) {
-    void showInfo(failure instanceof Error ? failure.message : 'The app could not open');
-  }
   location.hash = '#/';
+  location.reload();
 }
 
 /** A page asked for the session and there is none: the App shell shows the app's sign-in. */
@@ -218,12 +181,7 @@ export async function request(path: string, init?: RequestInit): Promise<unknown
     // The server answers {"error": "..."}: show its words, never the raw JSON.
     const body = await response.text();
     let message = body;
-    try {
-      const parsed = JSON.parse(body) as { error?: unknown; code?: unknown };
-      if (typeof parsed.error === 'string') message = parsed.error;
-      // The start page is open again (the drawer was closed, the till moved): back to it.
-      if (parsed.code === 'LANDING_REQUIRED') startAgain(false);
-    } catch { /* plain text */ }
+    try { const parsed = JSON.parse(body) as { error?: unknown }; if (typeof parsed.error === 'string') message = parsed.error; } catch { /* plain text */ }
     throw new Error(message || response.statusText);
   }
   return response.status === 204 ? undefined : response.json();
@@ -385,7 +343,6 @@ export const randomId = (): string =>
  * (/auth/me), the tenant's settings (/tenant/company-profile) and the Company record.
  */
 export async function loadSession(): Promise<void> {
-  void checkStart().catch(() => {});
   const me = (await request('/auth/me')) as { user?: Row } | undefined;
   const user = (me?.user ?? {}) as Row;
   const settings: Row = {};

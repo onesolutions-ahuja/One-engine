@@ -28,9 +28,9 @@ CREATE TABLE IF NOT EXISTS md_session_groups(
  tenant_id uuid NOT NULL REFERENCES md_tenants(id),
  family_id uuid NOT NULL,
  login_group uuid NOT NULL,
- pin_verified boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,family_id));
+ALTER TABLE md_session_groups DROP COLUMN IF EXISTS pin_verified;
 CREATE INDEX IF NOT EXISTS md_session_groups_group ON md_session_groups(tenant_id,login_group);
 -- The short-lived till limit is gone: whoever may create Named Devices adds as many tills as they want.
 DROP TABLE IF EXISTS md_tenant_till_limits;
@@ -45,11 +45,10 @@ export async function loginGroup(db:SqlExecutor,tenantId:string,family:string):P
  return rows[0]?.login_group??family;
 }
 /** A new session of the same browser (an app opened from the platform sign-in, a staff switch). */
-export async function joinLoginGroup(db:SqlExecutor,tenantId:string,family:string,from:string,pinVerified=false):Promise<void>{
- await db.query(`INSERT INTO md_session_groups(tenant_id,family_id,login_group,pin_verified) VALUES($1,$2,$3,$4)
-  ON CONFLICT(tenant_id,family_id) DO UPDATE SET login_group=EXCLUDED.login_group,
-   pin_verified=md_session_groups.pin_verified OR EXCLUDED.pin_verified`,
-  [tenantId,family,await loginGroup(db,tenantId,from),pinVerified]);
+export async function joinLoginGroup(db:SqlExecutor,tenantId:string,family:string,from:string):Promise<void>{
+ await db.query(`INSERT INTO md_session_groups(tenant_id,family_id,login_group) VALUES($1,$2,$3)
+  ON CONFLICT(tenant_id,family_id) DO UPDATE SET login_group=EXCLUDED.login_group`,
+  [tenantId,family,await loginGroup(db,tenantId,from)]);
 }
 const FAMILIES=`(SELECT $2::uuid AS family_id UNION SELECT family_id FROM md_session_groups WHERE tenant_id=$1 AND login_group=$2::uuid)`;
 async function groupIsLive(db:SqlExecutor,tenantId:string,group:string):Promise<boolean>{
@@ -78,13 +77,6 @@ async function hold(db:SqlExecutor,tenantId:string,tillId:string,group:string):P
  await db.query('DELETE FROM md_till_logins WHERE tenant_id=$1 AND login_group=$2 AND till_id<>$3',[tenantId,group,tillId]);
  await db.query(`INSERT INTO md_till_logins(tenant_id,till_id,login_group) VALUES($1,$2,$3)
   ON CONFLICT(tenant_id,till_id) DO UPDATE SET login_group=EXCLUDED.login_group,claimed_at=now()`,[tenantId,tillId,group]);
-}
-
-/** The till this login holds (its record Id), or null. */
-export async function heldTill(db:SqlExecutor,tenantId:string,family:string):Promise<string|null>{
- const {rows}=await db.query<{till_id:string}>('SELECT till_id FROM md_till_logins WHERE tenant_id=$1 AND login_group=$2',
-  [tenantId,await loginGroup(db,tenantId,family)]);
- return rows[0]?.till_id??null;
 }
 
 let store:SqlPersistence|null=null;

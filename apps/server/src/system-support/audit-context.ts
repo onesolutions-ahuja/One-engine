@@ -7,9 +7,7 @@ export type AuditContext={correlationId:string;actorTenant?:string;actorUser?:st
  rbacMemo?:Map<string,boolean>;
  /** The signed-in session family of this request; '' for a key with no sign-in (an access key),
   * undefined for server work (jobs, webhooks). */
- sessionFamily?:string;
- /** Apps whose landing page this request has already passed. */
- landingPassed?:Set<string>};
+ sessionFamily?:string};
 /** Forget this request's remembered permission decisions (after a write). */
 export function clearRequestRbacMemo(){storage.getStore()?.rbacMemo?.clear();}
 /** Count one SQL round trip and its time against the current request. */

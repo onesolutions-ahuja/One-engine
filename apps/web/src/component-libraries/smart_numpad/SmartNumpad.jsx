@@ -9,6 +9,8 @@ const size=(value,defaultValue,min=0,max=2000)=>{
 };
 const shadow=value=>value==="large"?"0 8px 20px #0003":value==="medium"?"0 3px 9px #0003":"none";
 const labels=["7","8","9","4","5","6","1","2","3","C","0","backspace"];
+// PIN mode: phone / card machine order (1-2-3 on top).
+const pinLabels=["1","2","3","4","5","6","7","8","9","C","0","backspace"];
 // Decimal mode (money, weights): "." takes the place of C; hold ⌫ to clear.
 const decimalLabels=["7","8","9","4","5","6","1","2","3",".","0","backspace"];
 export default function SmartNumpad({p,fire,sourceValue,buttonLabels,given}){
@@ -180,7 +182,7 @@ export default function SmartNumpad({p,fire,sourceValue,buttonLabels,given}){
    {p.numpadSuffix&&!isPin&&<span className="smart-numpad-suffix" aria-hidden="true">{p.numpadSuffix}</span>}
   </div>
   <div className="smart-numpad-grid" style={{gap:gap}}>
-   {(settings.mode==="decimal"?decimalLabels:labels).map(key=>sharedButton(key,key==="backspace"?(round?<BackspaceIcon/>:"⌫"):key,
+   {(settings.mode==="decimal"?decimalLabels:settings.mode==="pin"?pinLabels:labels).map(key=>sharedButton(key,key==="backspace"?(round?<BackspaceIcon/>:"⌫"):key,
     /^[0-9]$/.test(key)?baseKey:textKey,()=>{
     if(heldClear.current){heldClear.current=false;return;}
     press(key);

@@ -1,5 +1,5 @@
 import {StaffPinService} from '../system-support/till-pin-service.js';
-import {recordWriteListeners,recordWriteGuards,recordSavedHooks} from '../system-support/record-write-listeners.js';
+import {recordWriteListeners,recordSavedHooks} from '../system-support/record-write-listeners.js';
 import {setupObject,setupRecords,changeSetupRecord,editableSetupObject,updateSetupAccess} from '../system-support/setup-records.js';
 import {randomUUID} from 'node:crypto';
 import {auditContext} from '../system-support/audit-context.js';
@@ -127,7 +127,6 @@ export class RecordEngine {
   private async lockObjectForWrite(client:PoolClient,tenantId:string,objectApi:string) {
     // Every record write passes here: caches of that Object's records hear of it.
     for(const listener of recordWriteListeners)listener(tenantId,objectApi);
-    for(const guard of recordWriteGuards)await guard(client,tenantId,objectApi);
     // In one page action (one transaction) the Object lock taken first is held to the end.
     const scope=recordReadScope(),lockKey=tenantId+':'+objectApi;
     if(scope?.locked.has(lockKey)&&this.db.inTransaction())return;

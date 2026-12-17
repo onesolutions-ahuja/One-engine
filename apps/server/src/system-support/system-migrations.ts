@@ -19,7 +19,6 @@ import {LIVE_CHANGES_DDL} from './live-changes.js';
 import {PAGE_CODE_VERSION_DDL} from '../page-compiler/source/pageCodeVersionDdl.js';
 import {APP_CODE_MODULE_DDL} from './app-code-modules.js';
 import {TILL_LOGIN_DDL} from './till-login-service.js';
-import {LANDING_GATE_DDL} from './landing-gate-service.js';
 import {APP_SIGN_IN_DDL} from './app-sign-in-service.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {STANDALONE_DDL} from '../page-compiler/standalone/standaloneDdl.js';
@@ -175,13 +174,15 @@ export async function applySystemMigrations(db:SqlPersistence) {
   await client.query(APP_CODE_MODULE_DDL);
   // App sign-in: sessions tagged with their app, and each app's "Sign-in expires after" (idempotent).
   await client.query(APP_SIGN_IN_DDL);
-  // One live login per till, and "pass the landing page first" (idempotent).
+  // One live login per till (idempotent).
   await client.query(TILL_LOGIN_DDL);
-  await client.query(LANDING_GATE_DDL);
+  // The landing page switch is gone.
+  await client.query('DROP TABLE IF EXISTS md_app_landing_gates');
   // Run app from published code: per-tenant switch + the one-file app package (idempotent).
   await client.query(APP_PACKAGE_DDL);
   // The app's own standalone build, per tenant (see standaloneStore.ts).
   await client.query(STANDALONE_DDL);
+  await client.query('ALTER TABLE md_app_standalone DROP COLUMN IF EXISTS landing');
   // App versions: the last 10 saves of each app and which one is published (idempotent).
   await client.query(APP_VERSION_DDL);
   // Standard Object flag and the trigger that keeps System Objects from ever being deleted.

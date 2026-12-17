@@ -89,11 +89,9 @@ import {registerDeclarativeRuleRoutes} from './declarative-rule-routes.js';
 import {DeclarativeRuleError} from '../system-files/declarative-rules.js';
 import {registerVersionedApiRoutes} from './versioned-api-routes.js';
 import {registerPlatformEventStreamRoutes} from './platform-event-stream-routes.js';
-import {LandingGateService,LandingRequiredError,registerLandingGateRoutes} from './landing-gate-service.js';
 import {installTillLogins,joinLoginGroup} from './till-login-service.js';
 import {LiveChangeHub,recordRowReader,registerLiveChangeRoutes} from './live-changes.js';
 import {registerBusinessContextRoutes} from './business-context-routes.js';
-import {registerStoreStockRoutes} from './store-stock-routes.js';
 import {registerOutboundWebhookRoutes} from './outbound-webhook-service.js';
 import {registerDockerMailAdminRoutes} from './docker-mail-admin-routes.js';
 import {registerDockerMailWebRoutes} from './docker-mail-web-routes.js';
@@ -109,7 +107,6 @@ import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScrip
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
 import {AppSignInService} from './app-sign-in-service.js';
 import {registerAppSignInPublicRoutes,registerAppSignInSignedInRoutes,type AppSignInRouteDeps} from './app-sign-in-routes.js';
-import {registerStaffPinResetRoutes} from './staff-pin-reset.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 import {latestStandalone,madeByThisConverter,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey,standaloneChunk} from '../page-compiler/standalone/standaloneStore.js';
 import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
@@ -396,8 +393,6 @@ export function createSystemServer(db:SqlPersistence) {
     flowRecordTriggers.mayRun(client,tenantId,objectApi,operation,phase));
   const apps=new AppRuntime(db);
   installTillLogins(db);
-  const landingGates=new LandingGateService(db,rbac,records);
-  landingGates.install();
   const appPublishing=new AppPublishingService(db,rbac,apps,metadataPackages,definitions,pages,library,flows);
   const platformTenants=new PlatformTenantService(db,rbac);
   const platformTenantUsers=new PlatformTenantUserService(db,rbac);
@@ -775,7 +770,7 @@ export function createSystemServer(db:SqlPersistence) {
   // Star CloudPRNT network printers poll here for receipts queued by DEVICE(...).
   registerCloudPrntPublicRoutes(app,db);
   // Compiled page scripts: the script fetch carries a one-time ticket instead of a bearer token.
-  const pageScriptDeps={landingGates,db,rbac,records,pages,definitions,namedCredentials,scripts:new PageScriptService(),screens,guests,
+  const pageScriptDeps={db,rbac,records,pages,definitions,namedCredentials,scripts:new PageScriptService(),screens,guests,
     verifyPin:async(actor:{tenant_id:string;user_id:string},pin:unknown,userId?:unknown)=>{
       const id=typeof userId==='string'&&/^[0-9a-f-]{36}$/i.test(userId)?userId:actor.user_id;
       // VERIFYPIN(StaffMemberId, PIN): a Staff Member of this email user (e.g. clock in / out).
@@ -818,9 +813,6 @@ export function createSystemServer(db:SqlPersistence) {
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
   registerAppSignInSignedInRoutes(app,appSignInDeps);
-  registerLandingGateRoutes(app,{gates:landingGates,rbac,rebuild:(tenantId,appApi)=>pages.rebuildStandalone(tenantId,appApi)});
-  // OneTill Forgot PIN: a code to the staff member's parent user, sent through a Named Credential.
-  registerStaffPinResetRoutes(app,{db,rbac,records,namedCredentials});
   registerRevolutCheckoutRoutes(app,db,records,namedCredentials,rbac,integrationActivityWriter);
   registerGovernanceRoutes(app,db,rbac,auth,connected,securityMonitor);
   registerIdentityAdminRoutes(app,{sessions:sessionPolicies,federation,passkeys,backups});
@@ -1727,12 +1719,6 @@ export function createSystemServer(db:SqlPersistence) {
   };
   type PageQuery=Request['query'];
   type PageActor={tenant_id:string;user_id:string};
-  /** A gated app's page design: after the landing page is passed, or for a person who builds pages. */
-  const requireGatedPage=async(actor:PageActor,appId:string,page:string)=>{
-    const gate=await landingGates.state(actor.tenant_id,appId);
-    if(!gate||gate.passed||gate.openPages.includes(page))return;
-    if(!await rbac.allowed(actor.tenant_id,actor.user_id,'PageDefinition','manage'))throw new LandingRequiredError();
-  };
   const homePageAnswer=async(actor:PageActor,appId:string,query:PageQuery):Promise<{page:unknown;script?:unknown}>=>{
     const req={params:{appId},query,actor};
     const viewportWidth=Number(req.query.viewportWidth??0);
@@ -1786,7 +1772,6 @@ export function createSystemServer(db:SqlPersistence) {
   };
   const appPageAnswer=async(actor:PageActor,appId:string,pageApiName:string,query:PageQuery)=>{
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+appId,'read');
-    await requireGatedPage(actor,appId,pageApiName);
     const factor=String(query.formFactor??'Desktop');
     const viewportWidth=Number(query.viewportWidth??0);
     let page=await pages.resolveAppPage(actor.tenant_id,appId,pageApiName,factor,viewportWidth);
@@ -1828,7 +1813,6 @@ export function createSystemServer(db:SqlPersistence) {
   app.get(['/api/apps/:appId/in-screen-pages/:pageApiName','/api/apps/:appId/print-templates/:pageApiName'],route(async(req,res)=>{
     const actor=req.actor!;
     await rbac.require(actor.tenant_id,actor.user_id,'App:'+req.params.appId,'read');
-    await requireGatedPage(actor,req.params.appId,req.params.pageApiName);
     const page=await pages.resolveInScreenPage(actor.tenant_id,req.params.appId,
       req.params.pageApiName,String(req.query.formFactor??'Desktop'),
       req.path.split('/').at(-2)==='print-templates'?'Print Template':'In-Screen Page');
@@ -1868,21 +1852,15 @@ export function createSystemServer(db:SqlPersistence) {
       buildError=outcome.error;
       found=await latestStandalone(db,actor.tenant_id,appApi)??found;
     }
-    // A gated app: only its start build (the landing page alone) until this login has passed it.
-    const gate=await landingGates.state(actor.tenant_id,appApi);
-    if(found&&gate&&!gate.passed){
-      if(!found.landing)throw new Error('The start page of this app has no build yet: publish the app');
-      found={...found,...found.landing};
-    }
-    return {appApi,found,buildError,gated:Boolean(gate&&!gate.passed)};
+    return {appApi,found,buildError};
   };
   app.get('/api/apps/:appId/standalone',route(async(req,res)=>{
-    const {appApi,found,buildError,gated}=await standaloneOf(req);
+    const {appApi,found,buildError}=await standaloneOf(req);
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
     if(!found){res.json({appApi,version:0,url:'',
      issues:[buildError?'Build failed: '+buildError:'This app has no standalone build yet: publish it.']});return;}
-    res.json({appApi,version:found.version,hash:found.hash,issues:found.issues,...(gated?{landing:true}:{}),
+    res.json({appApi,version:found.version,hash:found.hash,issues:found.issues,
      url:standaloneAssetPath(appApi,found.hash,'index.html')});
   }));
   app.get('/api/apps/:appId/standalone/:file',route(async(req,res)=>{
@@ -1930,8 +1908,6 @@ export function createSystemServer(db:SqlPersistence) {
     await refreshStandaloneFromFolder(db,{tenantId:actor.tenant_id,appApi}).catch(()=>false);
     const found=await latestStandalone(db,actor.tenant_id,appApi);
     if(!found)throw new Error('This app has no standalone build yet: publish it');
-    const gate=await landingGates.state(actor.tenant_id,appApi);
-    if(gate&&!gate.passed)throw new LandingRequiredError();
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Vary','Authorization, Cookie');
     res.setHeader('Content-Type','text/html; charset=utf-8');
@@ -1953,7 +1929,6 @@ export function createSystemServer(db:SqlPersistence) {
     const origin=/^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(sent)?sent
       :host&&/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(host)?(req.secure?'https://':'http://')+host:'';
     const request=parseServerActionRequest(req.body,{origin});
-    await landingGates.requirePage(actor.tenant_id,appApi,request.page);
     const build=await latestStandalone(db,actor.tenant_id,appApi);
     if(!build)throw new Error('This app has no standalone build yet: publish it');
     // A message and a Flow run here, after the transaction committed; a PDF and a guest link run
@@ -2751,9 +2726,9 @@ export function createSystemServer(db:SqlPersistence) {
       if(message==='Invalid credentials'){res.status(401).json({error:'Wrong PIN or password'});return;}
       throw error;
     }
-    // The same device goes on as this person: its till stays, and the PIN counts as their sign-in.
+    // The same device goes on as this person: its till stays.
     const before=await auth.sessionFamily(actor.tenant_id,actor.user_id,(req.get('authorization')??'').slice(7));
-    if(before)await joinLoginGroup(db,actor.tenant_id,session.familyId,before,true);
+    if(before)await joinLoginGroup(db,actor.tenant_id,session.familyId,before);
     res.setHeader('Set-Cookie',`${tokenCookie}=${session.refreshToken}; ${cookieOptions(req)}`);
     res.json({access_token:session.accessToken,expires_in:session.expiresIn});
   }));
@@ -3668,16 +3643,13 @@ export function createSystemServer(db:SqlPersistence) {
     return rows[0]?.name??'';
   },(tenantId,family)=>auth.familyIsLive(tenantId,family));
   registerBusinessContextRoutes(app,db,rbac,records);
-  // OneTill stock per store: read-only figures for one Location.
-  registerStoreStockRoutes(app,db,rbac);
   registerOutboundWebhookRoutes(app,db,rbac);
   registerDockerMailAdminRoutes(app,db,rbac,adminMailAccess,platformTenants);
   app.use('/api',(_req,res)=>{res.status(404).json({error:'API endpoint not implemented in SQL runtime'});});
   registerSecurityWebHost(app,db,process.env.METADRIVE_WEB_DIST);
   app.use((err:Error,errorReq:Request,res:Response,_next:NextFunction)=>{
     // A message for the person (wrong pairing code, device not set up...): never an outage.
-    if(err instanceof LandingRequiredError)res.status(err.status).json({error:err.message,code:err.code});
-    else if(err instanceof UserActionError)res.status(err.status).json({error:err.message});
+    if(err instanceof UserActionError)res.status(err.status).json({error:err.message});
     else if(err instanceof DuplicateMatchError)res.status(409).json({error:err.message,ruleApi:err.ruleApi,code:'DUPLICATE_RULE_BLOCKED'});
     else if(err instanceof DeclarativeRuleError)res.status(400).json({
       error:err.message,ruleApi:err.ruleApi,

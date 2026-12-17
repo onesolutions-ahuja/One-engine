@@ -1,6 +1,6 @@
 import type { GoComponent, GoIssue, GoPage } from '../types.js';
 import { issue } from '../types.js';
-import { effectiveProperties, isLiteral, lookFor, varName } from '../properties.js';
+import { effectiveProperties, fillGradientCss, isLiteral, lookFor, varName } from '../properties.js';
 
 /** Step 5's result: the class name every component gets, and the page's stylesheet. */
 export type GoCss = { classes: Map<string, string>; css: string };
@@ -67,7 +67,7 @@ export function lookValue(style: string, raw: unknown): string {
     case 'cellFill':
     case 'cellInk':
     case 'headFill':
-      return colour(raw);
+      return fillGradientCss(raw) ?? colour(raw);
     case 'radius':
     case 'size':
     case 'height':
@@ -127,7 +127,10 @@ function declarations(component: GoComponent): string[] {
   if (p.layoutContainer === true) out.push('--go-container:1');
 
   const vars = new Map<string, string>();
-  for (const [key, raw] of Object.entries(p)) {
+  // Gradients are written after their flat fill, so the later background wins.
+  const entries = Object.entries(p).sort(([a], [b]) =>
+    Number(a.endsWith('Gradient')) - Number(b.endsWith('Gradient')));
+  for (const [key, raw] of entries) {
     if (!isLiteral(raw) || key === 'borderWidth') continue;
     const target = lookFor(component.library, key);
     if (!target) continue;

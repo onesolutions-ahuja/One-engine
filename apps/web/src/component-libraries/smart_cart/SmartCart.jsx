@@ -1,3 +1,4 @@
+import {fillStyle} from "../smart/shared/fillGradient.mjs";
 
 /** Cart is presentation-only; expressions and actions use the existing shared runtimes. */
 import {groupCartRows} from './cartGrouping.js';
@@ -217,7 +218,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
   const prefix='cartColumn'+(index+1)+(header?'Header':'Cell');
   const bold=p['cartColumn'+(index+1)+'Bold'];
   const alignment=p['cartColumn'+(index+1)+'Alignment'];
-  return {backgroundColor:p[prefix+'Fill']||undefined,color:p[prefix+'TextColor']||undefined,
+  return {...fillStyle(p[prefix+'Fill']||undefined),color:p[prefix+'TextColor']||undefined,
    fontSize:n(p['cartColumn'+(index+1)+'TextSize'],header?11:n(p.rowTextSize,13,8,96),8,96),
    fontWeight:bold===true?700:bold===false?400:header?undefined:p.rowBold===true?700:undefined,
    textAlign:alignment?align(alignment):undefined,
@@ -268,11 +269,11 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
  };
 
  return <section className="smart-cart-root" aria-label="Smart Cart" style={{
-  backgroundColor:p.backgroundColor||"#fff",border:border(p.borderColor),
+  ...fillStyle(p.backgroundColor||"#fff"),border:border(p.borderColor),
   borderRadius:n(p.radius,12),boxShadow:shadow(p.shadow)}}>
   <header data-design-area={p.builderPreview?"Header":undefined} className="smart-cart-header" style={{
    ...smartPartOffsetStyle(p,"header"),
-   backgroundColor:p.headerBodyColor??"#255d9d",
+   ...fillStyle(p.headerBodyColor??"#255d9d"),
    borderRadius:n(p.headerRadius,12,0,600),
    height:n(p.headerBoxHeight,52,24),minHeight:n(p.headerBoxHeight,52,24),
    width:p.headerBoxWidth!==undefined&&p.headerBoxWidth!==null&&p.headerBoxWidth!==''
@@ -287,14 +288,14 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
     ?Math.min(10000,Math.max(0,Number(p.supportingBoxWidth)))+'px':undefined,maxWidth:'100%',
    borderRadius:n(p.supportingRadius,0,0,600),boxShadow:shadow(p.supportingShadow),
    whiteSpace:p.supportingWrapText===false?'nowrap':p.supportingWrapText===true?'pre-line':undefined,
-   backgroundColor:p.supportingBackgroundColor??undefined,
+   ...fillStyle(p.supportingBackgroundColor??undefined),
    fontSize:n(p.supportingTextSize,13,8,96),
    border:border(p.supportingBorderColor),textAlign:align(p.supportingAlignment),
    fontWeight:p.supportingBold===true?700:400,color:p.supportingTextColor||"#586a81"}}>
    {supportingText}
   </div>
   <div data-design-area={p.builderPreview?"Table":undefined} className={"smart-cart-table"+(sidePaddingSet?" has-side-padding":"")} style={{
-   backgroundColor:p.tableBackgroundColor||"#fff",border:border(p.tableBorderColor),
+   ...fillStyle(p.tableBackgroundColor||"#fff"),border:border(p.tableBorderColor),
    borderRadius:n(p.tableRadius,8),boxShadow:shadow(p.tableShadow),'--smart-cart-columns':columns,
    ...(sidePaddingSet?{'--smart-cart-side-padding':n(p.tableSidePadding,6,0,80)+'px'}:{}),
    ...(p.tableWidth!==undefined&&p.tableWidth!==null&&p.tableWidth!==""
@@ -345,8 +346,8 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
         ...(p.rowWidth!==undefined&&p.rowWidth!==null&&p.rowWidth!==""
          ?{width:n(p.rowWidth,0,0,10000)+"px",maxWidth:"100%"}:{}),
         // Selected Row Border is retired: a selected row keeps its normal border.
-        ...(selected?{backgroundColor:p.selectedRowColor??"#f2f7ff"}
-          :p.rowBackgroundColor?{backgroundColor:p.rowBackgroundColor}:{})
+        ...(selected?fillStyle(p.selectedRowColor??"#f2f7ff")
+          :p.rowBackgroundColor?fillStyle(p.rowBackgroundColor):{})
        }} data-design-area={p.builderPreview?"Row":undefined}>
        <div className="smart-cart-row" role="button" tabIndex={0}
         aria-selected={selected} aria-expanded={selected}
@@ -369,7 +370,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
            ?n(p.imageWidth,44,0,1200):n(p.imageHeight,44,16),height:n(p.imageHeight,44,16),
            border:border(p.imageBorderColor),borderRadius:n(p.imageRadius,4,0,600),
            boxShadow:shadow(p.imageShadow),
-           backgroundColor:p.imageBackgroundColor||undefined,
+           ...fillStyle(p.imageBackgroundColor||undefined),
            objectFit:p.imageFill==="fit"?"contain":p.imageFill==="stretch"?"fill":"cover",
            flex:"0 0 auto",overflow:"hidden"}}/></span>
          <div className="smart-cart-product-text">
@@ -379,7 +380,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
            <span data-md-bind={p.builderPreview?"textSource":undefined} data-md-bind-titles={p.builderPreview?"Product name":undefined} className="smart-cart-product-name">{name||"Product"}</span>}
           {rowSupporting!==null&&rowSupporting!==undefined&&rowSupporting!==""&&
            <span data-md-bind={p.builderPreview?"rowSupportingSource":undefined} data-md-bind-titles={p.builderPreview?"Product supporting text":undefined} className="smart-cart-row-supporting" style={{
-            backgroundColor:p.rowSupportingBackgroundColor??undefined,
+            ...fillStyle(p.rowSupportingBackgroundColor??undefined),
             border:p.rowSupportingBorderColor?"1px solid "+p.rowSupportingBorderColor:undefined,
             borderRadius:n(p.rowSupportingRadius,0,0,128),
             minHeight:p.rowSupportingHeight===undefined?undefined:n(p.rowSupportingHeight,0,0,600),
@@ -432,7 +433,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
   </div>
   {/* A cart used as a list (sales, purchase history, held sales) hides its totals. */}
   {p.summaryVisible!==false&&<section data-design-area={p.builderPreview?"Summary":undefined} className="smart-cart-summary" aria-label="Cart summary" style={{...smartPartOffsetStyle(p,"summary"),
-   backgroundColor:p.summaryBackgroundColor||"#f7f9fc",
+   ...fillStyle(p.summaryBackgroundColor||"#f7f9fc"),
    border:border(p.summaryBorderColor),borderRadius:n(p.summaryRadius,8),
    boxShadow:shadow(p.summaryShadow),minHeight:n(p.summaryHeight,148,40),
    width:p.summaryWidth?n(p.summaryWidth,600,1,10000):"100%",maxWidth:"100%",
@@ -454,7 +455,7 @@ export default function SmartCart({p,records,Picture,expression,resolveImage,fie
       p.summary2Alignment?align(p.summary2Alignment):undefined,
     justifyContent:summaryJustify(p.footerAlignment||p.summary2Alignment),
     color:p.footerTextColor||p.summary2TextColor||"#1c3558",
-    backgroundColor:p.footerBackgroundColor||undefined,
+    ...fillStyle(p.footerBackgroundColor||undefined),
     borderTopColor:p.footerBorderColor||undefined,
     whiteSpace:p.footerWrapText===false?"nowrap":undefined,
     borderRadius:p.footerRadius!==undefined?n(p.footerRadius,0,0,600):undefined,

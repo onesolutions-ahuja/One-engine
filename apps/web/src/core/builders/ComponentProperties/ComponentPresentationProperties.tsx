@@ -3,6 +3,7 @@ import RibbonFieldExpressionInput from '../PageBuilder/RibbonFieldExpressionInpu
 import type {LibraryComponentMetadata} from '../../metadata/Definitions/metadata';
 import TenantMediaPicker from './TenantMediaPicker';
 import RibbonColorPalette from '../PageBuilder/RibbonColorPalette';
+import {gradientKeyOf,isFillPropertyKey} from '../../../component-libraries/smart/shared/fillGradient.mjs';
 import {groupedPresentationProperties, presentationValue} from './presentationPropertyModel.mjs';
 
 type Properties = Record<string, unknown>;
@@ -65,7 +66,9 @@ export default function ComponentPresentationProperties({
         if (definition.kind === 'COLOR') return <div key={key} className="form-label office-ribbon-metadata-color">
           <span>{label}</span>
           <RibbonColorPalette kind={/border/i.test(key)?'border':/background|fill|accent/i.test(key)?'fill':'text'}
-            label={label} value={String(value??'')} onChange={next=>update(key,next)}/>
+            label={label} value={String(value??'')} onChange={next=>update(key,next)}
+            gradient={isFillPropertyKey(key)?(typeof properties[gradientKeyOf(key)]==='string'?properties[gradientKeyOf(key)] as string:null):undefined}
+            onGradientChange={isFillPropertyKey(key)?(colour,gradient)=>onChange({...properties,[key]:colour,[gradientKeyOf(key)]:gradient??undefined}):undefined}/>
         </div>;
         if (definition.kind === 'NUMBER' && /(?:heading|description|badge|value)FontSize$/i.test(key))
           return <label key={key} className="form-label office-ribbon-metadata-size">{label}

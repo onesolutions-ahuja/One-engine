@@ -346,8 +346,21 @@ export function lookOf(key: string, control?: CatalogControl): LookTarget | null
   return null;
 }
 
+/** A saved gradient companion ('180:#2b3d55:#101a28', see fillGradient.mjs in the
+ * web component libraries) as CSS, or null. It sits beside the flat fill key and wins. */
+export function fillGradientCss(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const match = /^(180|135|90|45):(#[0-9a-f]{6}):(#[0-9a-f]{6})$/i.exec(raw.trim());
+  return match ? 'linear-gradient(' + match[1] + 'deg,' + match[2]!.toLowerCase() + ',' + match[3]!.toLowerCase() + ')' : null;
+}
+
 /** The look of one key of one component type, found from the name and from the builder's catalog. */
 export const lookFor = (library: string, key: string): LookTarget | null => {
+  // A gradient companion paints the same part as its flat fill key.
+  if (key.endsWith('Gradient')) {
+    const flat = lookFor(library, key.slice(0, -'Gradient'.length));
+    return flat && ['fill', 'cellFill', 'headFill'].includes(flat.style) ? flat : null;
+  }
   // The value colour is the text colour of a card's title; on a text it is an input's colour and on a
   // selector the colour of its focus ring, which the plain components do not draw.
   if (key === 'defaultValueColor' && !CARD_KINDS.has(library)) return null;

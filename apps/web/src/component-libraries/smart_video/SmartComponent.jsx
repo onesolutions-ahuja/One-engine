@@ -1,3 +1,4 @@
+import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {runComponentFormula} from "../shared/formulaCodeLookup.js";
 import {hiddenByShowWhen} from "../shared/showWhen.js";
 import {videoList} from "./videoList.mjs";
@@ -9,7 +10,7 @@ import {videoList} from "./videoList.mjs";
 const fitFor=fill=>fill==="fit"?"contain":fill==="stretch"?"fill":"cover";
 const off=value=>value===false||value==="false"||value===0||value==="0";
 
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  const [index,setIndex]=React.useState(0);
  const records=Array.isArray(p.records)?p.records:Array.isArray(p.items)?p.items:[];
  const row=records[0]||p.record||{};

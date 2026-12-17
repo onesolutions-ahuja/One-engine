@@ -1,3 +1,4 @@
+import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {runComponentFormula} from "../shared/formulaCodeLookup.js";
 import {disabledWhen,hiddenByShowWhen} from "../shared/showWhen.js";
 import {smartCustomButtonAppearance} from "../smart/shared/SmartCustomButtonAppearance.js";
@@ -38,7 +39,7 @@ const shadowOf=value=>value==="large"?"0 8px 20px #0003":value==="medium"?"0 3px
  value==="none"?"none":undefined;
 const textOf=value=>value==null?"":String(value);
 
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  const rows=Array.isArray(p.records)?p.records:Array.isArray(p.items)?p.items:[];
  const builder=p.builderPreview===true;
  const live=!builder&&!p.previewOnly;

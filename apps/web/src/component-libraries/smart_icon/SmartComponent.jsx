@@ -1,9 +1,10 @@
+import {applyFillGradients,fillStyle} from "../smart/shared/fillGradient.mjs";
 import icons from "./iconCatalog.json";
 import {SmartShapeGlyph,smartShapes} from "./SmartShapes";
 import {hiddenByShowWhen} from "../shared/showWhen.js";
 import {smartIconPaint} from "./iconPaint.js";
 const fallbackIcon=icons.find(icon=>icon.id==="house");
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  if(hiddenByShowWhen(p))return <span data-smart-hidden="true" hidden/>;
  const selected=icons.find(icon=>icon.id===p.iconId)??smartShapes.find(shape=>shape.id===p.iconId)??fallbackIcon;
  // Style = iOS (new inserts): soft blue glyph and press effect. Older icons stay Classic.
@@ -13,7 +14,7 @@ export default function SmartComponent(p){
  const shadow=p.shadow==="large"?"0 8px 20px #0003":p.shadow==="medium"?"0 3px 9px #0003":"none";
  const style={width:"100%",height:"100%",display:"flex",alignItems:"center",justifyContent:"center",
   boxSizing:"border-box",minWidth:0,minHeight:0,
-  backgroundColor:typeof p.backgroundColor==="string"&&p.backgroundColor?p.backgroundColor:"transparent",
+  ...fillStyle(typeof p.backgroundColor==="string"&&p.backgroundColor?p.backgroundColor:"transparent"),
   border:p.borderColor?"1px solid "+p.borderColor:"1px solid transparent",
   borderRadius:radius,boxShadow:shadow,overflow:"hidden"};
  const glyphStyle={display:"block",width:"70%",height:"70%",minWidth:0,minHeight:0,

@@ -13,6 +13,7 @@ import {smartIconPaint} from "../../smart_icon/iconPaint.js";
 import {smartShapeAppearance} from "./SmartShapeAppearance.js";
 import {gridCardHeight,gridCardWidth,smartRenderProperties,readableText,selectedTabText} from "./SmartResolvedProperties.mjs";
 import {smartCustomButtonAppearance} from "./SmartCustomButtonAppearance.js";
+import {applyFillGradients,fillStyle,parseFillGradient} from "./fillGradient.mjs";
 import {smartPartOffsetStyle,smartPartOrderStyle} from "./SmartPartPlacement.js";
 import {smartOverlayBoxStyle,smartDetailsHidden} from "./SmartCardOverlay.js";
 import {isSelectedSqlFormula} from "../../shared/formulaKinds.js";
@@ -293,7 +294,7 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
      border:p.headerBorderColor?"1px solid "+p.headerBorderColor:undefined,
      borderRadius:p.headerRadius!==undefined?number(p.headerRadius,0,0,600):undefined,
      boxShadow:p.headerShadow==="large"?"0 8px 20px #0003":p.headerShadow==="medium"?"0 3px 9px #0003":p.headerShadow==="small"?"0 1px 4px #0002":undefined,
-     backgroundColor:p.headerBodyColor||undefined,
+     ...fillStyle(p.headerBodyColor||undefined),
      color:headerResult.error?formulaDisplayErrorColor:
       focusedText||p.headerTextColor||(single?p.labelColor||p.defaultValueColor||undefined:p.defaultValueColor||p.labelColor||undefined),
      // pre-line: wraps like normal, and a CHAR(10) in a formula starts a new line.
@@ -330,7 +331,7 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
    {part!=="value"&&description&&<span data-md-bind={p.builderPreview?"cardDescription":undefined} data-md-bind-titles={p.builderPreview?"Card description":undefined} className="smart-card-description" data-design-area={p.builderPreview?"Header Supporting":undefined} 
      style={{...smartPartOffsetStyle(p,"supporting"),color:description==='FORMULAERROR'?formulaDisplayErrorColor:
       focusedText||p.supportingTextColor||undefined,
-      backgroundColor:p.supportingBackgroundColor||undefined,
+      ...fillStyle(p.supportingBackgroundColor||undefined),
       border:p.supportingBorderColor?"1px solid "+p.supportingBorderColor:undefined,
       fontWeight:focusedWeight??(typeof p.supportingBold==="boolean"?(p.supportingBold?700:400):undefined),
       fontSize:p.supportingTextSize!==undefined&&p.supportingTextSize!==null&&p.supportingTextSize!==""
@@ -342,7 +343,7 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
       whiteSpace:p.supportingWrapText===false?"nowrap":p.supportingWrapText===true?"pre-line":undefined,
       textAlign:["left","center","right"].includes(p.supportingAlignment)?p.supportingAlignment:undefined}}>{description}</span>}
    {(part==="value"?value:part==="rest"?(buttonText||customButtons.length>0):(value||buttonText||customButtons.length>0))&&<div data-design-area={p.builderPreview?"Footer":undefined} className="smart-card-footer"
-    style={{...smartPartOffsetStyle(p,"footer"),backgroundColor:p.footerBackgroundColor||undefined,
+    style={{...smartPartOffsetStyle(p,"footer"),...fillStyle(p.footerBackgroundColor||undefined),
      border:p.footerBorderColor?"1px solid "+p.footerBorderColor:undefined,
      borderRadius:p.footerRadius!==undefined?number(p.footerRadius,0,0,600):undefined,
      boxShadow:p.footerShadow==="large"?"0 8px 20px #0003":p.footerShadow==="medium"?"0 3px 9px #0003":p.footerShadow==="small"?"0 1px 4px #0002":undefined,
@@ -368,8 +369,8 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
       style={{
        ...smartPartOrderStyle(p.cardButtonPlacement,"right"),
        ...smartPartOffsetStyle(p,"cardButton"),
-       backgroundColor:p.cardButtonFill||p.accentColor||SMART_BLUE,
-       borderColor:p.cardButtonBorderColor||p.cardButtonFill||p.accentColor||SMART_BLUE,
+       ...fillStyle(p.cardButtonFill||p.accentColor||SMART_BLUE),
+       borderColor:p.cardButtonBorderColor||parseFillGradient(p.cardButtonFillGradient)?.from||p.cardButtonFill||p.accentColor||SMART_BLUE,
        ...smartShapeAppearance(p.cardButtonShape||"shape:round-rectangle",
         p.cardButtonRadius!==undefined&&p.cardButtonRadius!==null&&p.cardButtonRadius!==""
          ?number(p.cardButtonRadius,8,0,200)
@@ -459,7 +460,7 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
     minWidth:0,minHeight:0,
     ...(single?{display:"flex"}:{}),
     ...(grid?{overflow:"hidden",maxHeight:horizontal?undefined:imageHeight,
-      backgroundColor:p.imageBackgroundColor||undefined}:{} ),
+      ...fillStyle(p.imageBackgroundColor||undefined)}:{} ),
     borderRadius:p.imageRadius!==undefined?number(p.imageRadius,0,0,600):undefined,
     boxShadow:p.imageShadow==="large"?"0 8px 20px #0003":p.imageShadow==="medium"?"0 3px 9px #0003":p.imageShadow==="small"?"0 1px 4px #0002":undefined,
     ...shapedImageStyle,
@@ -877,7 +878,7 @@ function SmartTabs({p,record,fire}){
  };
  // Fade only into a background the tabs really have; otherwise no box at all:
  // a grey fade on a white page read as a second, taller box beside the tabs.
- const fade=p.backgroundColor&&p.backgroundColor!=="transparent"?p.backgroundColor:"";
+ const fade=p.backgroundColor&&p.backgroundColor!=="transparent"&&!String(p.backgroundColor).startsWith("linear-gradient")?p.backgroundColor:"";
  const arrow=side=><button type="button" className={"smart-tabs-arrow is-"+side} aria-label={side==="left"?"More tabs left":"More tabs right"}
   tabIndex={-1} onClick={()=>scrollTabs(side==="left"?-1:1)}
   style={{background:fade?"linear-gradient(to "+(side==="left"?"right":"left")+", "+fade+" 55%, transparent)":"transparent"}}>
@@ -901,7 +902,7 @@ function SmartTabs({p,record,fire}){
      minWidth:vertical?0:number(p.tabWidth,120),
      // Wrap Text: the tab keeps its set width and a long caption wraps inside it.
      maxWidth:!vertical&&p.wrapText===true?number(p.tabWidth,120):undefined,
-     borderLeft:vertical?"4px solid "+(selectedTabIndex===index?(p.selectedTabColor||SMART_BLUE):"transparent"):undefined,
+     borderLeft:vertical?"4px solid "+(selectedTabIndex===index?(parseFillGradient(p.selectedTabColorGradient)?.from||p.selectedTabColor||SMART_BLUE):"transparent"):undefined,
      borderRadius:number(p.radius,10),fontSize:number(p.textSize,16),fontWeight:p.headerBold===true?700:p.headerBold===false?400:undefined,textAlign:p.labelAlignment||"center",boxShadow:p.shadow==="large"?"0 8px 20px #0003":p.shadow==="medium"?"0 3px 9px #0003":p.shadow==="small"?"0 1px 4px #0002":"none",color:selectedTabIndex===index?selectedTabText(p.selectedTabColor||SMART_BLUE,p.selectedTextColor):readableText(p.tabColor||"#fff",p.labelColor),
      background:selectedTabIndex===index?p.selectedTabColor||SMART_BLUE:p.tabColor||"#fff",
     borderColor:p.borderColor||undefined}}
@@ -1117,7 +1118,9 @@ function useFieldRule(p,name){
 export default function SmartRuntime(rawProperties){
  // Values the Page Builder saved on its own (final values worked out for the converter) are not typed:
  // the component draws only what was typed, exactly as before they were saved.
- let p=smartRenderProperties(rawProperties);
+ // Gradient fills: a fill key with a saved gradient companion paints the gradient
+ // (canvas, preview and published page all draw through here). Saved values unchanged.
+ let p=applyFillGradients(smartRenderProperties(rawProperties));
  // Page code: the page converter turned this component's formulas into plain functions.
  // There is no other formula engine on a published page: rows still loading show blank.
  const code=p.__formulaCode&&p.__formulaCode.functions instanceof Map?p.__formulaCode.functions:null;
@@ -1283,13 +1286,13 @@ export default function SmartRuntime(rawProperties){
     borderRadius:number(p.radius,6,0,128),
     boxShadow:p.shadow==="large"?"0 8px 20px #0003":p.shadow==="medium"?"0 3px 9px #0003":p.shadow==="small"?"0 1px 4px #0002":"none",
     fontSize:number(p.textSize,14,8,96)}}>
-   <span data-md-bind={p.builderPreview?"label":undefined} data-md-bind-titles={p.builderPreview?"Textbox caption":undefined} className="smart-textbox-caption" style={{backgroundColor:p.backgroundColor||"#f1f5f9",
+   <span data-md-bind={p.builderPreview?"label":undefined} data-md-bind-titles={p.builderPreview?"Textbox caption":undefined} className="smart-textbox-caption" style={{...fillStyle(p.backgroundColor||"#f1f5f9"),
      color:p.labelColor||"#334155",textAlign:align(p.labelAlignment),
      justifyContent:alignItems(p.labelAlignment)}}>
     {caption|| (p.builderPreview?"Caption":"")}
    </span>
    <div data-design-area={p.builderPreview?"Header":undefined} className="smart-textbox-value-panel" style={{
-    ...smartPartOffsetStyle(p,"header"),backgroundColor:p.headerBodyColor||"#fff",color:p.headerTextColor||"#1e293b",
+    ...smartPartOffsetStyle(p,"header"),...fillStyle(p.headerBodyColor||"#fff"),color:p.headerTextColor||"#1e293b",
     border:p.headerBorderColor?'1px solid '+p.headerBorderColor:undefined,
     height:p.headerBoxHeight!==undefined&&p.headerBoxHeight!==null&&p.headerBoxHeight!==''?number(p.headerBoxHeight,0,0,1200):undefined,
     minHeight:p.headerBoxHeight!==undefined&&p.headerBoxHeight!==null&&p.headerBoxHeight!==''?number(p.headerBoxHeight,0,0,1200):undefined,
@@ -1310,7 +1313,7 @@ export default function SmartRuntime(rawProperties){
       style={{color:valueResult.error?formulaDisplayErrorColor:p.supportingTextColor||p.headerTextColor||"#1e293b",
        fontWeight:p.supportingBold===true||p.headerBold===true?700:400,
        borderColor:p.supportingBorderColor||"transparent",
-       backgroundColor:p.supportingBackgroundColor||undefined,
+       ...fillStyle(p.supportingBackgroundColor||undefined),
        borderRadius:p.supportingRadius!==undefined&&p.supportingRadius!==null&&p.supportingRadius!==""
         ?number(p.supportingRadius,0,0,128):undefined,
        height:p.supportingBoxHeight!==undefined&&p.supportingBoxHeight!==null&&p.supportingBoxHeight!==""
@@ -1403,7 +1406,7 @@ export default function SmartRuntime(rawProperties){
     boxShadow:p.shadow==="large"?"0 8px 20px #0003":p.shadow==="medium"?"0 3px 9px #0003":p.shadow==="small"?"0 1px 4px #0002":"none",
     ...smartShapeAppearance(p.shapeId,number(p.radius,12))}}/>;
  else if(name==="smart_lookup")content=<SmartLookup p={p} fire={fire}
-   style={{...style,backgroundColor:p.backgroundColor||undefined,borderColor:p.borderColor||undefined,
+   style={{...style,...fillStyle(p.backgroundColor||undefined),borderColor:p.borderColor||undefined,
     width:"100%",height:"100%",minHeight:0,color:p.labelColor||undefined,fontSize:number(p.textSize,16)}}/>;
  else if(name==="smart_image"){
   const imageRecord=(p.imageSourceMode==="field"||typeof p.imageSource==="string"&&p.imageSource.startsWith("@"))&&Array.isArray(p.records)
@@ -1471,7 +1474,7 @@ export default function SmartRuntime(rawProperties){
    // extra width, so the cards fill the grid instead of leaving an empty band.
    gridTemplateColumns:"repeat("+columns+",calc("+cardWidth+"px + var(--md-grow-x, 0px) / "+columns+"))",
    gridAutoRows:cardHeight+"px",
-   alignContent:"start",justifyContent:"start",backgroundColor:p.gridBackgroundColor||undefined
+   alignContent:"start",justifyContent:"start",...fillStyle(p.gridBackgroundColor||undefined)
   }}>
    {previewRows.map((r,i)=>{
     // One shared click event handles either the authored card button or the
@@ -1560,7 +1563,7 @@ export default function SmartRuntime(rawProperties){
          src={imageSrc} alt={label} loadAsset={p.loadAsset} style={{
          width:number(p.imageWidth,22,8,200),height:number(p.imageHeight,22,8,200),objectFit:fit,
          border:p.imageBorderColor?"1px solid "+p.imageBorderColor:undefined,
-         backgroundColor:p.imageBackgroundColor||undefined,
+         ...fillStyle(p.imageBackgroundColor||undefined),
          borderRadius:p.imageRadius!==undefined?number(p.imageRadius,0,0,600):undefined,
          boxShadow:p.imageShadow==="large"?"0 8px 20px #0003":p.imageShadow==="medium"?"0 3px 9px #0003":undefined,
          boxSizing:"border-box"}}/></span>}{label}

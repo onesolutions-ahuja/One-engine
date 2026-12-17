@@ -1,3 +1,4 @@
+import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {runComponentFormula} from "../shared/formulaCodeLookup.js";
 import {disabledWhen,hiddenByShowWhen} from "../shared/showWhen.js";
 import {LINE_ITEMS_PREVIEW,lineItemRows,lineItemSettings} from "./lineItems.mjs";
@@ -10,7 +11,7 @@ import {LINE_ITEMS_PREVIEW,lineItemRows,lineItemSettings} from "./lineItems.mjs"
 const colour=(value,fallback)=>typeof value==="string"&&value?value:fallback;
 const size=(value,fallback)=>Number.isFinite(Number(value))&&Number(value)>0?Math.min(96,Number(value)):fallback;
 
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  if(hiddenByShowWhen(p))return <span data-smart-hidden="true" hidden/>;
  const records=Array.isArray(p.records)?p.records:Array.isArray(p.items)?p.items:[];
  const read=(key,row)=>{

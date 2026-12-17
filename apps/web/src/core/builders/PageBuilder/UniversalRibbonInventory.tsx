@@ -2,6 +2,7 @@ import {useMemo,useState} from 'react';
 import {auditUniversalRibbonCoverage} from './universalRibbonCoverage.mjs';
 import {createPortal} from 'react-dom';
 import RibbonColorPalette from './RibbonColorPalette';
+import {gradientKeyOf,isFillPropertyKey} from '../../../component-libraries/smart/shared/fillGradient.mjs';
 import BuilderNumberInput from './BuilderNumberInput';
 import {Bold,WrapText,ArrowLeftRight,ArrowUpDown} from 'lucide-react';
 import {RibbonTextSizeIcon,RibbonCornerRadiusIcon} from './SmartRibbonIcons';
@@ -186,7 +187,9 @@ function PropertyEditor({definition,enabled,reviewOnly=false,properties,onChange
  else if(definition.kind==='COLOR'){
    const hex=/^#[0-9a-f]{6}$/i.test(String(value))?String(value):String(value).startsWith('#')||value==='transparent'?String(value):'';
    const kind=/border/i.test(key)?'border':/text|font|heading|description|supporting|value|icon/i.test(key)&&!/background/i.test(key)?'text':'fill';
-   editor=<RibbonColorPalette variant="property" kind={kind} label={label} value={hex} disabled={!enabled} onChange={next=>update(next===''?undefined:next)}/>;
+   editor=<RibbonColorPalette variant="property" kind={kind} label={label} value={hex} disabled={!enabled} onChange={next=>update(next===''?undefined:next)}
+     gradient={isFillPropertyKey(key)?(typeof properties[gradientKeyOf(key)]==='string'?properties[gradientKeyOf(key)] as string:null):undefined}
+     onGradientChange={isFillPropertyKey(key)?(colour,gradient)=>{if(enabled)onChange({...properties,[key]:colour,[gradientKeyOf(key)]:gradient??undefined});}:undefined}/>;
  }
  else if(value!==null&&typeof value==='object')editor=<textarea {...props} rows={1} value={JSON.stringify(value)}
    aria-invalid={!!jsonError} onChange={e=>{try{const parsed:unknown=JSON.parse(e.target.value);if(parsed===null||typeof parsed!=='object')throw Error('Expected an object or array');setJsonError('');update(parsed);}catch{setJsonError('Invalid structured value');}}}/>;

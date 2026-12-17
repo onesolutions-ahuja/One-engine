@@ -1,3 +1,4 @@
+import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {activePage,shownPages,tabBarLook} from "./multiPageModel.js";
 import {smartIconPaint} from "../smart_icon/iconPaint.js";
 
@@ -18,7 +19,7 @@ import {smartIconPaint} from "../smart_icon/iconPaint.js";
  *  - Designer: click a tab to open and edit it, double-click to rename; tabs are added from the
  *    MultiPage bar under the canvas (the Page Builder handles these through data-multipage-*).
  */
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  const pages=React.Children.toArray(p.children)
   .filter(child=>child&&child.props&&child.props["data-page-key"]!=null)
   .map(child=>({key:String(child.props["data-page-key"]),label:String(child.props["data-page-label"]??child.props["data-page-key"]),

@@ -8,6 +8,7 @@ import type {ObjectMetadata} from '../../metadata/Definitions/metadata';
 import type {BuilderRibbonProperty,BuilderTab,Design2Slot,Design2SlotRule} from './builderPropertyInventory';
 import {HIDDEN_RIBBON_PROPERTY_KEYS,hasDesign2LayoutEquivalent} from './layoutRibbonVisibility';
 import RibbonColorPalette from './RibbonColorPalette';
+import {gradientKeyOf,isFillPropertyKey} from '../../../component-libraries/smart/shared/fillGradient.mjs';
 import {uploadTenantImageFile} from '../ComponentProperties/TenantMediaPicker';
 import {scopedFieldRule,type ScopedFieldFilter} from '../../pages/PageRuntime/fieldScopedRecordFilters';
 import RecordFilterEditor from '../../../component-libraries/shared/primitives/RecordFilterEditor/RecordFilterEditor';
@@ -55,7 +56,9 @@ type Props={tab:BuilderTab;api:string;definitions:readonly BuilderRibbonProperty
   * enabled rules, parts); the panel draws everything itself. */
  renderPanel?:(model:PropertyPanelModel)=>ReactNode;};
 export type PropertyState={id:string;label:string;kind:string;enabled:boolean;value:unknown;
- options:readonly string[];write:(value:unknown)=>void;min?:number;max?:number};
+ options:readonly string[];write:(value:unknown)=>void;min?:number;max?:number;
+ /** Fill properties only: saved gradient companion and its writer (see fillGradient.mjs). */
+ gradient?:string|null;writeGradient?:(colour:string,gradient:string|null)=>void};
 export type PropertyPanelModel={
  kind:'design';api:string;
  parts:string[];activePart:string;choosePart:(area:string)=>void;
@@ -581,7 +584,14 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
     }else if(kind==='position'&&isSize&&typeof v==='number')update(key,v);
     else if(kind!=='position')update(key,v);
    };
-   return {id:property.id,label:property.label,kind,enabled,value,options,write,min:property.min,max:property.max};
+   const fillGradient=kind==='color'&&isFillPropertyKey(key)
+    ?(typeof properties[gradientKeyOf(key)]==='string'?properties[gradientKeyOf(key)] as string:null):undefined;
+   const writeGradient=fillGradient===undefined?undefined:(colour:string,gradient:string|null)=>{
+    if(enabled)onChange({...properties,[key]:colour,[gradientKeyOf(key)]:gradient??undefined},
+     [key,gradientKeyOf(key)]);
+   };
+   return {id:property.id,label:property.label,kind,enabled,value,options,write,min:property.min,max:property.max,
+    gradient:fillGradient,writeGradient};
  };
  // clean: the new property panel. Same value, same write, same enabled rules; only a
  // simpler control (colour square, number box, select, small icon buttons).
@@ -629,6 +639,14 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      onPositionChange({...position,[property.id]:v},[property.id as keyof Position]);
     }else if(kind==='position'&&isSize&&typeof v==='number')update(key,v);
     else if(kind!=='position')update(key,v);
+   };
+   // Fill properties (every component, every part) also save a gradient companion
+   // beside the flat colour; text/border/icon colours never get one.
+   const fillGradient=kind==='color'&&isFillPropertyKey(key)
+    ?(typeof properties[gradientKeyOf(key)]==='string'?properties[gradientKeyOf(key)] as string:null):undefined;
+   const writeGradient=fillGradient===undefined?undefined:(colour:string,gradient:string|null)=>{
+    if(enabled)onChange({...properties,[key]:colour,[gradientKeyOf(key)]:gradient??undefined},
+     [key,gradientKeyOf(key)]);
    };
    const title=property.label;
    const summaryLabel=api==='smart_cart'?cartSummaryLabels[property.id]:undefined;
@@ -740,7 +758,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      kind={/border/i.test(property.id)?'border':property.id==='iconFillColor'||/label|text|value/i.test(property.id)?'text':'fill'}
      iconVariant={tab==='Design2'&&(property.id==='shapeFill'||slotPlacement?.slotKey==='shape_fill')?'shape':
        tab==='Design2'&&(slotPlacement?.slotKey==='focused'||/^focus/i.test(property.id))?'focus':undefined}
-     label={title} value={String(value)} disabled={!enabled} onChange={write}/>;
+     label={title} value={String(value)} disabled={!enabled} onChange={write}
+     gradient={fillGradient} onGradientChange={writeGradient}/>;
    else if(tab==='Layout'&&['cardsPerRow','cardsPerColumn'].includes(property.id))
      editor=<select className="smart-select" aria-label={title} disabled={!enabled}
        value={String(Number(value)||1)} onChange={event=>write(Number(event.target.value))}>
@@ -855,7 +874,8 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    if(clean){
      if(kind==='color')editor=<RibbonColorPalette variant="swatch"
        kind={/border/i.test(property.id)?'border':property.id==='iconFillColor'||/label|text|value/i.test(property.id)?'text':'fill'}
-       label={title} value={String(value)} disabled={!enabled} onChange={write}/>;
+       label={title} value={String(value)} disabled={!enabled} onChange={write}
+       gradient={fillGradient} onGradientChange={writeGradient}/>;
      else if(kind==='number'||kind==='position')editor=<BuilderNumberInput key={componentId+':'+property.id}
        className="cc-number" aria-label={title} disabled={!enabled}
        min={property.min??0} max={property.max} step={isTabIndex?1:undefined} integer={isTabIndex}

@@ -36,10 +36,11 @@ const label = (text: string) => text.replace(/([a-z])([A-Z])/g, '$1 $2');
 const isOn = (value: unknown) => value === true || value === 'true';
 
 function ColourSquare({ state, title }: { state: PropertyState; title: string }) {
-  const kind = /border/i.test(state.id) ? 'border' : /label|text|value/i.test(state.id) ? 'text' : 'fill';
+  const kind = /border/i.test(state.id) ? 'border' : state.id === 'iconFillColor' || /label|text|value/i.test(state.id) ? 'text' : 'fill';
   return <span className={'pp-colour' + (state.enabled ? '' : ' is-off')}>
     <RibbonColorPalette variant="swatch" kind={kind} label={title} value={state.enabled ? String(state.value ?? '') : ''}
-      disabled={!state.enabled} onChange={state.write} />
+      disabled={!state.enabled} onChange={state.write}
+      gradient={state.gradient} onGradientChange={state.writeGradient} />
   </span>;
 }
 

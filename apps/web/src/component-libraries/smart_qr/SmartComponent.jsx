@@ -1,3 +1,4 @@
+import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {runComponentFormula} from "../shared/formulaCodeLookup.js";
 import {encodeQr} from "./qrEncode.mjs";
 import {hiddenByShowWhen} from "../shared/showWhen.js";
@@ -15,7 +16,7 @@ function matrixFor(text){
  cache.set(text,matrix);
  return matrix;
 }
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  if(hiddenByShowWhen(p))return <span data-smart-hidden="true" hidden/>;
  const records=Array.isArray(p.records)?p.records:Array.isArray(p.items)?p.items:[];
  const row=records[0]||p.record||{};

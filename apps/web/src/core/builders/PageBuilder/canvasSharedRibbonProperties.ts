@@ -95,6 +95,10 @@ export function updateSharedCanvasProperties(
     const properties={...item.properties};
     for(const property of changed){
       properties[keyOf(property,item)]=next[keyOf(property,primary)];
+      // A fill's gradient companion is part of the same colour user action.
+      const gradientKey=keyOf(property,primary)+'Gradient';
+      if(edited.has(gradientKey))
+        properties[keyOf(property,item)+'Gradient']=next[gradientKey];
       // Media source mode is part of the same image-source user action.
       if(property.id==='imageSource'&&next.imageSourceMode!==undefined)
         properties.imageSourceMode=next.imageSourceMode;

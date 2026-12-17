@@ -1,0 +1,10 @@
+export type FillGradient = { angle: number; from: string; to: string };
+export const GRADIENT_ANGLES: number[];
+export function gradientKeyOf(key: string): string;
+export function isFillPropertyKey(key: unknown): boolean;
+export function parseFillGradient(value: unknown): FillGradient | null;
+export function formatFillGradient(gradient: FillGradient | null | undefined): string | null;
+export function fillGradientCss(value: unknown): string | null;
+export function applyFillGradients<T extends Record<string, unknown>>(properties: T): T;
+export function fillWrite(flatColour: string, gradient: FillGradient | null): { colour: string; gradient: string | null };
+export function fillStyle(value: unknown): { background?: string; backgroundColor?: unknown };

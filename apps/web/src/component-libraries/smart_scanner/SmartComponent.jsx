@@ -1,3 +1,4 @@
+import {applyFillGradients} from "../smart/shared/fillGradient.mjs";
 import {hiddenByShowWhen} from "../shared/showWhen.js";
 import {FORMATS,cameraSupported,keyWedge,nativeReader,repeatGuard} from "./scannerCore.mjs";
 import jsQR from "./jsqr.vendor.js";
@@ -24,7 +25,7 @@ function beep(){
  try{navigator.vibrate?.(40);}catch{/* no buzz is fine */}
 }
 
-export default function SmartComponent(p){
+export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  const live=!p.builderPreview&&!p.previewOnly&&!p.editing&&!p.designMode;
  const continuous=p.scannerContinuous!==false;
  const [on,setOn]=React.useState(false);

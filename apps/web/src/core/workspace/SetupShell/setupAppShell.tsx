@@ -11,7 +11,7 @@ import {workspaceShortcut,isTypingShortcutTarget} from '../Navigation/workspaceS
 import { relatedLookupFilterOperators } from '../../records/RecordWorkspace/recordMetadataUtils';
 
 
-import { objectSettings, parseAppRoute, appRoutePath, keepScreenParams, isGoAppId, type AppRoute } from '../Navigation/appRouting';
+import { objectSettings, parseAppRoute, appRoutePath, keepScreenParams, isGoAppId, renamedAppId, type AppRoute } from '../Navigation/appRouting';
 import {standaloneEntryForAppId} from '../Standalone/standaloneEntries';
 import { NavigationLoadTime, resolveCurrentAppNavigation } from '../Navigation/appNavigationView';
 import { reconcileNavigationOrder } from '../Navigation/appNavigation';
@@ -136,7 +136,7 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
   // not the first installed app (the app id is in the path, not only in ?appId=).
   const [currentAppId, setCurrentAppId] = useState(() =>
     (route.kind === 'app-page' || route.kind === 'app-home') && route.appId ? route.appId
-      : new URLSearchParams(window.location.search).get('appId') || 'Records');
+      : renamedAppId(new URLSearchParams(window.location.search).get('appId') || 'Records'));
   useEffect(() => {
     if ((route.kind === 'app-page' || route.kind === 'app-home') && route.appId) setCurrentAppId(route.appId);
   }, [route.kind, route.kind === 'app-page' || route.kind === 'app-home' ? route.appId : '']);
@@ -543,7 +543,7 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
       }
       setRouteTiming({ routeKey: window.location.pathname + window.location.search, startedAt: performance.now(), kind: 'navigation', authMs: null });
       setRoute(nextRoute);
-      setCurrentAppId(new URLSearchParams(window.location.search).get('appId') || 'Records');
+      setCurrentAppId(renamedAppId(new URLSearchParams(window.location.search).get('appId') || 'Records'));
     };
     window.addEventListener('popstate', syncRoute);
     return () => window.removeEventListener('popstate', syncRoute);
@@ -593,7 +593,9 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
 
   const navigateRoute = (nextRoute: AppRoute, skipFlowConfirmation = false) => {
     if (!skipFlowConfirmation && !confirmFlowNavigation(nextRoute)) return false;
-    const routeWithApp = nextRoute.kind === 'setup' ? nextRoute : { ...nextRoute, appId: nextRoute.appId ?? currentAppId };
+    const routeWithApp = nextRoute.kind === 'setup'
+      ? (nextRoute.appId ? { ...nextRoute, appId: renamedAppId(nextRoute.appId) } : nextRoute)
+      : { ...nextRoute, appId: renamedAppId(nextRoute.appId ?? currentAppId) };
     // A Go app lives at /s/<app>, outside the workspace: pushState alone would leave
     // SetupApp mounted trying to render it, so a Go app link is a full page load.
     if ((routeWithApp.kind === 'app-home' || routeWithApp.kind === 'app-page') && isGoAppId(routeWithApp.appId)) {
@@ -638,15 +640,17 @@ function SetupApp({ onLogout, entryTiming }: { onLogout: () => void; entryTiming
     setRouteAliasError('');
     void apiRequest<{ path: string }>('/routes/resolve/' + encodeURIComponent(pending.appId) +
       '/' + encodeURIComponent(pending.slug)).then(({ path }) => {
-      if (cancelled || typeof path !== 'string' || !path.startsWith('/une/')) return;
+      // The destination may be a canonical address (/quidtill, /quidtill?page=…)
+      // as well as /une/…: same-site only, and it must parse to this app (below).
+      if (cancelled || typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return;
       const targetUrl = new URL(path, window.location.origin);
-      if (targetUrl.origin !== window.location.origin || !targetUrl.pathname.startsWith('/une/'))
+      if (targetUrl.origin !== window.location.origin)
         throw Error('Invalid route alias destination');
       const destination = parseAppRoute(targetUrl.pathname, targetUrl.search);
       if (destination.kind === 'setup' || destination.kind === 'route-alias'
-          || (destination.appId && destination.appId !== pending.appId))
+          || (destination.appId && renamedAppId(destination.appId) !== renamedAppId(pending.appId)))
         throw Error('Route alias target is unavailable');
-      window.history.replaceState({}, '', appRoutePath(destination));
+      window.history.replaceState({}, '', keepScreenParams(appRoutePath(destination), targetUrl.search));
       setRoute(destination);
     }).catch(error => {
       if (!cancelled) setRouteAliasError(error instanceof Error ? error.message : 'Unable to resolve route alias');

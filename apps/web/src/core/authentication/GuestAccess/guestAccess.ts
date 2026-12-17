@@ -1,4 +1,4 @@
-import {screenPagePath} from '../PairedScreen/pairedScreen';
+import {sameAppPagePath,screenPagePath} from '../PairedScreen/pairedScreen';
 
 /**
  * Guest links (/guest/<token>, e.g. a table's QR code): open one app page with no sign-in,
@@ -30,10 +30,13 @@ export function rememberGuest(token:string,answer:GuestAnswer):string{
 }
 /** The link no longer works: forget it. */
 export function forgetGuest(){write(TOKEN,null);write(PATH,null);}
-/** True on the guest page this device opened from its link. */
-export function onGuestPage(pathname=window.location.pathname):boolean{
+/** True on the guest page this device opened from its link. Page identity, not the
+ *  raw path: a stored /une/apps/SMARTTILL/pages/<page> still matches the canonical
+ *  /quidtill?page=<page> it tidied to (and a refresh there stays the guest page). */
+export function onGuestPage(
+ current=typeof window==='undefined'?'':window.location.pathname+window.location.search):boolean{
  const path=read(PATH);
- return Boolean(path&&tokenPattern.test(read(TOKEN))&&pathname.replace(/\/$/,'')===path);
+ return Boolean(path&&tokenPattern.test(read(TOKEN))&&sameAppPagePath(path,current));
 }
 /** On the guest page, sign-in refresh and sign-out use the guest's own cookie, so a guest link
  * opened in a browser never replaces the staff sign-in there (and the reverse). */

@@ -278,6 +278,44 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    const reads=componentReads.get(id);
    return reads===null||Boolean(reads?.some(name=>objects.includes(name)));
   });
+ /** A component whose Object reads could not be worked out (objectReads=null):
+  * any write may change what it shows, so its list refreshes on every write. */
+ const unknownReads=(source:CompiledDataSource):boolean=>
+  source.components.some(id=>!componentReads.has(id)||componentReads.get(id)===null);
+ /** Objects a list's FILTER reads through a lookup hop (@Product.Category.Name,
+  * or a dotted Category.Name filter field): saving that Object can move rows
+  * in or out of the list even though no row of the list's own Object changed.
+  * A display formula reading another Object (a badge SUMIFS over CartLine) is
+  * not a filter hop, so it never reloads the list. */
+ const filterHopWritten=(source:CompiledDataSource,writtenLower:ReadonlySet<string>):boolean=>{
+  const targets=new Set<string>();
+  const addLookupField=(fieldName:string)=>{
+   const field=objects?.find(object=>object.apiName===source.objectApiName)?.fields
+    ?.find(item=>item.apiName===fieldName);
+   if(field){
+    const target=field.relationship?.targetObject
+     ??field.dataType?.match(/^Lookup\(([^)]+)\)$/i)?.[1];
+    if(target)targets.add(target.toLowerCase());
+    return;
+   }
+   // No field metadata: a lookup field is usually named for its target
+   // (Category, CategoryId). A hop filter only compiles over a lookup, so
+   // treating the name as the target can only refresh, never go stale.
+   targets.add(fieldName.toLowerCase());
+   targets.add(fieldName.replace(/(Id|__c)$/i,'').toLowerCase());
+  };
+  for(const match of (source.filterFormula??'')
+    .matchAll(/@([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)\.[A-Za-z][A-Za-z0-9_]*/g))
+   if(match[1].toLowerCase()===source.objectApiName.toLowerCase())addLookupField(match[2]);
+  const dotted=(field:unknown)=>{
+   if(typeof field==='string'&&field.includes('.'))addLookupField(field.split('.')[0]);
+  };
+  if(Array.isArray(source.filters))
+   for(const filter of source.filters as Array<{field?:unknown}>)dotted(filter?.field);
+  for(const filter of snapshots.get(source.id)?.serverFilters??[])dotted(filter.field);
+  for(const filter of sources.get(source.id)?.rangeFilters?.filters??[])dotted(filter.field);
+  return [...writtenLower].some(name=>targets.has(name));
+ };
  return {
   get:(id:string):SourceSnapshot=>snapshots.get(id)??emptySnapshot,
   subscribe(id:string,listener:Listener):()=>void{
@@ -327,6 +365,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
     publish(source.id,{...current!,records:moved.keepRows?current!.records:[],total:moved.keepRows?current!.total:0,
      hasMore:moved.keepRows?current!.hasMore:false,relatedFilter:{...current!.relatedFilter!,value:moved.value},version:current!.version+1});
    }
+   const writtenLower=new Set((written??[]).map(name=>name.toLowerCase()));
    for(const source of compiled.dataSources){
     // Only a save of the list's own rows (or a roll-up parent of them, in
     // `written`) can change which rows the list shows or their order. A
@@ -335,7 +374,17 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
     // code's held rows and server totals, so the product list itself must
     // not reload: reloading it on every tap reset its loaded window and
     // scroll under fast taps (the grid looked shuffled; order never changed).
-    if(written&&!written.includes(source.objectApiName))continue;
+    // Two exceptions refresh on another Object's save: a component whose
+    // reads are unknown (objectReads=null — anything may feed it), and a
+    // filter that hops through a lookup (@Product.Category.Name — renaming
+    // the Category moves products in or out of the list).
+    const hop=Boolean(written)&&filterHopWritten(source,writtenLower);
+    if(hop&&!detail.optimistic){work.push(reload(source.id,Boolean(detail.live)));continue;}
+    if(written&&!written.includes(source.objectApiName)){
+     if((unknownReads(source)||hop)&&!detail.optimistic)
+      work.push(reload(source.id,Boolean(detail.live)));
+     continue;
+    }
     // Reads only a roll-up parent of what was saved: re-read it after the real save.
     if(own&&written&&!readsObject(source,own)){
      if(!detail.optimistic)work.push(reload(source.id,Boolean(detail.live)));
@@ -378,16 +427,25 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    const exact=change.operation==='delete'&&change.ids.length>0&&change.count<=change.ids.length;
    const changed=new Set(change.ids);
    const work:Promise<void>[]=[];
-   load.invalidate?.([change.object]);
+   // Same dependent expansion as saved(): roll-up parents and cross-object
+   // formula readers of the changed Object hold values the server just
+   // recalculated, so their lists re-read too.
+   const written=withDependentObjects([change.object],objects)??[change.object];
+   const writtenLower=new Set(written.map(name=>name.toLowerCase()));
+   load.invalidate?.(written);
    for(const source of compiled.dataSources){
     // Same rule as saved(): a change to another Object a display formula
     // reads (the cart lines behind a product grid's quantity badge) redraws
     // that formula from held rows/totals; it does not re-read this list.
+    // Unknown reads (objectReads=null) and lookup-hop filters refresh, as in
+    // saved().
     const ownObject=source.objectApiName.toLowerCase()===object;
-    if(!ownObject)continue;
+    const unknown=unknownReads(source);
+    const hop=filterHopWritten(source,writtenLower);
+    if(!writtenLower.has(source.objectApiName.toLowerCase())&&!unknown&&!hop)continue;
     const current=snapshots.get(source.id);
     const fullyLoaded=Boolean(current&&!current.loading&&!current.hasMore&&current.records.length===current.total);
-    if(exact&&ownObject&&fullyLoaded&&!current!.records.some(row=>changed.has(String(row.Id))))continue;
+    if(exact&&ownObject&&!unknown&&!hop&&fullyLoaded&&!current!.records.some(row=>changed.has(String(row.Id))))continue;
     work.push(reload(source.id,true));
    }
    return Promise.all(work).then(()=>undefined);

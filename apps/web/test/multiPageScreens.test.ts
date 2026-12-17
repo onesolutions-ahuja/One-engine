@@ -62,6 +62,10 @@ test('tab numbers and page addresses',()=>{
  assert.equal(tabNumber('3'),3);assert.equal(tabNumber(-1),null);assert.equal(tabNumber('x'),null);
  assert.equal(addressShowsPage('reports','/une/apps/A/pages/Reports'),true);
  assert.equal(addressShowsPage('reports','/une/apps/A/pages/other'),false);
+ // Canonical address: the page is in ?page=, the tab in ?tab=.
+ assert.equal(addressShowsPage('reports','/quidtill?page=Reports&tab=Pages:2'),true);
+ assert.equal(addressShowsPage('reports','/quidtill?page=other&tab=Pages:2'),false);
+ assert.equal(addressShowsPage('reports','/quidtill?tab=Pages:2'),false);
 });
 
 test('deleting a tab keeps the ids of the tabs left',async()=>{
@@ -117,6 +121,12 @@ test('two SCREENs before the page opens: both tabs are remembered',async()=>{
  rememberRequestedTab('Till','Kitchen_mp',2);
  const tabs=requestedTabs('till');
  assert.equal(tabs.billingpages.tab,10);assert.equal(tabs.kitchen_mp.tab,2);
+ // A second window at /quidtill?page=till&tab=… opens on that tab; another
+ // page's window does not take the tab.
+ (globalThis as {window:{location:{pathname:string;search:string}}}).window.location=
+  {pathname:'/quidtill',search:'?page=till&tab=BillingPages:10'};
+ assert.equal(requestedTabs('till').billingpages.tab,10);
+ assert.deepEqual(requestedTabs('kds'),{});
  delete (globalThis as {window?:unknown}).window;
 });
 

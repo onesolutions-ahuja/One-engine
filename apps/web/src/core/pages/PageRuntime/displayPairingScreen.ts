@@ -2,6 +2,8 @@ import {tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 import {ensureTillDialogStyles} from './tillPickerScreen';
 import {attachSwipeToClose,createSheetCloseButton} from './sheetChrome';
 import {ensureSecondScreen,openSecondScreen} from './screenFormula';
+import {renamedAppId,shortAppEntry} from '../../workspace/Navigation/shortAppEntry';
+import {screenPagePath} from '../../authentication/PairedScreen/pairedScreen';
 
 /**
  * PAIRDISPLAY(Page) on a till, kiosk or any app device: pair a screen that shows /display.
@@ -124,7 +126,9 @@ type BridgeDetail={action?:unknown;code?:unknown;name?:unknown;page?:unknown;id?
 let bridged=false;
 const currentAppId=()=>{
  const match=/^\/une\/apps\/([^/]+)\//.exec(window.location.pathname);
- return match?decodeURIComponent(match[1]):'';
+ // Canonical /quidtill (any casing, old /smarttill too) names its app as well.
+ return match?renamedAppId(decodeURIComponent(match[1]))
+  :(shortAppEntry(window.location.pathname)??'');
 };
 export function installPairedScreensBridge(request:Request):void{
  if(bridged||typeof window==='undefined')return;
@@ -163,16 +167,23 @@ function autoOpenSettings():Record<string,string>{
  catch{return {};}
 }
 export function autoOpenPage(appId:string):string{
- const page=autoOpenSettings()[appId];
+ const settings=autoOpenSettings();
+ // Saved before the rename, the key may still say SMARTTILL.
+ const key=Object.keys(settings).find(name=>renamedAppId(name)===renamedAppId(appId));
+ const page=key?settings[key]:undefined;
  return typeof page==='string'&&pagePattern.test(page)?page:'';
 }
 export function setAutoOpen(appId:string,page:string){
  if(!/^[A-Za-z0-9_-]{1,80}$/.test(appId))return;
  const settings=autoOpenSettings();
- if(pagePattern.test(page))settings[appId]=page;else delete settings[appId];
+ const app=renamedAppId(appId);
+ for(const name of Object.keys(settings))if(renamedAppId(name)===app)delete settings[name];
+ if(pagePattern.test(page))settings[app]=page;
  try{window.localStorage.setItem(AUTO_OPEN,JSON.stringify(settings));}catch{/* private window */}
 }
-const pagePath=(appId:string,page:string)=>'/une/apps/'+encodeURIComponent(appId)+'/pages/'+encodeURIComponent(page);
+// Canonical /quidtill?page=<page> for quidtill (screenPagePath), so the display
+// window reopens on its page after a refresh instead of the start page.
+const pagePath=(appId:string,page:string)=>screenPagePath(appId,page);
 async function openCustomerDisplay(page:string,sessionId:string):Promise<void>{
  const appId=currentAppId();
  if(!appId||!pagePattern.test(page))return;

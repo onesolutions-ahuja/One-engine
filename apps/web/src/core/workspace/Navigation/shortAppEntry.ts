@@ -8,9 +8,11 @@ export function shortAppEntry(pathname: string): string | null {
   const segments=pathname.split('/').filter(Boolean);
   if(segments.length!==1)return null;
   const slug=segments[0];
-  if(!/^[a-z][a-z0-9]*$/.test(slug) ||
-    ['login','logout','oauth','api','une','index','s'].includes(slug))return null;
+  // Case-insensitive: /Quidtill and /SMARTTILL (typed, bookmarked, old links) open
+  // the same app as /quidtill; reserved words stay reserved in any casing.
+  if(!/^[A-Za-z][A-Za-z0-9]*$/.test(slug) ||
+    ['login','logout','oauth','api','une','index','s'].includes(slug.toLowerCase()))return null;
   // quidtill is all lowercase, ID included; its old address still opens it.
-  if(slug==='quidtill'||slug==='smarttill')return 'quidtill';
+  if(slug.toLowerCase()==='quidtill'||slug.toLowerCase()==='smarttill')return 'quidtill';
   return slug[0].toUpperCase()+slug.slice(1);
 }

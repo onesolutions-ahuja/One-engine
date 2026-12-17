@@ -93,13 +93,20 @@ test('each display window is its own screen; the till\'s pages never take the pa
  assert.match(a,/^scr_[0-9a-f]{48}$/);assert.equal(screen.screenWindowId(),a,'stable for the window');
  const path=screen.rememberScreen({access_token:'t',appId:'SMARTTILL',pageApiName:'smart_till_customer_display',
   deviceName:'Till 1',mirrorKey:'till-device-key-000000000001',key:'k'.repeat(43)});
- assert.equal(path,'/une/apps/SMARTTILL/pages/smart_till_customer_display');
- loc.pathname=path;
+ // Canonical address, page carried as ?page= so a refresh stays on the display page.
+ assert.equal(path,'/quidtill?page=smart_till_customer_display');
+ loc.pathname='/quidtill';loc.search='?page=smart_till_customer_display';
+ assert.equal(screen.onPairedScreenPage(),true);
  assert.equal(screen.onPairedScreenPage(path),true);
+ // A path stored before the rename still matches the canonical address, and the
+ // till's own page (no ?page=, or another page) is not the paired screen page.
+ assert.equal(screen.sameAppPagePath('/une/apps/SMARTTILL/pages/smart_till_customer_display',path),true);
+ assert.equal(screen.onPairedScreenPage('/quidtill'),false);
+ assert.equal(screen.onPairedScreenPage('/quidtill?page=smart_till_billing'),false);
  assert.equal(openerMirrorKey(),'till-device-key-000000000001','the screen follows its till');
  // Window B in the SAME browser (its own sessionStorage): a different, new screen.
  session.clear();
- loc.pathname='/une/apps/SMARTTILL/pages/smart_till_billing';
+ loc.pathname='/une/apps/SMARTTILL/pages/smart_till_billing';loc.search='';
  assert.equal(openerMirrorKey(),'','the till page in this browser does not take the paired till');
  assert.equal(screen.onPairedScreenPage(loc.pathname),false);
  screen.startNewScreen();
@@ -108,7 +115,9 @@ test('each display window is its own screen; the till\'s pages never take the pa
  session.clear();
  screen.adoptSavedScreen();
  assert.equal(screen.screenWindowId(),a);assert.equal(screen.savedScreenKey(),'k'.repeat(43));
- loc.pathname=path;assert.equal(openerMirrorKey(),'till-device-key-000000000001');
+ loc.pathname='/quidtill';loc.search='?page=smart_till_customer_display';
+ assert.equal(openerMirrorKey(),'till-device-key-000000000001');
+ assert.equal(screen.onPairedScreenPage(),true,'refresh at the canonical address stays the display page');
  assert.throws(()=>screen.rememberScreen({access_token:'a',appId:'X',pageApiName:'bad page',deviceName:'',mirrorKey:''}),/page/);
  screen.forgetScreen();
  assert.equal(screen.onPairedScreenPage(path),false);assert.equal(screen.savedScreenKey(),'');
@@ -135,24 +144,27 @@ test('a display on the SAME computer as its till follows the till\'s sale too',a
 test('"Customer display on second screen" is per device, Off by default, and opens only when On',async()=>{
  const local=new Map<string,string>();
  const opened:string[]=[];
- const fakeWindow={location:{href:'about:blank'},closed:false};
+ const fakeWindow={location:{href:'about:blank'},closed:false,focus:()=>undefined,close:()=>{fakeWindow.closed=true;}};
  (globalThis as {window?:unknown}).window={localStorage:{getItem:(k:string)=>local.get(k)??null,setItem:(k:string,v:string)=>{local.set(k,v);},removeItem:(k:string)=>{local.delete(k);}},
-  location:{pathname:'/une/apps/SMARTTILL/pages/smart_till_billing',origin:'https://x.test',search:''},
+  // The till itself is at the canonical address now.
+  location:{pathname:'/quidtill',origin:'https://x.test',search:''},
   open:(url:string,name:string)=>{opened.push(name+' '+url);return fakeWindow;},addEventListener:()=>undefined};
  (globalThis as {document?:unknown}).document={getElementById:()=>null};
  const m=await import('../src/core/pages/PageRuntime/displayPairingScreen.ts');
- assert.equal(m.autoOpenPage('SMARTTILL'),'','Off by default');
+ assert.equal(m.autoOpenPage('quidtill'),'','Off by default');
  m.autoOpenCustomerDisplay('5f0c9a7e-1d2b-4c3d-9e8f-123456789abc');
  await new Promise(r=>setTimeout(r,0));
  assert.deepEqual(opened,[],'Off: no window, no load');
- m.setAutoOpen('SMARTTILL','smart_till_customer_display');
+ // Saved before the rename under SMARTTILL: still read for quidtill at /quidtill.
+ local.set('md.screen.autoOpen',JSON.stringify({SMARTTILL:'smart_till_customer_display'}));
+ assert.equal(m.autoOpenPage('quidtill'),'smart_till_customer_display');
  assert.equal(m.autoOpenPage('SMARTTILL'),'smart_till_customer_display');
  assert.equal(m.autoOpenPage('KIOSK'),'','per app');
  m.autoOpenCustomerDisplay('5f0c9a7e-1d2b-4c3d-9e8f-123456789abc');
  await new Promise(r=>setTimeout(r,0));await new Promise(r=>setTimeout(r,0));
  assert.equal(opened[0],'une-second-screen ','looks for the open display first, without reloading it');
- assert.match(fakeWindow.location.href,/\/une\/apps\/SMARTTILL\/pages\/smart_till_customer_display\?screenSession=5f0c9a7e/);
- m.setAutoOpen('SMARTTILL','');assert.equal(m.autoOpenPage('SMARTTILL'),'');
+ assert.match(fakeWindow.location.href,/\/quidtill\?page=smart_till_customer_display&screenSession=5f0c9a7e/);
+ m.setAutoOpen('SMARTTILL','');assert.equal(m.autoOpenPage('quidtill'),'');
  delete (globalThis as {window?:unknown}).window;delete (globalThis as {document?:unknown}).document;
 });
 
@@ -164,6 +176,54 @@ test('the display link keeps the till it follows when the app tidies its address
   '/une/apps/SMARTTILL/pages/smart_till_customer_display?mirror=till-device-key-000000000001&screenSession='+session);
  assert.equal(keepScreenParams('/une/apps/X/home',''),'/une/apps/X/home');
  assert.equal(keepScreenParams('/une/apps/X/home','?mirror=<script>'),'/une/apps/X/home','bad values are dropped');
+ // At /quidtill the page itself must survive tidying, with the mirror/session.
+ assert.equal(keepScreenParams('/quidtill','?page=smart_till_customer_display&mirror=till-device-key-000000000001&screenSession='+session),
+  '/quidtill?page=smart_till_customer_display&mirror=till-device-key-000000000001&screenSession='+session);
+});
+
+test('a guest tablet opens its page at /quidtill?page=… and a refresh stays the guest page',async()=>{
+ const local=new Map<string,string>();
+ const loc={pathname:'/guest/x',search:''};
+ (globalThis as {window?:unknown}).window={localStorage:{getItem:(k:string)=>local.get(k)??null,
+  setItem:(k:string,v:string)=>{local.set(k,v);},removeItem:(k:string)=>{local.delete(k);}},location:loc};
+ const guest=await import('../src/core/authentication/GuestAccess/guestAccess.ts');
+ const token='a'.repeat(32)+'.'+'b'.repeat(43);
+ const path=guest.rememberGuest(token,{access_token:'t',appId:'SMARTTILL',
+  pageApiName:'smart_till_guest_order',recordId:'r1',objectApiName:'Table'});
+ assert.equal(path,'/quidtill?page=smart_till_guest_order');
+ loc.pathname='/quidtill';loc.search='?page=smart_till_guest_order';
+ assert.equal(guest.onGuestPage(),true);
+ assert.deepEqual(guest.guestSessionHeaders(),{'X-Une-Guest':'1'});
+ // The till start page and another page are not the guest page, even with the
+ // link stored on this browser; a pre-rename stored path still matches.
+ assert.equal(guest.onGuestPage('/quidtill'),false);
+ assert.equal(guest.onGuestPage('/quidtill?page=smart_till_billing'),false);
+ local.set('md.guest.path','/une/apps/SMARTTILL/pages/smart_till_guest_order');
+ assert.equal(guest.onGuestPage(),true);
+ guest.forgetGuest();
+ assert.equal(guest.onGuestPage(),false);
+ delete (globalThis as {window?:unknown}).window;
+});
+
+test('SCREEN(page, second/new) at /quidtill encodes the page (and tab) in the window address',async()=>{
+ const opened:string[]=[];
+ const local=new Map<string,string>(),session=new Map<string,string>();
+ const store=(m:Map<string,string>)=>({getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v);},removeItem:(k:string)=>{m.delete(k);}});
+ (globalThis as {window?:unknown}).window={localStorage:store(local),sessionStorage:store(session),
+  location:{pathname:'/quidtill',search:'',origin:'https://x.test'},
+  open:(url:string)=>{opened.push(url);return {closed:false,focus:()=>undefined,close:()=>undefined,location:{href:url}};}};
+ const {openScreen,closeSecondScreen}=await import('../src/core/pages/PageRuntime/screenFormula.ts');
+ closeSecondScreen(); // the auto-open test's display window is still the second screen
+ const context={objects:[],apps:[{apiName:'quidtill',navigationPageApiNames:['kds']}],
+  pages:[{apiName:'kds',pageType:'App Page',status:'Active'}],
+  currentAppId:'quidtill',defaultObjectApiName:'Product'};
+ const sessionId='5f0c9a7e-1d2b-4c3d-9e8f-123456789abc';
+ openScreen({page:'kds',mode:'new'},context,()=>undefined,'parent',sessionId,'');
+ assert.equal(opened[0],'/quidtill?page=kds','new window lands on kds, not the start page');
+ openScreen({page:'kds',mode:'second',multiPage:'Pages',tab:2},context,()=>undefined,'parent',sessionId,'');
+ await new Promise(r=>setTimeout(r,0));await new Promise(r=>setTimeout(r,0));
+ assert.match(opened[1],/^https:\/\/x\.test\/quidtill\?page=kds&tab=Pages%3A2&screenSession=/);
+ delete (globalThis as {window?:unknown}).window;
 });
 
 test('a till cart filtered by its OWN device key keeps its session cart',async()=>{

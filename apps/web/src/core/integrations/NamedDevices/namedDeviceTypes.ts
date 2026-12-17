@@ -8,17 +8,47 @@ export const NAMED_DEVICE_CONNECTIONS:readonly string[]=NAMED_DEVICE_PICKLISTS['
 /** A till/kiosk is set up on the device itself; it has no printer link or connector. */
 export const isTerminalDeviceType=(deviceType:string)=>deviceType==='POS Terminal'||deviceType==='Kiosk';
 
+/** Only a POS Terminal can be set up on a device ("Which till is this?" lists
+ * POS Terminals only — the server's till assignment rejects a Kiosk), so only
+ * a POS Terminal must have a Code and Location. A Kiosk keeps those fields
+ * for identification, but they are optional and no till setup follows. */
+export const needsTillSetup=(deviceType:string)=>deviceType==='POS Terminal';
+
 export type NamedDeviceDraft={Id?:string;Name:string;DeviceType:string;Connection:string;Connector:string;
  DeviceId:string;Address:string;BaudRate:string;Code:string;Location:string;
  IsDefault:boolean;Active:boolean;Notes:string};
 
+/** Why this draft cannot save yet, or '' when it can. `locationsUnavailable`
+ * means the Location list could not be loaded: editing a till then keeps its
+ * current Location and must not be blocked by the failed fetch, while a new
+ * till still needs one (it cannot be picked until the list loads). */
+export function namedDeviceDraftError(draft:NamedDeviceDraft,
+ options:{locationsUnavailable?:boolean}={}):string{
+ if(!draft.Name.trim())return 'Enter a name';
+ if(needsTillSetup(draft.DeviceType)){
+  if(!draft.Code.trim())return 'Enter a code, like TILL2';
+  if(!draft.Location&&!(options.locationsUnavailable&&draft.Id))
+   return options.locationsUnavailable
+    ?'Locations could not be loaded. Try again, then choose the store / location'
+    :'Choose the store / location';
+ }
+ if(!isTerminalDeviceType(draft.DeviceType)&&draft.Connection==='Cloud API'
+  &&(!draft.Connector||!draft.DeviceId))
+  return 'Choose the connector and pair or type the Device ID';
+ if(!isTerminalDeviceType(draft.DeviceType)&&draft.Connection==='Network'&&!draft.DeviceId)
+  return 'Press Create printer link first';
+ return '';
+}
+
 /** Fields sent to the Record API. A terminal sends its Code and Location and never
- * printer/connector fields, so editing a till cannot clear its device setup. */
+ * printer/connector fields, so editing a till cannot clear its device setup.
+ * The Default tick is hidden for terminals, so its (possibly stale) value is
+ * never sent as-is: saving a terminal always clears IsDefault, which is also
+ * how a terminal that somehow became default is un-defaulted. */
 export function namedDeviceSaveValues(draft:NamedDeviceDraft):Record<string,unknown>{
- const common={Name:draft.Name,DeviceType:draft.DeviceType,IsDefault:draft.IsDefault,
-  Active:draft.Active,Notes:draft.Notes};
+ const common={Name:draft.Name,DeviceType:draft.DeviceType,Active:draft.Active,Notes:draft.Notes};
  if(isTerminalDeviceType(draft.DeviceType))
-  return {...common,Code:draft.Code.trim(),Location:draft.Location||null};
- return {...common,Connection:draft.Connection,Connector:draft.Connector,DeviceId:draft.DeviceId,
-  Address:draft.Address,BaudRate:draft.BaudRate};
+  return {...common,IsDefault:false,Code:draft.Code.trim(),Location:draft.Location||null};
+ return {...common,IsDefault:draft.IsDefault,Connection:draft.Connection,Connector:draft.Connector,
+  DeviceId:draft.DeviceId,Address:draft.Address,BaudRate:draft.BaudRate};
 }

@@ -731,3 +731,24 @@ test('CALLOUT needs Connector.Operation and pairs; REPEAT cannot nest',()=>{
  assert.throws(()=>compileActionFormula("=CALLOUT('QR.CreateOrder', 'Amount')",''),/pairs/);
  assert.throws(()=>compileActionFormula("=REPEAT(REPEAT(CLOSESCREEN(), TRUE), TRUE)",''),/REPEAT cannot be nested/);
 });
+
+test('browser: a saving action whose IF saves nothing this tap switches at once, with no server trip', async ()=>{
+ const code:PageCode={formulas:{},sources:{},recordSets:[],actions:{
+  'dock:click':{data:true,reads:[],writes:['Cart'],ui:['SCREEN'],run:async(scope:unknown)=>{
+   const $=scope as {state(n:string):unknown;setState(n:string,v:unknown):void;ui(n:string,...a:unknown[]):Promise<void>;
+    update(o:string,id:string,f:Record<string,unknown>):Promise<void>};
+   // IF(ISBLANK(sel), "", UPDATERECORD(Cart, …)), SCREEN(…), DockSel = "1"
+   if($.state('sel'))await $.update('Cart',String($.state('cart')),{SessionKey:''});
+   await $.ui('SCREEN','till','','','Pages','0');
+   $.setState('DockSel','1');
+  }}}};
+ const posts:string[]=[];
+ const rt=createPageCodeRuntime(code,{endpoint:'/apps/X',build:{buildId:'b'},sessionId:()=>'s-1',state:()=>({}),
+  request:(async(path:string)=>{posts.push(path);return {ok:true,sets:{}};}) as never});
+ const shown:Array<{state:Record<string,unknown>}>=[];
+ const effects:string[]=[];
+ await rt.run('dock:click',{},'',{show:update=>{shown.push(update);},effects:async list=>{effects.push(...list.map(e=>e.name));}});
+ assert.equal(posts.filter(path=>path.endsWith('/execute')).length,0,'no save, so no server trip');
+ assert.deepEqual(effects,['SCREEN']);
+ assert.equal(shown[0].state.DockSel,'1');
+});

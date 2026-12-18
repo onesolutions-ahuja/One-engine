@@ -806,7 +806,10 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    }
    // Screen-only action (STATE, SCREEN, LOCKSCREEN): nothing to save. One that reads rows
    // this screen does not hold (COUNTIFS on another Object, say) runs on the server instead.
-   if(!action.data&&(predicted||!action.reads.length)){
+   // A saving action whose prediction ran in full and saved nothing (its IF took a branch with
+   // no save) is screen-only for this tap too: it switches at once instead of waiting for the server.
+   const nothingSaved=Boolean(action.data)&&predicted&&!tap.changes.length;
+   if((!action.data||nothingSaved)&&(predicted||!action.reads.length)){
     if(!predicted)throw Error('This action needs the server');
     io.show({changes:[],state:{...tap.stateChanges}});
     timing.shown(true);

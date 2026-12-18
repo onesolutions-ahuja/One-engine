@@ -65,6 +65,12 @@ export function SmartTable({ className, visible = true, records = [], columns = 
     : customButtons.map(name => ({ name, label: name.replace('customButton', 'Action ') }));
   const cell = (row: Record<string, any>, column: TableColumn): ReactNode => {
     if (column.source) return asText(column.source(row));
+    // A lookup cell shows the linked record's Name, never its Id.
+    const named = row[column.field + '__name'];
+    if (named !== undefined && named !== null) return asText(named);
+    const related = row[column.field + '__r']
+      ?? (row[column.field] && typeof row[column.field] === 'object' ? row[column.field] : undefined);
+    if (related && typeof related === 'object') return asText(related.Name ?? '');
     return asText(row[column.field]);
   };
   const cellStyle = (column: TableColumn): CSSProperties => ({

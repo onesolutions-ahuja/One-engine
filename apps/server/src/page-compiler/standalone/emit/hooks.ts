@@ -103,10 +103,12 @@ function linked(expr:string):string{
    const target=own?.targets?.[field];
    const model=target?currentModels.get(target):undefined;
    if(!target||!model)return match;
-   const local=lowerFirst(camel(field))+'ById';
-   currentLinks.set(field,target);
+   // @Owner.Name reads the OwnerId field: the relationship name is not a field.
+   const fieldApi=own?.lookupFields?.[field]??field;
+   const local=lowerFirst(camel(fieldApi))+'ById';
+   currentLinks.set(fieldApi,target);
    currentHelpers.add('lookup');
-   const call='lookup('+row+', '+JSON.stringify(field+'.'+rest)+', { '+JSON.stringify(field)+': '+local+' })';
+   const call='lookup('+row+', '+JSON.stringify(fieldApi+'.'+rest)+', { '+JSON.stringify(fieldApi)+': '+local+' })';
    return typed(call,model.fields[rest]);
   });
 }
@@ -410,7 +412,27 @@ export function emitHooks(input:HooksInput):HookEmission{
     names.forEach((entry,at)=>{
      const source=listed.length||(at>0&&at<5)?slot(at,'Source'):undefined;
      const color=listed.length?slot(at,'Color'):undefined;
-     if(looksLikeFormula(source)){
+     // A column bound straight to a lookup field (or a source that is just
+     // that lookup) shows the linked record's Name per row, never its Id.
+     // The Name rides beside the row as <field>__name so the row keeps its Id.
+     const model=input.models.get(object);
+     const simple=typeof source==='string'
+      ?/^=?\s*@(?:([A-Za-z][A-Za-z0-9_]*)\.)?([A-Za-z][A-Za-z0-9_]*)(?:\.Name)?$/.exec(source.trim()):null;
+     const simpleField=simple&&(!simple[1]||simple[1]===object)
+      ?(model?.lookupFields?.[simple[2]!]??simple[2]!)
+      :simple&&simple[2]==='Name'&&simple[1]!==object
+       ?(model?.lookupFields?.[simple[1]!]??simple[1]!):undefined;
+     const lookupField=!looksLikeFormula(source)?entry
+      :simpleField&&model?.targets?.[simpleField]?simpleField:undefined;
+     const lookupTarget=lookupField?model?.targets?.[lookupField]:undefined;
+     if(lookupField&&lookupTarget){
+      if(looksLikeFormula(source))currentKeys.add('column'+String(at+1)+'Source');
+      const local=lowerFirst(camel(lookupField))+'ById';
+      currentLinks.set(lookupField,lookupTarget);
+      currentHelpers.add('lookup');currentHelpers.add('text');
+      extras.push(entry+'__name: text(lookup(row, '+q(lookupField+'.Name')
+       +', { '+q(lookupField)+': '+local+' }))');
+     }else if(looksLikeFormula(source)){
       currentKeys.add('column'+String(at+1)+'Source');
       extras.push(entry+': String('+compile(String(source),object)+')');
      }

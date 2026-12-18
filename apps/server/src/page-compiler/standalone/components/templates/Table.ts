@@ -70,11 +70,19 @@ const text = (row: object, key: string): string => {
   return value === undefined || value === null ? '' : String(value);
 };
 
-/** What a cell shows: a yes/no field is a tick or a dash, never the words true / false. */
+/** What a cell shows: a yes/no field is a tick or a dash, never the words true / false.
+ * A lookup cell shows the linked record's Name (<field>__name beside the row,
+ * or a related record the row carries), never its Id. */
 const cellText = (row: object, key: string): string => {
-  const value = (row as Record<string, unknown>)[key];
+  const record = row as Record<string, unknown>;
+  const named = record[key + '__name'];
+  if (named !== undefined && named !== null) return String(named);
+  const value = record[key];
   if (value === true) return '\u2713';
   if (value === false) return '\u2014';
+  const related = record[key + '__r'] ?? (value && typeof value === 'object' ? value : undefined);
+  if (related && typeof related === 'object')
+    return text(related as object, 'Name');
   return text(row, key);
 };
 

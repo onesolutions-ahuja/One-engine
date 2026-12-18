@@ -432,6 +432,9 @@ export function emitHooks(input:HooksInput):HookEmission{
       currentHelpers.add('lookup');currentHelpers.add('text');
       extras.push(entry+'__name: text(lookup(row, '+q(lookupField+'.Name')
        +', { '+q(lookupField)+': '+local+' }))');
+      // A column named by the relationship (Staff for StaffMember) is not a field of the
+      // row: it carries the lookup's Id, so the column's key is one the row type has.
+      if(!(entry in fields))extras.push(entry+': row['+q(lookupField)+']');
      }else if(looksLikeFormula(source)){
       currentKeys.add('column'+String(at+1)+'Source');
       extras.push(entry+': String('+compile(String(source),object)+')');

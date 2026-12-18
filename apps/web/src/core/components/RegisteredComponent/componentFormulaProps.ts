@@ -27,6 +27,8 @@ const rowDisplayProperties:Readonly<Record<string,ReadonlySet<string>>>={
   'column3Source','column4Source','column5Source','customButton1Label','customButton2Label']),
  smart_tabs:new Set(['itemDisabledWhen','textSource']),
  smart_selector:new Set(['itemDisabledWhen','textSource']),
+ // Lookup results are fetched by search, then Result text is read on each one.
+ smart_lookup:new Set(['textSource']),
  smart_navigation:new Set(['textSource']),
  smart_calendar:new Set(['calendarStartSource','calendarEndSource','calendarTitleSource','calendarStatusSource']),
  smart_table:new Set(['itemDisabledWhen','column2Source','column3Source','column4Source','column5Source']),
@@ -45,8 +47,13 @@ function readsNoRow(source:string):boolean{
 // Smart Table Columns: any column's Source and Color formula is read per row.
 const tableRowProperty=(apiName:string,key:string)=>apiName==='smart_table'&&/^column(?:[1-9]|1[0-2])(?:Source|Color)$/.test(key);
 export function isRowDisplayProperty(apiName:string,key:string,props:Readonly<Record<string,unknown>>):boolean {
- return Boolean((rowDisplayProperties[apiName]?.has(key)||tableRowProperty(apiName,key))
-  &&(Array.isArray(props.records)||Array.isArray(props.items)||props.dataCollection));
+ if(!rowDisplayProperties[apiName]?.has(key)&&!tableRowProperty(apiName,key))return false;
+ // A picker reads these on each result/option, and its rows need not be in
+ // props at all: Lookup results come from search, Selector options can come
+ // from a picklist or collection formula. Pre-evaluating either against
+ // records[0] (or an empty record) would stamp that one value on every row.
+ if(apiName==='smart_lookup'||apiName==='smart_selector')return true;
+ return Boolean(Array.isArray(props.records)||Array.isArray(props.items)||props.dataCollection);
 }
 
 export function resolveComponentFormulaProps(

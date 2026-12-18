@@ -657,8 +657,26 @@ function SmartMultiSelector({p,fire,options,fingerprint}){
 }
 function SmartLookup({p,style,fire}){
  const querySource=scopedExpression(p,"lookupValueFormula",p.lookupValueFormula??"",recordOf(p));
- const [query,setQuery]=React.useState(querySource);
- React.useEffect(()=>setQuery(querySource),[querySource]);
+ // Result text is read on each result row, never once for the whole list.
+ const display=row=>text(scopedExpression(p,"textSource",p.textSource??row.Name??row.name??row.label??row.title??row.Id??row.id??"",row));
+ // A value the page gave this box (its selection, e.g. the saved category)
+ // shows that record's name on open, like a Selector's preset. The Search
+ // value formula, when set, still wins.
+ const givenValue=p.givenValue&&typeof p.givenValue==="object"?p.givenValue.value:p.value;
+ const selectedRecord=givenValue===undefined||givenValue===null||givenValue===""?null
+  :recordsOf(p).find(row=>row&&typeof row==="object"
+   &&(String(row.Id??row.id??"")===String(givenValue)||display(row)===String(givenValue)));
+ const initialQuery=text(querySource)||(selectedRecord?display(selectedRecord):"");
+ const [query,setQuery]=React.useState(initialQuery);
+ const shownInitial=React.useRef(initialQuery);
+ React.useEffect(()=>{
+  // Follow a new given selection/search value, but never overwrite typing:
+  // only replace text that still shows the previous initial value (or blank).
+  if(initialQuery===shownInitial.current)return;
+  const previous=shownInitial.current;
+  shownInitial.current=initialQuery;
+  setQuery(current=>current===previous||current===""?initialQuery:current);
+ },[initialQuery]);
  const placeholder=scopedExpression(p,"label",p.placeholder??p.label??"Search records…",recordOf(p));
  const [opened,setOpened]=React.useState(false);
  const [results,setResults]=React.useState([]);
@@ -691,7 +709,6 @@ function SmartLookup({p,style,fire}){
  },[query,search,opened,p.objectApiName,p.previewOnly,p.builderPreview]);
  const candidates=p.builderPreview||p.previewOnly
   ?recordsOf(p).slice(0,200).filter(row=>row&&typeof row==="object"):[...results];
- const display=row=>text(scopedExpression(p,"textSource",p.textSource??row.Name??row.name??row.label??row.title??row.Id??row.id??"",row));
  const matches=p.builderPreview||p.previewOnly
   ?candidates.filter(row=>display(row).toLowerCase().includes(query.toLowerCase())).slice(0,20):candidates;
  return <div data-md-bind={p.builderPreview&&p.collectionFormula?"collectionFormula":undefined} className="smart-lookup" style={{...style,"--smart-placeholder-color":p.labelColor||"#64748b"}}>

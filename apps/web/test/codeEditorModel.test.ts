@@ -217,3 +217,35 @@ test('lines outside every Sub are reported (Save keeps them as comments in Gener
  assert.deepEqual(parsed.loose,[{line:1,text:'FLOW(Approve)'}]);
  assert.deepEqual(parsed.issues.map(issue=>issue.message),['Put this line inside a Sub … End Sub']);
 });
+
+test('duplicate (General) Subs auto-number with a notice, not a problem; event duplicate keeps merge note',()=>{
+ const text=['Public Sub MySub()','  FLOW(Approve)','End Sub','','Public Sub MySub()','  SCREEN(Orders)','End Sub','',
+  'Private Sub Pay_Click()','  MySub','  MySub2','End Sub'].join('\n');
+ const parsed=parsePageCode(text,page);
+ assert.deepEqual(parsed.renames,[{from:'MySub',to:'MySub2',line:5}]);
+ assert.match(parsed.general,/Public Sub MySub2\(\)/);
+ assert.deepEqual(parsed.issues,[]);
+ const issues=debugPageCode(text,{page,objects,pages:context.pages,flows:context.flows});
+ assert.deepEqual(issues.map(issue=>[issue.severity,issue.message]),
+  [['notice','Duplicate name: this Sub is now MySub2 (call MySub2 to run it)']]);
+ // A (General) Sub named like an event (with inputs) is renamed; the event keeps its name.
+ const clash=parsePageCode('Public Sub Pay_Click(x)\n  FLOW(Approve)\nEnd Sub\n\nPrivate Sub Pay_Click()\n  FLOW(Approve)\nEnd Sub',page);
+ assert.deepEqual(clash.renames,[{from:'Pay_Click',to:'Pay_Click2',line:1}]);
+ assert.equal(clash.events['b1|click'],'FLOW(Approve)');
+ // A second copy of the same event Sub cannot auto-number (Pay_Click2 would never run):
+ // it stays a problem and is kept as a comment, as before.
+ const twice=parsePageCode('Private Sub Pay_Click()\n  FLOW(Approve)\nEnd Sub\n\nPrivate Sub Pay_Click()\n  SCREEN(Orders)\nEnd Sub',page);
+ assert.deepEqual(twice.renames,[]);
+ assert.match(twice.issues[0].message,/already a Sub Pay_Click/);
+ assert.match(twice.general,/Duplicate of Pay_Click/);
+});
+
+test('module duplicate Subs auto-number in Debug; same name in another module/page is fine',()=>{
+ const code='Public Sub OpenTill()\n  SCREEN(Till)\nEnd Sub\n\nPublic Sub OpenTill()\n  SCREEN(Orders)\nEnd Sub';
+ const issues=debugCode(code,{page,componentId:GENERAL_ID,event:'',objects,pages:context.pages,flows:context.flows,
+  modules:[{name:'Payments',code},{name:'Stock',code:'Public Sub OpenTill()\n  SCREEN(Till)\nEnd Sub'}],module:'Payments'});
+ assert.deepEqual(issues.map(issue=>[issue.severity,issue.message]),
+  [['notice','Duplicate name: this Sub is now OpenTill2 (call OpenTill2 to run it)']]);
+ const subs=codeSubs('Sub OpenTill()\n  SCREEN(Till)\nEnd Sub',[{name:'Payments',code}]);
+ assert.deepEqual(subs.map(sub=>sub.name),['OpenTill','OpenTill','OpenTill2']);
+});

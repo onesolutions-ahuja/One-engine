@@ -36,6 +36,8 @@ body.code-editor-open .canvas-data-overflow-trigger{display:none!important}
 .code-editor-problems{max-height:120px;margin:0;padding:4px 0;overflow:auto;list-style:none;border-top:1px solid #fecaca;background:#fef2f2}
 .code-editor-problems button{width:100%;padding:3px 12px;border:0;background:none;color:#991b1b;font:inherit;text-align:left;cursor:pointer}
 .code-editor-problems button:hover{background:#fee2e2}
+.code-editor-problems li.is-notice button{color:#1d4ed8}
+.code-editor-problems li.is-notice button:hover{background:#dbeafe}
 .code-editor-problems b{margin-right:6px}
 .code-editor-data{position:fixed;z-index:6400;width:320px;max-height:420px;display:flex;flex-direction:column;background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 10px 30px rgba(15,23,42,.2)}
 .code-editor-data input{margin:8px;height:30px;padding:0 8px;border:1px solid #cbd5e1;border-radius:5px;font:inherit}

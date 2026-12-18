@@ -6,10 +6,10 @@ import {codeEdit,findAll} from './codeKeys';
 import ScreenPicker from '../ScreenPicker';
 import {placeScreenArgs,type ScreenPickerApps} from '../screenPickerTree';
 import type {ScreenTarget} from '../actionArgumentSuggestions';
-import {applyCodeChanges,codeSubs,componentNames,debugCode,debugPageCode,dotChoices,eventStub,eventsFor,generalCodeOf,
+import {applyCodeChanges,autoNumberPageCode,codeSubs,componentNames,debugCode,debugPageCode,dotChoices,eventStub,eventsFor,generalCodeOf,
  mentionChoices,pageCodeHost,pageCodeText,pageEvents,parsePageCode,savedEventCode,GENERAL_ID,PAGE_ID,
- type CodeComponent,type CodeFlow,type CodeModule,type CodeObject,type DebugIssue} from './codeEditorModel';
-import {codeBlocks} from '../../../../../../server/src/expression-engine/VbCode.js';
+ type CodeComponent,type CodeFlow,type CodeModule,type CodeObject,type DebugIssue,type SubRename} from './codeEditorModel';
+import {autoNumberDuplicateSubs,codeBlocks} from '../../../../../../server/src/expression-engine/VbCode.js';
 import {MODULE_NAME,modulesPath,setAppModules,useAppModules,type SavedModule} from './appModules';
 import {appDraftFor,keepAppDraft} from '../editor/management/appDraftStore';
 import {clearCodeDraft,moduleDraftKey,pageDraftKey,readCodeDraft,registerCodeSave,writeCodeDraft} from './codeDraftStore';
@@ -175,6 +175,35 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  const events=useMemo(()=>pageEvents(page,eventDefinitions),[page,eventDefinitions]);
  const caretLine=code.slice(0,caret).split('\n').length;
  const caretPlace=parsed?.places.find(place=>caretLine>=place.start&&caretLine<=place.end);
+ // Duplicate Sub names are auto-numbered (MySub2), never an error, with a small notice.
+ // Applied a moment after typing stops (complete blocks only), and again on Debug/Save, so
+ // the code box itself always shows the real name. Calls are never rewritten.
+ const renameNotice=(renames:readonly SubRename[])=>renames.map(rename=>
+  'Renamed duplicate Sub '+rename.from+' to '+rename.to).join(' · ');
+ const caretAfterRenames=(text:string,renames:readonly SubRename[])=>{
+  let at=caret;
+  for(const rename of renames)if(at>lineStart(text,rename.line))at+=rename.to.length-rename.from.length;
+  return at;
+ };
+ useEffect(()=>{
+  if(isModule||pageDraft===undefined||pageText!==deferredText||!parsed?.renames.length)return;
+  const renamed=autoNumberPageCode(pageText,page,eventDefinitions);
+  if(!renamed.renames.length)return;
+  const at=caretAfterRenames(pageText,renamed.renames);
+  setPageDraft(renamed.text);
+  setNote(renameNotice(renamed.renames));
+  requestAnimationFrame(()=>{area.current?.setSelectionRange(at,at);setCaret(at);});
+ },[parsed,pageText,deferredText]); // eslint-disable-line react-hooks/exhaustive-deps
+ const deferredCode=useSettledValue(code,300);
+ useEffect(()=>{
+  if(!isModule||moduleDrafts[moduleName]===undefined||code!==deferredCode)return;
+  const renamed=autoNumberDuplicateSubs(code);
+  if(!renamed.renames.length)return;
+  const at=caretAfterRenames(code,renamed.renames);
+  setModuleDrafts(old=>({...old,[moduleName]:renamed.code}));
+  setNote(renameNotice(renamed.renames));
+  requestAnimationFrame(()=>{area.current?.setSelectionRange(at,at);setCaret(at);});
+ },[isModule,code,deferredCode,moduleName]); // eslint-disable-line react-hooks/exhaustive-deps
  /** Show one event: jump to its Sub, or add an empty one at the end (VB6 does the same). */
  const showEvent=(componentId:string,event?:string)=>{
   if(isModule)return;
@@ -263,6 +292,15 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   // every Sub is not lost: it is kept in (General) as a comment, and shown as a problem.
   const split=pageChanged?parsePageCode(pageText,page,eventDefinitions):null;
   if(split?.issues.length)setIssues(split.issues.map(issue=>({line:issue.line,message:issue.message})));
+  // Duplicate Subs are auto-numbered in what is saved (and shown in the note below).
+  const renames:SubRename[]=[...(split?.renames??[])];
+  const moduleCode=new Map(dirtyModules.map(item=>{
+   const deduped=autoNumberDuplicateSubs(moduleDrafts[item.name]);
+   renames.push(...deduped.renames);
+   return [item.name,deduped.code] as const;
+  }));
+  if(renames.length&&dirtyModules.length)
+   setModuleDrafts(old=>({...old,...Object.fromEntries(moduleCode)}));
   const kept=split?.loose.length??0;
   if(split&&kept)split.general=[split.general,...split.loose.map(item=>"' Not in a Sub (line "+item.line+'): '+item.text.trim())]
    .filter(Boolean).join('\n');
@@ -281,7 +319,7 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
     }
     if(split.general.trim()!==generalCodeOf(page).trim())general=split.general;
    }
-   const typed=modules.map(item=>dirtyModules.includes(item)?{...item,code:moduleDrafts[item.name]}:item);
+   const typed=modules.map(item=>dirtyModules.includes(item)?{...item,code:moduleCode.get(item.name)??moduleDrafts[item.name]}:item);
    const components=applyCodeChanges(page,drafts,general,typed);
    const changed=components.some((item,index)=>item!==page.components[index]);
    const ok=changed?await onSave(components):true;
@@ -292,7 +330,7 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
    for(const item of dirtyModules){
     try{
      const {module:saved}=await request!<{module:SavedModule}>(modulesPath(app!,item.name),{method:'PUT',
-      body:JSON.stringify({code:moduleDrafts[item.name],expectedVersion:item.version})});
+      body:JSON.stringify({code:moduleCode.get(item.name)??moduleDrafts[item.name],expectedVersion:item.version})});
      next=next.map(old=>old.name===item.name?saved:old);
     }catch(error){failed.push(item.name+': '+(error instanceof Error?error.message:String(error)));}
    }
@@ -309,6 +347,7 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
    {
     setPageDraft(undefined);setModuleDrafts({});
     setNote((others.length?'Saved · also updated '+others.join(', ')+' (Publish to make them live)':'Saved')
+     +(renames.length?' · '+renameNotice(renames):'')
      +(kept?' · '+kept+' line'+(kept>1?'s':'')+' outside a Sub kept as comments in (General)':''));
    }
    return ok;
@@ -350,11 +389,26 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
   }catch(error){setModuleError(error instanceof Error?error.message:String(error));}
  };
  const debug=()=>{
+  // Auto-number duplicate Subs in the code box first, so Debug checks the real names and the
+  // notice shows what changed (a notice is not a problem).
+  let text=code;let renames:SubRename[]=[];
+  if(isModule){
+   const deduped=autoNumberDuplicateSubs(code);
+   text=deduped.code;renames=deduped.renames;
+   if(renames.length)setModuleDrafts(old=>({...old,[moduleName]:text}));
+  }else{
+   const deduped=autoNumberPageCode(code,page,eventDefinitions);
+   text=deduped.text;renames=deduped.renames;
+   if(renames.length)setPageDraft(text);
+  }
+  const modulesNow=typedModules.map(item=>item.name===moduleName?{...item,code:text}:item);
   const found=isModule
-   ?debugCode(code,{page,componentId:GENERAL_ID,event:'',objects,pages,flows,modules:typedModules,module:moduleName})
-   :debugPageCode(code,{page,objects,pages,flows,modules:typedModules,definitions:eventDefinitions});
+   ?debugCode(text,{page,componentId:GENERAL_ID,event:'',objects,pages,flows,modules:modulesNow,module:moduleName})
+   :debugPageCode(text,{page,objects,pages,flows,modules:typedModules,definitions:eventDefinitions});
   setIssues(found);
-  setNote(found.length?found.length+' problem'+(found.length>1?'s':''):'No problems found');
+  const problems=found.filter(issue=>issue.severity!=='notice').length;
+  setNote((problems?problems+' problem'+(problems>1?'s':''):'No problems found')
+   +(renames.length?' · '+renameNotice(renames):''));
  };
 
  // Typing help: after @ (ThisPage components, Pages, ThisTenant, Objects and fields), and after a
@@ -421,7 +475,8 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
  };
  const lines=code.split('\n');
  const byLine=new Map<number,DebugIssue[]>();
- for(const issue of issues??[])byLine.set(issue.line,[...(byLine.get(issue.line)??[]),issue]);
+ // Notices (auto-numbered Subs) are not marked red.
+ for(const issue of issues??[])if(issue.severity!=='notice')byLine.set(issue.line,[...(byLine.get(issue.line)??[]),issue]);
  const markOf=(text:string,line:number)=>byLine.get(line)?.map(issue=>issue.mark).find(value=>value&&text.includes(value));
  // Only the lines on screen are drawn (a page can have thousands), placed exactly where the text
  // box has scrolled to: read from the box after every change, so the colours never drift.
@@ -617,7 +672,8 @@ export default function PageCodeEditor({page,pages,pageChoices,objects,flows,eve
     </div>
    </div>
    {issues&&issues.length>0&&<ul className="code-editor-problems" aria-label="Problems">
-    {issues.map((issue,index)=><li key={index}><button type="button" onClick={()=>goTo(issue.line)}>
+    {issues.map((issue,index)=><li key={index} className={issue.severity==='notice'?'is-notice':''}>
+     <button type="button" onClick={()=>goTo(issue.line)}>
      <b>Line {issue.line}</b> {issue.message}</button></li>)}
    </ul>}
   </section>

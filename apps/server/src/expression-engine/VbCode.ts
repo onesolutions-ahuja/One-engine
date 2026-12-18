@@ -211,6 +211,74 @@ const RESERVED_SUB_NAMES=/^(?:If|Else|ElseIf|End|For|Each|Next|Dim|Do|Loop|While
 const SUB_HEAD=/^(?:(Public|Private)\s+)?(Sub|Function)\s+([A-Za-z][A-Za-z0-9_]*)\s*(?:\((.*)\))?(?:\s+As\s+[A-Za-z]\w*)?$/i;
 const PARAM=/^(Optional\s+)?(?:(?:ByVal|ByRef)\s+)?([A-Za-z][A-Za-z0-9_]*)(?:\s+As\s+[A-Za-z]\w*)?(?:\s*=\s*(.+))?$/i;
 
+/** A name a Sub or Function may not take at all (still an error, never auto-numbered). */
+export const isReservedSubName=(name:string)=>RESERVED_SUB_NAMES.test(name)||KNOWN_CALLS.test(name.toUpperCase());
+/** The next free name like `name`: MySub -> MySub2 -> MySub3 (MySub2 -> MySub3). `taken` holds
+ * lower-case names already used in this scope; comparison is case-insensitive, `_` is significant
+ * (My_Sub and MySub are different names). */
+export function nextFreeSubName(name:string,taken:ReadonlySet<string>):string{
+ const numbered=/^(.*?)(\d+)$/.exec(name);
+ let stem=name,number=2;
+ if(numbered&&numbered[1]){stem=numbered[1];number=Number(numbered[2])+1;}
+ let candidate=stem+number;
+ while(taken.has(candidate.toLowerCase())||isReservedSubName(candidate))candidate=stem+(++number);
+ return candidate;
+}
+export type SubRename={from:string;to:string;line:number};
+/** One Sub/Function block's text with its heading renamed (a Function's own answer lines,
+ * `Name = value`, follow it; calls to the old name are left exactly as written). */
+export function renameSubBlock(text:string,from:string,to:string):string{
+ const lines=text.replace(/\r\n?/g,'\n').split('\n');
+ const head=new RegExp('^(\\s*(?:(?:Public|Private)\\s+)?(?:Sub|Function)\\s+)'+from+'(?=[\\s(]|$)','i');
+ const answer=new RegExp('^(\\s*)'+from+'(\\s*=(?!=))','i');
+ return lines.map((line,index)=>{
+  if(index===0)return line.replace(head,'$1'+to);
+  return line.replace(answer,'$1'+to+'$2');
+ }).join('\n');
+}
+/**
+ * Duplicate Sub/Function names in one code box (a page's (General) code, or one App Module) are
+ * auto-numbered, not an error: the second `Public Sub MySub` becomes `Public Sub MySub2`, the
+ * third MySub3. Only complete blocks (with End Sub/Function) are renamed, so a heading still
+ * being typed is left alone. `takenNames` are names already used in this scope (e.g. event Subs);
+ * the same name in another page/module is a different scope and is not passed in. Reserved names
+ * are left as written (generalSubs reports them). Calls are never rewritten.
+ */
+export function autoNumberDuplicateSubs(code:string,takenNames:readonly string[]=[]):{code:string;renames:SubRename[]}{
+ const lines=code.replace(/\r\n?/g,'\n').split('\n');
+ const taken=new Set(takenNames.map(name=>name.toLowerCase()));
+ const renames:SubRename[]=[];
+ let open:{name:string;start:number;renameTo?:string}|null=null;
+ const close=(end:number)=>{
+  if(!open)return;
+  if(open.renameTo){
+   const block=renameSubBlock(lines.slice(open.start,end+1).join('\n'),open.name,open.renameTo);
+   lines.splice(open.start,end-open.start+1,...block.split('\n'));
+   renames.push({from:open.name,to:open.renameTo,line:open.start+1});
+  }
+  open=null;
+ };
+ for(let index=0;index<lines.length;index++){
+  const trimmed=lines[index].trim();
+  const head=SUB_HEAD.exec(trimmed);
+  if(head){
+   // A heading inside an open block: the open one has no End (Debug says so); it is not renamed.
+   if(open)taken.add(open.name.toLowerCase());
+   const name=head[3];
+   let renameTo:string|undefined;
+   if(!isReservedSubName(name)){
+    if(taken.has(name.toLowerCase()))renameTo=nextFreeSubName(name,taken);
+    taken.add((renameTo??name).toLowerCase());
+   }
+   open={name,start:index,...(renameTo?{renameTo}:{})};
+   continue;
+  }
+  if(open&&/^End\s+(Sub|Function)$/i.test(trimmed))close(index);
+ }
+ // An unclosed last block is left as written (still being typed, or Debug reports it).
+ return {code:lines.join('\n'),renames};
+}
+
 /** The inputs written in a Sub or Function heading: `(ByVal a As Integer, Optional b = 1)`. */
 function subParams(text:string|undefined,line:number,issues:VbIssue[]):VbParam[]{
  const params:VbParam[]=[];

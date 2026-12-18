@@ -1,6 +1,7 @@
 import {Parser,type Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
 import {tokenize} from '../../../../../server/src/expression-engine/FormulaTokenizer.js';
 import {isActionPlan} from '../../../../../server/src/expression-engine/ActionFormulas.js';
+import {firstShownAs} from './optimisticIds.js';
 /** Object-scoped page invalidation. Unscoped events remain compatible with existing Flows. */
 export type SavedRecordMutation={
  objectApiName:string;operation:'create'|'update'|'delete';record:Readonly<Record<string,unknown>>;
@@ -117,14 +118,14 @@ export function applySavedRecordMutations(
  // Several filters are exact too: a list with OR/NOT logic is marked unpredictable above.
  // Remove the provisional rows of the prediction this real save replaces.
  const provisional=detail?.replacesOptimistic?'ffffffff-ffff-4fff-8fff-'+detail.replacesOptimistic:null;
- const kept=provisional?rows.filter(row=>!(typeof row.Id==='string'&&row.Id.startsWith(provisional))):rows;
+ const isProvisional=(id:unknown)=>Boolean(provisional)&&typeof id==='string'&&id.startsWith(provisional!);
+ const kept=provisional?rows.filter(row=>!isProvisional(row.Id)):rows;
  const removed=rows.length-kept.length;
- rows=kept;
- if(!own.length)return removed?{records:[...rows],total:scope.total-removed}:null;
+ if(!own.length)return removed?{records:[...kept],total:scope.total-removed}:null;
  // Only a fully loaded list can take an insert or delete without a page shift.
- if(rows.length!==scope.total-removed||scope.total>=scope.pageSize)return null;
+ if(kept.length!==scope.total-removed||scope.total>=scope.pageSize)return null;
  // New rows must carry every column the list already shows (formula fields etc.).
- const columns=rows.length?Object.keys(rows[0]):null;
+ const columns=kept.length?Object.keys(kept[0]):null;
  const matches=(record:Readonly<Record<string,unknown>>):boolean|null=>{
   const related=scope.relatedFilter;
   if(related){
@@ -138,11 +139,15 @@ export function applySavedRecordMutations(
   }
   return true;
  };
+ // Provisional rows stay in place for now: a saved row takes its provisional row's slot
+ // (not the end of the list), so quick taps never swap line order. Leftovers go below.
  let next=rows.map(row=>({...row}));
  let total=scope.total-removed;
  for(const change of own){
   const record=change.record;
   if(!record||typeof record.Id!=='string')return null;
+  // Already counted in `removed`; its slot is kept for the saved row.
+  if(change.operation==='delete'&&isProvisional(record.Id))continue;
   const index=next.findIndex(row=>row.Id===record.Id);
   if(change.operation==='delete'){
    if(index>=0){next.splice(index,1);total--;}
@@ -163,10 +168,15 @@ export function applySavedRecordMutations(
    else{next.splice(index,1);total--;}
   }else if(fits){
    if(change.operation!=='create')return null;
-   next=[...next,detail?.optimistic&&columns
-    ?{...Object.fromEntries(columns.map(field=>[field,null])),...record}:{...record}];total++;
+   const row=detail?.optimistic&&columns
+    ?{...Object.fromEntries(columns.map(field=>[field,null])),...record}:{...record};
+   const was=firstShownAs(record.Id);
+   const slot=was&&isProvisional(was)?next.findIndex(item=>item.Id===was):-1;
+   if(slot>=0)next[slot]=row;else next=[...next,row];
+   total++;
   }
  }
+ if(provisional)next=next.filter(row=>!isProvisional(row.Id));
  return {records:next,total};
 }
 

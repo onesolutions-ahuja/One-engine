@@ -73,3 +73,57 @@ test('a report becomes a collection a Table or Chart can show with no setup',()=
  assert.deepEqual(object.fields.map(field=>[field.apiName,field.label]),[['Product','Product'],['Count','Count'],['SumOfLineTotal','Sum of Line total']]);
  assert.deepEqual(chartColumns(result),{label:result.columns[0],value:result.columns[1]});
 });
+
+test('report library: folders, search and share choices',async()=>{
+ const {reportsIn,folderCounts,principalChoices,sharingSummary,UNFILED}=await import('../src/component-libraries/smart_report_builder/reportModel.mjs');
+ const list=[{name:'Sales',label:'Daily sales',folder:'Daily',description:'',visibility:'app'},
+  {name:'Gold',label:'Gold customers',folder:'',description:'loyalty tier',visibility:'private'},
+  {name:'Refunds',label:'Refunds',folder:'daily',description:'',visibility:'app'}];
+ assert.deepEqual(reportsIn(list,'','').map(r=>r.name),['Sales','Gold','Refunds']);
+ assert.deepEqual(reportsIn(list,'Daily','').map(r=>r.name),['Sales','Refunds'],'folders ignore letter case');
+ assert.deepEqual(reportsIn(list,UNFILED,'').map(r=>r.name),['Gold']);
+ assert.deepEqual(reportsIn(list,'','loyalty').map(r=>r.name),['Gold'],'search reads descriptions too');
+ assert.deepEqual(reportsIn(list,'','daily sal').map(r=>r.name),['Sales'],'every word must match');
+ const counts=folderCounts(list,['Daily','Finance']);
+ assert.equal(counts[''],3);assert.equal(counts[UNFILED],1);assert.equal(counts.daily,2);assert.equal(counts.finance,0);
+ const people={users:[{id:'u1',name:'Amir'}],roles:[{apiName:'Cashier',label:'Cashier'}],permissionSets:[{apiName:'Fin',label:''}]};
+ assert.deepEqual(principalChoices(people,'user'),[{value:'u1',label:'Amir'}]);
+ assert.deepEqual(principalChoices(people,'permission_set'),[{value:'Fin',label:'Fin'}]);
+ assert.equal(sharingSummary(list[1]),'Only shared');
+ const component=read('../src/component-libraries/smart_report_builder/SmartComponent.jsx');
+ assert.match(component,/setTab\("builder"\)\}>Builder<\/button>/,'Builder is its own tab');
+ assert.match(component,/list\.canBuild&&tab==="builder"/,'Builder only for people who can build');
+});
+
+test('builder: moving columns keeps the sort on the same column; sort offers only what the server can sort',async()=>{
+ const {moveColumn,sortChoices,fieldGroups,searchChoices}=await import('../src/component-libraries/smart_report_builder/reportModel.mjs');
+ const draft={kind:'table',sortBy:'c2',sortDir:'asc',blocks:[{object:'CartLine',label:'',columns:[
+  {field:'Name',summary:'',label:''},{field:'Product.Category.Name',summary:'',label:''},{field:'LineTotal',summary:'',label:''}]}]};
+ const moved=moveColumn(draft,0,2,0);
+ assert.deepEqual(moved.blocks[0].columns.map((c:{field:string})=>c.field),['LineTotal','Name','Product.Category.Name']);
+ assert.equal(moved.sortBy,'c0');
+ assert.equal(moveColumn(draft,0,0,9),draft,'out of range: unchanged');
+ assert.deepEqual(sortChoices(draft,objects).map((c:{value:string})=>c.value),['c0','c2'],'table: own fields only, not lookups');
+ const summary={kind:'summary',sortBy:'b0_c1',blocks:[{object:'CartLine',label:'',groupBy:'Product',columns:[
+  {field:'',summary:'COUNT',label:''},{field:'LineTotal',summary:'SUM',label:''}]}]};
+ assert.deepEqual(sortChoices(summary,objects).map((c:{label:string})=>c.label),['Group','Count of records','Sum of Line total']);
+ assert.equal(moveColumn(summary,0,1,0).sortBy,'b0_c0');
+ const groups=fieldGroups(fieldChoices(objects,'CartLine'),'Cart Line');
+ assert.deepEqual(groups.map((g:{group:string})=>g.group),['Cart Line','Product','Product › Category']);
+ assert.deepEqual(searchChoices(fieldChoices(objects,'CartLine'),'category name').map((c:{path:string})=>c.path),['Product.Category.Name']);
+});
+
+test('viewer: sort, filter and order only change what this person sees',async()=>{
+ const {viewRows,viewColumns,columnValues,viewTotals,viewChanged,emptyView}=await import('../src/component-libraries/smart_report_builder/reportModel.mjs');
+ const table={...result,kind:'table',columns:[{key:'c0',label:'Name',type:'text',block:0},{key:'c1',label:'Total',type:'number',block:0}],
+  rows:[{_id:1,c0:'Cola',c1:2},{_id:2,c0:'ale',c1:9},{_id:3,c0:'Cola',c1:5},{_id:4,c0:'',c1:null}],totals:{c1:16}};
+ assert.deepEqual(viewRows(table,{sort:{key:'c1',dir:'desc'},filters:{}}).map((r:{_id:number})=>r._id),[2,3,1,4],'blanks last');
+ assert.deepEqual(viewRows(table,{sort:{key:'c0',dir:'asc'},filters:{}}).map((r:{_id:number})=>r._id),[2,1,3,4],'text sort ignores case');
+ assert.deepEqual(viewRows(table,{filters:{c0:['Cola']}}).map((r:{_id:number})=>r._id),[1,3]);
+ assert.deepEqual(viewRows(table,{filters:{c1:{min:'3',max:''}}}).map((r:{_id:number})=>r._id),[2,3]);
+ assert.deepEqual(columnValues(table,'c0'),['','ale','Cola']);
+ assert.deepEqual(viewTotals(table,viewRows(table,{filters:{c0:['Cola']}})),{c1:7});
+ assert.deepEqual(viewColumns(table.columns,{order:['c1','c0']}).map((c:{key:string})=>c.key),['c1','c0']);
+ assert.equal(viewChanged(emptyView()),false);
+ assert.equal(table.rows.length,4,'the report itself is not changed');
+});

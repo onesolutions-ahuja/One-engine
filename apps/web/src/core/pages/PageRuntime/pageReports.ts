@@ -15,6 +15,13 @@ export type ReportColumn={key:string;label:string;type:string;block:number};
 export type ReportResult={name:string;label:string;kind:string;showAs:string;columns:ReportColumn[];rows:Row[];
  totals:Row;total:number;cut:boolean};
 export type ReportRunOptions={inputs?:Record<string,unknown>;timeZone?:string};
+export type ReportVisibility='app'|'private';
+export type ReportShare={type:'user'|'role'|'permission_set';principal:string;access:'read'|'edit'};
+export type ReportSharing={visibility:ReportVisibility;ownerId:string;ownerName:string;shares:ReportShare[]};
+export type ReportPrincipals={users:Array<{id:string;name:string}>;roles:Array<{apiName:string;label:string}>;
+ permissionSets:Array<{apiName:string;label:string}>};
+export type ReportListItem={name:string;label:string;description:string;inputs:string[];folder:string;
+ visibility:ReportVisibility;ownerId:string;ownerName:string;isOwner:boolean;canEdit:boolean;updatedAt:string};
 
 const byRequest=new WeakMap<Request,Map<string,ReturnType<typeof createReportApi>>>();
 /** One api object per page request function and app, so components keep the same one. */
@@ -31,14 +38,24 @@ function createReportApi(request:Request,app:string){
  const post=<T>(path:string,body:unknown)=>request<T>(path,{method:'POST',body:JSON.stringify(body)});
  return {
   app,
-  list:()=>request<{reports:Array<{name:string;label:string;inputs:string[]}>;canManage:boolean}>(base+'/reports'),
-  get:(name:string)=>request<{report:Row;inputs:string[]}>(one(name)),
+  list:()=>request<{reports:ReportListItem[];folders:string[];canManage:boolean;canCreate:boolean;canBuild:boolean}>(base+'/reports'),
+  get:(name:string)=>request<{report:Row;inputs:string[];canEdit:boolean}>(one(name)),
   save:(name:string,report:Row)=>request<{report:Row}>(one(name),{method:'PUT',body:JSON.stringify(report)}),
   remove:(name:string)=>request<{deleted:boolean}>(one(name),{method:'DELETE'}),
   run:(name:string,options:ReportRunOptions)=>post<{result:ReportResult}>(one(name)+'/run',options),
   preview:(report:Row,options:ReportRunOptions)=>post<{result:ReportResult}>(base+'/report-preview',
    {report,name:report.name,...options}),
   catalog:()=>request<{objects:Array<Row>}>(base+'/report-catalog'),
+  /* Folders, sharing and owner (report-access on the server decides who may). */
+  folders:()=>request<{folders:string[]}>(base+'/report-folders'),
+  createFolder:(name:string)=>post<{folder:string}>(base+'/report-folders',{name}),
+  deleteFolder:(name:string)=>request<{deleted:boolean}>(base+'/report-folders/'+encodeURIComponent(name),{method:'DELETE'}),
+  moveToFolder:(name:string,folder:string)=>request<{folder:string}>(one(name)+'/folder',{method:'PUT',body:JSON.stringify({folder})}),
+  access:(name:string)=>request<ReportSharing>(one(name)+'/access'),
+  setAccess:(name:string,sharing:{visibility:ReportVisibility;shares:ReportShare[]})=>
+   request<ReportSharing>(one(name)+'/access',{method:'PUT',body:JSON.stringify(sharing)}),
+  setOwner:(name:string,ownerId:string)=>request<ReportSharing>(one(name)+'/owner',{method:'PUT',body:JSON.stringify({ownerId})}),
+  principals:()=>request<ReportPrincipals>(base+'/report-principals'),
   /** Every row as .xlsx or .csv, saved by the browser. */
   exportFile:async(name:string,options:ReportRunOptions&{format:'xlsx'|'csv'})=>{
    const answer=await post<{fileName:string;contentType:string;base64:string;rows:number;total:number;cut:boolean}>(one(name)+'/export',options);

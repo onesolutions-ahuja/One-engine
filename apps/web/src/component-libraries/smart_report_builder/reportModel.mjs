@@ -127,3 +127,134 @@ export function chartColumns(result){
  const value=columns.find(column=>column.type==="number"&&column.key!==label?.key);
  return {label,value};
 }
+
+/** Library folders: "" = all reports, UNFILED = reports in no folder, else a folder name. */
+export const UNFILED="\u0000unfiled";
+/** Reports in a folder that match a search (label, name or description), in their list order. */
+export function reportsIn(reports,folder,search){
+ const words=String(search||"").toLowerCase().split(/\s+/).filter(Boolean);
+ return (reports||[]).filter(report=>{
+  if(folder===UNFILED?report.folder:folder&&String(report.folder||"").toLowerCase()!==folder.toLowerCase())return false;
+  const text=(report.label+" "+report.name+" "+(report.description||"")).toLowerCase();
+  return words.every(word=>text.includes(word));
+ });
+}
+/** How many reports each folder holds, for the folder list ("" = all, UNFILED = none). */
+export function folderCounts(reports,folders){
+ const counts={"":(reports||[]).length,[UNFILED]:0};
+ for(const folder of folders||[])counts[folder.toLowerCase()]=0;
+ for(const report of reports||[]){
+  const key=report.folder?String(report.folder).toLowerCase():UNFILED;
+  counts[key]=(counts[key]||0)+1;
+ }
+ return counts;
+}
+export const SHARE_TYPES=[["role","Role"],["permission_set","Permission set"],["user","User"]];
+/** The choices for one share type from the server's principals list. */
+export function principalChoices(principals,type){
+ if(!principals)return [];
+ if(type==="user")return (principals.users||[]).map(user=>({value:user.id,label:user.name}));
+ const list=type==="role"?principals.roles:principals.permissionSets;
+ return (list||[]).map(item=>({value:item.apiName,label:item.label||item.apiName}));
+}
+/** Who can see a report, in a few words ("Everyone in the app", "Only shared · 2"). */
+export function sharingSummary(report){
+ if(!report)return "";
+ return report.visibility==="private"?"Only shared":"Everyone in the app";
+}
+
+/* ---- Builder: column order, sort and the field picker ---- */
+/** The result key the server gives a column (table: c0, c1...; summary: b<block>_c<n>). */
+export function columnKey(draft,blockIndex,index){
+ return draft.kind==="table"?"c"+index:"b"+blockIndex+"_c"+index;
+}
+/** Move one column; the report's sort stays on the same column. */
+export function moveColumn(draft,blockIndex,from,to){
+ const block=draft.blocks[blockIndex];
+ if(!block||from===to||from<0||to<0||from>=block.columns.length||to>=block.columns.length)return draft;
+ const order=block.columns.map((_,index)=>index);
+ const [moved]=order.splice(from,1);order.splice(to,0,moved);
+ const keyOf=index=>columnKey(draft,blockIndex,index);
+ const remap=Object.fromEntries(order.map((old,now)=>[keyOf(old),keyOf(now)]));
+ return {...draft,sortBy:remap[draft.sortBy]??draft.sortBy,
+  blocks:draft.blocks.map((item,at)=>at===blockIndex?{...item,columns:order.map(index=>item.columns[index])}:item)};
+}
+/** Columns the report can be sorted by, with readable names. */
+export function sortChoices(draft,objects){
+ const out=[];
+ if(draft.kind!=="table"&&draft.blocks.some(block=>block.groupBy))out.push({value:"group",label:"Group"});
+ const labels=new Map(),lookups=new Set();
+ draft.blocks.forEach(block=>fieldChoices(objects,block.object).forEach(choice=>{
+  labels.set(block.object+"|"+choice.path,choice.label);if(choice.lookup)lookups.add(block.object+"|"+choice.path);}));
+ draft.blocks.forEach((block,blockIndex)=>block.columns.forEach((column,index)=>{
+  // A table report is sorted by the database: only by the Object's own fields (not lookups).
+  if(draft.kind==="table"&&(!column.field||column.field.includes(".")||lookups.has(block.object+"|"+column.field)))return;
+  const field=column.field?labels.get(block.object+"|"+column.field)||column.field:"records";
+  const named=column.label||(draft.kind==="table"?field:(SUMMARIES.find(([value])=>value===column.summary)?.[1]||"")+" of "+field);
+  out.push({value:columnKey(draft,blockIndex,index),label:(draft.blocks.length>1?(block.label||block.object)+": ":"")+named});
+ }));
+ return out;
+}
+/** Field choices in groups for the picker: the Object's own fields, then each lookup path. */
+export function fieldGroups(choices,objectLabel){
+ const groups=new Map();
+ for(const choice of choices){
+  const parts=choice.label.split(" › ");
+  const group=parts.length>1?parts.slice(0,-1).join(" › "):objectLabel;
+  if(!groups.has(group))groups.set(group,{group,depth:parts.length-1,items:[]});
+  groups.get(group).items.push({...choice,name:parts[parts.length-1]});
+ }
+ return [...groups.values()];
+}
+/** Choices whose label has every word of the search. */
+export function searchChoices(choices,search){
+ const words=String(search||"").toLowerCase().split(/\s+/).filter(Boolean);
+ return words.length?choices.filter(choice=>words.every(word=>choice.label.toLowerCase().includes(word))):choices;
+}
+
+/* ---- Viewer: sort, filter and order columns on screen (this person's view only) ---- */
+export const emptyView=()=>({sort:null,filters:{},order:null});
+export const viewChanged=view=>Boolean(view&&(view.sort||view.order||Object.keys(view.filters||{}).length));
+/** The columns in the order this person dragged them to. */
+export function viewColumns(columns,view){
+ if(!view?.order)return columns;
+ const byKey=new Map(columns.map(column=>[column.key,column]));
+ const ordered=view.order.map(key=>byKey.get(key)).filter(Boolean);
+ return [...ordered,...columns.filter(column=>!view.order.includes(column.key))];
+}
+/** Text a cell is filtered by (what the person sees). */
+const cellText=(value,type)=>value===null||value===undefined||value===""?"":formatCell(value,type);
+export function viewRows(result,view){
+ if(!result)return [];
+ const types=new Map(result.columns.map(column=>[column.key,column.type]));
+ let rows=result.rows.filter(row=>Object.entries(view?.filters||{}).every(([key,filter])=>{
+  const type=types.get(key);
+  if(Array.isArray(filter))return filter.includes(cellText(row[key],type));
+  const number=Number(row[key]);
+  if(filter.min!==""&&filter.min!==undefined&&!(number>=Number(filter.min)))return false;
+  if(filter.max!==""&&filter.max!==undefined&&!(number<=Number(filter.max)))return false;
+  return true;
+ }));
+ if(view?.sort&&types.has(view.sort.key)){
+  const {key,dir}=view.sort,sign=dir==="desc"?-1:1,number=types.get(key)==="number";
+  rows=[...rows].sort((a,b)=>{
+   const x=a[key],y=b[key];
+   if(x===null||x===undefined||x==="")return 1;
+   if(y===null||y===undefined||y==="")return -1;
+   return (number?Number(x)-Number(y):String(x).localeCompare(String(y),undefined,{numeric:true,sensitivity:"base"}))*sign;
+  });
+ }
+ return rows;
+}
+/** The different values of one column, as shown, for its filter list. */
+export function columnValues(result,key){
+ const type=result.columns.find(column=>column.key===key)?.type;
+ return [...new Set(result.rows.map(row=>cellText(row[key],type)))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+}
+/** Totals of the rows left after this person's filters (the server's totals cover every row). */
+export function viewTotals(result,rows){
+ const totals={};
+ for(const column of result.columns)if(column.type==="number"&&result.totals[column.key]!==undefined)
+  totals[column.key]=rows.reduce((sum,row)=>sum+(Number(row[column.key])||0),0);
+ return totals;
+}

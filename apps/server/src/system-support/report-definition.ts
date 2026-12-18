@@ -74,6 +74,8 @@ export type ReportDefinition={
  datePreset:ReportDatePreset;dateFrom:string;dateTo:string;bucket:ReportBucket;
  sortBy:string;sortDir:'asc'|'desc';showAs:ReportShowAs;blocks:ReportBlock[];
  version?:number;updatedAt?:string;
+ /** Set when read back: where it is filed, who can see it and who owns it (report-access.ts). */
+ folder?:string;visibility?:'app'|'private';ownerId?:string;ownerName?:string;
 };
 
 export const REPORT_DATE_PRESETS=['all','today','yesterday','this_week','last_week','this_month','last_month',

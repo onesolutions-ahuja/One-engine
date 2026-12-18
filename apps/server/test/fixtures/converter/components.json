@@ -33,6 +33,7 @@
     {"library": "smart_line_items"},
     {"library": "smart_id_card", "event": "click"},
     {"library": "smart_paired_screens"},
-    {"library": "smart_profile_grid", "event": "click"}
+    {"library": "smart_profile_grid", "event": "click"},
+    {"library": "smart_report_builder"}
   ]
 }

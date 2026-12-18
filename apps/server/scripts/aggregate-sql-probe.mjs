@@ -118,6 +118,17 @@ try{
  const byKey=new Map(grouped.groups.map(item=>[item.key,item.values]));
  assert.deepEqual(byKey.get('G3'),[exact(g3.map(amount)),g3.length]);
  assert.equal(grouped.groups.length,3);
+ // 6b. Pivot: one GROUP BY over several fields at once (Group, then month of Sold on).
+ const pivot=await timed('GROUP BY 2 fields',()=>agg(admin,[{kind:'SUM',field:'Amount'},{kind:'COUNT'}],
+  {aggregateGroups:[{field:'Grp'},{field:'SoldOn',bucket:'month'}],filters:[{field:'Grp',operator:'in',value:['G3']}]}));
+ const g3Jan=g3.filter(i=>day(i).startsWith('2026-01'));
+ const jan=pivot.groups.find(item=>item.keys?.[0]==='G3'&&item.keys?.[1]==='2026-01-01');
+ assert.deepEqual(jan?.values,[exact(g3Jan.map(amount)),g3Jan.length]);
+ assert.equal(jan?.key,'G3\u001f2026-01-01');
+ assert.equal(pivot.groups.reduce((sum,item)=>sum+item.values[1],0),g3.length,'every row in exactly one cell');
+ await assert.rejects(agg(admin,[{kind:'COUNT'}],{aggregateGroups:[{field:'Grp'}],aggregateGroupBy:'Grp'}),/Invalid totals grouping/);
+ await assert.rejects(agg(admin,[{kind:'COUNT'}],{aggregateGroups:[{field:'Grp',bucket:'month'}]}),/needs a Date/);
+ await assert.rejects(agg(cashier,[{kind:'COUNT'}],{aggregateGroups:[{field:'Amount'}]}),/Permission error/);
  // 7. Exact maths: 0.1 + 1.1 = 1.2 (JavaScript gives 1.2000000000000002).
  const twoRows=await agg(admin,[{kind:'SUM',field:'Amount'}],{filters:[{field:'Name',operator:'in',value:['Sale 50','Sale 101']}]});
  assert.equal(twoRows.values[0],1.2);

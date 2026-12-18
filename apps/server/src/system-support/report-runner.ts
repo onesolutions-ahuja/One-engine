@@ -27,6 +27,10 @@ export type ReportResult={
  total:number;cut:boolean;
  range:{preset:ReportDatePreset;from:string;to:string};
  inputs:Record<string,string>;
+ /** false: no totals row (and, in a pivot, no total columns). */
+ showTotals:boolean;
+ /** Pivot: how many row-group columns lead (group, group2, group3). Subtotal rows have _subtotal = their level (1-3). */
+ levels?:number;
 };
 export type ReportRunOptions={inputs?:Record<string,unknown>;timeZone?:string;limit?:number;now?:Date};
 
@@ -258,12 +262,14 @@ export async function runReport(deps:ReportRunDeps,actor:ReportActor,definition:
  const catalog=new Catalog(await deps.objects(actor.tenant_id));
  const {preset,from,to,range}=effectiveRange(definition,inputs,timeZone,options.now??new Date());
  const related=new Related(deps,actor);
- const base={name:definition.name,label:definition.label,kind:definition.kind,showAs:definition.showAs,
+ const base={name:definition.name,label:definition.label,kind:definition.kind,showAs:definition.showAs,showTotals:definition.showTotals!==false,
   range:{preset,from:range?.from??'',to:range?.to?addDays(range.to,-1):''},
   inputs:Object.fromEntries([...inputs].map(([key,value])=>[key,value]))};
- return definition.kind==='table'
-  ?{...base,...await runTable(deps,actor,definition,catalog,related,range,inputs,timeZone,limit)}
-  :{...base,...await runSummary(deps,actor,definition,catalog,related,range,inputs,timeZone,limit)};
+ if(definition.kind==='table')return {...base,...await runTable(deps,actor,definition,catalog,related,range,inputs,timeZone,limit)};
+ const block=definition.blocks[0];
+ if(definition.blocks.length===1&&(block.groupBy2||block.groupBy3||block.across))
+  return {...base,...await runPivot(deps,actor,definition,catalog,related,range,inputs,timeZone,limit)};
+ return {...base,...await runSummary(deps,actor,definition,catalog,related,range,inputs,timeZone,limit)};
 }
 
 async function runTable(deps:ReportRunDeps,actor:ReportActor,definition:ReportDefinition,catalog:Catalog,
@@ -418,4 +424,174 @@ async function runSummary(deps:ReportRunDeps,actor:ReportActor,definition:Report
   });
  }
  return {columns,rows:rows.slice(0,limit),totals,total:rows.length,cut:rows.length>limit};
+}
+
+/* ---------------- pivot ---------------- */
+/** Columns a pivot may spread its values over (one per Till, per month...). */
+const MAX_PIVOT_COLUMNS=60;
+const SUMMARY_WORD:Record<string,string>={SUM:'Sum',AVG:'Average',MIN:'Min',MAX:'Max'};
+type PivotDim={path:string;steps:PathStep[];bucket:''|'day'|'week'|'month';label:string};
+type PivotNode={label:string;sortKey:string;raw:number[];across:Map<string,number[]>;children:Map<string,PivotNode>};
+
+/**
+ * One Object, rows grouped by up to three fields and values spread over a Columns field.
+ * The database groups by every field at once (lookups by their Id); names and buckets are
+ * then put on, equal names combined, and subtotals and totals added from the same numbers.
+ */
+async function runPivot(deps:ReportRunDeps,actor:ReportActor,definition:ReportDefinition,catalog:Catalog,
+ related:Related,range:{from:string;to:string}|null,inputs:Map<string,string>,timeZone:string,limit:number){
+ const block=definition.blocks[0];
+ const {filters}=await blockFilters(block,catalog,range,inputs,timeZone,deps,actor);
+ const label=(steps:PathStep[])=>steps.map(step=>step.label).join(' › ');
+ const isDate=(steps:PathStep[])=>steps.length===1&&(steps[0].kind==='date'||steps[0].kind==='datetime');
+ const rowPaths=[block.groupBy,block.groupBy2??'',block.groupBy3??''].filter(Boolean);
+ const rows:PivotDim[]=rowPaths.map(path=>{
+  const steps=catalog.path(block.object,path);
+  return {path,steps,bucket:definition.bucket&&isDate(steps)?definition.bucket:'',label:label(steps)};
+ });
+ if(definition.bucket&&!rows.some(dim=>dim.bucket))fail('Day, week or month grouping needs a date row field of '+block.object);
+ let across:PivotDim|null=null;
+ if(block.across){
+  const steps=catalog.path(block.object,block.across);
+  if(definition.acrossBucket&&!isDate(steps))fail('Day, week or month grouping needs a date Columns field of '+block.object);
+  across={path:block.across,steps,bucket:definition.acrossBucket??'',label:label(steps)};
+ }
+ const dims=[...rows,...(across?[across]:[])];
+
+ // The totals asked of the database (an average as SUM and COUNT, so groups can be combined).
+ const asks:RecordAggregate[]=[];
+ const plan=block.columns.map(column=>{
+  const field=column.field?catalog.path(block.object,column.field):null;
+  if(field&&field.length!==1)fail('Totals use fields of '+block.object+' itself: '+column.field+' follows a lookup');
+  if(field&&(column.summary==='SUM'||column.summary==='AVG')&&field[0].kind!=='number')
+   fail(column.field+' is not a number field, so it cannot be summed or averaged');
+  const at=(item:RecordAggregate)=>{asks.push(item);return asks.length-1;};
+  const name=field?.[0].field;
+  if(column.summary==='COUNT')return {kind:'COUNT',a:at({kind:'COUNT'}),b:-1};
+  if(column.summary==='AVG')return {kind:'AVG',a:at({kind:'SUM',field:name}),b:at({kind:'COUNT'})};
+  return {kind:column.summary,a:at({kind:column.summary as RecordAggregate['kind'],field:name}),b:-1};
+ });
+ const finish=(raw:number[])=>plan.map(item=>item.kind==='AVG'?(raw[item.b]?raw[item.a]/raw[item.b]:0):raw[item.a]??0);
+ const combine=(into:number[],add:readonly number[])=>asks.forEach((ask,at)=>{
+  const a=into[at]??0,b=add[at]??0;
+  into[at]=ask.kind==='MIN'?Math.min(a,b):ask.kind==='MAX'?Math.max(a,b):a+b;
+ });
+ const datetime=dims.some(dim=>dim.bucket&&dim.steps[0].kind==='datetime');
+ const answer=await deps.records.aggregate(actor.tenant_id,actor.user_id,block.object,{...(filters.length?{filters}:{}),aggregates:asks,
+  aggregateGroups:dims.map(dim=>({field:dim.steps[0].field,...(dim.bucket?{bucket:dim.bucket}:{})})),
+  ...(datetime?{aggregateTimeZone:timeZone}:{})});
+ const groups=(answer.groups??[]).map(group=>({keys:group.keys??[group.key],values:group.values.map(Number)}));
+ if(groups.length>MAX_LOOKUP_GROUPS)fail('This report has more than '+MAX_LOOKUP_GROUPS+' groups: add filters');
+
+ // Each field's value as people read it, and a key that puts dates in date order.
+ const named=await Promise.all(dims.map(async(dim,at)=>{
+  const raw=[...new Set(groups.map(group=>group.keys[at]??''))];
+  const first=dim.steps[0];
+  let labels:unknown[]=raw;
+  if(first.kind==='lookup'){
+   labels=await followPaths(raw.map(id=>({[first.field]:id})),dim.steps,related,catalog);
+  }
+  const out=new Map<string,{label:string;sortKey:string}>();
+  raw.forEach((key,index)=>{
+   const value=labels[index];
+   const text=dim.bucket?bucketLabel(key,dim.bucket)
+    :first.kind==='boolean'&&dim.steps.length===1?(key==='true'?'Yes':key==='false'?'No':key):value===null||value===undefined?'':String(value);
+   const dated=dim.bucket||(dim.steps.length===1&&(first.kind==='date'||first.kind==='datetime'));
+   out.set(key,{label:text||'(blank)',sortKey:dated?key:(text||'\uffff').toLowerCase()});
+  });
+  return out;
+ }));
+
+ // Rows as a tree (each level holds its subtotal), and the values of each Columns value.
+ const root:PivotNode={label:'',sortKey:'',raw:new Array(asks.length).fill(0),across:new Map(),children:new Map()};
+ const acrossNames=new Map<string,string>();
+ let first=true;
+ for(const group of groups){
+  const acrossName=across?named[rows.length].get(group.keys[rows.length])!:null;
+  if(acrossName)acrossNames.set(acrossName.label,acrossName.sortKey);
+  const touch=(node:PivotNode)=>{
+   combine(node.raw,group.values);
+   if(acrossName){
+    const held=node.across.get(acrossName.label);
+    if(held)combine(held,group.values);else node.across.set(acrossName.label,[...group.values]);
+   }
+  };
+  if(first){root.raw=[...group.values];first=false;if(acrossName)root.across.set(acrossName.label,[...group.values]);}
+  else touch(root);
+  let node=root;
+  rows.forEach((_,level)=>{
+   const name=named[level].get(group.keys[level])!;
+   let child=node.children.get(name.label);
+   if(!child){
+    child={label:name.label,sortKey:name.sortKey,raw:[...group.values],across:new Map(acrossName?[[acrossName.label,[...group.values]]]:[]),children:new Map()};
+    node.children.set(name.label,child);
+   }else touch(child);
+   node=child;
+  });
+ }
+ const acrossValues=[...acrossNames].sort((a,b)=>a[1].localeCompare(b[1],undefined,{numeric:true})).map(([name])=>name);
+ if(acrossValues.length>MAX_PIVOT_COLUMNS)
+  fail(across!.label+' has more than '+MAX_PIVOT_COLUMNS+' values for columns: group its dates by week or month, or add filters');
+
+ // Result columns: the row fields, then each value per Columns value, then the row totals.
+ const showTotals=definition.showTotals!==false;
+ const groupKeys=['group','group2','group3'];
+ const columns:ReportResultColumn[]=rows.map((dim,level)=>({key:groupKeys[level],label:dim.label,type:'text',block:-1}));
+ const values=block.columns.map(column=>{
+  const field=column.field?catalog.path(block.object,column.field):null;
+  const type:ReportColumnType=(column.summary==='MIN'||column.summary==='MAX')&&field?typeOf(field[0].kind):'number';
+  return {label:column.label||(column.summary==='COUNT'?'Count':SUMMARY_WORD[column.summary]+' of '+label(field!)),type};
+ });
+ const several=values.length>1;
+ acrossValues.forEach((name,j)=>values.forEach((value,i)=>columns.push({key:'x'+j+'_c'+i,
+  label:several?name+' · '+value.label:name,type:value.type,block:0})));
+ if(!across||showTotals)values.forEach((value,i)=>columns.push({key:'b0_c'+i,
+  label:across?(several?'Total · '+value.label:'Total'):value.label,type:value.type,block:0}));
+ const fill=(row:Row,node:PivotNode)=>{
+  finish(node.raw).forEach((value,i)=>{if(!across||showTotals)row['b0_c'+i]=value;});
+  acrossValues.forEach((name,j)=>{
+   const raw=node.across.get(name);
+   const done=raw?finish(raw):null;
+   values.forEach((_,i)=>{row['x'+j+'_c'+i]=done?done[i]:0;});
+  });
+  return row;
+ };
+
+ // Sort each level on its own: by name (dates in date order), or by a value.
+ const sortKey=definition.sortBy&&columns.some(column=>column.key===definition.sortBy&&column.block===0)?definition.sortBy:'';
+ const direction=definition.sortDir==='desc'?-1:1;
+ const ordered=(node:PivotNode)=>{
+  const list=[...node.children.values()];
+  if(sortKey){
+   const valueOf=(child:PivotNode)=>Number(fill({},child)[sortKey]??0);
+   return list.sort((a,b)=>(valueOf(a)-valueOf(b))*direction||a.sortKey.localeCompare(b.sortKey,undefined,{numeric:true}));
+  }
+  const byName=definition.sortBy==='group'?direction:1;
+  return list.sort((a,b)=>a.sortKey.localeCompare(b.sortKey,undefined,{numeric:true})*byName);
+ };
+ const out:Row[]=[];
+ const subtotals=definition.subtotals!==false;
+ const walk=(node:PivotNode,path:string[])=>{
+  const level=path.length;
+  if(level===rows.length){
+   const row:Row={_key:path.join('\u001f')};
+   path.forEach((name,at)=>{row[groupKeys[at]]=name;});
+   out.push(fill(row,node));
+   return;
+  }
+  for(const child of ordered(node)){
+   walk(child,[...path,child.label]);
+   // A subtotal after each group that has groups under it.
+   if(subtotals&&level+1<rows.length){
+    const row:Row={_key:[...path,child.label].join('\u001f')+'\u001ftotal',_subtotal:level+1};
+    path.forEach((name,at)=>{row[groupKeys[at]]=name;});
+    row[groupKeys[level]]=child.label+' total';
+    out.push(fill(row,child));
+   }
+  }
+ };
+ if(groups.length)walk(root,[]);
+ const totals=fill({},root);
+ delete totals._key;
+ return {columns,rows:out.slice(0,limit),totals,total:out.length,cut:out.length>limit,levels:rows.length};
 }

@@ -128,11 +128,20 @@ function ResultView({p,result,style,view,setView}){
  if(showAs==="bar"||showAs==="line"||showAs==="donut"){
   const {label,value}=chartColumns(result);
   if(label&&value)return <div className="smart-report-chart" data-design-area="Table">
-   <SmartChart p={{...p,chartType:showAs,chartMaxItems:50,label:"",chartShowValues:true}} records={rows}
+   <SmartChart p={{...p,chartType:showAs,chartMaxItems:50,label:"",chartShowValues:true}} records={rows.filter(row=>!row._subtotal)}
     labelOf={row=>formatCell(row[label.key],label.type)} valueOf={row=>Number(row[value.key])||0}/>
   </div>;
  }
- const hasTotals=columns.some(column=>totals[column.key]!==undefined);
+ const hasTotals=result.showTotals!==false&&columns.some(column=>totals[column.key]!==undefined);
+ // Pivot rows: a group's name shows once (on its first row); subtotal rows stand out.
+ const levelKeys=["group","group2","group3"].slice(0,result.levels||0);
+ const hideRepeat=(row,index,key)=>{
+  if(!levelKeys.length||row._subtotal||index===0)return false;
+  const before=rows[index-1];
+  if(before._subtotal)return false;
+  const level=levelKeys.indexOf(key);
+  return level>=0&&level<levelKeys.length-1&&levelKeys.slice(0,level+1).every(item=>before[item]===row[item]);
+ };
  const sortBy=key=>setView(current=>({...current,sort:current.sort?.key===key&&current.sort.dir==="asc"?{key,dir:"desc"}:{key,dir:"asc"}}));
  const drop=key=>{
   if(!dragKey||dragKey===key)return;
@@ -160,8 +169,10 @@ function ResultView({p,result,style,view,setView}){
        onApply={value=>setView(current=>{const filters={...current.filters};if(value)filters[column.key]=value;else delete filters[column.key];return {...current,filters};})}/>:null}
      </span>:column.label}
     </th>;})}</tr></thead>
-   <tbody>{rows.map((row,index)=><tr key={String(row._id??row._key??index)} style={style.row} data-design-area="Row">
-    {columns.map(column=><td key={column.key} className={column.type==="number"?"is-number":""}>{formatCell(row[column.key],column.type)}</td>)}
+   <tbody>{rows.map((row,index)=><tr key={String(row._id??row._key??index)} style={row._subtotal?{...style.row,...style.summary}:style.row}
+    className={row._subtotal?"is-subtotal":undefined} data-design-area={row._subtotal?"Summary":"Row"}>
+    {columns.map(column=><td key={column.key} className={column.type==="number"?"is-number":""}>
+     {hideRepeat(row,index,column.key)?"":formatCell(row[column.key],column.type)}</td>)}
    </tr>)}</tbody>
    {hasTotals?<tfoot><tr style={style.summary} data-design-area="Summary">
     {columns.map((column,index)=><td key={column.key} className={column.type==="number"?"is-number":""}>
@@ -224,6 +235,10 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
  const listOf=(index,key,changer)=>updateBlock(index,{[key]:changer(draft.blocks[index][key])});
  const table=draft.kind==="table";
  const [drag,setDrag]=React.useState(null);
+ // Pivot (more row fields, or a Columns field) works with one Object.
+ const single=draft.blocks.length===1;
+ const pivot=!table&&single&&Boolean(draft.blocks[0].groupBy2||draft.blocks[0].groupBy3||draft.blocks[0].across);
+ const dateFieldOf=path=>fieldChoices(objects,draft.blocks[0].object,{only:"date"}).some(choice=>choice.path===path);
  // A removed column takes the report's sort with it; later columns move up one place.
  const removeColumn=(index,at)=>setDraft(current=>{
   const last=current.blocks[index].columns.length-1;
@@ -246,8 +261,10 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
   }
   return {...current,sortBy:on?current.sortBy:"",blocks:current.blocks.map((item,i)=>i===index?{...item,columns:columns.slice(0,20)}:item)};
  });
- const switchKind=kind=>setDraft(current=>({...current,kind,blocks:current.blocks.slice(0,kind==="table"?1:4).map(block=>({...block,
-  groupBy:kind==="table"?"":block.groupBy,
+ const switchKind=kind=>setDraft(current=>({...current,kind,acrossBucket:kind==="table"?"":current.acrossBucket,
+  blocks:current.blocks.slice(0,kind==="table"?1:4).map(block=>({...block,
+  groupBy:kind==="table"?"":block.groupBy,groupBy2:kind==="table"?"":block.groupBy2||"",groupBy3:kind==="table"?"":block.groupBy3||"",
+  across:kind==="table"?"":block.across||"",
   columns:block.columns.map(column=>kind==="table"?{field:column.field,summary:"",label:column.label}
    :{field:column.field,summary:column.summary||(column.field?"SUM":"COUNT"),label:column.label})}))}));
  const run=async(action)=>{
@@ -266,7 +283,7 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
    {draft.datePreset==="custom"?<>
     <label>From<input type="date" className="smart-report-input" value={draft.dateFrom} onChange={event=>update({dateFrom:event.target.value})}/></label>
     <label>To<input type="date" className="smart-report-input" value={draft.dateTo} onChange={event=>update({dateTo:event.target.value})}/></label></>:null}
-   {!table?<label>Group dates by<select className="smart-report-input" value={draft.bucket} onChange={event=>update({bucket:event.target.value})}>
+   {!table?<label>Group row dates by<select className="smart-report-input" value={draft.bucket} onChange={event=>update({bucket:event.target.value})}>
     {BUCKETS.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>:null}
    <label>Show as<select className="smart-report-input" value={draft.showAs} onChange={event=>update({showAs:event.target.value})}>
     {SHOW_AS.filter(([value])=>!table||value==="table").map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>
@@ -275,6 +292,10 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
     {sortChoices(draft,objects).map(choice=><option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
    {draft.sortBy?<label>Order<select className="smart-report-input" value={draft.sortDir||"asc"} onChange={event=>update({sortDir:event.target.value})}>
     <option value="asc">A → Z, low → high</option><option value="desc">Z → A, high → low</option></select></label>:null}
+   <label className="smart-report-check"><input type="checkbox" checked={draft.showTotals!==false}
+    onChange={event=>update({showTotals:event.target.checked})}/> Show totals</label>
+   {pivot&&(draft.blocks[0].groupBy2||draft.blocks[0].groupBy3)?<label className="smart-report-check"><input type="checkbox"
+    checked={draft.subtotals!==false} onChange={event=>update({subtotals:event.target.checked})}/> Subtotals</label>:null}
    {isNew?<label>Folder<select className="smart-report-input" value={draft.folder||""} onChange={event=>update({folder:event.target.value})}>
     <option value="">No folder</option>{(folders||[]).map(folder=><option key={folder} value={folder}>{folder}</option>)}</select></label>:null}
   </div>
@@ -282,18 +303,27 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
    <legend>{draft.blocks.length>1?"Object "+(index+1):"Data"}</legend>
    <div className="smart-report-grid">
     <label>Object<select className="smart-report-input" value={block.object} onChange={event=>updateBlock(index,{object:event.target.value,
-     dateField:"",groupBy:"",columns:[table?{field:"",summary:"",label:""}:{field:"",summary:"COUNT",label:""}],filters:[]})}>
+     dateField:"",groupBy:"",groupBy2:"",groupBy3:"",across:"",columns:[table?{field:"",summary:"",label:""}:{field:"",summary:"COUNT",label:""}],filters:[]})}>
      <option value="">Choose an Object</option>
      {objects.map(object=><option key={object.apiName} value={object.apiName}>{object.label||object.apiName}</option>)}</select></label>
     {draft.blocks.length>1?<label>Label<input className="smart-report-input" value={block.label} placeholder="Sales"
      onChange={event=>updateBlock(index,{label:event.target.value})}/></label>:null}
     <label>Date field<FieldSelect objects={objects} object={block.object} value={block.dateField} only="date" blank="No date filter"
      label="Date field" onChange={value=>updateBlock(index,{dateField:value})}/></label>
-    {!table?<label>Group by<FieldSelect objects={objects} object={block.object} value={block.groupBy} blank="No grouping (grand totals)"
-     label="Group by" onChange={value=>updateBlock(index,{groupBy:value})}/></label>:null}
+    {!table?<label>Rows<FieldSelect objects={objects} object={block.object} value={block.groupBy} blank="No grouping (grand totals)"
+     label="Rows" onChange={value=>updateBlock(index,value?{groupBy:value}:{groupBy:"",groupBy2:"",groupBy3:""})}/></label>:null}
+    {!table&&single&&block.groupBy?<label>Then rows by<FieldSelect objects={objects} object={block.object} value={block.groupBy2||""}
+     blank="Nothing more" label="Then rows by" onChange={value=>updateBlock(index,value?{groupBy2:value}:{groupBy2:"",groupBy3:""})}/></label>:null}
+    {!table&&single&&block.groupBy2?<label>Then rows by<FieldSelect objects={objects} object={block.object} value={block.groupBy3||""}
+     blank="Nothing more" label="Then rows by (third)" onChange={value=>updateBlock(index,{groupBy3:value})}/></label>:null}
+    {!table&&single?<label>Columns<FieldSelect objects={objects} object={block.object} value={block.across||""}
+     blank="None (one column per value)" label="Columns" onChange={value=>{updateBlock(index,{across:value});if(!value)update({acrossBucket:""});}}/></label>:null}
+    {!table&&single&&block.across&&dateFieldOf(block.across)?<label>Group column dates by<select className="smart-report-input"
+     value={draft.acrossBucket||""} onChange={event=>update({acrossBucket:event.target.value})}>
+     {BUCKETS.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>:null}
    </div>
    <div className="smart-report-list">
-    <span className="smart-report-list-title">{table?"Columns":"Totals"}</span>
+    <span className="smart-report-list-title">{table?"Columns":"Values"}</span>
     <FieldPicker objects={objects} object={block.object} only={table?"any":"number"}
      placeholder={table?"Find fields to show, including related ones":"Find number fields to add as Sum of…"}
      chosen={block.columns.filter(column=>table||column.summary==="SUM").map(column=>column.field).filter(Boolean)}
@@ -344,7 +374,7 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
    {draft.blocks.length>1?<button type="button" className="smart-report-link is-danger"
     onClick={()=>setDraft(current=>({...current,blocks:current.blocks.filter((_,i)=>i!==index)}))}>Remove this Object</button>:null}
   </fieldset>)}
-  {!table&&draft.blocks.length<4?<button type="button" className="smart-report-link"
+  {!table&&!pivot&&draft.blocks.length<4?<button type="button" className="smart-report-link"
    onClick={()=>setDraft(current=>({...current,blocks:[...current.blocks,{object:"",label:"",dateField:"",groupBy:"",
     columns:[{field:"",summary:"COUNT",label:""}],filters:[]}]}))}>+ Add another Object side by side (e.g. Refunds next to Sales)</button>:null}
   {error?<p className="smart-report-error" role="alert">{error}</p>:null}

@@ -67,7 +67,10 @@ export type RecordListOptions={sortField?:string;sortDirection?:'asc'|'desc';sea
       aggregateGroupBy?:string;
       /** With aggregateGroupBy on a Date or Date/Time field: one total per day / week (Monday) / month,
        * keyed YYYY-MM-DD (the first day). Date/Times are cut in aggregateTimeZone (IANA, default UTC). */
-      aggregateBucket?:RecordAggregateBucket;aggregateTimeZone?:string};
+      aggregateBucket?:RecordAggregateBucket;aggregateTimeZone?:string;
+      /** With aggregates: one total per combination of these fields' values (up to 4, e.g. Category then Till),
+       * each optionally cut into day / week / month like aggregateBucket. Use instead of aggregateGroupBy. */
+      aggregateGroups?:Array<{field:string;bucket?:RecordAggregateBucket}>};
 export type RecordAggregateBucket='day'|'week'|'month';
 export const RECORD_AGGREGATE_BUCKETS:readonly RecordAggregateBucket[]=['day','week','month'];
 /** A valid IANA time zone name (e.g. Europe/London), as Intl knows it. */
@@ -79,7 +82,10 @@ export function validAggregateTimeZone(zone:unknown):zone is string{
 export type RecordAggregate={kind:'COUNT'|'SUM'|'AVG'|'MIN'|'MAX';field?:string};
 /** Numbers as numbers (exact database maths), dates as YYYY-MM-DD, date/times as ISO; no match: 0 or ''. */
 export type RecordAggregateValue=number|string;
-export type RecordAggregateResult={values:RecordAggregateValue[];groups?:Array<{key:string;values:RecordAggregateValue[]}>};
+export type RecordAggregateResult={values:RecordAggregateValue[];
+  /** keys: with aggregateGroups, one value per grouped field (key is them joined by \u001f). */
+  groups?:Array<{key:string;keys?:string[];values:RecordAggregateValue[]}>};
+export const MAX_AGGREGATE_GROUP_FIELDS=4;
 /** System date fields usable in filters and totals like any field. */
 const SYSTEM_DATE_FIELDS:Record<string,string>={CreatedDate:'r.created_at',LastModifiedDate:'r.updated_at'};
 type RecordTriggerHandler=(
@@ -1595,29 +1601,39 @@ export class RecordEngine {
       else columns.push(`COALESCE(to_char(${fn}(${value.sql}) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'')`);
       types.push(value.type);
     }
-    let group='';
-    if(options.aggregateBucket!==undefined){
-      // Per day / week / month of a date: date_trunc in SQL (week = ISO week, from Monday).
-      if(!RECORD_AGGREGATE_BUCKETS.includes(options.aggregateBucket)||!options.aggregateGroupBy)
-        throw new Error('Invalid totals grouping');
-      if(options.aggregateTimeZone!==undefined&&!validAggregateTimeZone(options.aggregateTimeZone))
-        throw new Error('Invalid time zone');
-      const value=await valueOf(options.aggregateGroupBy);
-      if(value.type!=='date'&&value.type!=='datetime')
-        throw new Error('A date bucket needs a Date or Date/Time field: '+options.aggregateGroupBy+' is not');
-      const local=value.type==='date'?`(${value.sql})::timestamp`
-        :`(${value.sql}) AT TIME ZONE ${bind(options.aggregateTimeZone??'UTC')}::text`;
-      group=`to_char(date_trunc('${options.aggregateBucket}',${local}),'YYYY-MM-DD')`;
-    }
-    else if(options.aggregateGroupBy==='Id')group='r.id::text';
-    else if(options.aggregateGroupBy!==undefined){
-      const name=options.aggregateGroupBy;
+    // SQL for one grouped value: a day / week / month of a date, the record Id, or a field's value.
+    const groupSql=async(name:string,bucket:RecordAggregateBucket|undefined)=>{
+      if(bucket!==undefined){
+        // Per day / week / month of a date: date_trunc in SQL (week = ISO week, from Monday).
+        if(!RECORD_AGGREGATE_BUCKETS.includes(bucket)||!name)throw new Error('Invalid totals grouping');
+        if(options.aggregateTimeZone!==undefined&&!validAggregateTimeZone(options.aggregateTimeZone))
+          throw new Error('Invalid time zone');
+        const value=await valueOf(name);
+        if(value.type!=='date'&&value.type!=='datetime')
+          throw new Error('A date bucket needs a Date or Date/Time field: '+name+' is not');
+        const local=value.type==='date'?`(${value.sql})::timestamp`
+          :`(${value.sql}) AT TIME ZONE ${bind(options.aggregateTimeZone??'UTC')}::text`;
+        return `to_char(date_trunc('${bucket}',${local}),'YYYY-MM-DD')`;
+      }
+      if(name==='Id')return 'r.id::text';
       const field=byApi.get(name);
       if(!field||!nativeMeta.fields.has(name)||['formula','geolocation','address','encryptedtext'].includes(field.data_type))
         throw new Error('Invalid totals grouping');
       if(!await canRead(name))throw new Error('Permission error: you cannot read '+name);
-      group=nativeValueSql(nativeMeta,name,'nr',true);
+      return nativeValueSql(nativeMeta,name,'nr',true);
+    };
+    const groups:string[]=[];
+    if(options.aggregateGroups!==undefined){
+      if(options.aggregateGroupBy!==undefined||options.aggregateBucket!==undefined||!Array.isArray(options.aggregateGroups)
+        ||!options.aggregateGroups.length||options.aggregateGroups.length>MAX_AGGREGATE_GROUP_FIELDS)
+        throw new Error('Invalid totals grouping');
+      for(const item of options.aggregateGroups)groups.push(await groupSql(String(item?.field??''),item?.bucket));
     }
+    else if(options.aggregateBucket!==undefined){
+      if(!options.aggregateGroupBy)throw new Error('Invalid totals grouping');
+      groups.push(await groupSql(options.aggregateGroupBy,options.aggregateBucket));
+    }
+    else if(options.aggregateGroupBy!==undefined)groups.push(await groupSql(options.aggregateGroupBy,undefined));
     const native=Boolean(nativeRecordJoin(definitions));
     const select=columns.map((sql,index)=>sql+' AS a'+index).join(',');
     const {rows}=await this.db.query<Record<string,string|null>>(`
@@ -1630,18 +1646,22 @@ export class RecordEngine {
           ${where}
           AND ${fastRecordAccess('$1','$3','read')}
       )
-      SELECT ${group?group+' AS group_key,':''}${select}
+      SELECT ${groups.map((sql,index)=>sql+' AS group_key'+index+',').join('')}${select}
       FROM authorized a JOIN md_records r ON r.tenant_id=$1 AND r.object_api=$2 AND r.id=a.id
       ${nativeRecordJoin(definitions)}
-      ${group?'GROUP BY 1':''}`,params);
+      ${groups.length?'GROUP BY '+groups.map((_,index)=>index+1).join(','):''}`,params);
     const read=(row:Record<string,string|null>|undefined)=>types.map((type,index)=>{
       const raw=row?.['a'+index]??null;
       if(type==='number')return raw===null?0:Number(raw);
       return raw??'';
     });
-    if(!group)return {values:read(rows[0])};
+    if(!groups.length)return {values:read(rows[0])};
     const empty=read(undefined);
-    return {values:empty,groups:rows.map(row=>({key:String(row.group_key??''),values:read(row)}))};
+    if(options.aggregateGroups===undefined)return {values:empty,groups:rows.map(row=>({key:String(row.group_key0??''),values:read(row)}))};
+    return {values:empty,groups:rows.map(row=>{
+      const keys=groups.map((_,index)=>String(row['group_key'+index]??''));
+      return {key:keys.join('\u001f'),keys,values:read(row)};
+    })};
   }
   /** Totals by the database: one statement, no rows loaded, no row cap, the list's record access. */
   async aggregate(tenantId:string,userId:string,objectApi:string,

@@ -82,3 +82,5 @@ th.is-number .smart-report-pop{left:auto;right:0}
 .smart-report-field{padding:3px 6px;border-radius:8px}
 .smart-report-field:hover{background:#f5f5f7}
 .smart-report-grip{cursor:grab;color:#aeaeb2;user-select:none;padding:0 2px}
+.smart-report-table tr.is-subtotal td{font-weight:700;border-bottom:1px solid #e5e5ea}
+.smart-report-check{flex-direction:row!important;align-items:center;gap:6px;align-self:end;padding-bottom:6px}

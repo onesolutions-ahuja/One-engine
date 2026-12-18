@@ -10,6 +10,10 @@
  *  - table:   the matching records, one row each (one block only).
  *  - summary: one row per group (or one row of grand totals when there is no grouping).
  *
+ * Pivot (one Object, summary): rows grouped by up to three fields (groupBy, groupBy2, groupBy3) with
+ * subtotals, and an optional Columns field (across) that spreads the values over its values
+ * (Till 1, Till 2... or one column per month), with row and column totals.
+ *
  * Plain SQL rows (no JSON columns): the report, its blocks, its columns and its filters.
  */
 export const REPORT_DDL=`
@@ -58,6 +62,16 @@ CREATE TABLE IF NOT EXISTS md_app_report_filters(
  input_name text NOT NULL DEFAULT '',
  PRIMARY KEY(tenant_id,app_api,report_name,block_no,position),
  FOREIGN KEY(tenant_id,app_api,report_name,block_no) REFERENCES md_app_report_blocks(tenant_id,app_api,report_name,block_no) ON DELETE CASCADE ON UPDATE CASCADE);
+-- Pivot: up to three row fields, one Columns field, subtotals and totals (idempotent).
+ALTER TABLE md_app_report_blocks ADD COLUMN IF NOT EXISTS group_by_2 text NOT NULL DEFAULT '';
+ALTER TABLE md_app_report_blocks ADD COLUMN IF NOT EXISTS group_by_3 text NOT NULL DEFAULT '';
+ALTER TABLE md_app_report_blocks ADD COLUMN IF NOT EXISTS across text NOT NULL DEFAULT '';
+ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS across_bucket text NOT NULL DEFAULT '';
+ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS subtotals boolean NOT NULL DEFAULT true;
+ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS show_totals boolean NOT NULL DEFAULT true;
+DO $$BEGIN
+ ALTER TABLE md_app_reports ADD CONSTRAINT md_app_reports_across_bucket CHECK (across_bucket IN ('','day','week','month'));
+EXCEPTION WHEN duplicate_object THEN NULL; END$$;
 `;
 
 export type ReportKind='table'|'summary';
@@ -68,11 +82,16 @@ export type ReportOperator='eq'|'ne'|'lt'|'lte'|'gt'|'gte'|'contains'|'startsWit
 export type ReportColumn={field:string;summary:''|ReportSummary;label:string};
 /** `input`: a name the viewer or the page may give a new value for (Till, Status...). */
 export type ReportFilter={field:string;operator:ReportOperator;value:string;input:string};
-export type ReportBlock={object:string;label:string;dateField:string;groupBy:string;columns:ReportColumn[];filters:ReportFilter[]};
+export type ReportBlock={object:string;label:string;dateField:string;groupBy:string;
+ /** Pivot rows after groupBy, and the Columns field ('' = none). One-Object summary reports only. */
+ groupBy2?:string;groupBy3?:string;across?:string;
+ columns:ReportColumn[];filters:ReportFilter[]};
 export type ReportDefinition={
  name:string;label:string;description:string;kind:ReportKind;
  datePreset:ReportDatePreset;dateFrom:string;dateTo:string;bucket:ReportBucket;
  sortBy:string;sortDir:'asc'|'desc';showAs:ReportShowAs;blocks:ReportBlock[];
+ /** Day / week / month for a date Columns field; subtotals per row group; a totals row and column. */
+ acrossBucket?:ReportBucket;subtotals?:boolean;showTotals?:boolean;
  version?:number;updatedAt?:string;
  /** Set when read back: where it is filed, who can see it and who owns it (report-access.ts). */
  folder?:string;visibility?:'app'|'private';ownerId?:string;ownerName?:string;
@@ -112,6 +131,11 @@ const pick=<T extends string>(value:unknown,allowed:readonly string[],fallback:T
  if(typeof value!=='string'||!allowed.includes(value))fail('Invalid '+what);
  return value as T;
 };
+const yesNo=(value:unknown,fallback:boolean,what:string)=>{
+ if(value===undefined||value===null)return fallback;
+ if(typeof value!=='boolean')fail(what+' must be on or off');
+ return value;
+};
 const fieldPath=(value:unknown,what:string,optional=true)=>{
  const path=text(value,200,what);
  if(!path){if(optional)return '';fail(what+' is required');}
@@ -134,6 +158,17 @@ export function parseReportDefinition(raw:unknown,name:string):ReportDefinition{
  if(body.blocks.length>MAX_REPORT_BLOCKS)fail('A report can combine at most '+MAX_REPORT_BLOCKS+' Objects');
  if(kind==='table'&&body.blocks.length>1)fail('A table report shows one Object: use a summary report to combine Objects');
  const blocks=body.blocks.map((value,index)=>parseBlock(value,index,kind));
+ const acrossBucket=pick<ReportBucket>(body.acrossBucket,['','day','week','month'],'','column date grouping');
+ for(const block of blocks){
+  const rows=[block.groupBy,block.groupBy2??'',block.groupBy3??''];
+  if(!rows[1]&&!rows[2]&&!block.across)continue;
+  if(blocks.length>1)fail('More row fields, or a Columns field, work with one Object: remove the other Objects first');
+  if(!rows[0]&&(rows[1]||rows[2]))fail('Pick the first row field before the next one');
+  if(!rows[1]&&rows[2])fail('Pick the second row field before the third one');
+  const used=[...rows,block.across??''].filter(Boolean).map(path=>path.toLowerCase());
+  if(new Set(used).size!==used.length)fail('Each row and Columns field can be used once');
+ }
+ if(acrossBucket&&!blocks.some(block=>block.across))fail('Pick a Columns field before grouping its dates');
  const inputs=new Map<string,string>();
  for(const block of blocks)for(const filter of block.filters)if(filter.input){
   const key=filter.input.toLowerCase();
@@ -146,7 +181,7 @@ export function parseReportDefinition(raw:unknown,name:string):ReportDefinition{
   bucket:pick<ReportBucket>(body.bucket,['','day','week','month'],'','date grouping'),
   sortBy:text(body.sortBy,80,'Sort column'),sortDir:pick<'asc'|'desc'>(body.sortDir,['asc','desc'],'asc','sort order'),
   showAs:pick<ReportShowAs>(body.showAs,SHOW_AS,'table','display'),
-  blocks
+  blocks,acrossBucket,subtotals:yesNo(body.subtotals,true,'Subtotals'),showTotals:yesNo(body.showTotals,true,'Totals')
  };
 }
 function parseBlock(raw:unknown,index:number,kind:ReportKind):ReportBlock{
@@ -162,6 +197,9 @@ function parseBlock(raw:unknown,index:number,kind:ReportKind):ReportBlock{
   object,label:text(body.label,120,'Label'),
   dateField:fieldPath(body.dateField,'Date field'),
   groupBy:kind==='summary'?fieldPath(body.groupBy,'Group by'):'',
+  groupBy2:kind==='summary'?fieldPath(body.groupBy2,'Second row field'):'',
+  groupBy3:kind==='summary'?fieldPath(body.groupBy3,'Third row field'):'',
+  across:kind==='summary'?fieldPath(body.across,'Columns field'):'',
   columns:columns.map((value,position)=>{
    if(!value||typeof value!=='object')fail('Invalid column');
    const column=value as Record<string,unknown>;

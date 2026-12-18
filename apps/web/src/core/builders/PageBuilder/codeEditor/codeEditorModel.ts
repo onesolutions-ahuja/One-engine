@@ -6,7 +6,10 @@
  */
 import {modernizeFormula,parsePageReference} from '../../../../../../server/src/expression-engine/PageReferences.js';
 import {isSystemRecordField} from '../../../../../../server/src/object-engine/SystemFields.js';
-import {vbCodeToFormula,formulaToVbCode,readableCode,generalSubs,splitEventCode,codeBlocks,dedent,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
+import {vbCodeToFormula,formulaToVbCode,readableCode,generalSubs,splitEventCode,codeBlocks,dedent,
+ autoNumberDuplicateSubs,isReservedSubName,nextFreeSubName,renameSubBlock,
+ type SubRename,type VbIssue,type VbSub} from '../../../../../../server/src/expression-engine/VbCode.js';
+export type {SubRename};
 import {Parser,type Expression} from '../../../../../../server/src/expression-engine/FormulaParser.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../../../../../server/src/expression-engine/FormulaTokenizer.js';
 import {checkPageFormulas} from '../../../../../../server/src/page-compiler/code/checkPageFormulas.js';
@@ -123,10 +126,12 @@ export const generalCodeOf=(page:CodePage)=>{
  const value=pageCodeHost(page)?.properties.generalCode;
  return typeof value==='string'?value:'';
 };
-export const subsOf=(general:string):VbSub[]=>generalSubs(general).subs;
-/** Every Sub and Function code on this page can call: its (General) ones, then the app's modules'. */
+/** Subs of one scope, duplicate names auto-numbered (MySub, MySub2) as the editor shows them. */
+export const subsOf=(general:string):VbSub[]=>generalSubs(autoNumberDuplicateSubs(general).code).subs;
+/** Every Sub and Function code on this page can call: its (General) ones, then the app's modules'.
+ * Each scope is auto-numbered on its own: the same name in another module/page keeps its name. */
 export const codeSubs=(general:string,modules:readonly CodeModule[]=[]):VbSub[]=>
- [...subsOf(general),...modules.flatMap(module=>generalSubs(module.code,module.name).subs)];
+ [...subsOf(general),...modules.flatMap(module=>generalSubs(autoNumberDuplicateSubs(module.code).code,module.name).subs)];
 /** A page's Public Sub (no inputs needed) is also an action of the code host, "sub_<Name>": another
  * page, or the till a display follows, runs it there with @Pages.<Page>.<Name>. */
 export const SUB_ACTION='sub_';
@@ -217,6 +222,10 @@ export function applyCodeChanges(page:CodePage,drafts:Readonly<Record<string,str
   edits.set(id,{...edits.get(id),[event]:split.body});
  }
  if(moved.length)general=[(general??generalCodeOf(page)).trimEnd(),...moved].filter(Boolean).join('\n\n');
+ // Duplicate (General) names are auto-numbered (MySub2), never an error; event Sub names are
+ // taken first, as an event's name is fixed by its component. The editor shows the renamed text.
+ if(general!==undefined)
+  general=autoNumberDuplicateSubs(general,pageEvents(page).map(item=>item.name)).code;
  const subs=codeSubs(general??generalCodeOf(page),modules);
  // The page's Public Subs other pages can run (@Pages.<Page>.<Sub>): actions on the code host.
  const subActions=new Map(pageSubActions(general??generalCodeOf(page)).map(name=>[SUB_ACTION+name,'Call '+name]));
@@ -285,7 +294,9 @@ const FORMULA_OWNED:Record<string,(properties:Record<string,unknown>)=>boolean>=
  caption:properties=>typeof properties.label==='string'&&/^\s*=|@[A-Za-z]/.test(properties.label),
 };
 
-export type DebugIssue={line:number;message:string;/** Text on that line to mark (else the whole line). */mark?:string};
+export type DebugIssue={line:number;message:string;/** Text on that line to mark (else the whole line). */mark?:string;
+ /** A notice is not a problem (e.g. a duplicate Sub auto-numbered to MySub2). */
+ severity?:'notice'};
 
 /** Bare words for the action's event (generateCode reads them as $.event(…)). */
 const EVENT_WORDS=new Set(['recordid','value','index','label']);
@@ -352,10 +363,16 @@ export function debugCode(code:string,context:{
  const general=context.general??generalCodeOf(context.page);
  const isGeneral=context.componentId===GENERAL_ID||Boolean(context.module);
  const modules=context.modules??[];
+ // Duplicate names in this scope are auto-numbered (MySub2), not a problem: check the renamed
+ // code and say so as a notice. The editor puts the renamed text in the code box.
+ const deduped=isGeneral?autoNumberDuplicateSubs(code):null;
+ if(deduped)code=deduped.code;
  // In (General) or a module, each Sub is checked as written (its inputs are names it may use).
  const subs=context.module?codeSubs('',modules):codeSubs(general,modules);
  const result=isGeneral?generalResult(code,subs,context.module):vbCodeToFormula(code,{subs});
- const issues:DebugIssue[]=result.issues.map((issue:VbIssue)=>({line:issue.line,message:issue.message}));
+ const issues:DebugIssue[]=[...(deduped?.renames??[]).map(rename=>({line:rename.line,severity:'notice' as const,
+   message:'Duplicate name: this Sub is now '+rename.to+' (call '+rename.to+' to run it)'})),
+  ...result.issues.map((issue:VbIssue)=>({line:issue.line,message:issue.message}))];
  const byName=new Map([...componentNames(context.page)].map(([id,name])=>[name.toLowerCase(),id]));
  const objects=new Map(context.objects.map(object=>[object.apiName.toLowerCase(),object]));
  // Every record has Id, CreatedDate, OwnerId … even when the Object's field list does not show them.
@@ -558,6 +575,8 @@ export function pageCodeText(page:CodePage,definitions:EventDefs=()=>[],options:
  */
 export function parsePageCode(text:string,page:CodePage,definitions:EventDefs=()=>[]):{
  events:Record<string,string>;general:string;issues:VbIssue[];
+ /** Duplicate (General) Subs auto-numbered (MySub2): general already holds the renamed text. */
+ renames:SubRename[];
  /** Lines outside every Sub (not comments): Save keeps them in (General) as comments. */
  loose:Array<{line:number;text:string}>;
  /** Where each part is in the text (for Debug and for the Component / Event boxes). */
@@ -565,6 +584,9 @@ export function parsePageCode(text:string,page:CodePage,definitions:EventDefs=()
  const byName=new Map(pageEvents(page,definitions).map(item=>[item.name.toLowerCase(),item]));
  const {blocks,loose,issues}=codeBlocks(text);
  const events:Record<string,string>={};const general:string[]=[];
+ const renames:SubRename[]=[];
+ // Event Sub names are fixed by their component, so they are taken before (General) names.
+ const taken=new Set(byName.keys());
  const places:Array<{key:string;start:number;end:number}>=[];
  const outside=loose.filter(item=>item.text.trim()&&!/^\s*'/.test(item.text)&&!/^\s*Option\s+Explicit\s*$/i.test(item.text));
  for(const item of outside)issues.push({line:item.line,message:'Put this line inside a Sub … End Sub'});
@@ -586,8 +608,21 @@ export function parsePageCode(text:string,page:CodePage,definitions:EventDefs=()
    events[key]=dedent(block.body);
    places.push({key,start:block.start,end:block.end});
   }else{
-   general.push(block.text.trim());
-   places.push({key:GENERAL_ID+'|'+block.name,start:block.start,end:block.end});
+   // A duplicate (General) name is auto-numbered (MySub2, MySub3), not an error. Only a
+   // complete block is renamed, so a heading still being typed is left alone. Reserved names
+   // stay as written (Debug reports them). Calls to the old name are never rewritten.
+   let name=block.name,blockText=block.text.trim();
+   if(!isReservedSubName(name)){
+    if(taken.has(name.toLowerCase())&&/^End\s+(Sub|Function)$/i.test(blockText.split('\n').at(-1)?.trim()??'')){
+     const to=nextFreeSubName(name,taken);
+     blockText=renameSubBlock(blockText,name,to);
+     renames.push({from:name,to,line:block.start});
+     name=to;
+    }
+    taken.add(name.toLowerCase());
+   }
+   general.push(blockText);
+   places.push({key:GENERAL_ID+'|'+name,start:block.start,end:block.end});
   }
  }
  // Every event with saved code that is no longer in the text: removed.
@@ -595,7 +630,21 @@ export function parsePageCode(text:string,page:CodePage,definitions:EventDefs=()
   const key=item.componentId+'|'+item.event;
   if(!(key in events)&&savedEventCode(page,item.componentId,item.event).trim())events[key]='';
  }
- return {events,general:general.join('\n\n'),issues:issues.sort((a,b)=>a.line-b.line),places,loose:outside};
+ return {events,general:general.join('\n\n'),issues:issues.sort((a,b)=>a.line-b.line),renames,places,loose:outside};
+}
+/** The page code text with duplicate (General) Subs auto-numbered in place (what the editor
+ * shows after a typing pause, on Debug and on Save), with the renames made. */
+export function autoNumberPageCode(text:string,page:CodePage,definitions:EventDefs=()=>[]):{text:string;renames:SubRename[]}{
+ const parsed=parsePageCode(text,page,definitions);
+ if(!parsed.renames.length)return {text,renames:[]};
+ const lines=text.replace(/\r\n?/g,'\n').split('\n');
+ for(const rename of parsed.renames){
+  const place=parsed.places.find(item=>item.start===rename.line&&item.key===GENERAL_ID+'|'+rename.to);
+  if(!place)continue;
+  const block=renameSubBlock(lines.slice(place.start-1,place.end).join('\n'),rename.from,rename.to);
+  lines.splice(place.start-1,place.end-place.start+1,...block.split('\n'));
+ }
+ return {text:lines.join('\n'),renames:parsed.renames};
 }
 /** The closest of `names` to `wanted` (letters that differ), for "Did you mean …?". */
 function closest(wanted:string,names:readonly string[]):string|undefined{
@@ -619,7 +668,9 @@ function closest(wanted:string,names:readonly string[]):string|undefined{
 export function debugPageCode(text:string,context:Omit<Parameters<typeof debugCode>[1],'componentId'|'event'|'general'|'pageCheck'>&{
  definitions?:EventDefs}):DebugIssue[]{
  const parsed=parsePageCode(text,context.page,context.definitions);
- const out:DebugIssue[]=parsed.issues.map(issue=>({line:issue.line,message:issue.message}));
+ const out:DebugIssue[]=[...parsed.renames.map(rename=>({line:rename.line,severity:'notice' as const,
+   message:'Duplicate name: this Sub is now '+rename.to+' (call '+rename.to+' to run it)'})),
+  ...parsed.issues.map(issue=>({line:issue.line,message:issue.message}))];
  const lines=text.replace(/\r\n?/g,'\n').split('\n');
  const pageValues=pageValueNames(text,context.pageValues);
  // One conversion of the page with every event as written now.

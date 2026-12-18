@@ -46,7 +46,9 @@ export function mentionPaths(objects: readonly ObjectMetadata[], root: string): 
     for (const field of candidates) {
       const relation = field.relationship!;
       const target = objects.find(object => object.apiName === relation.targetObject);
-      if (!target || current.visited.includes(target.apiName)) continue;
+      // A self-referencing lookup (Category -> Parent Category -> Category) is a
+      // real path: hops are bounded by MAX_HOPS, so revisiting an Object ends.
+      if (!target) continue;
       // No guessing between duplicate or damaged relationship metadata.
       if (candidates.filter(other => other.relationship?.relationshipName === relation.relationshipName).length !== 1) continue;
       paths.push({
@@ -101,7 +103,7 @@ export function validateMentionPath(
     || !parts.every(part => NAME.test(part))) return null;
   let current = objects.find(object => object.apiName === rootObjectApiName);
   if (!current) return null;
-  const steps: MentionPath['steps'] = [], seen = new Set([rootObjectApiName]);
+  const steps: MentionPath['steps'] = [];
   for (const name of parts.slice(1, -1)) {
     if (!current) return null;
     const source: ObjectMetadata = current;
@@ -109,10 +111,10 @@ export function validateMentionPath(
     if (options.length !== 1) return null;
     const relation: NonNullable<FieldMetadata['relationship']> = options[0].relationship!;
     const target: ObjectMetadata | undefined = objects.find(object => object.apiName === relation.targetObject);
-    if (!target || seen.has(target.apiName)) return null;
+    // Self-lookup is allowed (Parent Category); MAX_HOPS bounds the chain.
+    if (!target) return null;
     steps.push({ source: source.apiName, target: target.apiName, lookupField: options[0].apiName, name });
     current = target;
-    seen.add(target.apiName);
   }
   if (!current) return null;
   const field = objectFields(current).find(field => field.apiName === parts[parts.length - 1]);
@@ -155,6 +157,28 @@ export function referencedMentionPaths(
       // @CartLine.Product.AgeRestricted are both needed on the same row.
       if (path) distinct.set(path.path + '.' + path.field.apiName, path);
       if (distinct.size >= MAX_REFERENCES) return [...distinct.values()];
+    }
+  }
+  // A Smart Table column bound straight to a lookup field shows the linked
+  // record's Name, not its Id: fetch that Name per row (batched by caller).
+  // Same for a column source that is just the lookup field itself.
+  const rootObject = objects.find(object => object.apiName === root);
+  if (rootObject) {
+    const lookupFields = new Set<string>();
+    if (typeof properties.tableColumns === 'string')
+      for (const entry of properties.tableColumns.split(',').map(item => item.trim()))
+        if (NAME.test(entry)) lookupFields.add(entry);
+    for (const [key, raw] of Object.entries(properties)) {
+      if (!/^column(?:[1-9]|1[0-2])Source$/.test(key) || typeof raw !== 'string') continue;
+      const simple = /^=?\s*@(?:([A-Za-z][A-Za-z0-9_]*)\.)?([A-Za-z][A-Za-z0-9_]*)$/.exec(raw.trim());
+      if (simple && (!simple[1] || simple[1] === root)) lookupFields.add(simple[2]);
+    }
+    for (const field of rootObject.fields) {
+      if (!lookupFields.has(field.apiName) || !field.relationship) continue;
+      const path = validateMentionPath(
+        root + '.' + field.relationship.relationshipName + '.Name', objects, root);
+      if (path) distinct.set(path.path + '.' + path.field.apiName, path);
+      if (distinct.size >= MAX_REFERENCES) break;
     }
   }
   return [...distinct.values()];

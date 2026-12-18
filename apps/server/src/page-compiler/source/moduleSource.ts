@@ -1,4 +1,4 @@
-import {generalSubs,vbCodeToFormula,type VbSub} from '../../expression-engine/VbCode.js';
+import {autoNumberDuplicateSubs,generalSubs,vbCodeToFormula,type VbSub} from '../../expression-engine/VbCode.js';
 import {compileActionNode,parseFormula} from '../code/generateCode.js';
 
 /**
@@ -38,8 +38,10 @@ function subCode(sub:VbSub,all:readonly VbSub[]):{js:string;formula:string;error
 
 /** modules/<Name>.ts for one module. `all`: every module of the app (its code may call them). */
 export function generateModuleSource(module:{name:string;code:string},all:readonly {name:string;code:string}[]):string{
- const subs=all.flatMap(item=>generalSubs(item.code,item.name).subs);
- const own=generalSubs(module.code,module.name);
+ // Duplicate names in one module are auto-numbered (MySub2), as the editor shows them, so the
+ // generated functions never declare the same name twice.
+ const subs=all.flatMap(item=>generalSubs(autoNumberDuplicateSubs(item.code).code,item.name).subs);
+ const own=generalSubs(autoNumberDuplicateSubs(module.code).code,module.name);
  const parts:string[]=[];
  for(const sub of own.subs){
   const params=(sub.params??[]).map(param=>param.name).filter(name=>IDENT.test(name));

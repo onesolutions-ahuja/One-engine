@@ -39,8 +39,10 @@ export type ComponentBindings = {
  * without reading the record set again.
  */
 export type ModelIndex = Map<string, {typeName: string; fields: Record<string, string>;
-  /** A lookup field -> the Object its value is the Id of (CartLine.Product -> Product). */
-  targets?: Record<string, string>}>;
+  /** A lookup field (or its relationship name) -> the Object its value is the Id of. */
+  targets?: Record<string, string>;
+  /** A relationship name -> the lookup field that holds the Id (Owner -> OwnerId). */
+  lookupFields?: Record<string, string>}>;
 
 /** An Object of the app as the converter reads it (`appPackageObjects`). */
 export type AppObject = {
@@ -48,7 +50,7 @@ export type AppObject = {
   label?: string;
   fields?: ReadonlyArray<{apiName: string; dataType?: string; label?: string;
     /** A lookup: the Object its value is the Id of. */
-    relationship?: {targetObject?: string} | null}>;
+    relationship?: {targetObject?: string; relationshipName?: string} | null}>;
 };
 
 /**

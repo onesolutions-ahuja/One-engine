@@ -361,7 +361,9 @@ export function remembered(db: ServerDb): ServerDb {
 }`;
 
 const camelOf=(name:string):string=>{
- const clean=String(name??'').replace(/[^A-Za-z0-9]+(.)?/g,(_m,next:string|undefined)=>next?next.toUpperCase():'');
+ // A space in a display name cleans away (Products List -> productsList), but an underscore
+ // the owner wrote stays (My_Sub -> my_Sub, never mySub): it is a valid code name as written.
+ const clean=String(name??'').replace(/[^A-Za-z0-9_]+(.)?/g,(_m,next:string|undefined)=>next?next.toUpperCase():'');
  const given=/^[A-Za-z_]/.test(clean)?clean:'area'+clean;
  return given.charAt(0).toLowerCase()+given.slice(1);
 };
@@ -405,9 +407,23 @@ export function pageServerFiles(input:{pageApi:string;pageFile:string;
  });
  const usesRemembered=shared.entries.some(entry=>entry.code.includes('remembered(db)'));
  const sharedNames=[...shared.functions.join('\n').matchAll(/^export async function ([A-Za-z0-9_]+)/gm)].map(match=>match[1]!);
+ // Every layout variant's tabs land in this one module, so a tab name two layouts share
+ // (Products in Custom and in Desktop) must not declare the same variable twice: the layout
+ // folder prefixes the name (customProductsActions, desktopProductsActions). These names are
+ // internal to the generated module (the tab file's export, the page file's import and spread,
+ // all written here), so prefixing them changes nothing a caller can see. A name still taken
+ // (same layout, same tab name; or the page's own pageActions for a tab named Page) gets a
+ // number: page2Actions, customProducts2Actions.
+ const taken=new Set(['actions','pageActions','pageApi','actionScope','remembered',
+  ...sharedNames,...helpers]);
  const tabs=[...byArea].filter(([key])=>key).map(([key,group])=>{
   const dir=key.replace(/#\d+$/,'');
-  const variable=camelOf(group.name||dir.split('/').pop()!)+'Actions';
+  const area=camelOf(group.name||dir.split('/').pop()!);
+  const layout=dir.includes('/')?camelOf(dir.split('/')[0]!):'';
+  const base=layout?layout+area.charAt(0).toUpperCase()+area.slice(1):area;
+  let variable=base+'Actions';
+  for(let part=2;taken.has(variable);part++)variable=base+part+'Actions';
+  taken.add(variable);
   const file=dir+'/'+kebabOf(group.name||dir.split('/').pop()!)+'.server.ts';
   const code=group.entries.map(entry=>entry.code).join('\n');
   const pageFrom=posixRelative(dir,input.pageFile.replace(/\.ts$/,''));

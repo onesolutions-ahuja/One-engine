@@ -2,7 +2,7 @@ import type {Express} from 'express';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {authenticated,wrap,api} from '../api/ApiAuthenticationGuard.js';
-import {generalSubs} from '../expression-engine/VbCode.js';
+import {autoNumberDuplicateSubs,generalSubs} from '../expression-engine/VbCode.js';
 import {UserActionError} from './screen-pairing-service.js';
 import {mirrorModulesToFolder,setModuleFolderImporter} from '../page-compiler/source/pageCodeFolder.js';
 
@@ -51,8 +51,11 @@ export class AppCodeModuleService{
  async save(tenantId:string,appApi:string,name:string,body:{code?:unknown;expectedVersion?:unknown},userId:string):Promise<AppCodeModule>{
   if(!MODULE_NAME.test(name))fail('A module name starts with a letter and has only letters, digits and _');
   if(RESERVED.test(name))fail(name+' is a word the code already uses: give the module another name');
-  const code=typeof body.code==='string'?body.code.replace(/\r\n?/g,'\n'):fail('Module code must be text');
-  if(code.length>200_000)fail('This module is too long: split it into two modules');
+  const raw=typeof body.code==='string'?body.code.replace(/\r\n?/g,'\n'):fail('Module code must be text');
+  if(raw.length>200_000)fail('This module is too long: split it into two modules');
+  // Duplicate Sub names are auto-numbered (MySub2), as in the Code Editor (which shows the
+  // notice and renamed text first); this also covers saves that bypass the editor.
+  const code=autoNumberDuplicateSubs(raw).code;
   // Every line belongs to a Sub or Function (as in a .bas file); problems are shown by Debug.
   const {subs}=generalSubs(code,name);
   if(subs.some(sub=>sub.name.toLowerCase()===name.toLowerCase()))fail('A Sub or Function cannot have the module\'s own name: '+name);

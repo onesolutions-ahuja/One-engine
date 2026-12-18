@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
 import {convertedFormula} from '../src/component-libraries/shared/formulaCodeLookup.js';
+// @ts-expect-error SmartRuntime is a JSX module without type declarations.
+import SmartRuntime from '../src/component-libraries/smart/shared/SmartRuntime.jsx';
 import {isRowDisplayProperty,resolveComponentFormulaProps} from
  '../src/core/components/RegisteredComponent/componentFormulaProps';
 
@@ -113,6 +117,55 @@ test('Authored collection and filter expressions survive intact rather than bein
  assert.equal(props.collectionFormula,'=COLLECTION("Tabs", "Drinks", "Food")');
  assert.equal(props.filterFormula,'@ThisPage.Tabs1.Selected.Id');
  assert.equal(props.selectorOptionsFormula,'=COLLECTION("Tabs", "Drinks", "Food")');
+});
+
+test('Lookup Record: every search result keeps its own name, never the first record',()=>{
+ const records=[{Id:'c1',Name:'Wraps'},{Id:'c2',Name:'Drinks'},{Id:'c3',Name:'Snacks'}];
+ const code:Code=new Map([['@ProductCategory.Name',row=>row.Name]]);
+ // With the category list loaded, Result text must not be pre-evaluated on
+ // records[0] ("Wraps") and then shown for every search result.
+ const props=resolveComponentFormulaProps(
+  {records,objectApiName:'ProductCategory',textSource:'@ProductCategory.Name'},
+  'smart_lookup',code);
+ assert.equal(props.textSource,'@ProductCategory.Name');
+ assert.deepEqual(evaluateRows(props.textSource as string,records,code),
+  ['Wraps','Drinks','Snacks']);
+ // Search results arrive later through searchRecords, so Result text stays a
+ // per-result formula even before/without a records list, and even when a
+ // single record is also in scope.
+ for(const source of [
+  {objectApiName:'ProductCategory',textSource:'@ProductCategory.Name'},
+  {record:records[0],objectApiName:'ProductCategory',textSource:'@ProductCategory.Name'}
+ ]){
+  const early=resolveComponentFormulaProps(source,'smart_lookup',code);
+  assert.equal(early.textSource,'@ProductCategory.Name');
+  assert.deepEqual(evaluateRows(early.textSource as string,records,code),
+   ['Wraps','Drinks','Snacks']);
+ }
+ // Selector options can come from a picklist/collection formula with no
+ // records list: its caption and per-option disable rule are still per row.
+ const selector=resolveComponentFormulaProps(
+  {objectApiName:'ProductCategory',textSource:'@ProductCategory.Name',
+   itemDisabledWhen:'@ProductCategory.Name = "Wraps"'},
+  'smart_selector',new Map([...code,
+   ['@ProductCategory.Name = "Wraps"',row=>row.Name==='Wraps']]));
+ assert.equal(selector.textSource,'@ProductCategory.Name');
+ assert.equal(selector.itemDisabledWhen,'@ProductCategory.Name = "Wraps"');
+});
+
+test('Lookup Record: a given selected value shows its record name on open',()=>{
+ (globalThis as {React?:unknown}).React=React;
+ const records=[{Id:'c1',Name:'Wraps'},{Id:'c2',Name:'Drinks'}];
+ const code:Code=new Map([['@ProductCategory.Name',row=>row.Name]]);
+ const render=(extra:Record<string,unknown>)=>renderToStaticMarkup(
+  React.createElement(SmartRuntime as React.ComponentType<Record<string,unknown>>,{
+   kind:'smart_lookup',records,objectApiName:'ProductCategory',
+   textSource:'@ProductCategory.Name',label:'Search category',
+   __formulaCode:{functions:code},...extra}));
+ assert.match(render({value:'c2'}),/value="Drinks"/,
+  'selected category name loads, not a blank box and not the first record');
+ assert.match(render({givenValue:{value:'c1'}}),/value="Wraps"/);
+ assert.match(render({}),/value=""/,'nothing selected stays blank');
 });
 
 test('No-row-data components preserve their existing scalar behaviour',()=>{

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {vbCodeToFormula,formulaToVbCode,readableCode,generalSubs,splitEventCode} from '../../server/src/expression-engine/VbCode';
+import {vbCodeToFormula,formulaToVbCode,readableCode,generalSubs,splitEventCode,autoNumberDuplicateSubs} from '../../server/src/expression-engine/VbCode';
 import {buildPageCode} from '../../server/src/page-compiler/code/pageCode';
 import {isActionPlan,compileActionPlan} from '../../server/src/expression-engine/ActionFormulas';
 
@@ -214,4 +214,32 @@ test('empty actions show as nothing; ACTIONS(x) inside lines is the same steps (
  assert.equal(readableCode('FORMULA("")'),'');
  assert.equal(formulaToVbCode('=ACTIONS(SCREEN(Pay, popup))'),'SCREEN(Pay, popup)');
  assert.equal(formulaToVbCode('=ACTIONS(FLOW(A), ACTIONS(@ThisPage.Tab.Value = "Made"))'),'FLOW(A)\n@ThisPage.Tab.Value = "Made"');
+});
+
+test('duplicate Subs are auto-numbered MySub2, MySub3; calls are never rewritten',()=>{
+ const code=['Public Sub MySub()','  FLOW(A)','End Sub','','Public Sub MySub()','  FLOW(B)','End Sub','',
+  'Public Sub mysub()','  FLOW(C)','End Sub','','Public Sub Caller()','  MySub','  MySub2','End Sub'].join('\n');
+ const done=autoNumberDuplicateSubs(code);
+ assert.deepEqual(done.renames,[{from:'MySub',to:'MySub2',line:5},{from:'mysub',to:'mysub3',line:9}]);
+ assert.match(done.code,/Public Sub MySub2\(\)/);
+ assert.match(done.code,/Public Sub mysub3\(\)/);
+ // Old calls stay exactly as written: MySub runs the first, MySub2 the second.
+ assert.match(done.code,/ {2}MySub\n {2}MySub2\nEnd Sub$/);
+ assert.deepEqual(generalSubs(done.code).issues,[]);
+ assert.deepEqual(generalSubs(done.code).subs.map(sub=>sub.name),['MySub','MySub2','mysub3','Caller']);
+});
+
+test('auto-number: underscore is significant, reserved still errors, unclosed block untouched',()=>{
+ const kept=autoNumberDuplicateSubs('Sub My_Sub()\nEnd Sub\nSub MySub()\nEnd Sub');
+ assert.deepEqual(kept.renames,[]);
+ const reserved=autoNumberDuplicateSubs('Sub Screen()\nEnd Sub\nSub Screen()\nEnd Sub');
+ assert.deepEqual(reserved.renames,[]);
+ assert.ok(generalSubs(reserved.code).issues.some(issue=>/already uses/.test(issue.message)));
+ const typing=autoNumberDuplicateSubs('Sub MySub()\nEnd Sub\nSub MySub()\n');
+ assert.deepEqual(typing.renames,[]);
+ // A Function's answer line follows its renamed heading.
+ const fn=autoNumberDuplicateSubs('Function Double(n)\n  Double = n * 2\nEnd Function\nFunction Double(n)\n  Double = n * 3\nEnd Function');
+ assert.match(fn.code,/Function Double2\(n\)\n {2}Double2 = n \* 3/);
+ // Same name in a different scope is not passed in, so it keeps its name.
+ assert.deepEqual(autoNumberDuplicateSubs('Sub MySub()\nEnd Sub').renames,[]);
 });

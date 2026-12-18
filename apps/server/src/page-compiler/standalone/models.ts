@@ -122,12 +122,19 @@ export function modelTypes(objects:readonly AppObject[]):{source:string;
   // keep both, so a page cannot type one Object's rows as another's.
   for(let suffix=2;used.has(typeName);suffix++)typeName=typeNameOf(apiName)+String(suffix);
   used.add(typeName);
-  const targets:Record<string,string>={};
+  const targets:Record<string,string>={},lookupFields:Record<string,string>={};
   for(const field of object.fields??[]){
    const target=field.relationship?.targetObject;
-   if(typeof target==='string'&&target)targets[field.apiName]=target;
+   if(typeof target!=='string'||!target)continue;
+   targets[field.apiName]=target;
+   const relation=field.relationship?.relationshipName;
+   if(typeof relation==='string'&&relation&&relation!==field.apiName){
+    targets[relation]=target;lookupFields[relation]=field.apiName;
+   }
   }
-  index.set(apiName,{typeName,fields:fieldTypesOf(object),...(Object.keys(targets).length?{targets}:{})});
+  index.set(apiName,{typeName,fields:fieldTypesOf(object),
+   ...(Object.keys(targets).length?{targets}:{}),
+   ...(Object.keys(lookupFields).length?{lookupFields}:{})});
   // A type alias (not an interface): an Object's rows are a plain record, so a helper that
   // takes `Row[]` can be given `CartLine[]` without a cast.
   items.push({apiName,typeName,

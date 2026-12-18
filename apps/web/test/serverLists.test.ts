@@ -7,6 +7,8 @@ import SmartTable from '../src/component-libraries/smart_table/SmartTable.jsx';
 import SmartScheduleCalendar,{calendarRangeFilters} from '../src/component-libraries/smart_calendar/SmartScheduleCalendar.jsx';
 import {compiledSourceLoader,withRangeFilters} from '../src/core/pages/PageCompiler/compiledSourceLoader';
 import {createCompiledDataLayer} from '../src/core/pages/PageCompiler/compiledPageStore';
+import {referencedMentionPaths,resolveCollectionMentionRows,validateMentionPath}
+ from '../src/component-libraries/shared/primitives/SmartFieldInput/smartFieldMentions';
 
 const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
 type Node={type:unknown;props:Record<string,unknown>&{children?:unknown[]}};
@@ -180,4 +182,59 @@ test('server route and runtime wiring exist',()=>{
  assert.match(runtime,/'\/page-code\/groups'/);
  assert.match(runtime,/setListView:\(view:ListView\)=>runtime\.data\.setView/);
  assert.match(read('../../../.github/workflows/verify-oci-build.yml'),/server-lists-sql-probe\.mjs/);
+});
+
+const categoryObjects=[{apiName:'ProductCategory',label:'Category',fields:[
+ {apiName:'Name',label:'Name',dataType:'Text'},
+ {apiName:'ParentCategory',label:'Parent Category',dataType:'reference',
+  relationship:{type:'Lookup',targetObject:'ProductCategory',relationshipName:'ParentCategory',
+   childRelationshipName:'Children'}}]},
+ {apiName:'Product',label:'Product',fields:[
+ {apiName:'Name',label:'Name',dataType:'Text'},
+ {apiName:'Category',label:'Category',dataType:'reference',
+  relationship:{type:'Lookup',targetObject:'ProductCategory',relationshipName:'Category',
+   childRelationshipName:'Products'}}]}] as never;
+
+test('table lookup column: self-lookup parent name per row, batched, blank when none/missing',async()=>{
+ // Traversal through a self-referencing lookup is a real path.
+ assert.ok(validateMentionPath('ProductCategory.ParentCategory.Name',categoryObjects,'ProductCategory'));
+ // A direct lookup column asks for the linked Name too.
+ assert.equal(referencedMentionPaths({tableColumns:'Name,ParentCategory'},categoryObjects,'ProductCategory').length,1);
+ const parents=[{Id:'p1',Name:'QA17Dec Cat'},{Id:'p2',Name:'Drinks'}];
+ const batches:string[][]=[];
+ const rows=await resolveCollectionMentionRows(categoryObjects,'ProductCategory',[
+  {Id:'c1',Name:'QA18Dec Cat',ParentCategory:'p1'},
+  {Id:'c2',Name:'Cola Cat',ParentCategory:'p2'},
+  {Id:'c3',Name:'Top',ParentCategory:''},
+  {Id:'c4',Name:'Orphan',ParentCategory:'gone'}],
+  {tableColumns:'Name,ParentCategory'},
+  async(_target,id)=>parents.find(parent=>parent.Id===id),
+  async(_target,ids)=>{batches.push([...ids]);return parents.filter(parent=>ids.includes(parent.Id));});
+ assert.deepEqual(batches,[['p1','p2','gone']],'one batched read, not one per row');
+ const host=hookHost();
+ const p={objectApiName:'ProductCategory',objects:categoryObjects,tableColumns:'Name,ParentCategory'};
+ const tree=host.render(SmartTable as never,{p,records:rows,expression:()=>'WRONG'});
+ const cells=find(tree,n=>n.type==='td').map(n=>JSON.stringify(n.props.children));
+ assert.ok(cells.some(cell=>cell.includes('QA17Dec Cat')),cells.join(' '));
+ assert.ok(cells.some(cell=>cell.includes('Drinks')),cells.join(' '));
+ assert.ok(!cells.some(cell=>cell.includes('p1')||cell.includes('p2')||cell.includes('gone')),
+  'no raw lookup Id shown: '+cells.join(' '));
+ // Traversal and plain lookup sources show the same Name.
+ for(const source of ['@ProductCategory.ParentCategory.Name','@ParentCategory.Name','@ProductCategory.ParentCategory']){
+  const t=host.render(SmartTable as never,
+   {p:{...p,column2Source:source},records:rows,expression:()=>'WRONG'});
+  assert.ok(JSON.stringify(find(t,n=>n.type==='td')).includes('QA17Dec Cat'),source);
+ }
+});
+
+test('table lookup column: other-object lookup shows linked Name',async()=>{
+ const rows=await resolveCollectionMentionRows(categoryObjects,'Product',[
+  {Id:'pr1',Name:'Cola',Category:'p2'}],{tableColumns:'Name,Category'},
+  async()=>undefined,async()=>[{Id:'p2',Name:'Drinks'}]);
+ const host=hookHost();
+ const tree=host.render(SmartTable as never,{records:rows,expression:()=>'WRONG',
+  p:{objectApiName:'Product',objects:categoryObjects,tableColumns:'Name,Category'}});
+ const cells=JSON.stringify(find(tree,n=>n.type==='td'));
+ assert.ok(cells.includes('Drinks'),cells);
+ assert.ok(!cells.includes('"p2"'),cells);
 });

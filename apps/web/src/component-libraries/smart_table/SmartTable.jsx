@@ -97,10 +97,54 @@ export default function SmartTable({p,records,expression,fieldAllowed,fire}){
   background:selected!==null&&String(row.Id??row.id)===selected
    ?colour(p.selectedRowColor,ios?"#e5f0ff":"#e7f1ff"):p.rowBackgroundColor?colour(p.rowBackgroundColor,undefined):undefined
  });
+ // A lookup column shows the linked record's Name per row, never its Id.
+ // The page runtime fetches it into __mentionValues (batched); a row that
+ // carries the linked record, or a self-lookup parent among the loaded rows,
+ // answers directly. No parent / missing linked record shows blank.
+ const lookupName=(row,field)=>{
+  if(!field?.relationship)return undefined;
+  const held=row?.[field.apiName];
+  if(held===undefined||held===null||held==="")return "";
+  if(held&&typeof held==="object")return plain(held.Name);
+  const related=row?.[field.apiName+"__r"];
+  if(related&&typeof related==="object")return plain(related.Name);
+  const mentions=row?.__mentionValues;
+  if(mentions&&typeof mentions==="object"){
+   for(const ref of ["@"+sourceObject+"."+field.relationship.relationshipName+".Name",
+    "@"+sourceObject+"."+field.apiName+".Name"])
+    if(Object.prototype.hasOwnProperty.call(mentions,ref))return plain(mentions[ref]);
+  }
+  if(field.relationship.targetObject===sourceObject){
+   const parent=rows.find(item=>String(item?.Id??item?.id??"")===String(held));
+   if(parent)return plain(parent.Name);
+  }
+  return "";
+ };
+ const lookupFieldOf=name=>fields.find(item=>item.apiName===name&&item.relationship);
  const value=(row,column)=>{
-  if(!column.override)return plain(row?.[column.key]);
+  if(!column.override){
+   const name=lookupName(row,lookupFieldOf(column.key));
+   return name===undefined?plain(row?.[column.key]):name;
+  }
   if(typeof fieldAllowed==="function"&&!fieldAllowed("column"+(column.index+1)+"Source",row))
    return "";
+  // A column source that is just the lookup field, or its Name through the
+  // lookup (@ProductCategory.ParentCategory.Name), shows the linked Name.
+  const simple=/^=?\s*@(?:([A-Za-z][A-Za-z0-9_]*)\.)?([A-Za-z][A-Za-z0-9_]*)(?:\.Name)?$/
+   .exec(plain(column.override).trim());
+  if(simple&&(!simple[1]||simple[1]===sourceObject)){
+   const field=lookupFieldOf(simple[2])
+    ??fields.find(item=>item.relationship?.relationshipName===simple[2]);
+   const name=lookupName(row,field);
+   if(name!==undefined)return name;
+  }
+  // Shorthand traversal: @ParentCategory.Name (no row Object written).
+  if(simple&&simple[2]==="Name"&&simple[1]&&simple[1]!==sourceObject){
+   const field=lookupFieldOf(simple[1])
+    ??fields.find(item=>item.relationship?.relationshipName===simple[1]);
+   const name=lookupName(row,field);
+   if(name!==undefined)return name;
+  }
   return plain(expression(column.override,row));
  };
  // Show only (optional): "Status=Low|Out of stock" keeps rows whose column shows one of

@@ -141,3 +141,9 @@ test('pivot results: subtotal rows are for reading only',async()=>{
  assert.match(component,/<label>Columns<FieldSelect/);
  assert.match(component,/"Columns":"Values"/);
 });
+
+test('live pages pass the report api to the report builder',()=>{
+ const source=read('../src/core/pages/MetadataBoundPageComponent/MetadataBoundPageComponent.tsx');
+ assert.match(source,/import \{pageReportApi\} from '\.\.\/PageRuntime\/pageReports'/);
+ assert.match(source,/definition\.apiName==='smart_report_builder'&&currentAppId\?\{reportApi:pageReportApi\(apiRequest as never,currentAppId\)/);
+});

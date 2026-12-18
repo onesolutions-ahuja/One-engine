@@ -2956,6 +2956,16 @@ CREATE TABLE IF NOT EXISTS md_app_report_filters(
  input_name text NOT NULL DEFAULT '',
  PRIMARY KEY(tenant_id,app_api,report_name,block_no,position),
  FOREIGN KEY(tenant_id,app_api,report_name,block_no) REFERENCES md_app_report_blocks(tenant_id,app_api,report_name,block_no) ON DELETE CASCADE ON UPDATE CASCADE);
+-- Pivot: up to three row fields, one Columns field, subtotals and totals (idempotent).
+ALTER TABLE md_app_report_blocks ADD COLUMN IF NOT EXISTS group_by_2 text NOT NULL DEFAULT '';
+ALTER TABLE md_app_report_blocks ADD COLUMN IF NOT EXISTS group_by_3 text NOT NULL DEFAULT '';
+ALTER TABLE md_app_report_blocks ADD COLUMN IF NOT EXISTS across text NOT NULL DEFAULT '';
+ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS across_bucket text NOT NULL DEFAULT '';
+ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS subtotals boolean NOT NULL DEFAULT true;
+ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS show_totals boolean NOT NULL DEFAULT true;
+DO $$BEGIN
+ ALTER TABLE md_app_reports ADD CONSTRAINT md_app_reports_across_bucket CHECK (across_bucket IN ('','day','week','month'));
+EXCEPTION WHEN duplicate_object THEN NULL; END$$;
 -- Report owners, folders and shares (report-access.ts).
 ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS owner_id uuid;
 ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS folder text NOT NULL DEFAULT '';

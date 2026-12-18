@@ -13,7 +13,9 @@ type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
 type Row=Record<string,unknown>;
 export type ReportColumn={key:string;label:string;type:string;block:number};
 export type ReportResult={name:string;label:string;kind:string;showAs:string;columns:ReportColumn[];rows:Row[];
- totals:Row;total:number;cut:boolean};
+ totals:Row;total:number;cut:boolean;
+ /** false: no totals row. levels: pivot row-group columns; subtotal rows carry _subtotal. */
+ showTotals?:boolean;levels?:number};
 export type ReportRunOptions={inputs?:Record<string,unknown>;timeZone?:string};
 export type ReportVisibility='app'|'private';
 export type ReportShare={type:'user'|'role'|'permission_set';principal:string;access:'read'|'edit'};
@@ -107,7 +109,8 @@ export function reportCollection(result:ReportResult):{collection:PageNamedColle
  const label=result.columns.findIndex(column=>column.key==='group'||column.type!=='number');
  const value=result.columns.findIndex((column,index)=>column.type==='number'&&index!==label);
  const objectApiName='Report_'+result.name;
- const items=result.rows.map((row,index)=>{
+ // Subtotal rows of a pivot are for reading, not records of a list.
+ const items=result.rows.filter(row=>!row._subtotal).map((row,index)=>{
   const record:Row={Id:String(row._id??row._key??index)};
   result.columns.forEach((column,at)=>{record[names[at]]=row[column.key]??null;});
   record.Name=label>=0?row[result.columns[label].key]??'':'';

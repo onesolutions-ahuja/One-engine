@@ -61,6 +61,15 @@ const reader:ReportReader={
    :a.kind==='SUM'?list.reduce((s,r)=>s+Number(r[a.field!]),0)
    :a.kind==='MIN'?Math.min(...list.map(r=>Number(r[a.field!])))
    :a.kind==='MAX'?Math.max(...list.map(r=>Number(r[a.field!]))):0);
+  if(options.aggregateGroups){
+   const keyOf=(row:Record<string,unknown>)=>options.aggregateGroups!.map(g=>{
+    const value=String(row[g.field]??'');
+    return g.bucket==='month'?value.slice(0,8)+'01':value;
+   });
+   const cells=new Map<string,{keys:string[];list:typeof rows}>();
+   for(const row of rows){const keys=keyOf(row),key=keys.join('\u001f');const held=cells.get(key);if(held)held.list.push(row);else cells.set(key,{keys,list:[row]});}
+   return {values:totals([]),groups:[...cells].map(([key,cell])=>({key,keys:cell.keys,values:totals(cell.list)}))};
+  }
   if(!options.aggregateGroupBy)return {values:totals(rows)};
   const groups=new Map<string,typeof rows>();
   for(const row of rows){const key=String(row[options.aggregateGroupBy]??'');groups.set(key,[...(groups.get(key)??[]),row]);}
@@ -182,4 +191,42 @@ test('report access: owner, managers and edit shares change it; app-wide or read
  assert.throws(()=>parseFolderName('',false),/name/);
  assert.throws(()=>parseFolderName('<b>',false),/without/);
  assert.throws(()=>parseVisibility('team'),/app or private/);
+});
+
+test('pivot: rows by Category then Product, columns by Status, with subtotals and totals',async()=>{
+ const definition=parseReportDefinition({kind:'summary',sortBy:'b0_c1',sortDir:'desc',
+  blocks:[{object:'CartLine',groupBy:'Product.Category',groupBy2:'Product',across:'Status',
+   columns:[{summary:'COUNT'},{summary:'SUM',field:'LineTotal'}]}]},'Pivot');
+ const result=await runReport(deps,actor,definition,{now});
+ assert.equal(result.levels,2);
+ assert.deepEqual(result.columns.map(c=>c.key),['group','group2','x0_c0','x0_c1','x1_c0','x1_c1','b0_c0','b0_c1']);
+ assert.deepEqual(result.columns.map(c=>c.label).slice(2),['Open · Count','Open · Sum of Line total','Paid · Count',
+  'Paid · Sum of Line total','Total · Count','Total · Sum of Line total']);
+ const view=result.rows.map(row=>[row.group,row.group2,row.x0_c0,row.x1_c0,row.b0_c1,row._subtotal??0]);
+ assert.deepEqual(view,[
+  ['Burgers','BBQ Burger',0,1,8.5,0],['Burgers','Classic',0,1,7,0],['Burgers total','',0,2,15.5,1],
+  ['Drinks','Cola',1,1,3,0],['Drinks total','',1,1,3,1]].map(([a,b,c,d,e,f])=>[a,b===''?undefined:b,c,d,e,f]));
+ assert.deepEqual([result.totals.b0_c0,result.totals.b0_c1,result.totals.x0_c0,result.totals.x1_c1],[4,18.5,1,17]);
+ assert.equal(result.showTotals,true);
+ // No subtotals, no totals: only the rows, and no total columns.
+ const plain=await runReport(deps,actor,parseReportDefinition({kind:'summary',subtotals:false,showTotals:false,
+  blocks:[{object:'CartLine',groupBy:'Product.Category',across:'Status',columns:[{summary:'COUNT'}]}]},'Plain'),{now});
+ assert.deepEqual(plain.columns.map(c=>c.label),['Product › Category','Open','Paid']);
+ assert.deepEqual(plain.rows.map(row=>[row.group,row.x0_c0,row.x1_c0]),[['Burgers',0,2],['Drinks',1,1]]);
+ assert.equal(plain.showTotals,false);
+ // Columns by month of a date.
+ const months=await runReport(deps,actor,parseReportDefinition({kind:'summary',acrossBucket:'month',
+  blocks:[{object:'CartLine',groupBy:'Status',across:'SoldOn',columns:[{summary:'SUM',field:'LineTotal'}]}]},'Months'),{now});
+ assert.deepEqual(months.columns.map(c=>c.label),['Status','Dec 2026','Total']);
+});
+
+test('pivot: settings are checked',()=>{
+ const block={object:'CartLine',columns:[{summary:'COUNT'}]};
+ assert.throws(()=>parseReportDefinition({kind:'summary',blocks:[{...block,groupBy2:'Status'}]},'X'),/first row field/);
+ assert.throws(()=>parseReportDefinition({kind:'summary',blocks:[{...block,groupBy:'Status',across:'Status'}]},'X'),/used once/);
+ assert.throws(()=>parseReportDefinition({kind:'summary',blocks:[{...block,groupBy:'Status',across:'SoldOn'},
+  {object:'Refund',columns:[{summary:'COUNT'}]}]},'X'),/one Object/);
+ assert.throws(()=>parseReportDefinition({kind:'summary',acrossBucket:'month',blocks:[{...block,groupBy:'Status'}]},'X'),/Columns field/);
+ assert.throws(()=>parseReportDefinition({kind:'summary',subtotals:'yes',blocks:[block]},'X'),/on or off/);
+ assert.equal(parseReportDefinition({kind:'summary',blocks:[block]},'X').showTotals,true);
 });

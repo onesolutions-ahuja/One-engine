@@ -127,3 +127,17 @@ test('viewer: sort, filter and order only change what this person sees',async()=
  assert.equal(viewChanged(emptyView()),false);
  assert.equal(table.rows.length,4,'the report itself is not changed');
 });
+
+test('pivot results: subtotal rows are for reading only',async()=>{
+ const {viewRows,viewTotals}=await import('../src/component-libraries/smart_report_builder/reportModel.mjs');
+ const pivot:ReportResult={...result,levels:1,columns:[{key:'group',label:'Category',type:'text',block:-1},{key:'b0_c0',label:'Count',type:'number',block:0}],
+  rows:[{_key:'a',group:'Burgers',b0_c0:2},{_key:'a2',group:'Burgers total',b0_c0:2,_subtotal:1},{_key:'b',group:'Drinks',b0_c0:1}],totals:{b0_c0:3}};
+ assert.equal(viewRows(pivot,{filters:{}}).length,3,'unsorted: subtotals stay in place');
+ assert.deepEqual(viewRows(pivot,{sort:{key:'b0_c0',dir:'asc'},filters:{}}).map((r:{_key:string})=>r._key),['b','a'],'sorted: subtotals go');
+ assert.deepEqual(viewTotals(pivot,pivot.rows),{b0_c0:3},'totals never count subtotal rows');
+ assert.deepEqual(reportCollection(pivot).collection.items.map(item=>item.record.Name),['Burgers','Drinks'],'page lists get records only');
+ const component=read('../src/component-libraries/smart_report_builder/SmartComponent.jsx');
+ assert.match(component,/<label>Rows<FieldSelect/);
+ assert.match(component,/<label>Columns<FieldSelect/);
+ assert.match(component,/"Columns":"Values"/);
+});

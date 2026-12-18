@@ -41,7 +41,8 @@ export {MANAGE_REPORTS_PERMISSION,CREATE_REPORTS_PERMISSION};
 type Actor={tenant_id:string;user_id:string};
 type ReportRow={name:string;label:string;description:string;kind:string;date_preset:string;date_from:string;date_to:string;
  bucket:string;sort_by:string;sort_dir:string;show_as:string;version:number;updated_at:Date|string;
- owner_id:string|null;owner_name:string|null;folder:string;visibility:string};
+ owner_id:string|null;owner_name:string|null;folder:string;visibility:string;
+ across_bucket:string;subtotals:boolean;show_totals:boolean};
 export type ReportListItem={name:string;label:string;description:string;kind:string;showAs:string;inputs:string[];version:number;
  updatedAt:string;folder:string;visibility:ReportVisibility;ownerId:string;ownerName:string;isOwner:boolean;canEdit:boolean};
 export type ReportPrincipals={users:Array<{id:string;name:string}>;roles:Array<{apiName:string;label:string}>;
@@ -60,7 +61,8 @@ async function friendly<T>(run:()=>Promise<T>):Promise<T>{
 }
 const notFound=(name:string):never=>fail('Report '+name+' not found in this app',404);
 const REPORT_COLUMNS=`r.name,r.label,r.description,r.kind,r.date_preset,r.date_from,r.date_to,r.bucket,r.sort_by,r.sort_dir,
- r.show_as,r.version,r.updated_at,r.owner_id,NULLIF(COALESCE(NULLIF(u.display_name,''),u.email),'') AS owner_name,r.folder,r.visibility`;
+ r.show_as,r.version,r.updated_at,r.owner_id,NULLIF(COALESCE(NULLIF(u.display_name,''),u.email),'') AS owner_name,r.folder,r.visibility,
+ r.across_bucket,r.subtotals,r.show_totals`;
 const REPORT_FROM=`FROM md_app_reports r LEFT JOIN md_users u ON u.tenant_id=r.tenant_id AND u.id=r.owner_id`;
 
 export class AppReportService{
@@ -134,8 +136,8 @@ export class AppReportService{
   const [row]=await this.rows(tenantId,appApi,name);
   if(!row)notFound(name);
   const [blocks,columns,filters]=await Promise.all([
-   this.db.query<{block_no:number;object_api:string;label:string;date_field:string;group_by:string}>(
-    `SELECT block_no,object_api,label,date_field,group_by FROM md_app_report_blocks
+   this.db.query<{block_no:number;object_api:string;label:string;date_field:string;group_by:string;group_by_2:string;group_by_3:string;across:string}>(
+    `SELECT block_no,object_api,label,date_field,group_by,group_by_2,group_by_3,across FROM md_app_report_blocks
      WHERE tenant_id=$1 AND app_api=$2 AND report_name=$3 ORDER BY block_no`,[tenantId,appApi,row.name]),
    this.db.query<{block_no:number;field_path:string;summary:string;label:string}>(
     `SELECT block_no,field_path,summary,label FROM md_app_report_columns
@@ -148,8 +150,10 @@ export class AppReportService{
    datePreset:row.date_preset as ReportDefinition['datePreset'],dateFrom:row.date_from,dateTo:row.date_to,
    bucket:row.bucket as ReportDefinition['bucket'],sortBy:row.sort_by,sortDir:row.sort_dir as 'asc'|'desc',
    showAs:row.show_as as ReportDefinition['showAs'],version:row.version,updatedAt:new Date(row.updated_at).toISOString(),
+   acrossBucket:row.across_bucket as ReportDefinition['bucket'],subtotals:row.subtotals!==false,showTotals:row.show_totals!==false,
    folder:row.folder,visibility:row.visibility==='private'?'private':'app',ownerId:row.owner_id??'',ownerName:row.owner_name??'',
    blocks:blocks.rows.map(block=>({object:block.object_api,label:block.label,dateField:block.date_field,groupBy:block.group_by,
+    groupBy2:block.group_by_2,groupBy3:block.group_by_3,across:block.across,
     columns:columns.rows.filter(column=>column.block_no===block.block_no)
      .map(column=>({field:column.field_path,summary:column.summary as ReportBlock['columns'][number]['summary'],label:column.label})),
     filters:filters.rows.filter(filter=>filter.block_no===block.block_no)
@@ -178,21 +182,24 @@ export class AppReportService{
    }
    const stored=old?.name??definition.name;
    const values=[tenantId,appApi,stored,definition.label,definition.description,definition.kind,definition.datePreset,
-    definition.dateFrom,definition.dateTo,definition.bucket,definition.sortBy,definition.sortDir,definition.showAs,userId];
+    definition.dateFrom,definition.dateTo,definition.bucket,definition.sortBy,definition.sortDir,definition.showAs,userId,
+    definition.acrossBucket??'',definition.subtotals!==false,definition.showTotals!==false];
    if(old)await this.db.query(`UPDATE md_app_reports SET label=$4,description=$5,kind=$6,date_preset=$7,date_from=$8,date_to=$9,
-     bucket=$10,sort_by=$11,sort_dir=$12,show_as=$13,version=version+1,updated_by=NULLIF($14,'')::uuid,updated_at=now()
+     bucket=$10,sort_by=$11,sort_dir=$12,show_as=$13,version=version+1,updated_by=NULLIF($14,'')::uuid,updated_at=now(),
+     across_bucket=$15,subtotals=$16,show_totals=$17
      WHERE tenant_id=$1 AND app_api=$2 AND name=$3`,values);
    else{
     const stored=folder?await this.folderName(tenantId,appApi,folder):'';
     await this.db.query(`INSERT INTO md_app_reports(tenant_id,app_api,name,label,description,kind,date_preset,date_from,date_to,
-     bucket,sort_by,sort_dir,show_as,updated_by,owner_id,folder)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,'')::uuid,NULLIF($14,'')::uuid,$15)`,[...values,stored]);
+     bucket,sort_by,sort_dir,show_as,updated_by,across_bucket,subtotals,show_totals,owner_id,folder)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULLIF($14,'')::uuid,$15,$16,$17,NULLIF($14,'')::uuid,$18)`,[...values,stored]);
    }
    // Blocks, columns and filters are written again as a whole (columns and filters cascade).
    await this.db.query('DELETE FROM md_app_report_blocks WHERE tenant_id=$1 AND app_api=$2 AND report_name=$3',[tenantId,appApi,stored]);
    for(const [blockNo,block] of definition.blocks.entries()){
-    await this.db.query(`INSERT INTO md_app_report_blocks(tenant_id,app_api,report_name,block_no,object_api,label,date_field,group_by)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[tenantId,appApi,stored,blockNo,block.object,block.label,block.dateField,block.groupBy]);
+    await this.db.query(`INSERT INTO md_app_report_blocks(tenant_id,app_api,report_name,block_no,object_api,label,date_field,group_by,
+     group_by_2,group_by_3,across) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[tenantId,appApi,stored,blockNo,block.object,block.label,
+     block.dateField,block.groupBy,block.groupBy2??'',block.groupBy3??'',block.across??'']);
     for(const [position,column] of block.columns.entries())
      await this.db.query(`INSERT INTO md_app_report_columns(tenant_id,app_api,report_name,block_no,position,field_path,summary,label)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[tenantId,appApi,stored,blockNo,position,column.field,column.summary,column.label]);

@@ -227,7 +227,9 @@ const cellText=(value,type)=>value===null||value===undefined||value===""?"":form
 export function viewRows(result,view){
  if(!result)return [];
  const types=new Map(result.columns.map(column=>[column.key,column.type]));
- let rows=result.rows.filter(row=>Object.entries(view?.filters||{}).every(([key,filter])=>{
+ // Subtotals only add up rows in their own order: they go while this person sorts or filters.
+ const own=view?.sort||Object.keys(view?.filters||{}).length;
+ let rows=result.rows.filter(row=>!(own&&row._subtotal)).filter(row=>Object.entries(view?.filters||{}).every(([key,filter])=>{
   const type=types.get(key);
   if(Array.isArray(filter))return filter.includes(cellText(row[key],type));
   const number=Number(row[key]);
@@ -255,6 +257,6 @@ export function columnValues(result,key){
 export function viewTotals(result,rows){
  const totals={};
  for(const column of result.columns)if(column.type==="number"&&result.totals[column.key]!==undefined)
-  totals[column.key]=rows.reduce((sum,row)=>sum+(Number(row[column.key])||0),0);
+  totals[column.key]=rows.filter(row=>!row._subtotal).reduce((sum,row)=>sum+(Number(row[column.key])||0),0);
  return totals;
 }

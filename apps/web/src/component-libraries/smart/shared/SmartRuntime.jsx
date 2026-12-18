@@ -528,7 +528,7 @@ function SmartCard({p,record,onButtonClick,onCustomButton,onSelect,selected=fals
  * as Tabs and Card Grid, or an explicit Page State array.
  */
 function selectorPicklist(ref,objects){
- const match=/^([A-Za-z_]\w*)\.([A-Za-z_]\w*)$/.exec(typeof ref==="string"?ref.trim():"");
+ const match=/^@?([A-Za-z_]\w*)\.([A-Za-z_]\w*)$/.exec(typeof ref==="string"?ref.trim():"");
  if(!match||!Array.isArray(objects))return null;
  const field=objects.find(object=>object?.apiName===match[1])?.fields?.find(item=>item?.apiName===match[2]);
  if(!Array.isArray(field?.picklistValues))return null;

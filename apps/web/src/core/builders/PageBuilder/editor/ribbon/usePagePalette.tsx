@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import {
 CalendarDays, Grid2X2, Type, Square, Image as ImageIcon, MousePointer2, BarChart3, QrCode, ScanLine, Film, FormInput,
 ToggleRight, List, Puzzle, Search, Star, Layers3, ShoppingCart, PanelsTopLeft, MessageCircle,
-BadgeCheck, Table2, Menu, Repeat, Keyboard, PanelBottom, PanelTop, Columns3, Users
+BadgeCheck, Table2, Menu, Repeat, Keyboard, PanelBottom, PanelTop, Columns3, Users, FileBarChart
 } from 'lucide-react';
 import { isBuilderApi } from '../../builderPropertyInventory';
 import { layoutTypes } from '../../../../pages/TemplatePageRuntime/pageComponentLayout';
@@ -93,6 +93,7 @@ export function usePagePalette(
       case 'Custom:smart_ticket_board':return <Columns3 size={15}/>;
       case 'Custom:smart_id_card':return <Grid2X2 size={15}/>;
       case 'Custom:smart_profile_grid':return <Users size={15}/>;
+      case 'Custom:smart_report_builder':return <FileBarChart size={15}/>;
     }
     const name = `${component.label} ${component.type}`.toLowerCase();
     if (/\b(text|heading|paragraph|rich text|label)\b/.test(name)) return <Type size={15} />;

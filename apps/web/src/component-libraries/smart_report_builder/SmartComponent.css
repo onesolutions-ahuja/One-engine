@@ -1,0 +1,39 @@
+.smart-report{box-sizing:border-box;width:100%;height:100%;display:flex;flex-direction:column;gap:10px;padding:14px;overflow:auto;font-size:14px}
+.smart-report-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-radius:10px}
+.smart-report-actions{display:flex;gap:6px;flex-wrap:wrap}
+.smart-report button{font:inherit;font-size:13px;padding:6px 12px;border-radius:9px;border:1px solid #d2d2d7;background:#fff;color:#1d1d1f;cursor:pointer}
+.smart-report button:disabled{opacity:.5;cursor:default}
+.smart-report button.is-primary{background:#007aff;border-color:#007aff;color:#fff}
+.smart-report button.is-danger,.smart-report .smart-report-link.is-danger{color:#ff3b30}
+.smart-report-input{font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;border:1px solid #d2d2d7;background:#fff;color:inherit;min-width:0}
+.smart-report-picker{font-size:16px;border-color:transparent;background:transparent;padding-left:0;max-width:100%}
+.smart-report-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.smart-report-filter{display:flex;gap:6px;align-items:center;font-size:12px;color:#6e6e73}
+.smart-report-table{overflow:auto;flex:1;min-height:0}
+.smart-report-table table{width:100%;border-collapse:collapse}
+.smart-report-table th{position:sticky;top:0;background:inherit;text-align:left;font-size:12px;font-weight:600;padding:8px;border-bottom:1px solid #e5e5ea;white-space:nowrap}
+.smart-report-table td{padding:8px;border-bottom:1px solid #f0f0f2;vertical-align:top}
+.smart-report-table .is-number{text-align:right;font-variant-numeric:tabular-nums}
+.smart-report-table tfoot td{position:sticky;bottom:0;border-bottom:0}
+.smart-report-chart{flex:1;min-height:180px}
+.smart-report-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.smart-report-tile{display:flex;flex-direction:column;gap:4px;padding:12px;border-radius:12px}
+.smart-report-tile span{font-size:12px;opacity:.7}
+.smart-report-tile strong{font-size:22px;font-variant-numeric:tabular-nums}
+.smart-report-note{margin:0;font-size:12px;color:#8a5a00;background:#fff6e0;border-radius:8px;padding:6px 10px}
+.smart-report-error{margin:0;font-size:13px;color:#c4161c;background:#fff0f0;border-radius:8px;padding:6px 10px}
+.smart-report-muted{font-size:12px;color:#6e6e73}
+.smart-report-editor{display:flex;flex-direction:column;gap:12px}
+.smart-report-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.smart-report-grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#6e6e73}
+.smart-report-block{border:1px solid #e5e5ea;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:10px;margin:0}
+.smart-report-block legend{font-size:12px;font-weight:600;padding:0 4px}
+.smart-report-list{display:flex;flex-direction:column;gap:6px}
+.smart-report-list-title{font-size:12px;font-weight:600}
+.smart-report-line{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.smart-report-line>.smart-report-input{flex:1 1 140px}
+.smart-report-line>.smart-report-short{flex:0 1 150px}
+.smart-report .smart-report-icon{padding:4px 8px}
+.smart-report .smart-report-link{border:0;background:none;color:#007aff;padding:2px 0;align-self:flex-start}
+.smart-report-footer{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.smart-report-preview{border-top:1px solid #e5e5ea;padding-top:10px;display:flex;flex-direction:column;gap:6px;max-height:360px;overflow:auto}

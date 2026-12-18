@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {inflateRawSync} from 'node:zlib';
+import {parseReportDefinition} from '../src/system-support/report-definition.js';
+import {reportDateRange,runReport,zonedMidnight,type ReportObjectMeta,type ReportReader} from '../src/system-support/report-runner.js';
+import {reportCsv,reportXlsx} from '../src/system-support/report-export.js';
+import {isReservedRootName} from '../src/expression-engine/PageReferences.js';
+
+/* A tiny in-memory tenant: Product -> Category, CartLine -> Product, Refund. */
+const objects:ReportObjectMeta[]=[
+ {apiName:'Category',label:'Category',fields:[{apiName:'Name',label:'Name',dataType:'Text'}]},
+ {apiName:'Product',label:'Product',fields:[{apiName:'Name',label:'Name',dataType:'Text'},
+  {apiName:'Category',label:'Category',dataType:'Lookup',relationship:{targetObject:'Category'}}]},
+ {apiName:'CartLine',label:'Cart Line',fields:[{apiName:'Name',label:'Name',dataType:'Text'},
+  {apiName:'Product',label:'Product',dataType:'Lookup',relationship:{targetObject:'Product'}},
+  {apiName:'LineTotal',label:'Line total',dataType:'Currency(16, 2)'},{apiName:'Status',label:'Status',dataType:'Picklist'},
+  {apiName:'SoldOn',label:'Sold on',dataType:'Date'}]},
+ {apiName:'Refund',label:'Refund',fields:[{apiName:'Amount',label:'Amount',dataType:'Currency(16, 2)'},
+  {apiName:'SoldOn',label:'Sold on',dataType:'Date'}]}
+];
+const id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const data:Record<string,Array<Record<string,unknown>>>={
+ Category:[{Id:id(1),Name:'Burgers'},{Id:id(2),Name:'Drinks'}],
+ Product:[{Id:id(11),Name:'BBQ Burger',Category:id(1)},{Id:id(12),Name:'Classic',Category:id(1)},{Id:id(13),Name:'Cola',Category:id(2)}],
+ CartLine:[
+  {Id:id(21),Name:'L1',Product:id(11),LineTotal:8.5,Status:'Paid',SoldOn:'2026-12-17'},
+  {Id:id(22),Name:'L2',Product:id(12),LineTotal:7,Status:'Paid',SoldOn:'2026-12-18'},
+  {Id:id(23),Name:'L3',Product:id(13),LineTotal:1.5,Status:'Paid',SoldOn:'2026-12-18'},
+  {Id:id(24),Name:'L4',Product:id(13),LineTotal:1.5,Status:'Open',SoldOn:'2026-12-18'}],
+ Refund:[{Id:id(31),Amount:2,SoldOn:'2026-12-18'}]
+};
+type Filter={field:string;operator:string;value:string|string[]};
+function matches(object:string,row:Record<string,unknown>,filter:Filter):boolean{
+ const [head,tail]=filter.field.split('.');
+ let value=row[head];
+ if(tail){
+  const lookup=objects.find(o=>o.apiName===object)!.fields.find(f=>f.apiName===head)!.relationship!.targetObject!;
+  value=data[lookup].find(r=>r.Id===value)?.[tail];
+ }
+ const v=filter.value;
+ switch(filter.operator){
+  case 'eq':return String(value)===v;
+  case 'ne':return String(value)!==v;
+  case 'gte':return String(value)>=String(v);
+  case 'lt':return String(value)<String(v);
+  case 'in':return (v as string[]).includes(String(value));
+  default:throw Error('op '+filter.operator);
+ }
+}
+const calls:string[]=[];
+const reader:ReportReader={
+ async list(_t,_u,object,limit,_o,options){
+  calls.push('list:'+object);
+  const rows=data[object].filter(row=>(options.filters??[]).every(f=>matches(object,row,f as Filter)));
+  return {records:rows.slice(0,limit),total:rows.length};
+ },
+ async aggregate(_t,_u,object,options){
+  calls.push('aggregate:'+object);
+  const rows=data[object].filter(row=>(options.filters??[]).every(f=>matches(object,row,f as Filter)));
+  const totals=(list:typeof rows)=>options.aggregates.map(a=>a.kind==='COUNT'?list.length
+   :a.kind==='SUM'?list.reduce((s,r)=>s+Number(r[a.field!]),0)
+   :a.kind==='MIN'?Math.min(...list.map(r=>Number(r[a.field!])))
+   :a.kind==='MAX'?Math.max(...list.map(r=>Number(r[a.field!]))):0);
+  if(!options.aggregateGroupBy)return {values:totals(rows)};
+  const groups=new Map<string,typeof rows>();
+  for(const row of rows){const key=String(row[options.aggregateGroupBy]??'');groups.set(key,[...(groups.get(key)??[]),row]);}
+  return {values:totals([]),groups:[...groups].map(([key,list])=>({key,values:totals(list)}))};
+ }
+};
+const deps={records:reader,objects:async()=>objects};
+const actor={tenant_id:'t',user_id:'u'};
+const now=new Date('2026-12-18T12:00:00Z');
+
+test('date presets are local dates in the business time zone, from Monday',()=>{
+ assert.deepEqual(reportDateRange('today','','','Europe/London',now),{from:'2026-12-18',to:'2026-12-19'});
+ assert.deepEqual(reportDateRange('this_week','','','Europe/London',now),{from:'2026-12-14',to:'2026-12-21'});
+ assert.deepEqual(reportDateRange('last_month','','','Europe/London',now),{from:'2026-11-01',to:'2026-12-01'});
+ assert.deepEqual(reportDateRange('custom','2026-12-01','2026-12-05','UTC',now),{from:'2026-12-01',to:'2026-12-06'});
+ assert.equal(reportDateRange('all','','','UTC',now),null);
+ // Late evening in Sydney is already tomorrow there.
+ assert.deepEqual(reportDateRange('today','','','Australia/Sydney',new Date('2026-12-18T20:00:00Z')),{from:'2026-12-19',to:'2026-12-20'});
+ assert.equal(zonedMidnight('2026-07-01','Europe/London'),'2026-06-30T23:00:00.000Z');
+ assert.equal(zonedMidnight('2026-12-01','Europe/London'),'2026-12-01T00:00:00.000Z');
+});
+
+test('a summary report groups through lookups and totals every matching row',async()=>{
+ const definition=parseReportDefinition({kind:'summary',datePreset:'all',sortBy:'b0_c1',sortDir:'desc',blocks:[{object:'CartLine',
+  groupBy:'Product.Category',columns:[{summary:'COUNT'},{field:'LineTotal',summary:'SUM'},{field:'LineTotal',summary:'AVG'}],
+  filters:[{field:'Status',operator:'eq',value:'Paid',input:'Status'}]}]},'SalesByCategory');
+ const result=await runReport(deps,actor,definition,{now});
+ assert.deepEqual(result.rows.map(r=>[r.group,r.b0_c0,r.b0_c1,r.b0_c2]),[['Burgers',2,15.5,7.75],['Drinks',1,1.5,1.5]]);
+ assert.deepEqual(result.totals,{b0_c0:3,b0_c1:17,b0_c2:17/3});
+ assert.equal(result.columns[0].label,'Product › Category');
+ // The page (or viewer) can widen the filter: blank = all.
+ const all=await runReport(deps,actor,definition,{now,inputs:{Status:''}});
+ assert.equal(all.totals.b0_c0,4);
+});
+
+test('two Objects side by side by day, with a date range',async()=>{
+ const definition=parseReportDefinition({kind:'summary',datePreset:'this_week',bucket:'',blocks:[
+  {object:'CartLine',label:'Sales',dateField:'SoldOn',groupBy:'SoldOn',columns:[{field:'LineTotal',summary:'SUM'}],filters:[]},
+  {object:'Refund',label:'Refunds',dateField:'SoldOn',groupBy:'SoldOn',columns:[{field:'Amount',summary:'SUM'}],filters:[]}]},'SalesVsRefunds');
+ const result=await runReport(deps,actor,definition,{now,timeZone:'Europe/London'});
+ assert.deepEqual(result.rows.map(r=>[r.group,r.b0_c0,r.b1_c0]),[['2026-12-17',8.5,0],['2026-12-18',10,2]]);
+ assert.deepEqual(result.columns.map(c=>c.label),['Sold on','Sales: Sum of Line total','Refunds: Sum of Amount']);
+ const today=await runReport(deps,actor,definition,{now,inputs:{DatePreset:'today'}});
+ assert.deepEqual(today.rows.map(r=>r.group),['2026-12-18']);
+ assert.equal(today.range.from,'2026-12-18');
+});
+
+test('a table report shows lookup names, caps the rows and totals all rows',async()=>{
+ const definition=parseReportDefinition({kind:'table',blocks:[{object:'CartLine',
+  columns:[{field:'Name'},{field:'Product'},{field:'Product.Category.Name'},{field:'LineTotal'}],filters:[]}]},'Lines');
+ const result=await runReport(deps,actor,definition,{now,limit:2});
+ assert.deepEqual(result.rows.map(r=>[r.c0,r.c1,r.c2,r.c3]),[['L1','BBQ Burger','Burgers',8.5],['L2','Classic','Burgers',7]]);
+ assert.equal(result.total,4);
+ assert.equal(result.cut,true);
+ assert.deepEqual(result.totals,{c3:18.5});
+ // Two lookup steps deep in a filter: the matching Products are found first.
+ const burgers=parseReportDefinition({kind:'table',blocks:[{object:'CartLine',columns:[{field:'Name'}],
+  filters:[{field:'Product.Category.Name',operator:'eq',value:'Burgers'}]}]},'Burgers');
+ assert.deepEqual((await runReport(deps,actor,burgers,{now})).rows.map(r=>r.c0),['L1','L2']);
+});
+
+test('bad reports are refused with a plain message',()=>{
+ assert.throws(()=>parseReportDefinition({kind:'summary',blocks:[{object:'CartLine',columns:[{field:'LineTotal'}]}]},'X'),/needs Sum, Count/);
+ assert.throws(()=>parseReportDefinition({kind:'table',blocks:[{object:'A',columns:[{field:'Name'}]},{object:'B',columns:[{field:'Name'}]}]},'X'),/one Object/);
+ assert.throws(()=>parseReportDefinition({blocks:[{object:'A',columns:[{summary:'COUNT'}]}]},'Total'),/another name/);
+ assert.throws(()=>parseReportDefinition({blocks:[{object:'A',columns:[{summary:'COUNT'}],filters:[{field:'X',operator:'eq',value:'1',input:'From'}]}]},'Y'),/date range input/);
+ assert.ok(isReservedRootName('Reports'),'no Object may be called Reports');
+});
+
+test('export: Excel keeps numbers as numbers; CSV is safe to open',async()=>{
+ const definition=parseReportDefinition({kind:'table',label:'Sales / lines',blocks:[{object:'CartLine',
+  columns:[{field:'Name'},{field:'LineTotal'}],filters:[]}]},'Lines');
+ const result=await runReport(deps,actor,definition,{now});
+ result.rows[0].c0='=HYPERLINK("x")';
+ const csv=reportCsv(result);
+ assert.match(csv,/^\ufeffName,Line total\r\n"'=HYPERLINK\(""x""\)",8\.5\r\n/);
+ assert.match(csv,/Total,18\.5\r\n$/);
+ const xlsx=reportXlsx(result);
+ assert.equal(xlsx.readUInt32LE(0),0x04034b50);
+ // Find the sheet entry and read it back.
+ const text=entries(xlsx).get('xl/worksheets/sheet1.xml')!;
+ assert.match(text,/<c r="B2"><v>8\.5<\/v><\/c>/);
+ assert.match(text,/<c r="A6" s="1" t="inlineStr"><is><t xml:space="preserve">Total<\/t>/);
+ assert.match(entries(xlsx).get('xl/workbook.xml')!,/sheet name="Sales   lines"/);
+});
+function entries(zip:Buffer):Map<string,string>{
+ const out=new Map<string,string>();
+ for(let at=0;zip.readUInt32LE(at)===0x04034b50;){
+  const size=zip.readUInt32LE(at+18),nameLength=zip.readUInt16LE(at+26);
+  const name=zip.subarray(at+30,at+30+nameLength).toString('utf8');
+  const body=zip.subarray(at+30+nameLength,at+30+nameLength+size);
+  out.set(name,inflateRawSync(body).toString('utf8'));
+  at+=30+nameLength+size;
+ }
+ return out;
+}

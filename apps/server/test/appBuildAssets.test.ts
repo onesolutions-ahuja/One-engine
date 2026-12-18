@@ -113,3 +113,68 @@ test('a build is ONE app.js: a page opened later (a popup) loads no file of its 
   assert.match(bundled.js,/"pay"/);
  } finally { rmSync(folder,{recursive:true,force:true}); }
 });
+
+test('same-named tabs in two layouts get layout-prefixed server action names',async()=>{
+ // Catalog's Products tab exists in Custom and Desktop: both groups were named
+ // productsActions, so the joined page.server.ts declared it twice and publish kept
+ // the old build live. The layout folder now prefixes each name; nothing is dropped.
+ const entry=(key:string,dir?:string,name?:string)=>({key,
+  ...(dir?{area:{dir,name:name??dir}}:{}),
+  code:'  '+JSON.stringify(key)+': async (db: ServerDb, input: ServerActionInput) => {\n'
+   +'    const {effects} = actionScope(db, input);\n    return {effects};\n  },'});
+ const declared=(source:string,name:string)=>
+  (source.match(new RegExp('^export const '+name+':','gm'))??[]).length;
+ const two=pageServerSource({pageApi:'smart_catalog',entries:[
+  entry('BtnPrArchive.click','custom/Products','Products'),
+  entry('BtnPrArchiveDesktop.click','desktop/Products','Products')]});
+ assert.ok(two,'the page has no server module');
+ assert.equal(declared(two,'customProductsActions'),1,'Custom Products keeps its own name');
+ assert.equal(declared(two,'desktopProductsActions'),1,'Desktop Products keeps its own name');
+ assert.equal(declared(two,'productsActions'),0,'the clashing shared name is gone');
+ assert.match(two,/BtnPrArchive\.click/,'first layout action is present');
+ assert.match(two,/BtnPrArchiveDesktop\.click/,'second layout action is present');
+ await serverModuleJs(two);
+ // Same layout, same tab name in two folders: the number fallback keeps them apart.
+ const same=pageServerSource({pageApi:'smart_catalog',entries:[
+  entry('a.click','custom/first/Products','Products'),
+  entry('b.click','custom/second/Products','Products')]});
+ assert.ok(same,'the page has no server module');
+ assert.equal(declared(same,'customProductsActions'),1);
+ assert.equal(declared(same,'customProducts2Actions'),1,'fallback name for the second group');
+ assert.match(same,/a\.click/);
+ assert.match(same,/b\.click/);
+ await serverModuleJs(same);
+ // A tab named Page must not clash with the page's own pageActions.
+ const page=pageServerSource({pageApi:'smart_catalog',entries:[
+  entry('own.click'),
+  entry('tab.click','custom/Page','Page'),
+  entry('plain.click','Page','Page')]});
+ assert.ok(page,'the page has no server module');
+ assert.equal((page.match(/^const pageActions:/gm)??[]).length,1,'page actions declared once');
+ assert.equal(declared(page,'customPageActions'),1,'Page tab is layout-prefixed');
+ assert.equal(declared(page,'page2Actions'),1,'unprefixed Page tab falls back, never pageActions');
+ assert.match(page,/own\.click/);
+ assert.match(page,/tab\.click/);
+ assert.match(page,/plain\.click/);
+ await serverModuleJs(page);
+ // One layout, tab at the top: the name is unchanged, as before.
+ const one=pageServerSource({pageApi:'smart_catalog',entries:[
+  entry('BtnPrArchive.click','Products','Products')]});
+ assert.ok(one,'the page has no server module');
+ assert.equal(declared(one,'productsActions'),1);
+ assert.equal(declared(one,'products2Actions'),0,'no needless rename without a clash');
+ await serverModuleJs(one);
+ // A space in a tab name cleans away, an underscore the owner wrote stays: Products List and
+ // Products_List are different tabs and keep different names (My_Sub is never cleaned to MySub).
+ const names=pageServerSource({pageApi:'smart_catalog',entries:[
+  entry('a.click','custom/Products List','Products List'),
+  entry('b.click','custom/Products_List','Products_List'),
+  entry('c.click','custom/My_Sub','My_Sub'),
+  entry('d.click','custom/MySub','MySub')]});
+ assert.ok(names,'the page has no server module');
+ assert.equal(declared(names,'customProductsListActions'),1,'space cleans away');
+ assert.equal(declared(names,'customProducts_ListActions'),1,'underscore stays');
+ assert.equal(declared(names,'customMy_SubActions'),1,'My_Sub stays My_Sub');
+ assert.equal(declared(names,'customMySubActions'),1,'MySub is a different tab, no number needed');
+ await serverModuleJs(names);
+});

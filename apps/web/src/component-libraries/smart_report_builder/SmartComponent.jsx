@@ -6,7 +6,8 @@ import SmartChart from "../smart_chart/SmartChart.jsx";
 import SmartEmptyState from "../smart/shared/SmartEmptyState.jsx";
 import {DATE_PRESETS,SUMMARIES,OPERATORS,BUCKETS,SHOW_AS,fieldChoices,blankReport,nameFromLabel,parseInputs,
  formatCell,cutMessage,inputFilters,chartColumns,UNFILED,reportsIn,folderCounts,SHARE_TYPES,principalChoices,
- sharingSummary} from "./reportModel.mjs";
+ sharingSummary,moveColumn,sortChoices,fieldGroups,searchChoices,emptyView,viewChanged,viewColumns,viewRows,columnValues,
+ viewTotals,isNumberField} from "./reportModel.mjs";
 
 /**
  * Smart Report Builder, in two tabs:
@@ -60,16 +61,68 @@ function SampleReport({p,style}){
  </div>;
 }
 
-function ResultView({p,result,style}){
+/** One column's filter on screen: tick the values to keep, or a from-to range for numbers. */
+function ColumnFilter({result,column,current,onApply,onClose}){
+ const number=column.type==="number";
+ const values=React.useMemo(()=>number?[]:columnValues(result,column.key),[result,column.key,number]);
+ const [search,setSearch]=React.useState("");
+ const [ticked,setTicked]=React.useState(()=>new Set(Array.isArray(current)?current:values));
+ const [range,setRange]=React.useState(()=>current&&!Array.isArray(current)?current:{min:"",max:""});
+ const shown=values.filter(value=>value.toLowerCase().includes(search.toLowerCase()));
+ const apply=()=>{
+  if(number)onApply(range.min===""&&range.max===""?null:range);
+  else onApply(ticked.size===values.length?null:[...ticked]);
+ };
+ return <div className="smart-report-pop" role="dialog" aria-label={"Filter "+column.label} onClick={event=>event.stopPropagation()}>
+  <strong>{column.label}</strong>
+  {number?<div className="smart-report-line">
+   <input className="smart-report-input" aria-label="From" placeholder="From" inputMode="decimal" value={range.min}
+    onChange={event=>setRange(current=>({...current,min:event.target.value.trim()}))}/>
+   <input className="smart-report-input" aria-label="To" placeholder="To" inputMode="decimal" value={range.max}
+    onChange={event=>setRange(current=>({...current,max:event.target.value.trim()}))}/>
+  </div>:<>
+   <input className="smart-report-input" type="search" aria-label="Search values" placeholder="Search values" value={search}
+    onChange={event=>setSearch(event.target.value)}/>
+   <label className="smart-report-choice"><input type="checkbox" checked={shown.every(value=>ticked.has(value))}
+    onChange={event=>setTicked(current=>{const next=new Set(current);shown.forEach(value=>event.target.checked?next.add(value):next.delete(value));return next;})}/> Select all</label>
+   <div className="smart-report-values">{shown.map(value=><label key={value} className="smart-report-choice">
+    <input type="checkbox" checked={ticked.has(value)} onChange={event=>setTicked(current=>{const next=new Set(current);
+     if(event.target.checked)next.add(value);else next.delete(value);return next;})}/> {value||"(blank)"}</label>)}</div>
+  </>}
+  <div className="smart-report-actions smart-report-end">
+   <button type="button" onClick={()=>{onApply(null);onClose();}}>Clear</button>
+   <button type="button" className="is-primary" onClick={()=>{apply();onClose();}}>Apply</button>
+  </div>
+ </div>;
+}
+
+/**
+ * A report's rows as a table, chart or tiles. With `setView`, people sort by clicking a heading,
+ * filter with ▾ and drag headings to reorder: only their own screen changes, never the report.
+ */
+function ResultView({p,result,style,view,setView}){
+ const [filterOf,setFilterOf]=React.useState("");
+ const [dragKey,setDragKey]=React.useState("");
+ React.useEffect(()=>{
+  if(!filterOf)return;
+  const close=()=>setFilterOf("");
+  document.addEventListener("click",close);
+  return ()=>document.removeEventListener("click",close);
+ },[filterOf]);
  if(!result)return null;
- const {columns,rows,totals}=result;
- if(!rows.length)return <SmartEmptyState icon="table" title="No rows" subtitle="Nothing matches these dates and filters." designArea="Table"/>;
+ const interactive=typeof setView==="function";
+ const columns=interactive?viewColumns(result.columns,view):result.columns;
+ const rows=interactive?viewRows(result,view):result.rows;
+ const filtered=interactive&&Object.keys(view?.filters||{}).length>0;
+ // The server's totals cover every row; with filters on screen, a table shows totals of the rows left.
+ const totals=filtered?(result.kind==="table"?viewTotals(result,rows):{}):result.totals;
+ if(!result.rows.length)return <SmartEmptyState icon="table" title="No rows" subtitle="Nothing matches these dates and filters." designArea="Table"/>;
  const showAs=result.showAs||"table";
  if(showAs==="tiles"){
   const numbers=columns.filter(column=>column.type==="number");
   return <div className="smart-report-tiles" data-design-area="Summary">
    {numbers.map(column=><div className="smart-report-tile" key={column.key} style={style.summary}>
-    <span>{column.label}</span><strong>{formatCell(totals[column.key],"number")}</strong></div>)}
+    <span>{column.label}</span><strong>{formatCell(result.totals[column.key],"number")}</strong></div>)}
   </div>;
  }
  if(showAs==="bar"||showAs==="line"||showAs==="donut"){
@@ -80,9 +133,33 @@ function ResultView({p,result,style}){
   </div>;
  }
  const hasTotals=columns.some(column=>totals[column.key]!==undefined);
+ const sortBy=key=>setView(current=>({...current,sort:current.sort?.key===key&&current.sort.dir==="asc"?{key,dir:"desc"}:{key,dir:"asc"}}));
+ const drop=key=>{
+  if(!dragKey||dragKey===key)return;
+  const order=columns.map(column=>column.key).filter(item=>item!==dragKey);
+  order.splice(order.indexOf(key),0,dragKey);
+  setView(current=>({...current,order}));setDragKey("");
+ };
  return <div className="smart-report-table" style={style.table} data-design-area="Table">
+  {filtered&&result.kind!=="table"?<p className="smart-report-muted smart-report-pad">Totals are hidden while filters are on: they cover every row.</p>:null}
   <table>
-   <thead><tr>{columns.map(column=><th key={column.key} style={style.th} className={column.type==="number"?"is-number":""}>{column.label}</th>)}</tr></thead>
+   <thead><tr>{columns.map(column=>{
+    const sorted=interactive&&view?.sort?.key===column.key?view.sort.dir:"";
+    const hasFilter=interactive&&view?.filters?.[column.key];
+    return <th key={column.key} style={style.th} className={(column.type==="number"?"is-number":"")+(dragKey===column.key?" is-dragging":"")}
+     draggable={interactive} onDragStart={()=>setDragKey(column.key)} onDragOver={event=>{if(dragKey)event.preventDefault();}}
+     onDrop={()=>drop(column.key)} onDragEnd={()=>setDragKey("")}
+     aria-sort={sorted==="asc"?"ascending":sorted==="desc"?"descending":undefined}>
+     {interactive?<span className="smart-report-th">
+      <button type="button" className="smart-report-sort" onClick={()=>sortBy(column.key)} title="Sort">
+       {column.label}{sorted==="asc"?" ▲":sorted==="desc"?" ▼":""}</button>
+      <button type="button" className={"smart-report-icon smart-report-filter-btn"+(hasFilter?" is-on":"")} aria-label={"Filter "+column.label}
+       onClick={event=>{event.stopPropagation();setFilterOf(filterOf===column.key?"":column.key);}}>▾</button>
+      {filterOf===column.key?<ColumnFilter result={result} column={column} current={view?.filters?.[column.key]}
+       onClose={()=>setFilterOf("")}
+       onApply={value=>setView(current=>{const filters={...current.filters};if(value)filters[column.key]=value;else delete filters[column.key];return {...current,filters};})}/>:null}
+     </span>:column.label}
+    </th>;})}</tr></thead>
    <tbody>{rows.map((row,index)=><tr key={String(row._id??row._key??index)} style={style.row} data-design-area="Row">
     {columns.map(column=><td key={column.key} className={column.type==="number"?"is-number":""}>{formatCell(row[column.key],column.type)}</td>)}
    </tr>)}</tbody>
@@ -91,6 +168,49 @@ function ResultView({p,result,style}){
      {totals[column.key]!==undefined?formatCell(totals[column.key],"number"):index===0?"Total":""}</td>)}
    </tr></tfoot>:null}
   </table>
+  {interactive&&!rows.length?<p className="smart-report-muted smart-report-pad">No rows match these column filters.</p>:null}
+ </div>;
+}
+
+/** Search every field of an Object and its lookups (up to three steps) and tick the ones to add. */
+function FieldPicker({objects,object,only,chosen,onToggle,placeholder}){
+ const [open,setOpen]=React.useState(false);
+ const [search,setSearch]=React.useState("");
+ const [closed,setClosed]=React.useState(()=>new Set());
+ const box=React.useRef(null);
+ React.useEffect(()=>{
+  if(!open)return;
+  const away=event=>{if(box.current&&!box.current.contains(event.target))setOpen(false);};
+  document.addEventListener("mousedown",away);
+  return ()=>document.removeEventListener("mousedown",away);
+ },[open]);
+ const choices=React.useMemo(()=>fieldChoices(objects,object,{only}),[objects,object,only]);
+ const objectLabel=(objects||[]).find(item=>item.apiName===object)?.label||object;
+ const groups=fieldGroups(searchChoices(choices,search),objectLabel);
+ const picked=new Set(chosen);
+ return <div className="smart-report-picker-box" ref={box}>
+  <input className="smart-report-input" type="search" aria-label="Find fields" placeholder={placeholder||"Find fields, including related ones"}
+   value={search} onFocus={()=>setOpen(true)} onChange={event=>{setSearch(event.target.value);setOpen(true);}}
+   onKeyDown={event=>{if(event.key==="Escape")setOpen(false);}}/>
+  {open?<div className="smart-report-dropdown" role="listbox" aria-multiselectable="true">
+   {!groups.length?<p className="smart-report-muted">{object?"No fields match.":"Choose an Object first."}</p>:null}
+   {groups.map(group=>{
+    const shut=!search&&closed.has(group.group);
+    const all=group.items.every(item=>picked.has(item.path));
+    return <div key={group.group} className="smart-report-field-group">
+     <div className="smart-report-field-head" style={{paddingLeft:6+group.depth*14}}>
+      <button type="button" className="smart-report-icon" aria-label={(shut?"Show ":"Hide ")+group.group}
+       onClick={()=>setClosed(current=>{const next=new Set(current);if(next.has(group.group))next.delete(group.group);else next.add(group.group);return next;})}>{shut?"▸":"▾"}</button>
+      <label className="smart-report-choice"><input type="checkbox" checked={all}
+       onChange={()=>group.items.filter(item=>all||!picked.has(item.path)).forEach(item=>onToggle(item.path,!all))}/>
+       <strong>{group.group}</strong></label>
+      {group.depth?<span className="smart-report-muted">related</span>:null}
+     </div>
+     {shut?null:group.items.map(item=><label key={item.path} className="smart-report-choice smart-report-field" style={{paddingLeft:30+group.depth*14}}>
+      <input type="checkbox" checked={picked.has(item.path)} onChange={event=>onToggle(item.path,event.target.checked)}/>
+      {item.name}{item.lookup?<span className="smart-report-muted"> (lookup)</span>:null}</label>)}
+    </div>;})}
+  </div>:null}
  </div>;
 }
 
@@ -103,6 +223,29 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
  const updateBlock=(index,changes)=>setDraft(current=>({...current,blocks:current.blocks.map((block,at)=>at===index?{...block,...changes}:block)}));
  const listOf=(index,key,changer)=>updateBlock(index,{[key]:changer(draft.blocks[index][key])});
  const table=draft.kind==="table";
+ const [drag,setDrag]=React.useState(null);
+ // A removed column takes the report's sort with it; later columns move up one place.
+ const removeColumn=(index,at)=>setDraft(current=>{
+  const last=current.blocks[index].columns.length-1;
+  const moved=moveColumn(current,index,at,last);
+  const gone=table?"c"+last:"b"+index+"_c"+last;
+  return {...moved,sortBy:moved.sortBy===gone?"":moved.sortBy,
+   blocks:moved.blocks.map((block,i)=>i===index?{...block,columns:block.columns.slice(0,-1)}:block)};
+ });
+ // Ticking a field in the picker adds it as a column (a Sum for summary reports); unticking removes it.
+ const toggleField=(index,path,on)=>setDraft(current=>{
+  const block=current.blocks[index];
+  const isIt=column=>column.field===path&&(table||column.summary==="SUM");
+  let columns=block.columns;
+  if(on){
+   if(columns.some(isIt))return current;
+   columns=[...columns.filter(column=>column.field||column.summary==="COUNT"),table?{field:path,summary:"",label:""}:{field:path,summary:"SUM",label:""}];
+  }else{
+   columns=columns.filter(column=>!isIt(column));
+   if(!columns.length)columns=[table?{field:"",summary:"",label:""}:{field:"",summary:"COUNT",label:""}];
+  }
+  return {...current,sortBy:on?current.sortBy:"",blocks:current.blocks.map((item,i)=>i===index?{...item,columns:columns.slice(0,20)}:item)};
+ });
  const switchKind=kind=>setDraft(current=>({...current,kind,blocks:current.blocks.slice(0,kind==="table"?1:4).map(block=>({...block,
   groupBy:kind==="table"?"":block.groupBy,
   columns:block.columns.map(column=>kind==="table"?{field:column.field,summary:"",label:column.label}
@@ -127,6 +270,11 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
     {BUCKETS.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>:null}
    <label>Show as<select className="smart-report-input" value={draft.showAs} onChange={event=>update({showAs:event.target.value})}>
     {SHOW_AS.filter(([value])=>!table||value==="table").map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>
+   <label>Sort by<select className="smart-report-input" value={draft.sortBy||""} onChange={event=>update({sortBy:event.target.value})}>
+    <option value="">{table?"Database order":"Group"}</option>
+    {sortChoices(draft,objects).map(choice=><option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
+   {draft.sortBy?<label>Order<select className="smart-report-input" value={draft.sortDir||"asc"} onChange={event=>update({sortDir:event.target.value})}>
+    <option value="asc">A → Z, low → high</option><option value="desc">Z → A, high → low</option></select></label>:null}
    {isNew?<label>Folder<select className="smart-report-input" value={draft.folder||""} onChange={event=>update({folder:event.target.value})}>
     <option value="">No folder</option>{(folders||[]).map(folder=><option key={folder} value={folder}>{folder}</option>)}</select></label>:null}
   </div>
@@ -146,7 +294,19 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
    </div>
    <div className="smart-report-list">
     <span className="smart-report-list-title">{table?"Columns":"Totals"}</span>
-    {block.columns.map((column,at)=><div className="smart-report-line" key={at}>
+    <FieldPicker objects={objects} object={block.object} only={table?"any":"number"}
+     placeholder={table?"Find fields to show, including related ones":"Find number fields to add as Sum of…"}
+     chosen={block.columns.filter(column=>table||column.summary==="SUM").map(column=>column.field).filter(Boolean)}
+     onToggle={(path,on)=>toggleField(index,path,on)}/>
+    {block.columns.map((column,at)=><div className={"smart-report-line"+(drag&&drag.block===index&&drag.at===at?" is-dragging":"")} key={at}
+     draggable onDragStart={()=>setDrag({block:index,at})} onDragEnd={()=>setDrag(null)}
+     onDragOver={event=>{if(drag&&drag.block===index)event.preventDefault();}}
+     onDrop={()=>{if(drag&&drag.block===index)setDraft(current=>moveColumn(current,index,drag.at,at));setDrag(null);}}>
+     <span className="smart-report-grip" aria-hidden="true">⋮⋮</span>
+     <button type="button" className="smart-report-icon" aria-label="Move up" disabled={at===0}
+      onClick={()=>setDraft(current=>moveColumn(current,index,at,at-1))}>↑</button>
+     <button type="button" className="smart-report-icon" aria-label="Move down" disabled={at===block.columns.length-1}
+      onClick={()=>setDraft(current=>moveColumn(current,index,at,at+1))}>↓</button>
      {!table?<select className="smart-report-input" aria-label="Summary" value={column.summary}
       onChange={event=>listOf(index,"columns",list=>list.map((item,i)=>i===at?{...item,summary:event.target.value,field:event.target.value==="COUNT"?"":item.field}:item))}>
       {SUMMARIES.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select>:null}
@@ -156,7 +316,7 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
      <input className="smart-report-input" aria-label="Column heading" placeholder="Heading (optional)" value={column.label}
       onChange={event=>listOf(index,"columns",list=>list.map((item,i)=>i===at?{...item,label:event.target.value}:item))}/>
      <button type="button" className="smart-report-icon" aria-label="Remove column" disabled={block.columns.length<2}
-      onClick={()=>listOf(index,"columns",list=>list.filter((_,i)=>i!==at))}>✕</button>
+      onClick={()=>removeColumn(index,at)}>✕</button>
     </div>)}
     <button type="button" className="smart-report-link" disabled={block.columns.length>=20}
      onClick={()=>listOf(index,"columns",list=>[...list,table?{field:"",summary:"",label:""}:{field:"",summary:"SUM",label:""}])}>+ Add {table?"column":"total"}</button>
@@ -305,6 +465,7 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
  const [catalog,setCatalog]=React.useState(null);
  const [exporting,setExporting]=React.useState(false);
  const [sharingOf,setSharingOf]=React.useState(null);
+ const [view,setView]=React.useState(emptyView);
  const [refresh,setRefresh]=React.useState(0);
  const style={
   body:{...fillStyle(colour(p.backgroundColor,"#ffffff")),border:border(p.borderColor),borderRadius:size(p.radius,14),
@@ -334,7 +495,7 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
   let live=true;
   api.get(name).then(answer=>{
    if(!live)return;
-   setReport(answer.report);setCanEdit(answer.canEdit===true);
+   setReport(answer.report);setCanEdit(answer.canEdit===true);setView(emptyView());
    setInputs({DatePreset:answer.report.datePreset,From:answer.report.dateFrom,To:answer.report.dateTo,
     ...Object.fromEntries(inputFilters(answer.report).map(item=>[item.name,item.value])),...pageInputs});
   }).catch(error=>{if(live){setReport(null);setResult(null);setState({loading:false,error:message(error)});}});
@@ -410,7 +571,10 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
   {errorLine}
   {result?<>
    {result.cut?<p className="smart-report-note">{cutMessage(result)}</p>:null}
-   <ResultView p={p} result={result} style={style}/>
+   {viewChanged(view)?<p className="smart-report-muted smart-report-view-note">Sorted or filtered on your screen only
+    {result.cut?" (the "+result.rows.length+" rows shown)":""}. <button type="button" className="smart-report-link"
+     onClick={()=>setView(emptyView())}>Reset view</button></p>:null}
+   <ResultView p={p} result={result} style={style} view={view} setView={setView}/>
   </>:state.loading&&name?<p className="smart-report-muted">Loading…</p>:null}
  </>;
 

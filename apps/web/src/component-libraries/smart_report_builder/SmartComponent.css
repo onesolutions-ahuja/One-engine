@@ -60,3 +60,25 @@
 .smart-report-grid-label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#6e6e73}
 .smart-report-end{justify-content:flex-end}
 @media (max-width:640px){.smart-report-library{grid-template-columns:minmax(0,1fr)}.smart-report-folders{flex-direction:row;flex-wrap:wrap}}
+.smart-report-table{position:relative}
+.smart-report-th{display:inline-flex;align-items:center;gap:2px;position:relative}
+.smart-report .smart-report-sort{border:0;background:none;padding:0;font-weight:600;font-size:12px;color:inherit}
+.smart-report .smart-report-filter-btn{border:0;background:none;padding:0 4px;color:#8e8e93}
+.smart-report .smart-report-filter-btn.is-on{color:#007aff}
+.smart-report-table th[draggable=true]{cursor:grab}
+.smart-report-table th.is-dragging,.smart-report-line.is-dragging{opacity:.45}
+.smart-report-pop{position:absolute;top:100%;left:0;z-index:4;margin-top:4px;width:240px;background:#fff;border:1px solid #e5e5ea;border-radius:12px;
+ box-shadow:0 10px 28px #0003;padding:10px;display:flex;flex-direction:column;gap:8px;font-weight:400;color:#1d1d1f;text-align:left;white-space:normal}
+th.is-number .smart-report-pop{left:auto;right:0}
+.smart-report-values{max-height:200px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.smart-report-pad{padding:6px 8px;margin:0}
+.smart-report-view-note{margin:0;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.smart-report-picker-box{position:relative}
+.smart-report-picker-box>.smart-report-input{width:100%;box-sizing:border-box}
+.smart-report-dropdown{position:absolute;top:100%;left:0;right:0;z-index:4;margin-top:4px;max-height:320px;overflow:auto;background:#fff;
+ border:1px solid #e5e5ea;border-radius:12px;box-shadow:0 10px 28px #0003;padding:6px}
+.smart-report-field-group+.smart-report-field-group{border-top:1px solid #f0f0f2}
+.smart-report-field-head{display:flex;align-items:center;gap:4px;padding:4px 6px}
+.smart-report-field{padding:3px 6px;border-radius:8px}
+.smart-report-field:hover{background:#f5f5f7}
+.smart-report-grip{cursor:grab;color:#aeaeb2;user-select:none;padding:0 2px}

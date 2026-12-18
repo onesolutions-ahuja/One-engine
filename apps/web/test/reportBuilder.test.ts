@@ -94,3 +94,36 @@ test('report library: folders, search and share choices',async()=>{
  assert.match(component,/setTab\("builder"\)\}>Builder<\/button>/,'Builder is its own tab');
  assert.match(component,/list\.canBuild&&tab==="builder"/,'Builder only for people who can build');
 });
+
+test('builder: moving columns keeps the sort on the same column; sort offers only what the server can sort',async()=>{
+ const {moveColumn,sortChoices,fieldGroups,searchChoices}=await import('../src/component-libraries/smart_report_builder/reportModel.mjs');
+ const draft={kind:'table',sortBy:'c2',sortDir:'asc',blocks:[{object:'CartLine',label:'',columns:[
+  {field:'Name',summary:'',label:''},{field:'Product.Category.Name',summary:'',label:''},{field:'LineTotal',summary:'',label:''}]}]};
+ const moved=moveColumn(draft,0,2,0);
+ assert.deepEqual(moved.blocks[0].columns.map((c:{field:string})=>c.field),['LineTotal','Name','Product.Category.Name']);
+ assert.equal(moved.sortBy,'c0');
+ assert.equal(moveColumn(draft,0,0,9),draft,'out of range: unchanged');
+ assert.deepEqual(sortChoices(draft,objects).map((c:{value:string})=>c.value),['c0','c2'],'table: own fields only, not lookups');
+ const summary={kind:'summary',sortBy:'b0_c1',blocks:[{object:'CartLine',label:'',groupBy:'Product',columns:[
+  {field:'',summary:'COUNT',label:''},{field:'LineTotal',summary:'SUM',label:''}]}]};
+ assert.deepEqual(sortChoices(summary,objects).map((c:{label:string})=>c.label),['Group','Count of records','Sum of Line total']);
+ assert.equal(moveColumn(summary,0,1,0).sortBy,'b0_c0');
+ const groups=fieldGroups(fieldChoices(objects,'CartLine'),'Cart Line');
+ assert.deepEqual(groups.map((g:{group:string})=>g.group),['Cart Line','Product','Product › Category']);
+ assert.deepEqual(searchChoices(fieldChoices(objects,'CartLine'),'category name').map((c:{path:string})=>c.path),['Product.Category.Name']);
+});
+
+test('viewer: sort, filter and order only change what this person sees',async()=>{
+ const {viewRows,viewColumns,columnValues,viewTotals,viewChanged,emptyView}=await import('../src/component-libraries/smart_report_builder/reportModel.mjs');
+ const table={...result,kind:'table',columns:[{key:'c0',label:'Name',type:'text',block:0},{key:'c1',label:'Total',type:'number',block:0}],
+  rows:[{_id:1,c0:'Cola',c1:2},{_id:2,c0:'ale',c1:9},{_id:3,c0:'Cola',c1:5},{_id:4,c0:'',c1:null}],totals:{c1:16}};
+ assert.deepEqual(viewRows(table,{sort:{key:'c1',dir:'desc'},filters:{}}).map((r:{_id:number})=>r._id),[2,3,1,4],'blanks last');
+ assert.deepEqual(viewRows(table,{sort:{key:'c0',dir:'asc'},filters:{}}).map((r:{_id:number})=>r._id),[2,1,3,4],'text sort ignores case');
+ assert.deepEqual(viewRows(table,{filters:{c0:['Cola']}}).map((r:{_id:number})=>r._id),[1,3]);
+ assert.deepEqual(viewRows(table,{filters:{c1:{min:'3',max:''}}}).map((r:{_id:number})=>r._id),[2,3]);
+ assert.deepEqual(columnValues(table,'c0'),['','ale','Cola']);
+ assert.deepEqual(viewTotals(table,viewRows(table,{filters:{c0:['Cola']}})),{c1:7});
+ assert.deepEqual(viewColumns(table.columns,{order:['c1','c0']}).map((c:{key:string})=>c.key),['c1','c0']);
+ assert.equal(viewChanged(emptyView()),false);
+ assert.equal(table.rows.length,4,'the report itself is not changed');
+});

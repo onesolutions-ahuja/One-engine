@@ -78,6 +78,7 @@ export const PLAIN_COMPONENTS: Record<string, DomTag> = {
   id_card: {tag: 'div', component: 'IdCard'},
   paired_screens: {tag: 'div', component: 'PairedScreens'},
   spacemap: {tag: 'div', component: 'Spacemap'},
+  report_builder: {tag: 'section', component: 'ReportView'},
   page: {tag: 'div', component: 'Page'},
   popup: {tag: 'div', component: 'Popup'},
 };

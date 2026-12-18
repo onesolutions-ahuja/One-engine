@@ -63,6 +63,7 @@ import {pairedScreens} from './templates/PairedScreens.js';
 import {popup} from './templates/Popup.js';
 import {profileGrid} from './templates/ProfileGrid.js';
 import {qrCode} from './templates/QrCode.js';
+import {reportView} from './templates/ReportView.js';
 import {searchField} from './templates/SearchField.js';
 import {selectField} from './templates/SelectField.js';
 import {spacemap} from './templates/Spacemap.js';
@@ -87,7 +88,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
   textField, switchControl, selectField, searchField,
   tabs, multiPage, cardGrid, table, chart, video, qrCode,
   numpad, keyboard, dock, navigation, calendar,
-  cart, lineItems, ticketBoard, profileGrid, idCard, pairedScreens, spacemap,
+  cart, lineItems, ticketBoard, profileGrid, idCard, pairedScreens, spacemap, reportView,
 ];
 
 const BY_TYPE = new Map<string, ComponentDefinition>();

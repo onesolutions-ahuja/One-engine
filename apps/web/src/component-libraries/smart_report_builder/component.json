@@ -1,0 +1,22 @@
+{
+  "apiName": "smart_report_builder",
+  "label": "Smart Report Builder",
+  "category": "Data",
+  "description": "Reports for any app: pick, filter and export a saved report (table, chart or tiles), and build new ones from the app's Objects. Use a report anywhere as @Reports.<app>.<Name>.",
+  "surfaces": [
+    "page",
+    "dashboard"
+  ],
+  "version": 1,
+  "scope": "platform-core",
+  "jsxFile": "component-libraries/smart_report_builder/SmartComponent.jsx",
+  "cssFile": "component-libraries/smart_report_builder/SmartComponent.css",
+  "resize": {
+    "defaultWidth": 760,
+    "defaultHeight": 480,
+    "minWidth": 320,
+    "minHeight": 200
+  },
+  "propertyDefinitions": [],
+  "eventDefinitions": []
+}

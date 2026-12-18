@@ -18,6 +18,7 @@ import {GUEST_ACCESS_DDL} from './guest-access-service.js';
 import {LIVE_CHANGES_DDL} from './live-changes.js';
 import {PAGE_CODE_VERSION_DDL} from '../page-compiler/source/pageCodeVersionDdl.js';
 import {APP_CODE_MODULE_DDL} from './app-code-modules.js';
+import {REPORT_DDL} from './report-definition.js';
 import {TILL_LOGIN_DDL} from './till-login-service.js';
 import {APP_SIGN_IN_DDL} from './app-sign-in-service.js';
 import {APP_DOMAIN_DDL} from './app-domain-service.js';
@@ -44,6 +45,7 @@ import {applySmartIdCard} from './smart-id-card.js';
 import {applySmartProfileGrid} from './smart-profile-grid.js';
 import {applySmartCardOverlay} from './smart-card-overlay.js';
 import {applySmartPairedScreens} from './smart-paired-screens.js';
+import {applySmartReportBuilder} from './smart-report-builder.js';
 import {applySmartBuilderPropertyParity} from './smart-builder-property-parity.js';
 import {applySupportedRibbonProperties} from './smart-ribbon-supported-properties.js';
 import {applyquidtillLook} from './smart-till-look.js';
@@ -174,6 +176,8 @@ export async function applySystemMigrations(db:SqlPersistence) {
   // Publish to code: last 10 generated code versions per page layout (idempotent).
   await client.query(PAGE_CODE_VERSION_DDL);
   await client.query(APP_CODE_MODULE_DDL);
+  // Reports of an app (Smart Report Builder, @Reports.<app>.<Name>): plain rows (idempotent).
+  await client.query(REPORT_DDL);
   // App sign-in: sessions tagged with their app, and each app's "Sign-in expires after" (idempotent).
   await client.query(APP_SIGN_IN_DDL);
   // Publish on domain: domain -> owner tenant + app + who may sign in there (idempotent).
@@ -988,6 +992,7 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   // Smart Profile Grid reuses the Card Grid rules too (after the ID card, before the parity pass).
   await applySmartProfileGrid(client);
   await applySmartPairedScreens(client);
+  await applySmartReportBuilder(client);
   // Button icon side + underline, cart row buttons 3-4 and quantity box (before the parity pass).
   await applyquidtillLook(client);
   // quidtill: rename the old quidtill app (ID, label, every app_api reference).

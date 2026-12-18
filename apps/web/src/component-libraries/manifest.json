@@ -32,6 +32,7 @@
     "smart_line_items/component.json",
     "smart_id_card/component.json",
     "smart_paired_screens/component.json",
-    "smart_profile_grid/component.json"
+    "smart_profile_grid/component.json",
+    "smart_report_builder/component.json"
   ]
 }

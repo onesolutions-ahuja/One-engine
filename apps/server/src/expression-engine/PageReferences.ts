@@ -19,8 +19,10 @@ import {COMPONENT_STATE_FIELDS,uiProperty,type ComponentStateField,type UiProper
  * parsePageReference, so the rules live in exactly one place. */
 export const THIS_PAGE='ThisPage';
 export const THIS_TENANT='ThisTenant';
+/** @Reports.<app>.<Name>: an app's saved report (Smart Report Builder). */
+export const REPORTS_ROOT='Reports';
 /** No Object may use these API names. */
-export const RESERVED_ROOT_NAMES=[THIS_PAGE,THIS_TENANT] as const;
+export const RESERVED_ROOT_NAMES=[THIS_PAGE,THIS_TENANT,REPORTS_ROOT] as const;
 /** No component on a page may use these names. */
 export const RESERVED_COMPONENT_NAMES=['Session','Input','Selected',THIS_PAGE,THIS_TENANT] as const;
 

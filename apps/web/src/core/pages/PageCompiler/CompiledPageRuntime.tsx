@@ -59,6 +59,7 @@ import {resolveMentionProperties,referencedMentionPaths,resolveCollectionMention
 import {explicitMentionRecordId,useRelationshipMentionContext} from '../../records/RecordFormDialog/useRelationshipMentionContext';
 import {resolveSmartToggleFieldBinding,updateSmartToggleField} from '../PageRuntime/smartToggleFieldBinding';
 import {appRoutePathForWindow} from '../../workspace/Navigation/appRouting';
+import {pageReportApi,reportReference,useReportCollection} from '../PageRuntime/pageReports';
 // Page runtime errors (window errors, failed loads) go to the server's page error log.
 installPageErrorReporter();
 
@@ -645,10 +646,13 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   }
   return {functions,version:formulaCode.version,compile:formulaCode.compile,compileNode:formulaCode.compileNode};
  },[formulaCode,resolved,runtime.code,component.id]);
+ // =@Reports.<app>.<Name>: the report's rows (the server works them out for this person).
+ const reportFormula=reportReference(properties.collectionFormula,currentAppId)?properties.collectionFormula:'';
+ const reportSource=useReportCollection(reportFormula,currentAppId,reportFormula?runtime.request:null,source.version);
  // COLLECTION()/TABLE(): users author collections; the shared rows feed them.
- const namedSource=usePageCollectionFormula(properties.collectionFormula,properties,runtime.objects,objectApiName,
+ const namedSource=usePageCollectionFormula(reportFormula?'':properties.collectionFormula,properties,runtime.objects,objectApiName,
   source.records,source.total,source.version,state,sessionId,runtime.pageSessionKey,component.id);
- const dataCollection=properties.recordPresenterApiName?null:namedSource.collection;
+ const dataCollection=properties.recordPresenterApiName?null:reportSource?reportSource.collection:namedSource.collection;
  const dataCollectionRows=dataCollection?namedCollectionRows(dataCollection):null;
  // Record presenters (inboxes) and contact choices.
  const channelAccess=useChannelAccess(runtime.request,properties.channelAccessPath,source.version);
@@ -1099,12 +1103,13 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
    :properties.fillRegion===true?{height:'100%',minHeight:0,minWidth:0,display:'flex',flexDirection:'column'}:undefined}
    data-compiled-component={component.id} onScrollCapture={onScrollCapture} ref={wrapper}>
   <RuntimeComponentNotices actionError={actionError} clearActionError={()=>setActionError('')}
-   placed={Boolean(component.position)} dataErrors={[source.error,namedSource.error]}/>
+   placed={Boolean(component.position)} dataErrors={[source.error,namedSource.error,reportSource?.error??'']}/>
   <RegisteredComponent definition={definition} layoutTransparent props={{
    ...resolved,...componentLayoutProps(properties,formFactor),
    ...(definition.apiName.startsWith('smart_')&&component.position?{canvasFrameSized:true}:{}),
    label:runtimeComponentLabel(component,resolved.label),
-   properties:resolved,objects:runtime.objects,reports:reports??[],flows:availableFlows,pageState:state,children,
+   properties:resolved,objects:reportSource?.object?[...runtime.objects,reportSource.object]:runtime.objects,
+   reports:reports??[],flows:availableFlows,pageState:state,children,
    ...(boundFormulaCode?{__formulaCode:boundFormulaCode}:{}),
    dataCollection,formulaCollectionSources:namedSource.formulaSources,namedCollections:namedSource.namedCollections,
    fieldAllowed:(key:string,row:Record<string,unknown>)=>scopedFieldAllows(properties.dataFieldFilters,key,row,fields,
@@ -1122,6 +1127,8 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      {method,...(values?{body:JSON.stringify(values)}:{})});
     saved({objectApiNames:[objectApiName]});
    }}:{}),
+   // Smart Report Builder: this app's reports (read, run, export; build when allowed).
+   ...(definition.apiName==='smart_report_builder'&&currentAppId?{reportApi:pageReportApi(runtime.request as never,currentAppId)}:{}),
    loadCompanySettings:()=>runtime.request('/metadata/currencies'),
    uploadImage:(file:File)=>uploadTenantImageFile(file),
    fieldAccess:(objectApi:string)=>loadFieldAccess(runtime.request as never,objectApi),

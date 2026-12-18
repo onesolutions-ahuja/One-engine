@@ -105,6 +105,7 @@ import {registerCloudPrntPublicRoutes,queueDeviceJob} from './cloudprnt-routes.j
 import {sendActionCommunication} from './action-formula-communication-service.js';
 import {registerPageScriptPublicRoute,registerPageScriptRoutes,issueAppPageScript} from '../api/PageScriptController.js';
 import {registerAppCodeModuleRoutes} from './app-code-modules.js';
+import {registerAppReportRoutes} from './app-reports.js';
 import {AppSignInService} from './app-sign-in-service.js';
 import {registerAppSignInPublicRoutes,registerAppSignInSignedInRoutes,type AppSignInRouteDeps} from './app-sign-in-routes.js';
 import {AppDomainService} from './app-domain-service.js';
@@ -858,6 +859,7 @@ export function createSystemServer(db:SqlPersistence) {
   });
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
+  registerAppReportRoutes(app,{db,rbac,records,definitions});
   registerAppSignInSignedInRoutes(app,appSignInDeps);
   registerAppDomainSignedInRoutes(app,appDomains);
   registerRevolutCheckoutRoutes(app,db,records,namedCredentials,rbac,integrationActivityWriter);

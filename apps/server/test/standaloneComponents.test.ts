@@ -41,7 +41,7 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const LIBRARIES = readdirSync(path.join(ROOT, 'apps/web/src/component-libraries'))
   .filter(name => name.startsWith('smart_'))
   .sort();
-/** Every type the converter must cover: the 31 libraries, the page and the popup. */
+/** Every type the converter must cover: the 32 libraries, the page and the popup. */
 const TYPES = [...LIBRARIES, 'page', 'popup'];
 
 /** A saved component, as the page metadata holds it. */
@@ -55,8 +55,8 @@ const ids = (node: LayoutNode): string[] => node.kind === 'component'
   : node.children.flatMap(ids);
 
 test('every component type has one React component with its own CSS', () => {
-  assert.equal(LIBRARIES.length, 31, 'Expected the Builder\'s 31 component libraries');
-  assert.equal(TYPES.length, 33);
+  assert.equal(LIBRARIES.length, 32, 'Expected the Builder\'s 32 component libraries');
+  assert.equal(TYPES.length, 34);
   for (const type of TYPES) {
     const base = baseType(type);
     const definition = definitionOf(type);

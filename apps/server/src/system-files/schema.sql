@@ -2910,6 +2910,52 @@ CREATE TABLE IF NOT EXISTS md_app_code_modules(
  updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,app_api,name));
 CREATE UNIQUE INDEX IF NOT EXISTS md_app_code_modules_name ON md_app_code_modules(tenant_id,app_api,lower(name));
+-- Reports of an app (Smart Report Builder, @Reports.<app>.<Name>): report, blocks, columns, filters.
+CREATE TABLE IF NOT EXISTS md_app_reports(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ app_api text NOT NULL,
+ name text NOT NULL CHECK (name ~ '^[A-Za-z][A-Za-z0-9_]{0,59}$'),
+ label text NOT NULL DEFAULT '' CHECK (length(label)<=120),
+ description text NOT NULL DEFAULT '' CHECK (length(description)<=1000),
+ kind text NOT NULL DEFAULT 'summary' CHECK (kind IN ('table','summary')),
+ date_preset text NOT NULL DEFAULT 'all',
+ date_from text NOT NULL DEFAULT '',
+ date_to text NOT NULL DEFAULT '',
+ bucket text NOT NULL DEFAULT '' CHECK (bucket IN ('','day','week','month')),
+ sort_by text NOT NULL DEFAULT '',
+ sort_dir text NOT NULL DEFAULT 'asc' CHECK (sort_dir IN ('asc','desc')),
+ show_as text NOT NULL DEFAULT 'table' CHECK (show_as IN ('table','bar','line','donut','tiles')),
+ version integer NOT NULL DEFAULT 1 CHECK (version>=1),
+ updated_by uuid,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,app_api,name));
+CREATE UNIQUE INDEX IF NOT EXISTS md_app_reports_name ON md_app_reports(tenant_id,app_api,lower(name));
+CREATE TABLE IF NOT EXISTS md_app_report_blocks(
+ tenant_id uuid NOT NULL, app_api text NOT NULL, report_name text NOT NULL,
+ block_no integer NOT NULL CHECK (block_no BETWEEN 0 AND 9),
+ object_api text NOT NULL,
+ label text NOT NULL DEFAULT '',
+ date_field text NOT NULL DEFAULT '',
+ group_by text NOT NULL DEFAULT '',
+ PRIMARY KEY(tenant_id,app_api,report_name,block_no),
+ FOREIGN KEY(tenant_id,app_api,report_name) REFERENCES md_app_reports(tenant_id,app_api,name) ON DELETE CASCADE ON UPDATE CASCADE);
+CREATE TABLE IF NOT EXISTS md_app_report_columns(
+ tenant_id uuid NOT NULL, app_api text NOT NULL, report_name text NOT NULL,
+ block_no integer NOT NULL, position integer NOT NULL CHECK (position BETWEEN 0 AND 49),
+ field_path text NOT NULL DEFAULT '',
+ summary text NOT NULL DEFAULT '' CHECK (summary IN ('','SUM','COUNT','AVG','MIN','MAX')),
+ label text NOT NULL DEFAULT '',
+ PRIMARY KEY(tenant_id,app_api,report_name,block_no,position),
+ FOREIGN KEY(tenant_id,app_api,report_name,block_no) REFERENCES md_app_report_blocks(tenant_id,app_api,report_name,block_no) ON DELETE CASCADE ON UPDATE CASCADE);
+CREATE TABLE IF NOT EXISTS md_app_report_filters(
+ tenant_id uuid NOT NULL, app_api text NOT NULL, report_name text NOT NULL,
+ block_no integer NOT NULL, position integer NOT NULL CHECK (position BETWEEN 0 AND 49),
+ field_path text NOT NULL,
+ operator text NOT NULL,
+ value text NOT NULL DEFAULT '',
+ input_name text NOT NULL DEFAULT '',
+ PRIMARY KEY(tenant_id,app_api,report_name,block_no,position),
+ FOREIGN KEY(tenant_id,app_api,report_name,block_no) REFERENCES md_app_report_blocks(tenant_id,app_api,report_name,block_no) ON DELETE CASCADE ON UPDATE CASCADE);
 -- App versions: the last 10 saves of each app; one is published (app-version-ddl.ts).
 CREATE TABLE IF NOT EXISTS md_app_versions(
  tenant_id uuid NOT NULL REFERENCES md_tenants(id),

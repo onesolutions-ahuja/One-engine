@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fieldChoices,parseInputs,formatCell,cutMessage,inputFilters,chartColumns,nameFromLabel,blankReport}
+ from '../src/component-libraries/smart_report_builder/reportModel.mjs';
+import {reportReference,reportFieldNames,reportCollection,type ReportResult} from '../src/core/pages/PageRuntime/pageReports';
+
+const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
+const objects=[
+ {apiName:'CartLine',label:'Cart Line',fields:[{apiName:'Name',label:'Name',dataType:'Text(80)'},
+  {apiName:'Product',label:'Product',dataType:'Lookup',lookup:'Product'},{apiName:'LineTotal',label:'Line total',dataType:'Currency(16, 2)'},
+  {apiName:'CreatedDate',label:'Created date',dataType:'Date/Time'}]},
+ {apiName:'Product',label:'Product',fields:[{apiName:'Name',label:'Name',dataType:'Text(80)'},
+  {apiName:'Category',label:'Category',dataType:'Lookup',lookup:'ProductCategory'},{apiName:'Price',label:'Price',dataType:'Currency(16, 2)'}]},
+ {apiName:'ProductCategory',label:'Category',fields:[{apiName:'Name',label:'Name',dataType:'Text(80)'}]}
+];
+
+test('Smart Report Builder is registered like every Smart component',()=>{
+ const manifest=JSON.parse(read('../src/component-libraries/manifest.json'));
+ assert.ok(manifest.components.includes('smart_report_builder/component.json'));
+ assert.equal(JSON.parse(read('../src/component-libraries/smart_report_builder/component.json')).apiName,'smart_report_builder');
+ assert.match(read('../../server/src/app-seeders/smart-components.ts'),/"smart_report_builder"/);
+ assert.match(read('../../server/src/system-support/system-migrations.ts'),/applySmartReportBuilder\(client\)/);
+ assert.match(read('../../server/src/system-support/system-migrations.ts'),/await client\.query\(REPORT_DDL\)/);
+ assert.match(read('../src/core/pages/PageCompiler/CompiledPageRuntime.tsx'),/definition\.apiName==='smart_report_builder'&&currentAppId\?\{reportApi:pageReportApi/);
+});
+
+test('field choices follow lookups up to three steps, and only own fields for totals and dates',()=>{
+ const all=fieldChoices(objects,'CartLine');
+ assert.ok(all.some(choice=>choice.path==='Product.Category.Name'&&choice.label==='Product › Category › Name'));
+ assert.ok(all.some(choice=>choice.path==='Product'&&choice.lookup==='Product'));
+ assert.deepEqual(fieldChoices(objects,'CartLine',{only:'number'}).map(choice=>choice.path),['LineTotal']);
+ assert.deepEqual(fieldChoices(objects,'CartLine',{only:'date'}).map(choice=>choice.path),['CreatedDate']);
+ assert.deepEqual(fieldChoices(objects,'CartLine',{only:'own'}).map(choice=>choice.path),['Name','Product','LineTotal','CreatedDate']);
+});
+
+test('inputs from the page, names, and how cells read',()=>{
+ assert.deepEqual(parseInputs('Till=TILL1; Status = Paid&bad name=x\nFrom=2026-12-01'),{Till:'TILL1',Status:'Paid',From:'2026-12-01'});
+ assert.equal(nameFromLabel('Sales by product (today)'),'SalesByProductToday');
+ assert.equal(nameFromLabel('2026 sales'),'Report2026Sales');
+ assert.equal(formatCell(1234.5,'number'),'1,234.50');
+ assert.equal(formatCell(12,'number'),'12');
+ assert.equal(formatCell('2026-12-18','date'),'18 Dec 2026');
+ assert.equal(formatCell(true,'boolean'),'Yes');
+ assert.equal(cutMessage({cut:true,kind:'table',rows:new Array(500),total:12340}),'Showing 500 of 12,340 rows. Add filters, or Export to get them all.');
+ assert.equal(cutMessage({cut:false}),'');
+ assert.equal(blankReport('CartLine').blocks[0].columns[0].summary,'COUNT');
+ assert.deepEqual(inputFilters({blocks:[{filters:[{field:'TillId',input:'Till',value:''},{field:'Status',input:'',value:'Paid'}]},
+  {filters:[{field:'TillId',input:'till',value:'x'}]}]}),[{name:'Till',field:'TillId',value:''}]);
+});
+
+const result:ReportResult={name:'SalesByProduct',label:'Sales by product',kind:'summary',showAs:'table',
+ columns:[{key:'group',label:'Product',type:'text',block:-1},{key:'b0_c0',label:'Count',type:'number',block:0},
+  {key:'b0_c1',label:'Sum of Line total',type:'number',block:0}],
+ rows:[{_key:'BBQ',group:'BBQ Burger',b0_c0:2,b0_c1:17},{_key:'Cola',group:'Cola',b0_c0:1,b0_c1:1.5}],totals:{b0_c0:3,b0_c1:18.5},total:2,cut:false};
+
+test('@Reports references: app and name, or this app; members are not lists of their own',()=>{
+ assert.deepEqual(reportReference('=@Reports.quidtill.SalesByProduct','pos'),{app:'quidtill',name:'SalesByProduct'});
+ assert.deepEqual(reportReference('@Reports.SalesByProduct','quidtill'),{app:'quidtill',name:'SalesByProduct'});
+ assert.deepEqual(reportReference('@Reports.SalesByProduct.Total','quidtill'),{app:'quidtill',name:'SalesByProduct'});
+ assert.equal(reportReference('@Reports.SalesByProduct',''),null);
+ assert.equal(reportReference('=TABLE(Product)','quidtill'),null);
+ assert.equal(reportReference('@Product.Name','quidtill'),null);
+});
+
+test('a report becomes a collection a Table or Chart can show with no setup',()=>{
+ assert.deepEqual(reportFieldNames(result.columns),['Product','Count','SumOfLineTotal']);
+ const {collection,object}=reportCollection(result);
+ assert.deepEqual(collection.columns,['Product','Count','SumOfLineTotal']);
+ assert.equal(collection.objectApiName,'Report_SalesByProduct');
+ assert.deepEqual((collection.items[0] as {record:Record<string,unknown>}).record,
+  {Id:'BBQ',Product:'BBQ Burger',Count:2,SumOfLineTotal:17,Name:'BBQ Burger',Value:2});
+ assert.deepEqual(object.fields.map(field=>[field.apiName,field.label]),[['Product','Product'],['Count','Count'],['SumOfLineTotal','Sum of Line total']]);
+ assert.deepEqual(chartColumns(result),{label:result.columns[0],value:result.columns[1]});
+});

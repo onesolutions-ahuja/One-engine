@@ -127,3 +127,38 @@ export function chartColumns(result){
  const value=columns.find(column=>column.type==="number"&&column.key!==label?.key);
  return {label,value};
 }
+
+/** Library folders: "" = all reports, UNFILED = reports in no folder, else a folder name. */
+export const UNFILED="\u0000unfiled";
+/** Reports in a folder that match a search (label, name or description), in their list order. */
+export function reportsIn(reports,folder,search){
+ const words=String(search||"").toLowerCase().split(/\s+/).filter(Boolean);
+ return (reports||[]).filter(report=>{
+  if(folder===UNFILED?report.folder:folder&&String(report.folder||"").toLowerCase()!==folder.toLowerCase())return false;
+  const text=(report.label+" "+report.name+" "+(report.description||"")).toLowerCase();
+  return words.every(word=>text.includes(word));
+ });
+}
+/** How many reports each folder holds, for the folder list ("" = all, UNFILED = none). */
+export function folderCounts(reports,folders){
+ const counts={"":(reports||[]).length,[UNFILED]:0};
+ for(const folder of folders||[])counts[folder.toLowerCase()]=0;
+ for(const report of reports||[]){
+  const key=report.folder?String(report.folder).toLowerCase():UNFILED;
+  counts[key]=(counts[key]||0)+1;
+ }
+ return counts;
+}
+export const SHARE_TYPES=[["role","Role"],["permission_set","Permission set"],["user","User"]];
+/** The choices for one share type from the server's principals list. */
+export function principalChoices(principals,type){
+ if(!principals)return [];
+ if(type==="user")return (principals.users||[]).map(user=>({value:user.id,label:user.name}));
+ const list=type==="role"?principals.roles:principals.permissionSets;
+ return (list||[]).map(item=>({value:item.apiName,label:item.label||item.apiName}));
+}
+/** Who can see a report, in a few words ("Everyone in the app", "Only shared · 2"). */
+export function sharingSummary(report){
+ if(!report)return "";
+ return report.visibility==="private"?"Only shared":"Everyone in the app";
+}

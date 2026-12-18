@@ -157,3 +157,29 @@ function entries(zip:Buffer):Map<string,string>{
  }
  return out;
 }
+
+test('report access: owner, managers and edit shares change it; app-wide or read shares only view it',async()=>{
+ const {reportAccess,parseShares,parseFolderName,parseVisibility}=await import('../src/system-support/report-access.js');
+ const who=(userId:string,keys:string[]=[],manager=false)=>({userId,manager,creator:manager,principals:new Set(['user:'+userId,...keys])});
+ const report=(visibility:'app'|'private',shares:Array<{type:'user'|'role'|'permission_set';principal:string;access:'read'|'edit'}>=[])=>
+  ({ownerId:'OWNER-1',visibility,shares});
+ assert.equal(reportAccess(who('owner-1'),report('private')),'edit','owner (any letter case)');
+ assert.equal(reportAccess(who('x',[],true),report('private')),'edit','report manager');
+ assert.equal(reportAccess(who('x'),report('app')),'read','everyone in the app views');
+ assert.equal(reportAccess(who('x'),report('private')),'none','private and not shared');
+ assert.equal(reportAccess(who('x',['role:Cashier']),report('private',[{type:'role',principal:'Cashier',access:'read'}])),'read');
+ assert.equal(reportAccess(who('x',['permission_set:Finance']),report('app',[{type:'permission_set',principal:'Finance',access:'edit'}])),'edit');
+ assert.equal(reportAccess(who('x',['role:Chef']),report('private',[{type:'role',principal:'Cashier',access:'edit'}])),'none');
+ assert.equal(reportAccess(who('ab'),report('private',[{type:'user',principal:'AB',access:'edit'}])),'edit','user shares ignore letter case');
+ assert.deepEqual(parseShares([{type:'user',principal:'0F8E2A1C-0000-4000-8000-000000000001',access:'edit'},{type:'role',principal:'Cashier'}]),
+  [{type:'user',principal:'0f8e2a1c-0000-4000-8000-000000000001',access:'edit'},{type:'role',principal:'Cashier',access:'read'}]);
+ assert.throws(()=>parseShares([{type:'role',principal:'Cashier'},{type:'role',principal:'Cashier'}]),/twice/);
+ assert.throws(()=>parseShares([{type:'group',principal:'X'}]),/user, a role or a permission set/);
+ assert.throws(()=>parseShares([{type:'user',principal:'not-a-user'}]),/Invalid user/);
+ assert.throws(()=>parseShares(new Array(51).fill(0).map((_,i)=>({type:'role',principal:'R'+i}))),/at most 50/);
+ assert.equal(parseFolderName('  Daily  ',false),'Daily');
+ assert.equal(parseFolderName('',true),'');
+ assert.throws(()=>parseFolderName('',false),/name/);
+ assert.throws(()=>parseFolderName('<b>',false),/without/);
+ assert.throws(()=>parseVisibility('team'),/app or private/);
+});

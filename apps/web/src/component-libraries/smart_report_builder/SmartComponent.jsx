@@ -5,12 +5,18 @@ import {tenantCompanyValue} from "../shared/TenantBrand.js";
 import SmartChart from "../smart_chart/SmartChart.jsx";
 import SmartEmptyState from "../smart/shared/SmartEmptyState.jsx";
 import {DATE_PRESETS,SUMMARIES,OPERATORS,BUCKETS,SHOW_AS,fieldChoices,blankReport,nameFromLabel,parseInputs,
- formatCell,cutMessage,inputFilters,chartColumns} from "./reportModel.mjs";
+ formatCell,cutMessage,inputFilters,chartColumns,UNFILED,reportsIn,folderCounts,SHARE_TYPES,principalChoices,
+ sharingSummary} from "./reportModel.mjs";
 
 /**
- * Smart Report Builder: pick a report of this app, change its dates and filters, see it as a
- * table, chart or number tiles, and export every row to Excel or CSV. People who manage
- * the app (or have the ManageReports permission) can also create and edit reports here.
+ * Smart Report Builder, in two tabs:
+ *  - Reports: the reports this person can see, in folders, with a search. Open one to change its
+ *    dates and filters, see it as a table, chart or number tiles, and export every row.
+ *  - Builder: only for people who can make reports (ManageReports / CreateReports) or edit at
+ *    least one. Open a report to edit, or make a new one.
+ * The owner of a report, report managers and anyone it is shared with for editing can change it,
+ * move it to a folder and choose who sees it (everyone in the app, or only users, roles and
+ * permission sets it is shared with).
  *
  * The page gives `reportApi` (the app's report routes); every rule and every number comes
  * from the server, which reads records as the signed-in person. At most 500 rows are shown.
@@ -89,7 +95,7 @@ function ResultView({p,result,style}){
 }
 
 /** The builder: one report's Objects, grouping, totals, filters and look. */
-function ReportEditor({api,draft,setDraft,objects,onSaved,onCancel,onDeleted,isNew,style}){
+function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDeleted,isNew,style}){
  const [busy,setBusy]=React.useState(false);
  const [error,setError]=React.useState("");
  const [preview,setPreview]=React.useState(null);
@@ -121,6 +127,8 @@ function ReportEditor({api,draft,setDraft,objects,onSaved,onCancel,onDeleted,isN
     {BUCKETS.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>:null}
    <label>Show as<select className="smart-report-input" value={draft.showAs} onChange={event=>update({showAs:event.target.value})}>
     {SHOW_AS.filter(([value])=>!table||value==="table").map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>
+   {isNew?<label>Folder<select className="smart-report-input" value={draft.folder||""} onChange={event=>update({folder:event.target.value})}>
+    <option value="">No folder</option>{(folders||[]).map(folder=><option key={folder} value={folder}>{folder}</option>)}</select></label>:null}
   </div>
   {draft.blocks.map((block,index)=><fieldset className="smart-report-block" key={index}>
    <legend>{draft.blocks.length>1?"Object "+(index+1):"Data"}</legend>
@@ -198,6 +206,71 @@ function ReportEditor({api,draft,setDraft,objects,onSaved,onCancel,onDeleted,isN
  </div>;
 }
 
+
+/** Who can see one report: everyone in the app or only those it is shared with, plus its owner. */
+function SharePanel({api,report,canManage,userIsOwner,onClose,onSaved}){
+ const [sharing,setSharing]=React.useState(null);
+ const [principals,setPrincipals]=React.useState(null);
+ const [owner,setOwner]=React.useState("");
+ const [busy,setBusy]=React.useState(false);
+ const [error,setError]=React.useState("");
+ React.useEffect(()=>{
+  let live=true;
+  Promise.all([api.access(report.name),api.principals()]).then(([answer,people])=>{
+   if(!live)return;
+   setSharing({visibility:answer.visibility,shares:answer.shares});setOwner(answer.ownerId);setPrincipals(people);
+  }).catch(failure=>{if(live)setError(message(failure));});
+  return ()=>{live=false;};
+ },[api,report.name]);
+ const change=(at,changes)=>setSharing(current=>({...current,shares:current.shares.map((share,i)=>i===at?{...share,...changes}:share)}));
+ const save=async()=>{
+  setBusy(true);setError("");
+  try{
+   await api.setAccess(report.name,{visibility:sharing.visibility,shares:sharing.shares.filter(share=>share.principal)});
+   if((canManage||userIsOwner)&&owner&&owner!==report.ownerId)await api.setOwner(report.name,owner);
+   onSaved();
+  }catch(failure){setError(message(failure));}finally{setBusy(false);}
+ };
+ return <div className="smart-report-panel" role="dialog" aria-label={"Who can see "+(report.label||report.name)}>
+  <div className="smart-report-header"><strong>Who can see “{report.label||report.name}”</strong>
+   <button type="button" className="smart-report-icon" aria-label="Close" onClick={onClose}>✕</button></div>
+  {!sharing?<p className="smart-report-muted">{error||"Loading…"}</p>:<>
+   <label className="smart-report-choice"><input type="radio" checked={sharing.visibility==="app"}
+    onChange={()=>setSharing(current=>({...current,visibility:"app"}))}/> Everyone who can open this app</label>
+   <label className="smart-report-choice"><input type="radio" checked={sharing.visibility==="private"}
+    onChange={()=>setSharing(current=>({...current,visibility:"private"}))}/> Only the owner, report managers and the people below</label>
+   <div className="smart-report-list">
+    <span className="smart-report-list-title">Shared with</span>
+    {sharing.shares.map((share,at)=><div className="smart-report-line" key={at}>
+     <select className="smart-report-input smart-report-short" aria-label="Share with" value={share.type}
+      onChange={event=>change(at,{type:event.target.value,principal:""})}>
+      {SHARE_TYPES.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select>
+     <select className="smart-report-input" aria-label="Who" value={share.principal} onChange={event=>change(at,{principal:event.target.value})}>
+      <option value="">Choose…</option>
+      {principalChoices(principals,share.type).map(choice=><option key={choice.value} value={choice.value}>{choice.label}</option>)}</select>
+     <select className="smart-report-input smart-report-short" aria-label="Access" value={share.access}
+      onChange={event=>change(at,{access:event.target.value})}>
+      <option value="read">Can view</option><option value="edit">Can edit</option></select>
+     <button type="button" className="smart-report-icon" aria-label="Remove"
+      onClick={()=>setSharing(current=>({...current,shares:current.shares.filter((_,i)=>i!==at)}))}>✕</button>
+    </div>)}
+    <button type="button" className="smart-report-link" disabled={sharing.shares.length>=50}
+     onClick={()=>setSharing(current=>({...current,shares:[...current.shares,{type:"role",principal:"",access:"read"}]}))}>+ Share with a role, permission set or user</button>
+   </div>
+   {canManage||userIsOwner?<label className="smart-report-grid-label">Owner<select className="smart-report-input" value={owner}
+    onChange={event=>setOwner(event.target.value)}>
+    {!owner?<option value="">No owner</option>:null}
+    {principalChoices(principals,"user").map(choice=><option key={choice.value} value={choice.value}>{choice.label}</option>)}</select></label>
+    :<p className="smart-report-muted">Owner: {report.ownerName||"none"}</p>}
+   {error?<p className="smart-report-error" role="alert">{error}</p>:null}
+   <div className="smart-report-actions smart-report-end">
+    <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
+    <button type="button" className="is-primary" disabled={busy} onClick={save}>Save</button>
+   </div>
+  </>}
+ </div>;
+}
+
 export default function SmartComponent(rawProps){const p=applyFillGradients(rawProps);
  const api=p.reportApi&&typeof p.reportApi.list==="function"?p.reportApi:null;
  const formulaValue=source=>{
@@ -215,10 +288,15 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
  const fixedName=formulaValue(p.textSource).replace(/^@?Reports\.(?:[A-Za-z][A-Za-z0-9_]*\.)?/,"");
  const pageInputs=parseInputs(formulaValue(p.filterFormula));
  const pageInputsKey=JSON.stringify(pageInputs);
- const [list,setList]=React.useState({reports:[],canManage:false,loaded:false});
+ const [list,setList]=React.useState({reports:[],folders:[],canManage:false,canCreate:false,canBuild:false,loaded:false});
+ const [tab,setTab]=React.useState("reports");
+ const [folder,setFolder]=React.useState("");
+ const [search,setSearch]=React.useState("");
+ const [editSearch,setEditSearch]=React.useState("");
  const [picked,setPicked]=React.useState("");
  const name=fixedName||picked;
  const [report,setReport]=React.useState(null);
+ const [canEdit,setCanEdit]=React.useState(false);
  const [inputs,setInputs]=React.useState({});
  const [result,setResult]=React.useState(null);
  const [state,setState]=React.useState({loading:false,error:""});
@@ -226,8 +304,8 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
  const [draft,setDraft]=React.useState(null);
  const [catalog,setCatalog]=React.useState(null);
  const [exporting,setExporting]=React.useState(false);
+ const [sharingOf,setSharingOf]=React.useState(null);
  const [refresh,setRefresh]=React.useState(0);
-
  const style={
   body:{...fillStyle(colour(p.backgroundColor,"#ffffff")),border:border(p.borderColor),borderRadius:size(p.radius,14),
    boxShadow:shadow(p.shadow),color:colour(p.labelColor,"#1d1d1f")},
@@ -241,11 +319,12 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
    fontSize:size(p.summaryTextSize,undefined),fontWeight:weight(p.summaryTextWeight)??700}
  };
 
- // The app's reports and whether this person may change them.
+ // The reports this person can see, the app's folders and what they may do.
  React.useEffect(()=>{
   if(!api||p.builderPreview)return;
   let live=true;
-  api.list().then(answer=>{if(live)setList({reports:answer.reports??[],canManage:answer.canManage===true,loaded:true});})
+  api.list().then(answer=>{if(live)setList({reports:answer.reports??[],folders:answer.folders??[],canManage:answer.canManage===true,
+   canCreate:answer.canCreate===true,canBuild:answer.canBuild===true,loaded:true});})
    .catch(error=>{if(live){setList(current=>({...current,loaded:true}));setState({loading:false,error:message(error)});}});
   return ()=>{live=false;};
  },[api,refresh,p.builderPreview]);
@@ -255,7 +334,7 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
   let live=true;
   api.get(name).then(answer=>{
    if(!live)return;
-   setReport(answer.report);
+   setReport(answer.report);setCanEdit(answer.canEdit===true);
    setInputs({DatePreset:answer.report.datePreset,From:answer.report.dateFrom,To:answer.report.dateTo,
     ...Object.fromEntries(inputFilters(answer.report).map(item=>[item.name,item.value])),...pageInputs});
   }).catch(error=>{if(live){setReport(null);setResult(null);setState({loading:false,error:message(error)});}});
@@ -279,16 +358,19 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
  if(hiddenByShowWhen(p))return <span data-smart-hidden="true" hidden/>;
  if(p.builderPreview||!api)return <SampleReport p={p} style={style}/>;
 
- const openEditor=async(existing)=>{
-  setState({loading:true,error:""});
-  try{
-   const objects=catalog??(await api.catalog()).objects??[];
-   setCatalog(objects);
-   setDraft(existing?JSON.parse(JSON.stringify(existing)):blankReport(objects[0]?.apiName??""));
-   setMode(existing?"edit":"new");
-   setState({loading:false,error:""});
-  }catch(error){setState({loading:false,error:message(error)});}
+ const act=async action=>{
+  setState(current=>({...current,error:""}));
+  try{await action();}catch(error){setState(current=>({...current,loading:false,error:message(error)}));}
  };
+ const openEditor=existing=>act(async()=>{
+  setState({loading:true,error:""});
+  const objects=catalog??(await api.catalog()).objects??[];
+  setCatalog(objects);
+  const definition=existing?(await api.get(existing)).report:null;
+  setDraft(definition?JSON.parse(JSON.stringify(definition)):{...blankReport(objects[0]?.apiName??""),folder:folder&&folder!==UNFILED?folder:""});
+  setMode(definition?"edit":"new");setTab("builder");
+  setState({loading:false,error:""});
+ });
  const doExport=async format=>{
   if(!report)return;
   setExporting(true);
@@ -297,30 +379,21 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
   finally{setExporting(false);}
  };
  const setInput=(key,value)=>setInputs(current=>({...current,[key]:value}));
- const title=report?.label||p.label||"Reports";
- const editable=list.canManage;
+ const reload=()=>setRefresh(n=>n+1);
+ const listed=list.reports.find(item=>item.name.toLowerCase()===String(name).toLowerCase());
+ const errorLine=state.error?<p className="smart-report-error" role="alert">{state.error}</p>:null;
 
- if((mode==="edit"||mode==="new")&&draft)return <div className="smart-report" style={style.body} data-design-area="Body">
+ // One report: its dates, filters, rows and export. Used alone (Text Source) or opened from the list.
+ const viewer=<>
   <div className="smart-report-header" style={style.header} data-design-area="Header">
-   <strong style={style.title}>{mode==="new"?"New report":"Edit report"}</strong>
-  </div>
-  <ReportEditor api={api} draft={draft} setDraft={setDraft} objects={catalog??[]} isNew={mode==="new"} style={style}
-   onCancel={()=>setMode("view")}
-   onSaved={saved=>{setMode("view");setPicked(saved.name);setRefresh(n=>n+1);}}
-   onDeleted={()=>{setMode("view");setPicked("");setReport(null);setResult(null);setRefresh(n=>n+1);}}/>
- </div>;
-
- return <div className="smart-report" style={style.body} data-design-area="Body">
-  <div className="smart-report-header" style={style.header} data-design-area="Header">
-   {fixedName?<strong style={style.title}>{title}</strong>
-    :<select className="smart-report-input smart-report-picker" aria-label="Report" value={name}
-      style={{color:style.title.color,fontWeight:style.title.fontWeight}} onChange={event=>{setPicked(event.target.value);setResult(null);}}>
-      <option value="">{list.reports.length?"Choose a report":list.loaded?"No reports yet":"Loading reports…"}</option>
-      {list.reports.map(item=><option key={item.name} value={item.name}>{item.label||item.name}</option>)}
-     </select>}
+   {fixedName?<strong style={style.title}>{report?.label||p.label||fixedName}</strong>
+    :<span className="smart-report-title-line">
+     <button type="button" className="smart-report-link" onClick={()=>{setPicked("");setReport(null);setResult(null);}}>‹ All reports</button>
+     <strong style={style.title}>{report?.label||listed?.label||name}</strong>
+     {report?.folder?<span className="smart-report-muted">{report.folder}</span>:null}</span>}
    <span className="smart-report-actions">
-    {editable&&report?<button type="button" onClick={()=>openEditor(report)}>Edit</button>:null}
-    {editable&&!fixedName?<button type="button" onClick={()=>openEditor(null)}>New report</button>:null}
+    {canEdit&&report?<button type="button" onClick={()=>openEditor(report.name)}>Edit</button>:null}
+    {canEdit&&report&&!fixedName?<button type="button" onClick={()=>setSharingOf(listed||report)}>Share</button>:null}
     {report?<><button type="button" disabled={exporting} onClick={()=>doExport("xlsx")}>{exporting?"Exporting…":"Export Excel"}</button>
      <button type="button" disabled={exporting} onClick={()=>doExport("csv")}>CSV</button></>:null}
    </span>
@@ -334,12 +407,87 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
    {inputFilters(report).map(item=><label key={item.name} className="smart-report-filter">{item.name}
     <input className="smart-report-input" value={inputs[item.name]??""} placeholder="All" onChange={event=>setInput(item.name,event.target.value)}/></label>)}
   </div>:null}
-  {state.error?<p className="smart-report-error" role="alert">{state.error}</p>:null}
-  {!name&&list.loaded&&!state.error?<SmartEmptyState icon="table" title={list.reports.length?"Choose a report":"No reports yet"}
-   subtitle={editable?"Make one with New report.":"Ask a manager to make one."} designArea="Table"/>:null}
+  {errorLine}
   {result?<>
    {result.cut?<p className="smart-report-note">{cutMessage(result)}</p>:null}
    <ResultView p={p} result={result} style={style}/>
   </>:state.loading&&name?<p className="smart-report-muted">Loading…</p>:null}
+ </>;
+
+ if(fixedName&&mode==="view")return <div className="smart-report" style={style.body} data-design-area="Body">{viewer}</div>;
+
+ const counts=folderCounts(list.reports,list.folders);
+ const shown=reportsIn(list.reports,folder,search);
+ const editable=list.reports.filter(item=>item.canEdit);
+ const library=<div className="smart-report-library">
+  <nav className="smart-report-folders" aria-label="Folders">
+   {[["","All reports"],[UNFILED,"No folder"],...list.folders.map(item=>[item,item])].map(([key,text])=>
+    <div key={key||"all"} className={"smart-report-folder"+(folder===key?" is-on":"")}>
+     <button type="button" className="smart-report-folder-name" onClick={()=>setFolder(key)}>{text}
+      <span className="smart-report-muted">{counts[key===UNFILED||!key?key:key.toLowerCase()]??0}</span></button>
+     {list.canManage&&key&&key!==UNFILED?<button type="button" className="smart-report-icon" aria-label={"Delete folder "+text}
+      onClick={()=>act(async()=>{if(!window.confirm("Delete the folder "+text+"? Its reports stay, with no folder."))return;
+       await api.deleteFolder(key);if(folder===key)setFolder("");reload();})}>✕</button>:null}
+    </div>)}
+   {list.canCreate?<button type="button" className="smart-report-link" onClick={()=>act(async()=>{
+    const answer=window.prompt("Folder name");if(!answer||!answer.trim())return;
+    const made=await api.createFolder(answer.trim());setFolder(made.folder);reload();})}>+ New folder</button>:null}
+  </nav>
+  <div className="smart-report-library-main">
+   <input className="smart-report-input" type="search" aria-label="Search reports" placeholder="Search reports"
+    value={search} onChange={event=>setSearch(event.target.value)}/>
+   {errorLine}
+   {!list.loaded?<p className="smart-report-muted">Loading reports…</p>
+    :!shown.length?<SmartEmptyState icon="table" title={list.reports.length?"No reports match":"No reports yet"}
+     subtitle={list.canCreate?"Make one in the Builder tab.":"Ask a manager to make one."} designArea="Table"/>
+    :<div className="smart-report-table" style={style.table} data-design-area="Table"><table>
+     <thead><tr><th style={style.th}>Report</th><th style={style.th}>Folder</th><th style={style.th}>Owner</th>
+      <th style={style.th}>Who can see</th><th style={style.th}></th></tr></thead>
+     <tbody>{shown.map(item=><tr key={item.name} style={style.row} data-design-area="Row">
+      <td><button type="button" className="smart-report-link" onClick={()=>{setPicked(item.name);setResult(null);}}>{item.label||item.name}</button></td>
+      <td>{item.canEdit?<select className="smart-report-input" aria-label={"Folder of "+(item.label||item.name)} value={item.folder||""}
+       onChange={event=>act(async()=>{await api.moveToFolder(item.name,event.target.value);reload();})}>
+       <option value="">No folder</option>{list.folders.map(each=><option key={each} value={each}>{each}</option>)}</select>
+       :item.folder||<span className="smart-report-muted">No folder</span>}</td>
+      <td>{item.ownerName||<span className="smart-report-muted">None</span>}</td>
+      <td>{sharingSummary(item)}</td>
+      <td className="smart-report-row-actions">{item.canEdit?<>
+       <button type="button" onClick={()=>openEditor(item.name)}>Edit</button>
+       <button type="button" onClick={()=>setSharingOf(item)}>Share</button></>:null}</td>
+     </tr>)}</tbody>
+    </table></div>}
+  </div>
+ </div>;
+
+ const editing=(mode==="edit"||mode==="new")&&draft;
+ const builder=editing?<ReportEditor api={api} draft={draft} setDraft={setDraft} objects={catalog??[]} folders={list.folders}
+   isNew={mode==="new"} style={style}
+   onCancel={()=>{setMode("view");setDraft(null);}}
+   onSaved={saved=>{setMode("view");setDraft(null);setTab("reports");setPicked(saved.name);reload();}}
+   onDeleted={()=>{setMode("view");setDraft(null);setTab("reports");setPicked("");setReport(null);setResult(null);reload();}}/>
+  :<div className="smart-report-open">
+   <div className="smart-report-header">
+    <input className="smart-report-input" type="search" aria-label="Find a report to edit" placeholder="Find a report to edit"
+     value={editSearch} onChange={event=>setEditSearch(event.target.value)}/>
+    {list.canCreate?<button type="button" className="is-primary" onClick={()=>openEditor(null)}>New report</button>:null}
+   </div>
+   {errorLine}
+   <div className="smart-report-pick-list">
+    {reportsIn(editable,"",editSearch).map(item=><button type="button" key={item.name} onClick={()=>openEditor(item.name)}>
+     <strong>{item.label||item.name}</strong><span className="smart-report-muted">{item.folder||"No folder"}</span></button>)}
+    {!reportsIn(editable,"",editSearch).length?<p className="smart-report-muted">{editable.length?"No reports match.":"No reports you can edit yet."}</p>:null}
+   </div>
+  </div>;
+
+ const showBuilder=list.canBuild&&tab==="builder";
+ return <div className="smart-report" style={style.body} data-design-area="Body">
+  {list.canBuild&&!fixedName?<div className="smart-report-tabs" role="tablist">
+   <button type="button" role="tab" aria-selected={!showBuilder} className={!showBuilder?"is-on":""} onClick={()=>setTab("reports")}>Reports</button>
+   <button type="button" role="tab" aria-selected={showBuilder} className={showBuilder?"is-on":""} onClick={()=>setTab("builder")}>Builder</button>
+  </div>:null}
+  {showBuilder||(fixedName&&editing)?builder:name?viewer:library}
+  {sharingOf?<SharePanel api={api} report={sharingOf} canManage={list.canManage}
+   userIsOwner={sharingOf.isOwner===true}
+   onClose={()=>setSharingOf(null)} onSaved={()=>{setSharingOf(null);reload();}}/>:null}
  </div>;
 }

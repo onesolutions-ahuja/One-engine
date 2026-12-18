@@ -2956,6 +2956,32 @@ CREATE TABLE IF NOT EXISTS md_app_report_filters(
  input_name text NOT NULL DEFAULT '',
  PRIMARY KEY(tenant_id,app_api,report_name,block_no,position),
  FOREIGN KEY(tenant_id,app_api,report_name,block_no) REFERENCES md_app_report_blocks(tenant_id,app_api,report_name,block_no) ON DELETE CASCADE ON UPDATE CASCADE);
+-- Report owners, folders and shares (report-access.ts).
+ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS owner_id uuid;
+ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS folder text NOT NULL DEFAULT '';
+ALTER TABLE md_app_reports ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'app';
+DO $$BEGIN
+ ALTER TABLE md_app_reports ADD CONSTRAINT md_app_reports_visibility CHECK (visibility IN ('app','private'));
+EXCEPTION WHEN duplicate_object THEN NULL; END$$;
+DO $$BEGIN
+ ALTER TABLE md_app_reports ADD CONSTRAINT md_app_reports_folder CHECK (length(folder)<=80);
+EXCEPTION WHEN duplicate_object THEN NULL; END$$;
+UPDATE md_app_reports SET owner_id=updated_by WHERE owner_id IS NULL AND updated_by IS NOT NULL;
+CREATE TABLE IF NOT EXISTS md_app_report_folders(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ app_api text NOT NULL,
+ name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+ created_by uuid,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,app_api,name));
+CREATE UNIQUE INDEX IF NOT EXISTS md_app_report_folders_name ON md_app_report_folders(tenant_id,app_api,lower(name));
+CREATE TABLE IF NOT EXISTS md_app_report_shares(
+ tenant_id uuid NOT NULL, app_api text NOT NULL, report_name text NOT NULL,
+ principal_type text NOT NULL CHECK (principal_type IN ('user','role','permission_set')),
+ principal text NOT NULL CHECK (length(principal) BETWEEN 1 AND 120),
+ access text NOT NULL CHECK (access IN ('read','edit')),
+ PRIMARY KEY(tenant_id,app_api,report_name,principal_type,principal),
+ FOREIGN KEY(tenant_id,app_api,report_name) REFERENCES md_app_reports(tenant_id,app_api,name) ON DELETE CASCADE ON UPDATE CASCADE);
 -- App versions: the last 10 saves of each app; one is published (app-version-ddl.ts).
 CREATE TABLE IF NOT EXISTS md_app_versions(
  tenant_id uuid NOT NULL REFERENCES md_tenants(id),

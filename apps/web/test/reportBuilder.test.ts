@@ -73,3 +73,24 @@ test('a report becomes a collection a Table or Chart can show with no setup',()=
  assert.deepEqual(object.fields.map(field=>[field.apiName,field.label]),[['Product','Product'],['Count','Count'],['SumOfLineTotal','Sum of Line total']]);
  assert.deepEqual(chartColumns(result),{label:result.columns[0],value:result.columns[1]});
 });
+
+test('report library: folders, search and share choices',async()=>{
+ const {reportsIn,folderCounts,principalChoices,sharingSummary,UNFILED}=await import('../src/component-libraries/smart_report_builder/reportModel.mjs');
+ const list=[{name:'Sales',label:'Daily sales',folder:'Daily',description:'',visibility:'app'},
+  {name:'Gold',label:'Gold customers',folder:'',description:'loyalty tier',visibility:'private'},
+  {name:'Refunds',label:'Refunds',folder:'daily',description:'',visibility:'app'}];
+ assert.deepEqual(reportsIn(list,'','').map(r=>r.name),['Sales','Gold','Refunds']);
+ assert.deepEqual(reportsIn(list,'Daily','').map(r=>r.name),['Sales','Refunds'],'folders ignore letter case');
+ assert.deepEqual(reportsIn(list,UNFILED,'').map(r=>r.name),['Gold']);
+ assert.deepEqual(reportsIn(list,'','loyalty').map(r=>r.name),['Gold'],'search reads descriptions too');
+ assert.deepEqual(reportsIn(list,'','daily sal').map(r=>r.name),['Sales'],'every word must match');
+ const counts=folderCounts(list,['Daily','Finance']);
+ assert.equal(counts[''],3);assert.equal(counts[UNFILED],1);assert.equal(counts.daily,2);assert.equal(counts.finance,0);
+ const people={users:[{id:'u1',name:'Amir'}],roles:[{apiName:'Cashier',label:'Cashier'}],permissionSets:[{apiName:'Fin',label:''}]};
+ assert.deepEqual(principalChoices(people,'user'),[{value:'u1',label:'Amir'}]);
+ assert.deepEqual(principalChoices(people,'permission_set'),[{value:'Fin',label:'Fin'}]);
+ assert.equal(sharingSummary(list[1]),'Only shared');
+ const component=read('../src/component-libraries/smart_report_builder/SmartComponent.jsx');
+ assert.match(component,/setTab\("builder"\)\}>Builder<\/button>/,'Builder is its own tab');
+ assert.match(component,/list\.canBuild&&tab==="builder"/,'Builder only for people who can build');
+});

@@ -19,6 +19,7 @@ import {LIVE_CHANGES_DDL} from './live-changes.js';
 import {PAGE_CODE_VERSION_DDL} from '../page-compiler/source/pageCodeVersionDdl.js';
 import {APP_CODE_MODULE_DDL} from './app-code-modules.js';
 import {REPORT_DDL} from './report-definition.js';
+import {REPORT_ACCESS_DDL} from './report-access.js';
 import {TILL_LOGIN_DDL} from './till-login-service.js';
 import {APP_SIGN_IN_DDL} from './app-sign-in-service.js';
 import {APP_DOMAIN_DDL} from './app-domain-service.js';
@@ -178,6 +179,8 @@ export async function applySystemMigrations(db:SqlPersistence) {
   await client.query(APP_CODE_MODULE_DDL);
   // Reports of an app (Smart Report Builder, @Reports.<app>.<Name>): plain rows (idempotent).
   await client.query(REPORT_DDL);
+  // Report owners, folders and shares (idempotent).
+  await client.query(REPORT_ACCESS_DDL);
   // App sign-in: sessions tagged with their app, and each app's "Sign-in expires after" (idempotent).
   await client.query(APP_SIGN_IN_DDL);
   // Publish on domain: domain -> owner tenant + app + who may sign in there (idempotent).

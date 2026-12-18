@@ -66,6 +66,9 @@ export type PropertyPanelModel={
  slot:(area:string,slotKey:string)=>PropertyState|null;
  areaExtras:(area:string)=>PropertyState[];
  more:PropertyState[];featureGroups:{name:string;items:PropertyState[]}[];
+ /** Conditional formatting (only a component that has colourFormula / borderFormula, i.e. Space Map). */
+ conditional:{fill:PropertyState|null;border:PropertyState|null;objectName:string;
+  fields:{apiName:string;label:string}[];write:(values:Record<string,string>)=>void}|null;
  padding:PropertyState|null;gap:PropertyState|null;count:{options:{key:string;label:string}[];key:string;choose:(key:string)=>void;state:PropertyState|null};
  font:{show:boolean;value:string;choose:(key:string)=>void};
  position:{x?:number;y?:number;width?:number;height?:number;set?:(field:'x'|'y'|'width'|'height',value:number)=>void};
@@ -1212,7 +1215,19 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
      }):[]})}</>;
  }
  if(renderPanel&&tab==='Design2'){
-   const parts=[...canvasDesign2Areas,...(design2Areas.includes('Focused')?['Focused']:[])];
+   const isButtonPart=(area:string)=>/^Button(?: \d+)?$/.test(area);
+   const buttonNumber=(area:string)=>Number(/^Button (\d+)$/.exec(area)?.[1]??1);
+   // Part list: only the parts this component has, i.e. a part with at least one property this
+   // component supports (same test as propertyState). Body and the part being edited always stay.
+   const supportedHere=(property:BuilderRibbonProperty)=>property.components.includes(api)&&
+     (!sharedPropertyIds||sharedPropertyIds.includes(property.id));
+   const partHasProperties=(area:string)=>area==='Body'||area===activeDesign2Area||[
+     ...[1,2,3].flatMap(row=>sectionRow(area,row)),
+     ...design2AreaExtraProperties.filter(item=>item.group===area||(isButtonPart(area)&&
+       (item.id==='customButton'+buttonNumber(area)+'Icon'||item.id==='customButton'+buttonNumber(area)+'Display'))),
+     ...(area==='Cart columns'?design2OtherProperties.filter(item=>cartColumnNumber(item.id)>0):[])
+   ].some(supportedHere);
+   const parts=[...canvasDesign2Areas,...(design2Areas.includes('Focused')?['Focused']:[])].filter(partHasProperties);
    const slotState=(area:string,slotKey:string)=>{
      const property=[1,2,3].flatMap(row=>sectionRow(area,row)).find(item=>slotOf(item)===slotKey);
      return property?propertyState(property):null;
@@ -1232,10 +1247,28 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
    const countDefinition=definitionIndex.get(countKeyNow);
    const bodyFont=activeDesign2Area==='Body';
    const fontParts=partFonts(properties);
-   const isButtonPart=(area:string)=>/^Button(?: \d+)?$/.test(area);
-   const buttonNumber=(area:string)=>Number(/^Button (\d+)$/.exec(area)?.[1]??1);
+   // Conditional formatting: Space Map's per-seat colour and border formulas, edited as rules in
+   // their own section (same saved keys, so pages and the runtime are unchanged), not in More properties.
+   const conditionalIds=['colourFormula','borderFormula'];
+   const conditionalDefinition=(id:string)=>design2OtherProperties.find(item=>item.id===id&&supportedHere(item));
+   const conditionalFill=conditionalDefinition('colourFormula');
+   const conditionalBorder=conditionalDefinition('borderFormula');
+   const conditional=conditionalFill||conditionalBorder?(()=>{
+     const fill=conditionalFill?propertyState(conditionalFill):null;
+     const border=conditionalBorder?propertyState(conditionalBorder):null;
+     const keyOf=(property:BuilderRibbonProperty)=>property.valueKeys?.[api]??property.id;
+     return {fill,border,objectName,
+       fields:(object?.fields??[]).map(field=>({apiName:field.apiName,label:field.label})),
+       write:(values:Record<string,string>)=>{
+         const next:Record<string,string>={};
+         if(conditionalFill&&fill?.enabled&&'colourFormula' in values)next[keyOf(conditionalFill)]=values.colourFormula;
+         if(conditionalBorder&&border?.enabled&&'borderFormula' in values)next[keyOf(conditionalBorder)]=values.borderFormula;
+         if(Object.keys(next).length)onChange({...properties,...next},Object.keys(next));
+       }};
+   })():null;
    const more=design2OtherProperties.filter(property=>
      ['General','Input & Text'].includes(designOtherCategory(property.id))&&cartColumnNumber(property.id)===0&&
+     !conditionalIds.includes(property.id)&&
      !(canvasDesign2Areas.some(isButtonPart)&&/^customButton\d+(Icon|Display)$/.test(property.id)));
    return <>{renderPanel({kind:'design',api,parts,activePart:activeDesign2Area,
      choosePart:area=>onInspectorSectionChange?.(area),
@@ -1250,6 +1283,7 @@ export default function SmartRibbon({tab,api,definitions,properties,onChange,obj
        return [...buttons,...extras,...columns].filter(item=>!seen.has(item.id)&&Boolean(seen.add(item.id))).map(propertyState);
      },
      more:more.map(propertyState),
+     conditional,
      featureGroups:['Calendar','Keyboard','Dock','Chart'].map(name=>({name,
        items:design2OtherProperties.filter(item=>designOtherCategory(item.id)===name).map(propertyState)}))
        .filter(group=>group.items.length>0),

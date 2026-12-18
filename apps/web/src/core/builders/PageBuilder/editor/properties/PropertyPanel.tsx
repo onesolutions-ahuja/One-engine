@@ -11,6 +11,7 @@ import BuilderNumberInput from '../../BuilderNumberInput';
 import { RibbonCornerRadiusIcon } from '../../SmartRibbonIcons';
 import SmartIconGallery from '../../SmartIconGallery';
 import { FONT_CHOICES } from '../../../../components/Properties/fontChoices';
+import ConditionalFormatting from './ConditionalFormatting';
 import './PropertyPanel.css';
 
 /* The property panel, built new (Dec 2026). It draws every control itself and talks to
@@ -263,6 +264,13 @@ function DesignView({ model }: { model: DesignModel }) {
         <Cell state={s('orientation')} text="Direction" icon={<PanelTop size={ICON} />} />
       </div>
     </Section>
+    {model.conditional && <Section title="Conditional formatting" open={folds.open('Conditional formatting')}
+      onToggle={() => folds.toggle('Conditional formatting')}>
+      <ConditionalFormatting model={model.conditional} custom={<div className="pp-grid is-one">
+        {model.conditional.fill && <Cell state={model.conditional.fill} text={model.conditional.fill.label} />}
+        {model.conditional.border && <Cell state={model.conditional.border} text={model.conditional.border.label} />}
+      </div>} />
+    </Section>}
     <Section title="Text" open={folds.open('Text')} onToggle={() => folds.toggle('Text')}>
       <div className="pp-grid">
         <Cell state={s('text')} text="Colour" icon={<Baseline size={ICON} />} />

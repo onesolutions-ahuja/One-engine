@@ -606,7 +606,12 @@ function SmartSelector({p,fire}){
  * filter reads it with INCLUDES(@ThisPage.Name.Selected.Value, @Object.Field).
  * Nothing ticked = blank value (show everything). */
 function SmartMultiSelector({p,fire,options,fingerprint}){
- const [picked,setPicked]=React.useState(()=>new Set());
+ const given=p.value!==undefined&&p.value!==null&&p.value!==""?p.value
+  :typeof p.defaultValue==="string"&&p.defaultValue.trim()?scopedExpression(p,"defaultValue",p.defaultValue,recordOf(p)):"";
+ const givenText=Array.isArray(given)?given.join(";"):String(given??"");
+ const initial=givenText.split(";").map(value=>value.trim()).filter(Boolean);
+ const [picked,setPicked]=React.useState(()=>new Set(initial));
+ React.useEffect(()=>{setPicked(new Set(givenText.split(";").map(value=>value.trim()).filter(Boolean)));},[givenText]);
  const [open,setOpen]=React.useState(false);
  const [query,setQuery]=React.useState("");
  const root=React.useRef(null);

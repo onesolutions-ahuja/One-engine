@@ -232,11 +232,13 @@ export class AuthenticationService {
     ), revoked AS (
       UPDATE md_sessions s SET revoked_at=now() FROM identity i
       WHERE s.tenant_id=i.tenant_id AND s.user_id=i.user_id AND s.family_id=i.family_id RETURNING s.id
-    ), kept AS (
-      DELETE FROM md_page_session_values v USING identity i
-      WHERE v.tenant_id=i.tenant_id AND v.family_id=i.family_id RETURNING 1
     ) UPDATE md_refresh_sessions r SET revoked_at=now() FROM identity i
       WHERE r.tenant_id=i.tenant_id AND r.user_id=i.user_id AND r.family_id=i.family_id`,[fingerprint(refreshToken)]);
+    // Page values the server kept for this sign-in (page-session-values.ts) go with it. A database
+    // without that table yet still signs out; the rows expire after a day anyway.
+    await this.db.query(`DELETE FROM md_page_session_values v USING md_refresh_sessions r
+      WHERE r.token_hash=$1 AND v.tenant_id=r.tenant_id AND v.family_id=r.family_id`,[fingerprint(refreshToken)])
+     .catch((error:unknown)=>{if((error as {code?:unknown})?.code!=='42P01')throw error;});
   }
   async refresh(token:string,context:LoginContext={}) {
     if(!/^[a-zA-Z0-9_-]{35,}$/.test(token)) throw new Error('Invalid session');

@@ -232,6 +232,9 @@ export class AuthenticationService {
     ), revoked AS (
       UPDATE md_sessions s SET revoked_at=now() FROM identity i
       WHERE s.tenant_id=i.tenant_id AND s.user_id=i.user_id AND s.family_id=i.family_id RETURNING s.id
+    ), kept AS (
+      DELETE FROM md_page_session_values v USING identity i
+      WHERE v.tenant_id=i.tenant_id AND v.family_id=i.family_id RETURNING 1
     ) UPDATE md_refresh_sessions r SET revoked_at=now() FROM identity i
       WHERE r.tenant_id=i.tenant_id AND r.user_id=i.user_id AND r.family_id=i.family_id`,[fingerprint(refreshToken)]);
   }

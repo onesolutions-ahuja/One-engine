@@ -1,6 +1,7 @@
 import {codeBody,type PageCode} from './pageCode.js';
 import {checkScriptCode} from '../../system-support/script-check.js';
 import {legacyHost,runLegacyAction,runLegacyValue} from '../../system-support/legacy-isolate.js';
+import type {PageValueRules} from './pageValueRules.js';
 
 /**
  * The SERVER's copy of the page code — the half that needs the server, and only that half.
@@ -13,9 +14,11 @@ import {legacyHost,runLegacyAction,runLegacyValue} from '../../system-support/le
 export type ServerPageCode={
  actions:Record<string,{data:boolean;reads:string[];writes:string[];ui:string[];run:(scope:unknown)=>Promise<void>}>;
  recordSets:Array<{key:string;object:string;parent?:{key:string;field:string};fields?:string[];criteria:(scope:unknown)=>Array<[string,unknown]>|Record<string,unknown>}>;
+ /** Page values the server keeps itself (page-session-values.ts); absent = the device's values are used. */
+ values?:PageValueRules;
 };
 /** The server's own copy of the page code (built from the saved page, never from the browser). */
-export function serverPageCode(code:PageCode):ServerPageCode{
+export function serverPageCode(code:PageCode,values?:PageValueRules):ServerPageCode{
  const body=codeBody(code,false);
  // This is NOT tenant text: every formula was compiled to a tree first, every name is checked
  // against a strict pattern and every literal goes through JSON.stringify, so a formula can
@@ -38,5 +41,5 @@ export function serverPageCode(code:PageCode):ServerPageCode{
   ...(set.parent?{parent:set.parent}:{}),...(set.fields?{fields:set.fields}:{}),
   criteria:(scope:unknown)=>runLegacyValue({code:source,entry:'__une_page.recordSets['+index+'].criteria',
    host:legacyHost(scope),filename:'server page code'}) as Array<[string,unknown]>}));
- return {actions,recordSets};
+ return {actions,recordSets,...(values?{values}:{})};
 }

@@ -1,4 +1,5 @@
 import {applySpaceMap} from './smart-spacemap.js';
+import {PAGE_SESSION_VALUES_DDL} from './page-session-values.js';
 import {applySmartTicketBoard} from './smart-ticket-board.js';
 import {applySmartMultiPage} from './smart-multipage.js';
 import {applySmartNumpadRound} from './smart-numpad-round.js';
@@ -243,6 +244,8 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
 CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES md_tenants(id), family_id uuid NOT NULL,
  staff_member_id uuid NOT NULL, staff_name text NOT NULL DEFAULT '', signed_in_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,family_id));`);
+  // Page values page code writes, kept on the server per sign-in (page-session-values.ts).
+  await client.query(PAGE_SESSION_VALUES_DDL);
   // OneTill Forgot PIN: one-time codes (hash only) for a staff member's new PIN.
   await client.query(`CREATE TABLE IF NOT EXISTS md_staff_pin_resets(tenant_id uuid NOT NULL REFERENCES md_tenants(id),
  staff_member_id uuid NOT NULL, code_salt text NOT NULL, code_hash text NOT NULL, expires_at timestamptz NOT NULL,

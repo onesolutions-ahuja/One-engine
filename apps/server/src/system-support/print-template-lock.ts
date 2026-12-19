@@ -2,7 +2,7 @@
  * A Print Template that a published app still prints cannot be deleted.
  *
  * "Used" means: the PRINT(...) or CREATEPDF(...) formulas of the pages in an app's PUBLISHED
- * version name it, or the app's newest standalone (Go) build lists it. Editing the template stays
+ * version name it. Editing the template stays
  * allowed; only deleting (or deactivating) it is refused, with a message that names the apps.
  */
 import type {PoolClient} from 'pg';
@@ -10,9 +10,6 @@ import type {PoolClient} from 'pg';
 type Query=Pick<PoolClient,'query'>;
 
 const identifier=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
-/** The meta tag a Go build carries: ",name1,name2," (see go/steps/9-save-go-app.ts). */
-export const GO_PRINT_META='go-print-templates';
-
 /** The apps whose published version uses the Print Template (empty when it is free to delete). */
 export async function appsUsingPrintTemplate(db:Query,tenantId:string,pageApi:string):Promise<string[]>{
  if(!identifier.test(pageApi))return [];
@@ -30,11 +27,7 @@ export async function appsUsingPrintTemplate(db:Query,tenantId:string,pageApi:st
    AND pr.variant=vp.layout_variant AND pr.version=vp.page_version
   WHERE av.tenant_id=$1 AND av.published=true AND pd.api_name<>$2
    AND pr.value_kind='string' AND pr.value_text ~* $3`,[tenantId,pageApi,pattern]);
- const goApps=await db.query(`SELECT s.app_api FROM md_app_standalone s
-  WHERE s.tenant_id=$1
-   AND s.version=(SELECT max(version) FROM md_app_standalone WHERE tenant_id=s.tenant_id AND app_api=s.app_api)
-   AND s.html ~ $2`,[tenantId,'<meta name="'+GO_PRINT_META+'" content="[^"]*,'+pageApi+',']);
- return [...new Set([...builder.rows,...goApps.rows].map(row=>String((row as {app_api:string}).app_api)))].sort();
+ return [...new Set(builder.rows.map(row=>String((row as {app_api:string}).app_api)))].sort();
 }
 
 /** Throws a clear error when a published app still uses the page and the page is a Print Template. */

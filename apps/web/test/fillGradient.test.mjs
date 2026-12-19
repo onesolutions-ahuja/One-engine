@@ -94,7 +94,7 @@ test('picker offers Solid|Gradient only for fill, ribbon layout unchanged', () =
   assert.match(ribbon, /gradient=\{fillGradient\} onGradientChange=\{writeGradient\}/);
 });
 
-test('runtime, standalone compiler and Go converter all paint the gradient', () => {
+test('runtime and standalone compiler both paint the gradient', () => {
   const runtime = readFileSync(new URL(
     '../src/component-libraries/smart/shared/SmartRuntime.jsx', import.meta.url), 'utf8');
   assert.match(runtime, /applyFillGradients\(smartRenderProperties\(rawProperties\)\)/);
@@ -102,8 +102,4 @@ test('runtime, standalone compiler and Go converter all paint the gradient', () 
     '../../server/src/page-compiler/standalone/components/properties.ts', import.meta.url), 'utf8');
   assert.match(standalone, /key\.endsWith\('Gradient'\)/);
   assert.match(standalone, /fillGradientCss/);
-  const go = readFileSync(new URL(
-    '../../server/src/go/properties.ts', import.meta.url), 'utf8');
-  assert.match(go, /key\.endsWith\('Gradient'\)/);
-  assert.match(go, /fillGradientCss/);
 });

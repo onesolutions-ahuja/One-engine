@@ -30,7 +30,9 @@ import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,openerMir
 type Row=Record<string,unknown>;
 type Criteria=Array<[string,unknown]>;
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>;
-export type PageCodeAction={data:boolean;reads:string[];writes:string[];ui:string[];run:(scope:unknown)=>Promise<void>};
+export type PageCodeAction={data:boolean;reads:string[];writes:string[];ui:string[];
+ /** It writes a value the server keeps (pageValueRules.ts): always sent to the server. */
+ server?:boolean;run:(scope:unknown)=>Promise<void>};
 export type PageCodeSet={key:string;object:string;parent?:{key:string;field:string};criteria:(scope:unknown)=>Criteria|Record<string,unknown>};
 export type PageCode={formulas:Record<string,(row:Row,scope:unknown,rows?:readonly Row[])=>unknown>;sources:Record<string,string>;
  actions:Record<string,PageCodeAction>;recordSets:PageCodeSet[]};
@@ -809,7 +811,9 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    // A saving action whose prediction ran in full and saved nothing (its IF took a branch with
    // no save) is screen-only for this tap too: it switches at once instead of waiting for the server.
    const nothingSaved=Boolean(action.data)&&predicted&&!tap.changes.length;
-   if((!action.data||nothingSaved)&&(predicted||!action.reads.length)){
+   // An action that writes a value the server keeps (a hidden field, STATE, PAGEVALUE) is always
+   // sent: the change still shows at once, and the server's copy is never behind the screen's.
+   if(!action.server&&(!action.data||nothingSaved)&&(predicted||!action.reads.length)){
     if(!predicted)throw Error('This action needs the server');
     io.show({changes:[],state:{...tap.stateChanges}});
     timing.shown(true);

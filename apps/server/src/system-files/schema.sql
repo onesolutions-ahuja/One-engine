@@ -3084,3 +3084,9 @@ CREATE TABLE IF NOT EXISTS md_staff_pins(tenant_id uuid NOT NULL REFERENCES md_t
 CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid NOT NULL REFERENCES md_tenants(id), family_id uuid NOT NULL,
  staff_member_id uuid NOT NULL, staff_name text NOT NULL DEFAULT '', signed_in_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,family_id));
+-- Page values page code writes, kept on the server per sign-in (page-session-values.ts).
+CREATE TABLE IF NOT EXISTS md_page_session_values(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id), family_id uuid NOT NULL, page text NOT NULL, scope text NOT NULL,
+ page_values jsonb NOT NULL DEFAULT '{}'::jsonb CHECK(jsonb_typeof(page_values)='object'),
+ updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(tenant_id,family_id,page,scope));
+CREATE INDEX IF NOT EXISTS md_page_session_values_updated ON md_page_session_values(updated_at);

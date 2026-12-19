@@ -4,6 +4,7 @@ import {generatePageScript} from './generatePageScript.js';
 import {buildPageCode,pageCodeModule,PAGE_CODE_VERSION,type PageCode} from './code/pageCode.js';
 import {serverPageCode,type ServerPageCode} from './code/serverPageCode.js';
 import {serverCodeFromFiles} from './source/serverPageCodeFromFiles.js';
+import {markServerActions,pageValueRules} from './code/pageValueRules.js';
 
 /**
  * Server-built page scripts.
@@ -31,9 +32,12 @@ type Built={revision:number|null;code:string;etag:string;objectStamp:string;comp
  /** The page as real code (v2): display formulas, action functions, record sets. */
  pageCode:PageCode;serverCode:ServerPageCode};
 /** Page script text + the page code built from the same compiled page. */
-function generate(compiled:CompiledPage):{code:string;pageCode:PageCode;serverCode:ServerPageCode}{
+function generate(compiled:CompiledPage,page:CompilerPage):{code:string;pageCode:PageCode;serverCode:ServerPageCode}{
  const pageCode=buildPageCode(compiled);
- return {code:generatePageScript(compiled,'js')+pageCodeModule(pageCode),pageCode,serverCode:serverPageCode(pageCode)};
+ // Values page code writes are kept by the server, not taken from the device (pageValueRules.ts).
+ const values=pageValueRules(page,pageCode);
+ markServerActions(pageCode,values);
+ return {code:generatePageScript(compiled,'js')+pageCodeModule(pageCode),pageCode,serverCode:serverPageCode(pageCode,values)};
 }
 
 const TICKET_MS=60_000;
@@ -82,7 +86,7 @@ export class PageScriptService{
   const objectStamp=createHash('sha256').update(JSON.stringify(objects)).digest('base64url');
   if(hit&&hit.objectStamp===objectStamp)return hit;
   const compiled=compilePage(page,objects,{strictLegacy:true});
-  const {code,pageCode,serverCode}=generate(compiled);
+  const {code,pageCode,serverCode}=generate(compiled,page);
   const actions=new Map<string,CompiledServerAction>();
   for(const component of compiled.components)for(const action of component.actions)
    if(action.kind==='ActionPlan'&&!action.error&&action.formula)
@@ -102,7 +106,7 @@ export class PageScriptService{
   objects:readonly CompilerObject[]):{previewId:string;built:Built}{
   if(!apiNamePattern.test(apiName)||page.apiName!==apiName)throw new Error('Preview page does not match');
   const compiled=compilePage(page,objects,{strictLegacy:true});
-  const {code,pageCode,serverCode}=generate(compiled);
+  const {code,pageCode,serverCode}=generate(compiled,page);
   const actions=new Map<string,CompiledServerAction>();
   for(const component of compiled.components)for(const action of component.actions)
    if(action.kind==='ActionPlan'&&!action.error&&action.formula)
@@ -140,7 +144,7 @@ export class PageScriptService{
  buildAppPage(tenantId:string,appId:string,page:CompilerPage,objects:readonly CompilerObject[]):{buildId:string;built:Built}{
   if(!apiNamePattern.test(page.apiName??''))throw new Error('Invalid page API name');
   const compiled=compilePage(page,objects,{strictLegacy:true});
-  const {code,pageCode,serverCode}=generate(compiled);
+  const {code,pageCode,serverCode}=generate(compiled,page);
   const hash=createHash('sha256').update(code).digest('base64url');
   const buildId=createHash('sha256').update([tenantId,appId,hash].join('\u0000')).digest('base64url').slice(0,32);
   const hit=this.appBuilds.get(buildId);

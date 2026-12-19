@@ -23,7 +23,9 @@ import {F,O} from './formulaLibrary.js';
 
 export const PAGE_CODE_VERSION=2;
 export type PageCodeAction={key:string;componentId:string;event:string;objectApiName:string;js:string;
- data:boolean;reads:string[];writes:string[];ui:string[]};
+ data:boolean;reads:string[];writes:string[];ui:string[];
+ /** Writes a value the server owns (pageValueRules.ts): the device always sends it to the server. */
+ server?:boolean};
 export type PageCodeFormula={key:string;componentId:string;property:string;source:string;objectApiName:string;js:string};
 export type PageCodeIssue={componentId:string;where:string;source:string;error:string};
 /** A formula text the page shows that is not a "=" property formula (a label with @mentions, a row
@@ -279,7 +281,7 @@ const q=(value:unknown)=>JSON.stringify(value);
 export function codeBody(code:PageCode,withFormulas:boolean):string{
  const formulas=withFormulas?code.formulas.map(f=>'    /** '+f.property.replace(/\*\//g,'')+' */\n    '+q(f.key)+': '+f.js+',\n').join(''):'';
  const sources=withFormulas?code.formulas.map(f=>'    '+q(f.key)+': '+q(f.source)+',\n').join(''):'';
- const actions=code.actions.map(a=>'    '+q(a.key)+': {\n      data: '+a.data+', reads: '+q(a.reads)+', writes: '+q(a.writes)+', ui: '+q(a.ui)
+ const actions=code.actions.map(a=>'    '+q(a.key)+': {\n      data: '+a.data+(a.server?', server: true':'')+', reads: '+q(a.reads)+', writes: '+q(a.writes)+', ui: '+q(a.ui)
   +',\n      run: '+a.js.replace(/\n/g,'\n      ')+'\n    },\n').join('');
  const sets=code.recordSets.map(set=>'    { key: '+q(set.key)+', object: '+q(set.object)+(set.parent?', parent: '+q(set.parent):'')
   +(set.fields?', fields: '+q(set.fields):'')

@@ -29,6 +29,7 @@ import {loadConnectionSnapshot} from './tenant-connections.js';
 import {withRecordReadScope} from './record-read-scope.js';
 import {legacyExpression} from './legacy-isolate.js';
 import {randomUUID} from 'node:crypto';
+import {canHold,heldName,heldWrites,loadHeldValues,saveHeldValues,type HeldValues} from './page-session-values.js';
 import {ScheduledActionService} from './scheduled-action-service.js';
 import {sendActionCommunication,type CommunicationChannel} from './action-formula-communication-service.js';
 import {FlowRecordQuery} from '../system-files/flow-record-query.js';
@@ -184,6 +185,8 @@ class ServerScope{
    guests?:Pick<GuestAccessService,'link'>;pdf?:(template:unknown,recordId:unknown)=>Promise<unknown>}={}){}
  /** AS(x) results an earlier part of the action made (the steps after a WAIT start with them). */
  carriedValues:Record<string,unknown>={};
+ /** Values the server keeps for this page (page-session-values.ts): read instead of the device's. */
+ held:{values:HeldValues;typed:ReadonlySet<string>;owned:ReadonlySet<string>}|null=null;
  carried(){return {...this.carriedValues};}
  /** Callout answers and REPEAT waits of this tap (shared by its runs). */
  outside:OutsideAnswers={answers:new Map(),slept:0};
@@ -264,6 +267,9 @@ class ServerScope{
  timeZone(){return this.request.timeZone||this.identity?.user.timeZone||'UTC';}
  state(name:string){
   if(Object.prototype.hasOwnProperty.call(this.stateChanges,name))return this.stateChanges[name]??'';
+  // A STATE key a server action set: the server's copy, never the device's.
+  const kept=this.held?.values.get(heldName.state(name));
+  if(kept)return kept.v===null||kept.v===undefined?'':kept.v;
   const value=this.request.state[name];
   return value===undefined||value===null?'':value;
  }
@@ -321,6 +327,12 @@ class ServerScope{
  componentState(name:string,field:string){
   const set=this.stateChanges[COMPONENT_VALUES] as Record<string,unknown>|undefined;
   if(set&&Object.prototype.hasOwnProperty.call(set,name)&&(field==='Value'||field==='Text'))return set[name]??'';
+  // A value page code writes (not one a person types): the server's copy, blank until code wrote it.
+  if(this.held&&(field==='Value'||field==='Text')&&!this.held.typed.has(name.toLowerCase())){
+   const kept=this.held.values.get(heldName.value(name));
+   if(kept)return kept.v===null||kept.v===undefined?'':kept.v as string|number|boolean;
+   if(this.held.owned.has(name.toLowerCase()))return '';
+  }
   return readComponentState(this.request.state.collectionSelections,name,field as never);
  }
  /** @ThisPage.Button1.Disabled / Caption / Visible: a value this action set, else what the page holds. */
@@ -902,12 +914,20 @@ export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPag
     // before it saved (fast taps on +1 never lose one). Other pages and devices run alongside.
     const turn=actionTurnKey(actor,request);
     if(turn)await deps.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[turn]);
+    // This sign-in's kept page values: read once, inside the turn lock (the tap before saved its own).
+    const family=auditContext()?.sessionFamily;
+    if(code.values&&canHold(actor.tenant_id,family,code.values.page))
+     scope.held={values:await loadHeldValues(deps.db,actor.tenant_id,family,code.values.page,request.sessionId),
+      typed:new Set(code.values.typed),owned:new Set(code.values.owned)};
     await scope.loadEventRecord();
     // Related values of the tapped row (@CartLine.Product.Name) are read here, with the
     // user's access: they used to be blank on the server (saved blank) while the screen showed them.
     await scope.loadRowMentions(rowMentionPaths(source),deps.db);
     await action.run(scope);
     await scope.flush();
+    // What it wrote is kept, in this same transaction (a failed action keeps nothing).
+    if(scope.held&&code.values)await saveHeldValues(deps.db,actor.tenant_id,family!,
+     heldWrites(code.values.page,request.sessionId,scope.stateChanges,scope.effects,COMPONENT_VALUES,COMPONENT_PROPERTIES));
     // All held sets: roll-ups and triggers can change Objects the action did not write.
     const sets=scope.written.size?await loadSets(scope,code):{};
     return {ok:true,changes:scope.changes,state:{...scope.stateChanges},effects:scope.effects,sets};

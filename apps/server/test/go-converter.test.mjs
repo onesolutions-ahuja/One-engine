@@ -479,3 +479,97 @@ test('convert: standard layout types + layoutParentId precedence like runtime', 
   assert.ok(std, 'standard Container converted, not blocked');
   assert.deepEqual(std.children.map((c) => c.id).sort(), ['both', 'row1']);
 });
+
+test('task 3: bundle schema detail + navigation + full flow reach packages', () => {
+  const bundle = mockBundle();
+  bundle.app.settings = {
+    navigation: [{ entryType: 'page', apiName: 'home', sortOrder: 1 }],
+    utilities: [{ name: 'Search', sortOrder: 1 }],
+    routeAliases: [{ slug: 'till', kind: 'app', targetApi: 'TILL' }],
+  };
+  bundle.schema.objects.Product.fields.push(
+    { apiName: 'Kind', dataType: 'picklist', picklistRestricted: true,
+      picklistValues: [{ value: 'Fruit', sortOrder: 1 }],
+      globalValueSet: { apiName: 'Kinds', values: [{ value: 'Fruit' }] },
+      dependency: { controllerField: 'Dept', values: [{ controllerValue: 'Food', picklistValue: 'Fruit' }] } },
+    { apiName: 'Code', dataType: 'autoNumber', autoNumberFormat: 'P-{0000}' },
+    { apiName: 'Total', dataType: 'rollup',
+      rollup: { childObject: 'Line', operation: 'SUM', sourceField: 'Amount' },
+      rollupFilters: [{ filterField: 'Active', operator: 'eq', value: 'true' }] },
+  );
+  bundle.schema.objects.Product.fields[2].defaultFormula = '=0';
+  bundle.schema.objects.Product.recordTypes = [
+    { developerName: 'Standard', label: 'Standard', active: true, values: [] }];
+  bundle.schema.objects.Product.validationRules = [
+    { apiName: 'PricePositive', expression: '=@Product.Price > 0',
+      errorMessage: 'Price must be positive', active: true }];
+  bundle.schema.globalValueSets = [{ apiName: 'Kinds', values: [{ value: 'Fruit' }] }];
+  bundle.schema.lookupFilters = [{ object_api: 'Product', field_api: 'Kind', operator: 'eq' }];
+  bundle.flows = [{
+    apiName: 'AfterSale', label: 'After sale', flowType: 'Record-Triggered Flow',
+    version: 2, active: true,
+    builder: {
+      elements: [
+        { id: 1, type: 'Start', label: 'Start', config: {} },
+        { id: 2, type: 'Assignment', label: 'Set',
+          config: { variable: 'Total', value: '=@Product.Price * 2' } },
+      ],
+      connectors: [{ id: 'edge-0', from: 1, to: 2, kind: 'normal' }],
+      resources: [{ name: 'Total', type: 'Variable', dataType: 'Number' }],
+      startConfig: { object: 'Product', trigger: 'created' },
+    },
+    triggerSubscriptions: [
+      { flowType: 'Record-Triggered Flow', triggerKey: 'Product.created', appApiName: 'TILL' }],
+  }];
+  const { input, options } = bundleToConvertArgs(bundle);
+  const r = convertApp(input, { ...options, memory: true });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  assert.equal(r.manifest.tenantName, 'Demo Stores Ltd');
+  assert.equal(r.manifest.flowCount, 1);
+  assert.deepEqual(r.packages.ui.app.navigation,
+    [{ entryType: 'page', apiName: 'home', sortOrder: 1 }]);
+  assert.deepEqual(r.packages.ui.app.utilities, [{ name: 'Search', sortOrder: 1 }]);
+  assert.equal(r.packages.ui.app.routeAliases[0].slug, 'till');
+  const product = r.packages.data.schema.objects.Product;
+  assert.equal(product.fieldDefinitions.Kind.dataType, 'picklist');
+  assert.equal(product.fieldDefinitions.Kind.picklistValues[0].value, 'Fruit');
+  assert.equal(product.fieldDefinitions.Kind.globalValueSet.apiName, 'Kinds');
+  assert.equal(product.fieldDefinitions.Kind.dependency.controllerField, 'Dept');
+  assert.equal(product.fieldDefinitions.Code.autoNumberFormat, 'P-{0000}');
+  assert.equal(product.fieldDefinitions.Total.rollup.operation, 'SUM');
+  assert.equal(product.fieldDefinitions.Total.rollupFilters[0].filterField, 'Active');
+  assert.equal(product.fieldDefinitions.Price.convertedDefaultFormula.kind, 'expression');
+  assert.equal(product.recordTypes[0].developerName, 'Standard');
+  assert.equal(product.validationRules[0].convertedExpression.kind, 'expression');
+  assert.equal(r.packages.data.schema.globalValueSets[0].apiName, 'Kinds');
+  assert.equal(r.packages.data.schema.lookupFilters[0].field_api, 'Kind');
+  const flow = r.packages.functions.flows[0];
+  assert.equal(flow.flowType, 'Record-Triggered Flow');
+  assert.equal(flow.elements[1].config.value.kind, 'expression');
+  assert.equal(flow.connectors[0].to, 2);
+  assert.equal(flow.triggerSubscriptions[0].triggerKey, 'Product.created');
+});
+
+test('task 3: unknown flow element and bad schema formula block publish', () => {
+  const badFlow = sample();
+  badFlow.flows = [{ apiName: 'Broken', builder: {
+    elements: [{ id: 1, type: 'Teleport', config: {} }], connectors: [], resources: [],
+  } }];
+  const r1 = convertApp(badFlow, { memory: true, version: 1 });
+  assert.equal(r1.status, 'blocked');
+  assert.ok(r1.report.unsupportedGrouped.some((g) => g.kind === 'flow-blocked'));
+
+  const r2 = convertApp(sample(), { memory: true, version: 1, schema: { objects: {
+    Product: { fields: [{ apiName: 'Price', dataType: 'currency',
+      defaultFormula: '=NOSUCHFUNCTION(1)' }] },
+  } } });
+  assert.equal(r2.status, 'blocked');
+  assert.ok(r2.report.unsupportedGrouped.some((g) => g.kind === 'schema-blocked'));
+
+  const nameOnly = sample();
+  nameOnly.flows = ['LegacyFlow'];
+  const r3 = convertApp(nameOnly, { memory: true, version: 1 });
+  assert.equal(r3.status, 'ok');
+  assert.deepEqual(r3.packages.functions.flows, [{ apiName: 'LegacyFlow' }]);
+  assert.ok(r3.report.warnings.some((w) => /name only/.test(w)));
+});

@@ -8,10 +8,10 @@
     "INFOSCREEN": 1
   },
   "references": {
-    "object": 2
+    "object": 4
   },
   "bindings": {
-    "home/title/text": {
+    "home/title/textSource": {
       "kind": "expression",
       "expression": {
         "kind": "reference",
@@ -46,9 +46,17 @@
       "kind": "data-value",
       "value": "Product"
     },
-    "home/grid/titleField": {
-      "kind": "data-value",
-      "value": "Name"
+    "home/grid/textSource": {
+      "kind": "expression",
+      "expression": {
+        "kind": "reference",
+        "scope": "object",
+        "path": [
+          "Product",
+          "Name"
+        ],
+        "raw": "Product.Name"
+      }
     },
     "home/grid/filterFormula": {
       "kind": "expression",
@@ -72,6 +80,77 @@
     }
   },
   "codeModules": [],
-  "flows": [],
-  "componentDefinitions": []
+  "flows": [
+    {
+      "apiName": "AfterSale",
+      "label": "After sale",
+      "flowType": "Record-Triggered Flow",
+      "version": 1,
+      "active": true,
+      "elements": [
+        {
+          "id": 1,
+          "type": "Start",
+          "label": "Start",
+          "config": {}
+        },
+        {
+          "id": 2,
+          "type": "Assignment",
+          "label": "Set total",
+          "config": {
+            "variable": "Total",
+            "value": {
+              "kind": "expression",
+              "expression": {
+                "kind": "binary",
+                "operator": "*",
+                "left": {
+                  "kind": "reference",
+                  "scope": "object",
+                  "path": [
+                    "Product",
+                    "Price"
+                  ],
+                  "raw": "Product.Price"
+                },
+                "right": {
+                  "kind": "literal",
+                  "value": 2
+                }
+              }
+            }
+          }
+        }
+      ],
+      "connectors": [
+        {
+          "id": "edge-0",
+          "from": 1,
+          "to": 2,
+          "kind": "normal"
+        }
+      ],
+      "resources": [
+        {
+          "name": "Total",
+          "type": "Variable",
+          "dataType": "Number"
+        }
+      ],
+      "startConfig": {
+        "object": "Product",
+        "trigger": "created"
+      },
+      "triggerSubscriptions": [
+        {
+          "flowType": "Record-Triggered Flow",
+          "triggerKey": "Product.created",
+          "appApiName": "TILL"
+        }
+      ]
+    }
+  ],
+  "componentDefinitions": [],
+  "componentLibrary": []
 }

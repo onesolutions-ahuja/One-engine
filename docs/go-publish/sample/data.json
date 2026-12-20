@@ -345,12 +345,14 @@
       },
       "Product": {
         "fields": [
+          "Code",
           "CreatedAt",
           "CreatedBy",
           "CreatedById",
           "CreatedDate",
           "Id",
           "IsDeleted",
+          "Kind",
           "LastModifiedBy",
           "LastModifiedById",
           "LastModifiedDate",
@@ -362,7 +364,92 @@
           "SYSTEM_KIND",
           "SystemModstamp"
         ],
-        "verified": true
+        "verified": true,
+        "label": "Product",
+        "fieldDefinitions": {
+          "Id": {
+            "apiName": "Id",
+            "dataType": "id"
+          },
+          "Name": {
+            "apiName": "Name",
+            "dataType": "text",
+            "required": true,
+            "maxLength": 120
+          },
+          "Price": {
+            "apiName": "Price",
+            "dataType": "currency",
+            "precision": 10,
+            "scale": 2,
+            "defaultFormula": "=0",
+            "convertedDefaultFormula": {
+              "kind": "expression",
+              "expression": {
+                "kind": "literal",
+                "value": 0
+              }
+            }
+          },
+          "Kind": {
+            "apiName": "Kind",
+            "dataType": "picklist",
+            "picklistRestricted": true,
+            "picklistValues": [
+              {
+                "value": "Fruit",
+                "sortOrder": 1
+              },
+              {
+                "value": "Box",
+                "sortOrder": 2
+              }
+            ]
+          },
+          "Code": {
+            "apiName": "Code",
+            "dataType": "autoNumber",
+            "autoNumberFormat": "P-{0000}"
+          }
+        },
+        "recordTypes": [
+          {
+            "developerName": "Standard",
+            "label": "Standard",
+            "active": true,
+            "isDefault": true,
+            "values": []
+          }
+        ],
+        "validationRules": [
+          {
+            "apiName": "PricePositive",
+            "label": "Price positive",
+            "expression": "=@Product.Price > 0",
+            "errorMessage": "Price must be positive",
+            "active": true,
+            "convertedExpression": {
+              "kind": "expression",
+              "expression": {
+                "kind": "binary",
+                "operator": ">",
+                "left": {
+                  "kind": "reference",
+                  "scope": "object",
+                  "path": [
+                    "Product",
+                    "Price"
+                  ],
+                  "raw": "Product.Price"
+                },
+                "right": {
+                  "kind": "literal",
+                  "value": 0
+                }
+              }
+            }
+          }
+        ]
       },
       "Role": {
         "fields": [
@@ -446,7 +533,31 @@
         ],
         "verified": true
       }
-    }
+    },
+    "globalValueSets": [
+      {
+        "apiName": "ProductKinds",
+        "label": "Product kinds",
+        "values": [
+          {
+            "value": "Fruit",
+            "sortOrder": 1
+          },
+          {
+            "value": "Box",
+            "sortOrder": 2
+          }
+        ]
+      }
+    ],
+    "lookupFilters": [
+      {
+        "object_api": "Product",
+        "field_api": "Kind",
+        "operator": "eq",
+        "value_text": "Fruit"
+      }
+    ]
   },
   "queries": [
     {
@@ -471,15 +582,7 @@
       "componentTypes": [
         "smart_card_grid"
       ],
-      "fields": [
-        {
-          "field": "Name",
-          "relationshipPath": [
-            "Name"
-          ],
-          "property": "titleField"
-        }
-      ],
+      "allFields": true,
       "key": "home/grid"
     }
   ],
@@ -488,13 +591,18 @@
       "key": "home/grid",
       "sharedId": "q1",
       "componentType": "smart_card_grid",
-      "fields": [
+      "expressionFields": [
         {
-          "field": "Name",
-          "relationshipPath": [
-            "Name"
-          ],
-          "property": "titleField"
+          "property": "textSource",
+          "expression": {
+            "kind": "reference",
+            "scope": "object",
+            "path": [
+              "Product",
+              "Name"
+            ],
+            "raw": "Product.Name"
+          }
         }
       ]
     }
@@ -536,8 +644,8 @@
       "relationshipPath": [
         "Name"
       ],
-      "count": 1,
-      "exampleKey": "home/title/text"
+      "count": 2,
+      "exampleKey": "home/title/textSource"
     },
     {
       "type": "object-field",
@@ -562,15 +670,15 @@
     "tables": 0,
     "collections": 0,
     "verifyPin": 0,
-    "references": 2,
+    "references": 3,
     "uniqueReferences": 2,
     "referencesByType": {
-      "object-field": 2
+      "object-field": 3
     },
     "unverifiedReferences": 0,
     "blocked": 0,
     "objects": 21,
-    "fields": 334,
+    "fields": 336,
     "optimisation": {
       "queriesBefore": 1,
       "queriesAfter": 1,
@@ -593,6 +701,14 @@
         "sharedOnPage": 1,
         "fetchesOnLoad": 1
       }
+    },
+    "schemaDetail": {
+      "fieldDefinitions": 5,
+      "picklistFields": 1,
+      "recordTypes": 1,
+      "validationRules": 1,
+      "globalValueSets": 1,
+      "lookupFilters": 1
     }
   }
 }

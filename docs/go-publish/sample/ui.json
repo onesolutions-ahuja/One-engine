@@ -7,8 +7,63 @@
   "tenantIdSource": "input",
   "appIdSource": "input",
   "homePageApiName": "home",
-  "homePages": null,
-  "app": null,
+  "homePages": {
+    "desktop": "home"
+  },
+  "app": {
+    "apiName": "TILL",
+    "label": "Till App",
+    "homePages": {
+      "desktop": "home"
+    },
+    "signIn": null,
+    "settings": {
+      "navigation": [
+        {
+          "entryType": "page",
+          "apiName": "home",
+          "sortOrder": 1
+        }
+      ],
+      "utilities": [
+        {
+          "name": "Search",
+          "sortOrder": 1
+        }
+      ],
+      "routeAliases": [
+        {
+          "slug": "till",
+          "kind": "app",
+          "targetApi": "TILL",
+          "status": "active",
+          "version": 1
+        }
+      ]
+    },
+    "navigation": [
+      {
+        "entryType": "page",
+        "apiName": "home",
+        "sortOrder": 1
+      }
+    ],
+    "utilities": [
+      {
+        "name": "Search",
+        "sortOrder": 1
+      }
+    ],
+    "routeAliases": [
+      {
+        "slug": "till",
+        "kind": "app",
+        "targetApi": "TILL",
+        "status": "active",
+        "version": 1
+      }
+    ]
+  },
   "pages": [
     {
       "apiName": "home",
@@ -48,25 +103,31 @@
           "label": "Root",
           "visible": true,
           "region": "main",
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 1280,
+            "height": 800
+          },
           "properties": {
-            "gap": 12,
-            "backgroundColor": "#fff",
+            "backgroundColor": "#ffffff",
+            "radius": 0,
+            "shadow": "none",
+            "visualStyle": "iOS",
             "borderColor": "none",
+            "height": 800,
             "imageBackgroundColor": "transparent",
             "pageIcon": "none",
-            "radius": "",
-            "shadow": "none",
             "shapeId": "none",
-            "visualStyle": "none"
+            "width": 1280
           },
           "defaultedProperties": [
             "borderColor",
+            "height",
             "imageBackgroundColor",
             "pageIcon",
-            "radius",
-            "shadow",
             "shapeId",
-            "visualStyle"
+            "width"
           ],
           "children": [
             {
@@ -75,16 +136,23 @@
               "widget": "Text",
               "label": "Title",
               "visible": true,
+              "position": {
+                "x": 16,
+                "y": 16,
+                "width": 400,
+                "height": 40
+              },
               "parentId": "root",
               "properties": {
-                "text": {
+                "textSource": {
                   "kind": "binding",
                   "source": "=@Product.Name",
                   "phase": "data",
-                  "functionsKey": "home/title/text"
+                  "functionsKey": "home/title/textSource"
                 },
-                "fontSize": 20,
-                "textColor": "#111",
+                "textSize": 20,
+                "labelColor": "#111111",
+                "headerBold": true,
                 "allowImageUpload": false,
                 "autoRecordScope": false,
                 "backgroundColor": "transparent",
@@ -92,18 +160,17 @@
                 "contextApiName": "",
                 "defaultValue": "",
                 "defaultValueColor": "#1d1d1f",
-                "headerBold": false,
+                "height": 40,
                 "inputRows": "",
                 "keypad": "none",
                 "labelAlignment": "left",
-                "labelColor": "#1d1d1f",
                 "maskInput": false,
                 "pageIcon": "none",
                 "radius": "",
                 "shadow": "none",
                 "shapeId": "none",
-                "textSize": "",
                 "visualStyle": "none",
+                "width": 400,
                 "wrapText": false
               },
               "defaultedProperties": [
@@ -114,18 +181,17 @@
                 "contextApiName",
                 "defaultValue",
                 "defaultValueColor",
-                "headerBold",
+                "height",
                 "inputRows",
                 "keypad",
                 "labelAlignment",
-                "labelColor",
                 "maskInput",
                 "pageIcon",
                 "radius",
                 "shadow",
                 "shapeId",
-                "textSize",
                 "visualStyle",
+                "width",
                 "wrapText"
               ],
               "children": []
@@ -136,12 +202,18 @@
               "widget": "ElevatedButton",
               "label": "Pay",
               "visible": true,
+              "position": {
+                "x": 16,
+                "y": 72,
+                "width": 160,
+                "height": 48
+              },
               "parentId": "root",
               "properties": {
-                "label": "Pay",
-                "accentColor": "#16a34a",
-                "size": "large",
-                "disabled": false,
+                "backgroundColor": "#16a34a",
+                "labelColor": "#ffffff",
+                "textSize": 16,
+                "radius": 12,
                 "actionFlows": {
                   "kind": "binding",
                   "source": {
@@ -153,33 +225,29 @@
                   "phase": "data",
                   "functionsKey": "home/pay/actionFlows"
                 },
-                "backgroundColor": "#007aff",
                 "borderColor": "transparent",
                 "headerBold": false,
+                "height": 48,
                 "iconFillColor": "#ffffff",
                 "labelAlignment": "",
-                "labelColor": "#ffffff",
                 "pageIcon": "none",
-                "radius": "",
                 "shadow": "none",
                 "shapeId": "none",
-                "textSize": "",
                 "visualStyle": "none",
+                "width": 160,
                 "wrapText": false
               },
               "defaultedProperties": [
-                "backgroundColor",
                 "borderColor",
                 "headerBold",
+                "height",
                 "iconFillColor",
                 "labelAlignment",
-                "labelColor",
                 "pageIcon",
-                "radius",
                 "shadow",
                 "shapeId",
-                "textSize",
                 "visualStyle",
+                "width",
                 "wrapText"
               ],
               "children": []
@@ -190,6 +258,12 @@
               "widget": "CardGrid",
               "label": "Products",
               "visible": true,
+              "position": {
+                "x": 16,
+                "y": 136,
+                "width": 900,
+                "height": 560
+              },
               "parentId": "root",
               "properties": {
                 "objectApiName": {
@@ -198,11 +272,11 @@
                   "phase": "data",
                   "functionsKey": "home/grid/objectApiName"
                 },
-                "titleField": {
+                "textSource": {
                   "kind": "binding",
-                  "source": "Name",
+                  "source": "=@Product.Name",
                   "phase": "data",
-                  "functionsKey": "home/grid/titleField"
+                  "functionsKey": "home/grid/textSource"
                 },
                 "filterFormula": {
                   "kind": "binding",
@@ -210,6 +284,8 @@
                   "phase": "data",
                   "functionsKey": "home/grid/filterFormula"
                 },
+                "cardsPerRow": 4,
+                "gap": 12,
                 "autoRecordScope": false,
                 "backgroundColor": "#ffffff",
                 "badgeAlignment": "image-top-right",
@@ -228,7 +304,7 @@
                 "badgeWrapText": true,
                 "borderColor": "#e2e8f0",
                 "cardBodyHeight": 342,
-                "cardBodyWidth": 592,
+                "cardBodyWidth": 180,
                 "cardButtonAlignment": "center",
                 "cardButtonBold": true,
                 "cardButtonBorderColor": "#007aff",
@@ -249,7 +325,6 @@
                 "cardValue": "",
                 "cardWidth": 180,
                 "cardsPerColumn": "",
-                "cardsPerRow": "",
                 "collectionFormula": "",
                 "contextApiName": "",
                 "customButton1Alignment": "center",
@@ -287,7 +362,7 @@
                 "focusedCardBorderColor": "#e2e8f0",
                 "focusedCardHeight": 342,
                 "focusedCardShadow": "none",
-                "focusedCardWidth": 592,
+                "focusedCardWidth": 180,
                 "focusedTextBold": false,
                 "focusedTextColor": "#1d1d1f",
                 "focusedTextSize": 8,
@@ -302,7 +377,6 @@
                 "footerTextSize": 9.6,
                 "footerWidth": "auto",
                 "footerWrapText": false,
-                "gap": "",
                 "gridBackgroundColor": "transparent",
                 "gridBorderColor": "none",
                 "gridRadius": 0,
@@ -318,6 +392,7 @@
                 "headerTextColor": "#1d1d1f",
                 "headerTextSize": 8,
                 "headerWrapText": false,
+                "height": 560,
                 "imageBackgroundColor": "transparent",
                 "imageBorderColor": "none",
                 "imageFill": "none",
@@ -330,7 +405,7 @@
                 "imageShadow": "none",
                 "imageShape": "none",
                 "imageSourceMode": "url",
-                "imageWidth": 592,
+                "imageWidth": 180,
                 "itemDisabledWhen": "",
                 "labelAlignment": "left",
                 "labelColor": "#1d1d1f",
@@ -355,6 +430,7 @@
                 "supportingWrapText": true,
                 "textSize": "",
                 "visualStyle": "none",
+                "width": 900,
                 "wrapText": false
               },
               "defaultedProperties": [
@@ -397,7 +473,6 @@
                 "cardValue",
                 "cardWidth",
                 "cardsPerColumn",
-                "cardsPerRow",
                 "collectionFormula",
                 "contextApiName",
                 "customButton1Alignment",
@@ -450,7 +525,6 @@
                 "footerTextSize",
                 "footerWidth",
                 "footerWrapText",
-                "gap",
                 "gridBackgroundColor",
                 "gridBorderColor",
                 "gridRadius",
@@ -466,6 +540,7 @@
                 "headerTextColor",
                 "headerTextSize",
                 "headerWrapText",
+                "height",
                 "imageBackgroundColor",
                 "imageBorderColor",
                 "imageFill",
@@ -503,6 +578,7 @@
                 "supportingWrapText",
                 "textSize",
                 "visualStyle",
+                "width",
                 "wrapText"
               ],
               "children": []
@@ -513,9 +589,22 @@
               "widget": "Dock",
               "label": "Dock",
               "visible": true,
+              "position": {
+                "x": 0,
+                "y": 720,
+                "width": 1280,
+                "height": 80
+              },
               "parentId": "root",
               "properties": {
-                "backgroundColor": "#1d1d1f",
+                "backgroundColor": "#e9ebef",
+                "labelColor": "#3c3c43",
+                "dockShowLabels": true,
+                "dockItemCount": 2,
+                "dockItem1Label": "Till",
+                "dockItem1Visible": true,
+                "dockItem2Label": "Orders",
+                "dockItem2Visible": true,
                 "borderColor": "none",
                 "dockActiveItem": "",
                 "dockIconSize": "",
@@ -533,12 +622,8 @@
                 "dockItem12Visible": "",
                 "dockItem1Badge": "",
                 "dockItem1Icon": "none",
-                "dockItem1Label": "",
-                "dockItem1Visible": "",
                 "dockItem2Badge": "",
                 "dockItem2Icon": "none",
-                "dockItem2Label": "",
-                "dockItem2Visible": "",
                 "dockItem3Badge": "",
                 "dockItem3Icon": "none",
                 "dockItem3Label": "",
@@ -567,12 +652,10 @@
                 "dockItem9Icon": "none",
                 "dockItem9Label": "",
                 "dockItem9Visible": "",
-                "dockItemCount": "",
                 "dockMagnify": false,
                 "dockShowIndicator": false,
-                "dockShowLabels": false,
                 "gap": "",
-                "labelColor": "#3c3c43",
+                "height": 80,
                 "navigationDirection": "none",
                 "numpadFocusedFill": "#1d1d1f",
                 "numpadFocusedTextColor": "#1d1d1f",
@@ -587,10 +670,10 @@
                 "pageIcon": "none",
                 "radius": "",
                 "shadow": "none",
-                "visualStyle": "none"
+                "visualStyle": "none",
+                "width": 1280
               },
               "defaultedProperties": [
-                "backgroundColor",
                 "borderColor",
                 "dockActiveItem",
                 "dockIconSize",
@@ -608,12 +691,8 @@
                 "dockItem12Visible",
                 "dockItem1Badge",
                 "dockItem1Icon",
-                "dockItem1Label",
-                "dockItem1Visible",
                 "dockItem2Badge",
                 "dockItem2Icon",
-                "dockItem2Label",
-                "dockItem2Visible",
                 "dockItem3Badge",
                 "dockItem3Icon",
                 "dockItem3Label",
@@ -642,12 +721,10 @@
                 "dockItem9Icon",
                 "dockItem9Label",
                 "dockItem9Visible",
-                "dockItemCount",
                 "dockMagnify",
                 "dockShowIndicator",
-                "dockShowLabels",
                 "gap",
-                "labelColor",
+                "height",
                 "navigationDirection",
                 "numpadFocusedFill",
                 "numpadFocusedTextColor",
@@ -662,7 +739,8 @@
                 "pageIcon",
                 "radius",
                 "shadow",
-                "visualStyle"
+                "visualStyle",
+                "width"
               ],
               "children": []
             }

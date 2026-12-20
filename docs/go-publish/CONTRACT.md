@@ -58,7 +58,7 @@ sample no longer matches what the converter emits.
 | `tenantIdSource`, `appIdSource` | string | provenance, see below |
 | `homePageApiName` | string | resolved home page |
 | `homePages` | object \| null | as saved (e.g. `{desktop, custom}`), null in sample-format input |
-| `app` | object \| null | `{apiName, label, homePages, signIn, settings}` in export/bundle input; null in sample-format input. Values copied as saved, may be null individually |
+| `app` | object \| null | `{apiName, label, homePages, signIn, settings, navigation?, utilities?, routeAliases?}` when the input carries app metadata. `navigation` = `[{entryType, apiName, sortOrder}]`, `utilities` = `[{name, sortOrder}]`, `routeAliases` = `[{slug, kind, targetApi, status?, version?}]` (lifted from `settings`, which also keeps them). Values copied as saved, may be null individually |
 | `pages` | Page[] | one entry per page **variant** |
 
 `tenantIdSource` today is one of: `"input"`, `"option"`,
@@ -161,9 +161,28 @@ any saved count get family defaults too (saved `customButton5Label` →
 | `commands` | `{<COMMAND>: count}` | formula/action command usage counts |
 | `references` | `{<scope>: count}` | `@reference` usage counts by scope |
 | `bindings` | `{<key>: Binding}` | key = `"<variantKey>/<componentId>/<property>"`, or `"<variantKey>/<componentId>/event:<eventName>"` for component events |
-| `codeModules` | string[] | module **names only** today (see Gaps) |
-| `flows` | string[] | flow apiNames **only** today (see Gaps) |
+| `codeModules` | string[] | module names; module subs are inlined into converted bindings that call them |
+| `flows` | FlowDefinition[] | full server flow definitions, see below |
 | `componentDefinitions` | any[] | passed through as supplied |
+| `componentLibrary` | any[] | tenant component library rows as supplied (`{apiName, version, properties}` from the bundle) |
+
+### FlowDefinition
+
+`{apiName, label?, flowType?, version?, active?, elements, connectors,
+resources, startConfig, triggerSubscriptions}` — the builder document
+the runtime executes. `elements` = `[{id, type, label?, config}]` with
+every formula-shaped config value converted by the formula converter
+(same Expr/step shapes as bindings; plain scalars copy exactly).
+Element `type` is one of the runtime's known set (`Start`, `Assignment`,
+`Decision`, `Get Records`, `Create Records`, `Update Records`,
+`Delete Records`, `Loop`, `Subflow`, `Wait`, `Screen`, … full list in
+`flows.mjs`); an unknown element type or unconvertible formula **blocks
+publish** (`flow-blocked`). `connectors` = `[{id, from, to, kind,
+label?}]` as saved. `resources`/`startConfig` convert the same way as
+element config. `triggerSubscriptions` =
+`[{flowType, triggerKey, appApiName}]` as read from SQL. A flow supplied
+name-only (old export shape, no builder document) stays `{apiName}`
+with a manifest warning — nothing invented.
 
 ### Binding kinds (`bindings[key].kind`)
 
@@ -227,7 +246,7 @@ Optional members, present only when the command uses them:
 | Key | Type | Notes |
 |---|---|---|
 | `schemaVersion`, `kind`, `tenantId`, `appId`, `version` | as above | tenant/app/version copied from functions.json; absent if functions lacked them |
-| `schema` | `{source, objects}` | see below |
+| `schema` | `{source, objects, globalValueSets?, lookupFilters?}` | see below |
 | `queries` | Query[] | shared (deduplicated) component queries |
 | `queryBindings` | QueryBinding[] | every original component query → shared query |
 | `steps` | DataStep[] | record CRUD / GETRECORD / FOREACH-over-object |
@@ -249,13 +268,45 @@ for items lifted out of an expression/step tree
 ### schema
 
 `{source: "supplied" | "observed-unverified", objects: {<Object>:
-{fields: string[], verified: boolean}}}`.
-Field lists are **names only** today — no types/picklists/etc. (see Gaps).
+{fields: string[], verified: boolean, ...detail}}, globalValueSets?,
+lookupFilters?}`.
 Every object also lists the runtime system fields (Id, Name, CreatedAt,
 …) and the platform system objects are always included, so the object
 count is larger than the app's own objects. `verified` is true only when
 a schema was supplied; observed schema is evidence from references, not
 validity.
+
+**Schema detail** (when full definitions were supplied, e.g. the SQL
+bundle): each app object also carries its supplied metadata
+(`label`, `pluralLabel`, `recordNameType`, …) plus:
+
+- `fieldDefinitions: {<Field>: def}` — the full field definition as
+  supplied: `dataType`, `label`, `required`, `maxLength`, `precision`,
+  `scale`, `isUnique`, `relatedObject`/relationship keys,
+  `picklistValues: [{value, sortOrder}]`, `picklistRestricted`,
+  `globalValueSet: {apiName, values}`, `dependency: {controllerField,
+  values: [{controllerValue, picklistValue}]}`,
+  `autoNumberFormat`/`autoNumberScopeField`,
+  `rollup: {childObject, relationshipField, operation, sourceField,
+  filterLogic}` + `rollupFilters: [{sortOrder, childObject, filterField,
+  operator, value}]`, `defaultValue`, `helpText`, … (exact keys as read
+  from SQL; secret-shaped scalar values stripped).
+  Formula-shaped `formulaExpression`/`defaultFormula` keep the saved
+  text and gain `convertedFormula`/`convertedDefaultFormula` (Expr
+  binding shape); an unconvertible one **blocks publish**
+  (`schema-blocked`).
+- `recordTypes: [{id?, developerName, label, active, isDefault,
+  sortOrder, values}]` as supplied.
+- `validationRules: [{apiName, label, expression, convertedExpression?,
+  errorMessage, errorField, active, sortOrder, revision}]`.
+
+Top-level `schema.globalValueSets: [{apiName, label, description,
+values: [{value, label, sortOrder, active}]}]` and
+`schema.lookupFilters: [row]` (lookup-filter rows as read from SQL)
+appear when supplied. `counts.schemaDetail` tallies fieldDefinitions,
+picklistFields, recordTypes, validationRules, globalValueSets and
+lookupFilters. Names-only supplied schema produces no detail keys —
+nothing invented.
 
 ### Query (shared)
 
@@ -419,7 +470,7 @@ publishes (`status` says which).
 | `variantCount` | integer | |
 | `variantCounts` | `{<variant\|"(none)">: {pageVariants, components}}` | |
 | `componentCounts` | `{<type>: n}` | converted components by type |
-| `convertedCount`, `bindingCount`, `builderOnlyCount`, `functionsConverted`, `defaultedCount` | integer | `defaultedCount` = total filled runtime-default properties across all components |
+| `convertedCount`, `bindingCount`, `builderOnlyCount`, `functionsConverted`, `defaultedCount`, `flowCount` | integer | `defaultedCount` = total filled runtime-default properties across all components; `flowCount` = flows in functions.json |
 | `formulaCommands` | `{<COMMAND>: count}` | same as functions.json `commands` |
 | `formulaReferences` | `{<scope>: count}` | same as functions.json `references` |
 | `packages` | string[] | `["ui.json", "permissions.json", "functions.json", "data.json", ...asset paths]` — listed even when blocked (then the files do not exist; check `status`) |
@@ -429,27 +480,25 @@ publishes (`status` says which).
 | `dataCounts` | object | duplicate of `data.counts` |
 | `permissions` | `{file: "permissions.json", source, counts, blockedCount}` | counts = permissions.json counts |
 | `unsupportedCount`, `orphanCount` | integer | |
-| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable` |
+| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable`, `flow-blocked`, `schema-blocked` |
 
 ## Known gaps today (scheduled changes — do not depend on these)
 
-These are true today and are Agent 1 tasks 3–4 (task 2, runtime
-defaults, landed 2026-12-20 — see Component properties); the contract
-will be updated as each lands:
+Task 2 (runtime defaults) and task 3 (schema detail, navigation/
+utilities/route aliases, full flow definitions) landed 2026-12-20.
+Remaining:
 
-1. **Catalog-plan defaults are smartDefault-generic** — for properties
-   whose plan class is `catalog`, the builder's base values come from
-   the ribbon catalog defaults in SQL, which the bundle does not carry
-   yet; unset ones are filled with `smartDefault()`'s generic value
-   (plus the renderer-true five above). Reading ribbon defaults from
-   SQL is a proposed follow-up, not yet approved.
-2. **Schema is names-only** — field types, picklists, global value sets,
-   record types, field dependencies, validation rules, field default
-   formulas, rollups, lookup filters, auto-numbers, app navigation,
-   utilities, route aliases, server flows + trigger subscriptions are
-   read by the SQL bundle but **dropped** before the packages. Task 3
-   carries them in. Likewise functions.json `codeModules`/`flows` are
-   names only, and permissions.json has no user→role assignments.
+1. **Ribbon catalog defaults are builder-write, not render-time**
+   (checked 2026-12-20): the builder spreads ribbon defaults into a
+   component's properties when it is added
+   (`usePageComponentActions` + `builderDefaults`), so they are already
+   saved; save/publish fills nothing (`resolveSavedProperties`), and
+   the renderer never merges ribbon defaults (`SmartRuntime` only drops
+   open-plan defaults via `smartRenderProperties`). So unset properties
+   fill `smartDefault()`-only, matching what the runtime renders.
+2. **permissions.json has no user→role assignments** — assignments,
+   data scopes, sharing, licences and role hierarchy are read live from
+   platform SQL by the runtime engine, not packaged.
 3. **`local-test-tenant` placeholder** — export-format input without a
    tenantId publishes under the placeholder instead of blocking.
    Task 4 blocks real publish when tenantId is missing.

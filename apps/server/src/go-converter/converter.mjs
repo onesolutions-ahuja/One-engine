@@ -6,6 +6,8 @@ import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
 import { convertPermissionsPackage } from './permissions/convert.mjs';
 import { componentDefaults } from './defaults.mjs';
+import { convertSchemaDetail } from './schema-detail.mjs';
+import { convertFlows } from './flows.mjs';
 
 // ARCHITECTURE (Vishal, 2026-12-19; defaults reversed by owner
 // 2026-12-20): converter copies saved properties EXACTLY, and fills an
@@ -85,10 +87,17 @@ export function normalizeInput(input, { tenantId, appId } = {}) {
       tenant: input.tenant ?? { id: input.tenantId, name: input.tenantName },
       app: input.app ?? { id: input.appId, name: input.appName },
       tenantIdSource: 'input', appIdSource: 'input',
-      version: input.version, homePages: null, appMeta: null,
+      version: input.version,
+      homePages: input.app?.homePages ?? null,
+      appMeta: input.app ? {
+        apiName: input.app.apiName ?? null, label: input.app.label ?? input.app.name ?? null,
+        homePages: input.app.homePages ?? null, signIn: input.app.signIn ?? null,
+        settings: input.app.settings ?? null,
+      } : null,
       pages: input.pages.map((p) => ({ ...p, variant: p.variant ?? null, variantKey: p.variant ? `${p.apiName}.${p.variant}` : p.apiName })),
       warnings: [], codeModules: input.codeModules ?? [], flows: input.flows ?? [],
-      componentDefinitions: input.componentDefinitions ?? input.componentLibrary ?? [],
+      componentDefinitions: input.componentDefinitions ?? [],
+      componentLibrary: input.componentLibrary ?? [],
     };
   }
   if (input.app && typeof input.app === 'object') {
@@ -114,7 +123,12 @@ export function normalizeInput(input, { tenantId, appId } = {}) {
     }
     if (!pages.length) throw new Error('real export format: no page variant entries with components[] found');
     return {
-      tenant: { id: resolvedTenantId, name: resolvedTenantId === 'local-test-tenant' ? 'Local Test Tenant' : resolvedTenantId },
+      tenant: {
+        id: resolvedTenantId,
+        name: input.tenant?.name
+          ?? (resolvedTenantId === 'local-test-tenant' ? 'Local Test Tenant' : resolvedTenantId),
+        slug: input.tenant?.slug,
+      },
       app: { id: resolvedAppId, name: input.app.label ?? resolvedAppId, apiName: input.app.apiName },
       tenantIdSource, appIdSource, version: undefined,
       homePages: input.app.homePages ?? null,
@@ -124,6 +138,9 @@ export function normalizeInput(input, { tenantId, appId } = {}) {
         settings: input.app.settings ?? null,
       },
       pages, warnings,
+      codeModules: input.codeModules ?? [], flows: input.flows ?? [],
+      componentDefinitions: input.componentDefinitions ?? [],
+      componentLibrary: input.componentLibrary ?? [],
     };
   }
   throw new Error('unrecognised input: expected {pages:[...]} sample format or real export {app:{...}, "<page>.<Variant>":{...}}');
@@ -457,24 +474,72 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     });
   }
   emittedAssets.sort((a, b) => a.path.localeCompare(b.path));
+  // App navigation / utilities / route aliases ride in app.settings from
+  // the bundle; lift them to named app keys so consumers never dig.
+  const appMeta = norm.appMeta ? {
+    ...norm.appMeta,
+    ...(Array.isArray(norm.appMeta.settings?.navigation)
+      ? { navigation: norm.appMeta.settings.navigation } : {}),
+    ...(Array.isArray(norm.appMeta.settings?.utilities)
+      ? { utilities: norm.appMeta.settings.utilities } : {}),
+    ...(Array.isArray(norm.appMeta.settings?.routeAliases)
+      ? { routeAliases: norm.appMeta.settings.routeAliases } : {}),
+  } : null;
   const uiPackage = {
     schemaVersion: 1, kind: 'go-publish-ui-package',
     tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
     tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource,
-    homePageApiName, homePages: norm.homePages, app: norm.appMeta, pages,
+    homePageApiName, homePages: norm.homePages, app: appMeta, pages,
   };
+  // Server flows: full definitions converted, trigger subscriptions kept.
+  const convertedFlows = convertFlows(
+    norm.flows ?? input.flows ?? [], report.formulaStats, { subs });
+  for (const warning of convertedFlows.warnings) {
+    if (!report.warnings.includes(warning)) report.warnings.push(warning);
+  }
+  for (const b of convertedFlows.blocked) {
+    report.unsupported.push({
+      kind: 'flow-blocked', page: null, variant: null,
+      componentId: null, property: null, key: b.key, reason: b.reason,
+    });
+  }
   const functionsPackage = {
     schemaVersion: 1, kind: 'go-publish-functions-package',
     tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
     commands: report.formulaStats.commands, references: report.formulaStats.references,
     bindings: report.convertedBindings,
     codeModules: (norm.codeModules ?? input.codeModules ?? []).map((m) => m.name),
-    flows: (norm.flows ?? input.flows ?? []).map((f) => f.apiName ?? f.name ?? f),
+    flows: convertedFlows.flows,
     componentDefinitions: norm.componentDefinitions ?? input.componentDefinitions ?? [],
+    componentLibrary: norm.componentLibrary ?? input.componentLibrary ?? [],
   };
   const resolvedUiPackage = resolveAssetRefs(uiPackage, assetPathById);
   const resolvedFunctionsPackage = resolveAssetRefs(functionsPackage, assetPathById);
   const dataPackage = convertDataPackage({ ui: resolvedUiPackage, functions: resolvedFunctionsPackage, schema });
+  // Schema detail: field types/picklists/record types/validation/default
+  // formulas/rollups/lookup filters/global value sets into data.json.
+  const schemaDetail = convertSchemaDetail(schema, report.formulaStats);
+  if (schemaDetail) {
+    for (const [name, detail] of Object.entries(schemaDetail.objects)) {
+      if (dataPackage.schema.objects[name]) {
+        Object.assign(dataPackage.schema.objects[name], detail);
+      } else {
+        dataPackage.schema.objects[name] = {
+          fields: Object.keys(detail.fieldDefinitions).sort(),
+          verified: true, ...detail,
+        };
+      }
+    }
+    dataPackage.schema.globalValueSets = schemaDetail.globalValueSets;
+    dataPackage.schema.lookupFilters = schemaDetail.lookupFilters;
+    dataPackage.counts.schemaDetail = schemaDetail.counts;
+    for (const b of schemaDetail.blocked) {
+      report.unsupported.push({
+        kind: 'schema-blocked', page: null, variant: null,
+        componentId: null, property: null, key: b.key, reason: b.reason,
+      });
+    }
+  }
   // Permission package converted before data resolves at runtime: login,
   // roles/object/field/page rules, PIN gates. Blocked permission items
   // block publish exactly like unsupported UI/formula/data items.
@@ -529,6 +594,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     componentCounts, convertedCount: report.converted.length,
     bindingCount: report.bindings.length, builderOnlyCount: report.builderOnlyCount,
     defaultedCount: report.defaultedCount,
+    flowCount: convertedFlows.flows.length,
     functionsConverted: report.functionsConverted,
     formulaCommands: report.formulaStats.commands,
     formulaReferences: report.formulaStats.references,

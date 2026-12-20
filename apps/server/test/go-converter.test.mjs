@@ -43,12 +43,79 @@ test('convert sample: ui/functions/data/permissions packages written', () => {
   assert.deepEqual(read(join(r.versionDir, 'manifest.json')).pages, ['home']);
 });
 
-test('no baked defaults: set copies exactly, missing stays missing', () => {
+test('runtime defaults: unset filled from smartDefault, marked defaulted', () => {
   const r = convertApp(sample(), { outDir: out(), version: 1 });
   const ui = read(join(r.versionDir, 'ui.json'));
-  const dock = ui.pages[0].components[0].children.find((c) => c.id === 'dock');
-  assert.deepEqual(dock.properties, {});
+  const root = ui.pages[0].components[0];
+  const dock = root.children.find((c) => c.id === 'dock');
+  // Nothing saved: every filled key is marked, values are smartDefault's.
+  assert.equal(dock.properties.labelColor, '#3c3c43');
+  assert.equal(dock.properties.borderColor, 'none');
+  assert.deepEqual(dock.defaultedProperties, Object.keys(dock.properties).sort());
+  // Saved typed values copy exactly and are never marked defaulted.
+  const pay = root.children.find((c) => c.id === 'pay');
+  assert.equal(pay.properties.accentColor, '#16a34a');
+  assert.ok(!pay.defaultedProperties.includes('accentColor'));
+  assert.equal(pay.properties.backgroundColor, '#007aff');
+  assert.ok(pay.defaultedProperties.includes('backgroundColor'));
+  assert.ok(r.manifest.defaultedCount > 0);
   assert.ok(CATALOG_SOURCE.length > 0);
+});
+
+test('runtime defaults: context-dependent + position + blank + family', () => {
+  const input = sample();
+  input.pages[0].components = [
+    // iconFillColor follows saved labelColor; blank backgroundColor fills.
+    { id: 'btn', type: 'smart_button', properties: { labelColor: '#111111', backgroundColor: '' } },
+    { id: 'lbl', type: 'smart_label', position: { x: 0, y: 0, width: 200, height: 40 }, properties: {} },
+    // cardBodyWidth from grid footprint: (600-8-(2-1)*10)/2 = 291.
+    { id: 'grid', type: 'smart_card_grid', properties: { cardsPerRow: 2, gap: 10, objectApiName: 'Product' } },
+    // Saved family index 5 gets family defaults; label stays saved.
+    { id: 'cart', type: 'smart_cart', properties: { customButton5Label: 'Go' } },
+  ];
+  const r = convertApp(input, { memory: true, version: 1,
+    schema: { objects: { Product: ['Id', 'Name'] } } });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const byId = Object.fromEntries(r.packages.ui.pages[0].components.map((c) => [c.id, c]));
+  assert.equal(byId.btn.properties.iconFillColor, '#111111');
+  assert.ok(byId.btn.defaultedProperties.includes('iconFillColor'));
+  assert.equal(byId.btn.properties.backgroundColor, '#007aff');
+  assert.ok(byId.btn.defaultedProperties.includes('backgroundColor'));
+  assert.ok(!byId.btn.defaultedProperties.includes('labelColor'));
+  assert.equal(byId.lbl.properties.width, 200);
+  assert.equal(byId.lbl.properties.height, 40);
+  assert.equal(byId.grid.properties.cardBodyWidth, 291);
+  // Unset binding/data properties stay absent, never invented empty.
+  assert.equal(byId.grid.properties.objectApiName2, undefined);
+  assert.equal(byId.cart.properties.customButton5Label, 'Go');
+  assert.equal(byId.cart.properties.customButton5Fill, '#ffffff');
+  assert.ok(byId.cart.defaultedProperties.includes('customButton5Fill'));
+  assert.ok(!byId.cart.defaultedProperties.includes('customButton5Label'));
+});
+
+test('runtime defaults: renderer-true five + smart_report_builder known', () => {
+  const r = convertApp({
+    tenant: { id: 't1' }, app: { id: 'a1', apiName: 'x' },
+    pages: [{ apiName: 'p', components: [
+      { id: 'cal', type: 'smart_calendar', properties: {} },
+      { id: 'mp', type: 'smart_multipage', properties: {} },
+      { id: 'sc', type: 'smart_scanner', properties: {} },
+      { id: 'rb', type: 'smart_report_builder', properties: { reportApi: 'Sales' } },
+    ] }],
+  }, { memory: true, version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const byId = Object.fromEntries(r.packages.ui.pages[0].components.map((c) => [c.id, c]));
+  // smartDefault() says false; renderer treats missing as true. True wins.
+  for (const key of ['calendarShowDateStrip', 'calendarShowHeader', 'calendarShowEvents']) {
+    assert.equal(byId.cal.properties[key], true, key);
+    assert.ok(byId.cal.defaultedProperties.includes(key), key);
+  }
+  assert.equal(byId.mp.properties.multiPageTabBar, true);
+  assert.equal(byId.sc.properties.scannerContinuous, true);
+  // Known component + widget; no saved-property plan, so no filled defaults.
+  assert.equal(byId.rb.widget, 'ReportBuilder');
+  assert.equal(byId.rb.properties.reportApi.source, 'Sales');
+  assert.equal(byId.rb.defaultedProperties, undefined);
 });
 
 test('formula property preserved as binding, not dropped', () => {

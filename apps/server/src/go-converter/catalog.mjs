@@ -191,15 +191,12 @@ export const KNOWN_PROPERTIES = new Set([...COMMON_PROPERTIES, ...EXTRA_UI_PROPE
 export const BINDING_PROPERTIES = new Set([...LOGIC_PROPERTIES, ...EXTRA_BINDING_PROPERTIES]);
 
 // ---- Property catalog: CHECKER / DOCUMENTATION ONLY ---------------------
-// Vishal design rule (2026-12-19): "no missing fallback is runtime thats
-// it... if i change runtime i dont need to change converter".
-// The converter NEVER copies/hardcodes runtime defaults. Set property ->
-// copied exactly. Missing property -> stays missing in ui.json. The shell
-// component applies its own fallback at render, so changing a runtime
-// fallback later needs only a shell component-library update, never a
-// converter change. This catalog only answers "is this property known /
-// what class is it" for the checker; its default values are documentation
-// and are never read into output.
+// Defaults rule reversed by owner 2026-12-20: unset UI properties are
+// filled from the runtime smartDefault() imported read-only in
+// defaults.mjs (never hardcoded/copied here), and filled keys are marked
+// in defaultedProperties. This catalog only answers "is this property
+// known / what class is it" for the checker; its own default values are
+// documentation and are never read into output.
 export const PROPERTY_CATALOG = JSON.parse(
   readFileSync(new URL('./property-catalog.json', import.meta.url), 'utf8'));
 export const catalogProperties = (type) => PROPERTY_CATALOG.components[type]?.properties ?? {};

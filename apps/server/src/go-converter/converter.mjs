@@ -5,13 +5,17 @@ import { convertBindingValue, collectSubs } from './formula/bindings.mjs';
 import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
 import { convertPermissionsPackage } from './permissions/convert.mjs';
+import { componentDefaults } from './defaults.mjs';
 
-// ARCHITECTURE (Vishal, 2026-12-19): converter copies saved properties
-// EXACTLY and nothing else. Missing property stays missing in ui.json —
-// no runtime default is ever baked in. The shell component applies its
-// own fallback at render, so changing a runtime fallback later needs
-// only a shell update, never a converter change. Numbered families
-// (dock items, custom buttons any count) pass through as saved keys.
+// ARCHITECTURE (Vishal, 2026-12-19; defaults reversed by owner
+// 2026-12-20): converter copies saved properties EXACTLY, and fills an
+// unset UI property with exactly what the runtime uses — smartDefault()
+// from SmartResolvedProperties.mjs, imported read-only (defaults.mjs),
+// computed per component in context. Filled keys are listed in the
+// component's defaultedProperties, so saved vs defaulted is never lost.
+// Unset binding/data properties stay absent (absent = no source).
+// Numbered families (dock items, custom buttons any count) pass through
+// as saved keys and get family defaults for saved indices.
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 export const slugify = (s) => String(s ?? '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'unnamed';
 const writeJson = (path, data) => writeFileSync(path, JSON.stringify(data, null, 2) + '\n');
@@ -204,6 +208,26 @@ function convertPage(page, report, context = {}) {
         report.unsupported.push({ kind: 'unknown-property', page: pageKey, variant: page.variant, componentId: c.id, type, property: key });
       }
     }
+    // Runtime defaults for unset UI properties (defaults.mjs): filled
+    // plain values, keys listed in defaultedProperties. Saved typed
+    // values are never overwritten; unset bindings stay absent.
+    let defaultedProperties = [];
+    try {
+      const savedWidth = c.properties?.width;
+      const savedHeight = c.properties?.height;
+      const position = c.position && typeof c.position === 'object' ? c.position
+        : (savedWidth !== undefined && savedWidth !== null && savedWidth !== ''
+          || savedHeight !== undefined && savedHeight !== null && savedHeight !== '')
+          ? { width: savedWidth, height: savedHeight } : undefined;
+      const defaults = componentDefaults(type, c.properties ?? {}, position);
+      for (const key of defaults.keys) properties[key] = defaults.values[key];
+      defaultedProperties = defaults.keys;
+      report.defaultedCount = (report.defaultedCount ?? 0) + defaults.keys.length;
+    } catch (e) {
+      report.unsupported.push({ kind: e.kind ?? 'runtime-defaults-unavailable',
+        page: pageKey, variant: page.variant, componentId: c.id, type,
+        property: null, reason: e.message });
+    }
     const events = {};
     for (const [key, value] of Object.entries(c.events ?? {})) {
       // Any event name (renamed/new/family any count): handler converts
@@ -252,9 +276,11 @@ function convertPage(page, report, context = {}) {
       ...(c.region ? { region: c.region } : {}),
       ...(c.position ? { position: c.position } : {}),
        ...(parentId ? { parentId } : {}), ...(rawParent && !parentId ? { orphanParentId: rawParent } : {}),
-      // Saved properties exactly as set (+ binding wrappers). Unset
-      // properties are absent; shell fallback applies at render.
+      // Saved properties exactly as set (+ binding wrappers), plus
+      // runtime defaults for unset UI properties. defaultedProperties
+      // lists the filled keys; every other key was saved.
       properties,
+      ...(defaultedProperties.length ? { defaultedProperties } : {}),
       ...(Object.keys(builder).length ? { builder } : {}),
       ...(Object.keys(events).length ? { events } : {}),
       children: [],
@@ -381,7 +407,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const report = {
     status: 'ok', tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
     tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource,
-    warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0,
+    warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0, defaultedCount: 0,
     functionsConverted: 0, formulaStats: newStats(), convertedBindings: {},
   };
   const subs = collectSubs(norm.pages, norm.codeModules ?? input.codeModules);
@@ -502,6 +528,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     pageVariants: pages.map((p) => p.variantKey), variantCount: pages.length, variantCounts,
     componentCounts, convertedCount: report.converted.length,
     bindingCount: report.bindings.length, builderOnlyCount: report.builderOnlyCount,
+    defaultedCount: report.defaultedCount,
     functionsConverted: report.functionsConverted,
     formulaCommands: report.formulaStats.commands,
     formulaReferences: report.formulaStats.references,

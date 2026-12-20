@@ -45,7 +45,7 @@ sample no longer matches what the converter emits.
   keeps its `asset:<uuid>` reference and adds a warning (today it does
   **not** block).
 - Notation below: `key?` = key may be absent. Absent is meaningful —
-  consumers must not assume a default was baked in (see Gaps).
+  see the defaults rules under Component properties.
 
 ## ui.json — `kind: "go-publish-ui-package"`
 
@@ -94,7 +94,8 @@ Gaps). `appIdSource`: `"input"`, `"option"`, or
 | `meta?` | object | any saved top-level keys outside the known set, copied as-is |
 | `parentId?` | string | only when the saved parent exists **and** is a layout container (runtime rule). Roots have no `parentId` |
 | `orphanParentId?` | string | saved parent was missing/non-container/cyclic: component is a root, original parent recorded here, warning in report |
-| `properties` | object | always present, may be `{}`. See below |
+| `properties` | object | always present, may be `{}`. Saved values plus filled runtime defaults. See below |
+| `defaultedProperties?` | string[] | sorted keys in `properties` filled from runtime defaults (not saved); absent when none were filled. Every other `properties` key was saved |
 | `builder?` | object | builder-only saved properties, moved here; absent when none |
 | `events?` | object | absent when none. `{<eventName>: {kind: "binding", source, converted}}` — `source` as saved, `converted` is the converted handler (an action-flow event object, see functions.json). In an `ok` package `converted` is always present |
 | `children` | Component[] | always present, may be `[]` |
@@ -113,8 +114,44 @@ Each saved property is classified exactly one way:
 - **Builder-only property** → moved to `builder`, not in `properties`.
 - **Unknown property** → blocks publish; never appears in an ok package.
 
-**A property that was not saved is absent.** Today no runtime default is
-baked in (see Gaps — this is scheduled to change).
+**Unset UI properties are filled with runtime defaults** (owner reversal
+2026-12-20). For each component kind with a runtime saved-property plan,
+every plan property that was not saved with a typed value (absent, null
+or `""`) and classifies as plain UI/layout is filled with exactly
+`smartDefault(kind, key, ctx)` from
+`apps/web/src/component-libraries/smart/shared/SmartResolvedProperties.mjs`
+(imported read-only), computed per component: ctx carries the component's
+saved properties plus defaults filled so far (two settling passes, like
+the builder's `resolveSmartValues`) and its position, so
+context-dependent defaults (following another property, grid card size,
+image width, …) match the runtime for that component. Filled keys are
+listed in `defaultedProperties`; saved typed values are never overwritten
+and never listed, even when equal to the default. Numbered families at
+any saved count get family defaults too (saved `customButton5Label` →
+`customButton5Fill` etc. filled). Exceptions:
+
+- **Unset binding/data properties stay absent** (`objectApiName`,
+  `*Source`, `*Field`, …): absent already means "no source"; filling
+  would invent empty bindings.
+- **`width`/`height` fill only from a real position** (saved position,
+  else saved width/height). With no position there is no runtime size
+  to copy, so they stay absent.
+- **Kinds with no saved-property plan get no filled defaults**:
+  `smart_report_builder` (known component, widget `ReportBuilder`, its
+  saved properties convert normally) and the standard layout types
+  (`Container`, `Row`, …).
+- **Renderer-true five**: these booleans render as **true** when missing
+  (`p.x !== false` in the renderer) while `smartDefault()` returns
+  false. The converter fills **true** (renderer behaviour is truth;
+  web files unchanged):
+  `smart_multipage.multiPageTabBar`,
+  `smart_scanner.scannerContinuous`,
+  `smart_calendar.calendarShowDateStrip`,
+  `smart_calendar.calendarShowHeader`,
+  `smart_calendar.calendarShowEvents`.
+- If the runtime defaults module cannot be found beside the converter,
+  publish **blocks** (`runtime-defaults-unavailable`) instead of
+  shipping guessed defaults.
 
 ## functions.json — `kind: "go-publish-functions-package"`
 
@@ -382,7 +419,7 @@ publishes (`status` says which).
 | `variantCount` | integer | |
 | `variantCounts` | `{<variant\|"(none)">: {pageVariants, components}}` | |
 | `componentCounts` | `{<type>: n}` | converted components by type |
-| `convertedCount`, `bindingCount`, `builderOnlyCount`, `functionsConverted` | integer | |
+| `convertedCount`, `bindingCount`, `builderOnlyCount`, `functionsConverted`, `defaultedCount` | integer | `defaultedCount` = total filled runtime-default properties across all components |
 | `formulaCommands` | `{<COMMAND>: count}` | same as functions.json `commands` |
 | `formulaReferences` | `{<scope>: count}` | same as functions.json `references` |
 | `packages` | string[] | `["ui.json", "permissions.json", "functions.json", "data.json", ...asset paths]` — listed even when blocked (then the files do not exist; check `status`) |
@@ -392,16 +429,20 @@ publishes (`status` says which).
 | `dataCounts` | object | duplicate of `data.counts` |
 | `permissions` | `{file: "permissions.json", source, counts, blockedCount}` | counts = permissions.json counts |
 | `unsupportedCount`, `orphanCount` | integer | |
-| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked` |
+| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable` |
 
 ## Known gaps today (scheduled changes — do not depend on these)
 
-These are true today and are Agent 1 tasks 2–4; the contract will be
-updated as each lands:
+These are true today and are Agent 1 tasks 3–4 (task 2, runtime
+defaults, landed 2026-12-20 — see Component properties); the contract
+will be updated as each lands:
 
-1. **No runtime defaults in ui.json** — unset properties are absent.
-   Task 2 fills them from the runtime `smartDefault()` and marks
-   saved-vs-defaulted.
+1. **Catalog-plan defaults are smartDefault-generic** — for properties
+   whose plan class is `catalog`, the builder's base values come from
+   the ribbon catalog defaults in SQL, which the bundle does not carry
+   yet; unset ones are filled with `smartDefault()`'s generic value
+   (plus the renderer-true five above). Reading ribbon defaults from
+   SQL is a proposed follow-up, not yet approved.
 2. **Schema is names-only** — field types, picklists, global value sets,
    record types, field dependencies, validation rules, field default
    formulas, rollups, lookup filters, auto-numbers, app navigation,

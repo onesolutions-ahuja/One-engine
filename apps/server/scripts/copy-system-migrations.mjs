@@ -24,6 +24,15 @@ const goConverterOutput=fileURLToPath(new URL('../dist-system/go-converter/',roo
 mkdirSync(goConverterOutput,{recursive:true});
 cpSync(goConverter,goConverterOutput,{recursive:true,force:true});
 
+// GO Publish codegen is plain ESM too (publish-go-routes imports
+// ../go-codegen/index.mjs and build.mjs at startup). Same copy, without the
+// golden test fixtures.
+const goCodegen=fileURLToPath(new URL('../src/go-codegen/',root));
+const goCodegenOutput=fileURLToPath(new URL('../dist-system/go-codegen/',root));
+mkdirSync(goCodegenOutput,{recursive:true});
+cpSync(goCodegen,goCodegenOutput,{recursive:true,force:true,
+  filter:(source)=>!source.includes('__golden__')});
+
 // Package the standard-library Docker Mailserver IMAP/SMTP worker with releases.
 const mailWorker=fileURLToPath(new URL('./mail-protocol.py',root));
 const mailOutput=fileURLToPath(new URL('../dist-system/scripts/mail-protocol.py',root));

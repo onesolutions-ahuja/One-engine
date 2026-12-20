@@ -484,12 +484,23 @@ class GeneratedData {
   /// Test/dev override: binding key -> result, no HTTP.
   static Map<String, Object?>? testData;
 
+  // Current page context for action refresh, and the last data seen
+  // per binding key so refresh touches only changed components.
+  static String currentApp = '';
+  static String currentPage = '';
+  static SmartBindingController Function(String id)? currentBindingFor;
+  static final Map<String, String> _lastSeen = <String, String>{};
+
   static Future<void> loadPage({
     required String app,
     required String page,
     required SmartBindingController Function(String id) bindingFor,
     Map<String, Object?> values = const <String, Object?>{},
   }) async {
+    currentApp = app;
+    currentPage = page;
+    currentBindingFor = bindingFor;
+    GeneratedActions.app = app;
     Map<String, Object?> data;
     if (testData != null) {
       data = testData!;
@@ -513,11 +524,52 @@ class GeneratedData {
           ? Map<String, Object?>.from(decoded['data'] as Map)
           : <String, Object?>{};
     }
+    applyData(data, bindingFor);
+  }
+
+  /// Applies results only where the data actually changed since last
+  /// seen, so an action refresh rebuilds only changed components,
+  /// never the whole page.
+  static void applyData(
+    Map<String, Object?> data,
+    SmartBindingController Function(String id) bindingFor,
+  ) {
     for (final MapEntry<String, Object?> entry in data.entries) {
       final List<String> parts = entry.key.split('/');
       if (parts.length < 2) continue;
+      final String encoded = jsonEncode(entry.value);
+      if (_lastSeen[entry.key] == encoded) continue;
+      _lastSeen[entry.key] = encoded;
       applyResult(bindingFor(parts[1]), entry.value);
     }
+  }
+
+  /// After an action: apply any data/values the result carries, then
+  /// re-read page data and apply only the binding keys that changed.
+  /// Changed query ids in the result limit the refresh to those.
+  static Future<void> refreshAfterAction(Object? result) async {
+    final SmartBindingController Function(String id)? bindingFor =
+        currentBindingFor;
+    if (bindingFor == null || currentApp.isEmpty) return;
+    if (result is Map) {
+      final Object? data = result['data'] ?? result['changedData'];
+      if (data is Map) {
+        applyData(Map<String, Object?>.from(data), bindingFor);
+        return;
+      }
+      final Object? values = result['Values'] ?? result['values'];
+      if (values is Map) {
+        applyData(
+          <String, Object?>{
+            for (final MapEntry<dynamic, dynamic> entry in values.entries)
+              if ('\${entry.key}'.contains('/'))
+                '\${entry.key}': entry.value,
+          },
+          bindingFor,
+        );
+      }
+    }
+    await loadPage(app: currentApp, page: currentPage, bindingFor: bindingFor);
   }
 
   static void applyResult(SmartBindingController controller, Object? result) {
@@ -574,7 +626,16 @@ class GeneratedActions {
     );
     if (response.statusCode != 200) {
       debugPrint('GeneratedActions.run \$bindingKey: \${response.statusCode}');
+      return;
     }
+    Object? result;
+    try {
+      result = jsonDecode(response.body);
+    } catch (_) {
+      result = null;
+    }
+    if (result is Map && result['result'] is Map) result = result['result'];
+    await GeneratedData.refreshAfterAction(result);
   }
 }
 `);

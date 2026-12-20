@@ -1,0 +1,241 @@
+package engine
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Config starts the shared GO Publish server. One server serves every
+// tenant: packages come from TenantRoot, identity, permissions and
+// data come from the platform database, and tenant isolation is
+// enforced from the validated session on every call.
+type Config struct {
+	// TenantRoot holds tenants/<tenantId>/apps/<appId>/versions/<n>/.
+	TenantRoot string
+	// DatabaseURL is the platform Postgres database. Empty selects
+	// memory mode (tests and the sample package), which must never
+	// serve real tenants.
+	DatabaseURL string
+	// PlatformHost is the parent login host. Default copies the
+	// platform: METADRIVE_PLATFORM_WEB_HOST or unesolutions.co.uk.
+	PlatformHost string
+	// CredentialKeys decrypts named credentials, by key id. Values
+	// are 32-byte AES keys from the server environment, never from a
+	// tenant package.
+	CredentialKeys map[string][]byte
+	// Memory seeds memory mode.
+	Memory *MemoryConfig
+	// HTTPClient makes credential callouts. Default is a client with
+	// the runtime's timeout and no redirect following.
+	HTTPClient *http.Client
+}
+
+// MemoryConfig seeds memory mode: static users, records and role
+// assignments for tests and the sample package.
+type MemoryConfig struct {
+	Users       []MemoryUser
+	Records     map[string][]Record // "<tenantId>/<Object>" -> records
+	RolesByUser map[string][]string // "<tenantId>/<userId>" -> package role names
+	Credentials map[string]MemoryCredential
+	// AllowInsecureCallouts lets tests call a local http server.
+	// Production callouts are https-only with SSRF guards.
+	AllowInsecureCallouts bool
+}
+
+// MemoryUser is one static memory-mode identity.
+type MemoryUser struct {
+	AccessToken  string
+	RefreshToken string
+	TenantID     string
+	UserID       string
+	StaffID      string
+	StaffName    string
+	ProfileAPI   string
+	DisplayName  string
+	Email        string
+	AppAPI       string // set for an app session token
+	PIN          string // hashed at startup, never kept in plain text
+	StaffPIN     string
+	Guest        bool
+}
+
+// MemoryCredential is one static named credential for tests.
+type MemoryCredential struct {
+	BaseURL       string
+	AuthType      string
+	HeaderName    string
+	Secret        string
+	Configuration map[string]string
+}
+
+// Server is the shared engine for every tenant.
+type Server struct {
+	config   Config
+	loader   *packageLoader
+	database *postgresStore
+	core     *engineCore
+	services Services
+}
+
+// NewServer loads tenant packages and wires every service.
+func NewServer(ctx context.Context, config Config) (*Server, error) {
+	if config.PlatformHost == "" {
+		config.PlatformHost = os.Getenv("METADRIVE_PLATFORM_WEB_HOST")
+	}
+	if config.PlatformHost == "" {
+		config.PlatformHost = "unesolutions.co.uk"
+	}
+	config.PlatformHost = strings.ToLower(strings.TrimSpace(config.PlatformHost))
+	server := &Server{config: config, loader: newPackageLoader(config.TenantRoot)}
+	core := &engineCore{
+		loader:       server.loader,
+		platformHost: config.PlatformHost,
+		actions:      map[string]ActionFunc{},
+		idempotent:   map[string]*idempotentResult{},
+		actionsMu:    &sync.RWMutex{},
+		idemMu:       &sync.Mutex{},
+		nativeMeta:   &sync.Map{},
+		httpClient:   config.HTTPClient,
+	}
+	if core.httpClient == nil {
+		core.httpClient = &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(request *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	}
+	if config.DatabaseURL != "" {
+		database, err := openPostgres(ctx, config.DatabaseURL)
+		if err != nil {
+			return nil, err
+		}
+		server.database = database
+		core.database = database
+		core.credentialKeys = credentialKeysFromEnvironment(config.CredentialKeys)
+	} else {
+		core.memory = newMemoryState(config.Memory)
+		core.allowInsecureCallouts = config.Memory != nil && config.Memory.AllowInsecureCallouts
+	}
+	server.core = core
+	server.services = core.buildServices()
+	core.services = server.services
+	if err := server.loader.reload(); err != nil {
+		// A broken package must not stop other tenants serving; the
+		// loader already kept the last good version of that app.
+		server.core.loadError = err
+	}
+	return server, nil
+}
+
+// Services returns the interfaces generated code calls.
+func (server *Server) Services() Services { return server.services }
+
+// Reload rescans the tenant folders and atomically switches every
+// app to its newest valid version. In-flight requests finish on the
+// version they started with.
+func (server *Server) Reload() error { return server.loader.reload() }
+
+// LoadError is the last package load problem, if any. Other tenants
+// keep serving.
+func (server *Server) LoadError() error { return server.core.loadError }
+
+// Close releases the database pool.
+func (server *Server) Close() {
+	if server.database != nil {
+		server.database.close()
+	}
+}
+
+// engineCore is the shared state behind every service.
+type engineCore struct {
+	loader       *packageLoader
+	database     querier
+	memory       *memoryState
+	platformHost string
+	services     Services
+	loadError    error
+
+	credentialKeys        map[string][]byte
+	allowInsecureCallouts bool
+	httpClient            *http.Client
+
+	actionsMu  *sync.RWMutex
+	actions    map[string]ActionFunc
+	idempotent map[string]*idempotentResult
+	idemMu     *sync.Mutex
+	nativeMeta *sync.Map // tenant/object -> *nativeObject
+}
+
+type idempotentResult struct {
+	done   chan struct{}
+	result ActionResult
+	err    error
+}
+
+func (core *engineCore) postgres() bool { return core.database != nil }
+
+// querierFor returns the transaction querier when the context carries
+// one, so every service call inside an action joins its transaction.
+func (core *engineCore) querierFor(ctx context.Context) querier {
+	if tx, ok := ctx.Value(txContextKey{}).(querier); ok && tx != nil {
+		return tx
+	}
+	return core.database
+}
+
+type txContextKey struct{}
+type postCommitContextKey struct{}
+type calloutCacheContextKey struct{}
+
+// postCommitQueue collects message sends that must happen after the
+// action transaction commits, in order, as the runtime does.
+type postCommitQueue struct {
+	mu       sync.Mutex
+	sends    []func() error
+	warnings []string
+}
+
+func (queue *postCommitQueue) add(send func() error) {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	queue.sends = append(queue.sends, send)
+}
+
+func (queue *postCommitQueue) run() []string {
+	queue.mu.Lock()
+	sends := queue.sends
+	queue.sends = nil
+	queue.mu.Unlock()
+	var warnings []string
+	for _, send := range sends {
+		if err := send(); err != nil {
+			warnings = append(warnings, "Saved, but not sent - "+err.Error())
+		}
+	}
+	return warnings
+}
+
+func postCommitFrom(ctx context.Context) *postCommitQueue {
+	queue, _ := ctx.Value(postCommitContextKey{}).(*postCommitQueue)
+	return queue
+}
+
+// buildServices wires every service to one core. A transaction uses
+// a core copy bound to its transaction querier.
+func (core *engineCore) buildServices() Services {
+	return Services{
+		Sessions:     &sessionService{core: core},
+		Data:         &dataService{core: core},
+		Records:      &recordService{core: core},
+		Permissions:  &permissionService{core: core},
+		Flows:        &flowService{core: core},
+		Credentials:  &credentialService{core: core},
+		Documents:    &documentService{core: core},
+		Transactions: &transactionService{core: core},
+	}
+}

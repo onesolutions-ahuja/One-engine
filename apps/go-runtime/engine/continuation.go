@@ -218,6 +218,7 @@ func (core *engineCore) startContinuationPoller() {
 					core.runDueContinuations()
 				}
 				core.dispatchScheduledJobs(context.Background(), time.Now())
+				core.dispatchPlatformEvents(context.Background())
 			}
 		}
 	}()
@@ -233,8 +234,9 @@ func (core *engineCore) runDueContinuations() {
 UPDATE go_publish_scheduled_actions SET claimed_at = now()
 WHERE id = (SELECT id FROM go_publish_scheduled_actions
   WHERE run_at <= now() AND claimed_at IS NULL
+    AND id NOT LIKE 'platform-event-delivery:%'
   ORDER BY run_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING id, payload`)
+RETURNING id, payload::text AS payload`)
 		if err != nil || len(rows) == 0 {
 			return
 		}

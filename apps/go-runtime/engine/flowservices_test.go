@@ -77,6 +77,20 @@ func TestPublishEventDispatchesSubscriber(t *testing.T) {
 		map[string]Value{"Note": "FromEvent"}); err != nil {
 		t.Fatal(err)
 	}
+	// Async like main: publish returns before the subscriber runs.
+	before, err := server.Services().Data.Query(ctx, session, Query{
+		Object: "Product", AllFields: true, Limit: 50,
+		Filter: &Filter{Operator: FilterEqual, Field: "Name", Value: "FromEvent"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Total != 0 {
+		t.Fatalf("subscriber ran in publish transaction: %d records", before.Total)
+	}
+	if err := server.core.drainPlatformEvents(ctx); err != nil {
+		t.Fatal(err)
+	}
 	result, err := server.Services().Data.Query(ctx, session, Query{
 		Object: "Product", AllFields: true, Limit: 50,
 		Filter: &Filter{Operator: FilterEqual, Field: "Name", Value: "FromEvent"},
@@ -222,5 +236,135 @@ func TestOrchestrationStageWaitingAndOutcome(t *testing.T) {
 	if _, err := server.Services().Flows.OrchestrationStage(ctx, session, "Bad",
 		map[string]Value{"approvalMode": "SOME", "object": "Product", "recordId": "p1"}); err == nil {
 		t.Fatal("bad rule should fail")
+	}
+}
+
+func TestAvailableSlotsBusinessCalendarGuard(t *testing.T) {
+	server := flowTestServer(t, nil, nil)
+	ctx := context.Background()
+	session := flowSession()
+	future := time.Now().AddDate(0, 0, 14)
+	date := future.Format("2006-01-02")
+	dayName := strings.ToLower(future.Weekday().String())
+	weekly := map[string]Value{}
+	for _, day := range []string{"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"} {
+		weekly[day] = map[string]Value{"open": "09:00", "close": "17:00"}
+	}
+	calendar := map[string]Value{
+		"timezone":    "Europe/London",
+		"holidays":    []Value{map[string]Value{"date": date, "name": "Bank holiday"}},
+		"weeklyHours": weekly,
+	}
+	server.core.memory.businessCalendars = map[string]map[string]Value{"tnt_1": calendar}
+	config := map[string]Value{
+		"mode": "validate", "appointmentObject": "Product", "scheduleObject": "Product",
+		"startField": "Name", "endField": "Price", "staffField": "Name",
+		"durationMinutes": 30.0, "maximumSlots": 12.0,
+		"businessCalendarGuard": map[string]Value{"startInput": "Name", "endInput": "Price"},
+		"availabilityGuard": map[string]Value{
+			"schedule": map[string]Value{
+				"staff": "Name", "weekday": "Name", "start": "Name",
+				"end": "Name", "active": "Name",
+			},
+		},
+	}
+	inputs := map[string]Value{
+		"date": date, "staffId": "user-1", "timeZone": "Europe/London",
+		"selectedTime": "09:00", "allowedSlots": "|09:00|",
+	}
+	// Holiday: guard rejects, slot not free, empty like main.
+	slots, err := server.Services().Flows.AvailableSlots(ctx, session, config, inputs)
+	if err != nil || len(slots) != 0 {
+		t.Fatalf("holiday slots %v err %v", slots, err)
+	}
+	// Guard unit errors copy main exactly.
+	record := map[string]Value{"Start": date + "T09:00:00.000Z", "End": date + "T09:30:00.000Z"}
+	guard := map[string]Value{"startInput": "Start", "endInput": "End"}
+	if err := enforceBusinessCalendar(calendar, guard, record); err == nil ||
+		!strings.Contains(err.Error(), "tenant holiday") {
+		t.Fatalf("holiday guard err %v", err)
+	}
+	if err := enforceBusinessCalendar(nil, guard, record); err == nil ||
+		!strings.Contains(err.Error(), "must be configured") {
+		t.Fatalf("missing calendar err %v", err)
+	}
+	// No holiday, inside hours: valid. Outside hours: empty.
+	calendar["holidays"] = []Value{}
+	slots, err = server.Services().Flows.AvailableSlots(ctx, session, config, inputs)
+	if err != nil || len(slots) != 1 || slots[0]["Valid"] != true {
+		t.Fatalf("open day slots %v err %v", slots, err)
+	}
+	inputs["selectedTime"] = "18:00"
+	inputs["allowedSlots"] = "|18:00|"
+	slots, err = server.Services().Flows.AvailableSlots(ctx, session, config, inputs)
+	if err != nil || len(slots) != 0 {
+		t.Fatalf("outside hours slots %v err %v", slots, err)
+	}
+	// Closed day.
+	weekly[dayName] = map[string]Value{"closed": true}
+	inputs["selectedTime"] = "09:00"
+	inputs["allowedSlots"] = "|09:00|"
+	slots, err = server.Services().Flows.AvailableSlots(ctx, session, config, inputs)
+	if err != nil || len(slots) != 0 {
+		t.Fatalf("closed day slots %v err %v", slots, err)
+	}
+	if err := enforceBusinessCalendar(calendar, guard, record); err == nil ||
+		!strings.Contains(err.Error(), "closed on "+dayName) {
+		t.Fatalf("closed guard err %v", err)
+	}
+}
+
+func TestOrchestrationApproversFromApprovalProcess(t *testing.T) {
+	server := flowTestServer(t, nil, nil)
+	ctx := context.Background()
+	session := flowSession()
+	server.core.memory.approvalProcesses = map[string]map[string]Value{
+		"tnt_1/ManagerProcess": {
+			"active": true, "objectApiName": "Product",
+			"approverUserIds": []Value{"user-2", "user-3", "user-2"},
+		},
+		"tnt_1/InactiveProcess": {
+			"active": false, "objectApiName": "Product",
+			"approverUserIds": []Value{"user-2"},
+		},
+		"tnt_1/WrongObject": {
+			"active": true, "objectApiName": "Order",
+			"approverUserIds": []Value{"user-2"},
+		},
+	}
+	values := map[string]Value{
+		"approvalMode": "ALL", "object": "Product", "recordId": "p1",
+		"approvalProcessApiName": "ManagerProcess",
+	}
+	if _, err := server.Services().Flows.OrchestrationStage(ctx, session, "ProcessStage", values); err != errOrchestrationWaiting {
+		t.Fatalf("process stage err %v, want waiting", err)
+	}
+	server.core.flowSvcMu.Lock()
+	var state *orchestrationStageState
+	for _, candidate := range server.core.orchestrationStage {
+		state = candidate
+	}
+	server.core.flowSvcMu.Unlock()
+	if state == nil || len(state.approvers) != 2 {
+		t.Fatalf("process approvers %v", state)
+	}
+	state.statuses["user-2"] = "Approved"
+	if _, err := server.Services().Flows.OrchestrationStage(ctx, session, "ProcessStage", values); err != errOrchestrationWaiting {
+		t.Fatalf("ALL one approved err %v, want waiting", err)
+	}
+	state.statuses["user-3"] = "Approved"
+	outcome, err := server.Services().Flows.OrchestrationStage(ctx, session, "ProcessStage", values)
+	if err != nil || outcome != "Approved" {
+		t.Fatalf("ALL outcome %q err %v", outcome, err)
+	}
+	for _, process := range []string{"InactiveProcess", "WrongObject", "Missing"} {
+		bad := map[string]Value{
+			"approvalMode": "ANY", "object": "Product", "recordId": "p1",
+			"approvalProcessApiName": process,
+		}
+		if _, err := server.Services().Flows.OrchestrationStage(ctx, session, "Bad"+process, bad); err == nil ||
+			!strings.Contains(err.Error(), "does not match the target Object") {
+			t.Fatalf("%s err %v", process, err)
+		}
 	}
 }

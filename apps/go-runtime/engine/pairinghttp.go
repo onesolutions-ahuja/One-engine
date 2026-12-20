@@ -19,6 +19,12 @@ import (
 //	POST /api/go/screens/list       {deviceKey} or {guestRecordId}
 //	POST /api/go/screens/rename     {id,name,deviceKey}
 //	POST /api/go/screens/revoke     {id,deviceKey}
+//	POST /api/go/screens/session    {deviceKey,sessionId}        (main /api/screens/session)
+//	POST /api/go/screens/current-session {mirrorKey}             (main /api/screens/current-session)
+//	POST /api/go/screens/tab        {deviceKey,page,multiPage,tab}
+//	POST /api/go/screens/value      {deviceKey,page,component,property,value}
+//	POST /api/go/screens/run        {deviceKey,page,sub}
+//	POST /api/go/screens/corner     {screenKey,mirrorKey}
 //
 // Errors on these routes keep main's {error: "message"} shape.
 // Rate limits copy main exactly: guest open 30/min/IP and screen
@@ -304,4 +310,98 @@ func (server *Server) handleScreenRevoke(writer http.ResponseWriter, request *ht
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"revoked": revoked})
+}
+
+// Screen mirror handlers (main /api/screens/session,
+// current-session, tab, value, run, corner), all signed-in, no
+// rate limit in main. Bodies decode as generic maps so wrong types
+// fail with main's exact messages, as main's typeof checks do.
+
+func readMirrorBody(writer http.ResponseWriter, request *http.Request) (map[string]any, bool) {
+	body := map[string]any{}
+	if err := readJSON(request, &body); err != nil {
+		writePlainError(writer, http.StatusBadRequest, "Invalid request body")
+		return nil, false
+	}
+	return body, true
+}
+
+func (server *Server) handleScreenSession(writer http.ResponseWriter, request *http.Request, session Session) {
+	body, ok := readMirrorBody(writer, request)
+	if !ok {
+		return
+	}
+	if err := server.core.screenReportSession(request.Context(), session, body["deviceKey"], body["sessionId"]); err != nil {
+		writePairingError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (server *Server) handleScreenCurrentSession(writer http.ResponseWriter, request *http.Request, session Session) {
+	body, ok := readMirrorBody(writer, request)
+	if !ok {
+		return
+	}
+	answer, err := server.core.screenCurrentSession(request.Context(), session, body["mirrorKey"])
+	if err != nil {
+		writePairingError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, answer)
+}
+
+func (server *Server) handleScreenTab(writer http.ResponseWriter, request *http.Request, session Session) {
+	body, ok := readMirrorBody(writer, request)
+	if !ok {
+		return
+	}
+	screens, err := server.core.screenShowTab(request.Context(), session,
+		body["deviceKey"], body["page"], body["multiPage"], body["tab"])
+	if err != nil {
+		writePairingError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"screens": screens})
+}
+
+func (server *Server) handleScreenValue(writer http.ResponseWriter, request *http.Request, session Session) {
+	body, ok := readMirrorBody(writer, request)
+	if !ok {
+		return
+	}
+	screens, err := server.core.screenShowValue(request.Context(), session,
+		body["deviceKey"], body["page"], body["component"], body["property"], body["value"])
+	if err != nil {
+		writePairingError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"screens": screens})
+}
+
+func (server *Server) handleScreenRun(writer http.ResponseWriter, request *http.Request, session Session) {
+	body, ok := readMirrorBody(writer, request)
+	if !ok {
+		return
+	}
+	screens, err := server.core.screenRunSub(request.Context(), session,
+		body["deviceKey"], body["page"], body["sub"])
+	if err != nil {
+		writePairingError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"screens": screens})
+}
+
+func (server *Server) handleScreenCorner(writer http.ResponseWriter, request *http.Request, session Session) {
+	body, ok := readMirrorBody(writer, request)
+	if !ok {
+		return
+	}
+	answer, err := server.core.screenCornerCode(request.Context(), session, body["screenKey"], body["mirrorKey"])
+	if err != nil {
+		writePairingError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, answer)
 }

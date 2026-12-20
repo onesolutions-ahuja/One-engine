@@ -73,6 +73,12 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 		}
 	}
 	readableFields := fields
+	if query.AllFields && rules != nil {
+		// AllFields fetches every readable field: readability must be
+		// checked for the whole object, not just requested fields,
+		// or stripping would drop every stored field.
+		readableFields = rules.order
+	}
 	if wantedFormulas != nil {
 		// Dependencies need readability too (unreadable reads null),
 		// but only requested fields survive stripping.
@@ -100,7 +106,7 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 		return QueryResult{}, err
 	}
 	stripReadable := readable
-	if wantedFormulas != nil {
+	if wantedFormulas != nil && !query.AllFields {
 		stripReadable = map[string]bool{}
 		for _, field := range fields {
 			stripReadable[field] = readable[field]

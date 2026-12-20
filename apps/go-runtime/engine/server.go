@@ -41,6 +41,12 @@ type MemoryConfig struct {
 	Records     map[string][]Record // "<tenantId>/<Object>" -> records
 	RolesByUser map[string][]string // "<tenantId>/<userId>" -> package role names
 	Credentials map[string]MemoryCredential
+	// BusinessCalendars is tenantId -> business-calendar setting
+	// properties (timezone, holidays, weeklyHours), memory mode.
+	BusinessCalendars map[string]map[string]Value
+	// ApprovalProcesses is "<tenantId>/<apiName>" -> approval
+	// process properties (active, objectApiName, approverUserIds).
+	ApprovalProcesses map[string]map[string]Value
 	// AllowInsecureCallouts lets tests call a local http server.
 	// Production callouts are https-only with SSRF guards.
 	AllowInsecureCallouts bool
@@ -92,29 +98,30 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 	config.PlatformHost = strings.ToLower(strings.TrimSpace(config.PlatformHost))
 	server := &Server{config: config, loader: newPackageLoader(config.TenantRoot)}
 	core := &engineCore{
-		loader:             server.loader,
-		platformHost:       config.PlatformHost,
-		actions:            map[string]ActionFunc{},
-		idempotent:         map[string]*idempotentResult{},
-		actionsMu:          &sync.RWMutex{},
-		idemMu:             &sync.Mutex{},
-		nativeMeta:         &sync.Map{},
-		decisions:          &sync.Map{},
-		pendingMu:          &sync.Mutex{},
-		pendingSignIns:     map[string]pendingSignIn{},
-		passwordFailures:   map[string]passwordFail{},
-		waitMu:             &sync.Mutex{},
-		waitPayloads:       map[string]continuationPayload{},
-		httpClient:         config.HTTPClient,
-		guestOpenLimiter:   newSlidingLimiter(guestOpenLimit, rateLimitWindow),
-		screenStartLimiter: newSlidingLimiter(screenStartLimit, rateLimitWindow),
-		pairingLimiter:     newSlidingLimiter(pairingLimit, rateLimitWindow),
-		pairingMu:          &sync.Mutex{},
-		memoryPairings:     map[string]*memoryPairing{},
-		memoryGuestLinks:   map[string]*memoryGuestLink{},
-		flowSvcMu:          &sync.Mutex{},
-		contextSelections:  map[string]string{},
-		orchestrationStage: map[string]*orchestrationStageState{},
+		loader:              server.loader,
+		platformHost:        config.PlatformHost,
+		actions:             map[string]ActionFunc{},
+		idempotent:          map[string]*idempotentResult{},
+		actionsMu:           &sync.RWMutex{},
+		idemMu:              &sync.Mutex{},
+		nativeMeta:          &sync.Map{},
+		decisions:           &sync.Map{},
+		pendingMu:           &sync.Mutex{},
+		pendingSignIns:      map[string]pendingSignIn{},
+		passwordFailures:    map[string]passwordFail{},
+		waitMu:              &sync.Mutex{},
+		waitPayloads:        map[string]continuationPayload{},
+		httpClient:          config.HTTPClient,
+		guestOpenLimiter:    newSlidingLimiter(guestOpenLimit, rateLimitWindow),
+		screenStartLimiter:  newSlidingLimiter(screenStartLimit, rateLimitWindow),
+		pairingLimiter:      newSlidingLimiter(pairingLimit, rateLimitWindow),
+		pairingMu:           &sync.Mutex{},
+		memoryPairings:      map[string]*memoryPairing{},
+		memoryGuestLinks:    map[string]*memoryGuestLink{},
+		memoryScreenDevices: map[string]*memoryScreenDevice{},
+		flowSvcMu:           &sync.Mutex{},
+		contextSelections:   map[string]string{},
+		orchestrationStage:  map[string]*orchestrationStageState{},
 	}
 	if core.httpClient == nil {
 		core.httpClient = &http.Client{
@@ -219,12 +226,13 @@ type engineCore struct {
 	// Guest open / screen start / pairing rate limits (main
 	// limits, ratelimit.go) and memory-mode pairing + guest-link
 	// stores (pairing.go, guestopen.go).
-	guestOpenLimiter   *slidingLimiter
-	screenStartLimiter *slidingLimiter
-	pairingLimiter     *slidingLimiter
-	pairingMu          *sync.Mutex
-	memoryPairings     map[string]*memoryPairing
-	memoryGuestLinks   map[string]*memoryGuestLink
+	guestOpenLimiter    *slidingLimiter
+	screenStartLimiter  *slidingLimiter
+	pairingLimiter      *slidingLimiter
+	pairingMu           *sync.Mutex
+	memoryPairings      map[string]*memoryPairing
+	memoryGuestLinks    map[string]*memoryGuestLink
+	memoryScreenDevices map[string]*memoryScreenDevice
 
 	// Flow services (flowservices.go): memory-mode context
 	// selections, published events and orchestration stages, plus
@@ -233,6 +241,7 @@ type engineCore struct {
 	flowSvcMu          *sync.Mutex
 	contextSelections  map[string]string
 	publishedEvents    []publishedEvent
+	platformEventQueue []publishedEvent
 	orchestrationStage map[string]*orchestrationStageState
 	txFrame            *txFrame
 }

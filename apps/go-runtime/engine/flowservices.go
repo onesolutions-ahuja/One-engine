@@ -157,6 +157,7 @@ type publishedEvent struct {
 	tenantID string
 	eventAPI string
 	values   map[string]Value
+	queuedAt time.Time
 }
 
 type platformEventContextKey struct{}
@@ -164,10 +165,9 @@ type platformEventContextKey struct{}
 // PublishEvent copies persistPlatformEvent: PlatformEvent:<api>
 // publish permission, enabled definition, field validation against
 // md_platform_event_fields, message + values persisted, security
-// event written. Subscriber Platform Event-Triggered Flows from the
-// loaded packages then run with $Record = event values; main queues
-// deliveries asynchronously, GO Publish runs them in-process after
-// persist (documented divergence: same transaction).
+// event written, status pending. Subscribers never run in the
+// publishing transaction: the worker tick queues deliveries and
+// runs them async, exactly as main (platformevents.go).
 func (service *flowService) PublishEvent(ctx context.Context, session Session, eventAPI string, values map[string]Value) error {
 	if ctx.Value(platformEventContextKey{}) != nil {
 		return flowErrorf("Publish Platform Event is not supported in Platform Event-Triggered Flows")
@@ -181,20 +181,20 @@ func (service *flowService) PublishEvent(ctx context.Context, session Session, e
 		}
 	}
 	if service.core.postgres() {
-		if err := service.publishEventPostgres(ctx, session, eventAPI, values); err != nil {
-			return err
-		}
-	} else {
-		core := service.core
-		if core.flowSvcMu != nil {
-			core.flowSvcMu.Lock()
-			core.publishedEvents = append(core.publishedEvents, publishedEvent{
-				tenantID: session.tenantID, eventAPI: eventAPI, values: values,
-			})
-			core.flowSvcMu.Unlock()
-		}
+		return service.publishEventPostgres(ctx, session, eventAPI, values)
 	}
-	return service.dispatchPlatformEvent(ctx, session, eventAPI, values)
+	core := service.core
+	if core.flowSvcMu != nil {
+		event := publishedEvent{
+			tenantID: session.tenantID, eventAPI: eventAPI, values: values,
+			queuedAt: time.Now(),
+		}
+		core.flowSvcMu.Lock()
+		core.publishedEvents = append(core.publishedEvents, event)
+		core.platformEventQueue = append(core.platformEventQueue, event)
+		core.flowSvcMu.Unlock()
+	}
+	return nil
 }
 
 func (service *flowService) publishEventPostgres(ctx context.Context, session Session, eventAPI string, values map[string]Value) error {
@@ -394,32 +394,6 @@ func containsString(list []string, wanted string) bool {
 	return false
 }
 
-// dispatchPlatformEvent runs packaged Platform Event-Triggered
-// Flows subscribed to this event, $Record = event values.
-func (service *flowService) dispatchPlatformEvent(ctx context.Context, session Session, eventAPI string, values map[string]Value) error {
-	ctx = context.WithValue(ctx, platformEventContextKey{}, true)
-	record := Record{}
-	for key, value := range values {
-		record[key] = value
-	}
-	for _, pkg := range service.core.loader.all() {
-		if pkg.app.TenantID != session.tenantID {
-			continue
-		}
-		for index := range pkg.functions.Flows {
-			flow := &pkg.functions.Flows[index]
-			if !flow.isActive() || !platformEventFlow(flow, eventAPI) {
-				continue
-			}
-			if _, _, _, err := service.core.runFlowInternal(ctx, session, pkg, flow,
-				nil, record, nil, flowPhasePlatformEvent); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 func platformEventFlow(flow *packageFlow, eventAPI string) bool {
 	if !strings.Contains(strings.ToLower(flow.FlowType), "platform event") {
 		return false
@@ -511,7 +485,10 @@ func (service *flowService) OrchestrationStage(ctx context.Context, session Sess
 		return state.finished, nil
 	}
 	if state == nil {
-		approvers := orchestrationApprovers(values)
+		approvers, err := service.resolveOrchestrationApprovers(ctx, session, objectAPI, values)
+		if err != nil {
+			return "", err
+		}
 		if len(approvers) == 0 {
 			return "", flowErrorf("Orchestration Stage requires active approval process or approvers")
 		}
@@ -582,6 +559,76 @@ func orchestrationApprovers(values map[string]Value) []string {
 	return approvers
 }
 
+// resolveOrchestrationApprovers copies submitForApproval approver
+// resolution: an approval process (md_system_definitions kind
+// 'approval-processes', properties active/objectApiName/
+// approverUserIds) wins when named; otherwise explicit approvers.
+// Main has no approval steps/criteria/role/manager approver types:
+// approverUserIds is the whole process definition. 1-50 distinct.
+func (service *flowService) resolveOrchestrationApprovers(ctx context.Context, session Session, objectAPI string, values map[string]Value) ([]string, error) {
+	processAPI := strings.TrimSpace(cfgText(values, "approvalProcessApiName"))
+	if processAPI == "" {
+		processAPI = strings.TrimSpace(cfgText(values, "approvalProcess"))
+	}
+	var approvers []string
+	if processAPI != "" {
+		if !flowServiceNamePattern.MatchString(processAPI) {
+			return nil, flowErrorf("Invalid Submit for Approval configuration")
+		}
+		var properties map[string]Value
+		if service.core.postgres() {
+			rows, err := service.core.querierFor(ctx).query(ctx, `
+				SELECT properties FROM md_system_definitions
+				WHERE tenant_id=$1 AND kind='approval-processes' AND api_name=$2 AND enabled=true FOR SHARE`,
+				session.tenantID, processAPI)
+			if err != nil {
+				return nil, err
+			}
+			if len(rows) > 0 {
+				if raw, ok := rows[0]["properties"].(map[string]any); ok {
+					properties = map[string]Value(raw)
+				}
+			}
+		} else if service.core.memory != nil {
+			properties = service.core.memory.approvalProcesses[session.tenantID+"/"+processAPI]
+		}
+		if properties == nil || properties["active"] != true ||
+			cfgText(properties, "objectApiName") != objectAPI {
+			return nil, flowErrorf("Active approval process does not match the target Object")
+		}
+		for _, item := range cfgList(properties, "approverUserIds") {
+			id, ok := item.(string)
+			if !ok {
+				return nil, flowErrorf("Approval submission requires 1 to 50 valid approvers")
+			}
+			approvers = append(approvers, id)
+		}
+	} else {
+		approvers = orchestrationApprovers(values)
+	}
+	if len(approvers) == 0 {
+		return nil, nil
+	}
+	if len(approvers) > 50 {
+		return nil, flowErrorf("Approval submission requires 1 to 50 valid approvers")
+	}
+	seen := map[string]bool{}
+	distinct := approvers[:0]
+	for _, approver := range approvers {
+		if service.core.postgres() && !flowServiceUUIDPattern.MatchString(approver) {
+			return nil, flowErrorf("Approval submission requires 1 to 50 valid approvers")
+		}
+		if !seen[approver] {
+			seen[approver] = true
+			distinct = append(distinct, approver)
+		}
+	}
+	if len(distinct) == 0 || len(distinct) > 50 {
+		return nil, flowErrorf("Approval submission requires 1 to 50 distinct approvers")
+	}
+	return distinct, nil
+}
+
 // resolveOrchestrationOutcome copies resolveFlowApprovalOutcome.
 func resolveOrchestrationOutcome(rule string, statuses []string) (string, error) {
 	if len(statuses) == 0 {
@@ -646,6 +693,18 @@ func (service *flowService) orchestrationStatuses(ctx context.Context, session S
 // record read, no pending request for the record.
 func (service *flowService) submitOrchestrationPostgres(ctx context.Context, session Session, state *orchestrationStageState, values map[string]Value) (string, error) {
 	core := service.core
+	if err := core.services.Permissions.Require(ctx, session,
+		"ApprovalRequest", PermissionAction("manage")); err != nil {
+		return "", err
+	}
+	if err := core.services.Permissions.Require(ctx, session,
+		state.objectAPI, PermissionEdit); err != nil {
+		return "", err
+	}
+	if err := core.services.Permissions.RequireRecord(ctx, session,
+		state.objectAPI, state.recordID, PermissionEdit); err != nil {
+		return "", err
+	}
 	record, err := core.services.Records.Get(ctx, session, state.objectAPI, state.recordID)
 	if err != nil {
 		return "", err
@@ -810,7 +869,11 @@ func (service *flowService) AvailableSlots(ctx context.Context, session Session,
 	if service.core.postgres() && !flowServiceUUIDPattern.MatchString(staff) {
 		return nil, nil
 	}
-	zone, err := service.slotsTimeZone(ctx, session, merged)
+	calendar, err := service.loadBusinessCalendar(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	zone, err := service.slotsTimeZone(ctx, session, merged, calendar)
 	if err != nil || zone == nil {
 		return nil, err
 	}
@@ -829,27 +892,43 @@ func (service *flowService) AvailableSlots(ctx context.Context, session Session,
 	if err != nil {
 		return nil, err
 	}
-	isFree := func(clock string) (time.Time, time.Time, bool) {
+	guard := cfgMap(merged["businessCalendarGuard"])
+	isFree := func(clock string) (time.Time, time.Time, bool, error) {
 		hour := clockMinutes(clock)
 		if hour < 0 || hour+int(duration) > 1440 {
-			return time.Time{}, time.Time{}, false
+			return time.Time{}, time.Time{}, false, nil
 		}
 		begins, ok := resolveLocalDateTime(date, clock, zone)
 		if !ok {
-			return time.Time{}, time.Time{}, false
+			return time.Time{}, time.Time{}, false, nil
 		}
 		ends, ok := resolveLocalDateTime(date, clockText(hour+int(duration)), zone)
 		if !ok || begins.Before(time.Now()) || !ends.After(begins) {
-			return time.Time{}, time.Time{}, false
+			return time.Time{}, time.Time{}, false, nil
+		}
+		// Main isFree order: business calendar, availability,
+		// overlap. Only expected guard rejections mean "not
+		// free"; other errors fail closed and propagate.
+		if guard != nil {
+			record := map[string]Value{
+				startField: begins.UTC().Format("2006-01-02T15:04:05.000Z"),
+				endField:   ends.UTC().Format("2006-01-02T15:04:05.000Z"),
+			}
+			if err := enforceBusinessCalendar(calendar, guard, record); err != nil {
+				if businessCalendarRejection.MatchString(err.Error()) {
+					return time.Time{}, time.Time{}, false, nil
+				}
+				return time.Time{}, time.Time{}, false, err
+			}
 		}
 		for _, appointment := range appointments {
 			otherStart, startOK := parseSlotTime(appointment[startField])
 			otherEnd, endOK := parseSlotTime(appointment[endField])
 			if startOK && endOK && begins.Before(otherEnd) && otherStart.Before(ends) {
-				return time.Time{}, time.Time{}, false
+				return time.Time{}, time.Time{}, false, nil
 			}
 		}
-		return begins, ends, true
+		return begins, ends, true, nil
 	}
 	if mode == "validate" {
 		selected := strings.TrimSpace(cfgText(merged, "selectedTime"))
@@ -870,7 +949,10 @@ func (service *flowService) AvailableSlots(ctx context.Context, session Session,
 		if selectedTime == "" || clockMinutes(selectedTime) < 0 || !containsString(allowed, selectedTime) {
 			return nil, nil
 		}
-		begins, ends, free := isFree(selectedTime)
+		begins, ends, free, err := isFree(selectedTime)
+		if err != nil {
+			return nil, err
+		}
 		if !free {
 			return nil, nil
 		}
@@ -906,7 +988,11 @@ func (service *flowService) AvailableSlots(ctx context.Context, session Session,
 				continue
 			}
 			seen[clock] = true
-			if _, _, free := isFree(clock); free {
+			_, _, free, err := isFree(clock)
+			if err != nil {
+				return nil, err
+			}
+			if free {
 				offered = append(offered, clock)
 			}
 		}
@@ -917,7 +1003,7 @@ func (service *flowService) AvailableSlots(ctx context.Context, session Session,
 	sort.Strings(offered)
 	slots := make([]Record, 0, len(offered))
 	for _, clock := range offered {
-		begins, ends, _ := isFree(clock)
+		begins, ends, _, _ := isFree(clock)
 		slots = append(slots, Record{
 			"Time":  clock,
 			"Start": begins.UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -934,20 +1020,35 @@ func firstText(primary, fallback map[string]Value, key string) string {
 	return cfgText(fallback, key)
 }
 
-func (service *flowService) slotsTimeZone(ctx context.Context, session Session, config map[string]Value) (*time.Location, error) {
+// loadBusinessCalendar reads the tenant business-calendar setting
+// (md_tenant_settings 'business-calendar'), as main. Nil when unset.
+func (service *flowService) loadBusinessCalendar(ctx context.Context, session Session) (map[string]Value, error) {
+	if !service.core.postgres() {
+		if service.core.memory == nil {
+			return nil, nil
+		}
+		return service.core.memory.businessCalendars[session.tenantID], nil
+	}
+	rows, err := service.core.querierFor(ctx).query(ctx, `
+		SELECT properties FROM md_tenant_settings
+		WHERE tenant_id=$1 AND setting_key='business-calendar'`, session.tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	properties, _ := rows[0]["properties"].(map[string]any)
+	if properties == nil {
+		return nil, nil
+	}
+	return map[string]Value(properties), nil
+}
+
+func (service *flowService) slotsTimeZone(ctx context.Context, session Session, config map[string]Value, calendar map[string]Value) (*time.Location, error) {
 	zoneName := cfgText(config, "timeZone")
-	if zoneName == "" && service.core.postgres() {
-		rows, err := service.core.querierFor(ctx).query(ctx, `
-			SELECT properties FROM md_tenant_settings
-			WHERE tenant_id=$1 AND setting_key='business-calendar'`, session.tenantID)
-		if err != nil {
-			return nil, err
-		}
-		if len(rows) > 0 {
-			if properties, ok := rows[0]["properties"].(map[string]any); ok {
-				zoneName, _ = properties["timezone"].(string)
-			}
-		}
+	if zoneName == "" && calendar != nil {
+		zoneName, _ = calendar["timezone"].(string)
 	}
 	if zoneName == "" {
 		zoneName = session.timeZone
@@ -960,6 +1061,104 @@ func (service *flowService) slotsTimeZone(ctx context.Context, session Session, 
 		return nil, nil
 	}
 	return zone, nil
+}
+
+// businessCalendarRejection is main's expected-rejection test in
+// AvailableSlotsNode.isFree.
+var businessCalendarRejection = regexp.MustCompile(`(?i)already booked|unavailable|outside assigned staff availability|business hours|calendar|tenant holiday|closed on`)
+
+// enforceBusinessCalendar copies enforceFlowBusinessCalendar
+// (FlowBusinessCalendarGuard.ts) exactly: guard start/end inputs,
+// optional single-record collection, tenant timezone, one business
+// day, holidays, weekly hours open/close/closed.
+func enforceBusinessCalendar(calendar map[string]Value, guard map[string]Value, inputs map[string]Value) error {
+	if guard == nil {
+		return nil
+	}
+	startInput := cfgText(guard, "startInput")
+	endInput := cfgText(guard, "endInput")
+	if !flowServiceNamePattern.MatchString(startInput) || !flowServiceNamePattern.MatchString(endInput) {
+		return flowErrorf("Invalid Flow Business Calendar guard metadata")
+	}
+	source := inputs
+	if raw, present := guard["collectionInput"]; present && raw != nil {
+		collectionInput, _ := raw.(string)
+		if !flowServiceNamePattern.MatchString(collectionInput) {
+			return flowErrorf("Invalid calendar guard collection input")
+		}
+		collection := cfgList(inputs, collectionInput)
+		if len(collection) != 1 || cfgMap(collection[0]) == nil {
+			return flowErrorf("Booking requires exactly one appointment record")
+		}
+		source = cfgMap(collection[0])
+	}
+	if calendar == nil {
+		return flowErrorf("Tenant business calendar must be configured before booking")
+	}
+	zoneName, _ := calendar["timezone"].(string)
+	if zoneName == "" {
+		return flowErrorf("Tenant business timezone unavailable")
+	}
+	zone, err := time.LoadLocation(zoneName)
+	if err != nil {
+		return flowErrorf("Invalid tenant business timezone")
+	}
+	local := func(value Value) (string, error) {
+		text, ok := value.(string)
+		if !ok {
+			return "", flowErrorf("Appointment date/time is required")
+		}
+		if regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$`).MatchString(text) {
+			return text, nil
+		}
+		parsed, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			return "", flowErrorf("Invalid appointment date/time")
+		}
+		return parsed.In(zone).Format("2006-01-02T15:04"), nil
+	}
+	startLocal, err := local(source[startInput])
+	if err != nil {
+		return err
+	}
+	endLocal, err := local(source[endInput])
+	if err != nil {
+		return err
+	}
+	if startLocal >= endLocal {
+		return flowErrorf("Appointment end must be after start")
+	}
+	date := startLocal[:10]
+	if date != endLocal[:10] {
+		return flowErrorf("Appointment must be within one business day")
+	}
+	day, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return flowErrorf("Invalid appointment calendar date")
+	}
+	for _, holiday := range cfgList(calendar, "holidays") {
+		if entry := cfgMap(holiday); entry != nil && cfgText(entry, "date") == date {
+			return flowErrorf("Appointment date is a tenant holiday")
+		}
+	}
+	dayName := strings.ToLower(day.Weekday().String())
+	weekly := cfgMap(calendar["weeklyHours"])
+	var hours map[string]Value
+	if weekly != nil {
+		hours = cfgMap(weekly[dayName])
+	}
+	if hours == nil {
+		return flowErrorf("Business hours not configured for %s", dayName)
+	}
+	if closed, _ := hours["closed"].(bool); closed {
+		return flowErrorf("The tenant is closed on %s", dayName)
+	}
+	open, _ := hours["open"].(string)
+	closeTime, _ := hours["close"].(string)
+	if open == "" || closeTime == "" || startLocal[11:16] < open || endLocal[11:16] > closeTime {
+		return flowErrorf("Appointment is outside tenant business hours")
+	}
+	return nil
 }
 
 func (service *flowService) slotsAppointments(ctx context.Context, session Session, object, staffField, staff, statusField, bookingStatus string) ([]Record, error) {

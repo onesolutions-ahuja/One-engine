@@ -245,10 +245,12 @@ func (native *nativeObject) leafExpression(filter *Filter, builder *sqlBuilder, 
 
 func (builder *sqlBuilder) bindTyped(value Value, meta nativeField) string {
 	placeholder := builder.bind(databaseValue(value, meta))
-	if meta.sqlType != "" && meta.sqlType != "text" {
+	if meta.sqlType != "" {
+		// Always cast: an untyped parameter inside to_jsonb() is a
+		// polymorphic unknown and Postgres refuses it.
 		return placeholder + "::" + meta.sqlType
 	}
-	return placeholder
+	return placeholder + "::text"
 }
 
 func databaseValue(value Value, meta nativeField) any {

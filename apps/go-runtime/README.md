@@ -109,7 +109,21 @@ matches, same 5-wrong/15-minute lockout per candidate.
   423 access off, `md_guest_refresh` cookie), `POST
   /api/go/auth/screen/start|poll|resume`, and signed-in
   `POST /api/go/screens/approve|list|rename|revoke` (approve also
-  takes guestRecordId for PAIRGUEST). Refresh token is also in
+  takes guestRecordId for PAIRGUEST). Screen mirror (main
+  `/api/screens/...`, all signed-in, no rate limit in main):
+  `POST /api/go/screens/session` {deviceKey,sessionId} reports the
+  sale a device is on, `POST /api/go/screens/current-session`
+  {mirrorKey} polls it back with page tabs/values/runs (main
+  client polls every 2s, no long-poll; invalid mirrorKey answers
+  empty), `POST /api/go/screens/tab` {deviceKey,page,multiPage,tab},
+  `POST /api/go/screens/value`
+  {deviceKey,page,component,property,value} (200-value cap),
+  `POST /api/go/screens/run` {deviceKey,page,sub} — tab/value/run
+  answer {screens: n} showing that page — and
+  `POST /api/go/screens/corner` {screenKey,mirrorKey} (paired
+  screen only, 403 otherwise; HMAC code changes every minute).
+  Mirror state is one `md_screen_devices` row per tenant+device
+  (memory map in memory mode). Refresh token is also in
   JSON for non-browser shells. Memory mode keeps pairings and
   guest links in core maps; GUESTLINK creation stays Postgres.
 - Security: rate limiters copy main and are wired (guest open
@@ -126,8 +140,17 @@ matches, same 5-wrong/15-minute lockout per candidate.
   jobs with catch-up windows and dedup. Business Context,
   Available Slots, Publish Platform Event, Orchestration Stage
   and Roll Back Records run via the approved flow services
-  (`engine/flowservices.go`); platform-event subscribers dispatch
-  in-process after persist (main queues deliveries). Screen
+  (`engine/flowservices.go`). Platform-event subscribers are
+  queued async like main (`engine/platformevents.go`): publish
+  persists a pending message, the poller creates deliveries +
+  one-attempt jobs, re-authorizes and runs each subscriber in its
+  own transaction (memory: queued, drained by the poller or
+  `drainPlatformEvents` in tests). Available Slots enforces the
+  business-calendar guard (holidays/weekly hours, opt-in via
+  `businessCalendarGuard` as in main); Orchestration approvers
+  resolve from approval processes (`md_system_definitions`
+  kind='approval-processes', approverUserIds; main has no steps/
+  criteria/role approvers). Screen
   interviews and Custom Notification / Create Task / Post to
   Chatter / Quick Actions / Submit for Approval actions return a
   clear unavailable error. Record-Triggered Flows are wired into

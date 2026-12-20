@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -134,6 +135,13 @@ func normalizeDatabaseValue(value any) any {
 		return typed
 	case [16]byte: // uuid
 		return formatUUID(typed)
+	case pgtype.Numeric: // numeric columns and aggregates
+		if typed.Valid {
+			if number, err := typed.Float64Value(); err == nil && number.Valid {
+				return number.Float64
+			}
+		}
+		return nil
 	default:
 		return value
 	}

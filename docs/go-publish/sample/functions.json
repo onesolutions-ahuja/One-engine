@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "kind": "go-publish-functions-package",
+  "tenantId": "tnt_1",
+  "appId": "app_1",
+  "version": 1,
+  "commands": {
+    "INFOSCREEN": 1
+  },
+  "references": {
+    "object": 2
+  },
+  "bindings": {
+    "home/title/text": {
+      "kind": "expression",
+      "expression": {
+        "kind": "reference",
+        "scope": "object",
+        "path": [
+          "Product",
+          "Name"
+        ],
+        "raw": "Product.Name"
+      }
+    },
+    "home/pay/actionFlows": {
+      "kind": "action-flows",
+      "events": {
+        "click": {
+          "actionType": "Formula",
+          "steps": [
+            {
+              "name": "INFOSCREEN",
+              "object": "",
+              "message": {
+                "kind": "literal",
+                "value": "Paid"
+              },
+              "body": []
+            }
+          ]
+        }
+      }
+    },
+    "home/grid/objectApiName": {
+      "kind": "data-value",
+      "value": "Product"
+    },
+    "home/grid/titleField": {
+      "kind": "data-value",
+      "value": "Name"
+    },
+    "home/grid/filterFormula": {
+      "kind": "expression",
+      "expression": {
+        "kind": "binary",
+        "operator": ">",
+        "left": {
+          "kind": "reference",
+          "scope": "object",
+          "path": [
+            "Product",
+            "Price"
+          ],
+          "raw": "Product.Price"
+        },
+        "right": {
+          "kind": "literal",
+          "value": 0
+        }
+      }
+    }
+  },
+  "codeModules": [],
+  "flows": [],
+  "componentDefinitions": []
+}

@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "kind": "go-publish-permissions-package",
+  "tenantId": "tnt_1",
+  "appId": "app_1",
+  "version": 1,
+  "source": "supplied",
+  "denyByDefault": true,
+  "login": {
+    "signIn": null,
+    "guestAccess": null,
+    "homePages": null,
+    "model": "platform-login -> tenant app list -> session{tenantId,appId,userId,roles,storeIds,expiresAt}"
+  },
+  "pages": [
+    "home"
+  ],
+  "objectsUsed": {
+    "Product": {
+      "actions": [
+        "read"
+      ],
+      "fieldsRead": [
+        "Name",
+        "Price"
+      ],
+      "fieldsWritten": []
+    }
+  },
+  "customPermissionsReferenced": {},
+  "customPermissions": [
+    "Till.Discount"
+  ],
+  "pinGates": {
+    "total": 0,
+    "byPage": {},
+    "approval": "one-time, scoped to action+record, short expiry (session.mjs)"
+  },
+  "roles": [
+    {
+      "name": "Cashier",
+      "objects": {
+        "Product": {
+          "create": false,
+          "read": true,
+          "edit": false,
+          "delete": false,
+          "viewAll": false,
+          "modifyAll": false,
+          "fields": {
+            "Name": {
+              "read": true,
+              "create": false,
+              "edit": false,
+              "delete": false
+            },
+            "Price": {
+              "read": true,
+              "create": false,
+              "edit": false,
+              "delete": false
+            }
+          }
+        }
+      },
+      "appAccess": {
+        "read": true,
+        "manage": false
+      },
+      "pages": null,
+      "deny": {
+        "objects": {},
+        "pages": {},
+        "customPermissions": {}
+      },
+      "customPermissions": {
+        "Till.Discount": true
+      },
+      "extra": {}
+    }
+  ],
+  "warnings": [],
+  "platformMustSupply": [],
+  "blocked": [],
+  "counts": {
+    "pages": 1,
+    "objectsUsed": 1,
+    "fieldsRead": 2,
+    "fieldsWritten": 0,
+    "fieldsObserved": 334,
+    "customPermissionsReferenced": 0,
+    "pinGates": 0,
+    "roles": 1,
+    "strippedRules": 0,
+    "blocked": 0
+  }
+}

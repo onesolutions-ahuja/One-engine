@@ -1,0 +1,415 @@
+# GO Publish — JSON contract (as produced today)
+
+Owner: Agent 1 (converter). Producer: `convertApp()` in
+`apps/server/src/go-converter/converter.mjs` (data: `data/convert.mjs` +
+`data/optimise.mjs`, permissions: `permissions/convert.mjs`, functions:
+`formula/bindings.mjs` + `formula/convert.mjs` + `formula/vb.mjs`).
+
+This document describes the exact shape emitted **today** (2026-12-20,
+branch `go-publish/converter`, from `main` ec0de65). It does not describe
+planned changes; known gaps are listed at the end so other agents do not
+depend on behaviour that is about to change. Every contract change must
+update this file and regenerate `sample/` in the same commit.
+
+Sample package: `sample/{ui,functions,data,permissions,manifest}.json`,
+generated from the converter test fixtures by `sample/generate.mjs`
+(`node docs/go-publish/sample/generate.mjs`). A test
+(`apps/server/test/go-converter-contract.test.mjs`) fails if the committed
+sample no longer matches what the converter emits.
+
+## Package rules (all files)
+
+- One publish = one version folder (folder mode) or one in-memory
+  `result.packages` object (memory mode, stored in SQL by PublishGO).
+  Files: `ui.json`, `functions.json`, `data.json`, `permissions.json`,
+  `manifest.json`, plus `assets/<uuid>.<ext>` files when assets are
+  supplied, plus `conversion-report.json` (folder mode only; diagnostics,
+  **not** part of this contract — do not build on it).
+- `ui.json`, `functions.json`, `data.json`, `permissions.json` each carry
+  `schemaVersion: 1`, a `kind` string, `tenantId`, `appId`, `version`
+  (integer ≥ 1). `manifest.json` has no `schemaVersion`/`kind`.
+- Blocked publish (`status: "blocked"`): **no loadable package**.
+  Folder mode writes only `manifest.json` + `conversion-report.json` and
+  deletes any stale `ui/functions/data/permissions.json` + `assets/`.
+  Memory mode returns `packages.ui/data/functions/permissions = null`,
+  `packages.assets = []`, with manifest + report explaining why.
+  Blockers: unknown component, unknown property, unconvertible
+  formula/VB, unknown object/field (data), unknown app-used object
+  (permissions). Warnings never block.
+- No secrets in any file: PIN hashes, credentials and `.env` values are
+  never packaged. Named credentials are referenced by name only (e.g.
+  `EMAIL` step `object`).
+- `asset:<uuid>` references in ui/functions are rewritten to the package
+  path `assets/<uuid>.<ext>` when the asset bytes were supplied; the
+  manifest keeps the id → path mapping. A referenced asset with no bytes
+  keeps its `asset:<uuid>` reference and adds a warning (today it does
+  **not** block).
+- Notation below: `key?` = key may be absent. Absent is meaningful —
+  consumers must not assume a default was baked in (see Gaps).
+
+## ui.json — `kind: "go-publish-ui-package"`
+
+| Key | Type | Notes |
+|---|---|---|
+| `schemaVersion` | `1` | |
+| `kind` | `"go-publish-ui-package"` | |
+| `tenantId`, `appId` | string | |
+| `version` | integer | |
+| `tenantIdSource`, `appIdSource` | string | provenance, see below |
+| `homePageApiName` | string | resolved home page |
+| `homePages` | object \| null | as saved (e.g. `{desktop, custom}`), null in sample-format input |
+| `app` | object \| null | `{apiName, label, homePages, signIn, settings}` in export/bundle input; null in sample-format input. Values copied as saved, may be null individually |
+| `pages` | Page[] | one entry per page **variant** |
+
+`tenantIdSource` today is one of: `"input"`, `"option"`,
+`"env GO_CONVERTER_TENANT_ID"`, or the placeholder string starting
+`"PLACEHOLDER local test only"` (tenantId `"local-test-tenant"` — see
+Gaps). `appIdSource`: `"input"`, `"option"`, or
+`"export app.apiName (export has no appId)"`.
+
+### Page
+
+| Key | Type | Notes |
+|---|---|---|
+| `apiName` | string | |
+| `variant` | string \| null | e.g. `"Desktop"`, `"Phone"`; null when no variant |
+| `variantKey` | string | `"<apiName>.<variant>"`, or `"<apiName>"` when variant null. This is the key prefix used in functions/data |
+| `label?`, `pageType?` | string | only when saved |
+| `layout` | object | always present, may be `{}`. Keys only when saved: `mode` (renamed from `layoutMode`), `template`, `canvasWidth`, `canvasHeight`, `canvasFillColor`, `devices` |
+| `meta` | object | the whole saved page object minus `components`, copied as-is (includes `apiName`, `variant`, `variantKey`, layout fields under their saved names, and any extra saved page keys). Duplicates the fields above — treat `meta` as passthrough, not a stable API |
+| `componentCount` | integer | flat component count before nesting |
+| `components` | Component[] | roots only; nesting via `children` |
+
+### Component
+
+| Key | Type | Notes |
+|---|---|---|
+| `id` | string | saved id; duplicate/missing ids are renamed `"<id>#2"` etc. with a warning |
+| `type` | string | `Custom:` prefix stripped |
+| `sourceType?` | string | original type, only when it differed (i.e. had `Custom:`) |
+| `widget` | string | Flutter widget name from the catalog (e.g. `smart_button` → `"ElevatedButton"`, `smart_container` → `"Container"`) |
+| `label?` | any | only when saved (`!== undefined`) |
+| `name?`, `region?`, `position?` | any | only when truthy as saved; `position` is the saved object (typically `{x, y, width, height}`) |
+| `visible?` | any | only when saved |
+| `meta?` | object | any saved top-level keys outside the known set, copied as-is |
+| `parentId?` | string | only when the saved parent exists **and** is a layout container (runtime rule). Roots have no `parentId` |
+| `orphanParentId?` | string | saved parent was missing/non-container/cyclic: component is a root, original parent recorded here, warning in report |
+| `properties` | object | always present, may be `{}`. See below |
+| `builder?` | object | builder-only saved properties, moved here; absent when none |
+| `events?` | object | absent when none. `{<eventName>: {kind: "binding", source, converted}}` — `source` as saved, `converted` is the converted handler (an action-flow event object, see functions.json). In an `ok` package `converted` is always present |
+| `children` | Component[] | always present, may be `[]` |
+
+### Component properties
+
+Each saved property is classified exactly one way:
+
+- **Plain UI/layout property** → copied **exactly as saved** (any JSON
+  value). Numbered families (dock items, custom buttons, …) pass through
+  as saved keys at any count.
+- **Binding property** (formula / data source / action) → replaced by a
+  wrapper: `{kind: "binding", source: <exact saved value>, phase: "data",
+  functionsKey: "<variantKey>/<componentId>/<property>"}`. The converted
+  form lives in functions.json under `functionsKey`.
+- **Builder-only property** → moved to `builder`, not in `properties`.
+- **Unknown property** → blocks publish; never appears in an ok package.
+
+**A property that was not saved is absent.** Today no runtime default is
+baked in (see Gaps — this is scheduled to change).
+
+## functions.json — `kind: "go-publish-functions-package"`
+
+| Key | Type | Notes |
+|---|---|---|
+| `schemaVersion`, `kind`, `tenantId`, `appId`, `version` | as above | |
+| `commands` | `{<COMMAND>: count}` | formula/action command usage counts |
+| `references` | `{<scope>: count}` | `@reference` usage counts by scope |
+| `bindings` | `{<key>: Binding}` | key = `"<variantKey>/<componentId>/<property>"`, or `"<variantKey>/<componentId>/event:<eventName>"` for component events |
+| `codeModules` | string[] | module **names only** today (see Gaps) |
+| `flows` | string[] | flow apiNames **only** today (see Gaps) |
+| `componentDefinitions` | any[] | passed through as supplied |
+
+### Binding kinds (`bindings[key].kind`)
+
+| Kind | Shape | Meaning |
+|---|---|---|
+| `expression` | `{kind, expression: Expr, blank?: true}` | value formula; `blank` when source was `""`/`"="` (expression is literal null) |
+| `action` | `{kind, steps: Step[]}` | action formula / assignment |
+| `action-flows` | `{kind, events: {<event>: Flow}}` | `actionFlows` property or one component event |
+| `general-code` | `{kind, subs: {<Name>: Sub}}` | VB general code |
+| `data-value` | `{kind, value: any}` | plain saved value (object name, field name, scalar…) |
+| `data-reference` | `{kind, reference: Ref}` | bare `@Object.Field` / `$state.x` style value |
+| `nested` | `{kind, value: any, converted: any}` | container property: exact saved `value` plus recursively converted `converted` (nested formulas/actions/refs converted at any depth, plain scalars copied) |
+
+`Flow` = `{actionType?, ...saved sibling keys converted, steps?: Step[],
+codePresent?: true, codeConverted?: true, blankFormula?: true,
+incrementFormula?: Binding, decrementFormula?: Binding}`.
+The saved `formula` is authoritative when present (`codePresent` marks
+that VB `code` also existed and was not converted); VB `code` converts
+only when no formula (`codeConverted`).
+
+`Sub` = `{kind: "sub"|"function", visibility: "public"|"private",
+params: string[], steps: Step[], blocked?: string}`. A never-called sub
+that cannot convert carries `blocked` with empty steps instead of
+blocking publish.
+
+### Expr (expression tree)
+
+- `{kind: "literal", value: any}`
+- `{kind: "reference", scope, path: string[], raw: string}` — `raw` is
+  the reference without `@`; scope is one of `object`, `variable`,
+  `ThisPage`, `ThisTenant`, `Pages`, `Reports`, `event`, `state`,
+  `session`, `navigate`, `filter`
+- `{kind: "unary", operator: string, value: Expr}`
+- `{kind: "binary", operator: string, left: Expr, right: Expr}`
+- `{kind: "call", name: string, category: string, args: Expr[]}` —
+  `name` upper-case; `category` from the formula catalog (`"data"` for
+  data functions such as aggregates/`TENANT`/`FLOW`)
+
+### Step (action step)
+
+`{name: string, object: string, ...}` — `name` is the upper-case action
+command (`SCREEN`, `CREATERECORD`, `IF`, `LET`, …; full list in
+`formula-catalog.json`), `object` is the command's main name argument
+(object API name, page, variable, credential name…) or `""`.
+Optional members, present only when the command uses them:
+
+| Key | Type | Used by |
+|---|---|---|
+| `values` | Expr[] | most commands (IF condition is `values[0]`) |
+| `fields` | `{field: string, value: Expr}[]` | record create/update criteria, CALLOUT inputs |
+| `id` | Expr | update/delete/print/pdf record id |
+| `alias` | string | `AS(variable)` result variable |
+| `source` | Expr | FOREACH-over-collection / LOOP count |
+| `message`, `style?`, `size?` | Expr | INFOSCREEN/CONFIRMSCREEN |
+| `screen` | `{page, mode, modeGiven: boolean, record?: Expr, multiPage?, tab?, seconds?}` | SCREEN |
+| `body`, `elseBody` | Step[] | IF / loops / confirm |
+| `guards` | — | read defensively by the data converter; **not emitted today** |
+
+## data.json — `kind: "go-publish-data-package"`
+
+| Key | Type | Notes |
+|---|---|---|
+| `schemaVersion`, `kind`, `tenantId`, `appId`, `version` | as above | tenant/app/version copied from functions.json; absent if functions lacked them |
+| `schema` | `{source, objects}` | see below |
+| `queries` | Query[] | shared (deduplicated) component queries |
+| `queryBindings` | QueryBinding[] | every original component query → shared query |
+| `steps` | DataStep[] | record CRUD / GETRECORD / FOREACH-over-object |
+| `aggregates`, `aggregateBindings` | Aggregate[] / binding[] | SUMIFS/COUNTIFS/… |
+| `tables`, `tableBindings` | Table[] / binding[] | TABLE(...) |
+| `preload` | Preload[] | per page variant fetch plan |
+| `collections` | `{key, kind: "collection", name, items: Expr[]}[]` | COLLECTION(...) |
+| `verifyPin` | `{key, kind: "verify-pin", args: Expr[]}[]` | VERIFYPIN calls (execution is server-side) |
+| `references` | Reference[] | every `@reference`, classified + deduped |
+| `warnings` | string[] | |
+| `blocked` | `{key, reason}[]` | empty in an ok package (non-empty blocks publish) |
+| `counts` | object | tallies, see below |
+
+Keys in data.json are binding keys (`"<variantKey>/<componentId>/<property>"`)
+or component keys (`"<variantKey>/<componentId>"`), with `#<path>` suffixes
+for items lifted out of an expression/step tree
+(e.g. `"home/pay/actionFlows#event.click.0"`).
+
+### schema
+
+`{source: "supplied" | "observed-unverified", objects: {<Object>:
+{fields: string[], verified: boolean}}}`.
+Field lists are **names only** today — no types/picklists/etc. (see Gaps).
+Every object also lists the runtime system fields (Id, Name, CreatedAt,
+…) and the platform system objects are always included, so the object
+count is larger than the app's own objects. `verified` is true only when
+a schema was supplied; observed schema is evidence from references, not
+validity.
+
+### Query (shared)
+
+`{id: "q<n>", key, bindings: string[], kind: "query"|"picklist", object,
+componentType?, componentTypes?: string[], fields?, expressionFields?,
+filter?, sort?, limit?, autoRecordScope?, allFields?: true,
+secondary?: true, unverified?: true, note?}`
+
+- `key` = first binding key; `bindings` = all component keys sharing
+  this exact query shape (object+filter+sort+limit+scope). Identical
+  shapes are combined; same shape with different fields merges fields.
+- `fields`: `{field, relationshipPath: string[], property}[]` — fields
+  the component binds (`*Source`/`*Field` properties).
+- `expressionFields`: `{property, expression: Expr}[]`.
+- `allFields: true` when a binding had no enumerable field list (fetch
+  must not be narrowed).
+- Picklist query instead carries `field` (the picklist field) and no
+  filter/sort/limit.
+- `filter`: FilterTree (below), absent when no filter was saved.
+- `sort`: `{field, relationshipPath, direction?: "asc"|"desc"}[]` —
+  `direction` absent when not saved (no default baked in today).
+- `limit`: integer, absent when not saved.
+- `secondary`/`unverified`: second+ object source of one component;
+  join semantics unverified.
+
+`QueryBinding` = `{key, sharedId, componentType?, fields?,
+expressionFields?}` — the component's own field list before merging.
+
+### FilterTree
+
+`{op, ...}` where `op` is one of: `const` (`{value: boolean, blank?}`),
+`and`/`or` (`{children: FilterTree[]}`), `not` (`{child}`), `if`
+(`{condition: Expr, then, else}`), `expression-test`
+(`{expression: Expr}` — kept exact, not a server filter),
+`includesAny`, or a comparison: `eq ne lt lte gt gte contains startsWith
+matches includes excludes in isBlank isNotBlank`.
+Comparison nodes: `{op, field, relationshipPath: string[], alias?,
+blankValue?: Expr, value?: Expr|any, wildcardStar?: true}`. `value` is
+the converted expression copied exactly (structured-filter values are
+copied as saved). `isBlank`/`isNotBlank` have no `value`.
+
+### DataStep
+
+`{key, kind: "get"|"create"|"update"|"delete"|"foreach-query",
+command: string, object, criteria?, fields?, limit?, id?: Expr,
+alias?, guards?}` — `get`/`foreach-query` carry
+`criteria: {field, relationshipPath, value: Expr, operator: "eq"}[]`
+(`get` also `limit: 1`); `create`/`update` carry
+`fields: {field, relationshipPath, value: Expr}[]`.
+
+### Aggregate / Table
+
+Aggregate: `{id: "a<n>", key, bindings: string[], kind: "aggregate",
+aggregate: "sum"|"count"|"average"|"min"|"max", function: string,
+object, valueField?: {field, relationshipPath}, criteria:
+{field, relationshipPath, operator: "eq", value: Expr}[],
+unverified?: true}`. `aggregateBindings`: `{key, sharedId}[]`.
+
+Table: `{id: "t<n>", key, bindings: string[], kind: "table",
+object? | source?: Expr, columns: ({field, relationshipPath} |
+{name: string|null, expression: Expr|null} | {expression: Expr})[]}`.
+`tableBindings`: `{key, sharedId}[]`.
+
+### Preload
+
+`{page: variantKey, kind: "page"|"on-demand", preload: queryId[],
+onDemand: queryId[], aggregatePreload: aggregateId[],
+aggregateOnDemand: aggregateId[], counts: {bindings, preload, onDemand,
+aggregatePreload, aggregateOnDemand, fetchesOnLoad}}` — visible
+components preload; hidden components and non-`App Page` pages are
+on-demand.
+
+### Reference
+
+`{type, raw, count, exampleKey, ...}` — deduped by shape; `count` =
+occurrences, `exampleKey` = first binding key. `type` is one of
+`object-field`, `alias-field`, `alias`, `current-record-field`,
+`ThisUser`, `ThisTenant`, `ThisPage`, `event`, `Pages`, `Reports`,
+`state`, `session`, `variable-or-field`, `unresolved-root`.
+Type-specific members: `object`/`field`/`relationshipPath` (field refs),
+`alias`, `subject` (`"Company"`/`"Permission"` for ThisTenant),
+`permission` (custom permission name), `kind`+`field`/`key`/`component`
+(ThisPage), `path` (event/Pages/…), `name`+`componentObject?`
+(variable-or-field), `root` (unresolved-root), and
+`unverified?: true` + `note?` when validity could not be proven.
+
+### counts
+
+`{bindings, componentQueries, picklistQueries, steps: {<COMMAND>: n},
+aggregates: {<FUNCTION>: n}, tables, collections, verifyPin, references,
+uniqueReferences, referencesByType: {<type>: n}, unverifiedReferences,
+blocked, objects, fields, optimisation: {queriesBefore, queriesAfter,
+queriesSaved, aggregatesBefore, aggregatesAfter, aggregatesSaved,
+tablesBefore, tablesAfter, perPage: {<variantKey>: {bindings,
+sharedOnPage, fetchesOnLoad}}, worstPage: {page, ...}|null}}`
+
+## permissions.json — `kind: "go-publish-permissions-package"`
+
+Deny by default: a missing role/object/field/page rule is a **deny**.
+
+| Key | Type | Notes |
+|---|---|---|
+| `schemaVersion`, `kind`, `tenantId`, `appId`, `version` | as above | copied from data.json |
+| `source` | `"supplied" \| "observed-unverified"` | observed = no permission schema supplied, `roles: []`, enforcing denies everything |
+| `denyByDefault` | `true` | always |
+| `login` | `{signIn, guestAccess, homePages, model}` | `signIn`/`guestAccess`/`homePages` as saved (may be null); `model` is a fixed descriptive string |
+| `pages` | string[] | sorted page apiNames in the app |
+| `objectsUsed` | `{<Object>: {actions: string[], fieldsRead: string[], fieldsWritten: string[]}}` | observed app usage; actions subset of `create/read/edit/delete` |
+| `customPermissionsReferenced` | `{<name>: count}` | `@ThisTenant.Permission.<name>` references |
+| `customPermissions` | string[] | sorted declared + referenced + granted/denied names |
+| `pinGates` | `{total, byPage: {<page>: n}, approval: string}` | VERIFYPIN gates; `approval` fixed descriptive string |
+| `roles` | Role[] | empty when observed-unverified |
+| `warnings` | string[] | includes every stripped rule (see below) |
+| `platformMustSupply` | string[] | empty when supplied; else what the platform must provide |
+| `blocked` | `{key: "permissions", reason}[]` | empty in an ok package |
+| `counts` | `{pages, objectsUsed, fieldsRead, fieldsWritten, fieldsObserved, customPermissionsReferenced, pinGates, roles, strippedRules, blocked}` | |
+
+**User → role assignments are not in the package today** (see Gaps);
+the server resolves them at login.
+
+### Role
+
+| Key | Type | Notes |
+|---|---|---|
+| `name` | string | duplicates renamed `"<name>#2"` with a warning |
+| `objects` | `{<Object>: ObjectRule}` | only objects this app uses; system/unused/unknown object rules are **stripped with a warning**, never granted, never blocking |
+| `appAccess` | `{read: boolean, manage: boolean}` | page opening needs app read (runtime has no per-page permission) |
+| `pages` | `{<page>: boolean} \| null` | null = no page restriction supplied (not a deny); object = explicit extra restriction |
+| `deny` | `{objects: {<Object>: boolean}, pages: {...}, customPermissions: {...}}` | explicit denies, deny wins; out-of-app denies stripped with warning |
+| `customPermissions` | `{<name>: boolean}` | grants as supplied, kept even without a definition row |
+| `denyDetail?`, `otherResources?` | any | passed through when supplied |
+| `extra` | object | any other supplied role members, copied exactly (may be `{}`) |
+| `storeScope?` | `{field: string, blankMeansAllStores: boolean}` | only when supplied with a field |
+
+`ObjectRule` = `{create, read, edit, delete, viewAll, modifyAll:
+boolean, ...extra supplied members copied, fields: {<Field>:
+{read, create, edit, delete: boolean}}}`. Field rules for fields not in
+the schema are stripped with a warning. Missing booleans are `false`
+(deny) — role rules are the one place defaults **are** materialised.
+
+## manifest.json
+
+No `schemaVersion`/`kind`. Always written, including for blocked
+publishes (`status` says which).
+
+| Key | Type | Notes |
+|---|---|---|
+| `tenantId`, `appId` | string | |
+| `tenantName`, `appName`, `tenantSlug`, `appSlug` | string | |
+| `tenantIdSource`, `appIdSource` | string | same values as ui.json |
+| `warnings` | string[] | input-normalisation warnings only (full list is in the report / package warnings) |
+| `appApiName` | string \| null | |
+| `version` | integer | |
+| `status` | `"ok" \| "blocked"` | |
+| `createdAt` | string | ISO 8601 UTC |
+| `homePageApiName` | string | |
+| `homePages` | object \| null | as saved |
+| `pages` | string[] | unique page apiNames |
+| `pageCount` | integer | |
+| `pageVariants` | string[] | variantKeys |
+| `variantCount` | integer | |
+| `variantCounts` | `{<variant\|"(none)">: {pageVariants, components}}` | |
+| `componentCounts` | `{<type>: n}` | converted components by type |
+| `convertedCount`, `bindingCount`, `builderOnlyCount`, `functionsConverted` | integer | |
+| `formulaCommands` | `{<COMMAND>: count}` | same as functions.json `commands` |
+| `formulaReferences` | `{<scope>: count}` | same as functions.json `references` |
+| `packages` | string[] | `["ui.json", "permissions.json", "functions.json", "data.json", ...asset paths]` — listed even when blocked (then the files do not exist; check `status`) |
+| `assets` | Asset[] | `{id, path, name, contentType, checksum, byteSize}` — name/contentType/checksum may be null; **no bytes** (bytes are the asset files / `packages.assets[].contentBase64` in memory mode) |
+| `assetCount` | integer | |
+| `data` | `{file: "data.json", schemaSource, counts, blockedCount}` | counts = data.json counts |
+| `dataCounts` | object | duplicate of `data.counts` |
+| `permissions` | `{file: "permissions.json", source, counts, blockedCount}` | counts = permissions.json counts |
+| `unsupportedCount`, `orphanCount` | integer | |
+| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked` |
+
+## Known gaps today (scheduled changes — do not depend on these)
+
+These are true today and are Agent 1 tasks 2–4; the contract will be
+updated as each lands:
+
+1. **No runtime defaults in ui.json** — unset properties are absent.
+   Task 2 fills them from the runtime `smartDefault()` and marks
+   saved-vs-defaulted.
+2. **Schema is names-only** — field types, picklists, global value sets,
+   record types, field dependencies, validation rules, field default
+   formulas, rollups, lookup filters, auto-numbers, app navigation,
+   utilities, route aliases, server flows + trigger subscriptions are
+   read by the SQL bundle but **dropped** before the packages. Task 3
+   carries them in. Likewise functions.json `codeModules`/`flows` are
+   names only, and permissions.json has no user→role assignments.
+3. **`local-test-tenant` placeholder** — export-format input without a
+   tenantId publishes under the placeholder instead of blocking.
+   Task 4 blocks real publish when tenantId is missing.
+4. Missing referenced asset bytes warn but do not block (above).

@@ -1,0 +1,19 @@
+name: smart_widgets
+description: >-
+  Every App Studio smart component as a Dart widget, matching the web runtime
+  in look and behaviour. Used by the GO Publish Flutter shell and generated
+  web Dart code.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.0.0
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

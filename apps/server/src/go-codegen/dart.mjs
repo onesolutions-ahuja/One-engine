@@ -1,0 +1,368 @@
+// JSON package -> generated Dart (web), one file per page, using the
+// smart_widgets package (Agent 4; stubbed in stubs.mjs until it lands).
+// Saved properties are named parameters copied exactly; a missing
+// property stays missing and takes the widget's smartDefault().
+// Binding properties that are data sources pass their saved source;
+// action bindings become event callbacks into the generated Go
+// functions. Other data bindings resolve on the Go server.
+import {
+  NameRegistry, dartLiteral, dartString, fail, pascal, slug, snake,
+} from './names.mjs';
+import { smartWidgetsDart, smartWidgetsPubspec } from './stubs.mjs';
+
+// Every component type the converter catalog knows, plus
+// smart_report_builder from the smart_widgets API. Class name is
+// mechanical snake_case -> PascalCase. Unknown type fails clearly.
+export const COMPONENT_WIDGETS = {
+  smart_button: 'SmartButton',
+  smart_calendar: 'SmartCalendar',
+  smart_card_grid: 'SmartCardGrid',
+  smart_cart: 'SmartCart',
+  smart_chart: 'SmartChart',
+  smart_container: 'SmartContainer',
+  smart_dock: 'SmartDock',
+  smart_icon: 'SmartIcon',
+  smart_id_card: 'SmartIdCard',
+  smart_image: 'SmartImage',
+  smart_keyboard: 'SmartKeyboard',
+  smart_label: 'SmartLabel',
+  smart_line_items: 'SmartLineItems',
+  smart_lookup: 'SmartLookup',
+  smart_multipage: 'SmartMultipage',
+  smart_navigation: 'SmartNavigation',
+  smart_numpad: 'SmartNumpad',
+  smart_paired_screens: 'SmartPairedScreens',
+  smart_profile_grid: 'SmartProfileGrid',
+  smart_qr: 'SmartQr',
+  smart_report_builder: 'SmartReportBuilder',
+  smart_scanner: 'SmartScanner',
+  smart_search: 'SmartSearch',
+  smart_selector: 'SmartSelector',
+  smart_spacemap: 'SmartSpacemap',
+  smart_table: 'SmartTable',
+  smart_tabs: 'SmartTabs',
+  smart_text: 'SmartText',
+  smart_textbox: 'SmartTextbox',
+  smart_ticket_board: 'SmartTicketBoard',
+  smart_toggle: 'SmartToggle',
+  smart_video: 'SmartVideo',
+};
+
+const DART_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+// Nested binding converted tree -> Dart value. Expressions and nested
+// actions stay as binding references the shell resolves from the Go
+// server; plain values copy exactly.
+function dartNestedLiteral(node, bindingKey, path, indent) {
+  if (Array.isArray(node)) {
+    if (!node.length) return '[]';
+    const items = node.map((item, index) =>
+      `${indent}  ${dartNestedLiteral(item, bindingKey, path ? `${path}.${index}` : `${index}`, `${indent}  `)},`);
+    return `[\n${items.join('\n')}\n${indent}]`;
+  }
+  if (node && typeof node === 'object') {
+    if (['expression', 'data-reference', 'action', 'vb-code', 'action-flows']
+      .includes(node.kind)) {
+      return `GeneratedFormula.binding(${dartString(`${bindingKey}#${path}`)})`;
+    }
+    if (node.kind === 'data-value') return dartLiteral(node.value ?? null, bindingKey, indent);
+    const entries = Object.entries(node);
+    if (!entries.length) return '<String, Object?>{}';
+    const lines = entries.map(([key, value]) =>
+      `${indent}  ${dartString(key)}: ${dartNestedLiteral(value, bindingKey, path ? `${path}.${key}` : key, `${indent}  `)},`);
+    return `<String, Object?>{\n${lines.join('\n')}\n${indent}}`;
+  }
+  return dartLiteral(node ?? null, bindingKey, indent);
+}
+
+function componentDart(component, page, level, used, bindings) {
+  const widget = COMPONENT_WIDGETS[component.type];
+  const where = `page ${page.variantKey ?? page.apiName}`;
+  if (!widget) {
+    fail(`unsupported component type ${JSON.stringify(component.type)} (${component.id})`, where);
+  }
+  const entry = used.get(widget) ?? {
+    className: widget, properties: new Set(), events: new Set(),
+    children: false, pages: false,
+  };
+  used.set(widget, entry);
+  const pad = '  '.repeat(level);
+  const inner = '  '.repeat(level + 1);
+  const lines = [`${pad}${widget}(`];
+  lines.push(`${inner}key: const ValueKey(${dartString(component.id)}),`);
+  const properties = component.properties ?? {};
+  for (const [name, value] of Object.entries(properties)) {
+    if (!DART_IDENTIFIER.test(name)) {
+      fail(`property ${JSON.stringify(name)} on ${component.id} is not a Dart parameter name`, where);
+    }
+    if (value && typeof value === 'object' && value.kind === 'binding') {
+      // Action bindings become callbacks below. Data-source bindings
+      // pass the saved source the widget API expects; every other
+      // binding (filter, title field, ...) resolves on the Go server.
+      const nestedBinding = bindings[value.functionsKey];
+      if (nestedBinding?.kind === 'nested') {
+        entry.properties.add(name);
+        lines.push(`${inner}${name}: ${dartNestedLiteral(nestedBinding.converted ?? nestedBinding.value, value.functionsKey, '', inner)},`);
+        continue;
+      }
+      const isSource = /Source$/.test(name) || /^objectApiName\d*$/.test(name)
+        || name === 'contextApiName';
+      const source = value.source;
+      if (isSource && (source === null || ['string', 'number', 'boolean'].includes(typeof source))) {
+        entry.properties.add(name);
+        lines.push(`${inner}${name}: ${dartLiteral(source, component.id, inner)},`);
+      }
+      continue;
+    }
+    entry.properties.add(name);
+    lines.push(`${inner}${name}: ${dartLiteral(value, component.id, inner)},`);
+  }
+  // Event callbacks: actionFlows events plus component events.
+  const callbacks = [];
+  const actionBinding = properties.actionFlows;
+  if (actionBinding?.kind === 'binding' && actionBinding.functionsKey) {
+    const binding = bindings[actionBinding.functionsKey];
+    for (const event of Object.keys(binding?.events ?? { click: {} }).sort()) {
+      callbacks.push({ event, bindingKey: actionBinding.functionsKey });
+    }
+  }
+  for (const event of Object.keys(component.events ?? {}).sort()) {
+    callbacks.push({
+      event,
+      bindingKey: `${page.variantKey ?? page.apiName}/${component.id}/event:${event}`,
+    });
+  }
+  for (const { event, bindingKey } of callbacks) {
+    const callback = `on${pascal(event)}`;
+    entry.events.add(callback);
+    lines.push(`${inner}${callback}: (value) => GeneratedActions.run(`);
+    lines.push(`${inner}  context,`);
+    lines.push(`${inner}  ${dartString(bindingKey)},`);
+    lines.push(`${inner}  ${dartString(event)},`);
+    lines.push(`${inner}  value,`);
+    lines.push(`${inner}),`);
+  }
+  const children = component.children ?? [];
+  if (children.length && component.type === 'smart_container') {
+    entry.children = true;
+    lines.push(`${inner}children: <Widget>[`);
+    for (const child of children) {
+      lines.push(componentDart(child, page, level + 2, used, bindings));
+    }
+    lines.push(`${inner}],`);
+  } else if (children.length && component.type === 'smart_multipage') {
+    entry.pages = true;
+    lines.push(`${inner}pages: <SmartMultipagePage>[`);
+    for (const child of children) {
+      lines.push(`${inner}  SmartMultipagePage(`);
+      lines.push(`${inner}    pageKey: ${dartString(child.id)},`);
+      if (typeof child.label === 'string') {
+        lines.push(`${inner}    label: ${dartString(child.label)},`);
+      }
+      const childDart = componentDart(child, page, level + 3, used, bindings)
+        .trimEnd().replace(/,$/, '');
+      lines.push(`${inner}    child: ${childDart.trimStart()},`);
+      lines.push(`${inner}  ),`);
+    }
+    lines.push(`${inner}],`);
+  } else if (children.length) {
+    fail(`${component.type} (${component.id}) has children but the smart_widgets API only gives children to smart_container and pages to smart_multipage`, where);
+  }
+  lines.push(`${pad}),`);
+  const rendered = lines.join('\n');
+  if (component.visible === false) {
+    return `${pad}Visibility(\n${inner}visible: false,\n${inner}child: ${rendered.trimStart()}\n${pad}),`;
+  }
+  return rendered;
+}
+
+function pageDart(pkg, page, className, used, bindings) {
+  const roots = page.components;
+  let child;
+  if (roots.length === 1) {
+    child = componentDart(roots[0], page, 3, used, bindings).trimEnd().replace(/,$/, '');
+  } else if (!roots.length) {
+    child = 'SizedBox.shrink()';
+  } else {
+    const children = roots
+      .map((component) => componentDart(component, page, 5, used, bindings)).join('\n');
+    child = `Column(\n          crossAxisAlignment: CrossAxisAlignment.start,\n          children: <Widget>[\n${children}\n          ],\n        )`;
+  }
+  const title = typeof page.label === 'string' ? page.label : page.apiName;
+  return `// Code generated by GO Publish codegen from ${pkg.manifest?.appName ?? 'app'} v${pkg.manifest?.version ?? pkg.ui.version ?? 1}. DO NOT EDIT.
+import 'package:flutter/material.dart';
+import 'package:smart_widgets/smart_widgets.dart';
+
+import '../shell.dart';
+
+/// ${title} page (${page.apiName}).
+class ${className} extends StatelessWidget {
+  const ${className}({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return GeneratedPage(
+      title: ${dartString(title)},
+      child: ${child.trimStart()},
+    );
+  }
+}
+`;
+}
+
+export function generateDart(pkg, options = {}) {
+  const files = new Map();
+  const classNames = new NameRegistry();
+  const fileNames = new NameRegistry();
+  const used = new Map();
+  const bindings = pkg.functions.bindings ?? {};
+  const pages = [];
+  for (const page of pkg.ui.pages) {
+    const className = classNames.claim(`${pascal(page.variantKey ?? page.apiName)}Page`);
+    const fileName = fileNames.claim(`${snake(page.variantKey ?? page.apiName)}_page`);
+    files.set(`web/lib/pages/${fileName}.dart`,
+      pageDart(pkg, page, className, used, bindings));
+    pages.push({ page, className, fileName });
+  }
+  const home = pages.find(
+    (entry) => entry.page.apiName === (pkg.ui.homePageApiName ?? pkg.ui.pages[0].apiName),
+  ) ?? pages[0];
+  const imports = pages
+    .map((entry) => `import 'pages/${entry.fileName}.dart';`)
+    .join('\n');
+  const routes = pages
+    .map((entry) => `        ${dartString(entry.page.variantKey ?? entry.page.apiName)}: (context) => const ${entry.className}(),`)
+    .join('\n');
+  const appName = pkg.manifest?.appName ?? pkg.manifest?.appApiName ?? 'App';
+  files.set('web/lib/main.dart', `// Code generated by GO Publish codegen from ${appName} v${pkg.manifest?.version ?? pkg.ui.version ?? 1}. DO NOT EDIT.
+import 'package:flutter/material.dart';
+
+${imports}
+
+/// Generated web app. Login is always via the platform; the shell
+/// binds the session to this tenant app before showing a page. A
+/// custom domain is bound to this one app; on the platform the app
+/// switcher is used.
+class GeneratedApp extends StatelessWidget {
+  const GeneratedApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: ${dartString(appName)},
+      home: const ${home.className}(),
+      routes: <String, WidgetBuilder>{
+${routes}
+      },
+    );
+  }
+}
+
+void main() {
+  runApp(const GeneratedApp());
+}
+`);
+  files.set('web/lib/shell.dart', `// Code generated by GO Publish codegen. DO NOT EDIT.
+import 'package:flutter/material.dart';
+
+/// One generated page frame.
+class GeneratedPage extends StatelessWidget {
+  const GeneratedPage({super.key, required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: SingleChildScrollView(child: child),
+    );
+  }
+}
+
+/// A nested formula/action binding resolved from the Go server.
+class GeneratedFormula {
+  static Object? binding(String key) {
+    debugPrint('GeneratedFormula.binding $key (stub)');
+    return null;
+  }
+}
+
+/// Runs a generated Go action by binding key and event through the
+/// shared engine (ExecuteAction), then applies the returned effects.
+/// Stub: the real shell sends the platform session and page values.
+class GeneratedActions {
+  static void run(
+    BuildContext context,
+    String bindingKey,
+    String event,
+    Object? value,
+  ) {
+    debugPrint('GeneratedActions.run $bindingKey $event $value (stub)');
+  }
+}
+`);
+  const pubName = slug(
+    `${pkg.manifest?.tenantSlug ?? 'tenant'}-${pkg.manifest?.appSlug ?? 'app'}`,
+    'generated-app',
+  ).replace(/-/g, '_');
+  files.set('web/pubspec.yaml', `name: ${pubName}
+description: Generated GO Publish web app for ${appName}. Do not edit; republish from App Studio.
+publish_to: "none"
+version: ${Number(pkg.manifest?.version ?? pkg.ui.version ?? 1)}.0.0
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  smart_widgets:
+    path: smart_widgets
+
+flutter:
+  uses-material-design: true
+`);
+  files.set('web/analysis_options.yaml', `analyzer:
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+linter:
+  rules:
+    - prefer_const_constructors
+    - prefer_final_locals
+    - require_trailing_commas
+`);
+  files.set('web/web/index.html', `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${String(appName).replace(/[<>&"]/g, '')}</title>
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
+`);
+  if (options.includeSmartWidgetsStub !== false) {
+    const usedWidgets = [...used.values()]
+      .sort((a, b) => a.className.localeCompare(b.className))
+      .map((entry) => ({
+        className: entry.className,
+        properties: [...entry.properties].sort(),
+        events: [...entry.events].sort(),
+        children: entry.children,
+        pages: entry.pages,
+      }));
+    files.set('web/smart_widgets/pubspec.yaml', smartWidgetsPubspec());
+    files.set('web/smart_widgets/lib/smart_widgets.dart',
+      smartWidgetsDart(usedWidgets));
+    files.set('web/smart_widgets/analysis_options.yaml',
+      files.get('web/analysis_options.yaml'));
+  }
+  return files;
+}

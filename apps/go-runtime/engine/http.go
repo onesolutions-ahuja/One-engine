@@ -30,6 +30,7 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/go/auth/sign-out", server.requireSession(server.handleSignOut))
 	mux.HandleFunc("GET /api/go/apps", server.requireSession(server.handleApps))
 	mux.HandleFunc("GET /api/go/apps/{app}/layout", server.requireSession(server.handleLayout))
+	mux.HandleFunc("GET /api/go/apps/{app}/translations", server.requireSession(server.handleTranslations))
 	mux.HandleFunc("POST /api/go/apps/{app}/pages/{page}/data", server.requireSession(server.handlePageData))
 	mux.HandleFunc("POST /api/go/apps/{app}/data/query", server.requireSession(server.handleDataQuery))
 	mux.HandleFunc("POST /api/go/apps/{app}/actions", server.requireSession(server.handleAction))
@@ -258,6 +259,24 @@ func (server *Server) handleLayout(writer http.ResponseWriter, request *http.Req
 	_, _ = writer.Write(pkg.ui.raw)
 }
 
+// handleTranslations serves ui.json translations resolved for the
+// session locale (exact, then base language, then en). Layout stays
+// raw ui.json unchanged.
+func (server *Server) handleTranslations(writer http.ResponseWriter, request *http.Request, session Session) {
+	pkg, err := server.packageFor(request.Context(), session, request.PathValue("app"))
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	locale := session.Locale()
+	writer.Header().Set("X-Go-Publish-Version", fmt.Sprint(pkg.app.Version))
+	writeJSON(writer, http.StatusOK, map[string]any{
+		"version":      pkg.app.Version,
+		"locale":       locale,
+		"translations": resolveTranslations(pkg.ui.Translations, locale),
+	})
+}
+
 type pageDataRequest struct {
 	Values map[string]Value `json:"values"`
 }
@@ -290,7 +309,7 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 		})
 		return
 	}
-	data, err := server.runPreload(request.Context(), session, pkg, plan, body.Values)
+	data, err := server.runPreload(withRequestCache(request.Context()), session, pkg, plan, body.Values)
 	if err != nil {
 		writeError(writer, err)
 		return
@@ -389,7 +408,7 @@ func (server *Server) handleDataQuery(writer http.ResponseWriter, request *http.
 			writeError(writer, err)
 			return
 		}
-		result, err := server.services.Data.Query(request.Context(), session, query)
+		result, err := server.services.Data.Query(withRequestCache(request.Context()), session, query)
 		if err != nil {
 			writeError(writer, err)
 			return
@@ -398,7 +417,7 @@ func (server *Server) handleDataQuery(writer http.ResponseWriter, request *http.
 		return
 	}
 	if shared := pkg.data.aggregatesByID[body.QueryID]; shared != nil {
-		value, err := server.runAggregate(request.Context(), session, shared, body.Values)
+		value, err := server.runAggregate(withRequestCache(request.Context()), session, shared, body.Values)
 		if err != nil {
 			writeError(writer, err)
 			return
@@ -432,7 +451,7 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 	if event == "" {
 		event = "click"
 	}
-	result, err := server.services.Flows.ExecuteAction(request.Context(), session, pkg.app,
+	result, err := server.services.Flows.ExecuteAction(withRequestCache(request.Context()), session, pkg.app,
 		body.BindingKey, event, ActionInputs{
 			Values: body.Values, Answers: body.Answers, RequestID: body.RequestID,
 		})

@@ -87,13 +87,45 @@ needs Postgres; memory mode answers unavailable. The VERIFYPIN gate
 enabled user holding the role or custom permission whose PIN
 matches, same 5-wrong/15-minute lockout per candidate.
 
+## Steps 2-6
+
+- Shared-query reuse: one request (page data or one action) carries
+  a cache; a q<n> executed once is reused by GETRECORD/FOREACH/
+  TABLE/aggregate reads with the same sharedQueryId and evaluated
+  filter. Any record write invalidates it.
+- Index hints: at load in Postgres mode, data.json indexHints
+  become `go_idx_<hash>` indexes on the native table
+  (tenant_id + column, or tenant_id + extras text). Failures are
+  load warnings (`Server.LoadWarnings`), never block serving.
+- Named credentials: functions.json namedCredentials are checked by
+  name at load (exists + enabled, secret columns never read); a
+  missing one fails that version and the last good keeps serving.
+- Translations: `GET /api/go/apps/{app}/translations` resolves
+  ui.json translations for the session locale (exact, base
+  language, then en — main custom labels are exact-only; owner
+  asked for fallback here). Layout stays raw ui.json.
+- Security: rate limiters copy main (guest open 30/min/IP, pairing
+  10/min tenant+user, screen start 30/min/IP) ready for those
+  endpoints, which the GO API does not have yet; main has no
+  general API/action or login-IP limit, so none was invented.
+  Every md_ SQL statement is tenant-scoped or allowlisted with a
+  reason (`tenant_scope_test.go`); cross-tenant isolation tested.
+
 ## Known gaps (reported, not hidden)
 
-- Flow bodies are not in the package yet (Agent 1 task 3);
-  `RunFlow` fails clearly until they are.
-- Record-engine behaviour not yet ported: field defaults,
-  validation rules, before/after-save flows, rollups, autonumber,
-  formula fields, encrypted-field masking, delete cascade trees.
+- Flow bodies run from functions.json (`engine/flowrun.go`):
+  graph walk, fault connectors, Wait durable resume, scheduled
+  jobs with catch-up windows and dedup. Screen interviews,
+  Orchestration Stage, Publish Platform Event, Context and Slots
+  elements, and Custom Notification / Create Task / Post to
+  Chatter / Quick Actions / Submit for Approval actions return a
+  clear unavailable error. Record-Triggered Flows are wired into
+  record writes (before/after-save, entry conditions, transition,
+  run-after ordering, recursion guard), with rollups, cascade
+  delete/restore and field-history/lifecycle audit.
+- Record-engine behaviour not yet ported: autonumber,
+  encrypted-field masking, recycle-bin purge. Restore is internal
+  only (no api.go surface yet).
 - Connector callout registry and OAuth authorization-code
   credentials return a clear unavailable error.
 - Offline sync endpoint is a clear unavailable error (owner: later).

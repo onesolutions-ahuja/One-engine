@@ -44,6 +44,14 @@ type fieldRule struct {
 	picklistRestricted bool
 	picklistValues     []string // memory mode only; Postgres queries live
 	relationshipType   string
+	deleteBehavior     string
+	trackHistory       bool
+	rollupChildObject  string
+	rollupRelationship string
+	rollupOperation    string
+	rollupSourceField  string
+	rollupFilterLogic  string
+	rollupFilters      []rollupFilter
 	allowReparenting   bool
 	maxLength          *int
 	precision          *int
@@ -74,10 +82,28 @@ type validationRule struct {
 	sortOrder    int
 }
 
+type rollupFilter struct {
+	field    string
+	operator string
+	value    string
+}
+
 type objectRules struct {
-	fields     map[string]*fieldRule
-	order      []string
-	validation []validationRule
+	fields            map[string]*fieldRule
+	order             []string
+	validation        []validationRule
+	trackFieldHistory bool
+	preventDelete     bool
+}
+
+func (rules *objectRules) rollupFields() []*fieldRule {
+	var rollups []*fieldRule
+	for _, api := range rules.order {
+		if rule := rules.fields[api]; rule.dataType == "rollup" && rule.rollupChildObject != "" {
+			rollups = append(rollups, rule)
+		}
+	}
+	return rollups
 }
 
 func (rules *objectRules) formulaFields() []*fieldRule {
@@ -118,11 +144,28 @@ func (core *engineCore) loadObjectRules(ctx context.Context, session Session, ob
 			return entry.rules, nil
 		}
 	}
+	fieldColumns, err := core.tableColumns(ctx, "md_field_definitions")
+	if err != nil {
+		return nil, err
+	}
+	optional := func(column, alias string) string {
+		if fieldColumns[column] {
+			return "f." + column + " AS " + alias
+		}
+		return "NULL AS " + alias
+	}
 	rows, err := core.querierFor(ctx).query(ctx, `
 SELECT f.api_name, f.label, f.data_type, f.related_object, f.required,
   f.default_value, f.formula_expression, f.formula_return_type,
   f.picklist_restricted, f.relationship_type, f.allow_reparenting,
-  f.max_length, f.precision, f.scale, d.expression AS default_formula
+  f.max_length, f.precision, f.scale, d.expression AS default_formula,
+  `+optional("delete_behavior", "delete_behavior")+`,
+  `+optional("track_history", "track_history")+`,
+  `+optional("rollup_child_object", "rollup_child_object")+`,
+  `+optional("rollup_relationship_field", "rollup_relationship_field")+`,
+  `+optional("rollup_operation", "rollup_operation")+`,
+  `+optional("rollup_source_field", "rollup_source_field")+`,
+  `+optional("rollup_filter_logic", "rollup_filter_logic")+`
 FROM md_field_definitions f
 LEFT JOIN md_field_default_formulas d
   ON d.tenant_id = f.tenant_id AND d.object_api = f.object_api AND d.field_api = f.api_name
@@ -145,6 +188,13 @@ ORDER BY f.api_name`, session.tenantID, object)
 			formulaReturnType:  rowString(row, "formula_return_type"),
 			picklistRestricted: rowBool(row, "picklist_restricted"),
 			relationshipType:   rowString(row, "relationship_type"),
+			deleteBehavior:     rowString(row, "delete_behavior"),
+			trackHistory:       rowBool(row, "track_history"),
+			rollupChildObject:  rowString(row, "rollup_child_object"),
+			rollupRelationship: rowString(row, "rollup_relationship_field"),
+			rollupOperation:    rowString(row, "rollup_operation"),
+			rollupSourceField:  rowString(row, "rollup_source_field"),
+			rollupFilterLogic:  rowString(row, "rollup_filter_logic"),
 			allowReparenting:   rowBool(row, "allow_reparenting"),
 		}
 		if value, ok := row["default_value"].(string); ok {
@@ -174,8 +224,108 @@ ORDER BY sort_order, api_name`, session.tenantID, object)
 			})
 		}
 	}
+	if err := core.loadObjectSettings(ctx, session, object, rules); err != nil {
+		return nil, err
+	}
+	if len(rules.rollupFields()) > 0 {
+		if err := core.loadRollupFilters(ctx, session, object, rules); err != nil {
+			return nil, err
+		}
+	}
 	objectRulesCache.Store(key, cachedObjectRules{rules, time.Now().Add(objectRulesCacheTTL)})
 	return rules, nil
+}
+
+var tableColumnsCache sync.Map // table -> map[string]bool
+
+// tableColumns lists a table's columns, cached: metadata tables gain
+// columns over platform versions and older schemas must not break
+// record writes.
+func (core *engineCore) tableColumns(ctx context.Context, table string) (map[string]bool, error) {
+	if cached, ok := tableColumnsCache.Load(table); ok {
+		return cached.(map[string]bool), nil
+	}
+	rows, err := core.querierFor(ctx).query(ctx, `
+SELECT column_name FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name = $1`, table)
+	if err != nil {
+		return nil, err
+	}
+	columns := map[string]bool{}
+	for _, row := range rows {
+		columns[rowString(row, "column_name")] = true
+	}
+	tableColumnsCache.Store(table, columns)
+	return columns, nil
+}
+
+func (core *engineCore) tableExists(ctx context.Context, table string) bool {
+	columns, err := core.tableColumns(ctx, table)
+	return err == nil && len(columns) > 0
+}
+
+// loadObjectSettings reads object-level flags when the columns exist.
+func (core *engineCore) loadObjectSettings(ctx context.Context, session Session, object string, rules *objectRules) error {
+	columns, err := core.tableColumns(ctx, "md_object_definitions")
+	if err != nil || len(columns) == 0 {
+		return err
+	}
+	var selections []string
+	if columns["prevent_delete"] {
+		selections = append(selections, "prevent_delete")
+	}
+	if len(selections) == 0 && !core.tableExists(ctx, "md_object_manager_settings") {
+		return nil
+	}
+	if columns["prevent_delete"] {
+		rows, err := core.querierFor(ctx).query(ctx, `
+SELECT prevent_delete FROM md_object_definitions
+WHERE tenant_id = $1 AND api_name = $2`, session.tenantID, object)
+		if err != nil {
+			return err
+		}
+		if len(rows) > 0 {
+			rules.preventDelete = rowBool(rows[0], "prevent_delete")
+		}
+	}
+	if core.tableExists(ctx, "md_object_manager_settings") {
+		settingsColumns, err := core.tableColumns(ctx, "md_object_manager_settings")
+		if err == nil && settingsColumns["track_field_history"] {
+			rows, err := core.querierFor(ctx).query(ctx, `
+SELECT track_field_history FROM md_object_manager_settings
+WHERE tenant_id = $1 AND object_api = $2`, session.tenantID, object)
+			if err != nil {
+				return err
+			}
+			if len(rows) > 0 {
+				rules.trackFieldHistory = rowBool(rows[0], "track_field_history")
+			}
+		}
+	}
+	return nil
+}
+
+func (core *engineCore) loadRollupFilters(ctx context.Context, session Session, object string, rules *objectRules) error {
+	if !core.tableExists(ctx, "md_field_rollup_filters") {
+		return nil
+	}
+	rows, err := core.querierFor(ctx).query(ctx, `
+SELECT rollup_field_api, filter_field_api, operator, value_text
+FROM md_field_rollup_filters
+WHERE tenant_id = $1 AND object_api = $2
+ORDER BY rollup_field_api, sort_order`, session.tenantID, object)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if rule := rules.fields[rowString(row, "rollup_field_api")]; rule != nil {
+			rule.rollupFilters = append(rule.rollupFilters, rollupFilter{
+				field: rowString(row, "filter_field_api"), operator: rowString(row, "operator"),
+				value: rowString(row, "value_text"),
+			})
+		}
+	}
+	return nil
 }
 
 func rowIntPointer(row map[string]any, column string) *int {
@@ -186,19 +336,48 @@ func rowIntPointer(row map[string]any, column string) *int {
 	return &value
 }
 
-func (core *engineCore) memoryObjectRules(session Session, object string) *objectRules {
+// tenantPackages lists loaded packages for a tenant, session app
+// first: triggers, rollups and relationships are tenant-wide in the
+// main runtime, not per app.
+func (core *engineCore) tenantPackages(session Session) []*tenantPackage {
 	if core.loader == nil {
 		return nil
 	}
-	pkg := core.loader.currentByAPI(session.tenantID, session.appAPI)
-	if pkg == nil {
+	var packages []*tenantPackage
+	if pkg := core.loader.currentByAPI(session.tenantID, session.appAPI); pkg != nil {
+		packages = append(packages, pkg)
+	}
+	for _, pkg := range core.loader.all() {
+		if pkg.app.TenantID != session.tenantID {
+			continue
+		}
+		seen := false
+		for _, existing := range packages {
+			if existing == pkg {
+				seen = true
+			}
+		}
+		if !seen {
+			packages = append(packages, pkg)
+		}
+	}
+	return packages
+}
+
+func (core *engineCore) memoryObjectRules(session Session, object string) *objectRules {
+	var schema schemaObject
+	found := false
+	for _, pkg := range core.tenantPackages(session) {
+		if candidate, ok := pkg.data.Schema.Objects[object]; ok && len(candidate.FieldDefinitions) > 0 {
+			schema, found = candidate, true
+			break
+		}
+	}
+	if !found {
 		return nil
 	}
-	schema, ok := pkg.data.Schema.Objects[object]
-	if !ok || len(schema.FieldDefinitions) == 0 {
-		return nil
-	}
-	rules := &objectRules{fields: map[string]*fieldRule{}, validation: []validationRule{}}
+	rules := &objectRules{fields: map[string]*fieldRule{}, validation: []validationRule{},
+		trackFieldHistory: schema.TrackFieldHistory, preventDelete: schema.PreventDelete}
 	for _, definition := range schema.FieldDefinitions {
 		if definition.APIName == "" {
 			continue
@@ -213,8 +392,16 @@ func (core *engineCore) memoryObjectRules(session Session, object string) *objec
 			defaultValue: definition.DefaultValue, defaultFormula: definition.DefaultFormula,
 			formulaExpression: definition.FormulaExpression, formulaReturnType: definition.FormulaReturnType,
 			picklistRestricted: restricted, picklistValues: definition.PicklistValues,
-			relationshipType: definition.RelationshipType, allowReparenting: definition.AllowReparenting,
-			maxLength: definition.MaxLength, precision: definition.Precision, scale: definition.Scale,
+			relationshipType: definition.RelationshipType, deleteBehavior: definition.DeleteBehavior,
+			trackHistory: definition.TrackHistory, rollupChildObject: definition.RollupChildObject,
+			rollupRelationship: definition.RollupRelationship, rollupOperation: definition.RollupOperation,
+			rollupSourceField: definition.RollupSourceField, rollupFilterLogic: definition.RollupFilterLogic,
+			allowReparenting: definition.AllowReparenting,
+			maxLength:        definition.MaxLength, precision: definition.Precision, scale: definition.Scale,
+		}
+		for _, filter := range definition.RollupFilters {
+			rule.rollupFilters = append(rule.rollupFilters, rollupFilter{
+				field: filter.Field, operator: filter.Operator, value: filter.Value})
 		}
 		if _, exists := rules.fields[rule.api]; !exists {
 			rules.order = append(rules.order, rule.api)

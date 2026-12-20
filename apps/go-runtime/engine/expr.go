@@ -895,7 +895,7 @@ func (state *actionState) evalAggregate(ctx context.Context, node *exprNode) (Va
 	if !ok {
 		return nil, fmt.Errorf("%s object argument is not an object name", node.Name)
 	}
-	query := AggregateQuery{Object: object, Function: functions[node.Name]}
+	query := AggregateQuery{ID: "aggregate", Object: object, Function: functions[node.Name]}
 	rest := node.Args[1:]
 	if node.Name != "COUNTIFS" {
 		if len(rest) == 0 {
@@ -943,7 +943,7 @@ func (state *actionState) evalTable(ctx context.Context, node *exprNode) (Value,
 		return nil, fmt.Errorf("TABLE object argument is not an object name")
 	}
 	result, err := state.core.services.Data.Query(ctx, state.session, Query{
-		Object: object, AllFields: true, Limit: 200,
+		ID: "table:" + object, Object: object, AllFields: true, Limit: 200,
 	})
 	if err != nil {
 		return nil, err

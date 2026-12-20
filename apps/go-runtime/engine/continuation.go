@@ -32,6 +32,28 @@ type continuationPayload struct {
 	Values     map[string]Value `json:"values"`
 	Variables  map[string]Value `json:"variables"`
 	Steps      []*step          `json:"steps"`
+	Flow       *flowResume      `json:"flow,omitempty"`
+}
+
+// flowResume is a paused flow interview (Wait element): resume at
+// ElementID with variables, trigger record and loop state intact.
+type flowResume struct {
+	FlowAPI       string                      `json:"flowApi"`
+	ElementID     string                      `json:"elementId"`
+	Phase         string                      `json:"phase"`
+	Variables     map[string]Value            `json:"variables"`
+	Record        Record                      `json:"record,omitempty"`
+	Prior         Record                      `json:"prior,omitempty"`
+	Object        string                      `json:"object,omitempty"`
+	Steps         int                         `json:"steps"`
+	FaultMessage  Value                       `json:"faultMessage,omitempty"`
+	FaultCode     Value                       `json:"faultCode,omitempty"`
+	LoopVariables map[string]flowLoopSnapshot `json:"loops,omitempty"`
+}
+
+type flowLoopSnapshot struct {
+	Items []Value `json:"items"`
+	Index int     `json:"index"`
 }
 
 type sessionSnapshot struct {
@@ -95,6 +117,10 @@ CREATE INDEX IF NOT EXISTS go_publish_scheduled_actions_due
 // scheduleContinuation persists (Postgres) or timers (memory) one
 // WAIT continuation. It runs after the action transaction commits.
 func (core *engineCore) scheduleContinuation(payload continuationPayload, delay time.Duration) error {
+	return core.scheduleContinuationAt(context.Background(), payload, delay)
+}
+
+func (core *engineCore) scheduleContinuationAt(ctx context.Context, payload continuationPayload, delay time.Duration) error {
 	if delay < time.Second {
 		delay = time.Second
 	}
@@ -111,11 +137,11 @@ func (core *engineCore) scheduleContinuation(payload continuationPayload, delay 
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
-	if _, err := core.database.exec(ctx, scheduledActionsDDL); err != nil {
+	querier := core.querierFor(ctx)
+	if _, err := querier.exec(ctx, scheduledActionsDDL); err != nil {
 		return err
 	}
-	_, err = core.database.exec(ctx, `
+	_, err = querier.exec(ctx, `
 INSERT INTO go_publish_scheduled_actions (id, run_at, payload)
 VALUES ($1, now() + ($2 * interval '1 second'), $3::jsonb)
 ON CONFLICT (id) DO NOTHING`,
@@ -136,6 +162,9 @@ func (core *engineCore) executeContinuation(ctx context.Context, payload continu
 		return &Error{Code: CodeNotFound, Message: "App package is not loaded"}
 	}
 	session := payload.Session.session()
+	if payload.Flow != nil {
+		return core.executeFlowResume(ctx, session, pkg, payload.Flow)
+	}
 	if len(payload.Steps) == 0 {
 		// Registered generated code resumes itself at ResumeStep.
 		_, err := core.services.Flows.ExecuteAction(ctx, session, payload.App,
@@ -176,9 +205,6 @@ func (core *engineCore) executeContinuation(ctx context.Context, payload continu
 // startContinuationPoller claims due Postgres jobs. One row at a
 // time with SKIP LOCKED, so several servers can poll safely.
 func (core *engineCore) startContinuationPoller() {
-	if !core.postgres() {
-		return
-	}
 	core.pollerStop = make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(time.Second)
@@ -188,7 +214,10 @@ func (core *engineCore) startContinuationPoller() {
 			case <-core.pollerStop:
 				return
 			case <-ticker.C:
-				core.runDueContinuations()
+				if core.postgres() {
+					core.runDueContinuations()
+				}
+				core.dispatchScheduledJobs(context.Background(), time.Now())
 			}
 		}
 	}()

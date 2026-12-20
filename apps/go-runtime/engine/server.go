@@ -128,6 +128,9 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		core.allowInsecureCallouts = config.Memory != nil && config.Memory.AllowInsecureCallouts
 	}
 	server.core = core
+	server.loader.validate = func(pkg *tenantPackage) error {
+		return core.validatePackageCredentials(ctx, pkg)
+	}
 	server.services = core.buildServices()
 	core.services = server.services
 	core.startContinuationPoller()
@@ -136,6 +139,7 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		// loader already kept the last good version of that app.
 		server.core.loadError = err
 	}
+	server.core.loadWarnings = core.ensurePackageIndexes(ctx)
 	return server, nil
 }
 
@@ -145,7 +149,16 @@ func (server *Server) Services() Services { return server.services }
 // Reload rescans the tenant folders and atomically switches every
 // app to its newest valid version. In-flight requests finish on the
 // version they started with.
-func (server *Server) Reload() error { return server.loader.reload() }
+func (server *Server) Reload() error {
+	err := server.loader.reload()
+	server.core.loadError = err
+	server.core.loadWarnings = server.core.ensurePackageIndexes(context.Background())
+	return err
+}
+
+// LoadWarnings is non-blocking package load problems, such as an
+// index hint that could not be created. Serving continues.
+func (server *Server) LoadWarnings() []string { return server.core.loadWarnings }
 
 // LoadError is the last package load problem, if any. Other tenants
 // keep serving.
@@ -170,6 +183,7 @@ type engineCore struct {
 	platformHost string
 	services     Services
 	loadError    error
+	loadWarnings []string
 
 	credentialKeys        map[string][]byte
 	allowInsecureCallouts bool
@@ -191,6 +205,7 @@ type engineCore struct {
 	waitMu           *sync.Mutex
 	waitPayloads     map[string]continuationPayload
 	pollerStop       chan struct{}
+	scheduledSeen    map[string]bool
 }
 
 type idempotentResult struct {

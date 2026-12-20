@@ -53,7 +53,16 @@ type uiPackage struct {
 	HomePageAPIName string          `json:"homePageApiName"`
 	App             json.RawMessage `json:"app"`
 	Pages           []uiPage        `json:"pages"`
+	Translations    []translation   `json:"translations"`
 	raw             json.RawMessage
+}
+
+// translation is one tenant custom label (md_custom_labels).
+type translation struct {
+	APIName  string `json:"apiName"`
+	Language string `json:"language"`
+	Label    string `json:"label"`
+	Value    string `json:"value"`
 }
 
 type uiPage struct {
@@ -78,14 +87,23 @@ func (page *uiPage) UnmarshalJSON(data []byte) error {
 }
 
 type functionsPackage struct {
-	TenantID string                     `json:"tenantId"`
-	AppID    string                     `json:"appId"`
-	Version  int64                      `json:"version"`
-	Commands map[string]int             `json:"commands"`
-	Bindings map[string]json.RawMessage `json:"bindings"`
-	Flows    []string                   `json:"flows"`
-	raw      json.RawMessage
-	bindings map[string]*binding
+	TenantID         string                     `json:"tenantId"`
+	AppID            string                     `json:"appId"`
+	Version          int64                      `json:"version"`
+	Commands         map[string]int             `json:"commands"`
+	Bindings         map[string]json.RawMessage `json:"bindings"`
+	Flows            []packageFlow              `json:"flows"`
+	ScheduledJobs    []scheduledJob             `json:"scheduledJobs"`
+	NamedCredentials []namedCredentialRef       `json:"namedCredentials"`
+	raw              json.RawMessage
+	bindings         map[string]*binding
+}
+
+// namedCredentialRef is one credential the app references, by name
+// only. Secrets are never packaged; the server resolves the name.
+type namedCredentialRef struct {
+	Name   string   `json:"name"`
+	UsedBy []string `json:"usedBy"`
 }
 
 type dataPackage struct {
@@ -101,6 +119,7 @@ type dataPackage struct {
 	Tables       []sharedTable     `json:"tables"`
 	Collections  []collection      `json:"collections"`
 	VerifyPin    []verifyPinRef    `json:"verifyPin"`
+	IndexHints   []indexHint       `json:"indexHints"`
 	Preload      []preloadPlan     `json:"preload"`
 	Blocked      []blockedItem     `json:"blocked"`
 
@@ -121,18 +140,22 @@ type schemaObject struct {
 	// metadata when the converter includes it (Agent 1 task 3).
 	// Absent means memory mode applies no defaults, validation or
 	// formula fields for the object.
-	FieldDefinitions []schemaFieldDefinition `json:"fieldDefinitions"`
-	ValidationRules  []schemaValidationRule  `json:"validationRules"`
+	FieldDefinitions  []schemaFieldDefinition `json:"fieldDefinitions"`
+	ValidationRules   []schemaValidationRule  `json:"validationRules"`
+	TrackFieldHistory bool                    `json:"trackFieldHistory"`
+	PreventDelete     bool                    `json:"preventDelete"`
 }
 
 // UnmarshalJSON accepts fields as plain names (current converter) or
 // as definition objects, so either converter shape loads.
 func (object *schemaObject) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		Fields           []json.RawMessage       `json:"fields"`
-		Verified         bool                    `json:"verified"`
-		FieldDefinitions []schemaFieldDefinition `json:"fieldDefinitions"`
-		ValidationRules  []schemaValidationRule  `json:"validationRules"`
+		Fields            []json.RawMessage       `json:"fields"`
+		Verified          bool                    `json:"verified"`
+		FieldDefinitions  []schemaFieldDefinition `json:"fieldDefinitions"`
+		ValidationRules   []schemaValidationRule  `json:"validationRules"`
+		TrackFieldHistory bool                    `json:"trackFieldHistory"`
+		PreventDelete     bool                    `json:"preventDelete"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -140,6 +163,8 @@ func (object *schemaObject) UnmarshalJSON(data []byte) error {
 	object.Verified = raw.Verified
 	object.FieldDefinitions = raw.FieldDefinitions
 	object.ValidationRules = raw.ValidationRules
+	object.TrackFieldHistory = raw.TrackFieldHistory
+	object.PreventDelete = raw.PreventDelete
 	for _, entry := range raw.Fields {
 		var name string
 		if err := json.Unmarshal(entry, &name); err == nil {
@@ -174,6 +199,14 @@ type schemaFieldDefinition struct {
 	PicklistRestricted *bool
 	PicklistValues     []string
 	RelationshipType   string
+	DeleteBehavior     string
+	TrackHistory       bool
+	RollupChildObject  string
+	RollupRelationship string
+	RollupOperation    string
+	RollupSourceField  string
+	RollupFilterLogic  string
+	RollupFilters      []schemaRollupFilter
 	AllowReparenting   bool
 	MaxLength          *int
 	Precision          *int
@@ -252,10 +285,50 @@ func (definition *schemaFieldDefinition) UnmarshalJSON(data []byte) error {
 		_ = json.Unmarshal(value, &definition.PicklistValues)
 	}
 	definition.RelationshipType = text("relationshipType")
+	definition.DeleteBehavior = text("deleteBehavior", "delete_behavior")
+	definition.TrackHistory, _ = boolean("trackHistory", "track_history")
+	definition.RollupChildObject = text("rollupChildObject", "rollup_child_object")
+	definition.RollupRelationship = text("rollupRelationshipField", "rollup_relationship_field")
+	definition.RollupOperation = text("rollupOperation", "rollup_operation")
+	definition.RollupSourceField = text("rollupSourceField", "rollup_source_field")
+	definition.RollupFilterLogic = text("rollupFilterLogic", "rollup_filter_logic")
+	if value, ok := raw["rollupFilters"]; ok {
+		_ = json.Unmarshal(value, &definition.RollupFilters)
+	}
 	definition.AllowReparenting, _ = boolean("allowReparenting")
 	definition.MaxLength = integer("maxLength", "length")
 	definition.Precision = integer("precision")
 	definition.Scale = integer("scale")
+	return nil
+}
+
+// schemaRollupFilter is one rollup filter row as packaged.
+type schemaRollupFilter struct {
+	Field    string `json:"field"`
+	Operator string `json:"operator"`
+	Value    string `json:"value"`
+}
+
+func (filter *schemaRollupFilter) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	text := func(keys ...string) string {
+		for _, key := range keys {
+			if value, ok := raw[key]; ok {
+				var decoded string
+				if err := json.Unmarshal(value, &decoded); err == nil {
+					return decoded
+				}
+				return string(value)
+			}
+		}
+		return ""
+	}
+	filter.Field = text("field", "filterFieldApi", "filter_field_api", "fieldApi")
+	filter.Operator = text("operator")
+	filter.Value = text("value", "valueText", "value_text")
 	return nil
 }
 
@@ -303,14 +376,15 @@ type queryBinding struct {
 }
 
 type dataStep struct {
-	Key      string          `json:"key"`
-	Kind     string          `json:"kind"` // get|create|update|delete|foreach-query
-	Command  string          `json:"command"`
-	Object   string          `json:"object"`
-	Criteria []stepCriterion `json:"criteria"`
-	Fields   []stepField     `json:"fields"`
-	ID       json.RawMessage `json:"id"`
-	Alias    string          `json:"alias"`
+	Key           string          `json:"key"`
+	Kind          string          `json:"kind"` // get|create|update|delete|foreach-query
+	Command       string          `json:"command"`
+	Object        string          `json:"object"`
+	Criteria      []stepCriterion `json:"criteria"`
+	Fields        []stepField     `json:"fields"`
+	ID            json.RawMessage `json:"id"`
+	Alias         string          `json:"alias"`
+	SharedQueryID string          `json:"sharedQueryId"`
 }
 
 type stepCriterion struct {
@@ -327,22 +401,24 @@ type stepField struct {
 }
 
 type sharedAggregate struct {
-	ID         string          `json:"id"`
-	Key        string          `json:"key"`
-	Bindings   []string        `json:"bindings"`
-	Aggregate  string          `json:"aggregate"`
-	Function   string          `json:"function"`
-	Object     string          `json:"object"`
-	ValueField *queryField     `json:"valueField"`
-	Criteria   []stepCriterion `json:"criteria"`
+	ID            string          `json:"id"`
+	Key           string          `json:"key"`
+	Bindings      []string        `json:"bindings"`
+	Aggregate     string          `json:"aggregate"`
+	Function      string          `json:"function"`
+	Object        string          `json:"object"`
+	ValueField    *queryField     `json:"valueField"`
+	Criteria      []stepCriterion `json:"criteria"`
+	SharedQueryID string          `json:"sharedQueryId"`
 }
 
 type sharedTable struct {
-	ID      string          `json:"id"`
-	Key     string          `json:"key"`
-	Object  string          `json:"object"`
-	Source  json.RawMessage `json:"source"`
-	Columns json.RawMessage `json:"columns"`
+	ID            string          `json:"id"`
+	Key           string          `json:"key"`
+	Object        string          `json:"object"`
+	Source        json.RawMessage `json:"source"`
+	Columns       json.RawMessage `json:"columns"`
+	SharedQueryID string          `json:"sharedQueryId"`
 }
 
 type collection struct {
@@ -354,6 +430,16 @@ type collection struct {
 type verifyPinRef struct {
 	Key  string            `json:"key"`
 	Args []json.RawMessage `json:"args"`
+}
+
+// indexHint is one object+field used in filters/sorts; the server
+// ensures a matching index at load (Postgres mode).
+type indexHint struct {
+	Object           string   `json:"object"`
+	Field            string   `json:"field"`
+	RelationshipPath []string `json:"relationshipPath"`
+	Uses             []string `json:"uses"`
+	Count            int      `json:"count"`
 }
 
 type preloadPlan struct {
@@ -457,6 +543,10 @@ type packageSnapshot struct {
 type packageLoader struct {
 	root     string
 	snapshot atomic.Pointer[packageSnapshot]
+	// validate, when set, checks a loaded package before it may
+	// serve (named credentials exist by name). A failed version is
+	// skipped and the last good version keeps serving.
+	validate func(pkg *tenantPackage) error
 }
 
 func newPackageLoader(root string) *packageLoader {
@@ -551,6 +641,9 @@ func (loader *packageLoader) reload() error {
 			for _, version := range versions {
 				dir := filepath.Join(versionsDir, strconv.FormatInt(version, 10))
 				pkg, err := loadPackage(dir, tenantID, appID, version)
+				if err == nil && loader.validate != nil {
+					err = loader.validate(pkg)
+				}
 				if err != nil {
 					if firstError == nil {
 						firstError = err

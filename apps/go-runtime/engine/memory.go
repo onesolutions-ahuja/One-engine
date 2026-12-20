@@ -19,9 +19,10 @@ type memoryState struct {
 	recordOrder   map[string][]string
 	rolesByUser   map[string][]string
 	credentials   map[string]MemoryCredential
-	pins          map[string]*pinRecord // tenant/user -> user PIN
-	staffPins     map[string]*pinRecord // tenant/staff -> staff PIN
-	users         map[string]MemoryUser // tenant/user -> user
+	pins          map[string]*pinRecord    // tenant/user -> user PIN
+	staffPins     map[string]*pinRecord    // tenant/staff -> staff PIN
+	users         map[string]MemoryUser    // tenant/user -> user
+	clearedLinks  map[string][]clearedLink // tenant/group -> links
 	sequence      int
 }
 
@@ -42,6 +43,7 @@ func newMemoryState(config *MemoryConfig) *memoryState {
 		pins:          map[string]*pinRecord{},
 		staffPins:     map[string]*pinRecord{},
 		users:         map[string]MemoryUser{},
+		clearedLinks:  map[string][]clearedLink{},
 	}
 	if config == nil {
 		return state
@@ -158,7 +160,12 @@ func (state *memoryState) nextID() string {
 }
 
 // snapshot and restore give memory mode transaction rollback.
-func (state *memoryState) snapshot() map[string]map[string]Record {
+type memorySnapshot struct {
+	records      map[string]map[string]Record
+	clearedLinks map[string][]clearedLink
+}
+
+func (state *memoryState) snapshot() memorySnapshot {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	copy := map[string]map[string]Record{}
@@ -168,18 +175,78 @@ func (state *memoryState) snapshot() map[string]map[string]Record {
 			copy[key][id] = cloneRecord(record)
 		}
 	}
-	return copy
+	links := map[string][]clearedLink{}
+	for key, entries := range state.clearedLinks {
+		links[key] = append([]clearedLink(nil), entries...)
+	}
+	return memorySnapshot{records: copy, clearedLinks: links}
 }
 
-func (state *memoryState) restore(snapshot map[string]map[string]Record) {
+func (state *memoryState) restore(snapshot memorySnapshot) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	state.records = snapshot
+	state.records = snapshot.records
+	state.clearedLinks = snapshot.clearedLinks
 	state.recordOrder = map[string][]string{}
-	for key, records := range snapshot {
+	for key, records := range snapshot.records {
 		for id := range records {
 			state.recordOrder[key] = append(state.recordOrder[key], id)
 		}
 		sort.Strings(state.recordOrder[key])
 	}
+}
+
+// allRecords returns every record of a tenant including deleted,
+// keyed tenant/object, for cascade restore.
+func (state *memoryState) allRecords(tenantID string) map[string][]Record {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	result := map[string][]Record{}
+	for key, records := range state.records {
+		if len(key) <= len(tenantID) || key[:len(tenantID)+1] != tenantID+"/" {
+			continue
+		}
+		for _, id := range state.recordOrder[key] {
+			if record, ok := records[id]; ok {
+				result[key] = append(result[key], cloneRecord(record))
+			}
+		}
+	}
+	return result
+}
+
+func (state *memoryState) rememberClearedLink(tenantID, groupID string, link clearedLink) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.clearedLinks == nil {
+		state.clearedLinks = map[string][]clearedLink{}
+	}
+	key := tenantID + "/" + groupID
+	state.clearedLinks[key] = append(state.clearedLinks[key], link)
+}
+
+func (state *memoryState) clearedLinksFor(tenantID, groupID string) []clearedLink {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return append([]clearedLink(nil), state.clearedLinks[tenantID+"/"+groupID]...)
+}
+
+// memoryTargetLive reports whether any live record has this id.
+func (core *engineCore) memoryTargetLive(tenantID, recordID string) bool {
+	for _, records := range core.memory.allRecords(tenantID) {
+		for _, record := range records {
+			if record["Id"] == recordID && record["IsDeleted"] != true {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasCredential reports whether a named credential exists in memory
+// mode. Memory credentials are keyed by name only (test/sample
+// mode has no per-tenant credential store).
+func (state *memoryState) hasCredential(tenantID, name string) bool {
+	_, ok := state.credentials[name]
+	return ok
 }

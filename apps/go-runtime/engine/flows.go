@@ -21,17 +21,6 @@ type flowService struct {
 	core *engineCore
 }
 
-// RunFlow runs a packaged flow. Flow bodies arrive with Agent 1
-// task 3; until a package carries them this fails clearly instead of
-// reading logic from SQL at runtime (owner rule).
-func (service *flowService) RunFlow(ctx context.Context, session Session, flowAPI string, inputs map[string]Value) (map[string]Value, error) {
-	if err := service.core.services.Permissions.Require(ctx, session, "Flow:"+flowAPI, PermissionExecute); err != nil {
-		return nil, err
-	}
-	return nil, &Error{Code: CodeUnavailable,
-		Message: "Flow bodies are not in the package yet (Agent 1 task 3)"}
-}
-
 func (service *flowService) RegisterAction(app App, bindingKey string, event string, action ActionFunc) error {
 	if app.TenantID == "" || app.AppID == "" || bindingKey == "" || action == nil {
 		return &Error{Code: CodeValidation, Message: "RegisterAction needs app, binding key and action"}
@@ -61,6 +50,7 @@ func (service *flowService) registeredAction(app App, bindingKey, event string) 
 }
 
 func (service *flowService) ExecuteAction(ctx context.Context, session Session, app App, bindingKey string, event string, inputs ActionInputs) (ActionResult, error) {
+	ctx = withRequestCache(ctx)
 	if session.tenantID == "" || app.TenantID != session.tenantID {
 		return ActionResult{}, ErrPermissionDenied
 	}

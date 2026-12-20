@@ -38,6 +38,9 @@ type step struct {
 	Body     []*step
 	ElseBody []*step
 	Guards   []stepGuard
+	// SharedQueryID is the data.json shared query (q<n>) this read
+	// shares with a UI query, for request-scoped reuse.
+	SharedQueryID string
 }
 
 type stepFieldValue struct {
@@ -60,20 +63,21 @@ type screenSpec struct {
 
 func (target *step) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		Name     string           `json:"name"`
-		Object   string           `json:"object"`
-		Alias    string           `json:"alias"`
-		Values   []*exprNode      `json:"values"`
-		Fields   []stepFieldValue `json:"fields"`
-		ID       *exprNode        `json:"id"`
-		Source   *exprNode        `json:"source"`
-		Message  *exprNode        `json:"message"`
-		Style    *exprNode        `json:"style"`
-		Size     *exprNode        `json:"size"`
-		Screen   *screenSpec      `json:"screen"`
-		Body     []*step          `json:"body"`
-		ElseBody []*step          `json:"elseBody"`
-		Guards   []stepGuard      `json:"guards"`
+		Name          string           `json:"name"`
+		Object        string           `json:"object"`
+		Alias         string           `json:"alias"`
+		Values        []*exprNode      `json:"values"`
+		Fields        []stepFieldValue `json:"fields"`
+		ID            *exprNode        `json:"id"`
+		Source        *exprNode        `json:"source"`
+		Message       *exprNode        `json:"message"`
+		Style         *exprNode        `json:"style"`
+		Size          *exprNode        `json:"size"`
+		Screen        *screenSpec      `json:"screen"`
+		Body          []*step          `json:"body"`
+		ElseBody      []*step          `json:"elseBody"`
+		Guards        []stepGuard      `json:"guards"`
+		SharedQueryID string           `json:"sharedQueryId"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -82,7 +86,7 @@ func (target *step) UnmarshalJSON(data []byte) error {
 		Name: strings.ToUpper(raw.Name), Object: raw.Object, Alias: raw.Alias,
 		Values: raw.Values, Fields: raw.Fields, ID: raw.ID, Source: raw.Source,
 		Message: raw.Message, Style: raw.Style, Size: raw.Size, Screen: raw.Screen,
-		Body: raw.Body, ElseBody: raw.ElseBody, Guards: raw.Guards,
+		Body: raw.Body, ElseBody: raw.ElseBody, Guards: raw.Guards, SharedQueryID: raw.SharedQueryID,
 	}
 	return nil
 }
@@ -91,20 +95,21 @@ func (target *step) UnmarshalJSON(data []byte) error {
 // continuations can store the remaining steps in the scheduled job.
 func (source *step) MarshalJSON() ([]byte, error) {
 	type stepJSON struct {
-		Name     string           `json:"name"`
-		Object   string           `json:"object,omitempty"`
-		Alias    string           `json:"alias,omitempty"`
-		Values   []*exprNode      `json:"values,omitempty"`
-		Fields   []stepFieldValue `json:"fields,omitempty"`
-		ID       *exprNode        `json:"id,omitempty"`
-		Source   *exprNode        `json:"source,omitempty"`
-		Message  *exprNode        `json:"message,omitempty"`
-		Style    *exprNode        `json:"style,omitempty"`
-		Size     *exprNode        `json:"size,omitempty"`
-		Screen   *screenSpec      `json:"screen,omitempty"`
-		Body     []*step          `json:"body,omitempty"`
-		ElseBody []*step          `json:"elseBody,omitempty"`
-		Guards   []stepGuard      `json:"guards,omitempty"`
+		Name          string           `json:"name"`
+		Object        string           `json:"object,omitempty"`
+		Alias         string           `json:"alias,omitempty"`
+		Values        []*exprNode      `json:"values,omitempty"`
+		Fields        []stepFieldValue `json:"fields,omitempty"`
+		ID            *exprNode        `json:"id,omitempty"`
+		Source        *exprNode        `json:"source,omitempty"`
+		Message       *exprNode        `json:"message,omitempty"`
+		Style         *exprNode        `json:"style,omitempty"`
+		Size          *exprNode        `json:"size,omitempty"`
+		Screen        *screenSpec      `json:"screen,omitempty"`
+		Body          []*step          `json:"body,omitempty"`
+		ElseBody      []*step          `json:"elseBody,omitempty"`
+		Guards        []stepGuard      `json:"guards,omitempty"`
+		SharedQueryID string           `json:"sharedQueryId,omitempty"`
 	}
 	return json.Marshal(stepJSON{
 		Name: source.Name, Object: source.Object, Alias: source.Alias,
@@ -936,7 +941,33 @@ func (state *actionState) getRecord(ctx context.Context, current *step) error {
 	if err != nil {
 		return err
 	}
-	record, found, err := state.core.services.Data.First(ctx, state.session, current.Object, criteria)
+	var record Record
+	var found bool
+	if current.SharedQueryID != "" {
+		// Shared read: reuse the preload result for this q<n> in
+		// the same request instead of querying again.
+		filter := &Filter{Operator: FilterAnd}
+		for _, criterion := range criteria {
+			operator := criterion.Operator
+			if operator == "" {
+				operator = FilterEqual
+			}
+			filter.Children = append(filter.Children, &Filter{
+				Operator: operator, Field: criterion.Field,
+				RelationshipPath: criterion.RelationshipPath, Value: criterion.Value,
+			})
+		}
+		result, queryErr := state.core.services.Data.Query(ctx, state.session, Query{
+			ID: current.SharedQueryID, Object: current.Object,
+			AllFields: true, Filter: filter, Limit: 1,
+		})
+		err = queryErr
+		if err == nil && len(result.Records) > 0 {
+			record, found = result.Records[0], true
+		}
+	} else {
+		record, found, err = state.core.services.Data.First(ctx, state.session, current.Object, criteria)
+	}
 	if err != nil {
 		return err
 	}
@@ -1024,7 +1055,7 @@ func (state *actionState) forEach(ctx context.Context, current *step) error {
 		if err != nil {
 			return err
 		}
-		query := Query{Object: current.Object, AllFields: true, Limit: 501}
+		query := Query{ID: current.SharedQueryID, Object: current.Object, AllFields: true, Limit: 501}
 		if len(criteria) > 0 {
 			children := make([]*Filter, 0, len(criteria))
 			for _, criterion := range criteria {

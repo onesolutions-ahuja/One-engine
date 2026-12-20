@@ -36,6 +36,17 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 	if query.Object == "" {
 		return QueryResult{}, &Error{Code: CodeValidation, Message: "Query object is required"}
 	}
+	// Shared-query reuse within one request: an identical q<n>
+	// already executed (for example by page preload) is not run
+	// again for a GETRECORD/FOREACH/TABLE read carrying its id.
+	cache := requestCacheFrom(ctx)
+	cacheKey := ""
+	if cache != nil && query.ID != "" {
+		cacheKey = sharedQueryCacheKey(session, query)
+		if cached, ok := cache.lookup(cacheKey, query); ok {
+			return cached, nil
+		}
+	}
 	fields := queryFieldNames(query)
 	// Formula fields are computed at read, never stored. Load the
 	// field rules so requested (or AllFields) formula fields can be
@@ -105,6 +116,9 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 			}
 		}
 		result.Records[index] = stripUnreadableFields(record, stripReadable)
+	}
+	if cache != nil && cacheKey != "" {
+		cache.store(cacheKey, result)
 	}
 	return result, nil
 }
@@ -206,6 +220,26 @@ func (service *dataService) First(ctx context.Context, session Session, object s
 }
 
 func (service *dataService) Aggregate(ctx context.Context, session Session, query AggregateQuery) (float64, error) {
+	cache := requestCacheFrom(ctx)
+	if cache != nil && query.ID != "" {
+		key := sharedAggregateCacheKey(session, query)
+		if value, ok := cache.lookupAggregate(key); ok {
+			// Still permission-checked for this caller.
+			if err := service.core.services.Permissions.Require(ctx, session, query.Object, PermissionRead); err != nil {
+				return 0, err
+			}
+			return value, nil
+		}
+		value, err := service.aggregateUncached(ctx, session, query)
+		if err == nil {
+			cache.storeAggregate(key, value)
+		}
+		return value, err
+	}
+	return service.aggregateUncached(ctx, session, query)
+}
+
+func (service *dataService) aggregateUncached(ctx context.Context, session Session, query AggregateQuery) (float64, error) {
 	if err := service.core.services.Permissions.Require(ctx, session, query.Object, PermissionRead); err != nil {
 		return 0, err
 	}

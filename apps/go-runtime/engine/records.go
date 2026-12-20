@@ -15,12 +15,15 @@ import (
 // so the platform triggers (unique, reference, search index) apply.
 //
 // Field defaults, validation and formula fields live in
-// fieldrules.go, copying the main record engine. Not yet ported,
-// and reported to the owner rather than silently skipped:
-// before/after-save flows, rollups, autonumber, encrypted-field
-// masking, delete cascade trees and recycle bin. Until those land,
-// Postgres writes must not replace the current runtime for objects
-// that use them.
+// fieldrules.go; record-triggered flows in triggers.go; rollups in
+// rollups.go; cascade delete/restore in cascade.go; audit in
+// audit.go, all copying the main record engine. Save order: create
+// defaults -> before-save flows -> validation -> insert -> rollups
+// -> after-save flows; update before-save (merged) -> validation ->
+// write -> history -> rollups old+new parents -> after-save; delete
+// cascade -> rollups -> after-save deleted flows. The whole write
+// is one transaction. Not yet ported: autonumber, encrypted-field
+// masking, recycle-bin purge.
 
 type recordService struct {
 	core *engineCore
@@ -51,7 +54,40 @@ func (service *recordService) checkWriteFields(ctx context.Context, session Sess
 	return nil
 }
 
+// withWriteTransaction runs one record write atomically: Postgres
+// transaction (nested = savepoint), memory snapshot/restore. The
+// callback receives a core bound to the transaction so triggers,
+// rollups and cascade join it.
+func (core *engineCore) withWriteTransaction(ctx context.Context, run func(txCore *engineCore) error) error {
+	if core.postgres() {
+		return core.querierFor(ctx).transaction(ctx, func(tx querier) error {
+			txCore := *core
+			txCore.database = tx
+			txCore.services = txCore.buildServices()
+			return run(&txCore)
+		})
+	}
+	snapshot := core.memory.snapshot()
+	if err := run(core); err != nil {
+		core.memory.restore(snapshot)
+		return err
+	}
+	return nil
+}
+
 func (service *recordService) Create(ctx context.Context, session Session, object string, values map[string]Value) (Record, error) {
+	// A write invalidates shared-query reuse in this request.
+	invalidateRequestCache(ctx)
+	var created Record
+	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
+		record, err := (&recordService{core: txCore}).createInternal(ctx, session, object, values)
+		created = record
+		return err
+	})
+	return created, err
+}
+
+func (service *recordService) createInternal(ctx context.Context, session Session, object string, values map[string]Value) (Record, error) {
 	if err := service.checkWriteFields(ctx, session, object, values, PermissionCreate); err != nil {
 		return nil, err
 	}
@@ -64,29 +100,74 @@ func (service *recordService) Create(ctx context.Context, session Session, objec
 		if err := service.core.applyDefaults(ctx, session, object, rules, values); err != nil {
 			return nil, err
 		}
+	}
+	// Before-save flows mutate the pending record; mutations merge
+	// whole on create and are re-validated below.
+	mutated, err := service.core.runBeforeSaveTriggers(ctx, session, object, "created", values, nil)
+	if err != nil {
+		return nil, err
+	}
+	values = mutated
+	if rules != nil {
 		if err := service.core.validateRecordWrite(ctx, session, object, rules, values, nil, true); err != nil {
 			return nil, err
 		}
 	}
+	var record Record
 	if service.core.postgres() {
-		return service.createPostgres(ctx, session, object, values)
-	}
-	record := cloneRecord(values)
-	record["Id"] = service.core.memory.nextID()
-	now := time.Now().UTC().Format(time.RFC3339)
-	record["CreatedAt"] = now
-	record["LastModifiedDate"] = now
-	if _, ok := record["OwnerId"]; !ok {
-		record["OwnerId"] = session.userID
-	}
-	for field, value := range record {
-		if value == nil || value == "" {
-			if field != "Id" {
-				delete(record, field)
+		record, err = service.createPostgres(ctx, session, object, values)
+		if err == nil && rules != nil && len(rules.rollupFields()) > 0 {
+			initial := map[string]Value{}
+			initialiseRollups(rules, initial)
+			if err := service.core.writeRollupValues(ctx, session,
+				rollupParent{object: object, id: fmt.Sprint(record["Id"])}, initial); err != nil {
+				return nil, err
 			}
 		}
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		record = cloneRecord(values)
+		record["Id"] = service.core.memory.nextID()
+		now := time.Now().UTC().Format(time.RFC3339)
+		record["CreatedAt"] = now
+		record["LastModifiedDate"] = now
+		if _, ok := record["OwnerId"]; !ok {
+			record["OwnerId"] = session.userID
+		}
+		for field, value := range record {
+			if value == nil || value == "" {
+				if field != "Id" {
+					delete(record, field)
+				}
+			}
+		}
+		if rules != nil {
+			initialiseRollups(rules, record)
+		}
+		service.core.memory.putRecord(session.tenantID, object, record)
 	}
-	service.core.memory.putRecord(session.tenantID, object, record)
+	raw, err := service.core.rawRecord(ctx, session, object, fmt.Sprint(record["Id"]))
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		raw = record
+	}
+	parents, err := service.core.rollupParentsForChild(ctx, session, object, raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := service.core.refreshRollups(ctx, session, parents, 0); err != nil {
+		return nil, err
+	}
+	if err := service.core.runAfterSaveTriggers(ctx, session, object, "created", raw, nil); err != nil {
+		return nil, err
+	}
+	if service.core.postgres() {
+		return service.Get(ctx, session, object, fmt.Sprint(record["Id"]))
+	}
 	return service.withFormulaFields(ctx, session, object, rules, cloneRecord(record))
 }
 
@@ -219,6 +300,18 @@ func (service *recordService) stripRecord(ctx context.Context, session Session, 
 }
 
 func (service *recordService) Update(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {
+	// A write invalidates shared-query reuse in this request.
+	invalidateRequestCache(ctx)
+	var updated Record
+	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
+		record, err := (&recordService{core: txCore}).updateInternal(ctx, session, object, recordID, values, options)
+		updated = record
+		return err
+	})
+	return updated, err
+}
+
+func (service *recordService) updateInternal(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {
 	if err := service.checkWriteFields(ctx, session, object, values, PermissionEdit); err != nil {
 		return nil, err
 	}
@@ -230,75 +323,121 @@ func (service *recordService) Update(ctx context.Context, session Session, objec
 	if err != nil {
 		return nil, err
 	}
-	if rules != nil {
-		prior, err := service.priorRecord(ctx, session, object, recordID)
-		if err != nil {
+	prior, err := service.priorRecord(ctx, session, object, recordID)
+	if err != nil {
+		if err == ErrNotFound || rules != nil {
 			return nil, err
 		}
+		// No native metadata and no rules: update proceeds as
+		// before, triggers see the pending values only.
+		prior = Record{"Id": recordID}
+	}
+	// Before-save flows see prior merged with the pending values;
+	// only diffs (excluding system fields) merge back.
+	merged := cloneRecord(prior)
+	for field, value := range values {
+		merged[field] = value
+	}
+	mutated, err := service.core.runBeforeSaveTriggers(ctx, session, object, "updated", merged, prior)
+	if err != nil {
+		return nil, err
+	}
+	for field, value := range mutated {
+		switch field {
+		case "Id", "CreatedAt", "LastModifiedDate", "OwnerId", "RecordTypeId":
+			continue
+		}
+		if fmt.Sprint(prior[field]) != fmt.Sprint(value) {
+			values[field] = value
+		}
+	}
+	if rules != nil {
 		if err := service.core.validateRecordWrite(ctx, session, object, rules, values, prior, false); err != nil {
 			return nil, err
 		}
 	}
+	var record Record
 	if service.core.postgres() {
-		return service.updatePostgres(ctx, session, object, recordID, values, options)
-	}
-	record, found := service.core.memory.getRecord(session.tenantID, object, recordID)
-	if !found {
-		return nil, ErrNotFound
-	}
-	if options.IfUnmodifiedSince != nil {
-		if modified, ok := record["LastModifiedDate"].(string); ok {
-			if parsed, err := time.Parse(time.RFC3339, modified); err == nil {
-				if parsed.After(options.IfUnmodifiedSince.Add(999 * time.Millisecond)) {
-					return nil, ErrConflict
+		record, err = service.updatePostgres(ctx, session, object, recordID, values, options)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		stored, found := service.core.memory.getRecord(session.tenantID, object, recordID)
+		if !found {
+			return nil, ErrNotFound
+		}
+		if options.IfUnmodifiedSince != nil {
+			if modified, ok := stored["LastModifiedDate"].(string); ok {
+				if parsed, err := time.Parse(time.RFC3339, modified); err == nil {
+					if parsed.After(options.IfUnmodifiedSince.Add(999 * time.Millisecond)) {
+						return nil, ErrConflict
+					}
 				}
 			}
 		}
-	}
-	for field, value := range values {
-		if value == nil || value == "" {
-			delete(record, field)
-		} else {
-			record[field] = value
+		for field, value := range values {
+			if value == nil || value == "" {
+				delete(stored, field)
+			} else {
+				stored[field] = value
+			}
 		}
+		stored["LastModifiedDate"] = time.Now().UTC().Format(time.RFC3339)
+		service.core.memory.putRecord(session.tenantID, object, stored)
+		record = stored
 	}
-	record["LastModifiedDate"] = time.Now().UTC().Format(time.RFC3339)
-	service.core.memory.putRecord(session.tenantID, object, record)
+	if err := service.core.writeFieldHistory(ctx, session, object, recordID, changedFields(prior, values)); err != nil {
+		return nil, err
+	}
+	raw, err := service.core.rawRecord(ctx, session, object, recordID)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		raw = record
+	}
+	parents, err := service.core.rollupParentsForChild(ctx, session, object, prior, raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := service.core.refreshRollups(ctx, session, parents, 0); err != nil {
+		return nil, err
+	}
+	if err := service.core.runAfterSaveTriggers(ctx, session, object, "updated", raw, prior); err != nil {
+		return nil, err
+	}
+	if service.core.postgres() {
+		return service.Get(ctx, session, object, recordID)
+	}
 	return service.withFormulaFields(ctx, session, object, rules, cloneRecord(record))
 }
 
 func (service *recordService) Delete(ctx context.Context, session Session, object string, recordID string) error {
+	// A write invalidates shared-query reuse in this request.
+	invalidateRequestCache(ctx)
+	return service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
+		return (&recordService{core: txCore}).deleteInternal(ctx, session, object, recordID)
+	})
+}
+
+func (service *recordService) deleteInternal(ctx context.Context, session Session, object string, recordID string) error {
 	if err := service.core.services.Permissions.Require(ctx, session, object, PermissionDelete); err != nil {
 		return err
 	}
 	if err := service.core.services.Permissions.RequireRecord(ctx, session, object, recordID, PermissionDelete); err != nil {
 		return err
 	}
-	if service.core.postgres() {
-		groupID, err := newUUID()
-		if err != nil {
-			return err
-		}
-		affected, err := service.core.querierFor(ctx).exec(ctx, `
-UPDATE md_records SET is_deleted = true, deleted_at = now(), deleted_by = $4,
-  deletion_group_id = $5, deletion_root_id = $5, updated_at = now()
-WHERE tenant_id = $1 AND object_api = $2 AND id = $3 AND is_deleted = false`,
-			session.tenantID, object, recordID, session.userID, groupID)
-		if err != nil {
-			return err
-		}
-		if affected == 0 {
-			return ErrNotFound
-		}
-		return nil
+	groupID, snapshot, err := service.core.deleteRecordTree(ctx, session, object, recordID)
+	if err != nil {
+		return err
 	}
-	record, found := service.core.memory.getRecord(session.tenantID, object, recordID)
-	if !found {
-		return ErrNotFound
+	if err := service.core.writeLifecycleAudit(ctx, session, object, recordID, groupID, "delete"); err != nil {
+		return err
 	}
-	record["IsDeleted"] = true
-	service.core.memory.putRecord(session.tenantID, object, record)
-	return nil
+	// Delete triggers: root only, after the cascade, record and
+	// prior both the pre-delete snapshot.
+	return service.core.runAfterSaveTriggers(ctx, session, object, "deleted", snapshot, snapshot)
 }
 
 func (service *recordService) CreateMany(ctx context.Context, session Session, object string, values []map[string]Value) ([]Record, error) {

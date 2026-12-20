@@ -129,6 +129,13 @@ function componentsFromRows(nodes, propertyRows) {
 function assembleSchema(rows, warnings) {
   const objects = {};
   for (const o of rows.objects) {
+    if (!o.api_name) { warnings.push('object definition without api_name stripped'); continue; }
+    const existingKey = Object.keys(objects)
+      .find((k) => k.toLowerCase() === String(o.api_name).toLowerCase());
+    if (existingKey) {
+      warnings.push(`duplicate object definition ${o.api_name} merged into ${existingKey}`);
+      continue;
+    }
     objects[o.api_name] = clean({
       apiName: o.api_name, label: o.label, pluralLabel: o.plural_label,
       description: o.description, helpText: o.help_text,
@@ -140,6 +147,9 @@ function assembleSchema(rows, warnings) {
     });
   }
   const ensureObject = (api) => {
+    const existingKey = Object.keys(objects)
+      .find((k) => k.toLowerCase() === String(api).toLowerCase());
+    if (existingKey) return objects[existingKey];
     if (!objects[api]) {
       warnings.push(`schema rows reference object ${api} with no md_object_definitions row; stub created`);
       objects[api] = { apiName: api, label: api, fields: [], recordTypes: [], validationRules: [] };
@@ -150,7 +160,14 @@ function assembleSchema(rows, warnings) {
     .find((f) => f.apiName === fieldApi);
 
   for (const f of rows.fields) {
-    ensureObject(f.object_api).fields.push(clean({
+    if (!f.object_api || !f.api_name) {
+      warnings.push('field definition without object/api name stripped'); continue;
+    }
+    const owner = ensureObject(f.object_api);
+    if (owner.fields.some((x) => x.apiName.toLowerCase() === String(f.api_name).toLowerCase())) {
+      warnings.push(`duplicate field ${f.object_api}.${f.api_name} stripped`); continue;
+    }
+    owner.fields.push(clean({
       apiName: f.api_name, label: f.label, dataType: f.data_type,
       relatedObject: f.related_object, relationshipType: f.relationship_type,
       relationshipName: f.relationship_name,
@@ -355,9 +372,8 @@ function buildRole(name, ruleLists, { schema, declaredCustom, appApi = null, mut
         continue;
       }
       if (resource.includes(':')) {
-        // Tab:/RecordType:/Flow:/SystemPermission:/... kept for fidelity;
-        // they grant no object data by themselves.
         keepOther(resource, action, effect);
+        stripWarn(`role ${name}: rule ${resource}/${action} stripped (not an app object rule; grants nothing here)`);
         continue;
       }
       const dot = resource.indexOf('.');
@@ -400,12 +416,19 @@ function buildRole(name, ruleLists, { schema, declaredCustom, appApi = null, mut
 }
 
 function assemblePermissions(rows, schema, warnings, appApi = null) {
-  const declaredCustom = rows.customPermissionDefinitions.map((r) => r.name).sort();
+  const declaredCustom = [...new Set(rows.customPermissionDefinitions
+    .map((r) => r.name).filter(Boolean).map(String))].sort();
   const rulesBySet = new Map();
   for (const r of rows.permissionRules) {
     const key = String(r.permission_set_id);
     if (!rulesBySet.has(key)) rulesBySet.set(key, []);
-    rulesBySet.get(key).push({ resource: r.resource, action: r.action, effect: r.effect });
+    if (!r.resource || !r.action) {
+      warnings.push('permission rule without resource/action stripped'); continue;
+    }
+    rulesBySet.get(key).push({
+      resource: String(r.resource), action: String(r.action),
+      effect: r.effect === 'deny' ? 'deny' : 'allow',
+    });
   }
   const setById = new Map(rows.permissionSets.map((s) => [String(s.id), s]));
   // Role names must be unique in the package (assignments reference them
@@ -423,9 +446,9 @@ function assemblePermissions(rows, schema, warnings, appApi = null) {
     return name;
   };
   const setNameById = new Map(rows.permissionSets.map(
-    (set) => [String(set.id), uniqueRoleName(set.api_name, set.id)]));
+    (set) => [String(set.id), uniqueRoleName(set.api_name ?? `Set:${set.id}`, set.id)]));
   const profileNameById = new Map(rows.profiles.map(
-    (profile) => [String(profile.id), uniqueRoleName(`Profile:${profile.api_name}`, profile.id)]));
+    (profile) => [String(profile.id), uniqueRoleName(`Profile:${profile.api_name ?? profile.id}`, profile.id)]));
   const groupNameById = new Map(rows.permissionGroups.map((group) => [
     String(group.id),
     uniqueRoleName(`Group:${pick(group, 'api_name', 'name', 'label') ?? group.id}`, group.id),
@@ -595,7 +618,11 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
     }
     const tenantSettings = await q(Q.TENANT_SETTINGS_QUERY, [tenantId]);
 
-    const [app] = await q(Q.APP_QUERY, [tenantId, appApi]);
+    const appRows = await q(Q.APP_QUERY, [tenantId, appApi]);
+    if (appRows.length > 1) {
+      throw new Error(`app ${appApi} is ambiguous: ${appRows.length} installed apps share this public name`);
+    }
+    const [app] = appRows;
     if (!app) {
       throw new Error(`app ${appApi} not installed/entitled for tenant ${tenantId}`);
     }
@@ -610,6 +637,9 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
     // Published app version -> exact page/variant snapshots. Without an app
     // version, fall back to menu/activation membership + published heads.
     const [appVersion] = await q(Q.APP_VERSION_QUERY, [tenantId, appApi, version ?? null]);
+    if (version !== undefined && version !== null && !appVersion) {
+      throw new Error(`app ${appApi} version ${version} not found`);
+    }
     let tuples; // { pageApi, variant, pageVersion, menuPosition }
     if (appVersion) {
       if (appVersion.error_count > 0) {
@@ -627,6 +657,16 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       const fallback = await q(Q.APP_PAGES_FALLBACK_QUERY, [tenantId, appApi]);
       tuples = fallback.map((r) => ({ pageApi: r.page_api, variant: null, pageVersion: null }));
     }
+    const tupleSeen = new Set();
+    tuples = tuples.filter((t) => {
+      const key = `${String(t.pageApi).toLowerCase()}\0${String(t.variant ?? '').toLowerCase()}`;
+      if (tupleSeen.has(key)) {
+        warnings.push(`duplicate page ${t.pageApi}.${t.variant ?? ''} in app version; first kept`);
+        return false;
+      }
+      tupleSeen.add(key);
+      return true;
+    });
     if (!tuples.length) throw new Error(`app ${appApi} has no pages in its published version`);
 
     const pageApis = [...new Set(tuples.map((t) => t.pageApi))];
@@ -649,7 +689,11 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       if (t.variant && t.pageVersion) {
         resolved.push({ ...t, pageId: def.id });
       } else {
-        for (const head of heads.filter((h) => String(h.page_id) === String(def.id))) {
+        const pageHeads = heads.filter((h) => String(h.page_id) === String(def.id));
+        if (!pageHeads.some((h) => h.published_version)) {
+          warnings.push(`page ${t.pageApi} has no published layout version; skipped`);
+        }
+        for (const head of pageHeads) {
           if (head.published_version) {
             resolved.push({
               pageApi: t.pageApi, pageId: def.id, variant: head.variant,
@@ -716,6 +760,9 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       const def = defByApi.get(t.pageApi);
       const row = versionRowOf(t) ?? {};
       let components = componentsOf(t);
+      if (!versionRowOf(t)) {
+        warnings.push(`page ${t.pageApi}.${t.variant} layout version ${t.pageVersion} missing; page ships empty`);
+      }
       if (t.desktopBase) {
         components = mergeDesktopOverrides(componentsOf(t.desktopBase), components);
         inheritance.push(`${t.pageApi}.${t.variant}: sparse overrides merged over `
@@ -805,7 +852,7 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       await q(Q.FLOW_TRIGGER_SUBSCRIPTIONS_QUERY, [tenantId])];
     const pageText = JSON.stringify(pages);
     const objectNames = new Set(Object.keys(schema.objects));
-    const includedFlows = activeFlows.filter((flow) => {
+    const includedFlows = activeFlows.filter((flow) => flow.api_name).filter((flow) => {
       if (new RegExp(`\\b${flow.api_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(pageText)) return true;
       return subscriptions.some((s) => String(s.flow_id) === String(flow.id)
         && (s.app_api_name === appApi

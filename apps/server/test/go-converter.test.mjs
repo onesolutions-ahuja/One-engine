@@ -61,20 +61,19 @@ test('formula property preserved as binding, not dropped', () => {
     { kind: 'binding', source: '=@ThisPage.Cart.Total', phase: 'data', functionsKey: 'home/title/text' });
 });
 
-test('unknown component + unknown property blocked, no loadable package', () => {
+test('unknown component + unknown property kept exact with warnings', () => {
   const input = sample();
   input.pages[0].components.push(
     { id: 'x', type: 'Custom:magic', label: 'Magic', visible: true, properties: {} },
     { id: 'y', type: 'smart_label', label: 'Y', visible: true, properties: { madeUpProp: 1 } },
   );
   const r = convertApp(input, { outDir: out(), version: 1 });
-  assert.equal(r.status, 'blocked');
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupported));
   for (const f of ['ui.json', 'functions.json', 'data.json', 'permissions.json']) {
-    assert.equal(existsSync(join(r.versionDir, f)), false, f);
+    assert.equal(existsSync(join(r.versionDir, f)), true, f);
   }
-  assert.deepEqual(r.report.unsupported.map((u) => u.kind).sort(),
-    ['unknown-component', 'unknown-property']);
-  assert.equal(read(join(r.versionDir, 'manifest.json')).status, 'blocked');
+  assert.ok(r.report.warnings.some((w) => /unknown component/.test(w)));
+  assert.ok(r.report.warnings.some((w) => /unknown property/.test(w)));
 });
 
 test('retention: version folders auto-increment, keep last 10', () => {
@@ -147,11 +146,9 @@ test('sql-input mock bundle: validates real and converts with supplied schema/ro
   assert.equal(r.manifest.permissions.source, 'supplied');
 });
 
-test('sql-input mock bundle: missing tenant/schema/roles blocks in real mode', () => {
+test('sql-input mock bundle: missing tenant/app/pages block, schema/roles warn', () => {
   const cases = [
     [{ tenantId: undefined, tenant: { slug: 'x', name: 'X' } }, /missing tenantId/],
-    [{ schema: undefined }, /missing schema/],
-    [{ permissions: { roles: [], customPermissions: [], assignments: [] } }, /missing permissions\.roles/],
     [{ appId: undefined }, /missing appId/],
     [{ pages: {} }, /missing pages/],
   ];
@@ -160,12 +157,22 @@ test('sql-input mock bundle: missing tenant/schema/roles blocks in real mode', (
     const result = validateBundle(broken, { real: true });
     assert.equal(result.ok, false, JSON.stringify(patch));
     assert.ok(result.blocked.some((b) => pattern.test(b)), `${pattern} in ${result.blocked}`);
-    // Test mode warns instead of blocking for the same gaps.
     assert.equal(validateBundle(broken).blocked.some((b) => pattern.test(b)), false);
+  }
+  for (const [patch, pattern] of [
+    [{ schema: undefined }, /no schema\.objects/],
+    [{ permissions: { roles: [], customPermissions: [], assignments: [] } }, /no permissions\.roles/],
+  ]) {
+    const broken = { ...structuredClone(mockBundle()), ...patch };
+    const result = validateBundle(broken, { real: true });
+    assert.equal(result.ok, true, JSON.stringify(result.blocked));
+    assert.ok(result.warnings.some((w) => pattern.test(w)), `${pattern} in ${result.warnings}`);
   }
   const secret = mockBundle();
   secret.tenant.settings = { password_hash: 'x' };
-  assert.ok(validateBundle(secret, { real: true }).blocked.some((b) => /secret field/.test(b)));
+  const secretCheck = validateBundle(secret, { real: true });
+  assert.ok(secretCheck.warnings.some((b) => /secret field .* stripped/.test(b)));
+  assert.equal(JSON.stringify(bundleToConvertArgs(secret)).includes('password_hash'), false);
 });
 
 test('readBundle: guards + read-only transaction rolls back on missing tenant', async () => {
@@ -208,8 +215,8 @@ test('memory mode: packages returned, nothing written to any folder', () => {
   assert.equal(r.packages.report.status, 'ok');
   // Blocked in memory: manifest + report only, no loadable packages.
   const bad = sample();
-  bad.pages[0].components.push({ id: 'x', type: 'Custom:magic', label: 'Magic', visible: true, parentId: 'root', properties: {} });
-  const blocked = convertApp(bad, { memory: true, outDir: dir, version: 8 });
+  bad.pages[0].components.push({ id: 'x', type: 'smart_card_grid', label: 'X', visible: true, parentId: 'root', properties: { objectApiName: 'NoSuchObject', titleField: 'Name' } });
+  const blocked = convertApp(bad, { memory: true, outDir: dir, version: 8, schema: { objects: { Product: ['Name'] } } });
   assert.equal(blocked.status, 'blocked');
   assert.equal(blocked.packages.ui, null);
   assert.equal(blocked.packages.data, null);

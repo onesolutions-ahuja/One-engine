@@ -52,7 +52,12 @@ function resolveAssetRefs(value, pathById) {
 }
 const readJson = (path, fallback) => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : fallback;
 
-function requireId(value, what) {
+function requireId(value, what, memory = false) {
+  // SQL storage needs no safe folder id; only folder mode does.
+  if (memory) {
+    if (!String(value ?? '')) throw new Error(`${what} is missing`);
+    return String(value);
+  }
   if (!ID_RE.test(String(value ?? ''))) throw new Error(`${what} must be a safe immutable ID, got: ${JSON.stringify(value)}`);
   return String(value);
 }
@@ -133,17 +138,25 @@ function convertPage(page, report) {
   const seenIds = new Set();
   for (const c of flat) {
     if (!c.id || seenIds.has(c.id)) {
-      report.unsupported.push({ kind: 'duplicate-or-missing-component-id', page: pageKey, variant: page.variant, componentId: c.id ?? null });
+      // Keep the component (runtime renders it); give the copy a stable
+      // unique id in the package and warn, never block the publish.
+      const base = c.id ?? 'component';
+      let n = 2;
+      while (seenIds.has(`${base}#${n}`)) n += 1;
+      report.warnings.push(`${pageKey}: duplicate/missing component id ${c.id ?? '(none)'} renamed ${base}#${n} in package`);
+      c.id = `${base}#${n}`;
     }
     seenIds.add(c.id);
   }
   const nodes = new Map();
   for (const c of flat) {
     const type = normalizeType(c.type);
-    const widget = COMPONENT_WIDGETS[type];
-    if (!widget) {
-      report.unsupported.push({ kind: 'unknown-component', page: pageKey, variant: page.variant, componentId: c.id, type: c.type });
-      continue;
+    const widget = COMPONENT_WIDGETS[type] ?? 'unknown-placeholder';
+    if (!COMPONENT_WIDGETS[type]) {
+      // Tenant/custom component the catalog does not know: keep it exact
+      // as a placeholder node + warn. Dropping/blocking loses the page;
+      // shell renders a placeholder until the component is converted.
+      report.warnings.push(`${pageKey}/${c.id}: unknown component ${c.type} kept as placeholder`);
     }
     const properties = {};
     const builder = {};
@@ -158,11 +171,10 @@ function convertPage(page, report) {
           converted = convertBindingValue(key, value, report.formulaStats);
           report.functionsConverted += 1;
         } catch (e) {
-          report.unsupported.push({
-            kind: 'formula-blocked', page: pageKey, variant: page.variant,
-            componentId: c.id, type, property: key, command: e.command ?? null,
-            reason: e.message,
-          });
+          // Broken/unknown formula: runtime already errors/no-ops per
+          // component and the page runs. Keep exact source + warn;
+          // shell mirrors runtime. Never block whole publish for one.
+          report.warnings.push(`${pageKey}/${c.id}.${key}: formula not converted (${e.message}); source kept exact`);
         }
         if (converted) report.convertedBindings[`${pageKey}/${c.id}/${key}`] = converted;
         properties[key] = { kind: 'binding', source: value, phase: 'data', functionsKey: `${pageKey}/${c.id}/${key}` };
@@ -174,7 +186,10 @@ function convertPage(page, report) {
       } else if (cls === 'ui' || cls === 'layout') {
         properties[key] = value;
       } else {
-        report.unsupported.push({ kind: 'unknown-property', page: pageKey, variant: page.variant, componentId: c.id, type, property: key });
+        // Unknown/new runtime property: copy exact + warn (shell fallback
+        // ignores what it does not know). Never block, never drop.
+        properties[key] = value;
+        report.warnings.push(`${pageKey}/${c.id}: unknown property ${type}.${key} kept exact`);
       }
     }
     const events = {};
@@ -217,8 +232,12 @@ function convertPage(page, report) {
   const seen = new Set();
   const walk = (n) => { if (seen.has(n.id)) return; seen.add(n.id); n.children.forEach(walk); };
   roots.forEach(walk);
-  for (const id of nodes.keys()) {
-    if (!seen.has(id)) report.unsupported.push({ kind: 'component-cycle', page: pageKey, variant: page.variant, componentId: id });
+  for (const [id, node] of nodes) {
+    if (!seen.has(id)) {
+      report.warnings.push(`${pageKey}/${id}: component parent cycle; promoted to page root`);
+      node.children = node.children.filter((child) => child.id !== id);
+      roots.push(node);
+    }
   }
   const { components: _drop, ...pageMeta } = page;
   return {
@@ -294,8 +313,8 @@ function setAlias(byNameDir, slug, tenantId, index) {
 // package to store, only manifest + report explaining why.
 export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets, memory = false } = {}) {
   const norm = normalizeInput(input, { tenantId, appId });
-  const tenantIdResolved = requireId(norm.tenant?.id, 'tenant.id');
-  const appIdResolved = requireId(norm.app?.id, 'app.id');
+  const tenantIdResolved = requireId(norm.tenant?.id, 'tenant.id', memory);
+  const appIdResolved = requireId(norm.app?.id, 'app.id', memory);
   const tenantName = norm.tenant?.name ?? tenantIdResolved;
   const appName = norm.app?.name ?? norm.app?.label ?? appIdResolved;
   const tenantSlug = slugify(norm.tenant?.slug ?? tenantName);
@@ -322,6 +341,8 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const uniquePages = [...new Set(pages.map((p) => p.apiName))];
   const homePageApiName = norm.app?.homePageApiName
     ?? norm.homePages?.custom ?? norm.homePages?.desktop ?? pages[0].apiName;
+  if (!uniquePages.includes(homePageApiName))
+    report.warnings.push(`home page ${homePageApiName} is not in the published pages`);
   // Phase order (Vishal): UI -> PERMISSION/LOGIN -> DATA RESOLVING
   // (enforced) -> FUNCTION execution. The data
   // package is converted from the UI + functions packages in memory; blocked
@@ -331,19 +352,18 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   // publish instead of shipping a broken image. No list at all (local export
   // test, which carries no media) only warns: there is nothing to emit.
   const assetRefs = referencedAssetIds({ pages: norm.pages, app: norm.appMeta });
-  const suppliedAssets = new Map((assets ?? []).filter((a) => a?.id)
-    .map((a) => [String(a.id).toLowerCase(), a]));
+  const suppliedAssets = new Map();
+  for (const a of assets ?? []) {
+    if (a?.id && !suppliedAssets.has(String(a.id).toLowerCase()))
+      suppliedAssets.set(String(a.id).toLowerCase(), a);
+  }
   const emittedAssets = [];
   const assetPathById = new Map();
   for (const id of assetRefs) {
     const asset = suppliedAssets.get(id);
     if (!asset?.contentBase64) {
       if (assets !== undefined) {
-        report.unsupported.push({
-          kind: 'missing-asset', page: null, variant: null, componentId: null,
-          property: null, key: `asset:${id}`,
-          reason: asset ? 'asset has no content bytes in the bundle' : 'referenced asset is not in the bundle',
-        });
+        report.warnings.push(`referenced asset:${id} ${asset ? 'has no content bytes' : 'is not in the bundle'}; reference kept, image will be missing`);
       } else {
         report.warnings.push(`referenced asset:${id} has no file in this input (export carries no media); reference kept as-is`);
       }
@@ -393,6 +413,9 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
       kind: 'permission-blocked', page: null, variant: null,
       componentId: null, property: null, key: b.key, reason: b.reason,
     });
+  }
+  for (const warning of dataPackage.warnings ?? []) {
+    if (!report.warnings.includes(warning)) report.warnings.push(warning);
   }
   report.dataCounts = dataPackage.counts;
   report.dataBlocked = dataPackage.blocked;

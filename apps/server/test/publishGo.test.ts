@@ -267,19 +267,47 @@ test('a bundle for another tenant is refused, no row written',async()=>{
  assert.equal(h.db.packages.length,0);
 });
 
-test('blocked bundle: 422 with every blocker, no row written',async()=>{
- const broken=bundle();
- delete (broken as Record<string,unknown>).schema;
- delete (broken as Record<string,unknown>).permissions;
+test('blocked bundle: 422 with bundle AND converter blockers in one list, no row',async()=>{
+ // Bundle blocker (no pages) must not hide the converter blocker behind
+ // it: one click reveals everything, grouped with counts.
+ const broken=bundle({pages:{},app:{apiName:'TILL',label:'Till'}});
  const h=harness({bundle:broken});
  const reply=await h.publish();
  assert.equal(reply.error,null);
  assert.equal(reply.status,422);
  assert.equal(reply.body?.status,'blocked');
  const blocked=reply.body?.blocked as string[];
- assert.ok(blocked.some(reason=>/schema/.test(reason)),blocked.join('; '));
- assert.ok(blocked.some(reason=>/permissions\.roles/.test(reason)),blocked.join('; '));
+ assert.ok(blocked.some(reason=>/missing pages/.test(reason)),blocked.join('; '));
+ assert.ok(blocked.some(reason=>/converter:/.test(reason)),blocked.join('; '));
+ assert.equal(reply.body?.blockedCount,blocked.length);
  assert.equal(h.db.packages.length,0,'blocked = no row');
+});
+
+test('nasty tenant data warns+strips, never blocks: unknown component/property, missing asset, duplicate/system roles',async()=>{
+ const nasty=bundle({
+  pages:{'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
+   {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{}},
+   {id:'x',type:'Custom:magic',label:'Magic',visible:true,parentId:'root',properties:{madeUp:1}},
+   {id:'x',type:'smart_label',label:'Dup',visible:true,parentId:'root',
+    properties:{text:'hi',imageSource:'asset:11111111-2222-4333-8444-555555555555'}},
+  ]}},
+  permissions:{roles:[
+   {name:'Manager',objects:{Product:{read:true,fields:{Name:{read:true},Ghost:{read:true}}},
+     ObjectDefinition:{read:true,fields:{}}},appAccess:{read:true},customPermissions:['Nope']},
+   {name:'Manager',objects:{},appAccess:{read:true},customPermissions:[]},
+   {objects:{},customPermissions:[]},
+  ],customPermissions:[],assignments:[{userId:'u1',roles:['Manager','GhostRole']}]},
+ });
+ const h=harness({bundle:nasty});
+ const reply=await h.publish();
+ assert.equal(reply.error,null,JSON.stringify(reply.body));
+ assert.equal(reply.status,200,JSON.stringify(reply.body).slice(0,1500));
+ const warnings=reply.body?.warnings as string[];
+ for(const pattern of [/unknown component/,/unknown property/,/duplicate\/missing component id/,
+   /image will be missing/,/ObjectDefinition stripped/,/duplicate permission role/,
+   /role without a name/,/unknown role GhostRole/])
+  assert.ok(warnings.some(w=>pattern.test(w)),pattern+' in '+warnings.join('; '));
+ assert.equal(h.db.packages.length,1);
 });
 
 test('success stores the package in SQL; each publish is a new version, last 10 kept',async()=>{
@@ -325,7 +353,7 @@ test('success stores the package in SQL; each publish is a new version, last 10 
 test('blocked conversion: 422 summary, no row left behind',async()=>{
  const badPages={'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
   {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{}},
-  {id:'x',type:'Custom:magic',label:'Magic',visible:true,parentId:'root',properties:{}},
+  {id:'x',type:'smart_card_grid',label:'X',visible:true,parentId:'root',properties:{objectApiName:'NoSuchObject',titleField:'Name'}},
  ]}};
  let current:Record<string,unknown>=bundle();
  const h=harness({bundle:()=>current});

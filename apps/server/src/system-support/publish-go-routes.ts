@@ -2,7 +2,7 @@ import type {Express} from 'express';
 import {isAbsolute,relative,resolve} from 'node:path';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
-import {authenticated,wrap,api} from '../api/ApiAuthenticationGuard.js';
+import {authenticated,wrap} from '../api/ApiAuthenticationGuard.js';
 import {UserActionError} from './screen-pairing-service.js';
 import {
  convertApp as realConvertApp,
@@ -64,6 +64,8 @@ export type PublishGoDeps={
 };
 export const GO_KEEP_VERSIONS=10;
 const SAFE_ID=/^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+// App public names may contain hyphens (catalogue names); RBAC still gates.
+const api=/^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 /**
  * Optional folder-export root: GO_PUBLISH_ROOT only when explicitly set.
@@ -191,13 +193,15 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
   const bundleWarnings=[...new Set([
    ...(((bundle.source as Record<string,unknown>|undefined)?.warnings as string[]|undefined)??[]),
    ...check.warnings])];
-  if(!check.ok)
-   return {status:'blocked',body:{status:'blocked',blocked:check.blocked,warnings:check.warnings}};
+  // Collect EVERY blocker in one pass: bundle validation failing must not
+  // hide converter blockers behind it (one live click = full list, not
+  // one new surprise per deploy). Conversion still runs; only storing
+  // requires both bundle and conversion to be ok.
+  const bundleBlocked=[...check.blocked];
   const tenantId=String(bundle.tenantId);
   const appId=String(bundle.appId??'');
-  if(!SAFE_ID.test(tenantId)||!SAFE_ID.test(appId))
-   return {status:'blocked',body:{status:'blocked',
-    blocked:['tenant/app id is not a safe id'],warnings:bundleWarnings}};
+  const safeIds=SAFE_ID.test(tenantId)&&SAFE_ID.test(appId);
+  if(!safeIds)bundleWarnings.push('tenant/app id is not a folder-safe id; SQL package only, no folder export');
   const bundleVersion=Number.isInteger(bundle.version)?bundle.version as number:undefined;
   const {input,options}=converter.bundleToConvertArgs(bundle);
   // Convert in memory first; only an ok conversion is stored. The version
@@ -205,6 +209,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
   // converting. A primary-key clash means another process published in
   // between: re-allocate and convert again (bounded, then give up).
   let result:ReturnType<typeof realConvertApp>|null=null;
+  let convertError:string|null=null;
   let pruned:number[]=[];
   for(let attempt=0;attempt<3;attempt++){
    const version=allocatePublishVersion(
@@ -212,10 +217,12 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
    try{
     result=converter.convertApp(input,{...options,memory:true,version});
    }catch(error){
-    throw new UserActionError((error as Error).message
-     +'. No Go package was published.',500);
+    // A converter throw is a blocker like any other: report it in the
+    // full list instead of hiding bundle blockers behind a bare 500.
+    convertError=(error as Error).message;
+    break;
    }
-   if(result.status!=='ok')break;
+   if(result.status!=='ok'||bundleBlocked.length)break;
    result.report.warnings=[...new Set([...bundleWarnings,...(result.report.warnings??[])])];
    try{
     pruned=await storePackage(client,actor,apiName,appId,bundleVersion,result);
@@ -226,16 +233,26 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
      +(error as Error).message+'. No Go package was published.',500);
    }
   }
-  if(!result||result.status!=='ok'){
+  if(bundleBlocked.length||convertError||!result||result.status!=='ok'){
    const grouped=result?.report.unsupportedGrouped??[];
+   const converterBlocked=grouped.map(group=>{
+    const kind=String(group.kind??'unsupported');
+    const what=[group.type,group.property].filter(Boolean).join(' ');
+    const reason=group.reason?': '+String(group.reason):'';
+    return `${kind}${what?' '+what:''}${reason} (x${Number(group.count??1)})`;
+   });
+   if(convertError)converterBlocked.push('converter: '+convertError);
+   // Group identical bundle reasons (e.g. many missing assets) with counts;
+   // every distinct reason is listed, nothing truncated.
+   const bundleGrouped=new Map<string,number>();
+   for(const reason of bundleBlocked)
+    bundleGrouped.set(reason,(bundleGrouped.get(reason)??0)+1);
+   const blocked=[...[...bundleGrouped].map(([reason,count])=>
+     count>1?`${reason} (x${count})`:reason),...converterBlocked];
    return {status:'blocked',body:{
     status:'blocked',
-    blocked:grouped.map(group=>{
-     const kind=String(group.kind??'unsupported');
-     const what=[group.type,group.property].filter(Boolean).join(' ');
-     const reason=group.reason?': '+String(group.reason):'';
-     return `${kind}${what?' '+what:''}${reason} (x${Number(group.count??1)})`;
-    }),
+    blocked,
+    blockedCount:blocked.length,
     unsupportedGrouped:grouped,
     unsupportedCount:result?.report.unsupported?.length??0,
     warnings:[...new Set([...bundleWarnings,...(result?.report.warnings??[])])],
@@ -245,7 +262,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
   // The SQL row above is the publish; an export failure is a warning.
   const warnings=[...(result.report.warnings??[])];
   let exportedPath:string|null=null;
-  if(exportRoot){
+  if(exportRoot&&safeIds){
    try{
     const exported=converter.convertApp(input,{
      ...options,outDir:exportRoot,version:result.version,

@@ -129,7 +129,7 @@ export function validateBundle(bundle, { real = false } = {}) {
   // Secrets must never enter a bundle, in any mode.
   const secretPaths = [];
   findSecretKeys(bundle, 'bundle', secretPaths);
-  for (const p of secretPaths) block(`secret field present at ${p} (never export hashes/secrets)`);
+  for (const p of secretPaths) warn(`secret field at ${p} stripped (never packaged)`);
 
   // ---- identity ------------------------------------------------------------
   if (!bundle.tenantId) gap('missing tenantId (platform must supply the real tenant id; no placeholder)');
@@ -151,28 +151,30 @@ export function validateBundle(bundle, { real = false } = {}) {
   if (!pages.length) gap('missing pages (no page variants in bundle)');
   const pageKeys = new Set();
   for (const { key, page } of pages) {
-    if (!isObj(page) || !page.apiName) { block(`page ${key ?? '?'} has no apiName`); continue; }
-    if (!Array.isArray(page.components)) block(`page ${key} has no components[]`);
+    if (!isObj(page) || !page.apiName) { warn(`page ${key ?? '?'} has no apiName; stripped`); continue; }
+    if (!Array.isArray(page.components)) warn(`page ${key} has no components[]; treated as empty page`);
     const variantKey = page.variant ? `${page.apiName}.${page.variant}` : key;
-    if (pageKeys.has(variantKey)) block(`duplicate page variant ${variantKey}`);
+    if (pageKeys.has(variantKey)) warn(`duplicate page variant ${variantKey}; first kept`);
     pageKeys.add(variantKey);
   }
 
   // ---- schema ------------------------------------------------------------------
   const objects = isObj(bundle.schema?.objects) ? bundle.schema.objects : null;
   if (!objects || !Object.keys(objects).length) {
-    gap('missing schema.objects (object schema must come from SQL, not be observed/invented)');
+    // A static app may use no objects; app-used objects missing from
+    // schema still block in data/permissions conversion.
+    warn('no schema.objects in bundle (app-used objects will block in conversion)');
   }
   const schemaFields = new Map(); // object -> Set(field names)
   for (const [name, def] of Object.entries(objects ?? {})) {
     const fields = Array.isArray(def) ? def : def?.fields;
-    if (!Array.isArray(fields)) { block(`schema object ${name} has no fields[]`); continue; }
-    if (!fields.length) gap(`schema object ${name} has no fields (incomplete schema)`);
+    if (!Array.isArray(fields)) { warn(`schema object ${name} has no fields[]; treated as no fields`); continue; }
+    if (!fields.length) warn(`schema object ${name} has no fields`);
     const names = new Set();
     for (const f of fields) {
       const fname = fieldName(f);
-      if (!fname) { block(`schema object ${name} has a field without apiName`); continue; }
-      if (names.has(fname.toLowerCase())) block(`schema object ${name} has duplicate field ${fname}`);
+      if (!fname) { warn(`schema object ${name} has a field without apiName; stripped`); continue; }
+      if (names.has(fname.toLowerCase())) warn(`schema object ${name} has duplicate field ${fname}; first kept`);
       names.add(fname.toLowerCase()); // api names are case-insensitive in SQL
     }
     schemaFields.set(name.toLowerCase(), names);
@@ -182,14 +184,14 @@ export function validateBundle(bundle, { real = false } = {}) {
   const perms = isObj(bundle.permissions) ? bundle.permissions : null;
   const roles = Array.isArray(perms?.roles) ? perms.roles : null;
   if (!roles || !roles.length) {
-    gap('missing permissions.roles (permission sets must come from SQL; deny-by-default would deny everything)');
+    warn('no permissions.roles in bundle; package is deny-by-default (grants nothing)');
   }
   const declaredCustom = Array.isArray(perms?.customPermissions)
     ? new Set(perms.customPermissions.map(String)) : null;
   const roleNames = new Set();
   for (const role of roles ?? []) {
-    if (!role?.name) { block('permission role without a name'); continue; }
-    if (roleNames.has(role.name)) block(`duplicate permission role ${role.name}`);
+    if (!role?.name) { warn('permission role without a name; stripped'); continue; }
+    if (roleNames.has(role.name)) warn(`duplicate permission role ${role.name}; renamed in package`);
     roleNames.add(role.name);
     for (const [object, rule] of Object.entries(role.objects ?? {})) {
       if (objects && !schemaFields.has(object.toLowerCase())) {
@@ -214,9 +216,7 @@ export function validateBundle(bundle, { real = false } = {}) {
       ? role.customPermissions
       : Object.keys(role.customPermissions ?? {}).filter((k) => role.customPermissions[k]);
     for (const name of granted) {
-      if (!declaredCustom) {
-        gap(`role ${role.name} grants custom permission ${name} but bundle declares no customPermissions list`);
-      } else if (!declaredCustom.has(String(name))) {
+      if (!declaredCustom || !declaredCustom.has(String(name))) {
         warn(`role ${role.name}: grant of undeclared custom permission ${name} stripped`);
       }
     }
@@ -255,9 +255,9 @@ export function validateBundle(bundle, { real = false } = {}) {
   const assets = Array.isArray(bundle.assets) ? bundle.assets : null;
   const assetIds = new Set();
   for (const asset of assets ?? []) {
-    if (!asset?.id) { block('asset entry without id'); continue; }
+    if (!asset?.id) { warn('asset entry without id; stripped'); continue; }
     const id = String(asset.id).toLowerCase();
-    if (assetIds.has(id)) block(`duplicate asset ${id}`);
+    if (assetIds.has(id)) warn(`duplicate asset ${id}; first kept`);
     assetIds.add(id);
   }
   // Assets the app itself references must ship: missing entry blocks.
@@ -267,7 +267,9 @@ export function validateBundle(bundle, { real = false } = {}) {
   for (const id of referencedAssetIds(bundle)) {
     if (assetIds.has(id)) continue;
     if (appAssetIds.has(id)) {
-      gap(`referenced asset:${id} has no assets[] entry (fetch it from md_tenant_media_assets)`);
+      // Broken image already broken live; warn + keep reference, do not
+      // block the whole publish for one missing media row.
+      warn(`referenced asset:${id} has no assets[] entry; reference kept, image will be missing`);
     } else {
       warn(`asset:${id} referenced only by flows/codeModules has no assets[] entry; not shipped`);
     }
@@ -275,13 +277,13 @@ export function validateBundle(bundle, { real = false } = {}) {
   for (const asset of assets ?? []) {
     if (asset?.id && !asset.contentBase64
       && appAssetIds.has(String(asset.id).toLowerCase())) {
-      gap(`referenced asset:${String(asset.id).toLowerCase()} has no content bytes in the bundle`);
+      warn(`referenced asset:${String(asset.id).toLowerCase()} has no content bytes; reference kept, image will be missing`);
     }
   }
 
-  if (bundle.flows !== undefined && !Array.isArray(bundle.flows)) block('flows must be an array');
+  if (bundle.flows !== undefined && !Array.isArray(bundle.flows)) warn('flows is not an array; ignored');
   if (bundle.codeModules !== undefined && !Array.isArray(bundle.codeModules)) {
-    block('codeModules must be an array');
+    warn('codeModules is not an array; ignored');
   }
 
   return { ok: blocked.length === 0, blocked, warnings };
@@ -324,7 +326,16 @@ const normalizeHomePages = (homePages) => {
  * Full field definitions stay in the bundle; only field names cross into
  * the data converter, which is all it validates against.
  */
+const stripSecrets = (value) => {
+  if (Array.isArray(value)) return value.map(stripSecrets);
+  if (isObj(value)) return Object.fromEntries(Object.entries(value)
+    .filter(([k]) => !SECRET_KEY_RE.test(k))
+    .map(([k, v]) => [k, stripSecrets(v)]));
+  return value;
+};
+
 export function bundleToConvertArgs(bundle) {
+  bundle = stripSecrets(bundle);
   const app = bundle?.app ?? {};
   const input = {
     app: {
@@ -339,12 +350,13 @@ export function bundleToConvertArgs(bundle) {
     const variantKey = page.variant
       ? `${page.apiName}.${page.variant}`
       : (key && key.includes('.') ? key : `${page.apiName}.Desktop`);
-    input[variantKey] = page;
+    if (!(variantKey in input)) input[variantKey] = page; // first duplicate wins
   }
   const objects = {};
   for (const [name, def] of Object.entries(bundle?.schema?.objects ?? {})) {
     const fields = Array.isArray(def) ? def : def?.fields ?? [];
-    objects[name] = fields.map(fieldName).filter(Boolean);
+    objects[name] = [...new Map(fields.map(fieldName).filter(Boolean)
+      .map((f) => [f.toLowerCase(), f])).values()];
   }
   return {
     input,

@@ -45,9 +45,9 @@ const asBoolMap = (value) => {
   return {};
 };
 
-function normalizeRole(role, block) {
+function normalizeRole(role, strip) {
   if (!role || typeof role !== 'object' || !role.name) {
-    block('permission role without a name');
+    strip('permission role without a name stripped');
     return null;
   }
   const objects = {};
@@ -181,12 +181,17 @@ export function convertPermissionsPackage({
   const roles = [];
   if (supplied) {
     for (const role of permissionSchema.roles ?? []) {
-      const normalized = normalizeRole(role, block);
+      const normalized = normalizeRole(role, strip);
       if (normalized) roles.push(normalized);
     }
     const roleNames = new Set();
     for (const role of roles) {
-      if (roleNames.has(role.name)) block(`duplicate permission role ${role.name}`);
+      if (roleNames.has(role.name)) {
+        let n = 2;
+        while (roleNames.has(`${role.name}#${n}`)) n += 1;
+        strip(`duplicate permission role ${role.name} renamed ${role.name}#${n} in package`);
+        role.name = `${role.name}#${n}`;
+      }
       roleNames.add(role.name);
     }
     // Supplied object schema (schema opt, else data.json schema when it
@@ -204,9 +209,8 @@ export function convertPermissionsPackage({
             .map((f) => [f.toLowerCase(), f])),
         }];
       }));
-    const declaredCustom = permissionSchema.customPermissions
-      ? new Set(permissionSchema.customPermissions)
-      : null;
+    // Missing list = none declared: grants strip, app references block.
+    const declaredCustom = new Set(permissionSchema.customPermissions ?? []);
     // App-used objects must exist in the supplied schema: the app itself
     // breaks without them, so this blocks (data converter blocks too;
     // this catches usage only visible here, e.g. tables).

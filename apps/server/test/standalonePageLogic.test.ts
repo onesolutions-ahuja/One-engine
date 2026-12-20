@@ -15,9 +15,11 @@ import test from 'node:test';
 import {transform} from 'esbuild';
 import {FORMULA_DICTIONARY} from '../src/page-compiler/code/formulaDictionary.js';
 import {F} from '../src/page-compiler/code/formulaLibrary.js';
-import {compileDisplayFormula} from '../src/page-compiler/standalone/plainFormulas.js';
+import {compileActionFormula,compileDisplayFormula,compileServerActionFormula}
+ from '../src/page-compiler/standalone/plainFormulas.js';
 import {helperSource, ALL_HELPERS, hasHelper, formulasLibrarySource}
  from '../src/page-compiler/standalone/helpers.js';
+import {pruneUnusedFiles} from '../src/page-compiler/standalone/pruneUnused.js';
 import {pageLogicSource, sharedServerSource}
  from '../src/page-compiler/standalone/pageLogic.js';
 import {pageServerSource, pageServerEntries}
@@ -309,4 +311,80 @@ test('a page with no component values keeps no State type of its own', ()=>{
  // Its handler is still a plain function of the page's context.
  assert.match(logic.logic,/export async function handlePayButtonClick\(_?ctx: Ctx, go: Go/);
  assert.deepEqual(logic.issues,[]);
+});
+
+test('an action variable is declared once, then assigned (Dim x, then x = …)',()=>{
+ // Live Quidtill v668: a Function call inlines as LET(NegBlocked_r, "") then
+ // LET(NegBlocked_r, <answer>); declaring at each LET emitted `let NegBlocked_r` twice and
+ // the standalone build failed with "already been declared".
+ const neg='ACTIONS(LET(NegBlocked_r, ""), LET(pr, 1), LET(NegBlocked_r, pr > 0),'
+  +' IF(NegBlocked_r, INFOSCREEN("Out of stock")))';
+ for(const compile of [compileActionFormula,compileServerActionFormula]){
+  const lines=compile(neg,'').lines;
+  assert.equal(lines.filter(line=>/\blet\b.*NegBlocked_r/.test(line)).length,1,lines.join('\n'));
+  assert.ok(lines.includes('NegBlocked_r = (pr > 0);'),lines.join('\n'));
+ }
+ // The same for a record fetched twice under one name, and a variable first set in a branch.
+ const twice=compileActionFormula(
+  'ACTIONS(GETRECORD(Product, Id, 1, AS(prx)), GETRECORD(Product, Id, 2, AS(prx)))','').lines;
+ assert.equal(twice.filter(line=>/\b(?:let|const)\b.*\bprx\b/.test(line)).length,1,twice.join('\n'));
+ const branch=compileActionFormula('ACTIONS(IF(TRUE, LET(nb, 1)), LET(nb, nb + 1))','').lines;
+ assert.equal(branch[0],'let nb;');
+ assert.ok(!branch.slice(1).some(line=>line.includes('let nb')),branch.join('\n'));
+});
+
+test('no action shape re-declares a name: results, loop items, converter counters',async ()=>{
+ // Every way one action can set the same name twice, or a converter-made name can meet the
+ // action's own: each must still compile as one function body.
+ const shapes=[
+  'ACTIONS(CREATEPDF("a", AS(file)), CREATEPDF("b", AS(file)), LET(file, 1))',
+  'ACTIONS(FOREACH(Product, AS(item), ACTIONS(LET(item, item), LET(total, item))), LET(total, total))',
+  'ACTIONS(LOOP(3, AS(item), LET(item, item)), LET(item, 1))',
+  'ACTIONS(LET(rounds, 5), WHILE(rounds < 10, LET(rounds, rounds + 1)))',
+  'ACTIONS(LET(tries, 1), LET(most, 2), REPEAT(GETRECORD(Product, Id, tries, AS(prx)), prx, 1, most),'
+   +' GETRECORD(Product, Id, 2, AS(prx)))',
+  'ACTIONS(LET(index, 1), LOOP(index + 2, AS(item), LET(total, item.Index)), LET(total, total))',
+  'ACTIONS(IF(TRUE, GETRECORD(Product, Id, 1, AS(prx)), GETRECORD(Product, Id, 2, AS(prx))),'
+   +' LET(prx, prx))',
+ ];
+ for(const shape of shapes)for(const compile of [compileActionFormula,compileServerActionFormula]){
+  const lines=compile(shape,'').lines;
+  const body='async function action(ctx, go) {\n'+lines.join('\n')+'\n}';
+  // esbuild refuses a duplicate declaration in one scope, as the standalone build does.
+  await transform(body,{loader:'ts'});
+ }
+ // The converter's counter never shadows the action's own variable of the same name.
+ const rounds=compileActionFormula(shapes[3],'').lines.join('\n');
+ assert.match(rounds,/for \(let rounds2 = 0; \(rounds < 10\); rounds2\+\+\)/);
+});
+
+test('a top-declared variable assigned once becomes a const at its assignment',()=>{
+ // Action variables are declared once at the top; one assigned once and only read after it
+ // must not stay a `let` (the generated app lints prefer-const with no warnings).
+ const source=[
+  'export async function action() {',
+  '  let pr, total, nb, item, early, saved;',
+  '  pr = await getRecord("Product");',
+  '  saved = await saveRecord("Product", pr);',
+  '  total = pr;',
+  '  if (total) {',
+  '    nb = 1;',
+  '    show(nb);',
+  '  }',
+  '  for (item of [1, 2]) show(item);',
+  '  show(early);',
+  '  early = 2;',
+  '  return total;',
+  '}',
+  '',
+ ].join('\n');
+ const out=pruneUnusedFiles([{path:'action.ts',content:source}])[0]!.content;
+ assert.match(out,/let item, early;/);
+ assert.match(out,/const pr = await getRecord\("Product"\);/);
+ assert.match(out,/const total = pr;/);
+ assert.match(out,/const nb = 1;/);
+ assert.doesNotMatch(out,/let pr|let total|let nb/);
+ // Assigned and never read: the step runs, the name goes.
+ assert.match(out,/await saveRecord\("Product", pr\);/);
+ assert.doesNotMatch(out,/saved/);
 });

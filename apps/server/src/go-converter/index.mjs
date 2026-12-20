@@ -10,3 +10,4 @@
 export { convertApp, findInIndex, normalizeInput, slugify } from './converter.mjs';
 export { readBundle } from './sql-input/reader.mjs';
 export { validateBundle, bundleToConvertArgs, BUNDLE_KIND } from './sql-input/bundle.mjs';
+export { flattenPage, pageStates, assemblyAudit } from './assembly.mjs';

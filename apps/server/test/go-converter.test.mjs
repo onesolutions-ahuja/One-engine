@@ -358,3 +358,40 @@ test('runtime-accepted forms never block (audit regression)', async () => {
   assert.ok(general.Never.blocked);
   assert.equal(general.Fine.steps.length, 1);
 });
+
+test('assembly: child coords from parent top-left; panel fills; popup on top', async () => {
+  const { flattenPage, pageStates } = await import('../src/go-converter/assembly.mjs');
+  const node = (id, type, x, y, w, h, extra = {}) => ({
+    id, type, label: id, position: { x, y, width: w, height: h }, properties: {}, children: [], ...extra,
+  });
+  const p0 = node('p0', 'smart_container', 999, 999, 10, 10, {
+    builder: { pageIndex: 0 }, properties: { pageKey: 'Sale' },
+    children: [node('a', 'smart_button', 24, 20, 100, 40)],
+  });
+  const p1 = node('p1', 'smart_container', 0, 0, 1920, 1080, {
+    builder: { pageIndex: 1 }, properties: { pageKey: 'Refund' }, children: [],
+  });
+  const pop = node('pop', 'smart_container', 500, 200, 600, 400, {
+    properties: { layerPopup: true }, parentId: 'mp',
+    children: [node('ok', 'smart_button', 10, 10, 80, 40, { parentId: 'pop' })],
+  });
+  const mp = node('mp', 'smart_multipage', 0, 0, 1920, 1080, { children: [p0, p1, pop] });
+  const page = { components: [mp], layout: { canvasWidth: 1920, canvasHeight: 1080 } };
+  assert.deepEqual(flattenPage(page).map((i) => i.node.id), ['mp', 'p0', 'a']);
+  const open = flattenPage(page, { openPopups: ['pop'] });
+  assert.deepEqual(open.map((i) => i.node.id), ['mp', 'p0', 'a', 'pop', 'ok']);
+  assert.deepEqual([open[4].x, open[4].y], [510, 210]);
+  assert.deepEqual(pageStates(page).map((s) => s.name), ['base', 'panel-Sale', 'panel-Refund', 'popup-pop']);
+});
+
+test('convert: non-container parent roots component like runtime, warns orphan', () => {
+  const input = sample();
+  input.pages[0].components.push(
+    { id: 'stray', type: 'smart_label', label: 'Stray', visible: true, parentId: 'pay', properties: { text: 'x' } },
+  );
+  const r = convertApp(input, { outDir: out(), version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const ui = read(join(r.versionDir, 'ui.json'));
+  assert.ok(ui.pages[0].components.some((c) => c.id === 'stray'), 'stray at page root');
+  assert.ok(r.report.orphans.some((o) => o.componentId === 'stray' && o.kind === 'non-container-parent'));
+});

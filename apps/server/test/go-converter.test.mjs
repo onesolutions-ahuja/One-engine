@@ -178,3 +178,15 @@ test('readBundle: guards + read-only transaction rolls back on missing tenant', 
     ['BEGIN', 'SET TRANSACTION READ ONLY', calls[2].sql, 'ROLLBACK']);
   assert.deepEqual(calls[2].params, [TENANT_ID]);
 });
+
+test('sql-input optional columns: correct custom_target names, to_jsonb tolerant', async () => {
+  const { QUERY_LIST, LAYOUT_VERSIONS_QUERY } = await import(
+    '../src/go-converter/sql-input/queries.mjs');
+  assert.ok(LAYOUT_VERSIONS_QUERY.includes("to_jsonb(v)->>'custom_target_min_width'"));
+  assert.ok(!/\bcustom_target_(min|max)\b(?!_width)/.test(LAYOUT_VERSIONS_QUERY));
+  for (const col of ['run_published_code', 'guest_enabled', 'error_count',
+    'menu_position', 'expires_after', 'is_system']) {
+    const hit = QUERY_LIST.find(({ sql }) => sql.includes(col));
+    assert.ok(hit.sql.includes(`->>'${col}'`), `${col} must be to_jsonb-tolerant`);
+  }
+});

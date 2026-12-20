@@ -37,6 +37,8 @@ type Reply={status:number;body:Record<string,unknown>|null;error:Error|null};
 function harness(options:{
  bundle?:Record<string,unknown>|(()=>Record<string,unknown>);
  deny?:string;
+ env?:NodeJS.ProcessEnv;
+ noPublishRoot?:boolean;
 }={}){
  const root=mkdtempSync(join(tmpdir(),'publish-go-'));
  const rbacCalls:Array<[string,string,string,string]>=[];
@@ -59,7 +61,8 @@ function harness(options:{
    rbacCalls.push([tenantId,userId,resource,action]);
    if(options.deny===resource)throw Error('Permission denied');
   }},
-  publishRoot:root,
+  ...(options.noPublishRoot?{}:{publishRoot:root}),
+  ...(options.env?{env:options.env}:{}),
   converter,
  };
  let handler:((req:unknown,res:unknown,next:(e:Error)=>void)=>void)|null=null;
@@ -215,5 +218,63 @@ test('blocked conversion: 422 summary, no partial version left behind',async()=>
   const index=JSON.parse(readFileSync(join(h.root,'tenants','index.json'),'utf8'));
   assert.equal(index.tenants.tnt_1.apps.app_1.latestVersion,3);
   assert.equal(existsSync(join(h.root,'tenants','tnt_1','apps','app_1','versions','3','ui.json')),true);
+ }finally{h.cleanup();}
+});
+
+test('production without GO_PUBLISH_ROOT: blocked setup message, no SQL read, nothing written',async()=>{
+ const h=harness({noPublishRoot:true,env:{NODE_ENV:'production'} as NodeJS.ProcessEnv});
+ try{
+  const reply=await h.call({version:4});
+  assert.equal(reply.error,null);
+  assert.equal(reply.status,422);
+  assert.equal(reply.body?.status,'blocked');
+  const blocked=reply.body?.blocked as string[];
+  assert.match(blocked[0]??'',/GO_PUBLISH_ROOT/);
+  assert.match(blocked[0]??'',/kept across deploys/);
+  assert.equal(h.readCalls.length,0,'blocked before any SQL read');
+ }finally{h.cleanup();}
+ // Dev/test default still works without the env var.
+ const dev=harness({env:{NODE_ENV:'development'} as NodeJS.ProcessEnv});
+ try{
+  const reply=await dev.call();
+  assert.equal(reply.status,200);
+ }finally{dev.cleanup();}
+});
+
+test('explicit version converts that recorded version, not only the live one',async()=>{
+ const h=harness();
+ try{
+  const reply=await h.call({version:4});
+  assert.equal(reply.status,200);
+  assert.deepEqual(h.readCalls[0]!.options,
+   {tenantId:'tnt_1',appApi:'TILL',version:4,isolation:'repeatable-read'});
+ }finally{h.cleanup();}
+});
+
+test('assets emitted into the package and listed in the manifest',async()=>{
+ const assetId='55555555-5555-4555-8555-555555555555';
+ const withAsset=bundle({
+  pages:{'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
+   {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{gap:12}},
+   {id:'grid',type:'smart_card_grid',label:'Products',visible:true,parentId:'root',
+    properties:{objectApiName:'Product',imageSource:'asset:'+assetId}},
+  ]}},
+  assets:[{id:assetId,name:'logo.png',contentType:'image/png',checksum:'abc',
+   byteSize:4,contentBase64:Buffer.from([1,2,3,4]).toString('base64')}],
+ });
+ const h=harness({bundle:withAsset});
+ try{
+  const reply=await h.call();
+  assert.equal(reply.status,200,JSON.stringify(reply.body));
+  const dir=join(h.root,String(reply.body?.path));
+  const assetPath='assets/'+assetId+'.png';
+  assert.equal(readFileSync(join(dir,assetPath)).length,4);
+  const manifest=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'));
+  assert.deepEqual(manifest.assets.map((a:{path:string})=>a.path),[assetPath]);
+  assert.ok(manifest.packages.includes(assetPath));
+  const ui=readFileSync(join(dir,'ui.json'),'utf8');
+  assert.ok(ui.includes(assetPath));
+  assert.ok(!ui.includes('asset:'+assetId));
+  assert.equal((reply.body?.counts as Record<string,unknown>).assets,1);
  }finally{h.cleanup();}
 });

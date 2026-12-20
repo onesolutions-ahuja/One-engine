@@ -70,20 +70,20 @@ func indexStatement(native *nativeObject, hint indexHint) (string, bool) {
 		if !nativeColumnPattern.MatchString(meta.columnName) {
 			return "", false
 		}
-		return fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %q (tenant_id, %q)",
+		return fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %q (tenant_id, %q)",
 			name, native.tableName, meta.columnName), true
 	}
 	// Extras jsonb field: expression index on the text value.
-	return fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %q (tenant_id, (extras->>'%s'))",
+	return fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %q (tenant_id, (extras->>'%s'))",
 		name, native.tableName, field), true
 }
 
 // ensurePackageIndexes creates hint indexes for every loaded
 // package. Failures never block serving: they are recorded as load
-// warnings. CREATE INDEX IF NOT EXISTS is idempotent; it takes a
-// write lock on the native table while building, so on a large
-// table a first publish can pause writes briefly — the same trade
-// the platform makes for its own indexes. Memory mode is a no-op.
+// warnings. CREATE INDEX CONCURRENTLY IF NOT EXISTS never locks
+// the live table against writes; it cannot run inside a
+// transaction, and this load path is not in one. Memory mode is a
+// no-op.
 func (core *engineCore) ensurePackageIndexes(ctx context.Context) []string {
 	if !core.postgres() {
 		return nil
@@ -110,26 +110,19 @@ func (core *engineCore) ensurePackageIndexes(ctx context.Context) []string {
 	return warnings
 }
 
-// resolveTranslations returns apiName -> value for one locale:
-// exact language first, then its base language (en-GB -> en), then
-// en. Main custom labels are exact-only with no fallback and are
-// not applied in the page runtime; the owner asked for locale
-// serving with fallback here, so this deliberately diverges.
+// resolveTranslations returns apiName -> value for one locale,
+// copying main exactly: exact language match only, case-sensitive,
+// no base-language or en fallback. A locale with no labels gets an
+// empty map.
 func resolveTranslations(translations []translation, locale string) map[string]string {
 	locale = strings.TrimSpace(locale)
-	base := locale
-	if cut := strings.IndexAny(base, "-_"); cut > 0 {
-		base = base[:cut]
-	}
 	resolved := map[string]string{}
-	for _, wanted := range []string{"en", base, locale} {
-		if wanted == "" {
-			continue
-		}
-		for _, entry := range translations {
-			if strings.EqualFold(entry.Language, wanted) {
-				resolved[entry.APIName] = entry.Value
-			}
+	if locale == "" {
+		return resolved
+	}
+	for _, entry := range translations {
+		if entry.Language == locale {
+			resolved[entry.APIName] = entry.Value
 		}
 	}
 	return resolved

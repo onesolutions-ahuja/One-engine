@@ -660,6 +660,14 @@ type transactionService struct {
 	core *engineCore
 }
 
+// txFrame is one InTransaction segment's flow-start savepoint:
+// Rollback (Roll Back Records) rolls back to it and re-arms it, so
+// execution continues in a fresh segment, variables surviving.
+type txFrame struct {
+	savepoint string         // Postgres savepoint name
+	snapshot  memorySnapshot // memory-mode segment start
+}
+
 func (service *transactionService) InTransaction(ctx context.Context, session Session, options TransactionOptions, run func(services Services) error) error {
 	if service.core.postgres() {
 		return service.core.querierFor(ctx).transaction(ctx, func(tx querier) error {
@@ -668,15 +676,54 @@ func (service *transactionService) InTransaction(ctx context.Context, session Se
 			// become savepoints), whatever ctx the caller passes.
 			txCore := *service.core
 			txCore.database = tx
+			id, err := newUUID()
+			if err != nil {
+				return err
+			}
+			savepoint := "flow_start_" + strings.ReplaceAll(id, "-", "")
+			if _, err := tx.exec(ctx, "SAVEPOINT "+savepoint); err != nil {
+				return err
+			}
+			txCore.txFrame = &txFrame{savepoint: savepoint}
 			txCore.services = txCore.buildServices()
 			return run(txCore.services)
 		})
 	}
+	txCore := *service.core
 	snapshot := service.core.memory.snapshot()
-	if err := run(service.core.services); err != nil {
+	txCore.txFrame = &txFrame{snapshot: snapshot}
+	txCore.services = txCore.buildServices()
+	if err := run(txCore.services); err != nil {
 		service.core.memory.restore(snapshot)
 		return err
 	}
+	return nil
+}
+
+// Rollback copies Roll Back Records: ROLLBACK TO SAVEPOINT
+// flow_start_<runId>, then RELEASE and re-arm, so later writes
+// commit normally. Outside a transaction it is a clear error.
+func (service *transactionService) Rollback(ctx context.Context, session Session) error {
+	frame := service.core.txFrame
+	if frame == nil {
+		return &Error{Code: CodeUnavailable,
+			Message: "Roll Back Records requires an active transaction"}
+	}
+	if service.core.postgres() {
+		querier := service.core.querierFor(ctx)
+		if _, err := querier.exec(ctx, "ROLLBACK TO SAVEPOINT "+frame.savepoint); err != nil {
+			return err
+		}
+		if _, err := querier.exec(ctx, "RELEASE SAVEPOINT "+frame.savepoint); err != nil {
+			return err
+		}
+		if _, err := querier.exec(ctx, "SAVEPOINT "+frame.savepoint); err != nil {
+			return err
+		}
+		return nil
+	}
+	service.core.memory.restore(frame.snapshot)
+	frame.snapshot = service.core.memory.snapshot()
 	return nil
 }
 

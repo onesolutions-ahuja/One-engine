@@ -92,20 +92,29 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 	config.PlatformHost = strings.ToLower(strings.TrimSpace(config.PlatformHost))
 	server := &Server{config: config, loader: newPackageLoader(config.TenantRoot)}
 	core := &engineCore{
-		loader:           server.loader,
-		platformHost:     config.PlatformHost,
-		actions:          map[string]ActionFunc{},
-		idempotent:       map[string]*idempotentResult{},
-		actionsMu:        &sync.RWMutex{},
-		idemMu:           &sync.Mutex{},
-		nativeMeta:       &sync.Map{},
-		decisions:        &sync.Map{},
-		pendingMu:        &sync.Mutex{},
-		pendingSignIns:   map[string]pendingSignIn{},
-		passwordFailures: map[string]passwordFail{},
-		waitMu:           &sync.Mutex{},
-		waitPayloads:     map[string]continuationPayload{},
-		httpClient:       config.HTTPClient,
+		loader:             server.loader,
+		platformHost:       config.PlatformHost,
+		actions:            map[string]ActionFunc{},
+		idempotent:         map[string]*idempotentResult{},
+		actionsMu:          &sync.RWMutex{},
+		idemMu:             &sync.Mutex{},
+		nativeMeta:         &sync.Map{},
+		decisions:          &sync.Map{},
+		pendingMu:          &sync.Mutex{},
+		pendingSignIns:     map[string]pendingSignIn{},
+		passwordFailures:   map[string]passwordFail{},
+		waitMu:             &sync.Mutex{},
+		waitPayloads:       map[string]continuationPayload{},
+		httpClient:         config.HTTPClient,
+		guestOpenLimiter:   newSlidingLimiter(guestOpenLimit, rateLimitWindow),
+		screenStartLimiter: newSlidingLimiter(screenStartLimit, rateLimitWindow),
+		pairingLimiter:     newSlidingLimiter(pairingLimit, rateLimitWindow),
+		pairingMu:          &sync.Mutex{},
+		memoryPairings:     map[string]*memoryPairing{},
+		memoryGuestLinks:   map[string]*memoryGuestLink{},
+		flowSvcMu:          &sync.Mutex{},
+		contextSelections:  map[string]string{},
+		orchestrationStage: map[string]*orchestrationStageState{},
 	}
 	if core.httpClient == nil {
 		core.httpClient = &http.Client{
@@ -206,6 +215,26 @@ type engineCore struct {
 	waitPayloads     map[string]continuationPayload
 	pollerStop       chan struct{}
 	scheduledSeen    map[string]bool
+
+	// Guest open / screen start / pairing rate limits (main
+	// limits, ratelimit.go) and memory-mode pairing + guest-link
+	// stores (pairing.go, guestopen.go).
+	guestOpenLimiter   *slidingLimiter
+	screenStartLimiter *slidingLimiter
+	pairingLimiter     *slidingLimiter
+	pairingMu          *sync.Mutex
+	memoryPairings     map[string]*memoryPairing
+	memoryGuestLinks   map[string]*memoryGuestLink
+
+	// Flow services (flowservices.go): memory-mode context
+	// selections, published events and orchestration stages, plus
+	// the transaction frame Rollback rolls back to. txFrame is set
+	// only on the core copy bound to one InTransaction call.
+	flowSvcMu          *sync.Mutex
+	contextSelections  map[string]string
+	publishedEvents    []publishedEvent
+	orchestrationStage map[string]*orchestrationStageState
+	txFrame            *txFrame
 }
 
 type idempotentResult struct {

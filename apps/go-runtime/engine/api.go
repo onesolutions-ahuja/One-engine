@@ -671,6 +671,30 @@ type FlowService interface {
 	// and web code: one transaction, effects returned to the client,
 	// messages sent after commit, callouts by rollback and re-run.
 	ExecuteAction(ctx context.Context, session Session, app App, bindingKey string, event string, inputs ActionInputs) (ActionResult, error)
+
+	// BusinessContext reads or writes the actor's own business
+	// context selection, for Get/Set/Clear Context flow elements.
+	// Action is "get", "set" or "clear". Actor-only: a user can
+	// only see and change their own selection
+	// (md_user_context_selections), as in the main runtime.
+	// Get returns the selected record id, "" when none.
+	BusinessContext(ctx context.Context, session Session, action string, contextAPI string, recordID string) (string, error)
+
+	// AvailableSlots lists bookable slots, for Get Available Slots.
+	// Config and inputs carry the element config exactly as saved
+	// (duration, window, resource); availability guard semantics
+	// copy the main runtime.
+	AvailableSlots(ctx context.Context, session Session, config map[string]Value, inputs map[string]Value) ([]Record, error)
+
+	// PublishEvent publishes one platform event, for Publish
+	// Platform Event. Subscribers run as in the main runtime;
+	// forbidden in before-save and platform-event-triggered flows.
+	PublishEvent(ctx context.Context, session Session, eventAPI string, values map[string]Value) error
+
+	// OrchestrationStage pauses at an orchestration stage and
+	// returns the resume label ("Approved" or "Rejected") once
+	// the stage completes, copying main ANY/ALL semantics.
+	OrchestrationStage(ctx context.Context, session Session, stage string, values map[string]Value) (string, error)
 }
 
 // Channel is one message channel. The values copy the formula command
@@ -750,4 +774,8 @@ type TransactionOptions struct {
 // when the action rolls back.
 type TransactionService interface {
 	InTransaction(ctx context.Context, session Session, options TransactionOptions, run func(services Services) error) error
+
+	// Rollback rolls back to the flow-start savepoint, for Roll
+	// Back Records. Variables are not rolled back, as in main.
+	Rollback(ctx context.Context, session Session) error
 }

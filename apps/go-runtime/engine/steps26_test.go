@@ -92,7 +92,7 @@ func TestIndexHintStatements(t *testing.T) {
 	}
 	statement, ok := indexStatement(native, indexHint{Object: "Product", Field: "Name"})
 	if !ok || !strings.Contains(statement, "(tenant_id, \"f_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\")") ||
-		!strings.Contains(statement, "CREATE INDEX IF NOT EXISTS go_idx_") {
+		!strings.Contains(statement, "CREATE INDEX CONCURRENTLY IF NOT EXISTS go_idx_") {
 		t.Fatalf("column index %q %v", statement, ok)
 	}
 	statement, ok = indexStatement(native, indexHint{Object: "Product", Field: "Price"})
@@ -207,14 +207,18 @@ func TestResolveTranslations(t *testing.T) {
 	if got := resolveTranslations(translations, "fr-CA")["Hello"]; got != "Allo" {
 		t.Fatalf("exact %q", got)
 	}
-	if got := resolveTranslations(translations, "fr-FR")["Hello"]; got != "Bonjour" {
-		t.Fatalf("base %q", got)
+	// Main exact-only: no base-language or en fallback, case-sensitive.
+	if got := resolveTranslations(translations, "fr-FR"); len(got) != 0 {
+		t.Fatalf("base fallback must not happen: %v", got)
 	}
-	if got := resolveTranslations(translations, "de-DE")["Hello"]; got != "Hello" {
-		t.Fatalf("en fallback %q", got)
+	if got := resolveTranslations(translations, "de-DE"); len(got) != 0 {
+		t.Fatalf("en fallback must not happen: %v", got)
 	}
-	if got := resolveTranslations(translations, "fr")["Bye"]; got != "Bye" {
-		t.Fatalf("missing in locale falls to en %q", got)
+	if got := resolveTranslations(translations, "fr"); got["Hello"] != "Bonjour" || len(got) != 1 {
+		t.Fatalf("exact fr only: %v", got)
+	}
+	if got := resolveTranslations(translations, "FR"); len(got) != 0 {
+		t.Fatalf("case-sensitive: %v", got)
 	}
 	if got := resolveTranslations(nil, "fr"); len(got) != 0 {
 		t.Fatalf("empty %v", got)

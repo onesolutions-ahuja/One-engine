@@ -147,6 +147,18 @@ func (fake *stepsFakeFlows) RegisterAction(App, string, string, ActionFunc) erro
 func (fake *stepsFakeFlows) ExecuteAction(context.Context, Session, App, string, string, ActionInputs) (ActionResult, error) {
 	return ActionResult{}, nil
 }
+func (fake *stepsFakeFlows) BusinessContext(context.Context, Session, string, string, string) (string, error) {
+	return "", nil
+}
+func (fake *stepsFakeFlows) AvailableSlots(context.Context, Session, map[string]Value, map[string]Value) ([]Record, error) {
+	return nil, nil
+}
+func (fake *stepsFakeFlows) PublishEvent(context.Context, Session, string, map[string]Value) error {
+	return nil
+}
+func (fake *stepsFakeFlows) OrchestrationStage(context.Context, Session, string, map[string]Value) (string, error) {
+	return "Approved", nil
+}
 
 func stepsTestCore() (*engineCore, *stepsFakeData) {
 	data := &stepsFakeData{aggregate: 42}

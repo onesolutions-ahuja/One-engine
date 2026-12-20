@@ -58,113 +58,8 @@ func (service *guestService) GuestLink(ctx context.Context, session Session, app
 	database := service.core.querierFor(ctx)
 	var linkURL string
 	err := database.transaction(ctx, func(tx querier) error {
-		settings, err := tx.query(ctx, `
-SELECT m.guest_enabled, m.guest_page, m.guest_profile, m.guest_object
-FROM md_apps a
-JOIN md_app_installations i ON i.tenant_id = $1 AND i.app_id = a.id
-JOIN md_app_entitlements e ON e.tenant_id = $1 AND e.app_id = a.id
-  AND e.active = true AND (e.expires_at IS NULL OR e.expires_at > now())
-JOIN md_tenant_app_metadata m ON m.tenant_id = $1 AND m.app_id = a.id
-WHERE COALESCE(m.api_name, a.api_name) = $2 AND a.enabled = true
-  AND (a.tenant_owner_id IS NULL OR a.tenant_owner_id = $1)
-LIMIT 1`, session.tenantID, appAPIName)
+		guestUserID, objectAPI, _, _, err := service.guestUser(ctx, tx, session, appAPIName, recordID)
 		if err != nil {
-			return err
-		}
-		if len(settings) == 0 {
-			return &Error{Code: CodeNotFound, Message: "App " + appAPIName + " is not installed"}
-		}
-		setting := settings[0]
-		if !rowBool(setting, "guest_enabled") {
-			return &Error{Code: CodeValidation,
-				Message: "Turn on Guest access for " + appAPIName + " in App Manager first"}
-		}
-		if _, err := tx.exec(ctx,
-			`SELECT pg_advisory_xact_lock(hashtext($1))`,
-			session.tenantID+":guest:"+recordID); err != nil {
-			return err
-		}
-		kinds, err := tx.query(ctx, `
-SELECT object_api FROM md_records
-WHERE tenant_id = $1 AND id = $2 AND is_deleted = false`,
-			session.tenantID, recordID)
-		if err != nil {
-			return err
-		}
-		if len(kinds) == 0 {
-			return ErrNotFound
-		}
-		objectAPI := rowString(kinds[0], "object_api")
-		guestObject := rowString(setting, "guest_object")
-		if guestObject != "" && objectAPI != guestObject {
-			return &Error{Code: CodeValidation, Message: appAPIName +
-				" guests belong to a " + guestObject + ", not a " + objectAPI}
-		}
-		record, err := service.core.services.Records.Get(ctx, session, objectAPI, recordID)
-		if err != nil {
-			return err
-		}
-		name := toText(record["Name"])
-		if name == "" {
-			name = recordID
-		}
-		profileName := rowString(setting, "guest_profile")
-		profiles, err := tx.query(ctx,
-			`SELECT id FROM md_profiles WHERE tenant_id = $1 AND api_name = $2`,
-			session.tenantID, profileName)
-		if err != nil {
-			return err
-		}
-		if len(profiles) == 0 {
-			return &Error{Code: CodeValidation, Message: "The guest profile " +
-				profileName + " does not exist (Setup > Profiles)"}
-		}
-		profileID := rowString(profiles[0], "id")
-		email := strings.ToLower("guest-" + recordID + "@" + appAPIName + ".guest.invalid")
-		displayName := "Guest · " + name
-		if len([]rune(displayName)) > 120 {
-			displayName = string([]rune(displayName)[:120])
-		}
-		users, err := tx.query(ctx,
-			`SELECT id FROM md_users WHERE tenant_id = $1 AND lower(email) = $2`,
-			session.tenantID, email)
-		if err != nil {
-			return err
-		}
-		var guestUserID string
-		if len(users) == 0 {
-			// Nobody knows this password: a guest signs in only
-			// through its link or a paired tablet.
-			secretBytes := make([]byte, 32)
-			if _, err := rand.Read(secretBytes); err != nil {
-				return err
-			}
-			passwordHash, err := hashPassword(base64.RawURLEncoding.EncodeToString(secretBytes) + "aA1!")
-			if err != nil {
-				return err
-			}
-			created, err := tx.query(ctx, `
-INSERT INTO md_users (tenant_id, email, display_name, password_hash, enabled, landing_app_api, custom_fields)
-VALUES ($1, $2, $3, $4, true, $5, jsonb_build_object('GuestOf', $6::text))
-RETURNING id`, session.tenantID, email, displayName, passwordHash, appAPIName, recordID)
-			if err != nil {
-				return err
-			}
-			guestUserID = rowString(created[0], "id")
-		} else {
-			guestUserID = rowString(users[0], "id")
-			if _, err := tx.exec(ctx, `
-UPDATE md_users SET enabled = true, landing_app_api = $3, display_name = $5,
-  custom_fields = COALESCE(custom_fields, '{}'::jsonb) || jsonb_build_object('GuestOf', $4::text)
-WHERE tenant_id = $1 AND id = $2`,
-				session.tenantID, guestUserID, appAPIName, recordID, displayName); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.exec(ctx, `
-INSERT INTO md_user_profiles (tenant_id, user_id, profile_id) VALUES ($1, $2, $3)
-ON CONFLICT (tenant_id, user_id) DO UPDATE SET profile_id = EXCLUDED.profile_id`,
-			session.tenantID, guestUserID, profileID); err != nil {
 			return err
 		}
 		old, err := tx.query(ctx, `
@@ -210,6 +105,122 @@ RETURNING replace(id::text, '-', '') AS id`,
 		return "", err
 	}
 	return linkURL, nil
+}
+
+// guestUser copies GuestAccessService.guestUser: Security manage
+// is checked by callers, guest access on, record readable, guest
+// profile exists, one guest user per record and app.
+func (service *guestService) guestUser(ctx context.Context, tx querier, session Session, appAPIName, recordID string) (string, string, string, string, error) {
+	settings, err := tx.query(ctx, `
+SELECT m.guest_enabled, m.guest_page, m.guest_profile, m.guest_object
+FROM md_apps a
+JOIN md_app_installations i ON i.tenant_id = $1 AND i.app_id = a.id
+JOIN md_app_entitlements e ON e.tenant_id = $1 AND e.app_id = a.id
+  AND e.active = true AND (e.expires_at IS NULL OR e.expires_at > now())
+JOIN md_tenant_app_metadata m ON m.tenant_id = $1 AND m.app_id = a.id
+WHERE COALESCE(m.api_name, a.api_name) = $2 AND a.enabled = true
+  AND (a.tenant_owner_id IS NULL OR a.tenant_owner_id = $1)
+LIMIT 1`, session.tenantID, appAPIName)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	if len(settings) == 0 {
+		return "", "", "", "", &Error{Code: CodeNotFound, Message: "App " + appAPIName + " is not installed"}
+	}
+	setting := settings[0]
+	if !rowBool(setting, "guest_enabled") {
+		return "", "", "", "", &Error{Code: CodeValidation,
+			Message: "Turn on Guest access for " + appAPIName + " in App Manager first"}
+	}
+	if _, err := tx.exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtext($1))`,
+		session.tenantID+":guest:"+recordID); err != nil {
+		return "", "", "", "", err
+	}
+	kinds, err := tx.query(ctx, `
+SELECT object_api FROM md_records
+WHERE tenant_id = $1 AND id = $2 AND is_deleted = false`,
+		session.tenantID, recordID)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	if len(kinds) == 0 {
+		return "", "", "", "", ErrNotFound
+	}
+	objectAPI := rowString(kinds[0], "object_api")
+	guestObject := rowString(setting, "guest_object")
+	if guestObject != "" && objectAPI != guestObject {
+		return "", "", "", "", &Error{Code: CodeValidation, Message: appAPIName +
+			" guests belong to a " + guestObject + ", not a " + objectAPI}
+	}
+	record, err := service.core.services.Records.Get(ctx, session, objectAPI, recordID)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	name := toText(record["Name"])
+	if name == "" {
+		name = recordID
+	}
+	profileName := rowString(setting, "guest_profile")
+	profiles, err := tx.query(ctx,
+		`SELECT id FROM md_profiles WHERE tenant_id = $1 AND api_name = $2`,
+		session.tenantID, profileName)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	if len(profiles) == 0 {
+		return "", "", "", "", &Error{Code: CodeValidation, Message: "The guest profile " +
+			profileName + " does not exist (Setup > Profiles)"}
+	}
+	profileID := rowString(profiles[0], "id")
+	email := strings.ToLower("guest-" + recordID + "@" + appAPIName + ".guest.invalid")
+	displayName := "Guest · " + name
+	if len([]rune(displayName)) > 120 {
+		displayName = string([]rune(displayName)[:120])
+	}
+	users, err := tx.query(ctx,
+		`SELECT id FROM md_users WHERE tenant_id = $1 AND lower(email) = $2`,
+		session.tenantID, email)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	var guestUserID string
+	if len(users) == 0 {
+		// Nobody knows this password: a guest signs in only
+		// through its link or a paired tablet.
+		secretBytes := make([]byte, 32)
+		if _, err := rand.Read(secretBytes); err != nil {
+			return "", "", "", "", err
+		}
+		passwordHash, err := hashPassword(base64.RawURLEncoding.EncodeToString(secretBytes) + "aA1!")
+		if err != nil {
+			return "", "", "", "", err
+		}
+		created, err := tx.query(ctx, `
+INSERT INTO md_users (tenant_id, email, display_name, password_hash, enabled, landing_app_api, custom_fields)
+VALUES ($1, $2, $3, $4, true, $5, jsonb_build_object('GuestOf', $6::text))
+RETURNING id`, session.tenantID, email, displayName, passwordHash, appAPIName, recordID)
+		if err != nil {
+			return "", "", "", "", err
+		}
+		guestUserID = rowString(created[0], "id")
+	} else {
+		guestUserID = rowString(users[0], "id")
+		if _, err := tx.exec(ctx, `
+UPDATE md_users SET enabled = true, landing_app_api = $3, display_name = $5,
+  custom_fields = COALESCE(custom_fields, '{}'::jsonb) || jsonb_build_object('GuestOf', $4::text)
+WHERE tenant_id = $1 AND id = $2`,
+			session.tenantID, guestUserID, appAPIName, recordID, displayName); err != nil {
+			return "", "", "", "", err
+		}
+	}
+	if _, err := tx.exec(ctx, `
+INSERT INTO md_user_profiles (tenant_id, user_id, profile_id) VALUES ($1, $2, $3)
+ON CONFLICT (tenant_id, user_id) DO UPDATE SET profile_id = EXCLUDED.profile_id`,
+		session.tenantID, guestUserID, profileID); err != nil {
+		return "", "", "", "", err
+	}
+	return guestUserID, objectAPI, name, rowString(setting, "guest_page"), nil
 }
 
 func rowStrings(row map[string]any, column string) []string {

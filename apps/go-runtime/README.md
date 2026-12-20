@@ -104,10 +104,18 @@ matches, same 5-wrong/15-minute lockout per candidate.
   ui.json translations for the session locale (exact, base
   language, then en — main custom labels are exact-only; owner
   asked for fallback here). Layout stays raw ui.json.
-- Security: rate limiters copy main (guest open 30/min/IP, pairing
-  10/min tenant+user, screen start 30/min/IP) ready for those
-  endpoints, which the GO API does not have yet; main has no
-  general API/action or login-IP limit, so none was invented.
+- Guest/pairing/screen endpoints mirror main payloads under
+  `/api/go`: `POST /api/go/auth/guest/open` {token} (410 gone /
+  423 access off, `md_guest_refresh` cookie), `POST
+  /api/go/auth/screen/start|poll|resume`, and signed-in
+  `POST /api/go/screens/approve|list|rename|revoke` (approve also
+  takes guestRecordId for PAIRGUEST). Refresh token is also in
+  JSON for non-browser shells. Memory mode keeps pairings and
+  guest links in core maps; GUESTLINK creation stays Postgres.
+- Security: rate limiters copy main and are wired (guest open
+  30/min/IP, screen start 30/min/IP, both 429 counting successes
+  and blocked; pairing approve 10/min tenant+user, 400); main has
+  no general API/action or login-IP limit, so none was invented.
   Every md_ SQL statement is tenant-scoped or allowlisted with a
   reason (`tenant_scope_test.go`); cross-tenant isolation tested.
 
@@ -115,9 +123,12 @@ matches, same 5-wrong/15-minute lockout per candidate.
 
 - Flow bodies run from functions.json (`engine/flowrun.go`):
   graph walk, fault connectors, Wait durable resume, scheduled
-  jobs with catch-up windows and dedup. Screen interviews,
-  Orchestration Stage, Publish Platform Event, Context and Slots
-  elements, and Custom Notification / Create Task / Post to
+  jobs with catch-up windows and dedup. Business Context,
+  Available Slots, Publish Platform Event, Orchestration Stage
+  and Roll Back Records run via the approved flow services
+  (`engine/flowservices.go`); platform-event subscribers dispatch
+  in-process after persist (main queues deliveries). Screen
+  interviews and Custom Notification / Create Task / Post to
   Chatter / Quick Actions / Submit for Approval actions return a
   clear unavailable error. Record-Triggered Flows are wired into
   record writes (before/after-save, entry conditions, transition,

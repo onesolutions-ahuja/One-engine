@@ -34,10 +34,11 @@ import (
 type flowPhase string
 
 const (
-	flowPhaseManual     flowPhase = "manual"
-	flowPhaseBeforeSave flowPhase = "before-save"
-	flowPhaseAfterSave  flowPhase = "after-save"
-	flowPhaseScheduled  flowPhase = "scheduled"
+	flowPhaseManual        flowPhase = "manual"
+	flowPhaseBeforeSave    flowPhase = "before-save"
+	flowPhaseAfterSave     flowPhase = "after-save"
+	flowPhaseScheduled     flowPhase = "scheduled"
+	flowPhasePlatformEvent flowPhase = "platform-event"
 )
 
 const (
@@ -395,7 +396,9 @@ func (run *flowRun) checkPhase(element *flowElement) error {
 		return nil
 	case "Wait":
 		return flowErrorf("Wait elements are not supported in before-save Record-Triggered Flows")
-	case "Action", "Publish Platform Event", "Subflow", "HTTP Callout":
+	case "Publish Platform Event":
+		return flowErrorf("Publish Platform Event is not supported in before-save Record-Triggered Flows")
+	case "Action", "Subflow", "HTTP Callout":
 		return flowErrorf("Before-save Record-Triggered Flows support only read-only data elements, Assignment and Decision")
 	default:
 		return flowErrorf("Before-save Flows allow read-only data elements only")

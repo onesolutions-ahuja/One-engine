@@ -234,6 +234,18 @@ VALUES ($1, $2, $3, $4::jsonb)`, session.tenantID, session.userID, action,
 // issueTrustedDeviceSession / issuePasswordSession + issue():
 // platform policy lifetimes, login boundary, licence, MFA refusal.
 func (service *sessionService) issuePersonSession(ctx context.Context, actor Session, userID string, trustedDevice bool) (Session, TokenPair, error) {
+	return service.issueSessionForPerson(ctx, actor, userID, trustedDevice, false, false, true)
+}
+
+// issueTrustedDeviceSession copies AuthenticationService.
+// issueTrustedDeviceSession for guest links and paired screens:
+// same issue() checks, mfaVerified as the pairing recorded it, no
+// sign-in token parking (the endpoint returns the tokens itself).
+func (service *sessionService) issueTrustedDeviceSession(ctx context.Context, tenantID, userID string, mfaVerified, guest bool) (Session, TokenPair, error) {
+	return service.issueSessionForPerson(ctx, Session{tenantID: tenantID}, userID, true, mfaVerified, guest, false)
+}
+
+func (service *sessionService) issueSessionForPerson(ctx context.Context, actor Session, userID string, trustedDevice, mfaVerified, guest, park bool) (Session, TokenPair, error) {
 	database := service.core.querierFor(ctx)
 	if trustedDevice {
 		rows, err := database.query(ctx, `
@@ -268,7 +280,7 @@ WHERE u.tenant_id = $1 AND u.id = $2 AND u.enabled = true
 		}
 	}
 	policy := service.core.readSessionPolicy(ctx, actor.tenantID)
-	if policy.requireMFA {
+	if policy.requireMFA && !mfaVerified {
 		// issue() with mfaVerified=false refuses, both paths.
 		return Session{}, TokenPair{}, mfaSignInError()
 	}
@@ -324,16 +336,16 @@ FOR UPDATE OF u`, actor.tenantID, userID)
 		}
 		if _, err := tx.exec(ctx, `
 INSERT INTO md_sessions (tenant_id, user_id, token_hash, expires_at, mfa_verified, source_ip, family_id)
-VALUES ($1, $2, $3, now() + ($4 * interval '1 second'), false, $5::inet, $6)`,
+VALUES ($1, $2, $3, now() + ($4 * interval '1 second'), $7, $5::inet, $6)`,
 			actor.tenantID, userID, tokenFingerprint(accessToken), accessSeconds,
-			clientIP(ctx), familyID); err != nil {
+			clientIP(ctx), familyID, mfaVerified); err != nil {
 			return err
 		}
 		if _, err := tx.exec(ctx, `
 INSERT INTO md_refresh_sessions (tenant_id, user_id, token_hash, expires_at, mfa_verified, absolute_expires_at, source_ip, family_id)
-VALUES ($1, $2, $3, now() + ($4 * interval '1 second'), false, now() + ($4 * interval '1 second'), $5::inet, $6)`,
+VALUES ($1, $2, $3, now() + ($4 * interval '1 second'), $7, now() + ($4 * interval '1 second'), $5::inet, $6)`,
 			actor.tenantID, userID, tokenFingerprint(refreshToken), refreshSeconds,
-			clientIP(ctx), familyID); err != nil {
+			clientIP(ctx), familyID, mfaVerified); err != nil {
 			return err
 		}
 		if _, err := tx.exec(ctx, `
@@ -361,8 +373,12 @@ ON CONFLICT (tenant_id, family_id) DO UPDATE SET login_group = EXCLUDED.login_gr
 		AccessToken: accessToken, RefreshToken: refreshToken,
 		AccessExpiresAt: session.expiresAt, RefreshExpiresAt: &refreshExpiresAt,
 	}
+	session.guest = guest
 	session = service.core.identity(ctx, session)
-	service.core.parkSignIn(actor, session, tokens)
+	session.guest = guest
+	if park {
+		service.core.parkSignIn(actor, session, tokens)
+	}
 	return session, tokens, nil
 }
 

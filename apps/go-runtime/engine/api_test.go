@@ -121,6 +121,18 @@ func (stubFlows) RegisterAction(App, string, string, ActionFunc) error { return 
 func (stubFlows) ExecuteAction(context.Context, Session, App, string, string, ActionInputs) (ActionResult, error) {
 	return ActionResult{}, nil
 }
+func (stubFlows) BusinessContext(context.Context, Session, string, string, string) (string, error) {
+	return "", nil
+}
+func (stubFlows) AvailableSlots(context.Context, Session, map[string]Value, map[string]Value) ([]Record, error) {
+	return nil, nil
+}
+func (stubFlows) PublishEvent(context.Context, Session, string, map[string]Value) error {
+	return nil
+}
+func (stubFlows) OrchestrationStage(context.Context, Session, string, map[string]Value) (string, error) {
+	return "Approved", nil
+}
 
 type stubCredentials struct{}
 
@@ -151,6 +163,7 @@ type stubTransactions struct{ services Services }
 func (transactions stubTransactions) InTransaction(_ context.Context, _ Session, _ TransactionOptions, run func(Services) error) error {
 	return run(transactions.services)
 }
+func (stubTransactions) Rollback(context.Context, Session) error { return nil }
 
 var (
 	_ SessionService     = stubSessions{}

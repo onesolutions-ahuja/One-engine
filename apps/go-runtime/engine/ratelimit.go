@@ -10,9 +10,10 @@ import (
 // tenant+user, screen start 30/minute/IP. Main has NO general
 // API/page-action limit and NO login IP limit (password/PIN
 // lockouts only), so none is invented here. The GO Publish HTTP
-// API has no guest-open/pairing/screen-start endpoints yet, so
-// these limiters are ready to wire when those endpoints land;
-// they are not applied to auth or action endpoints.
+// Wired in http.go: POST /api/go/auth/guest/open (30/min/IP),
+// POST /api/go/auth/screen/start (30/min/IP) and pairing approve
+// (10/min per tenant+user, in pairing.go). Not applied to auth or
+// action endpoints, matching main.
 
 const (
 	guestOpenLimit    = 30
@@ -20,7 +21,8 @@ const (
 	screenStartLimit  = 30
 	rateLimitWindow   = time.Minute
 	rateLimitMessage  = "Too many tries. Wait a minute."
-	pairingLimitError = "Too many pairing tries. Wait a minute."
+	pairingLimitError = "Too many tries. Wait a minute and try again"
+	screenStartError  = "Too many screens asked for a code. Wait a minute."
 )
 
 // slidingLimiter is a per-key sliding-window limiter.
@@ -36,22 +38,25 @@ func newSlidingLimiter(limit int, window time.Duration) *slidingLimiter {
 	return &slidingLimiter{limit: limit, window: window, hits: map[string][]time.Time{}, now: time.Now}
 }
 
-// allow records one attempt and reports whether it is within limit.
+// allow records one attempt and reports whether it is within
+// limit. Main pushes every attempt (successes and blocked alike)
+// and blocks when the minute holds more than the limit, so the
+// 31st guest open / screen start and the 11th pairing try fail.
 func (limiter *slidingLimiter) allow(key string) bool {
 	limiter.mu.Lock()
 	defer limiter.mu.Unlock()
 	now := limiter.now()
 	cutoff := now.Add(-limiter.window)
+	if len(limiter.hits) > 5000 {
+		limiter.hits = map[string][]time.Time{}
+	}
 	kept := limiter.hits[key][:0]
 	for _, hit := range limiter.hits[key] {
 		if hit.After(cutoff) {
 			kept = append(kept, hit)
 		}
 	}
-	if len(kept) >= limiter.limit {
-		limiter.hits[key] = kept
-		return false
-	}
-	limiter.hits[key] = append(kept, now)
-	return true
+	kept = append(kept, now)
+	limiter.hits[key] = kept
+	return len(kept) <= limiter.limit
 }

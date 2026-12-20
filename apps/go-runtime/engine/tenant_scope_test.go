@@ -31,6 +31,9 @@ var tenantScopeAllowlist = map[string]string{
 	"md_refresh_sessions": "token-hash lookup derives tenant",
 	// Guest link id + secret hash lookup derives tenant.
 	"md_guest_links": "link id+secret lookup derives tenant",
+	// Pairing code/poll/key hash lookup derives tenant; rows are
+	// tenant-less until approved.
+	"md_screen_pairings": "code/poll/key hash lookup derives tenant",
 }
 
 var (

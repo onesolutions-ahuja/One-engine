@@ -63,10 +63,15 @@ func (run *flowRun) executeElement(ctx context.Context, element *flowElement) (s
 		// manual screen interviews need the client round-trip.
 		return "", false, &Error{Code: CodeUnavailable,
 			Message: "Screen Flow screens are not available in GO Publish yet"}
-	case "Publish Platform Event", "Orchestration Stage",
-		"Get Context", "Set Context", "Clear Context", "Get Available Slots":
-		return "", false, &Error{Code: CodeUnavailable,
-			Message: element.Type + " is not available in GO Publish yet"}
+	case "Get Context", "Set Context", "Clear Context":
+		return "", false, run.elementBusinessContext(ctx, element)
+	case "Get Available Slots":
+		return "", false, run.elementAvailableSlots(ctx, element)
+	case "Publish Platform Event":
+		return "", false, run.elementPublishEvent(ctx, element)
+	case "Orchestration Stage":
+		selected, err := run.elementOrchestrationStage(ctx, element)
+		return selected, err == nil && selected != "", err
 	default:
 		return "", false, flowErrorf("Unsupported Screen Flow action: %s", element.Type)
 	}
@@ -1074,4 +1079,183 @@ func parseLocalWallTime(dateTime string, location *time.Location) (time.Time, er
 		}
 	}
 	return earliest, nil
+}
+
+// --- Business Context / Available Slots / Publish / Orchestration ---------
+
+func (run *flowRun) elementBusinessContext(ctx context.Context, element *flowElement) error {
+	contextAPI := cfgText(element.Config, "contextApiName")
+	action := map[string]string{
+		"Get Context": "get", "Set Context": "set", "Clear Context": "clear",
+	}[element.Type]
+	recordID := ""
+	if action == "set" {
+		value, err := run.evalConfigValue(ctx, element.Config["recordId"])
+		if err != nil {
+			return err
+		}
+		recordID, _ = value.(string)
+	}
+	selected, err := run.core.services.Flows.BusinessContext(ctx, run.session, action, contextAPI, recordID)
+	if err != nil {
+		return err
+	}
+	if action == "get" {
+		output := cfgText(element.Config, "outputVariable")
+		if !flowNamePattern.MatchString(output) {
+			return flowErrorf("Select a Context output Variable")
+		}
+		var value Value
+		if selected != "" {
+			value = selected
+		}
+		return run.setVariable(output, value)
+	}
+	return nil
+}
+
+func (run *flowRun) elementAvailableSlots(ctx context.Context, element *flowElement) error {
+	config := map[string]Value{}
+	for key, value := range element.Config {
+		evaluated, err := run.evalConfigValue(ctx, value)
+		if err != nil {
+			// Guard sub-objects and output names stay literal.
+			config[key] = value
+			continue
+		}
+		config[key] = evaluated
+	}
+	slots, err := run.core.services.Flows.AvailableSlots(ctx, run.session, config, nil)
+	if err != nil {
+		return err
+	}
+	mode := cfgText(element.Config, "mode")
+	if mode == "" {
+		mode = "list"
+	}
+	set := func(key string, value Value) error {
+		name := cfgText(element.Config, key)
+		if !flowNamePattern.MatchString(name) {
+			return flowErrorf("Invalid available slots output variable")
+		}
+		return run.setVariable(name, value)
+	}
+	if mode == "validate" {
+		if len(slots) == 0 {
+			if err := set("startVariable", ""); err != nil {
+				return err
+			}
+			if err := set("endVariable", ""); err != nil {
+				return err
+			}
+			return set("validVariable", false)
+		}
+		if err := set("startVariable", slots[0]["Start"]); err != nil {
+			return err
+		}
+		if err := set("endVariable", slots[0]["End"]); err != nil {
+			return err
+		}
+		return set("validVariable", true)
+	}
+	var display, allowed []string
+	for index, slot := range slots {
+		clock, _ := slot["Time"].(string)
+		display = append(display, fmt.Sprintf("%d. %s", index+1, clock))
+		allowed = append(allowed, clock)
+	}
+	if err := set("outputVariable", strings.Join(display, ", ")); err != nil {
+		return err
+	}
+	allowedText := ""
+	if len(allowed) > 0 {
+		allowedText = "|" + strings.Join(allowed, "|") + "|"
+	}
+	if err := set("allowedVariable", allowedText); err != nil {
+		return err
+	}
+	return set("availableVariable", len(slots) > 0)
+}
+
+func (run *flowRun) elementPublishEvent(ctx context.Context, element *flowElement) error {
+	if run.phase == flowPhasePlatformEvent {
+		return flowErrorf("Publish Platform Event is not supported in Platform Event-Triggered Flows")
+	}
+	eventAPI := cfgText(element.Config, "eventApiName")
+	mappings := cfgList(element.Config, "fieldValues")
+	if !flowServiceNamePattern.MatchString(eventAPI) || len(mappings) > 100 {
+		return flowErrorf("Invalid Publish Platform Event configuration")
+	}
+	values := map[string]Value{}
+	for _, item := range mappings {
+		mapping := cfgMap(item)
+		field, _ := mapping["field"].(string)
+		if !flowServiceNamePattern.MatchString(field) {
+			return flowErrorf("Invalid Platform Event field mapping")
+		}
+		if _, exists := values[field]; exists {
+			return flowErrorf("Invalid Platform Event field mapping")
+		}
+		value, err := run.evalConfigValue(ctx, mapping["value"])
+		if err != nil {
+			return err
+		}
+		values[field] = value
+	}
+	return run.core.services.Flows.PublishEvent(ctx, run.session, eventAPI, values)
+}
+
+func (run *flowRun) elementOrchestrationStage(ctx context.Context, element *flowElement) (string, error) {
+	if !strings.Contains(strings.ToLower(run.flow.FlowType), "orchestration") {
+		return "", flowErrorf("Approval stages require a Flow Orchestration")
+	}
+	values := map[string]Value{}
+	for key, value := range element.Config {
+		evaluated, err := run.evalConfigValue(ctx, value)
+		if err != nil {
+			values[key] = value
+			continue
+		}
+		values[key] = evaluated
+	}
+	values["flowApiName"] = run.flow.APIName
+	stage := cfgText(element.Config, "stageName")
+	if stage == "" {
+		stage = element.Label
+	}
+	if stage == "" {
+		stage = run.flow.APIName + ":" + element.ID
+	}
+	outcome, err := run.core.services.Flows.OrchestrationStage(ctx, run.session, stage, values)
+	if err != nil {
+		if err == errOrchestrationWaiting {
+			// Pause durably and resume at this element to re-check
+			// the decision, as main waits on the approval stage.
+			resume := &flowResume{
+				FlowAPI: run.flow.APIName, ElementID: element.ID,
+				Phase: string(run.phase), Variables: run.snapshotVariables(),
+				Record: run.record, Prior: run.prior, Object: run.object,
+				Steps: run.steps, FaultMessage: run.faultMessage,
+				FaultCode: run.faultCode, LoopVariables: run.snapshotLoops(),
+			}
+			payload := continuationPayload{
+				ResumeStep: fmt.Sprintf("flow:%s:%s:%d", run.flow.APIName, element.ID, time.Now().UnixNano()),
+				Session:    snapshotSession(run.session),
+				App:        run.pkg.app,
+				Flow:       resume,
+			}
+			if scheduleErr := run.core.scheduleContinuationAt(ctx, payload, time.Minute); scheduleErr != nil {
+				return "", scheduleErr
+			}
+			run.waiting = true
+			return "", nil
+		}
+		return "", err
+	}
+	if output := cfgText(element.Config, "statusVariable"); output != "" {
+		if err := run.setVariable(output, outcome); err != nil {
+			return "", err
+		}
+	}
+	return outcome, nil
 }

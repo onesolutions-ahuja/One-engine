@@ -27,8 +27,11 @@ type requestCache struct {
 	mu         sync.Mutex
 	queries    map[string]QueryResult
 	aggregates map[string]float64
-	hits       int
-	misses     int
+	// writtenObjects collects objects written in this request,
+	// for changed-data refresh after an action.
+	writtenObjects map[string]bool
+	hits           int
+	misses         int
 }
 
 // withRequestCache returns a context carrying a request cache,

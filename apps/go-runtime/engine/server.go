@@ -47,6 +47,11 @@ type MemoryConfig struct {
 	// ApprovalProcesses is "<tenantId>/<apiName>" -> approval
 	// process properties (active, objectApiName, approverUserIds).
 	ApprovalProcesses map[string]map[string]Value
+	// ConnectorProviders is "<tenantId>/<apiName>" -> connector
+	// provider properties (credentialName, providerType,
+	// operations), memory mode. Postgres reads
+	// md_system_definitions kind 'connector-providers'.
+	ConnectorProviders map[string]map[string]Value
 	// AllowInsecureCallouts lets tests call a local http server.
 	// Production callouts are https-only with SSRF guards.
 	AllowInsecureCallouts bool

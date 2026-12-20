@@ -155,53 +155,13 @@ func (service *credentialService) requireUse(ctx context.Context, session Sessio
 	return service.core.services.Permissions.Require(ctx, session, "HTTPCallout", PermissionExecute)
 }
 
-// Callout runs one connector operation. The connector definition
-// (path, method, body template, credential name) lives in platform
-// SQL; resolving it is the connector layer's job, so this entry
-// point expects the operation to name a credential directly when no
-// connector registry is wired. See connectorCallout below.
+// Callout runs one connector operation through the connector
+// registry (connectors.go), copying main runActionCallout.
 func (service *credentialService) Callout(ctx context.Context, session Session, operation string, fields map[string]Value, idempotencyKey string) (CalloutResult, error) {
 	if err := service.requireUse(ctx, session); err != nil {
 		return CalloutResult{}, err
 	}
-	connector, operationName, found := strings.Cut(operation, ".")
-	if !found || connector == "" || operationName == "" {
-		return CalloutResult{}, &Error{Code: CodeValidation, Message: "CALLOUT needs Connector.Operation"}
-	}
-	definition, err := service.connectorDefinition(ctx, session, connector, operationName)
-	if err != nil {
-		return CalloutResult{}, err
-	}
-	variables := map[string]string{}
-	for name, value := range fields {
-		variables[name] = fmt.Sprint(value)
-	}
-	return service.callCredential(ctx, session, definition.credentialName,
-		definition.method, definition.path, definition.body, variables, idempotencyKey, 32768)
-}
-
-type connectorOperation struct {
-	credentialName string
-	method         string
-	path           string
-	body           string
-}
-
-// connectorDefinition resolves Connector.Operation from the platform
-// connector tables when present; in memory mode the connector name
-// is the credential name and the operation is the path.
-func (service *credentialService) connectorDefinition(ctx context.Context, session Session, connector, operation string) (connectorOperation, error) {
-	if !service.core.postgres() {
-		return connectorOperation{
-			credentialName: connector, method: "POST", path: operation, body: "{}",
-		}, nil
-	}
-	// The action-formula callout service resolves the provider's
-	// credential name from the installed connector app; that registry
-	// shape is connector-specific and not yet ported. Fail clearly
-	// rather than calling the wrong destination.
-	return connectorOperation{}, &Error{Code: CodeUnavailable,
-		Message: "Connector callout registry is not ported to GO Publish yet"}
+	return service.runConnectorCallout(ctx, session, operation, fields, idempotencyKey)
 }
 
 func (service *credentialService) SendMessage(ctx context.Context, session Session, channel Channel, credentialName string, arguments []string, idempotencyKey string) (int, error) {
@@ -361,6 +321,49 @@ func substituteTemplate(template string, variables map[string]string, configurat
 // destination locking and SSRF guards. The secret is injected here
 // and nowhere else.
 func (service *credentialService) callCredentialLoaded(ctx context.Context, session Session, credential *namedCredential, method, path, body string, variables map[string]string, idempotencyKey string, maxBody int) (CalloutResult, error) {
+	return service.callCredentialLoadedWithHeaders(ctx, session, credential, method, path, "", body, variables, idempotencyKey, maxBody)
+}
+
+var (
+	connectorHeaderNamePattern  = regexp.MustCompile(`(?i)^X-[a-z0-9-]+$`)
+	connectorVersionHeaderValue = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	connectorPartnerHeaderValue = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+)
+
+// connectorHeaders parses an operation headers template, copying
+// main named-credential-service allowlist: X-* headers, provider
+// version headers (Revolut/Square/Dojo) and partner-id headers
+// (Dojo software-house/reseller, PayPal request id).
+func connectorHeaders(template string, variables map[string]string, configuration map[string]string) (map[string]string, error) {
+	headers := map[string]string{}
+	if strings.TrimSpace(template) == "" {
+		return headers, nil
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(template, "\r\n", "\n"), "\n") {
+		colon := strings.Index(line, ":")
+		if colon < 1 {
+			return nil, &Error{Code: CodeValidation, Message: "Invalid HTTP header"}
+		}
+		name := strings.TrimSpace(line[:colon])
+		value, err := substituteTemplate(strings.TrimSpace(line[colon+1:]), variables, configuration)
+		if err != nil {
+			return nil, err
+		}
+		lower := strings.ToLower(name)
+		allowed := connectorHeaderNamePattern.MatchString(name) ||
+			((lower == "revolut-api-version" || lower == "square-version" || lower == "version") &&
+				connectorVersionHeaderValue.MatchString(value)) ||
+			((lower == "software-house-id" || lower == "reseller-id" || lower == "paypal-request-id") &&
+				connectorPartnerHeaderValue.MatchString(value))
+		if !allowed || strings.ContainsAny(value, "\r\n") {
+			return nil, &Error{Code: CodeValidation, Message: "Restricted HTTP header"}
+		}
+		headers[name] = value
+	}
+	return headers, nil
+}
+
+func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Context, session Session, credential *namedCredential, method, path, headersTemplate, body string, variables map[string]string, idempotencyKey string, maxBody int) (CalloutResult, error) {
 	if method == "" {
 		method = "GET"
 	}
@@ -416,7 +419,14 @@ func (service *credentialService) callCredentialLoaded(ctx context.Context, sess
 	if err != nil {
 		return CalloutResult{}, err
 	}
+	extraHeaders, err := connectorHeaders(headersTemplate, variables, credential.configuration)
+	if err != nil {
+		return CalloutResult{}, err
+	}
 	request.Header.Set("Accept", "application/json")
+	for name, value := range extraHeaders {
+		request.Header.Set(name, value)
+	}
 	if bodyReader != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}

@@ -50,6 +50,7 @@ const (
 	pgFreeID     = "77777777-7777-4777-8777-777777777703"
 	pgTenant2Tea = "77777777-7777-4777-8777-777777777704"
 	pgStoreID    = "88888888-8888-4888-8888-888888888801"
+	pgStaffID    = "99999999-9999-4999-8999-999999999910"
 )
 
 type pgFixture struct {
@@ -273,7 +274,8 @@ func (fixture *pgFixture) seedIdentity() {
 		"Audit":       {"Name", "Message"},
 		"Store":       {"Name"},
 		"Appointment": {"Name", "StartsAt", "EndsAt", "StaffId"},
-		"NamedDevice": {"Name", "DeviceId"},
+		"NamedDevice": {"Name", "DeviceId", "Connector", "DeviceType", "Active", "IsDefault"},
+		"StaffMember": {"Name", "User", "Active"},
 		"Schedule":    {"Name", "Staff", "Weekday", "StartTime", "EndTime", "Active"},
 	}
 	type rule struct{ resource, action string }
@@ -342,7 +344,7 @@ func (fixture *pgFixture) seedObjects() {
 		args                  []any
 	}
 	objects := []string{"Product", "Customer", "Cart", "Line", "Note", "Guard",
-		"Audit", "Store", "Appointment", "Schedule", "NamedDevice"}
+		"Audit", "Store", "Appointment", "Schedule", "NamedDevice", "StaffMember"}
 	for _, tenant := range []string{pgTenant1, pgTenant2} {
 		for _, object := range objects {
 			fixture.exec(`INSERT INTO md_object_definitions (tenant_id,api_name,label)
@@ -380,6 +382,12 @@ func (fixture *pgFixture) seedObjects() {
 		{"Schedule", "Active", "boolean", "", nil},
 		{"NamedDevice", "Name", "text", "", nil},
 		{"NamedDevice", "DeviceId", "text", "", nil},
+		{"NamedDevice", "Connector", "text", "", nil},
+		{"NamedDevice", "DeviceType", "text", "", nil},
+		{"NamedDevice", "Active", "boolean", "", nil},
+		{"NamedDevice", "IsDefault", "boolean", "", nil},
+		{"StaffMember", "Name", "text", "", nil},
+		{"StaffMember", "Active", "boolean", "", nil},
 	}
 	// required/track_history/default_value need values; handle by name.
 	for _, tenant := range []string{pgTenant1, pgTenant2} {
@@ -458,6 +466,11 @@ func (fixture *pgFixture) seedObjects() {
 	fixture.exec(`INSERT INTO md_system_definitions (tenant_id,kind,api_name,label,properties,enabled)
 		VALUES ($1,'approval-processes','ManagerProcess','Manager Process',$2::jsonb,true)`,
 		pgTenant1, fmt.Sprintf(`{"active":true,"objectApiName":"Product","approverUserIds":[%q]}`, pgApprover))
+	fixture.exec(`INSERT INTO md_object_definitions (tenant_id,api_name,label)
+		VALUES ($1,'User','User') ON CONFLICT DO NOTHING`, pgTenant1)
+	fixture.exec(`INSERT INTO md_field_definitions
+		(tenant_id,object_api,api_name,label,data_type,related_object,relationship_type,delete_behavior)
+		VALUES ($1,'StaffMember','User','User','reference','User','Lookup','Clear')`, pgTenant1)
 	// Platform-event subscriber registration (main tables).
 	flowID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
 	fixture.exec(`INSERT INTO md_flow_definitions
@@ -519,6 +532,11 @@ func (fixture *pgFixture) seedRecords() {
 	insert(pgTenant1, "Store", pgStoreID, pgCashier, map[string]any{}, "Main Store")
 	insert(pgTenant1, "NamedDevice", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", pgCashier,
 		map[string]any{"DeviceId": "pg-till-key-0123456789abcd"}, "Till 1")
+	insert(pgTenant1, "NamedDevice", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2", pgCashier,
+		map[string]any{"DeviceId": "reader-9", "Connector": "SumUpConnector",
+			"DeviceType": "Card Reader", "Active": true, "IsDefault": true}, "Reader 1")
+	insert(pgTenant1, "StaffMember", pgStaffID, pgCashier,
+		map[string]any{"User": pgCashier, "Active": true}, "Sam Staff")
 	for index, day := range []string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"} {
 		id := fmt.Sprintf("99999999-9999-4999-8999-9999999999%02d", index+1)
 		insert(pgTenant1, "Schedule", id, pgCashier, map[string]any{
@@ -537,7 +555,18 @@ func (fixture *pgFixture) seedFlowsAndSettings() {
 				request.Method+" "+request.URL.Path+" auth="+request.Header.Get("Authorization"))
 			fixture.providerMu.Unlock()
 			writer.Header().Set("Content-Type", "application/json")
-			_, _ = writer.Write([]byte(`{"ok":true}`))
+			switch {
+			case strings.Contains(request.URL.Path, "oauth2/token"):
+				_, _ = writer.Write([]byte(`{"access_token":"pp-token","token_type":"Bearer"}`))
+			case strings.Contains(request.URL.Path, "readers") && strings.Contains(request.URL.Path, "checkout"):
+				_, _ = writer.Write([]byte(`{"data":{"client_transaction_id":"pay-1"}}`))
+			case strings.Contains(request.URL.Path, "transactions"):
+				_, _ = writer.Write([]byte(`{"status":"SUCCESSFUL","transaction_code":"TX1"}`))
+			case strings.Contains(request.URL.Path, "v2/checkout/orders"):
+				_, _ = writer.Write([]byte(`{"id":"order-1","status":"CREATED"}`))
+			default:
+				_, _ = writer.Write([]byte(`{"ok":true}`))
+			}
 		}))
 	fixture.t.Cleanup(fixture.providerServer.Close)
 	key := []byte("0123456789abcdef0123456789abcdef")
@@ -565,6 +594,42 @@ func (fixture *pgFixture) seedFlowsAndSettings() {
 		(tenant_id,name,label,protocol,base_url,auth_type,secret_ciphertext,configuration_ciphertext,enabled,encryption_key_id)
 		VALUES ($1,'Email','Email','HTTPS',$2,'Bearer',$3,$4,true,'legacy')`,
 		pgTenant1, fixture.providerServer.URL+"/", encrypt("provider-secret"), encrypt(string(configuration)))
+	// Payment connectors: SumUp (Bearer) + PayPal (OAuth client
+	// credentials), provider definitions as the install scripts seed.
+	sumupConfig, _ := json.Marshal(map[string]string{
+		"public_merchantCode": "M123", "public_currency": "GBP"})
+	fixture.exec(`INSERT INTO md_named_credentials
+		(tenant_id,name,label,protocol,base_url,auth_type,secret_ciphertext,configuration_ciphertext,enabled,encryption_key_id)
+		VALUES ($1,'SumUp_API','SumUp','HTTPS',$2,'Bearer',$3,$4,true,'legacy')`,
+		pgTenant1, fixture.providerServer.URL+"/", encrypt("sumup-secret"), encrypt(string(sumupConfig)))
+	paypalConfig, _ := json.Marshal(map[string]string{
+		"clientId": "client-1", "tokenPath": "v1/oauth2/token"})
+	fixture.exec(`INSERT INTO md_named_credentials
+		(tenant_id,name,label,protocol,base_url,auth_type,secret_ciphertext,configuration_ciphertext,enabled,encryption_key_id)
+		VALUES ($1,'PayPal_API','PayPal','HTTPS',$2,'OAuth Client Credentials',$3,$4,true,'legacy')`,
+		pgTenant1, fixture.providerServer.URL+"/", encrypt("pp-secret"), encrypt(string(paypalConfig)))
+	fixture.exec(`INSERT INTO md_system_definitions (tenant_id,kind,api_name,label,properties,enabled)
+		VALUES ($1,'connector-providers','SumUpConnector','SumUp Connector',$2::jsonb,true),
+		       ($1,'connector-providers','PayPalConnector','PayPal Connector',$3::jsonb,true)`,
+		pgTenant1,
+		`{"credentialName":"SumUp_API","providerType":"Card Terminal","operations":{
+		  "StartPayment":{"method":"POST","path":"v0.1/merchants/{!public_merchantCode}/readers/{!DeviceId}/checkout",
+		   "body":"{\"total_amount\":{\"currency\":\"{!public_currency}\",\"minor_unit\":2,\"value\":\"{!AmountMinor}\"},\"description\":\"{!Reference}\"}",
+		   "outputs":{"PaymentId":"data.client_transaction_id"}},
+		  "CheckStatus":{"method":"GET","path":"v2.1/merchants/{!public_merchantCode}/transactions?client_transaction_id={!PaymentId}",
+		   "outputs":{"Status":"status"},"results":{"Paid":["SUCCESSFUL"],"Failed":["FAILED"]}}}}`,
+		`{"credentialName":"PayPal_API","providerType":"QR Payment","operations":{
+		  "CreateOrder":{"method":"POST","path":"v2/checkout/orders",
+		   "headers":"PayPal-Request-Id: {!CalloutKey}",
+		   "body":"{\"intent\":\"CAPTURE\",\"purchase_units\":[{\"amount\":{\"currency_code\":\"GBP\",\"value\":\"{!AmountDecimal}\"}}]}",
+		   "outputs":{"Id":"id","Status":"status"}}}}`)
+	// Staff PIN for SignInPerson (hash only, as production).
+	staffPIN, err := hashPIN("4321")
+	if err != nil {
+		fixture.t.Fatal(err)
+	}
+	fixture.exec(`INSERT INTO md_staff_pins (tenant_id,staff_member_id,pin_hash)
+		VALUES ($1,$2,$3)`, pgTenant1, pgStaffID, staffPIN)
 }
 
 func pgFlows() []map[string]any {
@@ -695,6 +760,30 @@ func (fixture *pgFixture) startServer(databaseURL string) {
 			decoded["namedCredentials"] = []any{
 				map[string]any{"name": "Email", "usedBy": []any{"EMAIL"}},
 			}
+			bindings, _ := decoded["bindings"].(map[string]any)
+			literal := func(value any) map[string]any {
+				return map[string]any{"kind": "literal", "value": value}
+			}
+			action := func(steps ...any) map[string]any {
+				return map[string]any{"kind": "action-flows", "events": map[string]any{
+					"click": map[string]any{"actionType": "Formula", "steps": steps}}}
+			}
+			// WAIT 1s then create an Audit record (durable resume).
+			bindings["home/wait/actionFlows"] = action(
+				map[string]any{"name": "WAIT", "values": []any{literal(0.0), literal(1.0)}},
+				map[string]any{"name": "CREATERECORD", "object": "Audit",
+					"fields": []any{map[string]any{"field": "Message", "value": literal("wait-resumed")}}},
+			)
+			// CREATEPDF device step, then WAIT, then server render.
+			bindings["home/pdf/actionFlows"] = action(
+				map[string]any{"name": "CREATEPDF", "object": "Receipt", "alias": "pdf",
+					"values": []any{literal(pgTeaID)}},
+			)
+			bindings["home/waitpdf/actionFlows"] = action(
+				map[string]any{"name": "WAIT", "values": []any{literal(0.0), literal(1.0)}},
+				map[string]any{"name": "CREATEPDF", "object": "Receipt", "alias": "pdf",
+					"values": []any{literal(pgTeaID)}},
+			)
 		case "data.json":
 			decoded["indexHints"] = []any{
 				map[string]any{"object": "Product", "field": "Name", "uses": []any{"filter"}, "count": 1},
@@ -1248,7 +1337,7 @@ func TestPostgresIntegration(t *testing.T) {
 
 	t.Run("credentials-index", func(t *testing.T) {
 		names, err := services.Credentials.ConnectedNames(ctx, session)
-		if err != nil || len(names) != 1 || names[0] != "Email" {
+		if err != nil || len(names) != 3 || names[0] != "Email" {
 			t.Fatalf("connected names %v %v", err, names)
 		}
 		status, err := services.Credentials.SendMessage(ctx, session, ChannelEmail, "Email",
@@ -1274,10 +1363,43 @@ func TestPostgresIntegration(t *testing.T) {
 			!strings.Contains(hits[len(hits)-1], "Bearer provider-secret") {
 			t.Fatalf("provider hits %v", hits)
 		}
-		// Connector registry is a known clear-unavailable on PG.
-		if _, err := services.Credentials.Callout(ctx, session, "Email.Send", nil, "x"); err == nil ||
-			!strings.Contains(err.Error(), "not ported") {
-			t.Fatalf("callout registry err %v", err)
+		// Connector registry on PG: Card.* through the default
+		// SumUp reader, CheckStatus Paid, QR.* PayPal OAuth order.
+		payment, err := services.Credentials.Callout(ctx, session, "Card.StartPayment",
+			map[string]Value{"Amount": 12.5, "Reference": "Sale 1"}, "pg-pay-key-1")
+		if err != nil {
+			t.Fatalf("card callout: %v", err)
+		}
+		output, _ := payment.Body.(Record)
+		if output["PaymentId"] != "pay-1" || output["DeviceId"] != "reader-9" {
+			t.Fatalf("card output %v", output)
+		}
+		checked, err := services.Credentials.Callout(ctx, session, "SumUp.CheckStatus",
+			map[string]Value{"PaymentId": "pay-1"}, "pg-pay-key-2")
+		if err != nil {
+			t.Fatalf("check callout: %v", err)
+		}
+		output, _ = checked.Body.(Record)
+		if output["Result"] != "Paid" {
+			t.Fatalf("check output %v", output)
+		}
+		order, err := services.Credentials.Callout(ctx, session, "QR.CreateOrder",
+			map[string]Value{"Amount": 9.99, "Reference": "Sale"}, "pg-qr-key-1")
+		if err != nil {
+			t.Fatalf("qr callout: %v", err)
+		}
+		output, _ = order.Body.(Record)
+		if output["Id"] != "order-1" || output["Status"] != "CREATED" {
+			t.Fatalf("qr output %v", output)
+		}
+		fixture.providerMu.Lock()
+		payHits := append([]string{}, fixture.providerHits...)
+		fixture.providerMu.Unlock()
+		joined := strings.Join(payHits, "\n")
+		if !strings.Contains(joined, "/v0.1/merchants/M123/readers/reader-9/checkout") ||
+			strings.Count(joined, "auth=Bearer ") < 4 ||
+			!strings.Contains(joined, "/v1/oauth2/token") {
+			t.Fatalf("provider hits %v", payHits)
 		}
 		// Index hints created concurrently at load.
 		indexes := fixture.scalar(`SELECT count(*) FROM pg_indexes
@@ -1354,6 +1476,228 @@ func TestPostgresIntegration(t *testing.T) {
 			map[string]any{"screenKey": "pg-screen-key-0123456789abcd", "mirrorKey": mirrorKey})
 		if status != http.StatusOK || len(answer["code"].(string)) != 4 {
 			t.Fatalf("mirror corner %d %v", status, answer)
+		}
+	})
+
+	t.Run("signin-person", func(t *testing.T) {
+		// Staff PIN: same token, staff identity on the family.
+		staffSession, tokens, err := services.Sessions.SignInPerson(ctx, session, pgStaffID, "4321")
+		if err != nil {
+			t.Fatalf("staff sign-in: %v", err)
+		}
+		if staffSession.StaffID() != pgStaffID || staffSession.StaffName() != "Sam Staff" ||
+			tokens.AccessToken != "" {
+			t.Fatalf("staff session %q %q tokens %+v",
+				staffSession.StaffID(), staffSession.StaffName(), tokens)
+		}
+		rows := fixture.scalar(`SELECT count(*) FROM md_session_staff
+			WHERE tenant_id=$1 AND staff_member_id=$2`, pgTenant1, pgStaffID).(int64)
+		if rows != 1 {
+			t.Fatalf("md_session_staff rows %d", rows)
+		}
+		// Wrong staff PIN x5 locks; correct PIN then refused Locked.
+		for attempt := 0; attempt < 5; attempt++ {
+			if _, _, err := services.Sessions.SignInPerson(ctx, session, pgStaffID, "0000"); err == nil {
+				t.Fatal("wrong staff PIN accepted")
+			}
+		}
+		if _, _, err := services.Sessions.SignInPerson(ctx, session, pgStaffID, "4321"); err == nil ||
+			!strings.Contains(err.Error(), "Locked") {
+			t.Fatalf("locked staff PIN err %v", err)
+		}
+		fixture.exec(`UPDATE md_staff_pins SET failures=0, locked_until=NULL
+			WHERE tenant_id=$1 AND staff_member_id=$2`, pgTenant1, pgStaffID)
+		// User PIN: new session + tokens for the manager.
+		managerSession, tokens, err := services.Sessions.SignInPerson(ctx, session, pgManager, "9876")
+		if err != nil {
+			t.Fatalf("user PIN sign-in: %v", err)
+		}
+		if managerSession.UserID() != pgManager || tokens.AccessToken == "" {
+			t.Fatalf("manager session %q tokens empty=%v", managerSession.UserID(), tokens.AccessToken == "")
+		}
+		validated, err := services.Sessions.ValidateAccessToken(ctx, tokens.AccessToken)
+		if err != nil || validated.UserID() != pgManager {
+			t.Fatalf("validate manager token %v %q", err, validated.UserID())
+		}
+		// Wrong user PIN x5 locks the manager PIN (5th wrong is
+		// wrong-PIN, next is Locked, as main).
+		for attempt := 0; attempt < 5; attempt++ {
+			if _, _, err := services.Sessions.SignInPerson(ctx, session, pgManager, "0000"); err == nil ||
+				!strings.Contains(err.Error(), "Wrong PIN") {
+				t.Fatalf("wrong user PIN %d err %v", attempt, err)
+			}
+		}
+		if _, _, err := services.Sessions.SignInPerson(ctx, session, pgManager, "9876"); err == nil ||
+			!strings.Contains(err.Error(), "Locked") {
+			t.Fatalf("locked user PIN err %v", err)
+		}
+		fixture.exec(`UPDATE md_users SET till_pin_failures=0, till_pin_locked_until=NULL
+			WHERE tenant_id=$1 AND id=$2`, pgTenant1, pgManager)
+	})
+
+	t.Run("wait-createpdf", func(t *testing.T) {
+		app := App{TenantID: pgTenant1, AppID: pgAppID, AppAPI: "TILL", Version: 1}
+		// CREATEPDF immediate: browser device step, answer resumes.
+		result, err := services.Flows.ExecuteAction(ctx, session, app,
+			"home/pdf/actionFlows", "click", ActionInputs{})
+		if err != nil {
+			t.Fatalf("createpdf action: %v", err)
+		}
+		if result.Needs == nil || result.Needs.Kind != NeedsCreatePDF ||
+			result.Needs.Template != "Receipt" || result.Needs.RecordID != pgTeaID {
+			t.Fatalf("createpdf needs %+v", result.Needs)
+		}
+		result, err = services.Flows.ExecuteAction(ctx, session, app,
+			"home/pdf/actionFlows", "click", ActionInputs{
+				Answers: map[string]Value{"createPdf": Record{"FileId": "asset:pg1"}},
+			})
+		if err != nil {
+			t.Fatalf("createpdf answer: %v", err)
+		}
+		if pdf, _ := result.Values["pdf"].(Record); pdf["FileId"] != "asset:pg1" {
+			t.Fatalf("pdf alias %v", result.Values["pdf"])
+		}
+		// Documents server render: clear unavailable, not a fake file
+		// (print-template service not ported; reported gap).
+		if _, err := services.Documents.CreatePDF(ctx, session, "Product", pgTeaID); err == nil ||
+			!strings.Contains(err.Error(), "not ported") {
+			t.Fatalf("documents render err %v", err)
+		}
+		// WAIT interpreter: durable job resumes and creates the record.
+		before := fixture.auditCount("wait-resumed")
+		result, err = services.Flows.ExecuteAction(ctx, session, app,
+			"home/wait/actionFlows", "click", ActionInputs{})
+		if err != nil {
+			t.Fatalf("wait action: %v", err)
+		}
+		if result.Wait == nil || result.Wait.Seconds != 1 {
+			t.Fatalf("wait result %+v", result.Wait)
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for fixture.auditCount("wait-resumed") != before+1 {
+			if time.Now().After(deadline) {
+				jobs := fixture.scalar(`SELECT count(*) FROM go_publish_scheduled_actions
+					WHERE done_at IS NULL AND error IS NULL`).(int64)
+				t.Fatalf("WAIT did not resume; pending jobs %d", jobs)
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		// WAIT then CREATEPDF: continuation renders server-side, which
+		// is clear-unavailable, so the job ends in error, no hang.
+		result, err = services.Flows.ExecuteAction(ctx, session, app,
+			"home/waitpdf/actionFlows", "click", ActionInputs{})
+		if err != nil || result.Wait == nil {
+			t.Fatalf("waitpdf %v %+v", err, result.Wait)
+		}
+		deadline = time.Now().Add(15 * time.Second)
+		for {
+			status := fixture.scalar(`SELECT CASE WHEN error IS NOT NULL THEN 'error'
+				WHEN done_at IS NOT NULL THEN 'done' ELSE 'pending' END
+				FROM go_publish_scheduled_actions
+				WHERE id LIKE 'wait:%' ORDER BY created_at DESC LIMIT 1`)
+			if status == "error" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("waitpdf job status %v", status)
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		// WAIT registered action: durable job resumes generated code.
+		resumed := make(chan string, 1)
+		err = services.Flows.RegisterAction(app, "home/registered/actionFlows", "click",
+			func(_ context.Context, _ Services, _ Session, inputs ActionInputs) (ActionResult, error) {
+				if inputs.Continuation == "" {
+					return ActionResult{Wait: &WaitRequest{Seconds: 1, ResumeStep: "step-2"}}, nil
+				}
+				resumed <- inputs.Continuation
+				return ActionResult{}, nil
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err = services.Flows.ExecuteAction(ctx, session, app,
+			"home/registered/actionFlows", "click", ActionInputs{})
+		if err != nil || result.Wait == nil || result.Wait.ResumeStep != "step-2" {
+			t.Fatalf("registered wait %v %+v", err, result.Wait)
+		}
+		select {
+		case continuation := <-resumed:
+			if continuation != "step-2" {
+				t.Fatalf("continuation %q", continuation)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("registered action did not resume after WAIT on PG")
+		}
+	})
+
+	t.Run("guest-pairing-screens", func(t *testing.T) {
+		// Guest-pairing approve: screen paired to the guest record.
+		_, start := requestJSON(t, fixture.handler, "POST", "/api/go/auth/screen/start", "",
+			map[string]any{"screenKey": "pg-guest-screen-key-0123456789"})
+		status, screen := requestJSON(t, fixture.handler, "POST", "/api/go/screens/approve", fixture.token,
+			map[string]any{"code": start["code"], "guestRecordId": pgTeaID,
+				"appId": "TILL", "name": "Guest Counter"})
+		if status != http.StatusOK {
+			t.Fatalf("guest approve %d %v", status, screen)
+		}
+		_, paired := requestJSON(t, fixture.handler, "POST", "/api/go/auth/screen/poll", "",
+			map[string]any{"poll": start["poll"]})
+		if paired["status"] != "paired" || paired["key"] == "" {
+			t.Fatalf("guest paired %v", paired)
+		}
+		status, resumed := requestJSON(t, fixture.handler, "POST", "/api/go/auth/screen/resume", "",
+			map[string]any{"key": paired["key"]})
+		if status != http.StatusOK || resumed["access_token"] == "" {
+			t.Fatalf("guest resume %d %v", status, resumed)
+		}
+		// List by guest record, rename, revoke, list again.
+		status, listed := requestJSON(t, fixture.handler, "POST", "/api/go/screens/list", fixture.token,
+			map[string]any{"guestRecordId": pgTeaID})
+		if status != http.StatusOK {
+			t.Fatalf("guest list %d %v", status, listed)
+		}
+		screens, _ := listed["screens"].([]any)
+		if len(screens) != 1 {
+			t.Fatalf("guest screens %v", listed)
+		}
+		first, _ := screens[0].(map[string]any)
+		screenID, _ := first["id"].(string)
+		if screenID == "" || first["name"] != "Guest Counter" {
+			t.Fatalf("guest screen %v", first)
+		}
+		status, renamed := requestJSON(t, fixture.handler, "POST", "/api/go/screens/rename", fixture.token,
+			map[string]any{"id": screenID, "name": "Renamed Counter", "deviceKey": ""})
+		if status != http.StatusOK || renamed["renamed"] != true {
+			t.Fatalf("rename %d %v", status, renamed)
+		}
+		// List by till device (paired in guest-pairing-mirror).
+		status, listed = requestJSON(t, fixture.handler, "POST", "/api/go/screens/list", fixture.token,
+			map[string]any{"deviceKey": "pg-till-key-0123456789abcd"})
+		if status != http.StatusOK {
+			t.Fatalf("till list %d %v", status, listed)
+		}
+		if screens, _ := listed["screens"].([]any); len(screens) != 1 {
+			t.Fatalf("till screens %v", listed)
+		}
+		status, revoked := requestJSON(t, fixture.handler, "POST", "/api/go/screens/revoke", fixture.token,
+			map[string]any{"id": screenID, "deviceKey": ""})
+		if status != http.StatusOK || revoked["revoked"] != true {
+			t.Fatalf("revoke %d %v", status, revoked)
+		}
+		status, listed = requestJSON(t, fixture.handler, "POST", "/api/go/screens/list", fixture.token,
+			map[string]any{"guestRecordId": pgTeaID})
+		if status != http.StatusOK {
+			t.Fatalf("guest list after revoke %d %v", status, listed)
+		}
+		if screens, _ := listed["screens"].([]any); len(screens) != 0 {
+			t.Fatalf("screens after revoke %v", listed)
+		}
+		// Revoked screen key no longer resumes.
+		status, _ = requestJSON(t, fixture.handler, "POST", "/api/go/auth/screen/resume", "",
+			map[string]any{"key": paired["key"]})
+		if status == http.StatusOK {
+			t.Fatal("revoked guest screen resumed")
 		}
 	})
 

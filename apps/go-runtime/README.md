@@ -160,6 +160,10 @@ matches, same 5-wrong/15-minute lockout per candidate.
 - Record-engine behaviour not yet ported: autonumber,
   encrypted-field masking, recycle-bin purge. Restore is internal
   only (no api.go surface yet).
-- Connector callout registry and OAuth authorization-code
-  credentials return a clear unavailable error.
+- Connector callout registry copies main runActionCallout
+  (md_system_definitions connector-providers, Card/QR resolution,
+  before-chains, friendly outputs, Paid/Failed/Pending). OAuth
+  authorization-code credentials return a clear unavailable error;
+  CREATEPDF server rendering (after WAIT/background) likewise,
+  immediate CREATEPDF is the browser device step as in main.
 - Offline sync endpoint is a clear unavailable error (owner: later).

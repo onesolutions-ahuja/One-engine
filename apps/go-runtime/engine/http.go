@@ -331,6 +331,8 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 	writeJSON(writer, http.StatusOK, map[string]any{
 		"page": page, "version": pkg.app.Version, "data": data,
 		"onDemand": plan.OnDemand, "aggregateOnDemand": plan.AggregateOnDemand,
+		// Offline caches clear when permissions change.
+		"permissionsFingerprint": server.core.permissionsFingerprint(request.Context(), session),
 	})
 }
 
@@ -443,6 +445,7 @@ func (server *Server) handleDataQuery(writer http.ResponseWriter, request *http.
 }
 
 type actionRequest struct {
+	Page       string           `json:"page"`
 	BindingKey string           `json:"bindingKey"`
 	Event      string           `json:"event"`
 	Values     map[string]Value `json:"values"`
@@ -465,7 +468,8 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 	if event == "" {
 		event = "click"
 	}
-	result, err := server.services.Flows.ExecuteAction(withRequestCache(request.Context()), session, pkg.app,
+	ctx := withRequestCache(request.Context())
+	result, err := server.services.Flows.ExecuteAction(ctx, session, pkg.app,
 		body.BindingKey, event, ActionInputs{
 			Values: body.Values, Answers: body.Answers, RequestID: body.RequestID,
 		})
@@ -473,11 +477,21 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 		writeError(writer, err)
 		return
 	}
+	// Changed data: only shared queries touching objects this
+	// action wrote, so clients update those components and never
+	// re-read the whole page after a tap.
+	changedIDs, changedData, changedErr := server.changedDataFor(ctx, session, pkg, body.Page, body.Values)
+	if changedErr != nil {
+		changedIDs, changedData = []string{}, map[string]any{}
+		result.Warnings = append(result.Warnings, "Changed data could not be refreshed")
+	}
 	// SIGNIN tokens: ActionResult has no token field (approved
 	// api.go), so SignInPerson parks them on the core and they are
 	// surfaced once here, beside the action result.
 	if pending, ok := server.core.takePendingSignIn(session); ok {
-		response := map[string]any{"result": result}
+		response := map[string]any{"result": result,
+			"changedQueryIds": changedIDs, "changedData": changedData,
+			"permissionsFingerprint": server.core.permissionsFingerprint(request.Context(), session)}
 		if pending.tokens.AccessToken != "" {
 			response["access_token"] = pending.tokens.AccessToken
 			response["refresh_token"] = pending.tokens.RefreshToken
@@ -491,7 +505,13 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 		writeJSON(writer, http.StatusOK, response)
 		return
 	}
-	writeJSON(writer, http.StatusOK, result)
+	encoded, _ := json.Marshal(result)
+	response := map[string]any{}
+	_ = json.Unmarshal(encoded, &response)
+	response["changedQueryIds"] = changedIDs
+	response["changedData"] = changedData
+	response["permissionsFingerprint"] = server.core.permissionsFingerprint(request.Context(), session)
+	writeJSON(writer, http.StatusOK, response)
 }
 
 func (server *Server) handleAsset(writer http.ResponseWriter, request *http.Request, session Session) {

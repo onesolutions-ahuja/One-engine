@@ -78,6 +78,7 @@ func (core *engineCore) withWriteTransaction(ctx context.Context, run func(txCor
 func (service *recordService) Create(ctx context.Context, session Session, object string, values map[string]Value) (Record, error) {
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
+	noteWrittenObject(ctx, object)
 	var created Record
 	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
 		record, err := (&recordService{core: txCore}).createInternal(ctx, session, object, values)
@@ -302,6 +303,7 @@ func (service *recordService) stripRecord(ctx context.Context, session Session, 
 func (service *recordService) Update(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
+	noteWrittenObject(ctx, object)
 	var updated Record
 	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
 		record, err := (&recordService{core: txCore}).updateInternal(ctx, session, object, recordID, values, options)
@@ -416,6 +418,7 @@ func (service *recordService) updateInternal(ctx context.Context, session Sessio
 func (service *recordService) Delete(ctx context.Context, session Session, object string, recordID string) error {
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
+	noteWrittenObject(ctx, object)
 	return service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
 		return (&recordService{core: txCore}).deleteInternal(ctx, session, object, recordID)
 	})

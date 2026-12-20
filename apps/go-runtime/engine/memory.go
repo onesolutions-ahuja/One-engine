@@ -12,20 +12,21 @@ import (
 // mode; record sharing is simplified to owner or viewAll/modifyAll,
 // because real sharing rules live in platform SQL.
 type memoryState struct {
-	mu                sync.Mutex
-	accessTokens      map[string]Session
-	refreshTokens     map[string]Session
-	records           map[string]map[string]Record // tenant/object -> id -> record
-	recordOrder       map[string][]string
-	rolesByUser       map[string][]string
-	credentials       map[string]MemoryCredential
-	pins              map[string]*pinRecord    // tenant/user -> user PIN
-	staffPins         map[string]*pinRecord    // tenant/staff -> staff PIN
-	users             map[string]MemoryUser    // tenant/user -> user
-	clearedLinks      map[string][]clearedLink // tenant/group -> links
-	businessCalendars map[string]map[string]Value
-	approvalProcesses map[string]map[string]Value
-	sequence          int
+	mu                 sync.Mutex
+	accessTokens       map[string]Session
+	refreshTokens      map[string]Session
+	records            map[string]map[string]Record // tenant/object -> id -> record
+	recordOrder        map[string][]string
+	rolesByUser        map[string][]string
+	credentials        map[string]MemoryCredential
+	pins               map[string]*pinRecord    // tenant/user -> user PIN
+	staffPins          map[string]*pinRecord    // tenant/staff -> staff PIN
+	users              map[string]MemoryUser    // tenant/user -> user
+	clearedLinks       map[string][]clearedLink // tenant/group -> links
+	businessCalendars  map[string]map[string]Value
+	approvalProcesses  map[string]map[string]Value
+	connectorProviders map[string]map[string]Value
+	sequence           int
 }
 
 type pinRecord struct {
@@ -52,6 +53,7 @@ func newMemoryState(config *MemoryConfig) *memoryState {
 	}
 	state.businessCalendars = config.BusinessCalendars
 	state.approvalProcesses = config.ApprovalProcesses
+	state.connectorProviders = config.ConnectorProviders
 	for _, user := range config.Users {
 		session := Session{
 			tenantID: user.TenantID, userID: user.UserID,

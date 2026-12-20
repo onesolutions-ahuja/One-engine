@@ -395,3 +395,20 @@ test('convert: non-container parent roots component like runtime, warns orphan',
   assert.ok(ui.pages[0].components.some((c) => c.id === 'stray'), 'stray at page root');
   assert.ok(r.report.orphans.some((o) => o.componentId === 'stray' && o.kind === 'non-container-parent'));
 });
+
+test('convert: standard layout types + layoutParentId precedence like runtime', () => {
+  const input = sample();
+  input.pages[0].components.push(
+    { id: 'std', type: 'Container', label: 'Std', visible: true, properties: { gap: 8 } },
+    { id: 'row1', type: 'Row', label: 'Row', visible: true, parentId: 'std', properties: {} },
+    // Both set: runtime uses layoutParentId (std), not parentId (root).
+    { id: 'both', type: 'smart_label', label: 'Both', visible: true, parentId: 'root',
+      properties: { text: 'y', layoutParentId: 'std' } },
+  );
+  const r = convertApp(input, { outDir: out(), version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const ui = read(join(r.versionDir, 'ui.json'));
+  const std = ui.pages[0].components.find((c) => c.id === 'std');
+  assert.ok(std, 'standard Container converted, not blocked');
+  assert.deepEqual(std.children.map((c) => c.id).sort(), ['both', 'row1']);
+});

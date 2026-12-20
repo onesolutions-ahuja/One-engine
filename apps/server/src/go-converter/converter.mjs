@@ -227,7 +227,8 @@ function convertPage(page, report, context = {}) {
     // smart_container unless layoutContainer=false, smart_multipage, or any
     // Custom type with layoutContainer=true); otherwise the component is a
     // page root. Nesting under e.g. a button would move it in the shell.
-    const rawParent = c.parentId ?? c.parent ?? c.properties?.layoutParentId ?? null;
+    // Runtime precedence: layoutParentId first, then parentId (pageComponentLayout.rawLayoutParentId).
+    const rawParent = c.properties?.layoutParentId ?? c.parentId ?? c.parent ?? null;
     const parentComp = rawParent ? byId.get(rawParent) : null;
     const parentType = normalizeType(parentComp?.type);
     const parentIsContainer = !!parentComp && (

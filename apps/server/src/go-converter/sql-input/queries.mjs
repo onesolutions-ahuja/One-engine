@@ -235,6 +235,21 @@ SELECT flow_id, flow_type, trigger_key, app_api_name, active
 FROM md_flow_trigger_subscriptions
 WHERE tenant_id = $1 AND active = true`;
 
+// Named credentials: id + name + enabled ONLY. Secret/configuration
+// ciphertext columns are never selected; existence is checked by name.
+export const NAMED_CREDENTIALS_QUERY = `
+SELECT id, name, enabled
+FROM md_named_credentials
+WHERE tenant_id = $1
+ORDER BY name`;
+
+// Translations: tenant custom labels per language.
+export const CUSTOM_LABELS_QUERY = `
+SELECT api_name, language, label, value
+FROM md_custom_labels
+WHERE tenant_id = $1
+ORDER BY api_name, language`;
+
 // ---- object schema -------------------------------------------------------------
 export const OBJECTS_QUERY = `
 SELECT o.id, o.api_name, o.label,
@@ -470,6 +485,8 @@ export const QUERIES = {
   FLOWS_ACTIVE_QUERY,
   FLOW_EDITOR_VALUES_QUERY,
   FLOW_TRIGGER_SUBSCRIPTIONS_QUERY,
+  NAMED_CREDENTIALS_QUERY,
+  CUSTOM_LABELS_QUERY,
   OBJECTS_QUERY,
   FIELDS_QUERY,
   PICKLIST_VALUES_QUERY,

@@ -5,13 +5,20 @@ import { convertBindingValue, collectSubs } from './formula/bindings.mjs';
 import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
 import { convertPermissionsPackage } from './permissions/convert.mjs';
+import { componentDefaults } from './defaults.mjs';
+import { convertSchemaDetail } from './schema-detail.mjs';
+import { convertFlows, scheduledJobs } from './flows.mjs';
+import { collectCredentialReferences } from './credentials.mjs';
 
-// ARCHITECTURE (Vishal, 2026-12-19): converter copies saved properties
-// EXACTLY and nothing else. Missing property stays missing in ui.json —
-// no runtime default is ever baked in. The shell component applies its
-// own fallback at render, so changing a runtime fallback later needs
-// only a shell update, never a converter change. Numbered families
-// (dock items, custom buttons any count) pass through as saved keys.
+// ARCHITECTURE (Vishal, 2026-12-19; defaults reversed by owner
+// 2026-12-20): converter copies saved properties EXACTLY, and fills an
+// unset UI property with exactly what the runtime uses — smartDefault()
+// from SmartResolvedProperties.mjs, imported read-only (defaults.mjs),
+// computed per component in context. Filled keys are listed in the
+// component's defaultedProperties, so saved vs defaulted is never lost.
+// Unset binding/data properties stay absent (absent = no source).
+// Numbered families (dock items, custom buttons any count) pass through
+// as saved keys and get family defaults for saved indices.
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 export const slugify = (s) => String(s ?? '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'unnamed';
 const writeJson = (path, data) => writeFileSync(path, JSON.stringify(data, null, 2) + '\n');
@@ -43,6 +50,7 @@ function referencedAssetIds(value) {
 }
 /** Deep-rewrite asset:<uuid> references to their package path. */
 function resolveAssetRefs(value, pathById, seen = new WeakMap()) {
+  if (!pathById.size) return value; // no assets: no walk over the package
   if (typeof value === 'string')
     return value.replace(ASSET_REF_RE, (whole, id) => pathById.get(id.toLowerCase()) ?? whole);
   if (Array.isArray(value) || (value && typeof value === 'object')) {
@@ -74,17 +82,36 @@ function requireId(value, what, memory = false) {
 // Real export has NO tenantId/appId: appId falls back to app.apiName (stable
 // app key) and tenantId must be supplied by the platform at publish time
 // (--tenant-id / GO_CONVERTER_TENANT_ID). Local test placeholder is flagged
-// in the manifest, never invented silently.
-export function normalizeInput(input, { tenantId, appId } = {}) {
+// in the manifest, never invented silently. Real publish
+// (requireTenantId, set by bundle mode) BLOCKS on a missing or placeholder
+// tenantId: no local-test-tenant fallback ever reaches a real package.
+export const PLACEHOLDER_TENANT_ID = 'local-test-tenant';
+export function normalizeInput(input, { tenantId, appId, requireTenantId = false } = {}) {
+  const requireRealTenant = (id) => {
+    if (requireTenantId && (!id || id === PLACEHOLDER_TENANT_ID)) {
+      throw new Error('real publish blocked: tenantId is missing '
+        + '(platform must supply the real tenant id; no placeholder fallback)');
+    }
+  };
   if (Array.isArray(input.pages)) {
+    requireRealTenant(tenantId ?? input.tenant?.id ?? input.tenantId);
     return {
-      tenant: input.tenant ?? { id: input.tenantId, name: input.tenantName },
+      tenant: tenantId
+        ? { ...(input.tenant ?? {}), id: tenantId }
+        : input.tenant ?? { id: input.tenantId, name: input.tenantName },
       app: input.app ?? { id: input.appId, name: input.appName },
       tenantIdSource: 'input', appIdSource: 'input',
-      version: input.version, homePages: null, appMeta: null,
+      version: input.version,
+      homePages: input.app?.homePages ?? null,
+      appMeta: input.app ? {
+        apiName: input.app.apiName ?? null, label: input.app.label ?? input.app.name ?? null,
+        homePages: input.app.homePages ?? null, signIn: input.app.signIn ?? null,
+        settings: input.app.settings ?? null,
+      } : null,
       pages: input.pages.map((p) => ({ ...p, variant: p.variant ?? null, variantKey: p.variant ? `${p.apiName}.${p.variant}` : p.apiName })),
       warnings: [], codeModules: input.codeModules ?? [], flows: input.flows ?? [],
-      componentDefinitions: input.componentDefinitions ?? input.componentLibrary ?? [],
+      componentDefinitions: input.componentDefinitions ?? [],
+      componentLibrary: input.componentLibrary ?? [],
     };
   }
   if (input.app && typeof input.app === 'object') {
@@ -93,8 +120,9 @@ export function normalizeInput(input, { tenantId, appId } = {}) {
     const appIdSource = appId ? 'option' : 'export app.apiName (export has no appId)';
     let resolvedTenantId = tenantId ?? process.env.GO_CONVERTER_TENANT_ID;
     let tenantIdSource = tenantId ? 'option' : 'env GO_CONVERTER_TENANT_ID';
+    requireRealTenant(resolvedTenantId);
     if (!resolvedTenantId) {
-      resolvedTenantId = 'local-test-tenant';
+      resolvedTenantId = PLACEHOLDER_TENANT_ID;
       tenantIdSource = 'PLACEHOLDER local test only — platform must supply tenantId at publish';
       warnings.push('tenantId missing in export: using local-test placeholder; platform must supply real tenantId at publish time');
     }
@@ -110,7 +138,12 @@ export function normalizeInput(input, { tenantId, appId } = {}) {
     }
     if (!pages.length) throw new Error('real export format: no page variant entries with components[] found');
     return {
-      tenant: { id: resolvedTenantId, name: resolvedTenantId === 'local-test-tenant' ? 'Local Test Tenant' : resolvedTenantId },
+      tenant: {
+        id: resolvedTenantId,
+        name: input.tenant?.name
+          ?? (resolvedTenantId === 'local-test-tenant' ? 'Local Test Tenant' : resolvedTenantId),
+        slug: input.tenant?.slug,
+      },
       app: { id: resolvedAppId, name: input.app.label ?? resolvedAppId, apiName: input.app.apiName },
       tenantIdSource, appIdSource, version: undefined,
       homePages: input.app.homePages ?? null,
@@ -120,6 +153,9 @@ export function normalizeInput(input, { tenantId, appId } = {}) {
         settings: input.app.settings ?? null,
       },
       pages, warnings,
+      codeModules: input.codeModules ?? [], flows: input.flows ?? [],
+      componentDefinitions: input.componentDefinitions ?? [],
+      componentLibrary: input.componentLibrary ?? [],
     };
   }
   throw new Error('unrecognised input: expected {pages:[...]} sample format or real export {app:{...}, "<page>.<Variant>":{...}}');
@@ -204,6 +240,26 @@ function convertPage(page, report, context = {}) {
         report.unsupported.push({ kind: 'unknown-property', page: pageKey, variant: page.variant, componentId: c.id, type, property: key });
       }
     }
+    // Runtime defaults for unset UI properties (defaults.mjs): filled
+    // plain values, keys listed in defaultedProperties. Saved typed
+    // values are never overwritten; unset bindings stay absent.
+    let defaultedProperties = [];
+    try {
+      const savedWidth = c.properties?.width;
+      const savedHeight = c.properties?.height;
+      const position = c.position && typeof c.position === 'object' ? c.position
+        : (savedWidth !== undefined && savedWidth !== null && savedWidth !== ''
+          || savedHeight !== undefined && savedHeight !== null && savedHeight !== '')
+          ? { width: savedWidth, height: savedHeight } : undefined;
+      const defaults = componentDefaults(type, c.properties ?? {}, position);
+      for (const key of defaults.keys) properties[key] = defaults.values[key];
+      defaultedProperties = defaults.keys;
+      report.defaultedCount = (report.defaultedCount ?? 0) + defaults.keys.length;
+    } catch (e) {
+      report.unsupported.push({ kind: e.kind ?? 'runtime-defaults-unavailable',
+        page: pageKey, variant: page.variant, componentId: c.id, type,
+        property: null, reason: e.message });
+    }
     const events = {};
     for (const [key, value] of Object.entries(c.events ?? {})) {
       // Any event name (renamed/new/family any count): handler converts
@@ -252,9 +308,11 @@ function convertPage(page, report, context = {}) {
       ...(c.region ? { region: c.region } : {}),
       ...(c.position ? { position: c.position } : {}),
        ...(parentId ? { parentId } : {}), ...(rawParent && !parentId ? { orphanParentId: rawParent } : {}),
-      // Saved properties exactly as set (+ binding wrappers). Unset
-      // properties are absent; shell fallback applies at render.
+      // Saved properties exactly as set (+ binding wrappers), plus
+      // runtime defaults for unset UI properties. defaultedProperties
+      // lists the filled keys; every other key was saved.
       properties,
+      ...(defaultedProperties.length ? { defaultedProperties } : {}),
       ...(Object.keys(builder).length ? { builder } : {}),
       ...(Object.keys(events).length ? { events } : {}),
       children: [],
@@ -288,10 +346,20 @@ function convertPage(page, report, context = {}) {
     }
   }
   const { components: _drop, ...pageMeta } = page;
+  // Standalone presentation derives exactly like the runtime
+  // (pageRuntimePresentation): page flag, or any component flag; the
+  // layout variant rides on that component's presentationLayout.
+  const standaloneComponent = flat.find(
+    (c) => c.properties?.standalonePresentation === true);
+  const standalonePresentation = page.standalonePresentation === true
+    || Boolean(standaloneComponent);
   return {
     apiName: page.apiName, variant: page.variant ?? null, variantKey: pageKey,
     ...(page.label !== undefined ? { label: page.label } : {}),
     ...(page.pageType !== undefined ? { pageType: page.pageType } : {}),
+    ...(standalonePresentation ? { standalonePresentation: true } : {}),
+    ...(typeof standaloneComponent?.properties?.presentationLayout === 'string'
+      ? { presentationLayout: standaloneComponent.properties.presentationLayout } : {}),
     layout: Object.fromEntries(['layoutMode','template','canvasWidth','canvasHeight','canvasFillColor','devices']
       .filter((k) => page[k] !== undefined).map((k) => [k === 'layoutMode' ? 'mode' : k, page[k]])),
     meta: pageMeta,
@@ -356,10 +424,10 @@ function setAlias(byNameDir, slug, tenantId, index) {
 // returns result.packages. A blocked conversion returns packages with
 // ui/data/functions/permissions null and no assets: there is no loadable
 // package to store, only manifest + report explaining why.
-export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets, memory = false } = {}) {
+export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets, memory = false, requireTenantId = false, tenantCredentialNames, credentialNameById } = {}) {
   if (!Number.isInteger(keepVersions) || keepVersions < 1)
     throw new Error(`keepVersions must be a positive integer, got: ${keepVersions}`);
-  const norm = normalizeInput(input, { tenantId, appId });
+  const norm = normalizeInput(input, { tenantId, appId, requireTenantId });
   const tenantIdResolved = requireId(norm.tenant?.id, 'tenant.id', memory);
   const appIdResolved = requireId(norm.app?.id, 'app.id', memory);
   const tenantName = norm.tenant?.name ?? tenantIdResolved;
@@ -381,7 +449,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const report = {
     status: 'ok', tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
     tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource,
-    warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0,
+    warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0, defaultedCount: 0,
     functionsConverted: 0, formulaStats: newStats(), convertedBindings: {},
   };
   const subs = collectSubs(norm.pages, norm.codeModules ?? input.codeModules);
@@ -431,24 +499,114 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     });
   }
   emittedAssets.sort((a, b) => a.path.localeCompare(b.path));
+  // App navigation / utilities / route aliases ride in app.settings from
+  // the bundle; lift them to named app keys so consumers never dig.
+  const appMeta = norm.appMeta ? {
+    ...norm.appMeta,
+    ...(Array.isArray(norm.appMeta.settings?.navigation)
+      ? { navigation: norm.appMeta.settings.navigation } : {}),
+    ...(Array.isArray(norm.appMeta.settings?.utilities)
+      ? { utilities: norm.appMeta.settings.utilities } : {}),
+    ...(Array.isArray(norm.appMeta.settings?.routeAliases)
+      ? { routeAliases: norm.appMeta.settings.routeAliases } : {}),
+  } : null;
   const uiPackage = {
     schemaVersion: 1, kind: 'go-publish-ui-package',
     tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
     tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource,
-    homePageApiName, homePages: norm.homePages, app: norm.appMeta, pages,
+    homePageApiName, homePages: norm.homePages, app: appMeta, pages,
+    // Translations = tenant custom labels (md_custom_labels), carried
+    // sorted; absent when the input supplied none.
+    ...(Array.isArray(input.translations) && input.translations.length
+      ? { translations: [...input.translations].sort((a, b) =>
+        `${a.apiName}.${a.language}`.localeCompare(`${b.apiName}.${b.language}`)) }
+      : {}),
   };
+  // Server flows: full definitions converted, trigger subscriptions kept.
+  const convertedFlows = convertFlows(
+    norm.flows ?? input.flows ?? [], report.formulaStats, { subs });
+  for (const warning of convertedFlows.warnings) {
+    if (!report.warnings.includes(warning)) report.warnings.push(warning);
+  }
+  for (const b of convertedFlows.blocked) {
+    report.unsupported.push({
+      kind: 'flow-blocked', page: null, variant: null,
+      componentId: null, property: null, key: b.key, reason: b.reason,
+    });
+  }
+  // Scheduled jobs (Schedule-Triggered Flows) + named credentials.
+  const scheduled = scheduledJobs(convertedFlows.flows);
+  for (const b of scheduled.blocked) {
+    report.unsupported.push({
+      kind: 'flow-blocked', page: null, variant: null,
+      componentId: null, property: null, key: b.key, reason: b.reason,
+    });
+  }
+  const credentialRefs = collectCredentialReferences({
+    bindings: report.convertedBindings, flows: convertedFlows.flows,
+    credentialNameById: credentialNameById ?? {},
+  });
+  // Real publish blocks when a referenced credential does not exist
+  // (enabled) for the tenant — checked by name only, secret never read.
+  if (requireTenantId && Array.isArray(tenantCredentialNames)) {
+    const existing = new Set(tenantCredentialNames);
+    for (const ref of credentialRefs.namedCredentials) {
+      if (!existing.has(ref.name)) {
+        report.unsupported.push({
+          kind: 'credential-blocked', page: null, variant: null,
+          componentId: null, property: null, key: `credential:${ref.name}`,
+          reason: `named credential ${ref.name} does not exist (enabled) for this tenant`,
+        });
+      }
+    }
+    for (const ref of credentialRefs.unresolved) {
+      report.unsupported.push({
+        kind: 'credential-blocked', page: null, variant: null,
+        componentId: null, property: null, key: `credential:${ref.id}`,
+        reason: `flow credential id ${ref.id} does not exist for this tenant`,
+      });
+    }
+  }
   const functionsPackage = {
     schemaVersion: 1, kind: 'go-publish-functions-package',
     tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
-    commands: report.formulaStats.commands, references: report.formulaStats.references,
+    commands: { ...report.formulaStats.commands },
+    references: { ...report.formulaStats.references },
     bindings: report.convertedBindings,
     codeModules: (norm.codeModules ?? input.codeModules ?? []).map((m) => m.name),
-    flows: (norm.flows ?? input.flows ?? []).map((f) => f.apiName ?? f.name ?? f),
+    flows: convertedFlows.flows,
+    scheduledJobs: scheduled.scheduledJobs,
+    namedCredentials: credentialRefs.namedCredentials,
     componentDefinitions: norm.componentDefinitions ?? input.componentDefinitions ?? [],
+    componentLibrary: norm.componentLibrary ?? input.componentLibrary ?? [],
   };
   const resolvedUiPackage = resolveAssetRefs(uiPackage, assetPathById);
   const resolvedFunctionsPackage = resolveAssetRefs(functionsPackage, assetPathById);
   const dataPackage = convertDataPackage({ ui: resolvedUiPackage, functions: resolvedFunctionsPackage, schema });
+  // Schema detail: field types/picklists/record types/validation/default
+  // formulas/rollups/lookup filters/global value sets into data.json.
+  const schemaDetail = convertSchemaDetail(schema, report.formulaStats);
+  if (schemaDetail) {
+    for (const [name, detail] of Object.entries(schemaDetail.objects)) {
+      if (dataPackage.schema.objects[name]) {
+        Object.assign(dataPackage.schema.objects[name], detail);
+      } else {
+        dataPackage.schema.objects[name] = {
+          fields: Object.keys(detail.fieldDefinitions).sort(),
+          verified: true, ...detail,
+        };
+      }
+    }
+    dataPackage.schema.globalValueSets = schemaDetail.globalValueSets;
+    dataPackage.schema.lookupFilters = schemaDetail.lookupFilters;
+    dataPackage.counts.schemaDetail = schemaDetail.counts;
+    for (const b of schemaDetail.blocked) {
+      report.unsupported.push({
+        kind: 'schema-blocked', page: null, variant: null,
+        componentId: null, property: null, key: b.key, reason: b.reason,
+      });
+    }
+  }
   // Permission package converted before data resolves at runtime: login,
   // roles/object/field/page rules, PIN gates. Blocked permission items
   // block publish exactly like unsupported UI/formula/data items.
@@ -502,6 +660,8 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     pageVariants: pages.map((p) => p.variantKey), variantCount: pages.length, variantCounts,
     componentCounts, convertedCount: report.converted.length,
     bindingCount: report.bindings.length, builderOnlyCount: report.builderOnlyCount,
+    defaultedCount: report.defaultedCount,
+    flowCount: convertedFlows.flows.length,
     functionsConverted: report.functionsConverted,
     formulaCommands: report.formulaStats.commands,
     formulaReferences: report.formulaStats.references,

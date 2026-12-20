@@ -43,12 +43,79 @@ test('convert sample: ui/functions/data/permissions packages written', () => {
   assert.deepEqual(read(join(r.versionDir, 'manifest.json')).pages, ['home']);
 });
 
-test('no baked defaults: set copies exactly, missing stays missing', () => {
+test('runtime defaults: unset filled from smartDefault, marked defaulted', () => {
   const r = convertApp(sample(), { outDir: out(), version: 1 });
   const ui = read(join(r.versionDir, 'ui.json'));
-  const dock = ui.pages[0].components[0].children.find((c) => c.id === 'dock');
-  assert.deepEqual(dock.properties, {});
+  const root = ui.pages[0].components[0];
+  const dock = root.children.find((c) => c.id === 'dock');
+  // Nothing saved: every filled key is marked, values are smartDefault's.
+  assert.equal(dock.properties.labelColor, '#3c3c43');
+  assert.equal(dock.properties.borderColor, 'none');
+  assert.deepEqual(dock.defaultedProperties, Object.keys(dock.properties).sort());
+  // Saved typed values copy exactly and are never marked defaulted.
+  const pay = root.children.find((c) => c.id === 'pay');
+  assert.equal(pay.properties.accentColor, '#16a34a');
+  assert.ok(!pay.defaultedProperties.includes('accentColor'));
+  assert.equal(pay.properties.backgroundColor, '#007aff');
+  assert.ok(pay.defaultedProperties.includes('backgroundColor'));
+  assert.ok(r.manifest.defaultedCount > 0);
   assert.ok(CATALOG_SOURCE.length > 0);
+});
+
+test('runtime defaults: context-dependent + position + blank + family', () => {
+  const input = sample();
+  input.pages[0].components = [
+    // iconFillColor follows saved labelColor; blank backgroundColor fills.
+    { id: 'btn', type: 'smart_button', properties: { labelColor: '#111111', backgroundColor: '' } },
+    { id: 'lbl', type: 'smart_label', position: { x: 0, y: 0, width: 200, height: 40 }, properties: {} },
+    // cardBodyWidth from grid footprint: (600-8-(2-1)*10)/2 = 291.
+    { id: 'grid', type: 'smart_card_grid', properties: { cardsPerRow: 2, gap: 10, objectApiName: 'Product' } },
+    // Saved family index 5 gets family defaults; label stays saved.
+    { id: 'cart', type: 'smart_cart', properties: { customButton5Label: 'Go' } },
+  ];
+  const r = convertApp(input, { memory: true, version: 1,
+    schema: { objects: { Product: ['Id', 'Name'] } } });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const byId = Object.fromEntries(r.packages.ui.pages[0].components.map((c) => [c.id, c]));
+  assert.equal(byId.btn.properties.iconFillColor, '#111111');
+  assert.ok(byId.btn.defaultedProperties.includes('iconFillColor'));
+  assert.equal(byId.btn.properties.backgroundColor, '#007aff');
+  assert.ok(byId.btn.defaultedProperties.includes('backgroundColor'));
+  assert.ok(!byId.btn.defaultedProperties.includes('labelColor'));
+  assert.equal(byId.lbl.properties.width, 200);
+  assert.equal(byId.lbl.properties.height, 40);
+  assert.equal(byId.grid.properties.cardBodyWidth, 291);
+  // Unset binding/data properties stay absent, never invented empty.
+  assert.equal(byId.grid.properties.objectApiName2, undefined);
+  assert.equal(byId.cart.properties.customButton5Label, 'Go');
+  assert.equal(byId.cart.properties.customButton5Fill, '#ffffff');
+  assert.ok(byId.cart.defaultedProperties.includes('customButton5Fill'));
+  assert.ok(!byId.cart.defaultedProperties.includes('customButton5Label'));
+});
+
+test('runtime defaults: renderer-true five + smart_report_builder known', () => {
+  const r = convertApp({
+    tenant: { id: 't1' }, app: { id: 'a1', apiName: 'x' },
+    pages: [{ apiName: 'p', components: [
+      { id: 'cal', type: 'smart_calendar', properties: {} },
+      { id: 'mp', type: 'smart_multipage', properties: {} },
+      { id: 'sc', type: 'smart_scanner', properties: {} },
+      { id: 'rb', type: 'smart_report_builder', properties: { reportApi: 'Sales' } },
+    ] }],
+  }, { memory: true, version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const byId = Object.fromEntries(r.packages.ui.pages[0].components.map((c) => [c.id, c]));
+  // smartDefault() says false; renderer treats missing as true. True wins.
+  for (const key of ['calendarShowDateStrip', 'calendarShowHeader', 'calendarShowEvents']) {
+    assert.equal(byId.cal.properties[key], true, key);
+    assert.ok(byId.cal.defaultedProperties.includes(key), key);
+  }
+  assert.equal(byId.mp.properties.multiPageTabBar, true);
+  assert.equal(byId.sc.properties.scannerContinuous, true);
+  // Known component + widget; no saved-property plan, so no filled defaults.
+  assert.equal(byId.rb.widget, 'ReportBuilder');
+  assert.equal(byId.rb.properties.reportApi.source, 'Sales');
+  assert.equal(byId.rb.defaultedProperties, undefined);
 });
 
 test('formula property preserved as binding, not dropped', () => {
@@ -411,4 +478,248 @@ test('convert: standard layout types + layoutParentId precedence like runtime', 
   const std = ui.pages[0].components.find((c) => c.id === 'std');
   assert.ok(std, 'standard Container converted, not blocked');
   assert.deepEqual(std.children.map((c) => c.id).sort(), ['both', 'row1']);
+});
+
+test('task 3: bundle schema detail + navigation + full flow reach packages', () => {
+  const bundle = mockBundle();
+  bundle.app.settings = {
+    navigation: [{ entryType: 'page', apiName: 'home', sortOrder: 1 }],
+    utilities: [{ name: 'Search', sortOrder: 1 }],
+    routeAliases: [{ slug: 'till', kind: 'app', targetApi: 'TILL' }],
+  };
+  bundle.schema.objects.Product.fields.push(
+    { apiName: 'Kind', dataType: 'picklist', picklistRestricted: true,
+      picklistValues: [{ value: 'Fruit', sortOrder: 1 }],
+      globalValueSet: { apiName: 'Kinds', values: [{ value: 'Fruit' }] },
+      dependency: { controllerField: 'Dept', values: [{ controllerValue: 'Food', picklistValue: 'Fruit' }] } },
+    { apiName: 'Code', dataType: 'autoNumber', autoNumberFormat: 'P-{0000}' },
+    { apiName: 'Total', dataType: 'rollup',
+      rollup: { childObject: 'Line', operation: 'SUM', sourceField: 'Amount' },
+      rollupFilters: [{ filterField: 'Active', operator: 'eq', value: 'true' }] },
+  );
+  bundle.schema.objects.Product.fields[2].defaultFormula = '=0';
+  bundle.schema.objects.Product.recordTypes = [
+    { developerName: 'Standard', label: 'Standard', active: true, values: [] }];
+  bundle.schema.objects.Product.validationRules = [
+    { apiName: 'PricePositive', expression: '=@Product.Price > 0',
+      errorMessage: 'Price must be positive', active: true }];
+  bundle.schema.globalValueSets = [{ apiName: 'Kinds', values: [{ value: 'Fruit' }] }];
+  bundle.schema.lookupFilters = [{ object_api: 'Product', field_api: 'Kind', operator: 'eq' }];
+  bundle.flows = [{
+    apiName: 'AfterSale', label: 'After sale', flowType: 'Record-Triggered Flow',
+    version: 2, active: true,
+    builder: {
+      elements: [
+        { id: 1, type: 'Start', label: 'Start', config: {} },
+        { id: 2, type: 'Assignment', label: 'Set',
+          config: { variable: 'Total', value: '=@Product.Price * 2' } },
+      ],
+      connectors: [{ id: 'edge-0', from: 1, to: 2, kind: 'normal' }],
+      resources: [{ name: 'Total', type: 'Variable', dataType: 'Number' }],
+      startConfig: { object: 'Product', trigger: 'created' },
+    },
+    triggerSubscriptions: [
+      { flowType: 'Record-Triggered Flow', triggerKey: 'Product.created', appApiName: 'TILL' }],
+  }];
+  const { input, options } = bundleToConvertArgs(bundle);
+  const r = convertApp(input, { ...options, memory: true });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  assert.equal(r.manifest.tenantName, 'Demo Stores Ltd');
+  assert.equal(r.manifest.flowCount, 1);
+  assert.deepEqual(r.packages.ui.app.navigation,
+    [{ entryType: 'page', apiName: 'home', sortOrder: 1 }]);
+  assert.deepEqual(r.packages.ui.app.utilities, [{ name: 'Search', sortOrder: 1 }]);
+  assert.equal(r.packages.ui.app.routeAliases[0].slug, 'till');
+  const product = r.packages.data.schema.objects.Product;
+  assert.equal(product.fieldDefinitions.Kind.dataType, 'picklist');
+  assert.equal(product.fieldDefinitions.Kind.picklistValues[0].value, 'Fruit');
+  assert.equal(product.fieldDefinitions.Kind.globalValueSet.apiName, 'Kinds');
+  assert.equal(product.fieldDefinitions.Kind.dependency.controllerField, 'Dept');
+  assert.equal(product.fieldDefinitions.Code.autoNumberFormat, 'P-{0000}');
+  assert.equal(product.fieldDefinitions.Total.rollup.operation, 'SUM');
+  assert.equal(product.fieldDefinitions.Total.rollupFilters[0].filterField, 'Active');
+  assert.equal(product.fieldDefinitions.Price.convertedDefaultFormula.kind, 'expression');
+  assert.equal(product.recordTypes[0].developerName, 'Standard');
+  assert.equal(product.validationRules[0].convertedExpression.kind, 'expression');
+  assert.equal(r.packages.data.schema.globalValueSets[0].apiName, 'Kinds');
+  assert.equal(r.packages.data.schema.lookupFilters[0].field_api, 'Kind');
+  const flow = r.packages.functions.flows[0];
+  assert.equal(flow.flowType, 'Record-Triggered Flow');
+  assert.equal(flow.elements[1].config.value.kind, 'expression');
+  assert.equal(flow.connectors[0].to, 2);
+  assert.equal(flow.triggerSubscriptions[0].triggerKey, 'Product.created');
+});
+
+test('task 3: unknown flow element and bad schema formula block publish', () => {
+  const badFlow = sample();
+  badFlow.flows = [{ apiName: 'Broken', builder: {
+    elements: [{ id: 1, type: 'Teleport', config: {} }], connectors: [], resources: [],
+  } }];
+  const r1 = convertApp(badFlow, { memory: true, version: 1 });
+  assert.equal(r1.status, 'blocked');
+  assert.ok(r1.report.unsupportedGrouped.some((g) => g.kind === 'flow-blocked'));
+
+  const r2 = convertApp(sample(), { memory: true, version: 1, schema: { objects: {
+    Product: { fields: [{ apiName: 'Price', dataType: 'currency',
+      defaultFormula: '=NOSUCHFUNCTION(1)' }] },
+  } } });
+  assert.equal(r2.status, 'blocked');
+  assert.ok(r2.report.unsupportedGrouped.some((g) => g.kind === 'schema-blocked'));
+
+  const nameOnly = sample();
+  nameOnly.flows = ['LegacyFlow'];
+  const r3 = convertApp(nameOnly, { memory: true, version: 1 });
+  assert.equal(r3.status, 'ok');
+  assert.deepEqual(r3.packages.functions.flows, [{ apiName: 'LegacyFlow' }]);
+  assert.ok(r3.report.warnings.some((w) => /name only/.test(w)));
+});
+
+test('task 4: bundle/real publish blocks missing or placeholder tenantId', () => {
+  const bundle = mockBundle();
+  delete bundle.tenantId; delete bundle.tenant;
+  const { input, options } = bundleToConvertArgs(bundle);
+  assert.equal(options.requireTenantId, true);
+  assert.throws(() => convertApp(input, { ...options, memory: true }),
+    /real publish blocked: tenantId is missing/);
+  const placeholder = mockBundle();
+  placeholder.tenantId = 'local-test-tenant';
+  placeholder.tenant = { id: 'local-test-tenant' };
+  const args = bundleToConvertArgs(placeholder);
+  assert.throws(() => convertApp(args.input, { ...args.options, memory: true }),
+    /real publish blocked/);
+  // Local export without requireTenantId still uses flagged placeholder.
+  const local = convertApp(
+    { app: { apiName: 'TILL' }, 'home.Tablet': { apiName: 'home', components: [] } },
+    { memory: true, version: 1 });
+  assert.equal(local.tenantId, 'local-test-tenant');
+  assert.match(local.manifest.tenantIdSource, /PLACEHOLDER/);
+});
+
+test('task 5.1: function reads reuse shared query ids, one id per unique read', () => {
+  const input = sample();
+  input.pages[0].components.push(
+    { id: 'grid', type: 'smart_card_grid', label: 'Products', visible: true, parentId: 'root',
+      properties: { objectApiName: 'Product', textSource: '=@Product.Name',
+        filterFormula: "=@Product.Kind = 'Fruit'" } },
+    { id: 'total', type: 'smart_label', label: 'Total', visible: true, parentId: 'root',
+      properties: { textSource: '=SUMIFS(Product, Price, Kind, "Fruit")' } },
+  );
+  input.pages[0].components[2].properties.actionFlows = { click: { actionType: 'Formula',
+    formula: '=ACTIONS(GETRECORD(Product, Kind, "Fruit", AS(p)), '
+      + 'FOREACH(Product, Kind, "Fruit", AS(item), INFOSCREEN("x")), '
+      + 'GETRECORD(Product, Kind, "Box", AS(q)))' } };
+  const schema = { objects: { Product: { fields: [
+    { apiName: 'Name', dataType: 'text' }, { apiName: 'Kind', dataType: 'picklist' },
+    { apiName: 'Price', dataType: 'currency' }] } } };
+  const r = convertApp(input, { memory: true, version: 1, schema });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const data = r.packages.data;
+  const uiQuery = data.queries.find((q) => q.bindings.includes('home/grid'));
+  const steps = data.steps.filter((s) => s.kind === 'get' || s.kind === 'foreach-query');
+  assert.equal(steps[0].sharedQueryId, uiQuery.id);
+  assert.equal(steps[1].sharedQueryId, uiQuery.id);
+  assert.equal(data.aggregates[0].sharedQueryId, uiQuery.id);
+  // Different criteria: own function-origin shared query, not preloaded.
+  const boxQuery = data.queries.find((q) => q.id === steps[2].sharedQueryId);
+  assert.equal(boxQuery.origin, 'function');
+  assert.ok(!data.preload.some((p) => p.preload.includes(boxQuery.id)));
+  assert.equal(data.counts.optimisation.sharedReads.reusedUiQuery, 3);
+});
+
+test('task 5.2/5.3: presentation keys carry, headerBold three-state', () => {
+  const input = sample();
+  input.pages[0].components[0].properties = {
+    backgroundColor: '#ffffff', backgroundColorGradient: '180:#111111:#222222',
+    standalonePresentation: true, presentationLayout: 'rail',
+    fillRegion: true, templatePlacement: { x: 4, y: 8, rotation: 0 },
+  };
+  input.pages[0].components[2].properties = {
+    backgroundColor: '#16a34a', iconPlacement: 'right',
+    underlineColor: '#ff0000', underlineWidth: 5,
+  };
+  const r = convertApp(input, { memory: true, version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const page = r.packages.ui.pages[0];
+  assert.equal(page.standalonePresentation, true);
+  assert.equal(page.presentationLayout, 'rail');
+  const root = page.components[0];
+  assert.equal(root.properties.backgroundColorGradient, '180:#111111:#222222');
+  assert.equal(root.properties.fillRegion, true);
+  assert.deepEqual(root.properties.templatePlacement, { x: 4, y: 8, rotation: 0 });
+  const pay = root.children.find((c) => c.id === 'pay');
+  assert.equal(pay.properties.iconPlacement, 'right');
+  assert.equal(pay.properties.underlineColor, '#ff0000');
+  assert.equal(pay.properties.underlineWidth, 5);
+  // Unset headerBold fills null (renderer 600), marked defaulted.
+  assert.equal(pay.properties.headerBold, null);
+  assert.ok(pay.defaultedProperties.includes('headerBold'));
+  const bold = sample();
+  bold.pages[0].components[2].properties = { headerBold: false };
+  const r2 = convertApp(bold, { memory: true, version: 1 });
+  const pay2 = r2.packages.ui.pages[0].components[0].children.find((c) => c.id === 'pay');
+  assert.equal(pay2.properties.headerBold, false);
+  assert.ok(!pay2.defaultedProperties.includes('headerBold'));
+});
+
+test('task 6: credentials listed by name, real publish blocks missing one', () => {
+  const bundle = mockBundle();
+  bundle.pages['home.Desktop'].components.push(
+    { id: 'mail', type: 'smart_button', label: 'Mail', visible: true,
+      properties: { actionFlows: { click: { actionType: 'Formula',
+        formula: '=EMAIL(ShopMail, "a@b.c", "Hi", "Body")' } } } });
+  bundle.namedCredentials = [{ id: '11111111-1111-1111-1111-111111111111', name: 'OtherMail', enabled: true }];
+  const { input, options } = bundleToConvertArgs(bundle);
+  const blocked = convertApp(input, { ...options, memory: true });
+  assert.equal(blocked.status, 'blocked');
+  assert.ok(blocked.report.unsupportedGrouped.some(
+    (g) => g.kind === 'credential-blocked' && /ShopMail/.test(g.reason)));
+  bundle.namedCredentials.push(
+    { id: '22222222-2222-2222-2222-222222222222', name: 'ShopMail', enabled: true });
+  const args = bundleToConvertArgs(bundle);
+  const ok = convertApp(args.input, { ...args.options, memory: true });
+  assert.equal(ok.status, 'ok', JSON.stringify(ok.report.unsupportedGrouped));
+  assert.deepEqual(ok.packages.functions.namedCredentials,
+    [{ name: 'ShopMail', usedBy: ['home.Desktop/mail/actionFlows'] }]);
+});
+
+test('task 6: index hints, scheduled jobs, translations carried', () => {
+  const input = sample();
+  input.pages[0].components.push(
+    { id: 'grid', type: 'smart_card_grid', label: 'Products', visible: true, parentId: 'root',
+      properties: { objectApiName: 'Product', textSource: '=@Product.Name',
+        filterFormula: "=@Product.Kind = 'Fruit'", sortField: 'Price' } });
+  input.flows = [{
+    apiName: 'Nightly', flowType: 'Schedule-Triggered Flow', version: 1, active: true,
+    builder: { elements: [
+      { id: 1, type: 'Start', config: { object: 'Product', startDate: '2026-12-20',
+        startTime: '02:00', timeZone: 'Europe/London', frequency: 'Daily' } },
+      { id: 2, type: 'End', config: {} }],
+      connectors: [], resources: [], startConfig: {} },
+    triggerSubscriptions: [],
+  }];
+  input.translations = [
+    { apiName: 'Welcome', language: 'cy', label: 'Welcome', value: 'Croeso' },
+    { apiName: 'Welcome', language: 'en', label: 'Welcome', value: 'Welcome' },
+  ];
+  const schema = { objects: { Product: { fields: [
+    { apiName: 'Name', dataType: 'text' }, { apiName: 'Kind', dataType: 'picklist' },
+    { apiName: 'Price', dataType: 'currency' }] } } };
+  const r = convertApp(input, { memory: true, version: 1, schema });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const hints = r.packages.data.indexHints;
+  assert.ok(hints.some((h) => h.object === 'Product' && h.field === 'Kind'
+    && h.uses.includes('filter')));
+  assert.ok(hints.some((h) => h.object === 'Product' && h.field === 'Price'
+    && h.uses.includes('sort')));
+  assert.deepEqual(r.packages.functions.scheduledJobs, [{
+    flowApiName: 'Nightly', object: 'Product', startDate: '2026-12-20',
+    startTime: '02:00', timeZone: 'Europe/London', frequency: 'Daily',
+  }]);
+  assert.equal(r.packages.ui.translations[0].language, 'cy');
+  assert.equal(r.packages.ui.translations[1].value, 'Welcome');
+  // Invalid schedule blocks like the runtime dispatcher.
+  input.flows[0].builder.elements[0].config.frequency = 'Hourly';
+  const bad = convertApp(input, { memory: true, version: 1, schema });
+  assert.equal(bad.status, 'blocked');
+  assert.ok(bad.report.unsupportedGrouped.some((g) => g.kind === 'flow-blocked'));
 });

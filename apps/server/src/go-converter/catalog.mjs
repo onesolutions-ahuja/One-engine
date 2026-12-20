@@ -59,6 +59,9 @@ export const PROP_KEYS = DATA.propKeys;
 // (SmartRuntime.jsx, SmartCart.jsx, layerPopups, canvasPartSnap, SmartRibbon).
 export const EXTRA_UI_PROPERTIES = new Set([
   'layerPopup', 'layoutContainer', 'underlineWidth', 'underlineColor', 'iconPlacement',
+  // Page-runtime presentation/layout keys read on any component type
+  // (pageRuntimePresentation, pageRuntimeViews, pageComponentLayout):
+  'standalonePresentation', 'presentationLayout', 'fillRegion', 'templatePlacement',
   'badgeOffsetX', 'badgeOffsetY', 'qtyInput', 'qtyPlacement', 'readonly', 'placeholder',
   'visible', 'text', 'value', 'icon', 'disabled', 'enabled', 'required', 'layout',
   'direction', 'columns', 'shape', 'activeTab', 'imageWidth', 'currencyCode',
@@ -141,7 +144,17 @@ export function familyKnownForType(type, prefix) {
   if (catalogFamilies(type)[prefix]) return true;
   return Object.keys(catalogProperties(type)).some((k) => k.startsWith(prefix));
 }
+// Memoised: classification depends only on type + key + formula-or-not,
+// and a real app classifies ~50k properties (defaults fill included).
+const classifyCache = new Map();
 export function classifyProperty(type, key, value) {
+  const cacheKey = `${type}|${key}|${isFormulaValue(value) ? 1 : 0}`;
+  if (classifyCache.has(cacheKey)) return classifyCache.get(cacheKey);
+  const result = classifyPropertyUncached(type, key, value);
+  classifyCache.set(cacheKey, result);
+  return result;
+}
+function classifyPropertyUncached(type, key, value) {
   if (CONTAINER_PROPERTIES.has(key)) return 'binding';
   // Runtime manifest property type drives class: data = binding.
   const manifestEntry = RUNTIME_SAVED_PROPERTIES[type]?.[key];
@@ -191,15 +204,12 @@ export const KNOWN_PROPERTIES = new Set([...COMMON_PROPERTIES, ...EXTRA_UI_PROPE
 export const BINDING_PROPERTIES = new Set([...LOGIC_PROPERTIES, ...EXTRA_BINDING_PROPERTIES]);
 
 // ---- Property catalog: CHECKER / DOCUMENTATION ONLY ---------------------
-// Vishal design rule (2026-12-19): "no missing fallback is runtime thats
-// it... if i change runtime i dont need to change converter".
-// The converter NEVER copies/hardcodes runtime defaults. Set property ->
-// copied exactly. Missing property -> stays missing in ui.json. The shell
-// component applies its own fallback at render, so changing a runtime
-// fallback later needs only a shell component-library update, never a
-// converter change. This catalog only answers "is this property known /
-// what class is it" for the checker; its default values are documentation
-// and are never read into output.
+// Defaults rule reversed by owner 2026-12-20: unset UI properties are
+// filled from the runtime smartDefault() imported read-only in
+// defaults.mjs (never hardcoded/copied here), and filled keys are marked
+// in defaultedProperties. This catalog only answers "is this property
+// known / what class is it" for the checker; its own default values are
+// documentation and are never read into output.
 export const PROPERTY_CATALOG = JSON.parse(
   readFileSync(new URL('./property-catalog.json', import.meta.url), 'utf8'));
 export const catalogProperties = (type) => PROPERTY_CATALOG.components[type]?.properties ?? {};

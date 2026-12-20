@@ -1,0 +1,211 @@
+{
+  "schemaVersion": 1,
+  "kind": "go-publish-functions-package",
+  "tenantId": "tnt_1",
+  "appId": "app_1",
+  "version": 1,
+  "commands": {
+    "INFOSCREEN": 1
+  },
+  "references": {
+    "object": 4
+  },
+  "bindings": {
+    "home/title/textSource": {
+      "kind": "expression",
+      "expression": {
+        "kind": "reference",
+        "scope": "object",
+        "path": [
+          "Product",
+          "Name"
+        ],
+        "raw": "Product.Name"
+      }
+    },
+    "home/pay/actionFlows": {
+      "kind": "action-flows",
+      "events": {
+        "click": {
+          "actionType": "Formula",
+          "steps": [
+            {
+              "name": "INFOSCREEN",
+              "object": "",
+              "message": {
+                "kind": "literal",
+                "value": "Paid"
+              },
+              "body": []
+            }
+          ]
+        }
+      }
+    },
+    "home/grid/objectApiName": {
+      "kind": "data-value",
+      "value": "Product"
+    },
+    "home/grid/textSource": {
+      "kind": "expression",
+      "expression": {
+        "kind": "reference",
+        "scope": "object",
+        "path": [
+          "Product",
+          "Name"
+        ],
+        "raw": "Product.Name"
+      }
+    },
+    "home/grid/filterFormula": {
+      "kind": "expression",
+      "expression": {
+        "kind": "binary",
+        "operator": ">",
+        "left": {
+          "kind": "reference",
+          "scope": "object",
+          "path": [
+            "Product",
+            "Price"
+          ],
+          "raw": "Product.Price"
+        },
+        "right": {
+          "kind": "literal",
+          "value": 0
+        }
+      }
+    }
+  },
+  "codeModules": [],
+  "flows": [
+    {
+      "apiName": "AfterSale",
+      "label": "After sale",
+      "flowType": "Record-Triggered Flow",
+      "version": 1,
+      "active": true,
+      "elements": [
+        {
+          "id": 1,
+          "type": "Start",
+          "label": "Start",
+          "config": {}
+        },
+        {
+          "id": 2,
+          "type": "Assignment",
+          "label": "Set total",
+          "config": {
+            "variable": "Total",
+            "value": {
+              "kind": "expression",
+              "expression": {
+                "kind": "binary",
+                "operator": "*",
+                "left": {
+                  "kind": "reference",
+                  "scope": "object",
+                  "path": [
+                    "Product",
+                    "Price"
+                  ],
+                  "raw": "Product.Price"
+                },
+                "right": {
+                  "kind": "literal",
+                  "value": 2
+                }
+              }
+            }
+          }
+        }
+      ],
+      "connectors": [
+        {
+          "id": "edge-0",
+          "from": 1,
+          "to": 2,
+          "kind": "normal"
+        }
+      ],
+      "resources": [
+        {
+          "name": "Total",
+          "type": "Variable",
+          "dataType": "Number"
+        }
+      ],
+      "startConfig": {
+        "object": "Product",
+        "trigger": "created"
+      },
+      "triggerSubscriptions": [
+        {
+          "flowType": "Record-Triggered Flow",
+          "triggerKey": "Product.created",
+          "appApiName": "TILL"
+        }
+      ]
+    },
+    {
+      "apiName": "NightlyReport",
+      "label": "Nightly report",
+      "flowType": "Schedule-Triggered Flow",
+      "version": 1,
+      "active": true,
+      "elements": [
+        {
+          "id": 1,
+          "type": "Start",
+          "label": "Start",
+          "config": {
+            "object": "Product",
+            "startDate": "2026-12-20",
+            "startTime": "02:00",
+            "timeZone": "Europe/London",
+            "frequency": "Daily"
+          }
+        },
+        {
+          "id": 2,
+          "type": "End",
+          "label": "End",
+          "config": {}
+        }
+      ],
+      "connectors": [
+        {
+          "id": "edge-0",
+          "from": 1,
+          "to": 2,
+          "kind": "normal"
+        }
+      ],
+      "resources": [],
+      "startConfig": {},
+      "triggerSubscriptions": [
+        {
+          "flowType": "Schedule-Triggered Flow",
+          "triggerKey": "schedule",
+          "appApiName": "TILL"
+        }
+      ]
+    }
+  ],
+  "scheduledJobs": [
+    {
+      "flowApiName": "NightlyReport",
+      "object": "Product",
+      "startDate": "2026-12-20",
+      "startTime": "02:00",
+      "timeZone": "Europe/London",
+      "frequency": "Daily"
+    }
+  ],
+  "namedCredentials": [],
+  "componentDefinitions": [],
+  "componentLibrary": []
+}

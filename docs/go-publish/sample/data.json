@@ -1,0 +1,732 @@
+{
+  "schemaVersion": 1,
+  "kind": "go-publish-data-package",
+  "tenantId": "tnt_1",
+  "appId": "app_1",
+  "version": 1,
+  "schema": {
+    "source": "supplied",
+    "objects": {
+      "AppExchange": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "CashLedger": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "Communication": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "Company": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "ComponentDefinition": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "CustomPermission": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "Label",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "FieldAccess": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Edit",
+          "Field",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Object",
+          "Owner",
+          "OwnerId",
+          "PermissionSet",
+          "Read",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "FieldDefinition": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "FlowDefinition": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "IncomingWebhook": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "NamedDevice": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "ObjectAccess": {
+        "fields": [
+          "Create",
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Delete",
+          "Edit",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Object",
+          "Owner",
+          "OwnerId",
+          "PermissionSet",
+          "Read",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "PageDefinition": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "PermissionAssignment": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "PermissionSet": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Description",
+          "Id",
+          "IsDeleted",
+          "Label",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "PermissionSetCustomPermission": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "CustomPermission",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "PermissionSet",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "Product": {
+        "fields": [
+          "Code",
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "Kind",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "Price",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true,
+        "label": "Product",
+        "fieldDefinitions": {
+          "Id": {
+            "apiName": "Id",
+            "dataType": "id"
+          },
+          "Name": {
+            "apiName": "Name",
+            "dataType": "text",
+            "required": true,
+            "maxLength": 120
+          },
+          "Price": {
+            "apiName": "Price",
+            "dataType": "currency",
+            "precision": 10,
+            "scale": 2,
+            "defaultFormula": "=0",
+            "convertedDefaultFormula": {
+              "kind": "expression",
+              "expression": {
+                "kind": "literal",
+                "value": 0
+              }
+            }
+          },
+          "Kind": {
+            "apiName": "Kind",
+            "dataType": "picklist",
+            "picklistRestricted": true,
+            "picklistValues": [
+              {
+                "value": "Fruit",
+                "sortOrder": 1
+              },
+              {
+                "value": "Box",
+                "sortOrder": 2
+              }
+            ]
+          },
+          "Code": {
+            "apiName": "Code",
+            "dataType": "autoNumber",
+            "autoNumberFormat": "P-{0000}"
+          }
+        },
+        "recordTypes": [
+          {
+            "developerName": "Standard",
+            "label": "Standard",
+            "active": true,
+            "isDefault": true,
+            "values": []
+          }
+        ],
+        "validationRules": [
+          {
+            "apiName": "PricePositive",
+            "label": "Price positive",
+            "expression": "=@Product.Price > 0",
+            "errorMessage": "Price must be positive",
+            "active": true,
+            "convertedExpression": {
+              "kind": "expression",
+              "expression": {
+                "kind": "binary",
+                "operator": ">",
+                "left": {
+                  "kind": "reference",
+                  "scope": "object",
+                  "path": [
+                    "Product",
+                    "Price"
+                  ],
+                  "raw": "Product.Price"
+                },
+                "right": {
+                  "kind": "literal",
+                  "value": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "Role": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "Tenant": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "User": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp"
+        ],
+        "verified": true
+      },
+      "UserPermissionSet": {
+        "fields": [
+          "CreatedAt",
+          "CreatedBy",
+          "CreatedById",
+          "CreatedDate",
+          "Id",
+          "IsDeleted",
+          "LastModifiedBy",
+          "LastModifiedById",
+          "LastModifiedDate",
+          "Name",
+          "Owner",
+          "OwnerId",
+          "PermissionSet",
+          "RecordTypeId",
+          "SYSTEM_KIND",
+          "SystemModstamp",
+          "User"
+        ],
+        "verified": true
+      }
+    },
+    "globalValueSets": [
+      {
+        "apiName": "ProductKinds",
+        "label": "Product kinds",
+        "values": [
+          {
+            "value": "Fruit",
+            "sortOrder": 1
+          },
+          {
+            "value": "Box",
+            "sortOrder": 2
+          }
+        ]
+      }
+    ],
+    "lookupFilters": [
+      {
+        "object_api": "Product",
+        "field_api": "Kind",
+        "operator": "eq",
+        "value_text": "Fruit"
+      }
+    ]
+  },
+  "queries": [
+    {
+      "kind": "query",
+      "object": "Product",
+      "filter": {
+        "op": "gt",
+        "field": "Price",
+        "relationshipPath": [
+          "Price"
+        ],
+        "value": {
+          "kind": "literal",
+          "value": 0
+        }
+      },
+      "id": "q1",
+      "bindings": [
+        "home/grid"
+      ],
+      "componentType": "smart_card_grid",
+      "componentTypes": [
+        "smart_card_grid"
+      ],
+      "allFields": true,
+      "key": "home/grid"
+    }
+  ],
+  "queryBindings": [
+    {
+      "key": "home/grid",
+      "sharedId": "q1",
+      "componentType": "smart_card_grid",
+      "expressionFields": [
+        {
+          "property": "textSource",
+          "expression": {
+            "kind": "reference",
+            "scope": "object",
+            "path": [
+              "Product",
+              "Name"
+            ],
+            "raw": "Product.Name"
+          }
+        }
+      ]
+    }
+  ],
+  "steps": [],
+  "aggregates": [],
+  "aggregateBindings": [],
+  "tables": [],
+  "tableBindings": [],
+  "indexHints": [
+    {
+      "object": "Product",
+      "field": "Price",
+      "relationshipPath": [
+        "Price"
+      ],
+      "uses": [
+        "filter"
+      ],
+      "count": 1
+    }
+  ],
+  "preload": [
+    {
+      "page": "home",
+      "kind": "page",
+      "preload": [
+        "q1"
+      ],
+      "onDemand": [],
+      "aggregatePreload": [],
+      "aggregateOnDemand": [],
+      "bindings": 1,
+      "counts": {
+        "bindings": 1,
+        "preload": 1,
+        "onDemand": 0,
+        "aggregatePreload": 0,
+        "aggregateOnDemand": 0,
+        "fetchesOnLoad": 1
+      }
+    }
+  ],
+  "collections": [],
+  "verifyPin": [],
+  "references": [
+    {
+      "type": "object-field",
+      "raw": "Product.Name",
+      "object": "Product",
+      "field": "Name",
+      "relationshipPath": [
+        "Name"
+      ],
+      "count": 2,
+      "exampleKey": "home/title/textSource"
+    },
+    {
+      "type": "object-field",
+      "raw": "Product.Price",
+      "object": "Product",
+      "field": "Price",
+      "relationshipPath": [
+        "Price"
+      ],
+      "count": 1,
+      "exampleKey": "home/grid/filterFormula"
+    }
+  ],
+  "warnings": [],
+  "blocked": [],
+  "counts": {
+    "bindings": 5,
+    "componentQueries": 1,
+    "picklistQueries": 0,
+    "steps": {},
+    "aggregates": {},
+    "tables": 0,
+    "collections": 0,
+    "verifyPin": 0,
+    "references": 3,
+    "uniqueReferences": 2,
+    "referencesByType": {
+      "object-field": 3
+    },
+    "unverifiedReferences": 0,
+    "blocked": 0,
+    "objects": 21,
+    "fields": 336,
+    "optimisation": {
+      "queriesBefore": 1,
+      "queriesAfter": 1,
+      "queriesSaved": 0,
+      "sharedReads": {
+        "functionReads": 0,
+        "reusedUiQuery": 0,
+        "functionQueries": 0
+      },
+      "aggregatesBefore": 0,
+      "aggregatesAfter": 0,
+      "aggregatesSaved": 0,
+      "tablesBefore": 0,
+      "tablesAfter": 0,
+      "perPage": {
+        "home": {
+          "bindings": 1,
+          "sharedOnPage": 1,
+          "fetchesOnLoad": 1
+        }
+      },
+      "worstPage": {
+        "page": "home",
+        "bindings": 1,
+        "sharedOnPage": 1,
+        "fetchesOnLoad": 1
+      }
+    },
+    "schemaDetail": {
+      "fieldDefinitions": 5,
+      "picklistFields": 1,
+      "recordTypes": 1,
+      "validationRules": 1,
+      "globalValueSets": 1,
+      "lookupFilters": 1
+    }
+  }
+}

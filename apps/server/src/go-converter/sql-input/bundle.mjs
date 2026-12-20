@@ -334,8 +334,8 @@ const normalizeHomePages = (homePages) => {
  * tenantId/appId plus schema and permissionSchema in the exact shapes
  * src/data/convert.mjs (normalizeSchema: objects -> field-name list) and
  * src/permissions/convert.mjs (roles + declared customPermissions) expect.
- * Full field definitions stay in the bundle; only field names cross into
- * the data converter, which is all it validates against.
+ * Full field definitions cross too (task 3): data.json carries the schema
+ * detail, functions.json the full flow definitions.
  */
 const stripSecrets = (value) => {
   if (Array.isArray(value)) return value.map(stripSecrets);
@@ -349,9 +349,12 @@ export function bundleToConvertArgs(bundle) {
   bundle = stripSecrets(bundle);
   const app = bundle?.app ?? {};
   const input = {
+    tenant: bundle?.tenant ?? undefined,
     codeModules: bundle?.codeModules ?? [],
     flows: bundle?.flows ?? [],
-    componentDefinitions: bundle?.componentDefinitions ?? bundle?.componentLibrary ?? [],
+    componentDefinitions: bundle?.componentDefinitions ?? [],
+    componentLibrary: bundle?.componentLibrary ?? [],
+    translations: bundle?.translations ?? [],
     app: {
       apiName: app.apiName,
       label: app.label ?? app.name ?? app.apiName,
@@ -366,21 +369,40 @@ export function bundleToConvertArgs(bundle) {
       : (key && key.includes('.') ? key : `${page.apiName}.Desktop`);
     if (!(variantKey in input)) input[variantKey] = page; // first duplicate wins
   }
-  const objects = {};
-  for (const [name, def] of Object.entries(bundle?.schema?.objects ?? {})) {
-    const fields = Array.isArray(def) ? def : def?.fields ?? [];
-    objects[name] = withSystemFields(fields.map(fieldName).filter(Boolean));
+  // Full schema detail crosses into conversion (task 3): object/field
+  // definitions, record types, validation rules, global value sets and
+  // lookup filters all land in data.json. System objects merge in as
+  // names-only entries so app references to them never block.
+  const objects = { ...(bundle?.schema?.objects ?? {}) };
+  for (const [name, fields] of Object.entries(withSystemObjects({}))) {
+    const existing = Object.keys(objects)
+      .find((k) => k.toLowerCase() === name.toLowerCase());
+    if (!existing) objects[name] = fields;
   }
   return {
     input,
     options: {
       tenantId: bundle?.tenantId,
       appId: bundle?.appId,
+      // Bundle mode is real publish: missing/placeholder tenantId blocks
+      // conversion, never the local-test fallback (task 4).
+      requireTenantId: true,
+      // Credential existence by name only (task 6): enabled tenant
+      // credential names + id->name for flow references. No secrets.
+      tenantCredentialNames: (bundle?.namedCredentials ?? [])
+        .filter((c) => c?.enabled !== false && c?.name).map((c) => c.name),
+      credentialNameById: Object.fromEntries(
+        (bundle?.namedCredentials ?? []).filter((c) => c?.id && c?.name)
+          .map((c) => [String(c.id), c.name])),
       // Always a list in bundle mode (even empty): a referenced asset with
       // no bytes then blocks conversion instead of shipping a broken image.
       assets: Array.isArray(bundle?.assets) ? bundle.assets : [],
       version: bundle?.version,
-      schema: { objects: withSystemObjects(objects) },
+      schema: {
+        objects,
+        globalValueSets: bundle?.schema?.globalValueSets ?? [],
+        lookupFilters: bundle?.schema?.lookupFilters ?? [],
+      },
       permissionSchema: bundle?.permissions
         ? {
           roles: bundle.permissions.roles ?? [],

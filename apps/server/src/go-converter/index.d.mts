@@ -12,6 +12,12 @@ export interface ConvertAppOptions {
   now?: Date;
   tenantId?: string;
   appId?: string;
+  /** Real publish: missing/placeholder tenantId throws (blocks), never
+   *  the local-test-tenant fallback. Bundle mode sets this. */
+  requireTenantId?: boolean;
+  /** Enabled tenant credential names (existence check by name only). */
+  tenantCredentialNames?: string[];
+  credentialNameById?: Record<string, string>;
   schema?: unknown;
   permissionSchema?: unknown;
   assets?: Array<Record<string, unknown>>;
@@ -55,7 +61,7 @@ export function convertApp(input: unknown, options?: ConvertAppOptions): Convert
 export function findInIndex(outDir: string, query: string): Array<Record<string, unknown>>;
 export function normalizeInput(
   input: unknown,
-  options?: { tenantId?: string; appId?: string },
+  options?: { tenantId?: string; appId?: string; requireTenantId?: boolean },
 ): Record<string, unknown>;
 export function slugify(value: unknown): string;
 

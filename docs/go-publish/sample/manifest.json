@@ -1,0 +1,196 @@
+{
+  "tenantId": "tnt_1",
+  "appId": "app_1",
+  "tenantName": "Demo Stores",
+  "appName": "Till App",
+  "tenantSlug": "demo-stores",
+  "appSlug": "till-app",
+  "tenantIdSource": "input",
+  "appIdSource": "input",
+  "warnings": [],
+  "appApiName": "TILL",
+  "version": 1,
+  "status": "ok",
+  "createdAt": "2026-12-20T00:00:00.000Z",
+  "homePageApiName": "home",
+  "homePages": {
+    "desktop": "home"
+  },
+  "pages": [
+    "home"
+  ],
+  "pageCount": 1,
+  "pageVariants": [
+    "home"
+  ],
+  "variantCount": 1,
+  "variantCounts": {
+    "(none)": {
+      "pageVariants": 1,
+      "components": 5
+    }
+  },
+  "componentCounts": {
+    "smart_container": 1,
+    "smart_label": 1,
+    "smart_button": 1,
+    "smart_card_grid": 1,
+    "smart_dock": 1
+  },
+  "convertedCount": 5,
+  "bindingCount": 5,
+  "builderOnlyCount": 0,
+  "defaultedCount": 252,
+  "flowCount": 2,
+  "functionsConverted": 5,
+  "formulaCommands": {
+    "INFOSCREEN": 1
+  },
+  "formulaReferences": {
+    "object": 5
+  },
+  "packages": [
+    "ui.json",
+    "permissions.json",
+    "functions.json",
+    "data.json"
+  ],
+  "assets": [],
+  "assetCount": 0,
+  "data": {
+    "file": "data.json",
+    "schemaSource": "supplied",
+    "counts": {
+      "bindings": 5,
+      "componentQueries": 1,
+      "picklistQueries": 0,
+      "steps": {},
+      "aggregates": {},
+      "tables": 0,
+      "collections": 0,
+      "verifyPin": 0,
+      "references": 3,
+      "uniqueReferences": 2,
+      "referencesByType": {
+        "object-field": 3
+      },
+      "unverifiedReferences": 0,
+      "blocked": 0,
+      "objects": 21,
+      "fields": 336,
+      "optimisation": {
+        "queriesBefore": 1,
+        "queriesAfter": 1,
+        "queriesSaved": 0,
+        "sharedReads": {
+          "functionReads": 0,
+          "reusedUiQuery": 0,
+          "functionQueries": 0
+        },
+        "aggregatesBefore": 0,
+        "aggregatesAfter": 0,
+        "aggregatesSaved": 0,
+        "tablesBefore": 0,
+        "tablesAfter": 0,
+        "perPage": {
+          "home": {
+            "bindings": 1,
+            "sharedOnPage": 1,
+            "fetchesOnLoad": 1
+          }
+        },
+        "worstPage": {
+          "page": "home",
+          "bindings": 1,
+          "sharedOnPage": 1,
+          "fetchesOnLoad": 1
+        }
+      },
+      "schemaDetail": {
+        "fieldDefinitions": 5,
+        "picklistFields": 1,
+        "recordTypes": 1,
+        "validationRules": 1,
+        "globalValueSets": 1,
+        "lookupFilters": 1
+      }
+    },
+    "blockedCount": 0
+  },
+  "dataCounts": {
+    "bindings": 5,
+    "componentQueries": 1,
+    "picklistQueries": 0,
+    "steps": {},
+    "aggregates": {},
+    "tables": 0,
+    "collections": 0,
+    "verifyPin": 0,
+    "references": 3,
+    "uniqueReferences": 2,
+    "referencesByType": {
+      "object-field": 3
+    },
+    "unverifiedReferences": 0,
+    "blocked": 0,
+    "objects": 21,
+    "fields": 336,
+    "optimisation": {
+      "queriesBefore": 1,
+      "queriesAfter": 1,
+      "queriesSaved": 0,
+      "sharedReads": {
+        "functionReads": 0,
+        "reusedUiQuery": 0,
+        "functionQueries": 0
+      },
+      "aggregatesBefore": 0,
+      "aggregatesAfter": 0,
+      "aggregatesSaved": 0,
+      "tablesBefore": 0,
+      "tablesAfter": 0,
+      "perPage": {
+        "home": {
+          "bindings": 1,
+          "sharedOnPage": 1,
+          "fetchesOnLoad": 1
+        }
+      },
+      "worstPage": {
+        "page": "home",
+        "bindings": 1,
+        "sharedOnPage": 1,
+        "fetchesOnLoad": 1
+      }
+    },
+    "schemaDetail": {
+      "fieldDefinitions": 5,
+      "picklistFields": 1,
+      "recordTypes": 1,
+      "validationRules": 1,
+      "globalValueSets": 1,
+      "lookupFilters": 1
+    }
+  },
+  "permissions": {
+    "file": "permissions.json",
+    "source": "supplied",
+    "counts": {
+      "pages": 1,
+      "objectsUsed": 1,
+      "fieldsRead": 2,
+      "fieldsWritten": 0,
+      "fieldsObserved": 336,
+      "customPermissionsReferenced": 0,
+      "pinGates": 0,
+      "roles": 1,
+      "strippedRules": 0,
+      "blocked": 0
+    },
+    "blockedCount": 0
+  },
+  "unsupportedCount": 0,
+  "orphanCount": 0,
+  "orphansGrouped": [],
+  "unsupportedGrouped": []
+}

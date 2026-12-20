@@ -186,6 +186,35 @@ func (server *Server) Reload() error {
 	return err
 }
 
+// WatchCurrentPointers polls current.json mtimes and reloads on
+// change (republish/rollback without restart). Blocks until ctx ends.
+func (server *Server) WatchCurrentPointers(ctx context.Context) {
+	known := server.loader.currentPointerMtimes()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			latest := server.loader.currentPointerMtimes()
+			changed := len(latest) != len(known)
+			if !changed {
+				for path, mtime := range latest {
+					if known[path] != mtime {
+						changed = true
+						break
+					}
+				}
+			}
+			if changed {
+				known = latest
+				_ = server.Reload()
+			}
+		}
+	}
+}
+
 // LoadWarnings is non-blocking package load problems, such as an
 // index hint that could not be created. Serving continues.
 func (server *Server) LoadWarnings() []string { return server.core.loadWarnings }

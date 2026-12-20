@@ -24,6 +24,9 @@ import (
 func main() {
 	root := os.Getenv("GO_PUBLISH_ROOT")
 	if root == "" {
+		if os.Getenv("GO_ENV") == "production" {
+			log.Fatalf("go-runtime: GO_PUBLISH_ROOT is required in production")
+		}
 		root = "."
 	}
 	port := os.Getenv("PORT")
@@ -42,12 +45,16 @@ func main() {
 		log.Printf("go-runtime: package load warning: %v", loadError)
 	}
 
-	// Republish = new version folder; reload picks it up and swaps
-	// atomically. A filesystem watcher can replace this ticker.
+	// Republish/rollback flips current.json; watcher reloads and
+	// swaps atomically. Slow ticker stays as a safety net for new
+	// version folders without a pointer flip.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	watchCtx, stopWatch := context.WithCancel(context.Background())
+	defer stopWatch()
+	go server.WatchCurrentPointers(watchCtx)
 	go func() {
-		ticker := time.NewTicker(5 * time.Second)
+		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
 			if err := server.Reload(); err != nil {

@@ -637,6 +637,12 @@ func (loader *packageLoader) reload() error {
 				}
 			}
 			sort.Slice(versions, func(i, j int) bool { return versions[i] > versions[j] })
+			// current.json pointer wins over highest version:
+			// instant rollback = flip the pointer, no rebuild.
+			pointerVersion, hasPointer, pointerErr := readCurrentPointer(appsDir, appID)
+			if pointerErr != nil && firstError == nil {
+				firstError = pointerErr
+			}
 			loadedCurrent := false
 			for _, version := range versions {
 				dir := filepath.Join(versionsDir, strconv.FormatInt(version, 10))
@@ -651,7 +657,11 @@ func (loader *packageLoader) reload() error {
 					continue
 				}
 				next.versions[fmt.Sprintf("%s/%s/%d", tenantID, appID, version)] = pkg
-				if !loadedCurrent {
+				isCurrent := version == versions[0]
+				if hasPointer {
+					isCurrent = version == pointerVersion
+				}
+				if isCurrent && !loadedCurrent {
 					next.byTenantApp[tenantID+"/"+appID] = pkg
 					if pkg.app.AppAPI != "" {
 						next.byTenantAPI[tenantID+"/"+pkg.app.AppAPI] = pkg
@@ -773,4 +783,50 @@ func (pkg *tenantPackage) assetPath(name string) (string, bool) {
 		return "", false
 	}
 	return full, true
+}
+
+// readCurrentPointer reads tenants/<t>/apps/<app>/current.json
+// ({"version":n}). Absent = no pointer (highest version serves).
+// Present but invalid = error; caller keeps last good version.
+func readCurrentPointer(appsDir, appID string) (int64, bool, error) {
+	path := filepath.Join(appsDir, appID, "current.json")
+	content, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, false, nil
+		}
+		return 0, true, err
+	}
+	var pointer struct {
+		Version int64 `json:"version"`
+	}
+	if err := json.Unmarshal(content, &pointer); err != nil || pointer.Version <= 0 {
+		return 0, true, fmt.Errorf("%s: invalid current pointer", path)
+	}
+	return pointer.Version, true, nil
+}
+
+// currentPointerMtimes snapshots every current.json mtime, for the
+// reload watcher. Missing tree = empty.
+func (loader *packageLoader) currentPointerMtimes() map[string]int64 {
+	mtimes := map[string]int64{}
+	tenantsDir := filepath.Join(loader.root, "tenants")
+	tenantEntries, err := os.ReadDir(tenantsDir)
+	if err != nil {
+		return mtimes
+	}
+	for _, tenantEntry := range tenantEntries {
+		appsDir := filepath.Join(tenantsDir, tenantEntry.Name(), "apps")
+		appEntries, err := os.ReadDir(appsDir)
+		if err != nil {
+			continue
+		}
+		for _, appEntry := range appEntries {
+			path := filepath.Join(appsDir, appEntry.Name(), "current.json")
+			if info, err := os.Stat(path); err == nil {
+				mtimes[path] = info.ModTime().UnixNano()
+			}
+		}
+	}
+	return mtimes
 }

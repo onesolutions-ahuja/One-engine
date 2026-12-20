@@ -798,6 +798,17 @@ func (service *sessionService) ListApps(ctx context.Context, session Session) ([
 	for index, app := range installed {
 		if answers[checks[index]] {
 			permitted = append(permitted, app)
+			// Published GO version sits beside the current app.
+			if pkg := service.core.loader.currentByAPI(session.tenantID, app.AppAPI); pkg != nil {
+				label := app.Label
+				if label == "" {
+					label = app.AppAPI
+				}
+				permitted = append(permitted, AppSummary{
+					AppAPI: app.AppAPI, Label: label + " (GO)",
+					Go: true, Version: pkg.app.Version,
+				})
+			}
 		}
 	}
 	if permitted == nil {

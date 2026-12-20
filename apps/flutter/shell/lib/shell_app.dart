@@ -12,7 +12,7 @@ import 'package:smart_widgets/smart_widgets.dart';
 
 import 'go_server_client.dart';
 import 'login_screen.dart';
-import 'offline_api.dart';
+import 'package:flutter_offline/flutter_offline.dart';
 import 'report_api_unavailable.dart';
 import 'secure_storage.dart';
 import 'token_store.dart';
@@ -39,10 +39,9 @@ class ShellConfig {
   final String? timeZone;
 }
 
-/// Opens the offline store for one app. Production wiring (after the
-/// flutter_offline branch merges) calls openOfflineStore with a
-/// database path + encryption key from secure storage; tests inject a
-/// fake implementing the same API.
+/// Opens the offline store for one app. Production default:
+/// openOfflineStore with database path + encryption key from secure
+/// storage (fail closed, no plaintext fallback); tests inject a fake.
 typedef ShellOfflineStoreFactory = Future<OfflineStore> Function(
     String appApiName, OfflineTransport transport);
 
@@ -74,14 +73,14 @@ class GoPublishShell extends StatefulWidget {
   State<GoPublishShell> createState() => _GoPublishShellState();
 }
 
-class _GoPublishShellState extends State<GoPublishShell> {
+class _GoPublishShellState extends State<GoPublishShell>
+    with WidgetsBindingObserver {
   late final GoServerClient _client = widget.client ??
       GoServerClient(
           serverBaseUrl: widget.config.serverBaseUrl,
           platformBaseUrl: widget.config.platformBaseUrl);
   late final TokenStore _tokenStore = widget.tokenStore ?? SecureTokenStore();
-  late final LayoutCache _layoutCache =
-      widget.layoutCache ?? FileLayoutCache();
+  late final LayoutCache _layoutCache = widget.layoutCache ?? FileLayoutCache();
 
   _Phase _phase = _Phase.starting;
   String? _message;
@@ -103,6 +102,7 @@ class _GoPublishShellState extends State<GoPublishShell> {
   final Map<String, SmartBindingController> _bindings = {};
   final Map<String, Object?> _pageValues = {};
   OfflineStore? _offlineStore;
+  int? _layoutVersion;
   int _queuedCount = 0;
   int _requestCounter = 0;
 
@@ -111,11 +111,22 @@ class _GoPublishShellState extends State<GoPublishShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_start());
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Resume: check for a newly published version (ETag), swap
+    // layout if changed, then replay anything queued offline.
+    if (state == AppLifecycleState.resumed && _phase == _Phase.app) {
+      unawaited(_refreshLayout());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final SmartBindingController controller in _bindings.values) {
       controller.dispose();
     }
@@ -240,30 +251,95 @@ class _GoPublishShellState extends State<GoPublishShell> {
     await _offlineStore?.close();
     _offlineStore = null;
     _queuedCount = 0;
-    final ShellOfflineStoreFactory? factory = widget.offlineStoreFactory;
-    if (factory == null) return;
-    _offlineStore =
-        await factory(appApiName, _ShellOfflineTransport(this, appApiName));
-    _queuedCount = _offlineStore!.status.queuedCount;
+    final ShellOfflineStoreFactory factory =
+        widget.offlineStoreFactory ?? _productionOfflineStore;
+    try {
+      _offlineStore =
+          await factory(appApiName, _ShellOfflineTransport(this, appApiName));
+      _queuedCount = _offlineStore!.status.queuedCount;
+      _layoutVersion = (await _offlineStore!.readCachedLayout())?.version;
+    } catch (error) {
+      // Fail closed: no key / no SQLCipher = no offline cache at all,
+      // never plaintext. The app still runs online.
+      _offlineStore = null;
+      _message = 'Offline cache unavailable: $error';
+    }
   }
 
   Future<void> _loadLayout() async {
+    final OfflineStore? store = _offlineStore;
+    if (store != null) {
+      try {
+        // Transport sends If-None-Match "v<known>"; 304 returns the
+        // cached layout, 200 swaps atomically inside the offline
+        // package (queued actions replay against the old version
+        // first, cache clears, new layout stored).
+        final CachedData layout = await store.fetchAndCacheLayout();
+        _swapLayout(layout.body.cast<String, dynamic>(), layout.version);
+        return;
+      } on OfflineTransportException catch (error) {
+        final CachedData? cached = await store.readCachedLayout();
+        if (cached == null) {
+          throw ShellServerException(error.message,
+              statusCode: error.statusCode, code: error.code);
+        }
+        _swapLayout(cached.body.cast<String, dynamic>(), cached.version);
+        _message = 'Offline: showing the last downloaded app.';
+        return;
+      }
+    }
     try {
       final ({
         Map<String, dynamic> uiPackage,
         int? version,
         String? etag
-      }) result = await _withAppToken(
-          (String token) => _client.fetchLayout(_appApiName, token));
-      _uiPackage = result.uiPackage;
+      }) result = await _withAppToken((String token) => _client.fetchLayout(
+          _appApiName, token,
+          ifNoneMatch: _layoutVersion == null ? null : '"v$_layoutVersion"'));
+      if (result.uiPackage.isEmpty && _uiPackage != null) return; // 304
+      _swapLayout(result.uiPackage, result.version);
       await _layoutCache.write(_appApiName, result.uiPackage);
-      await _offlineStore?.noteServerState(appVersion: result.version);
     } on ShellServerException catch (error) {
       final Map<String, dynamic>? cached = await _layoutCache.read(_appApiName);
       if (cached == null) rethrow;
-      _uiPackage = cached;
+      _swapLayout(cached, (cached['version'] as num?)?.toInt());
       _message = 'Offline: showing the last downloaded app. ${error.message}';
     }
+  }
+
+  /// Atomic layout swap: replace package + version together, drop
+  /// bindings built from the old layout, keep the current page when
+  /// it still exists.
+  void _swapLayout(Map<String, dynamic> uiPackage, int? version) {
+    final bool changed = version != _layoutVersion || _uiPackage == null;
+    _uiPackage = uiPackage;
+    _layoutVersion = version ?? _layoutVersion;
+    if (!changed) return;
+    _clearBindings();
+    final List<dynamic> pages =
+        uiPackage['pages'] as List<dynamic>? ?? const [];
+    final bool pageExists = pages.any((dynamic page) =>
+        page is Map<String, dynamic> && page['apiName'] == _currentPageApiName);
+    if (!pageExists) {
+      _currentPageApiName =
+          uiPackage['homePageApiName'] as String? ?? _firstPageApiName();
+    }
+    if (mounted && _phase == _Phase.app) setState(() {});
+  }
+
+  Future<void> _refreshLayout() async {
+    final int? before = _layoutVersion;
+    try {
+      await _loadLayout();
+    } on ShellServerException catch (error) {
+      _showMessage('Could not check for app updates. ${error.message}');
+      return;
+    }
+    if (_layoutVersion != before) {
+      _showMessage('App updated to version $_layoutVersion.');
+      await _loadPageData();
+    }
+    await _syncOffline(showMessage: false);
   }
 
   /// Run one app call; on a session error refresh the app session
@@ -683,6 +759,12 @@ class _GoPublishShellState extends State<GoPublishShell> {
     if (report.replayed > 0) await _loadPageData();
   }
 
+  Future<OfflineStore> _productionOfflineStore(
+      String appApiName, OfflineTransport transport) async {
+    return openOfflineStore(await productionOfflineConfig(
+        appApiName: appApiName, transport: transport));
+  }
+
   Future<void> _signOut() async {
     try {
       if (_appAccessToken != null) await _client.signOut(_appAccessToken!);
@@ -950,11 +1032,14 @@ class _ShellOfflineTransport extends OfflineTransport {
         'GET',
         _state._client.serverBaseUrl
             .replace(path: '${_state._client.serverBaseUrl.path}$path'),
-        headers: {'Authorization': 'Bearer $token'},
+        headers: {
+          'Authorization': 'Bearer $token',
+          if (_state._layoutVersion != null)
+            'If-None-Match': '"v${_state._layoutVersion}"',
+        },
       );
       if (response.statusCode == 304) {
-        throw OfflineTransportException('layout unchanged',
-            statusCode: 304);
+        throw OfflineTransportException('layout unchanged', statusCode: 304);
       }
       final Map<String, dynamic> json =
           _state._client.decodeJsonObject(response);

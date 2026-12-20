@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +25,8 @@ import (
 func (server *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", server.handleHealth)
+	mux.HandleFunc("POST /internal/reload", server.handleInternalReload)
+	mux.HandleFunc("GET /{path...}", server.handleWeb)
 	mux.HandleFunc("GET /api/go/host", server.handleHost)
 	mux.HandleFunc("POST /api/go/auth/app/session", server.handleAppSession)
 	mux.HandleFunc("POST /api/go/auth/app/refresh", server.handleAppRefresh)
@@ -281,6 +285,8 @@ func (server *Server) handleLayout(writer http.ResponseWriter, request *http.Req
 	etag := fmt.Sprintf(`"v%d"`, pkg.app.Version)
 	writer.Header().Set("ETag", etag)
 	writer.Header().Set("X-Go-Publish-Version", fmt.Sprint(pkg.app.Version))
+	writer.Header().Set("X-Permissions-Fingerprint",
+		server.core.permissionsFingerprint(request.Context(), session))
 	if request.Header.Get("If-None-Match") == etag {
 		writer.WriteHeader(http.StatusNotModified)
 		return
@@ -823,3 +829,92 @@ func evaluateSimpleExpression(raw json.RawMessage, session Session, values map[s
 
 // truthy copies page truthiness: false only for false, nil, 0, "",
 // "0" and "FALSE" in any case.
+
+// handleInternalReload reloads tenant packages without restart.
+// Guarded by GO_RELOAD_SECRET; unset secret = endpoint disabled.
+func (server *Server) handleInternalReload(writer http.ResponseWriter, request *http.Request) {
+	secret := os.Getenv("GO_RELOAD_SECRET")
+	if secret == "" || subtle.ConstantTimeCompare(
+		[]byte(request.Header.Get("X-Go-Reload-Secret")), []byte(secret)) != 1 {
+		http.NotFound(writer, request)
+		return
+	}
+	if err := server.Reload(); err != nil {
+		writeJSON(writer, http.StatusOK, map[string]any{"ok": false, "warning": err.Error()})
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleWeb serves the generated web build (web/ in the version
+// folder) for a bound custom domain. Platform/API hosts and apps
+// without a web build keep existing behaviour (404).
+func (server *Server) handleWeb(writer http.ResponseWriter, request *http.Request) {
+	if strings.HasPrefix(request.URL.Path, "/api/") || strings.HasPrefix(request.URL.Path, "/internal/") {
+		http.NotFound(writer, request)
+		return
+	}
+	binding, err := server.services.Sessions.ResolveHost(request.Context(), request.Host)
+	if err != nil || binding.Kind != HostApp {
+		http.NotFound(writer, request)
+		return
+	}
+	pkg := server.loader.currentByAPI(binding.TenantID, binding.AppAPI)
+	if pkg == nil {
+		http.NotFound(writer, request)
+		return
+	}
+	webDir := filepath.Join(pkg.dir, "web")
+	if info, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil || info.IsDir() {
+		http.NotFound(writer, request)
+		return
+	}
+	relative := strings.TrimPrefix(filepath.Clean("/"+request.URL.Path), "/")
+	full := filepath.Join(webDir, relative)
+	if relative == "" || !strings.HasPrefix(full, filepath.Clean(webDir)+string(os.PathSeparator)) {
+		full = filepath.Join(webDir, "index.html")
+		relative = "index.html"
+	}
+	if info, err := os.Stat(full); err != nil || info.IsDir() {
+		// SPA fallback.
+		full = filepath.Join(webDir, "index.html")
+		relative = "index.html"
+	}
+	content, err := os.ReadFile(full)
+	if err != nil {
+		http.NotFound(writer, request)
+		return
+	}
+	contentType := mime.TypeByExtension(filepath.Ext(full))
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	writer.Header().Set("Content-Type", contentType)
+	writer.Header().Set("X-Go-Publish-Version", fmt.Sprint(pkg.app.Version))
+	if relative == "index.html" {
+		writer.Header().Set("Cache-Control", "no-cache")
+	} else if strings.Contains(relative, "/assets/") || hashedAssetName(filepath.Base(relative)) {
+		writer.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		writer.Header().Set("Cache-Control", "public, max-age=3600")
+	}
+	_, _ = writer.Write(content)
+}
+
+// hashedAssetName matches build-hashed names like main.a1b2c3d4.js.
+func hashedAssetName(name string) bool {
+	parts := strings.Split(name, ".")
+	if len(parts) < 3 {
+		return false
+	}
+	hash := parts[len(parts)-2]
+	if len(hash) < 6 {
+		return false
+	}
+	for _, char := range hash {
+		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f' || char >= 'A' && char <= 'F' || char == '-' || char == '_') {
+			return false
+		}
+	}
+	return true
+}

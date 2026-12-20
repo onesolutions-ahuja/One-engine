@@ -219,6 +219,10 @@ type HostBinding struct {
 type AppSummary struct {
 	AppAPI string
 	Label  string
+	// Go marks the published GO version of the app, shown beside
+	// the current app as "<label> (GO)" in the switcher.
+	Go      bool
+	Version int64
 }
 
 // AppSignInRequest opens one app from an existing platform login.

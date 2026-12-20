@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:go_publish_shell/offline_api.dart';
+import 'package:flutter_offline/flutter_offline.dart';
 import 'package:go_publish_shell/secure_storage.dart';
 import 'package:go_publish_shell/token_store.dart';
 

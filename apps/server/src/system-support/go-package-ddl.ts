@@ -27,6 +27,12 @@ CREATE TABLE IF NOT EXISTS md_go_package_assets(
  PRIMARY KEY(tenant_id,app_id,version,asset_id),
  FOREIGN KEY(tenant_id,app_id,version)
   REFERENCES md_go_published_packages(tenant_id,app_id,version) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS md_go_published_files(
+ tenant_id uuid NOT NULL, app_id text NOT NULL, version integer NOT NULL,
+ path text NOT NULL, content text NOT NULL,
+ PRIMARY KEY(tenant_id,app_id,version,path),
+ FOREIGN KEY(tenant_id,app_id,version)
+  REFERENCES md_go_published_packages(tenant_id,app_id,version) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS md_go_publish_reports(
  tenant_id uuid NOT NULL REFERENCES md_tenants(id),
  app_api text NOT NULL, app_id text,

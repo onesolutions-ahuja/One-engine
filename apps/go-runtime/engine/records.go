@@ -729,19 +729,3 @@ func (service *transactionService) Rollback(ctx context.Context, session Session
 	frame.snapshot = service.core.memory.snapshot()
 	return nil
 }
-
-// documentService renders PDFs. The browser renderer is the main
-// runtime path; the server renderer needs the print-template service
-// ported, so this returns a clear unavailable error instead of a
-// wrong file. Reported to the owner.
-type documentService struct {
-	core *engineCore
-}
-
-func (service *documentService) CreatePDF(ctx context.Context, session Session, object string, recordID string) (string, error) {
-	if err := service.core.services.Permissions.RequireRecord(ctx, session, object, recordID, PermissionRead); err != nil {
-		return "", err
-	}
-	return "", &Error{Code: CodeUnavailable,
-		Message: "CREATEPDF server rendering is not ported to GO Publish yet"}
-}

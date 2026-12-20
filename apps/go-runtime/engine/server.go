@@ -52,6 +52,15 @@ type MemoryConfig struct {
 	// operations), memory mode. Postgres reads
 	// md_system_definitions kind 'connector-providers'.
 	ConnectorProviders map[string]map[string]Value
+	// Reports seeds memory-mode app reports (reports.go); Postgres
+	// mode reads md_app_reports and friends instead.
+	Reports []ReportDefinition
+	// ReportFolders seeds memory-mode report folders.
+	ReportFolders []MemoryReportFolder
+	// ReportPrincipals is "<tenantId>/<userId>" -> extra share
+	// principal keys (for example "permission_set:Sales") in
+	// memory mode; role principals come from RolesByUser.
+	ReportPrincipals map[string][]string
 	// AllowInsecureCallouts lets tests call a local http server.
 	// Production callouts are https-only with SSRF guards.
 	AllowInsecureCallouts bool

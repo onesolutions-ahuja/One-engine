@@ -26,6 +26,10 @@ type memoryState struct {
 	businessCalendars  map[string]map[string]Value
 	approvalProcesses  map[string]map[string]Value
 	connectorProviders map[string]map[string]Value
+	mediaAssets        map[string]*printImage // tenant/id -> stored PDF/image
+	reports            []ReportDefinition
+	reportFolders      []MemoryReportFolder
+	reportPrincipals   map[string][]string // tenant/user -> share principal keys
 	sequence           int
 }
 
@@ -54,6 +58,9 @@ func newMemoryState(config *MemoryConfig) *memoryState {
 	state.businessCalendars = config.BusinessCalendars
 	state.approvalProcesses = config.ApprovalProcesses
 	state.connectorProviders = config.ConnectorProviders
+	state.reports = config.Reports
+	state.reportFolders = config.ReportFolders
+	state.reportPrincipals = config.ReportPrincipals
 	for _, user := range config.Users {
 		session := Session{
 			tenantID: user.TenantID, userID: user.UserID,

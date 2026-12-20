@@ -43,6 +43,7 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/go/screens/run", server.requireSession(server.handleScreenRun))
 	mux.HandleFunc("POST /api/go/screens/corner", server.requireSession(server.handleScreenCorner))
 	mux.HandleFunc("GET /api/go/apps", server.requireSession(server.handleApps))
+	mux.HandleFunc("GET /api/go/apps/{app}/manifest", server.requireSession(server.handleManifest))
 	mux.HandleFunc("GET /api/go/apps/{app}/layout", server.requireSession(server.handleLayout))
 	mux.HandleFunc("GET /api/go/apps/{app}/translations", server.requireSession(server.handleTranslations))
 	mux.HandleFunc("POST /api/go/apps/{app}/pages/{page}/data", server.requireSession(server.handlePageData))
@@ -50,6 +51,11 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/go/apps/{app}/actions", server.requireSession(server.handleAction))
 	mux.HandleFunc("GET /api/go/apps/{app}/assets/{path...}", server.requireSession(server.handleAsset))
 	mux.HandleFunc("POST /api/go/apps/{app}/sync", server.requireSession(server.handleSync))
+	mux.HandleFunc("GET /api/go/apps/{app}/reports", server.requireSession(server.handleReportsList))
+	mux.HandleFunc("GET /api/go/apps/{app}/reports/{name}", server.requireSession(server.handleReportGet))
+	mux.HandleFunc("POST /api/go/apps/{app}/reports/{name}/run", server.requireSession(server.handleReportRun))
+	mux.HandleFunc("POST /api/go/apps/{app}/reports/{name}/export", server.requireSession(server.handleReportExport))
+	mux.HandleFunc("GET /api/go/apps/{app}/report-folders", server.requireSession(server.handleReportFolders))
 	return mux
 }
 
@@ -405,6 +411,19 @@ func (server *Server) runAggregate(ctx context.Context, session Session, shared 
 type dataQueryRequest struct {
 	QueryID string           `json:"queryId"`
 	Values  map[string]Value `json:"values"`
+	// Sort overrides the shared query sort (table server-sort):
+	// [{field, descending}] or [{field, direction:"asc"|"desc"}],
+	// field may be a dotted lookup path the query already reads.
+	Sort []sortRequestField `json:"sort"`
+	// Limit/Offset page the sorted result (table paging).
+	Limit  int `json:"limit"`
+	Offset int `json:"offset"`
+}
+
+type sortRequestField struct {
+	Field      string `json:"field"`
+	Descending bool   `json:"descending"`
+	Direction  string `json:"direction"`
 }
 
 func (server *Server) handleDataQuery(writer http.ResponseWriter, request *http.Request, session Session) {
@@ -423,6 +442,24 @@ func (server *Server) handleDataQuery(writer http.ResponseWriter, request *http.
 		if err != nil {
 			writeError(writer, err)
 			return
+		}
+		if len(body.Sort) > 0 {
+			sortFields, err := server.validateSortOverride(request.Context(), session, pkg, shared, body.Sort)
+			if err != nil {
+				writeError(writer, err)
+				return
+			}
+			query.Sort = sortFields
+			// A sorted page is not the cached shared-query page.
+			query.ID = ""
+		}
+		if body.Limit > 0 {
+			query.Limit = body.Limit
+			query.ID = ""
+		}
+		if body.Offset > 0 {
+			query.Offset = body.Offset
+			query.ID = ""
 		}
 		result, err := server.services.Data.Query(withRequestCache(request.Context()), session, query)
 		if err != nil {

@@ -11,6 +11,8 @@ package engine
 //   - SCREEN_PAIRING_DDL (screen-pairing-service.ts, extracted)
 //   - GUEST_ACCESS_DDL (guest-access-service.ts, extracted)
 //   - TILL_LOGIN_DDL session groups (till-login-service.ts, extracted)
+//   - REPORT_DDL + REPORT_ACCESS_DDL (report-definition.ts /
+//     report-access.ts, extracted)
 //   - md_tenant_app_metadata guest columns + md_users.custom_fields
 //     (system-migrations.ts ALTERs, copied)
 // Runs only with GO_PUBLISH_TEST_DATABASE_URL at a throwaway
@@ -204,6 +206,10 @@ CREATE TABLE IF NOT EXISTS md_app_domains(
 		extractMainDDL(t, "system-support/guest-access-service.ts", "GUEST_ACCESS_DDL"))
 	execScript("till login DDL",
 		extractMainDDL(t, "system-support/till-login-service.ts", "TILL_LOGIN_DDL"))
+	execScript("report DDL",
+		extractMainDDL(t, "system-support/report-definition.ts", "REPORT_DDL"))
+	execScript("report access DDL",
+		extractMainDDL(t, "system-support/report-access.ts", "REPORT_ACCESS_DDL"))
 	execScript("guest metadata columns", `
 ALTER TABLE md_tenant_app_metadata
   ADD COLUMN IF NOT EXISTS guest_enabled boolean NOT NULL DEFAULT false,
@@ -295,7 +301,7 @@ func (fixture *pgFixture) seedIdentity() {
 	}
 	for _, extra := range []rule{
 		{"App:TILL", "read"}, {"NamedCredential", "read"}, {"HTTPCallout", "execute"},
-		{"Security", "manage"}, {"ApprovalRequest", "approve"}, {"ApprovalRequest", "manage"},
+		{"Security", "manage"}, {"Files", "create"}, {"Files", "read"}, {"ApprovalRequest", "approve"}, {"ApprovalRequest", "manage"},
 		{"PlatformEvent:OrderPlaced", "publish"},
 		{"Flow:Calc", "execute"}, {"Flow:Nightly", "execute"}, {"Flow:OnOrder", "execute"},
 		{"Flow:BeforeFix", "execute"}, {"Flow:AfterCreate", "execute"},
@@ -747,6 +753,26 @@ func (fixture *pgFixture) startServer(databaseURL string) {
 		decoded["appId"] = pgAppID
 		switch name {
 		case "ui.json":
+			pages, _ := decoded["pages"].([]any)
+			decoded["pages"] = append(pages, map[string]any{
+				"apiName": "Receipt", "variant": nil, "variantKey": "Receipt",
+				"label": "Receipt", "pageType": "Print Template",
+				"layout": map[string]any{"mode": "free-canvas",
+					"canvasWidth": 400.0, "canvasHeight": 600.0,
+					"canvasFillColor": "#ffffff"},
+				"meta": map[string]any{"apiName": "Receipt",
+					"pageType": "Print Template", "targetObject": "Product",
+					"layoutMode": "free-canvas", "canvasWidth": 400.0,
+					"canvasHeight": 600.0, "canvasFillColor": "#ffffff",
+					"status": "Active"},
+				"components": []any{
+					map[string]any{"id": "title", "type": "smart_label",
+						"label": "Title", "visible": true,
+						"position": map[string]any{"x": 20.0, "y": 20.0, "width": 360.0, "height": 40.0},
+						"properties": map[string]any{
+							"textSource": "Receipt for {!Product.Name}"}},
+				},
+			})
 			decoded["translations"] = []any{
 				map[string]any{"apiName": "Hello", "language": "en", "label": "Hello", "value": "Hello"},
 				map[string]any{"apiName": "Hello", "language": "fr", "label": "Hello", "value": "Bonjour"},
@@ -1557,11 +1583,32 @@ func TestPostgresIntegration(t *testing.T) {
 		if pdf, _ := result.Values["pdf"].(Record); pdf["FileId"] != "asset:pg1" {
 			t.Fatalf("pdf alias %v", result.Values["pdf"])
 		}
-		// Documents server render: clear unavailable, not a fake file
-		// (print-template service not ported; reported gap).
-		if _, err := services.Documents.CreatePDF(ctx, session, "Product", pgTeaID); err == nil ||
-			!strings.Contains(err.Error(), "not ported") {
-			t.Fatalf("documents render err %v", err)
+		// Documents server render: real PDF stored in
+		// md_tenant_media_assets, main FileId asset:<uuid>.
+		fileID, err := services.Documents.CreatePDF(ctx, session, "Receipt", pgTeaID)
+		if err != nil || !strings.HasPrefix(fileID, "asset:") {
+			t.Fatalf("documents render %q %v", fileID, err)
+		}
+		storedName := fixture.scalar(`SELECT name FROM md_tenant_media_assets
+			WHERE tenant_id=$1 AND id=$2`, pgTenant1, strings.TrimPrefix(fileID, "asset:"))
+		if storedName != "Receipt-"+pgTeaID+".pdf" {
+			t.Fatalf("stored pdf name %v", storedName)
+		}
+		head := fixture.scalar(`SELECT convert_from(substring(content from 1 for 5),'UTF8')
+			FROM md_tenant_media_assets WHERE tenant_id=$1 AND id=$2`,
+			pgTenant1, strings.TrimPrefix(fileID, "asset:"))
+		if head != "%PDF-" {
+			t.Fatalf("stored pdf head %v", head)
+		}
+		merged := fixture.scalar(`SELECT position(convert_to('Receipt for Tea','UTF8') in content) > 0
+			FROM md_tenant_media_assets
+			WHERE tenant_id=$1 AND id=$2`, pgTenant1, strings.TrimPrefix(fileID, "asset:"))
+		if merged != true {
+			t.Fatal("stored pdf missing merged record value")
+		}
+		if _, err := services.Documents.CreatePDF(ctx, session, "Nope", pgTeaID); err == nil ||
+			!strings.Contains(err.Error(), "Published Print Template unavailable") {
+			t.Fatalf("missing template err %v", err)
 		}
 		// WAIT interpreter: durable job resumes and creates the record.
 		before := fixture.auditCount("wait-resumed")
@@ -1582,8 +1629,8 @@ func TestPostgresIntegration(t *testing.T) {
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
-		// WAIT then CREATEPDF: continuation renders server-side, which
-		// is clear-unavailable, so the job ends in error, no hang.
+		// WAIT then CREATEPDF: continuation renders server-side and
+		// the durable job completes.
 		result, err = services.Flows.ExecuteAction(ctx, session, app,
 			"home/waitpdf/actionFlows", "click", ActionInputs{})
 		if err != nil || result.Wait == nil {
@@ -1595,8 +1642,11 @@ func TestPostgresIntegration(t *testing.T) {
 				WHEN done_at IS NOT NULL THEN 'done' ELSE 'pending' END
 				FROM go_publish_scheduled_actions
 				WHERE id LIKE 'wait:%' ORDER BY created_at DESC LIMIT 1`)
-			if status == "error" {
+			if status == "done" {
 				break
+			}
+			if status == "error" {
+				t.Fatal("waitpdf job ended in error")
 			}
 			if time.Now().After(deadline) {
 				t.Fatalf("waitpdf job status %v", status)
@@ -1739,6 +1789,119 @@ func TestPostgresIntegration(t *testing.T) {
 		defer bad.Close()
 		if bad.LoadError() == nil || !strings.Contains(bad.LoadError().Error(), "MissingCredential") {
 			t.Fatalf("missing credential load error %v", bad.LoadError())
+		}
+	})
+
+	t.Run("reports", func(t *testing.T) {
+		// Seed saved reports in the main tables (REPORT_DDL +
+		// REPORT_ACCESS_DDL above): one app-visible owned by the
+		// cashier, one private to the manager, one private shared
+		// with the Cashier role, plus a folder.
+		fixture.exec(`INSERT INTO md_app_report_folders (tenant_id,app_api,name,created_by)
+			VALUES ($1,'TILL','Sales',$2)`, pgTenant1, pgCashier)
+		fixture.exec(`INSERT INTO md_app_reports
+			(tenant_id,app_api,name,label,kind,owner_id,folder,visibility,updated_by)
+			VALUES ($1,'TILL','ProductsByCategory','Products by Category','summary',$2,'Sales','app',$2),
+			       ($1,'TILL','PrivateProducts','Private Products','summary',$3,'','private',$3),
+			       ($1,'TILL','SharedProducts','Shared Products','summary',$3,'','private',$3),
+			       ($1,'TILL','ProductsTable','Products Table','table',$2,'','app',$2)`,
+			pgTenant1, pgCashier, pgManager)
+		fixture.exec(`UPDATE md_app_reports SET sort_by='c1',sort_dir='desc'
+			WHERE tenant_id=$1 AND name='ProductsTable'`, pgTenant1)
+		fixture.exec(`INSERT INTO md_app_report_blocks
+			(tenant_id,app_api,report_name,block_no,object_api,group_by)
+			VALUES ($1,'TILL','ProductsByCategory',0,'Product','Category'),
+			       ($1,'TILL','PrivateProducts',0,'Product',''),
+			       ($1,'TILL','SharedProducts',0,'Product',''),
+			       ($1,'TILL','ProductsTable',0,'Product','')`, pgTenant1)
+		fixture.exec(`INSERT INTO md_app_report_columns
+			(tenant_id,app_api,report_name,block_no,position,field_path,summary)
+			VALUES ($1,'TILL','ProductsByCategory',0,0,'','COUNT'),
+			       ($1,'TILL','ProductsByCategory',0,1,'Price','SUM'),
+			       ($1,'TILL','PrivateProducts',0,0,'','COUNT'),
+			       ($1,'TILL','SharedProducts',0,0,'','COUNT'),
+			       ($1,'TILL','ProductsTable',0,0,'Name',''),
+			       ($1,'TILL','ProductsTable',0,1,'Price',''),
+			       ($1,'TILL','ProductsTable',0,2,'Category','')`, pgTenant1)
+		fixture.exec(`INSERT INTO md_app_report_filters
+			(tenant_id,app_api,report_name,block_no,position,field_path,operator,value,input_name)
+			VALUES ($1,'TILL','ProductsByCategory',0,0,'Status','eq','Active','Status')`, pgTenant1)
+		fixture.exec(`INSERT INTO md_app_report_shares
+			(tenant_id,app_api,report_name,principal_type,principal,access)
+			VALUES ($1,'TILL','SharedProducts','role','Cashier','read')`, pgTenant1)
+
+		status, body := requestJSON(t, fixture.handler, "GET", "/api/go/apps/TILL/reports", fixture.token, nil)
+		if status != http.StatusOK {
+			t.Fatalf("reports list %d %v", status, body)
+		}
+		names := strings.Join(reportNames(body), ",")
+		if !strings.Contains(names, "ProductsByCategory") ||
+			!strings.Contains(names, "SharedProducts") ||
+			strings.Contains(names, "PrivateProducts") {
+			t.Fatalf("reports list names %s", names)
+		}
+		if body["canManage"] != false || body["canCreate"] != false || body["canBuild"] != true {
+			t.Fatalf("cashier report rights %v", body)
+		}
+		status, body = requestJSON(t, fixture.handler, "GET",
+			"/api/go/apps/TILL/reports/ProductsByCategory", fixture.token, nil)
+		if status != http.StatusOK || body["canEdit"] != true {
+			t.Fatalf("report get %d %v", status, body)
+		}
+		status, body = requestJSON(t, fixture.handler, "GET",
+			"/api/go/apps/TILL/reports/PrivateProducts", fixture.token, nil)
+		if status != http.StatusNotFound {
+			t.Fatalf("private report get %d %v", status, body)
+		}
+		status, body = requestJSON(t, fixture.handler, "GET",
+			"/api/go/apps/TILL/report-folders", fixture.token, nil)
+		if status != http.StatusOK || !strings.Contains(fmt.Sprint(body["folders"]), "Sales") {
+			t.Fatalf("report folders %d %v", status, body)
+		}
+
+		result := runReport(t, fixture.handler, fixture.token, "ProductsByCategory", map[string]any{})
+		rows := resultRows(result)
+		totals, _ := result["totals"].(map[string]any)
+		counted := 0.0
+		tea := false
+		for _, row := range rows {
+			counted += row["b0_c0"].(float64)
+			if row["group"] == "Tea" {
+				tea = true
+			}
+		}
+		if !tea || counted != totals["b0_c0"] || totals["b0_c1"].(float64) <= 0 {
+			t.Fatalf("summary run rows %v totals %v", rows, totals)
+		}
+		result = runReport(t, fixture.handler, fixture.token, "ProductsTable", map[string]any{})
+		rows = resultRows(result)
+		if len(rows) < 3 || rows[0]["c1"].(float64) < rows[1]["c1"].(float64) {
+			t.Fatalf("table run rows %v", rows)
+		}
+		totals, _ = result["totals"].(map[string]any)
+		if totals["c1"].(float64) <= 0 {
+			t.Fatalf("table totals %v", totals)
+		}
+		status, body = requestJSON(t, fixture.handler, "POST",
+			"/api/go/apps/TILL/reports/ProductsByCategory/export", fixture.token,
+			map[string]any{"inputs": map[string]any{}, "format": "csv"})
+		if status != http.StatusOK || body["fileName"] != "Products by Category.csv" {
+			t.Fatalf("report export %d %v", status, body)
+		}
+
+		// ManageReports makes the manager a report manager.
+		fixture.exec(`INSERT INTO md_permission_rules
+			(tenant_id,permission_set_id,resource,action,effect)
+			VALUES ($1,'66666666-6666-4666-8666-666666666602',
+			        'CustomPermission:ManageReports','read','allow')`, pgTenant1)
+		managerSession := Session{tenantID: pgTenant1, userID: pgManager, appAPI: "TILL"}
+		rights, err := fixture.server.reportRightsOf(ctx, managerSession, "TILL")
+		if err != nil || !rights.manager || !rights.creator {
+			t.Fatalf("manager rights %+v %v", rights, err)
+		}
+		if !rights.principals["role:Manager"] ||
+			!rights.principals["permission_set:ManagerSet"] {
+			t.Fatalf("manager principals %v", rights.principals)
 		}
 	})
 

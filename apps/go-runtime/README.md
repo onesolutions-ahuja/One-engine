@@ -41,9 +41,36 @@ sample package only; never real tenants).
 - `POST /api/go/auth/app/refresh`, `POST /api/go/auth/refresh`
 - `POST /api/go/auth/sign-out`
 - `GET /api/go/apps` — app switcher.
+- `GET /api/go/apps/{app}/manifest` — shell start-up answer: app
+  name/api/version, home page, pages+variants, session locale/
+  timeZone/currency, translations for that locale,
+  permissionsFingerprint (offline cache clears when it changes),
+  assets with urls/checksums. Session + App read, no tenant id.
 - `GET /api/go/apps/{app}/layout` — ui.json, ETag by version.
-- `POST /api/go/apps/{app}/pages/{page}/data` — preload plan data.
-- `POST /api/go/apps/{app}/data/query` — one on-demand shared query.
+- `GET /api/go/apps/{app}/translations` — exact-locale labels.
+- `POST /api/go/apps/{app}/pages/{page}/data` — preload plan data
+  (+ permissionsFingerprint).
+- `POST /api/go/apps/{app}/data/query` — one on-demand shared query
+  {queryId, values}. Table server-sort: add
+  `sort:[{field,descending}]` (or direction asc/desc) to override
+  the shared query sort, plus limit/offset paging; the field must
+  be a schema field of the object (or a dotted lookup path the
+  query reads) and readable, else a clear error.
+- Reports (copy main, read side): `GET /api/go/apps/{app}/reports`
+  {reports,folders,canManage,canCreate,canBuild},
+  `GET .../reports/{name}` {report,inputs,canEdit} (hidden =
+  404 like missing), `POST .../reports/{name}/run`
+  {inputs,timeZone} -> {result} main ReportResult shape
+  (columns/rows/totals/total/cut/range, 500 rows, table/summary/
+  pivot), `POST .../reports/{name}/export`
+  {inputs,timeZone,format csv|xlsx} -> {fileName,contentType,
+  base64,rows,total,cut} (100k rows), `GET
+  /api/go/apps/{app}/report-folders` {folders}. Access copies
+  main: App read first, owner/manager (App manage or
+  ManageReports) edit, CreateReports creator, app/private
+  visibility, user/role/permission-set shares; every run reads
+  records as the signed-in person. Report write routes
+  (save/delete/share/owner/preview/catalog) are not built.
 - `POST /api/go/apps/{app}/actions` — run one binding action.
 - `GET /api/go/apps/{app}/assets/{path...}`
 - `POST /api/go/apps/{app}/sync` — not available yet (owner: later).
@@ -101,9 +128,9 @@ matches, same 5-wrong/15-minute lockout per candidate.
   name at load (exists + enabled, secret columns never read); a
   missing one fails that version and the last good keeps serving.
 - Translations: `GET /api/go/apps/{app}/translations` resolves
-  ui.json translations for the session locale (exact, base
-  language, then en — main custom labels are exact-only; owner
-  asked for fallback here). Layout stays raw ui.json.
+  ui.json translations for the session locale copying main
+  exactly: exact locale only, case-sensitive, no fallback.
+  Layout stays raw ui.json.
 - Guest/pairing/screen endpoints mirror main payloads under
   `/api/go`: `POST /api/go/auth/guest/open` {token} (410 gone /
   423 access off, `md_guest_refresh` cookie), `POST
@@ -163,7 +190,12 @@ matches, same 5-wrong/15-minute lockout per candidate.
 - Connector callout registry copies main runActionCallout
   (md_system_definitions connector-providers, Card/QR resolution,
   before-chains, friendly outputs, Paid/Failed/Pending). OAuth
-  authorization-code credentials return a clear unavailable error;
-  CREATEPDF server rendering (after WAIT/background) likewise,
-  immediate CREATEPDF is the browser device step as in main.
+  authorization-code credentials return a clear unavailable error.
+- CREATEPDF after WAIT/background renders server-side from the
+  published Print Template page in the package (merge fields,
+  @ThisTenant.Company values, tables, PNG/JPEG images), main's
+  vector PDF fallback (Helvetica, no Chromium), stored in
+  md_tenant_media_assets as asset:<uuid>; immediate CREATEPDF is
+  the browser device step as in main. WebP template images and
+  non-Latin-1 text follow main's vector limits.
 - Offline sync endpoint is a clear unavailable error (owner: later).

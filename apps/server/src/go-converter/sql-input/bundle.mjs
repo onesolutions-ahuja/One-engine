@@ -291,6 +291,9 @@ export function bundleToConvertArgs(bundle) {
     options: {
       tenantId: bundle?.tenantId,
       appId: bundle?.appId,
+      // Always a list in bundle mode (even empty): a referenced asset with
+      // no bytes then blocks conversion instead of shipping a broken image.
+      assets: Array.isArray(bundle?.assets) ? bundle.assets : [],
       version: bundle?.version,
       schema: Object.keys(objects).length ? { objects } : undefined,
       permissionSchema: bundle?.permissions

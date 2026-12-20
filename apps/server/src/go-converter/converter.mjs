@@ -15,6 +15,41 @@ import { convertPermissionsPackage } from './permissions/convert.mjs';
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 export const slugify = (s) => String(s ?? '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'unnamed';
 const writeJson = (path, data) => writeFileSync(path, JSON.stringify(data, null, 2) + '\n');
+
+// ---- Assets -----------------------------------------------------------------
+// Pages reference tenant media as asset:<uuid>. The SQL bundle carries the
+// bytes; the package must carry the files, or the shell has a logo reference
+// and no logo. Emitted as assets/<uuid>.<ext>, manifest lists them, and ui /
+// functions references resolve to that package path (manifest keeps the
+// id -> path mapping, so the original reference is never lost).
+const ASSET_REF_RE = /asset:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/g;
+const ASSET_EXT_BY_TYPE = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif',
+  'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/x-icon': 'ico',
+  'image/avif': 'avif', 'video/mp4': 'mp4', 'video/webm': 'webm',
+  'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'application/pdf': 'pdf',
+  'font/woff': 'woff', 'font/woff2': 'woff2',
+};
+function assetFileName(asset) {
+  const id = String(asset.id).toLowerCase();
+  const fromName = String(asset.name ?? '').match(/\.([A-Za-z0-9]{1,8})$/)?.[1]?.toLowerCase();
+  const ext = ASSET_EXT_BY_TYPE[String(asset.contentType ?? '').toLowerCase()] ?? fromName ?? 'bin';
+  return `${id}.${ext}`;
+}
+function referencedAssetIds(value) {
+  const ids = new Set();
+  for (const match of JSON.stringify(value ?? null).matchAll(ASSET_REF_RE)) ids.add(match[1].toLowerCase());
+  return [...ids];
+}
+/** Deep-rewrite asset:<uuid> references to their package path. */
+function resolveAssetRefs(value, pathById) {
+  if (typeof value === 'string')
+    return value.replace(ASSET_REF_RE, (whole, id) => pathById.get(id.toLowerCase()) ?? whole);
+  if (Array.isArray(value)) return value.map((item) => resolveAssetRefs(item, pathById));
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveAssetRefs(v, pathById)]));
+  return value;
+}
 const readJson = (path, fallback) => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : fallback;
 
 function requireId(value, what) {
@@ -250,7 +285,7 @@ function setAlias(byNameDir, slug, tenantId, index) {
   return alias;
 }
 
-export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema } = {}) {
+export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets } = {}) {
   const norm = normalizeInput(input, { tenantId, appId });
   const tenantIdResolved = requireId(norm.tenant?.id, 'tenant.id');
   const appIdResolved = requireId(norm.app?.id, 'app.id');
@@ -282,6 +317,42 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   // (enforced) -> FUNCTION execution. The data
   // package is converted from the UI + functions packages in memory; blocked
   // data items block publish exactly like unsupported UI/formula items.
+  // Assets: referenced asset:<uuid> must arrive with bytes when the caller
+  // supplies an assets list (SQL bundle / Publish GO) — a missing one blocks
+  // publish instead of shipping a broken image. No list at all (local export
+  // test, which carries no media) only warns: there is nothing to emit.
+  const assetRefs = referencedAssetIds({ pages: norm.pages, app: norm.appMeta });
+  const suppliedAssets = new Map((assets ?? []).filter((a) => a?.id)
+    .map((a) => [String(a.id).toLowerCase(), a]));
+  const emittedAssets = [];
+  const assetPathById = new Map();
+  for (const id of assetRefs) {
+    const asset = suppliedAssets.get(id);
+    if (!asset?.contentBase64) {
+      if (assets !== undefined) {
+        report.unsupported.push({
+          kind: 'missing-asset', page: null, variant: null, componentId: null,
+          property: null, key: `asset:${id}`,
+          reason: asset ? 'asset has no content bytes in the bundle' : 'referenced asset is not in the bundle',
+        });
+      } else {
+        report.warnings.push(`referenced asset:${id} has no file in this input (export carries no media); reference kept as-is`);
+      }
+      continue;
+    }
+  }
+  for (const [id, asset] of suppliedAssets) {
+    if (!asset?.contentBase64) continue;
+    const path = `assets/${assetFileName(asset)}`;
+    assetPathById.set(id, path);
+    emittedAssets.push({
+      id, path, name: asset.name ?? null, contentType: asset.contentType ?? null,
+      checksum: asset.checksum ?? null,
+      byteSize: asset.byteSize ?? Buffer.byteLength(asset.contentBase64, 'base64'),
+      contentBase64: asset.contentBase64,
+    });
+  }
+  emittedAssets.sort((a, b) => a.path.localeCompare(b.path));
   const uiPackage = {
     schemaVersion: 1, kind: 'go-publish-ui-package',
     tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
@@ -294,12 +365,14 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     commands: report.formulaStats.commands, references: report.formulaStats.references,
     bindings: report.convertedBindings,
   };
-  const dataPackage = convertDataPackage({ ui: uiPackage, functions: functionsPackage, schema });
+  const resolvedUiPackage = resolveAssetRefs(uiPackage, assetPathById);
+  const resolvedFunctionsPackage = resolveAssetRefs(functionsPackage, assetPathById);
+  const dataPackage = convertDataPackage({ ui: resolvedUiPackage, functions: resolvedFunctionsPackage, schema });
   // Permission package converted before data resolves at runtime: login,
   // roles/object/field/page rules, PIN gates. Blocked permission items
   // block publish exactly like unsupported UI/formula/data items.
   const permissionsPackage = convertPermissionsPackage({
-    ui: uiPackage, data: dataPackage, permissionSchema, schema,
+    ui: resolvedUiPackage, data: dataPackage, permissionSchema, schema,
   });
   report.permissionCounts = permissionsPackage.counts;
   report.permissionSource = permissionsPackage.source;
@@ -345,7 +418,10 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     functionsConverted: report.functionsConverted,
     formulaCommands: report.formulaStats.commands,
     formulaReferences: report.formulaStats.references,
-    packages: ['ui.json', 'permissions.json', 'functions.json', 'data.json'],
+    packages: ['ui.json', 'permissions.json', 'functions.json', 'data.json',
+      ...emittedAssets.map((a) => a.path)],
+    assets: emittedAssets.map(({ contentBase64, ...rest }) => rest),
+    assetCount: emittedAssets.length,
     data: {
       file: 'data.json', schemaSource: dataPackage.schema.source,
       counts: dataPackage.counts, blockedCount: dataPackage.blocked.length,
@@ -367,12 +443,18 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   writeJson(join(versionDir, 'manifest.json'), manifest);
   writeJson(join(versionDir, 'conversion-report.json'), report);
   if (report.status === 'ok') {
-    writeJson(join(versionDir, 'ui.json'), uiPackage);
-    writeJson(join(versionDir, 'functions.json'), functionsPackage);
+    writeJson(join(versionDir, 'ui.json'), resolvedUiPackage);
+    writeJson(join(versionDir, 'functions.json'), resolvedFunctionsPackage);
+    if (emittedAssets.length) {
+      mkdirSync(join(versionDir, 'assets'), { recursive: true });
+      for (const asset of emittedAssets)
+        writeFileSync(join(versionDir, asset.path), Buffer.from(asset.contentBase64, 'base64'));
+    }
     writeJson(join(versionDir, 'data.json'), dataPackage);
     writeJson(join(versionDir, 'permissions.json'), permissionsPackage);
   } else {
     // Blocked publish leaves no loadable package behind (stale or partial).
+    rmSync(join(versionDir, 'assets'), { recursive: true, force: true });
     for (const file of ['ui.json', 'functions.json', 'data.json', 'permissions.json']) {
       rmSync(join(versionDir, file), { force: true });
     }

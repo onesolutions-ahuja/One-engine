@@ -346,9 +346,11 @@ export function usePageManagement(
     }
     if(message)onNotify(message);
   };
-  /** PublishGO button (app mode only): publish the app exactly as Publish does, then ask the
-   *  server to convert that live version. Only the app api name is sent: the server resolves
-   *  the tenant, schema and roles from SQL itself. Same freeze and one message as Publish. */
+  /** PublishGO button (app mode only): save and record the new app version, convert
+   *  THAT version on the server, and only make it live when conversion succeeds — a
+   *  blocked/failed conversion never advances the live version. Only the app api name
+   *  and recorded version are sent: the server resolves tenant, schema and roles from
+   *  SQL itself. Same freeze and one message as Publish. */
   const publishGoCurrent=async()=>{
     if(saving||publishingRef.current)return;
     if(!appModeId){onNotify('PublishGO is only for an app.');return;}
@@ -377,56 +379,72 @@ export function usePageManagement(
   };
   const publishGoBlockedMessage=(blocked:readonly string[])=>'PublishGO blocked: '
     +blocked.slice(0,3).join('; ')+(blocked.length>3?' …':'');
-  /** PublishGO steps. The app is published first (save, record version, make live), so the
-   *  converter reads that live version; a blocked or failed conversion still says so after
-   *  the published message, never instead of it. */
+  /** One 'PublishGO failed:' prefix, however the server worded its error. */
+  const publishGoErrorText=(error:unknown)=>{
+    const text=error instanceof Error&&error.message?error.message:'unknown error';
+    return text.replace(/^(publish ?go failed:\s*)+/i,'');
+  };
+  /** PublishGO steps: record the version, convert it, then make it live. On a blocked
+   *  or failed conversion the recorded version stays saved-but-not-live and the message
+   *  says exactly that; the running app keeps its previous live version. */
   const publishGoSteps=async():Promise<string>=>{
     if(!appModeId)return 'PublishGO is only for an app.';
-    const published=await publishAppSteps();
-    if(!published.version)return published.message;
-    const prefix=published.message?published.message+' ':'';
+    const prepared=await prepareAppVersion();
+    if(!prepared.version||!prepared.saved||!prepared.open)return prepared.message;
+    const notLive='Saved version '+prepared.version+', not live. ';
+    let goVersion:number|string=prepared.version;
     try{
       const result=await request<{status?:string;version?:number|string;blocked?:unknown}>(
-        '/metadata/apps/'+encodeURIComponent(appModeId)+'/publish-go',{method:'POST',body:'{}'});
+        '/metadata/apps/'+encodeURIComponent(appModeId)+'/publish-go',
+        {method:'POST',body:JSON.stringify({version:prepared.version})});
       const blocked=publishGoBlocked(result);
       if(result?.status==='blocked'||blocked.length)
-        return prefix+(blocked.length?publishGoBlockedMessage(blocked):'PublishGO blocked.');
-      return prefix+'PublishGO published version '+(result?.version??published.version)+'.';
+        return notLive+(blocked.length?publishGoBlockedMessage(blocked):'PublishGO blocked.');
+      goVersion=result?.version??prepared.version;
     }catch(error){
       const blocked=publishGoBlocked((error as {responseBody?:unknown})?.responseBody);
-      if(blocked.length)return prefix+publishGoBlockedMessage(blocked);
-      return prefix+'PublishGO failed: '
-        +(error instanceof Error&&error.message?error.message:'unknown error');
+      if(blocked.length)return notLive+publishGoBlockedMessage(blocked);
+      return notLive+'PublishGO failed: '+publishGoErrorText(error);
     }
+    const live=await makeVersionLive(prepared.version,prepared.saved,prepared.open);
+    return live.message+' PublishGO published version '+goVersion+'.';
   };
-  /** Publish the whole app. Returns the message to show ('' when a step already showed its
-   *  own) and, when a version was made live, that version (PublishGO converts it next). */
+  /** Save every changed page and record the app version, without making it live.
+   *  Nothing is recorded while any page of the app has a broken link. */
+  const prepareAppVersion=async():Promise<{message:string;version?:number;
+   saved?:LightningPageMetadata;open?:{apiName:string;variant:string} }>=>{
+    if(!appModeId)return {message:''};
+    const deleting=new Set(pendingAppPageDeletes(appModeId));
+    const saved=await saveOpenPage();
+    if(!saved)return {message:''};
+    await saveOtherAppPages(false);
+    setSaving(true);
+    const open={apiName:saved.apiName,variant:saved.layoutVariant??'Desktop'};
+    const filled=await resolveStoredPages(saved,deleting);
+    if(filled.failed.length)return {message:'Not published. These pages could not be saved: '+filled.failed.join('; ')};
+    const {version,errors}=await recordVersion(appModeId,saved,deleting);
+    if(errors.length)return {message:'Not published. '+linkWarning(errors)};
+    return {message:'',version,saved,open};
+  };
+  /** Make a recorded version live and refresh the open page from the server. */
+  const makeVersionLive=async(version:number,saved:LightningPageMetadata,
+   open:{apiName:string;variant:string}):Promise<{message:string;version:number}>=>{
+    const published=await publishAppVersion(request,appModeId!,version);
+    // The open page is now live: show it as the server has it.
+    const fresh=await request<{page:LightningPageMetadata}>(
+      `/metadata/pages/${encodeURIComponent(saved.apiName)}/layouts/${open.variant}/editor`).catch(()=>null);
+    if(fresh?.page&&fresh.page.apiName===page.apiName)props.onChange(fresh.page);
+    // Live, but the app link has nothing to open: say why instead of a green toast.
+    const buildError=published.standalone?.error??'';
+    if(buildError)return {message:'Published version '+version+', but the app could not be built: '+buildError,version};
+    setSavedFeedback(true);setShowLayoutHistory(false);
+    return {message:'Published version '+version+'.',version};
+  };
+  /** Publish the whole app: record the version, then make it live. */
   const publishAppSteps=async():Promise<{message:string;version?:number}>=>{
-    if(appModeId){
-      // Publish the app: save every changed page, record the app version, and make it live.
-      // Nothing is published while any page of the app has a broken link.
-      const deleting=new Set(pendingAppPageDeletes(appModeId));
-      const saved=await saveOpenPage();
-      if(!saved)return {message:''};
-      await saveOtherAppPages(false);
-      setSaving(true);
-      const open={apiName:saved.apiName,variant:saved.layoutVariant??'Desktop'};
-      const filled=await resolveStoredPages(saved,deleting);
-      if(filled.failed.length)return {message:'Not published. These pages could not be saved: '+filled.failed.join('; ')};
-      const {version,errors}=await recordVersion(appModeId,saved,deleting);
-      if(errors.length)return {message:'Not published. '+linkWarning(errors)};
-      const published=await publishAppVersion(request,appModeId,version);
-      // The open page is now live: show it as the server has it.
-      const fresh=await request<{page:LightningPageMetadata}>(
-        `/metadata/pages/${encodeURIComponent(saved.apiName)}/layouts/${open.variant}/editor`).catch(()=>null);
-      if(fresh?.page&&fresh.page.apiName===page.apiName)props.onChange(fresh.page);
-      // Live, but the app link has nothing to open: say why instead of a green toast.
-      const buildError=published.standalone?.error??'';
-      if(buildError)return {message:'Published version '+version+', but the app could not be built: '+buildError,version};
-      setSavedFeedback(true);setShowLayoutHistory(false);
-      return {message:'Published version '+version+'.',version};
-    }
-    return {message:''};
+    const prepared=await prepareAppVersion();
+    if(!prepared.version||!prepared.saved||!prepared.open)return {message:prepared.message};
+    return makeVersionLive(prepared.version,prepared.saved,prepared.open);
   };
   /** The Publish steps. Returns the message to show ('' when a step already showed its own). */
   const publishSteps=async():Promise<string>=>{

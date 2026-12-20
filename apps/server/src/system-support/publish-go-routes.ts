@@ -29,9 +29,16 @@ import {
  * partial version. A failure here touches nothing else: normal publish and
  * the running app do not read these folders.
  *
- * Output root: GO_PUBLISH_ROOT when set, else <server>/go-published (the same
- * folder from src/ in dev and dist-system/ when built). Point GO_PUBLISH_ROOT
- * at a disk kept across deploys, like UNE_PAGE_CODE_ROOT.
+ * Output root: GO_PUBLISH_ROOT, a disk kept across deploys like
+ * UNE_PAGE_CODE_ROOT. In production Publish GO refuses to run without it:
+ * the default <server>/go-published sits in the deploy tree and the next
+ * deploy would wipe every published package. Dev/test keep the default.
+ *
+ * Order: the builder records the new app version, converts THAT version
+ * here (body.version), and only makes it live when this succeeds — a
+ * blocked/failed conversion never advances the live version, and the
+ * messages here say only what this stage did (no Go package), never
+ * "nothing was published" about the app version.
  */
 export type PublishGoConverter={
  convertApp:typeof realConvertApp;
@@ -44,6 +51,8 @@ export type PublishGoDeps={
  rbac:Pick<RbacEngine,'require'>;
  /** Overrides GO_PUBLISH_ROOT / the default folder (tests). */
  publishRoot?:string;
+ /** Overrides process.env for the production root check (tests). */
+ env?:NodeJS.ProcessEnv;
  /** Overrides the real go-converter (tests). */
  converter?:PublishGoConverter;
 };
@@ -54,6 +63,15 @@ export function goPublishRoot(env:NodeJS.ProcessEnv=process.env):string{
  const configured=String(env.GO_PUBLISH_ROOT??'').trim();
  if(configured)return isAbsolute(configured)?configured:resolve(configured);
  return fileURLToPath(new URL('../../go-published/',import.meta.url));
+}
+
+/** Setup blocker when production has no persistent publish root, else null. */
+export function goPublishRootBlocker(env:NodeJS.ProcessEnv=process.env):string|null{
+ if(env.NODE_ENV!=='production')return null;
+ if(String(env.GO_PUBLISH_ROOT??'').trim())return null;
+ return 'PublishGO is not set up on this server: set GO_PUBLISH_ROOT to a folder '
+  +'on a disk kept across deploys (like UNE_PAGE_CODE_ROOT), then publish again. '
+  +'No Go package was written.';
 }
 
 const versionsDirOf=(root:string,tenantId:string,appId:string)=>
@@ -131,7 +149,13 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
   convertApp:realConvertApp,readBundle:realReadBundle,
   validateBundle:realValidateBundle,bundleToConvertArgs:realBundleToConvertArgs,
  };
- const root=deps.publishRoot??goPublishRoot();
+ // Production without a persistent root: block before reading SQL or
+ // writing anything into the deploy tree the next deploy wipes.
+ if(!deps.publishRoot){
+  const blocker=goPublishRootBlocker(deps.env??process.env);
+  if(blocker)return {status:'blocked',body:{status:'blocked',blocked:[blocker],warnings:[]}};
+ }
+ const root=deps.publishRoot??goPublishRoot(deps.env??process.env);
  // One dedicated connection: readBundle runs its own read-only transaction
  // (BEGIN ... COMMIT) on it, so the whole bundle is one SQL snapshot.
  const client=await deps.db.pool.connect();
@@ -143,14 +167,14 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
    isolation:'repeatable-read',
   });
  }catch(error){
-  throw new UserActionError('Publish GO failed: '+(error as Error).message
-   +'. Nothing was published; the running app is unchanged.',422);
+  throw new UserActionError((error as Error).message
+   +'. No Go package was published.',422);
  }finally{
   client.release();
  }
  // Defence in depth: the bundle must be this session tenant's, whatever SQL said.
  if(String(bundle.tenantId??'')!==actor.tenant_id)
-  throw new UserActionError('Publish GO failed: bundle tenant does not match the signed-in tenant. Nothing was published.',422);
+  throw new UserActionError('Bundle tenant does not match the signed-in tenant. No Go package was published.',422);
  const check=converter.validateBundle(bundle,{real:true});
  if(!check.ok)
   return {status:'blocked',body:{status:'blocked',blocked:check.blocked,warnings:check.warnings}};
@@ -170,8 +194,8 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
   });
  }catch(error){
   undoPartialPublish(root,tenantId,appId,version,before);
-  throw new UserActionError('Publish GO failed: '+(error as Error).message
-   +'. Nothing was published; the running app is unchanged.',500);
+  throw new UserActionError((error as Error).message
+   +'. No Go package was published.',500);
  }
  if(result.status!=='ok'){
   undoPartialPublish(root,tenantId,appId,version,before);
@@ -204,6 +228,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
    functions:result.manifest.functionsConverted,
    data:result.dataCounts,
    permissions:result.permissionCounts,
+   assets:result.manifest.assetCount??0,
   },
   pruned:result.pruned,
   warnings:result.report.warnings??[],

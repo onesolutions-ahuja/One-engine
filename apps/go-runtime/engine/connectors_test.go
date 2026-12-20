@@ -1,0 +1,302 @@
+package engine
+
+// Connector registry: main runActionCallout semantics against local
+// provider servers, one per connector family (Bearer card terminal,
+// Authorization Scheme + version headers, OAuth Client Credentials
+// QR, API Key, Basic). Operation definitions mirror
+// apps/connectors install scripts.
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+type connectorHit struct {
+	method, path, auth, version, partner, requestID, idempotency, body string
+}
+
+func connectorTestService(t *testing.T, handler http.HandlerFunc,
+	providers map[string]map[string]Value, credentials map[string]MemoryCredential,
+	devices []Record) (*credentialService, Session, *[]connectorHit) {
+	t.Helper()
+	var mu sync.Mutex
+	hits := &[]connectorHit{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		*hits = append(*hits, connectorHit{r.Method, r.URL.Path + "?" + r.URL.RawQuery,
+			r.Header.Get("Authorization"), r.Header.Get("Version"),
+			r.Header.Get("Software-House-Id"), r.Header.Get("PayPal-Request-Id"),
+			r.Header.Get("Idempotency-Key"), string(body)})
+		mu.Unlock()
+		handler(w, r)
+	}))
+	t.Cleanup(server.Close)
+	for name, credential := range credentials {
+		credential.BaseURL = server.URL + "/"
+		credentials[name] = credential
+	}
+	core := &engineCore{
+		memory: newMemoryState(&MemoryConfig{
+			Credentials: credentials, ConnectorProviders: providers,
+		}),
+		httpClient:            &http.Client{},
+		allowInsecureCallouts: true,
+	}
+	core.services.Permissions = stepsFakePermissions{}
+	core.services.Data = &stepsFakeData{records: devices}
+	return &credentialService{core: core},
+		Session{tenantID: "tnt_1", userID: "user-1"}, hits
+}
+
+func providerProperties(credential, providerType string, operations map[string]any) map[string]Value {
+	properties := map[string]Value{"credentialName": credential, "operations": operations}
+	if providerType != "" {
+		properties["providerType"] = providerType
+	}
+	return properties
+}
+
+func TestConnectorSumUpCardFlow(t *testing.T) {
+	service, session, hits := connectorTestService(t,
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.URL.Path, "checkout") {
+				_, _ = w.Write([]byte(`{"data":{"client_transaction_id":"pay-1"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"SUCCESSFUL","transaction_code":"TX1","amount":12.5}`))
+		},
+		map[string]map[string]Value{"tnt_1/SumUpConnector": providerProperties("SumUp_API", "Card Terminal",
+			map[string]any{
+				"StartPayment": map[string]any{"method": "POST",
+					"path":    "v0.1/merchants/{!public_merchantCode}/readers/{!DeviceId}/checkout",
+					"body":    `{"total_amount":{"currency":"{!public_currency}","minor_unit":2,"value":"{!AmountMinor}"},"description":"{!Reference}","affiliate":{"foreign_transaction_id":"{!CalloutKey}"}}`,
+					"outputs": map[string]any{"PaymentId": "data.client_transaction_id"}},
+				"CheckStatus": map[string]any{"method": "GET",
+					"path":    "v2.1/merchants/{!public_merchantCode}/transactions?client_transaction_id={!PaymentId}",
+					"outputs": map[string]any{"Status": "status", "TransactionCode": "transaction_code"},
+					"results": map[string]any{"Paid": []any{"SUCCESSFUL"}, "Failed": []any{"FAILED", "CANCELLED"}}},
+			})},
+		map[string]MemoryCredential{"SumUp_API": {AuthType: "Bearer", Secret: "sumup-secret",
+			Configuration: map[string]string{"public_merchantCode": "M123", "public_currency": "GBP"}}},
+		[]Record{{"Id": "d1", "Connector": "SumUpConnector", "DeviceType": "Card Reader",
+			"Active": true, "IsDefault": true, "DeviceId": "reader-9"}},
+	)
+	// Card.* resolves through the default card reader; DeviceId too.
+	result, err := service.Callout(context.Background(), session, "Card.StartPayment",
+		map[string]Value{"Amount": 12.5, "Reference": "Sale 1"}, "key-12345678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, _ := result.Body.(Record)
+	if output["PaymentId"] != "pay-1" || output["DeviceId"] != "reader-9" || output["HttpStatus"] != 200.0 {
+		t.Fatalf("output %v", output)
+	}
+	hit := (*hits)[0]
+	if hit.auth != "Bearer sumup-secret" || !strings.Contains(hit.path, "/merchants/M123/readers/reader-9/checkout") ||
+		!strings.Contains(hit.body, `"value":"1250"`) || !strings.Contains(hit.body, "key-12345678") ||
+		hit.idempotency != "key-12345678" {
+		t.Fatalf("hit %+v", hit)
+	}
+	if strings.Contains(hit.body, "sumup-secret") {
+		t.Fatal("secret leaked into body")
+	}
+	result, err = service.Callout(context.Background(), session, "SumUp.CheckStatus",
+		map[string]Value{"PaymentId": "pay-1"}, "key-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, _ = result.Body.(Record)
+	if output["Status"] != "SUCCESSFUL" || output["Result"] != "Paid" {
+		t.Fatalf("check output %v", output)
+	}
+}
+
+func TestConnectorDojoBeforeChainAndHeaders(t *testing.T) {
+	service, session, hits := connectorTestService(t,
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.URL.Path, "payment-intents") && r.Method == "POST" &&
+				!strings.Contains(r.URL.Path, "terminal-sessions") {
+				_, _ = w.Write([]byte(`{"id":"intent-1","status":"Created"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"session-1","status":"Successful"}`))
+		},
+		map[string]map[string]Value{"tnt_1/DojoConnector": providerProperties("Dojo_API", "Card Terminal",
+			map[string]any{
+				"CreateIntent": map[string]any{"method": "POST", "path": "payment-intents",
+					"headers": "version: 2024-02-05\nsoftware-house-id: {!public_softwareHouseId}",
+					"body":    `{"amount":{"value":"{!AmountMinor}","currencyCode":"GBP"},"reference":"{!Reference}"}`,
+					"outputs": map[string]any{"IntentId": "id", "Status": "status"}},
+				"StartPayment": map[string]any{"method": "POST", "before": "CreateIntent",
+					"path":    "terminals/{!DeviceId}/terminal-sessions",
+					"headers": "version: 2024-02-05",
+					"body":    `{"paymentIntentId":"{!IntentId}"}`,
+					"outputs": map[string]any{"PaymentId": "id", "Status": "status"},
+					"results": map[string]any{"Paid": []any{"Successful"}, "Failed": []any{"Declined"}}},
+			})},
+		map[string]MemoryCredential{"Dojo_API": {AuthType: "Authorization Scheme", HeaderName: "Basic",
+			Secret: "dojo-secret", Configuration: map[string]string{"public_softwareHouseId": "house-1"}}},
+		[]Record{{"Id": "d1", "Connector": "DojoConnector", "Active": true, "DeviceId": "term-1"}},
+	)
+	result, err := service.Callout(context.Background(), session, "Dojo.StartPayment",
+		map[string]Value{"Amount": 3.0, "Reference": "R1"}, "dojo-key-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, _ := result.Body.(Record)
+	if output["PaymentId"] != "session-1" || output["Result"] != "Paid" || output["IntentId"] != "intent-1" {
+		t.Fatalf("output %v", output)
+	}
+	if len(*hits) != 2 || (*hits)[0].version != "2024-02-05" || (*hits)[0].partner != "house-1" ||
+		(*hits)[0].auth != "Basic dojo-secret" || (*hits)[0].idempotency != "dojo-key-1-0" ||
+		(*hits)[1].idempotency != "dojo-key-1" || !strings.Contains((*hits)[1].body, "intent-1") {
+		t.Fatalf("hits %+v", *hits)
+	}
+}
+
+func TestConnectorPayPalOAuthQR(t *testing.T) {
+	service, session, hits := connectorTestService(t,
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.URL.Path, "oauth2/token") {
+				_, _ = w.Write([]byte(`{"access_token":"pp-token","token_type":"Bearer"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"order-1","status":"CREATED","links":[{"href":"https://pay.example/qr","rel":"payer-action"}]}`))
+		},
+		map[string]map[string]Value{"tnt_1/PayPalConnector": providerProperties("PayPal_API", "QR Payment",
+			map[string]any{
+				"CreateOrder": map[string]any{"method": "POST", "path": "v2/checkout/orders",
+					"headers": "PayPal-Request-Id: {!CalloutKey}",
+					"body":    `{"intent":"CAPTURE","purchase_units":[{"amount":{"currency_code":"GBP","value":"{!AmountDecimal}"},"custom_id":"{!Reference}"}]}`,
+					"outputs": map[string]any{"Id": "id", "Status": "status", "QrLink": "links[0].href"}},
+			})},
+		map[string]MemoryCredential{"PayPal_API": {AuthType: "OAuth Client Credentials",
+			Secret: "pp-secret", Configuration: map[string]string{
+				"clientId": "client-1", "tokenPath": "v1/oauth2/token"}}},
+		nil,
+	)
+	result, err := service.Callout(context.Background(), session, "QR.CreateOrder",
+		map[string]Value{"Amount": 9.99, "Reference": "Sale"}, "pp-key-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, _ := result.Body.(Record)
+	if output["Id"] != "order-1" || output["QrLink"] != "https://pay.example/qr" {
+		t.Fatalf("output %v", output)
+	}
+	last := (*hits)[len(*hits)-1]
+	if last.auth != "Bearer pp-token" || last.requestID != "pp-key-123" ||
+		!strings.Contains(last.body, `"value":"9.99"`) {
+		t.Fatalf("hit %+v", last)
+	}
+}
+
+func TestConnectorAPIKeyAndBasicFamilies(t *testing.T) {
+	for _, family := range []struct {
+		connector, credential, auth, header, secret, wantAuth string
+	}{
+		{"Brevo", "Brevo_API", "API Key", "api-key", "brevo-secret", ""},
+		{"SmsGate", "SmsGate_API", "Basic", "", "user:pass", "Basic dXNlcjpwYXNz"},
+		{"Square", "Square_API", "Bearer", "", "sq-secret", "Bearer sq-secret"},
+		{"Revolut", "Revolut_API", "Bearer", "", "rev-secret", "Bearer rev-secret"},
+		{"WhatsApp", "WhatsApp_Cloud_API", "Bearer", "", "wa-secret", "Bearer wa-secret"},
+	} {
+		t.Run(family.connector, func(t *testing.T) {
+			service, session, hits := connectorTestService(t,
+				func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					if family.auth == "API Key" && r.Header.Get("api-key") != family.secret {
+						w.WriteHeader(401)
+						return
+					}
+					_, _ = w.Write([]byte(`{"id":"m1","status":"sent"}`))
+				},
+				map[string]map[string]Value{"tnt_1/" + family.connector + "Connector": providerProperties(
+					family.credential, "", map[string]any{
+						"Send": map[string]any{"method": "POST", "path": "send",
+							"body":    `{"to":"{!To}"}`,
+							"outputs": map[string]any{"Id": "id", "Status": "status"}},
+					})},
+				map[string]MemoryCredential{family.credential: {
+					AuthType: family.auth, HeaderName: family.header, Secret: family.secret}},
+				nil,
+			)
+			result, err := service.Callout(context.Background(), session, family.connector+".Send",
+				map[string]Value{"To": "x@example.test"}, "k1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, _ := result.Body.(Record)
+			if output["Id"] != "m1" || (family.wantAuth != "" && (*hits)[0].auth != family.wantAuth) {
+				t.Fatalf("output %v hit %+v", output, (*hits)[0])
+			}
+		})
+	}
+}
+
+func TestConnectorErrorsCopyMain(t *testing.T) {
+	service, session, _ := connectorTestService(t,
+		func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) },
+		map[string]map[string]Value{
+			"tnt_1/ZellerConnector": providerProperties("Zeller_API", "Card Terminal", map[string]any{}),
+			"tnt_1/SumUpConnector": providerProperties("Missing_API", "Card Terminal", map[string]any{
+				"StartPayment": map[string]any{"method": "POST", "path": "checkout",
+					"body": `{"amount":"{!Amount}"}`},
+			}),
+		},
+		map[string]MemoryCredential{},
+		nil,
+	)
+	cases := []struct{ operation, want string }{
+		{"Nope.StartPayment", "Connector Nope is not installed. Install it from AppExchange."},
+		{"QR.CreateOrder", "A QR payment connector is not installed. Install it from AppExchange."},
+		{"Zeller.StartPayment", "Connector Zeller has no operation StartPayment"},
+		{"SumUp.StartPayment", "The SumUp Named Credential is missing or switched off"},
+		{"bad ref", "CALLOUT needs 'Connector.Operation', for example 'SumUp.StartPayment'"},
+	}
+	for _, entry := range cases {
+		_, err := service.Callout(context.Background(), session, entry.operation,
+			map[string]Value{"Amount": 1.0}, "k")
+		if err == nil || err.Error() != entry.want {
+			t.Fatalf("%s err %v want %q", entry.operation, err, entry.want)
+		}
+	}
+	// Missing field + invalid field + provider failure.
+	service2, session2, _ := connectorTestService(t,
+		func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(502) },
+		map[string]map[string]Value{"tnt_1/SumUpConnector": providerProperties("SumUp_API", "Card Terminal",
+			map[string]any{"StartPayment": map[string]any{"method": "POST", "path": "checkout",
+				"body": `{"amount":"{!Amount}"}`}})},
+		map[string]MemoryCredential{"SumUp_API": {AuthType: "Bearer", Secret: "s"}},
+		nil,
+	)
+	if _, err := service2.Callout(context.Background(), session2, "SumUp.StartPayment", nil, "k"); err == nil ||
+		err.Error() != "CALLOUT SumUp.StartPayment needs the field Amount" {
+		t.Fatalf("missing field err %v", err)
+	}
+	if _, err := service2.Callout(context.Background(), session2, "SumUp.StartPayment",
+		map[string]Value{"public_x": "y"}, "k"); err == nil ||
+		!strings.Contains(err.Error(), "Invalid CALLOUT field") {
+		t.Fatalf("invalid field err %v", err)
+	}
+	result, err := service2.Callout(context.Background(), session2, "SumUp.StartPayment",
+		map[string]Value{"Amount": 1.0}, "k")
+	if err == nil || result.Status != 502 ||
+		!strings.Contains(err.Error(), "HTTP Callout failed with status 502") {
+		t.Fatalf("provider failure %v %+v", err, result)
+	}
+	encoded, _ := json.Marshal(result)
+	if strings.Contains(string(encoded), `"s"`) {
+		t.Fatal("secret in result")
+	}
+}

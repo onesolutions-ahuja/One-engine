@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "kind": "go-publish-ui-package",
+  "tenantId": "tnt_1",
+  "appId": "app_1",
+  "version": 1,
+  "tenantIdSource": "input",
+  "appIdSource": "input",
+  "homePageApiName": "home",
+  "homePages": null,
+  "app": null,
+  "pages": [
+    {
+      "apiName": "home",
+      "variant": null,
+      "variantKey": "home",
+      "label": "Home",
+      "pageType": "App Page",
+      "layout": {
+        "mode": "template",
+        "template": "one-region",
+        "canvasWidth": 1280,
+        "canvasHeight": 800,
+        "devices": [
+          "Tablet"
+        ]
+      },
+      "meta": {
+        "apiName": "home",
+        "label": "Home",
+        "pageType": "App Page",
+        "layoutMode": "template",
+        "template": "one-region",
+        "canvasWidth": 1280,
+        "canvasHeight": 800,
+        "devices": [
+          "Tablet"
+        ],
+        "variant": null,
+        "variantKey": "home"
+      },
+      "componentCount": 5,
+      "components": [
+        {
+          "id": "root",
+          "type": "smart_container",
+          "widget": "Container",
+          "label": "Root",
+          "visible": true,
+          "region": "main",
+          "properties": {
+            "gap": 12,
+            "backgroundColor": "#fff"
+          },
+          "children": [
+            {
+              "id": "title",
+              "type": "smart_label",
+              "widget": "Text",
+              "label": "Title",
+              "visible": true,
+              "parentId": "root",
+              "properties": {
+                "text": {
+                  "kind": "binding",
+                  "source": "=@Product.Name",
+                  "phase": "data",
+                  "functionsKey": "home/title/text"
+                },
+                "fontSize": 20,
+                "textColor": "#111"
+              },
+              "children": []
+            },
+            {
+              "id": "pay",
+              "type": "smart_button",
+              "widget": "ElevatedButton",
+              "label": "Pay",
+              "visible": true,
+              "parentId": "root",
+              "properties": {
+                "label": "Pay",
+                "accentColor": "#16a34a",
+                "size": "large",
+                "disabled": false,
+                "actionFlows": {
+                  "kind": "binding",
+                  "source": {
+                    "click": {
+                      "actionType": "Formula",
+                      "formula": "INFOSCREEN(\"Paid\")"
+                    }
+                  },
+                  "phase": "data",
+                  "functionsKey": "home/pay/actionFlows"
+                }
+              },
+              "children": []
+            },
+            {
+              "id": "grid",
+              "type": "smart_card_grid",
+              "widget": "CardGrid",
+              "label": "Products",
+              "visible": true,
+              "parentId": "root",
+              "properties": {
+                "objectApiName": {
+                  "kind": "binding",
+                  "source": "Product",
+                  "phase": "data",
+                  "functionsKey": "home/grid/objectApiName"
+                },
+                "titleField": {
+                  "kind": "binding",
+                  "source": "Name",
+                  "phase": "data",
+                  "functionsKey": "home/grid/titleField"
+                },
+                "filterFormula": {
+                  "kind": "binding",
+                  "source": "=@Product.Price > 0",
+                  "phase": "data",
+                  "functionsKey": "home/grid/filterFormula"
+                }
+              },
+              "children": []
+            },
+            {
+              "id": "dock",
+              "type": "smart_dock",
+              "widget": "Dock",
+              "label": "Dock",
+              "visible": true,
+              "parentId": "root",
+              "properties": {},
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -103,18 +103,18 @@ class GeneratedData {
     }
   }
 
-  /// After an action: apply any data/values the result carries, then
-  /// re-read page data and apply only the binding keys that changed.
-  /// Changed query ids in the result limit the refresh to those.
+  /// After an action: apply only changedData from the result
+  /// (Agent 2 re-runs queries touching written objects and returns
+  /// changedQueryIds + changedData keyed by binding key). No page
+  /// re-read; only those components rebuild.
   static Future<void> refreshAfterAction(Object? result) async {
     final SmartBindingController Function(String id)? bindingFor =
         currentBindingFor;
-    if (bindingFor == null || currentApp.isEmpty) return;
+    if (bindingFor == null) return;
     if (result is Map) {
-      final Object? data = result['data'] ?? result['changedData'];
-      if (data is Map) {
-        applyData(Map<String, Object?>.from(data), bindingFor);
-        return;
+      final Object? changed = result['changedData'];
+      if (changed is Map) {
+        applyData(Map<String, Object?>.from(changed), bindingFor);
       }
       final Object? values = result['Values'] ?? result['values'];
       if (values is Map) {
@@ -128,7 +128,6 @@ class GeneratedData {
         );
       }
     }
-    await loadPage(app: currentApp, page: currentPage, bindingFor: bindingFor);
   }
 
   static void applyResult(SmartBindingController controller, Object? result) {
@@ -179,6 +178,7 @@ class GeneratedActions {
       body: jsonEncode(<String, Object?>{
         'bindingKey': bindingKey,
         'event': event,
+        'page': GeneratedData.currentPage,
         'values': <String, Object?>{'value': value},
         'requestId': '$bindingKey:$event:${DateTime.now().microsecondsSinceEpoch}',
       }),

@@ -195,14 +195,13 @@ export class StepWriter {
         ]);
       case 'SCREEN': {
         const screen = step.screen ?? { page: object };
-        if (screen.multiPage) {
-          fail('SCREEN MultiPage tab has no field in the engine Effect yet', this.where);
-        }
         const fields = [
           'Kind: engine.EffectScreen',
           `Page: ${goString(screen.page ?? object)}`,
         ];
         if (screen.mode) fields.push(`Mode: ${goString(screen.mode)}`);
+        const tab = screen.multiPage ?? screen.tab;
+        if (tab) fields.push(`Tab: ${goString(tab)}`);
         if (screen.record) {
           fields.push(`RecordID: formula.TextValue(${this.expr(screen.record)})`);
         }

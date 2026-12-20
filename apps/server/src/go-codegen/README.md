@@ -83,7 +83,10 @@ on the Go server.
    subs only generate when they appear as general-code bindings).
 2. Engine API additions proposed for Agent 2 (exact Go below);
    until they land, SIGNIN, GUESTLINK, VERIFYPIN gates and screen
-   tab/style/size fail generation with a clear reason. Also still
+   style/size fail generation with a clear reason (SCREEN Tab already
+   exists in api.go and codegen emits it). Approved by Vishal
+   2026-12-20; codegen regenerates against the new api.go once Agent 2's
+   merged proposal is approved. Also still
    failing: increment/decrement sibling formulas, query
    `expressionFields`, secondary-object queries.
 3. smart_widgets API gaps: no component id/label/region/position/
@@ -118,11 +121,11 @@ compile test runs when a Go toolchain is on PATH and skips otherwise.
 ## Proposed api.go additions for Agent 2
 
 ```go
-// Effect gains screen presentation fields (SCREEN tab, info/confirm
-// style+size copied exactly from the saved formula):
+// Effect already has Tab (SCREEN MultiPage tab key; codegen emits it).
+// Add screen presentation fields (info/confirm style+size copied
+// exactly from the saved formula):
 type Effect struct {
-    // ... existing fields ...
-    Tab   string // SCREEN MultiPage tab key, "" = default tab
+    // ... existing fields, including Tab ...
     Style string // INFOSCREEN/CONFIRMSCREEN style, "" = runtime default
     Size  string // INFOSCREEN/CONFIRMSCREEN size, "" = runtime default
 }
@@ -133,7 +136,7 @@ type Effect struct {
 // generated handler returns EffectNavigate to Page when given.
 type SessionService interface {
     // ... existing methods ...
-    SignInPerson(ctx context.Context, session Session, userID string, pinOrPassword string) (Session, error)
+    SignInPerson(ctx context.Context, session Session, userID string, pinOrPassword string) (Session, TokenPair, error)
 }
 
 // GUESTLINK(App, RecordId, AS(x)): the record's guest link for that
@@ -153,3 +156,12 @@ type PermissionService interface {
     VerifyPersonPIN(ctx context.Context, session Session, pin string, roleOrPermission string) (bool, error)
 }
 ```
+
+## Proposal: shared formula helpers
+
+Move the generated `formula/formula.go` helpers into
+`apps/go-runtime` (e.g. `apps/go-runtime/formula`) so every tenant
+does not carry its own copy. Generated handlers then import
+`github.com/onesolutions-ahuja/One-engine/apps/go-runtime/formula`
+instead of the tenant-local `formula` package, and codegen stops
+emitting `formula/formula.go`. Proposal only — not done.

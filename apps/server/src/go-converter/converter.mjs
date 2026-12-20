@@ -385,6 +385,9 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   });
   report.permissionCounts = permissionsPackage.counts;
   report.permissionSource = permissionsPackage.source;
+  for (const warning of permissionsPackage.warnings ?? []) {
+    if (!report.warnings.includes(warning)) report.warnings.push(warning);
+  }
   for (const b of permissionsPackage.blocked) {
     report.unsupported.push({
       kind: 'permission-blocked', page: null, variant: null,

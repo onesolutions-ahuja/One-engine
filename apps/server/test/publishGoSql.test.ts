@@ -168,6 +168,44 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   for(const setId of [allSet,managerSet])
    await db.query('INSERT INTO md_permission_assignments(tenant_id,user_id,permission_set_id)'
     +' VALUES($1,$2,$3)',[tenant,user,setId]);
+  // Live blocker shape: platform Administrator/Developer sets carry
+  // system-object rules outside the app schema, other-app access, an
+  // undeclared custom permission and an unknown field. PublishGO must
+  // strip+warn these, never block, never grant.
+  const adminSet=await makeSet('Administrator',[
+   ['ObjectDefinition','read','allow'],['ObjectDefinition','manage','allow'],
+   ['SetupAudit','read','allow'],
+   ['NamedCredential','read','allow'],['FieldDefinition','manage','allow'],
+   ['App:some_other_app','read','allow'],['App:some_other_app','manage','allow'],
+   ['CustomPermission:Till.Undeclared','read','allow'],
+   ['Product.GhostField','read','allow'],['Product','read','allow'],
+   ['SetupAudit','export','deny'],
+  ]);
+  const developerSet=await makeSet('Developer',[
+   ['NamedCredential','manage','allow'],['ObjectDefinition','create','allow'],
+   ['Tab:Product','read','allow'],['FlowDefinition','manage','allow'],
+  ]);
+  for(const setId of [adminSet,developerSet])
+   await db.query('INSERT INTO md_permission_assignments(tenant_id,user_id,permission_set_id)'
+    +' VALUES($1,$2,$3)',[tenant,user,setId]);
+  // Profile (inherits Administrator) + group with a mute on a system rule.
+  const profile=(await db.query<{id:string}>(
+   "INSERT INTO md_profiles(tenant_id,api_name,label) VALUES($1,'TillProfile','Till Profile') RETURNING id",
+   [tenant])).rows[0]!.id;
+  await db.query('INSERT INTO md_profile_permission_sets(tenant_id,profile_id,permission_set_id)'
+   +' VALUES($1,$2,$3)',[tenant,profile,adminSet]);
+  await db.query('INSERT INTO md_user_profiles(tenant_id,user_id,profile_id) VALUES($1,$2,$3)'
+   +' ON CONFLICT(tenant_id,user_id) DO UPDATE SET profile_id=EXCLUDED.profile_id',
+   [tenant,user,profile]);
+  const group=(await db.query<{id:string}>(
+   "INSERT INTO md_permission_set_groups(tenant_id,api_name,label) VALUES($1,'TillGroup','Till Group') RETURNING id",
+   [tenant])).rows[0]!.id;
+  await db.query('INSERT INTO md_permission_group_sets(tenant_id,group_id,permission_set_id)'
+   +' VALUES($1,$2,$3)',[tenant,group,developerSet]);
+  await db.query('INSERT INTO md_permission_group_mutes(tenant_id,group_id,resource,action)'
+   +" VALUES($1,$2,'NamedCredential','manage')",[tenant,group]);
+  await db.query('INSERT INTO md_user_permission_groups(tenant_id,user_id,group_id)'
+   +' VALUES($1,$2,$3)',[tenant,user,group]);
   const role=(await db.query<{id:string}>(
    "INSERT INTO md_roles(tenant_id,api_name,label) VALUES($1,'Manager','Manager') RETURNING id",
    [tenant])).rows[0]!.id;
@@ -315,6 +353,28 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.equal(published.body.storage,'sql');
   assert.ok(published.body.counts.components>0,JSON.stringify(published.body.counts));
   assert.ok(published.body.counts.assets>=1,JSON.stringify(published.body.counts));
+  // System/unused rules stripped with warnings, in reply and stored report.
+  const publishWarnings=(published.body.warnings??[]) as string[];
+  assert.ok(publishWarnings.some(w=>/ObjectDefinition stripped/.test(w)),
+   JSON.stringify(publishWarnings).slice(0,1000));
+  assert.ok(publishWarnings.some(w=>/some_other_app.*stripped/.test(w)),
+   JSON.stringify(publishWarnings).slice(0,1000));
+  // Reader strips system rules before packaging; warnings carry them.
+  assert.ok(publishWarnings.filter(w=>/stripped/.test(w)).length>=5,
+   JSON.stringify(publishWarnings).slice(0,1000));
+  const permRow=(await db.query(
+   'SELECT permissions,report FROM md_go_published_packages'
+   +' WHERE tenant_id=$1 AND app_id=$2 AND version=626',[tenant,appId])).rows[0] as any;
+  const adminRole=permRow.permissions.roles.find((r:any)=>r.name==='Administrator');
+  assert.ok(adminRole,'Administrator role in package');
+  for(const systemObject of ['ObjectDefinition','SetupAudit','NamedCredential','FieldDefinition'])
+   assert.ok(!(systemObject in adminRole.objects),systemObject+' must be stripped');
+  assert.ok(!('Till.Undeclared' in adminRole.customPermissions));
+  assert.ok(!('GhostField' in (adminRole.objects.Product?.fields??{})));
+  assert.ok(permRow.permissions.roles.some((r:any)=>r.name==='Profile:TillProfile'));
+  assert.ok(permRow.permissions.roles.some((r:any)=>r.name==='Group:TillGroup'));
+  assert.ok((permRow.report.warnings??[]).some((w:string)=>/SetupAudit stripped/.test(w)),
+   'stored report carries strip warnings');
 
   const latest=await http('GET',`/metadata/apps/${appApi}/go-package/latest`,token);
   assert.equal(latest.status,200,JSON.stringify(latest.body).slice(0,500));

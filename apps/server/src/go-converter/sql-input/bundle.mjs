@@ -96,12 +96,17 @@ function findSecretKeys(value, path, out) {
  * Validate a bundle. In real mode ({ real: true }) anything a real publish
  * needs but the bundle lacks is a blocker, never a placeholder: tenantId,
  * appId, app apiName, pages, object schema, permission roles, declared
- * custom permissions, and an assets[] entry for every referenced
- * asset:<uuid>. Permission rules naming an unknown object/field, grants of
+ * custom permissions, and an assets[] entry for every asset:<uuid> the
+ * app pages/app reference. Permission rules naming an object/field
+ * outside the app schema (platform roles carry system-object rules:
+ * ObjectDefinition, SetupAudit, NamedCredential, ...), grants of
  * undeclared custom permissions, and assignments naming an unknown role
- * also block (the converter's own validation then re-checks object/page/
- * custom-permission references during conversion).
- * Non-real mode reports those gaps as warnings instead (test fixtures).
+ * do NOT block: they grant nothing in this app and are stripped with a
+ * warning during conversion (permissions/convert.mjs). An object/field
+ * the app itself uses but the schema lacks still blocks in conversion.
+ * Asset references only inside flows/codeModules (not shipped in the
+ * package) warn instead of blocking.
+ * Non-real mode reports the blocking gaps as warnings instead (fixtures).
  * Returns { ok, blocked: [reason...], warnings: [reason...] }.
  */
 export function validateBundle(bundle, { real = false } = {}) {
@@ -111,6 +116,10 @@ export function validateBundle(bundle, { real = false } = {}) {
   const block = (reason) => { if (!seen.has(reason)) { seen.add(reason); blocked.push(reason); } };
   // A gap that blocks a real publish but only warns in test mode.
   const gap = (reason) => (real ? block(reason) : warnings.push(reason));
+  // Out-of-scope items warn + strip in conversion, never block, never grant.
+  const warn = (reason) => {
+    if (!seen.has(reason)) { seen.add(reason); warnings.push(reason); }
+  };
 
   if (!isObj(bundle)) return { ok: false, blocked: ['bundle is not an object'], warnings };
   if (bundle.kind !== BUNDLE_KIND) {
@@ -184,18 +193,21 @@ export function validateBundle(bundle, { real = false } = {}) {
     roleNames.add(role.name);
     for (const [object, rule] of Object.entries(role.objects ?? {})) {
       if (objects && !schemaFields.has(object.toLowerCase())) {
-        block(`role ${role.name} names unknown object ${object} (not in bundle schema)`);
+        warn(`role ${role.name}: rule for ${object} stripped `
+          + '(system/unused object, not in app schema; grants nothing in this app)');
         continue;
       }
       for (const field of Object.keys(rule?.fields ?? {})) {
         if (objects && !schemaFields.get(object.toLowerCase())?.has(field.toLowerCase())) {
-          block(`role ${role.name} names unknown field ${object}.${field} (not in bundle schema)`);
+          warn(`role ${role.name}: field rule ${object}.${field} stripped `
+            + '(field not in app schema; grants nothing)');
         }
       }
     }
     for (const object of Object.keys(role.deny?.objects ?? {})) {
       if (objects && !schemaFields.has(object.toLowerCase())) {
-        block(`role ${role.name} denies unknown object ${object} (not in bundle schema)`);
+        warn(`role ${role.name}: deny for ${object} stripped `
+          + '(system/unused object, not in app schema)');
       }
     }
     const granted = Array.isArray(role.customPermissions)
@@ -205,7 +217,21 @@ export function validateBundle(bundle, { real = false } = {}) {
       if (!declaredCustom) {
         gap(`role ${role.name} grants custom permission ${name} but bundle declares no customPermissions list`);
       } else if (!declaredCustom.has(String(name))) {
-        block(`role ${role.name} grants undeclared custom permission ${name}`);
+        warn(`role ${role.name}: grant of undeclared custom permission ${name} stripped`);
+      }
+    }
+    for (const name of Object.keys(role.deny?.customPermissions ?? {})) {
+      if (declaredCustom && !declaredCustom.has(String(name))) {
+        warn(`role ${role.name}: deny of undeclared custom permission ${name} stripped`);
+      }
+    }
+    // Page rules for pages outside this app (platform roles again).
+    const pageApis = new Set(pages.map(({ page }) => page?.apiName).filter(Boolean));
+    for (const page of Object.keys(
+      Array.isArray(role.pages) ? Object.fromEntries(role.pages.map((p) => [p, true]))
+        : role.pages ?? {})) {
+      if (pageApis.size && !pageApis.has(page)) {
+        warn(`role ${role.name}: page rule for ${page} stripped (not a page in this app)`);
       }
     }
   }
@@ -218,7 +244,9 @@ export function validateBundle(bundle, { real = false } = {}) {
   for (const a of assignmentList) {
     for (const name of a?.roles ?? []) {
       if (roles?.length && !roleNames.has(name)) {
-        block(`assignment for user ${a.userId ?? '?'} names unknown role ${name}`);
+        // Orphan assignment (deleted set/profile/group): stripped from
+        // the converted assignments, grants nothing, never blocks.
+        warn(`assignment for user ${a.userId ?? '?'}: unknown role ${name} stripped`);
       }
     }
   }
@@ -232,9 +260,22 @@ export function validateBundle(bundle, { real = false } = {}) {
     if (assetIds.has(id)) block(`duplicate asset ${id}`);
     assetIds.add(id);
   }
+  // Assets the app itself references must ship: missing entry blocks.
+  // References only inside flows/codeModules (not in the package) warn.
+  const appAssetIds = new Set(referencedAssetIds(
+    { pages: bundle.pages, app: bundle.app, tenant: bundle.tenant }));
   for (const id of referencedAssetIds(bundle)) {
-    if (!assetIds.has(id)) {
+    if (assetIds.has(id)) continue;
+    if (appAssetIds.has(id)) {
       gap(`referenced asset:${id} has no assets[] entry (fetch it from md_tenant_media_assets)`);
+    } else {
+      warn(`asset:${id} referenced only by flows/codeModules has no assets[] entry; not shipped`);
+    }
+  }
+  for (const asset of assets ?? []) {
+    if (asset?.id && !asset.contentBase64
+      && appAssetIds.has(String(asset.id).toLowerCase())) {
+      gap(`referenced asset:${String(asset.id).toLowerCase()} has no content bytes in the bundle`);
     }
   }
 
@@ -244,6 +285,25 @@ export function validateBundle(bundle, { real = false } = {}) {
   }
 
   return { ok: blocked.length === 0, blocked, warnings };
+}
+
+function stripUnknownAssignmentRoles(permissions) {
+  const roleNames = new Set((permissions.roles ?? []).map((r) => r?.name).filter(Boolean));
+  const assignments = permissions.assignments;
+  if (Array.isArray(assignments)) {
+    return assignments.map((a) => (Array.isArray(a?.roles)
+      ? { ...a, roles: a.roles.filter((name) => roleNames.has(name)) }
+      : a));
+  }
+  if (isObj(assignments)) {
+    return Object.fromEntries(Object.entries(assignments).map(([userId, a]) => [
+      userId,
+      isObj(a) && Array.isArray(a.roles)
+        ? { ...a, roles: a.roles.filter((name) => roleNames.has(name)) }
+        : a,
+    ]));
+  }
+  return assignments;
 }
 
 const normalizeHomePages = (homePages) => {
@@ -300,7 +360,10 @@ export function bundleToConvertArgs(bundle) {
         ? {
           roles: bundle.permissions.roles ?? [],
           customPermissions: bundle.permissions.customPermissions,
-          assignments: bundle.permissions.assignments,
+          // Unknown roles in assignments (orphan set/profile/group rows)
+          // are stripped here so they can never grant; validateBundle
+          // already warned about each one.
+          assignments: stripUnknownAssignmentRoles(bundle.permissions),
         }
         : undefined,
     },

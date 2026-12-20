@@ -536,7 +536,10 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
   const checkObjectField = (key, object, field) => {
     if (!supplied) return;
     const fields = suppliedCi.get(String(object).toLowerCase());
-    if (!fields) block(`unknown object ${object} (not in supplied schema)`);
+    if (!fields) {
+      block(`unknown object ${object} (not in supplied schema)`);
+      return;
+    }
     if (field && !fields.has(String(field).toLowerCase())) {
       block(`unknown field ${object}.${field} (not in supplied schema)`);
     }

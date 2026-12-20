@@ -185,13 +185,19 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
   if(String(bundle.tenantId??'')!==actor.tenant_id)
    throw new UserActionError('Bundle tenant does not match the signed-in tenant. No Go package was published.',422);
   const check=converter.validateBundle(bundle,{real:true});
+  // Strip warnings from the SQL reader + bundle validation (system/
+  // unused role rules etc.) belong in the stored report and the reply,
+  // not silently dropped on success.
+  const bundleWarnings=[...new Set([
+   ...(((bundle.source as Record<string,unknown>|undefined)?.warnings as string[]|undefined)??[]),
+   ...check.warnings])];
   if(!check.ok)
    return {status:'blocked',body:{status:'blocked',blocked:check.blocked,warnings:check.warnings}};
   const tenantId=String(bundle.tenantId);
   const appId=String(bundle.appId??'');
   if(!SAFE_ID.test(tenantId)||!SAFE_ID.test(appId))
    return {status:'blocked',body:{status:'blocked',
-    blocked:['tenant/app id is not a safe id'],warnings:check.warnings}};
+    blocked:['tenant/app id is not a safe id'],warnings:bundleWarnings}};
   const bundleVersion=Number.isInteger(bundle.version)?bundle.version as number:undefined;
   const {input,options}=converter.bundleToConvertArgs(bundle);
   // Convert in memory first; only an ok conversion is stored. The version
@@ -210,6 +216,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
      +'. No Go package was published.',500);
    }
    if(result.status!=='ok')break;
+   result.report.warnings=[...new Set([...bundleWarnings,...(result.report.warnings??[])])];
    try{
     pruned=await storePackage(client,actor,apiName,appId,bundleVersion,result);
     break;
@@ -231,7 +238,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     }),
     unsupportedGrouped:grouped,
     unsupportedCount:result?.report.unsupported?.length??0,
-    warnings:result?.report.warnings??[],
+    warnings:[...new Set([...bundleWarnings,...(result?.report.warnings??[])])],
    }};
   }
   // Optional folder export, only when GO_PUBLISH_ROOT is explicitly set.

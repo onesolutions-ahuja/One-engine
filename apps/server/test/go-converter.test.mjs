@@ -217,3 +217,36 @@ test('memory mode: packages returned, nothing written to any folder', () => {
   assert.equal(blocked.packages.manifest.status, 'blocked');
   assert.equal(existsSync(dir), false);
 });
+
+test('system/unused role rules strip+warn, never block or grant (live blocker)', () => {
+  const bundle = mockBundle();
+  bundle.permissions.roles.push({
+    name: 'Administrator',
+    appAccess: { read: true, manage: true },
+    objects: {
+      Product: { read: true, fields: { Name: { read: true }, Ghost: { read: true } } },
+      ObjectDefinition: { read: true, manage: true, fields: {} },
+      SetupAudit: { read: true, fields: {} },
+      NamedCredential: { read: true, fields: {} },
+    },
+    customPermissions: ['Till.Discount', 'Till.Undeclared'],
+    pages: ['home', 'setup'],
+    deny: { objects: { SetupAudit: true }, pages: {}, customPermissions: {} },
+  });
+  bundle.permissions.assignments.push({ userId: 'user_2', roles: ['Administrator', 'GhostRole'] });
+  const check = validateBundle(bundle, { real: true });
+  assert.equal(check.ok, true, JSON.stringify(check.blocked));
+  assert.ok(check.warnings.some((w) => /ObjectDefinition stripped/.test(w)));
+  assert.ok(check.warnings.some((w) => /GhostRole stripped/.test(w)));
+  const { input, options } = bundleToConvertArgs(bundle);
+  assert.deepEqual(options.permissionSchema.assignments[1].roles, ['Administrator']);
+  const r = convertApp(input, { ...options, memory: true, outDir: out(), version: 8 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const admin = r.packages.permissions.roles.find((role) => role.name === 'Administrator');
+  assert.deepEqual(Object.keys(admin.objects), ['Product']);
+  assert.deepEqual(Object.keys(admin.objects.Product.fields), ['Name']);
+  assert.deepEqual(Object.keys(admin.customPermissions), ['Till.Discount']);
+  assert.deepEqual(admin.deny.objects, {});
+  assert.ok(r.report.warnings.some((w) => /SetupAudit stripped/.test(w)));
+  assert.ok(r.packages.permissions.counts.strippedRules >= 5);
+});

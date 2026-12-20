@@ -18,10 +18,18 @@
 // Deny by default: a missing role/object/field/page rule is a DENY, not an
 // allow. Without a supplied permissionSchema the package is marked
 // observed-unverified with zero roles -- enforcing it denies everything
-// until the platform supplies real rules. With a schema, a rule naming an
-// unknown object/page/custom permission (against the supplied object
-// schema), or an app reference to a custom permission the schema does not
-// declare, BLOCKS publish -- never silently dropped or allowed.
+// until the platform supplies real rules.
+//
+// Scope rule (live PublishGO blocker, 2026-12-20): platform roles
+// (Administrator/Developer/...) carry rules for system objects
+// (ObjectDefinition, SetupAudit, NamedCredential, ...) and objects this
+// app never touches. Those rules grant nothing in this app, so they are
+// STRIPPED from the package with a warning -- never granted, never a
+// publish blocker. Same for a role rule naming an unknown field, page or
+// undeclared custom permission. What still BLOCKS: an object/field the
+// APP uses but the supplied schema lacks, and an app reference to a
+// custom permission the schema does not declare -- the app itself would
+// break or silently lose a gate.
 
 const ACTIONS = ['create', 'read', 'edit', 'delete'];
 const stepAction = {
@@ -104,6 +112,15 @@ export function convertPermissionsPackage({
     blockedSeen.add(reason);
     blocked.push({ key: 'permissions', reason });
   };
+  const warnings = [];
+  const warningsSeen = new Set();
+  let stripped = 0;
+  const strip = (reason) => {
+    stripped += 1;
+    if (warningsSeen.has(reason)) return;
+    warningsSeen.add(reason);
+    warnings.push(reason);
+  };
 
   // ---- observed from the app ------------------------------------------------
   const pages = [...new Set((ui?.pages ?? []).map((p) => p.apiName).filter(Boolean))].sort();
@@ -131,10 +148,17 @@ export function convertPermissionsPackage({
   }
   for (const step of data?.steps ?? []) {
     const action = stepAction[step.kind];
-    if (!action) continue;
+    // Any step naming an object counts as app usage (role rules for it
+    // are kept), even kinds with no CRUD action mapping.
     use(step.object, action);
     for (const f of step.fields ?? []) {
       use(step.object, action, f.field, action === 'create' || action === 'edit');
+    }
+  }
+  // Object-field references (@Product.Name in formulas) are app usage too.
+  for (const ref of data?.references ?? []) {
+    if ((ref.type === 'object-field' || ref.type === 'alias-field') && ref.object) {
+      use(ref.object, 'read', ref.field);
     }
   }
   const customPermissionsReferenced = {};
@@ -165,35 +189,98 @@ export function convertPermissionsPackage({
       if (roleNames.has(role.name)) block(`duplicate permission role ${role.name}`);
       roleNames.add(role.name);
     }
-    // Unknown references block publish when a schema is supplied. Object
-    // validity is checked against the supplied object schema (schema opt
-    // or data.json schema when it was supplied); page/custom-permission
-    // validity against the app pages and the schema's declared list.
-    const knownObjects = schema
-      ? new Set(Object.keys(schema.objects ?? schema))
-      : data?.schema?.source === 'supplied'
-        ? new Set(Object.keys(data.schema.objects ?? {}))
-        : null;
+    // Supplied object schema (schema opt, else data.json schema when it
+    // was supplied), api names case-insensitive like SQL: lower-case name
+    // -> { name: canonical, fields: lower-case field -> canonical }.
+    const schemaSource = schema
+      ? (schema.objects ?? schema)
+      : data?.schema?.source === 'supplied' ? (data.schema.objects ?? {}) : null;
+    const knownObjects = schemaSource && new Map(
+      Object.entries(schemaSource).map(([name, def]) => {
+        const list = Array.isArray(def) ? def : def?.fields ?? [];
+        return [name.toLowerCase(), {
+          name,
+          fields: new Map(['Id', ...list.map(String)]
+            .map((f) => [f.toLowerCase(), f])),
+        }];
+      }));
     const declaredCustom = permissionSchema.customPermissions
       ? new Set(permissionSchema.customPermissions)
       : null;
+    // App-used objects must exist in the supplied schema: the app itself
+    // breaks without them, so this blocks (data converter blocks too;
+    // this catches usage only visible here, e.g. tables).
+    if (knownObjects) {
+      for (const object of usage.keys()) {
+        if (!knownObjects.has(object.toLowerCase())) {
+          block(`app uses unknown object ${object} (not in supplied schema)`);
+        }
+      }
+    }
+    const usedLower = new Set([...usage.keys()].map((o) => o.toLowerCase()));
     for (const role of roles) {
-      if (knownObjects) {
-        for (const object of Object.keys(role.objects)) {
-          if (!knownObjects.has(object)) {
-            block(`role ${role.name} names unknown object ${object} (not in supplied schema)`);
+      // Object rules: keep only objects this app uses (canonical schema
+      // casing). System/unused/unknown objects strip with a warning.
+      const keptObjects = {};
+      for (const [object, rule] of Object.entries(role.objects)) {
+        const known = knownObjects?.get(object.toLowerCase());
+        if (knownObjects && !known) {
+          strip(`role ${role.name}: rule for ${object} stripped `
+            + '(system/unused object, not in app schema; grants nothing in this app)');
+          continue;
+        }
+        if (!usedLower.has(object.toLowerCase())) {
+          strip(`role ${role.name}: rule for ${known?.name ?? object} stripped `
+            + '(app does not use this object)');
+          continue;
+        }
+        const fields = {};
+        for (const [field, fieldRule] of Object.entries(rule.fields ?? {})) {
+          const canonical = known?.fields.get(field.toLowerCase());
+          if (known && !canonical) {
+            strip(`role ${role.name}: field rule ${known.name}.${field} stripped `
+              + '(field not in app schema; grants nothing)');
+            continue;
+          }
+          fields[canonical ?? field] = fieldRule;
+        }
+        keptObjects[known?.name ?? object] = { ...rule, fields };
+      }
+      role.objects = keptObjects;
+      // Deny rules follow the same scope: a deny for an object/page/
+      // custom permission outside this app cannot grant anything, but
+      // keeping it would name things the package does not contain.
+      for (const object of Object.keys(role.deny.objects)) {
+        if (!usedLower.has(object.toLowerCase())) {
+          delete role.deny.objects[object];
+          strip(`role ${role.name}: deny for ${object} stripped (app does not use this object)`);
+        }
+      }
+      if (role.pages) {
+        for (const page of Object.keys(role.pages)) {
+          if (pages.length && !pages.includes(page)) {
+            delete role.pages[page];
+            strip(`role ${role.name}: page rule for ${page} stripped (not a page in this app)`);
           }
         }
       }
-      for (const page of Object.keys(role.pages ?? {})) {
+      for (const page of Object.keys(role.deny.pages)) {
         if (pages.length && !pages.includes(page)) {
-          block(`role ${role.name} names unknown page ${page}`);
+          delete role.deny.pages[page];
+          strip(`role ${role.name}: page deny for ${page} stripped (not a page in this app)`);
         }
       }
       if (declaredCustom) {
         for (const name of Object.keys(role.customPermissions)) {
           if (!declaredCustom.has(name)) {
-            block(`role ${role.name} grants undeclared custom permission ${name}`);
+            delete role.customPermissions[name];
+            strip(`role ${role.name}: grant of undeclared custom permission ${name} stripped`);
+          }
+        }
+        for (const name of Object.keys(role.deny.customPermissions)) {
+          if (!declaredCustom.has(name)) {
+            delete role.deny.customPermissions[name];
+            strip(`role ${role.name}: deny of undeclared custom permission ${name} stripped`);
           }
         }
       }
@@ -247,6 +334,10 @@ export function convertPermissionsPackage({
       approval: 'one-time, scoped to action+record, short expiry (session.mjs)',
     },
     roles,
+    // Role rules stripped as out of this app's scope (system/unused
+    // objects, unknown field/page/custom permission): listed, never
+    // granted, never a publish blocker.
+    warnings,
     platformMustSupply: supplied ? [] : [
       'tenantId (export has none)',
       'roles/permission sets: object CRUD, field read/edit, page access, custom permissions, store scope',
@@ -267,6 +358,7 @@ export function convertPermissionsPackage({
       customPermissionsReferenced: Object.keys(customPermissionsReferenced).length,
       pinGates: (data?.verifyPin ?? []).length,
       roles: roles.length,
+      strippedRules: stripped,
       blocked: blocked.length,
     },
   };

@@ -12,6 +12,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_offline:
+    path: ../../flutter_offline
   flutter_secure_storage: ^10.3.4
   path_provider: ^2.1.5
   smart_widgets:

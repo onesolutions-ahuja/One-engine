@@ -6,7 +6,7 @@
 //   node build.mjs <packageDir> <outDir> [--skip-go] [--skip-flutter]
 // packageDir holds manifest.json, ui.json, functions.json, data.json,
 // permissions.json (the converter output).
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -116,6 +116,57 @@ export function buildApp(pkg, outDir, options = {}) {
       ['build', 'web', '--release'], webDir, steps);
   }
   return { files, steps, totalMs: Date.now() - started };
+}
+
+// Async build of an already-written generated folder (publish pipeline):
+// go vet/build + dart analyze + flutter build web, every child process
+// at low CPU/IO priority (nice/ionice) so live traffic wins. Resolves
+// {steps,totalMs}; rejects with error.steps on the first failure.
+export async function buildGenerated(dir, options = {}) {
+  const steps = [];
+  const started = Date.now();
+  const run = (name, command, args, cwd) => new Promise((resolve, reject) => {
+    const stepStarted = Date.now();
+    const wrapped = options.lowPriority === false
+      ? [command, args]
+      : ['nice', ['-n', '10', 'ionice', '-c', '3', command, ...args]];
+    execFile(wrapped[0], wrapped[1], {
+      cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+      env: {
+        ...process.env,
+        GOCACHE: process.env.GOCACHE ?? join(dir, '..', '.go-cache'),
+        GOTMPDIR: process.env.GOTMPDIR ?? join(dir, '..', '.go-tmp'),
+      },
+    }, (error, stdout, stderr) => {
+      const ms = Date.now() - stepStarted;
+      if (!error) { steps.push({ name, ok: true, ms }); resolve(); return; }
+      const detail = error.code === 'ENOENT'
+        ? `${wrapped[0]} not found on PATH`
+        : `${stdout ?? ''}${stderr ?? ''}`.trim().slice(0, 4000);
+      steps.push({ name, ok: false, ms, detail });
+      reject(Object.assign(
+        new Error(`${name} failed: ${detail.slice(0, 500)}`), { steps }));
+    });
+  });
+  if (!options.skipGo) {
+    await run('go vet', options.go ?? 'go', ['vet', './...'], dir);
+    await run('go build', options.go ?? 'go', ['build', './...'], dir);
+  }
+  if (!options.skipFlutter) {
+    const webDir = join(dir, 'web');
+    // Same asset setup as buildApp (#552): paypal.png etc. are not in
+    // git, so a clean server must generate them before pub get.
+    await run('setup flutter assets', process.execPath,
+      [join(dirname(fileURLToPath(import.meta.url)),
+        '../../../flutter/tool/setup_assets.mjs')], webDir);
+    if (!existsSync(join(webDir, '.dart_tool', 'package_config.json'))) {
+      await run('flutter pub get', options.flutter ?? 'flutter', ['pub', 'get'], webDir);
+    }
+    await run('dart analyze', options.dart ?? 'dart', ['analyze'], webDir);
+    await run('flutter build web', options.flutter ?? 'flutter',
+      ['build', 'web', '--release'], webDir);
+  }
+  return { steps, totalMs: Date.now() - started };
 }
 
 const isMain = process.argv[1]

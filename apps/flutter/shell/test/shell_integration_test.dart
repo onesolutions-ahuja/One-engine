@@ -11,14 +11,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_publish_shell/go_server_client.dart';
-import 'package:go_publish_shell/offline_api.dart';
+import 'package:flutter_offline/flutter_offline.dart';
 import 'package:go_publish_shell/shell_app.dart';
 import 'package:go_publish_shell/token_store.dart';
 
-Map<String, dynamic> uiPackage() => {
+Map<String, dynamic> uiPackage([int version = 3]) => {
       'schemaVersion': 1,
       'kind': 'go-publish-ui-package',
-      'version': 3,
+      'version': version,
       'homePageApiName': 'home',
       'pages': [
         {
@@ -72,6 +72,8 @@ Map<String, dynamic> uiPackage() => {
 class FakeGoServer {
   HttpServer? _server;
   bool actionsOffline = false;
+  int layoutVersion = 3;
+  String? lastIfNoneMatch;
   final List<Map<String, dynamic>> actionRequests = [];
   final List<String> paths = [];
 
@@ -149,7 +151,7 @@ class FakeGoServer {
         } else {
           json(200, {
             'apps': [
-              {'AppAPI': 'TILL', 'Label': 'Till'},
+              {'AppAPI': 'TILL', 'Label': 'Quidtill (GO)'},
               {'AppAPI': 'STOCK', 'Label': 'Stock'},
             ]
           });
@@ -189,14 +191,22 @@ class FakeGoServer {
               'field': ''
             }
           });
+        } else if (request.headers.value('if-none-match') ==
+            '"v$layoutVersion"') {
+          lastIfNoneMatch = request.headers.value('if-none-match');
+          request.response.statusCode = 304;
+          unawaited(request.response.close());
         } else {
-          json(200, uiPackage(),
-              headers: {'etag': '"v3"', 'x-go-publish-version': '3'});
+          lastIfNoneMatch = request.headers.value('if-none-match');
+          json(200, uiPackage(layoutVersion), headers: {
+            'etag': '"v$layoutVersion"',
+            'x-go-publish-version': '$layoutVersion'
+          });
         }
       case '/api/go/apps/TILL/pages/home/data':
         json(200, {
           'page': 'home',
-          'version': 3,
+          'version': layoutVersion,
           'data': {
             'home/title/textSource': 'Hello from data',
             'home/grid/dataSource': {
@@ -406,7 +416,7 @@ Future<void> loginAndOpenTill(WidgetTester tester) async {
   await tester.tap(find.text('Sign in'));
   await settleReal(tester);
   expect(find.text('Choose an app'), findsOneWidget);
-  await tester.tap(find.text('Till'));
+  await tester.tap(find.text('Quidtill (GO)'));
   await settleReal(tester);
   await settleReal(tester);
 }
@@ -541,6 +551,25 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('resume checks layout ETag, swaps on new version',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(shell(offline: true));
+    await loginAndOpenTill(tester);
+    expect(find.text('Hello from data'), findsOneWidget);
+    // Resume with same version: If-None-Match sent, 304 keeps layout.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settleReal(tester);
+    expect(server.lastIfNoneMatch, '"v3"');
+    expect(find.text('Hello from data'), findsOneWidget);
+    // Publish v4, resume: 200 swaps layout atomically.
+    server.layoutVersion = 4;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settleReal(tester);
+    await settleReal(tester);
+    expect(find.textContaining('App updated to version 4'), findsOneWidget);
+    await finish(tester);
+  });
+
   test('client parses Go error shape and app summary PascalCase', () async {
     final GoServerClient client = GoServerClient(
         serverBaseUrl: server.base,
@@ -555,6 +584,6 @@ void main() {
     final List<AppSummaryResult> apps =
         await client.listApps('platform-access');
     expect(apps.first.appApiName, 'TILL');
-    expect(apps.first.label, 'Till');
+    expect(apps.first.label, 'Quidtill (GO)');
   });
 }

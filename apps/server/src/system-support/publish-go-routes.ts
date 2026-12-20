@@ -1,5 +1,7 @@
 import type {Express} from 'express';
-import {isAbsolute,relative,resolve} from 'node:path';
+import {mkdirSync,renameSync,writeFileSync} from 'node:fs';
+import {dirname,isAbsolute,join,relative,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {authenticated,wrap} from '../api/ApiAuthenticationGuard.js';
@@ -10,6 +12,8 @@ import {
  validateBundle as realValidateBundle,
  bundleToConvertArgs as realBundleToConvertArgs,
 } from '../go-converter/index.mjs';
+import {generate as realGenerate,CodegenError} from '../go-codegen/index.mjs';
+import {buildGenerated as realBuildGenerated} from '../go-codegen/build.mjs';
 
 /**
  * Publish GO: convert one app (pages + schema + roles + assets, read from SQL
@@ -68,6 +72,11 @@ export type PublishGoDeps={
  env?:NodeJS.ProcessEnv;
  /** Overrides the real go-converter (tests). */
  converter?:PublishGoConverter;
+ /** Overrides codegen generate/build (tests). */
+ codegen?:{
+  generate:typeof realGenerate;
+  buildGenerated:typeof realBuildGenerated;
+ };
 };
 export const GO_KEEP_VERSIONS=10;
 const SAFE_ID=/^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -106,6 +115,14 @@ function serialised<T>(run:()=>Promise<T>):Promise<T>{
  return result;
 }
 
+// Builds run one at a time, queued, low priority (build.mjs nice/ionice)
+// so live traffic wins. Status lands in the publish report.
+let buildChain:Promise<unknown>=Promise.resolve();
+function queueBuild(run:()=>Promise<void>):void{
+ const result=buildChain.then(run,run);
+ buildChain=result.catch(()=>undefined);
+}
+
 type PublishOutcome=
  |{status:'published';body:Record<string,unknown>}
  |{status:'blocked';body:Record<string,unknown>};
@@ -131,7 +148,8 @@ async function maxStoredVersion(client:PoolClient,tenantId:string,appId:string):
  */
 async function storePackage(client:PoolClient,actor:{tenant_id:string;user_id:string},
  apiName:string,appId:string,bundleVersion:number|undefined,
- result:ReturnType<typeof realConvertApp>):Promise<number[]>{
+ result:ReturnType<typeof realConvertApp>,
+ files:Map<string,string>):Promise<number[]>{
  const packages=result.packages;
  await client.query('BEGIN');
  try{
@@ -152,6 +170,12 @@ async function storePackage(client:PoolClient,actor:{tenant_id:string;user_id:st
     +' VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
     [actor.tenant_id,appId,result.version,asset.id,asset.path,asset.name,
      asset.contentType,asset.checksum,content.length,content]);
+  }
+  for(const [path,content] of files){
+   await client.query(
+    'INSERT INTO md_go_published_files'
+    +' (tenant_id,app_id,version,path,content) VALUES ($1,$2,$3,$4,$5)',
+    [actor.tenant_id,appId,result.version,path,content]);
   }
   const {rows}=await client.query(
    'DELETE FROM md_go_published_packages WHERE tenant_id=$1 AND app_id=$2'
@@ -217,6 +241,8 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
   // between: re-allocate and convert again (bounded, then give up).
   let result:ReturnType<typeof realConvertApp>|null=null;
   let convertError:string|null=null;
+  let codegenBlocked:string|null=null;
+  let generatedFiles=new Map<string,string>();
   let pruned:number[]=[];
   for(let attempt=0;attempt<3;attempt++){
    const version=allocatePublishVersion(
@@ -230,9 +256,18 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     break;
    }
    if(result.status!=='ok'||bundleBlocked.length)break;
+   // Codegen before storing: anything it cannot represent exactly
+   // blocks the publish, nothing is stored.
+   try{
+    generatedFiles=(deps.codegen?.generate??realGenerate)(result.packages);
+   }catch(error){
+    codegenBlocked=error instanceof CodegenError
+     ?error.message:'codegen: '+(error as Error).message;
+    break;
+   }
    result.report.warnings=[...new Set([...bundleWarnings,...(result.report.warnings??[])])];
    try{
-    pruned=await storePackage(client,actor,apiName,appId,bundleVersion,result);
+    pruned=await storePackage(client,actor,apiName,appId,bundleVersion,result,generatedFiles);
     break;
    }catch(error){
     if((error as {code?:string}).code==='23505'&&attempt<2)continue;
@@ -240,8 +275,9 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
      +(error as Error).message+'. No Go package was published.',500);
    }
   }
-  if(bundleBlocked.length||convertError||!result||result.status!=='ok'){
-   const grouped=result?.report.unsupportedGrouped??[];
+  if(bundleBlocked.length||convertError||codegenBlocked||!result||result.status!=='ok'){
+   const grouped=[...(result?.report.unsupportedGrouped??[]),
+    ...(codegenBlocked?[{kind:'codegen-blocked',reason:codegenBlocked,count:1}]:[])];
    const converterBlocked=grouped.map(group=>{
     const kind=String(group.kind??'unsupported');
     const what=[group.type,group.property].filter(Boolean).join(' ');
@@ -249,6 +285,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     return `${kind}${what?' '+what:''}${reason} (x${Number(group.count??1)})`;
    });
    if(convertError)converterBlocked.push('converter: '+convertError);
+   if(codegenBlocked)converterBlocked.push('codegen-blocked: '+codegenBlocked);
    // Group identical bundle reasons (e.g. many missing assets) with counts;
    // every distinct reason is listed, nothing truncated.
    const bundleGrouped=new Map<string,number>();
@@ -267,23 +304,77 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     warnings:[...new Set([...bundleWarnings,...(result?.report.warnings??[])])],
    }};
   }
-  // Optional folder export, only when GO_PUBLISH_ROOT is explicitly set.
-  // The SQL row above is the publish; an export failure is a warning.
+  // Folder + build, only when GO_PUBLISH_ROOT is explicitly set.
+  // Unset = SQL publish exactly as before, folder/build skipped.
+  // Set = write the version folder, queue the build (one at a time,
+  // low priority); current.json flips only after build success, so a
+  // failed build leaves the previous version live. Build status is
+  // written into the publish report for polling.
   const warnings=[...(result.report.warnings??[])];
   let exportedPath:string|null=null;
+  let build:Record<string,unknown>={status:'skipped',
+   reason:'GO_PUBLISH_ROOT unset: SQL publish only, folder/build skipped'};
+  if(!exportRoot)warnings.push(String(build.reason));
   if(exportRoot&&safeIds){
+   const appDir=join(exportRoot,'tenants',tenantId,'apps',appId);
+   const versionDir=join(appDir,'versions',String(result.version));
    try{
-    const exported=converter.convertApp(input,{
-     ...options,outDir:exportRoot,version:result.version,
-     keepVersions:GO_KEEP_VERSIONS,
+    const write=(path:string,content:string|Buffer)=>{
+     mkdirSync(dirname(path),{recursive:true});
+     writeFileSync(path,content);
+    };
+    for(const name of ['manifest','ui','data','functions','permissions'] as const)
+     write(join(versionDir,name+'.json'),
+      JSON.stringify(result.packages[name],null,1));
+    // Generated go.mod replace is repo-relative (./apps/go-runtime),
+    // which does not resolve inside the tenant folder. Rewrite it at
+    // publish time to the real relative path from this version folder
+    // to the server's apps/go-runtime (repo root from this file:
+    // apps/server/src/system-support -> ../../../..). SQL-stored
+    // files keep the repo-relative form.
+    const repoRoot=resolve(dirname(fileURLToPath(import.meta.url)),
+     '../../../..');
+    let runtimeReplace=relative(versionDir,
+     join(repoRoot,'apps','go-runtime'));
+    if(!runtimeReplace.startsWith('.'))runtimeReplace='./'+runtimeReplace;
+    for(const [path,content] of generatedFiles)
+     write(join(versionDir,path),path==='go.mod'
+      ?content.replace(/=> \.\/apps\/go-runtime\s*$/m,
+        '=> '+runtimeReplace)
+      :content);
+    for(const asset of result.packages.assets)
+     write(join(versionDir,asset.path),
+      Buffer.from(asset.contentBase64,'base64'));
+    exportedPath=relative(exportRoot,versionDir);
+    build={status:'queued',version:result.version};
+    const publishedResult=result;
+    const buildBody=():Record<string,unknown>=>({
+     status:'published',version:publishedResult.version,
+     appVersion:bundleVersion??null,appId,build,warnings});
+    queueBuild(async()=>{
+     build={status:'building',version:publishedResult.version};
+     await recordPublishReport(deps,actor,apiName,'published',buildBody());
+     try{
+      const built=await (deps.codegen?.buildGenerated??realBuildGenerated)(versionDir);
+      // Atomic pointer flip: write temp, rename over current.json.
+      const pointer=join(appDir,'current.json');
+      writeFileSync(pointer+'.tmp',JSON.stringify({
+       version:publishedResult.version,appApi:apiName,
+       tenantId,appId,builtAt:new Date().toISOString()}));
+      renameSync(pointer+'.tmp',pointer);
+      build={status:'built',version:publishedResult.version,
+       steps:built.steps,totalMs:built.totalMs};
+     }catch(error){
+      build={status:'build-failed',version:publishedResult.version,
+       error:(error as Error).message,
+       steps:(error as {steps?:unknown}).steps??[]};
+     }
+     await recordPublishReport(deps,actor,apiName,'published',buildBody());
     });
-    if(exported.status==='ok'&&exported.versionDir)
-     exportedPath=relative(exportRoot,exported.versionDir);
-    else warnings.push('Go package stored in SQL, but the folder export to '
-     +exportRoot+' was blocked.');
    }catch(error){
-    warnings.push('Go package stored in SQL, but the folder export to '
+    warnings.push('Go package stored in SQL, but the folder write to '
      +exportRoot+' failed: '+(error as Error).message);
+    build={status:'folder-failed',error:(error as Error).message};
    }
   }
   return {status:'published',body:{
@@ -306,6 +397,8 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     assets:result.manifest.assetCount??0,
    },
    pruned,
+   generatedFiles:generatedFiles.size,
+   build,
    warnings,
   }};
  }finally{

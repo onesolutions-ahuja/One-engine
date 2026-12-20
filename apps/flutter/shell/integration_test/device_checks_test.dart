@@ -30,7 +30,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_publish_shell/go_server_client.dart';
-import 'package:go_publish_shell/offline_api.dart';
+import 'package:flutter_offline/flutter_offline.dart';
 import 'package:go_publish_shell/secure_storage.dart';
 import 'package:go_publish_shell/shell_app.dart';
 import 'package:go_publish_shell/token_store.dart';

@@ -28,7 +28,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlcipher_flutter_libs/sqlcipher_flutter_libs.dart';
 
-import 'offline_api.dart';
+import 'package:flutter_offline/flutter_offline.dart';
 import 'token_store.dart';
 
 /// TokenStore backed by platform secure storage. This is the shell

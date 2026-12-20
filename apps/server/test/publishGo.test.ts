@@ -23,7 +23,7 @@ const bundle=(over:Record<string,unknown>={})=>({
  app:{apiName:'TILL',label:'Till App',homePages:{desktop:'home'}},
  pages:{'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
   {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{gap:12}},
-  {id:'title',type:'smart_label',label:'Title',visible:true,parentId:'root',properties:{text:'Hello'}},
+  {id:'title',type:'smart_label',label:'Title',visible:true,parentId:'root',properties:{}},
  ]}},
  schema:{objects:{Product:{label:'Product',fields:[{apiName:'Name',dataType:'text'}]}}},
  permissions:{
@@ -59,24 +59,26 @@ type ReportRow={
  *  md_go_publish_reports, implementing exactly the queries
  *  publish-go-routes.ts runs (incl. BEGIN/COMMIT/ROLLBACK, the primary
  *  keys, the keep-last-N delete, asset cascade and report upsert). */
+type FileRow={tenant_id:string;app_id:string;version:number;path:string;content:string};
 class FakeGoDb{
  packages:PackageRow[]=[];
  assets:AssetRow[]=[];
+ files:FileRow[]=[];
  reports:ReportRow[]=[];
  failReportWrite=false;
- private snapshot:{packages:PackageRow[];assets:AssetRow[]}|null=null;
+ private snapshot:{packages:PackageRow[];assets:AssetRow[];files:FileRow[]}|null=null;
  client(){
   return {
    release:()=>undefined,
    query:async(sql:string,params:unknown[]=[]):Promise<{rows:Array<Record<string,unknown>>}>=>{
     const text=sql.replace(/\s+/g,' ').trim();
     if(text==='BEGIN'){
-     this.snapshot=structuredClone({packages:this.packages,assets:this.assets});
+     this.snapshot=structuredClone({packages:this.packages,assets:this.assets,files:this.files});
      return {rows:[]};
     }
     if(text==='COMMIT'){this.snapshot=null;return {rows:[]};}
     if(text==='ROLLBACK'){
-     if(this.snapshot){this.packages=this.snapshot.packages;this.assets=this.snapshot.assets;}
+     if(this.snapshot){this.packages=this.snapshot.packages;this.assets=this.snapshot.assets;this.files=this.snapshot.files;}
      this.snapshot=null;return {rows:[]};
     }
     if(text.startsWith('SELECT COALESCE(MAX(version),0)')){
@@ -110,6 +112,12 @@ class FakeGoDb{
       content_type,checksum,byte_size,content});
      return {rows:[]};
     }
+    if(text.startsWith('INSERT INTO md_go_published_files')){
+     const [tenant_id,app_id,version,path,content]=params as
+      [string,string,number,string,string];
+     this.files.push({tenant_id,app_id,version,path,content});
+     return {rows:[]};
+    }
     if(text.startsWith('DELETE FROM md_go_published_packages')){
      const [tenantId,appId,keep]=params as [string,string,number];
      const kept=new Set(this.packages
@@ -122,6 +130,9 @@ class FakeGoDb{
      this.assets=this.assets.filter(asset=>!removed.some(row=>
       row.tenant_id===asset.tenant_id&&row.app_id===asset.app_id
       &&row.version===asset.version));
+     this.files=this.files.filter(file=>!removed.some(row=>
+      row.tenant_id===file.tenant_id&&row.app_id===file.app_id
+      &&row.version===file.version));
      return {rows:removed.map(row=>({version:row.version}))};
     }
     if(text.startsWith('SELECT app_id,app_api,version')){
@@ -180,6 +191,7 @@ function harness(options:{
  env?:NodeJS.ProcessEnv;
  exportRoot?:string;
  failReportWrite?:boolean;
+ codegen?:PublishGoDeps['codegen'];
 }={}){
  const db=new FakeGoDb();
  db.failReportWrite=Boolean(options.failReportWrite);
@@ -208,6 +220,7 @@ function harness(options:{
   ...(options.exportRoot?{publishRoot:options.exportRoot}:{}),
   env:options.env??({} as NodeJS.ProcessEnv),
   converter,
+  ...(options.codegen?{codegen:options.codegen}:{}),
  };
  const handlers=new Map<string,(req:unknown,res:unknown,next:(e:Error)=>void)=>void>();
  const paths=new Set<string>();
@@ -339,9 +352,9 @@ test('nasty tenant data warns+strips, never blocks: missing asset, duplicate id/
  const nasty=bundle({
   pages:{'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
    {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{}},
-   {id:'x',type:'smart_label',label:'First',visible:true,parentId:'root',properties:{text:'first'}},
-   {id:'x',type:'smart_label',label:'Dup',visible:true,parentId:'root',
-    properties:{text:'hi',imageSource:'asset:11111111-2222-4333-8444-555555555555'}},
+   {id:'x',type:'smart_label',label:'First',visible:true,parentId:'root',properties:{}},
+   {id:'x',type:'smart_image',label:'Dup',visible:true,parentId:'root',
+    properties:{imageSource:'asset:11111111-2222-4333-8444-555555555555'}},
   ]}},
   permissions:{roles:[
    {name:'Manager',objects:{Product:{read:true,fields:{Name:{read:true},Ghost:{read:true}}},
@@ -528,16 +541,26 @@ test('assets stored as rows, listed in the manifest and in latest',async()=>{
 test('GO_PUBLISH_ROOT set: package also exported to that folder',async()=>{
  const root=mkdtempSync(join(tmpdir(),'publish-go-export-'));
  try{
-  const h=harness({env:{NODE_ENV:'production',GO_PUBLISH_ROOT:root} as NodeJS.ProcessEnv});
+  const h=harness({env:{NODE_ENV:'production',GO_PUBLISH_ROOT:root} as NodeJS.ProcessEnv,
+   codegen:{generate:()=>new Map([['main.go','package main']]),
+    buildGenerated:async()=>({steps:[{name:'go build',ok:true,ms:1}],totalMs:1})}});
   const reply=await h.publish();
   assert.equal(reply.status,200,JSON.stringify(reply.body));
   assert.equal(h.db.packages.length,1,'SQL row is the publish');
   assert.equal(reply.body?.path,join('tenants','tnt_1','apps','app_1','versions','3'));
   assert.equal(reply.body?.exportedPath,reply.body?.path);
-  for(const file of ['ui.json','permissions.json','functions.json','data.json','manifest.json'])
+  for(const file of ['ui.json','permissions.json','functions.json','data.json','manifest.json','main.go'])
    assert.equal(existsSync(join(root,String(reply.body?.path),file)),true,file);
-  const index=JSON.parse(readFileSync(join(root,'tenants','index.json'),'utf8'));
-  assert.equal(index.tenants.tnt_1.apps.app_1.latestVersion,3);
+  assert.equal(h.db.files.length,1,'generated files stored in SQL');
+  // Build runs async; current.json flips only after build success.
+  for(let i=0;i<100&&!existsSync(join(root,'tenants','tnt_1','apps','app_1','current.json'));i++)
+   await new Promise(done=>setImmediate(done));
+  const pointer=JSON.parse(readFileSync(
+   join(root,'tenants','tnt_1','apps','app_1','current.json'),'utf8'));
+  assert.equal(pointer.version,3);
+  const report=await h.report();
+  assert.equal(((report.body?.report as Record<string,unknown>).build as
+   Record<string,unknown>).status,'built');
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
@@ -553,7 +576,7 @@ test('folder export failure is a warning, the SQL publish still stands',async()=
   assert.equal(reply.body?.path,null);
   assert.equal(h.db.packages.length,1);
   const warnings=reply.body?.warnings as string[];
-  assert.ok(warnings.some(warning=>/folder export/.test(warning)),warnings.join('; '));
+  assert.ok(warnings.some(warning=>/folder write/.test(warning)),warnings.join('; '));
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -644,4 +667,45 @@ test('report-write failure never fails the publish (success or blocked)',async()
   assert.equal(broken.db.reports.length,0);
  }finally{console.error=originalError;}
  assert.equal(logged.length,2,'both report-write failures logged');
+});
+
+test('codegen failure blocks publish, nothing stored',async()=>{
+ const {CodegenError}=await import('../src/go-codegen/index.mjs');
+ const h=harness({codegen:{
+  generate:()=>{throw new CodegenError('unsupported step FOO');},
+  buildGenerated:async()=>({steps:[],totalMs:0})}});
+ const reply=await h.publish();
+ assert.equal(reply.status,422,JSON.stringify(reply.body));
+ const blocked=reply.body?.blocked as string[];
+ assert.ok(blocked.some(reason=>/codegen-blocked: unsupported step FOO/.test(reason)),
+  blocked.join('; '));
+ assert.equal(h.db.packages.length,0,'codegen-blocked = no row');
+ assert.equal(h.db.files.length,0);
+});
+
+test('build failure keeps previous current pointer, status in report',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'publish-go-build-fail-'));
+ try{
+  const appDir=join(root,'tenants','tnt_1','apps','app_1');
+  const h=harness({exportRoot:root,codegen:{
+   generate:()=>new Map([['main.go','package main']]),
+   buildGenerated:async()=>{throw Object.assign(
+    new Error('go build failed: boom'),{steps:[{name:'go build',ok:false,ms:1}]});}}});
+  const reply=await h.publish();
+  assert.equal(reply.status,200,JSON.stringify(reply.body));
+  assert.equal((reply.body?.build as Record<string,unknown>).status,'queued');
+  for(let i=0;i<100;i++){
+   const report=await h.report();
+   const build=(report.body?.report as Record<string,unknown>)?.build as
+    Record<string,unknown>|undefined;
+   if(build?.status==='build-failed')break;
+   await new Promise(done=>setImmediate(done));
+  }
+  const report=await h.report();
+  const build=(report.body?.report as Record<string,unknown>).build as
+   Record<string,unknown>;
+  assert.equal(build.status,'build-failed');
+  assert.equal(existsSync(join(appDir,'current.json')),false,
+   'previous version stays live: pointer not flipped');
+ }finally{rmSync(root,{recursive:true,force:true});}
 });

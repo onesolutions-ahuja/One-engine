@@ -102,6 +102,9 @@ export function buildApp(pkg, outDir, options = {}) {
     } else {
       steps.push({ name: 'dart format (cached)', ok: true, ms: 0 });
     }
+    runStep('setup flutter assets', process.execPath,
+      [join(dirname(fileURLToPath(import.meta.url)), '../../../flutter/tool/setup_assets.mjs')],
+      outDir, steps);
     const pubspecChanged = changed.some((path) => path.endsWith('pubspec.yaml'));
     if (pubspecChanged || !existsSync(join(webDir, '.dart_tool', 'package_config.json'))) {
       runStep('flutter pub get', options.flutter ?? 'flutter', ['pub', 'get'], webDir, steps);

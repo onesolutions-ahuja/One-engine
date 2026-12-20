@@ -1212,6 +1212,14 @@ func (server *Server) runReport(ctx context.Context, session Session, definition
 	if len(definition.Blocks) == 0 {
 		return nil, reportFail("Pick an Object for the report")
 	}
+	// Main's catalog resolves every block Object first: an unknown
+	// Object is "Object X is not available to you", not a bare
+	// permission error from the record read.
+	for _, block := range definition.Blocks {
+		if _, err := runner.object(block.Object); err != nil {
+			return nil, err
+		}
+	}
 	if definition.Kind == "table" {
 		err = runner.runTable(definition, result, rangeFrom, rangeTo, hasRange, inputs, limit)
 	} else if len(definition.Blocks) == 1 &&

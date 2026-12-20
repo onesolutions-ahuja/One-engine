@@ -1903,6 +1903,164 @@ func TestPostgresIntegration(t *testing.T) {
 			!rights.principals["permission_set:ManagerSet"] {
 			t.Fatalf("manager principals %v", rights.principals)
 		}
+
+		// Write routes: no CreateReports yet, so a new report is 403.
+		draft := map[string]any{
+			"label": "Cashier Products", "kind": "summary", "folder": "Sales",
+			"blocks": []any{map[string]any{
+				"object": "Product",
+				"columns": []any{
+					map[string]any{"summary": "COUNT"},
+					map[string]any{"field": "Price", "summary": "SUM"},
+				},
+				"filters": []any{map[string]any{
+					"field": "Status", "operator": "eq", "value": "Active", "input": "Status",
+				}},
+			}},
+		}
+		status, body = requestJSON(t, fixture.handler, "PUT",
+			"/api/go/apps/TILL/reports/CashierProducts", fixture.token, draft)
+		if status != http.StatusForbidden {
+			t.Fatalf("save without CreateReports %d %v", status, body)
+		}
+		fixture.exec(`INSERT INTO md_permission_rules
+			(tenant_id,permission_set_id,resource,action,effect)
+			VALUES ($1,'66666666-6666-4666-8666-666666666601',
+			        'CustomPermission:CreateReports','read','allow')`, pgTenant1)
+		fixture.server.core.decisions.Clear() // 2s RBAC decision cache
+		status, body = requestJSON(t, fixture.handler, "PUT",
+			"/api/go/apps/TILL/reports/CashierProducts", fixture.token, draft)
+		report, _ := body["report"].(map[string]any)
+		if status != http.StatusOK || report["version"] != float64(1) ||
+			report["ownerId"] != pgCashier || report["folder"] != "Sales" {
+			t.Fatalf("save new report %d %v", status, body)
+		}
+		result = runReport(t, fixture.handler, fixture.token, "CashierProducts", map[string]any{})
+		totals, _ = result["totals"].(map[string]any)
+		if totals["b0_c0"] == float64(0) || totals["b0_c1"] == float64(0) {
+			t.Fatalf("saved report run totals %v", totals)
+		}
+		// Update with expectedVersion, stale save refused.
+		draft["label"] = "Cashier Products v2"
+		draft["expectedVersion"] = 1
+		status, body = requestJSON(t, fixture.handler, "PUT",
+			"/api/go/apps/TILL/reports/CashierProducts", fixture.token, draft)
+		report, _ = body["report"].(map[string]any)
+		if status != http.StatusOK || report["version"] != float64(2) {
+			t.Fatalf("update report %d %v", status, body)
+		}
+		status, _ = requestJSON(t, fixture.handler, "PUT",
+			"/api/go/apps/TILL/reports/CashierProducts", fixture.token, draft)
+		if status != http.StatusBadRequest {
+			t.Fatalf("stale save %d", status)
+		}
+		// Validation at save: unknown field.
+		bad := map[string]any{"kind": "summary", "blocks": []any{map[string]any{
+			"object":  "Product",
+			"columns": []any{map[string]any{"field": "Nope", "summary": "SUM"}},
+		}}}
+		status, _ = requestJSON(t, fixture.handler, "PUT",
+			"/api/go/apps/TILL/reports/BadProducts", fixture.token, bad)
+		if status != http.StatusBadRequest {
+			t.Fatalf("bad field save %d", status)
+		}
+
+		// Share private with the Manager role + a user; access reads back.
+		status, body = requestJSON(t, fixture.handler, "PUT",
+			"/api/go/apps/TILL/reports/CashierProducts/access", fixture.token,
+			map[string]any{"visibility": "private", "shares": []any{
+				map[string]any{"type": "role", "principal": "Manager", "access": "edit"},
+				map[string]any{"type": "user", "principal": pgApprover, "access": "read"},
+				map[string]any{"type": "permission_set", "principal": "ManagerSet", "access": "read"},
+			}})
+		if status != http.StatusOK || body["visibility"] != "private" {
+			t.Fatalf("set sharing %d %v", status, body)
+		}
+		if shares, _ := body["shares"].([]any); len(shares) != 3 {
+			t.Fatalf("sharing shares %v", body)
+		}
+		status, body = requestJSON(t, fixture.handler, "PUT",
+			"/api/go/apps/TILL/reports/CashierProducts/access", fixture.token,
+			map[string]any{"visibility": "private", "shares": []any{
+				map[string]any{"type": "role", "principal": "Nope", "access": "read"},
+			}})
+		if status != http.StatusBadRequest {
+			t.Fatalf("share unknown role %d %v", status, body)
+		}
+		// Owner change to the manager, then back (manager rights via
+		// session check only; HTTP owner is the cashier owner here).
+		status, body = requestJSON(t, fixture.handler, "PUT",
+			"/api/go/apps/TILL/reports/CashierProducts/owner", fixture.token,
+			map[string]any{"ownerId": pgManager})
+		if status != http.StatusOK || body["ownerId"] != pgManager {
+			t.Fatalf("set owner %d %v", status, body)
+		}
+		fixture.exec(`UPDATE md_app_reports SET owner_id=$2
+			WHERE tenant_id=$1 AND name='CashierProducts'`, pgTenant1, pgCashier)
+
+		// Folders: create, move, delete unfiles (delete needs manager,
+		// so grant ManageReports to the cashier set for this check).
+		status, body = requestJSON(t, fixture.handler, "POST",
+			"/api/go/apps/TILL/report-folders", fixture.token, map[string]any{"name": "Archive"})
+		if status != http.StatusOK || body["folder"] != "Archive" {
+			t.Fatalf("folder create %d %v", status, body)
+		}
+		status, body = requestJSON(t, fixture.handler, "PUT",
+			"/api/go/apps/TILL/reports/CashierProducts/folder", fixture.token,
+			map[string]any{"folder": "Archive"})
+		if status != http.StatusOK || body["folder"] != "Archive" {
+			t.Fatalf("folder move %d %v", status, body)
+		}
+		status, _ = requestJSON(t, fixture.handler, "DELETE",
+			"/api/go/apps/TILL/report-folders/Archive", fixture.token, nil)
+		if status != http.StatusForbidden {
+			t.Fatalf("folder delete without manager %d", status)
+		}
+		fixture.exec(`INSERT INTO md_permission_rules
+			(tenant_id,permission_set_id,resource,action,effect)
+			VALUES ($1,'66666666-6666-4666-8666-666666666601',
+			        'CustomPermission:ManageReports','read','allow')`, pgTenant1)
+		fixture.server.core.decisions.Clear()
+		status, body = requestJSON(t, fixture.handler, "DELETE",
+			"/api/go/apps/TILL/report-folders/Archive", fixture.token, nil)
+		if status != http.StatusOK || body["deleted"] != true {
+			t.Fatalf("folder delete %d %v", status, body)
+		}
+		if folder := fixture.scalar(`SELECT folder FROM md_app_reports
+			WHERE tenant_id=$1 AND name='CashierProducts'`, pgTenant1); folder != "" {
+			t.Fatalf("report folder after delete %v", folder)
+		}
+
+		// Principals, preview, catalog.
+		status, body = requestJSON(t, fixture.handler, "GET",
+			"/api/go/apps/TILL/report-principals", fixture.token, nil)
+		if status != http.StatusOK || !strings.Contains(fmt.Sprint(body["roles"]), "Manager") ||
+			!strings.Contains(fmt.Sprint(body["permissionSets"]), "ManagerSet") {
+			t.Fatalf("principals %d %v", status, body)
+		}
+		status, body = requestJSON(t, fixture.handler, "POST",
+			"/api/go/apps/TILL/report-preview", fixture.token,
+			map[string]any{"name": "DraftProducts", "report": draft, "inputs": map[string]any{}})
+		if status != http.StatusOK || body["result"] == nil {
+			t.Fatalf("preview %d %v", status, body)
+		}
+		status, body = requestJSON(t, fixture.handler, "GET",
+			"/api/go/apps/TILL/report-catalog", fixture.token, nil)
+		if status != http.StatusOK || !strings.Contains(fmt.Sprint(body["objects"]), "Product") ||
+			strings.Contains(fmt.Sprint(body["objects"]), "Secret") {
+			t.Fatalf("catalog %d %v", status, body)
+		}
+
+		// Delete removes the report and its blocks/shares (cascade).
+		status, body = requestJSON(t, fixture.handler, "DELETE",
+			"/api/go/apps/TILL/reports/CashierProducts", fixture.token, nil)
+		if status != http.StatusOK || body["deleted"] != true {
+			t.Fatalf("delete report %d %v", status, body)
+		}
+		if left := fixture.scalar(`SELECT count(*) FROM md_app_report_blocks
+			WHERE tenant_id=$1 AND report_name='CashierProducts'`, pgTenant1); fmt.Sprint(left) != "0" {
+			t.Fatalf("blocks left after delete %v", left)
+		}
 	})
 
 	t.Run("http-and-cross-tenant", func(t *testing.T) {

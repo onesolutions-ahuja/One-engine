@@ -23,9 +23,9 @@ import (
 //
 // Storage is the same Postgres tables main uses (md_app_reports,
 // md_app_report_blocks/columns/filters/shares/folders); memory mode
-// reads MemoryConfig.Reports/ReportFolders. Write routes (save,
-// delete, share, owner, preview, catalog, folder create/delete) are
-// not needed by the shell and are deliberately not implemented here.
+// reads MemoryConfig.Reports/ReportFolders. Write routes for the
+// report builder (save/delete/share/owner/folders/principals/
+// preview/catalog) are in reportwrite.go.
 //
 // Access copies report-access.ts: App read first, then owner /
 // report managers (App manage or ManageReports) edit everything,

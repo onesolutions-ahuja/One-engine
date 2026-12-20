@@ -174,8 +174,10 @@ func (state *memoryState) nextID() string {
 
 // snapshot and restore give memory mode transaction rollback.
 type memorySnapshot struct {
-	records      map[string]map[string]Record
-	clearedLinks map[string][]clearedLink
+	records       map[string]map[string]Record
+	clearedLinks  map[string][]clearedLink
+	reports       []ReportDefinition
+	reportFolders []MemoryReportFolder
 }
 
 func (state *memoryState) snapshot() memorySnapshot {
@@ -192,7 +194,12 @@ func (state *memoryState) snapshot() memorySnapshot {
 	for key, entries := range state.clearedLinks {
 		links[key] = append([]clearedLink(nil), entries...)
 	}
-	return memorySnapshot{records: copy, clearedLinks: links}
+	reports := make([]ReportDefinition, len(state.reports))
+	for index, report := range state.reports {
+		reports[index] = cloneReportDefinition(report)
+	}
+	return memorySnapshot{records: copy, clearedLinks: links,
+		reports: reports, reportFolders: append([]MemoryReportFolder(nil), state.reportFolders...)}
 }
 
 func (state *memoryState) restore(snapshot memorySnapshot) {
@@ -200,6 +207,8 @@ func (state *memoryState) restore(snapshot memorySnapshot) {
 	defer state.mu.Unlock()
 	state.records = snapshot.records
 	state.clearedLinks = snapshot.clearedLinks
+	state.reports = snapshot.reports
+	state.reportFolders = snapshot.reportFolders
 	state.recordOrder = map[string][]string{}
 	for key, records := range snapshot.records {
 		for id := range records {

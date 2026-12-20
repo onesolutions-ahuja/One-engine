@@ -56,6 +56,17 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/go/apps/{app}/reports/{name}/run", server.requireSession(server.handleReportRun))
 	mux.HandleFunc("POST /api/go/apps/{app}/reports/{name}/export", server.requireSession(server.handleReportExport))
 	mux.HandleFunc("GET /api/go/apps/{app}/report-folders", server.requireSession(server.handleReportFolders))
+	mux.HandleFunc("PUT /api/go/apps/{app}/reports/{name}", server.requireSession(server.handleReportSave))
+	mux.HandleFunc("DELETE /api/go/apps/{app}/reports/{name}", server.requireSession(server.handleReportDelete))
+	mux.HandleFunc("PUT /api/go/apps/{app}/reports/{name}/folder", server.requireSession(server.handleReportFolderMove))
+	mux.HandleFunc("GET /api/go/apps/{app}/reports/{name}/access", server.requireSession(server.handleReportAccessGet))
+	mux.HandleFunc("PUT /api/go/apps/{app}/reports/{name}/access", server.requireSession(server.handleReportAccessPut))
+	mux.HandleFunc("PUT /api/go/apps/{app}/reports/{name}/owner", server.requireSession(server.handleReportOwnerPut))
+	mux.HandleFunc("POST /api/go/apps/{app}/report-folders", server.requireSession(server.handleReportFolderCreate))
+	mux.HandleFunc("DELETE /api/go/apps/{app}/report-folders/{folder}", server.requireSession(server.handleReportFolderDelete))
+	mux.HandleFunc("GET /api/go/apps/{app}/report-principals", server.requireSession(server.handleReportPrincipals))
+	mux.HandleFunc("POST /api/go/apps/{app}/report-preview", server.requireSession(server.handleReportPreview))
+	mux.HandleFunc("GET /api/go/apps/{app}/report-catalog", server.requireSession(server.handleReportCatalog))
 	return mux
 }
 

@@ -56,7 +56,7 @@ sample package only; never real tenants).
   the shared query sort, plus limit/offset paging; the field must
   be a schema field of the object (or a dotted lookup path the
   query reads) and readable, else a clear error.
-- Reports (copy main, read side): `GET /api/go/apps/{app}/reports`
+- Reports (copy main): `GET /api/go/apps/{app}/reports`
   {reports,folders,canManage,canCreate,canBuild},
   `GET .../reports/{name}` {report,inputs,canEdit} (hidden =
   404 like missing), `POST .../reports/{name}/run`
@@ -65,12 +65,27 @@ sample package only; never real tenants).
   pivot), `POST .../reports/{name}/export`
   {inputs,timeZone,format csv|xlsx} -> {fileName,contentType,
   base64,rows,total,cut} (100k rows), `GET
-  /api/go/apps/{app}/report-folders` {folders}. Access copies
-  main: App read first, owner/manager (App manage or
-  ManageReports) edit, CreateReports creator, app/private
-  visibility, user/role/permission-set shares; every run reads
-  records as the signed-in person. Report write routes
-  (save/delete/share/owner/preview/catalog) are not built.
+  /api/go/apps/{app}/report-folders` {folders}. Report builder
+  write routes copy main payloads/errors: `PUT
+  .../reports/{name}` save {definition, expectedVersion?, folder?}
+  -> {report,inputs,canEdit} (new: CreateReports/manager; existing:
+  edit access; definition validated by a limit-1 run at save),
+  `DELETE .../reports/{name}` {deleted}, `PUT
+  .../reports/{name}/folder` {folder}, `GET|PUT
+  .../reports/{name}/access` {visibility,ownerId,ownerName,shares}
+  (shares: user/role/permission_set, read/edit, principals must
+  exist), `PUT .../reports/{name}/owner` {ownerId} (owner or
+  managers), `POST .../report-folders` {name} (creators), `DELETE
+  .../report-folders/{folder}` (managers; reports unfiled), `GET
+  .../report-principals` {users,roles,permissionSets}, `POST
+  .../report-preview` {name?,report,inputs,timeZone} -> {result},
+  `GET .../report-catalog` {objects} (readable Objects/fields +
+  CreatedDate/LastModifiedDate); principals/preview/catalog need a
+  builder (creator or edits any report). Access copies main: App
+  read first, owner/manager (App manage or ManageReports) edit,
+  CreateReports creator, app/private visibility, user/role/
+  permission-set shares; every run reads records as the signed-in
+  person.
 - `POST /api/go/apps/{app}/actions` — run one binding action.
 - `GET /api/go/apps/{app}/assets/{path...}`
 - `POST /api/go/apps/{app}/sync` — not available yet (owner: later).

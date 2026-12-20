@@ -37,6 +37,10 @@ export const COMPONENT_WIDGETS = {
   smart_paired_screens: 'PairedScreens',
   smart_profile_grid: 'ProfileGrid',
   smart_report_builder: 'ReportBuilder',
+  // Standard template-mode layout primitives (runtime layoutTypes +
+  // Tabs/Accordion): runtime accepts them, so converter must not block.
+  Container: 'Container', Row: 'Row', Column: 'Column', Card: 'Card',
+  Grid: 'Grid', Tabs: 'TabBarView', Accordion: 'Accordion',
 };
 
 // Property knowledge generated from One-engine by tools/build-catalog.mjs:

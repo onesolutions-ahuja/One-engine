@@ -141,6 +141,7 @@ function convertPage(page, report, context = {}) {
   const pageKey = page.variantKey ?? page.apiName;
   const flat = flatten(page.components, null, []);
   const ids = new Set(flat.map((c) => c.id));
+  const byId = new Map(flat.map((c) => [c.id, c]));
   const seenIds = new Set();
   for (const c of flat) {
     if (!c.id || seenIds.has(c.id)) {
@@ -221,12 +222,25 @@ function convertPage(page, report, context = {}) {
       report.bindings.push({ page: pageKey, variant: page.variant, componentId: c.id, property: `event:${key}` });
     }
     // Real parent linkage: parentId, else parent, else properties.layoutParentId.
-    const rawParent = c.parentId ?? c.parent ?? c.properties?.layoutParentId ?? null;
-    const parentId = rawParent && rawParent !== c.id && ids.has(rawParent) ? rawParent : null;
+    // Runtime rule (pageComponentLayout.validParentIdFrom): parent must be a
+    // layout container (Container/Row/Column/Card/Grid/Tabs/Accordion,
+    // smart_container unless layoutContainer=false, smart_multipage, or any
+    // Custom type with layoutContainer=true); otherwise the component is a
+    // page root. Nesting under e.g. a button would move it in the shell.
+    // Runtime precedence: layoutParentId first, then parentId (pageComponentLayout.rawLayoutParentId).
+    const rawParent = c.properties?.layoutParentId ?? c.parentId ?? c.parent ?? null;
+    const parentComp = rawParent ? byId.get(rawParent) : null;
+    const parentType = normalizeType(parentComp?.type);
+    const parentIsContainer = !!parentComp && (
+      ['Container', 'Row', 'Column', 'Card', 'Grid', 'Tabs', 'Accordion'].includes(parentComp.type)
+      || parentType === 'smart_multipage' || parentType === 'ui_container'
+      || (parentType === 'smart_container' && parentComp.properties?.layoutContainer !== false)
+      || (String(parentComp.type).startsWith('Custom:') && parentComp.properties?.layoutContainer === true));
+    const parentId = rawParent && rawParent !== c.id && ids.has(rawParent) && parentIsContainer ? rawParent : null;
     if (rawParent && !parentId) {
-      // Runtime behaviour (standalone/layout.ts): missing parent = root on page.
+      // Runtime behaviour: missing/non-container parent = root on page.
       // Keep component, flag orphan in report/manifest, do not block or drop.
-      report.orphans.push({ kind: 'missing-parent', page: pageKey, variant: page.variant, componentId: c.id, type, parentId: rawParent });
+      report.orphans.push({ kind: parentComp ? 'non-container-parent' : 'missing-parent', page: pageKey, variant: page.variant, componentId: c.id, type, parentId: rawParent });
     }
     const knownTop = new Set(['id','type','label','name','visible','region','position','parentId','parent','properties','events','children']);
     const extraTop = Object.fromEntries(Object.entries(c).filter(([k]) => !knownTop.has(k)));

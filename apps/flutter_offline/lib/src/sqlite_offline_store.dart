@@ -60,6 +60,7 @@ class SqliteOfflineStore implements OfflineStore {
   final _statusController = StreamController<SyncStatus>.broadcast();
   late SyncStatus _status;
   bool _syncing = false;
+  String? _failureReasonSuffix;
 
   String get _appPath =>
       '/api/go/apps/${Uri.encodeComponent(_config.appApiName)}';
@@ -146,6 +147,33 @@ class SqliteOfflineStore implements OfflineStore {
     Map<String, Object?> response,
   ) async {
     final version = response['version'];
+    // Version change: replay queued actions against the old version
+    // first (we are online — this response just arrived), then
+    // switch layout/cache. Permanent failures land in the failed
+    // list with the version-change reason; a transient stop keeps
+    // the old layout/cache and the queue untouched.
+    final knownVersion = _meta('appVersion');
+    if (version is int &&
+        knownVersion != null &&
+        knownVersion != '$version' &&
+        (_database.select('SELECT COUNT(*) AS n FROM queue').first['n']
+                as int) >
+            0) {
+      _failureReasonSuffix =
+          ' (queued on app version $knownVersion, app updated to $version)';
+      try {
+        final report = await syncNow();
+        if (report.remaining > 0) {
+          throw OfflineTransportException(
+            'app updated to version $version but '
+            '${report.remaining} queued action(s) could not replay yet: '
+            '${report.stoppedBy}',
+          );
+        }
+      } finally {
+        _failureReasonSuffix = null;
+      }
+    }
     await noteServerState(
       appVersion: version is int ? version : null,
       permissionsFingerprint:
@@ -357,7 +385,7 @@ class SqliteOfflineStore implements OfflineStore {
           final failure = FailedAction(
             action: action,
             code: error.code ?? 'rejected',
-            message: error.message,
+            message: '${error.message}${_failureReasonSuffix ?? ''}',
             failedAt: DateTime.now(),
           );
           _database.execute('BEGIN');

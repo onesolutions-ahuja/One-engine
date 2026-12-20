@@ -101,13 +101,14 @@ void main() {
     ]);
   });
 
-  test('version change clears cache, queue kept', () async {
+  test('version change clears cache, queue replayed first', () async {
     await store.fetchAndCachePageData('home');
     await store.enqueueAction(bindingKey: 'home/pay');
     transport.version = 2;
     await store.fetchAndCachePageData('other');
     expect(await store.readCachedPageData('home'), isNull);
-    expect((await store.queuedActions()).length, 1);
+    expect(transport.sent.single['bindingKey'], 'home/pay');
+    expect(await store.queuedActions(), isEmpty);
   });
 
   test('permissions change clears cache via noteServerState', () async {
@@ -278,6 +279,60 @@ void main() {
     expect(await store.readCachedPageData('home'), isNull);
     expect((await store.readCachedLayout())!.version, 2);
   });
+
+  test(
+    'version change replays queue first, failures get clear reason',
+    () async {
+      await store.fetchAndCacheLayout();
+      await store.enqueueAction(bindingKey: 'till/add');
+      await store.enqueueAction(bindingKey: 'till/gone');
+      transport.rejectBindingKeys['till/gone'] = OfflineTransportException(
+        'unknown binding',
+        statusCode: 400,
+        code: 'validation',
+      );
+      transport.version = 2;
+      final fresh = await store.fetchAndCacheLayout();
+      expect(fresh.version, 2);
+      // Both actions replayed before the switch.
+      expect(transport.sent.map((body) => body['bindingKey']), [
+        'till/add',
+        'till/gone',
+      ]);
+      expect(await store.queuedActions(), isEmpty);
+      final failed = await store.failedActions();
+      expect(failed.single.action.bindingKey, 'till/gone');
+      expect(
+        failed.single.message,
+        contains('queued on app version 1, app updated to 2'),
+      );
+      expect((await store.readCachedLayout())!.version, 2);
+    },
+  );
+
+  test(
+    'version change with transient replay failure keeps old layout',
+    () async {
+      await store.fetchAndCacheLayout();
+      await store.enqueueAction(bindingKey: 'till/add');
+      transport.rejectBindingKeys['till/add'] = OfflineTransportException(
+        'expired',
+        statusCode: 401,
+        code: 'session-expired',
+      );
+      transport.version = 2;
+      await expectLater(
+        store.fetchAndCacheLayout(),
+        throwsA(isA<OfflineTransportException>()),
+      );
+      expect((await store.readCachedLayout())!.version, 1);
+      expect((await store.queuedActions()).length, 1);
+      // After refresh, replay succeeds and the switch happens.
+      transport.rejectBindingKeys.clear();
+      expect((await store.fetchAndCacheLayout()).version, 2);
+      expect(await store.queuedActions(), isEmpty);
+    },
+  );
 
   test('clearAll wipes cache and queue', () async {
     await store.fetchAndCachePageData('home');

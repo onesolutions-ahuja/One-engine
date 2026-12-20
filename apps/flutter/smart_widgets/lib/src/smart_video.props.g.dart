@@ -31,10 +31,10 @@ abstract class SmartVideoProps extends StatelessWidget {
     this.pageIcon = 'none',
     this.radius = '',
     this.shadow = 'none',
-    this.videoAutoplay = false,
+    this.videoAutoplay,
     this.videoControls = false,
-    this.videoLoop = false,
-    this.videoMuted = false,
+    this.videoLoop,
+    this.videoMuted,
     this.width,
     this.onEnded,
   });
@@ -84,13 +84,28 @@ abstract class SmartVideoProps extends StatelessWidget {
 
   final String shadow;
 
-  final bool videoAutoplay;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? videoAutoplay;
 
   final bool videoControls;
 
-  final bool videoLoop;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? videoLoop;
 
-  final bool videoMuted;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? videoMuted;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.

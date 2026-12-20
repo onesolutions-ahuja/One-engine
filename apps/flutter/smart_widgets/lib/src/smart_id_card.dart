@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_assets.dart';
 import 'smart_binding.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
@@ -18,9 +19,9 @@ part 'smart_id_card.props.g.dart';
 
 /// Smart ID Card (`smart_id_card`), matching the web runtime in
 /// look and behaviour. Constructor properties and defaults are generated
-/// GAP: tenant asset: images and site-relative paths need the host
-/// asset loader / origin; http(s) and data: images load with the SDK,
-/// anything else draws the web initials / no-image stripes. The
+/// Tenant asset: images and site-relative paths resolve against the
+/// host SmartAssetsScope base; http(s)/data: load as-is, anything
+/// unresolvable draws the web initials / no-image stripes. The
 /// itemDisabledWhen formula is host-resolved (binding.disabled
 /// disables the grid); per-row disabling needs a host flag in rows.
 /// Description / value / card-button / footer / supporting parts are
@@ -43,6 +44,8 @@ class SmartIdCard extends SmartIdCardProps {
     super.badgeBold,
     super.badgeBorderColor,
     super.badgeHeight,
+    super.badgeOffsetX,
+    super.badgeOffsetY,
     super.badgeRadius,
     super.badgeShadow,
     super.badgeText,
@@ -1034,39 +1037,42 @@ class _SmartIdCardItem extends StatelessWidget {
   Widget _badge(String badge) {
     final fill = smartFill(card.badgeBodyColor);
     final Color? border = smartColor(card.badgeBorderColor);
-    final Widget node = DecoratedBox(
-      decoration: BoxDecoration(
-        color: fill.color ?? const Color(0xFF007AFF),
-        gradient: fill.gradient,
-        border: border == null ? null : Border.all(color: border),
-        borderRadius: BorderRadius.circular(
-            smartNumber(card.badgeRadius, 999, maximum: 200)),
-        boxShadow: smartShadow(card.badgeShadow),
-      ),
-      child: Container(
-        width: smartNumberIsTyped(card.badgeWidth)
-            ? smartNumber(card.badgeWidth, 0, maximum: 1200)
-            : null,
-        height: smartNumberIsTyped(card.badgeHeight)
-            ? smartNumber(card.badgeHeight, 0, maximum: 1200)
-            : null,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        alignment: Alignment.center,
-        child: Text(
-          badge,
-          textAlign: smartTextAlign(card.badgeTextAlignment),
-          softWrap: card.badgeWrapText,
-          maxLines: card.badgeWrapText ? null : 1,
-          overflow: TextOverflow.clip,
-          style: smartTextStyle(
-            fontSize: smartNumber(card.badgeTextSize, 12),
-            color: smartColor(card.badgeTextColor) ??
-                _readableText(card.badgeBodyColor),
-            fontWeight: card.badgeBold ? FontWeight.w700 : FontWeight.w400,
+    final Widget node = smartPartOffset(
+        card.badgeOffsetX,
+        card.badgeOffsetY,
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: fill.color ?? const Color(0xFF007AFF),
+            gradient: fill.gradient,
+            border: border == null ? null : Border.all(color: border),
+            borderRadius: BorderRadius.circular(
+                smartNumber(card.badgeRadius, 999, maximum: 200)),
+            boxShadow: smartShadow(card.badgeShadow),
           ),
-        ),
-      ),
-    );
+          child: Container(
+            width: smartNumberIsTyped(card.badgeWidth)
+                ? smartNumber(card.badgeWidth, 0, maximum: 1200)
+                : null,
+            height: smartNumberIsTyped(card.badgeHeight)
+                ? smartNumber(card.badgeHeight, 0, maximum: 1200)
+                : null,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            alignment: Alignment.center,
+            child: Text(
+              badge,
+              textAlign: smartTextAlign(card.badgeTextAlignment),
+              softWrap: card.badgeWrapText,
+              maxLines: card.badgeWrapText ? null : 1,
+              overflow: TextOverflow.clip,
+              style: smartTextStyle(
+                fontSize: smartNumber(card.badgeTextSize, 12),
+                color: smartColor(card.badgeTextColor) ??
+                    _readableText(card.badgeBodyColor),
+                fontWeight: card.badgeBold ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ),
+        ));
     return switch (card.badgeAlignment) {
       'image-top-left' => Positioned(top: 8, left: 8, child: node),
       'image-bottom-left' => Positioned(bottom: 8, left: 8, child: node),
@@ -1171,12 +1177,19 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
 
   @override
   Widget build(BuildContext context) {
-    final String source = widget.source == '••••' ? '' : widget.source;
+    // asset:<uuid> / package / site-relative sources resolve against
+    // the host SmartAssetsScope; unresolvable draws the stripes.
+    final String source = smartResolveImageSource(
+            widget.source, SmartAssetsScope.maybeOf(context)) ??
+        '';
     Widget? image;
     if (source.isNotEmpty && !_failed) {
       if (RegExp(r'^https?://', caseSensitive: false).hasMatch(source)) {
         image = Image.network(
           source,
+          headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true
+              ? null
+              : SmartAssetsScope.maybeOf(context)!.headers,
           fit: widget.fit,
           semanticLabel: widget.alt.isNotEmpty ? widget.alt : null,
           errorBuilder:

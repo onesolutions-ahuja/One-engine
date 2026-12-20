@@ -20,9 +20,9 @@
 //   matches found", or "Search Box requires an Object search source"
 //   when the host supplied no options at all.
 // - Picking a row fills the box with its label, closes the menu and
-//   fires Select {record, value}; binding onChange receives the
-//   selected value. SmartOption carries no record, so record is the
-//   binding record when the host supplied one, else null.
+//   fires Select {record, value} with the picked option's record
+//   (SmartOption.record); binding onChange receives the selected
+//   value. A disabled option is shown greyed and cannot be picked.
 // - Escape and losing focus close the menu; arrow keys move the
 //   highlight, Enter picks it. Controlled: an external binding
 //   value/displayText change that is not our own echo replaces the
@@ -261,6 +261,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
   }
 
   void _pick(SmartOption option) {
+    if (option.disabled) return;
     _searchTimer?.cancel();
     _controller.value = TextEditingValue(
       text: option.label,
@@ -272,7 +273,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
     setState(() {});
     _bound.onChange?.call(option.value);
     _component.onSelect?.call(<String, Object?>{
-      'record': _bound.record,
+      'record': option.record ?? _bound.record,
       'value': option.value,
       'label': option.label,
     });
@@ -364,16 +365,22 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                         return Semantics(
                           button: true,
                           selected: selected,
+                          enabled: !option.disabled,
                           label: option.label,
                           child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            onEnter: (_) {
-                              _highlighted = index;
-                              _menuEntry?.markNeedsBuild();
-                            },
+                            cursor: option.disabled
+                                ? SystemMouseCursors.forbidden
+                                : SystemMouseCursors.click,
+                            onEnter: option.disabled
+                                ? null
+                                : (_) {
+                                    _highlighted = index;
+                                    _menuEntry?.markNeedsBuild();
+                                  },
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onTap: () => _pick(option),
+                              onTap:
+                                  option.disabled ? null : () => _pick(option),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 12, vertical: 9),
@@ -393,7 +400,9 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                                   overflow: TextOverflow.ellipsis,
                                   style: smartTextStyle(
                                     fontSize: fontSize,
-                                    color: const Color(0xFF213D5F),
+                                    color: option.disabled
+                                        ? const Color(0xFF8E8E93)
+                                        : const Color(0xFF213D5F),
                                   ),
                                 ),
                               ),

@@ -69,6 +69,7 @@ class SmartNumpad extends SmartNumpadProps {
     super.customButton1Shape,
     super.customButton1TextColor,
     super.customButton1TextSize,
+    super.customButton1Visible,
     super.customButton1Width,
     super.customButton2Alignment,
     super.customButton2Bold,
@@ -81,6 +82,7 @@ class SmartNumpad extends SmartNumpadProps {
     super.customButton2Shape,
     super.customButton2TextColor,
     super.customButton2TextSize,
+    super.customButton2Visible,
     super.customButton2Width,
     super.customButton3Alignment,
     super.customButton3Bold,
@@ -93,6 +95,7 @@ class SmartNumpad extends SmartNumpadProps {
     super.customButton3Shape,
     super.customButton3TextColor,
     super.customButton3TextSize,
+    super.customButton3Visible,
     super.customButton3Width,
     super.defaultValue,
     super.gap,
@@ -786,6 +789,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
           String? textColor,
           SmartNumber textSize,
           SmartNumber width,
+          bool visible,
           SmartEventCallback? callback
         })> customs = <({
       String label,
@@ -800,6 +804,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
       String? textColor,
       SmartNumber textSize,
       SmartNumber width,
+      bool visible,
       SmartEventCallback? callback
     })>[
       (
@@ -817,6 +822,8 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
         textColor: component.customButton1TextColor,
         textSize: component.customButton1TextSize,
         width: component.customButton1Width,
+        // Web: shown unless customButton1Visible === false.
+        visible: component.customButton1Visible,
         callback: component.onCustomButton1,
       ),
       (
@@ -834,6 +841,8 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
         textColor: component.customButton2TextColor,
         textSize: component.customButton2TextSize,
         width: component.customButton2Width,
+        // Web: shown unless customButton2Visible === false.
+        visible: component.customButton2Visible,
         callback: component.onCustomButton2,
       ),
       (
@@ -851,6 +860,8 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
         textColor: component.customButton3TextColor,
         textSize: component.customButton3TextSize,
         width: component.customButton3Width,
+        // Web: shown unless customButton3Visible === false.
+        visible: component.customButton3Visible,
         callback: component.onCustomButton3,
       ),
     ];
@@ -1020,34 +1031,38 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               SizedBox(height: gap),
               gridRow(<Widget>[
                 for (int index = 0; index < 3; index++)
-                  keyButton(
-                    key: 'customButton${index + 1}',
-                    label: Text(customs[index].label,
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    semanticsLabel: customs[index].label,
-                    fill: smartColor(customs[index].fill) ?? keyFill,
-                    border: smartColor(customs[index].border) ?? keyBorder,
-                    textColor: smartColor(customs[index].textColor) ?? keyText,
-                    fontSize: smartNumber(customs[index].textSize, 16,
-                        minimum: 10, maximum: 96),
-                    fontWeight:
-                        customs[index].bold ? FontWeight.w700 : FontWeight.w400,
-                    height: smartNumber(customs[index].height, 52,
-                        minimum: 28, maximum: 200),
-                    width: customs[index].width,
-                    shapeId: customs[index].shape,
-                    radius: smartNumber(customs[index].radius, 9, maximum: 128),
-                    shadow: customs[index].shadow,
-                    alignment: switch (customs[index].alignment) {
-                      'left' => Alignment.centerLeft,
-                      'right' => Alignment.centerRight,
-                      _ => Alignment.center,
-                    },
-                    onTap: () {
-                      _bound.onTap?.call(_value);
-                      customs[index].callback?.call(_value);
-                    },
-                  ),
+                  if (customs[index].visible)
+                    keyButton(
+                      key: 'customButton${index + 1}',
+                      label: Text(customs[index].label,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      semanticsLabel: customs[index].label,
+                      fill: smartColor(customs[index].fill) ?? keyFill,
+                      border: smartColor(customs[index].border) ?? keyBorder,
+                      textColor:
+                          smartColor(customs[index].textColor) ?? keyText,
+                      fontSize: smartNumber(customs[index].textSize, 16,
+                          minimum: 10, maximum: 96),
+                      fontWeight: customs[index].bold
+                          ? FontWeight.w700
+                          : FontWeight.w400,
+                      height: smartNumber(customs[index].height, 52,
+                          minimum: 28, maximum: 200),
+                      width: customs[index].width,
+                      shapeId: customs[index].shape,
+                      radius:
+                          smartNumber(customs[index].radius, 9, maximum: 128),
+                      shadow: customs[index].shadow,
+                      alignment: switch (customs[index].alignment) {
+                        'left' => Alignment.centerLeft,
+                        'right' => Alignment.centerRight,
+                        _ => Alignment.center,
+                      },
+                      onTap: () {
+                        _bound.onTap?.call(_value);
+                        customs[index].callback?.call(_value);
+                      },
+                    ),
               ]),
             ],
           ),

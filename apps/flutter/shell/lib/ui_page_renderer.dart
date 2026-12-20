@@ -32,6 +32,19 @@ typedef ShellActionCallback = void Function(
 typedef ShellBindingActionCallback = void Function(
     String componentId, String? functionsKey, String event, Object? value);
 
+/// Table server-sort request from one component: the web view object
+/// ({sortField, sortDirection} or {} for no server sort).
+typedef ShellTableSortCallback = void Function(
+    String componentId, Map<String, Object?> view);
+
+/// How a free canvas fits its area. appScreen is the published app
+/// (web .md-app-runtime: fit width+height like a slide, long page fits
+/// width and scrolls, no extra-width widening). widthFirst is the web
+/// non-app canvas (builder preview / embedded): fit width only, never
+/// enlarge, and a wider viewport widens right/covering surfaces by the
+/// extra width instead of leaving a band.
+enum ShellCanvasFit { appScreen, widthFirst }
+
 /// One ui.json page as a widget tree.
 class UiPageRenderer extends StatefulWidget {
   const UiPageRenderer({
@@ -41,6 +54,12 @@ class UiPageRenderer extends StatefulWidget {
     this.onAction,
     this.onBindingAction,
     this.bindings,
+    this.assets,
+    this.reportApi,
+    this.timeZone,
+    this.onTableSortRequest,
+    this.overlayOpen = false,
+    this.canvasFit = ShellCanvasFit.appScreen,
   });
 
   final Map<String, dynamic> uiPackage;
@@ -53,6 +72,27 @@ class UiPageRenderer extends StatefulWidget {
   /// values into them; only that component rebuilds) and creates any
   /// missing ones in the same map. When null, the shell owns its map.
   final Map<String, SmartBindingController>? bindings;
+
+  /// Tenant asset resolution, supplied once per page (SmartAssetsScope).
+  /// The host builds baseUrl from the Go server package root and
+  /// assetPaths from the manifest mapping.
+  final SmartAssets? assets;
+
+  /// Report routes for smart_report_builder, wired into its binding.
+  final SmartReportApi? reportApi;
+
+  /// Business time zone wired into every binding (calendar fallback,
+  /// report run/preview/export).
+  final String? timeZone;
+
+  /// Table server sort: host refetches that component's rows.
+  final ShellTableSortCallback? onTableSortRequest;
+
+  /// Rail checkout overlay (web layoutState.basketOpen): the sidebar
+  /// row covers the whole rail grid while open.
+  final bool overlayOpen;
+
+  final ShellCanvasFit canvasFit;
 
   @override
   State<UiPageRenderer> createState() => _UiPageRendererState();
@@ -94,8 +134,17 @@ class _UiPageRendererState extends State<UiPageRenderer> {
         ? functionsKeys['actionFlows'] ??
             (functionsKeys.isEmpty ? null : functionsKeys.values.first)
         : (functionsKeys.isEmpty ? null : functionsKeys.values.first);
+    final String componentType = component['type'] as String? ?? '';
     late final SmartBindingController controller;
     controller = SmartBindingController(SmartBinding(
+      reportApi:
+          componentType == 'smart_report_builder' ? widget.reportApi : null,
+      timeZone: widget.timeZone,
+      onSortRequest:
+          componentType == 'smart_table' && widget.onTableSortRequest != null
+              ? (Map<String, Object?> view) async =>
+                  widget.onTableSortRequest!(componentId, view)
+              : null,
       onChange: (Object? value) async {
         if (widget.onBindingAction != null) {
           widget.onBindingAction!(
@@ -175,6 +224,7 @@ class _UiPageRendererState extends State<UiPageRenderer> {
                 layout['canvasFillColor'] as String? ??
                     meta['canvasFillColor'] as String?) ??
             const Color(0xFFFFFFFF);
+        final bool standalone = pageStandalonePresentation(page);
         final Widget body = mode == 'free-canvas'
             ? _FreeCanvasPage(
                 roots: roots,
@@ -189,6 +239,8 @@ class _UiPageRendererState extends State<UiPageRenderer> {
                 device: device,
                 onAction: onAction,
                 bindingFor: _bindingFor,
+                standalone: standalone,
+                canvasFit: widget.canvasFit,
               )
             : _TemplatePage(
                 roots: roots,
@@ -198,8 +250,19 @@ class _UiPageRendererState extends State<UiPageRenderer> {
                 device: device,
                 onAction: onAction,
                 bindingFor: _bindingFor,
+                // Web: fullscreen only for a standalone template page.
+                fullscreen: standalone,
+                phone: device == 'Phone',
+                layoutVariant: pagePresentationLayout(page),
+                overlayOpen: widget.overlayOpen,
+                canvasFillColor: layout['canvasFillColor'] as String? ??
+                    meta['canvasFillColor'] as String?,
               );
-        return ColoredBox(color: background, child: body);
+        final Widget pageBody = ColoredBox(color: background, child: body);
+        final SmartAssets? assets = widget.assets;
+        return assets == null
+            ? pageBody
+            : SmartAssetsScope(assets: assets, child: pageBody);
       },
     );
   }
@@ -225,9 +288,13 @@ class _FreeCanvasPage extends StatelessWidget {
     required this.device,
     required this.onAction,
     required this.bindingFor,
+    required this.standalone,
+    required this.canvasFit,
   });
 
   final List<Map<String, dynamic>> roots;
+  final bool standalone;
+  final ShellCanvasFit canvasFit;
   final double canvasWidth;
   final double canvasHeight;
   final double availableWidth;
@@ -239,12 +306,33 @@ class _FreeCanvasPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ({double scale, bool scrolls}) sizing = canvasScale(
-      canvasWidth: canvasWidth,
-      canvasHeight: canvasHeight,
-      availableWidth: availableWidth,
-      availableHeight: availableHeight,
-    );
+    // Standalone free-canvas (web ResponsivePageCanvas): scale 1,
+    // canvas is 100% x 100dvh, extra width 0, frame clips.
+    // Width-first: fit width only (never enlarge); a wider viewport
+    // gives the extra width to right/covering surfaces.
+    final bool widthFirst =
+        !standalone && canvasFit == ShellCanvasFit.widthFirst;
+    final ({double scale, bool scrolls}) sizing = standalone
+        ? (scale: 1.0, scrolls: false)
+        : widthFirst
+            ? (
+                scale: canvasWidthScale(canvasWidth, availableWidth),
+                scrolls: canvasHeight *
+                        canvasWidthScale(canvasWidth, availableWidth) >
+                    availableHeight,
+              )
+            : canvasScale(
+                canvasWidth: canvasWidth,
+                canvasHeight: canvasHeight,
+                availableWidth: availableWidth,
+                availableHeight: availableHeight,
+              );
+    final double extraWidth =
+        widthFirst ? canvasExtraWidth(canvasWidth, availableWidth) : 0;
+    final double? rightColumn = extraWidth > 0
+        ? rightColumnStart(roots,
+            canvasWidth: canvasWidth, canvasHeight: canvasHeight)
+        : null;
     final List<Map<String, dynamic>> ordered = [...roots];
     // Stable z-order: array order, layoutStyle.zIndex on top.
     final Map<Map<String, dynamic>, int> order = {
@@ -263,31 +351,56 @@ class _FreeCanvasPage extends StatelessWidget {
       return zA != zB ? zA.compareTo(zB) : order[a]!.compareTo(order[b]!);
     });
     final Widget canvas = SizedBox(
-      width: canvasWidth,
-      height: canvasHeight,
+      width: standalone ? availableWidth : canvasWidth + extraWidth,
+      height: standalone ? availableHeight : canvasHeight,
       child: Stack(
         clipBehavior: Clip.hardEdge,
         children: [
           for (final Map<String, dynamic> component in ordered)
-            Positioned(
-              left: canvasFrame(component).left,
-              top: canvasFrame(component).top,
-              width: canvasFrame(component).width,
-              height: canvasFrame(component).height,
-              child: _ComponentRenderer(
-                component: component,
-                canvasMode: true,
-                device: device,
-                onAction: onAction,
-                bindingFor: bindingFor,
+            if (standalone && componentStandalonePresentation(component))
+              // Web: the standalone component itself fills the screen.
+              Positioned.fill(
+                child: _ComponentRenderer(
+                  component: component,
+                  canvasMode: true,
+                  device: device,
+                  onAction: onAction,
+                  bindingFor: bindingFor,
+                ),
+              )
+            else
+              Positioned(
+                left: extraWidthFrame(component,
+                        canvasWidth: canvasWidth,
+                        extraWidth: extraWidth,
+                        rightColumn: rightColumn)
+                    .left,
+                top: canvasFrame(component).top,
+                width: extraWidthFrame(component,
+                        canvasWidth: canvasWidth,
+                        extraWidth: extraWidth,
+                        rightColumn: rightColumn)
+                    .width,
+                height: canvasFrame(component).height,
+                child: _ComponentRenderer(
+                  component: component,
+                  canvasMode: true,
+                  device: device,
+                  onAction: onAction,
+                  bindingFor: bindingFor,
+                ),
               ),
-            ),
         ],
       ),
     );
+    if (standalone) return ClipRect(child: canvas);
     final double frameHeight = (canvasHeight * sizing.scale).floorToDouble();
-    final double marginLeft = math.max(
-        0, ((availableWidth - canvasWidth * sizing.scale) / 2).floorToDouble());
+    final double marginLeft = widthFirst
+        ? 0
+        : math.max(
+            0,
+            ((availableWidth - canvasWidth * sizing.scale) / 2)
+                .floorToDouble());
     final Widget scaled = SizedBox(
       height: sizing.scrolls ? frameHeight : availableHeight,
       child: Padding(
@@ -315,6 +428,11 @@ class _TemplatePage extends StatelessWidget {
     required this.device,
     required this.onAction,
     required this.bindingFor,
+    required this.fullscreen,
+    required this.phone,
+    required this.layoutVariant,
+    required this.overlayOpen,
+    required this.canvasFillColor,
   });
 
   final List<Map<String, dynamic>> roots;
@@ -324,25 +442,60 @@ class _TemplatePage extends StatelessWidget {
   final SmartBindingController Function(Map<String, dynamic> component)
       bindingFor;
 
+  /// Standalone template presentation (TemplatePageRuntimeLayout):
+  /// full height, no page heading, regions in a grid; the
+  /// 'rail-checkout' variant puts header in a left rail, main beside
+  /// it and the sidebar as a bottom bar (overlay covers all).
+  final bool fullscreen;
+  final bool phone;
+  final String? layoutVariant;
+  final bool overlayOpen;
+  final String? canvasFillColor;
+
   List<Map<String, dynamic>> _region(String region) => [
         for (final Map<String, dynamic> component in roots)
           if ((component['region'] as String? ?? 'main') == region) component,
       ];
 
-  Widget _column(List<Map<String, dynamic>> components) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (int index = 0; index < components.length; index++) ...[
-          if (index > 0) const SizedBox(height: 14),
+  Widget _column(List<Map<String, dynamic>> components,
+      {bool fillHeight = false}) {
+    final List<Widget> children = [
+      for (int index = 0; index < components.length; index++) ...[
+        if (index > 0) const SizedBox(height: 14),
+        if (fillHeight && componentFillRegion(components[index]))
+          Expanded(
+            child: _FlowComponent(
+                component: components[index],
+                device: device,
+                onAction: onAction,
+                bindingFor: bindingFor,
+                fillHeight: true),
+          )
+        else
           _FlowComponent(
               component: components[index],
               device: device,
               onAction: onAction,
               bindingFor: bindingFor),
-        ],
       ],
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
+      children: children,
+    );
+  }
+
+  /// One fullscreen/rail region: scrolls like the web region, unless a
+  /// component has fillRegion - then the column takes the full region
+  /// height and that component expands to fill it (web height:100%).
+  Widget _regionBody(List<Map<String, dynamic>> components,
+      {EdgeInsets padding = EdgeInsets.zero}) {
+    final bool fills = components.any(componentFillRegion);
+    final Widget column = _column(components, fillHeight: fills);
+    return Padding(
+      padding: padding,
+      child: fills ? column : SingleChildScrollView(child: column),
     );
   }
 
@@ -354,32 +507,141 @@ class _TemplatePage extends StatelessWidget {
     final List<Map<String, dynamic>> main = _region('main');
     final List<Map<String, dynamic>> sidebar =
         hasSidebar ? _region('sidebar') : const [];
-    return SingleChildScrollView(
+    if (!fullscreen) {
+      return SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (header.isNotEmpty) ...[
+              _column(header),
+              const SizedBox(height: 14)
+            ],
+            if (sidebar.isEmpty)
+              _column(main)
+            else
+              LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  // grid-template-columns: minmax(0,2fr) minmax(220px,1fr), gap 14.
+                  final double sidebarWidth =
+                      math.max(220, (constraints.maxWidth - 14) / 3);
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _column(main)),
+                      const SizedBox(width: 14),
+                      SizedBox(width: sidebarWidth, child: _column(sidebar)),
+                    ],
+                  );
+                },
+              ),
+          ],
+        ),
+      );
+    }
+    final bool rail = layoutVariant == 'rail-checkout';
+    final Color background =
+        smartColorForShell(canvasFillColor) ?? const Color(0xFFF7F7F7);
+    if (rail) {
+      // Grid: columns (phone 132 / else 224) + 1fr, rows 1fr + 84.
+      final Widget grid = Column(
+        children: [
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: phone ? 132 : 224,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFFFFFF),
+                    border: Border(right: BorderSide(color: Color(0xFFEEEEEE))),
+                  ),
+                  child: _regionBody(header),
+                ),
+                Expanded(
+                  child: ColoredBox(
+                    color: smartColorForShell(canvasFillColor) ??
+                        const Color(0xFFF8F8F8),
+                    child: _regionBody(main,
+                        padding: EdgeInsets.all(phone ? 10 : 24)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (hasSidebar)
+            Container(
+              height: 84,
+              decoration: BoxDecoration(
+                // Overlay open: the sidebar element itself moves to
+                // cover the grid (web gridRow 1 / -1, transparent).
+                color: overlayOpen
+                    ? const Color(0x00000000)
+                    : const Color(0xFFFFFFFF),
+                border: overlayOpen
+                    ? null
+                    : const Border(top: BorderSide(color: Color(0xFFE9E9E9))),
+              ),
+              child: overlayOpen ? null : _column(sidebar, fillHeight: true),
+            ),
+        ],
+      );
+      return ColoredBox(
+        color: background,
+        child: hasSidebar && overlayOpen
+            ? Stack(children: [
+                grid,
+                Positioned.fill(child: _column(sidebar, fillHeight: true)),
+              ])
+            : grid,
+      );
+    }
+    // Fullscreen, no rail: header above, main (+ sidebar column
+    // minmax(300px,30%) when not phone) below, each region scrolls.
+    return ColoredBox(
+      color: background,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (header.isNotEmpty) ...[
-            _column(header),
-            const SizedBox(height: 14)
-          ],
-          if (sidebar.isEmpty)
-            _column(main)
-          else
-            LayoutBuilder(
+          if (header.isNotEmpty) _column(header),
+          Expanded(
+            child: LayoutBuilder(
               builder: (BuildContext context, BoxConstraints constraints) {
-                // grid-template-columns: minmax(0,2fr) minmax(220px,1fr), gap 14.
-                final double sidebarWidth =
-                    math.max(220, (constraints.maxWidth - 14) / 3);
+                // grid-template-columns: minmax(0,1fr) minmax(300px,30%);
+                // phone: one column (sidebar below main in the grid row
+                // order the web emits - main then sidebar stacked by the
+                // single column; here sidebar takes the lower half).
+                final double sidebarWidth = hasSidebar && !phone
+                    ? math.max(300, constraints.maxWidth * 0.30)
+                    : 0;
+                final Widget mainRegion =
+                    _regionBody(main, padding: EdgeInsets.all(phone ? 12 : 20));
+                final Widget sidebarRegion = Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFFFF),
+                    border: phone
+                        ? null
+                        : const Border(
+                            left: BorderSide(color: Color(0xFFE8E8E8))),
+                  ),
+                  child: _regionBody(sidebar),
+                );
+                if (!hasSidebar) return mainRegion;
+                if (phone) {
+                  return Column(children: [
+                    Expanded(child: mainRegion),
+                    Expanded(child: sidebarRegion),
+                  ]);
+                }
                 return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: _column(main)),
-                    const SizedBox(width: 14),
-                    SizedBox(width: sidebarWidth, child: _column(sidebar)),
+                    Expanded(child: mainRegion),
+                    SizedBox(width: sidebarWidth, child: sidebarRegion),
                   ],
                 );
               },
             ),
+          ),
         ],
       ),
     );
@@ -393,7 +655,11 @@ class _FlowComponent extends StatelessWidget {
       {required this.component,
       required this.device,
       required this.onAction,
-      required this.bindingFor});
+      required this.bindingFor,
+      this.fillHeight = false});
+
+  /// Parent gives this component the full region height (fillRegion).
+  final bool fillHeight;
 
   final Map<String, dynamic> component;
   final String device;
@@ -420,7 +686,13 @@ class _FlowComponent extends StatelessWidget {
         device: device,
         onAction: onAction,
         bindingFor: bindingFor);
-    if (height != null) rendered = SizedBox(height: height, child: rendered);
+    if (fillHeight && componentFillRegion(component)) {
+      // fillRegion: height 100% of the region (parent Expanded in a
+      // fill-height column; in a plain column this is a no-op stretch).
+      rendered = SizedBox.expand(child: rendered);
+    } else if (height != null) {
+      rendered = SizedBox(height: height, child: rendered);
+    }
     final double? width = (layoutStyle['width'] as num?)?.toDouble();
     if (width != null) {
       rendered = Align(
@@ -438,6 +710,19 @@ class _FlowComponent extends StatelessWidget {
     final double? opacity = (layoutStyle['opacity'] as num?)?.toDouble();
     if (opacity != null && opacity < 1) {
       rendered = Opacity(opacity: opacity.clamp(0, 1), child: rendered);
+    }
+    // templatePlacement: translate + rotate about the centre, flow
+    // unchanged (web transform, transformOrigin center center).
+    final ({double x, double y, double rotation})? placement =
+        templatePlacement(component);
+    if (placement != null) {
+      rendered = Transform.translate(
+        offset: Offset(placement.x, placement.y),
+        child: Transform.rotate(
+          angle: placement.rotation * math.pi / 180,
+          child: rendered,
+        ),
+      );
     }
     return rendered;
   }

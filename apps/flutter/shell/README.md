@@ -1,53 +1,178 @@
-# GO Publish Flutter shell (minimal start)
+# GO Publish Flutter shell
 
-Renders one page of a tenant `ui.json` (Agent 1 contract,
-`docs/go-publish/CONTRACT.md`) with `smart_widgets`.
-
-## What it does now
-
-- `lib/ui_page_renderer.dart`: decoded ui.json map in, widget tree out.
-  Home page (or a named page), components mapped by `type`.
-- Real rendering for all 32 smart component types, constructed by the
-  generated factory (`lib/smart_component_factory.g.dart`, regenerate
-  with `node apps/flutter/tool/generate_shell_factory.mjs`) with every
-  saved property; an absent property takes the constructor default.
-  Common parameters (`id`, `label`, `visible`, `position`, `region`) are
-  passed through; `visible: false` hides the component.
-- Only an unknown type is a clear placeholder naming its type and label.
-- Events route to one callback: `onAction(componentId, event, value)`.
-- Binding: one stable `SmartBindingController` per component id, built
-  from ui.json `{kind: binding, functionsKey}` properties. Updating a
-  controller rebuilds only that component, never the page (owner rule).
-  Host may pass its own `bindings` map and write resolved values into
-  it. Binding `onChange`/`onTap` route through `onBindingAction`
-  (componentId, functionsKey, event, value) - stub transport, no server
-  yet; without it the shell accepts change values locally into that
-  component's controller only.
-- `lib/main.dart`: runs the shell on a small built-in demo page.
-- Test renders Agent 1's sample package
-  (`test/fixtures/sample_ui.json`, copied from
-  `docs/go-publish/sample/ui.json` on `go-publish/converter`).
-
-## What it does not do yet (later part B)
-
-- No platform login, no fetching the tenant package from the Go server.
-- No data resolution yet: bound values arrive only when the host writes
-  them into the component's binding controller; until then a bound text
-  shows the component label.
-- No offline SQLite cache, queued actions or sync.
-- Layout copies the web runtime: variant by viewport width, template
-  regions (14px grid gap, sidebar column), free-canvas absolute
-  positions scaled like the published app screen, container children
-  absolute in canvas / flowing in template, layoutStyle overrides.
-  Not yet: fullscreen/rail template modes and standalone presentation
-  (contract does not carry those flags yet), extra-width canvas
-  widening, visibility formula layers.
-- No Android/iOS/desktop platform folders generated yet; this is a Dart
-  package with tests until the app scaffold is approved.
+Renders a tenant app from `ui.json` (Agent 1 contract,
+`docs/go-publish/CONTRACT.md`) with `smart_widgets`, signed in through
+the platform login and talking to the Agent 2 Go runtime HTTP API
+(`apps/go-runtime/engine/http.go`). One stable
+`SmartBindingController` per component id: a resolved value rebuilds
+only that component, never the page.
 
 ## Run
 
 ```
+flutter pub get
 flutter analyze
 flutter test
+
+# Against a server (platform login + Go runtime on one host):
+flutter run --dart-define=SERVER_BASE=https://tenant.example
+
+# Go runtime and platform on different hosts, custom domain bound
+# to one app (no app switcher):
+flutter run --dart-define=SERVER_BASE=https://go.example \
+  --dart-define=PLATFORM_BASE=https://platform.example \
+  --dart-define=CUSTOM_DOMAIN=till.tenant.example \
+  --dart-define=TIME_ZONE=Europe/London
 ```
+
+With no `SERVER_BASE`, `main.dart` renders a small built-in demo page.
+No Android/iOS/desktop platform folders yet; this is a Dart package
+with tests until the app scaffold is approved.
+
+## How it works
+
+- **Login is always the single platform login.** The Go API has no
+  username/password endpoint, so the shell posts to the main platform
+  server `POST /api/auth/login` (web `loginView.tsx` look and words,
+  MFA via `POST /api/auth/mfa/verify`) and takes the platform refresh
+  token from the `md_refresh` cookie. That token is exchanged at
+  `POST /api/go/auth/app/session {app, platformRefreshToken}`.
+- **Host binding first:** `GET /api/go/host?host=` — `app` (custom
+  domain) opens that one app with no switcher; `platform`/`tenant`
+  shows the app switcher (`GET /api/go/apps`, PascalCase
+  `{AppAPI, Label}`) after login.
+- **Layout:** `GET /api/go/apps/{app}/layout` (raw ui.json, ETag
+  version). Cached through the injected `LayoutCache` for offline
+  open (in-memory default).
+- **Page data:** `POST /api/go/apps/{app}/pages/{page}/data {values}`;
+  answer `data` is keyed by bindingKey
+  `<variantKey>/<componentId>/<property>`. A QueryResult
+  `{Records, Total, NextCursor}` (PascalCase, no Go JSON tags)
+  becomes that component's rows (+ options for selector/lookup/tabs,
+  `totalRows` for the table footer); a scalar becomes its value
+  (visible/disabled/readonly/error by property name).
+- **Actions:** `POST /api/go/apps/{app}/actions
+  {bindingKey, event, values, answers, requestId}`. The bindingKey is
+  the component's `actionFlows` functionsKey (saved click/change and
+  binding onTap/onChange are de-duplicated to one run). `Values`
+  update page values and any component named by a key; effects apply
+  in order: set-value/set-property, page-value (incl. `basketOpen`
+  rail overlay), info-screen (OK re-runs event `ok`), confirm-screen
+  (Yes/No re-runs event `yes`/`no`), navigate/screen (current page or
+  popup/fullscreen dialog), close-screen, filter (refetch data).
+  SIGNIN's wrapped `{result, access_token, refresh_token, staff}`
+  rotates the stored tokens. Device/print/flow/lock/pair effects go
+  to the host `onEffect` hook or show a clear "not available" message
+  — never a fake success. `Needs` (location/create-pdf) likewise.
+- **Session:** access token in memory, refresh tokens in the injected
+  `TokenStore`. A session error refreshes the app session once
+  (`POST /api/go/auth/app/refresh`) and retries. Stored platform
+  refresh restores the login and last app on start. Sign-out posts
+  `/api/go/auth/sign-out`, clears tokens, layout cache and offline
+  store.
+- **Assets:** `SmartAssetsScope` once per page with baseUrl
+  `<server>/api/go/apps/{app}/` (the asset route), `assetPaths`
+  recovered from `assets/<uuid>.<ext>` paths in ui.json, and the
+  session Bearer token as an image header (`SmartAssets.headers`,
+  added part B; empty = previous behaviour). Video sources get the
+  same headers.
+- **reportApi:** the Go API has no report routes yet, so
+  `UnavailableReportApi` throws a clear unavailable error on every
+  call (the widget shows it like a web report error). Nothing faked.
+- **Table sort:** `onSortRequest` is wired; the shell refetches page
+  data with `sortField`/`sortDirection` in `values` (server gap
+  below).
+- **Layout (step 2):** standalone template pages render fullscreen
+  (header above; main + sidebar `minmax(300px,30%)`, phone stacked;
+  region padding 20/12). `presentationLayout: 'rail-checkout'` puts
+  the header in a left rail (224, phone 132), main beside it (padding
+  24/10) and the sidebar as an 84px bottom bar; `basketOpen` makes
+  the sidebar cover the whole grid. `fillRegion` components expand to
+  their region height; `templatePlacement {x,y,rotation}` translates/
+  rotates in flow (web clamps). Standalone free-canvas is scale 1,
+  full screen, standalone component fills it. Extra-width canvas
+  widening (right column moves, covering surfaces widen) applies in
+  `ShellCanvasFit.widthFirst` (web non-app canvas); the published
+  app screen fit (`appScreen`, default) matches the web app runtime,
+  which does not widen.
+
+## Offline
+
+The shell builds no SQLite cache or queue. It calls the
+`apps/flutter_offline` public API (branch `go-publish/offline`):
+`fetchAndCachePageData`/`readCachedPageData` for permitted page data,
+`enqueueAction` when an action hits a network failure, `syncNow()`
+on open and from the "waiting" button (replay through the actions
+endpoint in queue order, stable requestId), `noteServerState` with
+the layout version, `clearAll()` on sign-out. The shell injects
+`OfflineTransport` (adds the Bearer token, refreshes once).
+
+That package is not in this branch's working tree, so
+`lib/offline_api.dart` mirrors its public API exactly (same class and
+method names) and the host injects an `OfflineStore` via
+`offlineStoreFactory`. When the branches merge: add
+
+```yaml
+dependencies:
+  flutter_offline:
+    path: ../../flutter_offline
+```
+
+to `shell/pubspec.yaml` (a path reference, not an edit outside
+`apps/flutter`), delete the mirror, import
+`package:flutter_offline/flutter_offline.dart`, and open the store
+with `openOfflineStore(OfflineConfig(databasePath: …, appApiName: …,
+transport: …, encryptionKey: …))`. Shell code does not change.
+Production also needs the host to ship SQLCipher
+(`sqlcipher_flutter_libs`) and supply the key from secure storage,
+per that package's README.
+
+## Proposed dependencies (not added, need approval)
+
+- `flutter_secure_storage` — production `TokenStore` (Keychain/
+  Keystore) for the platform/app refresh tokens, and the offline
+  database encryption key. Until approved the default `TokenStore`
+  is in-memory: sign-in lasts for the run only. Only session tokens
+  are ever stored; never passwords or PINs.
+- `sqlcipher_flutter_libs` + `sqlite3_flutter_libs` — only as the
+  offline package's README requires, when it is wired in.
+- A documents-directory plugin (e.g. `path_provider`) for the
+  offline database file and a file-backed `LayoutCache`, when the
+  app scaffold lands.
+
+No new dependency was added in part B; HTTP is `dart:io` behind the
+injectable `ShellHttpTransport`.
+
+## Exact gaps (Agent 1/2, not invented around)
+
+1. **No platform login endpoint in the Go API** — shell uses the main
+   server `/api/auth/login` + `md_refresh` cookie. If the Go runtime
+   must stand alone, Agent 2 needs a login (or token-exchange)
+   endpoint; MFA/passkey/till-PIN flows beyond code verify are not
+   in the shell.
+2. **No manifest endpoint** — `assetPaths` uuid→path is recovered
+   from ui.json package paths; a runtime `asset:<uuid>` value for an
+   asset not referenced in ui.json cannot resolve. Serve the manifest
+   (or an assets list) to fix.
+3. **No report routes** — reportApi unavailable (above).
+4. **Table server sort** — `data/query` takes only `{queryId,
+   values}` with no sort parameter, and nothing serves the
+   queryId↔bindingKey map, so the shell cannot ask the server for a
+   sorted refetch of one table. Needs a sort field on the query/page
+   data request or the shared-query map in the layout answer.
+5. **No resolved-binding semantics** — page data/action `Values` are
+   mapped to components by bindingKey segment and value shape (see
+   above). Formula-formatted display text, options labels beyond
+   Name/Label/Title, disabled/visible formula results and onDemand
+   queries have no served description; the shell applies what the
+   shapes carry and no more.
+6. **Offline API has no ui.json/layout cache** — layout caching is a
+   host-injected `LayoutCache` (in-memory default) until
+   flutter_offline grows one. Page data + action queue are fully
+   through its API.
+7. **Token answer carries no time zone/locale** — `timeZone` is host
+   config (`TIME_ZONE`) until the session answer includes the
+   company zone.
+8. **Effects without shell implementations** — device, print, flow,
+   lock-screen, pair-display/guest, run-on-page, and `Needs`
+   location/create-pdf show a clear message or go to the host hook.

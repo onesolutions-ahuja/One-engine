@@ -27,14 +27,43 @@ export const componentLibrariesDirectory = join(
 // Defaults are the catalog defaults (apps/web/test/fixtures/ribbon-catalog.json), which is
 // also what the runtime falls back to: SmartCart.jsx shows all five columns when
 // columnVisibility is not a list, SmartRuntime.jsx falls back to false for defaultCheck.
+// Part offsets (smart/shared/SmartPartPlacement.js smartPartOffsetStyle):
+// a part dragged in the Page Builder saves <prefix>OffsetX/Y in px, read
+// with Number(), rounded and clamped to +-2000; no offset saved adds no
+// style. They are real saved properties missing from the manifest, so
+// they are carried here with the unset default '' (not typed = no offset).
+const offsetProperties = (prefixes) => prefixes.flatMap((prefix) => [
+  {name: `${prefix}OffsetX`, control: 'number', defaultValue: ''},
+  {name: `${prefix}OffsetY`, control: 'number', defaultValue: ''},
+]);
+
 const manifestGaps = {
   smart_cart: [
     {name: 'columnVisibility', control: 'data',
      defaultValue: ['Column 1', 'Column 2', 'Column 3', 'Column 4', 'Column 5']},
+    // Every part SmartCart.jsx offsets: qty buttons/box, header, product
+    // image, the four custom buttons, summary and footer (total line).
+    ...offsetProperties([
+      'qtyDecrease', 'qtyBox', 'qtyIncrease', 'header', 'image',
+      'customButton1', 'customButton2', 'customButton3', 'customButton4',
+      'summary', 'footer',
+    ]),
   ],
   smart_toggle: [
     {name: 'defaultCheck', control: 'data', defaultValue: false},
   ],
+  // SmartNumpad.jsx shows custom button N unless customButtonNVisible
+  // === false (the ribbon eye writes it); missing from the manifest.
+  smart_numpad: [1, 2, 3].map((number) => ({
+    name: `customButton${number}Visible`, control: 'boolean',
+    defaultValue: true,
+  })),
+  // The badge part offset (SmartRuntime.jsx badge span) on every
+  // component that renders a badge.
+  smart_card_grid: offsetProperties(['badge']),
+  smart_id_card: offsetProperties(['badge']),
+  smart_image: offsetProperties(['badge']),
+  smart_profile_grid: offsetProperties(['badge']),
 };
 
 // Renderer-truth defaults (owner decision, 2026-12-20): for these five booleans
@@ -47,8 +76,18 @@ const manifestGaps = {
 // smart_button.headerBold - web unset renders weight 600, true 700,
 // false 400, so the API parameter is bool? with null = unset = 600.
 // Generator-side only; other components keep their boolean headerBold.
+// Same treatment where the renderer default for unset differs from the
+// generated boolean default (chart flags, video autoplay/muted/loop):
+// null = unset, the widget applies the renderer fallback.
 export const nullableProperties = {
   smart_button: ['headerBold'],
+  // chartData.mjs flag(value, fallback): unset is values=true, grid=true
+  // unless donut, legend=true only for donut; a saved false must stay
+  // distinguishable from unset, so bool? with null = unset.
+  smart_chart: ['chartShowValues', 'chartShowGrid', 'chartShowLegend'],
+  // smart_video off(value): autoplay/muted/loop are on unless saved
+  // false/'false'/0/'0'; unset must not read as the generated false.
+  smart_video: ['videoAutoplay', 'videoMuted', 'videoLoop'],
 };
 
 export const rendererTruthDefaults = {

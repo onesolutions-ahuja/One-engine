@@ -22,12 +22,12 @@
 // are built. The generator never overwrites this file.
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'smart_assets.dart';
 import 'smart_binding.dart';
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
@@ -294,22 +294,8 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
     widget.bound.onTap?.call({'action': action, ...payload});
   }
 
-  ImageProvider? _provider(String src) {
-    if (src.startsWith('data:image/')) {
-      final int comma = src.indexOf(',');
-      if (comma < 0) return null;
-      try {
-        return MemoryImage(base64Decode(src.substring(comma + 1)));
-      } on FormatException {
-        return null;
-      }
-    }
-    if (src.startsWith('asset:')) return AssetImage(src.substring(6));
-    if (src.startsWith('http://') || src.startsWith('https://')) {
-      return NetworkImage(src);
-    }
-    return null;
-  }
+  ImageProvider? _provider(String src) =>
+      smartImageProvider(src, SmartAssetsScope.maybeOf(context));
 
   Widget _headerButton(String label, VoidCallback? onTap) {
     return Semantics(

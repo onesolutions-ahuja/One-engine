@@ -7,6 +7,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_assets.dart';
 import 'smart_binding.dart';
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
@@ -92,6 +93,8 @@ class SmartCart extends SmartCartProps {
     super.customButton1Fill,
     super.customButton1Height,
     super.customButton1Label,
+    super.customButton1OffsetX,
+    super.customButton1OffsetY,
     super.customButton1Placement,
     super.customButton1Radius,
     super.customButton1Shadow,
@@ -107,6 +110,8 @@ class SmartCart extends SmartCartProps {
     super.customButton2Fill,
     super.customButton2Height,
     super.customButton2Label,
+    super.customButton2OffsetX,
+    super.customButton2OffsetY,
     super.customButton2Placement,
     super.customButton2Radius,
     super.customButton2Shadow,
@@ -116,6 +121,10 @@ class SmartCart extends SmartCartProps {
     super.customButton2Visible,
     super.customButton2Width,
     super.customButton2WrapText,
+    super.customButton3OffsetX,
+    super.customButton3OffsetY,
+    super.customButton4OffsetX,
+    super.customButton4OffsetY,
     super.discountLabel,
     super.discountValue,
     super.emptySubtitle,
@@ -125,6 +134,8 @@ class SmartCart extends SmartCartProps {
     super.footerBold,
     super.footerBorderColor,
     super.footerHeight,
+    super.footerOffsetX,
+    super.footerOffsetY,
     super.footerTextColor,
     super.footerTextSize,
     super.footerWidth,
@@ -135,6 +146,8 @@ class SmartCart extends SmartCartProps {
     super.headerBorderColor,
     super.headerBoxHeight,
     super.headerBoxWidth,
+    super.headerOffsetX,
+    super.headerOffsetY,
     super.headerRadius,
     super.headerShadow,
     super.headerTextColor,
@@ -145,6 +158,8 @@ class SmartCart extends SmartCartProps {
     super.imageBorderColor,
     super.imageFill,
     super.imageHeight,
+    super.imageOffsetX,
+    super.imageOffsetY,
     super.imagePlacement,
     super.imageRadius,
     super.imageShadow,
@@ -154,11 +169,15 @@ class SmartCart extends SmartCartProps {
     super.objectApiName2,
     super.objectApiName3,
     super.pageIcon,
+    super.qtyBoxOffsetX,
+    super.qtyBoxOffsetY,
     super.qtyDecreaseAlignment,
     super.qtyDecreaseBold,
     super.qtyDecreaseBorderColor,
     super.qtyDecreaseFill,
     super.qtyDecreaseHeight,
+    super.qtyDecreaseOffsetX,
+    super.qtyDecreaseOffsetY,
     super.qtyDecreasePlacement,
     super.qtyDecreaseRadius,
     super.qtyDecreaseShape,
@@ -171,6 +190,8 @@ class SmartCart extends SmartCartProps {
     super.qtyIncreaseBorderColor,
     super.qtyIncreaseFill,
     super.qtyIncreaseHeight,
+    super.qtyIncreaseOffsetX,
+    super.qtyIncreaseOffsetY,
     super.qtyIncreasePlacement,
     super.qtyIncreaseRadius,
     super.qtyIncreaseShadow,
@@ -215,6 +236,8 @@ class SmartCart extends SmartCartProps {
     super.summaryBackgroundColor,
     super.summaryBorderColor,
     super.summaryHeight,
+    super.summaryOffsetX,
+    super.summaryOffsetY,
     super.summaryRadius,
     super.summaryShadow,
     super.summaryTextColor,
@@ -769,38 +792,42 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
   Widget _header() {
     final fill = smartFill(cart.headerBodyColor);
     final double height = smartNumber(cart.headerBoxHeight, 52, minimum: 24);
-    return Container(
-      constraints: BoxConstraints(minHeight: height),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: fill.color ?? const Color(0xFF255D9D),
-        gradient: fill.gradient,
-        border: Border.all(
-            color:
-                smartColor(cart.headerBorderColor) ?? const Color(0x00000000)),
-        borderRadius: BorderRadius.circular(
-            smartNumber(cart.headerRadius, 12, maximum: 600)),
-        boxShadow: smartShadow(cart.headerShadow),
-      ),
-      alignment: switch (cart.headerAlignment) {
-        'center' => Alignment.center,
-        'right' => Alignment.centerRight,
-        _ => Alignment.centerLeft,
-      },
-      child: Text(
-        _literalOr(cart.label ?? '', 'Smart Cart'),
-        maxLines: cart.headerWrapText ? null : 1,
-        overflow: cart.headerWrapText ? null : TextOverflow.ellipsis,
-        textAlign: smartTextAlign(cart.headerAlignment),
-        style: smartTextStyle(
-          fontSize:
-              smartNumber(cart.headerTextSize, 18, minimum: 8, maximum: 96),
-          color: smartColor(cart.headerTextColor) ?? const Color(0xFFFFFFFF),
-          fontWeight: cart.headerBold ? FontWeight.w700 : FontWeight.w700,
-          height: 1.3,
-        ),
-      ),
-    );
+    return smartPartOffset(
+        cart.headerOffsetX,
+        cart.headerOffsetY,
+        Container(
+          constraints: BoxConstraints(minHeight: height),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: fill.color ?? const Color(0xFF255D9D),
+            gradient: fill.gradient,
+            border: Border.all(
+                color: smartColor(cart.headerBorderColor) ??
+                    const Color(0x00000000)),
+            borderRadius: BorderRadius.circular(
+                smartNumber(cart.headerRadius, 12, maximum: 600)),
+            boxShadow: smartShadow(cart.headerShadow),
+          ),
+          alignment: switch (cart.headerAlignment) {
+            'center' => Alignment.center,
+            'right' => Alignment.centerRight,
+            _ => Alignment.centerLeft,
+          },
+          child: Text(
+            _literalOr(cart.label ?? '', 'Smart Cart'),
+            maxLines: cart.headerWrapText ? null : 1,
+            overflow: cart.headerWrapText ? null : TextOverflow.ellipsis,
+            textAlign: smartTextAlign(cart.headerAlignment),
+            style: smartTextStyle(
+              fontSize:
+                  smartNumber(cart.headerTextSize, 18, minimum: 8, maximum: 96),
+              color:
+                  smartColor(cart.headerTextColor) ?? const Color(0xFFFFFFFF),
+              fontWeight: cart.headerBold ? FontWeight.w700 : FontWeight.w700,
+              height: 1.3,
+            ),
+          ),
+        ));
   }
 
   Widget _supporting(String text) {
@@ -1059,7 +1086,9 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       Map<String, Object?> payload, Object? itemId) {
     final String? imageField = _directField(cart.imageSource);
     final Object? imageValue = imageField != null ? record[imageField] : null;
-    final String src = imageValue?.toString() ?? '';
+    final String src = smartResolveImageSource(
+            imageValue?.toString(), SmartAssetsScope.maybeOf(context)) ??
+        '';
     final double imageHeight = smartNumber(cart.imageHeight, 44, minimum: 16);
     final double imageWidth = smartNumberIsTyped(cart.imageWidth)
         ? smartNumber(cart.imageWidth, 44, maximum: 1200)
@@ -1079,27 +1108,30 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         boxShadow: smartShadow(cart.imageShadow),
       ),
     );
-    Widget image = SizedBox(
-      width: imageWidth,
-      height: imageHeight,
-      child: src.startsWith('http://') || src.startsWith('https://')
-          ? ClipRRect(
-              borderRadius: BorderRadius.circular(
-                  smartNumber(cart.imageRadius, 4, maximum: 600)),
-              child: Image.network(
-                src,
-                fit: cart.imageFill == 'fit'
-                    ? BoxFit.contain
-                    : cart.imageFill == 'stretch'
-                        ? BoxFit.fill
-                        : BoxFit.cover,
-                errorBuilder:
-                    (BuildContext context, Object error, StackTrace? stack) =>
+    Widget image = smartPartOffset(
+        cart.imageOffsetX,
+        cart.imageOffsetY,
+        SizedBox(
+          width: imageWidth,
+          height: imageHeight,
+          child: src.isNotEmpty
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(
+                      smartNumber(cart.imageRadius, 4, maximum: 600)),
+                  child: Image(
+                    image: smartImageProvider(src, null)!,
+                    fit: cart.imageFill == 'fit'
+                        ? BoxFit.contain
+                        : cart.imageFill == 'stretch'
+                            ? BoxFit.fill
+                            : BoxFit.cover,
+                    errorBuilder: (BuildContext context, Object error,
+                            StackTrace? stack) =>
                         placeholder,
-              ),
-            )
-          : placeholder,
-    );
+                  ),
+                )
+              : placeholder,
+        ));
     final String? supportingField = _directField(cart.rowSupportingSource);
     final String supporting = supportingField != null
         ? (record[supportingField]?.toString() ?? '')
@@ -1207,9 +1239,12 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                       ? cart.qtyDecreaseBorderColor
                       : cart.qtyIncreaseBorderColor) ??
                   const Color(0xFFBDCCDC)),
-          borderRadius: BorderRadius.circular(smartNumber(
-              decrease ? cart.qtyDecreaseRadius : cart.qtyIncreaseRadius, 999,
-              maximum: 600)),
+          borderRadius: smartShapeRadius(
+              decrease ? cart.qtyDecreaseShape : cart.qtyIncreaseShape,
+              smartNumber(
+                  decrease ? cart.qtyDecreaseRadius : cart.qtyIncreaseRadius,
+                  999,
+                  maximum: 600)),
           boxShadow: decrease ? null : smartShadow(cart.qtyIncreaseShadow),
         ),
         alignment: Alignment.center,
@@ -1232,28 +1267,35 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
           ),
         ),
       );
+      // Web smartCustomButtonAppearance shape mask on qty buttons.
+      button = SmartShapeMask(
+          shapeId: decrease ? cart.qtyDecreaseShape : cart.qtyIncreaseShape,
+          child: button);
       if (disabled) button = Opacity(opacity: 0.45, child: button);
-      return Semantics(
-        button: true,
-        explicitChildNodes: true,
-        enabled: !disabled,
-        label: label,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: disabled
-              ? null
-              : () => cart.onQtyIcon?.call({
-                    ...payload,
-                    'delta': decrease ? -1 : 1,
-                    'operation': decrease ? 'decrement' : 'increment',
-                    'fieldApiName': fieldName,
-                    'quantity': quantity == quantity.roundToDouble()
-                        ? quantity.toInt()
-                        : quantity,
-                  }),
-          child: button,
-        ),
-      );
+      return smartPartOffset(
+          decrease ? cart.qtyDecreaseOffsetX : cart.qtyIncreaseOffsetX,
+          decrease ? cart.qtyDecreaseOffsetY : cart.qtyIncreaseOffsetY,
+          Semantics(
+            button: true,
+            explicitChildNodes: true,
+            enabled: !disabled,
+            label: label,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: disabled
+                  ? null
+                  : () => cart.onQtyIcon?.call({
+                        ...payload,
+                        'delta': decrease ? -1 : 1,
+                        'operation': decrease ? 'decrement' : 'increment',
+                        'fieldApiName': fieldName,
+                        'quantity': quantity == quantity.roundToDouble()
+                            ? quantity.toInt()
+                            : quantity,
+                      }),
+              child: button,
+            ),
+          ));
     }
 
     final String quantityText = quantity == quantity.roundToDouble()
@@ -1269,20 +1311,23 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
               glyph: '−', label: 'Decrease quantity for $name', decrease: true),
           SizedBox(width: bar ? 8 : 4),
           if (canType)
-            _QtyBox(
-              value: quantity,
-              disabled: recordId == null,
-              label: 'Quantity for $name',
-              style: qtyStyle,
-              onCommit: (int next) => cart.onChange?.call({
-                ...payload,
-                'value': next,
-                'quantity': next,
-                'delta': next - quantity,
-                'operation': 'set',
-                'fieldApiName': fieldName,
-              }),
-            )
+            smartPartOffset(
+                cart.qtyBoxOffsetX,
+                cart.qtyBoxOffsetY,
+                _QtyBox(
+                  value: quantity,
+                  disabled: recordId == null,
+                  label: 'Quantity for $name',
+                  style: qtyStyle,
+                  onCommit: (int next) => cart.onChange?.call({
+                    ...payload,
+                    'value': next,
+                    'quantity': next,
+                    'delta': next - quantity,
+                    'operation': 'set',
+                    'fieldApiName': fieldName,
+                  }),
+                ))
           else
             ConstrainedBox(
               constraints: const BoxConstraints(minWidth: 18),
@@ -1384,7 +1429,8 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         String shadow,
         SmartNumber width,
         SmartNumber height,
-        bool wrap
+        bool wrap,
+        String shape
       }) look = switch (action.number) {
         1 => (
             fill: cart.customButton1Fill,
@@ -1397,6 +1443,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             width: cart.customButton1Width,
             height: cart.customButton1Height,
             wrap: cart.customButton1WrapText,
+            shape: cart.customButton1Shape,
           ),
         2 => (
             fill: cart.customButton2Fill,
@@ -1409,6 +1456,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             width: cart.customButton2Width,
             height: cart.customButton2Height,
             wrap: cart.customButton2WrapText,
+            shape: cart.customButton2Shape,
           ),
         _ => (
             fill: '#ffffff',
@@ -1421,6 +1469,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             width: 'auto',
             height: 'auto',
             wrap: true,
+            shape: 'none',
           ),
       };
       final fill = smartFill(look.fill);
@@ -1439,8 +1488,8 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
           gradient: fill.gradient,
           border: Border.all(
               color: smartColor(look.border) ?? const Color(0xFF8BADD8)),
-          borderRadius:
-              BorderRadius.circular(smartNumber(look.radius, 6, maximum: 600)),
+          borderRadius: smartShapeRadius(
+              look.shape, smartNumber(look.radius, 6, maximum: 600)),
           boxShadow: smartShadow(look.shadow),
         ),
         child: Row(
@@ -1474,21 +1523,31 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
           ],
         ),
       );
+      button = SmartShapeMask(shapeId: look.shape, child: button);
       if (disabled) button = Opacity(opacity: 0.5, child: button);
-      return Semantics(
-        button: true,
-        explicitChildNodes: true,
-        enabled: !disabled,
-        label: label,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: disabled
-              ? null
-              : () => action.callback
-                  ?.call({...payload, 'selectedRowIndex': index}),
-          child: button,
-        ),
-      );
+      final (Object?, Object?) customOffset = switch (action.number) {
+        1 => (cart.customButton1OffsetX, cart.customButton1OffsetY),
+        2 => (cart.customButton2OffsetX, cart.customButton2OffsetY),
+        3 => (cart.customButton3OffsetX, cart.customButton3OffsetY),
+        _ => (cart.customButton4OffsetX, cart.customButton4OffsetY),
+      };
+      return smartPartOffset(
+          customOffset.$1,
+          customOffset.$2,
+          Semantics(
+            button: true,
+            explicitChildNodes: true,
+            enabled: !disabled,
+            label: label,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: disabled
+                  ? null
+                  : () => action.callback
+                      ?.call({...payload, 'selectedRowIndex': index}),
+              child: button,
+            ),
+          ));
     }
 
     final String? firstRight = actions
@@ -1571,55 +1630,63 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             : [labelWidget, const SizedBox(width: 15), amountWidget],
       );
       if (total) {
-        row = Container(
-          padding: const EdgeInsets.only(top: 8),
-          decoration: BoxDecoration(
-            color: smartFill(cart.footerBackgroundColor).color,
-            gradient: smartFill(cart.footerBackgroundColor).gradient,
-            border: Border(
-                top: BorderSide(
-                    color: smartColor(cart.footerBorderColor) ??
-                        const Color(0xFFDCE4EE))),
-          ),
-          child: row,
-        );
+        row = smartPartOffset(
+            cart.footerOffsetX,
+            cart.footerOffsetY,
+            Container(
+              padding: const EdgeInsets.only(top: 8),
+              decoration: BoxDecoration(
+                color: smartFill(cart.footerBackgroundColor).color,
+                gradient: smartFill(cart.footerBackgroundColor).gradient,
+                border: Border(
+                    top: BorderSide(
+                        color: smartColor(cart.footerBorderColor) ??
+                            const Color(0xFFDCE4EE))),
+              ),
+              child: row,
+            ));
       }
       return row;
     }
 
-    return Container(
-      constraints: BoxConstraints(
-          minHeight: smartNumber(cart.summaryHeight, 148, minimum: 40)),
-      padding: EdgeInsets.fromLTRB(sidePadding, 10, sidePadding, 10),
-      decoration: BoxDecoration(
-        color: fill.color ?? const Color(0xFFF7F9FC),
-        gradient: fill.gradient,
-        border: Border.all(
-            color:
-                smartColor(cart.summaryBorderColor) ?? const Color(0x00000000)),
-        borderRadius: BorderRadius.circular(smartNumber(cart.summaryRadius, 8)),
-        boxShadow: smartShadow(cart.summaryShadow),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          line(_literalOr(cart.subtotalLabel, 'Subtotal'),
-              _summaryAmount(cart.subtotalValue),
-              total: false),
-          const SizedBox(height: 8),
-          line(_literalOr(cart.discountLabel, 'Discount'),
-              _summaryAmount(cart.discountValue),
-              total: false),
-          const SizedBox(height: 8),
-          line(_literalOr(cart.taxLabel, 'Tax'), _summaryAmount(cart.taxValue),
-              total: false),
-          const SizedBox(height: 11),
-          line(_literalOr(cart.totalLabel, 'Total'),
-              _summaryAmount(cart.totalValue),
-              total: true),
-        ],
-      ),
-    );
+    return smartPartOffset(
+        cart.summaryOffsetX,
+        cart.summaryOffsetY,
+        Container(
+          constraints: BoxConstraints(
+              minHeight: smartNumber(cart.summaryHeight, 148, minimum: 40)),
+          padding: EdgeInsets.fromLTRB(sidePadding, 10, sidePadding, 10),
+          decoration: BoxDecoration(
+            color: fill.color ?? const Color(0xFFF7F9FC),
+            gradient: fill.gradient,
+            border: Border.all(
+                color: smartColor(cart.summaryBorderColor) ??
+                    const Color(0x00000000)),
+            borderRadius:
+                BorderRadius.circular(smartNumber(cart.summaryRadius, 8)),
+            boxShadow: smartShadow(cart.summaryShadow),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              line(_literalOr(cart.subtotalLabel, 'Subtotal'),
+                  _summaryAmount(cart.subtotalValue),
+                  total: false),
+              const SizedBox(height: 8),
+              line(_literalOr(cart.discountLabel, 'Discount'),
+                  _summaryAmount(cart.discountValue),
+                  total: false),
+              const SizedBox(height: 8),
+              line(_literalOr(cart.taxLabel, 'Tax'),
+                  _summaryAmount(cart.taxValue),
+                  total: false),
+              const SizedBox(height: 11),
+              line(_literalOr(cart.totalLabel, 'Total'),
+                  _summaryAmount(cart.totalValue),
+                  total: true),
+            ],
+          ),
+        ));
   }
 }
 

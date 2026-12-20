@@ -33,6 +33,7 @@ abstract class SmartNumpadProps extends StatelessWidget {
     this.customButton1Shape = 'shape:rectangle',
     this.customButton1TextColor,
     this.customButton1TextSize = 16,
+    this.customButton1Visible = true,
     this.customButton1Width = '100%',
     this.customButton2Alignment = 'center',
     this.customButton2Bold = false,
@@ -45,6 +46,7 @@ abstract class SmartNumpadProps extends StatelessWidget {
     this.customButton2Shape = 'shape:rectangle',
     this.customButton2TextColor,
     this.customButton2TextSize = 16,
+    this.customButton2Visible = true,
     this.customButton2Width = '100%',
     this.customButton3Alignment = 'center',
     this.customButton3Bold = false,
@@ -57,6 +59,7 @@ abstract class SmartNumpadProps extends StatelessWidget {
     this.customButton3Shape = 'shape:rectangle',
     this.customButton3TextColor,
     this.customButton3TextSize = 16,
+    this.customButton3Visible = true,
     this.customButton3Width = '100%',
     this.defaultValue = '',
     this.gap = '',
@@ -168,6 +171,10 @@ abstract class SmartNumpadProps extends StatelessWidget {
 
   final SmartNumber customButton1TextSize;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final bool customButton1Visible;
+
   final SmartNumber customButton1Width;
 
   final String customButton2Alignment;
@@ -198,6 +205,10 @@ abstract class SmartNumpadProps extends StatelessWidget {
 
   final SmartNumber customButton2TextSize;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final bool customButton2Visible;
+
   final SmartNumber customButton2Width;
 
   final String customButton3Alignment;
@@ -227,6 +238,10 @@ abstract class SmartNumpadProps extends StatelessWidget {
   final String? customButton3TextColor;
 
   final SmartNumber customButton3TextSize;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final bool customButton3Visible;
 
   final SmartNumber customButton3Width;
 

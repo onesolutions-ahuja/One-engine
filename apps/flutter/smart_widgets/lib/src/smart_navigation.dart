@@ -11,11 +11,11 @@
 // the saved change callback with the item (web fire('click', item); the
 // declared event is `change`). The generator never overwrites this file.
 
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'smart_assets.dart';
 import 'smart_binding.dart';
 import 'smart_render_helpers.dart';
 import 'smart_types.dart';
@@ -169,22 +169,8 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
     return const [];
   }
 
-  ImageProvider? _provider(String src) {
-    if (src.startsWith('data:image/')) {
-      final int comma = src.indexOf(',');
-      if (comma < 0) return null;
-      try {
-        return MemoryImage(base64Decode(src.substring(comma + 1)));
-      } on FormatException {
-        return null;
-      }
-    }
-    if (src.startsWith('asset:')) return AssetImage(src.substring(6));
-    if (src.startsWith('http://') || src.startsWith('https://')) {
-      return NetworkImage(src);
-    }
-    return null;
-  }
+  ImageProvider? _provider(String src) =>
+      smartImageProvider(src, SmartAssetsScope.maybeOf(context));
 
   @override
   Widget build(BuildContext context) {

@@ -1,9 +1,21 @@
-// GO Publish shell entry point. Minimal part B start: renders a small
-// built-in ui.json page so the shell runs; fetching the tenant package,
-// platform login, offline cache and sync are later part B work.
+// GO Publish shell entry point.
+//
+// Run against a server:
+//   flutter run --dart-define=SERVER_BASE=https://tenant.example
+//   flutter run --dart-define=SERVER_BASE=https://go.example \
+//     --dart-define=PLATFORM_BASE=https://platform.example \
+//     --dart-define=CUSTOM_DOMAIN=till.tenant.example
+// With no SERVER_BASE it renders a small built-in demo page (the
+// part A start), so the shell still runs with no server.
 import 'package:flutter/material.dart';
 
+import 'shell_app.dart';
 import 'ui_page_renderer.dart';
+
+const String _serverBase = String.fromEnvironment('SERVER_BASE');
+const String _platformBase = String.fromEnvironment('PLATFORM_BASE');
+const String _customDomain = String.fromEnvironment('CUSTOM_DOMAIN');
+const String _timeZone = String.fromEnvironment('TIME_ZONE');
 
 void main() {
   runApp(const GoPublishShellApp());
@@ -16,14 +28,24 @@ class GoPublishShellApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      home: Scaffold(
-        body: UiPageRenderer(
-            uiPackage: _demoUiPackage,
-            onAction: (String componentId, String event, Object? value) {
-              debugPrint('shell action: $componentId $event $value');
-            },
-        ),
-      ),
+      home: _serverBase.isEmpty
+          ? Scaffold(
+              body: UiPageRenderer(
+                uiPackage: _demoUiPackage,
+                onAction: (String componentId, String event, Object? value) {
+                  debugPrint('shell action: $componentId $event $value');
+                },
+              ),
+            )
+          : GoPublishShell(
+              config: ShellConfig(
+                serverBaseUrl: Uri.parse(_serverBase),
+                platformBaseUrl:
+                    _platformBase.isEmpty ? null : Uri.parse(_platformBase),
+                customDomain: _customDomain.isEmpty ? null : _customDomain,
+                timeZone: _timeZone.isEmpty ? null : _timeZone,
+              ),
+            ),
     );
   }
 }

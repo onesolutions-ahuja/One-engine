@@ -31,9 +31,9 @@ abstract class SmartChartProps extends StatelessWidget {
     this.chartDays = '',
     this.chartDecimals = '',
     this.chartMaxItems = '',
-    this.chartShowGrid = false,
-    this.chartShowLegend = false,
-    this.chartShowValues = false,
+    this.chartShowGrid,
+    this.chartShowLegend,
+    this.chartShowValues,
     this.chartSort = 'none',
     this.chartType = 'none',
     this.chartValuePrefix = '',
@@ -106,11 +106,26 @@ abstract class SmartChartProps extends StatelessWidget {
 
   final SmartNumber chartMaxItems;
 
-  final bool chartShowGrid;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? chartShowGrid;
 
-  final bool chartShowLegend;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? chartShowLegend;
 
-  final bool chartShowValues;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? chartShowValues;
 
   final String chartSort;
 

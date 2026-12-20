@@ -194,13 +194,12 @@ class _SmartChartSurface extends StatelessWidget {
       maxItems: _bounded(chart.chartMaxItems, 12, 1, 50),
       days: _bounded(chart.chartDays, 0, 0, 60),
       decimals: _bounded(chart.chartDecimals, 0, 0, 4),
-      // Web flag() defaults: values true, grid unless donut, legend for
-      // donut. The generated bool defaults are all false, so a saved
-      // false and an unset property look the same here; the saved value
-      // is honoured exactly (flagged gap).
-      showValues: chart.chartShowValues,
-      showGrid: chart.chartShowGrid,
-      showLegend: chart.chartShowLegend,
+      // Web chartData flag(value, fallback): unset (null) is values
+      // true, grid true unless donut, legend true only for donut; a
+      // saved true/false is honoured exactly.
+      showValues: chart.chartShowValues ?? true,
+      showGrid: chart.chartShowGrid ?? type != 'donut',
+      showLegend: chart.chartShowLegend ?? type == 'donut',
       prefix: chart.chartValuePrefix,
       colours: [
         for (int i = 0; i < 6; i++)

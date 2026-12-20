@@ -67,7 +67,8 @@ abstract class SmartButtonProps extends StatelessWidget {
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.
   /// Nullable three-state (owner decision, 2026-12-20): null = unset,
-  /// which renders weight 600 on the web; true = 700, false = 400.
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
   final bool? headerBold;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the

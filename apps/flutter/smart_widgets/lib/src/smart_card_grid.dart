@@ -8,6 +8,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_assets.dart';
 import 'smart_binding.dart';
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
@@ -35,6 +36,8 @@ class SmartCardGrid extends SmartCardGridProps {
     super.badgeBold,
     super.badgeBorderColor,
     super.badgeHeight,
+    super.badgeOffsetX,
+    super.badgeOffsetY,
     super.badgeRadius,
     super.badgeShadow,
     super.badgeText,
@@ -749,23 +752,14 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
             left: inset,
             right: inset,
             bottom: inset,
-            child: Container(
-              decoration: BoxDecoration(
-                color: (selected && grid.selectedCardColor != null
-                        ? smartColor(grid.selectedCardColor)
-                        : smartFill(grid.backgroundColor).color) ??
-                    const Color(0xFFFFFFFF),
-                borderRadius: BorderRadius.circular(
-                    math.max(0, radius - (inset / 2).round())),
-                boxShadow: grid.overlayFrosted
-                    ? null
-                    : const [
-                        BoxShadow(
-                            color: Color(0x22000000),
-                            offset: Offset(0, 4),
-                            blurRadius: 14)
-                      ],
-              ),
+            child: smartOverlayBox(
+              frosted: grid.overlayFrosted,
+              blur: grid.overlayBlur,
+              radius: math.max(0, radius - (inset / 2).round()),
+              color: (selected && grid.selectedCardColor != null
+                      ? smartColor(grid.selectedCardColor)
+                      : smartFill(grid.backgroundColor).color) ??
+                  const Color(0xFFFFFFFF),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -909,7 +903,10 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
     }
 
     Widget picture;
-    if (image.isNotEmpty && image != '••••') {
+    final String resolvedImage =
+        smartResolveImageSource(image, SmartAssetsScope.maybeOf(context)) ?? '';
+    if (resolvedImage.isNotEmpty) {
+      final String image = resolvedImage;
       final BoxFit fit = switch (grid.imageFill) {
         'fit' => BoxFit.contain,
         'stretch' => BoxFit.fill,
@@ -930,6 +927,9 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       } else if (image.startsWith('http://') || image.startsWith('https://')) {
         picture = Image.network(
           image,
+          headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true
+              ? null
+              : SmartAssetsScope.maybeOf(context)!.headers,
           fit: fit,
           errorBuilder:
               (BuildContext context, Object error, StackTrace? stackTrace) =>
@@ -1046,32 +1046,37 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
         padding: const EdgeInsets.all(8),
         child: Align(
           alignment: alignment,
-          child: Container(
-            width: smartNumberIsTyped(grid.badgeWidth)
-                ? smartNumber(grid.badgeWidth, 0, maximum: 1200)
-                : null,
-            height: smartNumberIsTyped(grid.badgeHeight)
-                ? smartNumber(grid.badgeHeight, 0, maximum: 1200)
-                : null,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: fill,
-              border: smartColor(grid.badgeBorderColor) == null
-                  ? null
-                  : Border.all(color: smartColor(grid.badgeBorderColor)!),
-              borderRadius: BorderRadius.circular(
-                  smartNumber(grid.badgeRadius, 999, maximum: 600)),
-              boxShadow: smartShadow(grid.badgeShadow),
-            ),
-            child: Text(
-              badge,
-              textAlign: smartTextAlign(grid.badgeTextAlignment),
-              softWrap: grid.badgeWrapText,
-              overflow: TextOverflow.clip,
-              style: smartTextStyle(
-                fontSize: smartNumber(grid.badgeTextSize, 12, maximum: 96),
-                color: _readableText(fill, smartColor(grid.badgeTextColor)),
-                fontWeight: grid.badgeBold ? FontWeight.w700 : FontWeight.w400,
+          child: smartPartOffset(
+            grid.badgeOffsetX,
+            grid.badgeOffsetY,
+            Container(
+              width: smartNumberIsTyped(grid.badgeWidth)
+                  ? smartNumber(grid.badgeWidth, 0, maximum: 1200)
+                  : null,
+              height: smartNumberIsTyped(grid.badgeHeight)
+                  ? smartNumber(grid.badgeHeight, 0, maximum: 1200)
+                  : null,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: fill,
+                border: smartColor(grid.badgeBorderColor) == null
+                    ? null
+                    : Border.all(color: smartColor(grid.badgeBorderColor)!),
+                borderRadius: BorderRadius.circular(
+                    smartNumber(grid.badgeRadius, 999, maximum: 600)),
+                boxShadow: smartShadow(grid.badgeShadow),
+              ),
+              child: Text(
+                badge,
+                textAlign: smartTextAlign(grid.badgeTextAlignment),
+                softWrap: grid.badgeWrapText,
+                overflow: TextOverflow.clip,
+                style: smartTextStyle(
+                  fontSize: smartNumber(grid.badgeTextSize, 12, maximum: 96),
+                  color: _readableText(fill, smartColor(grid.badgeTextColor)),
+                  fontWeight:
+                      grid.badgeBold ? FontWeight.w700 : FontWeight.w400,
+                ),
               ),
             ),
           ),

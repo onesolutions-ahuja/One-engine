@@ -429,6 +429,10 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
   String? _sortKey;
   String? _sortDirection;
 
+  /// Last server-sort key sent to the host (web setListView effect):
+  /// null = nothing sent yet, '' = no server sort.
+  String? _serverSortSent;
+
   SmartTable get table => widget.table;
   SmartBinding get bound => widget.bound;
 
@@ -609,7 +613,12 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           .toList();
     }
 
-    // Sort: header tap, else the saved Sort ("InStock asc").
+    // Sort, exactly as SmartTable.jsx: a header tap (asc, then desc,
+    // single column - no multi-sort), else the saved Sort
+    // ("InStock asc"). A stored field sorts on the server (the host
+    // re-reads the list in that order over every row, via
+    // binding.onSortRequest = web setListView); a formula column
+    // orders the loaded rows by its shown value.
     final List<String> savedSort = table.tableSort.trim().split(RegExp(r'\s+'));
     final String? sortKey =
         _sortKey ?? (savedSort.isEmpty ? null : savedSort.first);
@@ -620,8 +629,32 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         : columns
             .where((_TableColumn column) => column.key == sortKey)
             .firstOrNull;
+    final bool serverSort = sortColumn != null &&
+        bound.onSortRequest != null &&
+        (sortColumn.overrideSource == null ||
+            sortColumn.overrideSource!.trim().isEmpty) &&
+        (bound.serverSortFields == null ||
+            bound.serverSortFields!.contains(sortColumn.key));
+    final bool clientSort = sortColumn != null && !serverSort;
+    if (bound.onSortRequest != null) {
+      final String serverSortKey =
+          serverSort ? '${sortColumn.key} $sortDirection' : '';
+      if (serverSortKey != _serverSortSent) {
+        _serverSortSent = serverSortKey;
+        final Future<void> Function(Map<String, Object?> view) request =
+            bound.onSortRequest!;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          request(serverSort
+              ? <String, Object?>{
+                  'sortField': sortColumn.key,
+                  'sortDirection': sortDirection,
+                }
+              : <String, Object?>{});
+        });
+      }
+    }
     final List<Map<String, Object?>> sortedRows = [...visibleRows];
-    if (sortColumn != null) {
+    if (clientSort) {
       final Map<Map<String, Object?>, String> shown = {
         for (final Map<String, Object?> row in sortedRows)
           row: _cellValue(row, sortColumn),
@@ -825,12 +858,26 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       );
     }
 
-    final String footerText =
-        showColumn != null && visibleRows.length != rows.length
-            ? '${visibleRows.length} of ${rows.length} records'
-            : rows.length == 1
-                ? '1 record'
-                : '${rows.length} records';
+    // Footer, as web: a partial list never reads as the whole list.
+    final int allRows =
+        bound.totalRows != null && bound.totalRows! > rows.length
+            ? bound.totalRows!
+            : rows.length;
+    final bool partial = allRows > rows.length;
+    final int totalCount = allRows;
+    final int shownCount =
+        showColumn != null ? visibleRows.length : rows.length;
+    final String footerText = showColumn != null && partial
+        ? '$shownCount matching in the first ${rows.length} of $allRows '
+            'records${clientSort ? ', sorted among them' : ''}'
+        : clientSort && partial
+            ? '${rows.length} of $allRows records, sorted among the '
+                '${rows.length} loaded'
+            : totalCount > shownCount
+                ? '$shownCount of $totalCount records'
+                : totalCount == 1
+                    ? '1 record'
+                    : '$totalCount records';
 
     final fill = smartFill(table.backgroundColor);
     final double radius = smartNumber(table.radius, 10, maximum: 100);

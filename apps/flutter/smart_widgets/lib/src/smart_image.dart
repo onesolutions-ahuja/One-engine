@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_assets.dart';
 import 'smart_binding.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
@@ -18,12 +19,11 @@ part 'smart_image.props.g.dart';
 
 /// Smart Image (`smart_image`), matching the web runtime in
 /// look and behaviour. Constructor properties and defaults are generated
-/// GAP: tenant asset: images and site-relative paths need the host
-/// asset loader / origin (web useTenantImageSource); http(s) and
-/// data: images load with the SDK, anything else draws the exact web
-/// no-image stripes. Image upload renders the exact web buttons, but
-/// picking/storing a file needs a host upload callback (the binding
-/// has none yet), so taps forward to binding.onTap. Description /
+/// Tenant asset: images and site-relative paths resolve against the
+/// host SmartAssetsScope base (smart_assets.dart); http(s)/data:
+/// load as-is, unresolvable draws the exact web no-image stripes.
+/// Image upload uses the binding onUploadImage host callback; with
+/// none, taps forward to binding.onTap. Description /
 /// value / card-button / footer / supporting parts are grid-only on
 /// the web (renderDetails is grid && !idCard), so a standalone image
 /// does not draw them, exactly like the web.
@@ -45,6 +45,8 @@ class SmartImage extends SmartImageProps {
     super.badgeBold,
     super.badgeBorderColor,
     super.badgeHeight,
+    super.badgeOffsetX,
+    super.badgeOffsetY,
     super.badgeRadius,
     super.badgeShadow,
     super.badgeText,
@@ -258,7 +260,16 @@ class SmartImage extends SmartImageProps {
                       iconId: 'spinner', color: Color(0xFF007AFF)),
                 ),
               ),
-            if (allowImageUpload) ..._uploadButtons(image, bound),
+            if (allowImageUpload)
+              Positioned(
+                top: 8,
+                right: 8,
+                child: _SmartImageUploadButtons(
+                  image: image,
+                  bound: bound,
+                  onChange: onChange,
+                ),
+              ),
           ],
         ),
       ),
@@ -363,40 +374,44 @@ class SmartImage extends SmartImageProps {
   Widget _badge(String badge) {
     final fill = smartFill(badgeBodyColor);
     final Color? border = smartColor(badgeBorderColor);
-    final Widget node = DecoratedBox(
-      decoration: BoxDecoration(
-        color: fill.color ?? const Color(0xFF007AFF),
-        gradient: fill.gradient,
-        border: border == null ? null : Border.all(color: border),
-        borderRadius:
-            BorderRadius.circular(smartNumber(badgeRadius, 999, maximum: 200)),
-        boxShadow: smartShadow(badgeShadow),
-      ),
-      child: Container(
-        width: smartNumberIsTyped(badgeWidth)
-            ? smartNumber(badgeWidth, 0, maximum: 1200)
-            : null,
-        height: smartNumberIsTyped(badgeHeight)
-            ? smartNumber(badgeHeight, 0, maximum: 1200)
-            : null,
-        // Web .smart-badge padding 3px 8px.
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        alignment: Alignment.center,
-        child: Text(
-          badge,
-          textAlign: smartTextAlign(badgeTextAlignment),
-          softWrap: badgeWrapText,
-          maxLines: badgeWrapText ? null : 1,
-          overflow: TextOverflow.clip,
-          style: smartTextStyle(
-            fontSize: smartNumber(badgeTextSize, 12),
-            color: smartColor(badgeTextColor) ?? _readableText(badgeBodyColor),
-            fontWeight: badgeBold ? FontWeight.w700 : FontWeight.w400,
-            height: 1.2,
+    final Widget node = smartPartOffset(
+        badgeOffsetX,
+        badgeOffsetY,
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: fill.color ?? const Color(0xFF007AFF),
+            gradient: fill.gradient,
+            border: border == null ? null : Border.all(color: border),
+            borderRadius: BorderRadius.circular(
+                smartNumber(badgeRadius, 999, maximum: 200)),
+            boxShadow: smartShadow(badgeShadow),
           ),
-        ),
-      ),
-    );
+          child: Container(
+            width: smartNumberIsTyped(badgeWidth)
+                ? smartNumber(badgeWidth, 0, maximum: 1200)
+                : null,
+            height: smartNumberIsTyped(badgeHeight)
+                ? smartNumber(badgeHeight, 0, maximum: 1200)
+                : null,
+            // Web .smart-badge padding 3px 8px.
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            alignment: Alignment.center,
+            child: Text(
+              badge,
+              textAlign: smartTextAlign(badgeTextAlignment),
+              softWrap: badgeWrapText,
+              maxLines: badgeWrapText ? null : 1,
+              overflow: TextOverflow.clip,
+              style: smartTextStyle(
+                fontSize: smartNumber(badgeTextSize, 12),
+                color:
+                    smartColor(badgeTextColor) ?? _readableText(badgeBodyColor),
+                fontWeight: badgeBold ? FontWeight.w700 : FontWeight.w400,
+                height: 1.2,
+              ),
+            ),
+          ),
+        ));
     // Web badge alignment classes, 8px insets.
     return switch (badgeAlignment) {
       'image-top-left' => Positioned(top: 8, left: 8, child: node),
@@ -414,68 +429,6 @@ class SmartImage extends SmartImageProps {
         Positioned(bottom: 8, right: 8, child: node),
       _ => Positioned(top: 8, right: 8, child: node),
     };
-  }
-
-  List<Widget> _uploadButtons(String image, SmartBinding bound) {
-    final bool has = image.trim().isNotEmpty;
-    Widget button(String label, String glyph, Color background, Color color,
-            Object? tapValue) =>
-        Semantics(
-          button: true,
-          label: label,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                if (tapValue == '') {
-                  bound.onChange?.call('');
-                  onChange?.call('');
-                } else {
-                  bound.onTap?.call(tapValue);
-                }
-              },
-              child: Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: background,
-                  borderRadius: BorderRadius.circular(10),
-                  boxShadow: const [
-                    BoxShadow(
-                        color: Color(0x33000000),
-                        offset: Offset(0, 1),
-                        blurRadius: 4),
-                  ],
-                ),
-                child: ExcludeSemantics(
-                    child: Text(glyph,
-                        style:
-                            TextStyle(color: color, fontSize: 16, height: 1))),
-              ),
-            ),
-          ),
-        );
-    // Web SmartImageUpload: buttons top 8 right 8, gap 6.
-    return [
-      Positioned(
-        top: 8,
-        right: 8,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (has) ...[
-              button('Remove photo', '✕', const Color(0xFFFFEBEA),
-                  const Color(0xFFFF3B30), ''),
-              const SizedBox(width: 6),
-            ],
-            button(has ? 'Change photo' : 'Upload image', '⤒',
-                const Color(0xFFE5F0FF), const Color(0xFF007AFF), 'upload'),
-          ],
-        ),
-      ),
-    ];
   }
 
   static bool _isImageSource(String value) {
@@ -574,12 +527,19 @@ class _SmartPictureState extends State<_SmartPicture> {
 
   @override
   Widget build(BuildContext context) {
-    final String source = widget.source == '••••' ? '' : widget.source;
+    // asset:<uuid> / package / site-relative sources resolve against
+    // the host SmartAssetsScope; unresolvable draws the stripes.
+    final String source = smartResolveImageSource(
+            widget.source, SmartAssetsScope.maybeOf(context)) ??
+        '';
     Widget? image;
     if (source.isNotEmpty && !_failed) {
       if (RegExp(r'^https?://', caseSensitive: false).hasMatch(source)) {
         image = Image.network(
           source,
+          headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true
+              ? null
+              : SmartAssetsScope.maybeOf(context)!.headers,
           fit: widget.fit,
           semanticLabel: widget.alt.isNotEmpty ? widget.alt : null,
           errorBuilder:
@@ -717,4 +677,123 @@ class _SmartOuterShadowPainter extends CustomPainter {
   @override
   bool shouldRepaint(_SmartOuterShadowPainter oldDelegate) =>
       oldDelegate.shadows != shadows || oldDelegate.radius != radius;
+}
+
+
+/// Web SmartImageUpload buttons: remove (when a photo is set) and
+/// upload/change, busy glyph …, error red. Upload goes through the
+/// binding onUploadImage host callback, which returns asset:<uuid>;
+/// with no callback the tap forwards to binding.onTap as before.
+class _SmartImageUploadButtons extends StatefulWidget {
+  const _SmartImageUploadButtons({
+    required this.image,
+    required this.bound,
+    required this.onChange,
+  });
+
+  final String image;
+  final SmartBinding bound;
+  final void Function(Object? value)? onChange;
+
+  @override
+  State<_SmartImageUploadButtons> createState() =>
+      _SmartImageUploadButtonsState();
+}
+
+class _SmartImageUploadButtonsState extends State<_SmartImageUploadButtons> {
+  bool _busy = false;
+  String _error = '';
+
+  Future<void> _upload() async {
+    final Future<String> Function()? upload = widget.bound.onUploadImage;
+    if (upload == null) {
+      widget.bound.onTap?.call('upload');
+      return;
+    }
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      final String asset = await upload();
+      if (!mounted) return;
+      setState(() => _busy = false);
+      widget.bound.onChange?.call(asset);
+      widget.onChange?.call(asset);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  Widget _button(String label, String glyph, Color background, Color color,
+      VoidCallback onTap) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(10),
+              boxShadow: const [
+                BoxShadow(
+                    color: Color(0x33000000),
+                    offset: Offset(0, 1),
+                    blurRadius: 4),
+              ],
+            ),
+            child: ExcludeSemantics(
+                child: Text(glyph,
+                    style:
+                        TextStyle(color: color, fontSize: 16, height: 1))),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool has = widget.image.trim().isNotEmpty;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (has) ...[
+          _button('Remove photo', '✕', const Color(0xFFFFEBEA),
+              const Color(0xFFFF3B30), () {
+            widget.bound.onChange?.call('');
+            widget.onChange?.call('');
+          }),
+          const SizedBox(width: 6),
+        ],
+        _button(
+          _error.isNotEmpty
+              ? _error
+              : has
+                  ? 'Change photo'
+                  : 'Upload image',
+          _busy ? '…' : '⤒',
+          _error.isNotEmpty
+              ? const Color(0xFFFFEBEA)
+              : const Color(0xFFE5F0FF),
+          _error.isNotEmpty
+              ? const Color(0xFFFF3B30)
+              : const Color(0xFF007AFF),
+          _upload,
+        ),
+      ],
+    );
+  }
 }

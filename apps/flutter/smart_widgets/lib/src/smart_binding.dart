@@ -19,9 +19,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'smart_report_api.dart';
+
 /// One resolved choice for selector/lookup/tabs style components.
 class SmartOption {
-  const SmartOption({required this.value, required this.label});
+  const SmartOption({
+    required this.value,
+    required this.label,
+    this.disabled = false,
+    this.record,
+  });
 
   /// The stored key value.
   final Object? value;
@@ -29,12 +36,26 @@ class SmartOption {
   /// The text shown for this choice.
   final String label;
 
-  @override
-  bool operator ==(Object other) =>
-      other is SmartOption && other.value == value && other.label == label;
+  /// Per-item disabled (web itemDisabledWhen, resolved by the host
+  /// against this option's record): shown, never selectable. In a
+  /// multi-selector it is also left out of Select all, like the web.
+  final bool disabled;
+
+  /// The record this option came from. Selector change carries it
+  /// ({index, value, label, record}) and lookup select carries it
+  /// ({record, value}), exactly as the web events do.
+  final Map<String, Object?>? record;
 
   @override
-  int get hashCode => Object.hash(value, label);
+  bool operator ==(Object other) =>
+      other is SmartOption &&
+      other.value == value &&
+      other.label == label &&
+      other.disabled == disabled &&
+      other.record == record;
+
+  @override
+  int get hashCode => Object.hash(value, label, disabled, record);
 }
 
 /// Host-resolved runtime state for one component instance. Every field
@@ -55,6 +76,12 @@ class SmartBinding {
     this.rows,
     this.onChange,
     this.onTap,
+    this.reportApi,
+    this.timeZone,
+    this.onUploadImage,
+    this.onSortRequest,
+    this.serverSortFields,
+    this.totalRows,
   });
 
   /// Resolved bound value: label/textbox text, toggle bool,
@@ -99,6 +126,39 @@ class SmartBinding {
   /// Tap the host must handle (button). See [onChange].
   final Future<void> Function(Object? value)? onTap;
 
+  /// The report routes for SmartReportBuilder (web reportApi, see
+  /// smart_report_api.dart). Null renders the web no-api state.
+  final SmartReportApi? reportApi;
+
+  /// The business time zone (Company Settings Timezone, as every web
+  /// formula uses): report run/preview/export send it, and the
+  /// calendar falls back to it when calendarTimeZone is not saved.
+  final String? timeZone;
+
+  /// Image upload (web uploadImage): the host picks a file
+  /// (png/jpeg/webp/gif), stores it as a tenant media asset and
+  /// returns its `asset:<uuid>` reference, which becomes the value.
+  /// Throwing shows the error message on the upload button, as web.
+  /// Null keeps the exact web buttons but picking cannot happen.
+  final Future<String> Function()? onUploadImage;
+
+  /// Table server sort (web setListView): called with
+  /// {sortField, sortDirection} when the sorted column is a stored
+  /// field, and with {} when there is no server sort to apply, so the
+  /// host re-reads the list in that order over every row. While a
+  /// server sort applies the widget does not re-sort loaded rows.
+  final Future<void> Function(Map<String, Object?> view)? onSortRequest;
+
+  /// Which table columns are stored (non-formula) fields that may
+  /// sort on the server. Null means every column without a formula
+  /// source; a formula column always sorts the loaded rows, as web.
+  final List<String>? serverSortFields;
+
+  /// Total rows behind [rows] when the host loaded only some of them
+  /// (web recordPagination.total): table footer / calendar cut note
+  /// say so instead of presenting a partial list as the whole list.
+  final int? totalRows;
+
   static const Object _unchanged = Object();
 
   SmartBinding copyWith({
@@ -114,6 +174,12 @@ class SmartBinding {
     Object? rows = _unchanged,
     Object? onChange = _unchanged,
     Object? onTap = _unchanged,
+    Object? reportApi = _unchanged,
+    Object? timeZone = _unchanged,
+    Object? onUploadImage = _unchanged,
+    Object? onSortRequest = _unchanged,
+    Object? serverSortFields = _unchanged,
+    Object? totalRows = _unchanged,
   }) {
     return SmartBinding(
       value: identical(value, _unchanged) ? this.value : value,
@@ -142,6 +208,22 @@ class SmartBinding {
       onTap: identical(onTap, _unchanged)
           ? this.onTap
           : onTap as Future<void> Function(Object? value)?,
+      reportApi: identical(reportApi, _unchanged)
+          ? this.reportApi
+          : reportApi as SmartReportApi?,
+      timeZone:
+          identical(timeZone, _unchanged) ? this.timeZone : timeZone as String?,
+      onUploadImage: identical(onUploadImage, _unchanged)
+          ? this.onUploadImage
+          : onUploadImage as Future<String> Function()?,
+      onSortRequest: identical(onSortRequest, _unchanged)
+          ? this.onSortRequest
+          : onSortRequest as Future<void> Function(Map<String, Object?> view)?,
+      serverSortFields: identical(serverSortFields, _unchanged)
+          ? this.serverSortFields
+          : serverSortFields as List<String>?,
+      totalRows:
+          identical(totalRows, _unchanged) ? this.totalRows : totalRows as int?,
     );
   }
 
@@ -159,7 +241,13 @@ class SmartBinding {
       listEquals(other.options, options) &&
       listEquals(other.rows, rows) &&
       other.onChange == onChange &&
-      other.onTap == onTap;
+      other.onTap == onTap &&
+      other.reportApi == reportApi &&
+      other.timeZone == timeZone &&
+      other.onUploadImage == onUploadImage &&
+      other.onSortRequest == onSortRequest &&
+      listEquals(other.serverSortFields, serverSortFields) &&
+      other.totalRows == totalRows;
 
   @override
   int get hashCode => Object.hash(
@@ -175,6 +263,12 @@ class SmartBinding {
         rows == null ? null : Object.hashAll(rows!),
         onChange,
         onTap,
+        reportApi,
+        timeZone,
+        onUploadImage,
+        onSortRequest,
+        serverSortFields == null ? null : Object.hashAll(serverSortFields!),
+        totalRows,
       );
 }
 

@@ -28,6 +28,8 @@ abstract class SmartImageProps extends StatelessWidget {
     this.badgeBold = false,
     this.badgeBorderColor = 'none',
     this.badgeHeight = 'auto',
+    this.badgeOffsetX = '',
+    this.badgeOffsetY = '',
     this.badgeRadius = 999,
     this.badgeShadow = 'none',
     this.badgeText = '',
@@ -153,6 +155,14 @@ abstract class SmartImageProps extends StatelessWidget {
   final String badgeBorderColor;
 
   final SmartNumber badgeHeight;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber badgeOffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber badgeOffsetY;
 
   final SmartNumber badgeRadius;
 

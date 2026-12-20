@@ -6,6 +6,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
 import 'smart_binding.dart';
 import 'smart_mask.dart';
@@ -185,7 +187,31 @@ class _CalendarEvent {
   final Object? id;
 }
 
-({String day, int minute, DateTime? instant})? _parseEventTime(Object? source) {
+bool _timeZonesReady = false;
+
+/// The day/minute an instant falls on in [timeZone] (an IANA name such
+/// as Europe/London), or null when the zone is unknown - the web
+/// Intl.DateTimeFormat throw that drops the event.
+({String day, int minute})? smartCalendarZonedDayMinute(
+    DateTime instant, String timeZone) {
+  try {
+    if (!_timeZonesReady) {
+      tz_data.initializeTimeZones();
+      _timeZonesReady = true;
+    }
+    final tz.TZDateTime zoned =
+        tz.TZDateTime.from(instant.toUtc(), tz.getLocation(timeZone));
+    return (
+      day: _iso(zoned),
+      minute: zoned.hour * 60 + zoned.minute,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+({String day, int minute, DateTime? instant})? _parseEventTime(
+    Object? source, String timeZone) {
   final String value = (source?.toString() ?? '').trim();
   final RegExpMatch? match =
       RegExp(r'^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})').firstMatch(value);
@@ -199,12 +225,18 @@ class _CalendarEvent {
     return (day: match.group(1)!, minute: minute, instant: instant);
   }
   if (instant == null) return null;
-  final DateTime local = instant.toLocal();
-  return (
-    day: _iso(local),
-    minute: local.hour * 60 + local.minute,
-    instant: instant,
-  );
+  if (timeZone.isEmpty) {
+    final DateTime local = instant.toLocal();
+    return (
+      day: _iso(local),
+      minute: local.hour * 60 + local.minute,
+      instant: instant,
+    );
+  }
+  final ({String day, int minute})? zoned =
+      smartCalendarZonedDayMinute(instant, timeZone);
+  if (zoned == null) return null;
+  return (day: zoned.day, minute: zoned.minute, instant: instant);
 }
 
 class _SmartCalendarSurface extends StatefulWidget {
@@ -270,6 +302,9 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
 
   List<_CalendarEvent> _events(int slotMinutes) {
     final SmartCalendar calendar = widget.calendar;
+    final String timeZone = calendar.calendarTimeZone.trim().isNotEmpty
+        ? calendar.calendarTimeZone.trim()
+        : (widget.bound.timeZone?.trim() ?? '');
     final List<Map<String, Object?>?> rows = widget.bound.rows ?? const [];
     final List<_CalendarEvent> events = [];
     Object? read(
@@ -286,27 +321,29 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
     for (int index = 0; index < math.min(500, rows.length); index++) {
       final Map<String, Object?>? record = rows[index];
       if (record == null) continue;
-      final start =
-          _parseEventTime(read(record, calendar.calendarStartSource, const [
-        'StartAt',
-        'StartDateTime',
-        'StartTime',
-        'startAt',
-        'start',
-        'startTime',
-        'AppointmentStart'
-      ]));
+      final start = _parseEventTime(
+          read(record, calendar.calendarStartSource, const [
+            'StartAt',
+            'StartDateTime',
+            'StartTime',
+            'startAt',
+            'start',
+            'startTime',
+            'AppointmentStart'
+          ]),
+          timeZone);
       if (start == null) continue;
-      final finish = _parseEventTime(read(
-          record, calendar.calendarEndSource, const [
-        'EndAt',
-        'EndDateTime',
-        'EndTime',
-        'endAt',
-        'end',
-        'endTime',
-        'AppointmentEnd'
-      ]));
+      final finish = _parseEventTime(
+          read(record, calendar.calendarEndSource, const [
+            'EndAt',
+            'EndDateTime',
+            'EndTime',
+            'endAt',
+            'end',
+            'endTime',
+            'AppointmentEnd'
+          ]),
+          timeZone);
       final int duration = finish != null &&
               start.instant != null &&
               finish.instant != null &&
@@ -358,6 +395,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
             : 30;
     final List<Map<String, Object?>?> rows = widget.bound.rows ?? const [];
     final int shownRows = math.min(500, rows.length);
+    final int totalRows = math.max(rows.length, widget.bound.totalRows ?? 0);
     final List<_CalendarEvent> events = _events(slotMinutes);
     final Map<String, List<_CalendarEvent>> eventsByDay = {};
     for (final _CalendarEvent event in events) {
@@ -662,10 +700,10 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                   ],
                 ),
               ),
-            if (rows.length > shownRows)
+            if (totalRows > shownRows)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-                child: Text('Showing $shownRows of ${rows.length} appointments',
+                child: Text('Showing $shownRows of $totalRows appointments',
                     style: base.copyWith(fontSize: 12)),
               ),
             if (widget.bound.error != null && widget.bound.error!.isNotEmpty)

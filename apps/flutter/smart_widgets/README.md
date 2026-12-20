@@ -24,7 +24,7 @@ listed per component below; a stub draws nothing (`SizedBox.shrink`).
   constructor default is exactly the web `smartDefault()` value
   (`smart/shared/SmartResolvedProperties.mjs`), except the five
   renderer-truth booleans below. No extra defaults.
-- 202 of 1685 properties have no const default because
+- 208 of 1718 properties have no const default because
   `smartDefault()` works them out from the other properties or the layout
   position (for example `headerTextColor` follows `labelColor`; `width` and
   `height` are the layout position). Decided (owner, 2026-12-20): those
@@ -66,7 +66,15 @@ listed per component below; a stub draws nothing (`SizedBox.shrink`).
   not saved properties, so they are not parameters.
 - `smart_cart.columnVisibility` and `smart_toggle.defaultCheck` are read by
   the web runtime but missing from the manifest; they are included with their
-  catalog defaults.
+  catalog defaults. Same for `smart_numpad.customButton1Visible` /
+  `customButton2Visible` / `customButton3Visible` (bool, default true;
+  saved false hides that custom button), the cart part offsets
+  (`qtyDecreaseOffsetX/Y`, `qtyBoxOffsetX/Y`, `qtyIncreaseOffsetX/Y`,
+  `headerOffsetX/Y`, `imageOffsetX/Y`, `customButton1..4OffsetX/Y`,
+  `summaryOffsetX/Y`, `footerOffsetX/Y`) and badge offsets
+  (`badgeOffsetX/Y` on smart_card_grid, smart_id_card, smart_image,
+  smart_profile_grid). Offsets are px, unset = no offset, applied as a
+  translate (layout unchanged), clamped to +/-2000 like the web.
 - Five boolean defaults disagree with their renderer: `smartDefault()` gives
   `false`, but the renderer treats missing as true (`!== false`):
   `smart_multipage.multiPageTabBar`, `smart_scanner.scannerContinuous`,
@@ -129,7 +137,92 @@ the same stable controller instance for that id on every build.
 API change for Agent 3 (2026-12-20): `smart_button.headerBold` is now
 `bool?` - null = unset = weight 600 (web), true = 700, false = 400.
 Omit it when not saved; do not fill false. Other components keep their
-boolean `headerBold`.
+boolean `headerBold`. Same three-state rule now for
+`smart_chart.chartShowValues` / `chartShowGrid` / `chartShowLegend`
+(null = unset = values on, grid on except donut, legend on donut only)
+and `smart_video.videoAutoplay` / `videoMuted` / `videoLoop`
+(null = unset = on; loop applies to a single video only). Omit when
+not saved; never fill false for unset.
+
+Binding additions for Agent 3 (2026-12-20, all optional on
+`SmartBinding`): `reportApi: SmartReportApi?` (below),
+`timeZone: String?` (company/business IANA zone; calendar falls back
+to it when `calendarTimeZone` is blank, report run/preview/export send
+it), `onUploadImage: Future<String> Function()?` (host picks a file,
+stores it as a tenant media asset, returns `asset:<uuid>`; throwing
+shows the error on the upload button; smart_text and smart_image use
+it), `onSortRequest: Future<void> Function(Map<String, Object?> view)?`
+plus `serverSortFields: List<String>?` and `totalRows: int?` (table
+server sort, below).
+
+`SmartOption` gained `disabled: bool` (default false; selector
+itemDisabledWhen - greyed, cannot be picked, select-all skips it) and
+`record: Map<String, Object?>?` (the source row; selector change
+payload is `{index, value, label, record}`, lookup select payload
+carries `{record, value}`). Set both when the option comes from a
+record.
+
+## Assets (tenant images)
+
+Wrap each page once in `SmartAssetsScope(assets: SmartAssets(baseUrl:
+<absolute package root URL>, assetPaths: {<uuid>: 'assets/<uuid>.<ext>'}
+), child: page)`. The shell supplies the Go server package root as
+`baseUrl` and the package manifest mapping as `assetPaths`; codegen
+emits the same wrapper. Widgets resolve image sources against it:
+http(s)/data: unchanged; `asset:<uuid>` and bare uuids through
+`assetPaths`; `asset:<uuid>.<ext>` and relative paths (including the
+converter's `assets/<uuid>.<ext>`) joined to `baseUrl`; site-relative
+`/x.png` against the base origin; anything unresolvable draws the web
+no-image stripes. Applies to smart_image, smart_id_card,
+smart_card_grid, smart_profile_grid, smart_cart product images,
+smart_navigation item images, smart_spacemap background and
+smart_video sources.
+
+## reportApi (smart_report_builder)
+
+`SmartBinding.reportApi` is the web reportApi object in Dart
+(`SmartReportApi`, same method names/shapes): `app`, `list()`,
+`get(name)`, `save(name, report)`, `remove(name)`,
+`run(name, SmartReportRunOptions{inputs, timeZone})`,
+`preview(report, options)`, `catalog()`, `folders()`,
+`createFolder(name)`, `deleteFolder(name)`,
+`moveToFolder(name, folder)`, `access(name)`,
+`setAccess(name, sharing)`, `setOwner(name, ownerId)`,
+`principals()`, `exportFile(name, options, format)` ('xlsx'|'csv';
+the host saves/shares the file and returns {fileName, rows, total,
+cut}). The host implements it against the app report routes as the
+signed-in person; errors thrown show their message in the widget.
+With no reportApi the widget renders the web no-api state exactly
+(SampleReport when no host rows; host rows render read-only with
+Edit/Share/Export disabled) - it never fakes a result.
+
+## Table sort
+
+Single-column sort like the web: header tap asc then desc, indicator
+shown, saved `tableSort` is the default. When the host supplies
+`onSortRequest`, stored (non-formula) columns sort on the server:
+the callback receives `{sortField, sortDirection}` (or `{}` for no
+server sort) and the host refetches rows; `serverSortFields` limits
+which columns may server-sort (null = every non-formula column).
+Formula columns always sort the loaded rows on the client.
+`totalRows` is the total behind the loaded rows for the exact
+partial-list footer wording.
+
+## Video and scanner
+
+smart_video plays for real (video_player): `;`/newline playlist,
+autoplay/muted/loop as above, controls bar when `videoControls` is
+true (play/pause, seek, mute; no fullscreen button - the host owns
+fullscreen), `onEnded` fires with the finished URL and the playlist
+advances. Package asset paths (`assets/<uuid>.<ext>`, `asset:`) are
+accepted as sources in addition to the web http(s)/site paths, because
+the converter rewrites saved asset references to package paths.
+smart_scanner reads the camera (mobile_scanner, back camera, web
+formats qr/ean13/ean8/upcA/upcE/code128/code39/code93/itf/codabar/
+dataMatrix), `scannerContinuous` keeps it on else it stops after one
+code, `scannerAutoStart` starts at once, repeat guard 1.5s, onScan
+carries the plain code string; the hardware wedge and the exact
+no-camera fallback (Linux/Windows) stay.
 
 ## Components
 
@@ -144,17 +237,17 @@ boolean `headerBold`.
 | `smart_text` | `SmartText` | 28 | - | onChange | rendered |
 | `smart_textbox` | `SmartTextbox` | 34 | - | none | rendered |
 | `smart_label` | `SmartLabel` | 26 | - | none | rendered |
-| `smart_card_grid` | `SmartCardGrid` | 153 | - | onChange, onClick, onCustomButton1, onCustomButton2 | rendered |
+| `smart_card_grid` | `SmartCardGrid` | 155 | - | onChange, onClick, onCustomButton1, onCustomButton2 | rendered |
 | `smart_spacemap` | `SmartSpacemap` | 31 | - | onClick, onLongPress, onChange | rendered |
 | `smart_ticket_board` | `SmartTicketBoard` | 79 | - | onClick, onChange, onLongPress, onCustomButton1, onCustomButton2 | rendered |
 | `smart_multipage` | `SmartMultipage` | 17 | children: List<Widget>, pages: List<SmartMultipagePage> | onChange | rendered |
-| `smart_image` | `SmartImage` | 94 | - | onChange | rendered |
+| `smart_image` | `SmartImage` | 96 | - | onChange | rendered |
 | `smart_calendar` | `SmartCalendar` | 39 | - | onClick, onChange | rendered |
 | `smart_navigation` | `SmartNavigation` | 31 | - | onChange | rendered |
 | `smart_container` | `SmartContainer` | 10 | children: List<Widget> | onChange | rendered |
-| `smart_cart` | `SmartCart` | 220 | - | onClick, onQtyIcon, onCustomButton1, onCustomButton2, onChange, onCustomButton3, onCustomButton4 | rendered |
+| `smart_cart` | `SmartCart` | 242 | - | onClick, onQtyIcon, onCustomButton1, onCustomButton2, onChange, onCustomButton3, onCustomButton4 | rendered |
 | `smart_table` | `SmartTable` | 134 | - | onCustomButton1, onCustomButton2, onCustomButton3, onCustomButton4, onRowSelect | rendered |
-| `smart_numpad` | `SmartNumpad` | 86 | - | onClick, onChange, onClear, onBackspace, onCustomButton1, onCustomButton2, onCustomButton3 | rendered |
+| `smart_numpad` | `SmartNumpad` | 89 | - | onClick, onChange, onClear, onBackspace, onCustomButton1, onCustomButton2, onCustomButton3 | rendered |
 | `smart_icon` | `SmartIcon` | 10 | - | none | rendered |
 | `smart_keyboard` | `SmartKeyboard` | 37 | - | onChange, onClick, onDismiss | rendered |
 | `smart_dock` | `SmartDock` | 75 | - | onClick, onDockItem1, onDockItem2, onDockItem3, onDockItem4, onDockItem5, onDockItem6, onDockItem7, onDockItem8, onDockItem9, onDockItem10, onDockItem11, onDockItem12 | rendered |
@@ -163,9 +256,9 @@ boolean `headerBold`.
 | `smart_scanner` | `SmartScanner` | 10 | - | onScan | rendered |
 | `smart_video` | `SmartVideo` | 16 | - | onEnded | rendered |
 | `smart_line_items` | `SmartLineItems` | 26 | - | none | rendered |
-| `smart_id_card` | `SmartIdCard` | 207 | - | onChange, onClick | rendered |
+| `smart_id_card` | `SmartIdCard` | 209 | - | onChange, onClick | rendered |
 | `smart_paired_screens` | `SmartPairedScreens` | 12 | - | none | rendered |
-| `smart_profile_grid` | `SmartProfileGrid` | 97 | - | onChange, onClick | rendered |
+| `smart_profile_grid` | `SmartProfileGrid` | 99 | - | onChange, onClick | rendered |
 | `smart_report_builder` | `SmartReportBuilder` | 25 | - | none | rendered |
 
 ## Regenerate and verify

@@ -3,6 +3,8 @@
 // SmartRuntime.jsx number()/shadow mapping, SmartShapeAppearance.js shape
 // radius, fillGradient.mjs gradient fills. Not generated; the generator never
 // overwrites this file.
+import 'dart:ui' show ColorFilter, ImageFilter;
+
 import 'package:flutter/widgets.dart';
 
 /// Web number(value, fallback, min, max): a numeric value clamped to
@@ -201,5 +203,62 @@ TextStyle smartTextStyle({
     height: height,
     letterSpacing: -0.005 * fontSize,
     fontFamilyFallback: smartFontFamilyFallback,
+  );
+}
+
+/// Card overlay box (SmartCardOverlay.js smartOverlayBoxStyle): solid
+/// card-body colour, or frosted - that colour at 60% alpha over a
+/// backdrop blur (overlayBlur, default 12, clamped 0..60) with
+/// saturate(160%) and a 1px white 35% border, no shadow. The web
+/// prefers-reduced-transparency solid fallback has no Flutter
+/// equivalent signal, so frosted always blurs here.
+Widget smartOverlayBox({
+  required bool frosted,
+  required Object? blur,
+  required double radius,
+  required Color color,
+  required Widget child,
+}) {
+  final BorderRadius borderRadius = BorderRadius.circular(radius);
+  if (!frosted) {
+    return Container(
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: borderRadius,
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x22000000), offset: Offset(0, 4), blurRadius: 14),
+        ],
+      ),
+      child: child,
+    );
+  }
+  final double sigma = smartNumber(blur, 12, maximum: 60).roundToDouble();
+  const double saturation = 1.6;
+  const List<double> saturateMatrix = <double>[
+    0.213 + 0.787 * saturation, 0.715 - 0.715 * saturation,
+    0.072 - 0.072 * saturation, 0, 0, //
+    0.213 - 0.213 * saturation, 0.715 + 0.285 * saturation,
+    0.072 - 0.072 * saturation, 0, 0, //
+    0.213 - 0.213 * saturation, 0.715 - 0.715 * saturation,
+    0.072 + 0.928 * saturation, 0, 0, //
+    0, 0, 0, 1, 0,
+  ];
+  return ClipRRect(
+    borderRadius: borderRadius,
+    child: BackdropFilter(
+      filter: ImageFilter.compose(
+        outer: const ColorFilter.matrix(saturateMatrix),
+        inner: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.6),
+          border: Border.all(color: const Color(0x59FFFFFF)),
+          borderRadius: borderRadius,
+        ),
+        child: child,
+      ),
+    ),
   );
 }

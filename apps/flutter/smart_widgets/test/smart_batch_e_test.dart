@@ -1,6 +1,7 @@
 // Batch E golden + behaviour tests: smart_cart, smart_chart,
 // smart_calendar, smart_report_builder, smart_scanner.
 // Sizes are the component.json default footprints.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -504,6 +505,9 @@ void main() {
 
   group('smart_scanner', () {
     testWidgets('default no-camera fallback', (WidgetTester tester) async {
+      // No-camera fallback is the Linux/Windows rendering; the test
+      // default platform (Android) has a camera and shows Scan.
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       await tester
           .pumpWidget(harness(const SmartScanner(), width: 360, height: 300));
       expect(
@@ -511,9 +515,13 @@ void main() {
               'A USB or Bluetooth scanner still works.'),
           findsOneWidget);
       await golden(tester, 'smart_scanner_default');
+      debugDefaultTargetPlatformOverride = null;
     });
 
     testWidgets('with last code', (WidgetTester tester) async {
+      // No-camera fallback is the Linux/Windows rendering; the test
+      // default platform (Android) has a camera and shows Scan.
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       await tester.pumpWidget(harness(
         SmartScanner(
             binding: SmartBindingController(
@@ -523,9 +531,13 @@ void main() {
       ));
       expect(find.text('Last: 5000112637922'), findsOneWidget);
       await golden(tester, 'smart_scanner_data');
+      debugDefaultTargetPlatformOverride = null;
     });
 
     testWidgets('empty/error state', (WidgetTester tester) async {
+      // No-camera fallback is the Linux/Windows rendering; the test
+      // default platform (Android) has a camera and shows Scan.
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       await tester.pumpWidget(harness(
         SmartScanner(
             binding: SmartBindingController(const SmartBinding(
@@ -536,6 +548,7 @@ void main() {
       expect(find.text('Allow the camera for this site, then try again.'),
           findsOneWidget);
       await golden(tester, 'smart_scanner_empty');
+      debugDefaultTargetPlatformOverride = null;
     });
 
     testWidgets('hardware scanner key wedge fires once per code',

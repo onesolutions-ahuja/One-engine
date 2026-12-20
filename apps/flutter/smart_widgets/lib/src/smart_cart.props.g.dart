@@ -85,6 +85,8 @@ abstract class SmartCartProps extends StatelessWidget {
     this.customButton1Fill = '#ffffff',
     this.customButton1Height = 'auto',
     this.customButton1Label = 'Custom Button 1',
+    this.customButton1OffsetX = '',
+    this.customButton1OffsetY = '',
     this.customButton1Placement = 'none',
     this.customButton1Radius = 6,
     this.customButton1Shadow = 'none',
@@ -100,6 +102,8 @@ abstract class SmartCartProps extends StatelessWidget {
     this.customButton2Fill = '#ffffff',
     this.customButton2Height = 'auto',
     this.customButton2Label = 'Custom Button 2',
+    this.customButton2OffsetX = '',
+    this.customButton2OffsetY = '',
     this.customButton2Placement = 'none',
     this.customButton2Radius = 6,
     this.customButton2Shadow = 'none',
@@ -109,6 +113,10 @@ abstract class SmartCartProps extends StatelessWidget {
     this.customButton2Visible = true,
     this.customButton2Width = 'auto',
     this.customButton2WrapText = true,
+    this.customButton3OffsetX = '',
+    this.customButton3OffsetY = '',
+    this.customButton4OffsetX = '',
+    this.customButton4OffsetY = '',
     this.discountLabel = '',
     this.discountValue = '',
     this.emptySubtitle = 'Tap a product to add it to the sale.',
@@ -118,6 +126,8 @@ abstract class SmartCartProps extends StatelessWidget {
     this.footerBold = false,
     this.footerBorderColor = '#dce4ee',
     this.footerHeight = 'auto',
+    this.footerOffsetX = '',
+    this.footerOffsetY = '',
     this.footerTextColor,
     this.footerTextSize,
     this.footerWidth = 'auto',
@@ -128,6 +138,8 @@ abstract class SmartCartProps extends StatelessWidget {
     this.headerBorderColor = 'transparent',
     this.headerBoxHeight = '',
     this.headerBoxWidth = 'auto',
+    this.headerOffsetX = '',
+    this.headerOffsetY = '',
     this.headerRadius = 12,
     this.headerShadow = 'none',
     this.headerTextColor = '#ffffff',
@@ -138,6 +150,8 @@ abstract class SmartCartProps extends StatelessWidget {
     this.imageBorderColor = 'transparent',
     this.imageFill = 'none',
     this.imageHeight = '',
+    this.imageOffsetX = '',
+    this.imageOffsetY = '',
     this.imagePlacement = 'left',
     this.imageRadius = 4,
     this.imageShadow = 'none',
@@ -147,11 +161,15 @@ abstract class SmartCartProps extends StatelessWidget {
     this.objectApiName2 = '',
     this.objectApiName3 = '',
     this.pageIcon = 'none',
+    this.qtyBoxOffsetX = '',
+    this.qtyBoxOffsetY = '',
     this.qtyDecreaseAlignment = 'center',
     this.qtyDecreaseBold = false,
     this.qtyDecreaseBorderColor = '#bdccdc',
     this.qtyDecreaseFill = '#ffffff',
     this.qtyDecreaseHeight = 26,
+    this.qtyDecreaseOffsetX = '',
+    this.qtyDecreaseOffsetY = '',
     this.qtyDecreasePlacement = 'none',
     this.qtyDecreaseRadius = 999,
     this.qtyDecreaseShape = 'none',
@@ -164,6 +182,8 @@ abstract class SmartCartProps extends StatelessWidget {
     this.qtyIncreaseBorderColor = '#bdccdc',
     this.qtyIncreaseFill = '#ffffff',
     this.qtyIncreaseHeight = 26,
+    this.qtyIncreaseOffsetX = '',
+    this.qtyIncreaseOffsetY = '',
     this.qtyIncreasePlacement = 'none',
     this.qtyIncreaseRadius = 999,
     this.qtyIncreaseShadow = 'none',
@@ -208,6 +228,8 @@ abstract class SmartCartProps extends StatelessWidget {
     this.summaryBackgroundColor = '#f7f9fc',
     this.summaryBorderColor = 'transparent',
     this.summaryHeight = '',
+    this.summaryOffsetX = '',
+    this.summaryOffsetY = '',
     this.summaryRadius = '',
     this.summaryShadow = 'none',
     this.summaryTextColor = '#52657d',
@@ -422,6 +444,14 @@ abstract class SmartCartProps extends StatelessWidget {
 
   final String customButton1Label;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton1OffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton1OffsetY;
+
   final String customButton1Placement;
 
   final SmartNumber customButton1Radius;
@@ -452,6 +482,14 @@ abstract class SmartCartProps extends StatelessWidget {
 
   final String customButton2Label;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton2OffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton2OffsetY;
+
   final String customButton2Placement;
 
   final SmartNumber customButton2Radius;
@@ -469,6 +507,22 @@ abstract class SmartCartProps extends StatelessWidget {
   final SmartNumber customButton2Width;
 
   final bool customButton2WrapText;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton3OffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton3OffsetY;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton4OffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton4OffsetY;
 
   final String discountLabel;
 
@@ -489,6 +543,14 @@ abstract class SmartCartProps extends StatelessWidget {
   final String footerBorderColor;
 
   final SmartNumber footerHeight;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber footerOffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber footerOffsetY;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.
@@ -514,6 +576,14 @@ abstract class SmartCartProps extends StatelessWidget {
 
   final SmartNumber headerBoxWidth;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber headerOffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber headerOffsetY;
+
   final SmartNumber headerRadius;
 
   final String headerShadow;
@@ -536,6 +606,14 @@ abstract class SmartCartProps extends StatelessWidget {
 
   final SmartNumber imageHeight;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber imageOffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber imageOffsetY;
+
   final String imagePlacement;
 
   final SmartNumber imageRadius;
@@ -556,6 +634,14 @@ abstract class SmartCartProps extends StatelessWidget {
 
   final String pageIcon;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber qtyBoxOffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber qtyBoxOffsetY;
+
   final String qtyDecreaseAlignment;
 
   final bool qtyDecreaseBold;
@@ -565,6 +651,14 @@ abstract class SmartCartProps extends StatelessWidget {
   final String qtyDecreaseFill;
 
   final SmartNumber qtyDecreaseHeight;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber qtyDecreaseOffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber qtyDecreaseOffsetY;
 
   final String qtyDecreasePlacement;
 
@@ -589,6 +683,14 @@ abstract class SmartCartProps extends StatelessWidget {
   final String qtyIncreaseFill;
 
   final SmartNumber qtyIncreaseHeight;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber qtyIncreaseOffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber qtyIncreaseOffsetY;
 
   final String qtyIncreasePlacement;
 
@@ -679,6 +781,14 @@ abstract class SmartCartProps extends StatelessWidget {
   final String summaryBorderColor;
 
   final SmartNumber summaryHeight;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber summaryOffsetX;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber summaryOffsetY;
 
   final SmartNumber summaryRadius;
 

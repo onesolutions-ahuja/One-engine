@@ -155,6 +155,54 @@ const buttonProps = readFileSync(
 expect(buttonProps.includes('this.headerBold,')
   && buttonProps.includes('final bool? headerBold;'),
   'smart_button.headerBold must be bool? with no default (null = 600)');
+// Part A API additions: nullable chart/video flags, numpad visibility,
+// cart/badge offsets, binding host channels, assets + reportApi docs.
+for (const [component, properties] of Object.entries({
+  smart_chart: ['chartShowValues', 'chartShowGrid', 'chartShowLegend'],
+  smart_video: ['videoAutoplay', 'videoMuted', 'videoLoop'],
+})) {
+  for (const property of properties) {
+    expect(nullableProperties[component]?.includes(property),
+      `nullableProperties must carry ${component}.${property} (null = unset)`);
+  }
+  const props = readFileSync(
+    join(packageDirectory, 'lib', 'src', `${component}.props.g.dart`), 'utf8');
+  for (const property of properties) {
+    expect(props.includes(`final bool? ${property};`),
+      `${component}.${property} must be bool? with no default`);
+  }
+}
+const numpadProps = readFileSync(
+  join(packageDirectory, 'lib', 'src', 'smart_numpad.props.g.dart'), 'utf8');
+for (const property of ['customButton1Visible', 'customButton2Visible',
+  'customButton3Visible']) {
+  expect(numpadProps.includes(`final bool ${property};`),
+    `smart_numpad.${property} missing from generated API`);
+}
+const cartProps = readFileSync(
+  join(packageDirectory, 'lib', 'src', 'smart_cart.props.g.dart'), 'utf8');
+for (const property of ['qtyDecreaseOffsetX', 'qtyBoxOffsetY',
+  'customButton4OffsetX', 'summaryOffsetY', 'footerOffsetX']) {
+  expect(cartProps.includes(property),
+    `smart_cart.${property} missing from generated API`);
+}
+for (const component of ['smart_card_grid', 'smart_id_card', 'smart_image',
+  'smart_profile_grid']) {
+  const props = readFileSync(
+    join(packageDirectory, 'lib', 'src', `${component}.props.g.dart`), 'utf8');
+  expect(props.includes('badgeOffsetX') && props.includes('badgeOffsetY'),
+    `${component}.badgeOffsetX/Y missing from generated API`);
+}
+for (const exported of ['smart_assets', 'smart_report_api']) {
+  expect(barrel.includes(`export 'src/${exported}.dart';`),
+    `smart_widgets.dart: export for ${exported} not found`);
+}
+for (const text of ['SmartAssetsScope', 'reportApi', 'onUploadImage',
+  'onSortRequest', 'serverSortFields', 'totalRows', 'SmartOption',
+  'customButton1Visible']) {
+  expect(readme.includes(text),
+    `README.md: Agent 3 contract text ${text} not found`);
+}
 
 for (const component of components) {
   expect(readme.includes(`| \`${component.apiName}\` | \`${widgetClassName(component.apiName)}\` |`),
@@ -173,6 +221,8 @@ const handWrittenFiles = [
   join(packageDirectory, 'lib', 'src', 'smart_types.dart'),
   join(packageDirectory, 'lib', 'src', 'smart_multipage_page.dart'),
   join(packageDirectory, 'lib', 'src', 'smart_render_helpers.dart'),
+  join(packageDirectory, 'lib', 'src', 'smart_assets.dart'),
+  join(packageDirectory, 'lib', 'src', 'smart_report_api.dart'),
   join(packageDirectory, 'pubspec.yaml'),
 ];
 const generatedFiles = [

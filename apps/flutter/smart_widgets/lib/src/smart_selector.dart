@@ -24,9 +24,9 @@
 //   comes from the binding, a pick only fires onChange until the
 //   host rebuilds); with an options-only binding (or none) the
 //   selection is local, like the web useState. Options come from
-//   binding.options (host-resolved);
-//   per-item disabled (web itemDisabledWhen) has no field on
-//   SmartOption, so it cannot be carried yet.
+//   binding.options (host-resolved, each SmartOption carrying its
+//   record and per-item disabled from web itemDisabledWhen: shown
+//   greyed, never selectable, left out of multi Select all).
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -206,13 +206,14 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
 
   void _publishSingle(int index) {
     final SmartOption option = _options[index];
+    if (option.disabled) return;
     if (!_controlled) setState(() => _active = index);
     _bound.onChange?.call(option.value);
     _component.onChange?.call(<String, Object?>{
       'index': index,
       'value': option.value,
       'label': option.label,
-      'record': _bound.record,
+      'record': option.record ?? _bound.record,
     });
   }
 
@@ -513,7 +514,14 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
   void _move(int delta) {
     if (widget.options.isEmpty) return;
     setState(() {
-      _highlighted = (_highlighted + delta).clamp(0, widget.options.length - 1);
+      int next = (_highlighted + delta).clamp(0, widget.options.length - 1);
+      // A disabled option is never highlighted (native <option disabled>).
+      while (widget.options[next].disabled &&
+          next + (delta < 0 ? -1 : 1) >= 0 &&
+          next + (delta < 0 ? -1 : 1) < widget.options.length) {
+        next += delta < 0 ? -1 : 1;
+      }
+      _highlighted = next;
     });
     widget.onHighlight(_highlighted);
     // Keep the highlighted row in view in the lazy list.
@@ -546,7 +554,9 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
       _move(widget.options.length);
     } else if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.space) {
-      if (_highlighted >= 0 && _highlighted < widget.options.length) {
+      if (_highlighted >= 0 &&
+          _highlighted < widget.options.length &&
+          !widget.options[_highlighted].disabled) {
         widget.onPick(_highlighted);
       }
     } else if (key == LogicalKeyboardKey.escape) {
@@ -605,16 +615,23 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
               return Semantics(
                 button: true,
                 selected: isSelected,
+                enabled: !option.disabled,
                 label: option.label,
                 child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  onEnter: (_) {
-                    setState(() => _highlighted = optionIndex);
-                    widget.onHighlight(optionIndex);
-                  },
+                  cursor: option.disabled
+                      ? SystemMouseCursors.forbidden
+                      : SystemMouseCursors.click,
+                  onEnter: option.disabled
+                      ? null
+                      : (_) {
+                          setState(() => _highlighted = optionIndex);
+                          widget.onHighlight(optionIndex);
+                        },
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => widget.onPick(optionIndex),
+                    onTap: option.disabled
+                        ? null
+                        : () => widget.onPick(optionIndex),
                     child: Container(
                       height: 37,
                       padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -634,7 +651,9 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
                               overflow: TextOverflow.ellipsis,
                               style: smartTextStyle(
                                 fontSize: widget.fontSize,
-                                color: const Color(0xFF1D1D1F),
+                                color: option.disabled
+                                    ? const Color(0xFF8E8E93)
+                                    : const Color(0xFF1D1D1F),
                                 fontWeight: isSelected
                                     ? FontWeight.w600
                                     : FontWeight.w400,
@@ -805,6 +824,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                     _toolButton(
                       'Select all',
                       () => widget.onPublish(widget.options
+                          .where((SmartOption option) => !option.disabled)
                           .map((SmartOption option) => '${option.value}')
                           .toSet()),
                     ),
@@ -835,12 +855,16 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                       return Semantics(
                         button: true,
                         checked: checked,
+                        enabled: !option.disabled,
                         label: option.label,
                         child: MouseRegion(
-                          cursor: SystemMouseCursors.click,
+                          cursor: option.disabled
+                              ? SystemMouseCursors.forbidden
+                              : SystemMouseCursors.click,
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onTap: () => _toggle(value),
+                            onTap:
+                                option.disabled ? null : () => _toggle(value),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 6, vertical: 5),
@@ -885,7 +909,9 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                                       overflow: TextOverflow.ellipsis,
                                       style: smartTextStyle(
                                         fontSize: 14,
-                                        color: const Color(0xFF1D1D1F),
+                                        color: option.disabled
+                                            ? const Color(0xFF8E8E93)
+                                            : const Color(0xFF1D1D1F),
                                       ),
                                     ),
                                   ),

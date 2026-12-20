@@ -47,6 +47,7 @@ type Services struct {
 	Flows        FlowService
 	Credentials  CredentialService
 	Documents    DocumentService
+	Guests       GuestService
 	Transactions TransactionService
 }
 
@@ -164,6 +165,7 @@ type SessionService interface {
 	SignInToApp(ctx context.Context, request AppSignInRequest) (AppSignInResult, error)
 	RefreshAppSession(ctx context.Context, appAPI string, refreshToken string) (Session, TokenPair, error)
 	RefreshPlatformSession(ctx context.Context, refreshToken string) (Session, TokenPair, error)
+	SignInPerson(ctx context.Context, session Session, userID string, pinOrPassword string) (Session, TokenPair, error)
 	SignOut(ctx context.Context, session Session) error
 	ResolveHost(ctx context.Context, host string) (HostBinding, error)
 	ListApps(ctx context.Context, session Session) ([]AppSummary, error)
@@ -328,26 +330,28 @@ type PermissionService interface {
 	Require(ctx context.Context, session Session, resource string, action PermissionAction) error
 	RequireRecord(ctx context.Context, session Session, object string, recordID string, action PermissionAction) error
 	VerifyPIN(ctx context.Context, session Session, userID string, pin string) (bool, error)
+	VerifyPersonPIN(ctx context.Context, session Session, pin string, roleOrPermission string) (bool, error)
 }
 
 type EffectKind string
 
 const (
-	EffectScreen      EffectKind = "screen"
-	EffectCloseScreen EffectKind = "close-screen"
-	EffectLockScreen  EffectKind = "lock-screen"
-	EffectInfoScreen  EffectKind = "info-screen"
-	EffectSetValue    EffectKind = "set-value"
-	EffectSetProperty EffectKind = "set-property"
-	EffectPageValue   EffectKind = "page-value"
-	EffectRunOnPage   EffectKind = "run-on-page"
-	EffectNavigate    EffectKind = "navigate"
-	EffectFilter      EffectKind = "filter"
-	EffectDevice      EffectKind = "device"
-	EffectPrint       EffectKind = "print"
-	EffectPairDisplay EffectKind = "pair-display"
-	EffectPairGuest   EffectKind = "pair-guest"
-	EffectWait        EffectKind = "wait"
+	EffectScreen        EffectKind = "screen"
+	EffectCloseScreen   EffectKind = "close-screen"
+	EffectLockScreen    EffectKind = "lock-screen"
+	EffectInfoScreen    EffectKind = "info-screen"
+	EffectSetValue      EffectKind = "set-value"
+	EffectSetProperty   EffectKind = "set-property"
+	EffectPageValue     EffectKind = "page-value"
+	EffectRunOnPage     EffectKind = "run-on-page"
+	EffectNavigate      EffectKind = "navigate"
+	EffectFilter        EffectKind = "filter"
+	EffectDevice        EffectKind = "device"
+	EffectPrint         EffectKind = "print"
+	EffectPairDisplay   EffectKind = "pair-display"
+	EffectPairGuest     EffectKind = "pair-guest"
+	EffectConfirmScreen EffectKind = "confirm-screen"
+	EffectFlow          EffectKind = "flow"
 )
 
 // Effect is one client-side effect returned to the shell.
@@ -366,27 +370,33 @@ type Effect struct {
 	DeviceCommand string
 	Text          string
 	Template      string
+	Style         string
+	Size          string
+	FlowAPI       string
 }
 
 type NeedsKind string
 
 const (
-	NeedsConfirm  NeedsKind = "confirm"
-	NeedsLocation NeedsKind = "location"
+	NeedsLocation  NeedsKind = "location"
+	NeedsCreatePDF NeedsKind = "create-pdf"
 )
 
 // NeedsInput pauses an action until the client answers.
 type NeedsInput struct {
-	Kind   NeedsKind
-	Key    string
-	Prompt string
+	Kind     NeedsKind
+	Key      string
+	Prompt   string
+	Template string
+	RecordID string
 }
 
 // ActionInputs is what one action run receives.
 type ActionInputs struct {
-	Values    map[string]Value
-	Answers   map[string]Value
-	RequestID string
+	Values       map[string]Value
+	Answers      map[string]Value
+	RequestID    string
+	Continuation string
 }
 
 // ActionResult is what one action run returns.
@@ -395,6 +405,15 @@ type ActionResult struct {
 	Effects  []Effect
 	Warnings []string
 	Needs    *NeedsInput
+	Wait     *WaitRequest
+}
+
+// WaitRequest asks the engine to schedule this action's continuation
+// after Seconds; resume arrives with inputs.Continuation set to the
+// ResumeStep key.
+type WaitRequest struct {
+	Seconds    int
+	ResumeStep string
 }
 
 // ActionFunc is one generated action function. It must be safe to run
@@ -437,6 +456,11 @@ type TransactionOptions struct {
 	RequestID string
 }
 
+// GuestService issues guest links, for GUESTLINK.
+type GuestService interface {
+	GuestLink(ctx context.Context, session Session, appAPIName string, recordID string) (string, error)
+}
+
 // TransactionService gives generated actions transaction behaviour.
 type TransactionService interface {
 	InTransaction(ctx context.Context, session Session, options TransactionOptions, run func(services Services) error) error
@@ -453,7 +477,7 @@ func NewStubServices(app App) Services {
 	stub := stubServices{app: app}
 	return Services{
 		Sessions: stub, Data: stub, Records: stub, Permissions: stub,
-		Flows: stub, Credentials: stub, Documents: stub, Transactions: stub,
+		Flows: stub, Credentials: stub, Documents: stub, Guests: stub, Transactions: stub,
 	}
 }
 
@@ -470,6 +494,9 @@ func (stubServices) RefreshAppSession(context.Context, string, string) (Session,
 	return Session{}, TokenPair{}, errStub
 }
 func (stubServices) RefreshPlatformSession(context.Context, string) (Session, TokenPair, error) {
+	return Session{}, TokenPair{}, errStub
+}
+func (stubServices) SignInPerson(context.Context, Session, string, string) (Session, TokenPair, error) {
 	return Session{}, TokenPair{}, errStub
 }
 func (stubServices) SignOut(context.Context, Session) error { return errStub }
@@ -532,6 +559,9 @@ func (stubServices) RequireRecord(context.Context, Session, string, string, Perm
 func (stubServices) VerifyPIN(context.Context, Session, string, string) (bool, error) {
 	return false, nil
 }
+func (stubServices) VerifyPersonPIN(context.Context, Session, string, string) (bool, error) {
+	return false, nil
+}
 func (stubServices) RunFlow(context.Context, Session, string, map[string]Value) (map[string]Value, error) {
 	return nil, errStub
 }
@@ -550,6 +580,9 @@ func (stubServices) ConnectedNames(context.Context, Session) ([]string, error) {
 }
 func (stubServices) CreatePDF(context.Context, Session, string, string) (string, error) {
 	return "", errStub
+}
+func (stubServices) GuestLink(context.Context, Session, string, string) (string, error) {
+	return \"\", errStub
 }
 func (stubServices) InTransaction(_ context.Context, _ Session, _ TransactionOptions, run func(Services) error) error {
 	return run(NewStubServices(App{}))
@@ -712,6 +745,42 @@ func IfElse(condition any, then, otherwise func() any) any {
 		return then()
 	}
 	return otherwise()
+}
+
+// FirstRecord returns the first record, or nil.
+func FirstRecord(value any) any {
+	records := Records(value)
+	if len(records) == 0 {
+		return nil
+	}
+	return records[0]
+}
+
+// StartsWith / EndsWith are decision comparisons.
+func StartsWith(left, right any) bool {
+	text, prefix := TextValue(left), TextValue(right)
+	return len(text) >= len(prefix) && text[:len(prefix)] == prefix
+}
+
+func EndsWith(left, right any) bool {
+	text, suffix := TextValue(left), TextValue(right)
+	return len(text) >= len(suffix) && text[len(text)-len(suffix):] == suffix
+}
+
+// RecordMaps converts a collection value to record field maps.
+func RecordMaps(value any) []map[string]any {
+	records := Records(value)
+	maps := make([]map[string]any, 0, len(records))
+	for _, record := range records {
+		fields := map[string]any{}
+		for key, fieldValue := range record {
+			if key != "Id" {
+				fields[key] = fieldValue
+			}
+		}
+		maps = append(maps, fields)
+	}
+	return maps
 }
 
 // Collection flattens COLLECTION items into one list (max 200, as the
@@ -1008,12 +1077,14 @@ export function smartWidgetsDart(usedWidgets) {
       ...(widget.children ? ['    this.children = const <Widget>[],'] : []),
       ...(widget.pages ? ['    this.pages = const <SmartMultipagePage>[],'] : []),
       ...widget.events.map((name) => `    this.${name},`),
+      '    this.binding,',
     ].join('\n');
     const fields = [
       ...widget.properties.map((name) => `  final Object? ${name};`),
       ...(widget.children ? ['  final List<Widget> children;'] : []),
       ...(widget.pages ? ['  final List<SmartMultipagePage> pages;'] : []),
       ...widget.events.map((name) => `  final SmartEventCallback? ${name};`),
+      '  final SmartBindingController? binding;',
     ].join('\n');
     const childWidgets = widget.children
       ? 'children'
@@ -1051,6 +1122,61 @@ import 'package:flutter/material.dart';
 typedef SmartNumber = Object;
 
 typedef SmartEventCallback = void Function(Object? value);
+
+/// Host-resolved runtime state for one component (Agent 4 binding API).
+class SmartBinding {
+  const SmartBinding({
+    this.value,
+    this.displayText,
+    this.record,
+    this.disabled,
+    this.visible,
+    this.readonly,
+    this.working,
+    this.error,
+    this.options,
+    this.rows,
+    this.onChange,
+    this.onTap,
+  });
+
+  final Object? value;
+  final String? displayText;
+  final Map<String, Object?>? record;
+  final bool? disabled;
+  final bool? visible;
+  final bool? readonly;
+  final bool? working;
+  final String? error;
+  final List<SmartOption>? options;
+  final List<Map<String, Object?>?>? rows;
+  final Future<void> Function(Object? value)? onChange;
+  final Future<void> Function(Object? value)? onTap;
+
+  SmartBinding copyWith({Object? value}) =>
+      SmartBinding(value: value ?? this.value);
+}
+
+class SmartOption {
+  const SmartOption({required this.value, required this.label});
+
+  final Object? value;
+  final String label;
+}
+
+/// One stable controller per component; only that component rebuilds
+/// when its binding changes.
+class SmartBindingController extends ValueNotifier<SmartBinding> {
+  SmartBindingController([super.initialValue = const SmartBinding()]);
+
+  void update(SmartBinding Function(SmartBinding current) change) {
+    final SmartBinding next = change(value);
+    if (next != value) value = next;
+  }
+
+  void setValue(Object? newValue) =>
+      update((SmartBinding current) => current.copyWith(value: newValue));
+}
 
 class SmartMultipagePage {
   const SmartMultipagePage({

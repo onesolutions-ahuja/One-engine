@@ -20,7 +20,7 @@ export const PURE_FUNCTIONS = new Set([
 ]);
 
 export const DATA_FUNCTIONS = new Set([
-  'SUMIFS', 'COUNTIFS', 'AVERAGEIFS', 'MINIFS', 'MAXIFS', 'VERIFYPIN', 'CONNECTED', 'GEOLOCATION', 'DISTANCE',
+  'SUMIFS', 'COUNTIFS', 'AVERAGEIFS', 'MINIFS', 'MAXIFS', 'CONNECTED', 'GEOLOCATION', 'DISTANCE',
   'TENANT', 'FLOW', 'ISNEW', 'ISCHANGED', 'PRIORVALUE',
 ]);
 
@@ -39,7 +39,7 @@ const BINARY = {
   '<': 'Less', '<=': 'LessOrEqual', '>': 'Greater', '>=': 'GreaterOrEqual',
 };
 
-export function goExpression(node, where) {
+export function goExpression(node, where, options = {}) {
   if (!node || typeof node !== 'object') {
     fail(`expression is missing or not an object: ${JSON.stringify(node)}`, where);
   }
@@ -54,7 +54,7 @@ export function goExpression(node, where) {
       return `formula.Get(values, ${path.map(goString).join(', ')})`;
     }
     case 'unary': {
-      const value = goExpression(node.value, where);
+      const value = goExpression(node.value, where, options);
       if (node.operator === 'NOT') return `formula.Not(${value})`;
       if (node.operator === '-') return `formula.Negate(${value})`;
       if (node.operator === '+') return value;
@@ -62,8 +62,8 @@ export function goExpression(node, where) {
     }
     case 'binary': {
       const operator = String(node.operator ?? '').toUpperCase();
-      const left = goExpression(node.left, where);
-      const right = goExpression(node.right, where);
+      const left = goExpression(node.left, where, options);
+      const right = goExpression(node.right, where, options);
       if (operator === 'AND') return `formula.And(${left}, ${right})`;
       if (operator === 'OR') return `formula.Or(${left}, ${right})`;
       const helper = BINARY[operator];
@@ -72,7 +72,7 @@ export function goExpression(node, where) {
     }
     case 'call': {
       const name = String(node.name ?? '').toUpperCase();
-      const args = (node.args ?? []).map((arg) => goExpression(arg, where));
+      const args = (node.args ?? []).map((arg) => goExpression(arg, where, options));
       if (name === 'IF') {
         if (args.length < 2 || args.length > 3) {
           fail(`IF takes 2 or 3 arguments, got ${args.length}`, where);
@@ -80,6 +80,12 @@ export function goExpression(node, where) {
         // Closures keep IF lazy: the untaken branch never runs.
         const otherwise = args[2] ?? 'nil';
         return `formula.IfElse(${args[0]}, func() any { return ${args[1]} }, func() any { return ${otherwise} })`;
+      }
+      if (name === 'VERIFYPIN') {
+        if (!options.verifyPin) {
+          fail('VERIFYPIN gate needs a statement context (VerifyPersonPIN)', where);
+        }
+        return options.verifyPin(node.args ?? []);
       }
       if (name === 'COLLECTION') {
         // COLLECTION(name, items...): name labels the collection, the

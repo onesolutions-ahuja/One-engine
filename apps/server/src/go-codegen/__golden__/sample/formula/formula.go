@@ -154,6 +154,42 @@ func IfElse(condition any, then, otherwise func() any) any {
 	return otherwise()
 }
 
+// FirstRecord returns the first record, or nil.
+func FirstRecord(value any) any {
+	records := Records(value)
+	if len(records) == 0 {
+		return nil
+	}
+	return records[0]
+}
+
+// StartsWith / EndsWith are decision comparisons.
+func StartsWith(left, right any) bool {
+	text, prefix := TextValue(left), TextValue(right)
+	return len(text) >= len(prefix) && text[:len(prefix)] == prefix
+}
+
+func EndsWith(left, right any) bool {
+	text, suffix := TextValue(left), TextValue(right)
+	return len(text) >= len(suffix) && text[len(text)-len(suffix):] == suffix
+}
+
+// RecordMaps converts a collection value to record field maps.
+func RecordMaps(value any) []map[string]any {
+	records := Records(value)
+	maps := make([]map[string]any, 0, len(records))
+	for _, record := range records {
+		fields := map[string]any{}
+		for key, fieldValue := range record {
+			if key != "Id" {
+				fields[key] = fieldValue
+			}
+		}
+		maps = append(maps, fields)
+	}
+	return maps
+}
+
 // Collection flattens COLLECTION items into one list (max 200, as the
 // runtime bounds it).
 func Collection(items ...any) any {

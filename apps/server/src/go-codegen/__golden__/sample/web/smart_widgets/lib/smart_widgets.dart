@@ -11,6 +11,61 @@ typedef SmartNumber = Object;
 
 typedef SmartEventCallback = void Function(Object? value);
 
+/// Host-resolved runtime state for one component (Agent 4 binding API).
+class SmartBinding {
+  const SmartBinding({
+    this.value,
+    this.displayText,
+    this.record,
+    this.disabled,
+    this.visible,
+    this.readonly,
+    this.working,
+    this.error,
+    this.options,
+    this.rows,
+    this.onChange,
+    this.onTap,
+  });
+
+  final Object? value;
+  final String? displayText;
+  final Map<String, Object?>? record;
+  final bool? disabled;
+  final bool? visible;
+  final bool? readonly;
+  final bool? working;
+  final String? error;
+  final List<SmartOption>? options;
+  final List<Map<String, Object?>?>? rows;
+  final Future<void> Function(Object? value)? onChange;
+  final Future<void> Function(Object? value)? onTap;
+
+  SmartBinding copyWith({Object? value}) =>
+      SmartBinding(value: value ?? this.value);
+}
+
+class SmartOption {
+  const SmartOption({required this.value, required this.label});
+
+  final Object? value;
+  final String label;
+}
+
+/// One stable controller per component; only that component rebuilds
+/// when its binding changes.
+class SmartBindingController extends ValueNotifier<SmartBinding> {
+  SmartBindingController([super.initialValue = const SmartBinding()]);
+
+  void update(SmartBinding Function(SmartBinding current) change) {
+    final SmartBinding next = change(value);
+    if (next != value) value = next;
+  }
+
+  void setValue(Object? newValue) =>
+      update((SmartBinding current) => current.copyWith(value: newValue));
+}
+
 class SmartMultipagePage {
   const SmartMultipagePage({
     required this.pageKey,
@@ -36,11 +91,13 @@ class SmartButton extends StatelessWidget {
     this.backgroundColor,
     this.labelColor,
     this.onClick,
+    this.binding,
   });
 
   final Object? backgroundColor;
   final Object? labelColor;
   final SmartEventCallback? onClick;
+  final SmartBindingController? binding;
 
   @override
   Widget build(BuildContext context) {
@@ -56,9 +113,11 @@ class SmartCardGrid extends StatelessWidget {
   const SmartCardGrid({
     super.key,
     this.objectApiName,
+    this.binding,
   });
 
   final Object? objectApiName;
+  final SmartBindingController? binding;
 
   @override
   Widget build(BuildContext context) {
@@ -75,10 +134,12 @@ class SmartContainer extends StatelessWidget {
     super.key,
     this.backgroundColor,
     this.children = const <Widget>[],
+    this.binding,
   });
 
   final Object? backgroundColor;
   final List<Widget> children;
+  final SmartBindingController? binding;
 
   @override
   Widget build(BuildContext context) {
@@ -93,10 +154,10 @@ class SmartContainer extends StatelessWidget {
 class SmartDock extends StatelessWidget {
   const SmartDock({
     super.key,
-
+    this.binding,
   });
 
-
+  final SmartBindingController? binding;
 
   @override
   Widget build(BuildContext context) {
@@ -114,11 +175,13 @@ class SmartLabel extends StatelessWidget {
     this.labelColor,
     this.textSize,
     this.textSource,
+    this.binding,
   });
 
   final Object? labelColor;
   final Object? textSize;
   final Object? textSource;
+  final SmartBindingController? binding;
 
   @override
   Widget build(BuildContext context) {

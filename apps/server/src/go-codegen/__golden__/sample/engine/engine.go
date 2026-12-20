@@ -37,6 +37,7 @@ type Services struct {
 	Flows        FlowService
 	Credentials  CredentialService
 	Documents    DocumentService
+	Guests       GuestService
 	Transactions TransactionService
 }
 
@@ -154,6 +155,7 @@ type SessionService interface {
 	SignInToApp(ctx context.Context, request AppSignInRequest) (AppSignInResult, error)
 	RefreshAppSession(ctx context.Context, appAPI string, refreshToken string) (Session, TokenPair, error)
 	RefreshPlatformSession(ctx context.Context, refreshToken string) (Session, TokenPair, error)
+	SignInPerson(ctx context.Context, session Session, userID string, pinOrPassword string) (Session, TokenPair, error)
 	SignOut(ctx context.Context, session Session) error
 	ResolveHost(ctx context.Context, host string) (HostBinding, error)
 	ListApps(ctx context.Context, session Session) ([]AppSummary, error)
@@ -318,26 +320,28 @@ type PermissionService interface {
 	Require(ctx context.Context, session Session, resource string, action PermissionAction) error
 	RequireRecord(ctx context.Context, session Session, object string, recordID string, action PermissionAction) error
 	VerifyPIN(ctx context.Context, session Session, userID string, pin string) (bool, error)
+	VerifyPersonPIN(ctx context.Context, session Session, pin string, roleOrPermission string) (bool, error)
 }
 
 type EffectKind string
 
 const (
-	EffectScreen      EffectKind = "screen"
-	EffectCloseScreen EffectKind = "close-screen"
-	EffectLockScreen  EffectKind = "lock-screen"
-	EffectInfoScreen  EffectKind = "info-screen"
-	EffectSetValue    EffectKind = "set-value"
-	EffectSetProperty EffectKind = "set-property"
-	EffectPageValue   EffectKind = "page-value"
-	EffectRunOnPage   EffectKind = "run-on-page"
-	EffectNavigate    EffectKind = "navigate"
-	EffectFilter      EffectKind = "filter"
-	EffectDevice      EffectKind = "device"
-	EffectPrint       EffectKind = "print"
-	EffectPairDisplay EffectKind = "pair-display"
-	EffectPairGuest   EffectKind = "pair-guest"
-	EffectWait        EffectKind = "wait"
+	EffectScreen        EffectKind = "screen"
+	EffectCloseScreen   EffectKind = "close-screen"
+	EffectLockScreen    EffectKind = "lock-screen"
+	EffectInfoScreen    EffectKind = "info-screen"
+	EffectSetValue      EffectKind = "set-value"
+	EffectSetProperty   EffectKind = "set-property"
+	EffectPageValue     EffectKind = "page-value"
+	EffectRunOnPage     EffectKind = "run-on-page"
+	EffectNavigate      EffectKind = "navigate"
+	EffectFilter        EffectKind = "filter"
+	EffectDevice        EffectKind = "device"
+	EffectPrint         EffectKind = "print"
+	EffectPairDisplay   EffectKind = "pair-display"
+	EffectPairGuest     EffectKind = "pair-guest"
+	EffectConfirmScreen EffectKind = "confirm-screen"
+	EffectFlow          EffectKind = "flow"
 )
 
 // Effect is one client-side effect returned to the shell.
@@ -356,27 +360,33 @@ type Effect struct {
 	DeviceCommand string
 	Text          string
 	Template      string
+	Style         string
+	Size          string
+	FlowAPI       string
 }
 
 type NeedsKind string
 
 const (
-	NeedsConfirm  NeedsKind = "confirm"
-	NeedsLocation NeedsKind = "location"
+	NeedsLocation  NeedsKind = "location"
+	NeedsCreatePDF NeedsKind = "create-pdf"
 )
 
 // NeedsInput pauses an action until the client answers.
 type NeedsInput struct {
-	Kind   NeedsKind
-	Key    string
-	Prompt string
+	Kind     NeedsKind
+	Key      string
+	Prompt   string
+	Template string
+	RecordID string
 }
 
 // ActionInputs is what one action run receives.
 type ActionInputs struct {
-	Values    map[string]Value
-	Answers   map[string]Value
-	RequestID string
+	Values       map[string]Value
+	Answers      map[string]Value
+	RequestID    string
+	Continuation string
 }
 
 // ActionResult is what one action run returns.
@@ -385,6 +395,15 @@ type ActionResult struct {
 	Effects  []Effect
 	Warnings []string
 	Needs    *NeedsInput
+	Wait     *WaitRequest
+}
+
+// WaitRequest asks the engine to schedule this action's continuation
+// after Seconds; resume arrives with inputs.Continuation set to the
+// ResumeStep key.
+type WaitRequest struct {
+	Seconds    int
+	ResumeStep string
 }
 
 // ActionFunc is one generated action function. It must be safe to run
@@ -427,6 +446,11 @@ type TransactionOptions struct {
 	RequestID string
 }
 
+// GuestService issues guest links, for GUESTLINK.
+type GuestService interface {
+	GuestLink(ctx context.Context, session Session, appAPIName string, recordID string) (string, error)
+}
+
 // TransactionService gives generated actions transaction behaviour.
 type TransactionService interface {
 	InTransaction(ctx context.Context, session Session, options TransactionOptions, run func(services Services) error) error
@@ -443,7 +467,7 @@ func NewStubServices(app App) Services {
 	stub := stubServices{app: app}
 	return Services{
 		Sessions: stub, Data: stub, Records: stub, Permissions: stub,
-		Flows: stub, Credentials: stub, Documents: stub, Transactions: stub,
+		Flows: stub, Credentials: stub, Documents: stub, Guests: stub, Transactions: stub,
 	}
 }
 
@@ -460,6 +484,9 @@ func (stubServices) RefreshAppSession(context.Context, string, string) (Session,
 	return Session{}, TokenPair{}, errStub
 }
 func (stubServices) RefreshPlatformSession(context.Context, string) (Session, TokenPair, error) {
+	return Session{}, TokenPair{}, errStub
+}
+func (stubServices) SignInPerson(context.Context, Session, string, string) (Session, TokenPair, error) {
 	return Session{}, TokenPair{}, errStub
 }
 func (stubServices) SignOut(context.Context, Session) error { return errStub }
@@ -522,6 +549,9 @@ func (stubServices) RequireRecord(context.Context, Session, string, string, Perm
 func (stubServices) VerifyPIN(context.Context, Session, string, string) (bool, error) {
 	return false, nil
 }
+func (stubServices) VerifyPersonPIN(context.Context, Session, string, string) (bool, error) {
+	return false, nil
+}
 func (stubServices) RunFlow(context.Context, Session, string, map[string]Value) (map[string]Value, error) {
 	return nil, errStub
 }
@@ -539,6 +569,9 @@ func (stubServices) ConnectedNames(context.Context, Session) ([]string, error) {
 	return nil, errStub
 }
 func (stubServices) CreatePDF(context.Context, Session, string, string) (string, error) {
+	return "", errStub
+}
+func (stubServices) GuestLink(context.Context, Session, string, string) (string, error) {
 	return "", errStub
 }
 func (stubServices) InTransaction(_ context.Context, _ Session, _ TransactionOptions, run func(Services) error) error {

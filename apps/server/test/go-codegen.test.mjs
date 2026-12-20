@@ -64,7 +64,7 @@ test('generated Go: page permission, shared query, function effect', () => {
 test('generated Dart: one page file, smart widgets, binding keys', () => {
   const files = generate(samplePackage());
   const page = files.get('web/lib/pages/home_page.dart');
-  assert.match(page, /class HomePage extends StatelessWidget/);
+  assert.match(page, /class HomePage extends StatefulWidget/);
   assert.match(page, /SmartButton\(/);
   assert.match(page, /textSource: '=@Product\.Name'/);
   assert.match(page, /onClick: \(value\) => GeneratedActions\.run\(/);
@@ -83,9 +83,9 @@ test('unsupported component type fails clearly', () => {
 test('unsupported action step fails clearly, never a placeholder', () => {
   const pkg = clone(samplePackage());
   pkg.functions.bindings['home/pay/actionFlows'].events.click.steps = [
-    { name: 'SIGNIN', object: '', values: [{ kind: 'literal', value: 'u1' }, { kind: 'literal', value: '1234' }] },
+    { name: 'NOSUCHSTEP', object: '', values: [] },
   ];
-  assert.throws(() => generate(pkg), /SIGNIN.*sign-in is not in the engine API/);
+  assert.throws(() => generate(pkg), /unsupported action step NOSUCHSTEP/);
 });
 
 test('raw data call in an expression fails clearly', () => {
@@ -155,7 +155,7 @@ test('record steps, IF, LET and FOREACH generate readable Go', () => {
   assert.match(fn, /for _, item := range records \{/);
 });
 
-test('CONFIRMSCREEN pauses with NeedsInput and branches on the answer', () => {
+test('CONFIRMSCREEN is an effect with yes/no branch functions', () => {
   const pkg = clone(samplePackage());
   pkg.functions.bindings['home/pay/actionFlows'].events.click.steps = [{
     name: 'CONFIRMSCREEN', object: '',
@@ -163,10 +163,13 @@ test('CONFIRMSCREEN pauses with NeedsInput and branches on the answer', () => {
     body: [{ name: 'INFOSCREEN', object: '', message: { kind: 'literal', value: 'Yes' }, body: [] }],
     elseBody: [{ name: 'INFOSCREEN', object: '', message: { kind: 'literal', value: 'No' }, body: [] }],
   }];
-  const fn = generate(pkg).get('app/functions/home_pay_action_flows_click.go');
-  assert.match(fn, /engine\.NeedsConfirm/);
-  assert.match(fn, /inputs\.Answers\["confirm1"\]/);
-  assert.match(fn, /if formula\.Bool\(confirmAnswer\)/);
+  const files = generate(pkg);
+  const fn = files.get('app/functions/home_pay_action_flows_click.go');
+  assert.match(fn, /Kind: engine\.EffectConfirmScreen/);
+  assert.doesNotMatch(fn, /NeedsConfirm/);
+  assert.match(files.get('app/functions/home_pay_action_flows_click_yes.go'), /"Yes"/);
+  assert.match(files.get('app/functions/home_pay_action_flows_click_no.go'), /"No"/);
+  assert.match(files.get('app/app.go'), /"yes"/);
 });
 
 test('REPEAT, STATE, TABLE, COLLECTION and nested formulas generate plain logic', () => {
@@ -232,6 +235,130 @@ test('REPEAT, STATE, TABLE, COLLECTION and nested formulas generate plain logic'
   const dart = files.get('web/lib/pages/home_page.dart');
   assert.match(dart, /customButtons: \[/);
   assert.match(dart, /GeneratedFormula\.binding\('home\/grid\/customButtons#0\.action'\)/);
+});
+
+test('SIGNIN, GUESTLINK, VERIFYPIN, FLOW and CREATEPDF use the new api.go', () => {
+  const pkg = clone(samplePackage());
+  pkg.functions.bindings['home/pay/actionFlows'].events.click.steps = [
+    {
+      name: 'SIGNIN', object: '',
+      values: [
+        { kind: 'literal', value: 'user1' },
+        { kind: 'literal', value: '1234' },
+        { kind: 'literal', value: 'home' },
+      ],
+    },
+    {
+      name: 'GUESTLINK', object: 'SelfOrder', alias: 'guest',
+      values: [{ kind: 'literal', value: 'rec1' }],
+    },
+    {
+      name: 'IF', object: '',
+      values: [{
+        kind: 'call', name: 'VERIFYPIN',
+        args: [{ kind: 'literal', value: '1234' }, { kind: 'literal', value: 'Manager' }],
+      }],
+      body: [{ name: 'FLOW', object: 'SendReceipt', values: [] }],
+      elseBody: [],
+    },
+    {
+      name: 'CREATEPDF', object: 'Receipt', alias: 'pdf',
+      id: { kind: 'literal', value: 'rec1' },
+    },
+    {
+      name: 'INFOSCREEN', object: '', style: 'danger', size: 'large',
+      message: { kind: 'literal', value: 'Done' }, body: [],
+    },
+  ];
+  const fn = generate(pkg).get('app/functions/home_pay_action_flows_click.go');
+  assert.match(fn, /services\.Sessions\.SignInPerson/);
+  assert.match(fn, /services\.Guests\.GuestLink/);
+  assert.match(fn, /services\.Permissions\.VerifyPersonPIN/);
+  assert.match(fn, /Kind: engine\.EffectFlow, FlowAPI: "SendReceipt"/);
+  assert.match(fn, /engine\.NeedsCreatePDF/);
+  assert.match(fn, /Style: "danger", Size: "large"/);
+});
+
+test('WAIT splits the action into WaitRequest continuation segments', () => {
+  const pkg = clone(samplePackage());
+  pkg.functions.bindings['home/pay/actionFlows'].events.click.steps = [
+    { name: 'LET', object: 'before', values: [{ kind: 'literal', value: 1 }] },
+    {
+      name: 'WAIT', object: '',
+      values: [{ kind: 'literal', value: 2 }, { kind: 'literal', value: 30 }],
+    },
+    { name: 'LET', object: 'after', values: [{ kind: 'literal', value: 2 }] },
+  ];
+  const fn = generate(pkg).get('app/functions/home_pay_action_flows_click.go');
+  assert.match(fn, /switch inputs\.Continuation/);
+  assert.match(fn, /result\.Wait = &engine\.WaitRequest\{Seconds: formula\.Int\(2\)\*60 \+ formula\.Int\(30\), ResumeStep: "wait1"\}/);
+  assert.match(fn, /case "wait1":/);
+});
+
+test('flow definitions generate a Go state machine, not RunFlow', () => {
+  const pkg = clone(samplePackage());
+  pkg.functions.flows = [{
+    apiName: 'AfterSale', label: 'After sale',
+    elements: [
+      { id: 1, type: 'Start', label: 'Start', config: {} },
+      {
+        id: 2, type: 'Assignment', label: 'Set total',
+        config: {
+          variable: 'Total',
+          value: {
+            kind: 'expression',
+            expression: {
+              kind: 'binary', operator: '*',
+              left: { kind: 'reference', scope: 'object', path: ['Product', 'Price'], raw: 'Product.Price' },
+              right: { kind: 'literal', value: 2 },
+            },
+          },
+        },
+      },
+      { id: 3, type: 'End', label: 'End', config: {} },
+    ],
+    connectors: [
+      { id: 'e0', from: 1, to: 2, kind: 'normal' },
+      { id: 'e1', from: 2, to: 3, kind: 'normal' },
+    ],
+    resources: [{ name: 'Total', type: 'Variable', availableForOutput: true }],
+    startConfig: {}, triggerSubscriptions: [],
+  }];
+  const flow = generate(pkg).get('app/flows/after_sale.go');
+  assert.match(flow, /switch current/);
+  assert.match(flow, /values\["Total"\] = formula\.Multiply/);
+  assert.match(flow, /result\.Values\["Total"\] = values\["Total"\]/);
+  assert.doesNotMatch(flow, /RunFlow/);
+});
+
+test('Dart pages use one SmartBindingController per component', () => {
+  const page = generate(samplePackage()).get('web/lib/pages/home_page.dart');
+  assert.match(page, /Map<String, SmartBindingController>/);
+  assert.match(page, /binding: bindingFor\('pay'\)/);
+  assert.match(page, /binding: bindingFor\('grid'\)/);
+});
+
+test('WAIT inside IF resumes only the taken branch, values snapshotted', () => {
+  const pkg = clone(samplePackage());
+  pkg.functions.bindings['home/pay/actionFlows'].events.click.steps = [
+    { name: 'LET', object: 'before', values: [{ kind: 'literal', value: 1 }] },
+    {
+      name: 'IF', object: '',
+      values: [{ kind: 'literal', value: true }],
+      body: [
+        {
+          name: 'WAIT', object: '',
+          values: [{ kind: 'literal', value: 1 }, { kind: 'literal', value: 0 }],
+        },
+        { name: 'LET', object: 'after', values: [{ kind: 'literal', value: 2 }] },
+      ],
+      elseBody: [{ name: 'LET', object: 'other', values: [{ kind: 'literal', value: 3 }] }],
+    },
+  ];
+  const fn = generate(pkg).get('app/functions/home_pay_action_flows_click.go');
+  assert.match(fn, /__waitBranch1/);
+  assert.match(fn, /for key, value := range values \{ result\.Values\[key\] = value \}/);
+  assert.match(fn, /case "wait1":/);
 });
 
 test('buildApp writes files and reports step timings', () => {

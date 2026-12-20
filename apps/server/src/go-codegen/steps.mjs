@@ -1,8 +1,9 @@
 // Converted action steps -> readable Go statements.
 // Handlers call only engine.Services (apps/go-runtime/engine, Agent 2).
-// Screen/info/device/print steps become result effects for the client
-// shell; confirm/location pause with NeedsInput and re-run with the
-// answer, exactly as the runtime does. A step this generator cannot
+// Screen/info/confirm/flow/device/print steps become result effects
+// for the client shell after save, exactly as the main runtime does;
+// confirm/info branches register as yes/no/ok events on the same
+// binding key. Location and immediate CREATEPDF pause with NeedsInput. A step this generator cannot
 // represent exactly fails with a clear reason.
 import { goExpression } from './expressions.mjs';
 import { NameRegistry, fail, goString } from './names.mjs';
@@ -14,7 +15,7 @@ export const SUPPORTED_STEPS = new Set([
   'CREATERECORD', 'UPDATERECORD', 'DELETERECORD', 'FOREACH', 'WHILE',
   'LOOP', 'EXITLOOP', 'EXITSUB', 'FLOW', 'EMAIL', 'WHATSAPP', 'SMS',
   'PRINT', 'CREATEPDF', 'DEVICE', 'CALLOUT', 'WAIT', 'LOCATION',
-  'PAIRDISPLAY', 'PAIRGUEST',
+  'PAIRDISPLAY', 'PAIRGUEST', 'SIGNIN', 'GUESTLINK',
 ]);
 
 const pad = (level) => '\t'.repeat(level);
@@ -27,9 +28,24 @@ export class StepWriter {
       this.names.claim(taken);
     }
     this.needsCount = 0;
+    this.prelude = [];
+    this.branches = [];
   }
 
-  expr(node) { return goExpression(node, this.where); }
+  expr(node) {
+    return goExpression(node, this.where, {
+      verifyPin: (args) => {
+        if (args.length !== 2) fail('VERIFYPIN needs pin and role/permission', this.where);
+        const name = this.names.claim('pinVerified');
+        const role = args[1].kind === 'literal' ? goString(String(args[1].value))
+          : `formula.TextValue(${this.expr(args[1])})`;
+        this.prelude.push(
+          `\t${name}, err := services.Permissions.VerifyPersonPIN(ctx, session, formula.TextValue(${this.expr(args[0])}), ${role})`,
+          '\tif err != nil {', '\t\treturn result, err', '\t}');
+        return name;
+      },
+    });
+  }
 
   fieldsMap(fields) {
     // Duplicate keys are a Go compile error; last value wins, as saved.
@@ -90,12 +106,17 @@ export class StepWriter {
   }
 
   writeStep(step, level) {
+    const start = this.prelude.length;
+    const lines = this.writeStepInner(step, level);
+    const prelude = this.prelude.splice(start)
+      .map((line) => pad(level - 1) + line);
+    return [...prelude, ...lines];
+  }
+
+  writeStepInner(step, level) {
     const name = String(step?.name ?? '').toUpperCase();
     if (!SUPPORTED_STEPS.has(name)) {
-      fail(`unsupported action step ${name || '(unnamed)'}`
-        + (name === 'SIGNIN' ? ': person/PIN sign-in is not in the engine API yet'
-              : name === 'GUESTLINK' ? ': no guest-link method in the engine API yet'
-              : ''), this.where);
+      fail(`unsupported action step ${name || '(unnamed)'}`, this.where);
     }
     const guards = step.guards ?? [];
     if (guards.length) {
@@ -218,37 +239,31 @@ export class StepWriter {
       case 'LOCKSCREEN':
         return this.effect(level, ['Kind: engine.EffectLockScreen']);
       case 'INFOSCREEN': {
-        if (step.style || step.size) {
-          fail('INFOSCREEN style/size have no field in the engine Effect yet', this.where);
-        }
-        const lines = this.effect(level, [
+        const fields = [
           'Kind: engine.EffectInfoScreen',
           `Message: formula.TextValue(${this.expr(step.message)})`,
-        ]);
-        lines.push(...this.writeSteps(step.body, level));
+        ];
+        if (step.style) fields.push(`Style: ${goString(step.style)}`);
+        if (step.size) fields.push(`Size: ${goString(step.size)}`);
+        const lines = this.effect(level, fields);
+        if (step.body?.length) {
+          // AfterOk branch: client runs same binding key, event "ok".
+          this.branches.push({ event: 'ok', steps: step.body });
+          lines.push(`${pad(level)}return result, nil`);
+        }
         return lines;
       }
       case 'CONFIRMSCREEN': {
-        if (step.style || step.size) {
-          fail('CONFIRMSCREEN style/size have no field in the engine API yet', this.where);
-        }
-        const key = `confirm${++this.needsCount}`;
-        const answer = this.names.claim('confirmAnswer');
-        const lines = [
-          `${pad(level)}${answer}, answered := inputs.Answers[${goString(key)}]`,
-          `${pad(level)}if !answered {`,
-          `${pad(level + 1)}result.Needs = &engine.NeedsInput{Kind: engine.NeedsConfirm, Key: ${goString(key)}, Prompt: formula.TextValue(${this.expr(step.message)})}`,
-          `${pad(level + 1)}return result, nil`,
-          `${pad(level)}}`,
-          `${pad(level)}if formula.Bool(${answer}) {`,
-          ...this.writeSteps(step.body, level + 1),
+        const fields = [
+          'Kind: engine.EffectConfirmScreen',
+          `Message: formula.TextValue(${this.expr(step.message)})`,
         ];
-        if (step.elseBody?.length) {
-          lines.push(`${pad(level)}} else {`);
-          lines.push(...this.writeSteps(step.elseBody, level + 1));
-        }
-        lines.push(`${pad(level)}}`);
-        return lines;
+        if (step.style) fields.push(`Style: ${goString(step.style)}`);
+        if (step.size) fields.push(`Size: ${goString(step.size)}`);
+        // Branches run as separate actions: same key, events yes/no.
+        if (step.body?.length) this.branches.push({ event: 'yes', steps: step.body });
+        if (step.elseBody?.length) this.branches.push({ event: 'no', steps: step.elseBody });
+        return [...this.effect(level, fields), `${pad(level)}return result, nil`];
       }
       case 'LOCATION': {
         const key = step.alias ?? `location${++this.needsCount}`;
@@ -351,18 +366,12 @@ export class StepWriter {
         return [`${pad(level)}break`];
       case 'EXITSUB':
         return [`${pad(level)}return result, nil`];
-      case 'FLOW': {
-        const flowValues = this.names.claim('flowValues');
-        return [
-          `${pad(level)}${flowValues}, err := services.Flows.RunFlow(ctx, session, ${goString(object)}, values)`,
-          `${pad(level)}if err != nil {`,
-          `${pad(level + 1)}return result, err`,
-          `${pad(level)}}`,
-          `${pad(level)}for key, value := range ${flowValues} {`,
-          `${pad(level + 1)}values[key] = value`,
-          `${pad(level)}}`,
-        ];
-      }
+      case 'FLOW':
+        // Main runtime: FLOW is a client effect after save.
+        return this.effect(level, [
+          'Kind: engine.EffectFlow',
+          `FlowAPI: ${goString(object)}`,
+        ]);
       case 'EMAIL':
       case 'WHATSAPP':
       case 'SMS': {
@@ -380,10 +389,20 @@ export class StepWriter {
           `Template: ${goString(object)}`,
           `RecordID: formula.TextValue(${this.expr(step.id)})`,
         ]);
-      case 'CREATEPDF':
-        return this.callWithError(level,
-          `services.Documents.CreatePDF(ctx, session, ${goString(object)}, formula.TextValue(${this.expr(step.id)}))`,
-          step.alias, 'pdfFileID');
+      case 'CREATEPDF': {
+        // Main runtime: immediate CREATEPDF is a browser device step;
+        // the action re-runs with the uploaded {FileId, AssetRef}.
+        const key = step.alias ?? `createPdf${++this.needsCount}`;
+        const answer = this.names.claim('pdfAnswer');
+        return [
+          `${pad(level)}${answer}, answered := inputs.Answers[${goString(key)}]`,
+          `${pad(level)}if !answered {`,
+          `${pad(level + 1)}result.Needs = &engine.NeedsInput{Kind: engine.NeedsCreatePDF, Key: ${goString(key)}, Template: ${goString(object)}, RecordID: formula.TextValue(${this.expr(step.id)})}`,
+          `${pad(level + 1)}return result, nil`,
+          `${pad(level)}}`,
+          `${pad(level)}values[${goString(key)}] = ${answer}`,
+        ];
+      }
       case 'DEVICE': {
         const fields = ['Kind: engine.EffectDevice'];
         if (values[0]) fields.push(`DeviceType: formula.TextValue(${values[0]})`);
@@ -396,10 +415,33 @@ export class StepWriter {
           `services.Credentials.Callout(ctx, session, ${goString(object)}, ${this.fieldsMap(step.fields)}, inputs.RequestID)`,
           step.alias, 'calloutResult');
       case 'WAIT':
-        return this.effect(level, [
-          'Kind: engine.EffectWait',
-          `Seconds: formula.Int(${values[0]})*60 + formula.Int(${values[1]})`,
-        ]);
+        return fail('WAIT inside IF/loop is not supported yet; top-level WAIT generates a WaitRequest continuation', this.where);
+      case 'SIGNIN': {
+        const personSession = this.names.claim('personSession');
+        const personTokens = this.names.claim('personTokens');
+        const lines = [
+          `${pad(level)}${personSession}, ${personTokens}, err := services.Sessions.SignInPerson(ctx, session, formula.TextValue(${values[0]}), formula.TextValue(${values[1]}))`,
+          `${pad(level)}if err != nil {`,
+          `${pad(level + 1)}return result, err`,
+          `${pad(level)}}`,
+          `${pad(level)}session = ${personSession}`,
+          `${pad(level)}result.Values["sessionTokens"] = ${personTokens}`,
+        ];
+        const page = step.values?.[2];
+        const pageName = page?.kind === 'literal' ? String(page.value)
+          : page?.kind === 'reference' ? (page.path ?? []).at(-1) : null;
+        if (pageName) {
+          lines.push(...this.effect(level, [
+            'Kind: engine.EffectScreen',
+            `Page: ${goString(pageName)}`,
+          ]));
+        }
+        return lines;
+      }
+      case 'GUESTLINK':
+        return this.callWithError(level,
+          `services.Guests.GuestLink(ctx, session, ${goString(object)}, formula.TextValue(${values[0]}))`,
+          step.alias, 'guestLink');
       default:
         return fail(`unsupported action step ${name}`, this.where);
     }

@@ -47,8 +47,10 @@ Go handlers are `engine.ActionFunc`s and call only `engine.Services`:
 page load checks `App:<api>` read, then one `Data.QueryMany` for the
 whole preload (shared queries run once), aggregates and picklists;
 actions use Records/Data/Flows/Credentials/Documents services and
-return effects. CONFIRMSCREEN/LOCATION pause with `NeedsInput` and
-re-run with the answer. Named credentials pass by name only.
+return effects. CONFIRMSCREEN/INFOSCREEN/FLOW are effects after save
+(main runtime), branches register as yes/no/ok events on the same
+binding key; LOCATION and immediate CREATEPDF pause with
+`NeedsInput` and re-run with the answer. Named credentials pass by name only.
 
 Dart pages use one smart widget class per component, saved properties
 as named parameters copied exactly (missing stays missing), one
@@ -65,7 +67,11 @@ on the Go server.
   CONFIRMSCREEN, GETRECORD, CREATERECORD, UPDATERECORD, DELETERECORD,
   FOREACH, WHILE, LOOP, EXITLOOP, EXITSUB, FLOW, EMAIL, WHATSAPP, SMS,
   PRINT, CREATEPDF, DEVICE, CALLOUT, WAIT, LOCATION, PAIRDISPLAY,
-  PAIRGUEST.
+  PAIRGUEST, SIGNIN, GUESTLINK. VERIFYPIN gates (expression and
+  data.json verifyPin) call VerifyPersonPIN. Top-level WAIT splits
+  the action into segments returning ActionResult.Wait
+  (WaitRequest{Seconds, ResumeStep}); resume arrives via
+  inputs.Continuation. WAIT inside IF/loop fails clearly.
 - Pure formula functions (see `expressions.mjs` PURE_FUNCTIONS) via the
   generated `formula` package. Data calls (SUMIFS, TABLE, COLLECTION,
   VERIFYPIN, TENANT, FLOW-as-value, ...) must be lifted into data.json;
@@ -78,9 +84,12 @@ on the Go server.
 
 ## Proposed changes (waiting, not done)
 
-1. Contract: carry flow bodies and code-module subs in functions.json
-   (today names only — flow files delegate to `Flows.RunFlow`, module
-   subs only generate when they appear as general-code bindings).
+1. Flows: full definitions in functions.json generate a real Go
+   state machine per flow (Start/End/Assignment/Decision/Get/Create/
+   Update/Delete Records/Loop/Subflow/Wait/Screen/Custom Error/HTTP
+   Callout; other element types fail clearly). Name-only legacy flows
+   still delegate to `Flows.RunFlow`. Dart pages pass one stable
+   SmartBindingController per component id (`binding: bindingFor(id)`).
 2. Engine API additions proposed for Agent 2 (exact Go below);
    until they land, SIGNIN, GUESTLINK, VERIFYPIN gates and screen
    style/size fail generation with a clear reason (SCREEN Tab already

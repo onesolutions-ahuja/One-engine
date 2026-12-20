@@ -5,8 +5,37 @@ import 'package:smart_widgets/smart_widgets.dart';
 import '../shell.dart';
 
 /// Home page (home).
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  // One stable SmartBindingController per component id: updating one
+  // binding rebuilds only that component, never the page or siblings.
+  final Map<String, SmartBindingController> _bindings = <String, SmartBindingController>{
+    for (final String id in const <String>[
+    'root',
+    'title',
+    'pay',
+    'grid',
+    'dock',
+    ])
+      id: SmartBindingController(),
+  };
+
+  SmartBindingController bindingFor(String id) =>
+      _bindings.putIfAbsent(id, SmartBindingController.new);
+
+  @override
+  void dispose() {
+    for (final SmartBindingController controller in _bindings.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -14,16 +43,19 @@ class HomePage extends StatelessWidget {
       title: 'Home',
       child: SmartContainer(
         key: const ValueKey('root'),
+        binding: bindingFor('root'),
         backgroundColor: '#fff',
         children: <Widget>[
           SmartLabel(
             key: const ValueKey('title'),
+            binding: bindingFor('title'),
             textSource: '=@Product.Name',
             textSize: 20,
             labelColor: '#111',
           ),
           SmartButton(
             key: const ValueKey('pay'),
+            binding: bindingFor('pay'),
             backgroundColor: '#16a34a',
             labelColor: '#ffffff',
             onClick: (value) => GeneratedActions.run(
@@ -35,10 +67,12 @@ class HomePage extends StatelessWidget {
           ),
           SmartCardGrid(
             key: const ValueKey('grid'),
+            binding: bindingFor('grid'),
             objectApiName: 'Product',
           ),
           SmartDock(
             key: const ValueKey('dock'),
+            binding: bindingFor('dock'),
           ),
         ],
       ),

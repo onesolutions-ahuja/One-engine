@@ -7,12 +7,13 @@ Renders one page of a tenant `ui.json` (Agent 1 contract,
 
 - `lib/ui_page_renderer.dart`: decoded ui.json map in, widget tree out.
   Home page (or a named page), components mapped by `type`.
-- Real rendering for `smart_container`, `smart_label`, `smart_button`
-  (icon glyphs + shape masks), `smart_textbox`, `smart_toggle`,
-  `smart_multipage`.
+- Real rendering for all 32 smart component types, constructed by the
+  generated factory (`lib/smart_component_factory.g.dart`, regenerate
+  with `node apps/flutter/tool/generate_shell_factory.mjs`) with every
+  saved property; an absent property takes the constructor default.
   Common parameters (`id`, `label`, `visible`, `position`, `region`) are
   passed through; `visible: false` hides the component.
-- Every other component is a clear placeholder naming its type and label.
+- Only an unknown type is a clear placeholder naming its type and label.
 - Events route to one callback: `onAction(componentId, event, value)`.
 - Binding: one stable `SmartBindingController` per component id, built
   from ui.json `{kind: binding, functionsKey}` properties. Updating a

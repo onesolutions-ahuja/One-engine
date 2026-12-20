@@ -17,6 +17,7 @@ import 'package:flutter/widgets.dart';
 import 'package:smart_widgets/smart_widgets.dart';
 
 import 'page_layout.dart';
+import 'smart_component_factory.g.dart';
 
 /// A component event, as the web onAction({event, value}) plus the id of
 /// the component that fired it, so the shell can route it to the server.
@@ -498,30 +499,7 @@ class _ComponentRenderer extends StatelessWidget {
             child,
       ];
 
-  String _text(String name, [String fallback = '']) {
-    final Object? value = _properties[name];
-    return value is String ? value : fallback;
-  }
-
-  bool _flag(String name, [bool fallback = false]) {
-    final Object? value = _properties[name];
-    return value is bool ? value : fallback;
-  }
-
-  Object _number(String name, Object fallback) {
-    final Object? value = _properties[name];
-    return value is num || value is String ? value! : fallback;
-  }
-
-  String _boundText(String name) {
-    final Object? value = _properties[name];
-    return value is String ? value : _label;
-  }
-
   void _fire(String event, Object? value) => onAction?.call(_id, event, value);
-
-  Map<String, Object?>? get _position =>
-      (component['position'] as Map?)?.cast<String, Object?>();
 
   /// Container children: absolute in free-canvas (nestedCanvasStyle),
   /// flowing column in template. No-position canvas children stack
@@ -598,169 +576,59 @@ class _ComponentRenderer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String? label =
-        _text('label', _label).isEmpty ? null : _text('label', _label);
-    return switch (_type) {
-      'smart_container' => SmartContainer(
-          binding: bindingFor(component),
-          id: _id,
-          label: label,
-          visible: component['visible'] as bool?,
-          position: _position,
-          region: component['region'] as String?,
-          backgroundColor: _properties['backgroundColor'] as String?,
-          borderColor: _text('borderColor', 'none'),
-          imageBackgroundColor: _text('imageBackgroundColor', 'transparent'),
-          radius: _number('radius', ''),
-          shadow: _text('shadow', 'none'),
-          shapeId: _text('shapeId', 'none'),
-          children: _containerChildren(),
-        ),
-      'smart_multipage' => SmartMultipage(
-          binding: bindingFor(component),
-          id: _id,
-          label: label,
-          visible: component['visible'] as bool?,
-          position: _position,
-          region: component['region'] as String?,
-          backgroundColor: _text('backgroundColor', '#ffffff'),
-          borderColor: _text('borderColor', 'none'),
-          multiPageActive: _text('multiPageActive'),
-          multiPageEmptyText: _text('multiPageEmptyText'),
-          multiPageIconColor: _text('multiPageIconColor', '#1d1d1f'),
-          multiPageSelectedIconColor:
-              _text('multiPageSelectedIconColor', '#1d1d1f'),
-          multiPageTabAlign: _text('multiPageTabAlign', 'none'),
-          multiPageTabBar: _properties['multiPageTabBar'] != false,
-          multiPageTabShape: _text('multiPageTabShape', 'none'),
-          multiPageTabSize: _text('multiPageTabSize', 'none'),
-          multiPageTabStyle: _text('multiPageTabStyle', 'none'),
-          multiPageVisible: _text('multiPageVisible'),
-          radius: _number('radius', ''),
-          shadow: _text('shadow', 'none'),
-          pages: [
-            for (int index = 0; index < _children.length; index++)
-              SmartMultipagePage(
-                pageKey: () {
-                  final Map<String, dynamic> childProperties =
-                      _children[index]['properties'] as Map<String, dynamic>? ??
-                          const {};
-                  final String pageKey =
-                      (childProperties['pageKey'] as String? ?? '').trim();
-                  if (pageKey.isNotEmpty) return pageKey;
-                  final String childLabel =
-                      _children[index]['label'] as String? ?? '';
-                  return childLabel.isNotEmpty ? childLabel : '$index';
-                }(),
-                label: _children[index]['label'] as String?,
-                icon:
-                    ((_children[index]['properties'] as Map<String, dynamic>? ??
-                            const {})['pageIcon'] as String?) ??
-                        '',
-                child: _ComponentRenderer(
-                    component: _children[index],
-                    canvasMode: canvasMode,
-                    device: device,
-                    onAction: onAction,
-                    bindingFor: bindingFor),
-              ),
-          ],
-          onChange: (Object? value) => _fire('change', value),
-        ),
-      'smart_label' => SmartLabel(
-          binding: bindingFor(component),
-          id: _id,
-          label: label,
-          visible: component['visible'] as bool?,
-          position: _position,
-          region: component['region'] as String?,
-          textSource: _boundText('textSource'),
-          defaultValue: _text('defaultValue'),
-          labelAlignment: _text('labelAlignment', 'left'),
-          labelColor: _text('labelColor', '#1d1d1f'),
-          backgroundColor: _text('backgroundColor', 'transparent'),
-          borderColor: _text('borderColor', 'transparent'),
-          headerBold: _flag('headerBold'),
-          radius: _number('radius', ''),
-          shadow: _text('shadow', 'none'),
-          shapeId: _text('shapeId', 'none'),
-          textSize: _number('textSize', ''),
-          wrapText: _flag('wrapText'),
-        ),
-      'smart_button' => SmartButton(
-          binding: bindingFor(component),
-          id: _id,
-          label: label,
-          visible: component['visible'] as bool?,
-          position: _position,
-          region: component['region'] as String?,
-          disabled: _flag('disabled'),
-          backgroundColor: _text('backgroundColor', '#007aff'),
-          borderColor: _text('borderColor', 'transparent'),
-          // bool? three-state: absent = null = weight 600 (web).
-          headerBold: _properties['headerBold'] as bool?,
-          iconFillColor: _properties['iconFillColor'] as String?,
-          iconPlacement: _properties['iconPlacement'] as String?,
-          underlineColor: _properties['underlineColor'] as String?,
-          underlineWidth: _properties['underlineWidth'] as Object?,
-          labelAlignment: _properties['labelAlignment'] as String?,
-          labelColor: _text('labelColor', '#ffffff'),
-          radius: _number('radius', ''),
-          shadow: _text('shadow', 'none'),
-          shapeId: _text('shapeId', 'none'),
-          textSize: _number('textSize', ''),
-          wrapText: _flag('wrapText'),
-          onClick: (Object? value) => _fire('click', value),
-        ),
-      'smart_textbox' => SmartTextbox(
-          binding: bindingFor(component),
-          id: _id,
-          label: label,
-          visible: component['visible'] as bool?,
-          position: _position,
-          region: component['region'] as String?,
-          textSource: _boundText('textSource'),
-          backgroundColor: _text('backgroundColor', '#f1f5f9'),
-          borderColor: _text('borderColor', '#d2dbe5'),
-          labelAlignment: _text('labelAlignment', 'left'),
-          labelColor: _text('labelColor', '#334155'),
-          headerAlignment: _text('headerAlignment', 'left'),
-          headerBodyColor: _text('headerBodyColor', '#ffffff'),
-          headerBold: _flag('headerBold'),
-          headerTextColor: _text('headerTextColor', '#1e293b'),
-          radius: _number('radius', ''),
-          shadow: _text('shadow', 'none'),
-          shapeId: _text('shapeId', 'none'),
-          textSize: _number('textSize', ''),
-          wrapText: _flag('wrapText'),
-        ),
-      'smart_toggle' => SmartToggle(
-          binding: bindingFor(component),
-          id: _id,
-          label: label,
-          visible: component['visible'] as bool?,
-          position: _position,
-          region: component['region'] as String?,
-          backgroundColor: _text('backgroundColor', '#34c759'),
-          borderColor: _text('borderColor', 'none'),
-          defaultCheck: _properties['defaultCheck'] ?? false,
-          defaultValue: _text('defaultValue'),
-          radius: _number('radius', ''),
-          shadow: _text('shadow', 'none'),
-          shapeId: _text('shapeId', 'none'),
-          onChange: (Object? value) => _fire('change', value),
-          onClick: (Object? value) => _fire('click', value),
-        ),
-      _ => SmartBoundBuilder(
-          binding: bindingFor(component),
-          builder: (BuildContext context, SmartBinding bound) =>
-              smartBindingWrap(
-                  bound,
-                  _Placeholder(
-                      label: '$_type${_label.isEmpty ? '' : ' - $_label'}')),
-        ),
-    };
+    // textSource saved as a binding wrapper resolves through the host
+    // binding; with no resolved text the web shows the component label.
+    Map<String, dynamic> properties = _properties;
+    if ((_type == 'smart_label' || _type == 'smart_textbox') &&
+        properties['textSource'] is! String &&
+        _label.isNotEmpty) {
+      properties = {...properties, 'textSource': _label};
+    }
+    final Widget? rendered = buildSmartComponent(
+      type: _type,
+      component: component,
+      properties: properties,
+      binding: bindingFor(component),
+      children: _type == 'smart_container' ? _containerChildren() : const [],
+      pages: _type == 'smart_multipage' ? _multipagePages() : const [],
+      fire: _fire,
+    );
+    if (rendered != null) return rendered;
+    // Unknown type only: clear placeholder, correct layout footprint.
+    return SmartBoundBuilder(
+      binding: bindingFor(component),
+      builder: (BuildContext context, SmartBinding bound) => smartBindingWrap(
+          bound,
+          _Placeholder(label: '$_type${_label.isEmpty ? '' : ' - $_label'}')),
+    );
   }
+
+  List<SmartMultipagePage> _multipagePages() => [
+        for (int index = 0; index < _children.length; index++)
+          SmartMultipagePage(
+            pageKey: () {
+              final Map<String, dynamic> childProperties =
+                  _children[index]['properties'] as Map<String, dynamic>? ??
+                      const {};
+              final String pageKey =
+                  (childProperties['pageKey'] as String? ?? '').trim();
+              if (pageKey.isNotEmpty) return pageKey;
+              final String childLabel =
+                  _children[index]['label'] as String? ?? '';
+              return childLabel.isNotEmpty ? childLabel : '$index';
+            }(),
+            label: _children[index]['label'] as String?,
+            icon: ((_children[index]['properties'] as Map<String, dynamic>? ??
+                    const {})['pageIcon'] as String?) ??
+                '',
+            child: _ComponentRenderer(
+                component: _children[index],
+                canvasMode: canvasMode,
+                device: device,
+                onAction: onAction,
+                bindingFor: bindingFor),
+          ),
+      ];
 }
 
 /// Clear stand-in for a component whose rendering is not built yet;

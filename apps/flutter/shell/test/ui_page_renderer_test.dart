@@ -1,7 +1,7 @@
 // Shell integration test on Agent 1's sample ui.json
 // (docs/go-publish/sample/ui.json on go-publish/converter, copied to
 // test/fixtures/sample_ui.json): container + label + button render for
-// real, card grid and dock are placeholders, Pay tap routes an action.
+// real (all 32 smart types render; no placeholders), Pay tap routes.
 import 'dart:convert';
 import 'dart:io';
 
@@ -34,9 +34,9 @@ void main() {
     // label shows as the placeholder.
     expect(find.text('Title'), findsOneWidget);
     expect(find.text('Pay'), findsOneWidget);
-    // Not-yet-rendered components are clear placeholders.
-    expect(find.textContaining('smart_card_grid'), findsOneWidget);
-    expect(find.textContaining('smart_dock'), findsOneWidget);
+    // Card grid and dock render for real now, not placeholders.
+    expect(find.byType(SmartCardGrid), findsOneWidget);
+    expect(find.byType(SmartDock), findsOneWidget);
 
     await tester.tap(find.byType(SmartButton));
     expect(actions, <String>['pay:click']);

@@ -3,9 +3,14 @@
 // smart_cart + smart/shared). The generator never overwrites this
 // file; generated properties live in smart_cart.props.g.dart.
 
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import 'smart_binding.dart';
+import 'smart_icon_library.g.dart';
+import 'smart_mask.dart';
+import 'smart_render_helpers.dart';
 import 'smart_types.dart';
 
 part 'smart_cart.props.g.dart';
@@ -249,11 +254,1506 @@ class SmartCart extends SmartCartProps {
     super.onChange,
     super.onCustomButton3,
     super.onCustomButton4,
+    this.qtyPlacement,
+    this.qtyInput,
+    this.customButton1Icon,
+    this.customButton1Display,
+    this.customButton2Icon,
+    this.customButton2Display,
+    this.customButton3Label,
+    this.customButton3Visible,
+    this.customButton3Icon,
+    this.customButton3Display,
+    this.customButton4Label,
+    this.customButton4Visible,
+    this.customButton4Icon,
+    this.customButton4Display,
   });
+
+  /// Saved properties the web cart reads but the manifest does not
+  /// carry yet (like SmartButton's iconPlacement): quantity side
+  /// ('selected' puts − qty + in the selected row's button bar),
+  /// quantity typing box, and Custom Button 3/4 label/visibility plus
+  /// each custom button's icon and shows (icon / icon+text / text).
+  final String? qtyPlacement;
+  final bool? qtyInput;
+  final String? customButton1Icon;
+  final String? customButton1Display;
+  final String? customButton2Icon;
+  final String? customButton2Display;
+  final String? customButton3Label;
+  final bool? customButton3Visible;
+  final String? customButton3Icon;
+  final String? customButton3Display;
+  final String? customButton4Label;
+  final bool? customButton4Visible;
+  final String? customButton4Icon;
+  final String? customButton4Display;
 
   @override
   Widget build(BuildContext context) {
-    // TODO(smart_widgets): render smart_cart like the web runtime.
-    return const SizedBox.shrink();
+    if (visible == false) return const SizedBox.shrink();
+    return SmartBoundBuilder(
+      binding: binding,
+      builder: (BuildContext context, SmartBinding bound) =>
+          smartBindingWrap(bound, _SmartCartSurface(cart: this, bound: bound)),
+    );
   }
+}
+
+// Cart copied from smart_cart/SmartCart.jsx + SmartComponent.css +
+// cartGrouping.js. Rows are host-resolved records (binding.rows);
+// column/text/image/supporting sources as a direct @Field read that
+// row key, summary sources read binding.record (else the first row),
+// plain literals show as written. Other formulas must be
+// host-resolved into the rows/record: formulas are not evaluated in
+// the widget. Totals are never inferred from line prices (web rule).
+const List<String> _columnNames = [
+  'Column 1',
+  'Column 2',
+  'Column 3',
+  'Column 4',
+  'Column 5'
+];
+const List<String> _headings = [
+  'Product',
+  'Unit price',
+  'Quantity',
+  'Total',
+  'Discount'
+];
+const List<double> _tracks = [2.2, 1, 1.35, 1, 1];
+const int _maxLines = 200;
+
+String? _directField(String source) {
+  final RegExpMatch? match =
+      RegExp(r'^=?\s*@(?:[A-Za-z][A-Za-z0-9_]*\.)?([A-Za-z][A-Za-z0-9_]*)$')
+          .firstMatch(source.trim());
+  return match?.group(1);
+}
+
+String _display(Object? value) => value == null || value == '' ? '—' : '$value';
+
+String _literalOr(String source, String fallback) {
+  final String text = source.trim();
+  if (text.isEmpty || text.startsWith('@') || text.startsWith('=')) {
+    return fallback;
+  }
+  return source;
+}
+
+/// cartGrouping.js: group on every item-defining value (ids, quantity,
+/// system fields and __ keys never define an item; LineTotal/LineAmount
+/// define by unit amount and sum), zero lines drop, negative
+/// (returned) lines never merge with sold lines.
+List<Map<String, Object?>> _groupCartRows(
+    List<Map<String, Object?>?> records, String quantityField) {
+  const Set<String> nonIdentity = {
+    'id',
+    'quantity',
+    'qty',
+    'createddate',
+    'createdat',
+    'createdby',
+    'createdbyid',
+    'ownerid',
+    'recordtypeid',
+    'lastmodifieddate',
+    'lastmodifiedat',
+    'lastmodifiedby',
+    'lastmodifiedbyid',
+    'systemmodstamp',
+    'updatedat',
+    'updatedby',
+    'rowversion',
+    'version',
+    '__typename',
+    'attributes',
+  };
+  const Set<String> amountFields = {'linetotal', 'lineamount'};
+  bool numericAmount(Object? value) =>
+      (value is num || (value is String && value.trim().isNotEmpty)) &&
+      double.tryParse('$value') != null;
+  String encode(Object? value) {
+    if (value is Map) {
+      final List<String> keys = value.keys.map((Object? key) => '$key').toList()
+        ..sort();
+      return '{${keys.map((String key) => '$key:${encode(value[key])}').join(',')}}';
+    }
+    if (value is List) return '[${value.map(encode).join(',')}]';
+    return '${value.runtimeType}:$value';
+  }
+
+  double qtyOf(Map<String, Object?> row) {
+    final Object? raw = row[quantityField] ??
+        row['Quantity'] ??
+        row['quantity'] ??
+        row['Qty'] ??
+        row['qty'] ??
+        1;
+    final double? count = double.tryParse('$raw');
+    return count != null && count.isFinite ? count : 0;
+  }
+
+  final List<Map<String, Object?>> output = [];
+  final Map<String, int> index = {};
+  for (final Map<String, Object?>? source in records) {
+    if (source == null) continue;
+    final double count = qtyOf(source);
+    if (count == 0) continue;
+    final List<String> keys = source.keys
+        .where((String key) =>
+            key != quantityField &&
+            !nonIdentity.contains(key.toLowerCase()) &&
+            !key.startsWith('__'))
+        .toList()
+      ..sort();
+    final String identity = keys.map((String key) {
+      final Object? value = source[key];
+      if (amountFields.contains(key.toLowerCase()) && numericAmount(value)) {
+        final double unit =
+            (double.parse('$value') / count * 1e8).round() / 1e8;
+        return '$key=unit:$unit';
+      }
+      return '$key=${encode(value)}';
+    }).join('\u001f');
+    final String groupKey = '${count < 0 ? '-' : '+'}$identity';
+    final int? existing = index[groupKey];
+    if (existing == null) {
+      final Map<String, Object?> row = Map.of(source);
+      row['Quantity'] = count == count.roundToDouble() ? count.toInt() : count;
+      if (source.containsKey(quantityField))
+        row[quantityField] = row['Quantity'];
+      for (final String key in source.keys) {
+        if (amountFields.contains(key.toLowerCase()) &&
+            numericAmount(source[key])) {
+          row[key] = double.parse('${source[key]}');
+        }
+      }
+      row['__cartSourceRows'] = [source];
+      index[groupKey] = output.length;
+      output.add(row);
+      continue;
+    }
+    final Map<String, Object?> row = output[existing];
+    final double total = (row['Quantity'] as num).toDouble() + count;
+    row['Quantity'] = total == total.roundToDouble() ? total.toInt() : total;
+    if (quantityField != 'Quantity' && row.containsKey(quantityField)) {
+      row[quantityField] = row['Quantity'];
+    }
+    (row['__cartSourceRows'] as List).add(source);
+    for (final String key in source.keys) {
+      if (!amountFields.contains(key.toLowerCase())) continue;
+      if (numericAmount(row[key]) && numericAmount(source[key])) {
+        row[key] = double.parse('${row[key]}') + double.parse('${source[key]}');
+      } else {
+        row.remove(key);
+      }
+    }
+  }
+  return output;
+}
+
+class _SmartCartSurface extends StatefulWidget {
+  const _SmartCartSurface({required this.cart, required this.bound});
+
+  final SmartCart cart;
+  final SmartBinding bound;
+
+  @override
+  State<_SmartCartSurface> createState() => _SmartCartSurfaceState();
+}
+
+class _SmartCartSurfaceState extends State<_SmartCartSurface> {
+  String? _selectedKey;
+  List<String> _previousKeys = const [];
+
+  SmartCart get cart => widget.cart;
+  SmartBinding get bound => widget.bound;
+
+  String get _quantityField => _directField(cart.column3Source) ?? 'Quantity';
+
+  List<Map<String, Object?>> get _grouped =>
+      _groupCartRows(bound.rows ?? const [], _quantityField);
+
+  List<String> _keysOf(List<Map<String, Object?>> rows) => [
+        for (int i = 0; i < rows.length; i++)
+          '${rows[i]['__rowKey'] ?? rows[i]['Id'] ?? rows[i]['id'] ?? i}',
+      ];
+
+  @override
+  void initState() {
+    super.initState();
+    final List<String> keys = _keysOf(_grouped);
+    _previousKeys = keys;
+    _selectedKey = keys.isEmpty ? null : keys.last;
+  }
+
+  @override
+  void didUpdateWidget(_SmartCartSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final List<String> keys = _keysOf(_grouped);
+    final List<String> added =
+        keys.where((String key) => !_previousKeys.contains(key)).toList();
+    // Web: follow newly added rows; keep a manual selection until it
+    // is removed; otherwise select the most recent row.
+    if (added.isNotEmpty) {
+      _selectedKey = added.last;
+    } else if (_selectedKey == null || !keys.contains(_selectedKey)) {
+      _selectedKey = keys.isEmpty ? null : keys.last;
+    }
+    _previousKeys = keys;
+  }
+
+  String _money(num amount) {
+    final String code = RegExp(r'^[A-Z]{3}$').hasMatch(cart.currencyCode)
+        ? cart.currencyCode
+        : 'GBP';
+    final String symbol = switch (code) {
+      'GBP' => '£',
+      'EUR' => '€',
+      'USD' => '\$',
+      _ => '$code ',
+    };
+    final String fixed = amount.abs().toStringAsFixed(2);
+    final List<String> parts = fixed.split('.');
+    final StringBuffer grouped = StringBuffer();
+    for (int i = 0; i < parts[0].length; i++) {
+      if (i > 0 && (parts[0].length - i) % 3 == 0) grouped.write(',');
+      grouped.write(parts[0][i]);
+    }
+    return '${amount < 0 ? '-' : ''}$symbol$grouped.${parts[1]}';
+  }
+
+  Object? _summaryRaw(String source) {
+    final String? field = _directField(source);
+    if (field != null) {
+      final Map<String, Object?> record =
+          bound.record ?? (bound.rows?.firstOrNull ?? const {});
+      return record[field];
+    }
+    final String text = source.trim();
+    if (text.isEmpty || text.startsWith('@') || text.startsWith('=')) {
+      return null;
+    }
+    return source;
+  }
+
+  String _summaryAmount(String source) {
+    final Object? value = _summaryRaw(source);
+    if (value == null || value == '') return '—';
+    if (value is num) return _money(value);
+    final double? parsed = double.tryParse('$value'.trim());
+    if (parsed != null && '$value'.trim().isNotEmpty) return _money(parsed);
+    return '$value';
+  }
+
+  // Per-column saved properties by index.
+  String _columnAlignment(int index) => switch (index) {
+        0 => cart.cartColumn1Alignment,
+        1 => cart.cartColumn2Alignment,
+        2 => cart.cartColumn3Alignment,
+        3 => cart.cartColumn4Alignment,
+        _ => cart.cartColumn5Alignment,
+      };
+  bool _columnBold(int index) => switch (index) {
+        0 => cart.cartColumn1Bold,
+        1 => cart.cartColumn2Bold,
+        2 => cart.cartColumn3Bold,
+        3 => cart.cartColumn4Bold,
+        _ => cart.cartColumn5Bold,
+      };
+  String _columnHeaderProp(int index) => switch (index) {
+        0 => cart.cartColumn1Header,
+        1 => cart.cartColumn2Header,
+        2 => cart.cartColumn3Header,
+        3 => cart.cartColumn4Header,
+        _ => cart.cartColumn5Header,
+      };
+  String _columnFill(int index, bool header) => switch ((index, header)) {
+        (0, true) => cart.cartColumn1HeaderFill,
+        (0, false) => cart.cartColumn1CellFill,
+        (1, true) => cart.cartColumn2HeaderFill,
+        (1, false) => cart.cartColumn2CellFill,
+        (2, true) => cart.cartColumn3HeaderFill,
+        (2, false) => cart.cartColumn3CellFill,
+        (3, true) => cart.cartColumn4HeaderFill,
+        (3, false) => cart.cartColumn4CellFill,
+        (_, true) => cart.cartColumn5HeaderFill,
+        _ => cart.cartColumn5CellFill,
+      };
+  String? _columnTextColour(int index, bool header) =>
+      switch ((index, header)) {
+        (0, true) => cart.cartColumn1HeaderTextColor,
+        (0, false) => cart.cartColumn1CellTextColor,
+        (1, true) => cart.cartColumn2HeaderTextColor,
+        (1, false) => cart.cartColumn2CellTextColor,
+        (2, true) => cart.cartColumn3HeaderTextColor,
+        (2, false) => cart.cartColumn3CellTextColor,
+        (3, true) => cart.cartColumn4HeaderTextColor,
+        (3, false) => cart.cartColumn4CellTextColor,
+        (_, true) => cart.cartColumn5HeaderTextColor,
+        _ => cart.cartColumn5CellTextColor,
+      };
+  SmartNumber? _columnTextSize(int index) => switch (index) {
+        0 => cart.cartColumn1TextSize,
+        1 => cart.cartColumn2TextSize,
+        2 => cart.cartColumn3TextSize,
+        3 => cart.cartColumn4TextSize,
+        _ => cart.cartColumn5TextSize,
+      };
+  SmartNumber _columnWidthProp(int index) => switch (index) {
+        0 => cart.cartColumn1Width,
+        1 => cart.cartColumn2Width,
+        2 => cart.cartColumn3Width,
+        3 => cart.cartColumn4Width,
+        _ => cart.cartColumn5Width,
+      };
+  String _columnSource(int index) => switch (index) {
+        1 => cart.column2Source,
+        2 => cart.column3Source,
+        3 => cart.column4Source,
+        4 => cart.column5Source,
+        _ => '',
+      };
+
+  Widget _gridRow(List<int> visible, List<Widget> cells) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        for (int i = 0; i < visible.length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          if (smartNumber(_columnWidthProp(visible[i]), 0, maximum: 10000) > 0)
+            SizedBox(
+                width: smartNumber(_columnWidthProp(visible[i]), 0,
+                    maximum: 10000),
+                child: cells[i])
+          else
+            Expanded(
+                flex: (_tracks[visible[i]] * 100).round(), child: cells[i]),
+        ],
+      ],
+    );
+  }
+
+  TextStyle _cellStyle(int index, {required bool header}) {
+    return smartTextStyle(
+      fontSize: smartNumber(
+          _columnTextSize(index),
+          header
+              ? 11
+              : smartNumber(cart.rowTextSize, 13, minimum: 8, maximum: 96),
+          minimum: 8,
+          maximum: 96),
+      color: smartColor(_columnTextColour(index, header)) ??
+          (header
+              ? const Color(0xFF6B7A8E)
+              : smartColor(cart.rowLabelColor) ?? const Color(0xFF263B56)),
+      fontWeight: _columnBold(index)
+          ? FontWeight.w700
+          : header
+              ? FontWeight.w600
+              : cart.rowBold
+                  ? FontWeight.w700
+                  : FontWeight.w400,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Map<String, Object?>> grouped = _grouped;
+    final List<Map<String, Object?>> rows =
+        grouped.length > _maxLines ? grouped.sublist(0, _maxLines) : grouped;
+    final int hiddenLines = grouped.length - rows.length;
+    final List<String> rowKeys = _keysOf(rows);
+    final double sidePadding =
+        smartNumber(cart.tableSidePadding, 6, maximum: 80);
+    final List<int> visible = cart.columnVisibility is List
+        ? [
+            for (int i = 0; i < 5; i++)
+              if ((cart.columnVisibility as List).contains(_columnNames[i])) i,
+          ]
+        : const [0, 1, 2, 3, 4];
+    final double itemCount = grouped.fold(
+        0,
+        (double sum, Map<String, Object?> row) =>
+            sum + ((row['Quantity'] as num?)?.toDouble() ?? 0));
+    final String supportingText = _literalOr(
+      cart.cartSupportingSource,
+      '${itemCount == itemCount.roundToDouble() ? itemCount.toInt() : itemCount} items',
+    );
+
+    final fill = smartFill(cart.backgroundColor);
+    Widget root = DecoratedBox(
+      decoration: BoxDecoration(
+        color: fill.color ?? const Color(0xFFFFFFFF),
+        gradient: fill.gradient,
+        border: Border.all(
+            color: smartColor(cart.borderColor) ?? const Color(0x00000000)),
+        borderRadius: BorderRadius.circular(smartNumber(cart.radius, 12)),
+        boxShadow: smartShadow(cart.shadow),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(smartNumber(cart.radius, 12)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 3),
+          // Short frames scale the whole cart down instead of
+          // overflowing; tall frames lay out exactly as before.
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              final Widget body = SizedBox(
+                height: constraints.hasBoundedHeight
+                    ? math.max(constraints.maxHeight, 340)
+                    : 340,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _header(),
+                    const SizedBox(height: 8),
+                    _supporting(supportingText),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: _table(rows, rowKeys, visible, sidePadding,
+                          hiddenLines, grouped.length),
+                    ),
+                    if (bound.error != null && bound.error!.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(bound.error!,
+                          style: smartTextStyle(
+                              fontSize: 12, color: const Color(0xFFC4161C))),
+                    ],
+                    if (cart.summaryVisible) ...[
+                      const SizedBox(height: 8),
+                      _summary(sidePadding),
+                    ],
+                  ],
+                ),
+              );
+              if (!constraints.hasBoundedHeight ||
+                  constraints.maxHeight >= 340) {
+                return body;
+              }
+              return FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: constraints.maxWidth,
+                  height: 340,
+                  child: body,
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (bound.working == true) {
+      root = Stack(
+        children: [
+          Positioned.fill(child: root),
+          const Positioned.fill(child: ColoredBox(color: Color(0x99FFFFFF))),
+          const Center(
+            child: SizedBox(
+              width: 28,
+              height: 28,
+              child:
+                  SmartIconGlyph(iconId: 'spinner', color: Color(0xFF8E8E93)),
+            ),
+          ),
+        ],
+      );
+    }
+    return Semantics(container: true, label: 'Smart Cart', child: root);
+  }
+
+  Widget _header() {
+    final fill = smartFill(cart.headerBodyColor);
+    final double height = smartNumber(cart.headerBoxHeight, 52, minimum: 24);
+    return Container(
+      constraints: BoxConstraints(minHeight: height),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: fill.color ?? const Color(0xFF255D9D),
+        gradient: fill.gradient,
+        border: Border.all(
+            color:
+                smartColor(cart.headerBorderColor) ?? const Color(0x00000000)),
+        borderRadius: BorderRadius.circular(
+            smartNumber(cart.headerRadius, 12, maximum: 600)),
+        boxShadow: smartShadow(cart.headerShadow),
+      ),
+      alignment: switch (cart.headerAlignment) {
+        'center' => Alignment.center,
+        'right' => Alignment.centerRight,
+        _ => Alignment.centerLeft,
+      },
+      child: Text(
+        _literalOr(cart.label ?? '', 'Smart Cart'),
+        maxLines: cart.headerWrapText ? null : 1,
+        overflow: cart.headerWrapText ? null : TextOverflow.ellipsis,
+        textAlign: smartTextAlign(cart.headerAlignment),
+        style: smartTextStyle(
+          fontSize:
+              smartNumber(cart.headerTextSize, 18, minimum: 8, maximum: 96),
+          color: smartColor(cart.headerTextColor) ?? const Color(0xFFFFFFFF),
+          fontWeight: cart.headerBold ? FontWeight.w700 : FontWeight.w700,
+          height: 1.3,
+        ),
+      ),
+    );
+  }
+
+  Widget _supporting(String text) {
+    final fill = smartFill(cart.supportingBackgroundColor);
+    return Container(
+      constraints: BoxConstraints(
+          minHeight: smartNumber(cart.supportingBoxHeight, 36, minimum: 18)),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: fill.color,
+        gradient: fill.gradient,
+        border: Border.all(
+            color: smartColor(cart.supportingBorderColor) ??
+                const Color(0x00000000)),
+        borderRadius: BorderRadius.circular(
+            smartNumber(cart.supportingRadius, 0, maximum: 600)),
+      ),
+      alignment: switch (cart.supportingAlignment) {
+        'center' => Alignment.center,
+        'right' => Alignment.centerRight,
+        _ => Alignment.centerLeft,
+      },
+      child: Text(
+        text,
+        textAlign: smartTextAlign(cart.supportingAlignment),
+        style: smartTextStyle(
+          fontSize:
+              smartNumber(cart.supportingTextSize, 13, minimum: 8, maximum: 96),
+          color:
+              smartColor(cart.supportingTextColor) ?? const Color(0xFF586A81),
+          fontWeight: cart.supportingBold ? FontWeight.w700 : FontWeight.w400,
+          height: 1.2,
+        ),
+      ),
+    );
+  }
+
+  Widget _table(List<Map<String, Object?>> rows, List<String> rowKeys,
+      List<int> visible, double sidePadding, int hiddenLines, int total) {
+    final fill = smartFill(cart.tableBackgroundColor);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: fill.color ?? const Color(0xFFFFFFFF),
+        gradient: fill.gradient,
+        border: Border.all(
+            color:
+                smartColor(cart.tableBorderColor) ?? const Color(0x00000000)),
+        borderRadius: BorderRadius.circular(smartNumber(cart.tableRadius, 8)),
+        boxShadow: smartShadow(cart.tableShadow),
+      ),
+      child: visible.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.all(14),
+              child: Text('No columns selected',
+                  style: smartTextStyle(
+                      fontSize: 13, color: const Color(0xFF6B7A8E))),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(sidePadding, 6, sidePadding, 6),
+                  child: _gridRow(visible, [
+                    for (final int index in visible)
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                            color: smartFill(_columnFill(index, true)).color,
+                            gradient:
+                                smartFill(_columnFill(index, true)).gradient),
+                        child: Text(
+                          _literalOr(
+                              _columnHeaderProp(index), _headings[index]),
+                          textAlign: smartTextAlign(_columnAlignment(index)),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _cellStyle(index, header: true),
+                        ),
+                      ),
+                  ]),
+                ),
+                Expanded(
+                  child: rows.isEmpty
+                      ? _emptyState()
+                      : ListView.builder(
+                          itemCount: rows.length + (hiddenLines > 0 ? 1 : 0),
+                          itemBuilder: (BuildContext context, int index) {
+                            if (hiddenLines > 0 && index == 0) {
+                              return Padding(
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: sidePadding, vertical: 4),
+                                child: Text(
+                                    'Showing ${rows.length} of $total lines',
+                                    style: smartTextStyle(
+                                        fontSize: 12,
+                                        color: const Color(0xFF6B7A8E))),
+                              );
+                            }
+                            final int rowIndex =
+                                hiddenLines > 0 ? index - 1 : index;
+                            return _row(rows[rowIndex], rowIndex,
+                                rowKeys[rowIndex], visible, sidePadding);
+                          },
+                        ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _emptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 64,
+              height: 64,
+              child: CustomPaint(painter: _BagIconPainter()),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _literalOr(cart.emptyText, 'No items yet'),
+              textAlign: TextAlign.center,
+              style: smartTextStyle(
+                  fontSize: 20,
+                  color: const Color(0xFF1D1D1F),
+                  fontWeight: FontWeight.w700,
+                  height: 1.2),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _literalOr(
+                  cart.emptySubtitle, 'Tap a product to add it to the sale.'),
+              textAlign: TextAlign.center,
+              style: smartTextStyle(
+                  fontSize: 14, color: const Color(0xFF8E8E93), height: 1.35),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _rowName(Map<String, Object?> record, int index) {
+    final String? field = _directField(cart.textSource);
+    final Object? value = field != null
+        ? record[field]
+        : cart.textSource.trim().isEmpty
+            ? null
+            : record['Name'];
+    return value == null || '$value'.isEmpty
+        ? 'Product ${index + 1}'
+        : '$value';
+  }
+
+  Map<String, Object?> _payload(Map<String, Object?> record) {
+    final List<Object?> sources =
+        (record['__cartSourceRows'] as List?)?.cast<Object?>() ?? [record];
+    final Map<String, Object?> actionRecord =
+        (sources.first as Map).cast<String, Object?>();
+    return {
+      'record': actionRecord,
+      'recordId': actionRecord['Id'] ?? actionRecord['id'],
+      'groupedRecord': record,
+      'groupedQuantity': record['Quantity'],
+    };
+  }
+
+  Widget _row(Map<String, Object?> record, int index, String rowKey,
+      List<int> visible, double sidePadding) {
+    final String name = _rowName(record, index);
+    final bool selected = _selectedKey == rowKey;
+    final Map<String, Object?> payload = _payload(record);
+    final Object? itemId = record['Id'] ?? record['id'];
+    final fill = selected
+        ? smartFill(cart.selectedRowColor)
+        : smartFill(cart.rowBackgroundColor);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      decoration: BoxDecoration(
+        color: fill.color ?? (selected ? const Color(0xFFF2F7FF) : null),
+        gradient: fill.gradient,
+        border: Border.all(
+            color:
+                selected ? const Color(0xFF8BADDE) : const Color(0x00000000)),
+        borderRadius: BorderRadius.circular(7),
+        boxShadow: smartShadow(cart.rowShadow),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            button: true,
+            explicitChildNodes: true,
+            selected: selected,
+            label: 'Select cart row $name',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _selectedKey = rowKey),
+              child: Container(
+                constraints: BoxConstraints(
+                    minHeight: smartNumber(cart.rowHeight, 64, minimum: 24)),
+                padding: EdgeInsets.fromLTRB(sidePadding, 7, sidePadding, 7),
+                decoration: BoxDecoration(
+                  border: Border.all(
+                      color: smartColor(cart.rowBorderColor) ??
+                          const Color(0x00000000)),
+                  borderRadius:
+                      BorderRadius.circular(smartNumber(cart.rowRadius, 4)),
+                ),
+                child: _gridRow(visible, [
+                  for (final int column in visible)
+                    _cell(record, index, column, name, payload, itemId),
+                ]),
+              ),
+            ),
+          ),
+          if (selected) _expandedActions(record, index, name, payload, itemId),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell(Map<String, Object?> record, int index, int column, String name,
+      Map<String, Object?> payload, Object? itemId) {
+    if (column == 0) return _productCell(record, name, payload, itemId);
+    if (column == 2) {
+      return Align(
+        alignment: switch (cart.cartColumn3Alignment) {
+          'left' => Alignment.centerLeft,
+          'center' => Alignment.center,
+          _ => Alignment.centerRight,
+        },
+        child: _quantity(record, name, payload, bar: false),
+      );
+    }
+    final String source = _columnSource(column);
+    final String? field = _directField(source);
+    final Object? value = field != null ? record[field] : null;
+    final fill = smartFill(_columnFill(column, false));
+    return DecoratedBox(
+      decoration: BoxDecoration(color: fill.color, gradient: fill.gradient),
+      child: Text(
+        source.trim().isEmpty ? '—' : _display(value),
+        textAlign: smartTextAlign(_columnAlignment(column)),
+        maxLines: cart.rowWrapText ? null : 1,
+        overflow: cart.rowWrapText ? null : TextOverflow.ellipsis,
+        style: _cellStyle(column, header: false),
+      ),
+    );
+  }
+
+  Widget _productCell(Map<String, Object?> record, String name,
+      Map<String, Object?> payload, Object? itemId) {
+    final String? imageField = _directField(cart.imageSource);
+    final Object? imageValue = imageField != null ? record[imageField] : null;
+    final String src = imageValue?.toString() ?? '';
+    final double imageHeight = smartNumber(cart.imageHeight, 44, minimum: 16);
+    final double imageWidth = smartNumberIsTyped(cart.imageWidth)
+        ? smartNumber(cart.imageWidth, 44, maximum: 1200)
+        : imageHeight;
+    final fill = smartFill(cart.imageBackgroundColor);
+    Widget placeholder = DecoratedBox(
+      decoration: BoxDecoration(
+        color: (fill.color == null || fill.color!.a == 0)
+            ? const Color(0xFFEDF2F7)
+            : fill.color,
+        gradient: fill.gradient,
+        border: Border.all(
+            color:
+                smartColor(cart.imageBorderColor) ?? const Color(0x00000000)),
+        borderRadius: BorderRadius.circular(
+            smartNumber(cart.imageRadius, 4, maximum: 600)),
+        boxShadow: smartShadow(cart.imageShadow),
+      ),
+    );
+    Widget image = SizedBox(
+      width: imageWidth,
+      height: imageHeight,
+      child: src.startsWith('http://') || src.startsWith('https://')
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(
+                  smartNumber(cart.imageRadius, 4, maximum: 600)),
+              child: Image.network(
+                src,
+                fit: cart.imageFill == 'fit'
+                    ? BoxFit.contain
+                    : cart.imageFill == 'stretch'
+                        ? BoxFit.fill
+                        : BoxFit.cover,
+                errorBuilder:
+                    (BuildContext context, Object error, StackTrace? stack) =>
+                        placeholder,
+              ),
+            )
+          : placeholder,
+    );
+    final String? supportingField = _directField(cart.rowSupportingSource);
+    final String supporting = supportingField != null
+        ? (record[supportingField]?.toString() ?? '')
+        : _literalOr(cart.rowSupportingSource, '');
+    final bool canClick = cart.onClick != null && itemId != null;
+    final Widget nameWidget = Semantics(
+      button: canClick,
+      label: canClick ? 'Select $name' : name,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: canClick ? () => cart.onClick?.call(payload) : null,
+        child: Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: _cellStyle(0, header: false),
+        ),
+      ),
+    );
+    final Widget text = Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          nameWidget,
+          if (supporting.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              supporting,
+              maxLines: cart.rowSupportingWrapText ? null : 1,
+              overflow:
+                  cart.rowSupportingWrapText ? null : TextOverflow.ellipsis,
+              style: smartTextStyle(
+                fontSize: smartNumber(cart.rowSupportingTextSize, 11,
+                    minimum: 8, maximum: 96),
+                color: smartColor(cart.rowSupportingTextColor) ??
+                    smartColor(cart.rowLabelColor) ??
+                    const Color(0xFF263B56),
+                fontWeight:
+                    cart.rowSupportingBold ? FontWeight.w700 : FontWeight.w400,
+                height: 1.25,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    final bool imageRight = cart.imagePlacement == 'right';
+    return Row(
+      children: imageRight
+          ? [text, const SizedBox(width: 8), image]
+          : [image, const SizedBox(width: 8), text],
+    );
+  }
+
+  Widget _quantity(
+      Map<String, Object?> record, String name, Map<String, Object?> payload,
+      {required bool bar}) {
+    final bool qtyInSelected = cart.qtyPlacement == 'selected';
+    final String? field = _directField(cart.column3Source);
+    final String? legacyKey = field == null
+        ? const ['Quantity', 'quantity', 'Qty', 'qty']
+            .where((String key) => record[key] != null)
+            .firstOrNull
+        : null;
+    final String? fieldName = field ?? legacyKey;
+    final Object? computed =
+        fieldName != null ? record[fieldName] : record['Quantity'];
+    final double? quantity = computed is num
+        ? computed.toDouble()
+        : double.tryParse('${computed ?? ''}'.trim());
+    final bool numeric = fieldName != null && quantity != null;
+    final TextStyle qtyStyle = _cellStyle(2, header: false);
+    if (!numeric || (qtyInSelected && !bar)) {
+      return Text(_display(computed), style: qtyStyle);
+    }
+    final Object? recordId = payload['recordId'];
+    final bool canType = cart.qtyInput == true && cart.onChange != null;
+    Widget qtyButton({
+      required String glyph,
+      required String label,
+      required bool decrease,
+    }) {
+      final bool show =
+          decrease ? cart.qtyDecreaseVisible : cart.qtyIncreaseVisible;
+      if (!show) return const SizedBox.shrink();
+      final bool disabled = cart.onQtyIcon == null ||
+          recordId == null ||
+          (decrease && quantity <= 0);
+      final String fillValue =
+          decrease ? cart.qtyDecreaseFill : cart.qtyIncreaseFill;
+      final fill = smartFill(fillValue);
+      Widget button = Container(
+        width: smartNumber(
+            decrease ? cart.qtyDecreaseWidth : cart.qtyIncreaseWidth, 24,
+            maximum: 1200),
+        height: smartNumber(
+            decrease ? cart.qtyDecreaseHeight : cart.qtyIncreaseHeight, 26,
+            minimum: 24, maximum: 1200),
+        decoration: BoxDecoration(
+          color: fill.color ?? const Color(0xFFFFFFFF),
+          gradient: fill.gradient,
+          border: Border.all(
+              color: smartColor(decrease
+                      ? cart.qtyDecreaseBorderColor
+                      : cart.qtyIncreaseBorderColor) ??
+                  const Color(0xFFBDCCDC)),
+          borderRadius: BorderRadius.circular(smartNumber(
+              decrease ? cart.qtyDecreaseRadius : cart.qtyIncreaseRadius, 999,
+              maximum: 600)),
+          boxShadow: decrease ? null : smartShadow(cart.qtyIncreaseShadow),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          glyph,
+          style: smartTextStyle(
+            fontSize: smartNumber(
+                decrease ? cart.qtyDecreaseTextSize : cart.qtyIncreaseTextSize,
+                17,
+                minimum: 8,
+                maximum: 96),
+            color: smartColor(decrease
+                    ? cart.qtyDecreaseTextColor
+                    : cart.qtyIncreaseTextColor) ??
+                const Color(0xFF255D9D),
+            fontWeight: (decrease ? cart.qtyDecreaseBold : cart.qtyIncreaseBold)
+                ? FontWeight.w700
+                : FontWeight.w400,
+            height: 1,
+          ),
+        ),
+      );
+      if (disabled) button = Opacity(opacity: 0.45, child: button);
+      return Semantics(
+        button: true,
+        explicitChildNodes: true,
+        enabled: !disabled,
+        label: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: disabled
+              ? null
+              : () => cart.onQtyIcon?.call({
+                    ...payload,
+                    'delta': decrease ? -1 : 1,
+                    'operation': decrease ? 'decrement' : 'increment',
+                    'fieldApiName': fieldName,
+                    'quantity': quantity == quantity.roundToDouble()
+                        ? quantity.toInt()
+                        : quantity,
+                  }),
+          child: button,
+        ),
+      );
+    }
+
+    final String quantityText = quantity == quantity.roundToDouble()
+        ? '${quantity.toInt()}'
+        : '$quantity';
+    return Semantics(
+      container: true,
+      label: 'Quantity controls for $name',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          qtyButton(
+              glyph: '−', label: 'Decrease quantity for $name', decrease: true),
+          SizedBox(width: bar ? 8 : 4),
+          if (canType)
+            _QtyBox(
+              value: quantity,
+              disabled: recordId == null,
+              label: 'Quantity for $name',
+              style: qtyStyle,
+              onCommit: (int next) => cart.onChange?.call({
+                ...payload,
+                'value': next,
+                'quantity': next,
+                'delta': next - quantity,
+                'operation': 'set',
+                'fieldApiName': fieldName,
+              }),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 18),
+              child: Text(quantityText,
+                  textAlign: TextAlign.center, style: qtyStyle),
+            ),
+          SizedBox(width: bar ? 8 : 4),
+          qtyButton(
+              glyph: '+',
+              label: 'Increase quantity for $name',
+              decrease: false),
+        ],
+      ),
+    );
+  }
+
+  Widget _expandedActions(Map<String, Object?> record, int index, String name,
+      Map<String, Object?> payload, Object? itemId) {
+    final bool qtyInSelected = cart.qtyPlacement == 'selected';
+    final List<
+        ({
+          int number,
+          String label,
+          String? icon,
+          String? display,
+          SmartEventCallback? callback,
+          String placement
+        })> actions = [];
+    void add(int number, bool visible, String label, String? icon,
+        String? display, SmartEventCallback? callback, String placement) {
+      if (!visible) return;
+      actions.add((
+        number: number,
+        label: label.isEmpty ? 'Custom Button $number' : label,
+        icon: icon != null && smartIcons.containsKey(icon) ? icon : null,
+        display: display,
+        callback: callback,
+        placement: placement,
+      ));
+    }
+
+    add(
+        1,
+        cart.customButton1Visible,
+        cart.customButton1Label,
+        cart.customButton1Icon,
+        cart.customButton1Display,
+        cart.onCustomButton1,
+        cart.customButton1Placement);
+    add(
+        2,
+        cart.customButton2Visible,
+        cart.customButton2Label,
+        cart.customButton2Icon,
+        cart.customButton2Display,
+        cart.onCustomButton2,
+        cart.customButton2Placement);
+    add(
+        3,
+        cart.customButton3Visible == true ||
+            (cart.customButton3Visible != false &&
+                cart.onCustomButton3 != null),
+        cart.customButton3Label ?? '',
+        cart.customButton3Icon,
+        cart.customButton3Display,
+        cart.onCustomButton3,
+        'none');
+    add(
+        4,
+        cart.customButton4Visible == true ||
+            (cart.customButton4Visible != false &&
+                cart.onCustomButton4 != null),
+        cart.customButton4Label ?? '',
+        cart.customButton4Icon,
+        cart.customButton4Display,
+        cart.onCustomButton4,
+        'none');
+    if (actions.isEmpty && !qtyInSelected) return const SizedBox.shrink();
+
+    Widget actionButton(
+        ({
+          int number,
+          String label,
+          String? icon,
+          String? display,
+          SmartEventCallback? callback,
+          String placement
+        }) action) {
+      final bool disabled = action.callback == null || itemId == null;
+      final String label = _literalOr(action.label, action.label);
+      final bool iconOnly = action.icon != null && action.display == 'icon';
+      final ({
+        String fill,
+        String border,
+        String text,
+        SmartNumber size,
+        bool bold,
+        SmartNumber radius,
+        String shadow,
+        SmartNumber width,
+        SmartNumber height,
+        bool wrap
+      }) look = switch (action.number) {
+        1 => (
+            fill: cart.customButton1Fill,
+            border: cart.customButton1BorderColor,
+            text: cart.customButton1TextColor,
+            size: cart.customButton1TextSize,
+            bold: cart.customButton1Bold,
+            radius: cart.customButton1Radius,
+            shadow: cart.customButton1Shadow,
+            width: cart.customButton1Width,
+            height: cart.customButton1Height,
+            wrap: cart.customButton1WrapText,
+          ),
+        2 => (
+            fill: cart.customButton2Fill,
+            border: cart.customButton2BorderColor,
+            text: cart.customButton2TextColor,
+            size: cart.customButton2TextSize,
+            bold: cart.customButton2Bold,
+            radius: cart.customButton2Radius,
+            shadow: cart.customButton2Shadow,
+            width: cart.customButton2Width,
+            height: cart.customButton2Height,
+            wrap: cart.customButton2WrapText,
+          ),
+        _ => (
+            fill: '#ffffff',
+            border: '#8badd8',
+            text: '#245d9f',
+            size: 12,
+            bold: true,
+            radius: 6,
+            shadow: 'none',
+            width: 'auto',
+            height: 'auto',
+            wrap: true,
+          ),
+      };
+      final fill = smartFill(look.fill);
+      final double fontSize =
+          smartNumber(look.size, 12, minimum: 8, maximum: 96);
+      Widget button = Container(
+        constraints: BoxConstraints(
+            minHeight:
+                math.max(30, smartNumber(look.height, 0, maximum: 1200))),
+        width: smartNumberIsTyped(look.width)
+            ? smartNumber(look.width, 0, maximum: 1200)
+            : null,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: fill.color ?? const Color(0xFFFFFFFF),
+          gradient: fill.gradient,
+          border: Border.all(
+              color: smartColor(look.border) ?? const Color(0xFF8BADD8)),
+          borderRadius:
+              BorderRadius.circular(smartNumber(look.radius, 6, maximum: 600)),
+          boxShadow: smartShadow(look.shadow),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (action.icon != null) ...[
+              SizedBox(
+                width: fontSize * 1.35,
+                height: fontSize * 1.35,
+                child: SmartIconGlyph(
+                    iconId: action.icon!,
+                    color: smartColor(look.text) ?? const Color(0xFF245D9F)),
+              ),
+              if (!iconOnly) const SizedBox(width: 6),
+            ],
+            if (!iconOnly)
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: look.wrap ? null : 1,
+                  overflow: look.wrap ? null : TextOverflow.ellipsis,
+                  style: smartTextStyle(
+                    fontSize: fontSize,
+                    color: smartColor(look.text) ?? const Color(0xFF245D9F),
+                    fontWeight: look.bold ? FontWeight.w700 : FontWeight.w400,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+      if (disabled) button = Opacity(opacity: 0.5, child: button);
+      return Semantics(
+        button: true,
+        explicitChildNodes: true,
+        enabled: !disabled,
+        label: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: disabled
+              ? null
+              : () => action.callback
+                  ?.call({...payload, 'selectedRowIndex': index}),
+          child: button,
+        ),
+      );
+    }
+
+    final String? firstRight = actions
+        .where((action) => action.placement == 'right')
+        .map((action) => action.number)
+        .firstOrNull
+        ?.toString();
+    final List<Widget> children = [];
+    for (final action in actions) {
+      if (!qtyInSelected &&
+          firstRight != null &&
+          '${action.number}' == firstRight) {
+        children.add(const Spacer());
+      }
+      children.add(actionButton(action));
+    }
+    return Semantics(
+      container: true,
+      label: 'Actions for $name',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 5, 8, 10),
+        child: qtyInSelected
+            ? Row(
+                children: [
+                  ...children,
+                  Expanded(
+                    child: Center(
+                        child: _quantity(record, name, payload, bar: true)),
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  for (int i = 0; i < children.length; i++) ...[
+                    if (i > 0 &&
+                        children[i] is! Spacer &&
+                        children[i - 1] is! Spacer)
+                      const SizedBox(width: 8),
+                    children[i],
+                  ],
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _summary(double sidePadding) {
+    final fill = smartFill(cart.summaryBackgroundColor);
+    Widget line(String label, String amount, {required bool total}) {
+      final String alignment = total
+          ? (cart.footerAlignment ?? cart.summary2Alignment)
+          : cart.summaryAlignment;
+      final TextStyle style = smartTextStyle(
+        fontSize: total
+            ? smartNumber(cart.footerTextSize,
+                smartNumber(cart.summary2TextSize, 18, minimum: 8, maximum: 96),
+                minimum: 8, maximum: 96)
+            : smartNumber(cart.summaryTextSize, 14, minimum: 8, maximum: 96),
+        color: total
+            ? smartColor(cart.footerTextColor) ??
+                smartColor(cart.summary2TextColor) ??
+                const Color(0xFF1C3558)
+            : smartColor(cart.summaryTextColor) ?? const Color(0xFF52657D),
+        fontWeight: total
+            ? (cart.footerBold ? FontWeight.w700 : FontWeight.w400)
+            : (cart.summaryTextWeight ? FontWeight.w700 : FontWeight.w400),
+      );
+      final Widget labelWidget = Text(label, style: style);
+      final Widget amountWidget = Text(amount, style: style);
+      final MainAxisAlignment justify = switch (alignment) {
+        'left' => MainAxisAlignment.start,
+        'center' => MainAxisAlignment.center,
+        'right' => MainAxisAlignment.end,
+        _ => MainAxisAlignment.spaceBetween,
+      };
+      Widget row = Row(
+        mainAxisAlignment: justify,
+        children: justify == MainAxisAlignment.spaceBetween
+            ? [labelWidget, amountWidget]
+            : [labelWidget, const SizedBox(width: 15), amountWidget],
+      );
+      if (total) {
+        row = Container(
+          padding: const EdgeInsets.only(top: 8),
+          decoration: BoxDecoration(
+            color: smartFill(cart.footerBackgroundColor).color,
+            gradient: smartFill(cart.footerBackgroundColor).gradient,
+            border: Border(
+                top: BorderSide(
+                    color: smartColor(cart.footerBorderColor) ??
+                        const Color(0xFFDCE4EE))),
+          ),
+          child: row,
+        );
+      }
+      return row;
+    }
+
+    return Container(
+      constraints: BoxConstraints(
+          minHeight: smartNumber(cart.summaryHeight, 148, minimum: 40)),
+      padding: EdgeInsets.fromLTRB(sidePadding, 10, sidePadding, 10),
+      decoration: BoxDecoration(
+        color: fill.color ?? const Color(0xFFF7F9FC),
+        gradient: fill.gradient,
+        border: Border.all(
+            color:
+                smartColor(cart.summaryBorderColor) ?? const Color(0x00000000)),
+        borderRadius: BorderRadius.circular(smartNumber(cart.summaryRadius, 8)),
+        boxShadow: smartShadow(cart.summaryShadow),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          line(_literalOr(cart.subtotalLabel, 'Subtotal'),
+              _summaryAmount(cart.subtotalValue),
+              total: false),
+          const SizedBox(height: 8),
+          line(_literalOr(cart.discountLabel, 'Discount'),
+              _summaryAmount(cart.discountValue),
+              total: false),
+          const SizedBox(height: 8),
+          line(_literalOr(cart.taxLabel, 'Tax'), _summaryAmount(cart.taxValue),
+              total: false),
+          const SizedBox(height: 11),
+          line(_literalOr(cart.totalLabel, 'Total'),
+              _summaryAmount(cart.totalValue),
+              total: true),
+        ],
+      ),
+    );
+  }
+}
+
+/// Quantity typing box (web QtyBox): digits only, Enter/blur commits a
+/// new whole number 0..99999, Escape restores.
+class _QtyBox extends StatefulWidget {
+  const _QtyBox({
+    required this.value,
+    required this.disabled,
+    required this.label,
+    required this.style,
+    required this.onCommit,
+  });
+
+  final double value;
+  final bool disabled;
+  final String label;
+  final TextStyle style;
+  final ValueChanged<int> onCommit;
+
+  @override
+  State<_QtyBox> createState() => _QtyBoxState();
+}
+
+class _QtyBoxState extends State<_QtyBox> {
+  late final TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
+
+  String get _text => widget.value == widget.value.roundToDouble()
+      ? '${widget.value.toInt()}'
+      : '${widget.value}';
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: _text);
+    _focusNode.addListener(() {
+      if (!_focusNode.hasFocus) _commit();
+    });
+  }
+
+  @override
+  void didUpdateWidget(_QtyBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && !_focusNode.hasFocus) {
+      _controller.text = _text;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _commit() {
+    final String text = _controller.text.trim();
+    final int? next = int.tryParse(text);
+    if (text.isEmpty ||
+        next == null ||
+        next < 0 ||
+        next > 99999 ||
+        next == widget.value) {
+      _controller.text = _text;
+      return;
+    }
+    widget.onCommit(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      textField: true,
+      label: widget.label,
+      child: Container(
+        width: 56,
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFFFF),
+          border: Border.all(color: const Color(0xFFD1D5DB)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        alignment: Alignment.center,
+        child: Opacity(
+          opacity: widget.disabled ? 0.6 : 1,
+          child: EditableText(
+            controller: _controller,
+            focusNode: _focusNode,
+            readOnly: widget.disabled,
+            textAlign: TextAlign.center,
+            style: widget.style,
+            cursorColor: const Color(0xFF007AFF),
+            backgroundCursorColor: const Color(0xFF8E8E93),
+            keyboardType: TextInputType.number,
+            onChanged: (String value) {
+              final String digits = value.replaceAll(RegExp(r'[^0-9]'), '');
+              final String limited =
+                  digits.length > 5 ? digits.substring(0, 5) : digits;
+              if (limited != value) {
+                _controller.value = TextEditingValue(
+                  text: limited,
+                  selection: TextSelection.collapsed(offset: limited.length),
+                );
+              }
+            },
+            onSubmitted: (_) => _focusNode.unfocus(),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// SmartEmptyState "bag" outline (shared shapes, stroke 1.4).
+class _BagIconPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double scale = size.width / 24;
+    final Paint paint = Paint()
+      ..color = const Color(0xFF9B9BA1)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4 * scale
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    for (final String data in const [
+      'M6 8h12l-1 12H7L6 8z',
+      'M9 8V6a3 3 0 0 1 6 0v2',
+    ]) {
+      canvas.drawPath(smartSvgPath(data, scaleX: scale, scaleY: scale), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BagIconPainter old) => false;
 }

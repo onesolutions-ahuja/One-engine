@@ -18,13 +18,12 @@ import * as Q from './queries.mjs';
 
 const OBJECT_ACTIONS = ['create', 'read', 'edit', 'delete', 'viewAll', 'modifyAll'];
 const FIELD_ACTIONS = ['read', 'create', 'edit', 'delete'];
-// Bare resources that are system permissions, not object api names
-// (rbac-contract.ts vocabulary). Anything else bare is treated as an object
-// rule so an unknown object blocks in validateBundle instead of vanishing.
-const SYSTEM_RESOURCES = new Set([
-  'Security', 'Files', 'PageDefinition', 'FlowDefinition', 'Flow',
-  'Setup', 'User', 'Profile', 'PermissionSet', 'Role', 'Tenant',
-]);
+// Bare resources that are system permissions, not object api names.
+// This list is NOT the scope check (it can never be complete: live
+// Administrator/Developer sets name ObjectDefinition, SetupAudit,
+// NamedCredential, ...): buildRole scopes by the app schema instead --
+// any bare/dotted resource whose object is not in the schema is a
+// system/unused rule, kept in otherResources, granting nothing here.
 
 const pick = (row, ...keys) => {
   for (const k of keys) if (row?.[k] !== undefined && row?.[k] !== null) return row[k];
@@ -130,6 +129,13 @@ function componentsFromRows(nodes, propertyRows) {
 function assembleSchema(rows, warnings) {
   const objects = {};
   for (const o of rows.objects) {
+    if (!o.api_name) { warnings.push('object definition without api_name stripped'); continue; }
+    const existingKey = Object.keys(objects)
+      .find((k) => k.toLowerCase() === String(o.api_name).toLowerCase());
+    if (existingKey) {
+      warnings.push(`duplicate object definition ${o.api_name} merged into ${existingKey}`);
+      continue;
+    }
     objects[o.api_name] = clean({
       apiName: o.api_name, label: o.label, pluralLabel: o.plural_label,
       description: o.description, helpText: o.help_text,
@@ -141,6 +147,9 @@ function assembleSchema(rows, warnings) {
     });
   }
   const ensureObject = (api) => {
+    const existingKey = Object.keys(objects)
+      .find((k) => k.toLowerCase() === String(api).toLowerCase());
+    if (existingKey) return objects[existingKey];
     if (!objects[api]) {
       warnings.push(`schema rows reference object ${api} with no md_object_definitions row; stub created`);
       objects[api] = { apiName: api, label: api, fields: [], recordTypes: [], validationRules: [] };
@@ -151,7 +160,14 @@ function assembleSchema(rows, warnings) {
     .find((f) => f.apiName === fieldApi);
 
   for (const f of rows.fields) {
-    ensureObject(f.object_api).fields.push(clean({
+    if (!f.object_api || !f.api_name) {
+      warnings.push('field definition without object/api name stripped'); continue;
+    }
+    const owner = ensureObject(f.object_api);
+    if (owner.fields.some((x) => x.apiName.toLowerCase() === String(f.api_name).toLowerCase())) {
+      warnings.push(`duplicate field ${f.object_api}.${f.api_name} stripped`); continue;
+    }
+    owner.fields.push(clean({
       apiName: f.api_name, label: f.label, dataType: f.data_type,
       relatedObject: f.related_object, relationshipType: f.relationship_type,
       relationshipName: f.relationship_name,
@@ -259,7 +275,7 @@ function assembleSchema(rows, warnings) {
 }
 
 // ---- permission assembly ---------------------------------------------------------
-function buildRole(name, ruleLists, { schema, declaredCustom, mutes = new Set(), navDefaultAllow = false, warnings }) {
+function buildRole(name, ruleLists, { schema, declaredCustom, appApi = null, mutes = new Set(), navDefaultAllow = false, warnings }) {
   const role = {
     name, objects: {},
     appAccess: { read: navDefaultAllow, manage: false },
@@ -276,6 +292,22 @@ function buildRole(name, ruleLists, { schema, declaredCustom, mutes = new Set(),
   const fieldRule = (object, field) => (objectRule(object).fields[field] ??= {
     read: false, create: false, edit: false, delete: false,
   });
+  // Schema scope, api names case-insensitive like SQL.
+  const schemaByLower = new Map(Object.entries(schema.objects ?? {})
+    .map(([object, def]) => [object.toLowerCase(), {
+      name: object,
+      fields: new Map((def.fields ?? []).map((f) => [String(f.apiName).toLowerCase(), f.apiName])),
+    }]));
+  const declaredCustomSet = new Set(declaredCustom);
+  const strippedSeen = new Set();
+  const stripWarn = (reason) => {
+    if (strippedSeen.has(reason)) return;
+    strippedSeen.add(reason);
+    warnings.push(reason);
+  };
+  const keepOther = (resource, action, effect) => {
+    other.set(`${resource}\0${action}\0${effect}`, { resource, action, effect });
+  };
   const denyObject = (object, action, field) => {
     // Enforced deny is object-level (existing permissions package); the
     // exact action/field is preserved in denyDetail.
@@ -314,39 +346,62 @@ function buildRole(name, ruleLists, { schema, declaredCustom, mutes = new Set(),
         continue;
       }
       if (resource.startsWith('App:')) {
-        if (action === 'read' || action === 'manage') {
+        const ruleApp = resource.slice('App:'.length);
+        if (appApi && ruleApp.toLowerCase() !== String(appApi).toLowerCase()) {
+          // Access to a DIFFERENT app never grants this one.
+          keepOther(resource, action, effect);
+          stripWarn(`role ${name}: ${resource}/${action} stripped (different app; grants nothing in this app)`);
+        } else if (action === 'read' || action === 'manage') {
           if (deny) {
             denyDetail.appAccess[action] = true;
             role.appAccess[action] = false;
             warnings.push(`role ${name}: App deny (${resource}/${action}) is kept in denyDetail; `
               + 'the current permissions package cannot enforce app-level deny across roles');
           } else role.appAccess[action] = true;
-        } else other.set(`${resource}\0${action}\0${effect}`, { resource, action, effect });
+        } else keepOther(resource, action, effect);
         continue;
       }
       if (resource.startsWith('CustomPermission:')) {
         const perm = resource.slice('CustomPermission:'.length);
-        if (deny) role.deny.customPermissions[perm] = true;
+        if (!declaredCustomSet.has(perm)) {
+          keepOther(resource, action, effect);
+          stripWarn(`role ${name}: ${deny ? 'deny' : 'grant'} of undeclared custom permission ${perm} stripped`);
+        } else if (deny) role.deny.customPermissions[perm] = true;
         else if (action === 'read') grantedCustom.add(perm);
-        else other.set(`${resource}\0${action}\0${effect}`, { resource, action, effect });
+        else keepOther(resource, action, effect);
         continue;
       }
-      if (resource.includes(':') || SYSTEM_RESOURCES.has(resource)) {
-        // Tab:/RecordType:/Flow:/SystemPermission:/system resources: kept
-        // for fidelity; they grant no object data by themselves.
-        other.set(`${resource}\0${action}\0${effect}`, { resource, action, effect });
+      if (resource.includes(':')) {
+        keepOther(resource, action, effect);
+        stripWarn(`role ${name}: rule ${resource}/${action} stripped (not an app object rule; grants nothing here)`);
         continue;
       }
       const dot = resource.indexOf('.');
+      const objectPart = dot > 0 ? resource.slice(0, dot) : resource;
+      const known = schemaByLower.get(objectPart.toLowerCase());
+      if (!known) {
+        // System object (ObjectDefinition/SetupAudit/NamedCredential/...)
+        // or an object outside this app's schema: strip, never grant,
+        // never block. An object the APP uses but schema lacks still
+        // blocks in conversion, where app usage is known.
+        keepOther(resource, action, effect);
+        stripWarn(`role ${name}: rule for ${objectPart} stripped `
+          + '(system/unused object, not in app schema; grants nothing in this app)');
+        continue;
+      }
       if (dot > 0) {
-        const object = resource.slice(0, dot);
-        const field = resource.slice(dot + 1);
-        if (deny) denyObject(object, action, field);
-        else if (FIELD_ACTIONS.includes(action)) fieldRule(object, field)[action] = true;
-        else other.set(`${resource}\0${action}\0${effect}`, { resource, action, effect });
-      } else if (deny) denyObject(resource, action);
-      else if (OBJECT_ACTIONS.includes(action)) objectRule(resource)[action] = true;
-      else other.set(`${resource}\0${action}\0${effect}`, { resource, action, effect });
+        const fieldPart = resource.slice(dot + 1);
+        const field = known.fields.get(fieldPart.toLowerCase());
+        if (!field) {
+          keepOther(resource, action, effect);
+          stripWarn(`role ${name}: field rule ${known.name}.${fieldPart} stripped `
+            + '(field not in app schema; grants nothing)');
+        } else if (deny) denyObject(known.name, action, field);
+        else if (FIELD_ACTIONS.includes(action)) fieldRule(known.name, field)[action] = true;
+        else keepOther(resource, action, effect);
+      } else if (deny) denyObject(known.name, action);
+      else if (OBJECT_ACTIONS.includes(action)) objectRule(known.name)[action] = true;
+      else keepOther(resource, action, effect);
     }
   }
   role.customPermissions = [...grantedCustom].sort();
@@ -360,16 +415,45 @@ function buildRole(name, ruleLists, { schema, declaredCustom, mutes = new Set(),
   return role;
 }
 
-function assemblePermissions(rows, schema, warnings) {
-  const declaredCustom = rows.customPermissionDefinitions.map((r) => r.name).sort();
+function assemblePermissions(rows, schema, warnings, appApi = null) {
+  const declaredCustom = [...new Set(rows.customPermissionDefinitions
+    .map((r) => r.name).filter(Boolean).map(String))].sort();
   const rulesBySet = new Map();
   for (const r of rows.permissionRules) {
     const key = String(r.permission_set_id);
     if (!rulesBySet.has(key)) rulesBySet.set(key, []);
-    rulesBySet.get(key).push({ resource: r.resource, action: r.action, effect: r.effect });
+    if (!r.resource || !r.action) {
+      warnings.push('permission rule without resource/action stripped'); continue;
+    }
+    rulesBySet.get(key).push({
+      resource: String(r.resource), action: String(r.action),
+      effect: r.effect === 'deny' ? 'deny' : 'allow',
+    });
   }
   const setById = new Map(rows.permissionSets.map((s) => [String(s.id), s]));
-  const setRoleName = (id) => setById.get(String(id))?.api_name ?? String(id);
+  // Role names must be unique in the package (assignments reference them
+  // by name): a set/profile/group name collision (e.g. two groups with
+  // one label) gets an id suffix instead of blocking publish or merging
+  // two roles' grants into one ambiguous name.
+  const usedRoleNames = new Set();
+  const uniqueRoleName = (base, id) => {
+    let name = String(base);
+    if (usedRoleNames.has(name)) {
+      name = `${base}#${id}`;
+      warnings.push(`duplicate role name ${base} renamed ${name} in the Go package`);
+    }
+    usedRoleNames.add(name);
+    return name;
+  };
+  const setNameById = new Map(rows.permissionSets.map(
+    (set) => [String(set.id), uniqueRoleName(set.api_name ?? `Set:${set.id}`, set.id)]));
+  const profileNameById = new Map(rows.profiles.map(
+    (profile) => [String(profile.id), uniqueRoleName(`Profile:${profile.api_name ?? profile.id}`, profile.id)]));
+  const groupNameById = new Map(rows.permissionGroups.map((group) => [
+    String(group.id),
+    uniqueRoleName(`Group:${pick(group, 'api_name', 'name', 'label') ?? group.id}`, group.id),
+  ]));
+  const setRoleName = (id) => setNameById.get(String(id)) ?? String(id);
   const navAllow = (setIds) => setIds.some(
     (id) => setById.get(String(id))?.navigation_default_access === 'Allow');
   const rulesFor = (setIds) => setIds.map((id) => rulesBySet.get(String(id)) ?? []);
@@ -379,8 +463,8 @@ function assemblePermissions(rows, schema, warnings) {
   // One role per permission set (profile hidden sets included: they are
   // ordinary md_permission_sets rows named Profile_<id>).
   for (const set of rows.permissionSets) {
-    roles.push(buildRole(set.api_name, rulesFor([set.id]), {
-      schema, declaredCustom, warnings,
+    roles.push(buildRole(setNameById.get(String(set.id)), rulesFor([set.id]), {
+      schema, declaredCustom, warnings, appApi,
       navDefaultAllow: set.navigation_default_access === 'Allow',
     }));
   }
@@ -396,8 +480,8 @@ function assemblePermissions(rows, schema, warnings) {
       ...(profile.editor_set_id ? [profile.editor_set_id] : []),
       ...(profileSets.get(String(profile.id)) ?? []),
     ].map(String))];
-    roles.push(buildRole(`Profile:${profile.api_name}`, rulesFor(setIds), {
-      schema, declaredCustom, warnings, navDefaultAllow: navAllow(setIds),
+    roles.push(buildRole(profileNameById.get(String(profile.id)), rulesFor(setIds), {
+      schema, declaredCustom, warnings, appApi, navDefaultAllow: navAllow(setIds),
     }));
   }
   // One merged role per permission-set group, mutes removing group allows.
@@ -415,9 +499,8 @@ function assemblePermissions(rows, schema, warnings) {
   }
   for (const group of rows.permissionGroups) {
     const setIds = (groupSets.get(String(group.id)) ?? []).map(String);
-    roles.push(buildRole(`Group:${pick(group, 'api_name', 'name', 'label') ?? group.id}`,
-      rulesFor(setIds), {
-        schema, declaredCustom, warnings,
+    roles.push(buildRole(groupNameById.get(String(group.id)), rulesFor(setIds), {
+        schema, declaredCustom, warnings, appApi,
         mutes: groupMutes.get(String(group.id)) ?? new Set(),
         navDefaultAllow: navAllow(setIds),
       }));
@@ -440,7 +523,6 @@ function assemblePermissions(rows, schema, warnings) {
       ...hierarchySetIds(role?.parent_role_id, seen)];
   };
   const profileById = new Map(rows.profiles.map((p) => [String(p.id), p]));
-  const groupById = new Map(rows.permissionGroups.map((g) => [String(g.id), g]));
   const byUser = (list, keyOf) => {
     const map = new Map();
     for (const row of list) {
@@ -464,10 +546,8 @@ function assemblePermissions(rows, schema, warnings) {
       ...(userDirectSets.get(uid) ?? []),
       ...(userRoleIds.get(uid) ?? []).flatMap((id) => hierarchySetIds(id)),
     ].map(String))];
-    const groups = (userGroupIds.get(uid) ?? []).map((id) => {
-      const g = groupById.get(String(id));
-      return `Group:${pick(g ?? {}, 'api_name', 'name', 'label') ?? id}`;
-    });
+    const groups = (userGroupIds.get(uid) ?? []).map(
+      (id) => groupNameById.get(String(id)) ?? `Group:${id}`);
     return clean({
       userId: user.id, email: user.email, displayName: user.display_name,
       enabled: user.enabled, userType: user.user_type,
@@ -476,7 +556,7 @@ function assemblePermissions(rows, schema, warnings) {
       permissionSets: setIds.map(setRoleName),
       groups,
       roles: [...new Set([
-        ...(profile ? [`Profile:${profile.api_name}`] : []),
+        ...(profile ? [profileNameById.get(String(profile.id))] : []),
         ...setIds.map(setRoleName),
         ...groups,
       ])],
@@ -538,7 +618,11 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
     }
     const tenantSettings = await q(Q.TENANT_SETTINGS_QUERY, [tenantId]);
 
-    const [app] = await q(Q.APP_QUERY, [tenantId, appApi]);
+    const appRows = await q(Q.APP_QUERY, [tenantId, appApi]);
+    if (appRows.length > 1) {
+      throw new Error(`app ${appApi} is ambiguous: ${appRows.length} installed apps share this public name`);
+    }
+    const [app] = appRows;
     if (!app) {
       throw new Error(`app ${appApi} not installed/entitled for tenant ${tenantId}`);
     }
@@ -553,6 +637,9 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
     // Published app version -> exact page/variant snapshots. Without an app
     // version, fall back to menu/activation membership + published heads.
     const [appVersion] = await q(Q.APP_VERSION_QUERY, [tenantId, appApi, version ?? null]);
+    if (version !== undefined && version !== null && !appVersion) {
+      throw new Error(`app ${appApi} version ${version} not found`);
+    }
     let tuples; // { pageApi, variant, pageVersion, menuPosition }
     if (appVersion) {
       if (appVersion.error_count > 0) {
@@ -570,6 +657,16 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       const fallback = await q(Q.APP_PAGES_FALLBACK_QUERY, [tenantId, appApi]);
       tuples = fallback.map((r) => ({ pageApi: r.page_api, variant: null, pageVersion: null }));
     }
+    const tupleSeen = new Set();
+    tuples = tuples.filter((t) => {
+      const key = `${String(t.pageApi).toLowerCase()}\0${String(t.variant ?? '').toLowerCase()}`;
+      if (tupleSeen.has(key)) {
+        warnings.push(`duplicate page ${t.pageApi}.${t.variant ?? ''} in app version; first kept`);
+        return false;
+      }
+      tupleSeen.add(key);
+      return true;
+    });
     if (!tuples.length) throw new Error(`app ${appApi} has no pages in its published version`);
 
     const pageApis = [...new Set(tuples.map((t) => t.pageApi))];
@@ -592,7 +689,11 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       if (t.variant && t.pageVersion) {
         resolved.push({ ...t, pageId: def.id });
       } else {
-        for (const head of heads.filter((h) => String(h.page_id) === String(def.id))) {
+        const pageHeads = heads.filter((h) => String(h.page_id) === String(def.id));
+        if (!pageHeads.some((h) => h.published_version)) {
+          warnings.push(`page ${t.pageApi} has no published layout version; skipped`);
+        }
+        for (const head of pageHeads) {
           if (head.published_version) {
             resolved.push({
               pageApi: t.pageApi, pageId: def.id, variant: head.variant,
@@ -659,6 +760,9 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       const def = defByApi.get(t.pageApi);
       const row = versionRowOf(t) ?? {};
       let components = componentsOf(t);
+      if (!versionRowOf(t)) {
+        warnings.push(`page ${t.pageApi}.${t.variant} layout version ${t.pageVersion} missing; page ships empty`);
+      }
       if (t.desktopBase) {
         components = mergeDesktopOverrides(componentsOf(t.desktopBase), components);
         inheritance.push(`${t.pageApi}.${t.variant}: sparse overrides merged over `
@@ -739,7 +843,7 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       permissionSetLicenceRequirements:
         await q(Q.PERMISSION_SET_LICENCE_REQUIREMENTS_QUERY, [tenantId]),
     };
-    const permissions = assemblePermissions(permissionRows, schema, warnings);
+    const permissions = assemblePermissions(permissionRows, schema, warnings, appApi);
 
     // Flows: active versions referenced by the app's pages, subscribed to
     // this app, or record-triggered on one of its schema objects. Flows are
@@ -748,7 +852,7 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       await q(Q.FLOW_TRIGGER_SUBSCRIPTIONS_QUERY, [tenantId])];
     const pageText = JSON.stringify(pages);
     const objectNames = new Set(Object.keys(schema.objects));
-    const includedFlows = activeFlows.filter((flow) => {
+    const includedFlows = activeFlows.filter((flow) => flow.api_name).filter((flow) => {
       if (new RegExp(`\\b${flow.api_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(pageText)) return true;
       return subscriptions.some((s) => String(s.flow_id) === String(flow.id)
         && (s.app_api_name === appApi

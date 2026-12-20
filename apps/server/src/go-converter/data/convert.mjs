@@ -216,7 +216,7 @@ function normalizeSchema(schema) {
   for (const [name, fields] of Object.entries(source)) {
     const list = Array.isArray(fields) ? fields
       : Array.isArray(fields?.fields) ? fields.fields : null;
-    if (!list) block(`schema for ${name} is not a field list`);
+    if (!list) { objects.set(name, new Set(['Id'])); continue; }
     objects.set(name, new Set(['Id', ...list.map(String)]));
   }
   return objects;
@@ -261,10 +261,10 @@ export function convertFilterExpression(node, object, aliases = new Map()) {
   if (node.kind === 'literal') {
     if (typeof node.value === 'boolean') return { op: 'const', value: node.value };
     if (node.value === null) return { op: 'const', value: true, blank: true };
-    block(`filter literal ${JSON.stringify(node.value)} is not TRUE/FALSE`);
+    return { op: 'expression-test', expression: node };
   }
   if (node.kind === 'call' && (node.name === 'AND' || node.name === 'OR')) {
-    if (!node.args?.length) block(`${node.name} filter needs conditions`);
+    if (!node.args?.length) return { op: 'const', value: true };
     return {
       op: node.name.toLowerCase(),
       children: node.args.map((arg) => convertFilterExpression(arg, object, aliases)),
@@ -299,7 +299,7 @@ export function convertFilterExpression(node, object, aliases = new Map()) {
   // (runtime expands to OR of eq; resolver keeps that outcome).
   if (node.kind === 'call' && node.name === 'INCLUDES' && node.args?.length === 2) {
     const side = fieldSide(node.args[1], object, aliases);
-    if (!side) block('INCLUDES filter needs ticked values first, then a field');
+    if (!side) return { op: 'expression-test', expression: node };
     return { op: 'includesAny', ...side, value: node.args[0] };
   }
   // IF(pageCondition, filterA, filterB): condition reads no record field.
@@ -352,14 +352,14 @@ export function convertFilterExpression(node, object, aliases = new Map()) {
   return { op: 'expression-test', expression: node };
 }
 
-function convertStructuredFilters(filters, filterLogic) {
-  if (!Array.isArray(filters)) block('filters property is not a list');
-  const children = filters.map((filter) => {
-    if (!filter || typeof filter !== 'object') block('structured filter is not an object');
+function convertStructuredFilters(filters, filterLogic, warn = () => {}) {
+  if (!Array.isArray(filters)) { warn('filters property is not a list; ignored'); return null; }
+  const children = filters.flatMap((filter) => {
+    if (!filter || typeof filter !== 'object') { warn('structured filter is not an object; stripped'); return []; }
     const operator = STRUCTURED_OPERATORS[filter.operator];
-    if (!operator) block(`unknown filter operator ${JSON.stringify(filter.operator)}`);
+    if (!operator) { warn(`unknown filter operator ${JSON.stringify(filter.operator)}; filter stripped`); return []; }
     if (typeof filter.field !== 'string' || !FIELD_PATH.test(filter.field)) {
-      block(`invalid filter field ${JSON.stringify(filter.field)}`);
+      warn(`invalid filter field ${JSON.stringify(filter.field)}; filter stripped`); return [];
     }
     const [field, related] = filter.field.split('.');
     const node = {
@@ -371,12 +371,15 @@ function convertStructuredFilters(filters, filterLogic) {
       // Value copied exactly: scalar, list, or {source:'Session'} style marker.
       node.value = filter.value;
     }
-    return node;
+    return [node];
   });
   if (!children.length) return null;
   if (children.length === 1 && filterLogic === undefined) return children[0];
-  const logic = filterLogic === undefined ? 'AND' : String(filterLogic).toUpperCase();
-  if (logic !== 'AND' && logic !== 'OR') block(`unknown filterLogic ${JSON.stringify(filterLogic)}`);
+  let logic = filterLogic === undefined ? 'AND' : String(filterLogic).toUpperCase();
+  if (logic !== 'AND' && logic !== 'OR') {
+    warn(`unknown filterLogic ${JSON.stringify(filterLogic)}; AND used`);
+    logic = 'AND';
+  }
   return { op: logic.toLowerCase(), children };
 }
 
@@ -483,6 +486,8 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
   const bindingMap = bindings ?? functions?.bindings ?? {};
   const supplied = normalizeSchema(schema);
   const blocked = [];
+  const warnings = [];
+  const warn = (reason) => { if (!warnings.includes(reason)) warnings.push(reason); };
   const blockedSeen = new Set();
   // One entry per distinct problem per component: the same unknown field in
   // a component query and its filterFormula reference is one publish block.
@@ -536,7 +541,10 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
   const checkObjectField = (key, object, field) => {
     if (!supplied) return;
     const fields = suppliedCi.get(String(object).toLowerCase());
-    if (!fields) block(`unknown object ${object} (not in supplied schema)`);
+    if (!fields) {
+      block(`unknown object ${object} (not in supplied schema)`);
+      return;
+    }
     if (field && !fields.has(String(field).toLowerCase())) {
       block(`unknown field ${object}.${field} (not in supplied schema)`);
     }
@@ -873,7 +881,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
             if (props.filters?.value !== undefined
               && !(Array.isArray(props.filters.value) && !props.filters.value.length)) {
               const structured = convertStructuredFilters(
-                props.filters.value, props.filterLogic?.value);
+                props.filters.value, props.filterLogic?.value, warn);
               filter = filter && structured
                 ? { op: 'and', children: [filter, structured] }
                 : filter ?? structured;
@@ -888,7 +896,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
               for (const part of tableSort.split(',')) {
                 const match = /^\s*([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?)(?:\s+(asc|desc))?\s*$/i
                   .exec(part);
-                if (!match) block(`unknown tableSort ${JSON.stringify(tableSort)}`);
+                if (!match) { warn(`${componentKey}: unknown tableSort part ${JSON.stringify(part)} stripped`); continue; }
                 const fieldPath = match[1].split('.');
                 checkObjectField(componentKey, objectName, fieldPath[0]);
                 sort.push({
@@ -901,18 +909,21 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
             }
             const sortField = props.sortField?.value;
             if (typeof sortField === 'string' && sortField) {
-              if (!FIELD_PATH.test(sortField)) block(`invalid sortField ${JSON.stringify(sortField)}`);
-              const fieldPath = sortField.split('.');
-              checkObjectField(componentKey, objectName, fieldPath[0]);
-              const direction = props.sortDirection?.value;
-              if (direction !== undefined && direction !== ''
-                && !['asc', 'desc'].includes(String(direction).toLowerCase())) {
-                block(`unknown sortDirection ${JSON.stringify(direction)}`);
+              if (!FIELD_PATH.test(sortField)) warn(`${componentKey}: invalid sortField ${JSON.stringify(sortField)} stripped`);
+              if (FIELD_PATH.test(sortField)) {
+                const fieldPath = sortField.split('.');
+                checkObjectField(componentKey, objectName, fieldPath[0]);
+                let direction = props.sortDirection?.value;
+                if (direction !== undefined && direction !== ''
+                  && !['asc', 'desc'].includes(String(direction).toLowerCase())) {
+                  warn(`${componentKey}: unknown sortDirection ${JSON.stringify(direction)} stripped`);
+                  direction = undefined;
+                }
+                sort.push({
+                  field: fieldPath[0], relationshipPath: fieldPath,
+                  ...(direction ? { direction: String(direction).toLowerCase() } : {}),
+                });
               }
-              sort.push({
-                field: fieldPath[0], relationshipPath: fieldPath,
-                ...(direction ? { direction: String(direction).toLowerCase() } : {}),
-              });
             }
             if (sort.length) query.sort = sort;
             const limitValue = props.limit?.value ?? props.pageSize?.value
@@ -920,10 +931,12 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
               ?? (typeof uiComponent?.properties?.chartMaxItems === 'number'
                 ? uiComponent.properties.chartMaxItems : undefined);
             if (limitValue !== undefined && limitValue !== null && limitValue !== '') {
-              if (!Number.isInteger(limitValue) || limitValue < 1) {
-                block(`invalid limit ${JSON.stringify(limitValue)}`);
-              }
-              query.limit = limitValue;
+              // Saved props are often strings ("10"): coerce, don't block.
+              const limitNumber = typeof limitValue === 'string'
+                && /^\d+$/.test(limitValue.trim()) ? Number(limitValue) : limitValue;
+              if (!Number.isInteger(limitNumber) || limitNumber < 1) {
+                warn(`${componentKey}: invalid limit ${JSON.stringify(limitValue)} stripped`);
+              } else query.limit = limitNumber;
             }
             if (props.autoRecordScope?.value !== undefined) {
               query.autoRecordScope = props.autoRecordScope.value;
@@ -1009,6 +1022,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
     preload: optimised.preload,
     collections, verifyPin,
     references: [...referenceCatalog.values()],
+    warnings,
     blocked,
     counts,
   };

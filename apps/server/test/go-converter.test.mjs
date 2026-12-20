@@ -77,6 +77,22 @@ test('unknown component + unknown property blocked, no loadable package', () => 
   assert.equal(read(join(r.versionDir, 'manifest.json')).status, 'blocked');
 });
 
+test('broken/unknown formula and VB blocked, grouped, never kept exact', () => {
+  const input = sample();
+  input.pages[0].components[1].properties.text = '=BOGUS(1)';
+  input.pages[0].components[2].properties.actionFlows = {
+    click: { code: 'Frobnicate the thing' },
+  };
+  const r = convertApp(input, { outDir: out(), version: 1 });
+  assert.equal(r.status, 'blocked', JSON.stringify(r.report.warnings));
+  assert.deepEqual(r.report.unsupported.map((u) => u.kind),
+    ['formula-blocked', 'formula-blocked']);
+  assert.equal(r.report.unsupportedGrouped
+    .filter((g) => g.kind === 'formula-blocked')
+    .reduce((n, g) => n + g.count, 0), 2, JSON.stringify(r.report.unsupportedGrouped));
+  assert.equal(existsSync(join(r.versionDir, 'functions.json')), false);
+});
+
 test('retention: version folders auto-increment, keep last 10', () => {
   const dir = out();
   let r;
@@ -147,11 +163,9 @@ test('sql-input mock bundle: validates real and converts with supplied schema/ro
   assert.equal(r.manifest.permissions.source, 'supplied');
 });
 
-test('sql-input mock bundle: missing tenant/schema/roles blocks in real mode', () => {
+test('sql-input mock bundle: missing tenant/app/pages block, schema/roles warn', () => {
   const cases = [
     [{ tenantId: undefined, tenant: { slug: 'x', name: 'X' } }, /missing tenantId/],
-    [{ schema: undefined }, /missing schema/],
-    [{ permissions: { roles: [], customPermissions: [], assignments: [] } }, /missing permissions\.roles/],
     [{ appId: undefined }, /missing appId/],
     [{ pages: {} }, /missing pages/],
   ];
@@ -160,12 +174,22 @@ test('sql-input mock bundle: missing tenant/schema/roles blocks in real mode', (
     const result = validateBundle(broken, { real: true });
     assert.equal(result.ok, false, JSON.stringify(patch));
     assert.ok(result.blocked.some((b) => pattern.test(b)), `${pattern} in ${result.blocked}`);
-    // Test mode warns instead of blocking for the same gaps.
     assert.equal(validateBundle(broken).blocked.some((b) => pattern.test(b)), false);
+  }
+  for (const [patch, pattern] of [
+    [{ schema: undefined }, /no schema\.objects/],
+    [{ permissions: { roles: [], customPermissions: [], assignments: [] } }, /no permissions\.roles/],
+  ]) {
+    const broken = { ...structuredClone(mockBundle()), ...patch };
+    const result = validateBundle(broken, { real: true });
+    assert.equal(result.ok, true, JSON.stringify(result.blocked));
+    assert.ok(result.warnings.some((w) => pattern.test(w)), `${pattern} in ${result.warnings}`);
   }
   const secret = mockBundle();
   secret.tenant.settings = { password_hash: 'x' };
-  assert.ok(validateBundle(secret, { real: true }).blocked.some((b) => /secret field/.test(b)));
+  const secretCheck = validateBundle(secret, { real: true });
+  assert.ok(secretCheck.warnings.some((b) => /secret field .* stripped/.test(b)));
+  assert.equal(JSON.stringify(bundleToConvertArgs(secret)).includes('password_hash'), false);
 });
 
 test('readBundle: guards + read-only transaction rolls back on missing tenant', async () => {
@@ -208,12 +232,45 @@ test('memory mode: packages returned, nothing written to any folder', () => {
   assert.equal(r.packages.report.status, 'ok');
   // Blocked in memory: manifest + report only, no loadable packages.
   const bad = sample();
-  bad.pages[0].components.push({ id: 'x', type: 'Custom:magic', label: 'Magic', visible: true, parentId: 'root', properties: {} });
-  const blocked = convertApp(bad, { memory: true, outDir: dir, version: 8 });
+  bad.pages[0].components.push({ id: 'x', type: 'smart_card_grid', label: 'X', visible: true, parentId: 'root', properties: { objectApiName: 'NoSuchObject', titleField: 'Name' } });
+  const blocked = convertApp(bad, { memory: true, outDir: dir, version: 8, schema: { objects: { Product: ['Name'] } } });
   assert.equal(blocked.status, 'blocked');
   assert.equal(blocked.packages.ui, null);
   assert.equal(blocked.packages.data, null);
   assert.deepEqual(blocked.packages.assets, []);
   assert.equal(blocked.packages.manifest.status, 'blocked');
   assert.equal(existsSync(dir), false);
+});
+
+test('system/unused role rules strip+warn, never block or grant (live blocker)', () => {
+  const bundle = mockBundle();
+  bundle.permissions.roles.push({
+    name: 'Administrator',
+    appAccess: { read: true, manage: true },
+    objects: {
+      Product: { read: true, fields: { Name: { read: true }, Ghost: { read: true } } },
+      ObjectDefinition: { read: true, manage: true, fields: {} },
+      SetupAudit: { read: true, fields: {} },
+      NamedCredential: { read: true, fields: {} },
+    },
+    customPermissions: ['Till.Discount', 'Till.Undeclared'],
+    pages: ['home', 'setup'],
+    deny: { objects: { SetupAudit: true }, pages: {}, customPermissions: {} },
+  });
+  bundle.permissions.assignments.push({ userId: 'user_2', roles: ['Administrator', 'GhostRole'] });
+  const check = validateBundle(bundle, { real: true });
+  assert.equal(check.ok, true, JSON.stringify(check.blocked));
+  assert.ok(check.warnings.some((w) => /ObjectDefinition stripped/.test(w)));
+  assert.ok(check.warnings.some((w) => /GhostRole stripped/.test(w)));
+  const { input, options } = bundleToConvertArgs(bundle);
+  assert.deepEqual(options.permissionSchema.assignments[1].roles, ['Administrator']);
+  const r = convertApp(input, { ...options, memory: true, outDir: out(), version: 8 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const admin = r.packages.permissions.roles.find((role) => role.name === 'Administrator');
+  assert.deepEqual(Object.keys(admin.objects), ['Product']);
+  assert.deepEqual(Object.keys(admin.objects.Product.fields), ['Name']);
+  assert.deepEqual(Object.keys(admin.customPermissions), ['Till.Discount']);
+  assert.deepEqual(admin.deny.objects, {});
+  assert.ok(r.report.warnings.some((w) => /SetupAudit stripped/.test(w)));
+  assert.ok(r.packages.permissions.counts.strippedRules >= 5);
 });

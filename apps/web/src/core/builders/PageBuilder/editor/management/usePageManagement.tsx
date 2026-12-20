@@ -377,8 +377,10 @@ export function usePageManagement(
       item&&typeof item==='object'&&'message' in item
         ?String((item as {message:unknown}).message):String(item)).filter(Boolean);
   };
-  const publishGoBlockedMessage=(blocked:readonly string[])=>'PublishGO blocked: '
-    +blocked.slice(0,3).join('; ')+(blocked.length>3?' …':'');
+  // Full grouped list with counts, never truncated: one PublishGO click
+  // must reveal every blocker, not the first three per deploy cycle.
+  const publishGoBlockedMessage=(blocked:readonly string[])=>'PublishGO blocked ('
+    +blocked.length+'): '+blocked.join('; ');
   /** One 'PublishGO failed:' prefix, however the server worded its error. */
   const publishGoErrorText=(error:unknown)=>{
     const text=error instanceof Error&&error.message?error.message:'unknown error';
@@ -394,20 +396,28 @@ export function usePageManagement(
     const notLive='Saved version '+prepared.version+', not live. ';
     let goVersion:number|string=prepared.version;
     try{
-      const result=await request<{status?:string;version?:number|string;blocked?:unknown}>(
+      const result=await request<{status?:string;version?:number|string;blocked?:unknown;warnings?:unknown}>(
         '/metadata/apps/'+encodeURIComponent(appModeId)+'/publish-go',
         {method:'POST',body:JSON.stringify({version:prepared.version})});
       const blocked=publishGoBlocked(result);
+      const warnings=Array.isArray(result?.warnings)
+        ?result.warnings.map(String).filter(Boolean):[];
+      const warnText=warnings.length?' Warnings ('+warnings.length+'): '+warnings.join('; '):'';
       if(result?.status==='blocked'||blocked.length)
-        return notLive+(blocked.length?publishGoBlockedMessage(blocked):'PublishGO blocked.');
+        return notLive+(blocked.length?publishGoBlockedMessage(blocked):'PublishGO blocked.')+warnText;
+      if(result?.status!=='published')
+        return notLive+'PublishGO failed: unexpected server reply, version not made live.'+warnText;
       goVersion=result?.version??prepared.version;
+      const live=await makeVersionLive(prepared.version,prepared.saved,prepared.open);
+      return live.message+' PublishGO published version '+goVersion+'.'+warnText;
     }catch(error){
       const blocked=publishGoBlocked((error as {responseBody?:unknown})?.responseBody);
-      if(blocked.length)return notLive+publishGoBlockedMessage(blocked);
-      return notLive+'PublishGO failed: '+publishGoErrorText(error);
+      const body=(error as {responseBody?:{warnings?:unknown}})?.responseBody;
+      const warnings=Array.isArray(body?.warnings)?body.warnings.map(String).filter(Boolean):[];
+      const warnText=warnings.length?' Warnings ('+warnings.length+'): '+warnings.join('; '):'';
+      if(blocked.length)return notLive+publishGoBlockedMessage(blocked)+warnText;
+      return notLive+'PublishGO failed: '+publishGoErrorText(error)+warnText;
     }
-    const live=await makeVersionLive(prepared.version,prepared.saved,prepared.open);
-    return live.message+' PublishGO published version '+goVersion+'.';
   };
   /** Save every changed page and record the app version, without making it live.
    *  Nothing is recorded while any page of the app has a broken link. */

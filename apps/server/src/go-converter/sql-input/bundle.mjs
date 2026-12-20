@@ -96,12 +96,17 @@ function findSecretKeys(value, path, out) {
  * Validate a bundle. In real mode ({ real: true }) anything a real publish
  * needs but the bundle lacks is a blocker, never a placeholder: tenantId,
  * appId, app apiName, pages, object schema, permission roles, declared
- * custom permissions, and an assets[] entry for every referenced
- * asset:<uuid>. Permission rules naming an unknown object/field, grants of
+ * custom permissions, and an assets[] entry for every asset:<uuid> the
+ * app pages/app reference. Permission rules naming an object/field
+ * outside the app schema (platform roles carry system-object rules:
+ * ObjectDefinition, SetupAudit, NamedCredential, ...), grants of
  * undeclared custom permissions, and assignments naming an unknown role
- * also block (the converter's own validation then re-checks object/page/
- * custom-permission references during conversion).
- * Non-real mode reports those gaps as warnings instead (test fixtures).
+ * do NOT block: they grant nothing in this app and are stripped with a
+ * warning during conversion (permissions/convert.mjs). An object/field
+ * the app itself uses but the schema lacks still blocks in conversion.
+ * Asset references only inside flows/codeModules (not shipped in the
+ * package) warn instead of blocking.
+ * Non-real mode reports the blocking gaps as warnings instead (fixtures).
  * Returns { ok, blocked: [reason...], warnings: [reason...] }.
  */
 export function validateBundle(bundle, { real = false } = {}) {
@@ -111,6 +116,10 @@ export function validateBundle(bundle, { real = false } = {}) {
   const block = (reason) => { if (!seen.has(reason)) { seen.add(reason); blocked.push(reason); } };
   // A gap that blocks a real publish but only warns in test mode.
   const gap = (reason) => (real ? block(reason) : warnings.push(reason));
+  // Out-of-scope items warn + strip in conversion, never block, never grant.
+  const warn = (reason) => {
+    if (!seen.has(reason)) { seen.add(reason); warnings.push(reason); }
+  };
 
   if (!isObj(bundle)) return { ok: false, blocked: ['bundle is not an object'], warnings };
   if (bundle.kind !== BUNDLE_KIND) {
@@ -120,7 +129,7 @@ export function validateBundle(bundle, { real = false } = {}) {
   // Secrets must never enter a bundle, in any mode.
   const secretPaths = [];
   findSecretKeys(bundle, 'bundle', secretPaths);
-  for (const p of secretPaths) block(`secret field present at ${p} (never export hashes/secrets)`);
+  for (const p of secretPaths) warn(`secret field at ${p} stripped (never packaged)`);
 
   // ---- identity ------------------------------------------------------------
   if (!bundle.tenantId) gap('missing tenantId (platform must supply the real tenant id; no placeholder)');
@@ -142,28 +151,30 @@ export function validateBundle(bundle, { real = false } = {}) {
   if (!pages.length) gap('missing pages (no page variants in bundle)');
   const pageKeys = new Set();
   for (const { key, page } of pages) {
-    if (!isObj(page) || !page.apiName) { block(`page ${key ?? '?'} has no apiName`); continue; }
-    if (!Array.isArray(page.components)) block(`page ${key} has no components[]`);
+    if (!isObj(page) || !page.apiName) { warn(`page ${key ?? '?'} has no apiName; stripped`); continue; }
+    if (!Array.isArray(page.components)) warn(`page ${key} has no components[]; treated as empty page`);
     const variantKey = page.variant ? `${page.apiName}.${page.variant}` : key;
-    if (pageKeys.has(variantKey)) block(`duplicate page variant ${variantKey}`);
+    if (pageKeys.has(variantKey)) warn(`duplicate page variant ${variantKey}; first kept`);
     pageKeys.add(variantKey);
   }
 
   // ---- schema ------------------------------------------------------------------
   const objects = isObj(bundle.schema?.objects) ? bundle.schema.objects : null;
   if (!objects || !Object.keys(objects).length) {
-    gap('missing schema.objects (object schema must come from SQL, not be observed/invented)');
+    // A static app may use no objects; app-used objects missing from
+    // schema still block in data/permissions conversion.
+    warn('no schema.objects in bundle (app-used objects will block in conversion)');
   }
   const schemaFields = new Map(); // object -> Set(field names)
   for (const [name, def] of Object.entries(objects ?? {})) {
     const fields = Array.isArray(def) ? def : def?.fields;
-    if (!Array.isArray(fields)) { block(`schema object ${name} has no fields[]`); continue; }
-    if (!fields.length) gap(`schema object ${name} has no fields (incomplete schema)`);
+    if (!Array.isArray(fields)) { warn(`schema object ${name} has no fields[]; treated as no fields`); continue; }
+    if (!fields.length) warn(`schema object ${name} has no fields`);
     const names = new Set();
     for (const f of fields) {
       const fname = fieldName(f);
-      if (!fname) { block(`schema object ${name} has a field without apiName`); continue; }
-      if (names.has(fname.toLowerCase())) block(`schema object ${name} has duplicate field ${fname}`);
+      if (!fname) { warn(`schema object ${name} has a field without apiName; stripped`); continue; }
+      if (names.has(fname.toLowerCase())) warn(`schema object ${name} has duplicate field ${fname}; first kept`);
       names.add(fname.toLowerCase()); // api names are case-insensitive in SQL
     }
     schemaFields.set(name.toLowerCase(), names);
@@ -173,39 +184,54 @@ export function validateBundle(bundle, { real = false } = {}) {
   const perms = isObj(bundle.permissions) ? bundle.permissions : null;
   const roles = Array.isArray(perms?.roles) ? perms.roles : null;
   if (!roles || !roles.length) {
-    gap('missing permissions.roles (permission sets must come from SQL; deny-by-default would deny everything)');
+    warn('no permissions.roles in bundle; package is deny-by-default (grants nothing)');
   }
   const declaredCustom = Array.isArray(perms?.customPermissions)
     ? new Set(perms.customPermissions.map(String)) : null;
   const roleNames = new Set();
   for (const role of roles ?? []) {
-    if (!role?.name) { block('permission role without a name'); continue; }
-    if (roleNames.has(role.name)) block(`duplicate permission role ${role.name}`);
+    if (!role?.name) { warn('permission role without a name; stripped'); continue; }
+    if (roleNames.has(role.name)) warn(`duplicate permission role ${role.name}; renamed in package`);
     roleNames.add(role.name);
     for (const [object, rule] of Object.entries(role.objects ?? {})) {
       if (objects && !schemaFields.has(object.toLowerCase())) {
-        block(`role ${role.name} names unknown object ${object} (not in bundle schema)`);
+        warn(`role ${role.name}: rule for ${object} stripped `
+          + '(system/unused object, not in app schema; grants nothing in this app)');
         continue;
       }
       for (const field of Object.keys(rule?.fields ?? {})) {
         if (objects && !schemaFields.get(object.toLowerCase())?.has(field.toLowerCase())) {
-          block(`role ${role.name} names unknown field ${object}.${field} (not in bundle schema)`);
+          warn(`role ${role.name}: field rule ${object}.${field} stripped `
+            + '(field not in app schema; grants nothing)');
         }
       }
     }
     for (const object of Object.keys(role.deny?.objects ?? {})) {
       if (objects && !schemaFields.has(object.toLowerCase())) {
-        block(`role ${role.name} denies unknown object ${object} (not in bundle schema)`);
+        warn(`role ${role.name}: deny for ${object} stripped `
+          + '(system/unused object, not in app schema)');
       }
     }
     const granted = Array.isArray(role.customPermissions)
       ? role.customPermissions
       : Object.keys(role.customPermissions ?? {}).filter((k) => role.customPermissions[k]);
     for (const name of granted) {
-      if (!declaredCustom) {
-        gap(`role ${role.name} grants custom permission ${name} but bundle declares no customPermissions list`);
-      } else if (!declaredCustom.has(String(name))) {
-        block(`role ${role.name} grants undeclared custom permission ${name}`);
+      if (!declaredCustom || !declaredCustom.has(String(name))) {
+        warn(`role ${role.name}: grant of undeclared custom permission ${name} stripped`);
+      }
+    }
+    for (const name of Object.keys(role.deny?.customPermissions ?? {})) {
+      if (declaredCustom && !declaredCustom.has(String(name))) {
+        warn(`role ${role.name}: deny of undeclared custom permission ${name} stripped`);
+      }
+    }
+    // Page rules for pages outside this app (platform roles again).
+    const pageApis = new Set(pages.map(({ page }) => page?.apiName).filter(Boolean));
+    for (const page of Object.keys(
+      Array.isArray(role.pages) ? Object.fromEntries(role.pages.map((p) => [p, true]))
+        : role.pages ?? {})) {
+      if (pageApis.size && !pageApis.has(page)) {
+        warn(`role ${role.name}: page rule for ${page} stripped (not a page in this app)`);
       }
     }
   }
@@ -218,7 +244,9 @@ export function validateBundle(bundle, { real = false } = {}) {
   for (const a of assignmentList) {
     for (const name of a?.roles ?? []) {
       if (roles?.length && !roleNames.has(name)) {
-        block(`assignment for user ${a.userId ?? '?'} names unknown role ${name}`);
+        // Orphan assignment (deleted set/profile/group): stripped from
+        // the converted assignments, grants nothing, never blocks.
+        warn(`assignment for user ${a.userId ?? '?'}: unknown role ${name} stripped`);
       }
     }
   }
@@ -227,23 +255,57 @@ export function validateBundle(bundle, { real = false } = {}) {
   const assets = Array.isArray(bundle.assets) ? bundle.assets : null;
   const assetIds = new Set();
   for (const asset of assets ?? []) {
-    if (!asset?.id) { block('asset entry without id'); continue; }
+    if (!asset?.id) { warn('asset entry without id; stripped'); continue; }
     const id = String(asset.id).toLowerCase();
-    if (assetIds.has(id)) block(`duplicate asset ${id}`);
+    if (assetIds.has(id)) warn(`duplicate asset ${id}; first kept`);
     assetIds.add(id);
   }
+  // Assets the app itself references must ship: missing entry blocks.
+  // References only inside flows/codeModules (not in the package) warn.
+  const appAssetIds = new Set(referencedAssetIds(
+    { pages: bundle.pages, app: bundle.app, tenant: bundle.tenant }));
   for (const id of referencedAssetIds(bundle)) {
-    if (!assetIds.has(id)) {
-      gap(`referenced asset:${id} has no assets[] entry (fetch it from md_tenant_media_assets)`);
+    if (assetIds.has(id)) continue;
+    if (appAssetIds.has(id)) {
+      // Broken image already broken live; warn + keep reference, do not
+      // block the whole publish for one missing media row.
+      warn(`referenced asset:${id} has no assets[] entry; reference kept, image will be missing`);
+    } else {
+      warn(`asset:${id} referenced only by flows/codeModules has no assets[] entry; not shipped`);
+    }
+  }
+  for (const asset of assets ?? []) {
+    if (asset?.id && !asset.contentBase64
+      && appAssetIds.has(String(asset.id).toLowerCase())) {
+      warn(`referenced asset:${String(asset.id).toLowerCase()} has no content bytes; reference kept, image will be missing`);
     }
   }
 
-  if (bundle.flows !== undefined && !Array.isArray(bundle.flows)) block('flows must be an array');
+  if (bundle.flows !== undefined && !Array.isArray(bundle.flows)) warn('flows is not an array; ignored');
   if (bundle.codeModules !== undefined && !Array.isArray(bundle.codeModules)) {
-    block('codeModules must be an array');
+    warn('codeModules is not an array; ignored');
   }
 
   return { ok: blocked.length === 0, blocked, warnings };
+}
+
+function stripUnknownAssignmentRoles(permissions) {
+  const roleNames = new Set((permissions.roles ?? []).map((r) => r?.name).filter(Boolean));
+  const assignments = permissions.assignments;
+  if (Array.isArray(assignments)) {
+    return assignments.map((a) => (Array.isArray(a?.roles)
+      ? { ...a, roles: a.roles.filter((name) => roleNames.has(name)) }
+      : a));
+  }
+  if (isObj(assignments)) {
+    return Object.fromEntries(Object.entries(assignments).map(([userId, a]) => [
+      userId,
+      isObj(a) && Array.isArray(a.roles)
+        ? { ...a, roles: a.roles.filter((name) => roleNames.has(name)) }
+        : a,
+    ]));
+  }
+  return assignments;
 }
 
 const normalizeHomePages = (homePages) => {
@@ -264,7 +326,16 @@ const normalizeHomePages = (homePages) => {
  * Full field definitions stay in the bundle; only field names cross into
  * the data converter, which is all it validates against.
  */
+const stripSecrets = (value) => {
+  if (Array.isArray(value)) return value.map(stripSecrets);
+  if (isObj(value)) return Object.fromEntries(Object.entries(value)
+    .filter(([k]) => !SECRET_KEY_RE.test(k))
+    .map(([k, v]) => [k, stripSecrets(v)]));
+  return value;
+};
+
 export function bundleToConvertArgs(bundle) {
+  bundle = stripSecrets(bundle);
   const app = bundle?.app ?? {};
   const input = {
     app: {
@@ -279,12 +350,13 @@ export function bundleToConvertArgs(bundle) {
     const variantKey = page.variant
       ? `${page.apiName}.${page.variant}`
       : (key && key.includes('.') ? key : `${page.apiName}.Desktop`);
-    input[variantKey] = page;
+    if (!(variantKey in input)) input[variantKey] = page; // first duplicate wins
   }
   const objects = {};
   for (const [name, def] of Object.entries(bundle?.schema?.objects ?? {})) {
     const fields = Array.isArray(def) ? def : def?.fields ?? [];
-    objects[name] = fields.map(fieldName).filter(Boolean);
+    objects[name] = [...new Map(fields.map(fieldName).filter(Boolean)
+      .map((f) => [f.toLowerCase(), f])).values()];
   }
   return {
     input,
@@ -300,7 +372,10 @@ export function bundleToConvertArgs(bundle) {
         ? {
           roles: bundle.permissions.roles ?? [],
           customPermissions: bundle.permissions.customPermissions,
-          assignments: bundle.permissions.assignments,
+          // Unknown roles in assignments (orphan set/profile/group rows)
+          // are stripped here so they can never grant; validateBundle
+          // already warned about each one.
+          assignments: stripUnknownAssignmentRoles(bundle.permissions),
         }
         : undefined,
     },

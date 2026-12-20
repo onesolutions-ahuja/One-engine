@@ -168,6 +168,44 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   for(const setId of [allSet,managerSet])
    await db.query('INSERT INTO md_permission_assignments(tenant_id,user_id,permission_set_id)'
     +' VALUES($1,$2,$3)',[tenant,user,setId]);
+  // Live blocker shape: platform Administrator/Developer sets carry
+  // system-object rules outside the app schema, other-app access, an
+  // undeclared custom permission and an unknown field. PublishGO must
+  // strip+warn these, never block, never grant.
+  const adminSet=await makeSet('Administrator',[
+   ['ObjectDefinition','read','allow'],['ObjectDefinition','manage','allow'],
+   ['SetupAudit','read','allow'],
+   ['NamedCredential','read','allow'],['FieldDefinition','manage','allow'],
+   ['App:some_other_app','read','allow'],['App:some_other_app','manage','allow'],
+   ['CustomPermission:Till.Undeclared','read','allow'],
+   ['Product.GhostField','read','allow'],['Product','read','allow'],
+   ['SetupAudit','export','deny'],
+  ]);
+  const developerSet=await makeSet('Developer',[
+   ['NamedCredential','manage','allow'],['ObjectDefinition','create','allow'],
+   ['Tab:Product','read','allow'],['FlowDefinition','manage','allow'],
+  ]);
+  for(const setId of [adminSet,developerSet])
+   await db.query('INSERT INTO md_permission_assignments(tenant_id,user_id,permission_set_id)'
+    +' VALUES($1,$2,$3)',[tenant,user,setId]);
+  // Profile (inherits Administrator) + group with a mute on a system rule.
+  const profile=(await db.query<{id:string}>(
+   "INSERT INTO md_profiles(tenant_id,api_name,label) VALUES($1,'TillProfile','Till Profile') RETURNING id",
+   [tenant])).rows[0]!.id;
+  await db.query('INSERT INTO md_profile_permission_sets(tenant_id,profile_id,permission_set_id)'
+   +' VALUES($1,$2,$3)',[tenant,profile,adminSet]);
+  await db.query('INSERT INTO md_user_profiles(tenant_id,user_id,profile_id) VALUES($1,$2,$3)'
+   +' ON CONFLICT(tenant_id,user_id) DO UPDATE SET profile_id=EXCLUDED.profile_id',
+   [tenant,user,profile]);
+  const group=(await db.query<{id:string}>(
+   "INSERT INTO md_permission_set_groups(tenant_id,api_name,label) VALUES($1,'TillGroup','Till Group') RETURNING id",
+   [tenant])).rows[0]!.id;
+  await db.query('INSERT INTO md_permission_group_sets(tenant_id,group_id,permission_set_id)'
+   +' VALUES($1,$2,$3)',[tenant,group,developerSet]);
+  await db.query('INSERT INTO md_permission_group_mutes(tenant_id,group_id,resource,action)'
+   +" VALUES($1,$2,'NamedCredential','manage')",[tenant,group]);
+  await db.query('INSERT INTO md_user_permission_groups(tenant_id,user_id,group_id)'
+   +' VALUES($1,$2,$3)',[tenant,user,group]);
   const role=(await db.query<{id:string}>(
    "INSERT INTO md_roles(tenant_id,api_name,label) VALUES($1,'Manager','Manager') RETURNING id",
    [tenant])).rows[0]!.id;
@@ -265,6 +303,17 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
    await db.query('INSERT INTO md_tenant_app_navigation(tenant_id,app_id,entry_type,api_name,sort_order)'
     +" VALUES($1,$2,'App Page',$3,$4)",[tenant,appId,apiName,menu++]);
 
+  // Nasty tenant data that must warn+strip, never block: case-variant
+  // duplicate object/field, empty object, weird permission resources.
+  await db.query("INSERT INTO md_object_definitions(tenant_id,api_name,label) VALUES($1,'EmptyThing','Empty') ON CONFLICT DO NOTHING",[tenant]);
+  const nastySet=await makeSet('Nasty',[
+   ['Weird:Thing','read','allow'],['Product..Name','read','allow'],
+   ['CustomPermission:','read','allow'],['App:','read','allow'],
+   ['product.name','read','allow'],['EmptyThing','read','allow'],
+  ]);
+  await db.query('INSERT INTO md_permission_assignments(tenant_id,user_id,permission_set_id)'
+   +' VALUES($1,$2,$3)',[tenant,user,nastySet]);
+
   // App versions: 625 live, 626 recorded-but-not-live (the PublishGO flow).
   for(const [version,published] of [[625,true],[626,false]] as const){
    await db.query('INSERT INTO md_app_versions(tenant_id,app_api,version,published,home_page)'
@@ -276,6 +325,55 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
       +'(tenant_id,app_api,version,page_api,layout_variant,page_version,menu_position)'
       +' VALUES($1,$2,$3,$4,$5,1,$6)',[tenant,appApi,version,apiName,variant,position++]);
   }
+  // Nasty page only in 626: duplicate component id, missing asset,
+  // bad sort/filter entries (warn+strip, never block).
+  // Unknown component/property/formula/VB block instead — unit-tested.
+  const nastyPageId=(await db.query<{id:string}>(
+   "INSERT INTO md_page_definitions(tenant_id,api_name,title,enabled) VALUES($1,'nasty_page','Nasty',true) RETURNING id",
+   [tenant])).rows[0]!.id;
+  await db.query('INSERT INTO md_lightning_page_details'
+   +'(tenant_id,page_id,page_type,layout_mode,canvas_width,canvas_height,status,devices)'
+   +" VALUES($1,$2,'App Page','free-canvas',1920,1080,'Active','{Desktop}')",[tenant,nastyPageId]);
+  await db.query('INSERT INTO md_page_layout_versions'
+   +'(tenant_id,page_id,variant,version,page_label,layout_mode,canvas_width,canvas_height)'
+   +" VALUES($1,$2,'Desktop',1,'Nasty','free-canvas',1920,1080)",[tenant,nastyPageId]);
+  const nastyComponents:Component[]=[
+   {id:'root',type:'Custom:smart_container',label:'Root',region:'main',visible:true,properties:{}},
+   {id:'magic',type:'Custom:smart_label',label:'Magic',region:'main',visible:true,parentId:'root',
+    properties:{text:'magic',imageSource:'asset:99999999-8888-4777-8666-555555555555'}},
+   {id:'magic',type:'Custom:smart_label',label:'Dup',region:'main',visible:true,parentId:'root',
+    properties:{text:'dup'}},
+   {id:'grid',type:'Custom:smart_card_grid',label:'Grid',region:'main',visible:true,parentId:'root',
+    properties:{objectApiName:'Product',titleField:'Name',
+     tableSort:'Name sideways, Price desc',sortDirection:'sideways',
+     filters:[{field:'Name',operator:'SoundsLike',value:'x'},
+      {field:'Bad Field!',operator:'Equals',value:'y'}],filterLogic:'XOR'}},
+  ];
+  for(const [index,c] of nastyComponents.entries()){
+   await db.query('INSERT INTO md_page_layout_version_nodes'
+    +'(tenant_id,page_id,variant,version,component_key,component_type,label,region,visible,sort_order)'
+    +' VALUES($1,$2,$3,1,$4,$5,$6,$7,true,$8)',
+    [tenant,nastyPageId,'Desktop',c.id+'_'+index,c.type,c.label,'main',index]);
+   const extra=Object.fromEntries(Object.entries(c)
+    .filter(([k])=>!['id','type','label','region','visible','properties'].includes(k)));
+   const props:Array<{path:string;kind:string;text:string|null}>=[];
+   encodeMetadataValue(c.properties??{},'/props',props);
+   encodeMetadataValue({...extra,id:c.id},'/extra',props);
+   for(const prop of props)
+    await db.query('INSERT INTO md_page_layout_version_properties'
+     +'(tenant_id,page_id,variant,version,component_key,property_path,value_kind,value_text)'
+     +' VALUES($1,$2,$3,1,$4,$5,$6,$7)',
+     [tenant,nastyPageId,'Desktop',c.id+'_'+index,prop.path,prop.kind,prop.text]);
+  }
+  await db.query('INSERT INTO md_app_version_pages'
+   +'(tenant_id,app_api,version,page_api,layout_variant,page_version,menu_position)'
+   +' VALUES($1,$2,626,$3,$4,1,999)',[tenant,appApi,'nasty_page','Desktop']);
+  // Duplicate tuple for same page/variant in 626 (reader dedupes+warns).
+  await db.query('INSERT INTO md_app_version_pages'
+   +'(tenant_id,app_api,version,page_api,layout_variant,page_version,menu_position)'
+   +' VALUES($1,$2,626,$3,$4,1,1000)',[tenant,appApi,'nasty_page','Desktop'])
+   .catch(()=>undefined);
+
   // Ten old packages: the next publish must prune back to the last 10.
   for(let version=600;version<610;version++)
    await db.query('INSERT INTO md_go_published_packages'
@@ -315,6 +413,32 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.equal(published.body.storage,'sql');
   assert.ok(published.body.counts.components>0,JSON.stringify(published.body.counts));
   assert.ok(published.body.counts.assets>=1,JSON.stringify(published.body.counts));
+  // System/unused rules stripped with warnings, in reply and stored report.
+  const publishWarnings=(published.body.warnings??[]) as string[];
+  assert.ok(publishWarnings.some(w=>/ObjectDefinition stripped/.test(w)),
+   JSON.stringify(publishWarnings).slice(0,1000));
+  assert.ok(publishWarnings.some(w=>/some_other_app.*stripped/.test(w)),
+   JSON.stringify(publishWarnings).slice(0,1000));
+  // Reader strips system rules before packaging; warnings carry them.
+  for(const pattern of [/image will be missing/,
+    /unknown filter operator/,/unknown tableSort/])
+   assert.ok(publishWarnings.some(w=>pattern.test(w)),
+    pattern+' in '+JSON.stringify(publishWarnings).slice(0,2000));
+  assert.ok(publishWarnings.filter(w=>/stripped/.test(w)).length>=5,
+   JSON.stringify(publishWarnings).slice(0,1000));
+  const permRow=(await db.query(
+   'SELECT permissions,report FROM md_go_published_packages'
+   +' WHERE tenant_id=$1 AND app_id=$2 AND version=626',[tenant,appId])).rows[0] as any;
+  const adminRole=permRow.permissions.roles.find((r:any)=>r.name==='Administrator');
+  assert.ok(adminRole,'Administrator role in package');
+  for(const systemObject of ['ObjectDefinition','SetupAudit','NamedCredential','FieldDefinition'])
+   assert.ok(!(systemObject in adminRole.objects),systemObject+' must be stripped');
+  assert.ok(!('Till.Undeclared' in adminRole.customPermissions));
+  assert.ok(!('GhostField' in (adminRole.objects.Product?.fields??{})));
+  assert.ok(permRow.permissions.roles.some((r:any)=>r.name==='Profile:TillProfile'));
+  assert.ok(permRow.permissions.roles.some((r:any)=>r.name==='Group:TillGroup'));
+  assert.ok((permRow.report.warnings??[]).some((w:string)=>/SetupAudit stripped/.test(w)),
+   'stored report carries strip warnings');
 
   const latest=await http('GET',`/metadata/apps/${appApi}/go-package/latest`,token);
   assert.equal(latest.status,200,JSON.stringify(latest.body).slice(0,500));
@@ -336,7 +460,7 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.ok(assetRows.length>=1);
   assert.ok(Buffer.isBuffer(assetRows[0].content)&&assetRows[0].content.length>0);
 
-  // Blocked conversion writes no row: unknown component in a new version.
+  // Blocked conversion writes no row: unknown object in a new version.
   const badPageId=(await db.query<{id:string}>(
    "INSERT INTO md_page_definitions(tenant_id,api_name,title,enabled) VALUES($1,'bad_page','Bad',true) RETURNING id",
    [tenant])).rows[0]!.id;
@@ -348,7 +472,14 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
    +" VALUES($1,$2,'Desktop',1,'Bad','free-canvas',1920,1080)",[tenant,badPageId]);
   await db.query('INSERT INTO md_page_layout_version_nodes'
    +'(tenant_id,page_id,variant,version,component_key,component_type,label,sort_order)'
-   +" VALUES($1,$2,'Desktop',1,'x','Custom:no_such_component','X',0)",[tenant,badPageId]);
+   +" VALUES($1,$2,'Desktop',1,'x','Custom:smart_card_grid','X',0)",[tenant,badPageId]);
+  const badProps:Array<{path:string;kind:string;text:string|null}>=[];
+  encodeMetadataValue({objectApiName:'NoSuchObject',titleField:'Name'},'/props',badProps);
+  for(const prop of badProps)
+   await db.query('INSERT INTO md_page_layout_version_properties'
+    +'(tenant_id,page_id,variant,version,component_key,property_path,value_kind,value_text)'
+    +' VALUES($1,$2,$3,1,$4,$5,$6,$7)',
+    [tenant,badPageId,'Desktop','x',prop.path,prop.kind,prop.text]);
   await db.query('INSERT INTO md_app_versions(tenant_id,app_api,version,published) VALUES($1,$2,627,false)',
    [tenant,appApi]);
   await db.query('INSERT INTO md_app_version_pages'
@@ -356,6 +487,8 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
    [tenant,appApi,'bad_page','Desktop']);
   const blocked=await http('POST',`/metadata/apps/${appApi}/publish-go`,token,{version:627});
   assert.equal(blocked.status,422,JSON.stringify(blocked.body).slice(0,1000));
+  assert.ok((blocked.body.blocked as string[]).length>=1);
+  assert.equal(blocked.body.blockedCount,(blocked.body.blocked as string[]).length);
   assert.equal((await db.query(
    'SELECT count(*)::int n FROM md_go_published_packages WHERE tenant_id=$1 AND version=627',
    [tenant])).rows[0]!.n,0,'blocked publish wrote a row');

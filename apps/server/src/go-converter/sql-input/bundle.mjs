@@ -163,10 +163,10 @@ export function validateBundle(bundle, { real = false } = {}) {
     for (const f of fields) {
       const fname = fieldName(f);
       if (!fname) { block(`schema object ${name} has a field without apiName`); continue; }
-      if (names.has(fname)) block(`schema object ${name} has duplicate field ${fname}`);
-      names.add(fname);
+      if (names.has(fname.toLowerCase())) block(`schema object ${name} has duplicate field ${fname}`);
+      names.add(fname.toLowerCase()); // api names are case-insensitive in SQL
     }
-    schemaFields.set(name, names);
+    schemaFields.set(name.toLowerCase(), names);
   }
 
   // ---- permissions ---------------------------------------------------------------
@@ -183,18 +183,18 @@ export function validateBundle(bundle, { real = false } = {}) {
     if (roleNames.has(role.name)) block(`duplicate permission role ${role.name}`);
     roleNames.add(role.name);
     for (const [object, rule] of Object.entries(role.objects ?? {})) {
-      if (objects && !schemaFields.has(object)) {
+      if (objects && !schemaFields.has(object.toLowerCase())) {
         block(`role ${role.name} names unknown object ${object} (not in bundle schema)`);
         continue;
       }
       for (const field of Object.keys(rule?.fields ?? {})) {
-        if (objects && !schemaFields.get(object)?.has(field)) {
+        if (objects && !schemaFields.get(object.toLowerCase())?.has(field.toLowerCase())) {
           block(`role ${role.name} names unknown field ${object}.${field} (not in bundle schema)`);
         }
       }
     }
     for (const object of Object.keys(role.deny?.objects ?? {})) {
-      if (objects && !schemaFields.has(object)) {
+      if (objects && !schemaFields.has(object.toLowerCase())) {
         block(`role ${role.name} denies unknown object ${object} (not in bundle schema)`);
       }
     }

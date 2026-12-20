@@ -27,6 +27,7 @@ import {APP_DOMAIN_DDL} from './app-domain-service.js';
 import {APP_PACKAGE_DDL} from '../page-compiler/source/appPackageDdl.js';
 import {STANDALONE_DDL} from '../page-compiler/standalone/standaloneDdl.js';
 import {APP_VERSION_DDL} from './app-version-ddl.js';
+import {GO_PACKAGE_DDL} from './go-package-ddl.js';
 import {APP_FIELD_LOCK_DDL} from './app-required-fields.js';
 import {OBJECT_KIND_DDL} from '../system-files/object-schema-lifecycle.js';
 import {OBJECT_WRITE_LOCK_DDL} from '../system-files/object-save-setup.js';
@@ -197,6 +198,8 @@ export async function applySystemMigrations(db:SqlPersistence) {
   await client.query('ALTER TABLE md_app_standalone DROP COLUMN IF EXISTS landing');
   // App versions: the last 10 saves of each app and which one is published (idempotent).
   await client.query(APP_VERSION_DDL);
+  // PublishGO packages in SQL: converted package + assets per version, last 10 kept (idempotent).
+  await client.query(GO_PACKAGE_DDL);
   // Standard Object flag and the trigger that keeps System Objects from ever being deleted.
   await client.query(OBJECT_KIND_DDL);
   // Object write lock in one round trip (idempotent).

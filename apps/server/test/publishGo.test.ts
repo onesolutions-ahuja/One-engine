@@ -1,18 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,mkdtempSync,readdirSync,readFileSync,rmSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
  allocatePublishVersion,goPublishRoot,registerPublishGoRoutes,
  type PublishGoConverter, type PublishGoDeps,
 } from '../src/system-support/publish-go-routes.js';
+import {GO_PACKAGE_DDL} from '../src/system-support/go-package-ddl.js';
 import {
  convertApp,validateBundle,bundleToConvertArgs,
 } from '../src/go-converter/index.mjs';
 
 // A minimal bundle that passes validateBundle({real:true}) and converts ok
-// with the REAL converter; only readBundle (the SQL read) is mocked.
+// with the REAL converter; only readBundle (the SQL read) is mocked. The
+// package store is a fake pool (below) holding md_go_published_packages /
+// md_go_package_assets rows in memory.
 const bundle=(over:Record<string,unknown>={})=>({
  kind:'go-publish-input-bundle',schemaVersion:1,
  tenantId:'tnt_1',appId:'app_1',version:3,
@@ -33,18 +36,121 @@ const bundle=(over:Record<string,unknown>={})=>({
  ...over,
 });
 
+type PackageRow={
+ tenant_id:string;app_id:string;app_api:string;version:number;
+ app_version:number|null;manifest:Record<string,unknown>;
+ ui:Record<string,unknown>;data:Record<string,unknown>;
+ functions:Record<string,unknown>;permissions:Record<string,unknown>;
+ report:Record<string,unknown>;created_by:string;created_at:Date;
+};
+type AssetRow={
+ tenant_id:string;app_id:string;version:number;asset_id:string;path:string;
+ name:string|null;content_type:string|null;checksum:string|null;
+ byte_size:number;content:Buffer;
+};
+
+/** In-memory md_go_published_packages + md_go_package_assets, implementing
+ *  exactly the queries publish-go-routes.ts runs (incl. BEGIN/COMMIT/
+ *  ROLLBACK, the primary key, the keep-last-N delete and asset cascade). */
+class FakeGoDb{
+ packages:PackageRow[]=[];
+ assets:AssetRow[]=[];
+ private snapshot:{packages:PackageRow[];assets:AssetRow[]}|null=null;
+ client(){
+  return {
+   release:()=>undefined,
+   query:async(sql:string,params:unknown[]=[]):Promise<{rows:Array<Record<string,unknown>>}>=>{
+    const text=sql.replace(/\s+/g,' ').trim();
+    if(text==='BEGIN'){
+     this.snapshot=structuredClone({packages:this.packages,assets:this.assets});
+     return {rows:[]};
+    }
+    if(text==='COMMIT'){this.snapshot=null;return {rows:[]};}
+    if(text==='ROLLBACK'){
+     if(this.snapshot){this.packages=this.snapshot.packages;this.assets=this.snapshot.assets;}
+     this.snapshot=null;return {rows:[]};
+    }
+    if(text.startsWith('SELECT COALESCE(MAX(version),0)')){
+     const [tenantId,appId]=params as string[];
+     const versions=this.packages
+      .filter(row=>row.tenant_id===tenantId&&row.app_id===appId)
+      .map(row=>row.version);
+     return {rows:[{max_version:versions.length?Math.max(...versions):0}]};
+    }
+    if(text.startsWith('INSERT INTO md_go_published_packages')){
+     const [tenant_id,app_id,app_api,version,app_version,manifest,ui,data,
+      functions,permissions,report,created_by]=params as
+      [string,string,string,number,number|null,string,string,string,string,string,string,string];
+     if(this.packages.some(row=>row.tenant_id===tenant_id
+      &&row.app_id===app_id&&row.version===version)){
+      const error=new Error('duplicate key value violates unique constraint') as
+       Error&{code:string};
+      error.code='23505';throw error;
+     }
+     this.packages.push({tenant_id,app_id,app_api,version,app_version,
+      manifest:JSON.parse(manifest),ui:JSON.parse(ui),data:JSON.parse(data),
+      functions:JSON.parse(functions),permissions:JSON.parse(permissions),
+      report:JSON.parse(report),created_by,created_at:new Date()});
+     return {rows:[]};
+    }
+    if(text.startsWith('INSERT INTO md_go_package_assets')){
+     const [tenant_id,app_id,version,asset_id,path,name,content_type,
+      checksum,byte_size,content]=params as
+      [string,string,number,string,string,string|null,string|null,string|null,number,Buffer];
+     this.assets.push({tenant_id,app_id,version,asset_id,path,name,
+      content_type,checksum,byte_size,content});
+     return {rows:[]};
+    }
+    if(text.startsWith('DELETE FROM md_go_published_packages')){
+     const [tenantId,appId,keep]=params as [string,string,number];
+     const kept=new Set(this.packages
+      .filter(row=>row.tenant_id===tenantId&&row.app_id===appId)
+      .map(row=>row.version).sort((a,b)=>b-a).slice(0,keep));
+     const removed=this.packages.filter(row=>row.tenant_id===tenantId
+      &&row.app_id===appId&&!kept.has(row.version));
+     this.packages=this.packages.filter(row=>!removed.includes(row));
+     // Foreign key ON DELETE CASCADE.
+     this.assets=this.assets.filter(asset=>!removed.some(row=>
+      row.tenant_id===asset.tenant_id&&row.app_id===asset.app_id
+      &&row.version===asset.version));
+     return {rows:removed.map(row=>({version:row.version}))};
+    }
+    if(text.startsWith('SELECT app_id,app_api,version')){
+     const [tenantId,appApi]=params as string[];
+     const row=this.packages
+      .filter(item=>item.tenant_id===tenantId&&item.app_api===appApi)
+      .sort((a,b)=>b.version-a.version)[0];
+     return {rows:row?[{app_id:row.app_id,app_api:row.app_api,
+      version:row.version,app_version:row.app_version,manifest:row.manifest,
+      created_by:row.created_by,created_at:row.created_at}]:[]};
+    }
+    if(text.startsWith('SELECT asset_id,path')){
+     const [tenantId,appId,version]=params as [string,string,number];
+     return {rows:this.assets
+      .filter(asset=>asset.tenant_id===tenantId&&asset.app_id===appId
+       &&asset.version===version)
+      .sort((a,b)=>a.path.localeCompare(b.path))
+      .map(asset=>({asset_id:asset.asset_id,path:asset.path,name:asset.name,
+       content_type:asset.content_type,checksum:asset.checksum,
+       byte_size:asset.byte_size}))};
+    }
+    throw new Error('FakeGoDb: unexpected query: '+text);
+   },
+  };
+ }
+}
+
 type Reply={status:number;body:Record<string,unknown>|null;error:Error|null};
 function harness(options:{
  bundle?:Record<string,unknown>|(()=>Record<string,unknown>);
  deny?:string;
  env?:NodeJS.ProcessEnv;
- noPublishRoot?:boolean;
+ exportRoot?:string;
 }={}){
- const root=mkdtempSync(join(tmpdir(),'publish-go-'));
+ const db=new FakeGoDb();
  const rbacCalls:Array<[string,string,string,string]>=[];
  const readCalls:Array<{client:unknown;options:Record<string,unknown>}>=[] ;
  let released=0;
- const client={query:async()=>({rows:[]}),release:()=>{released++;}};
  const converter:PublishGoConverter={
   convertApp,validateBundle,bundleToConvertArgs,
   readBundle:async(c,opts)=>{
@@ -56,21 +162,25 @@ function harness(options:{
   },
  };
  const deps:PublishGoDeps={
-  db:{pool:{connect:async()=>client}} as unknown as PublishGoDeps['db'],
+  db:{pool:{connect:async()=>{
+   const client=db.client();
+   return {...client,release:()=>{released++;}};
+  }}} as unknown as PublishGoDeps['db'],
   rbac:{require:async(tenantId,userId,resource,action)=>{
    rbacCalls.push([tenantId,userId,resource,action]);
    if(options.deny===resource)throw Error('Permission denied');
   }},
-  ...(options.noPublishRoot?{}:{publishRoot:root}),
-  ...(options.env?{env:options.env}:{}),
+  ...(options.exportRoot?{publishRoot:options.exportRoot}:{}),
+  env:options.env??({} as NodeJS.ProcessEnv),
   converter,
  };
- let handler:((req:unknown,res:unknown,next:(e:Error)=>void)=>void)|null=null;
- let routePath='';
+ const handlers=new Map<string,(req:unknown,res:unknown,next:(e:Error)=>void)=>void>();
+ const paths=new Map<string,string>();
  registerPublishGoRoutes({
-  post:(path:string,fn:typeof handler)=>{routePath=path;handler=fn;},
+  post:(path:string,fn:never)=>{paths.set('POST',path);handlers.set('POST',fn);},
+  get:(path:string,fn:never)=>{paths.set('GET',path);handlers.set('GET',fn);},
  } as never,deps);
- const call=async(body:Record<string,unknown>={},
+ const call=async(method:'POST'|'GET',body:Record<string,unknown>={},
   actor={tenant_id:'tnt_1',user_id:'usr_1'},apiName='TILL'):Promise<Reply>=>{
   const reply:Reply={status:200,body:null,error:null};
   const res={
@@ -78,212 +188,226 @@ function harness(options:{
    status:(code:number)=>{reply.status=code;return res;},
    json:(value:Record<string,unknown>)=>{reply.body=value;return res;},
   };
-  handler!({actor,params:{apiName},body},res,(error:Error)=>{reply.error=error;});
+  handlers.get(method)!({actor,params:{apiName},body},res,
+   (error:Error)=>{reply.error=error;});
   for(let i=0;i<200&&reply.body===null&&reply.error===null;i++)
    await new Promise(done=>setImmediate(done));
   return reply;
  };
- return {root,rbacCalls,readCalls,call,routePath:()=>routePath,
-  released:()=>released,cleanup:()=>rmSync(root,{recursive:true,force:true})};
+ return {db,rbacCalls,readCalls,paths,
+  publish:(body?:Record<string,unknown>,actor?:{tenant_id:string;user_id:string}) =>
+   call('POST',body,actor),
+  latest:(actor?:{tenant_id:string;user_id:string})=>call('GET',{},actor),
+  released:()=>released};
 }
-const versionsOf=(root:string)=>readdirSync(join(root,'tenants','tnt_1','apps','app_1','versions'))
- .sort((a,b)=>Number(a)-Number(b));
+const versionsOf=(h:ReturnType<typeof harness>,tenantId='tnt_1')=>
+ h.db.packages.filter(row=>row.tenant_id===tenantId)
+  .map(row=>row.version).sort((a,b)=>a-b);
 
-test('publish root: GO_PUBLISH_ROOT wins, else sibling of UNE_PAGE_CODE_ROOT, else by the server',()=>{
+test('DDL: package + asset tables, latest index, cascade',()=>{
+ assert.match(GO_PACKAGE_DDL,/CREATE TABLE IF NOT EXISTS md_go_published_packages/);
+ assert.match(GO_PACKAGE_DDL,/tenant_id uuid NOT NULL REFERENCES md_tenants\(id\)/);
+ assert.match(GO_PACKAGE_DDL,/PRIMARY KEY\(tenant_id,app_id,version\)/);
+ assert.match(GO_PACKAGE_DDL,/md_go_published_packages_latest[\s\S]*\(tenant_id,app_api,version DESC\)/);
+ assert.match(GO_PACKAGE_DDL,/CREATE TABLE IF NOT EXISTS md_go_package_assets/);
+ assert.match(GO_PACKAGE_DDL,/content bytea NOT NULL/);
+ assert.match(GO_PACKAGE_DDL,/ON DELETE CASCADE/);
+});
+
+test('folder export root: only an explicit GO_PUBLISH_ROOT, nothing derived',()=>{
  assert.equal(goPublishRoot({GO_PUBLISH_ROOT:'/srv/go'} as NodeJS.ProcessEnv),'/srv/go');
+ assert.equal(goPublishRoot({} as NodeJS.ProcessEnv),null);
  assert.equal(
-  goPublishRoot({GO_PUBLISH_ROOT:'/srv/go',UNE_PAGE_CODE_ROOT:'/data/page-code'} as NodeJS.ProcessEnv),
-  '/srv/go','explicit root beats the derived one');
- // Zero setup: sibling of the persistent code folder, never inside it
- // (the page-code scanner reads folders under it as tenant slugs).
- assert.equal(
-  goPublishRoot({UNE_PAGE_CODE_ROOT:'/data/page-code'} as NodeJS.ProcessEnv),
-  join('/data','go-published'));
- assert.equal(
-  goPublishRoot({UNE_PAGE_CODE_ROOT:'/data/page-code/'} as NodeJS.ProcessEnv),
-  join('/data','go-published'),'trailing slash derives the same folder');
- assert.match(goPublishRoot({} as NodeJS.ProcessEnv),/go-published\/?$/);
- assert.match(
-  goPublishRoot({UNE_PAGE_CODE_ROOT:'relative/code'} as NodeJS.ProcessEnv),
-  /go-published\/?$/,'relative code root is not a known persistent disk');
+  goPublishRoot({NODE_ENV:'production',UNE_PAGE_CODE_ROOT:'/data/page-code'} as NodeJS.ProcessEnv),
+  null,'UNE_PAGE_CODE_ROOT no longer derives a publish folder');
 });
 
-test('version allocation never rewrites an existing folder',()=>{
- const h=harness();
- try{
-  assert.equal(allocatePublishVersion(h.root,'tnt_1','app_1',3),3);
-  assert.equal(allocatePublishVersion(h.root,'tnt_1','app_1',undefined),1);
- }finally{h.cleanup();}
+test('version allocation never rewrites a stored version',()=>{
+ assert.equal(allocatePublishVersion(0,3),3,'first version is the app version');
+ assert.equal(allocatePublishVersion(3,3),4,'re-publish takes the next version');
+ assert.equal(allocatePublishVersion(10,3),11);
+ assert.equal(allocatePublishVersion(0,undefined),1);
 });
 
-test('permission guard denied: 403 path, no bundle read, nothing written',async()=>{
+test('permission guard denied: 403 path, no bundle read, no row written',async()=>{
  for(const deny of ['PageDefinition','App:TILL']){
   const h=harness({deny});
-  try{
-   assert.equal(h.routePath(),'/api/metadata/apps/:apiName/publish-go');
-   const reply=await h.call();
-   assert.equal(reply.error?.message,'Permission denied',deny);
-   assert.equal(reply.body,null);
-   assert.equal(h.readCalls.length,0,'no SQL bundle read for a denied user');
-   assert.equal(existsSync(join(h.root,'tenants')),false);
-  }finally{h.cleanup();}
+  assert.equal(h.paths.get('POST'),'/api/metadata/apps/:apiName/publish-go');
+  assert.equal(h.paths.get('GET'),'/api/metadata/apps/:apiName/go-package/latest');
+  const reply=await h.publish();
+  assert.equal(reply.error?.message,'Permission denied',deny);
+  assert.equal(reply.body,null);
+  assert.equal(h.readCalls.length,0,'no SQL bundle read for a denied user');
+  assert.equal(h.db.packages.length,0);
  }
 });
 
 test('tenant comes from the session only, never the client body',async()=>{
  const h=harness();
- try{
-  const reply=await h.call({tenantId:'tnt_evil',tenant_id:'tnt_evil'});
-  assert.equal(reply.error,null);
-  assert.equal(reply.status,200);
-  assert.deepEqual(h.rbacCalls,[
-   ['tnt_1','usr_1','PageDefinition','manage'],
-   ['tnt_1','usr_1','App:TILL','manage'],
-  ]);
-  assert.equal(h.readCalls.length,1);
-  assert.deepEqual(h.readCalls[0]!.options,
-   {tenantId:'tnt_1',appApi:'TILL',isolation:'repeatable-read'});
-  assert.equal(h.released(),1,'dedicated pool client released');
-  assert.equal(existsSync(join(h.root,'tenants','tnt_evil')),false);
-  assert.equal(reply.body?.tenantId,'tnt_1');
- }finally{h.cleanup();}
+ const reply=await h.publish({tenantId:'tnt_evil',tenant_id:'tnt_evil'});
+ assert.equal(reply.error,null);
+ assert.equal(reply.status,200);
+ assert.deepEqual(h.rbacCalls,[
+  ['tnt_1','usr_1','PageDefinition','manage'],
+  ['tnt_1','usr_1','App:TILL','manage'],
+ ]);
+ assert.equal(h.readCalls.length,1);
+ assert.deepEqual(h.readCalls[0]!.options,
+  {tenantId:'tnt_1',appApi:'TILL',isolation:'repeatable-read'});
+ assert.equal(h.released(),1,'dedicated pool client released');
+ assert.equal(reply.body?.tenantId,'tnt_1');
+ assert.equal(h.db.packages[0]?.tenant_id,'tnt_1');
+ assert.equal(h.db.packages.some(row=>row.tenant_id==='tnt_evil'),false);
 });
 
-test('a bundle for another tenant is refused, nothing written',async()=>{
+test('a bundle for another tenant is refused, no row written',async()=>{
  const h=harness({bundle:bundle({tenantId:'tnt_2',tenant:{id:'tnt_2',slug:'other',name:'Other'}})});
- try{
-  const reply=await h.call();
-  assert.match(reply.error?.message??'',/does not match the signed-in tenant/);
-  assert.equal(existsSync(join(h.root,'tenants')),false);
- }finally{h.cleanup();}
+ const reply=await h.publish();
+ assert.match(reply.error?.message??'',/does not match the signed-in tenant/);
+ assert.equal(h.db.packages.length,0);
 });
 
-test('blocked bundle: 422 with every blocker, no partial write',async()=>{
+test('blocked bundle: 422 with every blocker, no row written',async()=>{
  const broken=bundle();
  delete (broken as Record<string,unknown>).schema;
  delete (broken as Record<string,unknown>).permissions;
  const h=harness({bundle:broken});
- try{
-  const reply=await h.call();
-  assert.equal(reply.error,null);
-  assert.equal(reply.status,422);
-  assert.equal(reply.body?.status,'blocked');
-  const blocked=reply.body?.blocked as string[];
-  assert.ok(blocked.some(reason=>/schema/.test(reason)),blocked.join('; '));
-  assert.ok(blocked.some(reason=>/permissions\.roles/.test(reason)),blocked.join('; '));
-  assert.equal(existsSync(join(h.root,'tenants')),false,'nothing written');
- }finally{h.cleanup();}
+ const reply=await h.publish();
+ assert.equal(reply.error,null);
+ assert.equal(reply.status,422);
+ assert.equal(reply.body?.status,'blocked');
+ const blocked=reply.body?.blocked as string[];
+ assert.ok(blocked.some(reason=>/schema/.test(reason)),blocked.join('; '));
+ assert.ok(blocked.some(reason=>/permissions\.roles/.test(reason)),blocked.join('; '));
+ assert.equal(h.db.packages.length,0,'blocked = no row');
 });
 
-test('success writes the package; each publish is a new folder, last 10 kept',async()=>{
+test('success stores the package in SQL; each publish is a new version, last 10 kept',async()=>{
  const h=harness();
- try{
-  let reply=await h.call();
-  assert.equal(reply.status,200);
-  assert.equal(reply.body?.status,'published');
-  assert.equal(reply.body?.version,3,'first folder is the published app version');
-  assert.equal(reply.body?.appVersion,3);
-  assert.equal(reply.body?.path,join('tenants','tnt_1','apps','app_1','versions','3'));
-  const counts=reply.body?.counts as Record<string,unknown>;
-  assert.equal(counts.pages,1);
-  assert.equal(counts.components,2);
-  for(const file of ['ui.json','permissions.json','functions.json','data.json','manifest.json'])
-   assert.equal(existsSync(join(h.root,String(reply.body?.path),file)),true,file);
+ let reply=await h.publish();
+ assert.equal(reply.status,200);
+ assert.equal(reply.body?.status,'published');
+ assert.equal(reply.body?.version,3,'first version is the published app version');
+ assert.equal(reply.body?.appVersion,3);
+ assert.equal(reply.body?.storage,'sql');
+ assert.equal(reply.body?.path,null,'no folder export without GO_PUBLISH_ROOT');
+ const counts=reply.body?.counts as Record<string,unknown>;
+ assert.equal(counts.pages,1);
+ assert.equal(counts.components,2);
+ assert.equal(h.db.packages.length,1);
+ const row=h.db.packages[0]!;
+ assert.equal(row.app_id,'app_1');
+ assert.equal(row.app_api,'TILL');
+ assert.equal(row.app_version,3);
+ assert.equal(row.created_by,'usr_1');
+ assert.equal(row.manifest.version,3);
+ assert.equal((row.ui as {kind:string}).kind,'go-publish-ui-package');
+ assert.ok(row.data&&row.functions&&row.permissions&&row.report);
 
-  // Re-publishing the same app version 11 more times: new folder each time
-  // (4..14), and only the last 10 folders survive.
-  for(let i=0;i<11;i++)reply=await h.call();
-  assert.equal(reply.status,200);
-  assert.equal(reply.body?.version,14);
-  assert.deepEqual(versionsOf(h.root),
-   ['5','6','7','8','9','10','11','12','13','14']);
-  const index=JSON.parse(readFileSync(join(h.root,'tenants','index.json'),'utf8'));
-  assert.equal(index.tenants.tnt_1.apps.app_1.latestVersion,14);
- }finally{h.cleanup();}
+ // Re-publishing the same app version 11 more times: new version each
+ // time (4..14), and only the last 10 rows survive.
+ for(let i=0;i<11;i++)reply=await h.publish();
+ assert.equal(reply.status,200);
+ assert.equal(reply.body?.version,14);
+ assert.deepEqual(versionsOf(h),[5,6,7,8,9,10,11,12,13,14]);
+ assert.deepEqual(reply.body?.pruned,[4]);
+
+ const latest=await h.latest();
+ assert.equal(latest.status,200);
+ assert.equal(latest.body?.version,14);
+ assert.equal(latest.body?.appVersion,3);
+ assert.equal((latest.body?.manifest as Record<string,unknown>).version,14);
+ assert.deepEqual(latest.body?.assets,[]);
+ assert.equal(latest.body?.ui,undefined,'latest returns manifest, not full packages');
+ assert.deepEqual(h.rbacCalls.at(-1),['tnt_1','usr_1','App:TILL','read']);
 });
 
-test('blocked conversion: 422 summary, no partial version left behind',async()=>{
+test('blocked conversion: 422 summary, no row left behind',async()=>{
  const badPages={'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
   {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{}},
   {id:'x',type:'Custom:magic',label:'Magic',visible:true,parentId:'root',properties:{}},
  ]}};
  let current:Record<string,unknown>=bundle();
  const h=harness({bundle:()=>current});
- try{
-  // Blocked as the very first publish: no version, no index, no tenant folder.
-  current=bundle({pages:badPages});
-  let reply=await h.call();
-  assert.equal(reply.status,422);
-  assert.equal(reply.body?.status,'blocked');
-  assert.ok(((reply.body?.blocked as string[])??[]).length>0);
-  assert.equal(existsSync(join(h.root,'tenants','tnt_1')),false);
-  assert.equal(existsSync(join(h.root,'tenants','index.json')),false);
+ // Blocked as the very first publish: no row at all.
+ current=bundle({pages:badPages});
+ let reply=await h.publish();
+ assert.equal(reply.status,422);
+ assert.equal(reply.body?.status,'blocked');
+ assert.ok(((reply.body?.blocked as string[])??[]).length>0);
+ assert.equal(h.db.packages.length,0,'blocked = no row');
 
-  // A good publish, then a blocked one: the good version stays latest and
-  // the blocked attempt leaves no new folder.
-  current=bundle();
-  reply=await h.call();
-  assert.equal(reply.status,200);
-  assert.deepEqual(versionsOf(h.root),['3']);
-  current=bundle({pages:badPages});
-  reply=await h.call();
-  assert.equal(reply.status,422);
-  assert.deepEqual(versionsOf(h.root),['3'],'no partial version folder');
-  const index=JSON.parse(readFileSync(join(h.root,'tenants','index.json'),'utf8'));
-  assert.equal(index.tenants.tnt_1.apps.app_1.latestVersion,3);
-  assert.equal(existsSync(join(h.root,'tenants','tnt_1','apps','app_1','versions','3','ui.json')),true);
- }finally{h.cleanup();}
+ // A good publish, then a blocked one: the good version stays latest.
+ current=bundle();
+ reply=await h.publish();
+ assert.equal(reply.status,200);
+ assert.deepEqual(versionsOf(h),[3]);
+ current=bundle({pages:badPages});
+ reply=await h.publish();
+ assert.equal(reply.status,422);
+ assert.deepEqual(versionsOf(h),[3],'no partial version row');
+ const latest=await h.latest();
+ assert.equal(latest.body?.version,3);
 });
 
-test('production root: neither env blocked; UNE_PAGE_CODE_ROOT alone publishes zero-setup',async()=>{
- const h=harness({noPublishRoot:true,env:{NODE_ENV:'production'} as NodeJS.ProcessEnv});
- try{
-  const reply=await h.call({version:4});
-  assert.equal(reply.error,null);
-  assert.equal(reply.status,422);
-  assert.equal(reply.body?.status,'blocked');
-  const blocked=reply.body?.blocked as string[];
-  assert.match(blocked[0]??'',/GO_PUBLISH_ROOT/);
-  assert.match(blocked[0]??'',/kept across deploys/);
-  assert.equal(h.readCalls.length,0,'blocked before any SQL read');
- }finally{h.cleanup();}
- // Zero setup: only UNE_PAGE_CODE_ROOT set (as on prod) — package lands in
- // its sibling go-published folder, nothing inside the code folder.
- const derived=harness({noPublishRoot:true,env:{
-  NODE_ENV:'production',
-  UNE_PAGE_CODE_ROOT:join(tmpdir(),'publish-go-derived','page-code'),
+test('production with no env at all publishes to SQL (no root blocker)',async()=>{
+ const h=harness({env:{NODE_ENV:'production'} as NodeJS.ProcessEnv});
+ const reply=await h.publish({version:4});
+ assert.equal(reply.error,null);
+ assert.equal(reply.status,200);
+ assert.equal(reply.body?.status,'published');
+ assert.equal(h.db.packages.length,1);
+ // UNE_PAGE_CODE_ROOT alone (old zero-setup) writes no folder either.
+ const codeRoot=join(tmpdir(),'publish-go-sql-only','page-code');
+ const derived=harness({env:{
+  NODE_ENV:'production',UNE_PAGE_CODE_ROOT:codeRoot,
  } as NodeJS.ProcessEnv});
- try{
-  const reply=await derived.call();
-  assert.equal(reply.error,null);
-  assert.equal(reply.status,200);
-  assert.equal(reply.body?.status,'published');
-  const sibling=join(tmpdir(),'publish-go-derived','go-published');
-  assert.equal(existsSync(join(sibling,String(reply.body?.path),'ui.json')),true,
-   'package written to the derived sibling folder');
-  assert.equal(existsSync(join(tmpdir(),'publish-go-derived','page-code')),false,
-   'nothing written inside the code folder');
-  rmSync(join(tmpdir(),'publish-go-derived'),{recursive:true,force:true});
- }finally{derived.cleanup();}
- // Dev/test default still works without the env var.
- const dev=harness({env:{NODE_ENV:'development'} as NodeJS.ProcessEnv});
- try{
-  const reply=await dev.call();
-  assert.equal(reply.status,200);
- }finally{dev.cleanup();}
+ const second=await derived.publish();
+ assert.equal(second.status,200);
+ assert.equal(second.body?.path,null);
+ assert.equal(existsSync(join(tmpdir(),'publish-go-sql-only')),false,
+  'nothing written to any folder');
+});
+
+test('tenant isolation: other tenant sees 404 and keeps its own versions',async()=>{
+ let current:Record<string,unknown>=bundle();
+ const h=harness({bundle:()=>current});
+ assert.equal((await h.publish()).status,200);
+ // Nothing published for tnt_2 yet, even though tnt_1 has a package.
+ const other=await h.latest({tenant_id:'tnt_2',user_id:'usr_2'});
+ assert.equal(other.status,404);
+ assert.match(String(other.body?.error),/No Go package/);
+ // tnt_2 publishes the same app id: its own version line from 3.
+ current=bundle({tenantId:'tnt_2',tenant:{id:'tnt_2',slug:'other',name:'Other'}});
+ const reply=await h.publish({},{tenant_id:'tnt_2',user_id:'usr_2'});
+ assert.equal(reply.status,200);
+ assert.equal(reply.body?.version,3);
+ assert.deepEqual(versionsOf(h,'tnt_1'),[3]);
+ assert.deepEqual(versionsOf(h,'tnt_2'),[3]);
+ assert.equal((await h.latest()).body?.tenantId,'tnt_1');
+ assert.equal((await h.latest({tenant_id:'tnt_2',user_id:'usr_2'})).body?.tenantId,'tnt_2');
+});
+
+test('latest with nothing published is 404; read guard still applies',async()=>{
+ const h=harness();
+ const reply=await h.latest();
+ assert.equal(reply.status,404);
+ assert.deepEqual(h.rbacCalls,[['tnt_1','usr_1','App:TILL','read']]);
+ const denied=harness({deny:'App:TILL'});
+ const blocked=await denied.latest();
+ assert.equal(blocked.error?.message,'Permission denied');
+ assert.equal(blocked.body,null);
 });
 
 test('explicit version converts that recorded version, not only the live one',async()=>{
  const h=harness();
- try{
-  const reply=await h.call({version:4});
-  assert.equal(reply.status,200);
-  assert.deepEqual(h.readCalls[0]!.options,
-   {tenantId:'tnt_1',appApi:'TILL',version:4,isolation:'repeatable-read'});
- }finally{h.cleanup();}
+ const reply=await h.publish({version:4});
+ assert.equal(reply.status,200);
+ assert.deepEqual(h.readCalls[0]!.options,
+  {tenantId:'tnt_1',appApi:'TILL',version:4,isolation:'repeatable-read'});
 });
 
-test('assets emitted into the package and listed in the manifest',async()=>{
+test('assets stored as rows, listed in the manifest and in latest',async()=>{
  const assetId='55555555-5555-4555-8555-555555555555';
  const withAsset=bundle({
   pages:{'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
@@ -295,18 +419,60 @@ test('assets emitted into the package and listed in the manifest',async()=>{
    byteSize:4,contentBase64:Buffer.from([1,2,3,4]).toString('base64')}],
  });
  const h=harness({bundle:withAsset});
+ const reply=await h.publish();
+ assert.equal(reply.status,200,JSON.stringify(reply.body));
+ assert.equal((reply.body?.counts as Record<string,unknown>).assets,1);
+ assert.equal(h.db.assets.length,1);
+ const asset=h.db.assets[0]!;
+ assert.equal(asset.asset_id,assetId);
+ assert.equal(asset.path,'assets/'+assetId+'.png');
+ assert.equal(asset.name,'logo.png');
+ assert.equal(asset.content_type,'image/png');
+ assert.equal(asset.checksum,'abc');
+ assert.equal(asset.byte_size,4);
+ assert.deepEqual([...asset.content],[1,2,3,4]);
+ const row=h.db.packages[0]!;
+ const manifestAssets=row.manifest.assets as Array<{path:string}>;
+ assert.deepEqual(manifestAssets.map(a=>a.path),[asset.path]);
+ assert.ok((row.manifest.packages as string[]).includes(asset.path));
+ const ui=JSON.stringify(row.ui);
+ assert.ok(ui.includes(asset.path));
+ assert.ok(!ui.includes('asset:'+assetId));
+ const latest=await h.latest();
+ assert.deepEqual(latest.body?.assets,[{
+  id:assetId,path:asset.path,name:'logo.png',contentType:'image/png',
+  checksum:'abc',byteSize:4,
+ }]);
+});
+
+test('GO_PUBLISH_ROOT set: package also exported to that folder',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'publish-go-export-'));
  try{
-  const reply=await h.call();
+  const h=harness({env:{NODE_ENV:'production',GO_PUBLISH_ROOT:root} as NodeJS.ProcessEnv});
+  const reply=await h.publish();
   assert.equal(reply.status,200,JSON.stringify(reply.body));
-  const dir=join(h.root,String(reply.body?.path));
-  const assetPath='assets/'+assetId+'.png';
-  assert.equal(readFileSync(join(dir,assetPath)).length,4);
-  const manifest=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'));
-  assert.deepEqual(manifest.assets.map((a:{path:string})=>a.path),[assetPath]);
-  assert.ok(manifest.packages.includes(assetPath));
-  const ui=readFileSync(join(dir,'ui.json'),'utf8');
-  assert.ok(ui.includes(assetPath));
-  assert.ok(!ui.includes('asset:'+assetId));
-  assert.equal((reply.body?.counts as Record<string,unknown>).assets,1);
- }finally{h.cleanup();}
+  assert.equal(h.db.packages.length,1,'SQL row is the publish');
+  assert.equal(reply.body?.path,join('tenants','tnt_1','apps','app_1','versions','3'));
+  assert.equal(reply.body?.exportedPath,reply.body?.path);
+  for(const file of ['ui.json','permissions.json','functions.json','data.json','manifest.json'])
+   assert.equal(existsSync(join(root,String(reply.body?.path),file)),true,file);
+  const index=JSON.parse(readFileSync(join(root,'tenants','index.json'),'utf8'));
+  assert.equal(index.tenants.tnt_1.apps.app_1.latestVersion,3);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('folder export failure is a warning, the SQL publish still stands',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'publish-go-export-fail-'));
+ try{
+  const file=join(dir,'not-a-folder');
+  writeFileSync(file,'x');
+  const h=harness({exportRoot:join(file,'go')});
+  const reply=await h.publish();
+  assert.equal(reply.status,200,JSON.stringify(reply.body));
+  assert.equal(reply.body?.status,'published');
+  assert.equal(reply.body?.path,null);
+  assert.equal(h.db.packages.length,1);
+  const warnings=reply.body?.warnings as string[];
+  assert.ok(warnings.some(warning=>/folder export/.test(warning)),warnings.join('; '));
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

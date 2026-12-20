@@ -4,6 +4,9 @@
 
 export interface ConvertAppOptions {
   outDir?: string;
+  /** Convert only: no folder created/written/indexed/pruned; packages
+   *  come back in result.packages for the caller to store (SQL). */
+  memory?: boolean;
   version?: number;
   keepVersions?: number;
   now?: Date;
@@ -11,6 +14,7 @@ export interface ConvertAppOptions {
   appId?: string;
   schema?: unknown;
   permissionSchema?: unknown;
+  assets?: Array<Record<string, unknown>>;
 }
 
 export interface ConvertAppResult {
@@ -18,13 +22,29 @@ export interface ConvertAppResult {
   tenantId: string;
   appId: string;
   version: number;
-  versionDir: string;
+  /** Null in memory mode (nothing was written to a folder). */
+  versionDir: string | null;
   report: Record<string, unknown> & {
     unsupported: Array<Record<string, unknown>>;
     unsupportedGrouped: Array<Record<string, unknown>>;
     warnings: string[];
   };
   manifest: Record<string, unknown>;
+  /** The converted packages. When blocked, ui/data/functions/permissions
+   *  are null and assets empty — only manifest + report explain why. */
+  packages: {
+    ui: Record<string, unknown> | null;
+    data: Record<string, unknown> | null;
+    functions: Record<string, unknown> | null;
+    permissions: Record<string, unknown> | null;
+    assets: Array<{
+      id: string; path: string; name: string | null;
+      contentType: string | null; checksum: string | null;
+      byteSize: number; contentBase64: string;
+    }>;
+    manifest: Record<string, unknown>;
+    report: Record<string, unknown>;
+  };
   dataCounts: Record<string, number>;
   permissionCounts: Record<string, number>;
   pruned: number[];

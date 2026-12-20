@@ -285,7 +285,14 @@ function setAlias(byNameDir, slug, tenantId, index) {
   return alias;
 }
 
-export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets } = {}) {
+// Memory mode ({ memory: true }): convert only — no folder is created,
+// written, indexed or pruned, and outDir/keepVersions are ignored. The
+// caller gets the packages back (result.packages) and stores them itself
+// (PublishGO stores them in SQL). Folder mode is unchanged and also
+// returns result.packages. A blocked conversion returns packages with
+// ui/data/functions/permissions null and no assets: there is no loadable
+// package to store, only manifest + report explaining why.
+export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets, memory = false } = {}) {
   const norm = normalizeInput(input, { tenantId, appId });
   const tenantIdResolved = requireId(norm.tenant?.id, 'tenant.id');
   const appIdResolved = requireId(norm.app?.id, 'app.id');
@@ -298,10 +305,12 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const tenantsDir = join(outDir, 'tenants');
   const appDir = join(tenantsDir, tenantIdResolved, 'apps', appIdResolved);
   const versionsDir = join(appDir, 'versions');
-  const ver = version ?? norm.version ?? nextVersion(versionsDir);
+  // Memory mode never scans a folder for the next version: the caller
+  // allocates it (PublishGO: from SQL) and passes it in.
+  const ver = version ?? norm.version ?? (memory ? 1 : nextVersion(versionsDir));
   if (!Number.isInteger(ver) || ver < 1) throw new Error(`version must be a positive integer, got: ${ver}`);
-  const versionDir = join(versionsDir, String(ver));
-  mkdirSync(versionDir, { recursive: true });
+  const versionDir = memory ? null : join(versionsDir, String(ver));
+  if (!memory) mkdirSync(versionDir, { recursive: true });
 
   const report = {
     status: 'ok', tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
@@ -440,6 +449,17 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   report.formulaReferences = report.formulaStats.references;
   delete report.formulaStats;
   delete report.convertedBindings;
+  const packages = report.status === 'ok' ? {
+    ui: resolvedUiPackage, data: dataPackage,
+    functions: resolvedFunctionsPackage, permissions: permissionsPackage,
+    assets: emittedAssets, manifest, report,
+  } : {
+    ui: null, data: null, functions: null, permissions: null,
+    assets: [], manifest, report,
+  };
+  if (memory) {
+    return { status: report.status, tenantId: tenantIdResolved, appId: appIdResolved, version: ver, versionDir: null, report, manifest, packages, dataCounts: dataPackage.counts, permissionCounts: permissionsPackage.counts, pruned: [], alias: null };
+  }
   writeJson(join(versionDir, 'manifest.json'), manifest);
   writeJson(join(versionDir, 'conversion-report.json'), report);
   if (report.status === 'ok') {
@@ -479,7 +499,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   index.tenants[tenantIdResolved].alias = setAlias(join(tenantsDir, 'by-name'), tenantSlug, tenantIdResolved, index);
   writeJson(indexPath, index);
 
-  return { status: report.status, tenantId: tenantIdResolved, appId: appIdResolved, version: ver, versionDir, report, manifest, dataCounts: dataPackage.counts, permissionCounts: permissionsPackage.counts, pruned, alias: index.tenants[tenantIdResolved].alias };
+  return { status: report.status, tenantId: tenantIdResolved, appId: appIdResolved, version: ver, versionDir, report, manifest, packages, dataCounts: dataPackage.counts, permissionCounts: permissionsPackage.counts, pruned, alias: index.tenants[tenantIdResolved].alias };
 }
 
 export function findInIndex(outDir, query) {

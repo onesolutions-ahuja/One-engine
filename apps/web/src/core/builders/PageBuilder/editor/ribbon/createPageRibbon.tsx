@@ -195,7 +195,7 @@ export function createPageRibbon(
       case 'publishGo':
         if(!props.appModeId)return null;
         return <button className="office-ribbon-icon-button" aria-label="PublishGO"
-        title="Publish app, then PublishGO"
+        title="Convert with PublishGO, then publish app"
         disabled={saving||switchingLayout}
         onClick={()=>void publishGoCurrent()}><Check size={17}/><span className="office-ribbon-quick-text">PublishGO</span></button>;
       default:return null;

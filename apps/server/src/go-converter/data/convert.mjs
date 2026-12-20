@@ -529,10 +529,15 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
 
   const observed = collectObserved(ui, bindingMap, components);
   const knownObjects = supplied ?? observed;
+  // Field/object api names are unique case-insensitively in SQL
+  // (md_fields_api_name_ci_uq): VatRate in a formula is VATRate in schema.
+  const suppliedCi = supplied && new Map([...supplied].map(([name, fields]) =>
+    [name.toLowerCase(), new Set([...fields].map((f) => f.toLowerCase()))]));
   const checkObjectField = (key, object, field) => {
     if (!supplied) return;
-    if (!supplied.has(object)) block(`unknown object ${object} (not in supplied schema)`);
-    if (field && !supplied.get(object).has(field)) {
+    const fields = suppliedCi.get(String(object).toLowerCase());
+    if (!fields) block(`unknown object ${object} (not in supplied schema)`);
+    if (field && !fields.has(String(field).toLowerCase())) {
       block(`unknown field ${object}.${field} (not in supplied schema)`);
     }
   };

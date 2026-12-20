@@ -543,14 +543,12 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       throw new Error(`app ${appApi} not installed/entitled for tenant ${tenantId}`);
     }
     const [navigation, utilities, homePageRows, routeAliases, signInRows, codeModules] =
-      await Promise.all([
-        q(Q.APP_NAVIGATION_QUERY, [tenantId, app.app_id]),
-        q(Q.APP_UTILITIES_QUERY, [tenantId, app.app_id]),
-        q(Q.APP_HOME_PAGES_QUERY, [tenantId, app.app_id]),
-        q(Q.APP_ROUTE_ALIASES_QUERY, [tenantId, app.app_id]),
-        q(Q.SIGN_IN_SETTINGS_QUERY, [tenantId, appApi]),
-        q(Q.APP_CODE_MODULES_QUERY, [tenantId, appApi]),
-      ]);
+      [await q(Q.APP_NAVIGATION_QUERY, [tenantId, app.app_id]),
+        await q(Q.APP_UTILITIES_QUERY, [tenantId, app.app_id]),
+        await q(Q.APP_HOME_PAGES_QUERY, [tenantId, app.app_id]),
+        await q(Q.APP_ROUTE_ALIASES_QUERY, [tenantId, app.app_id]),
+        await q(Q.SIGN_IN_SETTINGS_QUERY, [tenantId, appApi]),
+        await q(Q.APP_CODE_MODULES_QUERY, [tenantId, appApi])];
 
     // Published app version -> exact page/variant snapshots. Without an app
     // version, fall back to menu/activation membership + published heads.
@@ -609,11 +607,9 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
     const fetchLayouts = async (list) => {
       const params = [tenantId, list.map((t) => t.pageId),
         list.map((t) => t.variant), list.map((t) => t.pageVersion)];
-      const [versions, nodes, properties] = await Promise.all([
-        q(Q.LAYOUT_VERSIONS_QUERY, params),
-        q(Q.LAYOUT_NODES_QUERY, params),
-        q(Q.LAYOUT_PROPERTIES_QUERY, params),
-      ]);
+      const [versions, nodes, properties] = [await q(Q.LAYOUT_VERSIONS_QUERY, params),
+        await q(Q.LAYOUT_NODES_QUERY, params),
+        await q(Q.LAYOUT_PROPERTIES_QUERY, params)];
       return { versions, nodes, properties };
     };
     let layouts = await fetchLayouts(resolved);
@@ -699,10 +695,8 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       });
     }
 
-    const [componentDefinitions, componentLibrary] = await Promise.all([
-      q(Q.COMPONENT_DEFINITIONS_QUERY, [tenantId]),
-      q(Q.COMPONENT_LIBRARY_QUERY, [tenantId]),
-    ]);
+    const [componentDefinitions, componentLibrary] = [await q(Q.COMPONENT_DEFINITIONS_QUERY, [tenantId]),
+      await q(Q.COMPONENT_LIBRARY_QUERY, [tenantId])];
 
     // Schema first: permission wildcard/field assembly needs it.
     const schemaRows = {
@@ -750,10 +744,8 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
     // Flows: active versions referenced by the app's pages, subscribed to
     // this app, or record-triggered on one of its schema objects. Flows are
     // tenant-wide with no app FK, so unreferenced tenant flows stay out.
-    const [activeFlows, subscriptions] = await Promise.all([
-      q(Q.FLOWS_ACTIVE_QUERY, [tenantId]),
-      q(Q.FLOW_TRIGGER_SUBSCRIPTIONS_QUERY, [tenantId]),
-    ]);
+    const [activeFlows, subscriptions] = [await q(Q.FLOWS_ACTIVE_QUERY, [tenantId]),
+      await q(Q.FLOW_TRIGGER_SUBSCRIPTIONS_QUERY, [tenantId])];
     const pageText = JSON.stringify(pages);
     const objectNames = new Set(Object.keys(schema.objects));
     const includedFlows = activeFlows.filter((flow) => {

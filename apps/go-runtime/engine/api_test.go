@@ -28,6 +28,9 @@ func (stubSessions) RefreshAppSession(context.Context, string, string) (Session,
 func (stubSessions) RefreshPlatformSession(context.Context, string) (Session, TokenPair, error) {
 	return Session{}, TokenPair{}, nil
 }
+func (stubSessions) SignInPerson(_ context.Context, session Session, _ string, _ string) (Session, TokenPair, error) {
+	return session, TokenPair{}, nil
+}
 func (stubSessions) SignOut(context.Context, Session) error { return nil }
 func (stubSessions) ResolveHost(context.Context, string) (HostBinding, error) {
 	return HostBinding{Kind: HostPlatform}, nil
@@ -102,6 +105,9 @@ func (stubPermissions) Require(context.Context, Session, string, PermissionActio
 func (stubPermissions) RequireRecord(context.Context, Session, string, string, PermissionAction) error {
 	return ErrPermissionDenied
 }
+func (stubPermissions) VerifyPersonPIN(context.Context, Session, string, string) (bool, error) {
+	return false, nil
+}
 func (stubPermissions) VerifyPIN(context.Context, Session, string, string) (bool, error) {
 	return false, nil
 }
@@ -134,6 +140,12 @@ func (stubDocuments) CreatePDF(context.Context, Session, string, string) (string
 	return "file-1", nil
 }
 
+type stubGuests struct{}
+
+func (stubGuests) GuestLink(context.Context, Session, string, string) (string, error) {
+	return "/guest/0123456789abcdef0123456789abcdef.secret", nil
+}
+
 type stubTransactions struct{ services Services }
 
 func (transactions stubTransactions) InTransaction(_ context.Context, _ Session, _ TransactionOptions, run func(Services) error) error {
@@ -148,6 +160,7 @@ var (
 	_ FlowService        = stubFlows{}
 	_ CredentialService  = stubCredentials{}
 	_ DocumentService    = stubDocuments{}
+	_ GuestService       = stubGuests{}
 	_ TransactionService = stubTransactions{}
 )
 
@@ -161,6 +174,7 @@ func TestGeneratedActionCallsThroughServices(t *testing.T) {
 		Flows:       stubFlows{},
 		Credentials: stubCredentials{},
 		Documents:   stubDocuments{},
+		Guests:      stubGuests{},
 	}
 	services.Transactions = stubTransactions{services: services}
 

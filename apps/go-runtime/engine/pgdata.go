@@ -303,7 +303,9 @@ func excelWildcardToLike(pattern string) string {
 
 // recordAccessPredicate copies the record engine's list predicate:
 // fast path when the platform function allows it, full sharing check
-// otherwise.
+// otherwise. List queries ask md_object_access_fast once and pass
+// the answer in, exactly as the main runtime's decidedRecordAccess
+// does: evaluating it per row makes real RBAC cost ~10ms a record.
 func recordAccessPredicate(builder *sqlBuilder, tenantID, userID, object string) string {
 	tenant := builder.bind(tenantID)
 	user := builder.bind(userID)
@@ -312,6 +314,36 @@ func recordAccessPredicate(builder *sqlBuilder, tenantID, userID, object string)
   THEN (r.record_type_id IS NULL OR md_rbac_allowed(%s, %s, 'RecordType:' || r.object_api || '.' || r.record_type_id, 'read'))
   ELSE md_record_access(%s, %s, r.id, 'read') END`,
 		tenant, user, objectParam, tenant, user, tenant, user)
+}
+
+func decidedRecordAccessPredicate(builder *sqlBuilder, tenantID, userID string, fast bool) string {
+	tenant := builder.bind(tenantID)
+	user := builder.bind(userID)
+	fastParam := builder.bind(fast)
+	return fmt.Sprintf(`CASE WHEN %s::boolean
+  THEN (r.record_type_id IS NULL OR md_rbac_allowed(%s, %s, 'RecordType:' || r.object_api || '.' || r.record_type_id, 'read'))
+  ELSE md_record_access(%s, %s, r.id, 'read') END`,
+		fastParam, tenant, user, tenant, user)
+}
+
+// objectAccessFast asks the platform fast-path function once for
+// this user and object.
+func (core *engineCore) objectAccessFast(ctx context.Context, tenantID, userID, object string) (bool, error) {
+	key := tenantID + "/" + userID + "/fast:" + object + "/read"
+	if fast, ok := core.cachedDecision(key); ok {
+		return fast, nil
+	}
+	rows, err := core.querierFor(ctx).query(ctx,
+		`SELECT md_object_access_fast($1, $2, $3, 'read') AS fast`, tenantID, userID, object)
+	if err != nil {
+		return false, err
+	}
+	if len(rows) == 0 {
+		return false, nil
+	}
+	fast, _ := rows[0]["fast"].(bool)
+	core.storeDecision(key, fast)
+	return fast, nil
 }
 
 func (service *dataService) queryPostgres(ctx context.Context, session Session, query Query, fields []string) (QueryResult, error) {
@@ -326,7 +358,11 @@ func (service *dataService) queryPostgres(ctx context.Context, session Session, 
 	if err != nil {
 		return QueryResult{}, err
 	}
-	accessPredicate := recordAccessPredicate(builder, session.tenantID, session.userID, query.Object)
+	fast, err := service.core.objectAccessFast(ctx, session.tenantID, session.userID, query.Object)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	accessPredicate := decidedRecordAccessPredicate(builder, session.tenantID, session.userID, fast)
 	searchPredicate := "true"
 	if query.Search != "" {
 		// Search runs over configured search fields only, as today.
@@ -499,7 +535,11 @@ func (service *dataService) aggregatePostgres(ctx context.Context, session Sessi
 	if err != nil {
 		return 0, err
 	}
-	accessPredicate := recordAccessPredicate(builder, session.tenantID, session.userID, query.Object)
+	fast, err := service.core.objectAccessFast(ctx, session.tenantID, session.userID, query.Object)
+	if err != nil {
+		return 0, err
+	}
+	accessPredicate := decidedRecordAccessPredicate(builder, session.tenantID, session.userID, fast)
 	aggregate := "count(*)"
 	if query.Function != AggregateCount {
 		expression, _, ok := native.fieldExpression(query.ValueField.Field)

@@ -55,6 +55,38 @@ sample package only; never real tenants).
 - `golang.org/x/crypto` — scrypt, to verify PIN hashes exactly as
   the platform stores them.
 
+## Main-runtime action behaviour
+
+Truth is the main runtime. INFOSCREEN/CONFIRMSCREEN are effects
+after the save commits (Style/Size carried); the client re-runs the
+same binding with event `ok`/`yes`/`no` and only the branch body
+plus the steps after the screen run, in their own transaction.
+FLOW is an effect and the action carries on. Immediate CREATEPDF
+pauses with `NeedsCreatePDF` (answer under `createPdf`: a file id
+string or `{FileId}`); the browser renders and uploads. WAIT stops
+the action and returns `ActionResult.Wait{Seconds, ResumeStep}`
+(delay clamped 1 second to 365 days); after commit the engine
+creates a durable job in `go_publish_scheduled_actions` (Postgres,
+polled every second, SKIP LOCKED) or an in-memory timer (memory
+mode). Generated code returns its own ResumeStep (for example
+`step-12`) and is resumed through `ExecuteAction` with
+`ActionInputs.Continuation = ResumeStep`; the interpreter returns
+`wait:<uuid>` and stores the remaining steps in the job payload.
+FLOW and CREATEPDF after WAIT run server-side. A WAIT inside a loop
+resumes after the loop step; remaining loop iterations do not run.
+
+SIGNIN copies `/api/me/staff-signin`: staff PIN keeps the token and
+marks the family staff; user PIN/password issues a new session.
+`ActionResult` has no token field, so `SignInPerson` parks tokens on
+the core keyed by the actor and the HTTP actions handler surfaces
+them once beside the result as `access_token`, `refresh_token`,
+`expires_in` and `staff`. GUESTLINK copies `GuestAccessService`
+(Security manage, guest user per record, live links revoked) and
+needs Postgres; memory mode answers unavailable. The VERIFYPIN gate
+(`VerifyPersonPIN`) is owner-approved, not main behaviour: any
+enabled user holding the role or custom permission whose PIN
+matches, same 5-wrong/15-minute lockout per candidate.
+
 ## Known gaps (reported, not hidden)
 
 - Flow bodies are not in the package yet (Agent 1 task 3);
@@ -62,7 +94,6 @@ sample package only; never real tenants).
 - Record-engine behaviour not yet ported: field defaults,
   validation rules, before/after-save flows, rollups, autonumber,
   formula fields, encrypted-field masking, delete cascade trees.
-- CREATEPDF server rendering, connector callout registry, OAuth
-  authorization-code credentials, GUESTLINK and SIGNIN steps return
-  a clear unavailable error.
+- Connector callout registry and OAuth authorization-code
+  credentials return a clear unavailable error.
 - Offline sync endpoint is a clear unavailable error (owner: later).

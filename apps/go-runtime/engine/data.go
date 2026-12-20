@@ -37,7 +37,45 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 		return QueryResult{}, &Error{Code: CodeValidation, Message: "Query object is required"}
 	}
 	fields := queryFieldNames(query)
-	readable, err := service.core.readableFields(ctx, session, query.Object, fields)
+	// Formula fields are computed at read, never stored. Load the
+	// field rules so requested (or AllFields) formula fields can be
+	// computed from the full record before stripping.
+	rules, err := service.core.loadObjectRules(ctx, session, query.Object, false)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	var wantedFormulas map[string]bool
+	if rules != nil && len(rules.formulaFields()) > 0 {
+		wantedFormulas = map[string]bool{}
+		for _, rule := range rules.formulaFields() {
+			if query.AllFields {
+				wantedFormulas[rule.api] = true
+			}
+		}
+		for _, field := range fields {
+			if rule := rules.fields[field]; rule != nil && rule.dataType == "formula" {
+				wantedFormulas[field] = true
+			}
+		}
+		if len(wantedFormulas) == 0 {
+			wantedFormulas = nil
+		}
+	}
+	readableFields := fields
+	if wantedFormulas != nil {
+		// Dependencies need readability too (unreadable reads null),
+		// but only requested fields survive stripping.
+		seen := map[string]bool{}
+		for _, field := range readableFields {
+			seen[field] = true
+		}
+		for _, field := range rules.order {
+			if !seen[field] {
+				readableFields = append(readableFields, field)
+			}
+		}
+	}
+	readable, err := service.core.readableFields(ctx, session, query.Object, readableFields)
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -50,8 +88,23 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 	if err != nil {
 		return QueryResult{}, err
 	}
+	stripReadable := readable
+	if wantedFormulas != nil {
+		stripReadable = map[string]bool{}
+		for _, field := range fields {
+			stripReadable[field] = readable[field]
+		}
+		for field := range wantedFormulas {
+			stripReadable[field] = readable[field]
+		}
+	}
 	for index, record := range result.Records {
-		result.Records[index] = stripUnreadableFields(record, readable)
+		if wantedFormulas != nil {
+			if err := service.core.computeFormulaFields(ctx, session, query.Object, rules, record, wantedFormulas, readable); err != nil {
+				return QueryResult{}, err
+			}
+		}
+		result.Records[index] = stripUnreadableFields(record, stripReadable)
 	}
 	return result, nil
 }

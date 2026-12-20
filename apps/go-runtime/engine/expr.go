@@ -92,6 +92,46 @@ func (node *exprNode) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MarshalJSON writes the converted node shape back, so WAIT
+// continuations can store remaining steps in the scheduled job.
+func (node *exprNode) MarshalJSON() ([]byte, error) {
+	raw := map[string]any{"kind": node.Kind}
+	if node.Value != nil {
+		raw["value"] = node.Value
+	}
+	if node.Scope != "" {
+		raw["scope"] = node.Scope
+	}
+	if len(node.Path) > 0 {
+		raw["path"] = node.Path
+	}
+	if node.Raw != "" {
+		raw["raw"] = node.Raw
+	}
+	if node.Operator != "" {
+		raw["operator"] = node.Operator
+	}
+	if node.Left != nil {
+		raw["left"] = node.Left
+	}
+	if node.Right != nil {
+		raw["right"] = node.Right
+	}
+	if node.Operand != nil {
+		raw["value"] = node.Operand
+	}
+	if node.Name != "" {
+		raw["name"] = node.Name
+	}
+	if node.Category != "" {
+		raw["category"] = node.Category
+	}
+	if len(node.Args) > 0 {
+		raw["args"] = node.Args
+	}
+	return json.Marshal(raw)
+}
+
 // actionState is one action or binding evaluation: variables set by
 // LET and aliases, plus the effects collected so far.
 type actionState struct {
@@ -102,6 +142,31 @@ type actionState struct {
 	variables map[string]Value
 	effects   []Effect
 	needs     *NeedsInput
+	// Main-runtime action shape: branchEvent is "ok"/"yes"/"no" when
+	// the client re-runs a binding after an info/confirm screen;
+	// steps before that screen already saved and are skipped.
+	// continuation marks steps after WAIT (FLOW/CREATEPDF then run
+	// server-side). waitRemaining/waitDelay capture a WAIT.
+	bindingKey    string
+	event         string
+	branchEvent   string
+	branchDone    bool
+	continuation  bool
+	waitRemaining []*step
+	waitDelay     time.Duration
+	waitRequest   *WaitRequest
+	// recordContext is set only when evaluating stored record
+	// formulas (formula fields, formula defaults, validation rules).
+	recordContext *recordEvalContext
+}
+
+// recordEvalContext resolves $Record and bare field references, and
+// ISNEW / ISCHANGED / PRIORVALUE, for one record being read or saved.
+type recordEvalContext struct {
+	values  Record // current (merged on update) values
+	prior   Record // before this save; nil on create
+	isNew   bool
+	resolve func(ctx context.Context, path []string) (Value, error)
 }
 
 func newActionState(core *engineCore, session Session, pkg *tenantPackage, inputs ActionInputs) *actionState {
@@ -486,6 +551,11 @@ func (state *actionState) evalReference(ctx context.Context, node *exprNode) (Va
 	path := referencePath(node)
 	joined := strings.Join(path, ".")
 	switch node.Scope {
+	case "record":
+		if state.recordContext == nil || state.recordContext.resolve == nil {
+			return nil, fmt.Errorf("record reference @%s has no record context", node.Raw)
+		}
+		return state.recordContext.resolve(ctx, path)
 	case "variable":
 		if len(path) == 0 {
 			return nil, nil
@@ -723,13 +793,40 @@ func (state *actionState) evalCall(ctx context.Context, node *exprNode) (Value, 
 	case "FLOW":
 		return nil, fmt.Errorf("FLOW cannot be used as a value; run it as an action step")
 	case "ISNEW":
+		if state.recordContext != nil {
+			return state.recordContext.isNew, nil
+		}
 		// No prior record context exists server-side, so a record is
 		// always new, never changed, with no prior value.
 		return true, nil
 	case "ISCHANGED":
-		return false, nil
+		if state.recordContext == nil {
+			return false, nil
+		}
+		if err := argCount(node, 1, 1); err != nil {
+			return nil, err
+		}
+		field, ok := nameArgument(node.Args[0])
+		if !ok {
+			return nil, fmt.Errorf("ISCHANGED expects a field reference")
+		}
+		if state.recordContext.isNew {
+			return true, nil
+		}
+		return !valuesEqual(state.recordContext.values[field],
+			state.recordContext.prior[field]), nil
 	case "PRIORVALUE":
-		return nil, nil
+		if state.recordContext == nil {
+			return nil, nil
+		}
+		if err := argCount(node, 1, 1); err != nil {
+			return nil, err
+		}
+		field, ok := nameArgument(node.Args[0])
+		if !ok {
+			return nil, fmt.Errorf("PRIORVALUE expects a field reference")
+		}
+		return state.recordContext.prior[field], nil
 	}
 
 	args, err := state.evalArgs(ctx, node)

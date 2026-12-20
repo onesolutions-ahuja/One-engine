@@ -71,6 +71,7 @@ type Services struct {
 	Credentials  CredentialService
 	Documents    DocumentService
 	Transactions TransactionService
+	Guests       GuestService
 }
 
 // Error is the one error type generated code and the HTTP layer handle.
@@ -261,6 +262,14 @@ type SessionService interface {
 
 	// RefreshPlatformSession rotates the platform login's tokens.
 	RefreshPlatformSession(ctx context.Context, refreshToken string) (Session, TokenPair, error)
+
+	// SignInPerson switches the signed-in person, for SIGNIN.
+	// Staff sign-in (StaffMember of the actor, PIN) returns the
+	// same session with staff identity set and an empty TokenPair:
+	// the token does not change. User sign-in (PIN or password)
+	// returns the new session and its tokens. PIN lockout copies
+	// the runtime: 5 wrong tries lock for 15 minutes.
+	SignInPerson(ctx context.Context, session Session, userID string, pinOrPassword string) (Session, TokenPair, error)
 
 	// SignOut revokes the whole sign-in family, platform and app
 	// sessions alike, matching the platform today.
@@ -521,6 +530,12 @@ type PermissionService interface {
 	// failure counter and lockout run server-side, and the PIN itself
 	// is never stored or logged.
 	VerifyPIN(ctx context.Context, session Session, userID string, pin string) (bool, error)
+
+	// VerifyPersonPIN checks a PIN for a person holding the named
+	// role or custom permission, for VERIFYPIN gates. Bool only:
+	// wrong, missing and locked all return false, with the same
+	// 5-wrong / 15-minute lockout as VerifyPIN.
+	VerifyPersonPIN(ctx context.Context, session Session, pin string, roleOrPermission string) (bool, error)
 }
 
 // EffectKind is one client-side effect an action asks for. Effects are
@@ -530,21 +545,22 @@ type PermissionService interface {
 type EffectKind string
 
 const (
-	EffectScreen      EffectKind = "screen"
-	EffectCloseScreen EffectKind = "close-screen"
-	EffectLockScreen  EffectKind = "lock-screen"
-	EffectInfoScreen  EffectKind = "info-screen"
-	EffectSetValue    EffectKind = "set-value"
-	EffectSetProperty EffectKind = "set-property"
-	EffectPageValue   EffectKind = "page-value"
-	EffectRunOnPage   EffectKind = "run-on-page"
-	EffectNavigate    EffectKind = "navigate"
-	EffectFilter      EffectKind = "filter"
-	EffectDevice      EffectKind = "device"
-	EffectPrint       EffectKind = "print"
-	EffectPairDisplay EffectKind = "pair-display"
-	EffectPairGuest   EffectKind = "pair-guest"
-	EffectWait        EffectKind = "wait"
+	EffectScreen        EffectKind = "screen"
+	EffectCloseScreen   EffectKind = "close-screen"
+	EffectLockScreen    EffectKind = "lock-screen"
+	EffectInfoScreen    EffectKind = "info-screen"
+	EffectConfirmScreen EffectKind = "confirm-screen"
+	EffectSetValue      EffectKind = "set-value"
+	EffectSetProperty   EffectKind = "set-property"
+	EffectPageValue     EffectKind = "page-value"
+	EffectRunOnPage     EffectKind = "run-on-page"
+	EffectNavigate      EffectKind = "navigate"
+	EffectFilter        EffectKind = "filter"
+	EffectDevice        EffectKind = "device"
+	EffectPrint         EffectKind = "print"
+	EffectPairDisplay   EffectKind = "pair-display"
+	EffectPairGuest     EffectKind = "pair-guest"
+	EffectFlow          EffectKind = "flow"
 )
 
 // Effect is one client-side effect. Only the fields its Kind uses are
@@ -567,6 +583,9 @@ type Effect struct {
 	DeviceCommand string
 	Text          string
 	Template      string
+	Style         string // info/confirm: "" or "danger"
+	Size          string // info/confirm: "small", "medium", "large"
+	FlowAPI       string // flow: the flow to run after save
 }
 
 // NeedsKind is a question the client must answer before the action can
@@ -574,8 +593,8 @@ type Effect struct {
 type NeedsKind string
 
 const (
-	NeedsConfirm  NeedsKind = "confirm"
-	NeedsLocation NeedsKind = "location"
+	NeedsLocation  NeedsKind = "location"
+	NeedsCreatePDF NeedsKind = "create-pdf"
 )
 
 // NeedsInput pauses an action: nothing is saved, the client answers,
@@ -585,6 +604,11 @@ type NeedsInput struct {
 	Kind   NeedsKind
 	Key    string
 	Prompt string
+	// Template and RecordID are set for NeedsCreatePDF: what the
+	// client must render, exactly as the main runtime's browser
+	// CREATEPDF device step does.
+	Template string
+	RecordID string
 }
 
 // ActionInputs is what one action run receives: page and component
@@ -594,16 +618,31 @@ type ActionInputs struct {
 	Values    map[string]Value
 	Answers   map[string]Value
 	RequestID string
+	// Continuation is the opaque token the engine issued when this
+	// action was scheduled after WAIT. Empty on a normal tap.
+	Continuation string
 }
 
 // ActionResult is what one action run returns. Warnings carries
 // post-commit failures the user should see without undoing the save,
 // such as the runtime's "Saved, but not sent" message.
+// WaitRequest asks the engine to pause this action, for WAIT.
+// The engine creates a durable scheduled job and later calls
+// ExecuteAction again with ActionInputs.Continuation set, so
+// generated code resumes at ResumeStep, exactly as the main
+// runtime's durable WAIT job resumes the action. Seconds is the
+// delay, 1 second to 365 days.
+type WaitRequest struct {
+	Seconds    int
+	ResumeStep string
+}
+
 type ActionResult struct {
 	Values   map[string]Value
 	Effects  []Effect
 	Warnings []string
 	Needs    *NeedsInput
+	Wait     *WaitRequest
 }
 
 // ActionFunc is one generated action function. It must be safe to run
@@ -616,8 +655,10 @@ type ActionFunc func(ctx context.Context, services Services, session Session, in
 
 // FlowService runs flows and generated actions on the server.
 type FlowService interface {
-	// RunFlow runs one autolaunched flow by API name, for the FLOW
-	// command. Flow:<api> execute permission is checked inside.
+	// RunFlow runs one autolaunched flow by API name on the server.
+	// Immediate FLOW is a client effect after save (EffectFlow),
+	// as in the main runtime; RunFlow is for after WAIT and
+	// generated server code. Flow:<api> execute is checked inside.
 	RunFlow(ctx context.Context, session Session, flowAPI string, inputs map[string]Value) (map[string]Value, error)
 
 	// RegisterAction makes one generated action callable by its
@@ -677,10 +718,21 @@ type CredentialService interface {
 
 // DocumentService makes server-side documents.
 type DocumentService interface {
-	// CreatePDF renders one record with its print template and
-	// returns the stored file id, for CREATEPDF. Printing itself is
-	// a client effect (EffectPrint).
+	// CreatePDF renders one record with its print template on the
+	// server and returns the stored file id. Immediate CREATEPDF
+	// is a client device step (NeedsCreatePDF) as in the main
+	// runtime; this is for CREATEPDF after WAIT. Printing itself
+	// is a client effect (EffectPrint).
 	CreatePDF(ctx context.Context, session Session, object string, recordID string) (fileID string, err error)
+}
+
+// GuestService issues guest links, for GUESTLINK. Security manage,
+// guest access on and the record readable by the actor are checked
+// inside; any live link for the app and record is revoked first.
+// The returned string is the guest URL; its secret is shown once
+// and only its hash is stored.
+type GuestService interface {
+	GuestLink(ctx context.Context, session Session, appAPIName string, recordID string) (string, error)
 }
 
 // TransactionOptions controls one action transaction.

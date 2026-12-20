@@ -24,6 +24,42 @@ type permissionService struct {
 	core *engineCore
 }
 
+// cachedDecision is one RBAC answer held briefly. Real
+// md_rbac_decision costs ~1-2ms a call and md_object_access_fast
+// ~10ms; a page load asks the same questions repeatedly. Answers
+// are cached for two seconds per tenant/user/resource/action, so a
+// permission change takes at most two seconds to bite. Errors are
+// never cached: missing platform functions fail closed every time.
+type cachedDecision struct {
+	allowed bool
+	expires time.Time
+}
+
+const decisionCacheTTL = 2 * time.Second
+
+func (core *engineCore) cachedDecision(key string) (bool, bool) {
+	if core.decisions == nil {
+		return false, false
+	}
+	value, ok := core.decisions.Load(key)
+	if !ok {
+		return false, false
+	}
+	decision := value.(cachedDecision)
+	if time.Now().After(decision.expires) {
+		core.decisions.Delete(key)
+		return false, false
+	}
+	return decision.allowed, true
+}
+
+func (core *engineCore) storeDecision(key string, allowed bool) {
+	if core.decisions == nil {
+		return
+	}
+	core.decisions.Store(key, cachedDecision{allowed: allowed, expires: time.Now().Add(decisionCacheTTL)})
+}
+
 func (service *permissionService) Allowed(ctx context.Context, session Session, resource string, action PermissionAction) (bool, error) {
 	answers, err := service.AllowedMany(ctx, session, []PermissionCheck{{Resource: resource, Action: action}})
 	if err != nil {
@@ -44,6 +80,19 @@ func (service *permissionService) AllowedMany(ctx context.Context, session Sessi
 		return answers, nil
 	}
 	if service.core.postgres() {
+		missing := make([]PermissionCheck, 0, len(checks))
+		for _, check := range checks {
+			key := session.tenantID + "/" + session.userID + "/" + check.Resource + "/" + string(check.Action)
+			if allowed, ok := service.core.cachedDecision(key); ok {
+				answers[check] = allowed
+			} else {
+				missing = append(missing, check)
+			}
+		}
+		if len(missing) == 0 {
+			return answers, nil
+		}
+		checks = missing
 		resources := make([]string, len(checks))
 		actions := make([]string, len(checks))
 		for index, check := range checks {
@@ -69,6 +118,8 @@ ORDER BY q.ordinal`, session.tenantID, session.userID, resources, actions)
 			if _, ok := answers[check]; !ok {
 				answers[check] = false
 			}
+			key := session.tenantID + "/" + session.userID + "/" + check.Resource + "/" + string(check.Action)
+			service.core.storeDecision(key, answers[check])
 		}
 		return answers, nil
 	}
@@ -318,11 +369,14 @@ func hashPIN(pin string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	digest, err := scrypt.Key([]byte(pin), salt, 16384, 8, 1, 64)
+	// The platform uses the salt hex string itself as the scrypt
+	// salt bytes (till-pin-service.ts), not the decoded bytes.
+	saltHex := hex.EncodeToString(salt)
+	digest, err := scrypt.Key([]byte(pin), []byte(saltHex), 16384, 8, 1, 64)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("scrypt:%s:%s", hex.EncodeToString(salt), hex.EncodeToString(digest)), nil
+	return fmt.Sprintf("scrypt:%s:%s", saltHex, hex.EncodeToString(digest)), nil
 }
 
 func checkPINHash(storedHash, pin string) bool {
@@ -330,15 +384,12 @@ func checkPINHash(storedHash, pin string) bool {
 	if match == nil || !pinPattern.MatchString(pin) {
 		return false
 	}
-	salt, err := hex.DecodeString(match[1])
-	if err != nil {
-		return false
-	}
 	expected, err := hex.DecodeString(match[2])
 	if err != nil {
 		return false
 	}
-	digest, err := scrypt.Key([]byte(pin), salt, 16384, 8, 1, 64)
+	// Salt bytes are the hex string itself, as the platform stores it.
+	digest, err := scrypt.Key([]byte(pin), []byte(match[1]), 16384, 8, 1, 64)
 	if err != nil {
 		return false
 	}
@@ -505,4 +556,64 @@ VALUES ($1, $2, $3, $4::jsonb)`, session.tenantID, session.userID, action,
 func tokenFingerprint(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
+}
+
+// VerifyPersonPIN is the owner-approved VERIFYPIN gate (the main
+// runtime has no such gate): true when the PIN matches any enabled
+// user in the tenant holding the named role or the custom permission
+// CustomPermission:<name> read. Each candidate is checked with the
+// same lockout and audit as VerifyPIN, stopping at the first match.
+func (service *permissionService) VerifyPersonPIN(ctx context.Context, session Session, pin string, roleOrPermission string) (bool, error) {
+	if session.tenantID == "" || roleOrPermission == "" || !pinPattern.MatchString(pin) {
+		return false, nil
+	}
+	if service.core.postgres() {
+		rows, err := service.core.querierFor(ctx).query(ctx, `
+SELECT u.id FROM md_users u
+WHERE u.tenant_id = $1 AND u.enabled = true
+  AND (EXISTS (SELECT 1 FROM md_user_roles ur
+        JOIN md_roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id
+        WHERE ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND r.api_name = $2)
+    OR md_rbac_allowed($1, u.id, 'CustomPermission:' || $2, 'read'))
+ORDER BY u.id`, session.tenantID, roleOrPermission)
+		if err != nil {
+			return false, err
+		}
+		for _, row := range rows {
+			verified, err := service.verifyPINPostgres(ctx, session, rowString(row, "id"), pin)
+			if err != nil {
+				return false, err
+			}
+			if verified {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	// Memory mode: package roles and custom permissions by user.
+	memory := service.core.memory
+	for key, user := range memory.users {
+		if user.TenantID != session.tenantID {
+			continue
+		}
+		candidate := Session{tenantID: session.tenantID, userID: user.UserID, appAPI: session.appAPI}
+		holds := false
+		for _, roleName := range memory.rolesByUser[key] {
+			if roleName == roleOrPermission {
+				holds = true
+			}
+		}
+		if !holds {
+			allowed, err := service.Allowed(ctx, candidate,
+				"CustomPermission:"+roleOrPermission, PermissionRead)
+			if err != nil {
+				return false, err
+			}
+			holds = allowed
+		}
+		if holds && service.verifyPINMemory(session, user.UserID, pin) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

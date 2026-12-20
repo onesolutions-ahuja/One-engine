@@ -9,16 +9,18 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 )
 
 // This file executes converted action steps (functions.json bindings)
 // on the server for the Flutter shell and generated web code, copying
-// the App Studio runtime's action behaviour: one transaction's worth
-// of record writes through the record service, client effects
-// returned (never executed here), messages queued after commit,
-// callouts by rollback-and-re-run, and confirm/location pauses that
-// save nothing until the client answers.
+// the MAIN App Studio runtime's action behaviour: one transaction's
+// worth of record writes, info/confirm screens and FLOW as effects
+// after the save commits (branches re-run the binding with event
+// "ok"/"yes"/"no"), CREATEPDF as a browser device step, WAIT as a
+// durable scheduled continuation, messages queued after commit, and
+// callouts by rollback-and-re-run.
 
 // step is one converted action step.
 type step struct {
@@ -83,6 +85,59 @@ func (target *step) UnmarshalJSON(data []byte) error {
 		Body: raw.Body, ElseBody: raw.ElseBody, Guards: raw.Guards,
 	}
 	return nil
+}
+
+// MarshalJSON writes the converted step shape back, so WAIT
+// continuations can store the remaining steps in the scheduled job.
+func (source *step) MarshalJSON() ([]byte, error) {
+	type stepJSON struct {
+		Name     string           `json:"name"`
+		Object   string           `json:"object,omitempty"`
+		Alias    string           `json:"alias,omitempty"`
+		Values   []*exprNode      `json:"values,omitempty"`
+		Fields   []stepFieldValue `json:"fields,omitempty"`
+		ID       *exprNode        `json:"id,omitempty"`
+		Source   *exprNode        `json:"source,omitempty"`
+		Message  *exprNode        `json:"message,omitempty"`
+		Style    *exprNode        `json:"style,omitempty"`
+		Size     *exprNode        `json:"size,omitempty"`
+		Screen   *screenSpec      `json:"screen,omitempty"`
+		Body     []*step          `json:"body,omitempty"`
+		ElseBody []*step          `json:"elseBody,omitempty"`
+		Guards   []stepGuard      `json:"guards,omitempty"`
+	}
+	return json.Marshal(stepJSON{
+		Name: source.Name, Object: source.Object, Alias: source.Alias,
+		Values: source.Values, Fields: source.Fields, ID: source.ID,
+		Source: source.Source, Message: source.Message, Style: source.Style,
+		Size: source.Size, Screen: source.Screen, Body: source.Body,
+		ElseBody: source.ElseBody, Guards: source.Guards,
+	})
+}
+
+func (source stepFieldValue) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Field string    `json:"field"`
+		Value *exprNode `json:"value"`
+	}{Field: source.Field, Value: source.Value})
+}
+
+func (source stepGuard) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Condition *exprNode `json:"condition"`
+	}{Condition: source.Condition})
+}
+
+func (source *screenSpec) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Page      string    `json:"page,omitempty"`
+		Mode      string    `json:"mode,omitempty"`
+		Record    *exprNode `json:"record,omitempty"`
+		MultiPage string    `json:"multiPage,omitempty"`
+		Tab       *int      `json:"tab,omitempty"`
+		Seconds   *int      `json:"seconds,omitempty"`
+	}{Page: source.Page, Mode: source.Mode, Record: source.Record,
+		MultiPage: source.MultiPage, Tab: source.Tab, Seconds: source.Seconds})
 }
 
 func (target *stepFieldValue) UnmarshalJSON(data []byte) error {
@@ -287,9 +342,24 @@ func (core *engineCore) runBinding(ctx context.Context, session Session, pkg *te
 		return ActionResult{}, &Error{Code: CodeNotFound, Message: "Binding " + bindingKey + " was not found"}
 	}
 	state := newActionState(core, session, pkg, inputs)
+	state.bindingKey = bindingKey
+	state.event = event
+	if event == "ok" || event == "yes" || event == "no" {
+		// Branch re-run after an info/confirm screen: the same
+		// binding's steps, skipping everything before that screen.
+		state.branchEvent = event
+	}
 	switch parsed.Kind {
 	case "action-flows":
 		flow := parsed.Events[event]
+		if flow == nil && state.branchEvent != "" {
+			flow = parsed.Events["click"]
+			if flow == nil && len(parsed.Events) == 1 {
+				for _, only := range parsed.Events {
+					flow = only
+				}
+			}
+		}
 		if flow == nil && event == "" && len(parsed.Events) == 1 {
 			for _, only := range parsed.Events {
 				flow = only
@@ -348,16 +418,21 @@ func (state *actionState) bindingValue(ctx context.Context, parsed *binding) (Va
 
 func (state *actionState) runStepsResult(ctx context.Context, steps []*step) (ActionResult, error) {
 	err := state.runSteps(ctx, steps)
+	if errors.Is(err, errWait) {
+		state.parkWaitPayload()
+	}
 	result := ActionResult{
 		Values:  map[string]Value{},
 		Effects: state.effects,
 		Needs:   state.needs,
+		Wait:    state.waitRequest,
 	}
 	for name, value := range state.variables {
 		result.Values[name] = value
 	}
 	switch {
-	case err == nil, errors.Is(err, errExitSub), errors.Is(err, errStopAction):
+	case err == nil, errors.Is(err, errExitSub), errors.Is(err, errStopAction),
+		errors.Is(err, errWait):
 		return result, nil
 	case errors.Is(err, errNeedsInput):
 		// Nothing after the question ran; the caller returns Needs
@@ -371,15 +446,36 @@ func (state *actionState) runStepsResult(ctx context.Context, steps []*step) (Ac
 }
 
 func (state *actionState) runSteps(ctx context.Context, steps []*step) error {
-	for _, current := range steps {
+	for index, current := range steps {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if state.branchEvent != "" && !state.branchDone && current != nil &&
+			!state.isBranchStep(current) {
+			// Already saved before the info/confirm screen; the
+			// branch re-run must not run it again.
+			continue
+		}
 		if err := state.runStep(ctx, current); err != nil {
+			if errors.Is(err, errWait) {
+				state.waitRemaining = append(state.waitRemaining, steps[index+1:]...)
+			}
 			return err
 		}
 	}
 	return nil
+}
+
+// isBranchStep reports whether a step is the info/confirm screen a
+// branch event answers (ACTIONS containers are searched inside).
+func (state *actionState) isBranchStep(current *step) bool {
+	switch state.branchEvent {
+	case "ok":
+		return current.Name == "INFOSCREEN" || current.Name == "ACTIONS"
+	case "yes", "no":
+		return current.Name == "CONFIRMSCREEN" || current.Name == "ACTIONS"
+	}
+	return false
 }
 
 // guardsPass evaluates a step's guards: every guard must be true for
@@ -525,12 +621,18 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		state.addEffect(Effect{Kind: EffectLockScreen})
 		return nil
 	case "INFOSCREEN":
-		message, style, err := state.messageAndStyle(ctx, current)
+		if state.branchEvent == "ok" && !state.branchDone {
+			state.branchDone = true
+			return state.runSteps(ctx, current.Body)
+		}
+		message, style, size, err := state.messageStyleSize(ctx, current)
 		if err != nil {
 			return err
 		}
-		state.addEffect(Effect{Kind: EffectInfoScreen, Message: message, Value: style})
-		return state.runSteps(ctx, current.Body)
+		state.addEffect(Effect{Kind: EffectInfoScreen, Message: message, Style: style, Size: size})
+		// The save before the box commits; the branch body runs
+		// when the client re-runs this binding with event "ok".
+		return errStopAction
 	case "CONFIRMSCREEN":
 		return state.confirmScreen(ctx, current)
 	case "LOCATION":
@@ -542,27 +644,7 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		state.setAlias(current.Alias, answer)
 		return nil
 	case "WAIT":
-		values, err := state.evalValues(ctx, current.Values)
-		if err != nil {
-			return err
-		}
-		seconds := 0.0
-		if len(values) > 0 {
-			minutes, err := toNumber(values[0])
-			if err != nil {
-				return err
-			}
-			seconds += minutes * 60
-		}
-		if len(values) > 1 {
-			extra, err := toNumber(values[1])
-			if err != nil {
-				return err
-			}
-			seconds += extra
-		}
-		state.addEffect(Effect{Kind: EffectWait, Seconds: int(seconds)})
-		return nil
+		return state.waitStep(ctx, current)
 	case "DEVICE":
 		values, err := state.evalValues(ctx, current.Values)
 		if err != nil {
@@ -623,10 +705,10 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		return state.messageStep(ctx, current)
 	case "CREATEPDF":
 		return state.createPDFStep(ctx, current)
-	case "GUESTLINK", "SIGNIN":
-		// Not invented: the owner decides how these work in GO
-		// Publish, so the step fails clearly until then.
-		return &Error{Code: CodeUnavailable, Message: current.Name + " is not available in GO Publish yet"}
+	case "GUESTLINK":
+		return state.guestLinkStep(ctx, current)
+	case "SIGNIN":
+		return state.signInStep(ctx, current)
 	default:
 		return fmt.Errorf("unknown action command %s", current.Name)
 	}
@@ -663,49 +745,128 @@ func (state *actionState) screenEffect(ctx context.Context, current *step) error
 	return nil
 }
 
-func (state *actionState) messageAndStyle(ctx context.Context, current *step) (string, Value, error) {
+func (state *actionState) messageStyleSize(ctx context.Context, current *step) (string, string, string, error) {
 	message := ""
 	if current.Message != nil {
 		value, err := state.eval(ctx, current.Message)
 		if err != nil {
-			return "", nil, err
+			return "", "", "", err
 		}
 		message = toText(value)
 	} else if len(current.Values) > 0 {
 		value, err := state.eval(ctx, current.Values[0])
 		if err != nil {
-			return "", nil, err
+			return "", "", "", err
 		}
 		message = toText(value)
 	}
-	var style Value
+	style, size := "", ""
 	if current.Style != nil {
 		value, err := state.eval(ctx, current.Style)
 		if err != nil {
-			return "", nil, err
+			return "", "", "", err
 		}
-		style = value
+		style = toText(value)
 	}
-	return message, style, nil
+	if current.Size != nil {
+		value, err := state.eval(ctx, current.Size)
+		if err != nil {
+			return "", "", "", err
+		}
+		size = toText(value)
+	}
+	return message, style, size, nil
 }
 
 func (state *actionState) confirmScreen(ctx context.Context, current *step) error {
-	answer, ok := state.inputs.Answers["confirm"]
-	if !ok {
-		message, _, err := state.messageAndStyle(ctx, current)
+	if (state.branchEvent == "yes" || state.branchEvent == "no") && !state.branchDone {
+		branch := state.branchEvent
+		state.branchDone = true
+		if branch == "yes" {
+			return state.runSteps(ctx, current.Body)
+		}
+		return state.runSteps(ctx, current.ElseBody)
+	}
+	message, style, size, err := state.messageStyleSize(ctx, current)
+	if err != nil {
+		return err
+	}
+	state.addEffect(Effect{Kind: EffectConfirmScreen, Message: message, Style: style, Size: size})
+	// The save before the box commits; Yes/No re-run this binding
+	// with event "yes"/"no", each in its own transaction.
+	return errStopAction
+}
+
+// waitStep stops the action and asks the engine to schedule the
+// remaining steps as a durable job. ResumeStep is "wait:<uuid>",
+// unique per WAIT; the remaining steps travel in the job payload.
+func (state *actionState) waitStep(ctx context.Context, current *step) error {
+	values, err := state.evalValues(ctx, current.Values)
+	if err != nil {
+		return err
+	}
+	seconds := 0.0
+	if len(values) > 0 {
+		minutes, err := toNumber(values[0])
 		if err != nil {
 			return err
 		}
-		state.needs = &NeedsInput{Kind: NeedsConfirm, Key: "confirm", Prompt: message}
-		return errNeedsInput
+		seconds += minutes * 60
 	}
-	if truthy(answer) {
-		return state.runSteps(ctx, current.Body)
+	if len(values) > 1 {
+		extra, err := toNumber(values[1])
+		if err != nil {
+			return err
+		}
+		seconds += extra
 	}
-	if len(current.ElseBody) > 0 {
-		return state.runSteps(ctx, current.ElseBody)
+	// Main clamp: 1 second to 365 days.
+	if seconds < 1 {
+		seconds = 1
 	}
-	return errStopAction
+	if seconds > 365*24*3600 {
+		seconds = 365 * 24 * 3600
+	}
+	state.waitDelay = time.Duration(seconds) * time.Second
+	resumeStep := "wait:" + freshIdempotencyKey()
+	state.waitRequest = &WaitRequest{Seconds: int(seconds), ResumeStep: resumeStep}
+	return errWait
+}
+
+// parkWaitPayload stores the interpreter continuation for the
+// engine scheduler, keyed by ResumeStep. ExecuteAction consumes it
+// after commit; a direct runBinding caller sees result.Wait only.
+func (state *actionState) parkWaitPayload() {
+	if state.waitRequest == nil || state.core == nil {
+		return
+	}
+	core := state.core
+	if core.waitMu == nil {
+		core.waitMu = &sync.Mutex{}
+	}
+	core.waitMu.Lock()
+	defer core.waitMu.Unlock()
+	if core.waitPayloads == nil {
+		core.waitPayloads = map[string]continuationPayload{}
+	}
+	variables := map[string]Value{}
+	for name, value := range state.variables {
+		variables[name] = value
+	}
+	app := App{}
+	if state.pkg != nil {
+		app = state.pkg.app
+	}
+	core.waitPayloads[state.waitRequest.ResumeStep] = continuationPayload{
+		ResumeStep: state.waitRequest.ResumeStep,
+		Session:    snapshotSession(state.session),
+		App:        app,
+		BindingKey: state.bindingKey,
+		Event:      state.event,
+		Values:     state.inputs.Values,
+		Variables:  variables,
+		Steps:      state.waitRemaining,
+	}
 }
 
 func (state *actionState) setEffect(ctx context.Context, current *step) error {
@@ -1031,21 +1192,19 @@ func (state *actionState) repeatLoop(ctx context.Context, current *step) error {
 }
 
 func (state *actionState) runFlowStep(ctx context.Context, current *step) error {
-	if state.core == nil || state.core.services.Flows == nil {
-		return &Error{Code: CodeUnavailable, Message: "Flows are not available"}
+	if state.continuation {
+		// After WAIT there is no client: the flow runs server-side
+		// (autolaunched), as in the main runtime.
+		if state.core == nil || state.core.services.Flows == nil {
+			return &Error{Code: CodeUnavailable, Message: "Flows are not available"}
+		}
+		_, err := state.core.services.Flows.RunFlow(ctx, state.session, current.Object, nil)
+		return err
 	}
-	flowAPI := current.Object
-	if queue := postCommitFrom(ctx); queue != nil {
-		// Flows run after the action commits, in order.
-		core, session := state.core, state.session
-		queue.add(func() error {
-			_, err := core.services.Flows.RunFlow(context.Background(), session, flowAPI, nil)
-			return err
-		})
-		return nil
-	}
-	_, err := state.core.services.Flows.RunFlow(ctx, state.session, flowAPI, nil)
-	return err
+	// FLOW is a screen effect after the save commits; the action
+	// carries on.
+	state.addEffect(Effect{Kind: EffectFlow, FlowAPI: current.Object})
+	return nil
 }
 
 func (state *actionState) calloutStep(ctx context.Context, current *step) error {
@@ -1093,17 +1252,109 @@ func (state *actionState) messageStep(ctx context.Context, current *step) error 
 }
 
 func (state *actionState) createPDFStep(ctx context.Context, current *step) error {
-	if state.core == nil || state.core.services.Documents == nil {
-		return &Error{Code: CodeUnavailable, Message: "PDF creation is not available"}
-	}
 	recordID, err := state.stepRecordID(ctx, current)
 	if err != nil {
 		return err
 	}
-	fileID, err := state.core.services.Documents.CreatePDF(ctx, state.session, current.Object, recordID)
+	if state.continuation {
+		// After WAIT the server renders, as in the main runtime.
+		if state.core == nil || state.core.services.Documents == nil {
+			return &Error{Code: CodeUnavailable, Message: "PDF creation is not available"}
+		}
+		fileID, err := state.core.services.Documents.CreatePDF(ctx, state.session, current.Object, recordID)
+		if err != nil {
+			return err
+		}
+		state.setAlias(current.Alias, Record{"FileId": fileID})
+		return nil
+	}
+	// Immediate CREATEPDF is a browser device step: pause, the
+	// client renders and uploads, and the action re-runs with the
+	// answer under "createPdf" (a file id string or {FileId}).
+	// Nothing is saved until then; an uploaded PDF is not rolled
+	// back by a later failure, matching the main runtime.
+	if answer, ok := state.inputs.Answers["createPdf"]; ok {
+		fileID := ""
+		switch value := answer.(type) {
+		case string:
+			fileID = value
+		case Record:
+			fileID = toText(value["FileId"])
+		}
+		state.setAlias(current.Alias, Record{"FileId": fileID})
+		return nil
+	}
+	state.needs = &NeedsInput{
+		Kind: NeedsCreatePDF, Key: "createPdf",
+		Template: current.Object, RecordID: recordID,
+	}
+	return errNeedsInput
+}
+
+func (state *actionState) guestLinkStep(ctx context.Context, current *step) error {
+	if state.core == nil || state.core.services.Guests == nil {
+		return &Error{Code: CodeUnavailable, Message: "Guest links are not available"}
+	}
+	values, err := state.evalValues(ctx, current.Values)
 	if err != nil {
 		return err
 	}
-	state.setAlias(current.Alias, Record{"FileId": fileID})
+	appAPIName := current.Object
+	recordID := ""
+	if len(values) > 0 && appAPIName == "" {
+		appAPIName = toText(values[0])
+		if len(values) > 1 {
+			recordID = recordIDText(values[1])
+		}
+	} else if len(values) > 0 {
+		recordID = recordIDText(values[0])
+	}
+	linkURL, err := state.core.services.Guests.GuestLink(ctx, state.session, appAPIName, recordID)
+	if err != nil {
+		return err
+	}
+	// Alias {Url, Path, Id}: Path and Id come from the link itself.
+	path := linkURL
+	if index := strings.Index(linkURL, "/guest/"); index >= 0 {
+		path = linkURL[index:]
+	}
+	id := strings.TrimPrefix(path, "/guest/")
+	if dot := strings.Index(id, "."); dot >= 0 {
+		id = id[:dot]
+	}
+	state.setAlias(current.Alias, Record{"Url": linkURL, "Path": path, "Id": id})
+	return nil
+}
+
+func (state *actionState) signInStep(ctx context.Context, current *step) error {
+	if state.core == nil || state.core.services.Sessions == nil {
+		return &Error{Code: CodeUnavailable, Message: "Sign-in is not available"}
+	}
+	values, err := state.evalValues(ctx, current.Values)
+	if err != nil {
+		return err
+	}
+	userID, secret, page := "", "", current.Object
+	if len(values) > 0 {
+		userID = recordIDText(values[0])
+	}
+	if len(values) > 1 {
+		secret = toText(values[1])
+	}
+	if len(values) > 2 {
+		page = toText(values[2])
+	}
+	// Tokens are parked on the core by SignInPerson and surfaced by
+	// the HTTP actions handler; they never enter action values.
+	session, _, err := state.core.services.Sessions.SignInPerson(ctx, state.session, userID, secret)
+	if err != nil {
+		return err
+	}
+	state.setAlias(current.Alias, Record{
+		"UserId": session.userID, "StaffId": session.staffID, "StaffName": session.staffName,
+	})
+	if page != "" {
+		state.addEffect(Effect{Kind: EffectScreen, Page: page, Mode: "current"})
+	}
 	return nil
 }

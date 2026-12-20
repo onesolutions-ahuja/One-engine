@@ -10,8 +10,12 @@ import (
 // Flow and action execution (step 8). One action is one transaction;
 // messages queue until after commit; a callout rolls the transaction
 // back, runs outside it, and re-runs the action with the cached
-// answer, as the runtime does. Confirm/location pause with nothing
-// saved. Request ids make a double tap run once.
+// answer, as the main runtime does. Info/confirm screens and FLOW
+// are effects after the save commits. Location/CREATEPDF pause with
+// nothing saved. WAIT returns a WaitRequest: after commit the
+// engine creates the durable scheduled job and later resumes the
+// action with ActionInputs.Continuation = ResumeStep. Request ids
+// make a double tap run once.
 
 type flowService struct {
 	core *engineCore
@@ -181,6 +185,14 @@ func (service *flowService) executeOnce(ctx context.Context, session Session, ap
 		}
 		// Needs returns through needsSignal above, after rollback.
 		result.Warnings = append(result.Warnings, queue.run()...)
+		if result.Wait != nil {
+			// Durable WAIT job, created only after the save
+			// commits, for interpreter and generated actions alike.
+			if err := service.scheduleWait(session, app, bindingKey, event, inputs, result.Wait); err != nil {
+				result.Warnings = append(result.Warnings,
+					"Saved, but the wait could not be scheduled - "+err.Error())
+			}
+		}
 		if len(result.Effects) > 50 {
 			result.Effects = result.Effects[:50]
 		}
@@ -194,3 +206,27 @@ type needsSignal struct {
 }
 
 func (signal *needsSignal) Error() string { return "action needs input" }
+
+// scheduleWait creates the durable job for one WaitRequest. The
+// interpreter parks its remaining steps keyed by ResumeStep;
+// generated code resumes itself, so its payload carries no steps.
+func (service *flowService) scheduleWait(session Session, app App, bindingKey, event string, inputs ActionInputs, wait *WaitRequest) error {
+	core := service.core
+	payload := continuationPayload{
+		ResumeStep: wait.ResumeStep,
+		Session:    snapshotSession(session),
+		App:        app,
+		BindingKey: bindingKey,
+		Event:      event,
+		Values:     inputs.Values,
+	}
+	if core.waitMu != nil {
+		core.waitMu.Lock()
+		if parked, ok := core.waitPayloads[wait.ResumeStep]; ok {
+			payload = parked
+			delete(core.waitPayloads, wait.ResumeStep)
+		}
+		core.waitMu.Unlock()
+	}
+	return core.scheduleContinuation(payload, time.Duration(wait.Seconds)*time.Second)
+}

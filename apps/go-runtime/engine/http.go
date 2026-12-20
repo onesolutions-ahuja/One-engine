@@ -48,6 +48,9 @@ func (server *Server) requireSession(next func(http.ResponseWriter, *http.Reques
 			return
 		}
 		ctx := WithClientIP(request.Context(), clientAddress(request))
+		if origin := request.Header.Get("Origin"); origin != "" {
+			ctx = WithOrigin(ctx, origin)
+		}
 		session, err := server.services.Sessions.ValidateAccessToken(ctx, token)
 		if err != nil {
 			writeError(writer, err)
@@ -435,6 +438,24 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 		})
 	if err != nil {
 		writeError(writer, err)
+		return
+	}
+	// SIGNIN tokens: ActionResult has no token field (approved
+	// api.go), so SignInPerson parks them on the core and they are
+	// surfaced once here, beside the action result.
+	if pending, ok := server.core.takePendingSignIn(session); ok {
+		response := map[string]any{"result": result}
+		if pending.tokens.AccessToken != "" {
+			response["access_token"] = pending.tokens.AccessToken
+			response["refresh_token"] = pending.tokens.RefreshToken
+			response["expires_in"] = int(time.Until(pending.tokens.AccessExpiresAt) / time.Second)
+		}
+		if pending.session.staffID != "" {
+			response["staff"] = map[string]any{
+				"id": pending.session.staffID, "name": pending.session.staffName,
+			}
+		}
+		writeJSON(writer, http.StatusOK, response)
 		return
 	}
 	writeJSON(writer, http.StatusOK, result)

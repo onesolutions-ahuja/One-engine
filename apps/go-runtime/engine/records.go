@@ -14,12 +14,13 @@ import (
 // md_records plus the native row exactly as the record engine does,
 // so the platform triggers (unique, reference, search index) apply.
 //
-// Not yet ported from the TypeScript record engine, and reported to
-// the owner rather than silently skipped: field defaults, validation
-// rules, before/after-save flows, rollups, autonumber, formula
-// fields, encrypted-field masking, delete cascade trees and recycle
-// bin. Until those land, Postgres writes must not replace the
-// current runtime for objects that use them.
+// Field defaults, validation and formula fields live in
+// fieldrules.go, copying the main record engine. Not yet ported,
+// and reported to the owner rather than silently skipped:
+// before/after-save flows, rollups, autonumber, encrypted-field
+// masking, delete cascade trees and recycle bin. Until those land,
+// Postgres writes must not replace the current runtime for objects
+// that use them.
 
 type recordService struct {
 	core *engineCore
@@ -54,6 +55,19 @@ func (service *recordService) Create(ctx context.Context, session Session, objec
 	if err := service.checkWriteFields(ctx, session, object, values, PermissionCreate); err != nil {
 		return nil, err
 	}
+	values = cloneRecord(values)
+	rules, err := service.core.loadObjectRules(ctx, session, object, true)
+	if err != nil {
+		return nil, err
+	}
+	if rules != nil {
+		if err := service.core.applyDefaults(ctx, session, object, rules, values); err != nil {
+			return nil, err
+		}
+		if err := service.core.validateRecordWrite(ctx, session, object, rules, values, nil, true); err != nil {
+			return nil, err
+		}
+	}
 	if service.core.postgres() {
 		return service.createPostgres(ctx, session, object, values)
 	}
@@ -73,7 +87,7 @@ func (service *recordService) Create(ctx context.Context, session Session, objec
 		}
 	}
 	service.core.memory.putRecord(session.tenantID, object, record)
-	return cloneRecord(record), nil
+	return service.withFormulaFields(ctx, session, object, rules, cloneRecord(record))
 }
 
 func (service *recordService) Get(ctx context.Context, session Session, object string, recordID string) (Record, error) {
@@ -103,13 +117,93 @@ WHERE r.tenant_id = %s AND r.object_api = %s AND r.id = %s
 			return nil, ErrNotFound
 		}
 		record := native.assembleRecord(rows[0])
-		return service.stripRecord(ctx, session, object, record)
+		return service.stripRecordWithFormulas(ctx, session, object, record)
 	}
 	record, found := service.core.memory.getRecord(session.tenantID, object, recordID)
 	if !found || !service.core.memoryRecordAllowed(session, object, record, PermissionRead) {
 		return nil, ErrNotFound
 	}
-	return service.stripRecord(ctx, session, object, record)
+	return service.stripRecordWithFormulas(ctx, session, object, record)
+}
+
+// stripRecordWithFormulas computes formula fields from the full
+// record, then strips unreadable fields (an unreadable formula
+// field is omitted; an unreadable dependency already read as null).
+func (service *recordService) stripRecordWithFormulas(ctx context.Context, session Session, object string, record Record) (Record, error) {
+	rules, err := service.core.loadObjectRules(ctx, session, object, false)
+	if err != nil {
+		return nil, err
+	}
+	if rules == nil || len(rules.formulaFields()) == 0 {
+		return service.stripRecord(ctx, session, object, record)
+	}
+	fields := make([]string, 0, len(rules.order))
+	fields = append(fields, rules.order...)
+	readable, err := service.core.readableFields(ctx, session, object, fields)
+	if err != nil {
+		return nil, err
+	}
+	if err := service.core.computeFormulaFields(ctx, session, object, rules, record, nil, readable); err != nil {
+		return nil, err
+	}
+	return stripUnreadableFields(record, readable), nil
+}
+
+// withFormulaFields computes formula fields for a write result,
+// honouring field readability.
+func (service *recordService) withFormulaFields(ctx context.Context, session Session, object string, rules *objectRules, record Record) (Record, error) {
+	if rules == nil || len(rules.formulaFields()) == 0 {
+		return record, nil
+	}
+	readable, err := service.core.readableFields(ctx, session, object, rules.order)
+	if err != nil {
+		return nil, err
+	}
+	if err := service.core.computeFormulaFields(ctx, session, object, rules, record, nil, readable); err != nil {
+		return nil, err
+	}
+	for _, rule := range rules.formulaFields() {
+		if !readable[rule.api] {
+			delete(record, rule.api)
+		}
+	}
+	return record, nil
+}
+
+// priorRecord reads the stored record before an update, unstripped,
+// for validation rules, ISCHANGED/PRIORVALUE and reparenting.
+func (service *recordService) priorRecord(ctx context.Context, session Session, object string, recordID string) (Record, error) {
+	if !service.core.postgres() {
+		record, found := service.core.memory.getRecord(session.tenantID, object, recordID)
+		if !found {
+			return nil, ErrNotFound
+		}
+		return record, nil
+	}
+	native, err := service.core.nativeMetadata(ctx, session.tenantID, object)
+	if err != nil {
+		return nil, err
+	}
+	builder := &sqlBuilder{}
+	tenantParam := builder.bind(session.tenantID)
+	objectParam := builder.bind(object)
+	idParam := builder.bind(recordID)
+	sql := fmt.Sprintf(`
+SELECT r.id, r.created_at, r.updated_at, COALESCE(r.owner_id, r.owner_queue_id) AS owner_id,
+  r.record_type_id, nr.extras, nr.present_fields %s
+FROM md_records r
+JOIN %q nr ON nr.tenant_id = r.tenant_id AND nr.id = r.id
+WHERE r.tenant_id = %s AND r.object_api = %s AND r.id = %s
+  AND r.is_deleted = false`,
+		native.selectColumns(), native.tableName, tenantParam, objectParam, idParam)
+	rows, err := service.core.querierFor(ctx).query(ctx, sql, builder.args...)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, ErrNotFound
+	}
+	return native.assembleRecord(rows[0]), nil
 }
 
 func (service *recordService) stripRecord(ctx context.Context, session Session, object string, record Record) (Record, error) {
@@ -130,6 +224,20 @@ func (service *recordService) Update(ctx context.Context, session Session, objec
 	}
 	if err := service.core.services.Permissions.RequireRecord(ctx, session, object, recordID, PermissionEdit); err != nil {
 		return nil, err
+	}
+	values = cloneRecord(values)
+	rules, err := service.core.loadObjectRules(ctx, session, object, true)
+	if err != nil {
+		return nil, err
+	}
+	if rules != nil {
+		prior, err := service.priorRecord(ctx, session, object, recordID)
+		if err != nil {
+			return nil, err
+		}
+		if err := service.core.validateRecordWrite(ctx, session, object, rules, values, prior, false); err != nil {
+			return nil, err
+		}
 	}
 	if service.core.postgres() {
 		return service.updatePostgres(ctx, session, object, recordID, values, options)
@@ -156,7 +264,7 @@ func (service *recordService) Update(ctx context.Context, session Session, objec
 	}
 	record["LastModifiedDate"] = time.Now().UTC().Format(time.RFC3339)
 	service.core.memory.putRecord(session.tenantID, object, record)
-	return cloneRecord(record), nil
+	return service.withFormulaFields(ctx, session, object, rules, cloneRecord(record))
 }
 
 func (service *recordService) Delete(ctx context.Context, session Session, object string, recordID string) error {
@@ -239,85 +347,7 @@ func (service *recordService) DeleteMany(ctx context.Context, session Session, o
 
 // --- Postgres writes ---
 
-type fieldDefinition struct {
-	dataType      string
-	relatedObject string
-	required      bool
-}
-
-func (service *recordService) fieldDefinitions(ctx context.Context, tenantID, object string) (map[string]fieldDefinition, error) {
-	rows, err := service.core.querierFor(ctx).query(ctx, `
-SELECT api_name, data_type, related_object, required
-FROM md_field_definitions
-WHERE tenant_id = $1 AND object_api = $2 AND deleted_at IS NULL`, tenantID, object)
-	if err != nil {
-		return nil, err
-	}
-	definitions := map[string]fieldDefinition{}
-	for _, row := range rows {
-		definitions[rowString(row, "api_name")] = fieldDefinition{
-			dataType: rowString(row, "data_type"), relatedObject: rowString(row, "related_object"),
-			required: rowBool(row, "required"),
-		}
-	}
-	return definitions, nil
-}
-
-func (service *recordService) validateValues(ctx context.Context, session Session, object string, values map[string]Value, creating bool) error {
-	definitions, err := service.fieldDefinitions(ctx, session.tenantID, object)
-	if err != nil {
-		return err
-	}
-	for field, value := range values {
-		if field == "OwnerId" || field == "RecordTypeId" {
-			continue
-		}
-		definition, known := definitions[field]
-		if !known {
-			return &Error{Code: CodeValidation, Message: "Unknown field " + field, Field: field}
-		}
-		switch definition.dataType {
-		case "formula", "rollup", "autonumber":
-			return &Error{Code: CodeValidation, Message: "Field " + field + " is read-only", Field: field}
-		case "picklist", "multipicklist":
-			if text, ok := value.(string); ok && text != "" {
-				allowed, err := service.core.services.Data.PicklistValues(ctx, session, object, field)
-				if err == nil && len(allowed) > 0 {
-					for _, part := range strings.Split(text, ";") {
-						found := false
-						for _, candidate := range allowed {
-							if candidate == part {
-								found = true
-							}
-						}
-						if !found {
-							return &Error{Code: CodeValidation,
-								Message: part + " is not an allowed picklist value", Field: field}
-						}
-					}
-				}
-			}
-		}
-	}
-	if creating {
-		for field, definition := range definitions {
-			if !definition.required {
-				continue
-			}
-			value, present := values[field]
-			// Runtime quirk, copied: required text accepts "".
-			if !present || value == nil {
-				return &Error{Code: CodeValidation, Message: field + " is required", Field: field}
-			}
-		}
-	}
-	return nil
-}
-
 func (service *recordService) createPostgres(ctx context.Context, session Session, object string, values map[string]Value) (Record, error) {
-	if err := service.validateValues(ctx, session, object, values, true); err != nil {
-		return nil, err
-	}
 	native, err := service.core.nativeMetadata(ctx, session.tenantID, object)
 	if err != nil {
 		return nil, err
@@ -350,9 +380,6 @@ VALUES ($1, $2, $3, $4, NULL, false) RETURNING id`,
 }
 
 func (service *recordService) updatePostgres(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {
-	if err := service.validateValues(ctx, session, object, values, false); err != nil {
-		return nil, err
-	}
 	native, err := service.core.nativeMetadata(ctx, session.tenantID, object)
 	if err != nil {
 		return nil, err

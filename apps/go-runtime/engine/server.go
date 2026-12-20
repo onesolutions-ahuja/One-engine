@@ -92,14 +92,20 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 	config.PlatformHost = strings.ToLower(strings.TrimSpace(config.PlatformHost))
 	server := &Server{config: config, loader: newPackageLoader(config.TenantRoot)}
 	core := &engineCore{
-		loader:       server.loader,
-		platformHost: config.PlatformHost,
-		actions:      map[string]ActionFunc{},
-		idempotent:   map[string]*idempotentResult{},
-		actionsMu:    &sync.RWMutex{},
-		idemMu:       &sync.Mutex{},
-		nativeMeta:   &sync.Map{},
-		httpClient:   config.HTTPClient,
+		loader:           server.loader,
+		platformHost:     config.PlatformHost,
+		actions:          map[string]ActionFunc{},
+		idempotent:       map[string]*idempotentResult{},
+		actionsMu:        &sync.RWMutex{},
+		idemMu:           &sync.Mutex{},
+		nativeMeta:       &sync.Map{},
+		decisions:        &sync.Map{},
+		pendingMu:        &sync.Mutex{},
+		pendingSignIns:   map[string]pendingSignIn{},
+		passwordFailures: map[string]passwordFail{},
+		waitMu:           &sync.Mutex{},
+		waitPayloads:     map[string]continuationPayload{},
+		httpClient:       config.HTTPClient,
 	}
 	if core.httpClient == nil {
 		core.httpClient = &http.Client{
@@ -124,6 +130,7 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 	server.core = core
 	server.services = core.buildServices()
 	core.services = server.services
+	core.startContinuationPoller()
 	if err := server.loader.reload(); err != nil {
 		// A broken package must not stop other tenants serving; the
 		// loader already kept the last good version of that app.
@@ -144,8 +151,12 @@ func (server *Server) Reload() error { return server.loader.reload() }
 // keep serving.
 func (server *Server) LoadError() error { return server.core.loadError }
 
-// Close releases the database pool.
+// Close stops the scheduled-action poller and releases the pool.
 func (server *Server) Close() {
+	if server.core != nil && server.core.pollerStop != nil {
+		close(server.core.pollerStop)
+		server.core.pollerStop = nil
+	}
 	if server.database != nil {
 		server.database.close()
 	}
@@ -169,6 +180,17 @@ type engineCore struct {
 	idempotent map[string]*idempotentResult
 	idemMu     *sync.Mutex
 	nativeMeta *sync.Map // tenant/object -> *nativeObject
+	decisions  *sync.Map // tenant/user/resource/action -> cachedDecision
+
+	// Sign-in token parking and password lockout (signin.go), WAIT
+	// interpreter payloads awaiting scheduling (steps.go/flows.go),
+	// and the scheduled-action poller (continuation.go).
+	pendingMu        *sync.Mutex
+	pendingSignIns   map[string]pendingSignIn
+	passwordFailures map[string]passwordFail
+	waitMu           *sync.Mutex
+	waitPayloads     map[string]continuationPayload
+	pollerStop       chan struct{}
 }
 
 type idempotentResult struct {
@@ -197,7 +219,16 @@ type calloutCacheContextKey struct{}
 type postCommitQueue struct {
 	mu       sync.Mutex
 	sends    []func() error
+	jobs     []func() error
 	warnings []string
+}
+
+// addJob queues work that must happen after commit but is not a
+// message send (for example scheduling a WAIT continuation).
+func (queue *postCommitQueue) addJob(job func() error) {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	queue.jobs = append(queue.jobs, job)
 }
 
 func (queue *postCommitQueue) add(send func() error) {
@@ -209,12 +240,19 @@ func (queue *postCommitQueue) add(send func() error) {
 func (queue *postCommitQueue) run() []string {
 	queue.mu.Lock()
 	sends := queue.sends
+	jobs := queue.jobs
 	queue.sends = nil
+	queue.jobs = nil
 	queue.mu.Unlock()
 	var warnings []string
 	for _, send := range sends {
 		if err := send(); err != nil {
 			warnings = append(warnings, "Saved, but not sent - "+err.Error())
+		}
+	}
+	for _, job := range jobs {
+		if err := job(); err != nil {
+			warnings = append(warnings, "Saved, but the wait could not be scheduled - "+err.Error())
 		}
 	}
 	return warnings
@@ -236,6 +274,7 @@ func (core *engineCore) buildServices() Services {
 		Flows:        &flowService{core: core},
 		Credentials:  &credentialService{core: core},
 		Documents:    &documentService{core: core},
+		Guests:       &guestService{core: core},
 		Transactions: &transactionService{core: core},
 	}
 }

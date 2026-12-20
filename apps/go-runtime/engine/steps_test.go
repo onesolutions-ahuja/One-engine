@@ -77,6 +77,46 @@ func (stepsFakePermissions) RequireRecord(context.Context, Session, string, stri
 func (stepsFakePermissions) VerifyPIN(_ context.Context, _ Session, _ string, pin string) (bool, error) {
 	return pin == "1234", nil
 }
+func (stepsFakePermissions) VerifyPersonPIN(_ context.Context, _ Session, pin string, _ string) (bool, error) {
+	return pin == "1234", nil
+}
+
+type stepsFakeGuests struct{}
+
+func (stepsFakeGuests) GuestLink(context.Context, Session, string, string) (string, error) {
+	return "", &Error{Code: CodeUnavailable, Message: "Guest links need the platform database; memory mode has no guest tables"}
+}
+
+type stepsFakeSessions struct{ staffID string }
+
+func (fake *stepsFakeSessions) ValidateAccessToken(context.Context, string) (Session, error) {
+	return Session{}, ErrSessionInvalid
+}
+func (fake *stepsFakeSessions) VerifyPlatformRefreshToken(context.Context, string) (Session, error) {
+	return Session{}, ErrSessionInvalid
+}
+func (fake *stepsFakeSessions) SignInToApp(context.Context, AppSignInRequest) (AppSignInResult, error) {
+	return AppSignInResult{}, ErrSessionInvalid
+}
+func (fake *stepsFakeSessions) RefreshAppSession(context.Context, string, string) (Session, TokenPair, error) {
+	return Session{}, TokenPair{}, ErrSessionInvalid
+}
+func (fake *stepsFakeSessions) RefreshPlatformSession(context.Context, string) (Session, TokenPair, error) {
+	return Session{}, TokenPair{}, ErrSessionInvalid
+}
+func (fake *stepsFakeSessions) SignInPerson(_ context.Context, session Session, userID string, _ string) (Session, TokenPair, error) {
+	fake.staffID = userID
+	session.staffID = userID
+	session.staffName = "Sam"
+	return session, TokenPair{}, nil
+}
+func (fake *stepsFakeSessions) SignOut(context.Context, Session) error { return nil }
+func (fake *stepsFakeSessions) ResolveHost(context.Context, string) (HostBinding, error) {
+	return HostBinding{Kind: HostPlatform}, nil
+}
+func (fake *stepsFakeSessions) ListApps(context.Context, Session) ([]AppSummary, error) {
+	return nil, nil
+}
 
 type stepsFakeCredentials struct{ sent []string }
 
@@ -111,6 +151,8 @@ func (fake *stepsFakeFlows) ExecuteAction(context.Context, Session, App, string,
 func stepsTestCore() (*engineCore, *stepsFakeData) {
 	data := &stepsFakeData{aggregate: 42}
 	core := &engineCore{services: Services{
+		Sessions:    &stepsFakeSessions{},
+		Guests:      stepsFakeGuests{},
 		Data:        data,
 		Records:     &stepsFakeRecords{},
 		Permissions: stepsFakePermissions{},
@@ -159,7 +201,7 @@ func TestLetAndIf(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(result.Effects) != 1 || result.Effects[0].Kind != EffectInfoScreen ||
-		result.Effects[0].Message != "big" || result.Effects[0].Value != "success" {
+		result.Effects[0].Message != "big" || result.Effects[0].Style != "success" {
 		t.Fatalf("effects = %+v", result.Effects)
 	}
 	if result.Values["total"] != 5.0 {
@@ -203,36 +245,57 @@ func TestWhileCap(t *testing.T) {
 	}
 }
 
-func TestConfirmNeeds(t *testing.T) {
+func TestConfirmEffectAndBranches(t *testing.T) {
 	core, _ := stepsTestCore()
 	pkg := stepsTestPackage(t, map[string]string{
 		"TillPage/PayButton/click": actionBinding(
-			`{"name":"CONFIRMSCREEN","message":{"kind":"literal","value":"Refund?"},
-			  "body":[{"name":"INFOSCREEN","message":{"kind":"literal","value":"done"}}]}`),
+			`{"name":"LET","object":"before","values":[{"kind":"literal","value":1}]},
+			 {"name":"CONFIRMSCREEN","message":{"kind":"literal","value":"Refund?"},
+			  "style":{"kind":"literal","value":"danger"},"size":{"kind":"literal","value":"small"},
+			  "body":[{"name":"LET","object":"choice","values":[{"kind":"literal","value":"done"}]}],
+			  "elseBody":[{"name":"LET","object":"choice","values":[{"kind":"literal","value":"kept"}]}]},
+			 {"name":"LET","object":"after","values":[{"kind":"literal","value":2}]}`),
 	})
 	result, err := runTestBinding(t, core, pkg, ActionInputs{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Needs == nil || result.Needs.Kind != NeedsConfirm || result.Needs.Prompt != "Refund?" {
-		t.Fatalf("needs = %+v", result.Needs)
+	if result.Needs != nil || len(result.Effects) != 1 ||
+		result.Effects[0].Kind != EffectConfirmScreen ||
+		result.Effects[0].Message != "Refund?" ||
+		result.Effects[0].Style != "danger" || result.Effects[0].Size != "small" {
+		t.Fatalf("confirm result = %+v", result)
 	}
-	if len(result.Effects) != 0 {
-		t.Fatalf("effects after needs = %+v", result.Effects)
+	if result.Values["before"] != 1.0 {
+		t.Fatalf("before = %v", result.Values["before"])
 	}
-	result, err = runTestBinding(t, core, pkg, ActionInputs{Answers: map[string]Value{"confirm": true}})
+	if _, ran := result.Values["after"]; ran {
+		t.Fatal("steps after confirm must not run before the answer")
+	}
+	// Yes: branch body, then steps after the screen. Steps before
+	// the screen already saved and do not re-run.
+	session := Session{tenantID: "tenant-1", userID: "user-1"}
+	result, err = core.runBinding(context.Background(), session, pkg,
+		"TillPage/PayButton/click", "yes", ActionInputs{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Effects) != 1 || result.Effects[0].Message != "done" {
-		t.Fatalf("confirmed effects = %+v", result.Effects)
+	if result.Values["choice"] != "done" {
+		t.Fatalf("yes values = %+v", result.Values)
 	}
-	result, err = runTestBinding(t, core, pkg, ActionInputs{Answers: map[string]Value{"confirm": false}})
+	if _, ran := result.Values["before"]; ran {
+		t.Fatal("pre-confirm steps must not re-run on the branch")
+	}
+	if result.Values["after"] != 2.0 {
+		t.Fatalf("after = %v", result.Values["after"])
+	}
+	result, err = core.runBinding(context.Background(), session, pkg,
+		"TillPage/PayButton/click", "no", ActionInputs{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Effects) != 0 {
-		t.Fatalf("declined effects = %+v", result.Effects)
+	if result.Values["choice"] != "kept" {
+		t.Fatalf("no values = %+v", result.Values)
 	}
 }
 

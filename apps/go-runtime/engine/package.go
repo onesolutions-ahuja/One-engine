@@ -117,6 +117,156 @@ type packageSchema struct {
 type schemaObject struct {
 	Fields   []string `json:"fields"`
 	Verified bool     `json:"verified"`
+	// FieldDefinitions and ValidationRules carry record-engine
+	// metadata when the converter includes it (Agent 1 task 3).
+	// Absent means memory mode applies no defaults, validation or
+	// formula fields for the object.
+	FieldDefinitions []schemaFieldDefinition `json:"fieldDefinitions"`
+	ValidationRules  []schemaValidationRule  `json:"validationRules"`
+}
+
+// UnmarshalJSON accepts fields as plain names (current converter) or
+// as definition objects, so either converter shape loads.
+func (object *schemaObject) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Fields           []json.RawMessage       `json:"fields"`
+		Verified         bool                    `json:"verified"`
+		FieldDefinitions []schemaFieldDefinition `json:"fieldDefinitions"`
+		ValidationRules  []schemaValidationRule  `json:"validationRules"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	object.Verified = raw.Verified
+	object.FieldDefinitions = raw.FieldDefinitions
+	object.ValidationRules = raw.ValidationRules
+	for _, entry := range raw.Fields {
+		var name string
+		if err := json.Unmarshal(entry, &name); err == nil {
+			object.Fields = append(object.Fields, name)
+			continue
+		}
+		var definition schemaFieldDefinition
+		if err := json.Unmarshal(entry, &definition); err != nil {
+			return err
+		}
+		if definition.APIName != "" {
+			object.Fields = append(object.Fields, definition.APIName)
+			object.FieldDefinitions = append(object.FieldDefinitions, definition)
+		}
+	}
+	return nil
+}
+
+// schemaFieldDefinition is one field's record-engine metadata as the
+// converter may carry it. Several key spellings are accepted because
+// the contract detail is still landing.
+type schemaFieldDefinition struct {
+	APIName            string
+	Label              string
+	DataType           string
+	RelatedObject      string
+	Required           bool
+	DefaultValue       *string
+	DefaultFormula     string
+	FormulaExpression  string
+	FormulaReturnType  string
+	PicklistRestricted *bool
+	PicklistValues     []string
+	RelationshipType   string
+	AllowReparenting   bool
+	MaxLength          *int
+	Precision          *int
+	Scale              *int
+}
+
+func (definition *schemaFieldDefinition) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	text := func(keys ...string) string {
+		for _, key := range keys {
+			if value, ok := raw[key]; ok {
+				var decoded string
+				if err := json.Unmarshal(value, &decoded); err == nil {
+					return decoded
+				}
+			}
+		}
+		return ""
+	}
+	boolean := func(keys ...string) (bool, bool) {
+		for _, key := range keys {
+			if value, ok := raw[key]; ok {
+				var decoded bool
+				if err := json.Unmarshal(value, &decoded); err == nil {
+					return decoded, true
+				}
+			}
+		}
+		return false, false
+	}
+	integer := func(keys ...string) *int {
+		for _, key := range keys {
+			if value, ok := raw[key]; ok {
+				var decoded int
+				if err := json.Unmarshal(value, &decoded); err == nil {
+					return &decoded
+				}
+			}
+		}
+		return nil
+	}
+	definition.APIName = text("apiName", "name", "field", "api")
+	definition.Label = text("label")
+	definition.DataType = text("dataType", "type")
+	definition.RelatedObject = text("relatedObject", "related_object")
+	definition.Required, _ = boolean("required")
+	if value, ok := raw["defaultValue"]; ok && string(value) != "null" {
+		var decoded string
+		if err := json.Unmarshal(value, &decoded); err == nil {
+			definition.DefaultValue = &decoded
+		} else {
+			// A non-text literal default keeps its JSON spelling;
+			// literal decoding handles numbers and booleans.
+			decoded = string(value)
+			definition.DefaultValue = &decoded
+		}
+	} else if value, ok := raw["default"]; ok && string(value) != "null" {
+		var decoded string
+		if err := json.Unmarshal(value, &decoded); err != nil {
+			decoded = string(value)
+		}
+		definition.DefaultValue = &decoded
+	}
+	definition.DefaultFormula = text("defaultFormula", "formulaDefault", "defaultExpression")
+	definition.FormulaExpression = text("formulaExpression", "formula")
+	definition.FormulaReturnType = text("formulaReturnType", "returnType")
+	if restricted, ok := boolean("picklistRestricted", "restricted"); ok {
+		definition.PicklistRestricted = &restricted
+	}
+	if value, ok := raw["picklistValues"]; ok {
+		_ = json.Unmarshal(value, &definition.PicklistValues)
+	} else if value, ok := raw["values"]; ok {
+		_ = json.Unmarshal(value, &definition.PicklistValues)
+	}
+	definition.RelationshipType = text("relationshipType")
+	definition.AllowReparenting, _ = boolean("allowReparenting")
+	definition.MaxLength = integer("maxLength", "length")
+	definition.Precision = integer("precision")
+	definition.Scale = integer("scale")
+	return nil
+}
+
+type schemaValidationRule struct {
+	APIName      string `json:"apiName"`
+	Label        string `json:"label"`
+	Expression   string `json:"expression"`
+	ErrorMessage string `json:"errorMessage"`
+	ErrorField   string `json:"errorFieldApi"`
+	Active       *bool  `json:"active"`
+	SortOrder    int    `json:"sortOrder"`
 }
 
 type sharedQuery struct {

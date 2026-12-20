@@ -1,6 +1,9 @@
-# GO Publish — full publish pipeline plan (proposal only)
+# GO Publish — full publish pipeline plan (approved)
 
-Status: proposal, no code changed by this document. Owners: Agent 1
+Status: approved by owner 2026-12-20, with decisions: `current`
+pointer (instant rollback); builds on the same OCI server, one at a
+time, queued, low CPU priority (nice/ionice), live traffic first.
+No code changed by this document. Owners: Agent 1
 converter + offline, Agent 2 Go runtime, Agent 3 codegen, Agent 4
 Flutter shell. Merge order matters: each step lists exact files.
 
@@ -61,10 +64,10 @@ Files:
   only on success mark version live (see step 4). Long builds:
   run async with status in the existing publish report endpoint
   (`GET .../publish-go/report`), UI polls — no request held open.
-Infra decision needed: where Go/Flutter toolchains run in
-production (same host vs build worker). Proposal: build worker
-process on the app host first; queue per tenant+app (existing
-`serialised()` helper pattern).
+Owner decision (2026-12-20): builds run on the same OCI server,
+one at a time, queued (global build queue, existing `serialised()`
+helper pattern), low CPU priority (`nice`/`ionice` on every build
+child process) so live traffic always wins. No separate build host.
 
 ### Step 4 — Tenant version folder = the live pointer (Agent 2 + route)
 Files:
@@ -74,10 +77,13 @@ Files:
   atomically flip `current` (symlink or `current.json`) only after
   build success. SQL remains the record; folder is the runtime copy.
 - `apps/go-runtime/engine/package.go`: loader reads `current`
-  pointer instead of highest version; add reload trigger (watch
+  pointer instead of highest version (owner decision 2026-12-20:
+  `current` pointer, instant rollback = flip pointer back to any
+  kept version, no rebuild); add reload trigger (watch
   `current.json` mtime or `POST /internal/reload` with shared
-  secret) so a republish loads without server restart; keep atomic
-  snapshot swap (in-flight requests finish on old version).
+  secret) so a republish/rollback loads without server restart;
+  keep atomic snapshot swap (in-flight requests finish on old
+  version).
 - `apps/go-runtime/cmd/go-runtime/main.go`: `GO_PUBLISH_ROOT`
   required in production (fail closed, like offline store).
 

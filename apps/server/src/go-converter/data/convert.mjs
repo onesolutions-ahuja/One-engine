@@ -87,6 +87,9 @@ export const RECORD_FILTER_OPERATORS = [
 ];
 // Structured `filters` property operator names -> Record API operators.
 const STRUCTURED_OPERATORS = {
+  'Not Equals': 'ne', 'Greater Than': 'gt', 'Greater Than Or Equals': 'gte',
+  'Less Than': 'lt', 'Less Than Or Equals': 'lte', 'Is Blank': 'isBlank',
+  'Is Not Blank': 'isNotBlank', 'Starts With': 'startsWith',
   Equals: 'eq', Equal: 'eq', eq: 'eq',
   NotEquals: 'ne', NotEqual: 'ne', ne: 'ne',
   LessThan: 'lt', lt: 'lt', LessThanOrEquals: 'lte', lte: 'lte',
@@ -109,8 +112,8 @@ const AGGREGATES = {
   SUMIFS: 'sum', COUNTIFS: 'count', AVERAGEIFS: 'average',
   MINIFS: 'min', MAXIFS: 'max',
 };
-const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
-const FIELD_PATH = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?$/;
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const FIELD_PATH = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const isBlankValue = (v) => v === null || v === undefined || v === '';
 
 class DataBlocked extends Error {}
@@ -166,9 +169,11 @@ function collectObserved(ui, bindings, components) {
   };
   for (const item of ui?.app?.navigationItems ?? []) addObject(item);
   for (const props of components.values()) {
-    for (const key of ['objectApiName', 'objectApiName2']) {
-      const value = props[key]?.value;
-      if (typeof value === 'string' && value) addObject(value);
+    for (const [key, binding] of Object.entries(props)) {
+      if (/^objectApiName\d*$/.test(key) && typeof binding?.value === 'string' && binding.value)
+        addObject(binding.value);
+      if (key === 'objects' && Array.isArray(binding?.value))
+        for (const entry of binding.value) addObject(typeof entry === 'string' ? entry : entry?.apiName ?? entry?.objectApiName);
     }
     for (const key of ['boundField', 'selectorPicklistField']) {
       const value = props[key]?.value;
@@ -217,7 +222,7 @@ function normalizeSchema(schema) {
     const list = Array.isArray(fields) ? fields
       : Array.isArray(fields?.fields) ? fields.fields : null;
     if (!list) { objects.set(name, new Set(['Id'])); continue; }
-    objects.set(name, new Set(['Id', ...list.map(String)]));
+    objects.set(name, new Set(['Id', ...list.map((f) => typeof f === 'string' ? f : f?.apiName ?? f?.name).filter(Boolean)]));
   }
   return objects;
 }
@@ -387,49 +392,51 @@ function convertStructuredFilters(filters, filterLogic, warn = () => {}) {
 function classifyReference(node, ctx, knownObjects) {
   const path = refPath(node);
   const raw = path.join('.');
+  const ci = (v) => String(v ?? '').toLowerCase();
+  const inCi = (list, v) => list.some((x) => ci(x) === ci(v));
   const scope = node.scope ?? 'object';
-  if (scope === 'ThisTenant' || path[0] === 'ThisTenant') {
+  if (ci(scope) === 'thistenant' || ci(path[0]) === 'thistenant') {
     const [, subject, ...rest] = path;
-    if (subject === 'User' && rest.length === 1) {
+    if (ci(subject) === 'user' && rest.length >= 1) {
       return {
         type: 'ThisUser', raw, field: rest[0],
-        ...(USER_FIELDS.includes(rest[0]) ? {} : { unverified: true, note: 'custom User field' }),
+        ...(inCi(USER_FIELDS, rest[0]) ? {} : { unverified: true, note: 'custom User field' }),
       };
     }
-    if (subject === 'Company' && rest.length === 1) {
+    if (ci(subject) === 'company' && rest.length >= 1) {
       return {
         type: 'ThisTenant', subject: 'Company', raw, field: rest[0],
-        ...(COMPANY_FIELDS.includes(rest[0]) ? {} : { unverified: true, note: 'custom Company field' }),
+        ...(inCi(COMPANY_FIELDS, rest[0]) ? {} : { unverified: true, note: 'custom Company field' }),
       };
     }
-    if (subject === 'Permission' && rest.length >= 1 && rest.length <= 3) {
+    if (ci(subject) === 'permission' && rest.length >= 1 && rest.length <= 3) {
       return { type: 'ThisTenant', subject: 'Permission', raw, permission: rest.join('.') };
     }
     block(`unknown tenant reference @${raw}`);
   }
-  if (scope === 'ThisPage' || path[0] === 'ThisPage') {
+  if (ci(scope) === 'thispage' || ci(path[0]) === 'thispage') {
     const [, second, third, fourth] = path;
     if (path.length < 3) block(`incomplete page reference @${raw}`);
-    if (second === 'Session' && third === 'Id' && path.length === 3) {
+    if (ci(second) === 'session' && ci(third) === 'id' && path.length === 3) {
       return { type: 'ThisPage', kind: 'session', raw };
     }
-    if (second === 'Till' && path.length === 3 && TILL_FIELDS.includes(third)) {
+    if (ci(second) === 'till' && path.length === 3 && inCi(TILL_FIELDS, third)) {
       return { type: 'ThisPage', kind: 'till', raw, field: third };
     }
-    if (second === 'Device' && path.length === 3 && DEVICE_FIELDS.includes(third)) {
+    if (ci(second) === 'device' && path.length === 3 && inCi(DEVICE_FIELDS, third)) {
       return { type: 'ThisPage', kind: 'device', raw, field: third };
     }
-    if (second === 'Input' && path.length === 3) {
+    if (ci(second) === 'input' && path.length === 3) {
       return { type: 'ThisPage', kind: 'input', raw, key: third };
     }
-    if (path.length === 4 && third === 'Selected') {
-      if (!COMPONENT_STATE_FIELDS.includes(fourth)) {
+    if (path.length === 4 && ci(third) === 'selected') {
+      if (!inCi(COMPONENT_STATE_FIELDS, fourth)) {
         block(`unknown selection reference @${raw}`);
       }
       return { type: 'ThisPage', kind: 'selected', raw, component: second, field: fourth };
     }
-    if (path.length === 3) {
-      return { type: 'ThisPage', kind: 'component', raw, component: second, key: third };
+    if (path.length >= 3) {
+      return { type: 'ThisPage', kind: 'component', raw, component: second, key: path.slice(2).join('.') };
     }
     block(`invalid page reference @${raw}`);
   }
@@ -522,9 +529,11 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
     components.get(componentKey)[property] = binding;
   }
   const uiComponents = new Map();
-  const collectUi = (component, variantKey) => {
+  const collectUi = (component, variantKey, seen = new Set()) => {
+    if (seen.has(component)) return;
+    seen.add(component);
     uiComponents.set(`${variantKey}/${component.id}`, component);
-    for (const child of component.children ?? []) collectUi(child, variantKey);
+    for (const child of component.children ?? []) collectUi(child, variantKey, seen);
   };
   for (const page of ui?.pages ?? []) {
     for (const component of page.components ?? []) {
@@ -817,12 +826,17 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
   }
 
   // Component queries from sibling bindings.
-  const FIELD_PROPS = /^(column\d+Source|field\d+Source|boundField|fieldApiName|labelField|subLabelField|ticketGroupField|heightField|widthField|xField|yField|rotationField|shapeField)$/;
+  const FIELD_PROPS = /(?:Source|Field)$/;
   const emitComponentQueries = () => {
     for (const [componentKey, props] of components) {
       const uiComponent = uiComponents.get(componentKey);
-      const object = props.objectApiName?.value;
-      const object2 = props.objectApiName2?.value;
+      const objectSources = Object.entries(props)
+        .filter(([k]) => /^objectApiName\d*$/.test(k))
+        .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+        .map(([k, b]) => [k, b?.value]);
+      if (Array.isArray(props.objects?.value))
+        props.objects.value.forEach((entry, i) => objectSources.push([`objects${i}`,
+          typeof entry === 'string' ? entry : entry?.apiName ?? entry?.objectApiName]));
       const picklist = props.selectorPicklistField?.value;
       if (typeof picklist === 'string' && picklist.includes('.')) {
         const [pickObject, pickField] = picklist.split('.');
@@ -897,7 +911,9 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
                 const match = /^\s*([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?)(?:\s+(asc|desc))?\s*$/i
                   .exec(part);
                 if (!match) { warn(`${componentKey}: unknown tableSort part ${JSON.stringify(part)} stripped`); continue; }
-                const fieldPath = match[1].split('.');
+                let fieldPath = match[1].split('.');
+                if (fieldPath.length > 1 && fieldPath[0].toLowerCase() === objectName.toLowerCase())
+                  fieldPath = fieldPath.slice(1);
                 checkObjectField(componentKey, objectName, fieldPath[0]);
                 sort.push({
                   field: fieldPath[0], relationshipPath: fieldPath,
@@ -911,7 +927,9 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
             if (typeof sortField === 'string' && sortField) {
               if (!FIELD_PATH.test(sortField)) warn(`${componentKey}: invalid sortField ${JSON.stringify(sortField)} stripped`);
               if (FIELD_PATH.test(sortField)) {
-                const fieldPath = sortField.split('.');
+                let fieldPath = sortField.split('.');
+                if (fieldPath.length > 1 && fieldPath[0].toLowerCase() === objectName.toLowerCase())
+                  fieldPath = fieldPath.slice(1);
                 checkObjectField(componentKey, objectName, fieldPath[0]);
                 let direction = props.sortDirection?.value;
                 if (direction !== undefined && direction !== ''
@@ -949,8 +967,8 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
           pushBlocked(componentKey + suffix, error.message);
         }
       };
-      emitOne(object, '', false);
-      emitOne(object2, '#object2', true);
+      objectSources.forEach(([key, name], i) =>
+        emitOne(name, i === 0 ? '' : `#${key}`, i > 0));
     }
   };
   emitComponentQueries();
@@ -966,6 +984,11 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
       for (const [event, flow] of Object.entries(binding.events ?? {})) {
         walkSteps(flow?.steps, { ...ctx, aliases: new Map() }, `event.${event}`);
       }
+    } else if (binding.kind === 'nested') {
+      for (const node of walkNodes(binding.converted)) {
+        if (node.kind === 'reference') recordReference(node, ctx);
+        if (Array.isArray(node.steps)) walkSteps(node.steps, { ...ctx, aliases: new Map() }, 'nested');
+      }
     } else if (binding.kind === 'general-code') {
       for (const [sub, subBody] of Object.entries(binding.subs ?? {})) {
         walkSteps(Array.isArray(subBody) ? subBody : subBody?.steps,
@@ -977,6 +1000,8 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
       walkExpression(binding.expression, ctx, property);
     } else if (binding.kind === 'data-reference') {
       recordReference(binding.reference, ctx);
+    } else if (binding.kind !== 'data-value') {
+      pushBlocked(key, `unknown binding kind ${JSON.stringify(binding.kind)}`);
     }
     // data-value bindings (objectApiName, tableSort, ...) are consumed by
     // the component query above; nothing else to classify.

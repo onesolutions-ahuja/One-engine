@@ -4,7 +4,10 @@
  * functions / permissions packages + manifest + conversion report as jsonb,
  * asset files as bytea rows. No filesystem: a deploy never wipes a package,
  * and no publish root env is needed. The last 10 versions per tenant + app
- * are kept (pruned in the publish transaction; assets cascade). */
+ * are kept (pruned in the publish transaction; assets cascade).
+ * md_go_publish_reports keeps only the LAST PublishGO report per tenant +
+ * app (blocked / failed / published, upserted), so the full grouped
+ * blockers + warnings survive a reload and can be re-read / copied. */
 export const GO_PACKAGE_DDL=`
 CREATE TABLE IF NOT EXISTS md_go_published_packages(
  tenant_id uuid NOT NULL REFERENCES md_tenants(id),
@@ -24,4 +27,12 @@ CREATE TABLE IF NOT EXISTS md_go_package_assets(
  PRIMARY KEY(tenant_id,app_id,version,asset_id),
  FOREIGN KEY(tenant_id,app_id,version)
   REFERENCES md_go_published_packages(tenant_id,app_id,version) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS md_go_publish_reports(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ app_api text NOT NULL, app_id text,
+ status text NOT NULL CHECK(status IN ('blocked','failed','published')),
+ version integer, app_version integer,
+ report jsonb NOT NULL,
+ reported_by uuid, reported_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,app_api));
 `;

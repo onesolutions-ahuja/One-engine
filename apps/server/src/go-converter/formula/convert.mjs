@@ -33,18 +33,21 @@ export function typedReference(raw) {
   else if (/^event$/i.test(root)) scope = 'event';
   else if (/^state$/i.test(root)) scope = 'state';
   else if (/^session$/i.test(root)) scope = 'session';
+  else if (/^navigate$/i.test(root)) scope = 'navigate';
+  else if (/^filter$/i.test(root)) scope = 'filter';
+  else if (/^recordId$|^value$|^index$|^label$|^record$/i.test(root)) scope = 'event';
   else if (path.length === 1) scope = 'variable';
   if (path.some((p) => /^(?:__proto__|prototype|constructor)$/.test(p))) {
     blocked(`Invalid reference @${raw}`);
   }
   // Validate ThisPage/ThisTenant shape like runtime parsePageReference.
   if (scope === 'ThisTenant') {
-    const ok = (path.length === 3 && /^(User|Company)$/i.test(path[1]))
+    const ok = (path.length >= 3 && /^(User|Company)$/i.test(path[1]))
       || (/^Permission$/i.test(path[1]) && path.length >= 3 && path.length <= 5);
     if (!ok) blocked(`Unknown tenant value @${raw}`);
   }
   if (scope === 'ThisPage' && path.length < 3) blocked(`Incomplete page value @${raw}`);
-  if (scope === 'ThisPage' && path.length > 4) blocked(`Invalid page value @${raw}`);
+  if (path.some((seg) => !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(seg))) blocked(`Invalid reference @${raw}`);
   return { kind: 'reference', scope, path, raw: String(raw) };
 }
 
@@ -95,6 +98,7 @@ export function containsAction(node) {
 // Runtime isActionPlan: action command at root, or IF containing one,
 // or an assignment step.
 export function isActionFormula(source) {
+  if (/^\s*=?\s*@[A-Za-z][A-Za-z0-9_.]*\s*:=/.test(String(source))) return true;
   let ast;
   try { ast = parseFormula(source); } catch { return false; }
   return isActionNode(ast);
@@ -113,7 +117,7 @@ const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
 const FIELD_PATH = /^[A-Za-z][A-Za-z0-9_]{0,79}(?:\.[A-Za-z][A-Za-z0-9_]{0,79})?$/;
 const UI_PROPERTIES = ['Caption', 'Disabled', 'Visible', 'BackgroundColor', 'TextColor',
   'BorderColor', 'IconColor', 'Icon', 'UnderlineColor'];
-const RESERVED_ALIASES = ['state', 'event', 'session', 'constructor', 'prototype', 'repeat'];
+const RESERVED_ALIASES = ['state', 'event', 'session', 'constructor', 'prototype'];
 
 function nameOf(node, label) {
   const name = node?.kind === 'reference' ? node.value
@@ -124,13 +128,17 @@ function nameOf(node, label) {
 function assignedTarget(node, aliases) {
   if (node.kind !== 'binary' || node.operator !== '=' || node.left?.kind !== 'reference') return null;
   const path = node.left.value.replace(/^@/, '');
-  const page = /^ThisPage\.([A-Za-z][A-Za-z0-9_]{0,79})\.([A-Za-z]+)$/i.exec(path);
-  if (page && !/^(Session|Input|Till|Device|Selected)$/i.test(page[1])) {
+  const nav = /^(navigate|filter)\.([A-Za-z][A-Za-z0-9_]{0,63})$/i.exec(path);
+  if (nav) return { name: nav[1].toUpperCase(), object: nav[2] };
+  const page = /^ThisPage\.([A-Za-z_][A-Za-z0-9_]{0,79})\.([A-Za-z][A-Za-z0-9_]*)$/i.exec(path);
+  if (page && !/^(Session|Input|Till|Device)$/i.test(page[1])) {
     const prop = UI_PROPERTIES.find((p) => p.toLowerCase() === page[2].toLowerCase());
     if (prop) return { name: 'PROPERTY', object: `${page[1]}.${prop}` };
     if (/^(value|text)$/i.test(page[2])) return { name: 'VALUE', object: page[1] };
-    return null;
+    return { name: 'PROPERTY', object: `${page[1]}.${page[2]}` };
   }
+  const pages = /^Pages\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\.(value|text)$/i.exec(path);
+  if (pages) return { name: 'PAGEVALUE', object: `${pages[1]}.${pages[2]}.Value` };
   const bare = /^([A-Za-z][A-Za-z0-9_]{0,79})\.(value|text)$/i.exec(path);
   if (bare && !aliases.has(bare[1]) && !/^(event|record|ThisPage|ThisTenant)$/i.test(bare[1])) {
     return { name: 'VALUE', object: bare[1] };
@@ -196,14 +204,13 @@ export function convertActionSteps(ast, stats) {
     if (node?.kind !== 'call' || node.name !== 'AS' || node.args.length !== 1) blocked(label, 'AS');
     const alias = nameOf(node.args[0], 'result variable');
     if (RESERVED_ALIASES.includes(alias)) blocked(`Reserved result variable ${alias}`, 'AS');
-    if (aliases.has(alias)) blocked(`Duplicate result variable ${alias}`, 'AS');
     aliases.add(alias);
     if (stats) stats.commands.AS = (stats.commands.AS ?? 0) + 1;
     return alias;
   };
   const expr = (n) => convertExpression(n, stats);
   const fieldsOf = (args, label) => {
-    if (args.length % 2 || args.length > 80) blocked(`${label} expects field and value pairs`);
+    if (args.length % 2) blocked(`${label} expects field and value pairs`);
     const fields = [];
     const seen = new Set();
     for (let i = 0; i < args.length; i += 2) {
@@ -215,7 +222,7 @@ export function convertActionSteps(ast, stats) {
     return fields;
   };
   const criteriaOf = (args, label) => {
-    if (!args.length || args.length % 2 || args.length > 40) blocked(`${label} requires field and value pairs`);
+    if (!args.length || args.length % 2) blocked(`${label} requires field and value pairs`);
     const fields = [];
     const seen = new Set();
     for (let i = 0; i < args.length; i += 2) {
@@ -232,11 +239,15 @@ export function convertActionSteps(ast, stats) {
   function add(steps, node, guards, loop) {
     if (node.kind === 'literal' && (node.value === '' || node.value === null)) return;
     if (node.kind === 'call' && node.name === 'IF') {
-      if (node.args.length !== 3) blocked('IF requires condition, true action and false action', 'IF');
+      if (node.args.length < 2 || node.args.length > 3) blocked('IF requires condition and true action, false action optional', 'IF');
       const condition = expr(node.args[0]);
       if (stats) stats.commands.IF = (stats.commands.IF ?? 0) + 1;
-      add(steps, node.args[1], [...(guards ?? []), { condition, expected: true }], loop);
-      add(steps, node.args[2], [...(guards ?? []), { condition, expected: false }], loop);
+      // One IF step: condition evaluated once (runtime), not guard-flattened
+      // per step (earlier steps could change what later guards read).
+      const body = []; add(body, node.args[1], [], loop);
+      const elseBody = []; if (node.args[2]) add(elseBody, node.args[2], [], loop);
+      steps.push({ name: 'IF', object: '', values: [condition], body, elseBody,
+        ...(guards?.length ? { guards } : {}) });
       return;
     }
     const target = assignedTarget(node, aliases);
@@ -328,13 +339,7 @@ export function convertActionSteps(ast, stats) {
         step({ name, object: '', values: args.map(expr) });
         return;
       }
-      case 'STATE': {
-        if (args.length !== 2) blocked('STATE requires a Page State key and a value', name);
-        const key = nameOf(args[0], 'Page State key');
-        if (key.length > 63) blocked('Invalid Page State key', name);
-        step({ name, object: key, values: [expr(args[1])] });
-        return;
-      }
+      case 'STATE': blocked('STATE is retired: use @ThisPage.<Component>.<Value> assignment', name); return;
       case 'LET': {
         if (args.length !== 2) blocked('LET requires a name and a value', name);
         const varName = nameOf(args[0], 'LET name');
@@ -387,7 +392,7 @@ export function convertActionSteps(ast, stats) {
       }
       case 'REPEAT': {
         if (loop) blocked('REPEAT cannot be nested inside FOREACH, LOOP or REPEAT', name);
-        if (args.length !== 4) blocked('REPEAT requires Action, Until condition, Every seconds and Max times', name);
+        if (args.length < 2 || args.length > 4) blocked('REPEAT requires Action and Until condition, Every seconds and Max times optional', name);
         const body = bodyOf(args[0], true);
         if (!body.length) blocked('REPEAT requires an action', name);
         step({ name, object: '', values: args.slice(1).map(expr), body });
@@ -417,10 +422,13 @@ export function convertActionSteps(ast, stats) {
       }
       case 'EMAIL': case 'WHATSAPP': case 'SMS': {
         const bounds = { EMAIL: [3, 23], WHATSAPP: [2, 22], SMS: [2, 2] }[name];
+        let alias;
+        if (name !== 'SMS' && args.at(-1)?.kind === 'call' && args.at(-1).name === 'AS')
+          alias = takeAlias(args.pop(), 'AS requires one variable');
         // First arg is the named credential (object), rest are values.
         if (args.length - 1 < bounds[0] || args.length - 1 > bounds[1]) blocked(`Invalid ${name} arguments`, name);
         const object = nameOf(args.shift(), `${name} named credential`);
-        step({ name, object, values: args.map(expr) });
+        step({ name, object, values: args.map(expr), ...(alias ? { alias } : {}) });
         return;
       }
       case 'GETRECORD': {
@@ -468,6 +476,16 @@ export function convertFormula(source, { context = 'value', stats } = {}) {
   const text = String(source);
   if (text.trim() === '' || text.trim() === '=') {
     return { kind: 'expression', expression: { kind: 'literal', value: null }, blank: true };
+  }
+  // Runtime assignment form: @ThisPage.X.Prop := value, @navigate.page := …,
+  // @filter.key := … (pageCompilerSupport.parseActionFormulaAssignment).
+  const assign = /^\s*=?\s*(@[A-Za-z][A-Za-z0-9_.]*)\s*:=\s*([\s\S]+)$/.exec(text);
+  if (assign) {
+    let rhs;
+    try { rhs = parseFormula(assign[2]); } catch (e) { blocked(e.message); }
+    const node = { kind: 'binary', operator: '=', left: { kind: 'reference', value: assign[1].slice(1) }, right: rhs };
+    if (!assignedTarget(node, new Set())) blocked(`Invalid assignment target ${assign[1]}`);
+    return { kind: 'action', steps: convertActionSteps(node, stats) };
   }
   let ast;
   try { ast = parseFormula(text); } catch (e) { blocked(e.message); }

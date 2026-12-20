@@ -48,13 +48,22 @@ type AssetRow={
  name:string|null;content_type:string|null;checksum:string|null;
  byte_size:number;content:Buffer;
 };
+type ReportRow={
+ tenant_id:string;app_api:string;app_id:string|null;
+ status:'blocked'|'failed'|'published';
+ version:number|null;app_version:number|null;
+ report:Record<string,unknown>;reported_by:string;reported_at:Date;
+};
 
-/** In-memory md_go_published_packages + md_go_package_assets, implementing
- *  exactly the queries publish-go-routes.ts runs (incl. BEGIN/COMMIT/
- *  ROLLBACK, the primary key, the keep-last-N delete and asset cascade). */
+/** In-memory md_go_published_packages + md_go_package_assets +
+ *  md_go_publish_reports, implementing exactly the queries
+ *  publish-go-routes.ts runs (incl. BEGIN/COMMIT/ROLLBACK, the primary
+ *  keys, the keep-last-N delete, asset cascade and report upsert). */
 class FakeGoDb{
  packages:PackageRow[]=[];
  assets:AssetRow[]=[];
+ reports:ReportRow[]=[];
+ failReportWrite=false;
  private snapshot:{packages:PackageRow[];assets:AssetRow[]}|null=null;
  client(){
   return {
@@ -124,6 +133,30 @@ class FakeGoDb{
       version:row.version,app_version:row.app_version,manifest:row.manifest,
       created_by:row.created_by,created_at:row.created_at}]:[]};
     }
+    if(text.startsWith('INSERT INTO md_go_publish_reports')){
+     if(this.failReportWrite)throw new Error('report table unavailable');
+     const [tenant_id,app_api,app_id,status,version,app_version,report,
+      reported_by]=params as
+      [string,string,string|null,ReportRow['status'],number|null,
+       number|null,string,string];
+     const row:ReportRow={tenant_id,app_api,app_id,status,version,
+      app_version,report:JSON.parse(report),reported_by,
+      reported_at:new Date()};
+     const existing=this.reports.findIndex(item=>
+      item.tenant_id===tenant_id&&item.app_api===app_api);
+     if(existing>=0)this.reports[existing]=row;
+     else this.reports.push(row);
+     return {rows:[]};
+    }
+    if(text.startsWith('SELECT app_api,app_id,status')){
+     const [tenantId,appApi]=params as string[];
+     const row=this.reports.find(item=>
+      item.tenant_id===tenantId&&item.app_api===appApi);
+     return {rows:row?[{app_api:row.app_api,app_id:row.app_id,
+      status:row.status,version:row.version,app_version:row.app_version,
+      report:row.report,reported_by:row.reported_by,
+      reported_at:row.reported_at}]:[]};
+    }
     if(text.startsWith('SELECT asset_id,path')){
      const [tenantId,appId,version]=params as [string,string,number];
      return {rows:this.assets
@@ -146,8 +179,10 @@ function harness(options:{
  deny?:string;
  env?:NodeJS.ProcessEnv;
  exportRoot?:string;
+ failReportWrite?:boolean;
 }={}){
  const db=new FakeGoDb();
+ db.failReportWrite=Boolean(options.failReportWrite);
  const rbacCalls:Array<[string,string,string,string]>=[];
  const readCalls:Array<{client:unknown;options:Record<string,unknown>}>=[] ;
  let released=0;
@@ -175,12 +210,12 @@ function harness(options:{
   converter,
  };
  const handlers=new Map<string,(req:unknown,res:unknown,next:(e:Error)=>void)=>void>();
- const paths=new Map<string,string>();
+ const paths=new Set<string>();
  registerPublishGoRoutes({
-  post:(path:string,fn:never)=>{paths.set('POST',path);handlers.set('POST',fn);},
-  get:(path:string,fn:never)=>{paths.set('GET',path);handlers.set('GET',fn);},
+  post:(path:string,fn:never)=>{paths.add('POST '+path);handlers.set('POST '+path,fn);},
+  get:(path:string,fn:never)=>{paths.add('GET '+path);handlers.set('GET '+path,fn);},
  } as never,deps);
- const call=async(method:'POST'|'GET',body:Record<string,unknown>={},
+ const call=async(method:'POST'|'GET',path:string,body:Record<string,unknown>={},
   actor={tenant_id:'tnt_1',user_id:'usr_1'},apiName='TILL'):Promise<Reply>=>{
   const reply:Reply={status:200,body:null,error:null};
   const res={
@@ -188,7 +223,7 @@ function harness(options:{
    status:(code:number)=>{reply.status=code;return res;},
    json:(value:Record<string,unknown>)=>{reply.body=value;return res;},
   };
-  handlers.get(method)!({actor,params:{apiName},body},res,
+  handlers.get(method+' '+path)!({actor,params:{apiName},body},res,
    (error:Error)=>{reply.error=error;});
   for(let i=0;i<200&&reply.body===null&&reply.error===null;i++)
    await new Promise(done=>setImmediate(done));
@@ -196,8 +231,11 @@ function harness(options:{
  };
  return {db,rbacCalls,readCalls,paths,
   publish:(body?:Record<string,unknown>,actor?:{tenant_id:string;user_id:string}) =>
-   call('POST',body,actor),
-  latest:(actor?:{tenant_id:string;user_id:string})=>call('GET',{},actor),
+   call('POST','/api/metadata/apps/:apiName/publish-go',body,actor),
+  report:(actor?:{tenant_id:string;user_id:string}) =>
+   call('GET','/api/metadata/apps/:apiName/publish-go/report',{},actor),
+  latest:(actor?:{tenant_id:string;user_id:string}) =>
+   call('GET','/api/metadata/apps/:apiName/go-package/latest',{},actor),
   released:()=>released};
 }
 const versionsOf=(h:ReturnType<typeof harness>,tenantId='tnt_1')=>
@@ -212,6 +250,10 @@ test('DDL: package + asset tables, latest index, cascade',()=>{
  assert.match(GO_PACKAGE_DDL,/CREATE TABLE IF NOT EXISTS md_go_package_assets/);
  assert.match(GO_PACKAGE_DDL,/content bytea NOT NULL/);
  assert.match(GO_PACKAGE_DDL,/ON DELETE CASCADE/);
+ assert.match(GO_PACKAGE_DDL,/CREATE TABLE IF NOT EXISTS md_go_publish_reports/);
+ assert.match(GO_PACKAGE_DDL,/status text NOT NULL CHECK\(status IN \('blocked','failed','published'\)\)/);
+ assert.match(GO_PACKAGE_DDL,/report jsonb NOT NULL/);
+ assert.match(GO_PACKAGE_DDL,/PRIMARY KEY\(tenant_id,app_api\)/);
 });
 
 test('folder export root: only an explicit GO_PUBLISH_ROOT, nothing derived',()=>{
@@ -232,13 +274,15 @@ test('version allocation never rewrites a stored version',()=>{
 test('permission guard denied: 403 path, no bundle read, no row written',async()=>{
  for(const deny of ['PageDefinition','App:TILL']){
   const h=harness({deny});
-  assert.equal(h.paths.get('POST'),'/api/metadata/apps/:apiName/publish-go');
-  assert.equal(h.paths.get('GET'),'/api/metadata/apps/:apiName/go-package/latest');
+  assert.ok(h.paths.has('POST /api/metadata/apps/:apiName/publish-go'));
+  assert.ok(h.paths.has('GET /api/metadata/apps/:apiName/publish-go/report'));
+  assert.ok(h.paths.has('GET /api/metadata/apps/:apiName/go-package/latest'));
   const reply=await h.publish();
   assert.equal(reply.error?.message,'Permission denied',deny);
   assert.equal(reply.body,null);
   assert.equal(h.readCalls.length,0,'no SQL bundle read for a denied user');
   assert.equal(h.db.packages.length,0);
+  assert.equal(h.db.reports.length,0,'denied = no report recorded');
  }
 });
 
@@ -254,7 +298,7 @@ test('tenant comes from the session only, never the client body',async()=>{
  assert.equal(h.readCalls.length,1);
  assert.deepEqual(h.readCalls[0]!.options,
   {tenantId:'tnt_1',appApi:'TILL',isolation:'repeatable-read'});
- assert.equal(h.released(),1,'dedicated pool client released');
+ assert.equal(h.released(),2,'publish + report pool clients released');
  assert.equal(reply.body?.tenantId,'tnt_1');
  assert.equal(h.db.packages[0]?.tenant_id,'tnt_1');
  assert.equal(h.db.packages.some(row=>row.tenant_id==='tnt_evil'),false);
@@ -265,6 +309,14 @@ test('a bundle for another tenant is refused, no row written',async()=>{
  const reply=await h.publish();
  assert.match(reply.error?.message??'',/does not match the signed-in tenant/);
  assert.equal(h.db.packages.length,0);
+ // The failure is the last report, readable back.
+ assert.equal(h.db.reports.length,1);
+ assert.equal(h.db.reports[0]?.status,'failed');
+ assert.match(String(h.db.reports[0]?.report.error),/does not match/);
+ const report=await h.report();
+ assert.equal(report.status,200);
+ assert.equal(report.body?.status,'failed');
+ assert.equal((report.body?.report as Record<string,unknown>).status,'failed');
 });
 
 test('blocked bundle: 422 with bundle AND converter blockers in one list, no row',async()=>{
@@ -503,4 +555,93 @@ test('folder export failure is a warning, the SQL publish still stands',async()=
   const warnings=reply.body?.warnings as string[];
   assert.ok(warnings.some(warning=>/folder export/.test(warning)),warnings.join('; '));
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('last report: 404 when none, same guards as POST, blocked then success overwrites',async()=>{
+ const badPages={'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
+  {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{}},
+  {id:'x',type:'smart_card_grid',label:'X',visible:true,parentId:'root',properties:{objectApiName:'NoSuchObject',titleField:'Name'}},
+ ]}};
+ let current:Record<string,unknown>=bundle({pages:badPages});
+ const h=harness({bundle:()=>current});
+
+ // Nothing attempted yet: 404, after the POST guards (manage + manage).
+ let report=await h.report();
+ assert.equal(report.status,404);
+ assert.match(String(report.body?.error),/No PublishGO report/);
+ assert.deepEqual(h.rbacCalls,[
+  ['tnt_1','usr_1','PageDefinition','manage'],
+  ['tnt_1','usr_1','App:TILL','manage'],
+ ]);
+ for(const deny of ['PageDefinition','App:TILL']){
+  const denied=harness({deny});
+  const blocked=await denied.report();
+  assert.equal(blocked.error?.message,'Permission denied',deny);
+  assert.equal(blocked.body,null);
+ }
+
+ // Blocked attempt is stored as the last report, full list included.
+ const blockedReply=await h.publish({version:3});
+ assert.equal(blockedReply.status,422);
+ assert.equal(h.db.reports.length,1);
+ const blockedRow=h.db.reports[0]!;
+ assert.equal(blockedRow.tenant_id,'tnt_1');
+ assert.equal(blockedRow.app_api,'TILL');
+ assert.equal(blockedRow.app_id,'app_1');
+ assert.equal(blockedRow.status,'blocked');
+ assert.equal(blockedRow.version,null);
+ assert.equal(blockedRow.app_version,3);
+ assert.equal(blockedRow.reported_by,'usr_1');
+ assert.deepEqual(blockedRow.report.blocked,blockedReply.body?.blocked);
+ report=await h.report();
+ assert.equal(report.status,200);
+ assert.equal(report.body?.status,'blocked');
+ assert.equal(report.body?.appApi,'TILL');
+ assert.equal(report.body?.appId,'app_1');
+ assert.equal(report.body?.appVersion,3);
+ assert.deepEqual((report.body?.report as Record<string,unknown>).blocked,
+  blockedReply.body?.blocked);
+ assert.equal(report.body?.reportedBy,'usr_1');
+ assert.ok(report.body?.reportedAt);
+ // Another tenant has no report for this app.
+ assert.equal((await h.report({tenant_id:'tnt_2',user_id:'usr_2'})).status,404);
+
+ // A later success overwrites the same single row.
+ current=bundle();
+ const published=await h.publish({version:3});
+ assert.equal(published.status,200);
+ assert.equal(h.db.reports.length,1,'one last-report row per tenant + app');
+ const publishedRow=h.db.reports[0]!;
+ assert.equal(publishedRow.status,'published');
+ assert.equal(publishedRow.version,3);
+ assert.equal(publishedRow.app_version,3);
+ assert.deepEqual(publishedRow.report.warnings,published.body?.warnings);
+ report=await h.report();
+ assert.equal(report.body?.status,'published');
+ assert.equal(report.body?.version,3);
+ assert.equal((report.body?.report as Record<string,unknown>).status,'published');
+});
+
+test('report-write failure never fails the publish (success or blocked)',async()=>{
+ const originalError=console.error;
+ const logged:unknown[][]=[];
+ console.error=(...args:unknown[])=>{logged.push(args);};
+ try{
+  const h=harness({failReportWrite:true});
+  const reply=await h.publish();
+  assert.equal(reply.error,null);
+  assert.equal(reply.status,200,'publish stands without its report row');
+  assert.equal(reply.body?.status,'published');
+  assert.equal(h.db.packages.length,1);
+  assert.equal(h.db.reports.length,0);
+
+  const broken=harness({failReportWrite:true,
+   bundle:bundle({pages:{},app:{apiName:'TILL',label:'Till'}})});
+  const blocked=await broken.publish();
+  assert.equal(blocked.error,null);
+  assert.equal(blocked.status,422,'blocked reply is not masked either');
+  assert.equal(blocked.body?.status,'blocked');
+  assert.equal(broken.db.reports.length,0);
+ }finally{console.error=originalError;}
+ assert.equal(logged.length,2,'both report-write failures logged');
 });

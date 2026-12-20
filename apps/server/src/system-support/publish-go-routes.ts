@@ -17,6 +17,7 @@ import {
  * IN SQL (md_go_published_packages + md_go_package_assets, go-package-ddl.ts):
  *
  *   POST /api/metadata/apps/:apiName/publish-go   body: {version?} only
+ *   GET  /api/metadata/apps/:apiName/publish-go/report  (last report)
  *   GET  /api/metadata/apps/:apiName/go-package/latest
  *
  * No filesystem and no publish-root setup: production works with no env set,
@@ -27,7 +28,8 @@ import {
  *
  * Tenant and user come from the session, never the client. Guards mirror the
  * app-code-modules write routes: PageDefinition manage + App:<apiName> manage
- * (latest-package read: App:<apiName> read). The client sends only the app
+ * (the report read uses the same guards as the publish; latest-package read:
+ * App:<apiName> read). The client sends only the app
  * api name and optionally the published app version to convert; everything
  * else is resolved server-side from SQL.
  *
@@ -45,6 +47,11 @@ import {
  * blocked/failed conversion never advances the live version, and the
  * messages here say only what this stage did (no Go package), never
  * "nothing was published" about the app version.
+ *
+ * Every attempt (blocked / failed / published) upserts the last report in
+ * md_go_publish_reports, so the full grouped blockers + warnings outlive
+ * the reply and can be re-read. Recording is best-effort: a report-write
+ * failure is logged and never fails (or un-publishes) the publish itself.
  */
 export type PublishGoConverter={
  convertApp:typeof realConvertApp;
@@ -251,6 +258,8 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
      count>1?`${reason} (x${count})`:reason),...converterBlocked];
    return {status:'blocked',body:{
     status:'blocked',
+    appId:appId||null,
+    appVersion:bundleVersion??null,
     blocked,
     blockedCount:blocked.length,
     unsupportedGrouped:grouped,
@@ -342,6 +351,68 @@ async function latestGoPackage(deps:PublishGoDeps,actor:{tenant_id:string},
  }
 }
 
+type PublishReportStatus='blocked'|'failed'|'published';
+
+/**
+ * Upsert the last PublishGO report for this tenant + app (the exact reply
+ * body, so blocked/warnings/counts survive a reload). Best-effort only:
+ * any failure here is logged and swallowed — it must never fail a publish
+ * that already happened, nor mask the blocked/failed reply.
+ */
+async function recordPublishReport(deps:PublishGoDeps,
+ actor:{tenant_id:string;user_id:string},apiName:string,
+ status:PublishReportStatus,body:Record<string,unknown>):Promise<void>{
+ try{
+  const client=await deps.db.pool.connect() as unknown as PoolClient;
+  try{
+   await client.query(
+    'INSERT INTO md_go_publish_reports'
+    +' (tenant_id,app_api,app_id,status,version,app_version,report,reported_by)'
+    +' VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)'
+    +' ON CONFLICT(tenant_id,app_api) DO UPDATE SET'
+    +' app_id=EXCLUDED.app_id,status=EXCLUDED.status,version=EXCLUDED.version,'
+    +' app_version=EXCLUDED.app_version,report=EXCLUDED.report,'
+    +' reported_by=EXCLUDED.reported_by,reported_at=now()',
+    [actor.tenant_id,apiName,
+     typeof body.appId==='string'&&body.appId?body.appId:null,status,
+     Number.isInteger(body.version)?body.version:null,
+     Number.isInteger(body.appVersion)?body.appVersion:null,
+     JSON.stringify(body),actor.user_id]);
+  }finally{
+   client.release();
+  }
+ }catch(error){
+  console.error('PublishGO report write failed',apiName,error);
+ }
+}
+
+/** Last stored PublishGO report for the session tenant + app, or null. */
+async function lastPublishReport(deps:PublishGoDeps,actor:{tenant_id:string},
+ apiName:string):Promise<Record<string,unknown>|null>{
+ const client=await deps.db.pool.connect() as unknown as PoolClient;
+ try{
+  const {rows}=await client.query(
+   'SELECT app_api,app_id,status,version,app_version,report,reported_by,reported_at'
+   +' FROM md_go_publish_reports WHERE tenant_id=$1 AND app_api=$2',
+   [actor.tenant_id,apiName]);
+  const row=rows[0];
+  if(!row)return null;
+  return {
+   status:row.status,
+   appApi:row.app_api,
+   appId:row.app_id??null,
+   version:row.version==null?null:Number(row.version),
+   appVersion:row.app_version==null?null:Number(row.app_version),
+   report:row.report,
+   reportedBy:row.reported_by??null,
+   reportedAt:row.reported_at instanceof Date
+    ?row.reported_at.toISOString():row.reported_at??null,
+  };
+ }finally{
+  client.release();
+ }
+}
+
 export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
  app.post('/api/metadata/apps/:apiName/publish-go',wrap(async(req,res)=>{
   const actor=authenticated(req);
@@ -356,10 +427,42 @@ export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
   // normal 403, and no SQL bundle is read for them.
   await deps.rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
   await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+apiName,'manage');
-  const outcome=await serialised(()=>publishGo(deps,actor,apiName,
-   typeof requested==='number'?requested:undefined));
+  // Record the last report inside the serialised publish, so a later
+  // publish cannot overwrite it out of order. A thrown failure is recorded
+  // as 'failed' (message only), then rethrown unchanged.
+  const outcome=await serialised(async()=>{
+   try{
+    const result=await publishGo(deps,actor,apiName,
+     typeof requested==='number'?requested:undefined);
+    await recordPublishReport(deps,actor,apiName,result.status,result.body);
+    return result;
+   }catch(error){
+    await recordPublishReport(deps,actor,apiName,'failed',{
+     status:'failed',
+     error:error instanceof Error?error.message:String(error),
+     blocked:[],warnings:[],
+     ...(typeof requested==='number'?{appVersion:requested}:{}),
+    });
+    throw error;
+   }
+  });
   res.setHeader('Cache-Control','private, no-store');
   res.status(outcome.status==='published'?200:422).json(outcome.body);
+ }));
+ app.get('/api/metadata/apps/:apiName/publish-go/report',wrap(async(req,res)=>{
+  const actor=authenticated(req);
+  const apiName=String(req.params.apiName??'');
+  if(!api.test(apiName))throw new UserActionError('Invalid app');
+  // Same guards as the publish POST: the report names blockers/warnings.
+  await deps.rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','manage');
+  await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+apiName,'manage');
+  const report=await lastPublishReport(deps,actor,apiName);
+  res.setHeader('Cache-Control','private, no-store');
+  if(!report){
+   res.status(404).json({error:'No PublishGO report for this app'});
+   return;
+  }
+  res.status(200).json(report);
  }));
  app.get('/api/metadata/apps/:apiName/go-package/latest',wrap(async(req,res)=>{
   const actor=authenticated(req);

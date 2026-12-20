@@ -1,0 +1,17 @@
+name: demo_stores_till_app
+description: Generated GO Publish web app for Till App. Do not edit; republish from App Studio.
+publish_to: "none"
+version: 1.0.0
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  smart_widgets:
+    path: smart_widgets
+  http: ^1.2.0
+
+flutter:
+  uses-material-design: true

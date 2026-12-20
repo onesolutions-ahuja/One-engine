@@ -32,6 +32,13 @@ class SmartText extends SmartTextProps {
     super.visible,
     super.position,
     super.region,
+    super.borderWidth,
+    super.displayMode,
+    super.opacity,
+    super.padding,
+    super.placeholder,
+    super.readonly,
+    super.textColor,
     super.allowImageUpload,
     super.autoRecordScope,
     super.backgroundColor,
@@ -94,20 +101,28 @@ class SmartText extends SmartTextProps {
     final String value = boundText ?? literalValue;
     final bool dataBound = textSource.trim().isNotEmpty;
     final bool hasChangeHandler = onChange != null || bound.onChange != null;
-    final bool editable =
-        hasChangeHandler && bound.readonly != true && bound.disabled != true;
+    // Web: editable iff saved readonly === false or a change action
+    // exists (host readonly/disabled still wins).
+    final bool editable = (readonly == false || hasChangeHandler) &&
+        bound.readonly != true &&
+        bound.disabled != true;
     // Web: a data-bound box with no change action is display text, not
-    // an input; an unbound box keeps the input look (placeholder).
-    final bool display = !editable && dataBound;
+    // an input; displayMode 'display' does the same unbound; an
+    // unbound box otherwise keeps the input look (placeholder).
+    final bool display =
+        !editable && (dataBound || displayMode == 'display');
     final double fontSize = smartNumber(textSize, 16);
     final double cornerRadius = smartNumber(radius, 12);
     final bool missing =
         mandatory && bound.error != null && bound.error!.isNotEmpty;
     final Color? pickedBorder =
         borderColor == 'transparent' ? null : smartColor(borderColor);
-    final Color textColor = display
+    // Page appearance textColor colours the input only; display text
+    // keeps labelColor.
+    final Color fieldTextColor = display
         ? smartColor(labelColor) ?? const Color(0xFF1D1D1F)
-        : smartColor(defaultValueColor ?? labelColor) ??
+        : smartColor(textColor) ??
+            smartColor(defaultValueColor ?? labelColor) ??
             const Color(0xFF1D1D1F);
     // Web placeholder colour is the label colour when picked, else
     // grey; the generated labelColor default is the inherited text
@@ -124,8 +139,18 @@ class SmartText extends SmartTextProps {
       display: display,
       rows: rows,
       masked: maskInput && rows <= 1,
-      placeholder: label ?? '',
-      semanticsLabel: (label?.isNotEmpty ?? false) ? label! : 'Input',
+      // Web placeholder is label || placeholder; aria label is
+      // label || placeholder || 'Input'. Display shows neither.
+      placeholder: display
+          ? ''
+          : (label?.isNotEmpty ?? false)
+              ? label!
+              : placeholder ?? '',
+      semanticsLabel: (label?.isNotEmpty ?? false)
+          ? label!
+          : (placeholder?.isNotEmpty ?? false)
+              ? placeholder!
+              : 'Input',
       textAlign: smartTextAlign(labelAlignment),
       alignment: switch (labelAlignment) {
         'center' => Alignment.center,
@@ -134,7 +159,7 @@ class SmartText extends SmartTextProps {
       },
       style: smartTextStyle(
         fontSize: fontSize,
-        color: textColor,
+        color: fieldTextColor,
         // Web display text honours headerBold; the native input does
         // not set a weight.
         fontWeight: display && headerBold ? FontWeight.w700 : FontWeight.w400,
@@ -172,7 +197,11 @@ class SmartText extends SmartTextProps {
               ? Border.all(color: const Color(0xFFFF3B30), width: 2)
               : display && pickedBorder == null
                   ? null
-                  : Border.all(color: pickedBorder ?? const Color(0x00000000)),
+                  : Border.all(
+                      color: pickedBorder ?? const Color(0x00000000),
+                      // Saved borderWidth clamp 0-24; display default
+                      // 1 with a border colour else 0, input default 1.
+                      width: smartAppearanceNumber(borderWidth, 0, 24) ?? 1),
           borderRadius: smartShapeRadius(shapeId, cornerRadius),
         ),
         child: ClipRRect(

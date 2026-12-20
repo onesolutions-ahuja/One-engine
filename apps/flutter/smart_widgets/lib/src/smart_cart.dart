@@ -28,6 +28,20 @@ class SmartCart extends SmartCartProps {
     super.visible,
     super.position,
     super.region,
+    super.customButton3Alignment,
+    super.customButton3Bold,
+    super.customButton3BorderColor,
+    super.customButton3Fill,
+    super.customButton3Height,
+    super.customButton3Placement,
+    super.customButton3Radius,
+    super.customButton3Shadow,
+    super.customButton3Shape,
+    super.customButton3TextColor,
+    super.customButton3TextSize,
+    super.customButton3Width,
+    super.customButton3WrapText,
+    super.fontFamily,
     super.autoRecordScope,
     super.backgroundColor,
     super.badgeText,
@@ -319,7 +333,12 @@ class SmartCart extends SmartCartProps {
     return SmartBoundBuilder(
       binding: binding,
       builder: (BuildContext context, SmartBinding bound) =>
-          smartBindingWrap(bound, _SmartCartSurface(cart: this, bound: bound)),
+          smartBindingWrap(
+              bound,
+              DefaultTextStyle.merge(
+                style: TextStyle(fontFamily: smartFontFamily(fontFamily)),
+                child: _SmartCartSurface(cart: this, bound: bound),
+              )),
     );
   }
 }
@@ -1394,7 +1413,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         cart.customButton3Icon,
         cart.customButton3Display,
         cart.onCustomButton3,
-        'none');
+        cart.customButton3Placement);
     add(
         4,
         cart.customButton4Visible == true ||
@@ -1430,7 +1449,8 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         SmartNumber width,
         SmartNumber height,
         bool wrap,
-        String shape
+        String shape,
+        String alignment
       }) look = switch (action.number) {
         1 => (
             fill: cart.customButton1Fill,
@@ -1444,6 +1464,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             height: cart.customButton1Height,
             wrap: cart.customButton1WrapText,
             shape: cart.customButton1Shape,
+            alignment: cart.customButton1Alignment,
           ),
         2 => (
             fill: cart.customButton2Fill,
@@ -1457,6 +1478,21 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             height: cart.customButton2Height,
             wrap: cart.customButton2WrapText,
             shape: cart.customButton2Shape,
+            alignment: cart.customButton2Alignment,
+          ),
+        3 => (
+            fill: cart.customButton3Fill,
+            border: cart.customButton3BorderColor,
+            text: cart.customButton3TextColor,
+            size: cart.customButton3TextSize,
+            bold: cart.customButton3Bold,
+            radius: cart.customButton3Radius,
+            shadow: cart.customButton3Shadow,
+            width: cart.customButton3Width,
+            height: cart.customButton3Height,
+            wrap: cart.customButton3WrapText,
+            shape: cart.customButton3Shape,
+            alignment: cart.customButton3Alignment,
           ),
         _ => (
             fill: '#ffffff',
@@ -1470,6 +1506,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             height: 'auto',
             wrap: true,
             shape: 'none',
+            alignment: 'center',
           ),
       };
       final fill = smartFill(look.fill);
@@ -1494,7 +1531,12 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
+          // Custom button alignment: left/center/right justify.
+          mainAxisAlignment: switch (look.alignment) {
+            'left' => MainAxisAlignment.start,
+            'right' => MainAxisAlignment.end,
+            _ => MainAxisAlignment.center,
+          },
           children: [
             if (action.icon != null) ...[
               SizedBox(

@@ -24,6 +24,7 @@ abstract class SmartLabelProps extends StatelessWidget {
     this.autoRecordScope = false,
     this.backgroundColor = 'transparent',
     this.borderColor = 'transparent',
+    this.borderWidth,
     this.contextApiName = '',
     this.defaultValue = '',
     this.defaultValueColor = '#1d1d1f',
@@ -76,6 +77,12 @@ abstract class SmartLabelProps extends StatelessWidget {
   final String backgroundColor;
 
   final String borderColor;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? borderWidth;
 
   final String contextApiName;
 

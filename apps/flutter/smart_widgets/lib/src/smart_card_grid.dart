@@ -29,6 +29,12 @@ class SmartCardGrid extends SmartCardGridProps {
     super.visible,
     super.position,
     super.region,
+    super.backgroundColorGradient,
+    super.borderWidth,
+    super.fontFamily,
+    super.headerBodyColorGradient,
+    super.imageBackgroundColorGradient,
+    super.selectedCardColorGradient,
     super.autoRecordScope,
     super.backgroundColor,
     super.badgeAlignment,
@@ -196,7 +202,11 @@ class SmartCardGrid extends SmartCardGridProps {
         builder: (BuildContext context, SmartBinding bound) {
           if (visible == false) return const SizedBox.shrink();
           return smartBindingWrap(
-              bound, _SmartCardGridBody(grid: this, bound: bound));
+              bound,
+              DefaultTextStyle.merge(
+                style: TextStyle(fontFamily: smartFontFamily(fontFamily)),
+                child: _SmartCardGridBody(grid: this, bound: bound),
+              ));
         },
       );
 }
@@ -576,8 +586,8 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
         padding: EdgeInsets.symmetric(
             horizontal: padding, vertical: fixedHeader ? 0 : 4),
         decoration: BoxDecoration(
-          color: smartFill(grid.headerBodyColor).color,
-          gradient: smartFill(grid.headerBodyColor).gradient,
+          color: smartFillWithCompanion(grid.headerBodyColor, grid.headerBodyColorGradient).color,
+          gradient: smartFillWithCompanion(grid.headerBodyColor, grid.headerBodyColorGradient).gradient,
           border: smartColor(grid.headerBorderColor) == null
               ? null
               : Border.all(color: smartColor(grid.headerBorderColor)!),
@@ -829,18 +839,21 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       );
     }
 
-    final Color cardFill = (selected && grid.selectedCardColor != null
-            ? smartColor(grid.selectedCardColor)
-            : smartFill(grid.backgroundColor).color) ??
-        const Color(0xFFFFFFFF);
+    final cardFill = selected && grid.selectedCardColor != null
+        ? smartFillWithCompanion(
+            grid.selectedCardColor, grid.selectedCardColorGradient)
+        : smartFillWithCompanion(
+            grid.backgroundColor, grid.backgroundColorGradient);
     Widget card = DecoratedBox(
       decoration: BoxDecoration(
-        color: cardFill,
-        gradient: selected ? null : smartFill(grid.backgroundColor).gradient,
+        color: cardFill.color ?? const Color(0xFFFFFFFF),
+        gradient: cardFill.gradient,
         border: Border.all(
           color: (focused ? smartColor(grid.focusedCardBorderColor) : null) ??
               smartColor(grid.borderColor) ??
               const Color(0xFFE2E8F0),
+          // Saved borderWidth: undefined = 1, clamp 0-24, 0 = none.
+          width: smartAppearanceNumber(grid.borderWidth, 0, 24) ?? 1,
         ),
         borderRadius: BorderRadius.circular(radius),
         boxShadow: smartShadow(focused && grid.focusedCardShadow != null
@@ -965,8 +978,8 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
 
     Widget box = DecoratedBox(
       decoration: BoxDecoration(
-        color: smartFill(grid.imageBackgroundColor).color,
-        gradient: smartFill(grid.imageBackgroundColor).gradient,
+        color: smartFillWithCompanion(grid.imageBackgroundColor, grid.imageBackgroundColorGradient).color,
+        gradient: smartFillWithCompanion(grid.imageBackgroundColor, grid.imageBackgroundColorGradient).gradient,
         border: smartColor(grid.imageBorderColor) == null
             ? null
             : Border.all(color: smartColor(grid.imageBorderColor)!),

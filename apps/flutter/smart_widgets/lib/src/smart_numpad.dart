@@ -56,6 +56,7 @@ class SmartNumpad extends SmartNumpadProps {
     super.visible,
     super.position,
     super.region,
+    super.numpadKeyFillGradient,
     super.backgroundColor,
     super.borderColor,
     super.customButton1Alignment,
@@ -575,10 +576,18 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               : FontWeight.w400
           : fontWeight ??
               (component.numpadKeyBold ? FontWeight.w700 : FontWeight.w400);
+      // numpadKeyFillGradient companion replaces the flat key fill
+      // (focused/plain/custom fills keep their own colour).
+      final keyGradient = !focused && !plainText && fill == null
+          ? smartFillWithCompanion(
+                  component.numpadKeyFill, component.numpadKeyFillGradient)
+              .gradient
+          : null;
       Widget surface = Container(
         height: height ?? keyHeight,
         decoration: BoxDecoration(
-          color: effectiveFill,
+          color: keyGradient == null ? effectiveFill : null,
+          gradient: keyGradient,
           border: Border.all(color: effectiveBorder),
           borderRadius: shapeId == 'shape:oval'
               ? BorderRadius.circular(999)

@@ -22,6 +22,7 @@ abstract class SmartCardGridProps extends StatelessWidget {
     this.region,
     this.autoRecordScope = false,
     this.backgroundColor = '#ffffff',
+    this.backgroundColorGradient = '',
     this.badgeAlignment = 'image-top-right',
     this.badgeBodyColor = '#007aff',
     this.badgeBold = false,
@@ -39,6 +40,7 @@ abstract class SmartCardGridProps extends StatelessWidget {
     this.badgeWidth = 'auto',
     this.badgeWrapText = true,
     this.borderColor = '#e2e8f0',
+    this.borderWidth,
     this.cardBodyHeight,
     this.cardBodyWidth,
     this.cardButtonAlignment = 'center',
@@ -103,6 +105,7 @@ abstract class SmartCardGridProps extends StatelessWidget {
     this.focusedTextBold,
     this.focusedTextColor,
     this.focusedTextSize,
+    this.fontFamily = '',
     this.footerAlignment = 'space-between',
     this.footerBackgroundColor = 'transparent',
     this.footerBold = false,
@@ -121,6 +124,7 @@ abstract class SmartCardGridProps extends StatelessWidget {
     this.gridShadow = 'none',
     this.headerAlignment,
     this.headerBodyColor = 'transparent',
+    this.headerBodyColorGradient = '',
     this.headerBold = false,
     this.headerBorderColor = 'none',
     this.headerBoxHeight = '',
@@ -132,6 +136,7 @@ abstract class SmartCardGridProps extends StatelessWidget {
     this.headerWrapText,
     this.height,
     this.imageBackgroundColor = 'transparent',
+    this.imageBackgroundColorGradient = '',
     this.imageBorderColor = 'none',
     this.imageFill = 'none',
     this.imageHeight = '',
@@ -156,6 +161,7 @@ abstract class SmartCardGridProps extends StatelessWidget {
     this.pageIcon = 'none',
     this.radius = '',
     this.selectedCardColor,
+    this.selectedCardColorGradient = '',
     this.selectionMode = 'none',
     this.shadow = 'none',
     this.shapeId = 'none',
@@ -206,6 +212,10 @@ abstract class SmartCardGridProps extends StatelessWidget {
 
   final String backgroundColor;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String backgroundColorGradient;
+
   final String badgeAlignment;
 
   final String badgeBodyColor;
@@ -245,6 +255,12 @@ abstract class SmartCardGridProps extends StatelessWidget {
   final bool badgeWrapText;
 
   final String borderColor;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? borderWidth;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.
@@ -398,6 +414,10 @@ abstract class SmartCardGridProps extends StatelessWidget {
   /// other properties or the layout position, so it has no const default.
   final SmartNumber? focusedTextSize;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String fontFamily;
+
   final String footerAlignment;
 
   final String footerBackgroundColor;
@@ -438,6 +458,10 @@ abstract class SmartCardGridProps extends StatelessWidget {
 
   final String headerBodyColor;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String headerBodyColorGradient;
+
   final bool headerBold;
 
   final String headerBorderColor;
@@ -467,6 +491,10 @@ abstract class SmartCardGridProps extends StatelessWidget {
   final SmartNumber? height;
 
   final String imageBackgroundColor;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String imageBackgroundColorGradient;
 
   final String imageBorderColor;
 
@@ -519,6 +547,10 @@ abstract class SmartCardGridProps extends StatelessWidget {
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.
   final String? selectedCardColor;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String selectedCardColorGradient;
 
   final String selectionMode;
 

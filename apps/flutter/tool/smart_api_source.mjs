@@ -66,6 +66,164 @@ const manifestGaps = {
   smart_profile_grid: offsetProperties(['badge']),
 };
 
+
+// Parity audit 2026-12-20 (Agent 3 dropped keys vs web runtime): the
+// properties below are read by the web runtime but missing from the
+// saved-property manifest, so they are carried here with web defaults.
+// - Gradient companions (<fill>Gradient, fillGradient.mjs
+//   applyFillGradients): saved 'angle:#from:#to'; '' = solid base fill.
+// - Page appearance (pageComponentLayout.ts resolvePageComponentStyle +
+//   pageComponentAppearance.css): padding/borderWidth/gap/opacity are
+//   read only as saved numbers in range, textColor/fontFamily as saved
+//   strings; unset (null/'') adds no token, so numeric ones are
+//   nullable with null = not set. Which components they affect depends
+//   on the appearance target selector matching the rendered DOM —
+//   audited per component, only real ones are carried.
+// - Table column families (SmartTable.jsx slot(index, part)): listed
+//   tableColumns mode only; '' = field label / no colour / default
+//   alignment. Column sources are host formula/data, not widget props.
+// - Cart customButton3 appearance (SmartCustomButtonAppearance.js):
+//   buttons 1-4 share it; defaults from SmartResolvedProperties.
+const gradientCompanion = (name) =>
+  ({name, control: 'data', defaultValue: ''});
+const appearanceNumber = (name) =>
+  ({name, control: 'number', defaultValue: null, contextDependent: true});
+const appearanceText = (name) =>
+  ({name, control: 'data', defaultValue: ''});
+const tableColumnProperties = () => {
+  const properties = [];
+  const parts = {
+    1: ['Color', 'Header'],
+    2: ['Align', 'Color', 'Header'],
+    3: ['Align', 'Color', 'Header'],
+    4: ['Align', 'Color', 'Header'],
+    5: ['Align', 'Color', 'Header'],
+    6: ['Align', 'Color', 'Header'],
+    7: ['Color', 'Header'],
+    8: ['Header'],
+    9: ['Header'],
+  };
+  for (const [column, columnParts] of Object.entries(parts)) {
+    for (const part of columnParts) {
+      properties.push({
+        name: `column${column}${part}`,
+        control: part === 'Color' ? 'color' : 'data',
+        defaultValue: '',
+      });
+    }
+  }
+  return properties;
+};
+const parityProperties = {
+  smart_button: [
+    gradientCompanion('backgroundColorGradient'),
+    appearanceNumber('borderWidth'),
+    appearanceText('fontFamily'),
+    appearanceNumber('opacity'),
+    appearanceNumber('padding'),
+    appearanceText('textColor'),
+  ],
+  smart_card_grid: [
+    gradientCompanion('backgroundColorGradient'),
+    appearanceNumber('borderWidth'),
+    appearanceText('fontFamily'),
+    gradientCompanion('headerBodyColorGradient'),
+    gradientCompanion('imageBackgroundColorGradient'),
+    gradientCompanion('selectedCardColorGradient'),
+  ],
+  smart_cart: [
+    {name: 'customButton3Alignment', control: 'align', defaultValue: 'center'},
+    {name: 'customButton3Bold', control: 'boolean', defaultValue: true},
+    {name: 'customButton3BorderColor', control: 'color', defaultValue: '#8badd8'},
+    {name: 'customButton3Fill', control: 'color', defaultValue: '#ffffff'},
+    {name: 'customButton3Height', control: 'number', defaultValue: ''},
+    {name: 'customButton3Placement', control: 'choice', defaultValue: 'none'},
+    {name: 'customButton3Radius', control: 'number', defaultValue: 6},
+    {name: 'customButton3Shadow', control: 'shadow', defaultValue: 'none'},
+    {name: 'customButton3Shape', control: 'choice', defaultValue: 'none'},
+    {name: 'customButton3TextColor', control: 'color', defaultValue: '#245d9f'},
+    {name: 'customButton3TextSize', control: 'number', defaultValue: 12},
+    {name: 'customButton3Width', control: 'number', defaultValue: ''},
+    {name: 'customButton3WrapText', control: 'boolean', defaultValue: true},
+    appearanceText('fontFamily'),
+  ],
+  smart_container: [
+    gradientCompanion('backgroundColorGradient'),
+    appearanceNumber('borderWidth'),
+    appearanceNumber('gap'),
+    // SmartRuntime layerPopup === true: fixed dim/blur backdrop popup.
+    {name: 'layerPopup', control: 'boolean', defaultValue: false},
+    appearanceNumber('opacity'),
+    appearanceNumber('padding'),
+    appearanceText('textColor'),
+  ],
+  smart_id_card: [
+    gradientCompanion('badgeBodyColorGradient'),
+    appearanceNumber('borderWidth'),
+    gradientCompanion('imageBackgroundColorGradient'),
+    gradientCompanion('selectedCardColorGradient'),
+  ],
+  smart_image: [
+    appearanceNumber('borderWidth'),
+    appearanceNumber('opacity'),
+    appearanceNumber('padding'),
+  ],
+  smart_label: [appearanceNumber('borderWidth')],
+  smart_lookup: [
+    // placeholder ?? label ?? 'Search records…': null = not set.
+    {name: 'placeholder', control: 'data', defaultValue: null,
+     contextDependent: true},
+  ],
+  smart_numpad: [gradientCompanion('numpadKeyFillGradient')],
+  smart_search: [
+    appearanceText('fontFamily'),
+    appearanceNumber('opacity'),
+    appearanceNumber('padding'),
+    {name: 'placeholder', control: 'data', defaultValue: null,
+     contextDependent: true},
+    appearanceText('textColor'),
+  ],
+  smart_selector: [
+    appearanceNumber('borderWidth'),
+    appearanceNumber('opacity'),
+    appearanceNumber('padding'),
+    {name: 'placeholder', control: 'data', defaultValue: null,
+     contextDependent: true},
+    appearanceText('textColor'),
+  ],
+  smart_table: [
+    ...tableColumnProperties(),
+    // Shows if true, or not false with a customButtonN action; null
+    // = not set, widget falls back to whether the callback is wired.
+    ...[1, 2, 3].map((number) => ({
+      name: `customButton${number}Visible`, control: 'boolean',
+      defaultValue: null, contextDependent: true,
+    })),
+  ],
+  smart_tabs: [
+    appearanceNumber('borderWidth'),
+    appearanceText('fontFamily'),
+    appearanceNumber('opacity'),
+    appearanceNumber('padding'),
+    appearanceText('textColor'),
+  ],
+  smart_text: [
+    appearanceNumber('borderWidth'),
+    {name: 'displayMode', control: 'choice', defaultValue: ''},
+    appearanceNumber('opacity'),
+    appearanceNumber('padding'),
+    {name: 'placeholder', control: 'data', defaultValue: null,
+     contextDependent: true},
+    // Editable iff readonly === false or a change action exists.
+    {name: 'readonly', control: 'boolean', defaultValue: null,
+     contextDependent: true},
+    appearanceText('textColor'),
+  ],
+};
+for (const [apiName, properties] of Object.entries(parityProperties)) {
+  manifestGaps[apiName] = [...(manifestGaps[apiName] ?? []), ...properties];
+}
+
 // Renderer-truth defaults (owner decision, 2026-12-20): for these five booleans
 // smartDefault() gives false, but the web renderer treats a missing value as true
 // (p.<name> !== false in smart_multipage/SmartComponent.jsx,

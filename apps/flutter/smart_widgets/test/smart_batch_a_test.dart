@@ -311,6 +311,27 @@ void main() {
       expect(events, contains('change:'));
     });
 
+    testWidgets(
+        'short frame: typed imageHeight shrinks, no overflow '
+        '(customer_display Custom variant)', (WidgetTester tester) async {
+      // Web flex 0 1 <imageHeight>px minHeight 0 + caption: a 180px
+      // frame with imageHeight 220 + 44px caption must shrink the
+      // picture, never RenderFlex-overflow.
+      await tester.pumpWidget(harness(
+        const SmartImage(
+          imageSource: testImage,
+          textSource: 'Customer display photo',
+          imageHeight: 220,
+        ),
+        width: 320,
+        height: 180,
+      ));
+      await precacheTestImage(tester, find.byType(SmartImage));
+      expect(tester.takeException(), isNull);
+      expect(find.text('Customer display photo'), findsOneWidget);
+      await golden(tester, 'smart_image_short_frame');
+    });
+
     testWidgets('bound record field image and caption',
         (WidgetTester tester) async {
       final SmartBindingController binding = SmartBindingController(

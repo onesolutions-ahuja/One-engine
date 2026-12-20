@@ -52,6 +52,7 @@ class SmartLookup extends SmartLookupProps {
     super.visible,
     super.position,
     super.region,
+    super.placeholder,
     super.autoRecordScope,
     super.backgroundColor,
     super.borderColor,
@@ -118,6 +119,9 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
   bool get _disabled => _bound.disabled == true || _bound.readonly == true;
 
   String get _placeholder {
+    // Web: placeholder ?? label ?? 'Search records…'.
+    final String? placeholder = _component.placeholder;
+    if (placeholder != null) return placeholder;
     final String? label = _component.label;
     return label == null || label.isEmpty ? 'Search records…' : label;
   }

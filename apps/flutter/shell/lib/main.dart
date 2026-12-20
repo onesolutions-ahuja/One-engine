@@ -9,6 +9,7 @@
 // part A start), so the shell still runs with no server.
 import 'package:flutter/material.dart';
 
+import 'secure_storage.dart';
 import 'shell_app.dart';
 import 'ui_page_renderer.dart';
 
@@ -17,7 +18,11 @@ const String _platformBase = String.fromEnvironment('PLATFORM_BASE');
 const String _customDomain = String.fromEnvironment('CUSTOM_DOMAIN');
 const String _timeZone = String.fromEnvironment('TIME_ZONE');
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // SQLCipher native library preparation (Android workaround) before
+  // any offline database use; no-op on other platforms.
+  await prepareSqlCipher();
   runApp(const GoPublishShellApp());
 }
 

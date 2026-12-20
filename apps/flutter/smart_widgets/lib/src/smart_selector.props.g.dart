@@ -24,6 +24,7 @@ abstract class SmartSelectorProps extends StatelessWidget {
     this.autoRecordScope = false,
     this.backgroundColor = '#ffffff',
     this.borderColor = '#b8c7d7',
+    this.borderWidth,
     this.boundField = 'none',
     this.contextApiName = '',
     this.defaultValue = '',
@@ -39,13 +40,17 @@ abstract class SmartSelectorProps extends StatelessWidget {
     this.objectApiName = '',
     this.objectApiName2 = '',
     this.objectApiName3 = '',
+    this.opacity,
+    this.padding,
     this.pageIcon = 'none',
+    this.placeholder,
     this.radius = '',
     this.selectorMultiSelect = false,
     this.selectorOptionsFormula = '',
     this.selectorPicklistField = '',
     this.shadow = 'none',
     this.shapeId = 'none',
+    this.textColor = '',
     this.textSize = '',
     this.textSource = '',
     this.visualStyle = 'none',
@@ -83,6 +88,12 @@ abstract class SmartSelectorProps extends StatelessWidget {
 
   final String borderColor;
 
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? borderWidth;
+
   final String boundField;
 
   final String contextApiName;
@@ -115,7 +126,25 @@ abstract class SmartSelectorProps extends StatelessWidget {
 
   final String objectApiName3;
 
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? opacity;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? padding;
+
   final String pageIcon;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String? placeholder;
 
   final SmartNumber radius;
 
@@ -128,6 +157,10 @@ abstract class SmartSelectorProps extends StatelessWidget {
   final String shadow;
 
   final String shapeId;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String textColor;
 
   final SmartNumber textSize;
 

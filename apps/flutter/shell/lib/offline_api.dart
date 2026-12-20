@@ -24,8 +24,15 @@
 /// auth). Returns the decoded JSON body; throws
 /// [OfflineTransportException] for network failure or a non-2xx
 /// server error body.
-abstract interface class OfflineTransport {
+abstract class OfflineTransport {
   Future<Map<String, Object?>> postJson(String path, Map<String, Object?> body);
+
+  /// GET JSON (layout). Shell implements with auth + ETag handling:
+  /// return the body on 200, throw OfflineTransportException with
+  /// statusCode 304 when unchanged. (Mirrored from flutter_offline;
+  /// default matches the package.)
+  Future<Map<String, Object?>> getJson(String path) =>
+      throw UnimplementedError('transport must implement getJson');
 }
 
 class OfflineTransportException implements Exception {
@@ -153,6 +160,14 @@ abstract interface class OfflineStore {
   });
 
   Future<CachedData?> readCachedPageData(String page);
+
+  /// Fetch ui.json layout online and cache it; returns the fresh
+  /// body. A version change clears the whole cache first. A 304
+  /// from the transport returns the cached layout unchanged.
+  Future<CachedData> fetchAndCacheLayout();
+
+  /// Cached ui.json layout, or null when never fetched.
+  Future<CachedData?> readCachedLayout();
 
   Future<CachedData> fetchAndCacheQuery(
     String queryId, {

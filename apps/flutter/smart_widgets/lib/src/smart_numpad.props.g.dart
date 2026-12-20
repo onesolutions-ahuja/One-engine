@@ -87,6 +87,7 @@ abstract class SmartNumpadProps extends StatelessWidget {
     this.numpadKeyBold = false,
     this.numpadKeyBorderColor = '#cbd5e1',
     this.numpadKeyFill = '#1d1d1f',
+    this.numpadKeyFillGradient = '',
     this.numpadKeyHeight = '',
     this.numpadKeyRadius = '',
     this.numpadKeyShadow = 'none',
@@ -298,6 +299,10 @@ abstract class SmartNumpadProps extends StatelessWidget {
   final String numpadKeyBorderColor;
 
   final String numpadKeyFill;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String numpadKeyFillGradient;
 
   final SmartNumber numpadKeyHeight;
 

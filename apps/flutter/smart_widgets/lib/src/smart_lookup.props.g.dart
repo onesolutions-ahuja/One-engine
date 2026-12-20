@@ -35,6 +35,7 @@ abstract class SmartLookupProps extends StatelessWidget {
     this.objectApiName2 = '',
     this.objectApiName3 = '',
     this.pageIcon = 'none',
+    this.placeholder,
     this.radius = '',
     this.selectedRowColor = '#f2f2f7',
     this.shadow = 'none',
@@ -99,6 +100,12 @@ abstract class SmartLookupProps extends StatelessWidget {
   final String objectApiName3;
 
   final String pageIcon;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String? placeholder;
 
   final SmartNumber radius;
 

@@ -27,6 +27,30 @@ class SmartTable extends SmartTableProps {
     super.visible,
     super.position,
     super.region,
+    super.column1Color,
+    super.column1Header,
+    super.column2Align,
+    super.column2Color,
+    super.column2Header,
+    super.column3Align,
+    super.column3Color,
+    super.column3Header,
+    super.column4Align,
+    super.column4Color,
+    super.column4Header,
+    super.column5Align,
+    super.column5Color,
+    super.column5Header,
+    super.column6Align,
+    super.column6Color,
+    super.column6Header,
+    super.column7Color,
+    super.column7Header,
+    super.column8Header,
+    super.column9Header,
+    super.customButton1Visible,
+    super.customButton2Visible,
+    super.customButton3Visible,
     super.backgroundColor,
     super.borderColor,
     super.column2Source,
@@ -398,10 +422,19 @@ Widget _loadingState(String label) {
 }
 
 class _TableColumn {
-  const _TableColumn(this.key, this.index, this.overrideSource);
+  const _TableColumn(this.key, this.index, this.overrideSource,
+      {this.header = '', this.align = '', this.color = ''});
   final String key;
   final int index;
   final String? overrideSource;
+
+  /// Listed-mode columnNHeader/Align/Color (SmartTable.jsx slot()):
+  /// header override, left/center/right, validated cell colour.
+  final String header;
+  final String align;
+  final String color;
+
+  String get headerText => header.trim().isNotEmpty ? header : key;
 }
 
 class _TableAction {
@@ -475,12 +508,36 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             key,
       ].take(128).toList();
     }
+    // Listed mode only: columnNHeader/Align/Color slot properties.
+    final List<String> headers = [
+      table.column1Header, table.column2Header, table.column3Header,
+      table.column4Header, table.column5Header, table.column6Header,
+      table.column7Header, table.column8Header, table.column9Header,
+    ];
+    final List<String> aligns = [
+      '', table.column2Align, table.column3Align, table.column4Align,
+      table.column5Align, table.column6Align,
+    ];
+    final List<String> colors = [
+      table.column1Color, table.column2Color, table.column3Color,
+      table.column4Color, table.column5Color, table.column6Color,
+      table.column7Color,
+    ];
     return [
       for (int index = 0; index < keys.length; index++)
         _TableColumn(
           keys[index],
           index,
           (index > 0 && index < 5) ? _columnSource(index) : null,
+          header: listed.isNotEmpty && index < headers.length
+              ? headers[index]
+              : '',
+          align: listed.isNotEmpty && index < aligns.length
+              ? aligns[index]
+              : '',
+          color: listed.isNotEmpty && index < colors.length
+              ? colors[index]
+              : '',
         ),
     ];
   }
@@ -534,12 +591,21 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           table.customButton4Placement,
           table.onCustomButton4),
     ];
-    // Web: a row button shows when made visible or when it has an action;
-    // here the callback is the action, a saved label also shows it
-    // (disabled, like a web button with no action flow).
+    // Web: customButtonNVisible true shows, false hides, unset shows
+    // only with an action; here the callback is the action, a saved
+    // label also shows it (disabled, like a web button with no flow).
+    final List<bool?> visibleFlags = [
+      table.customButton1Visible,
+      table.customButton2Visible,
+      table.customButton3Visible,
+      null,
+    ];
     return all
-        .where((_TableAction action) =>
-            action.callback != null || action.label.trim().isNotEmpty)
+        .where((_TableAction action) {
+          final bool? visible = visibleFlags[action.number - 1];
+          if (visible != null) return visible;
+          return action.callback != null || action.label.trim().isNotEmpty;
+        })
         .map((_TableAction action) => _TableAction(
               action.number,
               action.label.trim().isNotEmpty
@@ -738,17 +804,20 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
               ),
               boxShadow: smartShadow(table.headerShadow),
             ),
-            alignment: switch (table.headerAlignment ?? table.labelAlignment) {
+            alignment: switch (column.align.isNotEmpty
+                ? column.align
+                : table.headerAlignment ?? table.labelAlignment) {
               'center' => Alignment.center,
               'right' => Alignment.centerRight,
               _ => Alignment.centerLeft,
             },
             child: Text(
-              '${column.key}${sorted ? (sortDirection == 'desc' ? ' ▼' : ' ▲') : ''}',
+              '${column.headerText}${sorted ? (sortDirection == 'desc' ? ' ▼' : ' ▲') : ''}',
               maxLines: table.wrapText ? null : 1,
               overflow: TextOverflow.clip,
-              textAlign:
-                  smartTextAlign(table.headerAlignment ?? table.labelAlignment),
+              textAlign: smartTextAlign(column.align.isNotEmpty
+                  ? column.align
+                  : table.headerAlignment ?? table.labelAlignment),
               style: smartTextStyle(
                 fontSize: headerFontSize,
                 color: headerText,
@@ -785,7 +854,9 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: rowBorder)),
           ),
-          alignment: switch (table.rowAlignment) {
+          alignment: switch (column.align.isNotEmpty
+              ? column.align
+              : table.rowAlignment) {
             'center' => Alignment.center,
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
@@ -795,11 +866,17 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             maxLines: table.rowWrapText ? null : 1,
             softWrap: table.rowWrapText,
             overflow: TextOverflow.clip,
-            textAlign: smartTextAlign(table.rowAlignment),
+            textAlign: smartTextAlign(
+                column.align.isNotEmpty ? column.align : table.rowAlignment),
             style: smartTextStyle(
               fontSize: rowFontSize,
-              color: rowText,
-              fontWeight: table.rowBold ? FontWeight.w700 : FontWeight.w400,
+              // Listed columnNColor: validated colour, weight 600.
+              color: smartColor(column.color) ?? rowText,
+              fontWeight: smartColor(column.color) != null
+                  ? FontWeight.w600
+                  : table.rowBold
+                      ? FontWeight.w700
+                      : FontWeight.w400,
             ),
           ),
         );

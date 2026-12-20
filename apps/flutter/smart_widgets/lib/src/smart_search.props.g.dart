@@ -22,16 +22,21 @@ abstract class SmartSearchProps extends StatelessWidget {
     this.region,
     this.backgroundColor = '#e9e9ee',
     this.borderColor = 'transparent',
+    this.fontFamily = '',
     this.headerBold = false,
     this.height,
     this.labelAlignment = 'left',
     this.labelColor = '#1d1d1f',
+    this.opacity,
+    this.padding,
     this.pageIcon = 'none',
+    this.placeholder,
     this.radius = '',
     this.searchMinChars = 3,
     this.selectedRowColor = '#f2f2f7',
     this.shadow = 'none',
     this.shapeId = 'none',
+    this.textColor = '',
     this.textSize = '',
     this.visualStyle = 'none',
     this.width,
@@ -64,6 +69,10 @@ abstract class SmartSearchProps extends StatelessWidget {
 
   final String borderColor;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String fontFamily;
+
   final bool headerBold;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
@@ -74,7 +83,25 @@ abstract class SmartSearchProps extends StatelessWidget {
 
   final String labelColor;
 
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? opacity;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? padding;
+
   final String pageIcon;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String? placeholder;
 
   final SmartNumber radius;
 
@@ -85,6 +112,10 @@ abstract class SmartSearchProps extends StatelessWidget {
   final String shadow;
 
   final String shapeId;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String textColor;
 
   final SmartNumber textSize;
 

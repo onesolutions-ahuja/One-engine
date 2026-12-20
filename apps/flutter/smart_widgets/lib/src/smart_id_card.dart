@@ -37,6 +37,10 @@ class SmartIdCard extends SmartIdCardProps {
     super.visible,
     super.position,
     super.region,
+    super.badgeBodyColorGradient,
+    super.borderWidth,
+    super.imageBackgroundColorGradient,
+    super.selectedCardColorGradient,
     super.autoRecordScope,
     super.backgroundColor,
     super.badgeAlignment,
@@ -690,10 +694,10 @@ class _SmartIdCardItem extends StatelessWidget {
             : [imageBox, Expanded(child: body)],
       );
     }
-    final String? background = selected && card.selectedCardColor != null
-        ? card.selectedCardColor
-        : card.backgroundColor;
-    final fill = smartFill(background);
+    final fill = selected && card.selectedCardColor != null
+        ? smartFillWithCompanion(
+            card.selectedCardColor, card.selectedCardColorGradient)
+        : smartFill(card.backgroundColor);
     final Color? border = focused && card.focusedCardBorderColor != null
         ? smartColor(card.focusedCardBorderColor)
         : smartColor(card.borderColor);
@@ -701,7 +705,11 @@ class _SmartIdCardItem extends StatelessWidget {
       decoration: BoxDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
-        border: border == null ? null : Border.all(color: border),
+        border: border == null
+            ? null
+            : Border.all(
+                color: border,
+                width: smartAppearanceNumber(card.borderWidth, 0, 24) ?? 1),
         borderRadius: BorderRadius.circular(cardRadius),
         boxShadow: smartShadow(focused && card.focusedCardShadow != null
             ? card.focusedCardShadow!
@@ -1003,7 +1011,7 @@ class _SmartIdCardItem extends StatelessWidget {
         initials: true,
       );
     }
-    final fill = smartFill(card.imageBackgroundColor);
+    final fill = smartFillWithCompanion(card.imageBackgroundColor, card.imageBackgroundColorGradient);
     Widget node = DecoratedBox(
       decoration: BoxDecoration(
         color: fill.color,
@@ -1035,7 +1043,7 @@ class _SmartIdCardItem extends StatelessWidget {
   }
 
   Widget _badge(String badge) {
-    final fill = smartFill(card.badgeBodyColor);
+    final fill = smartFillWithCompanion(card.badgeBodyColor, card.badgeBodyColorGradient);
     final Color? border = smartColor(card.badgeBorderColor);
     final Widget node = smartPartOffset(
         card.badgeOffsetX,

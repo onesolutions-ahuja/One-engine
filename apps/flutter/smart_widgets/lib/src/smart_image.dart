@@ -37,6 +37,9 @@ class SmartImage extends SmartImageProps {
     super.visible,
     super.position,
     super.region,
+    super.borderWidth,
+    super.opacity,
+    super.padding,
     super.allowImageUpload,
     super.autoRecordScope,
     super.backgroundColor,
@@ -192,6 +195,12 @@ class SmartImage extends SmartImageProps {
       },
       border: imageBorder,
       cornerRadius: imageCorner,
+      // Page appearance (image target, img only): borderWidth,
+      // opacity and padding inset; caption/badge/placeholder keep
+      // their own styling exactly like the web selectors.
+      borderWidth: smartAppearanceNumber(borderWidth, 0, 24),
+      opacity: smartAppearanceOpacity(opacity),
+      padding: smartAppearanceNumber(padding, 0, 128),
     );
     final Widget? headerNode =
         header.isNotEmpty ? _header(header, formulaError) : null;
@@ -224,12 +233,24 @@ class SmartImage extends SmartImageProps {
       );
     } else {
       final bool typedHeight = smartNumberIsTyped(imageHeight);
+      // Web image area is flex 0 1 <imageHeight>px with minHeight 0:
+      // the typed height is a shrinkable basis, so a short frame
+      // (customer_display Custom variant) shrinks the picture to
+      // leave room for the caption instead of overflowing.
       final Widget imageBox = headerNode == null
           ? Expanded(child: picture)
           : typedHeight
-              ? SizedBox(
-                  height: smartNumber(imageHeight, 220, maximum: 1200),
-                  child: picture)
+              ? Flexible(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                        maxHeight:
+                            smartNumber(imageHeight, 220, maximum: 1200)),
+                    child: SizedBox(
+                        height:
+                            smartNumber(imageHeight, 220, maximum: 1200),
+                        child: picture),
+                  ),
+                )
               : Expanded(child: picture);
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -504,6 +525,9 @@ class _SmartPicture extends StatefulWidget {
     required this.fit,
     required this.border,
     required this.cornerRadius,
+    this.borderWidth,
+    this.opacity,
+    this.padding,
   });
 
   final String source;
@@ -511,6 +535,9 @@ class _SmartPicture extends StatefulWidget {
   final BoxFit fit;
   final Color? border;
   final double cornerRadius;
+  final double? borderWidth;
+  final double? opacity;
+  final double? padding;
 
   @override
   State<_SmartPicture> createState() => _SmartPictureState();
@@ -569,7 +596,15 @@ class _SmartPictureState extends State<_SmartPicture> {
         }
       }
     }
-    final Widget content = image ??
+    Widget? picture = image;
+    if (picture != null && widget.padding != null) {
+      picture = Padding(
+          padding: EdgeInsets.all(widget.padding!), child: picture);
+    }
+    if (picture != null && widget.opacity != null) {
+      picture = Opacity(opacity: widget.opacity!, child: picture);
+    }
+    final Widget content = picture ??
         Semantics(
           image: true,
           label: widget.alt.isNotEmpty ? '${widget.alt}: no image' : 'No image',
@@ -577,8 +612,10 @@ class _SmartPictureState extends State<_SmartPicture> {
         );
     return DecoratedBox(
       decoration: BoxDecoration(
-        border:
-            widget.border == null ? null : Border.all(color: widget.border!),
+        border: widget.border == null
+            ? null
+            : Border.all(
+                color: widget.border!, width: widget.borderWidth ?? 1),
         borderRadius: BorderRadius.circular(widget.cornerRadius),
       ),
       child: ClipRRect(

@@ -121,27 +121,31 @@ dependencies:
 to `shell/pubspec.yaml` (a path reference, not an edit outside
 `apps/flutter`), delete the mirror, import
 `package:flutter_offline/flutter_offline.dart`, and open the store
-with `openOfflineStore(OfflineConfig(databasePath: …, appApiName: …,
-transport: …, encryptionKey: …))`. Shell code does not change.
-Production also needs the host to ship SQLCipher
-(`sqlcipher_flutter_libs`) and supply the key from secure storage,
-per that package's README.
+with ``openOfflineStore(await productionOfflineConfig(appApiName: …,
+transport: …))` (lib/secure_storage.dart). Shell code does not
+change.
 
-## Proposed dependencies (not added, need approval)
+## Dependencies (approved 2026-12-20, wired)
 
-- `flutter_secure_storage` — production `TokenStore` (Keychain/
-  Keystore) for the platform/app refresh tokens, and the offline
-  database encryption key. Until approved the default `TokenStore`
-  is in-memory: sign-in lasts for the run only. Only session tokens
-  are ever stored; never passwords or PINs.
-- `sqlcipher_flutter_libs` + `sqlite3_flutter_libs` — only as the
-  offline package's README requires, when it is wired in.
-- A documents-directory plugin (e.g. `path_provider`) for the
-  offline database file and a file-backed `LayoutCache`, when the
-  app scaffold lands.
+- `flutter_secure_storage` ^10.3.4 — production `TokenStore`
+  (Keychain/Keystore) for platform/app refresh tokens, so sign-in
+  survives restart, and the offline database encryption key
+  (generated once, stored only there; fail closed if secure
+  storage cannot supply/keep it — plaintext is only
+  flutter_offline's explicit test/dev flag). Only session tokens
+  are ever stored; never passwords or PINs. Sign-out clears tokens
+  but keeps the offline key (store wiped via `clearAll`).
+- `sqlcipher_flutter_libs` ^0.6.8 — ships the SQLCipher native
+  library; `prepareSqlCipher()` runs at startup (Android
+  workaround). The sqlite3 loader override
+  (`open.overrideFor(OperatingSystem.android, openCipherOnAndroid)`)
+  needs `package:sqlite3`, which arrives with flutter_offline at
+  merge; flutter_offline refuses to open without SQLCipher.
+- `path_provider` ^2.1.5 — app documents directory for the offline
+  database file and the file-backed `LayoutCache`; no hardcoded
+  paths.
 
-No new dependency was added in part B; HTTP is `dart:io` behind the
-injectable `ShellHttpTransport`.
+HTTP is `dart:io` behind the injectable `ShellHttpTransport`.
 
 ## Exact gaps (Agent 1/2, not invented around)
 
@@ -166,10 +170,11 @@ injectable `ShellHttpTransport`.
    Name/Label/Title, disabled/visible formula results and onDemand
    queries have no served description; the shell applies what the
    shapes carry and no more.
-6. **Offline API has no ui.json/layout cache** — layout caching is a
-   host-injected `LayoutCache` (in-memory default) until
-   flutter_offline grows one. Page data + action queue are fully
-   through its API.
+6. **Layout cache** — flutter_offline now caches ui.json
+   (`fetchAndCacheLayout`/`readCachedLayout`, mirrored in
+   offline_api.dart); until merge the shell default is the
+   file-backed `FileLayoutCache` in app documents. Page data +
+   action queue are fully through its API.
 7. **Token answer carries no time zone/locale** — `timeZone` is host
    config (`TIME_ZONE`) until the session answer includes the
    company zone.

@@ -40,6 +40,7 @@ abstract class SmartImageProps extends StatelessWidget {
     this.badgeWidth = 'auto',
     this.badgeWrapText = true,
     this.borderColor = 'none',
+    this.borderWidth,
     this.cardButtonBorderColor,
     this.cardButtonFill = '#007aff',
     this.cardButtonShape = 'shape:round-rectangle',
@@ -94,6 +95,8 @@ abstract class SmartImageProps extends StatelessWidget {
     this.objectApiName = '',
     this.objectApiName2 = '',
     this.objectApiName3 = '',
+    this.opacity,
+    this.padding,
     this.pageIcon = 'none',
     this.radius = '',
     this.selectedCardColor,
@@ -185,6 +188,12 @@ abstract class SmartImageProps extends StatelessWidget {
   final bool badgeWrapText;
 
   final String borderColor;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? borderWidth;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.
@@ -317,6 +326,18 @@ abstract class SmartImageProps extends StatelessWidget {
   final String objectApiName2;
 
   final String objectApiName3;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? opacity;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? padding;
 
   final String pageIcon;
 

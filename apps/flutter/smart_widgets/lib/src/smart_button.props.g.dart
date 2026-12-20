@@ -21,16 +21,22 @@ abstract class SmartButtonProps extends StatelessWidget {
     this.position,
     this.region,
     this.backgroundColor = '#007aff',
+    this.backgroundColorGradient = '',
     this.borderColor = 'transparent',
+    this.borderWidth,
+    this.fontFamily = '',
     this.headerBold,
     this.height,
     this.iconFillColor,
     this.labelAlignment,
     this.labelColor = '#ffffff',
+    this.opacity,
+    this.padding,
     this.pageIcon = 'none',
     this.radius = '',
     this.shadow = 'none',
     this.shapeId = 'none',
+    this.textColor = '',
     this.textSize = '',
     this.visualStyle = 'none',
     this.width,
@@ -62,7 +68,21 @@ abstract class SmartButtonProps extends StatelessWidget {
 
   final String backgroundColor;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String backgroundColorGradient;
+
   final String borderColor;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? borderWidth;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String fontFamily;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.
@@ -85,6 +105,18 @@ abstract class SmartButtonProps extends StatelessWidget {
 
   final String labelColor;
 
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? opacity;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? padding;
+
   final String pageIcon;
 
   final SmartNumber radius;
@@ -92,6 +124,10 @@ abstract class SmartButtonProps extends StatelessWidget {
   final String shadow;
 
   final String shapeId;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String textColor;
 
   final SmartNumber textSize;
 

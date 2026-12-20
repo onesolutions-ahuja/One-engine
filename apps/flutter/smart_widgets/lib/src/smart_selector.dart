@@ -50,6 +50,11 @@ class SmartSelector extends SmartSelectorProps {
     super.visible,
     super.position,
     super.region,
+    super.borderWidth,
+    super.opacity,
+    super.padding,
+    super.placeholder,
+    super.textColor,
     super.allowImageUpload,
     super.autoRecordScope,
     super.backgroundColor,
@@ -136,6 +141,9 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
       _options.isEmpty;
 
   String get _caption {
+    // Web: placeholder ?? label ?? 'Select'.
+    final String? placeholder = _component.placeholder;
+    if (placeholder != null) return placeholder;
     final String? label = _component.label;
     return label == null || label.isEmpty ? 'Select' : label;
   }
@@ -348,8 +356,13 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
   Widget build(BuildContext context) {
     final SmartSelector component = _component;
     final double fontSize = smartNumber(component.textSize, 16);
-    final Color foreground =
-        smartColor(component.labelColor) ?? const Color(0xFF263B56);
+    // Page appearance textColor colours the single <select> only;
+    // the multi-select button is not matched by the web selector.
+    final Color foreground = (!_multi
+            ? smartColor(component.textColor)
+            : null) ??
+        smartColor(component.labelColor) ??
+        const Color(0xFF263B56);
     final bool empty = !_multi && _selected < 0;
     final String shown;
     if (_multi) {
@@ -376,12 +389,22 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
       decoration: BoxDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
-        border: Border.all(color: borderColor, width: _focused ? 2 : 1),
+        border: Border.all(
+            color: borderColor,
+            width: _focused
+                ? 2
+                : !_multi
+                    ? smartAppearanceNumber(component.borderWidth, 0, 24) ?? 1
+                    : 1),
         borderRadius: radius,
         boxShadow: smartShadow(component.shadow),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: !_multi &&
+                smartAppearanceNumber(component.padding, 0, 128) != null
+            ? EdgeInsets.all(
+                smartAppearanceNumber(component.padding, 0, 128)!)
+            : const EdgeInsets.symmetric(horizontal: 12),
         child: Row(
           children: <Widget>[
             Expanded(
@@ -417,6 +440,11 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
       ),
     );
     control = SmartShapeMask(shapeId: component.shapeId, child: control);
+    if (!_multi && smartAppearanceOpacity(component.opacity) != null) {
+      control = Opacity(
+          opacity: smartAppearanceOpacity(component.opacity)!,
+          child: control);
+    }
     if (_disabled) control = Opacity(opacity: 0.62, child: control);
 
     return CompositedTransformTarget(

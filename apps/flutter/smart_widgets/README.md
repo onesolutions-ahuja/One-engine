@@ -24,7 +24,7 @@ listed per component below; a stub draws nothing (`SizedBox.shrink`).
   constructor default is exactly the web `smartDefault()` value
   (`smart/shared/SmartResolvedProperties.mjs`), except the five
   renderer-truth booleans below. No extra defaults.
-- 208 of 1718 properties have no const default because
+- 240 of 1807 properties have no const default because
   `smartDefault()` works them out from the other properties or the layout
   position (for example `headerTextColor` follows `labelColor`; `width` and
   `height` are the layout position). Decided (owner, 2026-12-20): those
@@ -228,26 +228,26 @@ no-camera fallback (Linux/Windows) stay.
 
 | Component | Widget class | Properties | Children | Event callbacks | Rendering |
 | --- | --- | ---: | --- | --- | --- |
-| `smart_button` | `SmartButton` | 15 | - | onClick, onChange | rendered |
+| `smart_button` | `SmartButton` | 21 | - | onClick, onChange | rendered |
 | `smart_toggle` | `SmartToggle` | 18 | - | onClick, onChange | rendered |
-| `smart_lookup` | `SmartLookup` | 23 | - | onChange, onSelect | rendered |
-| `smart_search` | `SmartSearch` | 15 | - | onChange, onEnter | rendered |
-| `smart_selector` | `SmartSelector` | 31 | - | onChange | rendered |
-| `smart_tabs` | `SmartTabs` | 31 | - | onChange | rendered |
-| `smart_text` | `SmartText` | 28 | - | onChange | rendered |
+| `smart_lookup` | `SmartLookup` | 24 | - | onChange, onSelect | rendered |
+| `smart_search` | `SmartSearch` | 20 | - | onChange, onEnter | rendered |
+| `smart_selector` | `SmartSelector` | 36 | - | onChange | rendered |
+| `smart_tabs` | `SmartTabs` | 36 | - | onChange | rendered |
+| `smart_text` | `SmartText` | 35 | - | onChange | rendered |
 | `smart_textbox` | `SmartTextbox` | 34 | - | none | rendered |
-| `smart_label` | `SmartLabel` | 26 | - | none | rendered |
-| `smart_card_grid` | `SmartCardGrid` | 155 | - | onChange, onClick, onCustomButton1, onCustomButton2 | rendered |
+| `smart_label` | `SmartLabel` | 27 | - | none | rendered |
+| `smart_card_grid` | `SmartCardGrid` | 161 | - | onChange, onClick, onCustomButton1, onCustomButton2 | rendered |
 | `smart_spacemap` | `SmartSpacemap` | 31 | - | onClick, onLongPress, onChange | rendered |
 | `smart_ticket_board` | `SmartTicketBoard` | 79 | - | onClick, onChange, onLongPress, onCustomButton1, onCustomButton2 | rendered |
 | `smart_multipage` | `SmartMultipage` | 17 | children: List<Widget>, pages: List<SmartMultipagePage> | onChange | rendered |
-| `smart_image` | `SmartImage` | 96 | - | onChange | rendered |
+| `smart_image` | `SmartImage` | 99 | - | onChange | rendered |
 | `smart_calendar` | `SmartCalendar` | 39 | - | onClick, onChange | rendered |
 | `smart_navigation` | `SmartNavigation` | 31 | - | onChange | rendered |
-| `smart_container` | `SmartContainer` | 10 | children: List<Widget> | onChange | rendered |
-| `smart_cart` | `SmartCart` | 242 | - | onClick, onQtyIcon, onCustomButton1, onCustomButton2, onChange, onCustomButton3, onCustomButton4 | rendered |
-| `smart_table` | `SmartTable` | 134 | - | onCustomButton1, onCustomButton2, onCustomButton3, onCustomButton4, onRowSelect | rendered |
-| `smart_numpad` | `SmartNumpad` | 89 | - | onClick, onChange, onClear, onBackspace, onCustomButton1, onCustomButton2, onCustomButton3 | rendered |
+| `smart_container` | `SmartContainer` | 17 | children: List<Widget> | onChange | rendered |
+| `smart_cart` | `SmartCart` | 256 | - | onClick, onQtyIcon, onCustomButton1, onCustomButton2, onChange, onCustomButton3, onCustomButton4 | rendered |
+| `smart_table` | `SmartTable` | 158 | - | onCustomButton1, onCustomButton2, onCustomButton3, onCustomButton4, onRowSelect | rendered |
+| `smart_numpad` | `SmartNumpad` | 90 | - | onClick, onChange, onClear, onBackspace, onCustomButton1, onCustomButton2, onCustomButton3 | rendered |
 | `smart_icon` | `SmartIcon` | 10 | - | none | rendered |
 | `smart_keyboard` | `SmartKeyboard` | 37 | - | onChange, onClick, onDismiss | rendered |
 | `smart_dock` | `SmartDock` | 75 | - | onClick, onDockItem1, onDockItem2, onDockItem3, onDockItem4, onDockItem5, onDockItem6, onDockItem7, onDockItem8, onDockItem9, onDockItem10, onDockItem11, onDockItem12 | rendered |
@@ -256,7 +256,7 @@ no-camera fallback (Linux/Windows) stay.
 | `smart_scanner` | `SmartScanner` | 10 | - | onScan | rendered |
 | `smart_video` | `SmartVideo` | 16 | - | onEnded | rendered |
 | `smart_line_items` | `SmartLineItems` | 26 | - | none | rendered |
-| `smart_id_card` | `SmartIdCard` | 209 | - | onChange, onClick | rendered |
+| `smart_id_card` | `SmartIdCard` | 213 | - | onChange, onClick | rendered |
 | `smart_paired_screens` | `SmartPairedScreens` | 12 | - | none | rendered |
 | `smart_profile_grid` | `SmartProfileGrid` | 99 | - | onChange, onClick | rendered |
 | `smart_report_builder` | `SmartReportBuilder` | 25 | - | none | rendered |

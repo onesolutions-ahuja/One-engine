@@ -113,14 +113,28 @@ abstract class SmartCartProps extends StatelessWidget {
     this.customButton2Visible = true,
     this.customButton2Width = 'auto',
     this.customButton2WrapText = true,
+    this.customButton3Alignment = 'center',
+    this.customButton3Bold = true,
+    this.customButton3BorderColor = '#8badd8',
+    this.customButton3Fill = '#ffffff',
+    this.customButton3Height = '',
     this.customButton3OffsetX = '',
     this.customButton3OffsetY = '',
+    this.customButton3Placement = 'none',
+    this.customButton3Radius = 6,
+    this.customButton3Shadow = 'none',
+    this.customButton3Shape = 'none',
+    this.customButton3TextColor = '#245d9f',
+    this.customButton3TextSize = 12,
+    this.customButton3Width = '',
+    this.customButton3WrapText = true,
     this.customButton4OffsetX = '',
     this.customButton4OffsetY = '',
     this.discountLabel = '',
     this.discountValue = '',
     this.emptySubtitle = 'Tap a product to add it to the sale.',
     this.emptyText = 'No items yet',
+    this.fontFamily = '',
     this.footerAlignment,
     this.footerBackgroundColor = 'transparent',
     this.footerBold = false,
@@ -510,11 +524,63 @@ abstract class SmartCartProps extends StatelessWidget {
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
+  final String customButton3Alignment;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final bool customButton3Bold;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String customButton3BorderColor;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String customButton3Fill;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton3Height;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
   final SmartNumber customButton3OffsetX;
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
   final SmartNumber customButton3OffsetY;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String customButton3Placement;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton3Radius;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String customButton3Shadow;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String customButton3Shape;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String customButton3TextColor;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton3TextSize;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber customButton3Width;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final bool customButton3WrapText;
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
@@ -531,6 +597,10 @@ abstract class SmartCartProps extends StatelessWidget {
   final String emptySubtitle;
 
   final String emptyText;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String fontFamily;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.

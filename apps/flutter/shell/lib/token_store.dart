@@ -1,12 +1,9 @@
 // Where the shell keeps session refresh tokens between runs. Only
 // session tokens are stored, never passwords or PINs.
 //
-// The production implementation should use platform secure storage
-// (Keychain / Keystore). That needs the flutter_secure_storage
-// package, which is NOT approved yet (proposed in the shell README),
-// so the default here is in-memory: sign-in lasts for the run, tests
-// inject their own. The host app supplies a secure TokenStore once
-// the dependency is approved; nothing else changes.
+// Production default is SecureTokenStore (secure_storage.dart,
+// flutter_secure_storage: Keychain / Keystore), so sign-in survives
+// restart. InMemoryTokenStore remains for tests.
 abstract interface class TokenStore {
   Future<String?> read(String key);
   Future<void> write(String key, String value);
@@ -39,11 +36,10 @@ class InMemoryTokenStore implements TokenStore {
   Future<void> clear() async => _values.clear();
 }
 
-/// Last fetched ui.json, so the shell can open offline. The offline
-/// package (apps/flutter_offline) caches page data and queues actions
-/// but has no layout/ui.json cache method yet, so the host supplies
-/// this (a file in the app documents dir in production); the default
-/// is in-memory. Reported as an offline-API gap in the README.
+/// Last fetched ui.json, so the shell can open offline. Production
+/// default is FileLayoutCache (secure_storage.dart, app documents).
+/// flutter_offline now also caches layout (fetchAndCacheLayout);
+/// that takes over when the offline branch merges.
 abstract interface class LayoutCache {
   Future<Map<String, dynamic>?> read(String appApiName);
   Future<void> write(String appApiName, Map<String, dynamic> uiPackage);

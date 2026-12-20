@@ -21,13 +21,20 @@ abstract class SmartContainerProps extends StatelessWidget {
     this.position,
     this.region,
     this.backgroundColor,
+    this.backgroundColorGradient = '',
     this.borderColor = 'none',
+    this.borderWidth,
+    this.gap,
     this.height,
     this.imageBackgroundColor = 'transparent',
+    this.layerPopup = false,
+    this.opacity,
+    this.padding,
     this.pageIcon = 'none',
     this.radius = '',
     this.shadow = 'none',
     this.shapeId = 'none',
+    this.textColor = '',
     this.visualStyle = 'none',
     this.width,
     this.children = const [],
@@ -59,13 +66,45 @@ abstract class SmartContainerProps extends StatelessWidget {
   /// other properties or the layout position, so it has no const default.
   final String? backgroundColor;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String backgroundColorGradient;
+
   final String borderColor;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? borderWidth;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? gap;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.
   final SmartNumber? height;
 
   final String imageBackgroundColor;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final bool layerPopup;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? opacity;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? padding;
 
   final String pageIcon;
 
@@ -74,6 +113,10 @@ abstract class SmartContainerProps extends StatelessWidget {
   final String shadow;
 
   final String shapeId;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String textColor;
 
   final String visualStyle;
 

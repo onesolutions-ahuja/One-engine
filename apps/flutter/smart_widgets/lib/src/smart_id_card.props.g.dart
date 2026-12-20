@@ -24,6 +24,7 @@ abstract class SmartIdCardProps extends StatelessWidget {
     this.backgroundColor = '#ffffff',
     this.badgeAlignment = 'image-top-right',
     this.badgeBodyColor = '#007aff',
+    this.badgeBodyColorGradient = '',
     this.badgeBold = false,
     this.badgeBorderColor = 'none',
     this.badgeHeight = 'auto',
@@ -39,6 +40,7 @@ abstract class SmartIdCardProps extends StatelessWidget {
     this.badgeWidth = 'auto',
     this.badgeWrapText = true,
     this.borderColor = '#e2e8f0',
+    this.borderWidth,
     this.cardBodyHeight,
     this.cardBodyWidth,
     this.cardButtonBorderColor,
@@ -188,6 +190,7 @@ abstract class SmartIdCardProps extends StatelessWidget {
     this.idCardLabelColor = '#6b7280',
     this.idCardLabelSize,
     this.imageBackgroundColor = 'transparent',
+    this.imageBackgroundColorGradient = '',
     this.imageBorderColor = 'none',
     this.imageFill = 'none',
     this.imageHeight = '',
@@ -210,6 +213,7 @@ abstract class SmartIdCardProps extends StatelessWidget {
     this.pageIcon = 'none',
     this.radius = '',
     this.selectedCardColor,
+    this.selectedCardColorGradient = '',
     this.selectionMode = 'none',
     this.shadow = 'none',
     this.shapeId = 'none',
@@ -262,6 +266,10 @@ abstract class SmartIdCardProps extends StatelessWidget {
 
   final String badgeBodyColor;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String badgeBodyColorGradient;
+
   final bool badgeBold;
 
   final String badgeBorderColor;
@@ -297,6 +305,12 @@ abstract class SmartIdCardProps extends StatelessWidget {
   final bool badgeWrapText;
 
   final String borderColor;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? borderWidth;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.
@@ -652,6 +666,10 @@ abstract class SmartIdCardProps extends StatelessWidget {
 
   final String imageBackgroundColor;
 
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String imageBackgroundColorGradient;
+
   final String imageBorderColor;
 
   final String imageFill;
@@ -699,6 +717,10 @@ abstract class SmartIdCardProps extends StatelessWidget {
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.
   final String? selectedCardColor;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String selectedCardColorGradient;
 
   final String selectionMode;
 

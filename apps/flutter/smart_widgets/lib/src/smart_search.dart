@@ -47,6 +47,11 @@ class SmartSearch extends SmartSearchProps {
     super.visible,
     super.position,
     super.region,
+    super.fontFamily,
+    super.opacity,
+    super.padding,
+    super.placeholder,
+    super.textColor,
     super.backgroundColor,
     super.borderColor,
     super.headerBold,
@@ -107,6 +112,9 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
   }
 
   String get _placeholder {
+    // Web: placeholder ?? label ?? 'Search'.
+    final String? placeholder = _component.placeholder;
+    if (placeholder != null) return placeholder;
     final String? label = _component.label;
     return label == null || label.isEmpty ? 'Search' : label;
   }
@@ -209,8 +217,10 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
   Widget build(BuildContext context) {
     final SmartSearch component = _component;
     final double fontSize = smartNumber(component.textSize, 16);
-    final Color foreground =
-        smartColor(component.labelColor) ?? const Color(0xFF1D1D1F);
+    // Page appearance textColor colours the inner input.
+    final Color foreground = smartColor(component.textColor) ??
+        smartColor(component.labelColor) ??
+        const Color(0xFF1D1D1F);
     final fill = smartFill(component.backgroundColor);
     final BorderRadius radius =
         smartShapeRadius(component.shapeId, smartNumber(component.radius, 12));
@@ -240,8 +250,15 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
           ),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: fontSize * 0.6),
-              child: Stack(
+              // Page appearance padding replaces the fixed 0 .6em.
+              padding: smartAppearanceNumber(component.padding, 0, 128) ==
+                      null
+                  ? EdgeInsets.symmetric(horizontal: fontSize * 0.6)
+                  : EdgeInsets.all(
+                      smartAppearanceNumber(component.padding, 0, 128)!),
+              child: Opacity(
+                opacity: smartAppearanceOpacity(component.opacity) ?? 1,
+                child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
                   if (_controller.text.isEmpty)
@@ -257,7 +274,10 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                         overflow: TextOverflow.ellipsis,
                         textAlign: smartTextAlign(component.labelAlignment),
                         style: smartTextStyle(
-                            fontSize: fontSize, color: const Color(0xFF8E8E93)),
+                            fontSize: fontSize,
+                            color: const Color(0xFF8E8E93),
+                            fontFamily:
+                                smartFontFamily(component.fontFamily)),
                       ),
                     ),
                   Align(
@@ -273,7 +293,10 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                           focusNode: _focusNode,
                           readOnly: _disabled,
                           style: smartTextStyle(
-                              fontSize: fontSize, color: foreground),
+                              fontSize: fontSize,
+                              color: foreground,
+                              fontFamily:
+                                  smartFontFamily(component.fontFamily)),
                           cursorColor: const Color(0xFF007AFF),
                           backgroundCursorColor: const Color(0x00000000),
                           textAlign: smartTextAlign(component.labelAlignment),
@@ -289,6 +312,7 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                     ),
                   ),
                 ],
+                ),
               ),
             ),
           ),

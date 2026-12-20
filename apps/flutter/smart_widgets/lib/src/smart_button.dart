@@ -35,6 +35,12 @@ class SmartButton extends SmartButtonProps {
     super.visible,
     super.position,
     super.region,
+    super.backgroundColorGradient,
+    super.borderWidth,
+    super.fontFamily,
+    super.opacity,
+    super.padding,
+    super.textColor,
     super.backgroundColor,
     super.borderColor,
     super.headerBold,
@@ -146,9 +152,13 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         smartBindingText(widget.bound) ?? button.label ?? '';
     final bool hasLabel = labelText.isNotEmpty;
     final double fontSize = smartNumber(button.textSize, 16);
-    final Color labelColor =
-        smartColor(button.labelColor) ?? const Color(0xFFFFFFFF);
-    final fill = smartFill(button.backgroundColor);
+    // Page appearance textColor (colour !important) beats labelColor;
+    // backgroundColorGradient companion replaces the flat fill.
+    final Color labelColor = smartColor(button.textColor) ??
+        smartColor(button.labelColor) ??
+        const Color(0xFFFFFFFF);
+    final fill = smartFillWithCompanion(
+        button.backgroundColor, button.backgroundColorGradient);
     final double cornerRadius = smartNumber(button.radius, 12);
     final String? placement = hasLabel &&
             const ['left', 'top', 'right', 'bottom']
@@ -213,6 +223,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
               style: smartTextStyle(
                 fontSize: fontSize,
                 color: labelColor,
+                fontFamily: smartFontFamily(button.fontFamily),
                 // headerBold three-state (web): null unset = 600,
                 // true = 700, false = 400.
                 fontWeight: button.headerBold == null
@@ -284,7 +295,9 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         color: fill.color ?? const Color(0xFF007AFF),
         gradient: fill.gradient,
         border: Border.all(
-            color: smartColor(button.borderColor) ?? const Color(0x00000000)),
+            color: smartColor(button.borderColor) ?? const Color(0x00000000),
+            // Page appearance borderWidth (number 0-24) when saved.
+            width: smartAppearanceNumber(button.borderWidth, 0, 24) ?? 1),
         borderRadius: smartShapeRadius(button.shapeId, cornerRadius),
         boxShadow: smartShadow(button.shadow),
       ),
@@ -292,11 +305,17 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         clipBehavior: Clip.none,
         children: [
           Padding(
-            padding: icon != null && !hasLabel && !working
-                ? const EdgeInsets.all(4)
-                : stacked
-                    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
-                    : const EdgeInsets.symmetric(horizontal: 10),
+            // Page appearance padding (number 0-128, all sides
+            // !important) replaces the runtime padding when saved.
+            padding: smartAppearanceNumber(button.padding, 0, 128) != null
+                ? EdgeInsets.all(
+                    smartAppearanceNumber(button.padding, 0, 128)!)
+                : icon != null && !hasLabel && !working
+                    ? const EdgeInsets.all(4)
+                    : stacked
+                        ? const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6)
+                        : const EdgeInsets.symmetric(horizontal: 10),
             child: Align(
               alignment: Alignment.center,
               child: content,
@@ -326,7 +345,8 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
     }
     if (disabled) {
       surface = Opacity(
-        opacity: 0.4,
+        // Page appearance opacity overrides the disabled 0.4.
+        opacity: smartAppearanceOpacity(button.opacity) ?? 0.4,
         child: ColorFiltered(
           colorFilter: const ColorFilter.matrix(<double>[
             0.51, 0.52, 0.07, 0, 0, //
@@ -337,6 +357,10 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
           child: surface,
         ),
       );
+    }
+    if (!disabled && smartAppearanceOpacity(button.opacity) != null) {
+      surface = Opacity(
+          opacity: smartAppearanceOpacity(button.opacity)!, child: surface);
     }
     final bool reducedMotion =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;

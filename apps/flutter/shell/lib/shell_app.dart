@@ -14,6 +14,7 @@ import 'go_server_client.dart';
 import 'login_screen.dart';
 import 'offline_api.dart';
 import 'report_api_unavailable.dart';
+import 'secure_storage.dart';
 import 'token_store.dart';
 import 'ui_page_renderer.dart';
 
@@ -78,9 +79,9 @@ class _GoPublishShellState extends State<GoPublishShell> {
       GoServerClient(
           serverBaseUrl: widget.config.serverBaseUrl,
           platformBaseUrl: widget.config.platformBaseUrl);
-  late final TokenStore _tokenStore = widget.tokenStore ?? InMemoryTokenStore();
+  late final TokenStore _tokenStore = widget.tokenStore ?? SecureTokenStore();
   late final LayoutCache _layoutCache =
-      widget.layoutCache ?? InMemoryLayoutCache();
+      widget.layoutCache ?? FileLayoutCache();
 
   _Phase _phase = _Phase.starting;
   String? _message;
@@ -910,7 +911,7 @@ class _GoPublishShellState extends State<GoPublishShell> {
 /// the app token (refreshing once on a session error), converting
 /// server/network failures to OfflineTransportException so the
 /// package's transient/permanent rules apply.
-class _ShellOfflineTransport implements OfflineTransport {
+class _ShellOfflineTransport extends OfflineTransport {
   _ShellOfflineTransport(this._state, this._appApiName);
 
   final _GoPublishShellState _state;
@@ -927,6 +928,34 @@ class _ShellOfflineTransport implements OfflineTransport {
         headers: {'Authorization': 'Bearer $token'},
         body: jsonEncode(body),
       );
+      final Map<String, dynamic> json =
+          _state._client.decodeJsonObject(response);
+      return json.cast<String, Object?>();
+    }
+
+    try {
+      return await _state._withAppToken(attempt);
+    } on ShellServerException catch (error) {
+      throw OfflineTransportException(error.message,
+          statusCode: error.statusCode, code: error.code);
+    }
+  }
+
+  /// GET for the offline layout cache: auth + ETag contract from
+  /// flutter_offline (200 body, 304 throws with statusCode 304).
+  @override
+  Future<Map<String, Object?>> getJson(String path) async {
+    Future<Map<String, Object?>> attempt(String token) async {
+      final ShellHttpResponse response = await _state._client.transport.send(
+        'GET',
+        _state._client.serverBaseUrl
+            .replace(path: '${_state._client.serverBaseUrl.path}$path'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+      if (response.statusCode == 304) {
+        throw OfflineTransportException('layout unchanged',
+            statusCode: 304);
+      }
       final Map<String, dynamic> json =
           _state._client.decodeJsonObject(response);
       return json.cast<String, Object?>();

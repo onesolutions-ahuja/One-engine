@@ -23,9 +23,11 @@ abstract class SmartTabsProps extends StatelessWidget {
     this.autoRecordScope = false,
     this.backgroundColor = 'rgba(118, 118, 128, 0.12)',
     this.borderColor,
+    this.borderWidth,
     this.collectionFormula = '',
     this.contextApiName = '',
     this.defaultValue = '',
+    this.fontFamily = '',
     this.headerBold = false,
     this.height,
     this.itemDisabledWhen = '',
@@ -34,6 +36,8 @@ abstract class SmartTabsProps extends StatelessWidget {
     this.objectApiName = '',
     this.objectApiName2 = '',
     this.objectApiName3 = '',
+    this.opacity,
+    this.padding,
     this.pageIcon = 'none',
     this.radius = '',
     this.selectedTabColor = '#007aff',
@@ -46,6 +50,7 @@ abstract class SmartTabsProps extends StatelessWidget {
     this.tabOrientation = 'none',
     this.tabWidth = '',
     this.tabs = '',
+    this.textColor = '',
     this.textSize = '',
     this.textSource = '',
     this.visualStyle = 'none',
@@ -83,11 +88,21 @@ abstract class SmartTabsProps extends StatelessWidget {
   /// other properties or the layout position, so it has no const default.
   final String? borderColor;
 
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? borderWidth;
+
   final String collectionFormula;
 
   final String contextApiName;
 
   final String defaultValue;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String fontFamily;
 
   final bool headerBold;
 
@@ -108,6 +123,18 @@ abstract class SmartTabsProps extends StatelessWidget {
   final String objectApiName2;
 
   final String objectApiName3;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? opacity;
+
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final SmartNumber? padding;
 
   final String pageIcon;
 
@@ -134,6 +161,10 @@ abstract class SmartTabsProps extends StatelessWidget {
   final SmartNumber tabWidth;
 
   final Object tabs;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String textColor;
 
   final SmartNumber textSize;
 

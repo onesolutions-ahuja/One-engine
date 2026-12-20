@@ -126,6 +126,63 @@ extension on String {
   return (color: smartColor(value), gradient: null);
 }
 
+/// A fill with its gradient companion key (fillGradient.mjs
+/// applyFillGradients): a saved companion 'angle:#from:#to' with
+/// angle 45/90/135/180 replaces the flat base fill; anything else
+/// keeps the base exactly.
+({Color? color, Gradient? gradient}) smartFillWithCompanion(
+    String? base, String? companion) {
+  if (companion != null && companion.trim().isNotEmpty) {
+    final RegExpMatch? match = RegExp(
+            r'^(\d{1,3}):(#[0-9a-f]{6}):(#[0-9a-f]{6})$',
+            caseSensitive: false)
+        .firstMatch(companion.trim());
+    if (match != null &&
+        const [45, 90, 135, 180].contains(int.parse(match.group(1)!))) {
+      return smartFill(
+          'linear-gradient(${match.group(1)}deg,${match.group(2)},${match.group(3)})');
+    }
+  }
+  return smartFill(base);
+}
+
+/// Page appearance number (pageComponentLayout.ts): read only when
+/// the saved value is a number inside [minimum]..[maximum]; a saved
+/// string or out-of-range value adds no token (null here).
+double? smartAppearanceNumber(Object? value, double minimum, double maximum) {
+  if (value is! num || !value.isFinite) return null;
+  final double number = value.toDouble();
+  return number >= minimum && number <= maximum ? number : null;
+}
+
+/// Page appearance opacity: saved number 0..100, drawn /100.
+double? smartAppearanceOpacity(Object? value) {
+  final double? number = smartAppearanceNumber(value, 0, 100);
+  return number == null ? null : number / 100;
+}
+
+/// Page appearance fontFamily (pageComponentLayout.ts families +
+/// fontChoices.ts): only the known keys map; anything else inherits.
+/// Flutter family names are the first family of each web stack.
+String? smartFontFamily(String? value) => switch (value) {
+      // fontChoices.ts keys (first family of each stack) + the older
+      // pageComponentLayout families. 'system' is the platform font.
+      'system' => null,
+      'sf-pro' => 'SF Pro Text',
+      'sf-pro-rounded' => 'SF Pro Rounded',
+      'new-york' => 'New York',
+      'sf-mono' => 'SF Mono',
+      'helvetica-neue' => 'Helvetica Neue',
+      'segoe-ui' => 'Segoe UI',
+      'segoe-ui-variable' => 'Segoe UI Variable Text',
+      'cascadia-mono' => 'Cascadia Mono',
+      'inter' => 'Inter',
+      'sans' => 'Arial',
+      'serif' => 'Georgia',
+      'mono' => 'Consolas',
+      _ => null,
+    };
+
 /// Web shadow mapping: large 0 8px 20px #0003, medium 0 3px 9px #0003,
 /// small 0 1px 4px #0002, anything else none.
 List<BoxShadow>? smartShadow(String shadow) => switch (shadow) {
@@ -195,8 +252,10 @@ TextStyle smartTextStyle({
   required Color color,
   FontWeight fontWeight = FontWeight.w400,
   double height = 1.2,
+  String? fontFamily,
 }) {
   return TextStyle(
+    fontFamily: fontFamily,
     fontSize: fontSize,
     color: color,
     fontWeight: fontWeight,

@@ -24,6 +24,7 @@ class SmartLabel extends SmartLabelProps {
     super.visible,
     super.position,
     super.region,
+    super.borderWidth,
     super.allowImageUpload,
     super.autoRecordScope,
     super.backgroundColor,
@@ -79,7 +80,13 @@ class SmartLabel extends SmartLabelProps {
           decoration: BoxDecoration(
             color: fill.color,
             gradient: fill.gradient,
-            border: border == null ? null : Border.all(color: border),
+            // Saved borderWidth (clamp 0-24) wins; unset is 1 with a
+            // border colour, else 0 (no border drawn above).
+            border: border == null
+                ? null
+                : Border.all(
+                    color: border,
+                    width: smartAppearanceNumber(borderWidth, 0, 24) ?? 1),
             borderRadius: smartShapeRadius(shapeId, cornerRadius),
             boxShadow: smartShadow(shadow),
           ),

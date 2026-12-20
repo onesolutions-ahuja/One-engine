@@ -43,6 +43,11 @@ class SmartTabs extends SmartTabsProps {
     super.visible,
     super.position,
     super.region,
+    super.borderWidth,
+    super.fontFamily,
+    super.opacity,
+    super.padding,
+    super.textColor,
     super.autoRecordScope,
     super.backgroundColor,
     super.borderColor,
@@ -332,9 +337,12 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
       final bool isSelected = index == selected;
       final bool disabled = wholeDisabled || item.disabled;
       final Color background = isSelected ? selectedColor : tabColor;
-      final Color textColor = isSelected
-          ? _selectedText(selectedColor, tabs.selectedTextColor)
-          : _readableText(tabColor, tabs.labelColor);
+      // Page appearance textColor (colour !important) overrides the
+      // selected/unselected inline colours.
+      final Color tabTextColor = smartColor(tabs.textColor) ??
+          (isSelected
+              ? _selectedText(selectedColor, tabs.selectedTextColor)
+              : _readableText(tabColor, tabs.labelColor));
       final Color borderColor = smartColor(tabs.borderColor) ??
           (segmented ? const Color(0x00000000) : const Color(0xFFC9D7E5));
       Widget content = Container(
@@ -350,12 +358,16 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                 ? tabWidth
                 : null,
         height: vertical ? null : math.min(tabHeight, viewportHeight),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: smartAppearanceNumber(tabs.padding, 0, 128) == null
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+            : EdgeInsets.all(smartAppearanceNumber(tabs.padding, 0, 128)!),
         decoration: BoxDecoration(
           color:
               isSelected && selectedFill.gradient != null ? null : background,
           gradient: isSelected ? selectedFill.gradient : fill.gradient,
-          border: Border.all(color: borderColor),
+          border: Border.all(
+              color: borderColor,
+              width: smartAppearanceNumber(tabs.borderWidth, 0, 24) ?? 1),
           borderRadius: BorderRadius.circular(radius),
           boxShadow: smartShadow(tabs.shadow),
         ),
@@ -387,7 +399,8 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                     tabs.wrapText ? TextOverflow.clip : TextOverflow.ellipsis,
                 style: smartTextStyle(
                   fontSize: fontSize,
-                  color: textColor,
+                  color: tabTextColor,
+                  fontFamily: smartFontFamily(tabs.fontFamily),
                   fontWeight:
                       tabs.headerBold ? FontWeight.w700 : FontWeight.w400,
                   height: tabs.wrapText ? 1.15 : 1.2,
@@ -406,6 +419,10 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
           ),
           child: content,
         );
+      }
+      if (smartAppearanceOpacity(tabs.opacity) != null) {
+        content = Opacity(
+            opacity: smartAppearanceOpacity(tabs.opacity)!, child: content);
       }
       content = AnimatedScale(
         scale: _pressed == index && !disabled && !reducedMotion ? 0.96 : 1,

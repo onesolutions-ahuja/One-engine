@@ -270,6 +270,29 @@ class FakeOfflineStore implements OfflineStore {
       _cache['page:$page'];
 
   @override
+  Future<CachedData> fetchAndCacheLayout() async {
+    try {
+      final Map<String, Object?> body =
+          await transport.getJson('/api/go/apps/$appApiName/layout');
+      final CachedData cached = CachedData(
+          key: 'layout',
+          body: body,
+          fetchedAt: DateTime.now(),
+          version: (body['version'] as num?)?.toInt());
+      _cache[cached.key] = cached;
+      return cached;
+    } on OfflineTransportException catch (error) {
+      if (error.statusCode == 304 && _cache['layout'] != null) {
+        return _cache['layout']!;
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<CachedData?> readCachedLayout() async => _cache['layout'];
+
+  @override
   Future<CachedData> fetchAndCacheQuery(String queryId,
       {Map<String, Object?> values = const {}}) async {
     final Map<String, Object?> body = await transport.postJson(

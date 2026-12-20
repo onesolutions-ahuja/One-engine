@@ -41,7 +41,8 @@ Widget? buildSmartComponent({
     return value is num || value is String ? value! : fallback;
   }
 
-  Object? nullableNumberProperty(Map<String, dynamic> properties, String name) {
+  Object? nullableNumberProperty(
+      Map<String, dynamic> properties, String name) {
     final Object? value = properties[name];
     return value is num || value is String ? value : null;
   }
@@ -56,16 +57,22 @@ Widget? buildSmartComponent({
         position: (component['position'] as Map?)?.cast<String, Object?>(),
         region: component['region'] as String?,
         backgroundColor: textProperty(properties, 'backgroundColor', '#007aff'),
+        backgroundColorGradient: textProperty(properties, 'backgroundColorGradient', ''),
         borderColor: textProperty(properties, 'borderColor', 'transparent'),
+        borderWidth: nullableNumberProperty(properties, 'borderWidth'),
+        fontFamily: textProperty(properties, 'fontFamily', ''),
         headerBold: properties['headerBold'] as bool?,
         height: nullableNumberProperty(properties, 'height'),
         iconFillColor: properties['iconFillColor'] as String?,
         labelAlignment: properties['labelAlignment'] as String?,
         labelColor: textProperty(properties, 'labelColor', '#ffffff'),
+        opacity: nullableNumberProperty(properties, 'opacity'),
+        padding: nullableNumberProperty(properties, 'padding'),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
+        textColor: textProperty(properties, 'textColor', ''),
         textSize: numberProperty(properties, 'textSize', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
         width: nullableNumberProperty(properties, 'width'),
@@ -82,42 +89,28 @@ Widget? buildSmartComponent({
         region: component['region'] as String?,
         backgroundColor: textProperty(properties, 'backgroundColor', '#ffffff'),
         borderColor: textProperty(properties, 'borderColor', '#e2e8f0'),
-        calendarBlockedColor:
-            textProperty(properties, 'calendarBlockedColor', '#1d1d1f'),
+        calendarBlockedColor: textProperty(properties, 'calendarBlockedColor', '#1d1d1f'),
         calendarEndHour: numberProperty(properties, 'calendarEndHour', ''),
         calendarEndSource: textProperty(properties, 'calendarEndSource', ''),
-        calendarEventColor:
-            textProperty(properties, 'calendarEventColor', '#1d1d1f'),
-        calendarFreeColor:
-            textProperty(properties, 'calendarFreeColor', '#1d1d1f'),
-        calendarShadowColor:
-            textProperty(properties, 'calendarShadowColor', 'none'),
-        calendarShowDateStrip:
-            flagProperty(properties, 'calendarShowDateStrip', true),
-        calendarShowEvents:
-            flagProperty(properties, 'calendarShowEvents', true),
-        calendarShowHeader:
-            flagProperty(properties, 'calendarShowHeader', true),
-        calendarSlotMinutes:
-            textProperty(properties, 'calendarSlotMinutes', 'none'),
+        calendarEventColor: textProperty(properties, 'calendarEventColor', '#1d1d1f'),
+        calendarFreeColor: textProperty(properties, 'calendarFreeColor', '#1d1d1f'),
+        calendarShadowColor: textProperty(properties, 'calendarShadowColor', 'none'),
+        calendarShowDateStrip: flagProperty(properties, 'calendarShowDateStrip', true),
+        calendarShowEvents: flagProperty(properties, 'calendarShowEvents', true),
+        calendarShowHeader: flagProperty(properties, 'calendarShowHeader', true),
+        calendarSlotMinutes: textProperty(properties, 'calendarSlotMinutes', 'none'),
         calendarStartHour: numberProperty(properties, 'calendarStartHour', ''),
-        calendarStartSource:
-            textProperty(properties, 'calendarStartSource', ''),
-        calendarStatusSource:
-            textProperty(properties, 'calendarStatusSource', ''),
+        calendarStartSource: textProperty(properties, 'calendarStartSource', ''),
+        calendarStatusSource: textProperty(properties, 'calendarStatusSource', ''),
         calendarTimeZone: textProperty(properties, 'calendarTimeZone', ''),
-        calendarTitleSource:
-            textProperty(properties, 'calendarTitleSource', ''),
+        calendarTitleSource: textProperty(properties, 'calendarTitleSource', ''),
         calendarView: textProperty(properties, 'calendarView', 'none'),
         defaultValue: textProperty(properties, 'defaultValue', ''),
-        defaultValueColor:
-            textProperty(properties, 'defaultValueColor', '#2563eb'),
+        defaultValueColor: textProperty(properties, 'defaultValueColor', '#2563eb'),
         firstDay: textProperty(properties, 'firstDay', 'none'),
-        headerBodyColor:
-            textProperty(properties, 'headerBodyColor', 'transparent'),
+        headerBodyColor: textProperty(properties, 'headerBodyColor', 'transparent'),
         headerBold: flagProperty(properties, 'headerBold', false),
-        headerBorderColor:
-            textProperty(properties, 'headerBorderColor', 'transparent'),
+        headerBorderColor: textProperty(properties, 'headerBorderColor', 'transparent'),
         headerTextColor: properties['headerTextColor'] as String?,
         headerTextSize: numberProperty(properties, 'headerTextSize', 16),
         height: nullableNumberProperty(properties, 'height'),
@@ -145,46 +138,41 @@ Widget? buildSmartComponent({
         region: component['region'] as String?,
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
         backgroundColor: textProperty(properties, 'backgroundColor', '#ffffff'),
-        badgeAlignment:
-            textProperty(properties, 'badgeAlignment', 'image-top-right'),
+        backgroundColorGradient: textProperty(properties, 'backgroundColorGradient', ''),
+        badgeAlignment: textProperty(properties, 'badgeAlignment', 'image-top-right'),
         badgeBodyColor: textProperty(properties, 'badgeBodyColor', '#007aff'),
         badgeBold: flagProperty(properties, 'badgeBold', false),
         badgeBorderColor: textProperty(properties, 'badgeBorderColor', 'none'),
         badgeHeight: numberProperty(properties, 'badgeHeight', 'auto'),
+        badgeOffsetX: numberProperty(properties, 'badgeOffsetX', ''),
+        badgeOffsetY: numberProperty(properties, 'badgeOffsetY', ''),
         badgeRadius: numberProperty(properties, 'badgeRadius', 999),
         badgeShadow: textProperty(properties, 'badgeShadow', 'none'),
         badgeText: textProperty(properties, 'badgeText', ''),
-        badgeTextAlignment:
-            textProperty(properties, 'badgeTextAlignment', 'left'),
+        badgeTextAlignment: textProperty(properties, 'badgeTextAlignment', 'left'),
         badgeTextColor: properties['badgeTextColor'] as String?,
         badgeTextSize: numberProperty(properties, 'badgeTextSize', ''),
         badgeVisible: flagProperty(properties, 'badgeVisible', true),
         badgeWidth: numberProperty(properties, 'badgeWidth', 'auto'),
         badgeWrapText: flagProperty(properties, 'badgeWrapText', true),
         borderColor: textProperty(properties, 'borderColor', '#e2e8f0'),
+        borderWidth: nullableNumberProperty(properties, 'borderWidth'),
         cardBodyHeight: nullableNumberProperty(properties, 'cardBodyHeight'),
         cardBodyWidth: nullableNumberProperty(properties, 'cardBodyWidth'),
-        cardButtonAlignment:
-            textProperty(properties, 'cardButtonAlignment', 'center'),
+        cardButtonAlignment: textProperty(properties, 'cardButtonAlignment', 'center'),
         cardButtonBold: flagProperty(properties, 'cardButtonBold', true),
         cardButtonBorderColor: properties['cardButtonBorderColor'] as String?,
         cardButtonFill: textProperty(properties, 'cardButtonFill', '#007aff'),
-        cardButtonHeight:
-            numberProperty(properties, 'cardButtonHeight', 'auto'),
-        cardButtonPlacement:
-            textProperty(properties, 'cardButtonPlacement', 'none'),
-        cardButtonRadius:
-            nullableNumberProperty(properties, 'cardButtonRadius'),
+        cardButtonHeight: numberProperty(properties, 'cardButtonHeight', 'auto'),
+        cardButtonPlacement: textProperty(properties, 'cardButtonPlacement', 'none'),
+        cardButtonRadius: nullableNumberProperty(properties, 'cardButtonRadius'),
         cardButtonShadow: textProperty(properties, 'cardButtonShadow', 'none'),
-        cardButtonShape: textProperty(
-            properties, 'cardButtonShape', 'shape:round-rectangle'),
+        cardButtonShape: textProperty(properties, 'cardButtonShape', 'shape:round-rectangle'),
         cardButtonText: textProperty(properties, 'cardButtonText', ''),
         cardButtonTextColor: properties['cardButtonTextColor'] as String?,
-        cardButtonTextSize:
-            numberProperty(properties, 'cardButtonTextSize', ''),
+        cardButtonTextSize: numberProperty(properties, 'cardButtonTextSize', ''),
         cardButtonWidth: numberProperty(properties, 'cardButtonWidth', 'auto'),
-        cardButtonWrapText:
-            flagProperty(properties, 'cardButtonWrapText', true),
+        cardButtonWrapText: flagProperty(properties, 'cardButtonWrapText', true),
         cardDescription: textProperty(properties, 'cardDescription', ''),
         cardMinWidth: numberProperty(properties, 'cardMinWidth', 180),
         cardPadding: numberProperty(properties, 'cardPadding', 10),
@@ -194,81 +182,50 @@ Widget? buildSmartComponent({
         cardsPerRow: numberProperty(properties, 'cardsPerRow', ''),
         collectionFormula: textProperty(properties, 'collectionFormula', ''),
         contextApiName: textProperty(properties, 'contextApiName', ''),
-        customButton1Alignment:
-            textProperty(properties, 'customButton1Alignment', 'center'),
+        customButton1Alignment: textProperty(properties, 'customButton1Alignment', 'center'),
         customButton1Bold: flagProperty(properties, 'customButton1Bold', true),
-        customButton1BorderColor:
-            textProperty(properties, 'customButton1BorderColor', 'transparent'),
-        customButton1Fill:
-            textProperty(properties, 'customButton1Fill', '#efefef'),
-        customButton1Height:
-            numberProperty(properties, 'customButton1Height', 'auto'),
+        customButton1BorderColor: textProperty(properties, 'customButton1BorderColor', 'transparent'),
+        customButton1Fill: textProperty(properties, 'customButton1Fill', '#efefef'),
+        customButton1Height: numberProperty(properties, 'customButton1Height', 'auto'),
         customButton1Label: textProperty(properties, 'customButton1Label', ''),
-        customButton1Placement:
-            textProperty(properties, 'customButton1Placement', 'none'),
-        customButton1Radius:
-            numberProperty(properties, 'customButton1Radius', 10),
-        customButton1Shadow:
-            textProperty(properties, 'customButton1Shadow', 'none'),
-        customButton1Shape:
-            textProperty(properties, 'customButton1Shape', 'none'),
-        customButton1TextColor:
-            textProperty(properties, 'customButton1TextColor', '#000000'),
-        customButton1TextSize:
-            numberProperty(properties, 'customButton1TextSize', 13.3333),
-        customButton1Visible:
-            flagProperty(properties, 'customButton1Visible', true),
-        customButton1Width:
-            numberProperty(properties, 'customButton1Width', 'auto'),
-        customButton1WrapText:
-            flagProperty(properties, 'customButton1WrapText', true),
-        customButton2Alignment:
-            textProperty(properties, 'customButton2Alignment', 'center'),
+        customButton1Placement: textProperty(properties, 'customButton1Placement', 'none'),
+        customButton1Radius: numberProperty(properties, 'customButton1Radius', 10),
+        customButton1Shadow: textProperty(properties, 'customButton1Shadow', 'none'),
+        customButton1Shape: textProperty(properties, 'customButton1Shape', 'none'),
+        customButton1TextColor: textProperty(properties, 'customButton1TextColor', '#000000'),
+        customButton1TextSize: numberProperty(properties, 'customButton1TextSize', 13.3333),
+        customButton1Visible: flagProperty(properties, 'customButton1Visible', true),
+        customButton1Width: numberProperty(properties, 'customButton1Width', 'auto'),
+        customButton1WrapText: flagProperty(properties, 'customButton1WrapText', true),
+        customButton2Alignment: textProperty(properties, 'customButton2Alignment', 'center'),
         customButton2Bold: flagProperty(properties, 'customButton2Bold', true),
-        customButton2BorderColor:
-            textProperty(properties, 'customButton2BorderColor', 'transparent'),
-        customButton2Fill:
-            textProperty(properties, 'customButton2Fill', '#efefef'),
-        customButton2Height:
-            numberProperty(properties, 'customButton2Height', 'auto'),
+        customButton2BorderColor: textProperty(properties, 'customButton2BorderColor', 'transparent'),
+        customButton2Fill: textProperty(properties, 'customButton2Fill', '#efefef'),
+        customButton2Height: numberProperty(properties, 'customButton2Height', 'auto'),
         customButton2Label: textProperty(properties, 'customButton2Label', ''),
-        customButton2Placement:
-            textProperty(properties, 'customButton2Placement', 'none'),
-        customButton2Radius:
-            numberProperty(properties, 'customButton2Radius', 10),
-        customButton2Shadow:
-            textProperty(properties, 'customButton2Shadow', 'none'),
-        customButton2Shape:
-            textProperty(properties, 'customButton2Shape', 'none'),
-        customButton2TextColor:
-            textProperty(properties, 'customButton2TextColor', '#000000'),
-        customButton2TextSize:
-            numberProperty(properties, 'customButton2TextSize', 13.3333),
-        customButton2Visible:
-            flagProperty(properties, 'customButton2Visible', true),
-        customButton2Width:
-            numberProperty(properties, 'customButton2Width', 'auto'),
-        customButton2WrapText:
-            flagProperty(properties, 'customButton2WrapText', true),
-        defaultValueColor:
-            textProperty(properties, 'defaultValueColor', '#1d1d1f'),
+        customButton2Placement: textProperty(properties, 'customButton2Placement', 'none'),
+        customButton2Radius: numberProperty(properties, 'customButton2Radius', 10),
+        customButton2Shadow: textProperty(properties, 'customButton2Shadow', 'none'),
+        customButton2Shape: textProperty(properties, 'customButton2Shape', 'none'),
+        customButton2TextColor: textProperty(properties, 'customButton2TextColor', '#000000'),
+        customButton2TextSize: numberProperty(properties, 'customButton2TextSize', 13.3333),
+        customButton2Visible: flagProperty(properties, 'customButton2Visible', true),
+        customButton2Width: numberProperty(properties, 'customButton2Width', 'auto'),
+        customButton2WrapText: flagProperty(properties, 'customButton2WrapText', true),
+        defaultValueColor: textProperty(properties, 'defaultValueColor', '#1d1d1f'),
         detailsReveal: textProperty(properties, 'detailsReveal', 'none'),
         focusedCardBorderColor: properties['focusedCardBorderColor'] as String?,
-        focusedCardHeight:
-            nullableNumberProperty(properties, 'focusedCardHeight'),
+        focusedCardHeight: nullableNumberProperty(properties, 'focusedCardHeight'),
         focusedCardShadow: properties['focusedCardShadow'] as String?,
-        focusedCardWidth:
-            nullableNumberProperty(properties, 'focusedCardWidth'),
+        focusedCardWidth: nullableNumberProperty(properties, 'focusedCardWidth'),
         focusedTextBold: properties['focusedTextBold'] as bool?,
         focusedTextColor: properties['focusedTextColor'] as String?,
         focusedTextSize: nullableNumberProperty(properties, 'focusedTextSize'),
-        footerAlignment:
-            textProperty(properties, 'footerAlignment', 'space-between'),
-        footerBackgroundColor:
-            textProperty(properties, 'footerBackgroundColor', 'transparent'),
+        fontFamily: textProperty(properties, 'fontFamily', ''),
+        footerAlignment: textProperty(properties, 'footerAlignment', 'space-between'),
+        footerBackgroundColor: textProperty(properties, 'footerBackgroundColor', 'transparent'),
         footerBold: flagProperty(properties, 'footerBold', false),
-        footerBorderColor:
-            textProperty(properties, 'footerBorderColor', 'none'),
+        footerBorderColor: textProperty(properties, 'footerBorderColor', 'none'),
         footerHeight: numberProperty(properties, 'footerHeight', 'auto'),
         footerRadius: numberProperty(properties, 'footerRadius', 0),
         footerShadow: textProperty(properties, 'footerShadow', 'none'),
@@ -277,17 +234,15 @@ Widget? buildSmartComponent({
         footerWidth: numberProperty(properties, 'footerWidth', 'auto'),
         footerWrapText: flagProperty(properties, 'footerWrapText', false),
         gap: numberProperty(properties, 'gap', ''),
-        gridBackgroundColor:
-            textProperty(properties, 'gridBackgroundColor', 'transparent'),
+        gridBackgroundColor: textProperty(properties, 'gridBackgroundColor', 'transparent'),
         gridBorderColor: textProperty(properties, 'gridBorderColor', 'none'),
         gridRadius: numberProperty(properties, 'gridRadius', 0),
         gridShadow: textProperty(properties, 'gridShadow', 'none'),
         headerAlignment: properties['headerAlignment'] as String?,
-        headerBodyColor:
-            textProperty(properties, 'headerBodyColor', 'transparent'),
+        headerBodyColor: textProperty(properties, 'headerBodyColor', 'transparent'),
+        headerBodyColorGradient: textProperty(properties, 'headerBodyColorGradient', ''),
         headerBold: flagProperty(properties, 'headerBold', false),
-        headerBorderColor:
-            textProperty(properties, 'headerBorderColor', 'none'),
+        headerBorderColor: textProperty(properties, 'headerBorderColor', 'none'),
         headerBoxHeight: numberProperty(properties, 'headerBoxHeight', ''),
         headerBoxWidth: numberProperty(properties, 'headerBoxWidth', 'auto'),
         headerRadius: numberProperty(properties, 'headerRadius', 0),
@@ -296,8 +251,8 @@ Widget? buildSmartComponent({
         headerTextSize: nullableNumberProperty(properties, 'headerTextSize'),
         headerWrapText: properties['headerWrapText'] as bool?,
         height: nullableNumberProperty(properties, 'height'),
-        imageBackgroundColor:
-            textProperty(properties, 'imageBackgroundColor', 'transparent'),
+        imageBackgroundColor: textProperty(properties, 'imageBackgroundColor', 'transparent'),
+        imageBackgroundColorGradient: textProperty(properties, 'imageBackgroundColorGradient', ''),
         imageBorderColor: textProperty(properties, 'imageBorderColor', 'none'),
         imageFill: textProperty(properties, 'imageFill', 'none'),
         imageHeight: numberProperty(properties, 'imageHeight', ''),
@@ -322,28 +277,21 @@ Widget? buildSmartComponent({
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
         selectedCardColor: properties['selectedCardColor'] as String?,
+        selectedCardColorGradient: textProperty(properties, 'selectedCardColorGradient', ''),
         selectionMode: textProperty(properties, 'selectionMode', 'none'),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
-        supportingAlignment:
-            textProperty(properties, 'supportingAlignment', 'left'),
-        supportingBackgroundColor: textProperty(
-            properties, 'supportingBackgroundColor', 'transparent'),
+        supportingAlignment: textProperty(properties, 'supportingAlignment', 'left'),
+        supportingBackgroundColor: textProperty(properties, 'supportingBackgroundColor', 'transparent'),
         supportingBold: flagProperty(properties, 'supportingBold', false),
-        supportingBorderColor:
-            textProperty(properties, 'supportingBorderColor', 'none'),
-        supportingBoxHeight:
-            numberProperty(properties, 'supportingBoxHeight', ''),
-        supportingBoxWidth:
-            numberProperty(properties, 'supportingBoxWidth', 'auto'),
+        supportingBorderColor: textProperty(properties, 'supportingBorderColor', 'none'),
+        supportingBoxHeight: numberProperty(properties, 'supportingBoxHeight', ''),
+        supportingBoxWidth: numberProperty(properties, 'supportingBoxWidth', 'auto'),
         supportingRadius: numberProperty(properties, 'supportingRadius', 0),
         supportingShadow: textProperty(properties, 'supportingShadow', 'none'),
-        supportingTextColor:
-            textProperty(properties, 'supportingTextColor', '#667085'),
-        supportingTextSize:
-            nullableNumberProperty(properties, 'supportingTextSize'),
-        supportingWrapText:
-            flagProperty(properties, 'supportingWrapText', true),
+        supportingTextColor: textProperty(properties, 'supportingTextColor', '#667085'),
+        supportingTextSize: nullableNumberProperty(properties, 'supportingTextSize'),
+        supportingWrapText: flagProperty(properties, 'supportingWrapText', true),
         textSize: numberProperty(properties, 'textSize', ''),
         textSource: textProperty(properties, 'textSource', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
@@ -366,167 +314,123 @@ Widget? buildSmartComponent({
         badgeText: textProperty(properties, 'badgeText', ''),
         borderColor: textProperty(properties, 'borderColor', 'transparent'),
         cardsPerRow: numberProperty(properties, 'cardsPerRow', ''),
-        cartColumn1Alignment:
-            textProperty(properties, 'cartColumn1Alignment', 'left'),
+        cartColumn1Alignment: textProperty(properties, 'cartColumn1Alignment', 'left'),
         cartColumn1Bold: flagProperty(properties, 'cartColumn1Bold', false),
-        cartColumn1CellFill:
-            textProperty(properties, 'cartColumn1CellFill', 'transparent'),
-        cartColumn1CellTextColor:
-            properties['cartColumn1CellTextColor'] as String?,
+        cartColumn1CellFill: textProperty(properties, 'cartColumn1CellFill', 'transparent'),
+        cartColumn1CellTextColor: properties['cartColumn1CellTextColor'] as String?,
         cartColumn1Header: textProperty(properties, 'cartColumn1Header', ''),
-        cartColumn1HeaderFill:
-            textProperty(properties, 'cartColumn1HeaderFill', 'transparent'),
-        cartColumn1HeaderTextColor:
-            textProperty(properties, 'cartColumn1HeaderTextColor', '#6b7a8e'),
-        cartColumn1TextSize:
-            nullableNumberProperty(properties, 'cartColumn1TextSize'),
-        cartColumn1Width:
-            numberProperty(properties, 'cartColumn1Width', 'auto'),
-        cartColumn2Alignment:
-            textProperty(properties, 'cartColumn2Alignment', 'left'),
+        cartColumn1HeaderFill: textProperty(properties, 'cartColumn1HeaderFill', 'transparent'),
+        cartColumn1HeaderTextColor: textProperty(properties, 'cartColumn1HeaderTextColor', '#6b7a8e'),
+        cartColumn1TextSize: nullableNumberProperty(properties, 'cartColumn1TextSize'),
+        cartColumn1Width: numberProperty(properties, 'cartColumn1Width', 'auto'),
+        cartColumn2Alignment: textProperty(properties, 'cartColumn2Alignment', 'left'),
         cartColumn2Bold: flagProperty(properties, 'cartColumn2Bold', false),
-        cartColumn2CellFill:
-            textProperty(properties, 'cartColumn2CellFill', 'transparent'),
-        cartColumn2CellTextColor:
-            properties['cartColumn2CellTextColor'] as String?,
+        cartColumn2CellFill: textProperty(properties, 'cartColumn2CellFill', 'transparent'),
+        cartColumn2CellTextColor: properties['cartColumn2CellTextColor'] as String?,
         cartColumn2Header: textProperty(properties, 'cartColumn2Header', ''),
-        cartColumn2HeaderFill:
-            textProperty(properties, 'cartColumn2HeaderFill', 'transparent'),
-        cartColumn2HeaderTextColor:
-            textProperty(properties, 'cartColumn2HeaderTextColor', '#6b7a8e'),
-        cartColumn2TextSize:
-            nullableNumberProperty(properties, 'cartColumn2TextSize'),
-        cartColumn2Width:
-            numberProperty(properties, 'cartColumn2Width', 'auto'),
-        cartColumn3Alignment:
-            textProperty(properties, 'cartColumn3Alignment', 'right'),
+        cartColumn2HeaderFill: textProperty(properties, 'cartColumn2HeaderFill', 'transparent'),
+        cartColumn2HeaderTextColor: textProperty(properties, 'cartColumn2HeaderTextColor', '#6b7a8e'),
+        cartColumn2TextSize: nullableNumberProperty(properties, 'cartColumn2TextSize'),
+        cartColumn2Width: numberProperty(properties, 'cartColumn2Width', 'auto'),
+        cartColumn3Alignment: textProperty(properties, 'cartColumn3Alignment', 'right'),
         cartColumn3Bold: flagProperty(properties, 'cartColumn3Bold', false),
-        cartColumn3CellFill:
-            textProperty(properties, 'cartColumn3CellFill', 'transparent'),
-        cartColumn3CellTextColor:
-            properties['cartColumn3CellTextColor'] as String?,
+        cartColumn3CellFill: textProperty(properties, 'cartColumn3CellFill', 'transparent'),
+        cartColumn3CellTextColor: properties['cartColumn3CellTextColor'] as String?,
         cartColumn3Header: textProperty(properties, 'cartColumn3Header', ''),
-        cartColumn3HeaderFill:
-            textProperty(properties, 'cartColumn3HeaderFill', 'transparent'),
-        cartColumn3HeaderTextColor:
-            textProperty(properties, 'cartColumn3HeaderTextColor', '#6b7a8e'),
-        cartColumn3TextSize:
-            nullableNumberProperty(properties, 'cartColumn3TextSize'),
-        cartColumn3Width:
-            numberProperty(properties, 'cartColumn3Width', 'auto'),
-        cartColumn4Alignment:
-            textProperty(properties, 'cartColumn4Alignment', 'left'),
+        cartColumn3HeaderFill: textProperty(properties, 'cartColumn3HeaderFill', 'transparent'),
+        cartColumn3HeaderTextColor: textProperty(properties, 'cartColumn3HeaderTextColor', '#6b7a8e'),
+        cartColumn3TextSize: nullableNumberProperty(properties, 'cartColumn3TextSize'),
+        cartColumn3Width: numberProperty(properties, 'cartColumn3Width', 'auto'),
+        cartColumn4Alignment: textProperty(properties, 'cartColumn4Alignment', 'left'),
         cartColumn4Bold: flagProperty(properties, 'cartColumn4Bold', false),
-        cartColumn4CellFill:
-            textProperty(properties, 'cartColumn4CellFill', 'transparent'),
-        cartColumn4CellTextColor:
-            properties['cartColumn4CellTextColor'] as String?,
+        cartColumn4CellFill: textProperty(properties, 'cartColumn4CellFill', 'transparent'),
+        cartColumn4CellTextColor: properties['cartColumn4CellTextColor'] as String?,
         cartColumn4Header: textProperty(properties, 'cartColumn4Header', ''),
-        cartColumn4HeaderFill:
-            textProperty(properties, 'cartColumn4HeaderFill', 'transparent'),
-        cartColumn4HeaderTextColor:
-            textProperty(properties, 'cartColumn4HeaderTextColor', '#6b7a8e'),
-        cartColumn4TextSize:
-            nullableNumberProperty(properties, 'cartColumn4TextSize'),
-        cartColumn4Width:
-            numberProperty(properties, 'cartColumn4Width', 'auto'),
-        cartColumn5Alignment:
-            textProperty(properties, 'cartColumn5Alignment', 'left'),
+        cartColumn4HeaderFill: textProperty(properties, 'cartColumn4HeaderFill', 'transparent'),
+        cartColumn4HeaderTextColor: textProperty(properties, 'cartColumn4HeaderTextColor', '#6b7a8e'),
+        cartColumn4TextSize: nullableNumberProperty(properties, 'cartColumn4TextSize'),
+        cartColumn4Width: numberProperty(properties, 'cartColumn4Width', 'auto'),
+        cartColumn5Alignment: textProperty(properties, 'cartColumn5Alignment', 'left'),
         cartColumn5Bold: flagProperty(properties, 'cartColumn5Bold', false),
-        cartColumn5CellFill:
-            textProperty(properties, 'cartColumn5CellFill', 'transparent'),
-        cartColumn5CellTextColor:
-            properties['cartColumn5CellTextColor'] as String?,
+        cartColumn5CellFill: textProperty(properties, 'cartColumn5CellFill', 'transparent'),
+        cartColumn5CellTextColor: properties['cartColumn5CellTextColor'] as String?,
         cartColumn5Header: textProperty(properties, 'cartColumn5Header', ''),
-        cartColumn5HeaderFill:
-            textProperty(properties, 'cartColumn5HeaderFill', 'transparent'),
-        cartColumn5HeaderTextColor:
-            textProperty(properties, 'cartColumn5HeaderTextColor', '#6b7a8e'),
-        cartColumn5TextSize:
-            nullableNumberProperty(properties, 'cartColumn5TextSize'),
-        cartColumn5Width:
-            numberProperty(properties, 'cartColumn5Width', 'auto'),
-        cartSupportingSource:
-            textProperty(properties, 'cartSupportingSource', ''),
+        cartColumn5HeaderFill: textProperty(properties, 'cartColumn5HeaderFill', 'transparent'),
+        cartColumn5HeaderTextColor: textProperty(properties, 'cartColumn5HeaderTextColor', '#6b7a8e'),
+        cartColumn5TextSize: nullableNumberProperty(properties, 'cartColumn5TextSize'),
+        cartColumn5Width: numberProperty(properties, 'cartColumn5Width', 'auto'),
+        cartSupportingSource: textProperty(properties, 'cartSupportingSource', ''),
         collectionFormula: textProperty(properties, 'collectionFormula', ''),
         column2Source: textProperty(properties, 'column2Source', ''),
         column3Source: textProperty(properties, 'column3Source', ''),
         column4Source: textProperty(properties, 'column4Source', ''),
         column5Source: textProperty(properties, 'column5Source', ''),
-        columnVisibility: properties['columnVisibility'] ??
-            const ['Column 1', 'Column 2', 'Column 3', 'Column 4', 'Column 5'],
+        columnVisibility: properties['columnVisibility'] ?? const ['Column 1', 'Column 2', 'Column 3', 'Column 4', 'Column 5'],
         contextApiName: textProperty(properties, 'contextApiName', ''),
         currencyCode: textProperty(properties, 'currencyCode', 'GBP'),
-        customButton1Alignment:
-            textProperty(properties, 'customButton1Alignment', 'center'),
+        customButton1Alignment: textProperty(properties, 'customButton1Alignment', 'center'),
         customButton1Bold: flagProperty(properties, 'customButton1Bold', true),
-        customButton1BorderColor:
-            textProperty(properties, 'customButton1BorderColor', '#8badd8'),
-        customButton1Fill:
-            textProperty(properties, 'customButton1Fill', '#ffffff'),
-        customButton1Height:
-            numberProperty(properties, 'customButton1Height', 'auto'),
-        customButton1Label:
-            textProperty(properties, 'customButton1Label', 'Custom Button 1'),
-        customButton1Placement:
-            textProperty(properties, 'customButton1Placement', 'none'),
-        customButton1Radius:
-            numberProperty(properties, 'customButton1Radius', 6),
-        customButton1Shadow:
-            textProperty(properties, 'customButton1Shadow', 'none'),
-        customButton1Shape:
-            textProperty(properties, 'customButton1Shape', 'none'),
-        customButton1TextColor:
-            textProperty(properties, 'customButton1TextColor', '#245d9f'),
-        customButton1TextSize:
-            numberProperty(properties, 'customButton1TextSize', 12),
-        customButton1Visible:
-            flagProperty(properties, 'customButton1Visible', true),
-        customButton1Width:
-            numberProperty(properties, 'customButton1Width', 'auto'),
-        customButton1WrapText:
-            flagProperty(properties, 'customButton1WrapText', true),
-        customButton2Alignment:
-            textProperty(properties, 'customButton2Alignment', 'center'),
+        customButton1BorderColor: textProperty(properties, 'customButton1BorderColor', '#8badd8'),
+        customButton1Fill: textProperty(properties, 'customButton1Fill', '#ffffff'),
+        customButton1Height: numberProperty(properties, 'customButton1Height', 'auto'),
+        customButton1Label: textProperty(properties, 'customButton1Label', 'Custom Button 1'),
+        customButton1OffsetX: numberProperty(properties, 'customButton1OffsetX', ''),
+        customButton1OffsetY: numberProperty(properties, 'customButton1OffsetY', ''),
+        customButton1Placement: textProperty(properties, 'customButton1Placement', 'none'),
+        customButton1Radius: numberProperty(properties, 'customButton1Radius', 6),
+        customButton1Shadow: textProperty(properties, 'customButton1Shadow', 'none'),
+        customButton1Shape: textProperty(properties, 'customButton1Shape', 'none'),
+        customButton1TextColor: textProperty(properties, 'customButton1TextColor', '#245d9f'),
+        customButton1TextSize: numberProperty(properties, 'customButton1TextSize', 12),
+        customButton1Visible: flagProperty(properties, 'customButton1Visible', true),
+        customButton1Width: numberProperty(properties, 'customButton1Width', 'auto'),
+        customButton1WrapText: flagProperty(properties, 'customButton1WrapText', true),
+        customButton2Alignment: textProperty(properties, 'customButton2Alignment', 'center'),
         customButton2Bold: flagProperty(properties, 'customButton2Bold', true),
-        customButton2BorderColor:
-            textProperty(properties, 'customButton2BorderColor', '#8badd8'),
-        customButton2Fill:
-            textProperty(properties, 'customButton2Fill', '#ffffff'),
-        customButton2Height:
-            numberProperty(properties, 'customButton2Height', 'auto'),
-        customButton2Label:
-            textProperty(properties, 'customButton2Label', 'Custom Button 2'),
-        customButton2Placement:
-            textProperty(properties, 'customButton2Placement', 'none'),
-        customButton2Radius:
-            numberProperty(properties, 'customButton2Radius', 6),
-        customButton2Shadow:
-            textProperty(properties, 'customButton2Shadow', 'none'),
-        customButton2Shape:
-            textProperty(properties, 'customButton2Shape', 'none'),
-        customButton2TextColor:
-            textProperty(properties, 'customButton2TextColor', '#245d9f'),
-        customButton2TextSize:
-            numberProperty(properties, 'customButton2TextSize', 12),
-        customButton2Visible:
-            flagProperty(properties, 'customButton2Visible', true),
-        customButton2Width:
-            numberProperty(properties, 'customButton2Width', 'auto'),
-        customButton2WrapText:
-            flagProperty(properties, 'customButton2WrapText', true),
+        customButton2BorderColor: textProperty(properties, 'customButton2BorderColor', '#8badd8'),
+        customButton2Fill: textProperty(properties, 'customButton2Fill', '#ffffff'),
+        customButton2Height: numberProperty(properties, 'customButton2Height', 'auto'),
+        customButton2Label: textProperty(properties, 'customButton2Label', 'Custom Button 2'),
+        customButton2OffsetX: numberProperty(properties, 'customButton2OffsetX', ''),
+        customButton2OffsetY: numberProperty(properties, 'customButton2OffsetY', ''),
+        customButton2Placement: textProperty(properties, 'customButton2Placement', 'none'),
+        customButton2Radius: numberProperty(properties, 'customButton2Radius', 6),
+        customButton2Shadow: textProperty(properties, 'customButton2Shadow', 'none'),
+        customButton2Shape: textProperty(properties, 'customButton2Shape', 'none'),
+        customButton2TextColor: textProperty(properties, 'customButton2TextColor', '#245d9f'),
+        customButton2TextSize: numberProperty(properties, 'customButton2TextSize', 12),
+        customButton2Visible: flagProperty(properties, 'customButton2Visible', true),
+        customButton2Width: numberProperty(properties, 'customButton2Width', 'auto'),
+        customButton2WrapText: flagProperty(properties, 'customButton2WrapText', true),
+        customButton3Alignment: textProperty(properties, 'customButton3Alignment', 'center'),
+        customButton3Bold: flagProperty(properties, 'customButton3Bold', true),
+        customButton3BorderColor: textProperty(properties, 'customButton3BorderColor', '#8badd8'),
+        customButton3Fill: textProperty(properties, 'customButton3Fill', '#ffffff'),
+        customButton3Height: numberProperty(properties, 'customButton3Height', ''),
+        customButton3OffsetX: numberProperty(properties, 'customButton3OffsetX', ''),
+        customButton3OffsetY: numberProperty(properties, 'customButton3OffsetY', ''),
+        customButton3Placement: textProperty(properties, 'customButton3Placement', 'none'),
+        customButton3Radius: numberProperty(properties, 'customButton3Radius', 6),
+        customButton3Shadow: textProperty(properties, 'customButton3Shadow', 'none'),
+        customButton3Shape: textProperty(properties, 'customButton3Shape', 'none'),
+        customButton3TextColor: textProperty(properties, 'customButton3TextColor', '#245d9f'),
+        customButton3TextSize: numberProperty(properties, 'customButton3TextSize', 12),
+        customButton3Width: numberProperty(properties, 'customButton3Width', ''),
+        customButton3WrapText: flagProperty(properties, 'customButton3WrapText', true),
+        customButton4OffsetX: numberProperty(properties, 'customButton4OffsetX', ''),
+        customButton4OffsetY: numberProperty(properties, 'customButton4OffsetY', ''),
         discountLabel: textProperty(properties, 'discountLabel', ''),
         discountValue: textProperty(properties, 'discountValue', ''),
-        emptySubtitle: textProperty(properties, 'emptySubtitle',
-            'Tap a product to add it to the sale.'),
+        emptySubtitle: textProperty(properties, 'emptySubtitle', 'Tap a product to add it to the sale.'),
         emptyText: textProperty(properties, 'emptyText', 'No items yet'),
+        fontFamily: textProperty(properties, 'fontFamily', ''),
         footerAlignment: properties['footerAlignment'] as String?,
-        footerBackgroundColor:
-            textProperty(properties, 'footerBackgroundColor', 'transparent'),
+        footerBackgroundColor: textProperty(properties, 'footerBackgroundColor', 'transparent'),
         footerBold: flagProperty(properties, 'footerBold', false),
-        footerBorderColor:
-            textProperty(properties, 'footerBorderColor', '#dce4ee'),
+        footerBorderColor: textProperty(properties, 'footerBorderColor', '#dce4ee'),
         footerHeight: numberProperty(properties, 'footerHeight', 'auto'),
+        footerOffsetX: numberProperty(properties, 'footerOffsetX', ''),
+        footerOffsetY: numberProperty(properties, 'footerOffsetY', ''),
         footerTextColor: properties['footerTextColor'] as String?,
         footerTextSize: nullableNumberProperty(properties, 'footerTextSize'),
         footerWidth: numberProperty(properties, 'footerWidth', 'auto'),
@@ -534,22 +438,23 @@ Widget? buildSmartComponent({
         headerAlignment: textProperty(properties, 'headerAlignment', 'left'),
         headerBodyColor: textProperty(properties, 'headerBodyColor', '#255d9d'),
         headerBold: flagProperty(properties, 'headerBold', false),
-        headerBorderColor:
-            textProperty(properties, 'headerBorderColor', 'transparent'),
+        headerBorderColor: textProperty(properties, 'headerBorderColor', 'transparent'),
         headerBoxHeight: numberProperty(properties, 'headerBoxHeight', ''),
         headerBoxWidth: numberProperty(properties, 'headerBoxWidth', 'auto'),
+        headerOffsetX: numberProperty(properties, 'headerOffsetX', ''),
+        headerOffsetY: numberProperty(properties, 'headerOffsetY', ''),
         headerRadius: numberProperty(properties, 'headerRadius', 12),
         headerShadow: textProperty(properties, 'headerShadow', 'none'),
         headerTextColor: textProperty(properties, 'headerTextColor', '#ffffff'),
         headerTextSize: numberProperty(properties, 'headerTextSize', 18),
         headerWrapText: flagProperty(properties, 'headerWrapText', true),
         height: nullableNumberProperty(properties, 'height'),
-        imageBackgroundColor:
-            textProperty(properties, 'imageBackgroundColor', 'transparent'),
-        imageBorderColor:
-            textProperty(properties, 'imageBorderColor', 'transparent'),
+        imageBackgroundColor: textProperty(properties, 'imageBackgroundColor', 'transparent'),
+        imageBorderColor: textProperty(properties, 'imageBorderColor', 'transparent'),
         imageFill: textProperty(properties, 'imageFill', 'none'),
         imageHeight: numberProperty(properties, 'imageHeight', ''),
+        imageOffsetX: numberProperty(properties, 'imageOffsetX', ''),
+        imageOffsetY: numberProperty(properties, 'imageOffsetY', ''),
         imagePlacement: textProperty(properties, 'imagePlacement', 'left'),
         imageRadius: numberProperty(properties, 'imageRadius', 4),
         imageShadow: textProperty(properties, 'imageShadow', 'none'),
@@ -559,127 +464,94 @@ Widget? buildSmartComponent({
         objectApiName2: textProperty(properties, 'objectApiName2', ''),
         objectApiName3: textProperty(properties, 'objectApiName3', ''),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
-        qtyDecreaseAlignment:
-            textProperty(properties, 'qtyDecreaseAlignment', 'center'),
+        qtyBoxOffsetX: numberProperty(properties, 'qtyBoxOffsetX', ''),
+        qtyBoxOffsetY: numberProperty(properties, 'qtyBoxOffsetY', ''),
+        qtyDecreaseAlignment: textProperty(properties, 'qtyDecreaseAlignment', 'center'),
         qtyDecreaseBold: flagProperty(properties, 'qtyDecreaseBold', false),
-        qtyDecreaseBorderColor:
-            textProperty(properties, 'qtyDecreaseBorderColor', '#bdccdc'),
+        qtyDecreaseBorderColor: textProperty(properties, 'qtyDecreaseBorderColor', '#bdccdc'),
         qtyDecreaseFill: textProperty(properties, 'qtyDecreaseFill', '#ffffff'),
         qtyDecreaseHeight: numberProperty(properties, 'qtyDecreaseHeight', 26),
-        qtyDecreasePlacement:
-            textProperty(properties, 'qtyDecreasePlacement', 'none'),
+        qtyDecreaseOffsetX: numberProperty(properties, 'qtyDecreaseOffsetX', ''),
+        qtyDecreaseOffsetY: numberProperty(properties, 'qtyDecreaseOffsetY', ''),
+        qtyDecreasePlacement: textProperty(properties, 'qtyDecreasePlacement', 'none'),
         qtyDecreaseRadius: numberProperty(properties, 'qtyDecreaseRadius', 999),
         qtyDecreaseShape: textProperty(properties, 'qtyDecreaseShape', 'none'),
-        qtyDecreaseTextColor:
-            textProperty(properties, 'qtyDecreaseTextColor', '#255d9d'),
-        qtyDecreaseTextSize:
-            numberProperty(properties, 'qtyDecreaseTextSize', 17),
-        qtyDecreaseVisible:
-            flagProperty(properties, 'qtyDecreaseVisible', true),
+        qtyDecreaseTextColor: textProperty(properties, 'qtyDecreaseTextColor', '#255d9d'),
+        qtyDecreaseTextSize: numberProperty(properties, 'qtyDecreaseTextSize', 17),
+        qtyDecreaseVisible: flagProperty(properties, 'qtyDecreaseVisible', true),
         qtyDecreaseWidth: numberProperty(properties, 'qtyDecreaseWidth', 24),
-        qtyIncreaseAlignment:
-            textProperty(properties, 'qtyIncreaseAlignment', 'center'),
+        qtyIncreaseAlignment: textProperty(properties, 'qtyIncreaseAlignment', 'center'),
         qtyIncreaseBold: flagProperty(properties, 'qtyIncreaseBold', false),
-        qtyIncreaseBorderColor:
-            textProperty(properties, 'qtyIncreaseBorderColor', '#bdccdc'),
+        qtyIncreaseBorderColor: textProperty(properties, 'qtyIncreaseBorderColor', '#bdccdc'),
         qtyIncreaseFill: textProperty(properties, 'qtyIncreaseFill', '#ffffff'),
         qtyIncreaseHeight: numberProperty(properties, 'qtyIncreaseHeight', 26),
-        qtyIncreasePlacement:
-            textProperty(properties, 'qtyIncreasePlacement', 'none'),
+        qtyIncreaseOffsetX: numberProperty(properties, 'qtyIncreaseOffsetX', ''),
+        qtyIncreaseOffsetY: numberProperty(properties, 'qtyIncreaseOffsetY', ''),
+        qtyIncreasePlacement: textProperty(properties, 'qtyIncreasePlacement', 'none'),
         qtyIncreaseRadius: numberProperty(properties, 'qtyIncreaseRadius', 999),
-        qtyIncreaseShadow:
-            textProperty(properties, 'qtyIncreaseShadow', 'none'),
+        qtyIncreaseShadow: textProperty(properties, 'qtyIncreaseShadow', 'none'),
         qtyIncreaseShape: textProperty(properties, 'qtyIncreaseShape', 'none'),
-        qtyIncreaseTextColor:
-            textProperty(properties, 'qtyIncreaseTextColor', '#255d9d'),
-        qtyIncreaseTextSize:
-            numberProperty(properties, 'qtyIncreaseTextSize', 17),
-        qtyIncreaseVisible:
-            flagProperty(properties, 'qtyIncreaseVisible', true),
+        qtyIncreaseTextColor: textProperty(properties, 'qtyIncreaseTextColor', '#255d9d'),
+        qtyIncreaseTextSize: numberProperty(properties, 'qtyIncreaseTextSize', 17),
+        qtyIncreaseVisible: flagProperty(properties, 'qtyIncreaseVisible', true),
         qtyIncreaseWidth: numberProperty(properties, 'qtyIncreaseWidth', 24),
         radius: numberProperty(properties, 'radius', ''),
         rowAlignment: textProperty(properties, 'rowAlignment', 'left'),
-        rowBackgroundColor:
-            textProperty(properties, 'rowBackgroundColor', 'transparent'),
+        rowBackgroundColor: textProperty(properties, 'rowBackgroundColor', 'transparent'),
         rowBold: flagProperty(properties, 'rowBold', false),
-        rowBorderColor:
-            textProperty(properties, 'rowBorderColor', 'transparent'),
+        rowBorderColor: textProperty(properties, 'rowBorderColor', 'transparent'),
         rowHeight: numberProperty(properties, 'rowHeight', ''),
         rowLabelColor: textProperty(properties, 'rowLabelColor', '#263b56'),
         rowRadius: numberProperty(properties, 'rowRadius', ''),
         rowShadow: textProperty(properties, 'rowShadow', 'none'),
-        rowSupportingAlignment:
-            textProperty(properties, 'rowSupportingAlignment', 'left'),
-        rowSupportingBackgroundColor: textProperty(
-            properties, 'rowSupportingBackgroundColor', 'transparent'),
+        rowSupportingAlignment: textProperty(properties, 'rowSupportingAlignment', 'left'),
+        rowSupportingBackgroundColor: textProperty(properties, 'rowSupportingBackgroundColor', 'transparent'),
         rowSupportingBold: flagProperty(properties, 'rowSupportingBold', false),
-        rowSupportingBorderColor:
-            textProperty(properties, 'rowSupportingBorderColor', 'none'),
-        rowSupportingHeight:
-            numberProperty(properties, 'rowSupportingHeight', 'auto'),
-        rowSupportingRadius:
-            numberProperty(properties, 'rowSupportingRadius', 0),
-        rowSupportingShadow:
-            textProperty(properties, 'rowSupportingShadow', 'none'),
-        rowSupportingSource:
-            textProperty(properties, 'rowSupportingSource', ''),
+        rowSupportingBorderColor: textProperty(properties, 'rowSupportingBorderColor', 'none'),
+        rowSupportingHeight: numberProperty(properties, 'rowSupportingHeight', 'auto'),
+        rowSupportingRadius: numberProperty(properties, 'rowSupportingRadius', 0),
+        rowSupportingShadow: textProperty(properties, 'rowSupportingShadow', 'none'),
+        rowSupportingSource: textProperty(properties, 'rowSupportingSource', ''),
         rowSupportingTextColor: properties['rowSupportingTextColor'] as String?,
-        rowSupportingTextSize:
-            numberProperty(properties, 'rowSupportingTextSize', 11),
-        rowSupportingWrapText:
-            flagProperty(properties, 'rowSupportingWrapText', true),
+        rowSupportingTextSize: numberProperty(properties, 'rowSupportingTextSize', 11),
+        rowSupportingWrapText: flagProperty(properties, 'rowSupportingWrapText', true),
         rowTextSize: numberProperty(properties, 'rowTextSize', 13),
         rowWidth: numberProperty(properties, 'rowWidth', 'auto'),
         rowWrapText: flagProperty(properties, 'rowWrapText', false),
-        selectedRowColor:
-            textProperty(properties, 'selectedRowColor', '#f2f7ff'),
+        selectedRowColor: textProperty(properties, 'selectedRowColor', '#f2f7ff'),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
         subtotalLabel: textProperty(properties, 'subtotalLabel', ''),
         subtotalValue: textProperty(properties, 'subtotalValue', ''),
-        summary2Alignment:
-            textProperty(properties, 'summary2Alignment', 'space-between'),
-        summary2TextColor:
-            textProperty(properties, 'summary2TextColor', '#1c3558'),
+        summary2Alignment: textProperty(properties, 'summary2Alignment', 'space-between'),
+        summary2TextColor: textProperty(properties, 'summary2TextColor', '#1c3558'),
         summary2TextSize: numberProperty(properties, 'summary2TextSize', ''),
-        summary2TextWeight:
-            flagProperty(properties, 'summary2TextWeight', false),
-        summaryAlignment:
-            textProperty(properties, 'summaryAlignment', 'space-between'),
-        summaryBackgroundColor:
-            textProperty(properties, 'summaryBackgroundColor', '#f7f9fc'),
-        summaryBorderColor:
-            textProperty(properties, 'summaryBorderColor', 'transparent'),
+        summary2TextWeight: flagProperty(properties, 'summary2TextWeight', false),
+        summaryAlignment: textProperty(properties, 'summaryAlignment', 'space-between'),
+        summaryBackgroundColor: textProperty(properties, 'summaryBackgroundColor', '#f7f9fc'),
+        summaryBorderColor: textProperty(properties, 'summaryBorderColor', 'transparent'),
         summaryHeight: numberProperty(properties, 'summaryHeight', ''),
+        summaryOffsetX: numberProperty(properties, 'summaryOffsetX', ''),
+        summaryOffsetY: numberProperty(properties, 'summaryOffsetY', ''),
         summaryRadius: numberProperty(properties, 'summaryRadius', ''),
         summaryShadow: textProperty(properties, 'summaryShadow', 'none'),
-        summaryTextColor:
-            textProperty(properties, 'summaryTextColor', '#52657d'),
+        summaryTextColor: textProperty(properties, 'summaryTextColor', '#52657d'),
         summaryTextSize: numberProperty(properties, 'summaryTextSize', ''),
         summaryTextWeight: flagProperty(properties, 'summaryTextWeight', false),
         summaryVisible: flagProperty(properties, 'summaryVisible', true),
         summaryWidth: numberProperty(properties, 'summaryWidth', '100%'),
         summaryWrapText: flagProperty(properties, 'summaryWrapText', false),
-        supportingAlignment:
-            textProperty(properties, 'supportingAlignment', 'left'),
-        supportingBackgroundColor: textProperty(
-            properties, 'supportingBackgroundColor', 'transparent'),
+        supportingAlignment: textProperty(properties, 'supportingAlignment', 'left'),
+        supportingBackgroundColor: textProperty(properties, 'supportingBackgroundColor', 'transparent'),
         supportingBold: flagProperty(properties, 'supportingBold', false),
-        supportingBorderColor:
-            textProperty(properties, 'supportingBorderColor', 'transparent'),
-        supportingBoxHeight:
-            numberProperty(properties, 'supportingBoxHeight', ''),
-        supportingBoxWidth:
-            numberProperty(properties, 'supportingBoxWidth', 'auto'),
+        supportingBorderColor: textProperty(properties, 'supportingBorderColor', 'transparent'),
+        supportingBoxHeight: numberProperty(properties, 'supportingBoxHeight', ''),
+        supportingBoxWidth: numberProperty(properties, 'supportingBoxWidth', 'auto'),
         supportingRadius: numberProperty(properties, 'supportingRadius', 0),
-        supportingTextColor:
-            textProperty(properties, 'supportingTextColor', '#586a81'),
-        supportingTextSize:
-            numberProperty(properties, 'supportingTextSize', 13),
-        tableBackgroundColor:
-            textProperty(properties, 'tableBackgroundColor', '#fff'),
-        tableBorderColor:
-            textProperty(properties, 'tableBorderColor', 'transparent'),
+        supportingTextColor: textProperty(properties, 'supportingTextColor', '#586a81'),
+        supportingTextSize: numberProperty(properties, 'supportingTextSize', 13),
+        tableBackgroundColor: textProperty(properties, 'tableBackgroundColor', '#fff'),
+        tableBorderColor: textProperty(properties, 'tableBorderColor', 'transparent'),
         tableHeight: numberProperty(properties, 'tableHeight', 'auto'),
         tableRadius: numberProperty(properties, 'tableRadius', ''),
         tableShadow: textProperty(properties, 'tableShadow', 'none'),
@@ -719,9 +591,9 @@ Widget? buildSmartComponent({
         chartDays: numberProperty(properties, 'chartDays', ''),
         chartDecimals: numberProperty(properties, 'chartDecimals', ''),
         chartMaxItems: numberProperty(properties, 'chartMaxItems', ''),
-        chartShowGrid: flagProperty(properties, 'chartShowGrid', false),
-        chartShowLegend: flagProperty(properties, 'chartShowLegend', false),
-        chartShowValues: flagProperty(properties, 'chartShowValues', false),
+        chartShowGrid: properties['chartShowGrid'] as bool?,
+        chartShowLegend: properties['chartShowLegend'] as bool?,
+        chartShowValues: properties['chartShowValues'] as bool?,
         chartSort: textProperty(properties, 'chartSort', 'none'),
         chartType: textProperty(properties, 'chartType', 'none'),
         chartValuePrefix: textProperty(properties, 'chartValuePrefix', ''),
@@ -735,16 +607,14 @@ Widget? buildSmartComponent({
         labelColor: textProperty(properties, 'labelColor', '#1d1d1f'),
         objectApiName: textProperty(properties, 'objectApiName', ''),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
-        plotBackgroundColor:
-            textProperty(properties, 'plotBackgroundColor', 'transparent'),
+        plotBackgroundColor: textProperty(properties, 'plotBackgroundColor', 'transparent'),
         plotBorderColor: textProperty(properties, 'plotBorderColor', 'none'),
         plotRadius: numberProperty(properties, 'plotRadius', 0),
         plotShadow: textProperty(properties, 'plotShadow', 'none'),
         radius: numberProperty(properties, 'radius', ''),
         rowRadius: numberProperty(properties, 'rowRadius', ''),
         shadow: textProperty(properties, 'shadow', 'none'),
-        summaryTextColor:
-            textProperty(properties, 'summaryTextColor', '#1d1d1f'),
+        summaryTextColor: textProperty(properties, 'summaryTextColor', '#1d1d1f'),
         summaryTextSize: numberProperty(properties, 'summaryTextSize', ''),
         summaryTextWeight: flagProperty(properties, 'summaryTextWeight', false),
         textSize: numberProperty(properties, 'textSize', ''),
@@ -760,14 +630,20 @@ Widget? buildSmartComponent({
         position: (component['position'] as Map?)?.cast<String, Object?>(),
         region: component['region'] as String?,
         backgroundColor: properties['backgroundColor'] as String?,
+        backgroundColorGradient: textProperty(properties, 'backgroundColorGradient', ''),
         borderColor: textProperty(properties, 'borderColor', 'none'),
+        borderWidth: nullableNumberProperty(properties, 'borderWidth'),
+        gap: nullableNumberProperty(properties, 'gap'),
         height: nullableNumberProperty(properties, 'height'),
-        imageBackgroundColor:
-            textProperty(properties, 'imageBackgroundColor', 'transparent'),
+        imageBackgroundColor: textProperty(properties, 'imageBackgroundColor', 'transparent'),
+        layerPopup: flagProperty(properties, 'layerPopup', false),
+        opacity: nullableNumberProperty(properties, 'opacity'),
+        padding: nullableNumberProperty(properties, 'padding'),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
+        textColor: textProperty(properties, 'textColor', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
         width: nullableNumberProperty(properties, 'width'),
         children: children,
@@ -839,20 +715,15 @@ Widget? buildSmartComponent({
         gap: numberProperty(properties, 'gap', ''),
         height: nullableNumberProperty(properties, 'height'),
         labelColor: textProperty(properties, 'labelColor', '#3c3c43'),
-        navigationDirection:
-            textProperty(properties, 'navigationDirection', 'none'),
-        numpadFocusedFill:
-            textProperty(properties, 'numpadFocusedFill', '#1d1d1f'),
-        numpadFocusedTextColor:
-            textProperty(properties, 'numpadFocusedTextColor', '#1d1d1f'),
+        navigationDirection: textProperty(properties, 'navigationDirection', 'none'),
+        numpadFocusedFill: textProperty(properties, 'numpadFocusedFill', '#1d1d1f'),
+        numpadFocusedTextColor: textProperty(properties, 'numpadFocusedTextColor', '#1d1d1f'),
         numpadKeyBold: flagProperty(properties, 'numpadKeyBold', false),
-        numpadKeyBorderColor:
-            textProperty(properties, 'numpadKeyBorderColor', 'none'),
+        numpadKeyBorderColor: textProperty(properties, 'numpadKeyBorderColor', 'none'),
         numpadKeyFill: textProperty(properties, 'numpadKeyFill', '#1d1d1f'),
         numpadKeyHeight: numberProperty(properties, 'numpadKeyHeight', ''),
         numpadKeyRadius: numberProperty(properties, 'numpadKeyRadius', ''),
-        numpadKeyTextColor:
-            textProperty(properties, 'numpadKeyTextColor', '#1d1d1f'),
+        numpadKeyTextColor: textProperty(properties, 'numpadKeyTextColor', '#1d1d1f'),
         numpadKeyTextSize: numberProperty(properties, 'numpadKeyTextSize', ''),
         numpadPadding: numberProperty(properties, 'numpadPadding', ''),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
@@ -881,8 +752,7 @@ Widget? buildSmartComponent({
         visible: component['visible'] as bool?,
         position: (component['position'] as Map?)?.cast<String, Object?>(),
         region: component['region'] as String?,
-        backgroundColor:
-            textProperty(properties, 'backgroundColor', 'transparent'),
+        backgroundColor: textProperty(properties, 'backgroundColor', 'transparent'),
         borderColor: textProperty(properties, 'borderColor', 'transparent'),
         height: nullableNumberProperty(properties, 'height'),
         iconFillColor: textProperty(properties, 'iconFillColor', '#007aff'),
@@ -902,33 +772,33 @@ Widget? buildSmartComponent({
         region: component['region'] as String?,
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
         backgroundColor: textProperty(properties, 'backgroundColor', '#ffffff'),
-        badgeAlignment:
-            textProperty(properties, 'badgeAlignment', 'image-top-right'),
+        badgeAlignment: textProperty(properties, 'badgeAlignment', 'image-top-right'),
         badgeBodyColor: textProperty(properties, 'badgeBodyColor', '#007aff'),
+        badgeBodyColorGradient: textProperty(properties, 'badgeBodyColorGradient', ''),
         badgeBold: flagProperty(properties, 'badgeBold', false),
         badgeBorderColor: textProperty(properties, 'badgeBorderColor', 'none'),
         badgeHeight: numberProperty(properties, 'badgeHeight', 'auto'),
+        badgeOffsetX: numberProperty(properties, 'badgeOffsetX', ''),
+        badgeOffsetY: numberProperty(properties, 'badgeOffsetY', ''),
         badgeRadius: numberProperty(properties, 'badgeRadius', 999),
         badgeShadow: textProperty(properties, 'badgeShadow', 'none'),
         badgeText: textProperty(properties, 'badgeText', ''),
-        badgeTextAlignment:
-            textProperty(properties, 'badgeTextAlignment', 'left'),
+        badgeTextAlignment: textProperty(properties, 'badgeTextAlignment', 'left'),
         badgeTextColor: properties['badgeTextColor'] as String?,
         badgeTextSize: numberProperty(properties, 'badgeTextSize', ''),
         badgeVisible: flagProperty(properties, 'badgeVisible', true),
         badgeWidth: numberProperty(properties, 'badgeWidth', 'auto'),
         badgeWrapText: flagProperty(properties, 'badgeWrapText', true),
         borderColor: textProperty(properties, 'borderColor', '#e2e8f0'),
+        borderWidth: nullableNumberProperty(properties, 'borderWidth'),
         cardBodyHeight: nullableNumberProperty(properties, 'cardBodyHeight'),
         cardBodyWidth: nullableNumberProperty(properties, 'cardBodyWidth'),
         cardButtonBorderColor: properties['cardButtonBorderColor'] as String?,
         cardButtonFill: textProperty(properties, 'cardButtonFill', '#007aff'),
-        cardButtonShape: textProperty(
-            properties, 'cardButtonShape', 'shape:round-rectangle'),
+        cardButtonShape: textProperty(properties, 'cardButtonShape', 'shape:round-rectangle'),
         cardButtonText: textProperty(properties, 'cardButtonText', ''),
         cardButtonTextColor: properties['cardButtonTextColor'] as String?,
-        cardButtonTextSize:
-            numberProperty(properties, 'cardButtonTextSize', ''),
+        cardButtonTextSize: numberProperty(properties, 'cardButtonTextSize', ''),
         cardDescription: textProperty(properties, 'cardDescription', ''),
         cardMinWidth: numberProperty(properties, 'cardMinWidth', 180),
         cardPadding: numberProperty(properties, 'cardPadding', 10),
@@ -938,135 +808,108 @@ Widget? buildSmartComponent({
         cardsPerRow: numberProperty(properties, 'cardsPerRow', ''),
         collectionFormula: textProperty(properties, 'collectionFormula', ''),
         contextApiName: textProperty(properties, 'contextApiName', ''),
-        defaultValueColor:
-            textProperty(properties, 'defaultValueColor', '#1d1d1f'),
+        defaultValueColor: textProperty(properties, 'defaultValueColor', '#1d1d1f'),
         field10Alignment: textProperty(properties, 'field10Alignment', 'left'),
-        field10BackgroundColor:
-            textProperty(properties, 'field10BackgroundColor', 'transparent'),
+        field10BackgroundColor: textProperty(properties, 'field10BackgroundColor', 'transparent'),
         field10Bold: flagProperty(properties, 'field10Bold', false),
-        field10BorderColor:
-            textProperty(properties, 'field10BorderColor', 'none'),
+        field10BorderColor: textProperty(properties, 'field10BorderColor', 'none'),
         field10Label: textProperty(properties, 'field10Label', ''),
         field10Source: textProperty(properties, 'field10Source', ''),
-        field10TextColor:
-            textProperty(properties, 'field10TextColor', '#1d1d1f'),
+        field10TextColor: textProperty(properties, 'field10TextColor', '#1d1d1f'),
         field10TextSize: nullableNumberProperty(properties, 'field10TextSize'),
         field10WrapText: flagProperty(properties, 'field10WrapText', true),
         field1Alignment: textProperty(properties, 'field1Alignment', 'left'),
-        field1BackgroundColor:
-            textProperty(properties, 'field1BackgroundColor', 'transparent'),
+        field1BackgroundColor: textProperty(properties, 'field1BackgroundColor', 'transparent'),
         field1Bold: flagProperty(properties, 'field1Bold', false),
-        field1BorderColor:
-            textProperty(properties, 'field1BorderColor', 'none'),
+        field1BorderColor: textProperty(properties, 'field1BorderColor', 'none'),
         field1Label: textProperty(properties, 'field1Label', ''),
         field1Source: textProperty(properties, 'field1Source', ''),
         field1TextColor: textProperty(properties, 'field1TextColor', '#1d1d1f'),
         field1TextSize: nullableNumberProperty(properties, 'field1TextSize'),
         field1WrapText: flagProperty(properties, 'field1WrapText', true),
         field2Alignment: textProperty(properties, 'field2Alignment', 'left'),
-        field2BackgroundColor:
-            textProperty(properties, 'field2BackgroundColor', 'transparent'),
+        field2BackgroundColor: textProperty(properties, 'field2BackgroundColor', 'transparent'),
         field2Bold: flagProperty(properties, 'field2Bold', false),
-        field2BorderColor:
-            textProperty(properties, 'field2BorderColor', 'none'),
+        field2BorderColor: textProperty(properties, 'field2BorderColor', 'none'),
         field2Label: textProperty(properties, 'field2Label', ''),
         field2Source: textProperty(properties, 'field2Source', ''),
         field2TextColor: textProperty(properties, 'field2TextColor', '#1d1d1f'),
         field2TextSize: nullableNumberProperty(properties, 'field2TextSize'),
         field2WrapText: flagProperty(properties, 'field2WrapText', true),
         field3Alignment: textProperty(properties, 'field3Alignment', 'left'),
-        field3BackgroundColor:
-            textProperty(properties, 'field3BackgroundColor', 'transparent'),
+        field3BackgroundColor: textProperty(properties, 'field3BackgroundColor', 'transparent'),
         field3Bold: flagProperty(properties, 'field3Bold', false),
-        field3BorderColor:
-            textProperty(properties, 'field3BorderColor', 'none'),
+        field3BorderColor: textProperty(properties, 'field3BorderColor', 'none'),
         field3Label: textProperty(properties, 'field3Label', ''),
         field3Source: textProperty(properties, 'field3Source', ''),
         field3TextColor: textProperty(properties, 'field3TextColor', '#1d1d1f'),
         field3TextSize: nullableNumberProperty(properties, 'field3TextSize'),
         field3WrapText: flagProperty(properties, 'field3WrapText', true),
         field4Alignment: textProperty(properties, 'field4Alignment', 'left'),
-        field4BackgroundColor:
-            textProperty(properties, 'field4BackgroundColor', 'transparent'),
+        field4BackgroundColor: textProperty(properties, 'field4BackgroundColor', 'transparent'),
         field4Bold: flagProperty(properties, 'field4Bold', false),
-        field4BorderColor:
-            textProperty(properties, 'field4BorderColor', 'none'),
+        field4BorderColor: textProperty(properties, 'field4BorderColor', 'none'),
         field4Label: textProperty(properties, 'field4Label', ''),
         field4Source: textProperty(properties, 'field4Source', ''),
         field4TextColor: textProperty(properties, 'field4TextColor', '#1d1d1f'),
         field4TextSize: nullableNumberProperty(properties, 'field4TextSize'),
         field4WrapText: flagProperty(properties, 'field4WrapText', true),
         field5Alignment: textProperty(properties, 'field5Alignment', 'left'),
-        field5BackgroundColor:
-            textProperty(properties, 'field5BackgroundColor', 'transparent'),
+        field5BackgroundColor: textProperty(properties, 'field5BackgroundColor', 'transparent'),
         field5Bold: flagProperty(properties, 'field5Bold', false),
-        field5BorderColor:
-            textProperty(properties, 'field5BorderColor', 'none'),
+        field5BorderColor: textProperty(properties, 'field5BorderColor', 'none'),
         field5Label: textProperty(properties, 'field5Label', ''),
         field5Source: textProperty(properties, 'field5Source', ''),
         field5TextColor: textProperty(properties, 'field5TextColor', '#1d1d1f'),
         field5TextSize: nullableNumberProperty(properties, 'field5TextSize'),
         field5WrapText: flagProperty(properties, 'field5WrapText', true),
         field6Alignment: textProperty(properties, 'field6Alignment', 'left'),
-        field6BackgroundColor:
-            textProperty(properties, 'field6BackgroundColor', 'transparent'),
+        field6BackgroundColor: textProperty(properties, 'field6BackgroundColor', 'transparent'),
         field6Bold: flagProperty(properties, 'field6Bold', false),
-        field6BorderColor:
-            textProperty(properties, 'field6BorderColor', 'none'),
+        field6BorderColor: textProperty(properties, 'field6BorderColor', 'none'),
         field6Label: textProperty(properties, 'field6Label', ''),
         field6Source: textProperty(properties, 'field6Source', ''),
         field6TextColor: textProperty(properties, 'field6TextColor', '#1d1d1f'),
         field6TextSize: nullableNumberProperty(properties, 'field6TextSize'),
         field6WrapText: flagProperty(properties, 'field6WrapText', true),
         field7Alignment: textProperty(properties, 'field7Alignment', 'left'),
-        field7BackgroundColor:
-            textProperty(properties, 'field7BackgroundColor', 'transparent'),
+        field7BackgroundColor: textProperty(properties, 'field7BackgroundColor', 'transparent'),
         field7Bold: flagProperty(properties, 'field7Bold', false),
-        field7BorderColor:
-            textProperty(properties, 'field7BorderColor', 'none'),
+        field7BorderColor: textProperty(properties, 'field7BorderColor', 'none'),
         field7Label: textProperty(properties, 'field7Label', ''),
         field7Source: textProperty(properties, 'field7Source', ''),
         field7TextColor: textProperty(properties, 'field7TextColor', '#1d1d1f'),
         field7TextSize: nullableNumberProperty(properties, 'field7TextSize'),
         field7WrapText: flagProperty(properties, 'field7WrapText', true),
         field8Alignment: textProperty(properties, 'field8Alignment', 'left'),
-        field8BackgroundColor:
-            textProperty(properties, 'field8BackgroundColor', 'transparent'),
+        field8BackgroundColor: textProperty(properties, 'field8BackgroundColor', 'transparent'),
         field8Bold: flagProperty(properties, 'field8Bold', false),
-        field8BorderColor:
-            textProperty(properties, 'field8BorderColor', 'none'),
+        field8BorderColor: textProperty(properties, 'field8BorderColor', 'none'),
         field8Label: textProperty(properties, 'field8Label', ''),
         field8Source: textProperty(properties, 'field8Source', ''),
         field8TextColor: textProperty(properties, 'field8TextColor', '#1d1d1f'),
         field8TextSize: nullableNumberProperty(properties, 'field8TextSize'),
         field8WrapText: flagProperty(properties, 'field8WrapText', true),
         field9Alignment: textProperty(properties, 'field9Alignment', 'left'),
-        field9BackgroundColor:
-            textProperty(properties, 'field9BackgroundColor', 'transparent'),
+        field9BackgroundColor: textProperty(properties, 'field9BackgroundColor', 'transparent'),
         field9Bold: flagProperty(properties, 'field9Bold', false),
-        field9BorderColor:
-            textProperty(properties, 'field9BorderColor', 'none'),
+        field9BorderColor: textProperty(properties, 'field9BorderColor', 'none'),
         field9Label: textProperty(properties, 'field9Label', ''),
         field9Source: textProperty(properties, 'field9Source', ''),
         field9TextColor: textProperty(properties, 'field9TextColor', '#1d1d1f'),
         field9TextSize: nullableNumberProperty(properties, 'field9TextSize'),
         field9WrapText: flagProperty(properties, 'field9WrapText', true),
         focusedCardBorderColor: properties['focusedCardBorderColor'] as String?,
-        focusedCardHeight:
-            nullableNumberProperty(properties, 'focusedCardHeight'),
+        focusedCardHeight: nullableNumberProperty(properties, 'focusedCardHeight'),
         focusedCardShadow: properties['focusedCardShadow'] as String?,
-        focusedCardWidth:
-            nullableNumberProperty(properties, 'focusedCardWidth'),
+        focusedCardWidth: nullableNumberProperty(properties, 'focusedCardWidth'),
         focusedTextBold: properties['focusedTextBold'] as bool?,
         focusedTextColor: properties['focusedTextColor'] as String?,
         focusedTextSize: nullableNumberProperty(properties, 'focusedTextSize'),
-        footerAlignment:
-            textProperty(properties, 'footerAlignment', 'space-between'),
-        footerBackgroundColor:
-            textProperty(properties, 'footerBackgroundColor', 'transparent'),
+        footerAlignment: textProperty(properties, 'footerAlignment', 'space-between'),
+        footerBackgroundColor: textProperty(properties, 'footerBackgroundColor', 'transparent'),
         footerBold: flagProperty(properties, 'footerBold', false),
-        footerBorderColor:
-            textProperty(properties, 'footerBorderColor', 'none'),
+        footerBorderColor: textProperty(properties, 'footerBorderColor', 'none'),
         footerHeight: numberProperty(properties, 'footerHeight', 'auto'),
         footerRadius: numberProperty(properties, 'footerRadius', 0),
         footerShadow: textProperty(properties, 'footerShadow', 'none'),
@@ -1075,17 +918,14 @@ Widget? buildSmartComponent({
         footerWidth: numberProperty(properties, 'footerWidth', 'auto'),
         footerWrapText: flagProperty(properties, 'footerWrapText', false),
         gap: numberProperty(properties, 'gap', ''),
-        gridBackgroundColor:
-            textProperty(properties, 'gridBackgroundColor', 'transparent'),
+        gridBackgroundColor: textProperty(properties, 'gridBackgroundColor', 'transparent'),
         gridBorderColor: textProperty(properties, 'gridBorderColor', 'none'),
         gridRadius: numberProperty(properties, 'gridRadius', 0),
         gridShadow: textProperty(properties, 'gridShadow', 'none'),
         headerAlignment: properties['headerAlignment'] as String?,
-        headerBodyColor:
-            textProperty(properties, 'headerBodyColor', 'transparent'),
+        headerBodyColor: textProperty(properties, 'headerBodyColor', 'transparent'),
         headerBold: flagProperty(properties, 'headerBold', false),
-        headerBorderColor:
-            textProperty(properties, 'headerBorderColor', 'none'),
+        headerBorderColor: textProperty(properties, 'headerBorderColor', 'none'),
         headerBoxHeight: numberProperty(properties, 'headerBoxHeight', ''),
         headerBoxWidth: numberProperty(properties, 'headerBoxWidth', 'auto'),
         headerRadius: numberProperty(properties, 'headerRadius', 0),
@@ -1094,16 +934,13 @@ Widget? buildSmartComponent({
         headerTextSize: nullableNumberProperty(properties, 'headerTextSize'),
         headerWrapText: properties['headerWrapText'] as bool?,
         height: nullableNumberProperty(properties, 'height'),
-        idCardFieldColumns:
-            numberProperty(properties, 'idCardFieldColumns', ''),
+        idCardFieldColumns: numberProperty(properties, 'idCardFieldColumns', ''),
         idCardFieldCount: numberProperty(properties, 'idCardFieldCount', ''),
-        idCardFieldLayout:
-            textProperty(properties, 'idCardFieldLayout', 'none'),
-        idCardLabelColor:
-            textProperty(properties, 'idCardLabelColor', '#6b7280'),
+        idCardFieldLayout: textProperty(properties, 'idCardFieldLayout', 'none'),
+        idCardLabelColor: textProperty(properties, 'idCardLabelColor', '#6b7280'),
         idCardLabelSize: nullableNumberProperty(properties, 'idCardLabelSize'),
-        imageBackgroundColor:
-            textProperty(properties, 'imageBackgroundColor', 'transparent'),
+        imageBackgroundColor: textProperty(properties, 'imageBackgroundColor', 'transparent'),
+        imageBackgroundColorGradient: textProperty(properties, 'imageBackgroundColorGradient', ''),
         imageBorderColor: textProperty(properties, 'imageBorderColor', 'none'),
         imageFill: textProperty(properties, 'imageFill', 'none'),
         imageHeight: numberProperty(properties, 'imageHeight', ''),
@@ -1126,28 +963,21 @@ Widget? buildSmartComponent({
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
         selectedCardColor: properties['selectedCardColor'] as String?,
+        selectedCardColorGradient: textProperty(properties, 'selectedCardColorGradient', ''),
         selectionMode: textProperty(properties, 'selectionMode', 'none'),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
-        supportingAlignment:
-            textProperty(properties, 'supportingAlignment', 'left'),
-        supportingBackgroundColor: textProperty(
-            properties, 'supportingBackgroundColor', 'transparent'),
+        supportingAlignment: textProperty(properties, 'supportingAlignment', 'left'),
+        supportingBackgroundColor: textProperty(properties, 'supportingBackgroundColor', 'transparent'),
         supportingBold: flagProperty(properties, 'supportingBold', false),
-        supportingBorderColor:
-            textProperty(properties, 'supportingBorderColor', 'none'),
-        supportingBoxHeight:
-            numberProperty(properties, 'supportingBoxHeight', ''),
-        supportingBoxWidth:
-            numberProperty(properties, 'supportingBoxWidth', 'auto'),
+        supportingBorderColor: textProperty(properties, 'supportingBorderColor', 'none'),
+        supportingBoxHeight: numberProperty(properties, 'supportingBoxHeight', ''),
+        supportingBoxWidth: numberProperty(properties, 'supportingBoxWidth', 'auto'),
         supportingRadius: numberProperty(properties, 'supportingRadius', 0),
         supportingShadow: textProperty(properties, 'supportingShadow', 'none'),
-        supportingTextColor:
-            textProperty(properties, 'supportingTextColor', '#667085'),
-        supportingTextSize:
-            nullableNumberProperty(properties, 'supportingTextSize'),
-        supportingWrapText:
-            flagProperty(properties, 'supportingWrapText', true),
+        supportingTextColor: textProperty(properties, 'supportingTextColor', '#667085'),
+        supportingTextSize: nullableNumberProperty(properties, 'supportingTextSize'),
+        supportingWrapText: flagProperty(properties, 'supportingWrapText', true),
         textSize: numberProperty(properties, 'textSize', ''),
         textSource: textProperty(properties, 'textSource', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
@@ -1165,46 +995,40 @@ Widget? buildSmartComponent({
         region: component['region'] as String?,
         allowImageUpload: flagProperty(properties, 'allowImageUpload', false),
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
-        backgroundColor:
-            textProperty(properties, 'backgroundColor', 'transparent'),
-        badgeAlignment:
-            textProperty(properties, 'badgeAlignment', 'image-top-right'),
+        backgroundColor: textProperty(properties, 'backgroundColor', 'transparent'),
+        badgeAlignment: textProperty(properties, 'badgeAlignment', 'image-top-right'),
         badgeBodyColor: textProperty(properties, 'badgeBodyColor', '#007aff'),
         badgeBold: flagProperty(properties, 'badgeBold', false),
         badgeBorderColor: textProperty(properties, 'badgeBorderColor', 'none'),
         badgeHeight: numberProperty(properties, 'badgeHeight', 'auto'),
+        badgeOffsetX: numberProperty(properties, 'badgeOffsetX', ''),
+        badgeOffsetY: numberProperty(properties, 'badgeOffsetY', ''),
         badgeRadius: numberProperty(properties, 'badgeRadius', 999),
         badgeShadow: textProperty(properties, 'badgeShadow', 'none'),
         badgeText: textProperty(properties, 'badgeText', ''),
-        badgeTextAlignment:
-            textProperty(properties, 'badgeTextAlignment', 'left'),
+        badgeTextAlignment: textProperty(properties, 'badgeTextAlignment', 'left'),
         badgeTextColor: properties['badgeTextColor'] as String?,
         badgeTextSize: numberProperty(properties, 'badgeTextSize', ''),
         badgeVisible: flagProperty(properties, 'badgeVisible', true),
         badgeWidth: numberProperty(properties, 'badgeWidth', 'auto'),
         badgeWrapText: flagProperty(properties, 'badgeWrapText', true),
         borderColor: textProperty(properties, 'borderColor', 'none'),
+        borderWidth: nullableNumberProperty(properties, 'borderWidth'),
         cardButtonBorderColor: properties['cardButtonBorderColor'] as String?,
         cardButtonFill: textProperty(properties, 'cardButtonFill', '#007aff'),
-        cardButtonShape: textProperty(
-            properties, 'cardButtonShape', 'shape:round-rectangle'),
+        cardButtonShape: textProperty(properties, 'cardButtonShape', 'shape:round-rectangle'),
         cardButtonText: textProperty(properties, 'cardButtonText', ''),
         cardButtonTextColor: properties['cardButtonTextColor'] as String?,
-        cardButtonTextSize:
-            numberProperty(properties, 'cardButtonTextSize', ''),
+        cardButtonTextSize: numberProperty(properties, 'cardButtonTextSize', ''),
         cardDescription: textProperty(properties, 'cardDescription', ''),
         cardValue: textProperty(properties, 'cardValue', ''),
         collectionFormula: textProperty(properties, 'collectionFormula', ''),
         contextApiName: textProperty(properties, 'contextApiName', ''),
-        defaultValueColor:
-            textProperty(properties, 'defaultValueColor', '#1d1d1f'),
-        footerAlignment:
-            textProperty(properties, 'footerAlignment', 'space-between'),
-        footerBackgroundColor:
-            textProperty(properties, 'footerBackgroundColor', 'transparent'),
+        defaultValueColor: textProperty(properties, 'defaultValueColor', '#1d1d1f'),
+        footerAlignment: textProperty(properties, 'footerAlignment', 'space-between'),
+        footerBackgroundColor: textProperty(properties, 'footerBackgroundColor', 'transparent'),
         footerBold: flagProperty(properties, 'footerBold', false),
-        footerBorderColor:
-            textProperty(properties, 'footerBorderColor', 'none'),
+        footerBorderColor: textProperty(properties, 'footerBorderColor', 'none'),
         footerHeight: numberProperty(properties, 'footerHeight', 'auto'),
         footerRadius: numberProperty(properties, 'footerRadius', 0),
         footerShadow: textProperty(properties, 'footerShadow', 'none'),
@@ -1213,17 +1037,14 @@ Widget? buildSmartComponent({
         footerWidth: numberProperty(properties, 'footerWidth', 'auto'),
         footerWrapText: flagProperty(properties, 'footerWrapText', false),
         gap: numberProperty(properties, 'gap', ''),
-        gridBackgroundColor:
-            textProperty(properties, 'gridBackgroundColor', 'transparent'),
+        gridBackgroundColor: textProperty(properties, 'gridBackgroundColor', 'transparent'),
         gridBorderColor: textProperty(properties, 'gridBorderColor', 'none'),
         gridRadius: numberProperty(properties, 'gridRadius', 0),
         gridShadow: textProperty(properties, 'gridShadow', 'none'),
         headerAlignment: properties['headerAlignment'] as String?,
-        headerBodyColor:
-            textProperty(properties, 'headerBodyColor', 'transparent'),
+        headerBodyColor: textProperty(properties, 'headerBodyColor', 'transparent'),
         headerBold: flagProperty(properties, 'headerBold', false),
-        headerBorderColor:
-            textProperty(properties, 'headerBorderColor', 'none'),
+        headerBorderColor: textProperty(properties, 'headerBorderColor', 'none'),
         headerBoxHeight: numberProperty(properties, 'headerBoxHeight', ''),
         headerBoxWidth: numberProperty(properties, 'headerBoxWidth', 'auto'),
         headerShadow: textProperty(properties, 'headerShadow', 'none'),
@@ -1247,31 +1068,25 @@ Widget? buildSmartComponent({
         objectApiName: textProperty(properties, 'objectApiName', ''),
         objectApiName2: textProperty(properties, 'objectApiName2', ''),
         objectApiName3: textProperty(properties, 'objectApiName3', ''),
+        opacity: nullableNumberProperty(properties, 'opacity'),
+        padding: nullableNumberProperty(properties, 'padding'),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
         selectedCardColor: properties['selectedCardColor'] as String?,
         selectionMode: textProperty(properties, 'selectionMode', 'none'),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
-        supportingAlignment:
-            textProperty(properties, 'supportingAlignment', 'left'),
-        supportingBackgroundColor: textProperty(
-            properties, 'supportingBackgroundColor', 'transparent'),
+        supportingAlignment: textProperty(properties, 'supportingAlignment', 'left'),
+        supportingBackgroundColor: textProperty(properties, 'supportingBackgroundColor', 'transparent'),
         supportingBold: flagProperty(properties, 'supportingBold', false),
-        supportingBorderColor:
-            textProperty(properties, 'supportingBorderColor', 'none'),
-        supportingBoxHeight:
-            numberProperty(properties, 'supportingBoxHeight', ''),
-        supportingBoxWidth:
-            numberProperty(properties, 'supportingBoxWidth', 'auto'),
+        supportingBorderColor: textProperty(properties, 'supportingBorderColor', 'none'),
+        supportingBoxHeight: numberProperty(properties, 'supportingBoxHeight', ''),
+        supportingBoxWidth: numberProperty(properties, 'supportingBoxWidth', 'auto'),
         supportingRadius: numberProperty(properties, 'supportingRadius', 0),
         supportingShadow: textProperty(properties, 'supportingShadow', 'none'),
-        supportingTextColor:
-            textProperty(properties, 'supportingTextColor', '#667085'),
-        supportingTextSize:
-            nullableNumberProperty(properties, 'supportingTextSize'),
-        supportingWrapText:
-            flagProperty(properties, 'supportingWrapText', true),
+        supportingTextColor: textProperty(properties, 'supportingTextColor', '#667085'),
+        supportingTextSize: nullableNumberProperty(properties, 'supportingTextSize'),
+        supportingWrapText: flagProperty(properties, 'supportingWrapText', true),
         textSize: numberProperty(properties, 'textSize', ''),
         textSource: textProperty(properties, 'textSource', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
@@ -1289,51 +1104,33 @@ Widget? buildSmartComponent({
         backgroundColor: textProperty(properties, 'backgroundColor', '#1d1d1f'),
         borderColor: textProperty(properties, 'borderColor', 'none'),
         customButton1Bold: flagProperty(properties, 'customButton1Bold', false),
-        customButton1BorderColor:
-            properties['customButton1BorderColor'] as String?,
-        customButton1Fill:
-            textProperty(properties, 'customButton1Fill', '#abb0ba'),
-        customButton1Radius:
-            numberProperty(properties, 'customButton1Radius', ''),
-        customButton1TextColor:
-            textProperty(properties, 'customButton1TextColor', '#1d1d1f'),
-        customButton1TextSize:
-            numberProperty(properties, 'customButton1TextSize', ''),
+        customButton1BorderColor: properties['customButton1BorderColor'] as String?,
+        customButton1Fill: textProperty(properties, 'customButton1Fill', '#abb0ba'),
+        customButton1Radius: numberProperty(properties, 'customButton1Radius', ''),
+        customButton1TextColor: textProperty(properties, 'customButton1TextColor', '#1d1d1f'),
+        customButton1TextSize: numberProperty(properties, 'customButton1TextSize', ''),
         customButton3Bold: flagProperty(properties, 'customButton3Bold', false),
-        customButton3BorderColor:
-            properties['customButton3BorderColor'] as String?,
-        customButton3Fill:
-            textProperty(properties, 'customButton3Fill', '#007aff'),
-        customButton3Radius:
-            numberProperty(properties, 'customButton3Radius', ''),
-        customButton3TextColor:
-            textProperty(properties, 'customButton3TextColor', '#fff'),
-        customButton3TextSize:
-            numberProperty(properties, 'customButton3TextSize', ''),
+        customButton3BorderColor: properties['customButton3BorderColor'] as String?,
+        customButton3Fill: textProperty(properties, 'customButton3Fill', '#007aff'),
+        customButton3Radius: numberProperty(properties, 'customButton3Radius', ''),
+        customButton3TextColor: textProperty(properties, 'customButton3TextColor', '#fff'),
+        customButton3TextSize: numberProperty(properties, 'customButton3TextSize', ''),
         gap: numberProperty(properties, 'gap', ''),
         height: nullableNumberProperty(properties, 'height'),
-        keyboardAutoCapitalize:
-            flagProperty(properties, 'keyboardAutoCapitalize', false),
-        keyboardHideDeviceKeyboard:
-            flagProperty(properties, 'keyboardHideDeviceKeyboard', false),
+        keyboardAutoCapitalize: flagProperty(properties, 'keyboardAutoCapitalize', false),
+        keyboardHideDeviceKeyboard: flagProperty(properties, 'keyboardHideDeviceKeyboard', false),
         keyboardLayout: textProperty(properties, 'keyboardLayout', 'none'),
-        keyboardReturnLabel:
-            textProperty(properties, 'keyboardReturnLabel', 'none'),
-        keyboardShowOnFocus:
-            flagProperty(properties, 'keyboardShowOnFocus', false),
-        numpadFocusedFill:
-            textProperty(properties, 'numpadFocusedFill', '#1d1d1f'),
-        numpadFocusedTextColor:
-            textProperty(properties, 'numpadFocusedTextColor', '#1d1d1f'),
+        keyboardReturnLabel: textProperty(properties, 'keyboardReturnLabel', 'none'),
+        keyboardShowOnFocus: flagProperty(properties, 'keyboardShowOnFocus', false),
+        numpadFocusedFill: textProperty(properties, 'numpadFocusedFill', '#1d1d1f'),
+        numpadFocusedTextColor: textProperty(properties, 'numpadFocusedTextColor', '#1d1d1f'),
         numpadKeyBold: flagProperty(properties, 'numpadKeyBold', false),
-        numpadKeyBorderColor:
-            textProperty(properties, 'numpadKeyBorderColor', 'none'),
+        numpadKeyBorderColor: textProperty(properties, 'numpadKeyBorderColor', 'none'),
         numpadKeyFill: textProperty(properties, 'numpadKeyFill', '#1d1d1f'),
         numpadKeyHeight: numberProperty(properties, 'numpadKeyHeight', ''),
         numpadKeyRadius: numberProperty(properties, 'numpadKeyRadius', ''),
         numpadKeyShadow: textProperty(properties, 'numpadKeyShadow', 'none'),
-        numpadKeyTextColor:
-            textProperty(properties, 'numpadKeyTextColor', '#000'),
+        numpadKeyTextColor: textProperty(properties, 'numpadKeyTextColor', '#000'),
         numpadKeyTextSize: numberProperty(properties, 'numpadKeyTextSize', ''),
         numpadPadding: numberProperty(properties, 'numpadPadding', ''),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
@@ -1354,13 +1151,12 @@ Widget? buildSmartComponent({
         region: component['region'] as String?,
         allowImageUpload: flagProperty(properties, 'allowImageUpload', false),
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
-        backgroundColor:
-            textProperty(properties, 'backgroundColor', 'transparent'),
+        backgroundColor: textProperty(properties, 'backgroundColor', 'transparent'),
         borderColor: textProperty(properties, 'borderColor', 'transparent'),
+        borderWidth: nullableNumberProperty(properties, 'borderWidth'),
         contextApiName: textProperty(properties, 'contextApiName', ''),
         defaultValue: textProperty(properties, 'defaultValue', ''),
-        defaultValueColor:
-            textProperty(properties, 'defaultValueColor', '#1d1d1f'),
+        defaultValueColor: textProperty(properties, 'defaultValueColor', '#1d1d1f'),
         headerBold: flagProperty(properties, 'headerBold', false),
         height: nullableNumberProperty(properties, 'height'),
         inputRows: numberProperty(properties, 'inputRows', ''),
@@ -1389,8 +1185,7 @@ Widget? buildSmartComponent({
         position: (component['position'] as Map?)?.cast<String, Object?>(),
         region: component['region'] as String?,
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
-        backgroundColor:
-            textProperty(properties, 'backgroundColor', 'transparent'),
+        backgroundColor: textProperty(properties, 'backgroundColor', 'transparent'),
         borderColor: textProperty(properties, 'borderColor', 'none'),
         collectionFormula: textProperty(properties, 'collectionFormula', ''),
         column2Source: textProperty(properties, 'column2Source', ''),
@@ -1403,8 +1198,7 @@ Widget? buildSmartComponent({
         height: nullableNumberProperty(properties, 'height'),
         itemDisabledWhen: textProperty(properties, 'itemDisabledWhen', ''),
         lineItemsFont: textProperty(properties, 'lineItemsFont', 'none'),
-        lineItemsSeparator:
-            textProperty(properties, 'lineItemsSeparator', 'none'),
+        lineItemsSeparator: textProperty(properties, 'lineItemsSeparator', 'none'),
         objectApiName: textProperty(properties, 'objectApiName', ''),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
@@ -1439,9 +1233,9 @@ Widget? buildSmartComponent({
         objectApiName2: textProperty(properties, 'objectApiName2', ''),
         objectApiName3: textProperty(properties, 'objectApiName3', ''),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
+        placeholder: properties['placeholder'] as String?,
         radius: numberProperty(properties, 'radius', ''),
-        selectedRowColor:
-            textProperty(properties, 'selectedRowColor', '#f2f2f7'),
+        selectedRowColor: textProperty(properties, 'selectedRowColor', '#f2f2f7'),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
         textSize: numberProperty(properties, 'textSize', ''),
@@ -1463,18 +1257,13 @@ Widget? buildSmartComponent({
         height: nullableNumberProperty(properties, 'height'),
         multiPageActive: textProperty(properties, 'multiPageActive', ''),
         multiPageEmptyText: textProperty(properties, 'multiPageEmptyText', ''),
-        multiPageIconColor:
-            textProperty(properties, 'multiPageIconColor', '#1d1d1f'),
-        multiPageSelectedIconColor:
-            textProperty(properties, 'multiPageSelectedIconColor', '#1d1d1f'),
-        multiPageTabAlign:
-            textProperty(properties, 'multiPageTabAlign', 'none'),
+        multiPageIconColor: textProperty(properties, 'multiPageIconColor', '#1d1d1f'),
+        multiPageSelectedIconColor: textProperty(properties, 'multiPageSelectedIconColor', '#1d1d1f'),
+        multiPageTabAlign: textProperty(properties, 'multiPageTabAlign', 'none'),
         multiPageTabBar: flagProperty(properties, 'multiPageTabBar', true),
-        multiPageTabShape:
-            textProperty(properties, 'multiPageTabShape', 'none'),
+        multiPageTabShape: textProperty(properties, 'multiPageTabShape', 'none'),
         multiPageTabSize: textProperty(properties, 'multiPageTabSize', 'none'),
-        multiPageTabStyle:
-            textProperty(properties, 'multiPageTabStyle', 'none'),
+        multiPageTabStyle: textProperty(properties, 'multiPageTabStyle', 'none'),
         multiPageVisible: textProperty(properties, 'multiPageVisible', ''),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
@@ -1492,16 +1281,13 @@ Widget? buildSmartComponent({
         position: (component['position'] as Map?)?.cast<String, Object?>(),
         region: component['region'] as String?,
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
-        backgroundColor: textProperty(
-            properties, 'backgroundColor', 'rgba(255, 255, 255, 0.82)'),
-        borderColor:
-            textProperty(properties, 'borderColor', 'rgba(60, 60, 67, 0.14)'),
+        backgroundColor: textProperty(properties, 'backgroundColor', 'rgba(255, 255, 255, 0.82)'),
+        borderColor: textProperty(properties, 'borderColor', 'rgba(60, 60, 67, 0.14)'),
         collectionFormula: textProperty(properties, 'collectionFormula', ''),
         contextApiName: textProperty(properties, 'contextApiName', ''),
         headerBold: flagProperty(properties, 'headerBold', false),
         height: nullableNumberProperty(properties, 'height'),
-        imageBackgroundColor:
-            textProperty(properties, 'imageBackgroundColor', 'transparent'),
+        imageBackgroundColor: textProperty(properties, 'imageBackgroundColor', 'transparent'),
         imageBorderColor: textProperty(properties, 'imageBorderColor', 'none'),
         imageFill: textProperty(properties, 'imageFill', 'none'),
         imageHeight: numberProperty(properties, 'imageHeight', ''),
@@ -1509,17 +1295,14 @@ Widget? buildSmartComponent({
         imageWidth: numberProperty(properties, 'imageWidth', 22),
         labelAlignment: textProperty(properties, 'labelAlignment', 'center'),
         labelColor: textProperty(properties, 'labelColor', '#000000'),
-        navigationDirection:
-            textProperty(properties, 'navigationDirection', 'none'),
+        navigationDirection: textProperty(properties, 'navigationDirection', 'none'),
         objectApiName: textProperty(properties, 'objectApiName', ''),
         objectApiName2: textProperty(properties, 'objectApiName2', ''),
         objectApiName3: textProperty(properties, 'objectApiName3', ''),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
-        selectedTabColor:
-            textProperty(properties, 'selectedTabColor', '#007aff'),
-        selectedTextColor:
-            textProperty(properties, 'selectedTextColor', '#ffffff'),
+        selectedTabColor: textProperty(properties, 'selectedTabColor', '#007aff'),
+        selectedTextColor: textProperty(properties, 'selectedTextColor', '#ffffff'),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
         tabWidth: numberProperty(properties, 'tabWidth', ''),
@@ -1537,117 +1320,82 @@ Widget? buildSmartComponent({
         visible: component['visible'] as bool?,
         position: (component['position'] as Map?)?.cast<String, Object?>(),
         region: component['region'] as String?,
-        backgroundColor:
-            textProperty(properties, 'backgroundColor', 'transparent'),
+        backgroundColor: textProperty(properties, 'backgroundColor', 'transparent'),
         borderColor: textProperty(properties, 'borderColor', 'none'),
-        customButton1Alignment:
-            textProperty(properties, 'customButton1Alignment', 'center'),
+        customButton1Alignment: textProperty(properties, 'customButton1Alignment', 'center'),
         customButton1Bold: flagProperty(properties, 'customButton1Bold', false),
-        customButton1BorderColor:
-            properties['customButton1BorderColor'] as String?,
+        customButton1BorderColor: properties['customButton1BorderColor'] as String?,
         customButton1Fill: properties['customButton1Fill'] as String?,
-        customButton1Height:
-            numberProperty(properties, 'customButton1Height', 52),
+        customButton1Height: numberProperty(properties, 'customButton1Height', 52),
         customButton1Label: textProperty(properties, 'customButton1Label', ''),
-        customButton1Radius:
-            numberProperty(properties, 'customButton1Radius', 9),
-        customButton1Shadow:
-            textProperty(properties, 'customButton1Shadow', 'none'),
-        customButton1Shape:
-            textProperty(properties, 'customButton1Shape', 'shape:rectangle'),
+        customButton1Radius: numberProperty(properties, 'customButton1Radius', 9),
+        customButton1Shadow: textProperty(properties, 'customButton1Shadow', 'none'),
+        customButton1Shape: textProperty(properties, 'customButton1Shape', 'shape:rectangle'),
         customButton1TextColor: properties['customButton1TextColor'] as String?,
-        customButton1TextSize:
-            numberProperty(properties, 'customButton1TextSize', 16),
-        customButton1Width:
-            numberProperty(properties, 'customButton1Width', '100%'),
-        customButton2Alignment:
-            textProperty(properties, 'customButton2Alignment', 'center'),
+        customButton1TextSize: numberProperty(properties, 'customButton1TextSize', 16),
+        customButton1Visible: flagProperty(properties, 'customButton1Visible', true),
+        customButton1Width: numberProperty(properties, 'customButton1Width', '100%'),
+        customButton2Alignment: textProperty(properties, 'customButton2Alignment', 'center'),
         customButton2Bold: flagProperty(properties, 'customButton2Bold', false),
-        customButton2BorderColor:
-            properties['customButton2BorderColor'] as String?,
+        customButton2BorderColor: properties['customButton2BorderColor'] as String?,
         customButton2Fill: properties['customButton2Fill'] as String?,
-        customButton2Height:
-            numberProperty(properties, 'customButton2Height', 52),
+        customButton2Height: numberProperty(properties, 'customButton2Height', 52),
         customButton2Label: textProperty(properties, 'customButton2Label', ''),
-        customButton2Radius:
-            numberProperty(properties, 'customButton2Radius', 9),
-        customButton2Shadow:
-            textProperty(properties, 'customButton2Shadow', 'none'),
-        customButton2Shape:
-            textProperty(properties, 'customButton2Shape', 'shape:rectangle'),
+        customButton2Radius: numberProperty(properties, 'customButton2Radius', 9),
+        customButton2Shadow: textProperty(properties, 'customButton2Shadow', 'none'),
+        customButton2Shape: textProperty(properties, 'customButton2Shape', 'shape:rectangle'),
         customButton2TextColor: properties['customButton2TextColor'] as String?,
-        customButton2TextSize:
-            numberProperty(properties, 'customButton2TextSize', 16),
-        customButton2Width:
-            numberProperty(properties, 'customButton2Width', '100%'),
-        customButton3Alignment:
-            textProperty(properties, 'customButton3Alignment', 'center'),
+        customButton2TextSize: numberProperty(properties, 'customButton2TextSize', 16),
+        customButton2Visible: flagProperty(properties, 'customButton2Visible', true),
+        customButton2Width: numberProperty(properties, 'customButton2Width', '100%'),
+        customButton3Alignment: textProperty(properties, 'customButton3Alignment', 'center'),
         customButton3Bold: flagProperty(properties, 'customButton3Bold', false),
-        customButton3BorderColor:
-            properties['customButton3BorderColor'] as String?,
+        customButton3BorderColor: properties['customButton3BorderColor'] as String?,
         customButton3Fill: properties['customButton3Fill'] as String?,
-        customButton3Height:
-            numberProperty(properties, 'customButton3Height', 52),
+        customButton3Height: numberProperty(properties, 'customButton3Height', 52),
         customButton3Label: textProperty(properties, 'customButton3Label', ''),
-        customButton3Radius:
-            numberProperty(properties, 'customButton3Radius', 9),
-        customButton3Shadow:
-            textProperty(properties, 'customButton3Shadow', 'none'),
-        customButton3Shape:
-            textProperty(properties, 'customButton3Shape', 'shape:rectangle'),
+        customButton3Radius: numberProperty(properties, 'customButton3Radius', 9),
+        customButton3Shadow: textProperty(properties, 'customButton3Shadow', 'none'),
+        customButton3Shape: textProperty(properties, 'customButton3Shape', 'shape:rectangle'),
         customButton3TextColor: properties['customButton3TextColor'] as String?,
-        customButton3TextSize:
-            numberProperty(properties, 'customButton3TextSize', 16),
-        customButton3Width:
-            numberProperty(properties, 'customButton3Width', '100%'),
+        customButton3TextSize: numberProperty(properties, 'customButton3TextSize', 16),
+        customButton3Visible: flagProperty(properties, 'customButton3Visible', true),
+        customButton3Width: numberProperty(properties, 'customButton3Width', '100%'),
         defaultValue: textProperty(properties, 'defaultValue', ''),
         gap: numberProperty(properties, 'gap', ''),
         headerAlignment: textProperty(properties, 'headerAlignment', 'right'),
         headerBodyColor: textProperty(properties, 'headerBodyColor', '#ffffff'),
         headerBold: flagProperty(properties, 'headerBold', false),
-        headerBorderColor:
-            textProperty(properties, 'headerBorderColor', '#cbd5e1'),
+        headerBorderColor: textProperty(properties, 'headerBorderColor', '#cbd5e1'),
         headerBoxHeight: numberProperty(properties, 'headerBoxHeight', ''),
         headerTextColor: textProperty(properties, 'headerTextColor', '#0f172a'),
         headerTextSize: numberProperty(properties, 'headerTextSize', 26),
         height: nullableNumberProperty(properties, 'height'),
-        numpadDecimalPlaces:
-            numberProperty(properties, 'numpadDecimalPlaces', ''),
+        numpadDecimalPlaces: numberProperty(properties, 'numpadDecimalPlaces', ''),
         numpadFocusedBold: flagProperty(properties, 'numpadFocusedBold', false),
-        numpadFocusedBorderColor:
-            textProperty(properties, 'numpadFocusedBorderColor', '#1d1d1f'),
-        numpadFocusedFill:
-            textProperty(properties, 'numpadFocusedFill', '#1d1d1f'),
-        numpadFocusedRadius:
-            numberProperty(properties, 'numpadFocusedRadius', ''),
-        numpadFocusedShadow:
-            textProperty(properties, 'numpadFocusedShadow', 'none'),
-        numpadFocusedTextColor:
-            textProperty(properties, 'numpadFocusedTextColor', '#1d1d1f'),
-        numpadFocusedTextSize:
-            numberProperty(properties, 'numpadFocusedTextSize', ''),
-        numpadHeaderRadius:
-            numberProperty(properties, 'numpadHeaderRadius', ''),
-        numpadHeaderShadow:
-            textProperty(properties, 'numpadHeaderShadow', 'none'),
+        numpadFocusedBorderColor: textProperty(properties, 'numpadFocusedBorderColor', '#1d1d1f'),
+        numpadFocusedFill: textProperty(properties, 'numpadFocusedFill', '#1d1d1f'),
+        numpadFocusedRadius: numberProperty(properties, 'numpadFocusedRadius', ''),
+        numpadFocusedShadow: textProperty(properties, 'numpadFocusedShadow', 'none'),
+        numpadFocusedTextColor: textProperty(properties, 'numpadFocusedTextColor', '#1d1d1f'),
+        numpadFocusedTextSize: numberProperty(properties, 'numpadFocusedTextSize', ''),
+        numpadHeaderRadius: numberProperty(properties, 'numpadHeaderRadius', ''),
+        numpadHeaderShadow: textProperty(properties, 'numpadHeaderShadow', 'none'),
         numpadHeaderWidth: numberProperty(properties, 'numpadHeaderWidth', ''),
         numpadInputMode: textProperty(properties, 'numpadInputMode', 'none'),
-        numpadKeyAlignment:
-            textProperty(properties, 'numpadKeyAlignment', 'left'),
+        numpadKeyAlignment: textProperty(properties, 'numpadKeyAlignment', 'left'),
         numpadKeyBold: flagProperty(properties, 'numpadKeyBold', false),
-        numpadKeyBorderColor:
-            textProperty(properties, 'numpadKeyBorderColor', '#cbd5e1'),
+        numpadKeyBorderColor: textProperty(properties, 'numpadKeyBorderColor', '#cbd5e1'),
         numpadKeyFill: textProperty(properties, 'numpadKeyFill', '#1d1d1f'),
+        numpadKeyFillGradient: textProperty(properties, 'numpadKeyFillGradient', ''),
         numpadKeyHeight: numberProperty(properties, 'numpadKeyHeight', ''),
         numpadKeyRadius: numberProperty(properties, 'numpadKeyRadius', ''),
         numpadKeyShadow: textProperty(properties, 'numpadKeyShadow', 'none'),
         numpadKeyShape: textProperty(properties, 'numpadKeyShape', 'none'),
-        numpadKeyTextColor:
-            textProperty(properties, 'numpadKeyTextColor', '#0f172a'),
+        numpadKeyTextColor: textProperty(properties, 'numpadKeyTextColor', '#0f172a'),
         numpadKeyTextSize: numberProperty(properties, 'numpadKeyTextSize', ''),
         numpadKeyWidth: numberProperty(properties, 'numpadKeyWidth', ''),
-        numpadKeyboardAlways:
-            flagProperty(properties, 'numpadKeyboardAlways', false),
+        numpadKeyboardAlways: flagProperty(properties, 'numpadKeyboardAlways', false),
         numpadMask: flagProperty(properties, 'numpadMask', false),
         numpadMaxDigits: numberProperty(properties, 'numpadMaxDigits', ''),
         numpadPadding: numberProperty(properties, 'numpadPadding', ''),
@@ -1699,17 +1447,17 @@ Widget? buildSmartComponent({
         region: component['region'] as String?,
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
         backgroundColor: textProperty(properties, 'backgroundColor', '#ffffff'),
-        badgeAlignment:
-            textProperty(properties, 'badgeAlignment', 'image-top-right'),
+        badgeAlignment: textProperty(properties, 'badgeAlignment', 'image-top-right'),
         badgeBodyColor: textProperty(properties, 'badgeBodyColor', '#007aff'),
         badgeBold: flagProperty(properties, 'badgeBold', false),
         badgeBorderColor: textProperty(properties, 'badgeBorderColor', 'none'),
         badgeHeight: numberProperty(properties, 'badgeHeight', 'auto'),
+        badgeOffsetX: numberProperty(properties, 'badgeOffsetX', ''),
+        badgeOffsetY: numberProperty(properties, 'badgeOffsetY', ''),
         badgeRadius: numberProperty(properties, 'badgeRadius', 999),
         badgeShadow: textProperty(properties, 'badgeShadow', 'none'),
         badgeText: textProperty(properties, 'badgeText', ''),
-        badgeTextAlignment:
-            textProperty(properties, 'badgeTextAlignment', 'left'),
+        badgeTextAlignment: textProperty(properties, 'badgeTextAlignment', 'left'),
         badgeTextColor: properties['badgeTextColor'] as String?,
         badgeTextSize: numberProperty(properties, 'badgeTextSize', ''),
         badgeVisible: flagProperty(properties, 'badgeVisible', true),
@@ -1726,30 +1474,24 @@ Widget? buildSmartComponent({
         cardsPerRow: numberProperty(properties, 'cardsPerRow', ''),
         collectionFormula: textProperty(properties, 'collectionFormula', ''),
         contextApiName: textProperty(properties, 'contextApiName', ''),
-        defaultValueColor:
-            textProperty(properties, 'defaultValueColor', '#1d1d1f'),
+        defaultValueColor: textProperty(properties, 'defaultValueColor', '#1d1d1f'),
         detailsReveal: textProperty(properties, 'detailsReveal', 'none'),
         focusedCardBorderColor: properties['focusedCardBorderColor'] as String?,
-        focusedCardHeight:
-            nullableNumberProperty(properties, 'focusedCardHeight'),
+        focusedCardHeight: nullableNumberProperty(properties, 'focusedCardHeight'),
         focusedCardShadow: properties['focusedCardShadow'] as String?,
-        focusedCardWidth:
-            nullableNumberProperty(properties, 'focusedCardWidth'),
+        focusedCardWidth: nullableNumberProperty(properties, 'focusedCardWidth'),
         focusedTextBold: properties['focusedTextBold'] as bool?,
         focusedTextColor: properties['focusedTextColor'] as String?,
         focusedTextSize: nullableNumberProperty(properties, 'focusedTextSize'),
         gap: numberProperty(properties, 'gap', ''),
-        gridBackgroundColor:
-            textProperty(properties, 'gridBackgroundColor', 'transparent'),
+        gridBackgroundColor: textProperty(properties, 'gridBackgroundColor', 'transparent'),
         gridBorderColor: textProperty(properties, 'gridBorderColor', 'none'),
         gridRadius: numberProperty(properties, 'gridRadius', 0),
         gridShadow: textProperty(properties, 'gridShadow', 'none'),
         headerAlignment: properties['headerAlignment'] as String?,
-        headerBodyColor:
-            textProperty(properties, 'headerBodyColor', 'transparent'),
+        headerBodyColor: textProperty(properties, 'headerBodyColor', 'transparent'),
         headerBold: flagProperty(properties, 'headerBold', false),
-        headerBorderColor:
-            textProperty(properties, 'headerBorderColor', 'none'),
+        headerBorderColor: textProperty(properties, 'headerBorderColor', 'none'),
         headerBoxHeight: numberProperty(properties, 'headerBoxHeight', ''),
         headerBoxWidth: numberProperty(properties, 'headerBoxWidth', 'auto'),
         headerRadius: numberProperty(properties, 'headerRadius', 0),
@@ -1758,8 +1500,7 @@ Widget? buildSmartComponent({
         headerTextSize: nullableNumberProperty(properties, 'headerTextSize'),
         headerWrapText: properties['headerWrapText'] as bool?,
         height: nullableNumberProperty(properties, 'height'),
-        imageBackgroundColor:
-            textProperty(properties, 'imageBackgroundColor', 'transparent'),
+        imageBackgroundColor: textProperty(properties, 'imageBackgroundColor', 'transparent'),
         imageBorderColor: textProperty(properties, 'imageBorderColor', 'none'),
         imageFill: textProperty(properties, 'imageFill', 'none'),
         imageHeight: numberProperty(properties, 'imageHeight', ''),
@@ -1787,25 +1528,17 @@ Widget? buildSmartComponent({
         selectionMode: textProperty(properties, 'selectionMode', 'none'),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
-        supportingAlignment:
-            textProperty(properties, 'supportingAlignment', 'left'),
-        supportingBackgroundColor: textProperty(
-            properties, 'supportingBackgroundColor', 'transparent'),
+        supportingAlignment: textProperty(properties, 'supportingAlignment', 'left'),
+        supportingBackgroundColor: textProperty(properties, 'supportingBackgroundColor', 'transparent'),
         supportingBold: flagProperty(properties, 'supportingBold', false),
-        supportingBorderColor:
-            textProperty(properties, 'supportingBorderColor', 'none'),
-        supportingBoxHeight:
-            numberProperty(properties, 'supportingBoxHeight', ''),
-        supportingBoxWidth:
-            numberProperty(properties, 'supportingBoxWidth', 'auto'),
+        supportingBorderColor: textProperty(properties, 'supportingBorderColor', 'none'),
+        supportingBoxHeight: numberProperty(properties, 'supportingBoxHeight', ''),
+        supportingBoxWidth: numberProperty(properties, 'supportingBoxWidth', 'auto'),
         supportingRadius: numberProperty(properties, 'supportingRadius', 0),
         supportingShadow: textProperty(properties, 'supportingShadow', 'none'),
-        supportingTextColor:
-            textProperty(properties, 'supportingTextColor', '#667085'),
-        supportingTextSize:
-            nullableNumberProperty(properties, 'supportingTextSize'),
-        supportingWrapText:
-            flagProperty(properties, 'supportingWrapText', true),
+        supportingTextColor: textProperty(properties, 'supportingTextColor', '#667085'),
+        supportingTextSize: nullableNumberProperty(properties, 'supportingTextSize'),
+        supportingWrapText: flagProperty(properties, 'supportingWrapText', true),
         textSize: numberProperty(properties, 'textSize', ''),
         textSource: textProperty(properties, 'textSource', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
@@ -1846,8 +1579,7 @@ Widget? buildSmartComponent({
         backgroundColor: textProperty(properties, 'backgroundColor', '#ffffff'),
         borderColor: textProperty(properties, 'borderColor', ''),
         filterFormula: textProperty(properties, 'filterFormula', ''),
-        headerBodyColor:
-            textProperty(properties, 'headerBodyColor', 'transparent'),
+        headerBodyColor: textProperty(properties, 'headerBodyColor', 'transparent'),
         headerBold: flagProperty(properties, 'headerBold', true),
         headerTextColor: textProperty(properties, 'headerTextColor', '#1d1d1f'),
         headerTextSize: numberProperty(properties, 'headerTextSize', 17),
@@ -1860,14 +1592,11 @@ Widget? buildSmartComponent({
         rowLabelColor: textProperty(properties, 'rowLabelColor', ''),
         rowTextSize: numberProperty(properties, 'rowTextSize', ''),
         shadow: textProperty(properties, 'shadow', ''),
-        summaryBackgroundColor:
-            textProperty(properties, 'summaryBackgroundColor', '#f5f5f7'),
-        summaryTextColor:
-            textProperty(properties, 'summaryTextColor', '#1d1d1f'),
+        summaryBackgroundColor: textProperty(properties, 'summaryBackgroundColor', '#f5f5f7'),
+        summaryTextColor: textProperty(properties, 'summaryTextColor', '#1d1d1f'),
         summaryTextSize: numberProperty(properties, 'summaryTextSize', ''),
         summaryTextWeight: numberProperty(properties, 'summaryTextWeight', ''),
-        tableBackgroundColor:
-            textProperty(properties, 'tableBackgroundColor', 'transparent'),
+        tableBackgroundColor: textProperty(properties, 'tableBackgroundColor', 'transparent'),
         tableBorderColor: textProperty(properties, 'tableBorderColor', ''),
         tableRadius: numberProperty(properties, 'tableRadius', 10),
         textSource: textProperty(properties, 'textSource', ''),
@@ -1901,17 +1630,21 @@ Widget? buildSmartComponent({
         region: component['region'] as String?,
         backgroundColor: textProperty(properties, 'backgroundColor', '#e9e9ee'),
         borderColor: textProperty(properties, 'borderColor', 'transparent'),
+        fontFamily: textProperty(properties, 'fontFamily', ''),
         headerBold: flagProperty(properties, 'headerBold', false),
         height: nullableNumberProperty(properties, 'height'),
         labelAlignment: textProperty(properties, 'labelAlignment', 'left'),
         labelColor: textProperty(properties, 'labelColor', '#1d1d1f'),
+        opacity: nullableNumberProperty(properties, 'opacity'),
+        padding: nullableNumberProperty(properties, 'padding'),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
+        placeholder: properties['placeholder'] as String?,
         radius: numberProperty(properties, 'radius', ''),
         searchMinChars: numberProperty(properties, 'searchMinChars', 3),
-        selectedRowColor:
-            textProperty(properties, 'selectedRowColor', '#f2f2f7'),
+        selectedRowColor: textProperty(properties, 'selectedRowColor', '#f2f2f7'),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
+        textColor: textProperty(properties, 'textColor', ''),
         textSize: numberProperty(properties, 'textSize', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
         width: nullableNumberProperty(properties, 'width'),
@@ -1929,11 +1662,11 @@ Widget? buildSmartComponent({
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
         backgroundColor: textProperty(properties, 'backgroundColor', '#ffffff'),
         borderColor: textProperty(properties, 'borderColor', '#b8c7d7'),
+        borderWidth: nullableNumberProperty(properties, 'borderWidth'),
         boundField: textProperty(properties, 'boundField', 'none'),
         contextApiName: textProperty(properties, 'contextApiName', ''),
         defaultValue: textProperty(properties, 'defaultValue', ''),
-        defaultValueColor:
-            textProperty(properties, 'defaultValueColor', '#007aff'),
+        defaultValueColor: textProperty(properties, 'defaultValueColor', '#007aff'),
         headerBold: flagProperty(properties, 'headerBold', false),
         height: nullableNumberProperty(properties, 'height'),
         itemDisabledWhen: textProperty(properties, 'itemDisabledWhen', ''),
@@ -1945,16 +1678,17 @@ Widget? buildSmartComponent({
         objectApiName: textProperty(properties, 'objectApiName', ''),
         objectApiName2: textProperty(properties, 'objectApiName2', ''),
         objectApiName3: textProperty(properties, 'objectApiName3', ''),
+        opacity: nullableNumberProperty(properties, 'opacity'),
+        padding: nullableNumberProperty(properties, 'padding'),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
+        placeholder: properties['placeholder'] as String?,
         radius: numberProperty(properties, 'radius', ''),
-        selectorMultiSelect:
-            flagProperty(properties, 'selectorMultiSelect', false),
-        selectorOptionsFormula:
-            textProperty(properties, 'selectorOptionsFormula', ''),
-        selectorPicklistField:
-            textProperty(properties, 'selectorPicklistField', ''),
+        selectorMultiSelect: flagProperty(properties, 'selectorMultiSelect', false),
+        selectorOptionsFormula: textProperty(properties, 'selectorOptionsFormula', ''),
+        selectorPicklistField: textProperty(properties, 'selectorPicklistField', ''),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
+        textColor: textProperty(properties, 'textColor', ''),
         textSize: numberProperty(properties, 'textSize', ''),
         textSource: textProperty(properties, 'textSource', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
@@ -2013,132 +1747,99 @@ Widget? buildSmartComponent({
         region: component['region'] as String?,
         backgroundColor: textProperty(properties, 'backgroundColor', '#ffffff'),
         borderColor: textProperty(properties, 'borderColor', 'transparent'),
+        column1Color: textProperty(properties, 'column1Color', ''),
+        column1Header: textProperty(properties, 'column1Header', ''),
+        column2Align: textProperty(properties, 'column2Align', ''),
+        column2Color: textProperty(properties, 'column2Color', ''),
+        column2Header: textProperty(properties, 'column2Header', ''),
         column2Source: textProperty(properties, 'column2Source', ''),
+        column3Align: textProperty(properties, 'column3Align', ''),
+        column3Color: textProperty(properties, 'column3Color', ''),
+        column3Header: textProperty(properties, 'column3Header', ''),
         column3Source: textProperty(properties, 'column3Source', ''),
+        column4Align: textProperty(properties, 'column4Align', ''),
+        column4Color: textProperty(properties, 'column4Color', ''),
+        column4Header: textProperty(properties, 'column4Header', ''),
         column4Source: textProperty(properties, 'column4Source', ''),
+        column5Align: textProperty(properties, 'column5Align', ''),
+        column5Color: textProperty(properties, 'column5Color', ''),
+        column5Header: textProperty(properties, 'column5Header', ''),
         column5Source: textProperty(properties, 'column5Source', ''),
-        customButton1Alignment:
-            textProperty(properties, 'customButton1Alignment', 'center'),
+        column6Align: textProperty(properties, 'column6Align', ''),
+        column6Color: textProperty(properties, 'column6Color', ''),
+        column6Header: textProperty(properties, 'column6Header', ''),
+        column7Color: textProperty(properties, 'column7Color', ''),
+        column7Header: textProperty(properties, 'column7Header', ''),
+        column8Header: textProperty(properties, 'column8Header', ''),
+        column9Header: textProperty(properties, 'column9Header', ''),
+        customButton1Alignment: textProperty(properties, 'customButton1Alignment', 'center'),
         customButton1Bold: flagProperty(properties, 'customButton1Bold', true),
-        customButton1BorderColor:
-            textProperty(properties, 'customButton1BorderColor', 'none'),
-        customButton1Display:
-            textProperty(properties, 'customButton1Display', 'none'),
-        customButton1Fill: textProperty(
-            properties, 'customButton1Fill', 'rgba(118, 118, 128, 0.12)'),
-        customButton1Height:
-            numberProperty(properties, 'customButton1Height', 'auto'),
-        customButton1Icon:
-            textProperty(properties, 'customButton1Icon', 'none'),
+        customButton1BorderColor: textProperty(properties, 'customButton1BorderColor', 'none'),
+        customButton1Display: textProperty(properties, 'customButton1Display', 'none'),
+        customButton1Fill: textProperty(properties, 'customButton1Fill', 'rgba(118, 118, 128, 0.12)'),
+        customButton1Height: numberProperty(properties, 'customButton1Height', 'auto'),
+        customButton1Icon: textProperty(properties, 'customButton1Icon', 'none'),
         customButton1Label: textProperty(properties, 'customButton1Label', ''),
-        customButton1Placement:
-            textProperty(properties, 'customButton1Placement', 'none'),
-        customButton1Radius:
-            numberProperty(properties, 'customButton1Radius', 999),
-        customButton1Shadow:
-            textProperty(properties, 'customButton1Shadow', 'none'),
-        customButton1Shape:
-            textProperty(properties, 'customButton1Shape', 'none'),
-        customButton1TextColor:
-            textProperty(properties, 'customButton1TextColor', '#007aff'),
-        customButton1TextSize:
-            numberProperty(properties, 'customButton1TextSize', 12),
-        customButton1Width:
-            numberProperty(properties, 'customButton1Width', 'auto'),
-        customButton1WrapText:
-            flagProperty(properties, 'customButton1WrapText', false),
-        customButton2Alignment:
-            textProperty(properties, 'customButton2Alignment', 'center'),
+        customButton1Placement: textProperty(properties, 'customButton1Placement', 'none'),
+        customButton1Radius: numberProperty(properties, 'customButton1Radius', 999),
+        customButton1Shadow: textProperty(properties, 'customButton1Shadow', 'none'),
+        customButton1Shape: textProperty(properties, 'customButton1Shape', 'none'),
+        customButton1TextColor: textProperty(properties, 'customButton1TextColor', '#007aff'),
+        customButton1TextSize: numberProperty(properties, 'customButton1TextSize', 12),
+        customButton1Visible: properties['customButton1Visible'] as bool?,
+        customButton1Width: numberProperty(properties, 'customButton1Width', 'auto'),
+        customButton1WrapText: flagProperty(properties, 'customButton1WrapText', false),
+        customButton2Alignment: textProperty(properties, 'customButton2Alignment', 'center'),
         customButton2Bold: flagProperty(properties, 'customButton2Bold', true),
-        customButton2BorderColor:
-            textProperty(properties, 'customButton2BorderColor', 'none'),
-        customButton2Display:
-            textProperty(properties, 'customButton2Display', 'none'),
-        customButton2Fill: textProperty(
-            properties, 'customButton2Fill', 'rgba(118, 118, 128, 0.12)'),
-        customButton2Height:
-            numberProperty(properties, 'customButton2Height', 'auto'),
-        customButton2Icon:
-            textProperty(properties, 'customButton2Icon', 'none'),
+        customButton2BorderColor: textProperty(properties, 'customButton2BorderColor', 'none'),
+        customButton2Display: textProperty(properties, 'customButton2Display', 'none'),
+        customButton2Fill: textProperty(properties, 'customButton2Fill', 'rgba(118, 118, 128, 0.12)'),
+        customButton2Height: numberProperty(properties, 'customButton2Height', 'auto'),
+        customButton2Icon: textProperty(properties, 'customButton2Icon', 'none'),
         customButton2Label: textProperty(properties, 'customButton2Label', ''),
-        customButton2Placement:
-            textProperty(properties, 'customButton2Placement', 'none'),
-        customButton2Radius:
-            numberProperty(properties, 'customButton2Radius', 999),
-        customButton2Shadow:
-            textProperty(properties, 'customButton2Shadow', 'none'),
-        customButton2Shape:
-            textProperty(properties, 'customButton2Shape', 'none'),
-        customButton2TextColor:
-            textProperty(properties, 'customButton2TextColor', '#007aff'),
-        customButton2TextSize:
-            numberProperty(properties, 'customButton2TextSize', 12),
-        customButton2Width:
-            numberProperty(properties, 'customButton2Width', 'auto'),
-        customButton2WrapText:
-            flagProperty(properties, 'customButton2WrapText', false),
-        customButton3Alignment:
-            textProperty(properties, 'customButton3Alignment', 'center'),
+        customButton2Placement: textProperty(properties, 'customButton2Placement', 'none'),
+        customButton2Radius: numberProperty(properties, 'customButton2Radius', 999),
+        customButton2Shadow: textProperty(properties, 'customButton2Shadow', 'none'),
+        customButton2Shape: textProperty(properties, 'customButton2Shape', 'none'),
+        customButton2TextColor: textProperty(properties, 'customButton2TextColor', '#007aff'),
+        customButton2TextSize: numberProperty(properties, 'customButton2TextSize', 12),
+        customButton2Visible: properties['customButton2Visible'] as bool?,
+        customButton2Width: numberProperty(properties, 'customButton2Width', 'auto'),
+        customButton2WrapText: flagProperty(properties, 'customButton2WrapText', false),
+        customButton3Alignment: textProperty(properties, 'customButton3Alignment', 'center'),
         customButton3Bold: flagProperty(properties, 'customButton3Bold', true),
-        customButton3BorderColor:
-            textProperty(properties, 'customButton3BorderColor', 'none'),
-        customButton3Display:
-            textProperty(properties, 'customButton3Display', 'none'),
-        customButton3Fill: textProperty(
-            properties, 'customButton3Fill', 'rgba(118, 118, 128, 0.12)'),
-        customButton3Height:
-            numberProperty(properties, 'customButton3Height', 'auto'),
-        customButton3Icon:
-            textProperty(properties, 'customButton3Icon', 'none'),
+        customButton3BorderColor: textProperty(properties, 'customButton3BorderColor', 'none'),
+        customButton3Display: textProperty(properties, 'customButton3Display', 'none'),
+        customButton3Fill: textProperty(properties, 'customButton3Fill', 'rgba(118, 118, 128, 0.12)'),
+        customButton3Height: numberProperty(properties, 'customButton3Height', 'auto'),
+        customButton3Icon: textProperty(properties, 'customButton3Icon', 'none'),
         customButton3Label: textProperty(properties, 'customButton3Label', ''),
-        customButton3Placement:
-            textProperty(properties, 'customButton3Placement', 'none'),
-        customButton3Radius:
-            numberProperty(properties, 'customButton3Radius', 999),
-        customButton3Shadow:
-            textProperty(properties, 'customButton3Shadow', 'none'),
-        customButton3Shape:
-            textProperty(properties, 'customButton3Shape', 'none'),
-        customButton3TextColor:
-            textProperty(properties, 'customButton3TextColor', '#007aff'),
-        customButton3TextSize:
-            numberProperty(properties, 'customButton3TextSize', 12),
-        customButton3Width:
-            numberProperty(properties, 'customButton3Width', 'auto'),
-        customButton3WrapText:
-            flagProperty(properties, 'customButton3WrapText', false),
-        customButton4Alignment:
-            textProperty(properties, 'customButton4Alignment', 'center'),
+        customButton3Placement: textProperty(properties, 'customButton3Placement', 'none'),
+        customButton3Radius: numberProperty(properties, 'customButton3Radius', 999),
+        customButton3Shadow: textProperty(properties, 'customButton3Shadow', 'none'),
+        customButton3Shape: textProperty(properties, 'customButton3Shape', 'none'),
+        customButton3TextColor: textProperty(properties, 'customButton3TextColor', '#007aff'),
+        customButton3TextSize: numberProperty(properties, 'customButton3TextSize', 12),
+        customButton3Visible: properties['customButton3Visible'] as bool?,
+        customButton3Width: numberProperty(properties, 'customButton3Width', 'auto'),
+        customButton3WrapText: flagProperty(properties, 'customButton3WrapText', false),
+        customButton4Alignment: textProperty(properties, 'customButton4Alignment', 'center'),
         customButton4Bold: flagProperty(properties, 'customButton4Bold', true),
-        customButton4BorderColor:
-            textProperty(properties, 'customButton4BorderColor', 'none'),
-        customButton4Display:
-            textProperty(properties, 'customButton4Display', 'none'),
-        customButton4Fill: textProperty(
-            properties, 'customButton4Fill', 'rgba(118, 118, 128, 0.12)'),
-        customButton4Height:
-            numberProperty(properties, 'customButton4Height', 'auto'),
-        customButton4Icon:
-            textProperty(properties, 'customButton4Icon', 'none'),
+        customButton4BorderColor: textProperty(properties, 'customButton4BorderColor', 'none'),
+        customButton4Display: textProperty(properties, 'customButton4Display', 'none'),
+        customButton4Fill: textProperty(properties, 'customButton4Fill', 'rgba(118, 118, 128, 0.12)'),
+        customButton4Height: numberProperty(properties, 'customButton4Height', 'auto'),
+        customButton4Icon: textProperty(properties, 'customButton4Icon', 'none'),
         customButton4Label: textProperty(properties, 'customButton4Label', ''),
-        customButton4Placement:
-            textProperty(properties, 'customButton4Placement', 'none'),
-        customButton4Radius:
-            numberProperty(properties, 'customButton4Radius', 999),
-        customButton4Shadow:
-            textProperty(properties, 'customButton4Shadow', 'none'),
-        customButton4Shape:
-            textProperty(properties, 'customButton4Shape', 'none'),
-        customButton4TextColor:
-            textProperty(properties, 'customButton4TextColor', '#007aff'),
-        customButton4TextSize:
-            numberProperty(properties, 'customButton4TextSize', 12),
-        customButton4Width:
-            numberProperty(properties, 'customButton4Width', 'auto'),
-        customButton4WrapText:
-            flagProperty(properties, 'customButton4WrapText', false),
-        emptySubtitle: textProperty(properties, 'emptySubtitle',
-            'Try changing the filters or add a new record.'),
+        customButton4Placement: textProperty(properties, 'customButton4Placement', 'none'),
+        customButton4Radius: numberProperty(properties, 'customButton4Radius', 999),
+        customButton4Shadow: textProperty(properties, 'customButton4Shadow', 'none'),
+        customButton4Shape: textProperty(properties, 'customButton4Shape', 'none'),
+        customButton4TextColor: textProperty(properties, 'customButton4TextColor', '#007aff'),
+        customButton4TextSize: numberProperty(properties, 'customButton4TextSize', 12),
+        customButton4Width: numberProperty(properties, 'customButton4Width', 'auto'),
+        customButton4WrapText: flagProperty(properties, 'customButton4WrapText', false),
+        emptySubtitle: textProperty(properties, 'emptySubtitle', 'Try changing the filters or add a new record.'),
         emptyText: textProperty(properties, 'emptyText', 'No records found'),
         footerAlignment: properties['footerAlignment'] as String?,
         footerBackgroundColor: properties['footerBackgroundColor'] as String?,
@@ -2153,8 +1854,7 @@ Widget? buildSmartComponent({
         headerAlignment: properties['headerAlignment'] as String?,
         headerBodyColor: textProperty(properties, 'headerBodyColor', '#f9f9fb'),
         headerBold: flagProperty(properties, 'headerBold', false),
-        headerBorderColor:
-            textProperty(properties, 'headerBorderColor', 'transparent'),
+        headerBorderColor: textProperty(properties, 'headerBorderColor', 'transparent'),
         headerBoxHeight: numberProperty(properties, 'headerBoxHeight', ''),
         headerShadow: textProperty(properties, 'headerShadow', 'none'),
         headerTextColor: textProperty(properties, 'headerTextColor', '#6e6e73'),
@@ -2168,11 +1868,9 @@ Widget? buildSmartComponent({
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
         rowAlignment: textProperty(properties, 'rowAlignment', 'left'),
-        rowBackgroundColor:
-            textProperty(properties, 'rowBackgroundColor', 'transparent'),
+        rowBackgroundColor: textProperty(properties, 'rowBackgroundColor', 'transparent'),
         rowBold: flagProperty(properties, 'rowBold', false),
-        rowBorderColor: textProperty(
-            properties, 'rowBorderColor', 'rgba(60, 60, 67, 0.12)'),
+        rowBorderColor: textProperty(properties, 'rowBorderColor', 'rgba(60, 60, 67, 0.12)'),
         rowHeight: numberProperty(properties, 'rowHeight', ''),
         rowLabelColor: textProperty(properties, 'rowLabelColor', '#27374d'),
         rowRadius: numberProperty(properties, 'rowRadius', ''),
@@ -2180,27 +1878,21 @@ Widget? buildSmartComponent({
         rowTextSize: numberProperty(properties, 'rowTextSize', 13),
         rowWidth: numberProperty(properties, 'rowWidth', '100%'),
         rowWrapText: flagProperty(properties, 'rowWrapText', false),
-        selectedRowColor:
-            textProperty(properties, 'selectedRowColor', '#e7f1ff'),
+        selectedRowColor: textProperty(properties, 'selectedRowColor', '#e7f1ff'),
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
         summaryAlignment: textProperty(properties, 'summaryAlignment', 'left'),
-        summaryBackgroundColor:
-            textProperty(properties, 'summaryBackgroundColor', '#f9f9fb'),
-        summaryBorderColor:
-            textProperty(properties, 'summaryBorderColor', 'transparent'),
+        summaryBackgroundColor: textProperty(properties, 'summaryBackgroundColor', '#f9f9fb'),
+        summaryBorderColor: textProperty(properties, 'summaryBorderColor', 'transparent'),
         summaryHeight: numberProperty(properties, 'summaryHeight', ''),
         summaryRadius: numberProperty(properties, 'summaryRadius', ''),
         summaryShadow: textProperty(properties, 'summaryShadow', 'none'),
-        summaryTextColor:
-            textProperty(properties, 'summaryTextColor', '#8e8e93'),
+        summaryTextColor: textProperty(properties, 'summaryTextColor', '#8e8e93'),
         summaryTextSize: numberProperty(properties, 'summaryTextSize', ''),
         summaryTextWeight: flagProperty(properties, 'summaryTextWeight', false),
         summaryWidth: numberProperty(properties, 'summaryWidth', '100%'),
-        tableBackgroundColor:
-            textProperty(properties, 'tableBackgroundColor', '#ffffff'),
-        tableBorderColor:
-            textProperty(properties, 'tableBorderColor', 'transparent'),
+        tableBackgroundColor: textProperty(properties, 'tableBackgroundColor', '#ffffff'),
+        tableBorderColor: textProperty(properties, 'tableBorderColor', 'transparent'),
         tableColumns: textProperty(properties, 'tableColumns', ''),
         tableRadius: numberProperty(properties, 'tableRadius', ''),
         tableShadow: textProperty(properties, 'tableShadow', 'none'),
@@ -2225,12 +1917,13 @@ Widget? buildSmartComponent({
         position: (component['position'] as Map?)?.cast<String, Object?>(),
         region: component['region'] as String?,
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
-        backgroundColor: textProperty(
-            properties, 'backgroundColor', 'rgba(118, 118, 128, 0.12)'),
+        backgroundColor: textProperty(properties, 'backgroundColor', 'rgba(118, 118, 128, 0.12)'),
         borderColor: properties['borderColor'] as String?,
+        borderWidth: nullableNumberProperty(properties, 'borderWidth'),
         collectionFormula: textProperty(properties, 'collectionFormula', ''),
         contextApiName: textProperty(properties, 'contextApiName', ''),
         defaultValue: textProperty(properties, 'defaultValue', ''),
+        fontFamily: textProperty(properties, 'fontFamily', ''),
         headerBold: flagProperty(properties, 'headerBold', false),
         height: nullableNumberProperty(properties, 'height'),
         itemDisabledWhen: textProperty(properties, 'itemDisabledWhen', ''),
@@ -2239,10 +1932,11 @@ Widget? buildSmartComponent({
         objectApiName: textProperty(properties, 'objectApiName', ''),
         objectApiName2: textProperty(properties, 'objectApiName2', ''),
         objectApiName3: textProperty(properties, 'objectApiName3', ''),
+        opacity: nullableNumberProperty(properties, 'opacity'),
+        padding: nullableNumberProperty(properties, 'padding'),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
-        selectedTabColor:
-            textProperty(properties, 'selectedTabColor', '#007aff'),
+        selectedTabColor: textProperty(properties, 'selectedTabColor', '#007aff'),
         selectedTextColor: properties['selectedTextColor'] as String?,
         shadow: textProperty(properties, 'shadow', 'none'),
         tabColor: textProperty(properties, 'tabColor', '#fff'),
@@ -2252,6 +1946,7 @@ Widget? buildSmartComponent({
         tabOrientation: textProperty(properties, 'tabOrientation', 'none'),
         tabWidth: numberProperty(properties, 'tabWidth', ''),
         tabs: properties['tabs'] ?? '',
+        textColor: textProperty(properties, 'textColor', ''),
         textSize: numberProperty(properties, 'textSize', ''),
         textSource: textProperty(properties, 'textSource', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
@@ -2270,10 +1965,12 @@ Widget? buildSmartComponent({
         autoRecordScope: flagProperty(properties, 'autoRecordScope', false),
         backgroundColor: properties['backgroundColor'] as String?,
         borderColor: textProperty(properties, 'borderColor', 'transparent'),
+        borderWidth: nullableNumberProperty(properties, 'borderWidth'),
         boundField: textProperty(properties, 'boundField', 'none'),
         contextApiName: textProperty(properties, 'contextApiName', ''),
         defaultValue: textProperty(properties, 'defaultValue', ''),
         defaultValueColor: properties['defaultValueColor'] as String?,
+        displayMode: textProperty(properties, 'displayMode', ''),
         headerBold: flagProperty(properties, 'headerBold', false),
         height: nullableNumberProperty(properties, 'height'),
         inputRows: numberProperty(properties, 'inputRows', ''),
@@ -2285,10 +1982,15 @@ Widget? buildSmartComponent({
         objectApiName: textProperty(properties, 'objectApiName', ''),
         objectApiName2: textProperty(properties, 'objectApiName2', ''),
         objectApiName3: textProperty(properties, 'objectApiName3', ''),
+        opacity: nullableNumberProperty(properties, 'opacity'),
+        padding: nullableNumberProperty(properties, 'padding'),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
+        placeholder: properties['placeholder'] as String?,
         radius: numberProperty(properties, 'radius', ''),
+        readonly: properties['readonly'] as bool?,
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
+        textColor: textProperty(properties, 'textColor', ''),
         textSize: numberProperty(properties, 'textSize', ''),
         textSource: textProperty(properties, 'textSource', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
@@ -2310,8 +2012,7 @@ Widget? buildSmartComponent({
         headerAlignment: textProperty(properties, 'headerAlignment', 'left'),
         headerBodyColor: textProperty(properties, 'headerBodyColor', '#ffffff'),
         headerBold: flagProperty(properties, 'headerBold', false),
-        headerBorderColor:
-            textProperty(properties, 'headerBorderColor', 'none'),
+        headerBorderColor: textProperty(properties, 'headerBorderColor', 'none'),
         headerBoxHeight: numberProperty(properties, 'headerBoxHeight', ''),
         headerBoxWidth: numberProperty(properties, 'headerBoxWidth', 'auto'),
         headerRadius: numberProperty(properties, 'headerRadius', 0),
@@ -2325,19 +2026,14 @@ Widget? buildSmartComponent({
         shadow: textProperty(properties, 'shadow', 'none'),
         shapeId: textProperty(properties, 'shapeId', 'none'),
         supportingAlignment: properties['supportingAlignment'] as String?,
-        supportingBackgroundColor: textProperty(
-            properties, 'supportingBackgroundColor', 'transparent'),
+        supportingBackgroundColor: textProperty(properties, 'supportingBackgroundColor', 'transparent'),
         supportingBold: flagProperty(properties, 'supportingBold', false),
-        supportingBorderColor:
-            textProperty(properties, 'supportingBorderColor', 'transparent'),
-        supportingBoxHeight:
-            numberProperty(properties, 'supportingBoxHeight', ''),
-        supportingBoxWidth:
-            numberProperty(properties, 'supportingBoxWidth', '100%'),
+        supportingBorderColor: textProperty(properties, 'supportingBorderColor', 'transparent'),
+        supportingBoxHeight: numberProperty(properties, 'supportingBoxHeight', ''),
+        supportingBoxWidth: numberProperty(properties, 'supportingBoxWidth', '100%'),
         supportingRadius: numberProperty(properties, 'supportingRadius', 3),
         supportingTextColor: properties['supportingTextColor'] as String?,
-        supportingTextSize:
-            nullableNumberProperty(properties, 'supportingTextSize'),
+        supportingTextSize: nullableNumberProperty(properties, 'supportingTextSize'),
         textSize: numberProperty(properties, 'textSize', ''),
         textSource: textProperty(properties, 'textSource', ''),
         visualStyle: textProperty(properties, 'visualStyle', 'none'),
@@ -2360,61 +2056,38 @@ Widget? buildSmartComponent({
         badgeTextColor: textProperty(properties, 'badgeTextColor', '#ffffff'),
         badgeTextSize: numberProperty(properties, 'badgeTextSize', ''),
         badgeVisible: flagProperty(properties, 'badgeVisible', true),
-        borderColor:
-            textProperty(properties, 'borderColor', 'rgba(0, 0, 0, 0.06)'),
+        borderColor: textProperty(properties, 'borderColor', 'rgba(0, 0, 0, 0.06)'),
         cardDescription: textProperty(properties, 'cardDescription', ''),
         cardPadding: numberProperty(properties, 'cardPadding', 12),
         column2Source: textProperty(properties, 'column2Source', ''),
         column3Source: textProperty(properties, 'column3Source', ''),
         column4Source: textProperty(properties, 'column4Source', ''),
-        customButton1Alignment:
-            textProperty(properties, 'customButton1Alignment', 'center'),
+        customButton1Alignment: textProperty(properties, 'customButton1Alignment', 'center'),
         customButton1Bold: flagProperty(properties, 'customButton1Bold', true),
-        customButton1BorderColor:
-            textProperty(properties, 'customButton1BorderColor', 'transparent'),
-        customButton1Fill:
-            textProperty(properties, 'customButton1Fill', '#f2f2f5'),
-        customButton1Height:
-            numberProperty(properties, 'customButton1Height', 'auto'),
+        customButton1BorderColor: textProperty(properties, 'customButton1BorderColor', 'transparent'),
+        customButton1Fill: textProperty(properties, 'customButton1Fill', '#f2f2f5'),
+        customButton1Height: numberProperty(properties, 'customButton1Height', 'auto'),
         customButton1Label: textProperty(properties, 'customButton1Label', ''),
-        customButton1Radius:
-            numberProperty(properties, 'customButton1Radius', 11),
-        customButton1Shadow:
-            textProperty(properties, 'customButton1Shadow', 'none'),
-        customButton1Shape:
-            textProperty(properties, 'customButton1Shape', 'none'),
-        customButton1TextColor:
-            textProperty(properties, 'customButton1TextColor', '#1c1c1e'),
-        customButton1TextSize:
-            numberProperty(properties, 'customButton1TextSize', 14),
-        customButton1Width:
-            numberProperty(properties, 'customButton1Width', 'auto'),
-        customButton1WrapText:
-            flagProperty(properties, 'customButton1WrapText', false),
-        customButton2Alignment:
-            textProperty(properties, 'customButton2Alignment', 'center'),
+        customButton1Radius: numberProperty(properties, 'customButton1Radius', 11),
+        customButton1Shadow: textProperty(properties, 'customButton1Shadow', 'none'),
+        customButton1Shape: textProperty(properties, 'customButton1Shape', 'none'),
+        customButton1TextColor: textProperty(properties, 'customButton1TextColor', '#1c1c1e'),
+        customButton1TextSize: numberProperty(properties, 'customButton1TextSize', 14),
+        customButton1Width: numberProperty(properties, 'customButton1Width', 'auto'),
+        customButton1WrapText: flagProperty(properties, 'customButton1WrapText', false),
+        customButton2Alignment: textProperty(properties, 'customButton2Alignment', 'center'),
         customButton2Bold: flagProperty(properties, 'customButton2Bold', true),
-        customButton2BorderColor:
-            textProperty(properties, 'customButton2BorderColor', 'transparent'),
-        customButton2Fill:
-            textProperty(properties, 'customButton2Fill', '#f2f2f5'),
-        customButton2Height:
-            numberProperty(properties, 'customButton2Height', 'auto'),
+        customButton2BorderColor: textProperty(properties, 'customButton2BorderColor', 'transparent'),
+        customButton2Fill: textProperty(properties, 'customButton2Fill', '#f2f2f5'),
+        customButton2Height: numberProperty(properties, 'customButton2Height', 'auto'),
         customButton2Label: textProperty(properties, 'customButton2Label', ''),
-        customButton2Radius:
-            numberProperty(properties, 'customButton2Radius', 11),
-        customButton2Shadow:
-            textProperty(properties, 'customButton2Shadow', 'none'),
-        customButton2Shape:
-            textProperty(properties, 'customButton2Shape', 'none'),
-        customButton2TextColor:
-            textProperty(properties, 'customButton2TextColor', '#1c1c1e'),
-        customButton2TextSize:
-            numberProperty(properties, 'customButton2TextSize', 14),
-        customButton2Width:
-            numberProperty(properties, 'customButton2Width', 'auto'),
-        customButton2WrapText:
-            flagProperty(properties, 'customButton2WrapText', false),
+        customButton2Radius: numberProperty(properties, 'customButton2Radius', 11),
+        customButton2Shadow: textProperty(properties, 'customButton2Shadow', 'none'),
+        customButton2Shape: textProperty(properties, 'customButton2Shape', 'none'),
+        customButton2TextColor: textProperty(properties, 'customButton2TextColor', '#1c1c1e'),
+        customButton2TextSize: numberProperty(properties, 'customButton2TextSize', 14),
+        customButton2Width: numberProperty(properties, 'customButton2Width', 'auto'),
+        customButton2WrapText: flagProperty(properties, 'customButton2WrapText', false),
         emptyText: textProperty(properties, 'emptyText', 'No open tickets'),
         gap: numberProperty(properties, 'gap', ''),
         headerBold: flagProperty(properties, 'headerBold', false),
@@ -2425,24 +2098,16 @@ Widget? buildSmartComponent({
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
         rowBold: flagProperty(properties, 'rowBold', true),
-        rowBorderColor:
-            textProperty(properties, 'rowBorderColor', 'transparent'),
+        rowBorderColor: textProperty(properties, 'rowBorderColor', 'transparent'),
         rowLabelColor: textProperty(properties, 'rowLabelColor', '#1c1c1e'),
-        rowSupportingSource:
-            textProperty(properties, 'rowSupportingSource', ''),
-        rowSupportingTextColor:
-            textProperty(properties, 'rowSupportingTextColor', '#6e6e73'),
-        rowSupportingTextSize:
-            numberProperty(properties, 'rowSupportingTextSize', 13),
+        rowSupportingSource: textProperty(properties, 'rowSupportingSource', ''),
+        rowSupportingTextColor: textProperty(properties, 'rowSupportingTextColor', '#6e6e73'),
+        rowSupportingTextSize: numberProperty(properties, 'rowSupportingTextSize', 13),
         rowTextSize: numberProperty(properties, 'rowTextSize', 15),
-        selectedRowColor:
-            textProperty(properties, 'selectedRowColor', '#f3f8ff'),
-        shadow:
-            textProperty(properties, 'shadow', '0 1px 2px rgba(0, 0, 0, 0.06)'),
-        supportingTextColor:
-            textProperty(properties, 'supportingTextColor', '#8e8e93'),
-        supportingTextSize:
-            numberProperty(properties, 'supportingTextSize', 13),
+        selectedRowColor: textProperty(properties, 'selectedRowColor', '#f3f8ff'),
+        shadow: textProperty(properties, 'shadow', '0 1px 2px rgba(0, 0, 0, 0.06)'),
+        supportingTextColor: textProperty(properties, 'supportingTextColor', '#8e8e93'),
+        supportingTextSize: numberProperty(properties, 'supportingTextSize', 13),
         textSource: textProperty(properties, 'textSource', ''),
         ticketAccent: textProperty(properties, 'ticketAccent', ''),
         ticketCardHeight: numberProperty(properties, 'ticketCardHeight', ''),
@@ -2513,10 +2178,10 @@ Widget? buildSmartComponent({
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         radius: numberProperty(properties, 'radius', ''),
         shadow: textProperty(properties, 'shadow', 'none'),
-        videoAutoplay: flagProperty(properties, 'videoAutoplay', false),
+        videoAutoplay: properties['videoAutoplay'] as bool?,
         videoControls: flagProperty(properties, 'videoControls', false),
-        videoLoop: flagProperty(properties, 'videoLoop', false),
-        videoMuted: flagProperty(properties, 'videoMuted', false),
+        videoLoop: properties['videoLoop'] as bool?,
+        videoMuted: properties['videoMuted'] as bool?,
         width: nullableNumberProperty(properties, 'width'),
         onEnded: (Object? value) => fire('ended', value),
       ),

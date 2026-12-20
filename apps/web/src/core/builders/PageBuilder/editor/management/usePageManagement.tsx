@@ -29,6 +29,16 @@ import type { usePageEditorState } from '../usePageEditorState';
 import type { usePageLayoutActions } from './usePageLayoutActions';
 import { upgradePageActions } from '../../codeEditor/codeEditorModel';
 
+/** PublishGO report shown in a modal that stays open until Close/Escape: blocked,
+ *  failed, or published-with-warnings. A clean publish is a toast instead,
+ *  so it never sets this. Blocked/warnings are the full grouped lists. */
+export type PublishGoResult={
+  status:'blocked'|'failed'|'published';
+  message:string;
+  blocked:string[];
+  warnings:string[];
+};
+
 export function usePageManagement(
   props: PageBuilderProps,
   editorState: ReturnType<typeof usePageEditorState>,
@@ -350,7 +360,10 @@ export function usePageManagement(
    *  THAT version on the server, and only make it live when conversion succeeds — a
    *  blocked/failed conversion never advances the live version. Only the app api name
    *  and recorded version are sent: the server resolves tenant, schema and roles from
-   *  SQL itself. Same freeze and one message as Publish. */
+   *  SQL itself. Same freeze as Publish; the result is a toast only when clean —
+   *  blocked / failed / published-with-warnings open the report modal instead
+   *  (PageManagerDialogs), which stays open until Close. */
+  const [publishGoResult,setPublishGoResult]=useState<PublishGoResult|null>(null);
   const publishGoCurrent=async()=>{
     if(saving||publishingRef.current)return;
     if(!appModeId){onNotify('PublishGO is only for an app.');return;}
@@ -359,7 +372,10 @@ export function usePageManagement(
     startPublishQuiet();
     let message='';
     try{message=await publishGoSteps();}
-    catch(error){message='Not published. '+publishErrorText(error);}
+    catch(error){
+      setPublishGoResult({status:'failed',blocked:[],warnings:[],
+        message:'Not published. '+publishErrorText(error)});
+    }
     finally{
       setSaving(false);
       publishingRef.current=false;
@@ -377,47 +393,71 @@ export function usePageManagement(
       item&&typeof item==='object'&&'message' in item
         ?String((item as {message:unknown}).message):String(item)).filter(Boolean);
   };
-  // Full grouped list with counts, never truncated: one PublishGO click
-  // must reveal every blocker, not the first three per deploy cycle.
-  const publishGoBlockedMessage=(blocked:readonly string[])=>'PublishGO blocked ('
-    +blocked.length+'): '+blocked.join('; ');
+  const publishGoWarnings=(value:unknown):string[]=>{
+    const warnings=(value as {warnings?:unknown}|null)?.warnings;
+    return Array.isArray(warnings)?warnings.map(String).filter(Boolean):[];
+  };
+  /** Open the report modal (full grouped lists, never truncated: one
+   *  PublishGO click must reveal every blocker). Returns '' = no toast. */
+  const showPublishGoResult=(result:PublishGoResult):string=>{
+    setPublishGoResult(result);
+    return '';
+  };
   /** One 'PublishGO failed:' prefix, however the server worded its error. */
   const publishGoErrorText=(error:unknown)=>{
     const text=error instanceof Error&&error.message?error.message:'unknown error';
     return text.replace(/^(publish ?go failed:\s*)+/i,'');
   };
   /** PublishGO steps: record the version, convert it, then make it live. On a blocked
-   *  or failed conversion the recorded version stays saved-but-not-live and the message
-   *  says exactly that; the running app keeps its previous live version. */
+   *  or failed conversion the recorded version stays saved-but-not-live and the report
+   *  says exactly that; the running app keeps its previous live version. Returns a
+   *  toast message only for a clean publish (or a step that already notified). */
   const publishGoSteps=async():Promise<string>=>{
     if(!appModeId)return 'PublishGO is only for an app.';
     const prepared=await prepareAppVersion();
-    if(!prepared.version||!prepared.saved||!prepared.open)return prepared.message;
+    if(!prepared.version||!prepared.saved||!prepared.open)
+      return prepared.message?showPublishGoResult({status:'failed',blocked:[],
+        warnings:[],message:prepared.message}):'';
     const notLive='Saved version '+prepared.version+', not live. ';
-    let goVersion:number|string=prepared.version;
+    let result:{status?:string;version?:number|string;blocked?:unknown;warnings?:unknown};
     try{
-      const result=await request<{status?:string;version?:number|string;blocked?:unknown;warnings?:unknown}>(
+      result=await request(
         '/metadata/apps/'+encodeURIComponent(appModeId)+'/publish-go',
         {method:'POST',body:JSON.stringify({version:prepared.version})});
-      const blocked=publishGoBlocked(result);
-      const warnings=Array.isArray(result?.warnings)
-        ?result.warnings.map(String).filter(Boolean):[];
-      const warnText=warnings.length?' Warnings ('+warnings.length+'): '+warnings.join('; '):'';
-      if(result?.status==='blocked'||blocked.length)
-        return notLive+(blocked.length?publishGoBlockedMessage(blocked):'PublishGO blocked.')+warnText;
-      if(result?.status!=='published')
-        return notLive+'PublishGO failed: unexpected server reply, version not made live.'+warnText;
-      goVersion=result?.version??prepared.version;
-      const live=await makeVersionLive(prepared.version,prepared.saved,prepared.open);
-      return live.message+' PublishGO published version '+goVersion+'.'+warnText;
     }catch(error){
-      const blocked=publishGoBlocked((error as {responseBody?:unknown})?.responseBody);
-      const body=(error as {responseBody?:{warnings?:unknown}})?.responseBody;
-      const warnings=Array.isArray(body?.warnings)?body.warnings.map(String).filter(Boolean):[];
-      const warnText=warnings.length?' Warnings ('+warnings.length+'): '+warnings.join('; '):'';
-      if(blocked.length)return notLive+publishGoBlockedMessage(blocked)+warnText;
-      return notLive+'PublishGO failed: '+publishGoErrorText(error)+warnText;
+      const body=(error as {responseBody?:unknown})?.responseBody;
+      const blocked=publishGoBlocked(body);
+      const warnings=publishGoWarnings(body);
+      if(blocked.length||(body as {status?:unknown}|null)?.status==='blocked')
+        return showPublishGoResult({status:'blocked',blocked,warnings,
+          message:notLive+'PublishGO blocked ('+blocked.length+').'});
+      return showPublishGoResult({status:'failed',blocked:[],warnings,
+        message:notLive+'PublishGO failed: '+publishGoErrorText(error)});
     }
+    const blocked=publishGoBlocked(result);
+    const warnings=publishGoWarnings(result);
+    if(result?.status==='blocked'||blocked.length)
+      return showPublishGoResult({status:'blocked',blocked,warnings,
+        message:notLive+'PublishGO blocked ('+blocked.length+').'});
+    if(result?.status!=='published')
+      return showPublishGoResult({status:'failed',blocked:[],warnings,
+        message:notLive+'PublishGO failed: unexpected server reply, version not made live.'});
+    const goVersion=result?.version??prepared.version;
+    let live:{message:string;version:number;buildError?:string};
+    try{
+      live=await makeVersionLive(prepared.version,prepared.saved,prepared.open);
+    }catch(error){
+      return showPublishGoResult({status:'failed',blocked:[],warnings,
+        message:'PublishGO published version '+goVersion+', but saved version '
+          +prepared.version+' was not made live: '+publishGoErrorText(error)});
+    }
+    const message=live.message+' PublishGO published version '+goVersion+'.';
+    const allWarnings=live.buildError?[...warnings,live.buildError]:warnings;
+    // Published with warnings: modal, not a toast that vanishes unread.
+    if(allWarnings.length)
+      return showPublishGoResult({status:'published',blocked:[],
+        warnings:allWarnings,message});
+    return message;
   };
   /** Save every changed page and record the app version, without making it live.
    *  Nothing is recorded while any page of the app has a broken link. */
@@ -438,7 +478,7 @@ export function usePageManagement(
   };
   /** Make a recorded version live and refresh the open page from the server. */
   const makeVersionLive=async(version:number,saved:LightningPageMetadata,
-   open:{apiName:string;variant:string}):Promise<{message:string;version:number}>=>{
+   open:{apiName:string;variant:string}):Promise<{message:string;version:number;buildError?:string}>=>{
     const published=await publishAppVersion(request,appModeId!,version);
     // The open page is now live: show it as the server has it.
     const fresh=await request<{page:LightningPageMetadata}>(
@@ -446,7 +486,7 @@ export function usePageManagement(
     if(fresh?.page&&fresh.page.apiName===page.apiName)props.onChange(fresh.page);
     // Live, but the app link has nothing to open: say why instead of a green toast.
     const buildError=published.standalone?.error??'';
-    if(buildError)return {message:'Published version '+version+', but the app could not be built: '+buildError,version};
+    if(buildError)return {message:'Published version '+version+', but the app could not be built: '+buildError,version,buildError};
     setSavedFeedback(true);setShowLayoutHistory(false);
     return {message:'Published version '+version+'.',version};
   };
@@ -845,7 +885,7 @@ export function usePageManagement(
   };
 
   return {
-    savePage, saveCurrent, publishing, activateListedPage, deletePagePermanently, restoreAppVersionHere, pageAppIds, publishCurrentLayout, publishGoCurrent, pageDeviceLabel, archiveSavedPage, pageAppTabs, visiblePages,
+    savePage, saveCurrent, publishing, activateListedPage, deletePagePermanently, restoreAppVersionHere, pageAppIds, publishCurrentLayout, publishGoCurrent, publishGoResult, setPublishGoResult, pageDeviceLabel, archiveSavedPage, pageAppTabs, visiblePages,
     showRelatedObjectColumn, pageListPageCount, safePageListPage, paginatedPages, openPageDesign,
     layoutBadges, copyLayoutFrom, downloadPageInventory, downloadAllPageFormulas, downloadCompiledPageScript, openCreatePage, createPage, addAppPage,
   };

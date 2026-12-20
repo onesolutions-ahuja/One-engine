@@ -58,7 +58,7 @@ function normalizeRole(role, strip) {
         read: fieldRule?.read === true,
         // Runtime field actions are read/create/edit/delete; create falls
         // back to the supplied edit grant only when not stated separately.
-        create: (fieldRule?.create ?? fieldRule?.edit) === true,
+        create: fieldRule?.create === true,
         edit: fieldRule?.edit === true,
         delete: fieldRule?.delete === true,
       };
@@ -70,6 +70,8 @@ function normalizeRole(role, strip) {
       delete: rule?.delete === true,
       viewAll: rule?.viewAll === true,
       modifyAll: rule?.modifyAll === true,
+      ...(rule ? Object.fromEntries(Object.entries(rule)
+        .filter(([k]) => !['create','read','edit','delete','viewAll','modifyAll','fields'].includes(k))) : {}),
       fields,
     };
   }
@@ -81,7 +83,7 @@ function normalizeRole(role, strip) {
     // restriction only when the platform supplies them; unsupplied
     // (null) must not invent a page deny the runtime does not have.
     appAccess: {
-      read: role.appAccess?.read === true || role.pages !== undefined,
+      read: role.appAccess?.read === true,
       manage: role.appAccess?.manage === true,
     },
     pages: role.pages === undefined ? null : asBoolMap(role.pages),
@@ -92,12 +94,17 @@ function normalizeRole(role, strip) {
       customPermissions: asBoolMap(role.deny?.customPermissions),
     },
     customPermissions: asBoolMap(role.customPermissions),
+    // Unknown role members/actions preserved exactly, never dropped.
+    ...(role.denyDetail ? { denyDetail: role.denyDetail } : {}),
+    ...(role.otherResources ? { otherResources: role.otherResources } : {}),
+    extra: Object.fromEntries(Object.entries(role).filter(([k]) =>
+      !['name','objects','appAccess','pages','deny','customPermissions','storeScope','denyDetail','otherResources'].includes(k))),
     // Record/store scoping: rows whose scope field is blank are all-stores
     // (Quidtill manager cards); otherwise the row's store must be one of
     // the session's storeIds. Missing scope = no store restriction rule,
     // which under deny-by-default only applies when a rule declares it.
     ...(role.storeScope?.field
-      ? { storeScope: { field: String(role.storeScope.field), blankMeansAllStores: role.storeScope.blankMeansAllStores !== false } }
+      ? { storeScope: { field: String(role.storeScope.field), blankMeansAllStores: role.storeScope.blankMeansAllStores === true } }
       : {}),
   };
 }

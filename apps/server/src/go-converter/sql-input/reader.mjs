@@ -47,8 +47,11 @@ export function decodeEavRows(rows) {
   for (const row of sorted) {
     const path = pick(row, 'property_path', 'propertyPath');
     if (!path) continue;
-    const segments = String(path).split('/').filter(Boolean)
+    const rawSegments = String(path).split('/');
+    const segments = (rawSegments[0] === '' ? rawSegments.slice(1) : rawSegments)
       .map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
+    if (segments.some((seg) => ['__proto__', 'constructor', 'prototype'].includes(seg)))
+      throw new Error(`EAV path has forbidden key: ${path}`);
     if (!segments.length) continue;
     const kind = pick(row, 'value_kind', 'valueKind');
     const text = pick(row, 'value_text', 'valueText');
@@ -86,18 +89,37 @@ export function decodeEavRows(rows) {
 // not pinned in the research, so the reader flags every inherited variant
 // in source.inheritance (a component deleted only on a device variant
 // cannot be expressed by this merge and would still appear).
+const deepMerge = (base, over) => {
+  if (Array.isArray(over) || !over || typeof over !== 'object'
+    || !base || typeof base !== 'object' || Array.isArray(base)) return structuredClone(over);
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over)) out[k] = deepMerge(base[k], v);
+  return out;
+};
+const SHARED_WIRING = ['actionFlows', 'actions', 'interactions', 'dataBindings'];
 export function mergeDesktopOverrides(desktopComponents, overrideComponents) {
   const byId = new Map(desktopComponents.map((c) => [c.id, structuredClone(c)]));
   const order = desktopComponents.map((c) => c.id);
   for (const over of overrideComponents) {
+    const marker = over.__deviceLayout ?? over.properties?.__deviceLayout;
+    if (marker?.removed) { byId.delete(over.id); continue; }
     const base = byId.get(over.id);
     if (!base) { byId.set(over.id, structuredClone(over)); order.push(over.id); continue; }
-    byId.set(over.id, {
-      ...base, ...structuredClone(over),
-      properties: { ...(base.properties ?? {}), ...(over.properties ?? {}) },
-    });
+    const merged = deepMerge(base, over);
+    // Shared wiring is never device-overridden (runtime rule).
+    for (const key of SHARED_WIRING)
+      if (base.properties?.[key] !== undefined) merged.properties[key] = structuredClone(base.properties[key]);
+    for (const cleared of marker?.clearedProperties ?? []) {
+      const parts = String(cleared).split('.');
+      let node = merged.properties;
+      for (const part of parts.slice(0, -1)) node = node?.[part];
+      if (node) delete node[parts.at(-1)];
+    }
+    delete merged.__deviceLayout;
+    if (merged.properties) delete merged.properties.__deviceLayout;
+    byId.set(over.id, merged);
   }
-  return order.map((id) => byId.get(id));
+  return order.filter((id) => byId.has(id)).map((id) => byId.get(id));
 }
 
 function componentsFromRows(nodes, propertyRows) {

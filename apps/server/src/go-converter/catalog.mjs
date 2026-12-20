@@ -67,6 +67,16 @@ export const EXTRA_BINDING_PROPERTIES = new Set([
   'dataCollection', 'dataFieldFilters', 'tableSort',
 ]);
 
+// Structured containers the runtime editor saves (componentPropertiesView
+// sourceKeys, page-property-contract, field-scoped filters): binding class
+// so nested formulas inside convert recursively, never unknown-block.
+export const CONTAINER_PROPERTIES = new Set([
+  'actionFlows','columns','rowActions','stateBindings','pagePropertyContract',
+  'visibilityRules','layoutStyle','layoutResponsive','actions','tabs',
+  'dataFieldFilters','filters','filterLogic','generalCode','items','options',
+  'relatedListSettings','guidanceByStage','keyFieldsByStage','relatedLists',
+  'namedCollections','formulaCollectionSources','grouping','interactions','objects',
+]);
 const PART_PREFIX = ['header', 'supporting', 'rowSupporting', 'badge', 'footer', 'grid', 'image',
   'plot', 'row', 'summary', 'summary2', 'table', 'focused', 'numpadHeader', 'numpadKey',
   'customButton1', 'customButton2', 'customButton3', 'customButton4', 'cardButton',
@@ -77,15 +87,15 @@ const STYLE_SUFFIX = ['Fill', 'BodyColor', 'BackgroundColor', 'BorderColor', 'Bo
   'BoxHeight', 'Height', 'BoxWidth', 'BodyWidth', 'BodyHeight', 'Width', 'Shape', 'Padding'];
 const LIST_PATTERNS = [
   /^dockItem\d+(Badge|Icon|Label|Visible)$/,
-  /^cartColumn[1-5](Header|Alignment|Width|Bold|TextSize)$/,
-  /^customButton[1-4](Label|Icon|Visible|Placement|Display)$/,
-  /^chartColor[1-9]$/,
+  /^cartColumn\d+(Header|Alignment|Width|Bold|TextSize)$/,
+  /^customButton\d+(Label|Icon|Visible|Placement|Display)$/,
+  /^chartColor\d+$/,
   /^field\d+Label$/,
 ];
 const LOGIC_PATTERN = /(Source|Formula|Field|Value|pulseWhen|ShowWhen)$/;
 const LOGIC_KEY = /^(autoRecordScope|contextApiName|objectApiName\d*)$/;
 
-const FORMULA_RE = /^\s*=|@(?:ThisPage|ThisTenant|Pages)\b|@\w+\.\w+|\b(?:SCREEN|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|PAGEVALUE|VERIFYPIN|TABLE|COUNTIFS|SUMIFS)\s*\(/i;
+const FORMULA_RE = /^\s*=|^\s*@[A-Za-z][A-Za-z0-9_.]*\s*:=|@(?:ThisPage|ThisTenant|Pages|navigate|filter)\b|@\w+\.\w+\s*[-+*/^&<>=(]|^\s*[A-Za-z][A-Za-z0-9_]*\s*\([^)]*@/;
 export function isFormulaValue(value) {
   return typeof value === 'string' && FORMULA_RE.test(value);
 }
@@ -119,13 +129,32 @@ const DISPLAY_UI_PROPERTIES = new Set([
 ]);
 // Numbered UI sub-parts (dock items, custom buttons, cart columns, qty
 // steppers): UI even when properties.ts lists them as logic.
-const UI_PART_PATTERN = /^(dockItem\d+(Label|Icon|Visible)|customButton[1-4](Label|Icon|Visible|Placement|Display)|cartColumn[1-9](Header|Alignment|Width|Bold|TextSize|HeaderTextColor)|qty(Increase|Decrease)(Visible|Placement)|column[1-9](Header|Align|Color)|field\d+(Label|Alignment|BackgroundColor|Bold|BorderColor|TextColor|TextSize|WrapText))$/;
+const UI_PART_PATTERN = /^(dockItem\d+(Label|Icon|Visible)|customButton\d+(Label|Icon|Visible|Placement|Display)|cartColumn\d+(Header|Alignment|Width|Bold|TextSize|HeaderTextColor)|qty(Increase|Decrease)(Visible|Placement)|column\d+(Header|Align|Color)|field\d+(Label|Alignment|BackgroundColor|Bold|BorderColor|TextColor|TextSize|WrapText))$/;
 
+export function familyKnownForType(type, prefix) {
+  const manifest = RUNTIME_SAVED_PROPERTIES[type] ?? {};
+  if (Object.keys(manifest).some((k) => k.startsWith(prefix))) return true;
+  if (catalogFamilies(type)[prefix]) return true;
+  return Object.keys(catalogProperties(type)).some((k) => k.startsWith(prefix));
+}
 export function classifyProperty(type, key, value) {
+  if (CONTAINER_PROPERTIES.has(key)) return 'binding';
+  // Runtime manifest property type drives class: data = binding.
+  const manifestEntry = RUNTIME_SAVED_PROPERTIES[type]?.[key];
+  if (manifestEntry && !isFormulaValue(value)) {
+    // data control = may bind; plain display value stays UI, source/field
+    // keys bind so data phase sees them. Formula values bind above.
+    if (manifestEntry[1] !== 'data') return 'ui';
+    return /(?:Source|Field)$|^objectApiName\d*$/.test(key) ? 'binding' : 'ui';
+  }
   if (BUILDER_ONLY_PROPERTIES.has(key) || key === 'navigatorName') return 'builder';
   if (key === 'layoutParentId' || LAYOUT_PROPERTIES.has(key)) return 'layout';
   if (isFormulaValue(value)) return 'binding';
-  if (DISPLAY_UI_PROPERTIES.has(key) || UI_PART_PATTERN.test(key)) return 'ui';
+  if (DISPLAY_UI_PROPERTIES.has(key)) return 'ui';
+  if (UI_PART_PATTERN.test(key)) {
+    const prefix = key.match(/^[A-Za-z]+/)?.[0] ?? '';
+    if (familyKnownForType(type, prefix) || COMMON_PROPERTIES.has(key)) return 'ui';
+  }
   if (EXTRA_BINDING_PROPERTIES.has(key) || LOGIC_PROPERTIES.has(key)
       || LOGIC_KEY.test(key) || LOGIC_PATTERN.test(key)) return 'binding';
   if (EXTRA_UI_PROPERTIES.has(key) || COMMON_PROPERTIES.has(key)
@@ -133,13 +162,14 @@ export function classifyProperty(type, key, value) {
   if ((SAVED_PROPERTIES[type] ?? []).includes(key)) return 'ui';
   if ((PROP_KEYS[type] ?? []).includes(key)) return 'ui';
   if (/^field\d+(Alignment|BackgroundColor|Bold|BorderColor|TextColor|TextSize|WrapText)$/.test(key)) return 'ui';
-  if (type === 'smart_table' && /^column\d+(Header|Align|Color)$/.test(key)) return 'ui';
-  if (LIST_PATTERNS.some((re) => re.test(key))) return 'ui';
+  if (/^column\d+(Header|Align|Color)$/.test(key) && familyKnownForType(type,'column')) return 'ui';
+  if (LIST_PATTERNS.some((re) => re.test(key))
+      && familyKnownForType(type, key.match(/^[A-Za-z]+/)?.[0] ?? '')) return 'ui';
   if (PART_PREFIX.some((p) => key.startsWith(p) && STYLE_SUFFIX.includes(key.slice(p.length)))) return 'ui';
   if (key.endsWith('Gradient') && classifyProperty(type, key.slice(0, -'Gradient'.length), value) === 'ui') return 'ui';
   // Runtime manifest read at conversion time (when available): a property
   // the runtime supports passes through generically, exactly as saved.
-  if (RUNTIME_SAVED_PROPERTIES[type]?.[key]) return 'ui';
+  if (RUNTIME_SAVED_PROPERTIES[type]?.[key]) return RUNTIME_SAVED_PROPERTIES[type][key][1] === 'data' && /(?:Source|Field)$/.test(key) ? 'binding' : 'ui';
   // Property catalog (runtime-generated checker): supported property /
   // numbered family item beyond catalog max (any count user added).
   const entry = catalogProperties(type)[key];
@@ -180,8 +210,11 @@ export const catalogFamilies = (type) => PROPERTY_CATALOG.components[type]?.fami
 // root) overrides. Falls back to the generated checker catalog when the
 // web tree is absent (e.g. a server-only deployment).
 function loadRuntimeSavedProperties() {
+  const here = new URL('.', import.meta.url).pathname;
   const roots = [process.env.GO_CONVERTER_ONE_ENGINE,
-    new URL('../../../../', import.meta.url).pathname].filter(Boolean);
+    new URL('../../../../', import.meta.url).pathname,
+    join(here, '..', '..', 'One-engine'), join(here, '..', '..', '..', 'One-engine'),
+  ].filter(Boolean);
   for (const root of roots) {
     const file = join(root, 'apps/web/src/component-libraries/smart/shared/savedPropertyManifest.mjs');
     if (!existsSync(file)) continue;
@@ -214,3 +247,12 @@ export function familyTemplateKey(type, key) {
 export const isCatalogProperty = (type, key) =>
   Boolean(RUNTIME_SAVED_PROPERTIES[type]?.[key])
   || Boolean(catalogProperties(type)[key]) || Boolean(familyTemplateKey(type, key));
+
+export function widgetForType(type) {
+  if (COMPONENT_WIDGETS[type]) return COMPONENT_WIDGETS[type];
+  // Component the runtime manifest knows but shell map predates: widget is
+  // the type itself (shell registry decides), never a sample-list block.
+  if (RUNTIME_SAVED_PROPERTIES[type]) return type;
+  if (PROPERTY_CATALOG.components[type]) return type;
+  return null;
+}

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, lstatSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE } from './catalog.mjs';
-import { convertBindingValue } from './formula/bindings.mjs';
+import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE, widgetForType } from './catalog.mjs';
+import { convertBindingValue, collectSubs } from './formula/bindings.mjs';
 import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
 import { convertPermissionsPackage } from './permissions/convert.mjs';
@@ -42,12 +42,17 @@ function referencedAssetIds(value) {
   return [...ids];
 }
 /** Deep-rewrite asset:<uuid> references to their package path. */
-function resolveAssetRefs(value, pathById) {
+function resolveAssetRefs(value, pathById, seen = new WeakMap()) {
   if (typeof value === 'string')
     return value.replace(ASSET_REF_RE, (whole, id) => pathById.get(id.toLowerCase()) ?? whole);
-  if (Array.isArray(value)) return value.map((item) => resolveAssetRefs(item, pathById));
-  if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveAssetRefs(v, pathById)]));
+  if (Array.isArray(value) || (value && typeof value === 'object')) {
+    if (seen.has(value)) return seen.get(value);
+    const out = Array.isArray(value) ? [] : {};
+    seen.set(value, out);
+    if (Array.isArray(value)) value.forEach((item) => out.push(resolveAssetRefs(item, pathById, seen)));
+    else for (const [k, v] of Object.entries(value)) out[k] = resolveAssetRefs(v, pathById, seen);
+    return out;
+  }
   return value;
 }
 const readJson = (path, fallback) => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : fallback;
@@ -77,8 +82,9 @@ export function normalizeInput(input, { tenantId, appId } = {}) {
       app: input.app ?? { id: input.appId, name: input.appName },
       tenantIdSource: 'input', appIdSource: 'input',
       version: input.version, homePages: null, appMeta: null,
-      pages: input.pages.map((p) => ({ ...p, variant: p.variant ?? null, variantKey: p.apiName })),
-      warnings: [],
+      pages: input.pages.map((p) => ({ ...p, variant: p.variant ?? null, variantKey: p.variant ? `${p.apiName}.${p.variant}` : p.apiName })),
+      warnings: [], codeModules: input.codeModules ?? [], flows: input.flows ?? [],
+      componentDefinitions: input.componentDefinitions ?? input.componentLibrary ?? [],
     };
   }
   if (input.app && typeof input.app === 'object') {
@@ -131,7 +137,7 @@ function flatten(components, parentId, out) {
 
 const normalizeType = (t) => String(t ?? '').replace(/^Custom:/, '');
 
-function convertPage(page, report) {
+function convertPage(page, report, context = {}) {
   const pageKey = page.variantKey ?? page.apiName;
   const flat = flatten(page.components, null, []);
   const ids = new Set(flat.map((c) => c.id));
@@ -151,7 +157,7 @@ function convertPage(page, report) {
   const nodes = new Map();
   for (const c of flat) {
     const type = normalizeType(c.type);
-    const widget = COMPONENT_WIDGETS[type];
+    const widget = widgetForType(type);
     if (!widget) {
       // Proper converter, no shortcuts: a component the catalog does not
       // know cannot run in the shell, so it blocks publish (grouped in
@@ -169,7 +175,7 @@ function convertPage(page, report) {
         // or parse failure blocks publish (never silently dropped).
         let converted = null;
         try {
-          converted = convertBindingValue(key, value, report.formulaStats);
+          converted = convertBindingValue(key, value, report.formulaStats, context);
           report.functionsConverted += 1;
         } catch (e) {
           // Broken/unknown formula or VB: the shell cannot run source it
@@ -199,7 +205,19 @@ function convertPage(page, report) {
     }
     const events = {};
     for (const [key, value] of Object.entries(c.events ?? {})) {
-      events[key] = { kind: 'binding', source: value, phase: 'function-data' };
+      // Any event name (renamed/new/family any count): handler converts
+      // through the same formula path as actionFlows, unknown blocks.
+      try {
+        const handler = typeof value === 'string'
+          ? convertBindingValue('actionFlows', { [key]: { actionType: 'Formula', formula: value } }, report.formulaStats, context).events[key]
+          : convertBindingValue('actionFlows', { [key]: value }, report.formulaStats, context).events[key];
+        events[key] = { kind: 'binding', source: value, converted: handler };
+        report.convertedBindings[`${pageKey}/${c.id}/event:${key}`] = { kind: 'action-flows', events: { [key]: handler } };
+      } catch (e) {
+        report.unsupported.push({ kind: 'formula-blocked', page: pageKey, variant: page.variant,
+          componentId: c.id, type, property: `event:${key}`, command: e.command ?? null, reason: e.message });
+        events[key] = { kind: 'binding', source: value };
+      }
       report.bindings.push({ page: pageKey, variant: page.variant, componentId: c.id, property: `event:${key}` });
     }
     // Real parent linkage: parentId, else parent, else properties.layoutParentId.
@@ -210,10 +228,13 @@ function convertPage(page, report) {
       // Keep component, flag orphan in report/manifest, do not block or drop.
       report.orphans.push({ kind: 'missing-parent', page: pageKey, variant: page.variant, componentId: c.id, type, parentId: rawParent });
     }
+    const knownTop = new Set(['id','type','label','name','visible','region','position','parentId','parent','properties','events','children']);
+    const extraTop = Object.fromEntries(Object.entries(c).filter(([k]) => !knownTop.has(k)));
     nodes.set(c.id, {
       id: c.id, type, ...(c.type !== type ? { sourceType: c.type } : {}), widget,
-      label: c.label ?? '', ...(c.name ? { name: c.name } : {}),
-      visible: c.visible !== false,
+      ...(c.label !== undefined ? { label: c.label } : {}), ...(c.name ? { name: c.name } : {}),
+      ...(c.visible !== undefined ? { visible: c.visible } : {}),
+      ...(Object.keys(extraTop).length ? { meta: extraTop } : {}),
       ...(c.region ? { region: c.region } : {}),
       ...(c.position ? { position: c.position } : {}),
        ...(parentId ? { parentId } : {}), ...(rawParent && !parentId ? { orphanParentId: rawParent } : {}),
@@ -227,10 +248,18 @@ function convertPage(page, report) {
     report.converted.push({ page: pageKey, variant: page.variant, componentId: c.id, type, widget });
   }
   const roots = [];
+  const parentOf = new Map(flat.map((c) => [c.id, nodes.get(c.id)?.parentId ?? null]));
+  const inCycle = (id) => {
+    const seen = new Set(); let cur = id;
+    while (cur) { if (seen.has(cur)) return true; seen.add(cur); cur = parentOf.get(cur); }
+    return false;
+  };
   for (const c of flat) {
     const node = nodes.get(c.id);
     if (!node) continue;
-    const parent = node.parentId ? nodes.get(node.parentId) : null;
+    const parent = node.parentId && !inCycle(c.id) ? nodes.get(node.parentId) : null;
+    if (node.parentId && inCycle(c.id))
+      report.warnings.push(`${pageKey}/${c.id}: component parent cycle; promoted to page root`);
     if (parent) parent.children.push(node);
     else roots.push(node);
   }
@@ -247,13 +276,10 @@ function convertPage(page, report) {
   const { components: _drop, ...pageMeta } = page;
   return {
     apiName: page.apiName, variant: page.variant ?? null, variantKey: pageKey,
-    label: page.label ?? page.apiName,
-    pageType: page.pageType ?? 'App Page',
-    layout: {
-      mode: page.layoutMode ?? 'template', template: page.template ?? null,
-      canvasWidth: page.canvasWidth ?? null, canvasHeight: page.canvasHeight ?? null,
-      canvasFillColor: page.canvasFillColor ?? null, devices: page.devices ?? [],
-    },
+    ...(page.label !== undefined ? { label: page.label } : {}),
+    ...(page.pageType !== undefined ? { pageType: page.pageType } : {}),
+    layout: Object.fromEntries(['layoutMode','template','canvasWidth','canvasHeight','canvasFillColor','devices']
+      .filter((k) => page[k] !== undefined).map((k) => [k === 'layoutMode' ? 'mode' : k, page[k]])),
     meta: pageMeta,
     componentCount: flat.length,
     components: roots,
@@ -317,6 +343,8 @@ function setAlias(byNameDir, slug, tenantId, index) {
 // ui/data/functions/permissions null and no assets: there is no loadable
 // package to store, only manifest + report explaining why.
 export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets, memory = false } = {}) {
+  if (!Number.isInteger(keepVersions) || keepVersions < 1)
+    throw new Error(`keepVersions must be a positive integer, got: ${keepVersions}`);
   const norm = normalizeInput(input, { tenantId, appId });
   const tenantIdResolved = requireId(norm.tenant?.id, 'tenant.id', memory);
   const appIdResolved = requireId(norm.app?.id, 'app.id', memory);
@@ -342,10 +370,12 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0,
     functionsConverted: 0, formulaStats: newStats(), convertedBindings: {},
   };
-  const pages = norm.pages.map((p) => convertPage(p, report));
+  const subs = collectSubs(norm.pages, norm.codeModules ?? input.codeModules);
+  const pages = norm.pages.map((p) => convertPage(p, report, { subs }));
   const uniquePages = [...new Set(pages.map((p) => p.apiName))];
   const homePageApiName = norm.app?.homePageApiName
-    ?? norm.homePages?.custom ?? norm.homePages?.desktop ?? pages[0].apiName;
+    ?? norm.homePages?.custom ?? norm.homePages?.desktop
+    ?? Object.values(norm.homePages ?? {}).find(Boolean) ?? pages[0].apiName;
   if (!uniquePages.includes(homePageApiName))
     report.warnings.push(`home page ${homePageApiName} is not in the published pages`);
   // Phase order (Vishal): UI -> PERMISSION/LOGIN -> DATA RESOLVING
@@ -398,6 +428,9 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
     commands: report.formulaStats.commands, references: report.formulaStats.references,
     bindings: report.convertedBindings,
+    codeModules: (norm.codeModules ?? input.codeModules ?? []).map((m) => m.name),
+    flows: (norm.flows ?? input.flows ?? []).map((f) => f.apiName ?? f.name ?? f),
+    componentDefinitions: norm.componentDefinitions ?? input.componentDefinitions ?? [],
   };
   const resolvedUiPackage = resolveAssetRefs(uiPackage, assetPathById);
   const resolvedFunctionsPackage = resolveAssetRefs(functionsPackage, assetPathById);

@@ -44,7 +44,7 @@ export const BUNDLE_KIND = 'go-publish-input-bundle';
 export const PLACEHOLDER_TENANT_ID = 'local-test-tenant';
 
 const ASSET_REF_RE = /asset:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/g;
-const SECRET_KEY_RE = /^(password_hash|till_pin_hash|token_hash|refresh_token_hash|verification_token|secret|client_secret)$/i;
+const SECRET_KEY_RE = /(password|pin_hash|token|secret|api_key|private_key|credential)/i;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fieldName = (f) => (typeof f === 'string' ? f : f?.apiName ?? f?.name ?? null);
@@ -338,6 +338,9 @@ export function bundleToConvertArgs(bundle) {
   bundle = stripSecrets(bundle);
   const app = bundle?.app ?? {};
   const input = {
+    codeModules: bundle?.codeModules ?? [],
+    flows: bundle?.flows ?? [],
+    componentDefinitions: bundle?.componentDefinitions ?? bundle?.componentLibrary ?? [],
     app: {
       apiName: app.apiName,
       label: app.label ?? app.name ?? app.apiName,

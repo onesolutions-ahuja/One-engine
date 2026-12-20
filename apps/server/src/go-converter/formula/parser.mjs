@@ -43,7 +43,26 @@ export function tokenize(source, limits = PAGE_LIMITS) {
     if (identifier) {
       const value = identifier[0];
       if (value.startsWith('$') && LEGACY_REFERENCE.test(value)) throw new Error(LEGACY_ERROR);
-      const functionCall = /^(AND|OR|NOT)$/i.test(value) && /^\s*\(/.test(source.slice(index + value.length));
+      // AND/OR/NOT: function form AND(a,b) vs operator form `x OR (y)`.
+      // A parenthesised group with no top-level comma is the operator form
+      // (runtime Select Case generates `= 1 OR (= 2)`); with commas, a call.
+      let functionCall = false;
+      if (/^(AND|OR|NOT)$/i.test(value)) {
+        const rest = source.slice(index + value.length);
+        const open = /^\s*\(/.exec(rest);
+        if (open) {
+          let depth = 0; let quote = ''; functionCall = true;
+          for (let i = open[0].length - 1; i < rest.length; i++) {
+            const ch = rest[i];
+            if (quote) { if (ch === quote) quote = ''; continue; }
+            if (ch === '"' || ch === "'") quote = ch;
+            else if (ch === '(') depth++;
+            else if (ch === ')') { if (--depth === 0) { functionCall = false; break; } }
+            else if (ch === ',' && depth === 1) break;
+          }
+          if (/^NOT$/i.test(value)) functionCall = true;
+        }
+      }
       push({ kind: /^(AND|OR|NOT)$/i.test(value) && !functionCall ? 'operator' : 'identifier', value });
       index += value.length; continue;
     }

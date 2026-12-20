@@ -1,4 +1,4 @@
-import {useCallback,useRef} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {useModalAccessibility} from '../../../../accessibility/Modal/useModalAccessibility';
 import { Plus, X } from 'lucide-react';
 import PageRouteDirectory from '../../../../pages/PageRouteDirectory/PageRouteDirectory';
@@ -7,7 +7,29 @@ import { PAGE_LIST_TYPES, pageBuilderStartOptions } from '../../pageBuilderUx';
 
 import type { PageBuilderProps } from '../PageBuilderTypes';
 import type { usePageEditorState } from '../usePageEditorState';
-import type { usePageManagement } from './usePageManagement';
+import type { PublishGoResult, usePageManagement } from './usePageManagement';
+
+/** Identical report lines grouped with a count, first-seen order kept. */
+function groupedReportLines(lines:readonly string[]):Array<{text:string;count:number}>{
+  const grouped=new Map<string,number>();
+  for(const line of lines)grouped.set(line,(grouped.get(line)??0)+1);
+  return [...grouped].map(([text,count])=>({text,count}));
+}
+function publishGoReportTitle(result:PublishGoResult):string{
+  return result.status==='blocked'?'PublishGO blocked'
+    :result.status==='failed'?'PublishGO failed'
+    :'PublishGO published with warnings';
+}
+/** Plain-text report for Copy report: title, message, grouped lists. */
+function publishGoReportText(result:PublishGoResult):string{
+  const group=(title:string,lines:readonly string[])=>lines.length
+    ?[title+' ('+lines.length+'):',
+      ...groupedReportLines(lines).map(({text,count})=>
+        '- '+text+(count>1?' (x'+count+')':''))]:[];
+  return [publishGoReportTitle(result),result.message,
+    ...group('Blocked',result.blocked),
+    ...group('Warnings',result.warnings)].join('\n');
+}
 
 export default function PageManagerDialogs({ props, editorState, management }: {
   props: PageBuilderProps;
@@ -28,13 +50,52 @@ export default function PageManagerDialogs({ props, editorState, management }: {
     newPageCanvasWidth, newPageCanvasHeight, newRecordMode, setNewRecordMode,
     setNewPageDeviceChoice, setNewPageDevices, saving,
   } = editorState;
-  const { archiveSavedPage, createPage } = management;
+  const { archiveSavedPage, createPage, publishGoResult, setPublishGoResult } = management;
   const archiveDialogRef=useRef<HTMLElement>(null);
   const closeArchive=useCallback(()=>{
     if(!archivingPageApiName)setPendingArchivePageApiName('');
   },[archivingPageApiName,setPendingArchivePageApiName]);
   useModalAccessibility(!editorMode&&Boolean(pendingArchivePageApiName),archiveDialogRef,closeArchive);
+  // PublishGO report: stays open until Close (or Escape) — no auto-dismiss
+  // and no backdrop click, so the full list cannot vanish unread.
+  const publishGoDialogRef=useRef<HTMLElement>(null);
+  const closePublishGo=useCallback(()=>setPublishGoResult(null),[setPublishGoResult]);
+  useModalAccessibility(Boolean(publishGoResult),publishGoDialogRef,closePublishGo);
+  const [publishGoCopied,setPublishGoCopied]=useState(false);
+  useEffect(()=>{setPublishGoCopied(false);},[publishGoResult]);
+  const copyPublishGoReport=async()=>{
+    if(!publishGoResult)return;
+    try{
+      await navigator.clipboard.writeText(publishGoReportText(publishGoResult));
+      setPublishGoCopied(true);
+    }catch{onNotify('Copy failed: select the report text to copy it.');}
+  };
+  const publishGoGroup=(title:string,lines:readonly string[])=>lines.length
+    ?<div>
+      <h3 style={{margin:'14px 0 6px',fontSize:14}}>{title} ({lines.length})</h3>
+      <ul style={{margin:0,paddingLeft:20,lineHeight:1.5,overflowWrap:'anywhere'}}>
+        {groupedReportLines(lines).map(({text,count},index)=>
+          <li key={index}>{text}{count>1?' (x'+count+')':''}</li>)}
+      </ul>
+    </div>:null;
   return <>
+{publishGoResult && <div className="modal-backdrop" role="presentation">
+        <section ref={publishGoDialogRef} tabIndex={-1} className="modal" role="dialog"
+          aria-modal="true" aria-labelledby="publish-go-report-title"
+          style={{width:'min(720px,100%)',maxHeight:'85vh',overflowY:'auto'}}>
+          <div className="modal-header">
+            <h2 id="publish-go-report-title">{publishGoReportTitle(publishGoResult)}</h2>
+          </div>
+          <p className="modal-copy" style={{overflowWrap:'anywhere'}}>{publishGoResult.message}</p>
+          {publishGoGroup('Blocked',publishGoResult.blocked)}
+          {publishGoGroup('Warnings',publishGoResult.warnings)}
+          <div className="modal-actions">
+            <button className="btn" type="button" onClick={()=>void copyPublishGoReport()}>
+              {publishGoCopied?'Copied':'Copy report'}</button>
+            <button className="btn btn-brand" type="button" onClick={closePublishGo}>Close</button>
+          </div>
+        </section>
+      </div>}
 {!editorMode && pendingArchivePageApiName && (() => {
         const toArchive = pages.find(candidate => candidate.apiName === pendingArchivePageApiName);
         return toArchive ? <div className="modal-backdrop" role="presentation">

@@ -1,6 +1,6 @@
 // GO Publish code generators: JSON package -> Go + Dart.
 //
-//   import { generate } from './go-codegen/index.mjs';
+//   import { generate } from the go-codegen entry point (index.mjs).
 //   const files = generate({ manifest, ui, functions, data, permissions });
 //   // files: Map<relativePath, string> for the tenant folder, sorted.
 //

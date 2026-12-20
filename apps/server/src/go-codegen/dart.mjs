@@ -349,7 +349,7 @@ ${seeds.join('\n')}
 import 'package:flutter/material.dart';
 import 'package:smart_widgets/smart_widgets.dart';
 
-import '../shell.dart';
+import '${'..'}/shell.dart';
 
 /// ${title} page (${page.apiName}).
 class ${className} extends StatefulWidget {

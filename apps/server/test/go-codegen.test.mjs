@@ -3,7 +3,10 @@
 // toolchain is on PATH) compiling the generated Go.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync,
+  statSync, symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -465,6 +468,14 @@ test('buildApp fails clearly when a tool is missing', () => {
   }
 });
 
+test('absolute runtimePath is rejected, never emitted in go.mod', () => {
+  assert.throws(
+    () => generate(samplePackage(), { runtimePath: '/root/workspace/apps/go-runtime' }),
+    /repo-relative/);
+  assert.match(generate(samplePackage()).get('go.mod'),
+    /replace .* => \.\/apps\/go-runtime/);
+});
+
 test('generated Go compiles and vets clean', (t) => {
   let goVersion;
   try {
@@ -476,10 +487,23 @@ test('generated Go compiles and vets clean', (t) => {
   assert.match(goVersion, /go1\./);
   const outDir = mkdtempSync(join(tmpdir(), 'go-codegen-'));
   try {
-    writeFiles(generate(samplePackage(), {
-      runtimePath: process.env.GO_RUNTIME_PATH
-        ?? join(process.env.HOME, 'workspace/projects/One-engine-go-runtime/apps/go-runtime'),
-    }), outDir);
+    // Generated go.mod replace is repo-relative (apps/go-runtime).
+    // Link that path inside the output dir to the real runtime:
+    // repo root in a merged clone, sibling worktree before merge.
+    const repoRoot = new URL('../../../', import.meta.url).pathname;
+    const runtimeDir = [
+      join(repoRoot, 'apps/go-runtime'),
+      join(repoRoot, '../One-engine-go-runtime/apps/go-runtime'),
+    ].find((dir) => existsSync(join(dir, 'go.mod')));
+    if (!runtimeDir) {
+      t.skip('apps/go-runtime not present (pre-merge, no sibling worktree)');
+      return;
+    }
+    writeFiles(generate(samplePackage()), outDir);
+    assert.match(readFileSync(join(outDir, 'go.mod'), 'utf8'),
+      /replace .* => \.\/apps\/go-runtime/);
+    mkdirSync(join(outDir, 'apps'), { recursive: true });
+    symlinkSync(runtimeDir, join(outDir, 'apps/go-runtime'), 'dir');
     execFileSync('gofmt', ['-l', '.'], { cwd: outDir, encoding: 'utf8' })
       .trim().split('\n').filter(Boolean)
       .forEach((file) => assert.fail(`gofmt would change ${file}`));

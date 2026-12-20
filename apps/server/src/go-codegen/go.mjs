@@ -777,7 +777,12 @@ func main() {
 \tfmt.Printf("%s v%d registered (engine stub)\\n", identity.AppAPI, identity.Version)
 }
 `);
-  const runtimePath = options.runtimePath ?? '../../apps/go-runtime';
+  // Repo-relative only: generated go.mod must never carry a local
+  // machine path. Default is the path from the repo root.
+  const runtimePath = options.runtimePath ?? './apps/go-runtime';
+  if (/^(\/|~|[A-Za-z]:[\\/])/.test(runtimePath)) {
+    fail(`runtimePath must be repo-relative (e.g. ./apps/go-runtime), not an absolute path: ${runtimePath}`, 'go.mod');
+  }
   files.set('go.mod', `module ${module}
 
 go 1.24

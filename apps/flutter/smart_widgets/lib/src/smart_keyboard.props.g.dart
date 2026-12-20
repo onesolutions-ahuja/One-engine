@@ -14,6 +14,7 @@ part of 'smart_keyboard.dart';
 abstract class SmartKeyboardProps extends StatelessWidget {
   const SmartKeyboardProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -60,6 +61,12 @@ abstract class SmartKeyboardProps extends StatelessWidget {
     this.onClick,
     this.onDismiss,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;

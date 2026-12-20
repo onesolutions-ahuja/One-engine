@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_label.props.g.dart';
@@ -17,6 +18,7 @@ part 'smart_label.props.g.dart';
 class SmartLabel extends SmartLabelProps {
   const SmartLabel({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,
@@ -51,53 +53,63 @@ class SmartLabel extends SmartLabelProps {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SmartBoundBuilder(
+        binding: binding,
+        builder: (BuildContext context, SmartBinding bound) =>
+            _buildBound(context, bound),
+      );
+
+  Widget _buildBound(BuildContext context, SmartBinding bound) {
     if (visible == false) return const SizedBox.shrink();
-    // Web text: textSource when set, else defaultValue. The host supplies
-    // already-resolved text; formula evaluation is the server/shell's job.
-    final String text = textSource.isNotEmpty ? textSource : defaultValue;
+    // Web text: bound displayText/value wins, else textSource when set,
+    // else defaultValue.
+    final String text = smartBindingText(bound) ??
+        (textSource.isNotEmpty ? textSource : defaultValue);
     final fill = smartFill(backgroundColor);
     // Web: borderColor 'transparent' is the unset default, width 0; any
     // other colour draws a 1px solid border.
     final Color? border =
         borderColor == 'transparent' ? null : smartColor(borderColor);
     final double cornerRadius = smartNumber(radius, 12);
-    return SmartShapeMask(
-      shapeId: shapeId,
-      child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: fill.color,
-        gradient: fill.gradient,
-        border: border == null ? null : Border.all(color: border),
-        borderRadius: smartShapeRadius(shapeId, cornerRadius),
-        boxShadow: smartShadow(shadow),
-      ),
-      child: Padding(
-        // Web .smart-display-text: padding 0 12px, vertically centred
-        // (safe center), horizontal by labelAlignment, overflow hidden.
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Align(
-          alignment: switch (labelAlignment) {
-            'center' => Alignment.center,
-            'right' => Alignment.centerRight,
-            _ => Alignment.centerLeft,
-          },
-          child: Text(
-            text,
-            textAlign: smartTextAlign(labelAlignment),
-            // wrapText false is nowrap + clipped on the web (no ellipsis);
-            // true is pre-wrap with overflow-wrap anywhere.
-            softWrap: wrapText,
-            maxLines: wrapText ? null : 1,
-            overflow: TextOverflow.clip,
-            style: smartTextStyle(
-              fontSize: smartNumber(textSize, 16),
-              color: smartColor(labelColor) ?? const Color(0xFF1D1D1F),
-              fontWeight: headerBold ? FontWeight.w700 : FontWeight.w400,
+    return smartBindingWrap(
+      bound,
+      SmartShapeMask(
+        shapeId: shapeId,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: fill.color,
+            gradient: fill.gradient,
+            border: border == null ? null : Border.all(color: border),
+            borderRadius: smartShapeRadius(shapeId, cornerRadius),
+            boxShadow: smartShadow(shadow),
+          ),
+          child: Padding(
+            // Web .smart-display-text: padding 0 12px, vertically centred
+            // (safe center), horizontal by labelAlignment, overflow hidden.
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Align(
+              alignment: switch (labelAlignment) {
+                'center' => Alignment.center,
+                'right' => Alignment.centerRight,
+                _ => Alignment.centerLeft,
+              },
+              child: Text(
+                text,
+                textAlign: smartTextAlign(labelAlignment),
+                // wrapText false is nowrap + clipped on the web (no ellipsis);
+                // true is pre-wrap with overflow-wrap anywhere.
+                softWrap: wrapText,
+                maxLines: wrapText ? null : 1,
+                overflow: TextOverflow.clip,
+                style: smartTextStyle(
+                  fontSize: smartNumber(textSize, 16),
+                  color: smartColor(labelColor) ?? const Color(0xFF1D1D1F),
+                  fontWeight: headerBold ? FontWeight.w700 : FontWeight.w400,
+                ),
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }

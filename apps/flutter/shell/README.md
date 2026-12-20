@@ -14,6 +14,14 @@ Renders one page of a tenant `ui.json` (Agent 1 contract,
   passed through; `visible: false` hides the component.
 - Every other component is a clear placeholder naming its type and label.
 - Events route to one callback: `onAction(componentId, event, value)`.
+- Binding: one stable `SmartBindingController` per component id, built
+  from ui.json `{kind: binding, functionsKey}` properties. Updating a
+  controller rebuilds only that component, never the page (owner rule).
+  Host may pass its own `bindings` map and write resolved values into
+  it. Binding `onChange`/`onTap` route through `onBindingAction`
+  (componentId, functionsKey, event, value) - stub transport, no server
+  yet; without it the shell accepts change values locally into that
+  component's controller only.
 - `lib/main.dart`: runs the shell on a small built-in demo page.
 - Test renders Agent 1's sample package
   (`test/fixtures/sample_ui.json`, copied from
@@ -22,8 +30,9 @@ Renders one page of a tenant `ui.json` (Agent 1 contract,
 ## What it does not do yet (later part B)
 
 - No platform login, no fetching the tenant package from the Go server.
-- No binding/data resolution: a bound text (`{kind: binding}`) shows the
-  component label until the data engine supplies values.
+- No data resolution yet: bound values arrive only when the host writes
+  them into the component's binding controller; until then a bound text
+  shows the component label.
 - No offline SQLite cache, queued actions or sync.
 - Layout copies the web runtime: variant by viewport width, template
   regions (14px grid gap, sidebar column), free-canvas absolute

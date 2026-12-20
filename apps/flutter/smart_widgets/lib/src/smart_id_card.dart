@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_id_card.props.g.dart';
@@ -15,6 +16,7 @@ part 'smart_id_card.props.g.dart';
 class SmartIdCard extends SmartIdCardProps {
   const SmartIdCard({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,

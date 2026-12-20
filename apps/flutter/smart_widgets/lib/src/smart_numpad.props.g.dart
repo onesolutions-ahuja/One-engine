@@ -14,6 +14,7 @@ part of 'smart_numpad.dart';
 abstract class SmartNumpadProps extends StatelessWidget {
   const SmartNumpadProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -113,6 +114,12 @@ abstract class SmartNumpadProps extends StatelessWidget {
     this.onCustomButton2,
     this.onCustomButton3,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;

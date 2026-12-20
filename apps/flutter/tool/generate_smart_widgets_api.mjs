@@ -62,6 +62,7 @@ const childFields = {
 // position only when truthy (position typically {x, y, width, height}).
 // Null means not saved / not truthy, exactly as in ui.json.
 const commonParameters = [
+  '    this.binding,',
   "    this.id = '',",
   '    this.label,',
   '    this.visible,',
@@ -69,6 +70,12 @@ const commonParameters = [
   '    this.region,',
 ];
 const commonFields = [
+  '  /// Host-resolved runtime state for this component only',
+  '  /// (SmartBindingController, one stable instance per component id).',
+  '  /// Null = host supplies nothing, render from saved properties.',
+  '  /// Updating it rebuilds only this component, never the page.',
+  '  final SmartBindingController? binding;',
+  '',
   '  /// Saved component id (contract: string, always present).',
   '  final String id;',
   '',
@@ -86,6 +93,7 @@ const commonFields = [
   '',
 ];
 const commonSuperParameters = [
+  '    super.binding,',
   '    super.id,',
   '    super.label,',
   '    super.visible,',
@@ -108,6 +116,11 @@ function propertyField(property) {
     lines.push(
       `  /// Not set (null) resolves like smartDefault() on the web: it follows the`,
       `  /// other properties or the layout position, so it has no const default.`);
+  }
+  if (property.nullable) {
+    lines.push(
+      `  /// Nullable three-state (owner decision, 2026-12-20): null = unset,`,
+      `  /// which renders weight 600 on the web; true = 700, false = 400.`);
   }
   if (property.manifestGap) {
     lines.push(
@@ -177,6 +190,7 @@ function handWrittenStub(component) {
     '',
     "import 'package:flutter/widgets.dart';",
     '',
+    "import 'smart_binding.dart';",
     "import 'smart_types.dart';",
   ];
   if (component.apiName === 'smart_multipage') {
@@ -277,6 +291,7 @@ class SmartMultipagePage {
 `);
 
 const exports = [
+  "export 'src/smart_binding.dart';",
   "export 'src/smart_types.dart';",
   "export 'src/smart_multipage_page.dart';",
   "export 'src/smart_mask.dart';",
@@ -422,11 +437,51 @@ listed per component below; a stub draws nothing (\`SizedBox.shrink\`).
   \`shape:*\` value masks the whole surface. Icon/shape paint data is
   generated from the web library by tool/generate_smart_icons.mjs
   (Lucide ISC licence in smart_widgets/assets/LICENSE.lucide.txt; the
-  coloured PayPal PNG is copied from the web assets).
+  coloured PayPal PNG is copied from the web assets; owner confirmed
+  2026-12-20: same use as the web app, payment button only).
 - Runtime flags the web page injects (\`builderPreview\`, \`designMode\`,
-  \`previewOnly\`, field rules, data collections) are not saved properties and
-  are not in this API yet; the shell/codegen contract must say how they are
-  passed.
+  \`previewOnly\`, field rules, data collections) are not saved properties;
+  host-resolved state reaches widgets through the binding below instead.
+
+## Binding (host-resolved values)
+
+Owner-approved 2026-12-20. Every widget takes one extra named parameter,
+\`binding: SmartBindingController?\`. Saved properties stay on the
+constructor exactly as saved; the binding carries only host-resolved
+runtime state (\`SmartBinding\` fields, all optional, null = host supplies
+nothing and the widget renders exactly as unbound): \`value\`,
+\`displayText\`, \`record\`, \`disabled\`, \`visible\` (false keeps the layout
+box invisible, like web show-when), \`readonly\`, \`working\` (spinner +
+re-tap guard), \`error\` (title/semantics), \`options\`, \`rows\`,
+\`onChange\` / \`onTap\` (\`Future<void> Function(Object? value)\`).
+Existing saved-event callbacks still fire; the binding wins for the value.
+The host owns bound state: widgets are controlled when a binding is
+passed (textbox shows \`binding.value\`, typing calls \`onChange\` debounced;
+toggle tap calls \`onChange(!value)\` and flips only when the host
+rebuilds with the new value), uncontrolled fallback when binding is null.
+
+Per-component rebuild rule (owner, 2026-12-20): a component rebuilds ONLY
+when its own binding changes, never the whole page - a tap must not
+refresh the cart or other components. So: one stable
+\`SmartBindingController\` instance per component id, created once and
+never swapped; update the value inside it
+(\`controller.setValue(x)\` / \`controller.update((b) => b.copyWith(...))\`).
+Each widget listens to its own controller only. Never call page-level
+setState for a resolved-value change.
+
+Shell vs codegen mapping - identical constructor call both sides: the
+shell builds one controller per component id from ui.json (every
+\`{kind: 'binding', functionsKey}\` property and event becomes that
+component's binding; resolved values are written into its controller,
+\`onChange\` / \`onTap\` route the action with componentId + functionsKey).
+Agent 3 generated code holds the same resolved fields in its page state
+class and passes \`binding: page.bindingFor('pay')\`, which must return
+the same stable controller instance for that id on every build.
+
+API change for Agent 3 (2026-12-20): \`smart_button.headerBold\` is now
+\`bool?\` - null = unset = weight 600 (web), true = 700, false = 400.
+Omit it when not saved; do not fill false. Other components keep their
+boolean \`headerBold\`.
 
 ## Components
 

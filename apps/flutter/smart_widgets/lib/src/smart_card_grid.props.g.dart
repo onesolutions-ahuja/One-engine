@@ -14,6 +14,7 @@ part of 'smart_card_grid.dart';
 abstract class SmartCardGridProps extends StatelessWidget {
   const SmartCardGridProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -177,6 +178,12 @@ abstract class SmartCardGridProps extends StatelessWidget {
     this.onCustomButton1,
     this.onCustomButton2,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;

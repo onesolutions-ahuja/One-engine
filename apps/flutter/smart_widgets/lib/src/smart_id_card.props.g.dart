@@ -14,6 +14,7 @@ part of 'smart_id_card.dart';
 abstract class SmartIdCardProps extends StatelessWidget {
   const SmartIdCardProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -229,6 +230,12 @@ abstract class SmartIdCardProps extends StatelessWidget {
     this.onChange,
     this.onClick,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;

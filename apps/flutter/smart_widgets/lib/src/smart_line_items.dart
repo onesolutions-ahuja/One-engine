@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_line_items.props.g.dart';
@@ -15,6 +16,7 @@ part 'smart_line_items.props.g.dart';
 class SmartLineItems extends SmartLineItemsProps {
   const SmartLineItems({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,

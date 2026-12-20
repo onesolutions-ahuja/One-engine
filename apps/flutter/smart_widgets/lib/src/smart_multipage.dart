@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'smart_mask.dart';
 import 'smart_multipage_page.dart';
 import 'smart_render_helpers.dart';
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_multipage.props.g.dart';
@@ -20,6 +21,7 @@ part 'smart_multipage.props.g.dart';
 class SmartMultipage extends SmartMultipageProps {
   const SmartMultipage({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,
@@ -50,14 +52,19 @@ class SmartMultipage extends SmartMultipageProps {
   @override
   Widget build(BuildContext context) {
     if (visible == false) return const SizedBox.shrink();
-    return _SmartMultipageView(multipage: this);
+    return SmartBoundBuilder(
+      binding: binding,
+      builder: (BuildContext context, SmartBinding bound) => smartBindingWrap(
+          bound, _SmartMultipageView(multipage: this, bound: bound)),
+    );
   }
 }
 
 class _SmartMultipageView extends StatefulWidget {
-  const _SmartMultipageView({required this.multipage});
+  const _SmartMultipageView({required this.multipage, required this.bound});
 
   final SmartMultipage multipage;
+  final SmartBinding bound;
 
   @override
   State<_SmartMultipageView> createState() => _SmartMultipageViewState();
@@ -81,8 +88,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
     if (multipage.pages.isNotEmpty) return multipage.pages;
     return [
       for (int index = 0; index < multipage.children.length; index++)
-        SmartMultipagePage(
-            pageKey: '$index', child: multipage.children[index]),
+        SmartMultipagePage(pageKey: '$index', child: multipage.children[index]),
     ];
   }
 
@@ -103,8 +109,11 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
     final SmartMultipage multipage = widget.multipage;
     final List<SmartMultipagePage> shown = _shownPages;
     SmartMultipagePage? open;
+    // Bound value (active page key) wins over a tapped tab: controlled.
+    final String? boundActive = widget.bound.value?.toString();
     for (final String? wanted in [
-      _picked,
+      boundActive,
+      if (boundActive == null) _picked,
       multipage.multiPageActive.trim().startsWith('=')
           ? null
           : multipage.multiPageActive.trim(),
@@ -117,25 +126,33 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
     }
     open ??= shown.isEmpty ? null : shown.first;
 
-    final String style =
-        const ['Tabs', 'Pills', 'Segmented'].contains(multipage.multiPageTabStyle)
-            ? multipage.multiPageTabStyle
-            : 'Segmented';
+    final String style = const ['Tabs', 'Pills', 'Segmented']
+            .contains(multipage.multiPageTabStyle)
+        ? multipage.multiPageTabStyle
+        : 'Segmented';
     final String align = _pick(multipage.multiPageTabAlign,
         const ['Center', 'Left', 'Right', 'Stretch'], 'center');
     final String size = _pick(multipage.multiPageTabSize,
         const ['Small', 'Medium', 'Large'], 'medium');
     final String shape = _pick(multipage.multiPageTabShape,
         const ['Rounded', 'Pill', 'Square'], 'rounded');
-    final double fontSize = switch (size) { 'small' => 12, 'large' => 15, _ => 13 };
+    final double fontSize =
+        switch (size) { 'small' => 12, 'large' => 15, _ => 13 };
     final EdgeInsets tabPadding = switch (size) {
       'small' => const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       'large' => const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
       _ => const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
     };
-    final double trackRadius =
-        shape == 'pill' ? 999 : shape == 'square' ? 4 : 9;
-    final double tabRadius = shape == 'pill' ? 999 : shape == 'square' ? 3 : 7;
+    final double trackRadius = shape == 'pill'
+        ? 999
+        : shape == 'square'
+            ? 4
+            : 9;
+    final double tabRadius = shape == 'pill'
+        ? 999
+        : shape == 'square'
+            ? 3
+            : 7;
 
     Widget tab(SmartMultipagePage page) {
       final bool active = page.pageKey == open?.pageKey;
@@ -213,10 +230,15 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
           cursor: SystemMouseCursors.click,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () {
-              setState(() => _picked = page.pageKey);
-              multipage.onChange?.call(page.pageKey);
-            },
+            onTap: widget.bound.disabled == true
+                ? null
+                : () {
+                    if (widget.bound.value == null) {
+                      setState(() => _picked = page.pageKey);
+                    }
+                    widget.bound.onChange?.call(page.pageKey);
+                    multipage.onChange?.call(page.pageKey);
+                  },
             child: content,
           ),
         ),
@@ -234,25 +256,29 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
           _ => Alignment.center,
         },
         child: Container(
-          padding: style == 'Segmented' ? const EdgeInsets.all(3) : EdgeInsets.zero,
+          padding:
+              style == 'Segmented' ? const EdgeInsets.all(3) : EdgeInsets.zero,
           decoration: BoxDecoration(
-            color: style == 'Segmented'
-                ? const Color(0x1F767680)
-                : null,
+            color: style == 'Segmented' ? const Color(0x1F767680) : null,
             borderRadius: BorderRadius.circular(trackRadius),
             border: style == 'Tabs'
-                ? const Border(
-                    bottom: BorderSide(color: Color(0xFFDBE3EC)))
+                ? const Border(bottom: BorderSide(color: Color(0xFFDBE3EC)))
                 : null,
           ),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              mainAxisSize: align == 'stretch' ? MainAxisSize.max : MainAxisSize.min,
+              mainAxisSize:
+                  align == 'stretch' ? MainAxisSize.max : MainAxisSize.min,
               children: [
                 for (int index = 0; index < shown.length; index++) ...[
                   if (index > 0)
-                    SizedBox(width: style == 'Pills' ? 6 : style == 'Tabs' ? 4 : 2),
+                    SizedBox(
+                        width: style == 'Pills'
+                            ? 6
+                            : style == 'Tabs'
+                                ? 4
+                                : 2),
                   tab(shown[index]),
                 ],
               ],
@@ -264,18 +290,15 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: smartColor(multipage.backgroundColor) ??
-            const Color(0xFFFFFFFF),
+        color: smartColor(multipage.backgroundColor) ?? const Color(0xFFFFFFFF),
         border: smartColor(multipage.borderColor) == null
             ? null
             : Border.all(color: smartColor(multipage.borderColor)!),
-        borderRadius:
-            BorderRadius.circular(smartNumber(multipage.radius, 12)),
+        borderRadius: BorderRadius.circular(smartNumber(multipage.radius, 12)),
         boxShadow: smartShadow(multipage.shadow),
       ),
       child: ClipRRect(
-        borderRadius:
-            BorderRadius.circular(smartNumber(multipage.radius, 12)),
+        borderRadius: BorderRadius.circular(smartNumber(multipage.radius, 12)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

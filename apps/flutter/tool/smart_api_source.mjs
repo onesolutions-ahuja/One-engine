@@ -43,6 +43,14 @@ const manifestGaps = {
 // smart_scanner/SmartComponent.jsx, smart_calendar/SmartScheduleCalendar.jsx).
 // Renderer behaviour is truth, so the Flutter API default is true. Web is not
 // touched. The coverage check expects true for exactly these five.
+// Nullable three-state properties (owner decision, 2026-12-20):
+// smart_button.headerBold - web unset renders weight 600, true 700,
+// false 400, so the API parameter is bool? with null = unset = 600.
+// Generator-side only; other components keep their boolean headerBold.
+export const nullableProperties = {
+  smart_button: ['headerBold'],
+};
+
 export const rendererTruthDefaults = {
   smart_multipage: {multiPageTabBar: true},
   smart_scanner: {scannerContinuous: true},
@@ -173,6 +181,10 @@ export function loadComponents() {
       properties.push({savedClass: 'catalog', contextDependent: false, manifestGap: true, ...gap});
     }
     for (const property of properties) {
+      if ((nullableProperties[apiName] ?? []).includes(property.name)) {
+        property.nullable = true;
+        property.contextDependent = true;
+      }
       const rendererTruth = rendererTruthDefaults[apiName]?.[property.name];
       if (rendererTruth !== undefined) {
         property.smartDefaultValue = property.defaultValue;

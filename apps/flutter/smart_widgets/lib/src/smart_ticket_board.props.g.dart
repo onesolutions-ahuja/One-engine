@@ -14,6 +14,7 @@ part of 'smart_ticket_board.dart';
 abstract class SmartTicketBoardProps extends StatelessWidget {
   const SmartTicketBoardProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -104,6 +105,12 @@ abstract class SmartTicketBoardProps extends StatelessWidget {
     this.onCustomButton1,
     this.onCustomButton2,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;

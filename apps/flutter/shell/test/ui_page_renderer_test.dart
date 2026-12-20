@@ -86,4 +86,39 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(actions, <String>['vat:change:false', 'vat:click:false']);
   });
+
+  testWidgets(
+      'binding: host update rebuilds title only; tap routes '
+      'componentId + functionsKey', (WidgetTester tester) async {
+    final Map<String, dynamic> uiPackage = jsonDecode(
+      File('test/fixtures/sample_ui.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final Map<String, SmartBindingController> bindings =
+        <String, SmartBindingController>{};
+    final List<String> bindingActions = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: UiPageRenderer(
+          uiPackage: uiPackage,
+          bindings: bindings,
+          onBindingAction: (String componentId, String? functionsKey,
+                  String event, Object? value) =>
+              bindingActions.add('$componentId:$functionsKey:$event'),
+        ),
+      ),
+    ));
+    // One stable controller per component id, created by the shell in
+    // the host map.
+    expect(bindings.keys, containsAll(<String>['root', 'title', 'pay']));
+    final SmartBindingController titleBinding = bindings['title']!;
+    bindings['title']!.setValue('Resolved title');
+    await tester.pump();
+    expect(find.text('Resolved title'), findsOneWidget);
+    expect(identical(bindings['title'], titleBinding), isTrue);
+    expect(find.text('Pay'), findsOneWidget);
+
+    await tester.tap(find.byType(SmartButton));
+    await tester.pump();
+    expect(bindingActions, <String>['pay:home/pay/actionFlows:tap']);
+  });
 }

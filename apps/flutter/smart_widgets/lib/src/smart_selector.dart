@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_selector.props.g.dart';
@@ -15,6 +16,7 @@ part 'smart_selector.props.g.dart';
 class SmartSelector extends SmartSelectorProps {
   const SmartSelector({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,

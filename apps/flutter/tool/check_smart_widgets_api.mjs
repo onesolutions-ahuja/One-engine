@@ -23,7 +23,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
   loadComponents, widgetClassName, eventCallbackName, dartTypeFor, dartLiteralFor,
-  rendererTruthDefaults,
+  rendererTruthDefaults, nullableProperties,
 } from './smart_api_source.mjs';
 
 const toolDirectory = dirname(fileURLToPath(import.meta.url));
@@ -95,6 +95,7 @@ for (const component of components) {
   }
 
   for (const common of [
+    ['this.binding,', 'final SmartBindingController? binding;'],
     ["this.id = '',", 'final String id;'],
     ['this.label,', 'final String? label;'],
     ['this.visible,', 'final bool? visible;'],
@@ -143,6 +144,18 @@ expect(readme.includes('Map by component `type`'),
   'README.md: map-by-type rule for Agent 3 not found');
 expect(readme.includes('no-default = null'),
   'README.md: decided no-default = null rule not found');
+expect(readme.includes('Per-component rebuild rule'),
+  'README.md: per-component rebuild rule not found');
+expect(readme.includes('page.bindingFor'),
+  'README.md: codegen bindingFor mapping not found');
+expect(nullableProperties.smart_button?.includes('headerBold'),
+  'nullableProperties must carry smart_button.headerBold (null = 600)');
+const buttonProps = readFileSync(
+  join(packageDirectory, 'lib', 'src', 'smart_button.props.g.dart'), 'utf8');
+expect(buttonProps.includes('this.headerBold,')
+  && buttonProps.includes('final bool? headerBold;'),
+  'smart_button.headerBold must be bool? with no default (null = 600)');
+
 for (const component of components) {
   expect(readme.includes(`| \`${component.apiName}\` | \`${widgetClassName(component.apiName)}\` |`),
     `README.md: row for ${component.apiName} not found`);
@@ -156,6 +169,7 @@ function fileHash(filePath) {
 }
 const handWrittenFiles = [
   ...components.map((c) => join(packageDirectory, 'lib', 'src', `${c.apiName}.dart`)),
+  join(packageDirectory, 'lib', 'src', 'smart_binding.dart'),
   join(packageDirectory, 'lib', 'src', 'smart_types.dart'),
   join(packageDirectory, 'lib', 'src', 'smart_multipage_page.dart'),
   join(packageDirectory, 'lib', 'src', 'smart_render_helpers.dart'),

@@ -14,6 +14,7 @@ part of 'smart_profile_grid.dart';
 abstract class SmartProfileGridProps extends StatelessWidget {
   const SmartProfileGridProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -119,6 +120,12 @@ abstract class SmartProfileGridProps extends StatelessWidget {
     this.onChange,
     this.onClick,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;

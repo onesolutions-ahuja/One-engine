@@ -14,6 +14,7 @@ part of 'smart_multipage.dart';
 abstract class SmartMultipageProps extends StatelessWidget {
   const SmartMultipageProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -40,6 +41,12 @@ abstract class SmartMultipageProps extends StatelessWidget {
     this.pages = const [],
     this.onChange,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;

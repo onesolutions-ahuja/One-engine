@@ -14,6 +14,7 @@ part of 'smart_button.dart';
 abstract class SmartButtonProps extends StatelessWidget {
   const SmartButtonProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -21,7 +22,7 @@ abstract class SmartButtonProps extends StatelessWidget {
     this.region,
     this.backgroundColor = '#007aff',
     this.borderColor = 'transparent',
-    this.headerBold = false,
+    this.headerBold,
     this.height,
     this.iconFillColor,
     this.labelAlignment,
@@ -37,6 +38,12 @@ abstract class SmartButtonProps extends StatelessWidget {
     this.onClick,
     this.onChange,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;
@@ -57,7 +64,11 @@ abstract class SmartButtonProps extends StatelessWidget {
 
   final String borderColor;
 
-  final bool headerBold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// which renders weight 600 on the web; true = 700, false = 400.
+  final bool? headerBold;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.

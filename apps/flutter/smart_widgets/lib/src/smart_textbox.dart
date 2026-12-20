@@ -3,10 +3,13 @@
 // smart_textbox + smart/shared). The generator never overwrites this
 // file; generated properties live in smart_textbox.props.g.dart.
 
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_textbox.props.g.dart';
@@ -17,6 +20,7 @@ part 'smart_textbox.props.g.dart';
 class SmartTextbox extends SmartTextboxProps {
   const SmartTextbox({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,
@@ -59,11 +63,18 @@ class SmartTextbox extends SmartTextboxProps {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SmartBoundBuilder(
+        binding: binding,
+        builder: (BuildContext context, SmartBinding bound) =>
+            _buildBound(context, bound),
+      );
+
+  Widget _buildBound(BuildContext context, SmartBinding bound) {
     if (visible == false) return const SizedBox.shrink();
     // Web .smart-textbox-pair: exact 50/50 halves, 1px border, radius
-    // fallback 6, pair font size fallback 14. Always read-only here:
-    // readonly/recordId are host-injected on the web and not in this API.
+    // fallback 6, pair font size fallback 14. Editable only when the
+    // host passes a binding with onChange and readonly/disabled are
+    // not set (web: editable when readonly === false).
     final double pairFontSize =
         smartNumber(textSize, 14, minimum: 8, maximum: 96);
     final double headerFontSize = headerTextSize == null
@@ -120,13 +131,16 @@ class SmartTextbox extends SmartTextboxProps {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
-            // Host supplies resolved text for textSource.
-            textSource,
+          child: _SmartTextboxValue(
+            // Bound displayText/value wins; else resolved textSource.
+            text: smartBindingText(bound) ?? textSource,
+            editable: binding != null &&
+                bound.onChange != null &&
+                bound.readonly != true &&
+                bound.disabled != true,
+            onChanged: bound.onChange,
             textAlign: smartTextAlign(supportingAlignment ?? headerAlignment),
-            softWrap: wrapText,
-            maxLines: wrapText ? null : 1,
-            overflow: wrapText ? TextOverflow.clip : TextOverflow.ellipsis,
+            wrapText: wrapText,
             style: smartTextStyle(
               fontSize: valueFontSize,
               color: smartColor(supportingTextColor ?? headerTextColor) ??
@@ -186,28 +200,123 @@ class SmartTextbox extends SmartTextboxProps {
       );
     }
 
-    return SmartShapeMask(
-      shapeId: shapeId,
-      child: DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(
-            color: smartColor(borderColor) ?? const Color(0xFFD2DBE5)),
-        borderRadius:
-            BorderRadius.circular(smartNumber(radius, 6, maximum: 128)),
-        boxShadow: smartShadow(shadow),
-      ),
-      child: ClipRRect(
-        borderRadius:
-            BorderRadius.circular(smartNumber(radius, 6, maximum: 128)),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: caption),
-            Expanded(child: panel),
-          ],
+    return smartBindingWrap(
+      bound,
+      SmartShapeMask(
+        shapeId: shapeId,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(
+                color: smartColor(borderColor) ?? const Color(0xFFD2DBE5)),
+            borderRadius:
+                BorderRadius.circular(smartNumber(radius, 6, maximum: 128)),
+            boxShadow: smartShadow(shadow),
+          ),
+          child: ClipRRect(
+            borderRadius:
+                BorderRadius.circular(smartNumber(radius, 6, maximum: 128)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: caption),
+                Expanded(child: panel),
+              ],
+            ),
+          ),
         ),
       ),
-      ),
+    );
+  }
+}
+
+/// Textbox value: read-only text exactly as before when the host
+/// supplies no editable binding; an EditableText when bound editable.
+/// Typing calls the host onChange debounced 300ms (web search/input
+/// debounce); the host owns the value and rebuilds this component only.
+class _SmartTextboxValue extends StatefulWidget {
+  const _SmartTextboxValue({
+    required this.text,
+    required this.editable,
+    required this.onChanged,
+    required this.textAlign,
+    required this.wrapText,
+    required this.style,
+  });
+
+  final String text;
+  final bool editable;
+  final Future<void> Function(Object? value)? onChanged;
+  final TextAlign textAlign;
+  final bool wrapText;
+  final TextStyle style;
+
+  @override
+  State<_SmartTextboxValue> createState() => _SmartTextboxValueState();
+}
+
+class _SmartTextboxValueState extends State<_SmartTextboxValue> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.text);
+  final FocusNode _focusNode = FocusNode();
+  Timer? _debounce;
+  String? _pendingText;
+
+  @override
+  void didUpdateWidget(_SmartTextboxValue oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Host value wins when it changes and the user is not mid-edit
+    // with unsent text; never fight the cursor.
+    if (widget.text != oldWidget.text &&
+        _pendingText == null &&
+        _controller.text != widget.text) {
+      _controller.text = widget.text;
+    }
+  }
+
+  void _typed(String next) {
+    _pendingText = next;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), _flush);
+  }
+
+  void _flush() {
+    final String? pending = _pendingText;
+    if (pending == null) return;
+    _pendingText = null;
+    widget.onChanged?.call(pending);
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _flush();
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.editable) {
+      return Text(
+        widget.text,
+        textAlign: widget.textAlign,
+        softWrap: widget.wrapText,
+        maxLines: widget.wrapText ? null : 1,
+        overflow: widget.wrapText ? TextOverflow.clip : TextOverflow.ellipsis,
+        style: widget.style,
+      );
+    }
+    return EditableText(
+      controller: _controller,
+      focusNode: _focusNode,
+      style: widget.style,
+      cursorColor: widget.style.color ?? const Color(0xFF1E293B),
+      backgroundCursorColor: const Color(0x00000000),
+      textAlign: widget.textAlign,
+      maxLines: widget.wrapText ? null : 1,
+      onChanged: _typed,
+      onSubmitted: (_) => _flush(),
     );
   }
 }

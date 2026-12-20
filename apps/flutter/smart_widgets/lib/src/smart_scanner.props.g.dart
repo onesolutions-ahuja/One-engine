@@ -14,6 +14,7 @@ part of 'smart_scanner.dart';
 abstract class SmartScannerProps extends StatelessWidget {
   const SmartScannerProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -31,6 +32,12 @@ abstract class SmartScannerProps extends StatelessWidget {
     this.width,
     this.onScan,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;

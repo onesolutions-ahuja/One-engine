@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_numpad.props.g.dart';
@@ -15,6 +16,7 @@ part 'smart_numpad.props.g.dart';
 class SmartNumpad extends SmartNumpadProps {
   const SmartNumpad({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,

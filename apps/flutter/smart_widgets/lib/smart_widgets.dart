@@ -8,6 +8,7 @@
 /// smartDefault() values. See README.md for the full API list.
 library;
 
+export 'src/smart_binding.dart';
 export 'src/smart_types.dart';
 export 'src/smart_multipage_page.dart';
 export 'src/smart_mask.dart';

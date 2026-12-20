@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_navigation.props.g.dart';
@@ -15,6 +16,7 @@ part 'smart_navigation.props.g.dart';
 class SmartNavigation extends SmartNavigationProps {
   const SmartNavigation({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,

@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_qr.props.g.dart';
@@ -15,6 +16,7 @@ part 'smart_qr.props.g.dart';
 class SmartQr extends SmartQrProps {
   const SmartQr({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,

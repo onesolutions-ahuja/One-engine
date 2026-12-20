@@ -14,6 +14,7 @@ part of 'smart_report_builder.dart';
 abstract class SmartReportBuilderProps extends StatelessWidget {
   const SmartReportBuilderProps({
     super.key,
+    this.binding,
     this.id = '',
     this.label,
     this.visible,
@@ -45,6 +46,12 @@ abstract class SmartReportBuilderProps extends StatelessWidget {
     this.textSource = '',
     this.width,
   });
+
+  /// Host-resolved runtime state for this component only
+  /// (SmartBindingController, one stable instance per component id).
+  /// Null = host supplies nothing, render from saved properties.
+  /// Updating it rebuilds only this component, never the page.
+  final SmartBindingController? binding;
 
   /// Saved component id (contract: string, always present).
   final String id;

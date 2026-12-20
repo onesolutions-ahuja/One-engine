@@ -18,6 +18,7 @@ import 'package:flutter/widgets.dart';
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_binding.dart';
 import 'smart_types.dart';
 
 part 'smart_button.props.g.dart';
@@ -28,6 +29,7 @@ part 'smart_button.props.g.dart';
 class SmartButton extends SmartButtonProps {
   const SmartButton({
     super.key,
+    super.binding,
     super.id,
     super.label,
     super.visible,
@@ -79,14 +81,19 @@ class SmartButton extends SmartButtonProps {
   @override
   Widget build(BuildContext context) {
     if (visible == false) return const SizedBox.shrink();
-    return _SmartButtonSurface(button: this);
+    return SmartBoundBuilder(
+      binding: binding,
+      builder: (BuildContext context, SmartBinding bound) => smartBindingWrap(
+          bound, _SmartButtonSurface(button: this, bound: bound)),
+    );
   }
 }
 
 class _SmartButtonSurface extends StatefulWidget {
-  const _SmartButtonSurface({required this.button});
+  const _SmartButtonSurface({required this.button, required this.bound});
 
   final SmartButton button;
+  final SmartBinding bound;
 
   @override
   State<_SmartButtonSurface> createState() => _SmartButtonSurfaceState();
@@ -105,16 +112,23 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
     super.dispose();
   }
 
+  bool get _disabled => widget.button.disabled || widget.bound.disabled == true;
+
   void _tap() {
     final SmartButton button = widget.button;
-    if (button.disabled || _tapRunning) return;
+    if (_disabled || widget.bound.working == true || _tapRunning) return;
     _tapRunning = true;
     _workingTimer = Timer(const Duration(milliseconds: 300), () {
       if (mounted) setState(() => _working = true);
     });
-    Future<void>.sync(() => button.onClick?.call(button.clickValue))
-        .catchError((Object _) {})
-        .whenComplete(() {
+    // Binding wins for the value (record, like web fire('click',
+    // record)); the saved click event still fires with the same value.
+    final Object? tapValue =
+        widget.bound.record ?? widget.bound.value ?? button.clickValue;
+    Future<void>.sync(() async {
+      await widget.bound.onTap?.call(tapValue);
+      button.onClick?.call(tapValue);
+    }).catchError((Object _) {}).whenComplete(() {
       _workingTimer?.cancel();
       _tapRunning = false;
       if (mounted) setState(() => _working = false);
@@ -124,9 +138,13 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
   @override
   Widget build(BuildContext context) {
     final SmartButton button = widget.button;
-    final bool working = button.working || _working;
+    final bool disabled = _disabled;
+    final bool working =
+        button.working || widget.bound.working == true || _working;
     final SmartIconData? icon = smartIcons[button.shapeId];
-    final bool hasLabel = (button.label ?? '').isNotEmpty;
+    final String labelText =
+        smartBindingText(widget.bound) ?? button.label ?? '';
+    final bool hasLabel = labelText.isNotEmpty;
     final double fontSize = smartNumber(button.textSize, 16);
     final Color labelColor =
         smartColor(button.labelColor) ?? const Color(0xFFFFFFFF);
@@ -186,7 +204,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
     final Widget? labelWidget = hasLabel
         ? Flexible(
             child: Text(
-              button.label!,
+              labelText,
               textAlign: smartTextAlign(button.labelAlignment),
               softWrap: button.wrapText,
               maxLines: button.wrapText ? null : 1,
@@ -195,10 +213,13 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
               style: smartTextStyle(
                 fontSize: fontSize,
                 color: labelColor,
-                // headerBold is boolean in the API (default false = 400);
-                // web unset headerBold is 600 — see README question.
-                fontWeight:
-                    button.headerBold ? FontWeight.w700 : FontWeight.w400,
+                // headerBold three-state (web): null unset = 600,
+                // true = 700, false = 400.
+                fontWeight: button.headerBold == null
+                    ? FontWeight.w600
+                    : button.headerBold!
+                        ? FontWeight.w700
+                        : FontWeight.w400,
               ),
             ),
           )
@@ -234,7 +255,8 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
     // marginLeft/Right auto for far-side icons.
     final List<Widget> spacedChildren = [
       for (int index = 0; index < rowChildren.length; index++) ...[
-        if (index > 0) SizedBox(width: stacked ? 0 : 6, height: stacked ? 4 : 0),
+        if (index > 0)
+          SizedBox(width: stacked ? 0 : 6, height: stacked ? 4 : 0),
         if ((iconSide == 'end' && index == rowChildren.length - 1) ||
             (iconSide == 'start' && index == 1))
           const Spacer(),
@@ -293,7 +315,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
     );
     // Shape mask clips fill/border/label/underline/shadow together.
     surface = SmartShapeMask(shapeId: button.shapeId, child: surface);
-    if (_focused && !button.disabled) {
+    if (_focused && !disabled) {
       surface = DecoratedBox(
         decoration: BoxDecoration(
           border: Border.all(color: const Color(0x73007AFF), width: 3),
@@ -302,7 +324,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         child: surface,
       );
     }
-    if (button.disabled) {
+    if (disabled) {
       surface = Opacity(
         opacity: 0.4,
         child: ColorFiltered(
@@ -319,24 +341,24 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
     final bool reducedMotion =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     surface = AnimatedScale(
-      scale: _pressed && !button.disabled && !reducedMotion ? 0.96 : 1,
+      scale: _pressed && !disabled && !reducedMotion ? 0.96 : 1,
       duration: const Duration(milliseconds: 180),
       curve: const Cubic(0.2, 0.8, 0.2, 1),
       child: surface,
     );
     return Semantics(
       button: true,
-      enabled: !button.disabled,
-      label: hasLabel ? button.label : icon?.label ?? 'Button',
+      enabled: !disabled,
+      label: hasLabel ? labelText : icon?.label ?? 'Button',
       child: Focus(
         onFocusChange: (bool focused) => setState(() => _focused = focused),
         child: MouseRegion(
-          cursor: button.disabled
+          cursor: disabled
               ? SystemMouseCursors.forbidden
               : SystemMouseCursors.click,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: button.disabled ? null : _tap,
+            onTap: disabled ? null : _tap,
             onTapDown: (_) => setState(() => _pressed = true),
             onTapUp: (_) => setState(() => _pressed = false),
             onTapCancel: () => setState(() => _pressed = false),

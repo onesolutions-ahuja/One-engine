@@ -233,8 +233,8 @@ test('REPEAT, STATE, TABLE, COLLECTION and nested formulas generate plain logic'
   assert.ok([...files.keys()].some((path) => path.includes('custom_buttons')),
     'nested action gets its own function file');
   const dart = files.get('web/lib/pages/home_page.dart');
-  assert.match(dart, /customButtons: \[/);
-  assert.match(dart, /GeneratedFormula\.binding\('home\/grid\/customButtons#0\.action'\)/);
+  assert.match(files.get('web/PARITY.md'), /smart_card_grid\.customButtons/);
+  assert.match(page, /home\/grid\/customButtons#0\.action/);
 });
 
 test('SIGNIN, GUESTLINK, VERIFYPIN, FLOW and CREATEPDF use the new api.go', () => {

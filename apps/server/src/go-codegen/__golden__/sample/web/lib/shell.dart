@@ -10,10 +10,8 @@ class GeneratedPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: SingleChildScrollView(child: child),
-    );
+    // Runtime pages fill the viewport: no app bar, no page scroll.
+    return Scaffold(body: SizedBox.expand(child: child));
   }
 }
 

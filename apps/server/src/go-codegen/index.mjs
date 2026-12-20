@@ -31,5 +31,5 @@ export function generate(pkg, options = {}) {
   if (options.dart !== false) {
     for (const [path, content] of generateDart(pkg, options)) files.set(path, content);
   }
-  return new Map([...files.entries()].sort(([a], [b]) => a.localeCompare(b)));
+  return new Map([...files.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }

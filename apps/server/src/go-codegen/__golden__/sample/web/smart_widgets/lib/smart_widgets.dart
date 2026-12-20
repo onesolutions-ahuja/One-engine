@@ -89,13 +89,19 @@ class SmartButton extends StatelessWidget {
   const SmartButton({
     super.key,
     this.backgroundColor,
+    this.id,
+    this.label,
     this.labelColor,
+    this.visible,
     this.onClick,
     this.binding,
   });
 
   final Object? backgroundColor;
+  final Object? id;
+  final Object? label;
   final Object? labelColor;
+  final Object? visible;
   final SmartEventCallback? onClick;
   final SmartBindingController? binding;
 
@@ -112,11 +118,17 @@ class SmartButton extends StatelessWidget {
 class SmartCardGrid extends StatelessWidget {
   const SmartCardGrid({
     super.key,
+    this.id,
+    this.label,
     this.objectApiName,
+    this.visible,
     this.binding,
   });
 
+  final Object? id;
+  final Object? label;
   final Object? objectApiName;
+  final Object? visible;
   final SmartBindingController? binding;
 
   @override
@@ -133,11 +145,19 @@ class SmartContainer extends StatelessWidget {
   const SmartContainer({
     super.key,
     this.backgroundColor,
+    this.id,
+    this.label,
+    this.region,
+    this.visible,
     this.children = const <Widget>[],
     this.binding,
   });
 
   final Object? backgroundColor;
+  final Object? id;
+  final Object? label;
+  final Object? region;
+  final Object? visible;
   final List<Widget> children;
   final SmartBindingController? binding;
 
@@ -154,9 +174,15 @@ class SmartContainer extends StatelessWidget {
 class SmartDock extends StatelessWidget {
   const SmartDock({
     super.key,
+    this.id,
+    this.label,
+    this.visible,
     this.binding,
   });
 
+  final Object? id;
+  final Object? label;
+  final Object? visible;
   final SmartBindingController? binding;
 
   @override
@@ -172,15 +198,21 @@ class SmartDock extends StatelessWidget {
 class SmartLabel extends StatelessWidget {
   const SmartLabel({
     super.key,
+    this.id,
+    this.label,
     this.labelColor,
     this.textSize,
     this.textSource,
+    this.visible,
     this.binding,
   });
 
+  final Object? id;
+  final Object? label;
   final Object? labelColor;
   final Object? textSize;
   final Object? textSource;
+  final Object? visible;
   final SmartBindingController? binding;
 
   @override

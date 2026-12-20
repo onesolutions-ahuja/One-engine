@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_widgets/smart_widgets.dart';
+import 'golden_helper.dart';
 
 Widget harness(Widget child, {required double width, required double height}) {
   return MaterialApp(
@@ -26,8 +27,8 @@ Widget harness(Widget child, {required double width, required double height}) {
 }
 
 Future<void> golden(WidgetTester tester, String name) async {
-  await expectLater(find.byKey(const ValueKey<String>('golden')),
-      matchesGoldenFile('goldens/$name.png'));
+  await expectGolden(
+      find.byKey(const ValueKey<String>('golden')), 'goldens/$name.png');
 }
 
 Future<void> precacheTestImage(WidgetTester tester, Finder finder) async {

@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_widgets/smart_widgets.dart';
 // ignore: depend_on_referenced_packages
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+import 'golden_helper.dart';
 
 Widget harness(Widget child, {double width = 420, double height = 360}) {
   return MaterialApp(
@@ -30,9 +31,8 @@ Widget harness(Widget child, {double width = 420, double height = 360}) {
   );
 }
 
-Future<void> golden(WidgetTester tester, String name) => expectLater(
-    find.byKey(const ValueKey<String>('golden')),
-    matchesGoldenFile('goldens/$name.png'));
+Future<void> golden(WidgetTester tester, String name) => expectGolden(
+    find.byKey(const ValueKey<String>('golden')), 'goldens/$name.png');
 
 class FakeVideoPlatform extends VideoPlayerPlatform {
   final List<String> calls = <String>[];
@@ -732,8 +732,8 @@ void main() {
       await tester.tap(find.byType(EditableText));
       await tester.pump();
       expect(find.text('Done'), findsOneWidget);
-      await expectLater(find.byType(MaterialApp),
-          matchesGoldenFile('goldens/smart_text_keypad.png'));
+      await expectGolden(
+          find.byType(MaterialApp), 'goldens/smart_text_keypad.png');
       await tester.tap(find.text('1'));
       await tester.pump();
       await tester.tap(find.text('2'));

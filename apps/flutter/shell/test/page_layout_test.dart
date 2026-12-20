@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_publish_shell/page_layout.dart';
 import 'package:go_publish_shell/ui_page_renderer.dart';
 import 'package:smart_widgets/smart_widgets.dart';
+import 'golden_helper.dart';
 
 Map<String, dynamic> page({
   String? variant,
@@ -71,13 +72,11 @@ void main() {
           'Desktop');
       final List<Map<String, dynamic>> custom = [
         page(variant: 'Desktop'),
-        page(
-            variant: 'Custom',
-            meta: const {
-              'customTargetEnabled': true,
-              'customTargetMinWidth': 1000,
-              'customTargetMaxWidth': 1400,
-            }),
+        page(variant: 'Custom', meta: const {
+          'customTargetEnabled': true,
+          'customTargetMinWidth': 1000,
+          'customTargetMaxWidth': 1400,
+        }),
       ];
       expect(pickPageVariant(custom, width: 1280, height: 800)!['variant'],
           'Custom');
@@ -107,11 +106,14 @@ void main() {
     test('frame fallbacks 0/0/320/180, layoutStyle overrides', () {
       expect(canvasFrame(component('a', 'smart_button')),
           (left: 0.0, top: 0.0, width: 320.0, height: 180.0));
-      final frame = canvasFrame(component('a', 'smart_button',
-          position: const {'x': 10, 'y': 20, 'width': 100, 'height': 50},
-          properties: const {
-            'layoutStyle': {'width': 140, 'left': 30}
-          }));
+      final frame = canvasFrame(component('a', 'smart_button', position: const {
+        'x': 10,
+        'y': 20,
+        'width': 100,
+        'height': 50
+      }, properties: const {
+        'layoutStyle': {'width': 140, 'left': 30}
+      }));
       expect(frame, (left: 30.0, top: 20.0, width: 140.0, height: 50.0));
     });
 
@@ -130,21 +132,29 @@ void main() {
               'canvasHeight': 800,
             },
             components: [
-              component('pay', 'smart_button',
-                  position: const {'x': 100, 'y': 50, 'width': 200, 'height': 60},
-                  properties: const {'label': 'Pay'}),
-              component('box', 'smart_container',
-                  position: const {'x': 400, 'y': 100, 'width': 400, 'height': 300},
-                  children: [
-                    component('inner', 'smart_label',
-                        position: const {
-                          'x': 20,
-                          'y': 30,
-                          'width': 200,
-                          'height': 40
-                        },
-                        properties: const {'textSource': 'Inner'}),
-                  ]),
+              component('pay', 'smart_button', position: const {
+                'x': 100,
+                'y': 50,
+                'width': 200,
+                'height': 60
+              }, properties: const {
+                'label': 'Pay'
+              }),
+              component('box', 'smart_container', position: const {
+                'x': 400,
+                'y': 100,
+                'width': 400,
+                'height': 300
+              }, children: [
+                component('inner', 'smart_label', position: const {
+                  'x': 20,
+                  'y': 30,
+                  'width': 200,
+                  'height': 40
+                }, properties: const {
+                  'textSource': 'Inner'
+                }),
+              ]),
             ],
           ),
         ],
@@ -163,7 +173,8 @@ void main() {
   });
 
   group('template', () {
-    testWidgets('regions, sidebar column, gap 14, sidebar dropped in one-region',
+    testWidgets(
+        'regions, sidebar column, gap 14, sidebar dropped in one-region',
         (WidgetTester tester) async {
       tester.view.physicalSize = const Size(900, 600);
       tester.view.devicePixelRatio = 1;
@@ -178,8 +189,7 @@ void main() {
                       region: 'header',
                       properties: const {'textSource': 'Head'}),
                   component('main1', 'smart_label',
-                      region: 'main',
-                      properties: const {'textSource': 'Main'}),
+                      region: 'main', properties: const {'textSource': 'Main'}),
                   component('side', 'smart_label',
                       region: 'sidebar',
                       properties: const {'textSource': 'Side'}),
@@ -187,7 +197,8 @@ void main() {
               ),
             ],
           };
-      await tester.pumpWidget(app(package('header-main-sidebar'), const Size(900, 600)));
+      await tester.pumpWidget(
+          app(package('header-main-sidebar'), const Size(900, 600)));
       expect(find.text('Head'), findsOneWidget);
       expect(find.text('Side'), findsOneWidget);
       final Rect main = tester.getRect(find.text('Main'));
@@ -221,48 +232,60 @@ void main() {
                     'canvasFillColor': '#f5f5f7',
                   },
                   components: [
-                    component('title', 'smart_label',
-                        position: const {'x': 24, 'y': 24, 'width': 320, 'height': 44},
-                        properties: const {
-                          'textSource': 'Till',
-                          'headerBold': true,
-                          'textSize': 24,
+                    component('title', 'smart_label', position: const {
+                      'x': 24,
+                      'y': 24,
+                      'width': 320,
+                      'height': 44
+                    }, properties: const {
+                      'textSource': 'Till',
+                      'headerBold': true,
+                      'textSize': 24,
+                    }),
+                    component('pay', 'smart_button', position: const {
+                      'x': 24,
+                      'y': 100,
+                      'width': 220,
+                      'height': 60
+                    }, properties: const {
+                      'label': 'Pay',
+                      'shapeId': 'credit-card',
+                    }),
+                    component('shape', 'smart_button', position: const {
+                      'x': 300,
+                      'y': 100,
+                      'width': 200,
+                      'height': 100
+                    }, properties: const {
+                      'label': 'Go',
+                      'shapeId': 'shape:arrow-right',
+                      'labelAlignment': 'center',
+                    }),
+                    component('tabs', 'smart_multipage', position: const {
+                      'x': 24,
+                      'y': 240,
+                      'width': 520,
+                      'height': 320
+                    }, children: [
+                      component('one', 'smart_container', properties: const {
+                        'pageKey': 'one'
+                      }, children: [
+                        component('a', 'smart_label', position: const {
+                          'x': 16,
+                          'y': 16,
+                          'width': 240,
+                          'height': 40
+                        }, properties: const {
+                          'textSource': 'First page'
                         }),
-                    component('pay', 'smart_button',
-                        position: const {'x': 24, 'y': 100, 'width': 220, 'height': 60},
-                        properties: const {
-                          'label': 'Pay',
-                          'shapeId': 'credit-card',
-                        }),
-                    component('shape', 'smart_button',
-                        position: const {'x': 300, 'y': 100, 'width': 200, 'height': 100},
-                        properties: const {
-                          'label': 'Go',
-                          'shapeId': 'shape:arrow-right',
-                          'labelAlignment': 'center',
-                        }),
-                    component('tabs', 'smart_multipage',
-                        position: const {'x': 24, 'y': 240, 'width': 520, 'height': 320},
-                        children: [
-                          component('one', 'smart_container',
-                              properties: const {'pageKey': 'one'},
-                              children: [
-                                component('a', 'smart_label',
-                                    position: const {
-                                      'x': 16,
-                                      'y': 16,
-                                      'width': 240,
-                                      'height': 40
-                                    },
-                                    properties: const {'textSource': 'First page'}),
-                              ]),
-                          component('two', 'smart_container',
-                              properties: const {'pageKey': 'two'},
-                              children: [
-                                component('b', 'smart_label',
-                                    properties: const {'textSource': 'Second page'}),
-                              ]),
-                        ]),
+                      ]),
+                      component('two', 'smart_container', properties: const {
+                        'pageKey': 'two'
+                      }, children: [
+                        component('b', 'smart_label',
+                            properties: const {'textSource': 'Second page'}),
+                      ]),
+                    ]),
                   ],
                 ),
               ],
@@ -270,8 +293,8 @@ void main() {
           ),
         ),
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/composed_page.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/composed_page.png');
     });
   });
 }

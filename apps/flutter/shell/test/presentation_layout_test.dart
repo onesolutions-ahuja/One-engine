@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_publish_shell/page_layout.dart';
 import 'package:go_publish_shell/ui_page_renderer.dart';
 import 'package:smart_widgets/smart_widgets.dart';
+import 'golden_helper.dart';
 
 Map<String, dynamic> component(
   String id,
@@ -161,8 +162,8 @@ void main() {
     expect(sidebar.left, greaterThan(1280 - 384 - 40));
     expect(tester.getRect(find.text('Main')).top,
         greaterThan(tester.getRect(find.text('Header')).bottom));
-    await expectLater(find.byKey(const Key('page')),
-        matchesGoldenFile('goldens/fullscreen_template.png'));
+    await expectGolden(
+        find.byKey(const Key('page')), 'goldens/fullscreen_template.png');
   });
 
   testWidgets(
@@ -183,8 +184,8 @@ void main() {
         greaterThanOrEqualTo(224 + 24 - 1));
     final Rect bar = tester.getRect(find.text('CheckoutBar'));
     expect(bar.top, greaterThan(800 - 84 - 40));
-    await expectLater(find.byKey(const Key('page')),
-        matchesGoldenFile('goldens/rail_checkout.png'));
+    await expectGolden(
+        find.byKey(const Key('page')), 'goldens/rail_checkout.png');
   });
 
   testWidgets('rail phone: 132 rail, 10 main padding; overlay covers grid',

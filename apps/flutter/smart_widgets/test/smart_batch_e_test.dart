@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_widgets/smart_widgets.dart';
+import 'golden_helper.dart';
 
 Widget harness(Widget child, {required double width, required double height}) {
   return MaterialApp(
@@ -25,9 +26,8 @@ Widget harness(Widget child, {required double width, required double height}) {
   );
 }
 
-Future<void> golden(WidgetTester tester, String name) => expectLater(
-    find.byKey(const ValueKey<String>('golden')),
-    matchesGoldenFile('goldens/$name.png'));
+Future<void> golden(WidgetTester tester, String name) => expectGolden(
+    find.byKey(const ValueKey<String>('golden')), 'goldens/$name.png');
 
 SmartBindingController rowsBinding(List<Map<String, Object?>?> rows,
         {Map<String, Object?>? record}) =>

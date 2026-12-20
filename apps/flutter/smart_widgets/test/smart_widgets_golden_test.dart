@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_widgets/smart_widgets.dart';
+import 'golden_helper.dart';
 
 Widget harness(Widget child, {required double width, required double height}) {
   return MaterialApp(
@@ -34,8 +35,8 @@ void main() {
         width: 320,
         height: 200,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_container_default.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_container_default.png');
     });
 
     testWidgets('background, border, radius, shadow',
@@ -53,8 +54,8 @@ void main() {
         width: 320,
         height: 200,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_container_styled.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_container_styled.png');
     });
   });
 
@@ -65,8 +66,8 @@ void main() {
         width: 260,
         height: 40,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_label_default.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_label_default.png');
     });
 
     testWidgets('centred, bold, background and border',
@@ -84,8 +85,8 @@ void main() {
         width: 260,
         height: 40,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_label_styled.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_label_styled.png');
     });
 
     testWidgets('defaultValue when textSource empty',
@@ -106,8 +107,8 @@ void main() {
         width: 180,
         height: 48,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_button_default.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_button_default.png');
     });
 
     testWidgets('centred, bold, custom colour and shadow',
@@ -125,8 +126,8 @@ void main() {
         width: 220,
         height: 56,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_button_styled.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_button_styled.png');
     });
 
     testWidgets('disabled look', (WidgetTester tester) async {
@@ -135,8 +136,8 @@ void main() {
         width: 180,
         height: 48,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_button_disabled.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_button_disabled.png');
     });
 
     testWidgets('click fires, disabled does not', (WidgetTester tester) async {
@@ -166,8 +167,8 @@ void main() {
         width: 360,
         height: 46,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_textbox_default.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_textbox_default.png');
     });
 
     testWidgets('bold value, custom colours', (WidgetTester tester) async {
@@ -185,8 +186,8 @@ void main() {
         width: 360,
         height: 46,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_textbox_styled.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_textbox_styled.png');
     });
   });
 
@@ -197,8 +198,8 @@ void main() {
         width: 64,
         height: 40,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_toggle_off.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_toggle_off.png');
     });
 
     testWidgets('on with defaultCheck', (WidgetTester tester) async {
@@ -207,8 +208,8 @@ void main() {
         width: 64,
         height: 40,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_toggle_on.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_toggle_on.png');
     });
 
     testWidgets('tap flips and fires change then click',
@@ -245,8 +246,8 @@ void main() {
         height: 56,
       ));
       expect(find.byType(SmartIconGlyph), findsOneWidget);
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_button_icon.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_button_icon.png');
     });
 
     testWidgets('icon far right when labelAlignment left',
@@ -259,8 +260,8 @@ void main() {
         width: 260,
         height: 56,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_button_icon_far_right.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_button_icon_far_right.png');
     });
 
     testWidgets('icon only, centred', (WidgetTester tester) async {
@@ -269,12 +270,11 @@ void main() {
         width: 64,
         height: 64,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_button_icon_only.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_button_icon_only.png');
     });
 
-    testWidgets('icon above label, underline bar',
-        (WidgetTester tester) async {
+    testWidgets('icon above label, underline bar', (WidgetTester tester) async {
       await tester.pumpWidget(harness(
         const SmartButton(
           label: 'All',
@@ -287,8 +287,8 @@ void main() {
         width: 120,
         height: 84,
       ));
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_button_icon_top_underline.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_button_icon_top_underline.png');
     });
 
     for (final String shape in const [
@@ -305,16 +305,15 @@ void main() {
           width: 200,
           height: 100,
         ));
-        await expectLater(
-            find.byKey(const ValueKey<String>('golden')),
-            matchesGoldenFile(
-                'goldens/smart_button_${shape.replaceAll(':', '_').replaceAll('-', '_')}.png'));
+        await expectGolden(find.byKey(const ValueKey<String>('golden')),
+            'goldens/smart_button_${shape.replaceAll(':', '_').replaceAll('-', '_')}.png');
       });
     }
 
     testWidgets('working spinner replaces icon', (WidgetTester tester) async {
       await tester.pumpWidget(harness(
-        const SmartButton(label: 'Paying', shapeId: 'credit-card', working: true),
+        const SmartButton(
+            label: 'Paying', shapeId: 'credit-card', working: true),
         width: 220,
         height: 56,
       ));
@@ -327,7 +326,8 @@ void main() {
       expect(smartIcons.length, 104);
       expect(smartShapes.length, 22);
       for (final String shapeId in smartShapes.keys) {
-        expect(smartShapeMask(shapeId, const Size(200, 100)) == null,
+        expect(
+            smartShapeMask(shapeId, const Size(200, 100)) == null,
             const ['shape:rectangle', 'shape:round-rectangle', 'shape:oval']
                 .contains(shapeId),
             reason: shapeId);
@@ -364,8 +364,8 @@ void main() {
       ));
       expect(find.text('First'), findsOneWidget);
       expect(find.text('Second'), findsNothing);
-      await expectLater(find.byKey(const ValueKey<String>('golden')),
-          matchesGoldenFile('goldens/smart_multipage_segmented.png'));
+      await expectGolden(find.byKey(const ValueKey<String>('golden')),
+          'goldens/smart_multipage_segmented.png');
       await tester.tap(find.text('Two'));
       await tester.pump();
       expect(find.text('Second'), findsOneWidget);

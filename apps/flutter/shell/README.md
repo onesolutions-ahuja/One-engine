@@ -9,10 +9,16 @@ only that component, never the page.
 
 ## Run
 
+Fresh clone first (binary assets are not in git): from the repo root run
+`node apps/flutter/tool/setup_assets.mjs` — it copies the PayPal image
+from the web app and creates Flutter-default app icons. Then:
+
 ```
 flutter pub get
 flutter analyze
-flutter test
+flutter test --update-goldens   # first run only: generates golden PNGs
+flutter test                     # compares; missing goldens skip, not fail
+```
 
 # Against a server (platform login + Go runtime on one host):
 flutter run --dart-define=SERVER_BASE=https://tenant.example

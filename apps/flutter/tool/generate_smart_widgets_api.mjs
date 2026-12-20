@@ -367,6 +367,20 @@ generator creates a stub only when it is missing and never overwrites it.
 The public constructor API is unchanged by the split. Rendering status is
 listed per component below; a stub draws nothing (\`SizedBox.shrink\`).
 
+## Fresh clone (binary assets are not in git)
+
+Run once before \`flutter pub get\` / build / test, from the repo root:
+
+\`\`\`
+node apps/flutter/tool/setup_assets.mjs
+\`\`\`
+
+That copies \`assets/paypal.png\` from the web app and creates the shell
+app icons (Flutter defaults for now). Generated PNGs are gitignored.
+Golden PNGs are also generated locally: first run
+\`flutter test --update-goldens\`, then \`flutter test\` compares.
+Before that first run, missing goldens are reported as skips, not failures.
+
 ## Rules codegen can rely on
 
 - Map by component \`type\`, not by the contract \`widget\` name (owner decision

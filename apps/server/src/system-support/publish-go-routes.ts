@@ -1,6 +1,7 @@
 import type {Express} from 'express';
 import {mkdirSync,renameSync,writeFileSync} from 'node:fs';
 import {dirname,isAbsolute,join,relative,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {authenticated,wrap} from '../api/ApiAuthenticationGuard.js';
@@ -325,8 +326,22 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     for(const name of ['manifest','ui','data','functions','permissions'] as const)
      write(join(versionDir,name+'.json'),
       JSON.stringify(result.packages[name],null,1));
+    // Generated go.mod replace is repo-relative (./apps/go-runtime),
+    // which does not resolve inside the tenant folder. Rewrite it at
+    // publish time to the real relative path from this version folder
+    // to the server's apps/go-runtime (repo root from this file:
+    // apps/server/src/system-support -> ../../../..). SQL-stored
+    // files keep the repo-relative form.
+    const repoRoot=resolve(dirname(fileURLToPath(import.meta.url)),
+     '../../../..');
+    let runtimeReplace=relative(versionDir,
+     join(repoRoot,'apps','go-runtime'));
+    if(!runtimeReplace.startsWith('.'))runtimeReplace='./'+runtimeReplace;
     for(const [path,content] of generatedFiles)
-     write(join(versionDir,path),content);
+     write(join(versionDir,path),path==='go.mod'
+      ?content.replace(/=> \.\/apps\/go-runtime\s*$/m,
+        '=> '+runtimeReplace)
+      :content);
     for(const asset of result.packages.assets)
      write(join(versionDir,asset.path),
       Buffer.from(asset.contentBase64,'base64'));

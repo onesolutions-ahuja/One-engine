@@ -151,6 +151,11 @@ export async function buildGenerated(dir, options = {}) {
   }
   if (!options.skipFlutter) {
     const webDir = join(dir, 'web');
+    // Same asset setup as buildApp (#552): paypal.png etc. are not in
+    // git, so a clean server must generate them before pub get.
+    await run('setup flutter assets', process.execPath,
+      [join(dirname(fileURLToPath(import.meta.url)),
+        '../../../flutter/tool/setup_assets.mjs')], webDir);
     if (!existsSync(join(webDir, '.dart_tool', 'package_config.json'))) {
       await run('flutter pub get', options.flutter ?? 'flutter', ['pub', 'get'], webDir);
     }

@@ -1,0 +1,3 @@
+PayPal PNG (assets/paypal.png) is copied from the web app assets.
+Owner confirmed 2026-12-20: same use as the web app - payment button
+only. Do not use it for any other purpose.

@@ -1,0 +1,164 @@
+// Hand-written rendering for Smart Container (`smart_container`),
+// matching the web runtime (apps/web/src/component-libraries/
+// smart_container + smart/shared). The generator never overwrites this
+// file; generated properties live in smart_container.props.g.dart.
+
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/widgets.dart';
+
+import 'smart_mask.dart';
+import 'smart_render_helpers.dart';
+import 'smart_binding.dart';
+import 'smart_types.dart';
+
+part 'smart_container.props.g.dart';
+
+/// Smart Container (`smart_container`), matching the web runtime in
+/// look and behaviour. Constructor properties and defaults are generated
+/// in smart_container.props.g.dart; see README.md for the full API.
+class SmartContainer extends SmartContainerProps {
+  const SmartContainer({
+    super.key,
+    super.binding,
+    super.id,
+    super.label,
+    super.visible,
+    super.position,
+    super.region,
+    super.backgroundColorGradient,
+    super.borderWidth,
+    super.gap,
+    super.layerPopup,
+    super.opacity,
+    super.padding,
+    super.textColor,
+    super.backgroundColor,
+    super.borderColor,
+    super.height,
+    super.imageBackgroundColor,
+    super.pageIcon,
+    super.radius,
+    super.shadow,
+    super.shapeId,
+    super.visualStyle,
+    super.width,
+    super.children,
+    super.onChange,
+  });
+
+  @override
+  Widget build(BuildContext context) => SmartBoundBuilder(
+        binding: binding,
+        builder: (BuildContext context, SmartBinding bound) =>
+            _buildBound(context, bound),
+      );
+
+  Widget _buildBound(BuildContext context, SmartBinding bound) {
+    if (visible == false) return const SizedBox.shrink();
+    // Web: backgroundColor ?? imageBackgroundColor ?? transparent, with
+    // the backgroundColorGradient companion replacing the flat fill; a
+    // borderColor of 'none' is the unset default and draws no border.
+    final fill = smartFillWithCompanion(
+        backgroundColor ?? imageBackgroundColor, backgroundColorGradient);
+    final Color? border = smartColor(borderColor);
+    final double cornerRadius = smartNumber(radius, 12);
+    // Page appearance (layout target .smart-container): padding, gap,
+    // borderWidth, opacity and inherited textColor, each only when
+    // saved as a number in range / a colour.
+    final double? appearancePadding =
+        smartAppearanceNumber(padding, 0, 128);
+    final double? appearanceGap = smartAppearanceNumber(gap, 0, 160);
+    final double? appearanceBorderWidth =
+        smartAppearanceNumber(borderWidth, 0, 24);
+    final List<Widget> spacedChildren = appearanceGap == null
+        ? children
+        : [
+            for (int index = 0; index < children.length; index++) ...[
+              if (index > 0) SizedBox(height: appearanceGap),
+              children[index],
+            ],
+          ];
+    // Children keep their own bindings; this container rebuilding does
+    // not rebuild them (identical child widget instances).
+    Widget surface = SmartShapeMask(
+      shapeId: shapeId,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: fill.color,
+          gradient: fill.gradient,
+          border: border == null && appearanceBorderWidth == null
+              ? null
+              : Border.all(
+                  color: border ?? const Color(0xFF1D1D1F),
+                  width: appearanceBorderWidth ?? 1),
+          borderRadius: smartShapeRadius(shapeId, cornerRadius),
+          boxShadow: smartShadow(shadow),
+        ),
+        // Web .smart-container: column, stretch, packed to the top,
+        // scrolls with hidden scrollbars; gap/padding only from the
+        // page appearance tokens above.
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            return SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight:
+                      constraints.hasBoundedHeight ? constraints.maxHeight : 0,
+                  minWidth:
+                      constraints.hasBoundedWidth ? constraints.maxWidth : 0,
+                ),
+                child: Padding(
+                  padding: appearancePadding == null
+                      ? EdgeInsets.zero
+                      : EdgeInsets.all(appearancePadding),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: spacedChildren,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    final Color? inheritedTextColor = smartColor(textColor);
+    if (inheritedTextColor != null) {
+      surface = DefaultTextStyle.merge(
+          style: TextStyle(color: inheritedTextColor), child: surface);
+    }
+    final double? appearanceOpacity = smartAppearanceOpacity(opacity);
+    if (appearanceOpacity != null) {
+      surface = Opacity(opacity: appearanceOpacity, child: surface);
+    }
+    if (layerPopup) {
+      // Web layerPopup: fixed dim/blur backdrop behind the popup,
+      // blocking taps behind it (rgba(15,23,42,.45), blur 6px). The
+      // backdrop is sized to the screen and centred on the popup
+      // frame; the popup itself stays in its layout place.
+      final Size screen = MediaQuery.sizeOf(context);
+      surface = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: OverflowBox(
+              maxWidth: screen.width,
+              maxHeight: screen.height,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {},
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: const ColoredBox(color: Color(0x7315273A)),
+                ),
+              ),
+            ),
+          ),
+          surface,
+        ],
+      );
+    }
+    return smartBindingWrap(bound, surface);
+  }
+}

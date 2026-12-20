@@ -1,0 +1,14 @@
+**/.dart_tool/
+**/pubspec.lock
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/build/
+**/test/failures/
+
+# Binary assets are generated locally, never committed (fresh clone:
+# node apps/flutter/tool/setup_assets.mjs, then flutter test --update-goldens)
+smart_widgets/assets/paypal.png
+**/test/goldens/*.png
+shell/android/app/src/main/res/mipmap-*/ic_launcher.png
+shell/ios/Runner/Assets.xcassets/AppIcon.appiconset/*.png
+shell/ios/Runner/Assets.xcassets/LaunchImage.imageset/*.png

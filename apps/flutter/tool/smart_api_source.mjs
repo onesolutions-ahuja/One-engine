@@ -69,7 +69,8 @@ const reportBuilderProperties = [
   {name: 'headerTextColor', control: 'color', defaultValue: '#1d1d1f'},
   {name: 'headerTextSize', control: 'number', defaultValue: 17},
   {name: 'height', control: 'position', defaultValue: null, contextDependent: true},
-  {name: 'label', control: 'data', defaultValue: ''},
+  // label is the common component parameter on every widget (owner
+  // decision 2026-12-20), so it is not repeated here.
   {name: 'labelColor', control: 'color', defaultValue: '#1d1d1f'},
   {name: 'radius', control: 'number', defaultValue: 14},
   {name: 'rowBold', control: 'boolean', defaultValue: false},

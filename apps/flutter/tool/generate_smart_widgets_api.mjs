@@ -4,7 +4,7 @@
 //   node apps/flutter/tool/generate_smart_widgets_api.mjs
 // Then verify with:
 //   node apps/flutter/tool/check_smart_widgets_api.mjs
-import {mkdirSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
@@ -24,13 +24,19 @@ const generatedNote = [
   '// Do not edit by hand: change the web source, then regenerate.',
 ].join('\n');
 
-// Components that hold child widgets, as the web runtime renders them:
-// smart_container renders p.children, smart_multipage renders one page per child.
+// Components that hold child widgets: exactly the smart types the web
+// runtime treats as layout containers (pageComponentLayout.ts
+// isLayoutContainer: Custom:smart_container unless layoutContainer is
+// false, and Custom:smart_multipage, each direct child one page). Any
+// other Custom type is a container only when its saved layoutContainer
+// property is true, which is per-instance, not per smart type.
+const containerTypes = ['smart_container', 'smart_multipage'];
 const childParameters = {
   smart_container: [
     '    this.children = const [],',
   ],
   smart_multipage: [
+    '    this.children = const [],',
     '    this.pages = const [],',
   ],
 };
@@ -41,11 +47,51 @@ const childFields = {
     '',
   ],
   smart_multipage: [
+    '  /// Child components, one per tab page on the web.',
+    '  final List<Widget> children;',
+    '',
     '  /// One entry per tab page (web: one child per page, keyed by its page key).',
     '  final List<SmartMultipagePage> pages;',
     '',
   ],
 };
+
+// Common component parameters on every widget (owner decision 2026-12-20),
+// copying the contract Component shape / PageComponentMetadata exactly:
+// id string, label only when saved, visible only when saved, region and
+// position only when truthy (position typically {x, y, width, height}).
+// Null means not saved / not truthy, exactly as in ui.json.
+const commonParameters = [
+  "    this.id = '',",
+  '    this.label,',
+  '    this.visible,',
+  '    this.position,',
+  '    this.region,',
+];
+const commonFields = [
+  '  /// Saved component id (contract: string, always present).',
+  '  final String id;',
+  '',
+  '  /// Component label, only when saved; null when not saved.',
+  '  final String? label;',
+  '',
+  '  /// Saved visibility, only when saved; null when not saved.',
+  '  final bool? visible;',
+  '',
+  '  /// Saved position {x, y, width, height}, only when truthy.',
+  '  final Map<String, Object?>? position;',
+  '',
+  "  /// Saved region ('header' | 'main' | 'sidebar'), only when truthy.",
+  '  final String? region;',
+  '',
+];
+const commonSuperParameters = [
+  '    super.id,',
+  '    super.label,',
+  '    super.visible,',
+  '    super.position,',
+  '    super.region,',
+];
 
 function propertyParameter(property) {
   if (property.contextDependent) {
@@ -78,10 +124,56 @@ function propertyField(property) {
   return lines;
 }
 
-function widgetFile(component) {
+// Generated half of each component: the abstract properties class holding every
+// saved property, default and event callback. Regenerated freely; never hand-edit.
+function propertiesFile(component) {
   const className = widgetClassName(component.apiName);
   const lines = [
     generatedNote,
+    '',
+    `part of '${component.apiName}.dart';`,
+    '',
+    `/// ${component.label} (\`${component.apiName}\`) properties, exactly as saved.`,
+    '/// Property names and defaults are exactly the saved properties and',
+    '/// smartDefault() values of the web component; a property that is not set',
+    '/// stays missing in generated code and takes the default here. A null',
+    '/// (context-dependent) property is computed at render exactly like the',
+    '/// web runtime (smartDefault()). Rendering lives in the hand-written',
+    `/// ${component.apiName}.dart, which the generator never overwrites.`,
+    `abstract class ${className}Props extends StatelessWidget {`,
+    `  const ${className}Props({`,
+    '    super.key,',
+    ...commonParameters,
+    ...component.properties.map(propertyParameter),
+    ...(childParameters[component.apiName] ?? []),
+    ...component.events.map((event) => `    this.${eventCallbackName(event)},`),
+    '  });',
+    '',
+    ...commonFields,
+    ...component.properties.flatMap(propertyField),
+    ...(childFields[component.apiName] ?? []),
+    ...component.events.flatMap((event) => [
+      `  /// The web \`${event}\` event (onAction({event: '${event}', value})).`,
+      `  final SmartEventCallback? ${eventCallbackName(event)};`,
+      '',
+    ]),
+    '}',
+    '',
+  ];
+  return lines.join('\n');
+}
+
+// Hand-written half of each component: rendering. The generator creates this stub
+// only when the file is missing and NEVER overwrites it afterwards. When a new
+// saved property appears, the coverage check fails until its super parameter is
+// added here by hand.
+function handWrittenStub(component) {
+  const className = widgetClassName(component.apiName);
+  const lines = [
+    `// Hand-written rendering for ${component.label} (\`${component.apiName}\`),`,
+    '// matching the web runtime (apps/web/src/component-libraries/',
+    `// ${component.apiName} + smart/shared). The generator never overwrites this`,
+    `// file; generated properties live in ${component.apiName}.props.g.dart.`,
     '',
     "import 'package:flutter/widgets.dart';",
     '',
@@ -92,28 +184,21 @@ function widgetFile(component) {
   }
   lines.push(
     '',
+    `part '${component.apiName}.props.g.dart';`,
+    '',
     `/// ${component.label} (\`${component.apiName}\`), matching the web runtime in`,
-    '/// look and behaviour. Property names and defaults are exactly the saved',
-    '/// properties and smartDefault() values of the web component; a property that',
-    '/// is not set stays missing in generated code and takes the default here.',
-    '///',
-    '/// API-first stub: the constructor is the published API for code generation.',
-    '/// Rendering is not built yet and currently draws nothing.',
-    `class ${className} extends StatelessWidget {`,
+    '/// look and behaviour. Constructor properties and defaults are generated',
+    `/// in ${component.apiName}.props.g.dart; see README.md for the full API.`,
+    `class ${className} extends ${className}Props {`,
     `  const ${className}({`,
     '    super.key,',
-    ...component.properties.map(propertyParameter),
-    ...(childParameters[component.apiName] ?? []),
-    ...component.events.map((event) => `    this.${eventCallbackName(event)},`),
+    ...commonSuperParameters,
+    ...component.properties.map((property) => `    super.${property.name},`),
+    ...(containerTypes.includes(component.apiName) ? ['    super.children,'] : []),
+    ...(component.apiName === 'smart_multipage' ? ['    super.pages,'] : []),
+    ...component.events.map((event) => `    super.${eventCallbackName(event)},`),
     '  });',
     '',
-    ...component.properties.flatMap(propertyField),
-    ...(childFields[component.apiName] ?? []),
-    ...component.events.flatMap((event) => [
-      `  /// The web \`${event}\` event (onAction({event: '${event}', value})).`,
-      `  final SmartEventCallback? ${eventCallbackName(event)};`,
-      '',
-    ]),
     '  @override',
     '  Widget build(BuildContext context) {',
     `    // TODO(smart_widgets): render ${component.apiName} like the web runtime.`,
@@ -125,11 +210,21 @@ function widgetFile(component) {
   return lines.join('\n');
 }
 
-for (const component of components) {
-  writeFileSync(join(sourceDirectory, `${component.apiName}.dart`), widgetFile(component));
+function writeIfMissing(filePath, contents) {
+  if (!existsSync(filePath)) writeFileSync(filePath, contents);
 }
 
-writeFileSync(join(sourceDirectory, 'smart_types.dart'), `// Hand-written shared types for the smart_widgets API. Not generated.
+for (const component of components) {
+  writeFileSync(
+    join(sourceDirectory, `${component.apiName}.props.g.dart`),
+    propertiesFile(component));
+  // Hand-written rendering: create the stub once, never overwrite it.
+  writeIfMissing(
+    join(sourceDirectory, `${component.apiName}.dart`),
+    handWrittenStub(component));
+}
+
+writeIfMissing(join(sourceDirectory, 'smart_types.dart'), `// Hand-written shared types for the smart_widgets API. Not generated.
 
 /// A saved number property, exactly as the saved JSON holds it: a [num], or a
 /// [String] such as '' (not set), 'auto', '100%' or '50%'. The web runtime
@@ -144,7 +239,7 @@ typedef SmartNumber = Object;
 typedef SmartEventCallback = void Function(Object? value);
 `);
 
-writeFileSync(join(sourceDirectory, 'smart_multipage_page.dart'), `// Hand-written page type for SmartMultipage. Not generated.
+writeIfMissing(join(sourceDirectory, 'smart_multipage_page.dart'), `// Hand-written page type for SmartMultipage. Not generated.
 import 'package:flutter/widgets.dart';
 
 /// One tab page of a SmartMultipage. On the web each direct child of the
@@ -197,7 +292,7 @@ library;
 ${exports.join('\n')}
 `);
 
-writeFileSync(join(packageDirectory, 'pubspec.yaml'), `name: smart_widgets
+writeIfMissing(join(packageDirectory, 'pubspec.yaml'), `name: smart_widgets
 description: >-
   Every App Studio smart component as a Dart widget, matching the web runtime
   in look and behaviour. Used by the GO Publish Flutter shell and generated
@@ -224,10 +319,14 @@ function readmeRow(component) {
   const children = component.apiName === 'smart_container'
     ? 'children: List<Widget>'
     : component.apiName === 'smart_multipage'
-      ? 'pages: List<SmartMultipagePage>'
+      ? 'children: List<Widget>, pages: List<SmartMultipagePage>'
       : '-';
+  const handWritten = readFileSync(
+    join(sourceDirectory, `${component.apiName}.dart`), 'utf8');
+  const rendering = handWritten.includes('TODO(smart_widgets): render')
+    ? 'stub' : 'rendered';
   return `| \`${component.apiName}\` | \`${className}\` | ${component.properties.length} `
-    + `| ${children} | ${callbacks} |`;
+    + `| ${children} | ${callbacks} | ${rendering} |`;
 }
 
 const contextDependentCount = components.reduce(
@@ -239,8 +338,14 @@ writeFileSync(join(packageDirectory, 'README.md'), `<!-- Generated by apps/flutt
 
 Every App Studio smart component as one Dart widget class with one const
 constructor, for GO Publish code generation (Agent 3) and the Flutter shell.
-This step publishes the API only: every widget is a stub that draws nothing
-(\`SizedBox.shrink\`) until rendering is built.
+
+Each component is split in two files under \`lib/src/\`:
+\`smart_<name>.props.g.dart\` holds the generated properties class (every saved
+property, default and event callback) and is regenerated freely - never
+hand-edit it. \`smart_<name>.dart\` holds the hand-written rendering; the
+generator creates a stub only when it is missing and never overwrites it.
+The public constructor API is unchanged by the split. Rendering status is
+listed per component below; a stub draws nothing (\`SizedBox.shrink\`).
 
 ## Rules codegen can rely on
 
@@ -273,10 +378,18 @@ This step publishes the API only: every widget is a stub that draws nothing
   \`click\` -> \`onClick\`, \`customButton1\` -> \`onCustomButton1\`, and so on.
   Type \`SmartEventCallback?\` = \`void Function(Object? value)\`; \`value\` is the
   same value the web event carries.
-- \`smart_container\` takes \`children: List<Widget>\`; \`smart_multipage\` takes
+- \`children: List<Widget>\` exists on exactly the smart types the web runtime
+  treats as layout containers (\`pageComponentLayout.ts\` isLayoutContainer):
+  \`smart_container\` and \`smart_multipage\`. \`smart_multipage\` also takes
   \`pages: List<SmartMultipagePage>\` (pageKey, label, icon, selected,
   requested, child), matching the web child pages. No other component takes
   children.
+- Every widget also takes the common component parameters (owner decision
+  2026-12-20), copying the contract Component shape: \`id: String = ''\`,
+  \`label: String?\` (only when saved), \`visible: bool?\` (only when saved),
+  \`position: Map<String, Object?>?\` ({x, y, width, height}, only when
+  truthy), \`region: String?\` ('header' | 'main' | 'sidebar', only when
+  truthy). Null means not saved / not truthy, exactly as in ui.json.
 - Import everything with \`import 'package:smart_widgets/smart_widgets.dart';\`
 
 ## Known source gaps (flagged, not invented)
@@ -304,8 +417,8 @@ This step publishes the API only: every widget is a stub that draws nothing
 
 ## Components
 
-| Component | Widget class | Properties | Children | Event callbacks |
-| --- | --- | ---: | --- | --- |
+| Component | Widget class | Properties | Children | Event callbacks | Rendering |
+| --- | --- | ---: | --- | --- | --- |
 ${components.map(readmeRow).join('\n')}
 
 ## Regenerate and verify
@@ -316,7 +429,9 @@ node apps/flutter/tool/check_smart_widgets_api.mjs
 \`\`\`
 
 The check verifies every component, manifest property, default and event
-against the web sources and fails on any drift.
+against the web sources, proves regeneration does not touch the hand-written
+rendering files (hash before/after) and fails if a generated file was
+hand-edited out of sync.
 `);
 
 const totalProperties = components.reduce((sum, c) => sum + c.properties.length, 0);

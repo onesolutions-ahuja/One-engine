@@ -3,8 +3,14 @@
 
 Every App Studio smart component as one Dart widget class with one const
 constructor, for GO Publish code generation (Agent 3) and the Flutter shell.
-This step publishes the API only: every widget is a stub that draws nothing
-(`SizedBox.shrink`) until rendering is built.
+
+Each component is split in two files under `lib/src/`:
+`smart_<name>.props.g.dart` holds the generated properties class (every saved
+property, default and event callback) and is regenerated freely - never
+hand-edit it. `smart_<name>.dart` holds the hand-written rendering; the
+generator creates a stub only when it is missing and never overwrites it.
+The public constructor API is unchanged by the split. Rendering status is
+listed per component below; a stub draws nothing (`SizedBox.shrink`).
 
 ## Rules codegen can rely on
 
@@ -18,7 +24,7 @@ This step publishes the API only: every widget is a stub that draws nothing
   constructor default is exactly the web `smartDefault()` value
   (`smart/shared/SmartResolvedProperties.mjs`), except the five
   renderer-truth booleans below. No extra defaults.
-- 201 of 1686 properties have no const default because
+- 201 of 1685 properties have no const default because
   `smartDefault()` works them out from the other properties or the layout
   position (for example `headerTextColor` follows `labelColor`; `width` and
   `height` are the layout position). Decided (owner, 2026-12-20): those
@@ -37,10 +43,18 @@ This step publishes the API only: every widget is a stub that draws nothing
   `click` -> `onClick`, `customButton1` -> `onCustomButton1`, and so on.
   Type `SmartEventCallback?` = `void Function(Object? value)`; `value` is the
   same value the web event carries.
-- `smart_container` takes `children: List<Widget>`; `smart_multipage` takes
+- `children: List<Widget>` exists on exactly the smart types the web runtime
+  treats as layout containers (`pageComponentLayout.ts` isLayoutContainer):
+  `smart_container` and `smart_multipage`. `smart_multipage` also takes
   `pages: List<SmartMultipagePage>` (pageKey, label, icon, selected,
   requested, child), matching the web child pages. No other component takes
   children.
+- Every widget also takes the common component parameters (owner decision
+  2026-12-20), copying the contract Component shape: `id: String = ''`,
+  `label: String?` (only when saved), `visible: bool?` (only when saved),
+  `position: Map<String, Object?>?` ({x, y, width, height}, only when
+  truthy), `region: String?` ('header' | 'main' | 'sidebar', only when
+  truthy). Null means not saved / not truthy, exactly as in ui.json.
 - Import everything with `import 'package:smart_widgets/smart_widgets.dart';`
 
 ## Known source gaps (flagged, not invented)
@@ -68,40 +82,40 @@ This step publishes the API only: every widget is a stub that draws nothing
 
 ## Components
 
-| Component | Widget class | Properties | Children | Event callbacks |
-| --- | --- | ---: | --- | --- |
-| `smart_button` | `SmartButton` | 15 | - | onClick, onChange |
-| `smart_toggle` | `SmartToggle` | 18 | - | onClick, onChange |
-| `smart_lookup` | `SmartLookup` | 23 | - | onChange, onSelect |
-| `smart_search` | `SmartSearch` | 15 | - | onChange, onEnter |
-| `smart_selector` | `SmartSelector` | 31 | - | onChange |
-| `smart_tabs` | `SmartTabs` | 31 | - | onChange |
-| `smart_text` | `SmartText` | 28 | - | onChange |
-| `smart_textbox` | `SmartTextbox` | 34 | - | none |
-| `smart_label` | `SmartLabel` | 26 | - | none |
-| `smart_card_grid` | `SmartCardGrid` | 153 | - | onChange, onClick, onCustomButton1, onCustomButton2 |
-| `smart_spacemap` | `SmartSpacemap` | 31 | - | onClick, onLongPress, onChange |
-| `smart_ticket_board` | `SmartTicketBoard` | 79 | - | onClick, onChange, onLongPress, onCustomButton1, onCustomButton2 |
-| `smart_multipage` | `SmartMultipage` | 17 | pages: List<SmartMultipagePage> | onChange |
-| `smart_image` | `SmartImage` | 94 | - | onChange |
-| `smart_calendar` | `SmartCalendar` | 39 | - | onClick, onChange |
-| `smart_navigation` | `SmartNavigation` | 31 | - | onChange |
-| `smart_container` | `SmartContainer` | 10 | children: List<Widget> | onChange |
-| `smart_cart` | `SmartCart` | 220 | - | onClick, onQtyIcon, onCustomButton1, onCustomButton2, onChange, onCustomButton3, onCustomButton4 |
-| `smart_table` | `SmartTable` | 134 | - | onCustomButton1, onCustomButton2, onCustomButton3, onCustomButton4, onRowSelect |
-| `smart_numpad` | `SmartNumpad` | 86 | - | onClick, onChange, onClear, onBackspace, onCustomButton1, onCustomButton2, onCustomButton3 |
-| `smart_icon` | `SmartIcon` | 10 | - | none |
-| `smart_keyboard` | `SmartKeyboard` | 37 | - | onChange, onClick, onDismiss |
-| `smart_dock` | `SmartDock` | 75 | - | onClick, onDockItem1, onDockItem2, onDockItem3, onDockItem4, onDockItem5, onDockItem6, onDockItem7, onDockItem8, onDockItem9, onDockItem10, onDockItem11, onDockItem12 |
-| `smart_chart` | `SmartChart` | 41 | - | none |
-| `smart_qr` | `SmartQr` | 14 | - | none |
-| `smart_scanner` | `SmartScanner` | 10 | - | onScan |
-| `smart_video` | `SmartVideo` | 16 | - | onEnded |
-| `smart_line_items` | `SmartLineItems` | 26 | - | none |
-| `smart_id_card` | `SmartIdCard` | 207 | - | onChange, onClick |
-| `smart_paired_screens` | `SmartPairedScreens` | 12 | - | none |
-| `smart_profile_grid` | `SmartProfileGrid` | 97 | - | onChange, onClick |
-| `smart_report_builder` | `SmartReportBuilder` | 26 | - | none |
+| Component | Widget class | Properties | Children | Event callbacks | Rendering |
+| --- | --- | ---: | --- | --- | --- |
+| `smart_button` | `SmartButton` | 15 | - | onClick, onChange | rendered |
+| `smart_toggle` | `SmartToggle` | 18 | - | onClick, onChange | rendered |
+| `smart_lookup` | `SmartLookup` | 23 | - | onChange, onSelect | stub |
+| `smart_search` | `SmartSearch` | 15 | - | onChange, onEnter | stub |
+| `smart_selector` | `SmartSelector` | 31 | - | onChange | stub |
+| `smart_tabs` | `SmartTabs` | 31 | - | onChange | stub |
+| `smart_text` | `SmartText` | 28 | - | onChange | stub |
+| `smart_textbox` | `SmartTextbox` | 34 | - | none | rendered |
+| `smart_label` | `SmartLabel` | 26 | - | none | rendered |
+| `smart_card_grid` | `SmartCardGrid` | 153 | - | onChange, onClick, onCustomButton1, onCustomButton2 | stub |
+| `smart_spacemap` | `SmartSpacemap` | 31 | - | onClick, onLongPress, onChange | stub |
+| `smart_ticket_board` | `SmartTicketBoard` | 79 | - | onClick, onChange, onLongPress, onCustomButton1, onCustomButton2 | stub |
+| `smart_multipage` | `SmartMultipage` | 17 | children: List<Widget>, pages: List<SmartMultipagePage> | onChange | stub |
+| `smart_image` | `SmartImage` | 94 | - | onChange | stub |
+| `smart_calendar` | `SmartCalendar` | 39 | - | onClick, onChange | stub |
+| `smart_navigation` | `SmartNavigation` | 31 | - | onChange | stub |
+| `smart_container` | `SmartContainer` | 10 | children: List<Widget> | onChange | rendered |
+| `smart_cart` | `SmartCart` | 220 | - | onClick, onQtyIcon, onCustomButton1, onCustomButton2, onChange, onCustomButton3, onCustomButton4 | stub |
+| `smart_table` | `SmartTable` | 134 | - | onCustomButton1, onCustomButton2, onCustomButton3, onCustomButton4, onRowSelect | stub |
+| `smart_numpad` | `SmartNumpad` | 86 | - | onClick, onChange, onClear, onBackspace, onCustomButton1, onCustomButton2, onCustomButton3 | stub |
+| `smart_icon` | `SmartIcon` | 10 | - | none | stub |
+| `smart_keyboard` | `SmartKeyboard` | 37 | - | onChange, onClick, onDismiss | stub |
+| `smart_dock` | `SmartDock` | 75 | - | onClick, onDockItem1, onDockItem2, onDockItem3, onDockItem4, onDockItem5, onDockItem6, onDockItem7, onDockItem8, onDockItem9, onDockItem10, onDockItem11, onDockItem12 | stub |
+| `smart_chart` | `SmartChart` | 41 | - | none | stub |
+| `smart_qr` | `SmartQr` | 14 | - | none | stub |
+| `smart_scanner` | `SmartScanner` | 10 | - | onScan | stub |
+| `smart_video` | `SmartVideo` | 16 | - | onEnded | stub |
+| `smart_line_items` | `SmartLineItems` | 26 | - | none | stub |
+| `smart_id_card` | `SmartIdCard` | 207 | - | onChange, onClick | stub |
+| `smart_paired_screens` | `SmartPairedScreens` | 12 | - | none | stub |
+| `smart_profile_grid` | `SmartProfileGrid` | 97 | - | onChange, onClick | stub |
+| `smart_report_builder` | `SmartReportBuilder` | 25 | - | none | stub |
 
 ## Regenerate and verify
 
@@ -111,4 +125,6 @@ node apps/flutter/tool/check_smart_widgets_api.mjs
 ```
 
 The check verifies every component, manifest property, default and event
-against the web sources and fails on any drift.
+against the web sources, proves regeneration does not touch the hand-written
+rendering files (hash before/after) and fails if a generated file was
+hand-edited out of sync.

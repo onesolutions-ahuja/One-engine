@@ -1,0 +1,20 @@
+name: go_publish_shell
+description: >-
+  GO Publish Flutter shell: renders a tenant ui.json page with smart_widgets.
+  Minimal start - no login, offline cache or sync yet.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.0.0
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  smart_widgets:
+    path: ../smart_widgets
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

@@ -3013,6 +3013,26 @@ CREATE TABLE IF NOT EXISTS md_app_deleted_pages(
  tenant_id uuid NOT NULL REFERENCES md_tenants(id), app_api text NOT NULL, page_api text NOT NULL,
  deleted_by uuid, deleted_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(tenant_id,page_api));
+-- PublishGO packages in SQL (go-package-ddl.ts): converted package + asset files
+-- per version, last 10 per tenant + app kept; no filesystem publish root.
+CREATE TABLE IF NOT EXISTS md_go_published_packages(
+ tenant_id uuid NOT NULL REFERENCES md_tenants(id),
+ app_id text NOT NULL, app_api text NOT NULL,
+ version integer NOT NULL, app_version integer,
+ manifest jsonb NOT NULL, ui jsonb NOT NULL, data jsonb NOT NULL,
+ functions jsonb NOT NULL, permissions jsonb NOT NULL, report jsonb NOT NULL,
+ created_by uuid, created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant_id,app_id,version));
+CREATE INDEX IF NOT EXISTS md_go_published_packages_latest
+ ON md_go_published_packages(tenant_id,app_api,version DESC);
+CREATE TABLE IF NOT EXISTS md_go_package_assets(
+ tenant_id uuid NOT NULL, app_id text NOT NULL, version integer NOT NULL,
+ asset_id text NOT NULL, path text NOT NULL, name text,
+ content_type text, checksum text, byte_size integer,
+ content bytea NOT NULL,
+ PRIMARY KEY(tenant_id,app_id,version,asset_id),
+ FOREIGN KEY(tenant_id,app_id,version)
+  REFERENCES md_go_published_packages(tenant_id,app_id,version) ON DELETE CASCADE);
 -- One file per published app: every screen, its compiled plan, its page code and its styles.
 -- Design only (never records); the newest 10 per tenant + app + layout are kept.
 CREATE TABLE IF NOT EXISTS md_app_packages(

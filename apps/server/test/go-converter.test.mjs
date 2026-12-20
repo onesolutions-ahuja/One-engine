@@ -190,3 +190,30 @@ test('sql-input optional columns: correct custom_target names, to_jsonb tolerant
     assert.ok(hit.sql.includes(`->>'${col}'`), `${col} must be to_jsonb-tolerant`);
   }
 });
+
+test('memory mode: packages returned, nothing written to any folder', () => {
+  const dir = join(out(), 'never-created');
+  const r = convertApp(sample(), { memory: true, outDir: dir, version: 7 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  assert.equal(r.version, 7);
+  assert.equal(r.versionDir, null);
+  assert.equal(r.alias, null);
+  assert.deepEqual(r.pruned, []);
+  assert.equal(existsSync(dir), false, 'no mkdir/write/index/prune in memory mode');
+  assert.equal(r.packages.ui.kind, 'go-publish-ui-package');
+  assert.equal(r.packages.ui.version, 7);
+  assert.ok(r.packages.data && r.packages.functions && r.packages.permissions);
+  assert.deepEqual(r.packages.assets, []);
+  assert.equal(r.packages.manifest.version, 7);
+  assert.equal(r.packages.report.status, 'ok');
+  // Blocked in memory: manifest + report only, no loadable packages.
+  const bad = sample();
+  bad.pages[0].components.push({ id: 'x', type: 'Custom:magic', label: 'Magic', visible: true, parentId: 'root', properties: {} });
+  const blocked = convertApp(bad, { memory: true, outDir: dir, version: 8 });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.packages.ui, null);
+  assert.equal(blocked.packages.data, null);
+  assert.deepEqual(blocked.packages.assets, []);
+  assert.equal(blocked.packages.manifest.status, 'blocked');
+  assert.equal(existsSync(dir), false);
+});

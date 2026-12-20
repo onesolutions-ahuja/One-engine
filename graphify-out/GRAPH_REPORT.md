@@ -4,12 +4,12 @@
 - cluster-only mode — file stats not available
 
 ## Summary
-- 21727 nodes · 55816 edges · 619 communities (452 shown, 167 thin omitted)
+- 21732 nodes · 55821 edges · 625 communities (452 shown, 173 thin omitted)
 - Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 4022 edges (avg confidence: 0.83)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `7d671f71`
+- Built from commit: `dc0af56c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -17,320 +17,330 @@
 - createPageCanvasRenderer.tsx
 - pageRuntimeViews.tsx
 - record-engine.ts
+- CompiledPageRuntime.tsx
 - context.Context
-- sql-persistence.ts
+- usePageManagement.tsx
 - createSystemServer
 - Session
-- smart_id_card.dart
 - SqlPersistence
-- LightningPageMetadata
-- rbac-engine.ts
+- FlowEngineCore.ts
+- authClient.ts
 - engineCore
-- setupAppShell.tsx
-- react
-- page-code-runtime.ts
-- page-compiler/compilePage.ts
 - Value
-- usePageManagement.tsx
-- formulaText.ts
 - smart_cart.props.g.dart
+- formulaText.ts
 - smart_cart.dart
-- .require
-- pageCode.ts
-- NamedCredentialService
-- testing.T
-- go-runtime/main.go
-- CustomComponentPropertyEditor.tsx
-- setup-ux-fixture.jsx
-- metadata-package-service.ts
-- actionState
-- source/appPackage.ts
-- components/index.ts
-- smart_chart.dart
 - .transaction
+- testing.T
+- apiRequest
+- go-runtime/main.go
+- named-credential-service.ts
+- smart_mask.dart
+- setup-ux-fixture.jsx
+- actionState
+- server.ts
+- RecordWorkspace
+- react
+- smart_image.dart
+- page-code-runtime.ts
+- object-definition.ts
+- tokenize
+- smart_id_card.props.g.dart
+- smart_id_card.dart
+- smart_chart.dart
 - flow-formula-runtime.ts
-- generateCode.ts
-- ui_page_renderer.dart
-- CompiledPageRuntime.tsx
-- pageLiveWiring.ts
+- ObjectMetadata
+- metadata-package-service.ts
+- serverActionRuntime.ts
 - smart_report_builder.dart
-- MetadataBoundPageComponent.tsx
 - ref_node_assert
-- PageReferences.ts
+- SetupApp
+- AppPackage/appPackage.ts
 - smart_table.dart
 - smart_table.props.g.dart
-- setup-records.ts
-- PageManagerView.tsx
+- ui_page_renderer.dart
+- generateCode.ts
 - smart_card_grid.dart
 - smart_card_grid.props.g.dart
+- smart_text.dart
 - smart_selector.dart
 - smart_spacemap.dart
-- pageComponentBindings.ts
-- smart_text.dart
-- propsOf
-- metadata.ts
+- formula-sql-runtime.ts
+- components/index.ts
+- SmartRuntime.jsx
 - smart_calendar.dart
 - reportrunner.go
-- SmartRuntime.jsx
-- smart_keyboard.dart
-- smart_mask.dart
-- scheduled-action-service.ts
-- pageCompiler.test.ts
-- page_layout.dart
+- pageLogic.ts
+- PageApiController.ts
+- pageCode.ts
+- page-compiler/compilePage.ts
+- legacy-isolate.ts
 - package:flutter/material.dart
-- object-manager-metadata.ts
-- shell_integration_test.dart
-- Map
-- mcp-tools.ts
-- compiledPageStore.ts
+- codeEditorModel.ts
 - smart_tabs.dart
-- shell_app.dart
+- page-inventory-csv.ts
+- PageScriptController.ts
 - go.mjs
-- lucide-react
-- app-domain-service.ts
+- shell_app.dart
+- FieldMetadata
 - smart_ticket_board.dart
 - smart_ticket_board.props.g.dart
-- codeEditorModel.ts
 - smart_numpad.dart
 - smart_numpad.props.g.dart
+- PageReferences.ts
 - memoryState
-- smart_image.dart
-- global-value-set-service.ts
-- fillGradient.mjs
-- pageLogic.ts
-- screenFormula.ts
+- app-publishing-service.ts
 - smart_profile_grid.dart
-- smart_image.props.g.dart
+- smart_report_builder/SmartComponent.jsx
 - smart_profile_grid.props.g.dart
+- PageCodeEditor.tsx
 - smart_qr.dart
+- plainFormulas.ts
 - rbac-contract.ts
 - package.go
+- live-changes.ts
+- SmartCart.jsx
 - MemoryStore
 - .Query
 - smart_report_api.dart
-- smart_lookup.dart
-- core-objects.ts
 - check_smart_widgets_api.mjs
 - ObjectManager
-- smart_textbox.dart
+- smart_lookup.dart
 - formula/convert.mjs
-- standaloneServerActions.test.ts
+- smart_scanner.dart
 - queries.mjs
-- main.tsx
-- SmartCart.jsx
+- propsOf
 - smart_line_items.dart
 - jsqr.vendor.js
+- go_server_client.dart
 - smart_dock.dart
 - smart_dock.props.g.dart
-- formula-sql-runtime.ts
-- system-migrations.ts
-- flutter_offline.dart
-- go_server_client.dart
-- smart_navigation.dart
-- smart_scanner.dart
-- ref_node_child_process
-- smart_report_builder/SmartComponent.jsx
-- FlowBuilderProps
-- smart_search.dart
-- VbCode.ts
-- standaloneStore.ts
-- String
-- smart_paired_screens.dart
-- smart_video.dart
-- ref_node_path
-- authClient.ts
-- sheetChrome.ts
-- smart_button.dart
-- plainFormulas.ts
-- FlowElementSettings.tsx
+- smart_textbox.dart
+- core-objects.ts
+- fillGradient.mjs
+- generatePageSource.ts
 - standaloneApp.ts
-- appFiles.ts
-- layout.ts
-- tillDevice.ts
-- PageComponentStyleEditor.tsx
-- AppWorkspace
-- apiRequest
-- createCompiledDataLayer
-- smart_toggle.dart
-- migrate-cart-page-bindings.mjs
+- flutter_offline.dart
+- page_layout.dart
+- security-governance-sql-smoke.mjs
+- scheduled-action-service.ts
+- serverPageScript.ts
+- smart_search.dart
+- smart_navigation.dart
+- smart_video.dart
+- server/package.json
+- PageRuntime
+- VbCode.ts
+- serverLists.test.ts
+- CustomComponentPropertyEditor.tsx
+- State
+- smart_button.dart
+- ref_node_path
+- pageBuilderView.tsx
+- smart_paired_screens.dart
 - ref_node_url
-- onAction
-- page-inventory-csv.ts
-- converterRealCoverage.test.ts
+- layout.ts
+- smart_binding.dart
+- system-migrations.ts
+- AppWorkspace
 - SmartResolvedProperties.mjs
-- AppPackage/appPackage.ts
-- printpdf.go
+- frontend.test.mjs
+- pageLiveWiring.ts
+- smart_toggle.dart
+- password-reset-service.ts
+- converterRealCoverage.test.ts
+- shell_integration_test.dart
+- smart_keyboard.dart
+- migrate-cart-page-bindings.mjs
+- page-layout-version-runtime.ts
+- device_checks_test.dart
+- secure_storage.dart
+- smart_keyboard.props.g.dart
 - app-code-export.ts
+- properties.ts
+- app-version-service.ts
+- printpdf.go
+- ref_node_child_process
 - screen-pairing-service.ts
-- pairedScreen.ts
+- smart-chart.ts
+- FlowElementSettings.tsx
 - catalog.mjs
-- pageFiles.ts
-- App.tsx
 - PropertyPanel.tsx
 - smart_part_a_test.dart
+- standaloneStore.ts
+- data-loader-ribbon.ts
 - publish-go-routes.ts
-- SmartRibbon
 - src/auth.ts
 - http.ts
 - _
-- recordFilterFormula.ts
+- pageFiles.ts
 - hooks.ts
-- smartIdCard.test.mjs
+- liveChanges.ts
+- SmartRibbon.tsx
+- SmartRibbon
 - NamedDevices.tsx
+- sheetChrome.ts
 - smart_multipage.dart
-- standaloneQualityGate.test.ts
 - registerAppReportRoutes
-- FlowReferenceInput.tsx
 - smart_label.dart
-- server/package.json
+- flow-action-runtime.ts
 - FlowToolbox.tsx
-- Permissions
-- FieldRegistry.ts
-- ServerScope
-- PageCodeEditor.tsx
+- standaloneQualityGate.test.ts
 - liveEverywhere.test.ts
 - go-publish/sample/manifest.json
 - PgStore
 - MobileSessionProvider.tsx
-- security-governance-sql-smoke.mjs
-- ActionDevices.ts
+- serverActions.ts
+- metadata-loader-routes.ts
 - tillNumbering.test.ts
-- pageCodeFolder.ts
 - bundle.mjs
-- contract.ts
-- smart-chart.ts
-- chartData.mjs
+- appFiles.ts
+- serverDb
+- main.tsx
+- FlowBuilderProps
 - testdata/sample/manifest.json
 - formula.go
-- CreateRecordsNode.ts
-- FlowBuilderWorkspace.tsx
-- smart_report_builder.props.g.dart
-- SmartKeyboard.jsx
-- .ExecuteAction
+- ActionDevices.ts
 - printTemplate.ts
-- serverDb
+- stalwart-mail-service.ts
+- web/package.json
+- CanvasDataBindingIcons.tsx
+- smart_report_builder.props.g.dart
+- standaloneServerSteps.test.ts
+- runPivot
 - q
+- SmartKeyboard.jsx
+- canvasPartSnap.ts
+- .ExecuteAction
+- app-reports.ts
+- report-runner.ts
+- useFlowEditorState.tsx
 - my_application.cc
 - smart_container.dart
-- report-runner.ts
-- runPivot
+- setup_assets.mjs
 - SmartNumpad.jsx
 - ScreenPicker.tsx
-- PageCodeEditor
+- native-object-copy.ts
+- pageCodeFolder.ts
 - converter.mjs
 - data/convert.mjs
-- app-reports.ts
-- StalwartMailService
-- web/package.json
-- SmartRibbon.tsx
+- compiledPageStore.ts
 - NativeRecordForm.tsx
-- builder-browser-smoke.mjs
-- smartFieldMentions.ts
+- ref_esbuild
+- FlowReferenceInput.tsx
+- MarketingSite.tsx
+- useFlowConfiguration
+- UniversalRibbonInventory.tsx
 - workspace.ts
 - login_screen.dart
-- serverLists.test.ts
+- smart_assets.dart
+- FieldRegistry.ts
+- FlowDebugger.ts
 - standaloneComponents.test.ts
-- report-definition.ts
+- script-sandbox.ts
+- smartIdCard.test.mjs
+- deviceTill.ts
+- flowHttpOutputs.ts
+- createSetupFlowActions
 - reports.test.ts
-- standaloneApps.test.ts
-- ResponsivePageCanvas.tsx
-- PageBuilderActionRibbon.tsx
-- pageBuilderView.tsx
-- secure_storage.dart
+- UniversalDataLoaderWorkspace.tsx
+- Permissions
 - RecordRow.tsx
-- FieldTypeMigration.ts
+- fieldExpressionRuntime.ts
 - mcp-page-components.ts
-- pageMediaAssetCoalescer.ts
-- pageBuilderScope
-- build-web.mjs
 - RibbonColorPalette
+- pairedScreen.ts
+- PageBuilderActionRibbon.tsx
+- createCompiledDataLayer
+- SmartFormulaField
 - shell.dart
+- CreateRecordsNode.ts
+- appDomain.test.ts
+- global-value-set-service.ts
+- pageBuilderScope
+- RegisteredComponent.tsx
 - stalwart
 - app-files-mcp/package.json
+- component-contract-store.ts
 - scope
-- createSetupFlowActions
-- CanvasDataBindingIcons.tsx
+- TenantBrand.js
+- displayPairingScreen.ts
 - subprocess
+- package.json
+- FieldTypeMigration.ts
 - DataActionNodes.ts
 - judgeAction
 - dataRuntime/index.ts
+- platform-deployment-routes.ts
 - MailWebmail.tsx
 - shell/pubspec.yaml
-- app-required-fields.ts
+- builder-browser-smoke.mjs
+- app-sign-in-routes.ts
 - smart-builder-property-parity.ts
 - smart_scanner/SmartComponent.jsx
-- previewDragScroll.ts
-- setup_assets.mjs
-- standaloneReview.test.ts
-- standaloneRealApp.test.ts
-- authStatusViews.tsx
+- bindingGate.ts
+- platform-tenant-user-service.ts
+- app-required-fields.ts
+- report-definition.ts
+- permissionRefresh.ts
 - TenantConnectedApps.tsx
 - test-maildir-communication-reader.py
-- package.json
 - flutter_offline_test.dart
 - report_api_unavailable.dart
 - arg
 - apply-visual-drafts.mjs
-- native-object-copy.ts
+- standaloneServerActions.test.ts
 - data-loader-records.ts
-- component-catalog.mjs
-- localCopy.ts
-- flowHttpOutputs.ts
+- useFlowGraphActions.tsx
+- conditionalFormatting.test.ts
 - check-mail-public.py
 - scripts
 - check-ui-design-tokens.mjs
 - tools.ts
 - TextValue
 - mail-protocol.py
-- FlowDebugger.ts
 - smart_ticket_board/SmartComponent.jsx
+- recordSetStore.ts
+- previewDragScroll.ts
 - optimisation
 - flutter/smart_widgets/pubspec.yaml
-- FieldTypeDefinition
-- toPairs
-- appPageShell.test.ts
-- RecordFormDialog
+- AppDomainService
+- versioned-api-routes.ts
 - ArrangeRibbonProps
-- CanvasFloatingResizeHandles.tsx
-- RegisteredComponent.tsx
 - createReportApi
-- export-standalone-app.mjs
-- token_store.dart
 - counts
 - dataCounts
-- page-layout-device-inheritance.ts
-- LoginRecovery.tsx
 - FlowScreenAdvancedField.tsx
+- CanvasFloatingResizeHandles.tsx
+- registeredComponentAppearance.ts
+- startMirrorLiveRefresh
 - TenantUsersPanel.tsx
 - counts
 - dataCounts
 - go-converter.test.mjs
 - optimise.mjs
-- evaluateFlowDecisionOutcome
-- data-loader-ribbon.ts
-- pageCoEditing.ts
+- app-domain-service.ts
+- registerDockerMailAdminRoutes
+- script-check.ts
 - offlineMetadataCache.ts
+- pageTimings.ts
+- TenantGovernance.tsx
 - steps
 - verify-web-lazy-bundle.mjs
 - compilerOptions
 - optimisation
-- renderTemplatePages.ts
 - serverFilters.ts
-- metadata-loader-xlsx.ts
 - smart-ios-keyboard-dock.ts
-- InScreenFlowHost.tsx
-- useFlowEditorState.tsx
 - dynamicChunkRecovery.ts
 - BusinessCalendarSettings.tsx
 - build-saved-property-manifest.mjs
 - counts
+- renderTemplatePages.ts
 - web/pubspec.yaml
-- page-property-contract.ts
+- media-resize.ts
 - Pool
 - smart-id-card.ts
 - AppDomainDialog.tsx
-- UniversalMetadataLoader.tsx
-- recordPresentationAdapters.ts
 - counts
 - maildir-communication-reader.py
 - compilerOptions
@@ -338,70 +348,60 @@
 - offlineStore.ts
 - scripts
 - core-epos-objects.ts
+- pageStateChoices.ts
+- formatAutoNumberValue
+- field-definition-attributes.ts
 - reader.mjs
 - pooledStepDb
+- Props
 - createCompiledPageStore
 - compilerOptions
 - audit-sql-api-contract.mjs
 - shell/lib/main.dart
-- pageStateChoices.ts
-- go-codegen.test.mjs
+- FieldTypeDefinition
+- simplify.ts
 - smart-profile-grid.ts
 - pageSharedAggregates.test.ts
-- registeredComponentAppearance.ts
+- createSetupObjectActions
+- chatterRecordAdapter.ts
+- newSaleLive.test.ts
 - steps
 - env
-- all-apps-ui-100pct-audit.mjs
-- dart:io
 - generate_smart_icons.mjs
 - parseFormula
-- business-process-routes.ts
+- NodeContext.ts
 - LiveChangeHub
 - compilerOptions
-- componentFormulaProps.ts
 - codeEditorKeys.test.ts
-- component-sandbox-frame.tsx
-- RegisteredComponent
-- RevolutEmbeddedCheckout.tsx
 - mailserver
 - json
 - deploy-frontend.sh script
-- verify-project-references.mjs
+- verify-system-file-boundaries.mjs
 - pg.d.ts
 - flutter_offline/pubspec.yaml
-- devDependencies
 - quidtill-rename-sql-smoke.mjs
+- app-page-seeder.ts
 - recordTransactionRefs.ts
 - smart-card-overlay.ts
 - smart-table-row-buttons.ts
 - server/tsconfig.json
 - compilerOptions
-- CompanySettings
 - installMobileAdminSheets
-- copy-system-migrations.mjs
-- formatAutoNumberValue
-- EncryptedTextField.ts
 - web/smart_widgets/pubspec.yaml
 - recordBatch.ts
-- canvasDataBindingTargets.ts
-- pageComponentNavigatorModel.mjs
+- guestAccess.ts
 - componentRuntimeModule.ts
 - jobs
 - sql-restore-rehearsal.mjs
-- pageLinkGate.ts
-- executeFlowAssignment
-- page-inventory-xlsx.ts
-- narrowLayoutFallback.test.ts
+- page-layout-summary.ts
 - smart-video.ts
-- cartGrouping.js
 - freshParent.test.ts
-- StandardRichText
+- Properties
+- pageComponentNavigatorModel.mjs
 - SmartIconDropdown.tsx
-- fontChoices.ts
 - printTemplateFlow.ts
 - PollingHost
 - postgres
-- check-ui-bundle-budget.mjs
 - PublicMailProbeTests
 - language
 - language
@@ -410,78 +410,83 @@
 - smart-qr.ts
 - smart-report-builder.ts
 - smart-scanner.ts
-- cardOverlay.test.ts
-- useFlowStateChannel.ts
-- HttpCalloutFieldEditor.tsx
+- ChecklistMultiSelect.tsx
+- smart_multipage/SmartComponent.jsx
+- ScheduledActionRecords.tsx
 - Props
 - ComponentSandbox.tsx
 - DocumentPrint.tsx
 - sharedPrimitiveMetadata.ts
-- adjustNumberRecord.ts
+- publishFillsDefaults.test.ts
 - schemaDetail
-- check-test-components.mjs
 - test-ensure-app-domain-vhost.sh
 - verify-public-render-routing.mjs
 - parseDay
 - Records
 - Context
+- payment-order-sql-smoke.mjs
 - homeLayout.ts
 - go-converter-drift.test.mjs
 - go-converter/index.d.mts
-- infer
 - executeAvailableSlotsNode
-- .service
+- app-domain-routes.ts
 - parseSalesforceQuery
-- records
-- standaloneBuild.test.ts
 - tsconfig.check.json
 - FlowSubflowMappingEditor.tsx
 - Design2IconDropdown.tsx
 - PanelComponentInfo
+- component-sandbox-frame.tsx
+- narrowLayoutFallback.test.ts
+- FieldSecurityWizardPanel.tsx
 - installWorkspaceTableResizing.ts
 - componentCounts
-- core-company.ts
 - FieldDispatcher.ts
+- pageLinkGate.ts
+- RecordPaymentGuard.ts
 - stalwart-jmap-proxy.ts
-- records
-- SavedRecordListViewPicker
+- Props
+- listenPageMessages
+- Monitoring
 - componentCounts
-- scripts
 - UsbDevice
+- types/TextField.ts
 - MasterDetailField.ts
-- serverSteps
+- CloudflareHostnames
 - LocalRecordSetProvider
+- FilterFieldCombobox
+- FlowInterviewsProps
 - FlowScreenContentProps
 - createSetupNotificationActions
-- Properties
+- TableRowConfigurationEditor
 - Props
-- bundledAssetCache.ts
+- Scope
+- browserClock
+- AuditTrail
 - store
-- builderSources.mjs
-- tillLookControls.test.mjs
+- install.sh
 - deploy-full-stack.sh
 - test-app-domain-warning.sh
 - ScannerTests
-- setup-ui-audit-sql.mjs
 - home
 - (none)
 - MobileTabIcon.tsx
-- build-icon-library.mjs
 - durable-job-sql-smoke.mjs
 - dynamic-http-smoke.mjs
 - security-negative-http-smoke.mjs
-- giftCardProducts.test.ts
-- ownerStaff.test.ts
-- ImageField.ts
+- SerialPort
 - LookupField.ts
 - build.d.mts
 - go-codegen/index.d.mts
-- logicSql
+- evaluateCustomLogic
 - metadrive-sw.js
 - component-libraries/manifest.json
-- ApprovalProcessManagerProps
-- LayoutSwitch
 - Props
+- ApprovalProcessManagerProps
+- MetadataCollectionEditor
+- Props
+- Props
+- ComponentRenderBoundary
+- RecordFieldInput.tsx
 - matchesCompiledLogic
 - home
 - (none)
@@ -495,13 +500,13 @@
 - smart_types.dart
 - Equal
 - PrintJobManager.ts
-- ServerActionDeps
-- Context
 - idCardFields.d.mts
-- FlowLogsProps
 - flowScreenUploadValidation.d.mts
+- ScheduledFlowsProps
 - universalRibbonCoverage.d.mts
+- Props
 - phoneColumns.d.mts
+- Props
 - check-communication-backlog.sh
 - clear-failed-mcp-brokers.sh
 - configure-recovery-mail.sh
@@ -513,7 +518,8 @@
 - SmartCardGridProps
 - SmartCartProps
 - SmartDockProps
-- SmartImageProps
+- SmartIdCardProps
+- SmartKeyboardProps
 - SmartNumpadProps
 - SmartProfileGridProps
 - _ReportTextField
@@ -611,14 +617,14 @@
 ## Surprising Connections (you probably didn't know these)
 - `verifyMetadataBindingsSql()` --calls--> `PageRuntime`  [EXTRACTED]
   scripts/verify-metadata-bindings-sql.mjs → apps/server/src/system-files/page-runtime.ts
-- `verifyMetadataBindingsSql()` --calls--> `ObjectDefinitionService`  [EXTRACTED]
-  scripts/verify-metadata-bindings-sql.mjs → apps/server/src/system-files/object-definition.ts
-- `verifyMetadataBindingsSql()` --calls--> `AppRuntime`  [EXTRACTED]
-  scripts/verify-metadata-bindings-sql.mjs → apps/server/src/system-files/app-runtime.ts
-- `generateSample()` --calls--> `convertApp()`  [EXTRACTED]
-  docs/go-publish/sample/generate.mjs → apps/server/src/go-converter/converter.mjs
+- `verifyMetadataBindingsSql()` --calls--> `FlowRuntime`  [EXTRACTED]
+  scripts/verify-metadata-bindings-sql.mjs → apps/server/src/flow-engine/FlowEngineCore.ts
 - `verifyMetadataBindingsSql()` --calls--> `readBaselineMigration()`  [EXTRACTED]
   scripts/verify-metadata-bindings-sql.mjs → apps/server/scripts/baseline-sql-section.mjs
+- `generateSample()` --calls--> `convertApp()`  [EXTRACTED]
+  docs/go-publish/sample/generate.mjs → apps/server/src/go-converter/converter.mjs
+- `fromCodeRows()` --calls--> `readPageSource()`  [EXTRACTED]
+  scripts/export-standalone-app.mjs → apps/server/src/page-compiler/source/readPageSource.ts
 
 ## Import Cycles
 - 2-file cycle: `apps/web/src/core/integrations/ConnectorAppWorkspace/ConnectorAppWorkspace.tsx -> apps/web/src/core/integrations/ConnectorAppWorkspace/appLicence.ts -> apps/web/src/core/integrations/ConnectorAppWorkspace/ConnectorAppWorkspace.tsx`
@@ -626,203 +632,203 @@
 - 2-file cycle: `apps/server/src/system-support/page-code-runtime.ts -> apps/server/src/system-support/scheduled-action-service.ts -> apps/server/src/system-support/page-code-runtime.ts`
 - 3-file cycle: `apps/web/src/core/pages/PageRuntime/FormulaScreenDialog.tsx -> apps/web/src/core/pages/PageRuntime/screenFormula.ts -> apps/web/src/core/pages/PageRuntime/messageScreen.ts -> apps/web/src/core/pages/PageRuntime/FormulaScreenDialog.tsx`
 
-## Communities (619 total, 167 thin omitted)
+## Communities (625 total, 173 thin omitted)
 
 ### Community 0 - "createPageCanvasRenderer.tsx"
 Cohesion: 0.01
-Nodes (327): isReservedComponentName(), canonicalComponentName(), componentInstanceNames(), componentNamePattern, componentNameStem(), computeInstanceNames(), ensureComponentInstanceNames(), nameKey() (+319 more)
+Nodes (367): canonicalComponentName(), componentInstanceNames(), componentNamePattern, componentNameStem(), computeInstanceNames(), ensureComponentInstanceNames(), nameKey(), NamesCache (+359 more)
 
 ### Community 1 - "pageRuntimeViews.tsx"
-Cohesion: 0.02
-Nodes (254): needsMetadataComponentRuntime(), useDismissOnOutside(), ContextMenu(), ContextMenuAction, GlobalRecordSearch(), performSearch(), searchForm(), updateQuery() (+246 more)
+Cohesion: 0.01
+Nodes (343): needsMetadataComponentRuntime(), useDismissOnOutside(), GlobalRecordSearch(), performSearch(), searchForm(), updateQuery(), RecordObjectPicker(), RecordsListPageHeading() (+335 more)
 
 ### Community 2 - "record-engine.ts"
-Cohesion: 0.02
-Nodes (224): budget, db, isolated, setup, db, isolated, setup, db (+216 more)
+Cohesion: 0.01
+Nodes (230): budget, db, isolated, setup, db, isolated, setup, db (+222 more)
 
-### Community 3 - "context.Context"
+### Community 3 - "CompiledPageRuntime.tsx"
+Cohesion: 0.01
+Nodes (287): isActionPlan(), isScreenAction(), readDeviceLocation(), componentStateFromEvent(), componentStateName(), parseComponentStateReference(), setComponentProperty(), uiPropertyProps() (+279 more)
+
+### Community 4 - "context.Context"
 Cohesion: 0.02
 Nodes (67): AppSignInRequest, AppSummary, GuestService, HostBinding, HostKind, PermissionAction, PermissionCheck, PermissionService (+59 more)
 
-### Community 4 - "sql-persistence.ts"
-Cohesion: 0.02
-Nodes (182): EmailDispatchConfig, prepareEmailDispatch(), normalizeMessageRecipients(), enforceFlowBusinessCalendar(), EdgeRow, FlowRuntime, advance(), evaluate() (+174 more)
+### Community 5 - "usePageManagement.tsx"
+Cohesion: 0.01
+Nodes (213): commonProperties, AppVersions(), BuilderTab, RibbonControlKind, RibbonTab, SharedRibbonCatalog, hasCodeDrafts(), pendingCodeSave() (+205 more)
 
-### Community 5 - "createSystemServer"
+### Community 6 - "createSystemServer"
 Cohesion: 0.02
-Nodes (148): seedConnectorAppCatalog(), InitialUserInput, seedInitialUser(), seedMailAdminPermissions(), seedOneEnginePolicy(), seedPlatformOneEngineDeploymentPermission(), TENANT_DEVELOPER_PERMISSION_SET, upgradeTenantDeveloperPolicy() (+140 more)
+Nodes (90): runPostCommit(), ComponentRuntime, CustomFieldDefinition, CustomFieldType, CustomMetadataService, CustomMetadataTypeInput, CustomScalar, CustomSettingInput (+82 more)
 
-### Community 6 - "Session"
+### Community 7 - "Session"
 Cohesion: 0.02
 Nodes (91): ObjectUsage, ActionFunc, ActionInputs, ActionResult, AggregateFunction, AggregateQuery, App, AppSignInResult (+83 more)
 
-### Community 7 - "smart_id_card.dart"
-Cohesion: 0.01
-Nodes (266): _actionable, alignment, alt, _badge, bold, bound, build, card (+258 more)
-
 ### Community 8 - "SqlPersistence"
-Cohesion: 0.01
-Nodes (145): db, isolated, latency, setup, statements, steps, tapCount, resolveTenantAppMetadata() (+137 more)
-
-### Community 9 - "LightningPageMetadata"
 Cohesion: 0.02
-Nodes (155): appManagerFieldDefinitions, AppManagerFieldKey, validateAppManagerField(), cloneAppConfiguration(), AppDraft, appDraftFromMetadata(), AppManager(), cancel() (+147 more)
+Nodes (135): Actor, api, authenticated(), AuthenticatedRequest, wrap(), registerDynamicApiRoutes(), autoNumberSettings(), Deps (+127 more)
 
-### Community 10 - "rbac-engine.ts"
+### Community 9 - "FlowEngineCore.ts"
 Cohesion: 0.02
-Nodes (129): Actor, api, authenticated(), AuthenticatedRequest, wrap(), registerDynamicApiRoutes(), autoNumberSettings(), Deps (+121 more)
+Nodes (139): enforceFlowBusinessCalendar(), EdgeRow, FlowRuntime, advance(), evaluate(), prepareFormula(), prepareNodeFormulas(), resolveResource() (+131 more)
+
+### Community 10 - "authClient.ts"
+Cohesion: 0.02
+Nodes (179): @simplewebauthn/browser@^14.0.0, setLocalRecordSetProvider(), ConnectionHealthIndicator(), ProfilePasswordMenu(), reset(), resetPin(), savePin(), submit() (+171 more)
 
 ### Community 11 - "engineCore"
 Cohesion: 0.04
 Nodes (54): rowIntPointer(), clientAddress(), convertSharedQuery(), readJSON(), tokenResponse(), writeError(), writeJSON(), resolveTranslations() (+46 more)
 
-### Community 12 - "setupAppShell.tsx"
-Cohesion: 0.02
-Nodes (147): cachedLanding(), takeLandingPrefetch(), FailedFlowJob, FlowInterviewsProps, interviewState(), ActionRow, HistoryRow, Request (+139 more)
-
-### Community 13 - "react"
-Cohesion: 0.02
-Nodes (121): useModalAccessibility(), useModalAccessibility(), AppExchange(), action(), uninstallFromCard(), AppInstallPreview, AppPrerequisiteStatus, ConnectorAppWorkspace (+113 more)
-
-### Community 14 - "page-code-runtime.ts"
-Cohesion: 0.02
-Nodes (146): BATCH_BUDGET_MS, db, isolated, listener, LIVE_BUDGET_MS, LIVE_E2E_BUDGET_MS, SCREENS, setup (+138 more)
-
-### Community 15 - "page-compiler/compilePage.ts"
-Cohesion: 0.02
-Nodes (156): actionFunctionNames, ActionPlanDataSplit, ActionStep, compileActionPlan(), add(), takeAlias(), isActionPlan(), nameOf() (+148 more)
-
-### Community 16 - "Value"
+### Community 12 - "Value"
 Cohesion: 0.04
 Nodes (69): walkPath(), customLogicFilter(), flowScalarMatches(), parseLogicFilter(), parseLogicFilterAnd(), parseLogicFilterPrimary(), parseSubflowMappings(), flowErrorf() (+61 more)
 
-### Community 17 - "usePageManagement.tsx"
-Cohesion: 0.02
-Nodes (137): hasCodeDrafts(), pendingCodeSave(), convertAppPages(), COMPONENT_ID_MAX_LENGTH, duplicatePageComponentId(), referenceKeys, remapReferences(), renamePageComponentId() (+129 more)
-
-### Community 18 - "formulaText.ts"
-Cohesion: 0.02
-Nodes (108): PROFILE_TO_COMPANY_FIELD, readComponentProperty(), hasPageValue(), withoutPageValues(), fieldValue(), compileDisplayFormula(), compileDisplayNode(), deviceTillValue() (+100 more)
-
-### Community 19 - "smart_cart.props.g.dart"
+### Community 13 - "smart_cart.props.g.dart"
 Cohesion: 0.01
 Nodes (175): label, backgroundColor, badgeText, binding, borderColor, cardsPerRow, cartColumn1Alignment, cartColumn1Bold (+167 more)
 
-### Community 20 - "smart_cart.dart"
+### Community 14 - "formulaText.ts"
+Cohesion: 0.02
+Nodes (104): heldFor(), readComponentProperty(), withComponentProperties(), componentReaderKey, deviceTillValue(), crc32(), CRC_TABLE, pageCodeFiles() (+96 more)
+
+### Community 15 - "smart_cart.dart"
 Cohesion: 0.01
 Nodes (173): amountFields, bound, build, cart, _cell, _cellStyle, _columnAlignment, _columnBold (+165 more)
 
-### Community 21 - ".require"
+### Community 16 - ".transaction"
 Cohesion: 0.03
-Nodes (58): CustomFieldDefinition, CustomFieldType, CustomMetadataService, CustomMetadataTypeInput, CustomScalar, CustomSettingInput, definitionView(), insertTypedValue() (+50 more)
+Nodes (66): InitialUserInput, seedInitialUser(), withRecordTransaction(), APP_ACCESS_SECONDS, AppScope, AuthenticationService, fingerprint(), mintToken() (+58 more)
 
-### Community 22 - "pageCode.ts"
-Cohesion: 0.02
-Nodes (115): COMPONENT_VALUES, checkPageFormulas(), fieldNameErrors(), visit(), fieldPositions(), isFormulaShaped(), PageFormulaIssue, plainName() (+107 more)
-
-### Community 23 - "NamedCredentialService"
-Cohesion: 0.03
-Nodes (94): db, pool, bindPublicHttpCredentialVariables(), expandFlowHttpText(), FlowHttpScalar, FlowHttpVariables, mapFlowHttpResponse(), mapped() (+86 more)
-
-### Community 24 - "testing.T"
+### Community 17 - "testing.T"
 Cohesion: 0.04
 Nodes (133): main(), IsNotFound(), IsPermissionDenied(), TestErrorCodesMatchByCode(), TestChangedDataAndFingerprint(), credentialKeysFromEnvironment(), fieldRulesCore(), TestFormulaDefaultCycleAndBadResult() (+125 more)
 
-### Community 25 - "go-runtime/main.go"
+### Community 18 - "apiRequest"
+Cohesion: 0.02
+Nodes (120): apiRequest(), ApprovalProcessManager(), remove(), save(), startNew(), Asset, supported, TenantFilePicker() (+112 more)
+
+### Community 19 - "go-runtime/main.go"
 Cohesion: 0.04
 Nodes (61): TestGeneratedActionCallsThroughServices(), auditValueText(), changedFields(), calloutVariables(), connectorNeeds(), readCalloutPath(), connectorTestService(), providerProperties() (+53 more)
 
-### Community 26 - "CustomComponentPropertyEditor.tsx"
+### Community 20 - "named-credential-service.ts"
 Cohesion: 0.02
-Nodes (104): formulaFunctionPrefix(), availableComponentSettings(), blocked, componentSettingAvailable(), componentSettingIssues(), ComponentSettingKind, mergeComponentSettings(), PROPERTY_SCHEMA_VERSION (+96 more)
+Nodes (110): bindPublicHttpCredentialVariables(), expandFlowHttpText(), FlowHttpScalar, FlowHttpVariables, mapFlowHttpResponse(), mapped(), own(), parseFlowHttpMapping() (+102 more)
 
-### Community 27 - "setup-ux-fixture.jsx"
+### Community 21 - "smart_mask.dart"
 Cohesion: 0.02
-Nodes (96): Choice, InstalledPackage, MetadataPackage, MetadataPackageManager(), Preview, Request, CanvasFloatingActions(), defaultFlow (+88 more)
+Nodes (133): _FirstOrNull, buildSmartComponent, flagProperty, label, nullableNumberProperty, numberProperty, textProperty, Extension on String (+125 more)
 
-### Community 28 - "metadata-package-service.ts"
-Cohesion: 0.03
-Nodes (93): registerPackageApiController(), ConnectorAppName, connectorApps, Definition, Field, installConnectorApp(), isConnectorApp(), manifest() (+85 more)
+### Community 22 - "setup-ux-fixture.jsx"
+Cohesion: 0.02
+Nodes (90): Choice, InstalledPackage, MetadataPackage, MetadataPackageManager(), Preview, Request, CanvasFloatingActions(), briefcaseFailureMessage() (+82 more)
 
-### Community 29 - "actionState"
+### Community 23 - "actionState"
 Cohesion: 0.04
 Nodes (59): Channel, calloutText(), argCount(), cleanNumber(), compareValues(), distanceKilometres(), fieldOf(), formatNumber() (+51 more)
 
-### Community 30 - "source/appPackage.ts"
-Cohesion: 0.03
-Nodes (109): appPackageHash(), appPackageIssues(), appPackageObjects(), AppPackageObjectsLoader, AppPackageResolver, AppPackageRoutes, appsWithPackagedPage(), buildAppPackage() (+101 more)
+### Community 24 - "server.ts"
+Cohesion: 0.02
+Nodes (109): reconcileCoreObjectDefaults(), reconcileCoreObjects(), seedMailAdminPermissions(), seedOneEnginePolicy(), seedPlatformOneEngineDeploymentPermission(), TENANT_DEVELOPER_PERMISSION_SET, upgradeTenantDeveloperPolicy(), CHATTER_APP_APIS (+101 more)
 
-### Community 31 - "components/index.ts"
+### Community 25 - "RecordWorkspace"
 Cohesion: 0.03
-Nodes (92): ASSET_IMAGE_TSX, ComponentBindings, componentClassName(), cssImport(), defineComponent(), literalAttribute(), PropKind, siblingImport() (+84 more)
+Nodes (103): isPropertyRecord(), ContextMenu(), ContextMenuAction, blocked, PageStatePropertyBindingsEditor(), Props, RichTextBlockEditor(), addLink() (+95 more)
 
-### Community 32 - "smart_chart.dart"
+### Community 26 - "react"
+Cohesion: 0.03
+Nodes (90): useModalAccessibility(), useModalAccessibility(), AppExchange(), action(), uninstallFromCard(), AppInstallPreview, AppPrerequisiteStatus, ConnectorAppWorkspace (+82 more)
+
+### Community 27 - "smart_image.dart"
+Cohesion: 0.02
+Nodes (138): alt, _badge, border, bound, build, _buildBound, _busy, _button (+130 more)
+
+### Community 28 - "page-code-runtime.ts"
+Cohesion: 0.03
+Nodes (70): COMPONENT_VALUES, toPairs(), SHOWN_ROWS, CommunicationChannel, actionTurnKey(), Actor, AGGREGATE_KIND, AGGREGATE_KINDS (+62 more)
+
+### Community 29 - "object-definition.ts"
+Cohesion: 0.03
+Nodes (79): resolveTenantAppMetadata(), loadAppNavigation(), validateAppNavigation(), loadTenantApps(), seedPublishedAppPackage(), flowFormulaReferences(), visit(), isReservedRootName() (+71 more)
+
+### Community 30 - "tokenize"
+Cohesion: 0.03
+Nodes (110): actionFunctionNames, ActionPlanDataSplit, ActionStep, compileActionPlan(), add(), takeAlias(), nameOf(), normalizeFlowCalls() (+102 more)
+
+### Community 31 - "smart_id_card.props.g.dart"
+Cohesion: 0.01
+Nodes (133): backgroundColor, borderColor, wrapText, autoRecordScope, badgeBodyColor, badgeBodyColorGradient, badgeBold, badgeBorderColor (+125 more)
+
+### Community 32 - "smart_id_card.dart"
+Cohesion: 0.02
+Nodes (131): _actionable, alignment, alt, _badge, bold, bound, build, card (+123 more)
+
+### Community 33 - "smart_chart.dart"
 Cohesion: 0.02
 Nodes (125): _StripesPainter, _BagIconPainter, at, axis, _BarPainter, barRadius, _bars, body (+117 more)
 
-### Community 33 - ".transaction"
-Cohesion: 0.03
-Nodes (79): db, isolated, setup, CHATTER_APP_APIS, CHATTER_COMPONENT_APIS, CHATTER_PAGE_APIS, CHATTER_PERMISSION_SETS, REMOVED_APP_APIS (+71 more)
-
 ### Community 34 - "flow-formula-runtime.ts"
 Cohesion: 0.04
-Nodes (100): createCriteriaFormulaCollection(), createNamedFormulaCollection(), CriteriaCollectionItem, deriveFormulaCollection(), FormulaTableCollection, matchesFormulaCollectionCriterion(), mergeFormulaCollectionValues(), append() (+92 more)
+Nodes (103): createCriteriaFormulaCollection(), createNamedFormulaCollection(), CriteriaCollectionItem, deriveFormulaCollection(), FormulaTableCollection, matchesFormulaCollectionCriterion(), mergeFormulaCollectionValues(), append() (+95 more)
 
-### Community 35 - "generateCode.ts"
+### Community 35 - "ObjectMetadata"
 Cohesion: 0.03
-Nodes (102): uiProperty(), assignedProperty(), isBrowserOnlyReference(), modernizeFormula(), AGGREGATE_FORMULAS, asBoolean(), BOOLEAN_CODE, FORMULA_DICTIONARY (+94 more)
+Nodes (91): formulaFunctionPrefix(), getFormulaFunctionNames(), matchingFormulaFunctions(), withoutPageValues(), NamedComponent, filterReferenceBrowser(), lower(), ReferenceBrowser() (+83 more)
 
-### Community 36 - "ui_page_renderer.dart"
-Cohesion: 0.02
-Nodes (109): assets, availableHeight, availableWidth, _bindingFor, bindings, build, canvasFillColor, canvasFit (+101 more)
-
-### Community 37 - "CompiledPageRuntime.tsx"
+### Community 36 - "metadata-package-service.ts"
 Cohesion: 0.03
-Nodes (89): readDeviceLocation(), COLOR_PROPERTIES, COMPONENT_PROPERTIES, COMPONENT_STATE_FIELDS, ComponentState, ComponentStateField, componentStateFromEvent(), componentStateMentionPattern (+81 more)
+Nodes (75): registerPackageApiController(), allowedButtons, CompactLayout, CompactLayoutAssignment, loadObjectLayoutControls(), ObjectLayoutControls, persistObjectLayoutControls(), validId() (+67 more)
 
-### Community 38 - "pageLiveWiring.ts"
+### Community 37 - "serverActionRuntime.ts"
 Cohesion: 0.03
-Nodes (85): MAX_RELAY_BYTES, MAX_STREAMS_PER_TENANT, MAX_STREAMS_PER_USER, useChannelAccess(), CompiledDataLayer, connect(), emit(), isOwnBatch() (+77 more)
+Nodes (91): COMPANY_OBJECT, companyReceipt(), PROFILE_TO_COMPANY_FIELD, seedCompanyObject(), seedCompanyRecord(), stored(), ConnectionSnapshot, ReceiptSetting (+83 more)
 
-### Community 39 - "smart_report_builder.dart"
+### Community 38 - "smart_report_builder.dart"
 Cohesion: 0.02
 Nodes (112): _api, _base, bound, build, _builder, _button, _canBuild, _canCreate (+104 more)
 
-### Community 40 - "MetadataBoundPageComponent.tsx"
-Cohesion: 0.05
-Nodes (98): PartialActionError, componentStateName(), activePageRecordFilters(), implicitPageStateKeys(), isPropertyRecord(), referencedMentionPaths(), resolveCollectionMentionRows(), resolveComponentMentionRows() (+90 more)
-
-### Community 41 - "ref_node_assert"
+### Community 39 - "ref_node_assert"
 Cohesion: 0.03
-Nodes (46): built, db, support, db, files, support, browser, css (+38 more)
+Nodes (47): db, files, support, browser, css, fixtures, attachedTill(), page (+39 more)
 
-### Community 42 - "PageReferences.ts"
+### Community 40 - "SetupApp"
 Cohesion: 0.03
-Nodes (81): isScreenAction(), ACTION_FORMULA_DECLARATIONS, ACTION_FORMULA_FUNCTIONS, actionFormulaFunctions, dataFormulaFunctions, formulaAllowedInContext(), FormulaCategory, formulaCategory() (+73 more)
+Nodes (73): resolveComponentSettings(), Notification, NotificationBell(), markRead(), setupNavigation, isLiveConnected(), PageToolbarAction, resolvePageToolbarActions() (+65 more)
 
-### Community 43 - "smart_table.dart"
-Cohesion: 0.02
-Nodes (108): _actions, align, bound, build, callback, _cellValue, color, _columns (+100 more)
-
-### Community 44 - "smart_table.props.g.dart"
-Cohesion: 0.02
-Nodes (109): label, backgroundColor, column2Align, column2Header, column2Source, column3Align, column3Color, column3Header (+101 more)
-
-### Community 45 - "setup-records.ts"
+### Community 41 - "AppPackage/appPackage.ts"
 Cohesion: 0.03
-Nodes (58): requireCodeOperator(), ReceiptSetting, receiptSettings, receiptValue(), DeveloperAccount, hasPlatformOneEngine(), holdsReservedPermissionSet(), HUMAN_USER (+50 more)
+Nodes (97): openerMirrorKey(), preloadComponentRenderers(), addScript(), appPackageComponentTypes(), appPackagePage(), byApp, changeListeners, Device (+89 more)
 
-### Community 46 - "PageManagerView.tsx"
+### Community 42 - "smart_table.dart"
+Cohesion: 0.02
+Nodes (107): _actions, align, bound, build, callback, _cellValue, color, _columns (+99 more)
+
+### Community 43 - "smart_table.props.g.dart"
+Cohesion: 0.02
+Nodes (108): backgroundColor, borderColor, column1Color, column1Header, column2Align, column2Color, column3Align, column3Color (+100 more)
+
+### Community 44 - "ui_page_renderer.dart"
+Cohesion: 0.02
+Nodes (102): assets, availableHeight, availableWidth, _bindingFor, bindings, build, canvasFillColor, canvasFit (+94 more)
+
+### Community 45 - "generateCode.ts"
+Cohesion: 0.04
+Nodes (89): uiProperty(), assignedProperty(), isBrowserOnlyReference(), AGGREGATE_FORMULAS, asBoolean(), BOOLEAN_CODE, FORMULA_DICTIONARY, FormulaEntry (+81 more)
+
+### Community 46 - "smart_card_grid.dart"
+Cohesion: 0.02
+Nodes (101): _badge, bound, build, _card, _cardButton, contrast, createState, _customButton (+93 more)
+
+### Community 47 - "smart_card_grid.props.g.dart"
+Cohesion: 0.02
+Nodes (103): autoRecordScope, backgroundColor, backgroundColorGradient, badgeBold, badgeBorderColor, badgeOffsetY, badgeRadius, badgeShadow (+95 more)
+
+### Community 48 - "smart_text.dart"
 Cohesion: 0.03
-Nodes (72): BuilderTab, RibbonControlKind, RibbonTab, SharedRibbonCatalog, apiOf(), choiceAllows(), choicesOf(), conditionAllows() (+64 more)
-
-### Community 47 - "smart_card_grid.dart"
-Cohesion: 0.02
-Nodes (102): _badge, bound, build, _card, _cardButton, contrast, createState, _customButton (+94 more)
-
-### Community 48 - "smart_card_grid.props.g.dart"
-Cohesion: 0.02
-Nodes (104): autoRecordScope, backgroundColor, backgroundColorGradient, badgeBold, badgeBorderColor, badgeHeight, badgeShadow, badgeTextColor (+96 more)
+Nodes (93): alignment, build, _buildBound, child, _closeKeypad, _controller, createState, allowImageUpload (+85 more)
 
 ### Community 49 - "smart_selector.dart"
 Cohesion: 0.03
@@ -832,425 +838,425 @@ Nodes (94): _active, _allOptions, bound, build, _buildPanelOverlay, caption, _cl
 Cohesion: 0.03
 Nodes (95): _adding, _addingFocus, _addingName, badge, border, bound, build, _cancelGesture (+87 more)
 
-### Community 51 - "pageComponentBindings.ts"
-Cohesion: 0.04
-Nodes (70): dateInputType(), DynamicValue, Filter, FilterFieldCombobox(), choose(), handleKeys(), option(), isBlank() (+62 more)
-
-### Community 52 - "smart_text.dart"
+### Community 51 - "formula-sql-runtime.ts"
 Cohesion: 0.03
-Nodes (93): alignment, build, _buildBound, child, _closeKeypad, _controller, createState, allowImageUpload (+85 more)
+Nodes (79): ACTION_FORMULA_DECLARATIONS, ACTION_FORMULA_FUNCTIONS, actionFormulaFunctions, dataFormulaFunctions, formulaAllowedInContext(), FormulaCategory, formulaCategory(), SQL_QUERY_FORMULAS (+71 more)
 
-### Community 53 - "propsOf"
+### Community 52 - "components/index.ts"
 Cohesion: 0.05
-Nodes (74): classNames(), cleanText(), componentId(), componentName(), cssStyleKeys(), finite(), generatePageCss(), isFormula() (+66 more)
+Nodes (58): ASSET_IMAGE_TSX, ComponentBindings, componentClassName(), cssImport(), defineComponent(), literalAttribute(), PropKind, siblingImport() (+50 more)
 
-### Community 54 - "metadata.ts"
-Cohesion: 0.03
-Nodes (75): declaredFlowInputs(), declaredFlowOutputs(), decodeInputSource(), encodeInputSource(), InputSource, InputSourceKind, isSafeEventPath(), isSessionField() (+67 more)
+### Community 53 - "SmartRuntime.jsx"
+Cohesion: 0.05
+Nodes (69): OneTenantImage(), tenantImageWidth(), types, useTenantImageSource(), useTenantImageWidth(), widths, SmartComponent(), SmartComponent() (+61 more)
 
-### Community 55 - "smart_calendar.dart"
+### Community 54 - "smart_calendar.dart"
 Cohesion: 0.03
 Nodes (90): bound, build, calendar, _CalendarEvent, createState, id, _dateFrom, _dateSource (+82 more)
 
-### Community 56 - "reportrunner.go"
+### Community 55 - "reportrunner.go"
 Cohesion: 0.06
 Nodes (54): numberValue(), escapeReportXML(), formatJSNumber(), jsString(), reportColumnName(), reportCSV(), reportFileName(), reportSheetName() (+46 more)
 
-### Community 57 - "SmartRuntime.jsx"
+### Community 56 - "pageLogic.ts"
+Cohesion: 0.04
+Nodes (74): AppObject, ComponentBindings, CONTRACT_VERSION, GeneratedFile, LayoutNode, ModelIndex, PageLogicInput, PageLogicOutput (+66 more)
+
+### Community 57 - "PageApiController.ts"
 Cohesion: 0.05
-Nodes (70): formulaConverter(), getTenantBrand(), store(), subscribeTenantBrand(), OneTenantImage(), tenantImageWidth(), types, useTenantImageSource() (+62 more)
+Nodes (67): appPackageHash(), appPackageObjects(), AppPackageObjectsLoader, appPackagePageApis(), AppPackageResolver, AppPackageRoutes, appsWithPackagedPage(), buildAppPackage() (+59 more)
 
-### Community 58 - "smart_keyboard.dart"
-Cohesion: 0.03
-Nodes (89): _applyKey, _autoCapitalize, bound, build, component, createState, label, _visible (+81 more)
-
-### Community 59 - "smart_mask.dart"
-Cohesion: 0.03
-Nodes (78): _FirstOrNull, UiPageRenderer, _UiPageRendererState, _SmartCalendarSurface, _SmartCalendarSurfaceState, _QtyBox, _QtyBoxState, _SmartCartSurface (+70 more)
-
-### Community 60 - "scheduled-action-service.ts"
+### Community 58 - "pageCode.ts"
 Cohesion: 0.04
-Nodes (48): usesRecordCount(), runPostCommit(), FileRow, imageDimensions(), RecordFileService, signatures, validateImageDimensions(), validateTenantImage() (+40 more)
+Nodes (53): modernizeFormula(), F, O, expressionSource(), looksLikeFormula(), pageTextKey(), ROW_FIELDS, ACTION_KEY_MARK (+45 more)
 
-### Community 61 - "pageCompiler.test.ts"
+### Community 59 - "page-compiler/compilePage.ts"
 Cohesion: 0.04
-Nodes (64): isCompiledStateReference(), CompiledAction, CompiledFormula, CompiledPage, actionFunction(), doc(), value(), actionInputToJs() (+56 more)
+Nodes (68): checkPageFormulas(), fieldNameErrors(), visit(), fieldPositions(), isFormulaShaped(), PageFormulaIssue, plainName(), RECORD_FUNCTIONS (+60 more)
 
-### Community 62 - "page_layout.dart"
-Cohesion: 0.02
-Nodes (77): base, best, bestHeight, bounded, byHeight, byVariant, byWidth, canvasExtraWidth (+69 more)
+### Community 60 - "legacy-isolate.ts"
+Cohesion: 0.05
+Nodes (61): codeBody(), PAGE_CODE_VERSION, PageCode, DISPLAY_ONLY, markServerActions(), names(), PageValueRules, pageValueRules() (+53 more)
 
-### Community 63 - "package:flutter/material.dart"
+### Community 61 - "package:flutter/material.dart"
 Cohesion: 0.03
-Nodes (61): ShellCanvasFit, app, component, main, page, canvasFit, component, main (+53 more)
+Nodes (61): ShellCanvasFit, comparator, expectGolden, expectLater, skippedGoldenCount, app, component, main (+53 more)
 
-### Community 64 - "object-manager-metadata.ts"
+### Community 62 - "codeEditorModel.ts"
+Cohesion: 0.06
+Nodes (73): autoNumberDuplicateSubs(), close(), codeBlocks(), dedent(), generalSubs(), isReservedSubName(), nextFreeSubName(), renameSubBlock() (+65 more)
+
+### Community 63 - "smart_tabs.dart"
 Cohesion: 0.04
-Nodes (46): allowedButtons, CompactLayout, CompactLayoutAssignment, loadObjectLayoutControls(), ObjectLayoutControls, persistObjectLayoutControls(), validId(), apiName() (+38 more)
+Nodes (77): bound, build, channel, _contrast, createState, id, label, tabs (+69 more)
 
-### Community 65 - "shell_integration_test.dart"
-Cohesion: 0.03
-Nodes (67): OfflineTransport, FakeTransport, actionRequests, base, _FakeGoServer, _FakeTransport, getJson, _handle (+59 more)
+### Community 64 - "page-inventory-csv.ts"
+Cohesion: 0.05
+Nodes (69): prepareInventoryBatch(), readComponentContract(), applyInventoryCsv(), layoutMatches(), Block, componentApi(), componentType(), csvCell() (+61 more)
 
-### Community 66 - "Map"
-Cohesion: 0.02
-Nodes (69): asset, assetPaths, _assetReference, assets, base, baseUrl, hasBase, hashCode (+61 more)
+### Community 65 - "PageScriptController.ts"
+Cohesion: 0.05
+Nodes (39): asCompilerObjects(), asCompilerPage(), issueAppPageScript(), PageScriptDeps, registerPageScriptPublicRoute(), registerPageScriptRoutes(), appPackageBuilds(), codeBuild() (+31 more)
 
-### Community 67 - "mcp-tools.ts"
-Cohesion: 0.04
-Nodes (63): resolveDefaultValues(), resolveDefault(), Values, DeclarativeRuleError, DeclarativeRules, resolve(), organizationGlobals, profileGlobals (+55 more)
-
-### Community 68 - "compiledPageStore.ts"
-Cohesion: 0.03
-Nodes (55): CompiledDataSource, CompiledPageStore, COMPLETE_SOURCE_LIMIT, emptySnapshot, isWord(), Listener, mentionsWord(), movesInSort() (+47 more)
-
-### Community 69 - "smart_tabs.dart"
-Cohesion: 0.04
-Nodes (79): bound, build, channel, _contrast, createState, id, label, tabs (+71 more)
-
-### Community 70 - "shell_app.dart"
-Cohesion: 0.03
-Nodes (75): _acceptPlatformLogin, _appAccessToken, _appApiName, _appLabel, _applyActionResult, _applyBindingResult, _applyEffect, _applyPageData (+67 more)
-
-### Community 71 - "go.mjs"
+### Community 66 - "go.mjs"
 Cohesion: 0.09
 Nodes (56): coerceValue(), COMPONENT_WIDGETS, componentDart(), dartNestedLiteral(), DROPPED_CLASSIFICATION, droppedClassification(), droppedProperties, generateDart() (+48 more)
 
-### Community 72 - "lucide-react"
-Cohesion: 0.04
-Nodes (52): dependencies, lucide-react@^0.468.0, react@^18.3.1, react-dom@^18.3.1, @simplewebauthn/browser@^14.0.0, ChecklistChoice, ChecklistMultiSelect(), Props (+44 more)
+### Community 67 - "shell_app.dart"
+Cohesion: 0.03
+Nodes (73): _acceptPlatformLogin, _appAccessToken, _appApiName, _appLabel, _applyActionResult, _applyBindingResult, _applyEffect, _applyPageData (+65 more)
 
-### Community 73 - "app-domain-service.ts"
+### Community 68 - "FieldMetadata"
 Cohesion: 0.06
-Nodes (39): Actor, noStore(), registerAppDomainPublicRoutes(), registerAppDomainSignedInRoutes(), Req, requestHost(), route(), Actor (+31 more)
+Nodes (55): dateInputType(), DynamicValue, Filter, isBlank(), isFilter(), isPicklist(), RecordFilterEditor(), set() (+47 more)
 
-### Community 74 - "smart_ticket_board.dart"
+### Community 69 - "smart_ticket_board.dart"
 Cohesion: 0.03
 Nodes (73): 0, accent, badge, board, bound, build, _buttons, _card (+65 more)
 
-### Community 75 - "smart_ticket_board.props.g.dart"
+### Community 70 - "smart_ticket_board.props.g.dart"
 Cohesion: 0.03
 Nodes (75): id, backgroundColor, badgeBodyColor, badgeBold, badgeRadius, badgeText, badgeTextColor, badgeTextSize (+67 more)
 
-### Community 76 - "codeEditorModel.ts"
-Cohesion: 0.06
-Nodes (70): autoNumberDuplicateSubs(), close(), codeBlocks(), dedent(), isReservedSubName(), nextFreeSubName(), renameSubBlock(), isSystemRecordField() (+62 more)
-
-### Community 77 - "smart_numpad.dart"
+### Community 71 - "smart_numpad.dart"
 Cohesion: 0.03
 Nodes (72): _applyKey, bound, build, component, _controller, createState, _shadow, _dateText (+64 more)
 
-### Community 78 - "smart_numpad.props.g.dart"
+### Community 72 - "smart_numpad.props.g.dart"
 Cohesion: 0.03
 Nodes (74): shadow, binding, borderColor, customButton1Bold, customButton1Fill, customButton1Height, customButton1Label, customButton1Shape (+66 more)
 
-### Community 79 - "memoryState"
+### Community 73 - "PageReferences.ts"
+Cohesion: 0.04
+Nodes (55): COLOR_PROPERTIES, COMPONENT_PROPERTIES, COMPONENT_STATE_FIELDS, ComponentState, ComponentStateField, componentStateMentionPattern, componentStateReferencePattern, Held (+47 more)
+
+### Community 74 - "memoryState"
 Cohesion: 0.06
 Nodes (27): decodeLiteralDefault(), isBareRecordReference(), isMasterDetail(), validationError(), cloneRecord(), newMemoryState(), initialiseRollups(), rollupFiltersMatch() (+19 more)
 
-### Community 80 - "smart_image.dart"
-Cohesion: 0.03
-Nodes (70): alt, _badge, border, bound, build, _buildBound, _busy, _button (+62 more)
+### Community 75 - "app-publishing-service.ts"
+Cohesion: 0.06
+Nodes (51): ConnectorAppName, connectorApps, Definition, Field, installConnectorApp(), isConnectorApp(), manifest(), Operation (+43 more)
 
-### Community 81 - "global-value-set-service.ts"
-Cohesion: 0.05
-Nodes (51): DuplicateEvidence, DuplicateMatchField, filterReadableDuplicateEvidence(), isReservedRootName(), FormulaValueType, DefinitionKind, definitionKinds, EmailAlertDetails (+43 more)
-
-### Community 82 - "fillGradient.mjs"
-Cohesion: 0.07
-Nodes (55): pageFormulaTruth(), cache, componentFormula(), CONVERTER, formulaLike(), runComponentFormula(), disabledWhen(), hiddenByShowWhen() (+47 more)
-
-### Community 83 - "pageLogic.ts"
-Cohesion: 0.05
-Nodes (59): localAliases(), isIdentifier(), ALL_HELPERS, Helper, HELPERS, helperSource(), camel(), Cards (+51 more)
-
-### Community 84 - "screenFormula.ts"
-Cohesion: 0.05
-Nodes (63): apiStream(), startDevicePresence(), assignDeviceTill(), attachedDevices(), DeviceTill, DeviceTillChoice, DeviceTillState, deviceTillState() (+55 more)
-
-### Community 85 - "smart_profile_grid.dart"
+### Community 76 - "smart_profile_grid.dart"
 Cohesion: 0.03
 Nodes (70): _badge, bound, build, _card, contrast, createState, formulaLike, grid (+62 more)
 
-### Community 86 - "smart_image.props.g.dart"
-Cohesion: 0.03
-Nodes (70): borderWidth, opacity, radius, allowImageUpload, backgroundColor, badgeBorderColor, badgeHeight, badgeOffsetX (+62 more)
+### Community 77 - "smart_report_builder/SmartComponent.jsx"
+Cohesion: 0.06
+Nodes (67): blankReport(), BUCKETS, cellText(), chartColumns(), columnKey(), columnValues(), cutMessage(), DATE_PRESETS (+59 more)
 
-### Community 87 - "smart_profile_grid.props.g.dart"
+### Community 78 - "smart_profile_grid.props.g.dart"
 Cohesion: 0.03
 Nodes (70): autoRecordScope, backgroundColor, badgeAlignment, badgeBodyColor, badgeBold, badgeHeight, badgeRadius, badgeText (+62 more)
 
-### Community 88 - "smart_qr.dart"
+### Community 79 - "PageCodeEditor.tsx"
+Cohesion: 0.06
+Nodes (65): addAppModule(), changed(), Entry, entry(), listeners, load(), MODULE_NAME, modulesPath() (+57 more)
+
+### Community 80 - "smart_qr.dart"
 Cohesion: 0.04
 Nodes (68): align, all, apply, best, bit, bits, blocks, blocksM (+60 more)
 
-### Community 89 - "rbac-contract.ts"
+### Community 81 - "plainFormulas.ts"
+Cohesion: 0.05
+Nodes (53): PageReference, actionLines(), actionVariableNames(), aggregate(), AGGREGATE_CALLS, AGGREGATES, aliasNamesIn(), blankStep() (+45 more)
+
+### Community 82 - "rbac-contract.ts"
 Cohesion: 0.05
 Nodes (54): reverse, systemPermissionBindings, toDisplayedPermission(), toPermissionRule(), assignments(), RbacAdministration, effectiveSources(), holdsOneEngine() (+46 more)
 
-### Community 90 - "package.go"
+### Community 83 - "package.go"
 Cohesion: 0.06
 Nodes (42): loadPackage(), readCurrentPointer(), packageAllowed(), roleAllows(), roleDenies(), appAccess, asset, blockedItem (+34 more)
 
-### Community 91 - "MemoryStore"
+### Community 84 - "live-changes.ts"
+Cohesion: 0.04
+Nodes (55): db, isolated, setup, BATCH_BUDGET_MS, db, isolated, listener, LIVE_BUDGET_MS (+47 more)
+
+### Community 85 - "SmartCart.jsx"
+Cohesion: 0.06
+Nodes (52): amountFields, canonical(), groupCartRows(), identityOf(), isPlainObject(), nonIdentity, numericAmount(), qtyOf() (+44 more)
+
+### Community 86 - "MemoryStore"
 Cohesion: 0.07
 Nodes (31): SCOPES, byteLength(), sha256(), MemoryStore, PackageScreen, Queryable, VersionRow, APP_MCP_SCHEMA (+23 more)
 
-### Community 92 - ".Query"
+### Community 87 - ".Query"
 Cohesion: 0.06
 Nodes (27): writtenObjects(), aggregateValues(), clampLimit(), decodeCursor(), encodeCursor(), dataService, isBlankValue(), matchesFilter() (+19 more)
 
-### Community 93 - "smart_report_api.dart"
+### Community 88 - "smart_report_api.dart"
 Cohesion: 0.03
 Nodes (66): access, app, block, canBuild, canCreate, canEdit, canManage, catalog (+58 more)
 
-### Community 94 - "smart_lookup.dart"
-Cohesion: 0.05
-Nodes (63): bound, build, _buildMenuOverlay, component, _controller, createState, didUpdateWidget, _disabled (+55 more)
-
-### Community 95 - "core-objects.ts"
-Cohesion: 0.06
-Nodes (48): deactivateUnavailableBundledComponents(), CART_OBJECTS, seedCartObjects(), APPOINTMENT_OBJECTS, APPOINTMENT_STATUSES, seedAppointmentObjects(), CORE_CASH_LEDGER_FIELDS, PICKLISTS (+40 more)
-
-### Community 96 - "check_smart_widgets_api.mjs"
+### Community 89 - "check_smart_widgets_api.mjs"
 Cohesion: 0.04
 Nodes (54): barrel, buttonProps, cartProps, components, contextDependentCount, eventCount, failures, fileHash() (+46 more)
 
-### Community 97 - "ObjectManager"
+### Community 90 - "ObjectManager"
 Cohesion: 0.07
 Nodes (56): AutoNumberSeriesSettings(), describe(), nameOf(), save(), setScope(), FieldSelectorList(), ObjectManager(), addCompactLayout() (+48 more)
 
-### Community 98 - "smart_textbox.dart"
+### Community 91 - "smart_lookup.dart"
 Cohesion: 0.05
-Nodes (60): build, _buildBound, _controller, createState, wrapText, _debounce, didUpdateWidget, dispose (+52 more)
+Nodes (61): bound, build, _buildMenuOverlay, component, _controller, createState, didUpdateWidget, _disabled (+53 more)
 
-### Community 99 - "formula/convert.mjs"
+### Community 92 - "formula/convert.mjs"
 Cohesion: 0.09
 Nodes (56): RUNTIME_SAVED_PROPERTIES, COMMANDS, convertBindingValue(), convertFlow(), convertNested(), looksLikeFormula(), ACTION_NAMES, ACTIONS (+48 more)
 
-### Community 100 - "standaloneServerActions.test.ts"
-Cohesion: 0.05
-Nodes (51): BANNED, bannedKey(), computedKeyIsPlain(), FUNCTIONS, isPlainValue(), isTainted(), Node, ownPrototypeOfObject() (+43 more)
+### Community 93 - "smart_scanner.dart"
+Cohesion: 0.04
+Nodes (52): bound, _buffer, build, _cameraController, _cameraView, _continuous, createState, didChangeAppLifecycleState (+44 more)
 
-### Community 101 - "queries.mjs"
+### Community 94 - "queries.mjs"
 Cohesion: 0.03
 Nodes (61): APP_CODE_MODULES_QUERY, APP_HOME_PAGES_QUERY, APP_NAVIGATION_QUERY, APP_PAGES_FALLBACK_QUERY, APP_QUERY, APP_ROUTE_ALIASES_QUERY, APP_UTILITIES_QUERY, APP_VERSION_PAGES_QUERY (+53 more)
 
-### Community 102 - "main.tsx"
-Cohesion: 0.05
-Nodes (36): installPopoverDismissal(), onClick(), onKeyDown(), onPointerDown(), popupDetails(), BrandConnection, shouldLoadAnimatedBrand(), preloadAnimation() (+28 more)
+### Community 95 - "propsOf"
+Cohesion: 0.08
+Nodes (52): classNames(), cleanText(), componentId(), componentName(), cssStyleKeys(), finite(), generatePageCss(), isFormula() (+44 more)
 
-### Community 103 - "SmartCart.jsx"
-Cohesion: 0.07
-Nodes (48): ACTION_AREA, align(), border(), currencyFormatter(), directField(), display(), formatters, headings (+40 more)
-
-### Community 104 - "smart_line_items.dart"
+### Community 96 - "smart_line_items.dart"
 Cohesion: 0.05
 Nodes (59): amount, bound, build, color, dotted, extraAmount, extraText, formulaLike (+51 more)
 
-### Community 105 - "jsqr.vendor.js"
+### Community 97 - "jsqr.vendor.js"
 Cohesion: 0.05
 Nodes (37): binarize(), BitMatrix(), BitStream(), buildFunctionPatternMask(), computeDimension(), countBlackWhiteRun(), countBlackWhiteRunTowardsPoint(), decode() (+29 more)
 
-### Community 106 - "smart_dock.dart"
-Cohesion: 0.03
-Nodes (58): _activeIndex, badge, _badges, bound, build, _callbacks, createState, label (+50 more)
-
-### Community 107 - "smart_dock.props.g.dart"
-Cohesion: 0.03
-Nodes (59): label, backgroundColor, binding, dockActiveItem, dockIconSize, dockItem10Badge, dockItem10Icon, dockItem11Badge (+51 more)
-
-### Community 108 - "formula-sql-runtime.ts"
-Cohesion: 0.06
-Nodes (46): bool(), compileFormulaSql(), count(), date(), datetime(), integer(), number(), SqlFormulaBindings (+38 more)
-
-### Community 109 - "system-migrations.ts"
-Cohesion: 0.07
-Nodes (45): APP_PACKAGE_DDL, PAGE_CODE_VERSION_DDL, STANDALONE_DDL, OBJECT_WRITE_LOCK_DDL, APP_CODE_MODULE_DDL, APP_VERSION_DDL, DEVICE_JOB_DDL, GUEST_ACCESS_DDL (+37 more)
-
-### Community 110 - "flutter_offline.dart"
-Cohesion: 0.03
-Nodes (55): action, allowPlaintextForTests, answers, appApiName, attempts, bindingKey, body, CachedData (+47 more)
-
-### Community 111 - "go_server_client.dart"
+### Community 98 - "go_server_client.dart"
 Cohesion: 0.03
 Nodes (56): accessToken, allowAllTenants, app, appApiName, AppSummaryResult, assetBaseUrl, body, _client (+48 more)
 
-### Community 112 - "smart_navigation.dart"
+### Community 99 - "smart_dock.dart"
+Cohesion: 0.03
+Nodes (58): _activeIndex, badge, _badges, bound, build, _callbacks, createState, label (+50 more)
+
+### Community 100 - "smart_dock.props.g.dart"
+Cohesion: 0.03
+Nodes (59): label, backgroundColor, binding, dockActiveItem, dockIconSize, dockItem10Badge, dockItem10Icon, dockItem11Badge (+51 more)
+
+### Community 101 - "smart_textbox.dart"
 Cohesion: 0.06
-Nodes (55): bound, build, createState, label, _fieldLabel, _focused, imageSrc, keyValue (+47 more)
+Nodes (58): build, _buildBound, _controller, createState, wrapText, _debounce, didUpdateWidget, dispose (+50 more)
 
-### Community 113 - "smart_scanner.dart"
-Cohesion: 0.05
-Nodes (50): bound, _buffer, build, _cameraController, _cameraView, _continuous, createState, didChangeAppLifecycleState (+42 more)
+### Community 102 - "core-objects.ts"
+Cohesion: 0.07
+Nodes (45): deactivateUnavailableBundledComponents(), CART_OBJECTS, seedCartObjects(), APPOINTMENT_OBJECTS, APPOINTMENT_STATUSES, seedAppointmentObjects(), CORE_CASH_LEDGER_FIELDS, PICKLISTS (+37 more)
 
-### Community 114 - "ref_node_child_process"
-Cohesion: 0.06
-Nodes (43): actions, base, failures, getCredentials(), MailRunner, packaged, registerDockerMailWebRoutes(), Db (+35 more)
-
-### Community 115 - "smart_report_builder/SmartComponent.jsx"
+### Community 103 - "fillGradient.mjs"
 Cohesion: 0.09
-Nodes (53): blankReport(), BUCKETS, cellText(), chartColumns(), columnKey(), columnValues(), cutMessage(), DATE_PRESETS (+45 more)
+Nodes (44): pageFormulaTruth(), cache, componentFormula(), CONVERTER, formulaConverter(), formulaLike(), runComponentFormula(), disabledWhen() (+36 more)
 
-### Community 116 - "FlowBuilderProps"
+### Community 104 - "generatePageSource.ts"
+Cohesion: 0.06
+Nodes (49): POSITION_RULES, STYLE_RULES, DROPPED_SETTINGS, GeneratedFile, GeneratedPageSource, generatePageSource(), grouped(), indent() (+41 more)
+
+### Community 105 - "standaloneApp.ts"
+Cohesion: 0.06
+Nodes (47): depthOf(), kebabOf(), PageKind, pageKindOf(), PageLocation, pageLocation(), pascalOf(), rerootImports() (+39 more)
+
+### Community 106 - "flutter_offline.dart"
+Cohesion: 0.03
+Nodes (55): action, allowPlaintextForTests, answers, appApiName, attempts, bindingKey, body, CachedData (+47 more)
+
+### Community 107 - "page_layout.dart"
+Cohesion: 0.04
+Nodes (54): base, best, bestHeight, bounded, byHeight, byVariant, byWidth, canvasExtraWidth (+46 more)
+
+### Community 108 - "security-governance-sql-smoke.mjs"
 Cohesion: 0.05
-Nodes (22): useFlowGraphActions(), dropElement(), duplicateSelected(), resetFreeformLayout(), selectGraphPath(), setCanvasPosition(), switchCanvasMode(), FlowBuilderProps (+14 more)
+Nodes (23): baseline, readBaselineMigration(), componentContractSqlSmoke(), verifyIdentitySessionSql(), signedSamlResponse(), syntheticPasskey(), testIdpCertificate(), verifyLoginPasswordSql() (+15 more)
 
-### Community 117 - "smart_search.dart"
+### Community 109 - "scheduled-action-service.ts"
+Cohesion: 0.07
+Nodes (34): usesRecordCount(), BackendPrintTemplatePdfService, buildPrintDocument(), chromiumPdf(), companyValue(), CompanyValues, cssColor(), cssText() (+26 more)
+
+### Community 110 - "serverPageScript.ts"
+Cohesion: 0.06
+Nodes (42): isCompiledStateReference(), CompiledPage, actionFunction(), doc(), value(), actionInputToJs(), comment(), expressionToJs() (+34 more)
+
+### Community 111 - "smart_search.dart"
 Cohesion: 0.06
 Nodes (53): bound, build, _clear, component, _controller, createState, didUpdateWidget, _disabled (+45 more)
 
-### Community 118 - "VbCode.ts"
-Cohesion: 0.07
-Nodes (48): BARE_WORDS, counterReads(), DIM_CALLS, formulaAsLines(), isAction(), write(), formulaToVbCode(), formulaWrapper() (+40 more)
+### Community 112 - "smart_navigation.dart"
+Cohesion: 0.06
+Nodes (53): bound, build, createState, label, _fieldLabel, _focused, imageSrc, keyValue (+45 more)
 
-### Community 119 - "standaloneStore.ts"
-Cohesion: 0.07
-Nodes (42): joinServerFiles(), serverModuleIssue(), serverModuleJs(), buildStandalone(), bundleApp(), CHUNK, chunkMap(), chunksOf() (+34 more)
-
-### Community 120 - "String"
-Cohesion: 0.05
-Nodes (44): buildSmartComponent, flagProperty, label, nullableNumberProperty, numberProperty, textProperty, Extension on String, build (+36 more)
-
-### Community 121 - "smart_paired_screens.dart"
-Cohesion: 0.05
-Nodes (48): _act, _adding, _ago, _autoOpenLocal, bound, build, _busy, _code (+40 more)
-
-### Community 122 - "smart_video.dart"
+### Community 113 - "smart_video.dart"
 Cohesion: 0.06
 Nodes (46): _autoplay, bound, build, _completionHandled, _controller, _controllerSource, _controls, _controlsBar (+38 more)
 
-### Community 123 - "ref_node_path"
-Cohesion: 0.04
-Nodes (39): components, outputPath, root, sourceDirectory, sampleDir, generateSample(), sampleInput(), sampleOptions() (+31 more)
+### Community 114 - "server/package.json"
+Cohesion: 0.05
+Nodes (52): dependencies, acorn@^8.15.0, compression@^1.8.0, cors@^2.8.5, express@^4.21.1, isolated-vm@6.2.0, jose@^5.9.6, @node-saml/node-saml@^5.1.0 (+44 more)
 
-### Community 124 - "authClient.ts"
-Cohesion: 0.07
-Nodes (46): setLocalRecordSetProvider(), apiDownload(), ApiRequestError, batchedRecordRead, bootPageEndpoint(), bootPageEndpointFor(), earlyEditorDrafts, editorDraftKey() (+38 more)
+### Community 115 - "PageRuntime"
+Cohesion: 0.09
+Nodes (18): registerPageApiController(), requireCodeOperator(), shareWiringWithDesktop(), assertNoUnmanagedPageReferences(), registerPageDetailsController(), isSharedWiringProperty(), PageLayoutVariant, runtimeLayoutVariant() (+10 more)
 
-### Community 125 - "sheetChrome.ts"
+### Community 116 - "VbCode.ts"
+Cohesion: 0.08
+Nodes (46): BARE_WORDS, counterReads(), DIM_CALLS, formulaAsLines(), isAction(), write(), formulaToVbCode(), formulaWrapper() (+38 more)
+
+### Community 117 - "serverLists.test.ts"
+Cohesion: 0.08
+Nodes (43): tenantCompanyValue(), bounded(), CHART_PREVIEW_ROWS, CHART_SORTS, CHART_TYPES, chartAxis(), chartAxisMax(), chartNumber() (+35 more)
+
+### Community 118 - "CustomComponentPropertyEditor.tsx"
+Cohesion: 0.08
+Nodes (36): MetadataComponentProperties(), fieldPicker(), fieldsFor(), labelFor(), listProperty(), openFilterPopup(), update(), CustomComponentPropertyEditor() (+28 more)
+
+### Community 119 - "State"
 Cohesion: 0.06
-Nodes (38): isLiveConnected(), FormulaScreenDialog(), animatedClose(), popupBox(), formulaScreenWidth(), genie(), matchSheetRadius(), phoneWidth() (+30 more)
+Nodes (48): GoPublishShell, _GoPublishShellState, UiPageRenderer, _UiPageRendererState, _SmartCalendarSurface, _SmartCalendarSurfaceState, _SmartCardGridBody, _SmartCardGridBodyState (+40 more)
 
-### Community 126 - "smart_button.dart"
+### Community 120 - "smart_button.dart"
 Cohesion: 0.06
 Nodes (49): bound, build, button, clickValue, createState, disabled, dispose, _focused (+41 more)
 
-### Community 127 - "plainFormulas.ts"
-Cohesion: 0.08
-Nodes (46): PageReference, modeOf(), plainName(), SCREEN_MODES, screenArguments(), wholeNumber(), REMOVED_FORMULAS, removedFormulaError() (+38 more)
+### Community 121 - "ref_node_path"
+Cohesion: 0.04
+Nodes (41): sampleDir, generateSample(), sampleInput(), sampleOptions(), counts, declaredWorkspaces, md, navigationSource (+33 more)
 
-### Community 128 - "FlowElementSettings.tsx"
-Cohesion: 0.14
-Nodes (33): createFlowStartSettings(), renderStartSettings(), FlowElementSettings(), renderActionSettings(), renderAssignmentSettings(), renderCalloutSettings(), renderDecisionSettings(), renderRecordSettings() (+25 more)
+### Community 122 - "pageBuilderView.tsx"
+Cohesion: 0.04
+Nodes (16): LazyComponentLibrary, LazyCustomComponentPropertyEditor, LazyFlowBuilder, LazyPageComponentStyleEditor, LazyPageComponentVisualEditor, loadComponentLibrary(), loadCustomComponentPropertyEditor(), loadFlowBuilder() (+8 more)
 
-### Community 129 - "standaloneApp.ts"
+### Community 123 - "smart_paired_screens.dart"
+Cohesion: 0.05
+Nodes (46): _act, _adding, _ago, _autoOpenLocal, bound, build, _busy, _code (+38 more)
+
+### Community 124 - "ref_node_url"
+Cohesion: 0.04
+Nodes (36): components, outputPath, root, sourceDirectory, at(), iconLibrarySource(), root, connectors (+28 more)
+
+### Community 125 - "layout.ts"
+Cohesion: 0.09
+Nodes (46): allPanels(), anyOverlap(), area(), arrange(), bottom(), Bounds, boundsOf(), childrenOf() (+38 more)
+
+### Community 126 - "smart_binding.dart"
+Cohesion: 0.04
+Nodes (38): binding, build, copyWith, disabled, displayText, error, hashCode, label (+30 more)
+
+### Community 127 - "system-migrations.ts"
 Cohesion: 0.07
-Nodes (43): depthOf(), kebabOf(), PageKind, pageKindOf(), PageLocation, pageLocation(), pascalOf(), rerootImports() (+35 more)
+Nodes (34): APP_PACKAGE_DDL, PAGE_CODE_VERSION_DDL, STANDALONE_DDL, OBJECT_WRITE_LOCK_DDL, APP_CODE_MODULE_DDL, APP_VERSION_DDL, DEVICE_JOB_DDL, LIVE_CHANGES_DDL (+26 more)
 
-### Community 130 - "appFiles.ts"
-Cohesion: 0.08
-Nodes (39): AppFile, appFiles(), AppPage, cleanGeneratedFiles(), FORMATTED, formatted(), importedFile(), importedModule() (+31 more)
-
-### Community 131 - "layout.ts"
-Cohesion: 0.10
-Nodes (45): allPanels(), anyOverlap(), area(), arrange(), bottom(), Bounds, boundsOf(), childrenOf() (+37 more)
-
-### Community 132 - "tillDevice.ts"
-Cohesion: 0.11
-Nodes (39): currentSessionUserId(), forgetLanding(), setAccessToken(), setSessionUserId(), EntryTiming, LandingBootstrap, LoginResult, ProductLoginBrand (+31 more)
-
-### Community 133 - "PageComponentStyleEditor.tsx"
-Cohesion: 0.06
-Nodes (37): ComponentAppearanceCapabilities, componentAppearanceCapabilities(), supportsAppearanceProperty(), alignments, Mode, numeric, PageComponentStyleEditor(), change() (+29 more)
-
-### Community 134 - "AppWorkspace"
+### Community 128 - "AppWorkspace"
 Cohesion: 0.14
 Nodes (10): conflict(), invalid(), notFound(), assertAppPath(), assertBaseSha(), assertContent(), AppStore, AppWorkspace (+2 more)
 
-### Community 135 - "apiRequest"
-Cohesion: 0.06
-Nodes (35): apiRequest(), blank(), BusinessProcessesPanel(), reload(), remove(), restore(), save(), DeclarativeRulesPanel() (+27 more)
+### Community 129 - "SmartResolvedProperties.mjs"
+Cohesion: 0.08
+Nodes (47): CARD_CUSTOM_BUTTON, CARD_KINDS, CARD_PART, CARD_PARTS, cardHeightOf(), cardWidthOf(), CART_CUSTOM_BUTTON, cartColumn() (+39 more)
 
-### Community 136 - "createCompiledDataLayer"
+### Community 130 - "frontend.test.mjs"
+Cohesion: 0.08
+Nodes (34): apiOf(), choiceAllows(), choicesOf(), conditionAllows(), isSharedCanvasProperty(), keyOf(), kindOf(), mixedCanvasPropertyIds() (+26 more)
+
+### Community 131 - "pageLiveWiring.ts"
 Cohesion: 0.07
-Nodes (28): createCompiledDataLayer(), filterHopWritten(), addLookupField(), dotted(), fromLocal(), loadMore(), localKey(), publish() (+20 more)
+Nodes (36): noteOwnWrites(), ownWriteAt(), follow(), byObject(), CodeTarget, connectPageLive(), flush(), drawLiveChanges() (+28 more)
 
-### Community 137 - "smart_toggle.dart"
+### Community 132 - "smart_toggle.dart"
 Cohesion: 0.07
 Nodes (44): _asBoolean, build, _checked, controlled, createState, backgroundColor, borderColor, radius (+36 more)
 
-### Community 138 - "migrate-cart-page-bindings.mjs"
+### Community 133 - "password-reset-service.ts"
+Cohesion: 0.09
+Nodes (36): ActionRow, defaultRecoveryFlow, defaultRecoveryMessage, defaultRecoverySubject, EffectiveRecoveryAction, effectiveRecoveryAction(), FlowRow, platformTenantId() (+28 more)
+
+### Community 134 - "converterRealCoverage.test.ts"
+Cohesion: 0.06
+Nodes (43): actionPage(), analyze(), Built, COMPONENT_FIXTURE, ComponentCase, componentPage(), convertAll(), CONVERTER (+35 more)
+
+### Community 135 - "shell_integration_test.dart"
+Cohesion: 0.04
+Nodes (43): actionRequests, actionsOffline, appApiName, base, _cache, clearAll, close, _counter (+35 more)
+
+### Community 136 - "smart_keyboard.dart"
+Cohesion: 0.04
+Nodes (43): _applyKey, _autoCapitalize, bound, build, component, createState, label, _visible (+35 more)
+
+### Community 137 - "migrate-cart-page-bindings.mjs"
 Cohesion: 0.06
 Nodes (34): ../apps/server/dist-system/app-seeders/retired-apps.js, ../apps/server/dist-system/app-seeders/smart-components.js, hasActiveLegacyCartReference(), hasLegacyCartReference(), loadLegacyCartIdMap(), rewriteLegacyCartFlow(), rewriteLegacyCartPage(), rewriteLegacyCartText() (+26 more)
 
-### Community 139 - "ref_node_url"
-Cohesion: 0.06
-Nodes (19): baseline, readBaselineMigration(), verifyIdentitySessionSql(), signedSamlResponse(), syntheticPasskey(), testIdpCertificate(), verifyLoginPasswordSql(), withSqlTestConnection() (+11 more)
-
-### Community 140 - "onAction"
-Cohesion: 0.07
-Nodes (38): declarativeSource(), lockTillScreen(), resolveStructuredFlowInput(), resolveInput(), applyState(), changeBoundToggle(), onAction(), input() (+30 more)
-
-### Community 141 - "page-inventory-csv.ts"
-Cohesion: 0.09
-Nodes (42): applyInventoryCsv(), layoutMatches(), Block, componentApi(), csvCell(), CsvFormat, CsvRow, Definitions (+34 more)
-
-### Community 142 - "converterRealCoverage.test.ts"
-Cohesion: 0.06
-Nodes (42): actionPage(), analyze(), Built, COMPONENT_FIXTURE, ComponentCase, componentPage(), CONVERTER, CONVERTER_FILES (+34 more)
-
-### Community 143 - "SmartResolvedProperties.mjs"
+### Community 138 - "page-layout-version-runtime.ts"
 Cohesion: 0.08
-Nodes (45): CARD_CUSTOM_BUTTON, CARD_KINDS, CARD_PART, CARD_PARTS, cardHeightOf(), cardWidthOf(), CART_CUSTOM_BUTTON, cartColumn() (+37 more)
+Nodes (31): preflightInventory(), applyDeviceComponentOverrides(), clearPaths(), clone(), createDeviceComponentOverrides(), DeviceMarker, differences(), equal() (+23 more)
 
-### Community 144 - "AppPackage/appPackage.ts"
+### Community 139 - "device_checks_test.dart"
+Cohesion: 0.05
+Nodes (28): OfflineTransport, FakeTransport, actionRequests, base, _FakeGoServer, _FakeTransport, getJson, _handle (+20 more)
+
+### Community 140 - "secure_storage.dart"
+Cohesion: 0.05
+Nodes (35): allowPlaintextForTests, clear, delete, encryptionKey, _fallback, FileLayoutCache, keys, layoutCacheFile (+27 more)
+
+### Community 141 - "smart_keyboard.props.g.dart"
+Cohesion: 0.04
+Nodes (44): label, visible, width, backgroundColor, binding, borderColor, customButton1Bold, customButton1BorderColor (+36 more)
+
+### Community 142 - "app-code-export.ts"
 Cohesion: 0.07
-Nodes (43): preloadComponentRenderers(), addScript(), appPackageComponentTypes(), appPackagePage(), byApp, changeListeners, Device, files (+35 more)
+Nodes (40): StoredScreen, Actor, actorOf(), AppCodeExport, appCodeExport(), AppCodeRow, AppInputApp, AppInputExport (+32 more)
+
+### Community 143 - "properties.ts"
+Cohesion: 0.07
+Nodes (38): ALIGNMENTS, blockOf(), BUILDER_ONLY, collectionLabels(), componentCss(), ComponentPropertyKind, compositeProps(), text() (+30 more)
+
+### Community 144 - "app-version-service.ts"
+Cohesion: 0.08
+Nodes (33): rebuildStandalone(), StandaloneBuilder, StandaloneInput, pageLayoutVariant(), Actor, actorOf(), APP_VERSIONS_KEPT, AppVersionRow (+25 more)
 
 ### Community 145 - "printpdf.go"
 Cohesion: 0.11
 Nodes (28): firstNonEmpty(), firstPositive(), firstPresent(), documentService, parsePrintPage(), pdfLiteral(), preparePDFImage(), printCompanyValue() (+20 more)
 
-### Community 146 - "app-code-export.ts"
-Cohesion: 0.07
-Nodes (39): StoredScreen, Actor, actorOf(), AppCodeExport, appCodeExport(), AppCodeRow, AppInputApp, AppInputExport (+31 more)
+### Community 146 - "ref_node_child_process"
+Cohesion: 0.05
+Nodes (31): buildApp(), buildGenerated(), runStep(), writeFiles(), generate(), samplePackage(), GOLDEN_DIR, goldenFiles() (+23 more)
 
 ### Community 147 - "screen-pairing-service.ts"
 Cohesion: 0.08
 Nodes (18): Actor, cornerCodeFor(), fail(), PageValue, PairedScreen, PairingDevice, Row, SCREEN_CODE_MINUTES (+10 more)
 
-### Community 148 - "pairedScreen.ts"
-Cohesion: 0.11
-Nodes (36): forgetGuest(), GuestAnswer, guestLinkPath(), guestTokenFromPath(), onGuestPage(), read(), rememberGuest(), write() (+28 more)
+### Community 148 - "smart-chart.ts"
+Cohesion: 0.09
+Nodes (33): addOthersSlots(), addSharedProperties(), applySmartChart(), CHART_COLOURS, CHART_DESIGN, CHART_RULES, Query, SMART_CHART_PROPERTY_SPECS (+25 more)
 
-### Community 149 - "catalog.mjs"
+### Community 149 - "FlowElementSettings.tsx"
+Cohesion: 0.15
+Nodes (29): FlowElementSettings(), renderActionSettings(), renderAssignmentSettings(), renderCalloutSettings(), renderDecisionSettings(), renderRecordSettings(), renderScreenSettings(), renderSlotSettings() (+21 more)
+
+### Community 150 - "catalog.mjs"
 Cohesion: 0.07
 Nodes (40): BINDING_PROPERTIES, BUILDER_ONLY_PROPERTIES, catalogFamilies(), catalogProperties(), classifyCache, classifyProperty(), classifyPropertyUncached(), COMMON_PROPERTIES (+32 more)
 
-### Community 150 - "pageFiles.ts"
-Cohesion: 0.07
-Nodes (30): ComponentBindings, LayoutNode, StandaloneWiring, uniqueName(), HookCall, AreaPlan, baseOf(), down() (+22 more)
-
-### Community 151 - "App.tsx"
-Cohesion: 0.08
-Nodes (38): executeConnectorAppLifecycleFlow(), isAuthErrorMessage(), loadAppCommunicationHistory(), loadConnectorMarketplaceApps(), OAuthConsent(), TILL_LOCK_EVENT, loadObjectManagerFactory(), loadPageBuilderFactory() (+30 more)
-
-### Community 152 - "PropertyPanel.tsx"
+### Community 151 - "PropertyPanel.tsx"
 Cohesion: 0.09
 Nodes (30): BuilderNumberInput(), Props, AlignButtons(), Cell(), Choice(), ColourSquare(), Control(), DesignModel (+22 more)
 
-### Community 153 - "smart_part_a_test.dart"
+### Community 152 - "smart_part_a_test.dart"
 Cohesion: 0.05
 Nodes (38): access, app, buildView, buildViewWithOptions, calls, catalog, complete, createFolder (+30 more)
 
-### Community 154 - "publish-go-routes.ts"
+### Community 153 - "standaloneStore.ts"
+Cohesion: 0.10
+Nodes (37): joinServerFiles(), pageServerSource(), serverModuleIssue(), serverModuleJs(), buildStandalone(), bundleApp(), CHUNK, chunkMap() (+29 more)
+
+### Community 154 - "data-loader-ribbon.ts"
+Cohesion: 0.09
+Nodes (36): Actor, columns, InventoryRow, Item, parse(), registerDataLoaderRibbonRoutes(), canManage(), canRead() (+28 more)
+
+### Community 155 - "publish-go-routes.ts"
 Cohesion: 0.09
 Nodes (29): GO_PACKAGE_DDL, allocatePublishVersion(), buildChain, GO_KEEP_VERSIONS, goPublishRoot(), lastPublishReport(), latestGoPackage(), maxStoredVersion() (+21 more)
-
-### Community 155 - "SmartRibbon"
-Cohesion: 0.08
-Nodes (33): definitionById(), fallback(), SmartRibbon(), areaFor(), cartColumnNumber(), compactCell(), controls(), write() (+25 more)
 
 ### Community 156 - "src/auth.ts"
 Cohesion: 0.10
@@ -1264,901 +1270,901 @@ Nodes (23): Config, integer(), loadConfig(), ErrorCode, McpError, STATUS, toErro
 Cohesion: 0.05
 Nodes (36): OfflineConfig, SyncStatus, _, _actionFromRow, _appPath, clearAll, close, _config (+28 more)
 
-### Community 159 - "recordFilterFormula.ts"
-Cohesion: 0.06
-Nodes (30): readComponentState(), isPageReference(), NamedComponent, componentReaderKey, displayComparisonFilter(), moveDisplayComparisonToFilter(), componentFormulaDependencies(), visit() (+22 more)
+### Community 159 - "pageFiles.ts"
+Cohesion: 0.08
+Nodes (28): StandaloneWiring, uniqueName(), HookCall, AreaPlan, baseOf(), down(), importedFile(), importedModule() (+20 more)
 
 ### Community 160 - "hooks.ts"
 Cohesion: 0.09
 Nodes (38): baseOf(), blankSafe(), camel(), cellOf(), clockOf(), compile(), currentHelpers, currentKeys (+30 more)
 
-### Community 161 - "smartIdCard.test.mjs"
-Cohesion: 0.12
-Nodes (32): blank(), clamp(), ID_CARD_DEFAULT_FIELDS, ID_CARD_MAX_FIELDS, ID_CARD_ROW_PROPERTIES, idCardFieldColumns(), idCardFieldCount(), idCardFieldKeys() (+24 more)
+### Community 161 - "liveChanges.ts"
+Cohesion: 0.07
+Nodes (24): MAX_RELAY_BYTES, MAX_STREAMS_PER_TENANT, MAX_STREAMS_PER_USER, PRESENCE_MS, connect(), emit(), isOwnBatch(), isOwnEcho() (+16 more)
 
-### Community 162 - "NamedDevices.tsx"
+### Community 162 - "SmartRibbon.tsx"
+Cohesion: 0.08
+Nodes (31): Design2Slot, Design2SlotRule, hasDesign2LayoutEquivalent(), HIDDEN_RIBBON_PROPERTY_KEYS, frameCache, measurePartNumber(), renderedPartNumber(), SmartMultiSelect() (+23 more)
+
+### Community 163 - "SmartRibbon"
+Cohesion: 0.08
+Nodes (32): definitionById(), fallback(), SmartRibbon(), areaFor(), cartColumnNumber(), compactCell(), controls(), write() (+24 more)
+
+### Community 164 - "NamedDevices.tsx"
 Cohesion: 0.11
 Nodes (33): browserSupports(), findLocalDevice(), Found, hex(), Nav, newCloudPrntKey(), SerialInfo, blank (+25 more)
 
-### Community 164 - "smart_multipage.dart"
+### Community 165 - "sheetChrome.ts"
+Cohesion: 0.08
+Nodes (29): FormulaScreenDialog(), animatedClose(), popupBox(), formulaScreenWidth(), genie(), matchSheetRadius(), phoneWidth(), printWidth() (+21 more)
+
+### Community 167 - "smart_multipage.dart"
 Cohesion: 0.09
 Nodes (37): bound, build, createState, didUpdateWidget, multipage, _pick, _picked, SmartMultipage (+29 more)
 
-### Community 165 - "standaloneQualityGate.test.ts"
-Cohesion: 0.07
-Nodes (30): AGGREGATE_METHODS, assertCleanOutput(), builderWordsIn(), cleanGeneratedFile(), ComponentCoverage, componentCoverage(), missingFormulas(), PLAIN_SCOPES (+22 more)
-
-### Community 166 - "registerAppReportRoutes"
+### Community 168 - "registerAppReportRoutes"
 Cohesion: 0.12
 Nodes (18): AppReportService, fail(), friendly(), notFound(), registerAppReportRoutes(), appOf(), nameOf(), requireBuilder() (+10 more)
 
-### Community 167 - "FlowReferenceInput.tsx"
-Cohesion: 0.10
-Nodes (29): filterReferenceBrowser(), lower(), Props, ReferenceBrowser(), matching(), ReferenceGroup, ReferenceOption, flowReferenceBrowserGroups() (+21 more)
-
-### Community 168 - "smart_label.dart"
+### Community 169 - "smart_label.dart"
 Cohesion: 0.10
 Nodes (37): build, _buildBound, SmartLabel, allowImageUpload, autoRecordScope, backgroundColor, binding, borderColor (+29 more)
 
-### Community 169 - "server/package.json"
-Cohesion: 0.07
-Nodes (38): dependencies, acorn@^8.15.0, compression@^1.8.0, cors@^2.8.5, express@^4.21.1, isolated-vm@6.2.0, jose@^5.9.6, @node-saml/node-saml@^5.1.0 (+30 more)
+### Community 170 - "flow-action-runtime.ts"
+Cohesion: 0.12
+Nodes (25): EmailDispatchConfig, prepareEmailDispatch(), normalizeMessageRecipients(), createTask(), executeFlowAction(), generateFlowOtp(), postToChatter(), sendCustomNotification() (+17 more)
 
-### Community 170 - "FlowToolbox.tsx"
+### Community 171 - "FlowToolbox.tsx"
 Cohesion: 0.10
-Nodes (33): getFormulaFunctionNames(), FlowToolbox(), formulaFunctions, formulaOperators, canonical(), columns, decodeFlowWorkbook(), digest() (+25 more)
+Nodes (33): FlowToolbox(), formulaFunctions, formulaOperators, canonical(), columns, decodeFlowWorkbook(), digest(), downloadFlowExcel() (+25 more)
 
-### Community 171 - "Permissions"
-Cohesion: 0.06
-Nodes (16): AdvancedPermissionRules(), Policy, applyFieldSecurity(), FieldAccess, FieldAccessLevel, FieldSecurityWizard(), Permissions(), loadUserRecords() (+8 more)
-
-### Community 172 - "FieldRegistry.ts"
+### Community 172 - "standaloneQualityGate.test.ts"
 Cohesion: 0.07
-Nodes (26): byName, CheckboxDefinition, normalizeCheckboxField(), CurrencyDefinition, DateDefinition, DateTimeDefinition, EmailDefinition, FileDefinition (+18 more)
+Nodes (28): AGGREGATE_METHODS, assertCleanOutput(), builderWordsIn(), cleanGeneratedFile(), ComponentCoverage, componentCoverage(), missingFormulas(), PLAIN_SCOPES (+20 more)
 
-### Community 173 - "ServerScope"
-Cohesion: 0.08
-Nodes (3): criteriaFilters(), namedValue(), ServerScope
-
-### Community 174 - "PageCodeEditor.tsx"
-Cohesion: 0.09
-Nodes (34): addAppModule(), changed(), Entry, entry(), listeners, load(), MODULE_NAME, modulesPath() (+26 more)
-
-### Community 175 - "liveEverywhere.test.ts"
+### Community 173 - "liveEverywhere.test.ts"
 Cohesion: 0.07
 Nodes (16): cleanups, Criteria, displayPage, FakeServer, line(), objects, openPage(), formula() (+8 more)
 
-### Community 176 - "go-publish/sample/manifest.json"
+### Community 174 - "go-publish/sample/manifest.json"
 Cohesion: 0.05
 Nodes (37): appApiName, appId, appIdSource, appName, appSlug, assetCount, assets, bindingCount (+29 more)
 
-### Community 177 - "PgStore"
+### Community 175 - "PgStore"
 Cohesion: 0.09
 Nodes (7): main(), flattenPackageFiles(), iso(), isUuid(), PgStore, createStores(), OAuthCode
 
-### Community 178 - "MobileSessionProvider.tsx"
+### Community 176 - "MobileSessionProvider.tsx"
 Cohesion: 0.14
 Nodes (33): authenticatedRequest(), send(), completeMfa(), createAuthenticatedSession(), deleteStoredSession(), Identity, loadSessionMetadata(), loadStoredSession() (+25 more)
 
-### Community 179 - "security-governance-sql-smoke.mjs"
-Cohesion: 0.06
-Nodes (17): componentContractSqlSmoke(), db, execute, tenantArg, tenantInput, built, db, field() (+9 more)
+### Community 177 - "serverActions.ts"
+Cohesion: 0.11
+Nodes (32): BROWSER_STEPS, browserOnlyStep(), browserSteps(), camelOf(), helperText(), kebabOf(), pageServerFiles(), PlacedServerEntry (+24 more)
 
-### Community 180 - "ActionDevices.ts"
-Cohesion: 0.10
-Nodes (29): baudRate(), BtCharacteristic, BtDevice, COMMANDS, Device, deviceCache, deviceQueues, escPos() (+21 more)
+### Community 178 - "metadata-loader-routes.ts"
+Cohesion: 0.11
+Nodes (31): Action, Actor, approvedActions, asJson(), cellBoolean(), clean(), columnsOk(), fieldColumns (+23 more)
 
-### Community 181 - "tillNumbering.test.ts"
+### Community 179 - "tillNumbering.test.ts"
 Cohesion: 0.10
 Nodes (27): NAMED_DEVICE_OBJECTS, Field, flag(), migrateTillsToNamedDevices(), NO_DELETE_OBJECTS, reference(), seedTillNumbering(), seedTillNumberingMetadata() (+19 more)
 
-### Community 182 - "pageCodeFolder.ts"
-Cohesion: 0.10
-Nodes (32): VbSub, compileActionNode(), collect(), indent(), generateModuleSource(), indent(), q(), readModuleSource() (+24 more)
-
-### Community 183 - "bundle.mjs"
+### Community 180 - "bundle.mjs"
 Cohesion: 0.11
 Nodes (31): normalizeSchema(), ACTIONS, asBoolMap(), convertPermissionsPackage(), normalizeRole(), stepAction, bundlePages(), bundleToConvertArgs() (+23 more)
 
-### Community 184 - "contract.ts"
+### Community 181 - "appFiles.ts"
 Cohesion: 0.09
-Nodes (31): AppObject, CONTRACT_VERSION, GeneratedFile, ModelIndex, PageLogicInput, PageLogicOutput, ActionHandler, ActionsInput (+23 more)
+Nodes (27): AppFile, appFiles(), AppPage, cleanGeneratedFiles(), FORMATTED, formatted(), importedFile(), importedModule() (+19 more)
 
-### Community 185 - "smart-chart.ts"
+### Community 182 - "serverDb"
+Cohesion: 0.13
+Nodes (16): calloutValuesOf(), fieldOf(), objectOf(), pageTotals(), pairsOf(), ServerActionDeps, serverDb(), filtersOf() (+8 more)
+
+### Community 183 - "main.tsx"
 Cohesion: 0.07
-Nodes (25): CHART_COLOURS, CHART_DESIGN, CHART_RULES, Query, SMART_CHART_PROPERTY_SPECS, Spec, LINE_ITEMS_DESIGN, LINE_ITEMS_RULES (+17 more)
+Nodes (16): installPopoverDismissal(), onClick(), onKeyDown(), onPointerDown(), popupDetails(), registerUniversalShell(), computeKeyboardInset(), installKeyboardInset() (+8 more)
 
-### Community 186 - "chartData.mjs"
-Cohesion: 0.12
-Nodes (31): bounded(), CHART_PREVIEW_ROWS, CHART_SORTS, CHART_TYPES, chartAxis(), chartAxisMax(), chartNumber(), chartPoints() (+23 more)
+### Community 184 - "FlowBuilderProps"
+Cohesion: 0.07
+Nodes (5): useFlowGraphActions(), dropElement(), duplicateSelected(), selectGraphPath(), FlowBuilderProps
 
-### Community 187 - "testdata/sample/manifest.json"
+### Community 185 - "testdata/sample/manifest.json"
 Cohesion: 0.06
 Nodes (34): appApiName, appId, appIdSource, appName, appSlug, assetCount, assets, bindingCount (+26 more)
 
-### Community 188 - "formula.go"
+### Community 186 - "formula.go"
 Cohesion: 0.07
 Nodes (9): Add(), Concat(), Get(), IfElse(), Mod(), ModFn(), SetState(), TestSharedFormulaHelpers() (+1 more)
 
-### Community 189 - "CreateRecordsNode.ts"
-Cohesion: 0.17
-Nodes (21): FlowRecordCondition, collectionFields(), CREATE_GUARDS, enforceCashLedgerReversalIfConfigured(), executeCreateRecordsNode(), executeDeleteRecordsNode(), defaultDocumentLineTotalsConfig(), enforceDocumentConversion() (+13 more)
+### Community 187 - "ActionDevices.ts"
+Cohesion: 0.11
+Nodes (28): baudRate(), BtCharacteristic, BtDevice, COMMANDS, Device, deviceCache, deviceQueues, escPos() (+20 more)
 
-### Community 190 - "FlowBuilderWorkspace.tsx"
-Cohesion: 0.12
-Nodes (22): FlowCanvas(), FlowBuilder(), FlowElementSettings, FlowLandingPage(), useFlowCreateDialog(), coordinate(), FLOW_GRAPH_PADDING, FLOW_NODE_HEIGHT (+14 more)
+### Community 188 - "printTemplate.ts"
+Cohesion: 0.11
+Nodes (27): designedWidthToDots(), DIRECT_PRINT_CONNECTIONS, escPosRaster(), findDefaultDevice(), MAX_RECEIPT_DOTS, rasterBits(), renderTemplatePages(), afterPaint() (+19 more)
 
-### Community 191 - "smart_report_builder.props.g.dart"
+### Community 189 - "stalwart-mail-service.ts"
+Cohesion: 0.15
+Nodes (17): StalwartJmapClient, StalwartJmapError, StalwartJmapResponse, StalwartJmapSession, Actor, actorOf(), logMailError(), MailObject (+9 more)
+
+### Community 190 - "web/package.json"
+Cohesion: 0.07
+Nodes (31): dependencies, lucide-react@^0.468.0, react@^18.3.1, react-dom@^18.3.1, react-router-dom@^6.28.0, devDependencies, @types/react@^18.3.12, @types/react-dom@^18.3.1 (+23 more)
+
+### Community 191 - "CanvasDataBindingIcons.tsx"
+Cohesion: 0.09
+Nodes (29): BuilderRibbonProperty, ancestorClip(), BindingEntry, Box, CanvasDataBindingIcons(), Clip, ClipCache, clipRect() (+21 more)
+
+### Community 192 - "smart_report_builder.props.g.dart"
 Cohesion: 0.06
 Nodes (33): label, SmartReportBuilder, backgroundColor, binding, borderColor, filterFormula, headerBodyColor, headerBold (+25 more)
 
-### Community 192 - "SmartKeyboard.jsx"
+### Community 193 - "standaloneServerSteps.test.ts"
+Cohesion: 0.07
+Nodes (18): BROWSER_STEP_REASONS, ServerSteps, serverSteps(), database(), memberOf(), own(), actionDb(), appOf() (+10 more)
+
+### Community 194 - "runPivot"
+Cohesion: 0.12
+Nodes (21): blockFilters(), blockGroups(), bucketLabel(), Catalog, effectiveRange(), fail(), followPaths(), inputValue() (+13 more)
+
+### Community 195 - "q"
+Cohesion: 0.11
+Nodes (6): aggregate(), pairs(), pick(), q(), serverDb(), expand()
+
+### Community 196 - "SmartKeyboard.jsx"
 Cohesion: 0.12
 Nodes (28): DOCK_MAX_ITEMS, dockItems(), dockSettings(), flag(), sample, text(), knownIcons, shadow() (+20 more)
 
-### Community 193 - ".ExecuteAction"
+### Community 197 - "canvasPartSnap.ts"
+Cohesion: 0.12
+Nodes (27): smartPartOffsetStyle(), smartPartOrderStyle(), smartPartSide(), Box, nextPartOffset(), offsetNumber(), PART_SNAP_RULES, partOffsetKeys() (+19 more)
+
+### Community 198 - ".ExecuteAction"
 Cohesion: 0.10
 Nodes (8): snapshotSession(), newSlidingLimiter(), TestSlidingLimiter(), continuationPayload, needsSignal, postCommitQueue, sessionSnapshot, slidingLimiter
 
-### Community 194 - "printTemplate.ts"
-Cohesion: 0.12
-Nodes (25): designedWidthToDots(), DIRECT_PRINT_CONNECTIONS, escPosRaster(), MAX_RECEIPT_DOTS, rasterBits(), afterPaint(), asciiBytes(), concatBytes() (+17 more)
+### Community 199 - "app-reports.ts"
+Cohesion: 0.09
+Nodes (26): Actor, AppReportDeps, ObjectList, objects(), ReportListItem, ReportPrincipals, ReportRow, ACTOR_PRINCIPALS_SQL (+18 more)
 
-### Community 195 - "serverDb"
-Cohesion: 0.14
-Nodes (15): calloutValuesOf(), fieldOf(), objectOf(), pageTotals(), pairsOf(), serverDb(), filtersOf(), get() (+7 more)
+### Community 200 - "report-runner.ts"
+Cohesion: 0.08
+Nodes (29): REPORT_DATE_PRESETS, ReportDatePreset, ReportFilter, addDays(), addMonths(), BlockFilters, FieldKind, fromYmd() (+21 more)
 
-### Community 196 - "q"
-Cohesion: 0.12
-Nodes (6): aggregate(), pairs(), pick(), q(), serverDb(), expand()
+### Community 201 - "useFlowEditorState.tsx"
+Cohesion: 0.13
+Nodes (21): ExternalServiceMetadata, ExternalServiceOperation, ExternalServiceParameter, FlowListResponse, FlowListRow, FlowBuilder(), FlowElementSettings, FlowLandingPage() (+13 more)
 
-### Community 197 - "my_application.cc"
+### Community 202 - "my_application.cc"
 Cohesion: 0.08
 Nodes (14): fl_register_plugins(), main(), first_frame_cb(), my_application_activate(), my_application_class_init(), my_application_dispose(), my_application_init(), my_application_local_command_line() (+6 more)
 
-### Community 198 - "smart_container.dart"
+### Community 203 - "smart_container.dart"
 Cohesion: 0.12
 Nodes (29): build, _buildBound, SmartContainer, backgroundColor, backgroundColorGradient, binding, borderColor, borderWidth (+21 more)
 
-### Community 199 - "report-runner.ts"
-Cohesion: 0.09
-Nodes (28): addDays(), addMonths(), BlockFilters, effectiveRange(), FieldKind, fromYmd(), GroupValues, inputValue() (+20 more)
+### Community 204 - "setup_assets.mjs"
+Cohesion: 0.08
+Nodes (28): androidIconSizes, androidResourceDirectory, copyAsset(), copyIconsFromFlutterTemplate(), crc32(), crcTable, ensureDirectory(), flutterBinary (+20 more)
 
-### Community 200 - "runPivot"
-Cohesion: 0.13
-Nodes (19): blockFilters(), blockGroups(), bucketLabel(), Catalog, fail(), followPaths(), oneFilter(), parseInputs() (+11 more)
-
-### Community 201 - "SmartNumpad.jsx"
+### Community 205 - "SmartNumpad.jsx"
 Cohesion: 0.15
 Nodes (25): always, listeners, notify(), numpadKeyAction(), onNumpadSelection(), registerAlwaysNumpad(), selectedNumpad(), selectNumpad() (+17 more)
 
-### Community 202 - "ScreenPicker.tsx"
+### Community 206 - "ScreenPicker.tsx"
 Cohesion: 0.11
 Nodes (22): Choice, ScreenTarget, Source, modeLabels, PickerPage, ScreenPicker(), load(), multiPageRows() (+14 more)
 
-### Community 203 - "PageCodeEditor"
-Cohesion: 0.10
-Nodes (30): dotChoices(), lower(), starts(), eventStub(), mentionChoices(), lower(), starts(), codeEdit() (+22 more)
+### Community 207 - "native-object-copy.ts"
+Cohesion: 0.11
+Nodes (22): db, pool, table, built, db, field(), support, copyNativeObject() (+14 more)
 
-### Community 204 - "converter.mjs"
+### Community 208 - "pageCodeFolder.ts"
+Cohesion: 0.11
+Nodes (27): VbSub, generateModuleSource(), indent(), q(), readModuleSource(), subCode(), hashFiles(), importModuleFile() (+19 more)
+
+### Community 209 - "converter.mjs"
 Cohesion: 0.12
 Nodes (28): widgetForType(), ASSET_EXT_BY_TYPE, assetFileName(), convertApp(), convertPage(), findInIndex(), flatten(), groupUnsupported() (+20 more)
 
-### Community 205 - "data/convert.mjs"
+### Community 210 - "data/convert.mjs"
 Cohesion: 0.13
 Nodes (29): AGGREGATES, block(), classifyReference(), collectObserved(), COMPANY_FIELDS, COMPARISON_OPERATORS, COMPONENT_STATE_FIELDS, containsFieldRef() (+21 more)
 
-### Community 206 - "app-reports.ts"
-Cohesion: 0.10
-Nodes (24): Actor, AppReportDeps, ObjectList, objects(), ReportListItem, ReportPrincipals, ReportRow, ACTOR_PRINCIPALS_SQL (+16 more)
+### Community 211 - "compiledPageStore.ts"
+Cohesion: 0.07
+Nodes (21): CompiledDataLayer, CompiledPageStore, COMPLETE_SOURCE_LIMIT, emptySnapshot, isWord(), Listener, LocalCopyOptions, mentionsWord() (+13 more)
 
-### Community 207 - "StalwartMailService"
-Cohesion: 0.16
-Nodes (14): StalwartJmapClient, StalwartJmapError, StalwartJmapResponse, StalwartJmapSession, actorOf(), logMailError(), object(), registerStalwartMailRoutes() (+6 more)
-
-### Community 208 - "web/package.json"
-Cohesion: 0.08
-Nodes (27): react-router-dom@^6.28.0, devDependencies, @types/react@^18.3.12, @types/react-dom@^18.3.1, vite@^5.4.10, @vitejs/plugin-react@^4.3.4, engines, node (+19 more)
-
-### Community 209 - "SmartRibbon.tsx"
-Cohesion: 0.09
-Nodes (23): Design2Slot, Design2SlotRule, hasDesign2LayoutEquivalent(), HIDDEN_RIBBON_PROPERTY_KEYS, frameCache, measurePartNumber(), renderedPartNumber(), SmartMultiSelect() (+15 more)
-
-### Community 210 - "NativeRecordForm.tsx"
+### Community 212 - "NativeRecordForm.tsx"
 Cohesion: 0.16
 Nodes (24): addressKeys, isTrue(), labelFor(), Mode, NativeRecordForm(), openPicker(), patch(), renderField() (+16 more)
 
-### Community 211 - "builder-browser-smoke.mjs"
-Cohesion: 0.07
-Nodes (16): api, built, db, listener, support, attachedTill(), actor, devices (+8 more)
+### Community 213 - "ref_esbuild"
+Cohesion: 0.10
+Nodes (22): components, file(), pageCode, require, run(), {transformSync}, bundles(), components (+14 more)
 
-### Community 212 - "smartFieldMentions.ts"
+### Community 214 - "FlowReferenceInput.tsx"
+Cohesion: 0.14
+Nodes (23): ReferenceOption, flowReferenceBrowserGroups(), compatibleFlowValue(), FlowReferenceChoice, flowReferenceChoices(), recordChoices(), screenFields(), flowReferencePattern (+15 more)
+
+### Community 215 - "MarketingSite.tsx"
 Cohesion: 0.11
-Nodes (27): allowFields(), DataRecord, emptyContext(), isCompatibleField(), loadedMentionContext(), loadMentionContext(), MentionContext, MentionField (+19 more)
+Nodes (22): BrandConnection, shouldLoadAnimatedBrand(), preloadAnimation(), UNE_ANIMATED_LOGO_URL, UNE_BRAND_LOGO_URL, UneBrandLogo(), UneBrandLogoProps, Brand() (+14 more)
 
-### Community 213 - "workspace.ts"
+### Community 216 - "useFlowConfiguration"
+Cohesion: 0.09
+Nodes (22): resetFreeformLayout(), setCanvasPosition(), switchCanvasMode(), setOutcomes(), updateOutcomes(), useFlowConfiguration(), addResource(), editCredential() (+14 more)
+
+### Community 217 - "UniversalRibbonInventory.tsx"
+Cohesion: 0.08
+Nodes (21): RibbonCornerRadiusIcon(), RibbonTextSizeIcon(), auditUniversalRibbonCoverage(), CanvasPosition, CatalogComponent, Definition, definitionMap, excluded (+13 more)
+
+### Community 218 - "workspace.ts"
 Cohesion: 0.09
 Nodes (25): buildCheck(), BuildError, BuildResult, checkCss(), checkTypeScript(), jsonError(), lineColumnFromOffset(), LOADERS (+17 more)
 
-### Community 214 - "login_screen.dart"
+### Community 219 - "login_screen.dart"
 Cohesion: 0.07
 Nodes (25): appLabel, build, busy, _code, _controlBorder, createState, _decoration, dispose (+17 more)
 
-### Community 215 - "serverLists.test.ts"
-Cohesion: 0.12
-Nodes (23): empty, KEY, TENANT_FORMULA_REFERENCES, tenantCompanyValue(), asDateTime(), calendarRangeFilters(), companyZone(), dateFrom() (+15 more)
+### Community 220 - "smart_assets.dart"
+Cohesion: 0.07
+Nodes (24): asset, assetPaths, _assetReference, assets, base, baseUrl, hasBase, hashCode (+16 more)
 
-### Community 216 - "standaloneComponents.test.ts"
+### Community 221 - "FieldRegistry.ts"
 Cohesion: 0.09
-Nodes (20): COMPONENTS, LayoutNode, multiPageIconProperties, multiPageLookProperties, multiPageProperties, pageIconProperty, pageKeyProperty, CARD_COMPONENTS (+12 more)
+Nodes (19): byName, CheckboxDefinition, normalizeCheckboxField(), DateDefinition, DateTimeDefinition, EmailDefinition, FileDefinition, loadFileFieldService() (+11 more)
 
-### Community 217 - "report-definition.ts"
-Cohesion: 0.11
-Nodes (27): fail(), fieldPath(), MAX_REPORT_BLOCKS, MAX_REPORT_COLUMNS, MAX_REPORT_FILTERS, MAX_REPORTS_PER_APP, parseBlock(), parseReportDefinition() (+19 more)
+### Community 222 - "FlowDebugger.ts"
+Cohesion: 0.14
+Nodes (25): Dict, Edge, flowDebugResources(), flowDebugSnapshot(), FlowDebugStep, Node, Query, record() (+17 more)
 
-### Community 218 - "reports.test.ts"
+### Community 223 - "standaloneComponents.test.ts"
+Cohesion: 0.09
+Nodes (21): COMPONENTS, multiPageIconProperties, multiPageLookProperties, multiPageProperties, pageIconProperty, pageKeyProperty, applySupportedRibbonProperties(), CARD_COMPONENTS (+13 more)
+
+### Community 224 - "script-sandbox.ts"
+Cohesion: 0.10
+Nodes (24): callerContext(), compiledCache, CompiledSlot, compiledSlot(), ContextRunner, DB_METHODS, entropyPool(), isolateSlot() (+16 more)
+
+### Community 225 - "smartIdCard.test.mjs"
+Cohesion: 0.17
+Nodes (23): convertedFormula(), blank(), clamp(), ID_CARD_DEFAULT_FIELDS, ID_CARD_MAX_FIELDS, ID_CARD_ROW_PROPERTIES, idCardFieldColumns(), idCardFieldCount() (+15 more)
+
+### Community 226 - "deviceTill.ts"
+Cohesion: 0.12
+Nodes (25): assignDeviceTill(), attachedDevices(), DeviceTill, DeviceTillChoice, DeviceTillState, deviceTillState(), listeners, loadDeviceTill() (+17 more)
+
+### Community 227 - "flowHttpOutputs.ts"
+Cohesion: 0.13
+Nodes (19): Element, httpOutputName(), httpResponseMapping(), HttpSampleField, httpSampleFields(), pruneUnused(), toggleHttpResponseField(), toggleHttpStandardOutput() (+11 more)
+
+### Community 228 - "createSetupFlowActions"
+Cohesion: 0.08
+Nodes (11): flowTestValuesEqual(), isPlainObject(), createSetupFlowActions(), goBackFlowScreen(), parseFlowInputs(), restoreFlowVersion(), runFlow(), runFlowDebug() (+3 more)
+
+### Community 229 - "reports.test.ts"
 Cohesion: 0.10
 Nodes (23): Cell, columnName(), crc32(), crcTable, escapeXml(), reportCsv(), cell(), reportFileName() (+15 more)
 
-### Community 219 - "standaloneApps.test.ts"
+### Community 230 - "UniversalDataLoaderWorkspace.tsx"
+Cohesion: 0.09
+Nodes (17): ExportableObject, Props, Report, Row, saveXlsx(), UniversalMetadataLoader(), exportWorkbook(), Api (+9 more)
+
+### Community 231 - "Permissions"
 Cohesion: 0.08
-Nodes (13): APPS, builderOps(), builderValue(), bundles(), Field, filesOf(), Fixture, FIXTURES (+5 more)
+Nodes (10): AdvancedPermissionRules(), Permissions(), loadUserRecords(), openUser(), patchSet(), saveDraft(), saveUser(), toggleFieldPermission() (+2 more)
 
-### Community 220 - "ResponsivePageCanvas.tsx"
-Cohesion: 0.13
-Nodes (22): openerMirrorKey(), ResponsivePageCanvas(), shownAsScreen(), CanvasPage, LONG_PAGE_LIMIT, MAX_EXTRA_HEIGHT, runtimeAppScreenScale(), runtimeCanvasExtra() (+14 more)
-
-### Community 221 - "PageBuilderActionRibbon.tsx"
-Cohesion: 0.10
-Nodes (26): applyCartButtonVisibility(), asBinding(), Binding, CartButtonKey, codeSummary(), componentSlots, EventOption, eventSlots (+18 more)
-
-### Community 223 - "secure_storage.dart"
-Cohesion: 0.07
-Nodes (19): allowPlaintextForTests, clear, delete, encryptionKey, _fallback, keys, layoutCacheFile, offlineDatabasePath (+11 more)
-
-### Community 224 - "RecordRow.tsx"
+### Community 232 - "RecordRow.tsx"
 Cohesion: 0.16
 Nodes (20): ChooseObject(), PhoneRoleMapping, useMobileSession(), displayValue(), palettes, recordTitle(), useMobileTheme(), ConnectionBadge() (+12 more)
 
-### Community 225 - "FieldTypeMigration.ts"
+### Community 233 - "fieldExpressionRuntime.ts"
 Cohesion: 0.12
-Nodes (21): applyFieldTypeMigration(), ConvertedValue, convertFieldValue(), EncryptedValueVault, family(), fieldTypeConversionSupported(), FieldTypeMigrationRuntime, fieldTypes (+13 more)
+Nodes (15): hasPageValue(), FieldExpressionEvaluationError, FormulaBindingContext, isFieldExpression(), requiresAuthenticatedTimeZone(), resolveFieldText(), resolveRegisteredTextProperties(), scalars() (+7 more)
 
-### Community 226 - "mcp-page-components.ts"
+### Community 234 - "mcp-page-components.ts"
 Cohesion: 0.16
 Nodes (20): applyComponentChanges(), clone(), ComponentChange, deviceVariant, findComponents(), Json, navigatorName(), PageComponent (+12 more)
 
-### Community 227 - "pageMediaAssetCoalescer.ts"
+### Community 235 - "RibbonColorPalette"
+Cohesion: 0.12
+Nodes (21): gradientKeyOf(), isFillPropertyKey(), ComponentPresentationProperties(), Definitions, Properties, groupedPresentationProperties(), isPresentationProperty(), presentationSection() (+13 more)
+
+### Community 236 - "pairedScreen.ts"
+Cohesion: 0.19
+Nodes (23): adoptSavedScreen(), appPageOf(), forgetScreen(), newId(), onPairedScreenPage(), read(), rememberScreen(), sameAppPagePath() (+15 more)
+
+### Community 237 - "PageBuilderActionRibbon.tsx"
 Cohesion: 0.11
-Nodes (23): cache, clearMediaResizeCache(), loadSharp(), MEDIA_WIDTHS, MediaImage, mediaWidthStep(), remember(), RESIZABLE (+15 more)
+Nodes (25): applyCartButtonVisibility(), asBinding(), Binding, CartButtonKey, codeSummary(), componentSlots, EventOption, eventSlots (+17 more)
 
-### Community 228 - "pageBuilderScope"
-Cohesion: 0.09
-Nodes (5): effectOps(), pageBuilderScope(), text(), withWindow(), zone()
-
-### Community 229 - "build-web.mjs"
-Cohesion: 0.07
-Nodes (20): child, dist, externalized, files, FORBIDDEN, log, output, problems (+12 more)
-
-### Community 230 - "RibbonColorPalette"
+### Community 238 - "createCompiledDataLayer"
 Cohesion: 0.14
-Nodes (22): ConditionalFormatting(), change(), commit(), FormatRule, FormatRules, HEAD, Model, parseRulesFormula() (+14 more)
+Nodes (17): createCompiledDataLayer(), filterHopWritten(), addLookupField(), dotted(), fromLocal(), loadMore(), localKey(), publish() (+9 more)
 
-### Community 231 - "shell.dart"
+### Community 239 - "SmartFormulaField"
+Cohesion: 0.13
+Nodes (22): COMPANY_FIELDS, USER_FIELDS, actionArgumentSuggestions(), field(), has(), PageValueChoice, PageValueComponent, pageValueRoots() (+14 more)
+
+### Community 240 - "shell.dart"
 Cohesion: 0.08
 Nodes (21): accessToken, app, applyData, applyResult, baseUrl, binding, build, child (+13 more)
 
-### Community 232 - "stalwart"
+### Community 241 - "CreateRecordsNode.ts"
+Cohesion: 0.22
+Nodes (18): collectionFields(), CREATE_GUARDS, enforceCashLedgerReversalIfConfigured(), executeCreateRecordsNode(), executeDeleteRecordsNode(), defaultDocumentLineTotalsConfig(), enforceDocumentConversion(), enforceDocumentIssue() (+10 more)
+
+### Community 242 - "appDomain.test.ts"
+Cohesion: 0.13
+Nodes (13): APP_DOMAIN_PENDING_LIMIT, appDomainCnameTarget(), appDomainHostnameCap(), CloudflareCustomHostnames, CloudflareError, cloudflareFromEnv(), CloudflareHostname, cloudflareHostnameGone() (+5 more)
+
+### Community 243 - "global-value-set-service.ts"
+Cohesion: 0.15
+Nodes (18): asIso(), Executor, GlobalValueSet, GlobalValueSetActor, GlobalValueSetInput, GlobalValueSetService, GlobalValueSetUpdate, GlobalValueSetValue (+10 more)
+
+### Community 244 - "pageBuilderScope"
+Cohesion: 0.09
+Nodes (5): effectOps(), pageBuilderScope(), text(), withWindow(), zone()
+
+### Community 245 - "RegisteredComponent.tsx"
+Cohesion: 0.09
+Nodes (19): loadBundledRenderer(), peekBundledRenderer(), pending, settled, availableSettingsCache, BundledAsset, cachedAvailableSettings(), cachedSchemaIssues() (+11 more)
+
+### Community 246 - "stalwart"
 Cohesion: 0.08
 Nodes (25): STALWART_HEALTHCHECK_URL, interval, retries, start_period, test, timeout, services, stalwart (+17 more)
 
-### Community 233 - "app-files-mcp/package.json"
+### Community 247 - "app-files-mcp/package.json"
 Cohesion: 0.10
-Nodes (24): esbuild@^0.28.2, @types/express@^4.17.25, esbuild, @types/express, dependencies, esbuild@^0.28.2, express@^4.22.3, pg@^8.23.1 (+16 more)
+Nodes (24): esbuild@^0.28.2, esbuild, dependencies, esbuild@^0.28.2, express@^4.22.3, pg@^8.23.1, postcss@^8.5.29, zod@^3.25.76 (+16 more)
 
-### Community 235 - "createSetupFlowActions"
-Cohesion: 0.09
-Nodes (8): createSetupFlowActions(), goBackFlowScreen(), parseFlowInputs(), restoreFlowVersion(), runFlow(), runFlowDebug(), saveFlow(), submitFlowScreen()
+### Community 248 - "component-contract-store.ts"
+Cohesion: 0.15
+Nodes (21): ComponentContract, ComponentEventDefinition, ComponentEventPayloadField, validatePageComponentContracts(), availableComponentSettings(), blocked, componentSettingAvailable(), ComponentSettingDefinition (+13 more)
 
-### Community 236 - "CanvasDataBindingIcons.tsx"
-Cohesion: 0.12
-Nodes (20): BuilderRibbonProperty, ancestorClip(), BindingEntry, Box, CanvasDataBindingIcons(), Clip, ClipCache, clipRect() (+12 more)
+### Community 250 - "TenantBrand.js"
+Cohesion: 0.16
+Nodes (23): companyValues(), empty, getTenantBrand(), KEY, safeTenantLogo(), setTenantBrand(), store(), subscribeTenantBrand() (+15 more)
 
-### Community 237 - "subprocess"
+### Community 251 - "displayPairingScreen.ts"
+Cohesion: 0.17
+Nodes (22): autoOpenCustomerDisplay(), autoOpenPage(), autoOpenSettings(), BridgeDetail, currentAppId(), installPairedScreensBridge(), openCustomerDisplay(), pagePath() (+14 more)
+
+### Community 252 - "subprocess"
 Cohesion: 0.16
 Nodes (10): main(), runtime_ids(), execute(), main(), sanitize(), main(), run(), identity() (+2 more)
 
-### Community 238 - "DataActionNodes.ts"
-Cohesion: 0.18
-Nodes (15): executeBusinessContextNode(), executeCountCollectionNode(), evaluateFlowCollectionStep(), executeFlowDataAction(), FlowActionResult, FlowNode, executeGetRecordsNode(), executeLoopNode() (+7 more)
+### Community 253 - "package.json"
+Cohesion: 0.10
+Nodes (24): devDependencies, eslint@^9.39.5, eslint-plugin-react-hooks@^5.2.0, prettier@^3.10.2, @types/node@^22.9.0, typescript@^5.6.2, typescript-eslint@^8.74.0, engines (+16 more)
 
-### Community 239 - "judgeAction"
+### Community 254 - "FieldTypeMigration.ts"
+Cohesion: 0.12
+Nodes (18): ConvertedValue, convertFieldValue(), EncryptedValueVault, family(), fieldTypes, FieldTypeSnapshot, formulaSourceType(), formulaStoredValue() (+10 more)
+
+### Community 255 - "DataActionNodes.ts"
+Cohesion: 0.17
+Nodes (14): executeBusinessContextNode(), executeCountCollectionNode(), Context, evaluateFlowCollectionStep(), executeFlowDataAction(), FlowActionResult, FlowNode, executeFilterCollectionNode() (+6 more)
+
+### Community 256 - "judgeAction"
 Cohesion: 0.16
 Nodes (24): withFieldTypes(), blame(), blameIn(), builderOps(), builderValue(), caseLine(), clockKey(), conversionNote() (+16 more)
 
-### Community 240 - "dataRuntime/index.ts"
+### Community 257 - "dataRuntime/index.ts"
 Cohesion: 0.12
 Nodes (12): ACTIONS, AUTH, DIALOG, DATA_FILES, INDEX, LIVE, POPUP, QUERIES (+4 more)
 
-### Community 241 - "MailWebmail.tsx"
+### Community 258 - "platform-deployment-routes.ts"
+Cohesion: 0.16
+Nodes (21): brokerOperation(), audit(), brokerConfigured(), DeploymentControlError, DeploymentStatus, execFileAsync, github(), handleError() (+13 more)
+
+### Community 259 - "MailWebmail.tsx"
 Cohesion: 0.13
 Nodes (17): Attachment, b64(), dateLabel(), encodeFile(), FolderItem, folderKind(), folderTitle(), FullMessage (+9 more)
 
-### Community 242 - "shell/pubspec.yaml"
+### Community 260 - "shell/pubspec.yaml"
 Cohesion: 0.09
 Nodes (22): dependencies, flutter, flutter_offline, flutter_secure_storage, path_provider, smart_widgets, sqlcipher_flutter_libs, description (+14 more)
 
-### Community 243 - "app-required-fields.ts"
-Cohesion: 0.17
-Nodes (20): APP_FIELD_LOCK_DDL, baseFieldType(), collectAppRequiredFields(), chains(), fieldOf(), unit(), use(), useObject() (+12 more)
+### Community 261 - "builder-browser-smoke.mjs"
+Cohesion: 0.09
+Nodes (12): api, built, db, listener, support, isFile(), newRoot, oldRoot (+4 more)
 
-### Community 244 - "smart-builder-property-parity.ts"
+### Community 262 - "app-sign-in-routes.ts"
+Cohesion: 0.14
+Nodes (15): Actor, AppSignInRouteDeps, cookieName(), cookieSeconds(), noStore(), readCookie(), registerAppSignInPublicRoutes(), appOf() (+7 more)
+
+### Community 263 - "smart-builder-property-parity.ts"
 Cohesion: 0.09
 Nodes (18): actions, applySmartBuilderPropertyParity(), blankBoxFixes, body, btnSlots, BUILDER_SMART_APIS, geometry, grid (+10 more)
 
-### Community 245 - "smart_scanner/SmartComponent.jsx"
+### Community 264 - "smart_scanner/SmartComponent.jsx"
 Cohesion: 0.18
 Nodes (18): BLOCKS_M, dataCodewords(), divisor(), ECC_PER_BLOCK_M, encodeQr(), multiply(), rawModules(), remainder() (+10 more)
 
-### Community 246 - "previewDragScroll.ts"
+### Community 265 - "bindingGate.ts"
+Cohesion: 0.13
+Nodes (15): baseOf(), bindingKeys(), BindingReport, change_arg(), CHANGE_PROP, eventSlot(), LISTS, NOT_A_BINDING (+7 more)
+
+### Community 266 - "platform-tenant-user-service.ts"
+Cohesion: 0.19
+Nodes (10): HUMAN_USER, ACCESS_TABLES, Actor, ids(), isForeignKeyViolation(), isUniqueViolation(), parseInput(), PlatformTenantUserService (+2 more)
+
+### Community 267 - "app-required-fields.ts"
+Cohesion: 0.18
+Nodes (19): APP_FIELD_LOCK_DDL, baseFieldType(), collectAppRequiredFields(), chains(), fieldOf(), unit(), use(), useObject() (+11 more)
+
+### Community 268 - "report-definition.ts"
 Cohesion: 0.14
-Nodes (17): SCREEN_HEIGHT, attachPreviewDragScroll(), down(), end(), step(), move(), stopFling(), Axis (+9 more)
+Nodes (21): fail(), MAX_REPORT_BLOCKS, MAX_REPORT_COLUMNS, MAX_REPORT_FILTERS, parseBlock(), parseReportDefinition(), pick(), REPORT_DDL (+13 more)
 
-### Community 247 - "setup_assets.mjs"
+### Community 269 - "permissionRefresh.ts"
 Cohesion: 0.13
-Nodes (20): androidIconSizes, androidResourceDirectory, copyAsset(), copyIconsFromFlutterTemplate(), crc32(), crcTable, ensureDirectory(), flutterBinary (+12 more)
+Nodes (16): blank(), boxes, cache, clearFieldAccessCache(), FieldAccess, missingRequired(), Request, RequiredBox (+8 more)
 
-### Community 248 - "standaloneReview.test.ts"
-Cohesion: 0.20
-Nodes (19): Action, actionOf(), batchLoops(), closeOf(), declaredIn(), KNOWN, literalStart(), namesIn() (+11 more)
-
-### Community 249 - "standaloneRealApp.test.ts"
-Cohesion: 0.11
-Nodes (11): app(), builderValue(), ExportRow, Files, files(), fixture, pageFiles(), pagesOf() (+3 more)
-
-### Community 250 - "authStatusViews.tsx"
-Cohesion: 0.13
-Nodes (17): ConnectionHealthIndicator(), ProfilePasswordMenu(), reset(), resetPin(), savePin(), submit(), apiBase, AdminUserAccountAssist() (+9 more)
-
-### Community 251 - "TenantConnectedApps.tsx"
+### Community 270 - "TenantConnectedApps.tsx"
 Cohesion: 0.13
 Nodes (15): AccessKey, AccessKeys(), create(), load(), AI_REDIRECTS, Client, CopyButton(), Data (+7 more)
 
-### Community 253 - "package.json"
-Cohesion: 0.12
-Nodes (21): devDependencies, eslint@^9.39.5, eslint-plugin-react-hooks@^5.2.0, prettier@^3.10.2, @types/node@^22.9.0, typescript@^5.6.2, typescript-eslint@^8.74.0, engines (+13 more)
-
-### Community 254 - "flutter_offline_test.dart"
+### Community 272 - "flutter_offline_test.dart"
 Cohesion: 0.10
 Nodes (18): OfflineStore, OfflineTransportException, SqliteOfflineStore, dir, getJson, layoutUnchanged, main, online (+10 more)
 
-### Community 255 - "report_api_unavailable.dart"
+### Community 273 - "report_api_unavailable.dart"
 Cohesion: 0.10
 Nodes (20): access, app, catalog, createFolder, deleteFolder, exportFile, folders, list (+12 more)
 
-### Community 256 - "arg"
+### Community 274 - "arg"
 Cohesion: 0.10
 Nodes (21): Abs(), arg(), BlankValue(), Ceiling(), Char(), Date(), Floor(), Format() (+13 more)
 
-### Community 257 - "apply-visual-drafts.mjs"
+### Community 275 - "apply-visual-drafts.mjs"
 Cohesion: 0.18
 Nodes (18): ../dist-system/system-files/authentication.js, ../dist-system/system-files/page-runtime.js, ../../apps/server/dist-system/system-files/rbac-engine.js, ../../apps/server/dist-system/system-files/sql-persistence.js, ../dist-system/system-support/page-inventory-csv.js, runDesign2BrowserCheck(), checkFormulaTooltipPlacement(), cartProperties() (+10 more)
 
-### Community 258 - "native-object-copy.ts"
-Cohesion: 0.19
-Nodes (17): db, pool, table, copyNativeObject(), digest(), ident(), literal(), nativeColumnName() (+9 more)
+### Community 276 - "standaloneServerActions.test.ts"
+Cohesion: 0.13
+Nodes (15): parseServerActionRequest(), appOf(), CART, fakeRecords(), fakeRequestStore(), keyOf(), fileOf(), LINE1 (+7 more)
 
-### Community 259 - "data-loader-records.ts"
+### Community 277 - "data-loader-records.ts"
 Cohesion: 0.17
 Nodes (18): Actor, convert(), ExcelRow, Field, isComputed(), Item, parse(), readRows() (+10 more)
 
-### Community 260 - "component-catalog.mjs"
-Cohesion: 0.16
-Nodes (15): components, index, writeRendererModule(), compressRenderer(), rendererFileName(), read(), renderSmart(), buildBundledComponent() (+7 more)
+### Community 278 - "useFlowGraphActions.tsx"
+Cohesion: 0.21
+Nodes (16): FlowCanvas(), coordinate(), FLOW_GRAPH_PADDING, FLOW_NODE_HEIGHT, FLOW_NODE_WIDTH, flowCanvasBounds(), moveFlowPosition(), storedFlowPosition() (+8 more)
 
-### Community 261 - "localCopy.ts"
-Cohesion: 0.13
-Nodes (13): rememberLanding(), LocalCopyOptions, clearLocal(), done(), fingerprint(), flush(), LocalEntry, pending (+5 more)
+### Community 279 - "conditionalFormatting.test.ts"
+Cohesion: 0.18
+Nodes (17): ConditionalFormatting(), change(), commit(), FormatRule, FormatRules, HEAD, Model, parseRulesFormula() (+9 more)
 
-### Community 262 - "flowHttpOutputs.ts"
-Cohesion: 0.19
-Nodes (14): Element, httpOutputName(), httpResponseMapping(), HttpSampleField, httpSampleFields(), pruneUnused(), toggleHttpResponseField(), toggleHttpStandardOutput() (+6 more)
-
-### Community 263 - "check-mail-public.py"
+### Community 280 - "check-mail-public.py"
 Cohesion: 0.19
 Nodes (10): run(), show(), main(), probe_imaps(), probe_smtp(), probe_smtps(), report(), resolve_addresses() (+2 more)
 
-### Community 264 - "scripts"
+### Community 281 - "scripts"
 Cohesion: 0.10
 Nodes (21): scripts, audit:architecture, audit:duplicates, audit:sql-routes, build, check, check:full, dev:server (+13 more)
 
-### Community 265 - "check-ui-design-tokens.mjs"
+### Community 282 - "check-ui-design-tokens.mjs"
 Cohesion: 0.11
 Nodes (20): appearance, builderCss, contrastRatio(), insertGallery, installedAppsCss, marketing, marketingCss, moved (+12 more)
 
-### Community 266 - "tools.ts"
+### Community 283 - "tools.ts"
 Cohesion: 0.11
 Nodes (17): Scope, appId, appPath, baseSha, callTool(), descriptions, isReadOnly(), readOnly (+9 more)
 
-### Community 267 - "TextValue"
+### Community 284 - "TextValue"
 Cohesion: 0.10
 Nodes (20): Begins(), ConcatAll(), DateValue(), EndsWith(), Find(), IsNumber(), Left(), Len() (+12 more)
 
-### Community 268 - "mail-protocol.py"
+### Community 285 - "mail-protocol.py"
 Cohesion: 0.15
 Nodes (6): imap_mailbox_arg(), MailDeliveryError, main(), parse_imap_folders(), PlainHTML, work()
 
-### Community 269 - "FlowDebugger.ts"
-Cohesion: 0.21
-Nodes (18): Dict, Edge, flowDebugResources(), flowDebugSnapshot(), FlowDebugStep, Node, Query, record() (+10 more)
-
-### Community 270 - "smart_ticket_board/SmartComponent.jsx"
+### Community 286 - "smart_ticket_board/SmartComponent.jsx"
 Cohesion: 0.29
 Nodes (17): num(), SAMPLE, shadowOf(), SmartComponent(), textOf(), ageLevel(), columnCountFor(), estimateHeight() (+9 more)
 
-### Community 271 - "optimisation"
+### Community 287 - "recordSetStore.ts"
+Cohesion: 0.17
+Nodes (19): applyRecordSetMutation(), Change, evict(), heldRowById(), heldRows(), keyOf(), loading, loadSet() (+11 more)
+
+### Community 288 - "previewDragScroll.ts"
+Cohesion: 0.16
+Nodes (16): attachPreviewDragScroll(), down(), end(), step(), move(), stopFling(), Axis, canScroll() (+8 more)
+
+### Community 289 - "optimisation"
 Cohesion: 0.15
 Nodes (20): optimisation, optimisation, aggregatesAfter, aggregatesBefore, aggregatesSaved, perPage, queriesAfter, queriesBefore (+12 more)
 
-### Community 272 - "flutter/smart_widgets/pubspec.yaml"
+### Community 290 - "flutter/smart_widgets/pubspec.yaml"
 Cohesion: 0.11
 Nodes (18): dependencies, flutter, mobile_scanner, timezone, video_player, description, dev_dependencies, flutter_test (+10 more)
 
-### Community 273 - "FieldTypeDefinition"
-Cohesion: 0.23
-Nodes (9): FieldTypeDefinition, normalizeDateField(), normalizeDateTimeField(), validateEmailField(), validatePhoneField(), validateTextField(), normalizeTimeField(), validateUrlField() (+1 more)
+### Community 291 - "AppDomainService"
+Cohesion: 0.32
+Nodes (4): AppDomainError, AppDomainService, appDomainTxtName(), appDomainTxtValue()
 
-### Community 275 - "appPageShell.test.ts"
-Cohesion: 0.19
-Nodes (14): rememberAppLocks(), appRuntimeCacheKey, AppRuntimeMetadata, AppRuntimeUser, cachedAppRuntimeMetadata(), pageCanvasOf(), publishedAppIdFromPath(), readAppRuntimeMetadata() (+6 more)
-
-### Community 276 - "RecordFormDialog"
+### Community 292 - "versioned-api-routes.ts"
 Cohesion: 0.16
-Nodes (16): Asset, supported, TenantFilePicker(), reload(), upload(), displayFieldLabel(), RecordFormDialog(), allowedPicklistValues() (+8 more)
+Nodes (17): Actor, ApiRequest, decodeLocator(), describeType(), parseSalesforceSearch(), QueryLocator, QueryPlan, QueryToken (+9 more)
 
-### Community 277 - "ArrangeRibbonProps"
+### Community 293 - "ArrangeRibbonProps"
 Cohesion: 0.19
 Nodes (7): Anchor, ArrangeRibbon(), ArrangeRibbonProps, Axis, design2CanvasActionList(), Design2CanvasActions(), Props
 
-### Community 278 - "CanvasFloatingResizeHandles.tsx"
-Cohesion: 0.14
-Nodes (14): CanvasFloatingResizeHandles(), CanvasResizeEdge, empty, canvasResizeOverlayGeometry(), clamp(), edges, OverlayEdge, OverlayGeometry (+6 more)
-
-### Community 279 - "RegisteredComponent.tsx"
-Cohesion: 0.11
-Nodes (13): availableSettingsCache, BundledAsset, ComponentBoundaryState, configuredCache, ConfiguredSettings, emptyDefinitions, noAppDefaults, primitiveCheckCache (+5 more)
-
-### Community 280 - "createReportApi"
+### Community 294 - "createReportApi"
 Cohesion: 0.18
 Nodes (3): createReportApi(), one(), post()
 
-### Community 281 - "export-standalone-app.mjs"
-Cohesion: 0.12
-Nodes (16): app, args, asKeyedPages(), asPage(), asSpecPages(), cuts, filesPerLayout, fromCodeRows() (+8 more)
-
-### Community 282 - "token_store.dart"
-Cohesion: 0.12
-Nodes (16): FileLayoutCache, SecureTokenStore, appApiName, appRefreshToken, _byApp, clear, delete, InMemoryLayoutCache (+8 more)
-
-### Community 283 - "counts"
+### Community 295 - "counts"
 Cohesion: 0.11
 Nodes (18): aggregates, bindings, collections, componentQueries, fields, objects, picklistQueries, references (+10 more)
 
-### Community 284 - "dataCounts"
+### Community 296 - "dataCounts"
 Cohesion: 0.11
 Nodes (18): referencesByType, dataCounts, aggregates, bindings, blocked, collections, componentQueries, fields (+10 more)
 
-### Community 285 - "page-layout-device-inheritance.ts"
-Cohesion: 0.23
-Nodes (17): applyDeviceComponentOverrides(), clearPaths(), clone(), createDeviceComponentOverrides(), DeviceMarker, differences(), equal(), extras() (+9 more)
-
-### Community 286 - "LoginRecovery.tsx"
-Cohesion: 0.12
-Nodes (11): Channel, channelButtons, defaults, LoginRecovery(), Options, RecoveryStep, createLoginView(), Login() (+3 more)
-
-### Community 287 - "FlowScreenAdvancedField.tsx"
+### Community 297 - "FlowScreenAdvancedField.tsx"
 Cohesion: 0.20
 Nodes (11): ChoiceLookupInput(), FlowScreenAdvancedField(), FlowScreenAdvancedFieldProps, LookupInput(), readFile(), recordLabel(), ScreenConfig, ScreenRecord (+3 more)
 
-### Community 288 - "TenantUsersPanel.tsx"
+### Community 298 - "CanvasFloatingResizeHandles.tsx"
+Cohesion: 0.14
+Nodes (13): CanvasResizeEdge, empty, canvasResizeOverlayGeometry(), clamp(), edges, OverlayEdge, OverlayGeometry, OverlayPoint (+5 more)
+
+### Community 299 - "registeredComponentAppearance.ts"
+Cohesion: 0.15
+Nodes (15): RegisteredComponentBody(), appearanceKeys, AppearanceStyle, color(), fontFamilies, hasCustomComponentAppearance(), length(), numeric() (+7 more)
+
+### Community 300 - "startMirrorLiveRefresh"
+Cohesion: 0.14
+Nodes (6): Clock, startMirrorLiveRefresh(), refresh(), tick(), timed(), Target
+
+### Community 301 - "TenantUsersPanel.tsx"
 Cohesion: 0.14
 Nodes (14): Draft, emptyDraft, Licence, Listing, PermissionSet, Request, TenantUser, TenantUsersPanel() (+6 more)
 
-### Community 289 - "counts"
+### Community 302 - "counts"
 Cohesion: 0.11
 Nodes (18): aggregates, bindings, collections, componentQueries, fields, objects, picklistQueries, references (+10 more)
 
-### Community 290 - "dataCounts"
+### Community 303 - "dataCounts"
 Cohesion: 0.11
 Nodes (18): referencesByType, dataCounts, aggregates, bindings, blocked, collections, componentQueries, fields (+10 more)
 
-### Community 291 - "go-converter.test.mjs"
+### Community 304 - "go-converter.test.mjs"
 Cohesion: 0.26
 Nodes (10): activePanel(), assemblyAudit(), flattenPage(), isPanel(), isPopup(), pageStates(), panelIndex(), unwrap() (+2 more)
 
-### Community 292 - "optimise.mjs"
+### Community 305 - "optimise.mjs"
 Cohesion: 0.26
 Nodes (16): aggregateShape(), attachSharedReads(), canonical(), componentOf(), criteriaFilter(), dedupe(), matchesSharedQuery(), mergeFields() (+8 more)
 
-### Community 293 - "evaluateFlowDecisionOutcome"
-Cohesion: 0.21
-Nodes (13): compare(), DecisionResolver, evaluateCustomLogic(), parseAnd(), parseAtom(), parseOr(), evaluateFlowDecisionComparison(), evaluateFlowDecisionOutcome() (+5 more)
+### Community 306 - "app-domain-service.ts"
+Cohesion: 0.14
+Nodes (13): Actor, APP_DOMAIN_DDL, APP_DOMAIN_PENDING_EXPIRY_DAYS, AppDomainRow, Executor, normalizeAppDomain(), pendingExpired(), VerifiedAppDomain (+5 more)
 
-### Community 294 - "data-loader-ribbon.ts"
+### Community 307 - "registerDockerMailAdminRoutes"
 Cohesion: 0.18
-Nodes (14): Actor, columns, InventoryRow, Item, parse(), registerDataLoaderRibbonRoutes(), canManage(), canRead() (+6 more)
+Nodes (7): handler(), problem(), registerDockerMailAdminRoutes(), isPlatformAdmin(), permission(), key(), MailAdminAccess
 
-### Community 295 - "pageCoEditing.ts"
-Cohesion: 0.17
-Nodes (11): applyOps(), CoEditOps, CoEditor, coEditorsStore, diffComponents(), editorListeners, PRESENCE_MS, sameEditorsShown() (+3 more)
+### Community 308 - "script-check.ts"
+Cohesion: 0.18
+Nodes (16): BANNED, bannedKey(), computedKeyIsPlain(), FUNCTIONS, isPlainValue(), isTainted(), Node, ownPrototypeOfObject() (+8 more)
 
-### Community 296 - "offlineMetadataCache.ts"
+### Community 309 - "offlineMetadataCache.ts"
 Cohesion: 0.23
 Nodes (15): clearOfflineMetadata(), identityKey(), keyFor(), OfflineMetadataIdentity, OfflineMetadataSnapshot, openDatabase(), operation(), readOfflineMetadata() (+7 more)
 
-### Community 297 - "steps"
+### Community 310 - "pageTimings.ts"
+Cohesion: 0.24
+Nodes (13): clearPageTimings(), clock(), entries, markPageOpen(), noteLiveDrawn(), notePageRows(), opened, PageTiming (+5 more)
+
+### Community 311 - "TenantGovernance.tsx"
+Cohesion: 0.13
+Nodes (10): Audit, governanceViews, Monitor, Request, Rule, Data, Entitlement, PlatformLicenseIssuer() (+2 more)
+
+### Community 312 - "steps"
 Cohesion: 0.12
 Nodes (16): jobs, update-graph, name, on, push, permissions, contents, branches (+8 more)
 
-### Community 298 - "verify-web-lazy-bundle.mjs"
+### Community 313 - "verify-web-lazy-bundle.mjs"
 Cohesion: 0.12
 Nodes (15): assetDir, authenticatedEntries, dist, eager, eagerOptional, entry, entryBytes, files (+7 more)
 
-### Community 299 - "compilerOptions"
+### Community 314 - "compilerOptions"
 Cohesion: 0.12
 Nodes (16): compilerOptions, esModuleInterop, forceConsistentCasingInFileNames, lib, module, moduleResolution, noEmit, noUncheckedIndexedAccess (+8 more)
 
-### Community 300 - "optimisation"
+### Community 315 - "optimisation"
 Cohesion: 0.20
 Nodes (16): optimisation, optimisation, aggregatesAfter, aggregatesBefore, aggregatesSaved, perPage, queriesAfter, queriesBefore (+8 more)
 
-### Community 301 - "renderTemplatePages.ts"
-Cohesion: 0.23
-Nodes (14): collect(), font(), Painted, paintMedia(), paintNodes(), paintSurface(), paintText(), paintValue() (+6 more)
-
-### Community 302 - "serverFilters.ts"
+### Community 316 - "serverFilters.ts"
 Cohesion: 0.21
 Nodes (15): closingOf(), conjuncts(), endOfString(), fieldOf(), listFilters(), MIRROR, OPERATORS, ServerFilter (+7 more)
 
-### Community 303 - "metadata-loader-xlsx.ts"
-Cohesion: 0.25
-Nodes (14): attr(), buildZip(), columnName(), columnNumber(), crc32(), crcTable, encoder(), escapeXml() (+6 more)
-
-### Community 304 - "smart-ios-keyboard-dock.ts"
+### Community 317 - "smart-ios-keyboard-dock.ts"
 Cohesion: 0.14
 Nodes (13): applySmartIosKeyboardDock(), BODY, DOCK_DESIGN, DOCK_ICONS, DOCK_LABELS, DOCK_RULES, KEYBOARD_DESIGN, KEYBOARD_RULES (+5 more)
 
-### Community 305 - "InScreenFlowHost.tsx"
-Cohesion: 0.18
-Nodes (10): InScreenFlowHost(), objectValue(), Props, Signal, consumePlatformEventStream(), PlatformEventFrameParser, PlatformEventMessage, matchesPlatformEventTarget() (+2 more)
-
-### Community 306 - "useFlowEditorState.tsx"
-Cohesion: 0.21
-Nodes (12): ExternalServiceMetadata, ExternalServiceOperation, ExternalServiceParameter, FlowListResponse, FlowListRow, isElementAvailable(), isToolboxElement(), FlowCapabilityCatalog (+4 more)
-
-### Community 307 - "dynamicChunkRecovery.ts"
+### Community 318 - "dynamicChunkRecovery.ts"
 Cohesion: 0.19
 Nodes (8): PanelErrorBoundary, canAutoRecoverChunk(), hasUnsavedWork(), isMissingDynamicChunk(), latestVersionUrl(), recoverMissingDynamicChunk(), reloadLatestWorkspace(), WorkspaceFailureBoundary
 
-### Community 308 - "BusinessCalendarSettings.tsx"
+### Community 319 - "BusinessCalendarSettings.tsx"
 Cohesion: 0.20
 Nodes (14): BusinessCalendar, businessCalendarFailure(), BusinessCalendarSettings(), cancelEdit(), save(), BusinessHoursTime(), Day, formatTime() (+6 more)
 
-### Community 309 - "build-saved-property-manifest.mjs"
+### Community 320 - "build-saved-property-manifest.mjs"
 Cohesion: 0.12
 Nodes (13): audit, catalog, catalogKind, DATA, DATA_KEYS, detail, detailKind, GRID (+5 more)
 
-### Community 310 - "counts"
+### Community 321 - "counts"
 Cohesion: 0.13
 Nodes (15): blocked, customPermissionsReferenced, fieldsObserved, fieldsRead, fieldsWritten, objectsUsed, pages, pinGates (+7 more)
 
-### Community 311 - "web/pubspec.yaml"
+### Community 322 - "renderTemplatePages.ts"
+Cohesion: 0.24
+Nodes (13): collect(), font(), Painted, paintMedia(), paintNodes(), paintSurface(), paintText(), paintValue() (+5 more)
+
+### Community 323 - "web/pubspec.yaml"
 Cohesion: 0.13
 Nodes (14): dependencies, flutter, http, smart_widgets, description, environment, sdk, flutter (+6 more)
 
-### Community 312 - "page-property-contract.ts"
-Cohesion: 0.18
-Nodes (12): ComponentSettingDefinition, conditionExpressionIssues(), and(), or(), primary(), conditionSettings, nestedConditionIssues(), pageBehaviorSchemas (+4 more)
+### Community 324 - "media-resize.ts"
+Cohesion: 0.20
+Nodes (12): cache, clearMediaResizeCache(), loadSharp(), MEDIA_WIDTHS, MediaImage, mediaWidthStep(), remember(), RESIZABLE (+4 more)
 
-### Community 313 - "Pool"
+### Community 325 - "Pool"
 Cohesion: 0.13
 Nodes (5): pg, Pool, PoolClient, QueryResult, QueryResultRow
 
-### Community 314 - "smart-id-card.ts"
+### Community 326 - "smart-id-card.ts"
 Cohesion: 0.15
 Nodes (12): applySmartIdCard(), COPIED_AREAS, FIELD_STYLE_LABELS, FIELD_STYLE_SLOTS, ID_CARD_FIELD_COUNT, numbers, OTHERS_EXTRAS, OWN_RULES (+4 more)
 
-### Community 315 - "AppDomainDialog.tsx"
+### Community 327 - "AppDomainDialog.tsx"
 Cohesion: 0.24
 Nodes (13): AppDomainDialog(), apply(), remove(), run(), save(), verify(), appDomainPath(), AppDomainSettings (+5 more)
 
-### Community 316 - "UniversalMetadataLoader.tsx"
-Cohesion: 0.15
-Nodes (7): ExportableObject, Props, Report, Row, saveXlsx(), UniversalMetadataLoader(), exportWorkbook()
-
-### Community 317 - "recordPresentationAdapters.ts"
-Cohesion: 0.20
-Nodes (12): buildChatterView(), field(), ChatterMessage, ChatterThread, CommunicationRow, conversationField(), conversationFieldRoles, ChannelGrant (+4 more)
-
-### Community 318 - "counts"
+### Community 328 - "counts"
 Cohesion: 0.13
 Nodes (15): blocked, customPermissionsReferenced, fieldsObserved, fieldsRead, fieldsWritten, objectsUsed, pages, pinGates (+7 more)
 
-### Community 319 - "maildir-communication-reader.py"
+### Community 329 - "maildir-communication-reader.py"
 Cohesion: 0.22
 Nodes (8): container_directory(), container_files(), docker_exec(), extract_body(), __init__(), mailbox_directory(), main(), read_page()
 
-### Community 320 - "compilerOptions"
+### Community 330 - "compilerOptions"
 Cohesion: 0.13
 Nodes (15): compilerOptions, allowImportingTsExtensions, allowSyntheticDefaultImports, esModuleInterop, isolatedModules, jsx, lib, module (+7 more)
 
-### Community 321 - ".application"
+### Community 331 - ".application"
 Cohesion: 0.15
 Nodes (5): AppDelegate, RunnerTests, Flutter, UIKit, XCTest
 
-### Community 322 - "offlineStore.ts"
+### Community 332 - "offlineStore.ts"
 Cohesion: 0.26
 Nodes (11): additionalData(), clearCachedRecords(), database(), decoder, encoder, EncryptedRow, encryptionKey(), keyStorageKey() (+3 more)
 
-### Community 323 - "scripts"
+### Community 333 - "scripts"
 Cohesion: 0.14
 Nodes (14): scripts, build, build:system, dev, dev:worker, formula:modernize, preflight:sql, provision:tenant (+6 more)
 
-### Community 324 - "core-epos-objects.ts"
+### Community 334 - "core-epos-objects.ts"
 Cohesion: 0.18
 Nodes (12): addChoices(), cashier, EPOS_OBJECTS, EPOS_PERMISSION_SETS, Field, KITCHEN_STATUS_HISTORY, manager, removeDuplicateCustomerBalance() (+4 more)
 
-### Community 325 - "reader.mjs"
+### Community 335 - "pageStateChoices.ts"
+Cohesion: 0.24
+Nodes (10): Component, componentFormulaNames(), pageValueOwners(), record(), savedKeysOf(), buildPageStateChoices(), cache, collator (+2 more)
+
+### Community 336 - "formatAutoNumberValue"
+Cohesion: 0.23
+Nodes (7): AutoNumberDefinition, formatAutoNumberValue(), decryptFieldValue(), EncryptedTextDefinition, encryptFieldValue(), maskEncryptedFieldValue(), OpaqueVault
+
+### Community 337 - "field-definition-attributes.ts"
+Cohesion: 0.26
+Nodes (7): normalizeDateField(), normalizeDateTimeField(), validateEmailField(), validatePhoneField(), normalizeTimeField(), validateUrlField(), validateFieldDefinitionAttributes()
+
+### Community 338 - "reader.mjs"
 Cohesion: 0.31
 Nodes (13): assemblePermissions(), assembleSchema(), buildRole(), clean(), componentsFromRows(), decodeEavRows(), deepMerge(), FIELD_ACTIONS (+5 more)
 
-### Community 326 - "pooledStepDb"
+### Community 339 - "pooledStepDb"
 Cohesion: 0.26
 Nodes (7): fakeStepDb(), client(), pinSql(), pooledStepDb(), conn(), give(), take()
 
-### Community 327 - "createCompiledPageStore"
+### Community 341 - "createCompiledPageStore"
 Cohesion: 0.21
 Nodes (4): createCompiledPageStore(), commit(), notify(), readersOf()
 
-### Community 328 - "compilerOptions"
+### Community 342 - "compilerOptions"
 Cohesion: 0.14
 Nodes (14): compilerOptions, allowImportingTsExtensions, isolatedModules, jsx, lib, module, moduleResolution, noEmit (+6 more)
 
-### Community 329 - "audit-sql-api-contract.mjs"
+### Community 343 - "audit-sql-api-contract.mjs"
 Cohesion: 0.15
 Nodes (13): builderRoutes, calls, dynamic, files, kinds, matches(), missed, routes (+5 more)
 
-### Community 330 - "shell/lib/main.dart"
+### Community 344 - "shell/lib/main.dart"
 Cohesion: 0.15
 Nodes (9): build, _customDomain, _demoUiPackage, GoPublishShellApp, main, _platformBase, prepareSqlCipher, _serverBase (+1 more)
 
-### Community 331 - "pageStateChoices.ts"
-Cohesion: 0.27
-Nodes (9): Component, componentFormulaNames(), pageValueOwners(), record(), savedKeysOf(), buildPageStateChoices(), cache, collator (+1 more)
+### Community 345 - "FieldTypeDefinition"
+Cohesion: 0.22
+Nodes (9): FieldTypeDefinition, CurrencyDefinition, ImageDefinition, loadImageValidator(), loadTenantMediaService(), normalizeNumberField(), NumberDefinition, roundDecimal() (+1 more)
 
-### Community 332 - "go-codegen.test.mjs"
-Cohesion: 0.24
-Nodes (8): buildApp(), buildGenerated(), runStep(), writeFiles(), generate(), samplePackage(), GOLDEN_DIR, goldenFiles()
+### Community 346 - "simplify.ts"
+Cohesion: 0.37
+Nodes (12): kindOf(), NUMBER_CALLS, NUMBER_WRAPPERS, plainString(), simplifyCode(), simplifyTemplate(), skip(), skipBraces() (+4 more)
 
-### Community 333 - "smart-profile-grid.ts"
+### Community 347 - "smart-profile-grid.ts"
 Cohesion: 0.19
 Nodes (9): applySmartProfileGrid(), COPIED_AREAS, IMAGE_APIS, IMAGE_KEYS, OWN_RULES, PROFILE_IMAGE_SPECS, Query, Spec (+1 more)
 
-### Community 334 - "pageSharedAggregates.test.ts"
+### Community 348 - "pageSharedAggregates.test.ts"
 Cohesion: 0.19
 Nodes (9): clearSharedAggregates(), heard, localShareStats, noteSharedMutation(), scopeFor(), scopes, sharedAggregate(), objects (+1 more)
 
-### Community 335 - "registeredComponentAppearance.ts"
-Cohesion: 0.22
-Nodes (11): appearanceKeys, AppearanceStyle, color(), fontFamilies, hasCustomComponentAppearance(), length(), numeric(), option() (+3 more)
+### Community 349 - "createSetupObjectActions"
+Cohesion: 0.21
+Nodes (8): createSetupObjectActions(), addField(), createObject(), refreshObject(), resetNewFieldDraft(), saveCustomTab(), saveObject(), validateNewFieldFormula()
 
-### Community 336 - "steps"
+### Community 350 - "chatterRecordAdapter.ts"
+Cohesion: 0.21
+Nodes (10): buildChatterView(), field(), ChatterMessage, ChatterThread, CommunicationRow, conversationField(), conversationFieldRoles, communicationThread() (+2 more)
+
+### Community 351 - "newSaleLive.test.ts"
+Cohesion: 0.15
+Nodes (5): compiled, lines, objects, Row, screen()
+
+### Community 352 - "steps"
 Cohesion: 0.27
 Nodes (13): steps, runs-on, steps, timeout-minutes, steps, db-epos, steps, name (+5 more)
 
-### Community 337 - "env"
+### Community 353 - "env"
 Cohesion: 0.15
 Nodes (13): AGGREGATE_BUDGET_MS, BATCH_BUDGET_MS, BULK_BUDGET_MS, EPOS_TEST_DATABASE_URL, LISTS_BUDGET_MS, LIVE_BUDGET_MS, LIVE_E2E_BUDGET_MS, LIVE_SCREENS (+5 more)
 
-### Community 338 - "all-apps-ui-100pct-audit.mjs"
-Cohesion: 0.15
-Nodes (12): counts, declaredWorkspaces, md, navigationSource, report, results, screens, setupCoverage (+4 more)
-
-### Community 339 - "dart:io"
-Cohesion: 0.18
-Nodes (8): comparator, expectGolden, expectLater, skippedGoldenCount, comparator, expectGolden, expectLater, skippedGoldenCount
-
-### Community 340 - "generate_smart_icons.mjs"
+### Community 354 - "generate_smart_icons.mjs"
 Cohesion: 0.21
 Nodes (11): catalog, dartString(), iconLines, icons, parseIcon(), repo, shapeLines, shapes (+3 more)
 
-### Community 341 - "parseFormula"
+### Community 355 - "parseFormula"
 Cohesion: 0.30
 Nodes (6): modernizeLegacy(), PAGE_LIMITS, parseFormula(), Parser, precedence(), tokenize()
 
-### Community 342 - "business-process-routes.ts"
-Cohesion: 0.26
-Nodes (9): History, ProcessHistoryItem, restoreBusinessProcessRevision(), Selection, snapshotBusinessProcessRevision(), Actor, registerBusinessProcessRoutes(), Req (+1 more)
+### Community 356 - "NodeContext.ts"
+Cohesion: 0.32
+Nodes (5): executeGetRecordsNode(), FlowActionResult, FlowNodeContext, executeParseJsonNode(), extractJsonScalar()
 
-### Community 344 - "compilerOptions"
+### Community 358 - "compilerOptions"
 Cohesion: 0.17
 Nodes (12): compilerOptions, esModuleInterop, module, moduleResolution, noEmit, outDir, preserveSymlinks, rootDir (+4 more)
 
-### Community 345 - "componentFormulaProps.ts"
-Cohesion: 0.29
-Nodes (10): convertedFormula(), isRowDisplayProperty(), nonDisplayProperties, readsNoRow(), resolveComponentFormulaProps(), rowDisplayProperties, tableRowProperty(), Code (+2 more)
-
-### Community 346 - "codeEditorKeys.test.ts"
+### Community 359 - "codeEditorKeys.test.ts"
 Cohesion: 0.23
 Nodes (9): CodeChange, ENDS, findAll(), OPENERS, CodeLine, highlightLine(), flush(), push() (+1 more)
 
-### Community 347 - "component-sandbox-frame.tsx"
-Cohesion: 0.17
-Nodes (9): FrameMessage, requests, root, compileComponentModule(), RegisteredComponentBody(), resolveTrustedModule(), documents, Entry (+1 more)
-
-### Community 348 - "RegisteredComponent"
-Cohesion: 0.17
-Nodes (8): cachedAvailableSettings(), cachedSchemaIssues(), ComponentRenderBoundary, needsRendererFile(), RegisteredComponent(), QuickActionComponentOverlay(), adapters, applyRecordViewAdapter()
-
-### Community 349 - "RevolutEmbeddedCheckout.tsx"
-Cohesion: 0.20
-Nodes (10): RevolutEmbeddedCheckout, CheckoutMode, CheckoutSdk, loading, loadScript(), loadSdk(), RevolutEmbeddedCheckout(), Status (+2 more)
-
-### Community 350 - "mailserver"
+### Community 360 - "mailserver"
 Cohesion: 0.17
 Nodes (11): container_name, env_file, hostname, image, ports, restart, security_opt, stop_grace_period (+3 more)
 
-### Community 351 - "json"
+### Community 361 - "json"
 Cohesion: 0.26
 Nodes (4): main(), jmap_check(), output(), request()
 
-### Community 352 - "deploy-frontend.sh script"
+### Community 362 - "deploy-frontend.sh script"
 Cohesion: 0.18
 Nodes (5): deploy-frontend.sh script, ensure-frontend-api-proxy.sh script, ensure-frontend-component-delivery.sh script, keep_prior(), retain-frontend-assets.sh script
 
-### Community 353 - "verify-project-references.mjs"
+### Community 363 - "verify-system-file-boundaries.mjs"
 Cohesion: 0.17
-Nodes (10): archivedSources, consolidatedArchives, extensions, files, ignore, missing, root, unique (+2 more)
+Nodes (11): allowed, consolidated, expected, files, forbidden, invalidNodeEntries, missing, nodeModules (+3 more)
 
-### Community 354 - "pg.d.ts"
+### Community 364 - "pg.d.ts"
 Cohesion: 0.17
 Nodes (5): pg, Pool, PoolClient, QueryResult, QueryResultRow
 
-### Community 355 - "flutter_offline/pubspec.yaml"
+### Community 365 - "flutter_offline/pubspec.yaml"
 Cohesion: 0.18
 Nodes (10): dependencies, sqlite3, description, dev_dependencies, test, environment, sdk, name (+2 more)
 
-### Community 356 - "devDependencies"
-Cohesion: 0.18
-Nodes (11): devDependencies, tsx@^4.20.0, @types/compression@^1.7.5, @types/cors@^2.8.5, @types/nodemailer@^8.0.2, @types/sanitize-html@^2.16.2, tsx, @types/compression (+3 more)
-
-### Community 357 - "quidtill-rename-sql-smoke.mjs"
+### Community 366 - "quidtill-rename-sql-smoke.mjs"
 Cohesion: 0.25
 Nodes (6): db, isolated, renameInTransaction(), setup, applyQuidtillRename(), QUIDTILL_RENAME_SQL
 
-### Community 358 - "recordTransactionRefs.ts"
+### Community 367 - "app-page-seeder.ts"
+Cohesion: 0.24
+Nodes (9): conversationPageSeed(), ConversationSeed, ref(), AppPageSeed, expandAppProperties(), flattenAppProperties(), visit(), seedAppPage() (+1 more)
+
+### Community 368 - "recordTransactionRefs.ts"
 Cohesion: 0.31
 Nodes (9): isRecordRef(), RecordWrite, RecordWriteRef, ResolvedRecordWrite, resolveRecordRef(), resolveWriteId(), resolveWriteValues(), walk() (+1 more)
 
-### Community 359 - "smart-card-overlay.ts"
+### Community 369 - "smart-card-overlay.ts"
 Cohesion: 0.24
 Nodes (7): applySmartCardOverlay(), CARD_OVERLAY_SPECS, KEYS, OVERLAY_ONLY, Query, Spec, values()
 
-### Community 360 - "smart-table-row-buttons.ts"
+### Community 370 - "smart-table-row-buttons.ts"
 Cohesion: 0.24
 Nodes (8): applySmartTableRowButtons(), AREA_OF(), BUTTONS, Query, SLOT_OF, SMART_TABLE_ROW_BUTTON_SPECS, STYLE_SUFFIXES, values()
 
-### Community 361 - "server/tsconfig.json"
+### Community 371 - "server/tsconfig.json"
 Cohesion: 0.18
 Nodes (9): extends, include, compilerOptions, noEmit, outDir, rootDir, exclude, extends (+1 more)
 
-### Community 362 - "compilerOptions"
+### Community 372 - "compilerOptions"
 Cohesion: 0.18
 Nodes (11): compilerOptions, esModuleInterop, module, moduleResolution, noEmit, outDir, rootDir, skipLibCheck (+3 more)
 
-### Community 363 - "CompanySettings"
-Cohesion: 0.25
-Nodes (8): CompanySettings(), addCurrency(), beginEdit(), companyFailureMessage(), currencyFailureMessage(), reloadCompany(), save(), saveCompany()
-
-### Community 364 - "installMobileAdminSheets"
+### Community 373 - "installMobileAdminSheets"
 Cohesion: 0.29
 Nodes (8): installMobileAdminSheets(), closeButton(), current(), keydown(), onDown(), onUp(), update(), selector
 
-### Community 365 - "copy-system-migrations.mjs"
-Cohesion: 0.20
-Nodes (9): connectors, goConverter, goConverterOutput, input, mailOutput, mailWorker, output, outputConnectors (+1 more)
-
-### Community 366 - "formatAutoNumberValue"
-Cohesion: 0.31
-Nodes (5): AutoNumberDefinition, formatAutoNumberValue(), isInlineImagePath(), RichTextDefinition, sanitizeRichText()
-
-### Community 367 - "EncryptedTextField.ts"
-Cohesion: 0.33
-Nodes (5): decryptFieldValue(), EncryptedTextDefinition, encryptFieldValue(), maskEncryptedFieldValue(), OpaqueVault
-
-### Community 368 - "web/smart_widgets/pubspec.yaml"
+### Community 374 - "web/smart_widgets/pubspec.yaml"
 Cohesion: 0.20
 Nodes (9): dependencies, flutter, description, environment, sdk, sdk, name, publish_to (+1 more)
 
-### Community 369 - "recordBatch.ts"
+### Community 375 - "recordBatch.ts"
 Cohesion: 0.22
 Nodes (7): BATCH_MAX, BATCH_WINDOW_MS, createRecordBatcher(), send(), single(), Read, Request
 
-### Community 370 - "canvasDataBindingTargets.ts"
-Cohesion: 0.31
-Nodes (9): asTab(), bindingLabels, CanvasBindingTarget, Props, readCanvasBinding(), Tab, tabCaptionIndex(), writeCanvasBinding() (+1 more)
+### Community 376 - "guestAccess.ts"
+Cohesion: 0.42
+Nodes (8): forgetGuest(), GuestAnswer, guestTokenFromPath(), rememberGuest(), write(), GuestStart(), screenPagePath(), GuestStart
 
-### Community 371 - "pageComponentNavigatorModel.mjs"
-Cohesion: 0.40
-Nodes (9): buildPageNavigatorEntries(), visit(), componentDisplay(), displayKeys, filterPageNavigatorEntries(), navigatorParentId(), navigatorType(), readable() (+1 more)
-
-### Community 372 - "componentRuntimeModule.ts"
+### Community 377 - "componentRuntimeModule.ts"
 Cohesion: 0.36
 Nodes (8): isRendererModulePath(), loadRendererModule(), moduleComponents, moduleLoads, load(), inflight, loadSharedSmartRenderer(), SharedSmartRenderer
 
-### Community 373 - "jobs"
+### Community 378 - "jobs"
 Cohesion: 0.20
 Nodes (9): runs-on, timeout-minutes, jobs, build, name, on, pull_request, workflow_dispatch (+1 more)
 
-### Community 375 - "sql-restore-rehearsal.mjs"
+### Community 380 - "sql-restore-rehearsal.mjs"
 Cohesion: 0.25
 Nodes (8): command(), common, dump, local, origin, pgCommand(), processEnv, source
 
-### Community 376 - "pageLinkGate.ts"
+### Community 381 - "page-layout-summary.ts"
 Cohesion: 0.28
-Nodes (6): Component, KnownPageType, pageLinkIssues(), POPUP_ONLY, strings(), pages
+Nodes (8): PAGE_LAYOUT_VARIANTS, loadPageLayoutSummaries(), ORDER, PageLayoutSummary, PageLayoutSummaryItem, PageLayoutSummaryRow, summarisePageLayouts(), time()
 
-### Community 377 - "executeFlowAssignment"
-Cohesion: 0.33
-Nodes (7): executeFlowAssignment(), finiteResult(), FlowNode, FlowRecord, FlowResource, records(), sameRecord()
-
-### Community 378 - "page-inventory-xlsx.ts"
-Cohesion: 0.28
-Nodes (8): LoaderTable, INVENTORY_EXPORT_COLUMNS, inventoryCsvTable(), GUIDE, inventoryWorkbook(), PAGE_SHEET, SAMPLE, table()
-
-### Community 379 - "narrowLayoutFallback.test.ts"
-Cohesion: 0.36
-Nodes (5): appPageLayoutFallbacks(), isNotFound(), pageLayoutFallbacks(), requestPageWithLayoutFallback(), NotFound
-
-### Community 380 - "smart-video.ts"
+### Community 382 - "smart-video.ts"
 Cohesion: 0.31
 Nodes (7): applySmartVideo(), json(), Query, values(), VIDEO_DESIGN, VIDEO_PROPERTIES, VIDEO_RULES
 
-### Community 381 - "cartGrouping.js"
-Cohesion: 0.39
-Nodes (8): amountFields, canonical(), groupCartRows(), identityOf(), isPlainObject(), nonIdentity, numericAmount(), qtyOf()
-
-### Community 382 - "freshParent.test.ts"
+### Community 383 - "freshParent.test.ts"
 Cohesion: 0.25
 Nodes (5): createRecordPageCoalescer(), RecordPage, fakeServer(), lines, objects
 
-### Community 383 - "StandardRichText"
-Cohesion: 0.36
-Nodes (6): RichTextBlockEditor(), addLink(), parseSafeRichText(), RichToken, safeRichTextLink(), StandardRichText()
+### Community 385 - "pageComponentNavigatorModel.mjs"
+Cohesion: 0.44
+Nodes (8): buildPageNavigatorEntries(), visit(), componentDisplay(), displayKeys, navigatorParentId(), navigatorType(), readable(), text()
 
-### Community 384 - "SmartIconDropdown.tsx"
+### Community 386 - "SmartIconDropdown.tsx"
 Cohesion: 0.33
 Nodes (7): Choice, choices(), IconKind, ImageFitIcon(), ImagePlacementIcon(), shadowStyle(), SmartIconDropdown()
 
-### Community 385 - "fontChoices.ts"
-Cohesion: 0.39
-Nodes (7): byKey, FONT_CHOICES, FontChoice, fontStack(), isTextArea(), partFontCss(), partFonts()
-
-### Community 386 - "printTemplateFlow.ts"
+### Community 387 - "printTemplateFlow.ts"
 Cohesion: 0.39
 Nodes (6): contentDelta(), FlowBox, flowBoxes(), flowedHeight(), flowPrintCanvas(), scrolls()
 
-### Community 387 - "PollingHost"
+### Community 388 - "PollingHost"
 Cohesion: 0.31
 Nodes (4): PollingHost, startVisiblePolling(), clearTimer(), refresh()
 
-### Community 388 - "postgres"
+### Community 389 - "postgres"
 Cohesion: 0.22
 Nodes (9): services, POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, env, image, options, ports (+1 more)
-
-### Community 389 - "check-ui-bundle-budget.mjs"
-Cohesion: 0.22
-Nodes (8): assets, bytes, eager, gzip, html, names, optional, root
 
 ### Community 391 - "language"
 Cohesion: 0.25
@@ -2188,17 +2194,17 @@ Nodes (5): applySmartReportBuilder(), Query, REPORT_DESIGN, REPORT_RULES, values
 Cohesion: 0.32
 Nodes (5): applySmartScanner(), DESIGN, Query, RULES, values()
 
-### Community 398 - "cardOverlay.test.ts"
-Cohesion: 0.43
-Nodes (5): isTrue(), smartColorWithAlpha(), smartDetailsHidden(), smartOverlayBoxStyle(), runtime
-
-### Community 399 - "useFlowStateChannel.ts"
+### Community 398 - "ChecklistMultiSelect.tsx"
 Cohesion: 0.25
-Nodes (5): Api, FlowStateChannel, Outputs, StateValue, validName()
+Nodes (3): ChecklistChoice, ChecklistMultiSelect(), Props
 
-### Community 400 - "HttpCalloutFieldEditor.tsx"
-Cohesion: 0.25
-Nodes (6): flatten(), update(), Mode, Props, Row, toObject()
+### Community 399 - "smart_multipage/SmartComponent.jsx"
+Cohesion: 0.61
+Nodes (6): activePage(), pageKeyList(), same(), shownPages(), tabBarLook(), SmartComponent()
+
+### Community 400 - "ScheduledActionRecords.tsx"
+Cohesion: 0.29
+Nodes (7): ActionRow, HistoryRow, Request, ScheduledActionRecords(), close(), showHistory(), ScheduledActionRecords
 
 ### Community 402 - "ComponentSandbox.tsx"
 Cohesion: 0.54
@@ -2212,33 +2218,33 @@ Nodes (5): display(), DocumentPrint(), DocumentPrintProps, number(), Row
 Cohesion: 0.29
 Nodes (7): cachedPrimitiveCheck(), primitiveAccessibilityProps(), PrimitiveKind, PrimitiveMetadata, PrimitiveValidation, sharedPrimitiveKinds, validatePrimitiveMetadata()
 
-### Community 405 - "adjustNumberRecord.ts"
-Cohesion: 0.39
-Nodes (6): AdjustNumberBinding, adjustNumberRecord(), cents(), evaluateNumberActionFormula(), Request, valueNumber()
+### Community 405 - "publishFillsDefaults.test.ts"
+Cohesion: 0.25
+Nodes (3): catalog, fakeServer(), library
 
 ### Community 406 - "schemaDetail"
 Cohesion: 0.43
 Nodes (8): schemaDetail, schemaDetail, fieldDefinitions, globalValueSets, lookupFilters, picklistFields, recordTypes, validationRules
 
-### Community 407 - "check-test-components.mjs"
-Cohesion: 0.25
-Nodes (4): head, known, root, unlisted
-
-### Community 408 - "test-ensure-app-domain-vhost.sh"
+### Community 407 - "test-ensure-app-domain-vhost.sh"
 Cohesion: 0.29
 Nodes (7): APP_DOMAIN_CERT, APP_DOMAIN_CURL_BIN, APP_DOMAIN_FRONTEND_ROOT, APP_DOMAIN_KEY, APP_DOMAIN_NGINX_BIN, run_case(), test-ensure-app-domain-vhost.sh script
 
-### Community 409 - "verify-public-render-routing.mjs"
+### Community 408 - "verify-public-render-routing.mjs"
 Cohesion: 0.25
 Nodes (7): apiCandidates, expectedApi, queue, scripts, site, stamp, visited
 
-### Community 410 - "parseDay"
+### Community 409 - "parseDay"
 Cohesion: 0.29
 Nodes (7): AddDays(), AddMonths(), Day(), Month(), parseDay(), Weekday(), Year()
 
-### Community 411 - "Records"
+### Community 410 - "Records"
 Cohesion: 0.38
 Nodes (7): FirstRecord(), RecordMaps(), Records(), SortRecords(), Table(), TransformRecords(), Record
+
+### Community 412 - "payment-order-sql-smoke.mjs"
+Cohesion: 0.38
+Nodes (5): db, pool, PAYMENT_ORDER_DDL, LEGACY_REVOLUT_PAYMENT_COPY, REVOLUT_PAYMENT_DDL
 
 ### Community 413 - "homeLayout.ts"
 Cohesion: 0.43
@@ -2252,37 +2258,41 @@ Nodes (4): COMPONENT_WIDGETS, SAVED_PROPERTIES, SYSTEM_FIELDS, root
 Cohesion: 0.29
 Nodes (5): ConvertAppOptions, ConvertAppResult, PgLikeClient, ReadBundleOptions, ValidateBundleResult
 
-### Community 416 - "infer"
-Cohesion: 0.38
-Nodes (6): compatibleFormulaTypes(), formulaNumeric(), infer(), requireNumber(), requireText(), requireType()
-
-### Community 417 - "executeAvailableSlotsNode"
+### Community 416 - "executeAvailableSlotsNode"
 Cohesion: 0.43
 Nodes (6): executeAvailableSlotsNode(), assignEmpty(), isFree(), hhmm(), minutes(), string()
 
-### Community 418 - ".service"
-Cohesion: 0.29
-Nodes (3): deviceStepKey(), DeviceStepNeeded, OutsideStepNeeded
+### Community 417 - "app-domain-routes.ts"
+Cohesion: 0.38
+Nodes (6): Actor, noStore(), registerAppDomainSignedInRoutes(), Req, route(), hostNameOf()
 
-### Community 419 - "parseSalesforceQuery"
+### Community 418 - "parseSalesforceQuery"
 Cohesion: 0.57
 Nodes (7): parseSalesforceQuery(), consume(), parseAnd(), parseOr(), parsePrimary(), render(), tokenizeWhere()
 
-### Community 421 - "standaloneBuild.test.ts"
-Cohesion: 0.29
-Nodes (5): ConvertedFile, Converter, DIST, FIXTURE, SERVER
-
-### Community 422 - "tsconfig.check.json"
+### Community 419 - "tsconfig.check.json"
 Cohesion: 0.29
 Nodes (4): extends, include, extends, include
 
-### Community 423 - "FlowSubflowMappingEditor.tsx"
+### Community 420 - "FlowSubflowMappingEditor.tsx"
 Cohesion: 0.48
 Nodes (4): FlowSubflowMappingEditor(), Props, getSubflowMapping(), setSubflowMapping()
 
-### Community 424 - "Design2IconDropdown.tsx"
+### Community 421 - "Design2IconDropdown.tsx"
 Cohesion: 0.43
 Nodes (6): Design2IconDropdown(), ImageFillGlyph(), Item, items(), Mode, PlacementGlyph()
+
+### Community 423 - "component-sandbox-frame.tsx"
+Cohesion: 0.29
+Nodes (5): FrameMessage, requests, root, compileComponentModule(), resolveTrustedModule()
+
+### Community 424 - "narrowLayoutFallback.test.ts"
+Cohesion: 0.48
+Nodes (4): isNotFound(), pageLayoutFallbacks(), requestPageWithLayoutFallback(), NotFound
+
+### Community 425 - "FieldSecurityWizardPanel.tsx"
+Cohesion: 0.48
+Nodes (4): applyFieldSecurity(), FieldAccess, FieldAccessLevel, FieldSecurityWizard()
 
 ### Community 426 - "installWorkspaceTableResizing.ts"
 Cohesion: 0.48
@@ -2292,169 +2302,165 @@ Nodes (6): enhance(), ensureWidths(), headersFor(), installWorkspaceTableResizin
 Cohesion: 0.33
 Nodes (6): componentCounts, smart_button, smart_card_grid, smart_container, smart_dock, smart_label
 
-### Community 428 - "core-company.ts"
-Cohesion: 0.53
-Nodes (5): COMPANY_OBJECT, companyReceipt(), seedCompanyObject(), seedCompanyRecord(), stored()
-
-### Community 429 - "FieldDispatcher.ts"
+### Community 428 - "FieldDispatcher.ts"
 Cohesion: 0.53
 Nodes (4): requireFieldType(), resolveFieldType(), fieldDefinitions, validateFieldTypeMetadata()
 
-### Community 430 - "stalwart-jmap-proxy.ts"
+### Community 429 - "pageLinkGate.ts"
+Cohesion: 0.40
+Nodes (5): Component, KnownPageType, pageLinkIssues(), POPUP_ONLY, strings()
+
+### Community 430 - "RecordPaymentGuard.ts"
+Cohesion: 0.67
+Nodes (5): enforceCashLedgerReversal(), enforceManualPaymentGuard(), historicalPayments(), money(), Settings
+
+### Community 431 - "stalwart-jmap-proxy.ts"
 Cohesion: 0.33
 Nodes (3): allowedCapabilities, allowedJmapMethods, allowedPaths
 
-### Community 432 - "SavedRecordListViewPicker"
-Cohesion: 0.53
-Nodes (6): isRecordDateField(), SavedRecordListViewPicker(), dismissViewPopovers(), remove(), save(), setPinned()
+### Community 433 - "listenPageMessages"
+Cohesion: 0.60
+Nodes (6): listenPageMessages(), mine(), onMessage(), onRunEvent(), onValueEvent(), take()
 
-### Community 433 - "componentCounts"
+### Community 434 - "Monitoring"
+Cohesion: 0.53
+Nodes (6): emptyRule(), Monitoring(), load(), prune(), save(), saveRule()
+
+### Community 435 - "componentCounts"
 Cohesion: 0.33
 Nodes (6): componentCounts, smart_button, smart_card_grid, smart_container, smart_dock, smart_label
 
-### Community 434 - "scripts"
-Cohesion: 0.33
-Nodes (6): scripts, build, dev, migrate, start, test
+### Community 437 - "types/TextField.ts"
+Cohesion: 0.50
+Nodes (3): LongTextAreaDefinition, TextDefinition, validateTextField()
 
-### Community 436 - "MasterDetailField.ts"
+### Community 438 - "MasterDetailField.ts"
 Cohesion: 0.60
 Nodes (3): assertMasterDetailReparenting(), MasterDetailDefinition, enforceMasterDetailReparenting()
 
-### Community 437 - "serverSteps"
-Cohesion: 0.70
-Nodes (4): serverSteps(), database(), memberOf(), own()
+### Community 441 - "FilterFieldCombobox"
+Cohesion: 0.60
+Nodes (4): FilterFieldCombobox(), choose(), handleKeys(), option()
 
-### Community 440 - "createSetupNotificationActions"
+### Community 444 - "createSetupNotificationActions"
 Cohesion: 0.60
 Nodes (4): createSetupNotificationActions(), decideApproval(), loadNotifications(), toggleNotifications()
 
-### Community 443 - "bundledAssetCache.ts"
-Cohesion: 0.40
-Nodes (4): loadBundledRenderer(), peekBundledRenderer(), pending, settled
+### Community 445 - "TableRowConfigurationEditor"
+Cohesion: 0.50
+Nodes (3): TableRowConfigurationEditor(), action(), saveActions()
 
-### Community 445 - "builderSources.mjs"
+### Community 449 - "AuditTrail"
 Cohesion: 0.60
-Nodes (4): readFlowBuilderModules(), readModules(), collect(), readPageBuilderModules()
+Nodes (4): AuditTrail(), download(), load(), params()
 
-### Community 446 - "tillLookControls.test.mjs"
-Cohesion: 0.60
-Nodes (4): button(), cart(), objects, render()
+### Community 451 - "install.sh"
+Cohesion: 0.50
+Nodes (3): PATH, run(), install.sh script
 
-### Community 447 - "deploy-full-stack.sh"
+### Community 452 - "deploy-full-stack.sh"
 Cohesion: 0.70
 Nodes (4): refresh_tool(), report_oci_progress(), rollback(), deploy-full-stack.sh script
 
-### Community 448 - "test-app-domain-warning.sh"
+### Community 453 - "test-app-domain-warning.sh"
 Cohesion: 0.50
 Nodes (4): fake_ensure(), METADRIVE_DEPLOY_TRAIL_FILE, METADRIVE_OCI_DEPLOY_MONITOR, test-app-domain-warning.sh script
 
-### Community 450 - "setup-ui-audit-sql.mjs"
-Cohesion: 0.40
-Nodes (4): built, db, parsed, support
-
-### Community 451 - "home"
+### Community 455 - "home"
 Cohesion: 0.50
 Nodes (4): bindings, fetchesOnLoad, sharedOnPage, home
 
-### Community 452 - "(none)"
+### Community 456 - "(none)"
 Cohesion: 0.50
 Nodes (4): components, pageVariants, variantCounts, (none)
 
-### Community 454 - "build-icon-library.mjs"
-Cohesion: 0.67
-Nodes (3): at(), iconLibrarySource(), root
-
-### Community 455 - "durable-job-sql-smoke.mjs"
+### Community 458 - "durable-job-sql-smoke.mjs"
 Cohesion: 0.50
 Nodes (3): db, files, support
 
-### Community 456 - "dynamic-http-smoke.mjs"
+### Community 459 - "dynamic-http-smoke.mjs"
 Cohesion: 0.50
 Nodes (3): base, db, support
 
-### Community 457 - "security-negative-http-smoke.mjs"
+### Community 460 - "security-negative-http-smoke.mjs"
 Cohesion: 0.50
 Nodes (3): db, files, support
 
-### Community 458 - "giftCardProducts.test.ts"
-Cohesion: 0.67
-Nodes (3): GIFT_CARD_AMOUNTS, fakeDb(), fields()
-
-### Community 460 - "ImageField.ts"
-Cohesion: 0.50
-Nodes (3): ImageDefinition, loadImageValidator(), loadTenantMediaService()
-
-### Community 461 - "LookupField.ts"
+### Community 462 - "LookupField.ts"
 Cohesion: 0.67
 Nodes (3): isRecordIdentifier(), LookupDefinition, validateLookupField()
 
-### Community 462 - "build.d.mts"
+### Community 463 - "build.d.mts"
 Cohesion: 0.50
 Nodes (3): BuildOptions, BuildResult, BuildStep
 
-### Community 464 - "logicSql"
+### Community 465 - "evaluateCustomLogic"
 Cohesion: 1.00
-Nodes (4): logicSql(), and(), atom(), or()
+Nodes (4): evaluateCustomLogic(), parseAnd(), parseAtom(), parseOr()
 
-### Community 465 - "metadrive-sw.js"
+### Community 466 - "metadrive-sw.js"
 Cohesion: 0.67
 Nodes (3): isPublicAsset(), sameScope(), SCOPE
 
-### Community 466 - "component-libraries/manifest.json"
+### Community 467 - "component-libraries/manifest.json"
 Cohesion: 0.50
 Nodes (3): commonProperties, components, schemaVersion
 
-### Community 470 - "matchesCompiledLogic"
+### Community 474 - "RecordFieldInput.tsx"
+Cohesion: 0.67
+Nodes (3): fieldKind(), RecordField, RecordFieldInput()
+
+### Community 475 - "matchesCompiledLogic"
 Cohesion: 1.00
 Nodes (4): matchesCompiledLogic(), and(), atom(), or()
 
-### Community 471 - "home"
+### Community 476 - "home"
 Cohesion: 0.50
 Nodes (4): bindings, fetchesOnLoad, sharedOnPage, home
 
-### Community 472 - "(none)"
+### Community 477 - "(none)"
 Cohesion: 0.50
 Nodes (4): components, pageVariants, variantCounts, (none)
 
-### Community 473 - "db-probes"
+### Community 478 - "db-probes"
 Cohesion: 0.50
 Nodes (4): runs-on, services, timeout-minutes, db-probes
 
-### Community 474 - "native-storage-copy"
+### Community 479 - "native-storage-copy"
 Cohesion: 0.50
 Nodes (4): native-storage-copy, runs-on, services, timeout-minutes
 
-### Community 476 - "deploy-api.sh"
+### Community 481 - "deploy-api.sh"
 Cohesion: 0.67
 Nodes (3): restore_override(), rollback(), deploy-api.sh script
 
-### Community 478 - "recover-systemd-manager.sh"
+### Community 483 - "recover-systemd-manager.sh"
 Cohesion: 0.67
 Nodes (3): diagnose_reload_failure(), PATH, recover-systemd-manager.sh script
 
-### Community 482 - "Equal"
+### Community 487 - "Equal"
 Cohesion: 0.67
 Nodes (3): Equal(), IsPickVal(), NotEqual()
 
 ## Knowledge Gaps
-- **1961 isolated node(s):** `amount`, `bound`, `build`, `color`, `dotted` (+1956 more)
-  These have ≤1 connection - possible missing edges. (Counts symbols only; 7399 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **167 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **1962 isolated node(s):** `build`, `_buildBound`, `_controller`, `createState`, `wrapText` (+1957 more)
+  These have ≤1 connection - possible missing edges. (Counts symbols only; 7401 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **173 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `react` connect `react` to `createPageCanvasRenderer.tsx`, `pageRuntimeViews.tsx`, `LightningPageMetadata`, `setupAppShell.tsx`, `page-compiler/compilePage.ts`, `usePageManagement.tsx`, `CustomComponentPropertyEditor.tsx`, `setup-ux-fixture.jsx`, `CompiledPageRuntime.tsx`, `MetadataBoundPageComponent.tsx`, `PageReferences.ts`, `PageManagerView.tsx`, `pageComponentBindings.ts`, `metadata.ts`, `pageCompiler.test.ts`, `lucide-react`, `fillGradient.mjs`, `screenFormula.ts`, `main.tsx`, `SmartCart.jsx`, `sheetChrome.ts`, `FlowElementSettings.tsx`, `tillDevice.ts`, `PageComponentStyleEditor.tsx`, `apiRequest`, `AppPackage/appPackage.ts`, `pairedScreen.ts`, `App.tsx`, `PropertyPanel.tsx`, `recordFilterFormula.ts`, `smartIdCard.test.mjs`, `NamedDevices.tsx`, `FlowReferenceInput.tsx`, `Permissions`, `PageCodeEditor.tsx`, `MobileSessionProvider.tsx`, `FlowBuilderWorkspace.tsx`, `SmartNumpad.jsx`, `ScreenPicker.tsx`, `web/package.json`, `SmartRibbon.tsx`, `NativeRecordForm.tsx`, `smartFieldMentions.ts`, `ResponsivePageCanvas.tsx`, `PageBuilderActionRibbon.tsx`, `RecordRow.tsx`, `build-web.mjs`, `RibbonColorPalette`, `CanvasDataBindingIcons.tsx`, `MailWebmail.tsx`, `previewDragScroll.ts`, `authStatusViews.tsx`, `TenantConnectedApps.tsx`, `component-catalog.mjs`, `flowHttpOutputs.ts`, `RecordFormDialog`, `CanvasFloatingResizeHandles.tsx`, `RegisteredComponent.tsx`, `LoginRecovery.tsx`, `FlowScreenAdvancedField.tsx`, `TenantUsersPanel.tsx`, `InScreenFlowHost.tsx`, `useFlowEditorState.tsx`, `dynamicChunkRecovery.ts`, `BusinessCalendarSettings.tsx`, `AppDomainDialog.tsx`, `UniversalMetadataLoader.tsx`, `registeredComponentAppearance.ts`, `componentFormulaProps.ts`, `codeEditorKeys.test.ts`, `component-sandbox-frame.tsx`, `RevolutEmbeddedCheckout.tsx`, `componentRuntimeModule.ts`, `StandardRichText`, `SmartIconDropdown.tsx`, `fontChoices.ts`, `useFlowStateChannel.ts`, `HttpCalloutFieldEditor.tsx`, `ComponentSandbox.tsx`, `DocumentPrint.tsx`, `Design2IconDropdown.tsx`, `tillLookControls.test.mjs`, `MobileTabIcon.tsx`?**
-  _High betweenness centrality (0.071) - this node is a cross-community bridge._
+- **Why does `react` connect `react` to `createPageCanvasRenderer.tsx`, `pageRuntimeViews.tsx`, `CompiledPageRuntime.tsx`, `usePageManagement.tsx`, `authClient.ts`, `apiRequest`, `setup-ux-fixture.jsx`, `RecordWorkspace`, `tokenize`, `ObjectMetadata`, `ref_node_assert`, `SetupApp`, `AppPackage/appPackage.ts`, `FieldMetadata`, `PageReferences.ts`, `smart_report_builder/SmartComponent.jsx`, `PageCodeEditor.tsx`, `SmartCart.jsx`, `fillGradient.mjs`, `serverPageScript.ts`, `CustomComponentPropertyEditor.tsx`, `pageBuilderView.tsx`, `frontend.test.mjs`, `FlowElementSettings.tsx`, `PropertyPanel.tsx`, `SmartRibbon.tsx`, `NamedDevices.tsx`, `sheetChrome.ts`, `MobileSessionProvider.tsx`, `main.tsx`, `web/package.json`, `CanvasDataBindingIcons.tsx`, `canvasPartSnap.ts`, `useFlowEditorState.tsx`, `SmartNumpad.jsx`, `ScreenPicker.tsx`, `NativeRecordForm.tsx`, `ref_esbuild`, `FlowReferenceInput.tsx`, `MarketingSite.tsx`, `UniversalRibbonInventory.tsx`, `smartIdCard.test.mjs`, `flowHttpOutputs.ts`, `UniversalDataLoaderWorkspace.tsx`, `RecordRow.tsx`, `pairedScreen.ts`, `PageBuilderActionRibbon.tsx`, `RegisteredComponent.tsx`, `MailWebmail.tsx`, `TenantConnectedApps.tsx`, `useFlowGraphActions.tsx`, `conditionalFormatting.test.ts`, `FlowScreenAdvancedField.tsx`, `CanvasFloatingResizeHandles.tsx`, `registeredComponentAppearance.ts`, `TenantUsersPanel.tsx`, `TenantGovernance.tsx`, `dynamicChunkRecovery.ts`, `BusinessCalendarSettings.tsx`, `AppDomainDialog.tsx`, `codeEditorKeys.test.ts`, `guestAccess.ts`, `componentRuntimeModule.ts`, `SmartIconDropdown.tsx`, `ChecklistMultiSelect.tsx`, `ScheduledActionRecords.tsx`, `ComponentSandbox.tsx`, `DocumentPrint.tsx`, `Design2IconDropdown.tsx`, `component-sandbox-frame.tsx`, `FieldSecurityWizardPanel.tsx`, `MobileTabIcon.tsx`, `RecordFieldInput.tsx`?**
+  _High betweenness centrality (0.055) - this node is a cross-community bridge._
 - **Are the 249 inferred relationships involving `createSystemServer()` (e.g. with `.advanceInterview()` and `.cancelInterview()`) actually correct?**
   _`createSystemServer()` has 249 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `amount`, `bound`, `build` to the rest of the system?**
-  _1961 weakly-connected nodes found - possible missing edges._
+- **What connects `build`, `_buildBound`, `_controller` to the rest of the system?**
+  _1962 weakly-connected nodes found - possible missing edges._
 - **Should `createPageCanvasRenderer.tsx` be split into smaller, more focused modules?**
-  _Cohesion score 0.01437982884282869 - nodes in this community are weakly interconnected._
-- **Why does `SqlPersistence` connect `SqlPersistence` to `record-engine.ts`, `sql-persistence.ts`, `createSystemServer`, `rbac-engine.ts`, `page-code-runtime.ts`, `.require`, `NamedCredentialService`, `metadata-package-service.ts`, `source/appPackage.ts`, `.transaction`, `setup-records.ts`, `scheduled-action-service.ts`, `object-manager-metadata.ts`, `mcp-tools.ts`, `app-domain-service.ts`, `global-value-set-service.ts`, `rbac-contract.ts`, `core-objects.ts`, `formula-sql-runtime.ts`, `system-migrations.ts`, `ref_node_child_process`, `standaloneStore.ts`, `page-inventory-csv.ts`, `app-code-export.ts`, `screen-pairing-service.ts`, `publish-go-routes.ts`, `registerAppReportRoutes`, `pageCodeFolder.ts`, `CreateRecordsNode.ts`, `app-reports.ts`, `app-required-fields.ts`, `native-object-copy.ts`, `data-loader-records.ts`, `data-loader-ribbon.ts`, `business-process-routes.ts`?**
-  _High betweenness centrality (0.012) - this node is a cross-community bridge._
+  _Cohesion score 0.012296742596409633 - nodes in this community are weakly interconnected._
+- **Why does `SqlPersistence` connect `SqlPersistence` to `record-engine.ts`, `createSystemServer`, `FlowEngineCore.ts`, `.transaction`, `named-credential-service.ts`, `server.ts`, `page-code-runtime.ts`, `object-definition.ts`, `metadata-package-service.ts`, `serverActionRuntime.ts`, `formula-sql-runtime.ts`, `PageApiController.ts`, `page-inventory-csv.ts`, `PageScriptController.ts`, `app-publishing-service.ts`, `rbac-contract.ts`, `live-changes.ts`, `core-objects.ts`, `scheduled-action-service.ts`, `PageRuntime`, `system-migrations.ts`, `password-reset-service.ts`, `page-layout-version-runtime.ts`, `app-code-export.ts`, `app-version-service.ts`, `screen-pairing-service.ts`, `standaloneStore.ts`, `data-loader-ribbon.ts`, `publish-go-routes.ts`, `registerAppReportRoutes`, `metadata-loader-routes.ts`, `stalwart-mail-service.ts`, `app-reports.ts`, `native-object-copy.ts`, `pageCodeFolder.ts`, `CreateRecordsNode.ts`, `global-value-set-service.ts`, `platform-deployment-routes.ts`, `platform-tenant-user-service.ts`, `app-required-fields.ts`, `data-loader-records.ts`, `versioned-api-routes.ts`, `app-domain-service.ts`, `page-layout-summary.ts`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **Should `pageRuntimeViews.tsx` be split into smaller, more focused modules?**
-  _Cohesion score 0.018690166354656562 - nodes in this community are weakly interconnected._
-- **Why does `createSystemServer()` connect `createSystemServer` to `record-engine.ts`, `sql-persistence.ts`, `SqlPersistence`, `rbac-engine.ts`, `page-code-runtime.ts`, `.require`, `NamedCredentialService`, `metadata-package-service.ts`, `.transaction`, `setup-records.ts`, `scheduled-action-service.ts`, `object-manager-metadata.ts`, `mcp-tools.ts`, `app-domain-service.ts`, `global-value-set-service.ts`, `rbac-contract.ts`, `core-objects.ts`, `ref_node_child_process`, `standaloneStore.ts`, `app-code-export.ts`, `screen-pairing-service.ts`, `publish-go-routes.ts`, `registerAppReportRoutes`, `serverDb`, `FieldTypeMigration.ts`, `pageMediaAssetCoalescer.ts`, `data-loader-records.ts`, `data-loader-ribbon.ts`, `business-process-routes.ts`, `LiveChangeHub`, `recordTransactionRefs.ts`?**
-  _High betweenness centrality (0.012) - this node is a cross-community bridge._
+  _Cohesion score 0.013686148014506223 - nodes in this community are weakly interconnected._
+- **Why does `lucide-react` connect `pageRuntimeViews.tsx` to `createPageCanvasRenderer.tsx`, `usePageManagement.tsx`, `authClient.ts`, `apiRequest`, `setup-ux-fixture.jsx`, `react`, `ObjectMetadata`, `SetupApp`, `FieldMetadata`, `PageCodeEditor.tsx`, `SmartCart.jsx`, `fillGradient.mjs`, `pageBuilderView.tsx`, `frontend.test.mjs`, `FlowElementSettings.tsx`, `PropertyPanel.tsx`, `SmartRibbon.tsx`, `sheetChrome.ts`, `FlowToolbox.tsx`, `web/package.json`, `CanvasDataBindingIcons.tsx`, `useFlowEditorState.tsx`, `ScreenPicker.tsx`, `FlowReferenceInput.tsx`, `MarketingSite.tsx`, `UniversalRibbonInventory.tsx`, `UniversalDataLoaderWorkspace.tsx`, `PageBuilderActionRibbon.tsx`, `MailWebmail.tsx`, `useFlowGraphActions.tsx`, `conditionalFormatting.test.ts`, `ArrangeRibbonProps`, `TenantUsersPanel.tsx`, `BusinessCalendarSettings.tsx`, `AppDomainDialog.tsx`, `SmartIconDropdown.tsx`, `ChecklistMultiSelect.tsx`, `Design2IconDropdown.tsx`?**
+  _High betweenness centrality (0.008) - this node is a cross-community bridge._

@@ -15,7 +15,13 @@ export function looksLikeFormula(value) {
   if (typeof value !== 'string') return false;
   const text = value.trim();
   if (!text) return false;
-  if (text.startsWith('=')) return true;
+  // Runtime formulaTexts.looksLikeFormula: URLs/emails/dates are values,
+  // COLLECTION(...) without '=' stays display text.
+  if (/^(?:https?:\/\/|asset:|data:image\/)/i.test(text)) return false;
+  if (/^[^\s@=(),"&]+@[^\s@]+\.[^\s@]+$/.test(text)) return false;
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+Z?)?$/.test(text)) return false;
+  if (/^COLLECTION\s*\(/i.test(text)) return false;
+  if (text.startsWith('=')) return text.length > 1;
   if (/^@[A-Za-z][A-Za-z0-9_.]*\s*:=/.test(text)) return true;
   if (/^@[A-Za-z][A-Za-z0-9_.]*\s*[-+*/^&<>]/.test(text)) return true;
   const call = /^([A-Za-z][A-Za-z0-9_]*)\s*\(/.exec(text);
@@ -43,7 +49,7 @@ function convertFlow(flow, stats, context) {
   // AdjustNumber and friends carry sibling formulas beside the main one.
   for (const key of ['incrementFormula', 'decrementFormula']) {
     if (typeof flow[key] === 'string' && flow[key].trim())
-      converted[key] = convertFormula(flow[key], { context: 'action', stats });
+      converted[key] = convertFormula(flow[key], { context: 'value', stats });
   }
   if (steps) converted.steps = steps;
   return converted;
@@ -63,6 +69,7 @@ export function convertNested(value, stats, context = {}, keyHint = '') {
       return convertFormula(value, { stats });
     if (keyHint === 'code' && value.trim())
       return { kind: 'vb-code', steps: convertVbCode(value, stats, context.subs ?? new Map()) };
+    if (value.trim() === '=') return convertFormula(value, { stats });
     if (looksLikeFormula(value)) return convertFormula(value, { stats });
     if (/^@[A-Za-z][A-Za-z0-9_.]*$/.test(value.trim()))
       return { kind: 'data-reference', reference: typedReference(value.trim().slice(1)) };
@@ -119,6 +126,7 @@ export function convertBindingValue(key, value, stats, context = {}) {
     return convertFormula(value, { context: 'filter', stats });
   }
   if (typeof value === 'string') {
+    if (value.trim() === '=') return convertFormula(value, { stats });
     if (looksLikeFormula(value)) return convertFormula(value, { stats });
     if (/^@[A-Za-z][A-Za-z0-9_.]*$/.test(value.trim()))
       return { kind: 'data-reference', reference: typedReference(value.trim().slice(1)) };

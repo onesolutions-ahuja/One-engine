@@ -14,6 +14,7 @@
 // only when the tenant/app itself cannot be found or a query fails.
 
 import { BUNDLE_KIND, referencedAssetIds } from './bundle.mjs';
+import { withSystemFields } from '../system-fields.mjs';
 import * as Q from './queries.mjs';
 
 const OBJECT_ACTIONS = ['create', 'read', 'edit', 'delete', 'viewAll', 'modifyAll'];
@@ -318,7 +319,8 @@ function buildRole(name, ruleLists, { schema, declaredCustom, appApi = null, mut
   const schemaByLower = new Map(Object.entries(schema.objects ?? {})
     .map(([object, def]) => [object.toLowerCase(), {
       name: object,
-      fields: new Map((def.fields ?? []).map((f) => [String(f.apiName).toLowerCase(), f.apiName])),
+      fields: new Map(withSystemFields(def.fields ?? [])
+        .map((f) => [f.toLowerCase(), f])),
     }]));
   const declaredCustomSet = new Set(declaredCustom);
   const strippedSeen = new Set();
@@ -351,8 +353,8 @@ function buildRole(name, ruleLists, { schema, declaredCustom, appApi = null, mut
             else if (OBJECT_ACTIONS.includes(a)) objectRule(object)[a] = true;
           }
           if (!deny && (action === '*' || FIELD_ACTIONS.includes(action))) {
-            for (const f of schema.objects[object].fields) {
-              const fr = fieldRule(object, f.apiName);
+            for (const f of withSystemFields(schema.objects[object].fields)) {
+              const fr = fieldRule(object, f);
               for (const a of action === '*' ? FIELD_ACTIONS : [action]) fr[a] = true;
             }
           }
@@ -385,10 +387,14 @@ function buildRole(name, ruleLists, { schema, declaredCustom, appApi = null, mut
       }
       if (resource.startsWith('CustomPermission:')) {
         const perm = resource.slice('CustomPermission:'.length);
+        // Runtime RBAC grants by rule, definition row or not (Till.Refund
+        // has no definition row: setup create forbids dots). Keep the rule
+        // exactly; assemblePermissions declares it in the bundle.
         if (!declaredCustomSet.has(perm)) {
-          keepOther(resource, action, effect);
-          stripWarn(`role ${name}: ${deny ? 'deny' : 'grant'} of undeclared custom permission ${perm} stripped`);
-        } else if (deny) role.deny.customPermissions[perm] = true;
+          stripWarn(`role ${name}: ${deny ? 'deny' : 'grant'} of custom permission ${perm} `
+            + 'kept (no definition row; declared in package, runtime decides by rule)');
+        }
+        if (deny) role.deny.customPermissions[perm] = true;
         else if (action === 'read') grantedCustom.add(perm);
         else keepOther(resource, action, effect);
         continue;
@@ -438,8 +444,14 @@ function buildRole(name, ruleLists, { schema, declaredCustom, appApi = null, mut
 }
 
 function assemblePermissions(rows, schema, warnings, appApi = null) {
-  const declaredCustom = [...new Set(rows.customPermissionDefinitions
-    .map((r) => r.name).filter(Boolean).map(String))].sort();
+  const declaredCustom = [...new Set([
+    ...rows.customPermissionDefinitions.map((r) => r.name).filter(Boolean).map(String),
+    // Rule-referenced names are declared too: runtime grants by rule even
+    // without a definition row, so the package must name them.
+    ...rows.permissionRules.map((r) => String(r.resource ?? ''))
+      .filter((r) => r.startsWith('CustomPermission:'))
+      .map((r) => r.slice('CustomPermission:'.length)).filter(Boolean),
+  ])].sort();
   const rulesBySet = new Map();
   for (const r of rows.permissionRules) {
     const key = String(r.permission_set_id);

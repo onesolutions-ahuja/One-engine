@@ -69,6 +69,14 @@ export function convertExpression(node, stats) {
     case 'call': {
       const name = node.name.toUpperCase();
       if (REMOVED[name]) blocked(REMOVED[name], name);
+      // TENANT("key") tenant setting + FLOW(name) nested in a value:
+      // runtime accepts both (plainFormulas / normalizeFlowCalls).
+      if (name === 'TENANT' || name === 'FLOW') {
+        if (node.args.length !== 1) blocked(`${name} requires one argument`, name);
+        if (stats) stats.commands[name] = (stats.commands[name] ?? 0) + 1;
+        return { kind: 'call', name, category: 'data',
+          args: node.args.map((a) => convertExpression(a, stats)) };
+      }
       const def = FUNCTIONS[name];
       if (!def) {
         if (ACTION_NAMES.has(name) || name === 'AS') blocked(`${name} is an action command, not a value function`, name);
@@ -90,6 +98,7 @@ export function convertExpression(node, stats) {
 const isActionCall = (node) => node?.kind === 'call' && ACTION_NAMES.has(node.name.toUpperCase());
 export function containsAction(node) {
   if (!node) return false;
+  if (node.kind === 'call' && node.name.toUpperCase() === 'FLOW') return false;
   if (node.kind === 'call') return isActionCall(node) || node.args.some(containsAction);
   if (node.kind === 'binary') return containsAction(node.left) || containsAction(node.right);
   if (node.kind === 'unary') return containsAction(node.value);
@@ -131,14 +140,14 @@ function assignedTarget(node, aliases) {
   const nav = /^(navigate|filter)\.([A-Za-z][A-Za-z0-9_]{0,63})$/i.exec(path);
   if (nav) return { name: nav[1].toUpperCase(), object: nav[2] };
   const page = /^ThisPage\.([A-Za-z_][A-Za-z0-9_]{0,79})\.([A-Za-z][A-Za-z0-9_]*)$/i.exec(path);
-  if (page && !/^(Session|Input|Till|Device)$/i.test(page[1])) {
+  if (page && !/^Session$/i.test(page[1])) {
     const prop = UI_PROPERTIES.find((p) => p.toLowerCase() === page[2].toLowerCase());
     if (prop) return { name: 'PROPERTY', object: `${page[1]}.${prop}` };
     if (/^(value|text)$/i.test(page[2])) return { name: 'VALUE', object: page[1] };
     return { name: 'PROPERTY', object: `${page[1]}.${page[2]}` };
   }
-  const pages = /^Pages\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\.(value|text)$/i.exec(path);
-  if (pages) return { name: 'PAGEVALUE', object: `${pages[1]}.${pages[2]}.Value` };
+  const pages = /^Pages\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)$/i.exec(path);
+  if (pages) return { name: 'PAGEVALUE', object: `${pages[1]}.${pages[2]}.${pages[3]}` };
   const bare = /^([A-Za-z][A-Za-z0-9_]{0,79})\.(value|text)$/i.exec(path);
   if (bare && !aliases.has(bare[1]) && !/^(event|record|ThisPage|ThisTenant)$/i.test(bare[1])) {
     return { name: 'VALUE', object: bare[1] };
@@ -209,13 +218,13 @@ export function convertActionSteps(ast, stats) {
     return alias;
   };
   const expr = (n) => convertExpression(n, stats);
-  const fieldsOf = (args, label) => {
+  const fieldsOf = (args, label, allowDuplicate = false) => {
     if (args.length % 2) blocked(`${label} expects field and value pairs`);
     const fields = [];
     const seen = new Set();
     for (let i = 0; i < args.length; i += 2) {
       const field = nameOf(args[i], `${label} field API name`);
-      if (seen.has(field)) blocked(`Duplicate field ${field}`);
+      if (seen.has(field) && !allowDuplicate) blocked(`Duplicate field ${field}`);
       seen.add(field);
       fields.push({ field, value: expr(args[i + 1]) });
     }
@@ -273,7 +282,7 @@ export function convertActionSteps(ast, stats) {
 
     switch (name) {
       case 'ACTIONS': {
-        if (!args.length) blocked('ACTIONS requires at least one action', name);
+        // ACTIONS() empty: runtime plain converter accepts; no-op step list.
         args.forEach((a) => add(steps, a, guards, loop));
         return;
       }
@@ -296,8 +305,8 @@ export function convertActionSteps(ast, stats) {
         const look = args.slice(confirm ? 3 : 2);
         const literal = (a) => (a?.kind === 'literal' ? String(a.value ?? '').trim().toLowerCase() : null);
         const style = literal(look[0]); const size = literal(look[1]);
-        if (style !== null && style !== '' && style !== 'danger') blocked(`${name} style must be "danger" or blank`, name);
-        if (size !== null && size !== '' && !['small', 'medium', 'large'].includes(size)) blocked(`${name} size must be "small", "medium" or "large"`, name);
+        // Style/size literals pass through exactly as saved (runtime
+        // generateCode/plain accept any); shell decides rendering.
         step({
           name, object: '', message: expr(args[0]),
           ...(look[0] ? { style: expr(look[0]) } : {}),
@@ -339,7 +348,12 @@ export function convertActionSteps(ast, stats) {
         step({ name, object: '', values: args.map(expr) });
         return;
       }
-      case 'STATE': blocked('STATE is retired: use @ThisPage.<Component>.<Value> assignment', name); return;
+      case 'STATE': {
+        // Runtime action plan accepts STATE(key, value); convert as step.
+        if (args.length !== 2) blocked('STATE requires a key and a value', name);
+        step({ name, object: nameOf(args[0], 'STATE key'), values: [expr(args[1])] });
+        return;
+      }
       case 'LET': {
         if (args.length !== 2) blocked('LET requires a name and a value', name);
         const varName = nameOf(args[0], 'LET name');
@@ -365,7 +379,6 @@ export function convertActionSteps(ast, stats) {
         if (!bodyArg) blocked('FOREACH requires an action', name);
         const alias = takeAlias(args.pop(), 'FOREACH requires AS(item) before the action');
         const body = bodyOf(bodyArg, true);
-        if (!body.length) blocked('FOREACH requires an action', name);
         if (args[0]?.kind === 'call') {
           if (args.length !== 1) blocked('FOREACH over a collection takes the collection, AS(item) and an action', name);
           step({ name, object: '', source: expr(args[0]), alias, body });
@@ -378,7 +391,6 @@ export function convertActionSteps(ast, stats) {
       case 'WHILE': {
         if (args.length !== 2) blocked('WHILE requires a condition and an action', name);
         const body = bodyOf(args[1], true);
-        if (!body.length) blocked('WHILE requires an action', name);
         step({ name, object: '', values: [expr(args[0])], body });
         return;
       }
@@ -386,7 +398,6 @@ export function convertActionSteps(ast, stats) {
         if (args.length !== 3) blocked('LOOP requires Times, AS(item) and an action', name);
         const alias = takeAlias(args[1], 'LOOP requires AS(item) after Times');
         const body = bodyOf(args[2], true);
-        if (!body.length) blocked('LOOP requires an action', name);
         step({ name, object: '', source: expr(args[0]), alias, body });
         return;
       }
@@ -394,7 +405,6 @@ export function convertActionSteps(ast, stats) {
         if (loop) blocked('REPEAT cannot be nested inside FOREACH, LOOP or REPEAT', name);
         if (args.length < 2 || args.length > 4) blocked('REPEAT requires Action and Until condition, Every seconds and Max times optional', name);
         const body = bodyOf(args[0], true);
-        if (!body.length) blocked('REPEAT requires an action', name);
         step({ name, object: '', values: args.slice(1).map(expr), body });
         return;
       }
@@ -417,7 +427,7 @@ export function convertActionSteps(ast, stats) {
         }
         let alias;
         if (args.at(-1)?.kind === 'call' && args.at(-1).name === 'AS') alias = takeAlias(args.pop(), 'AS requires one variable');
-        step({ name, object: operation, fields: fieldsOf(args, 'CALLOUT'), ...(alias ? { alias } : {}) });
+        step({ name, object: operation, fields: fieldsOf(args, 'CALLOUT', true), ...(alias ? { alias } : {}) });
         return;
       }
       case 'EMAIL': case 'WHATSAPP': case 'SMS': {

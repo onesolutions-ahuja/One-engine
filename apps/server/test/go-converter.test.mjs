@@ -269,8 +269,92 @@ test('system/unused role rules strip+warn, never block or grant (live blocker)',
   const admin = r.packages.permissions.roles.find((role) => role.name === 'Administrator');
   assert.deepEqual(Object.keys(admin.objects), ['Product']);
   assert.deepEqual(Object.keys(admin.objects.Product.fields), ['Name']);
-  assert.deepEqual(Object.keys(admin.customPermissions), ['Till.Discount']);
+  assert.deepEqual(Object.keys(admin.customPermissions).sort(), ['Till.Discount', 'Till.Undeclared']);
+  assert.ok(r.packages.permissions.customPermissions.includes('Till.Undeclared'));
   assert.deepEqual(admin.deny.objects, {});
   assert.ok(r.report.warnings.some((w) => /SetupAudit stripped/.test(w)));
   assert.ok(r.packages.permissions.counts.strippedRules >= 5);
+});
+
+test('live 9 blockers: system fields + undeclared custom permissions never block', () => {
+  const bundle = mockBundle();
+  // Schema as SQL supplies it: no system fields on any object.
+  bundle.schema.objects = {
+    OrderLine: { fields: [{ apiName: 'Quantity' }] },
+    Order: { fields: [{ apiName: 'Total' }] },
+    Invoice: { fields: [{ apiName: 'Total' }] },
+    Customer: { fields: [{ apiName: 'Email' }] },
+    Cart: { fields: [{ apiName: 'Total' }] },
+    GRN: { fields: [{ apiName: 'Reference' }] },
+  };
+  bundle.pages['home.Desktop'].components = [
+    { id: 'root', type: 'Custom:smart_container', label: 'Root', visible: true, properties: {} },
+    { id: 'a', type: 'Custom:smart_label', label: 'A', visible: true, properties: {
+      layoutParentId: 'root',
+      text: '=TEXT(@OrderLine.CreatedAt) & TEXT(@Order.CreatedDate) & TEXT(@Invoice.CreatedAt)',
+    } },
+    { id: 'b', type: 'Custom:smart_label', label: 'B', visible: true, properties: {
+      layoutParentId: 'root',
+      text: '=TEXT(@Customer.CreatedAt) & TEXT(@Cart.LastModifiedDate) & @GRN.Name',
+    } },
+    { id: 'c', type: 'Custom:smart_label', label: 'C', visible: true, properties: {
+      layoutParentId: 'root',
+      text: '=IF(OR(@ThisTenant.Permission.Till.Refund, @ThisTenant.Permission.Till.AllowNegativeStock), "yes", "no")',
+    } },
+  ];
+  // No definition rows at all; one role rule grants Till.Refund (runtime
+  // grants by rule), Till.AllowNegativeStock granted by nobody.
+  bundle.permissions.customPermissions = [];
+  bundle.permissions.roles = [{
+    name: 'Manager', appAccess: { read: true, manage: false },
+    objects: { OrderLine: { read: true, fields: { CreatedAt: { read: true } } } },
+    customPermissions: ['Till.Refund'],
+    deny: { objects: {}, pages: {}, customPermissions: {} },
+  }];
+  bundle.permissions.assignments = [{ userId: 'user_1', roles: ['Manager'] }];
+  const check = validateBundle(bundle, { real: true });
+  assert.equal(check.ok, true, JSON.stringify(check.blocked));
+  const { input, options } = bundleToConvertArgs(bundle);
+  const r = convertApp(input, { ...options, memory: true, outDir: out(), version: 9 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  assert.deepEqual(r.packages.permissions.customPermissions,
+    ['Till.AllowNegativeStock', 'Till.Refund']);
+  const manager = r.packages.permissions.roles[0];
+  assert.deepEqual(Object.keys(manager.customPermissions), ['Till.Refund']);
+  assert.ok(manager.objects.OrderLine.fields.CreatedAt.read);
+  assert.ok(r.report.warnings.some((w) => /Till\.AllowNegativeStock.*deny-by-default/.test(w)));
+  // Truly unknown field still blocks.
+  bundle.pages['home.Desktop'].components[1].properties.text = '=TEXT(@OrderLine.NoSuchField)';
+  const bad = bundleToConvertArgs(bundle);
+  const blocked = convertApp(bad.input, { ...bad.options, memory: true, outDir: out(), version: 10 });
+  assert.equal(blocked.status, 'blocked');
+});
+
+test('runtime-accepted forms never block (audit regression)', async () => {
+  const { convertFormula } = await import('../src/go-converter/formula/convert.mjs');
+  const { convertVbCode, convertGeneralCode, parseSubs } =
+    await import('../src/go-converter/formula/vb.mjs');
+  const ok = (src, ctx) => convertFormula(src, { context: ctx ?? 'value' });
+  ok('=AND(TRUE)'); ok('=IF(OR(@ThisPage.Box.Value),1,2)');
+  ok('=TENANT("currency")'); ok('STATE("cart", 1)', 'action');
+  ok('=$state.cartId'); ok('=$session.cartId'); ok('=$tenant.name');
+  ok('=@Box.state.Value'); ok('=$component.Box.Value'); ok('=$flow.MyFlow');
+  ok('=TEXT(FLOW(MyFlow))');
+  ok('@ThisPage.Input.Key := 5', 'action'); ok('@ThisPage.Till.Number := 1', 'action');
+  ok('FOREACH(Cart, AS(x), "")', 'action'); ok('WHILE(TRUE, "")', 'action');
+  ok('LOOP(3, AS(i), "")', 'action'); ok('ACTIONS()', 'action');
+  ok('CALLOUT("A.B", F, 1, F, 2)', 'action');
+  ok('INFOSCREEN("hi", CLOSESCREEN(), "info", "huge")', 'action');
+  // VB: wrapper, function calls anywhere, module-qualified, duplicates.
+  const subs = parseSubs('Function Calc(x)\n Calc = x * 2\nEnd Function\n'
+    + 'Sub Helper()\n MsgBox "hi"\nEnd Sub\nSub Helper()\n MsgBox "again"\nEnd Sub');
+  assert.equal(subs.size, 3);
+  convertVbCode('Private Sub Pay_Click()\n Dim y = Calc(ABS(-2)) + Calc(1)\nEnd Sub', null, subs);
+  convertVbCode('x = Calc(2)', null, subs);
+  convertVbCode('Billing.Helper(1)', null, subs);
+  convertVbCode('Billing.Helper 1', null, subs);
+  const general = convertGeneralCode(
+    'Sub Never()\n GoTo Done\nEnd Sub\nSub Fine()\n MsgBox "ok"\nEnd Sub', null);
+  assert.ok(general.Never.blocked);
+  assert.equal(general.Fine.steps.length, 1);
 });

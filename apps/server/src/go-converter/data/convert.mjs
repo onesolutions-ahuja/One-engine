@@ -58,6 +58,8 @@
 //                                         aggregates / FOREACH (field, value)
 
 import { optimiseDataQueries } from './optimise.mjs';
+import { withSystemFields } from '../system-fields.mjs';
+import { withSystemObjects } from '../system-objects.mjs';
 
 // ---- runtime reference catalogs (PageReferences.ts) -------------------------
 export const USER_FIELDS = [
@@ -218,11 +220,13 @@ function normalizeSchema(schema) {
   const source = schema.objects && typeof schema.objects === 'object'
     ? schema.objects : schema;
   const objects = new Map();
-  for (const [name, fields] of Object.entries(source)) {
+  for (const [name, fields] of Object.entries(withSystemObjects(source))) {
     const list = Array.isArray(fields) ? fields
       : Array.isArray(fields?.fields) ? fields.fields : null;
-    if (!list) { objects.set(name, new Set(['Id'])); continue; }
-    objects.set(name, new Set(['Id', ...list.map((f) => typeof f === 'string' ? f : f?.apiName ?? f?.name).filter(Boolean)]));
+    // System fields exist on every object at runtime (system-fields.mjs,
+    // derived from runtime source): supplied schema never lists them.
+    if (!list) { objects.set(name, new Set(withSystemFields())); continue; }
+    objects.set(name, new Set(withSystemFields(list)));
   }
   return objects;
 }

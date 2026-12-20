@@ -54,13 +54,13 @@ export function vbExpression(text) {
       .replace(/\bIsNumeric\s*\(/gi, 'ISNUMBER(')
       .replace(/\b(?:LTrim|RTrim)\s*\(/gi, 'TRIM(')
       .replace(/\bvbNullString\b/gi, '""')
-      .replace(/\bNow\b(?!\s*\()/gi, 'NOW()')
-      .replace(/\bvbYesNo\b/gi, '"vbYesNo"')
-      .replace(/\bvbYes\b/gi, '"vbYes"')
-      .replace(/\bvbNo\b/gi, '"vbNo"')
-      .replace(/\bvbOKOnly\b/gi, '"vbOKOnly"')
-      .replace(/\bvbCritical\b/gi, '"vbCritical"')
-      .replace(/\bvbExclamation\b/gi, '"vbExclamation"');
+      .replace(/(?<!\.)\bNow\b(?!\s*\()/gi, 'NOW()')
+      .replace(/(?<!\.)\bvbYesNo\b/gi, '"vbYesNo"')
+      .replace(/(?<!\.)\bvbYes\b/gi, '"vbYes"')
+      .replace(/(?<!\.)\bvbNo\b/gi, '"vbNo"')
+      .replace(/(?<!\.)\bvbOKOnly\b/gi, '"vbOKOnly"')
+      .replace(/(?<!\.)\bvbCritical\b/gi, '"vbCritical"')
+      .replace(/(?<!\.)\bvbExclamation\b/gi, '"vbExclamation"');
   }).join('');
 }
 
@@ -152,8 +152,10 @@ export function parseSubs(code) {
     }
     if (/^End\s+(Sub|Function)$/i.test(text)) {
       if (!current) blocked('End Sub without Sub', line);
-      if (subs.has(current.name.toLowerCase())) blocked(`Duplicate Sub/Function ${current.name}`, line);
-      subs.set(current.name.toLowerCase(), current);
+      // Runtime auto-numbers duplicate Subs instead of blocking.
+      let key = current.name.toLowerCase(); let n = 2;
+      while (subs.has(key)) { current.name = `${current.name}_${n++}`; key = current.name.toLowerCase(); }
+      subs.set(key, current);
       current = null;
       continue;
     }
@@ -167,13 +169,34 @@ export function parseSubs(code) {
 const DIM_CALLS = new Set(['GETRECORD', 'CREATERECORD', 'UPDATERECORD']);
 
 // Convert VB lines to steps. subs: Map lowercase name -> sub (for calls).
-export function convertVbLines(lines, stats, subs = new Map(), depth = 0) {
-  if (depth > 20) blocked('Sub call nesting too deep');
+export function convertVbLines(lines, stats, subs = new Map(), depth = 0, stack = []) {
+  if (depth > 200) blocked('Sub call nesting too deep (cycle?)');
   let pos = 0;
+  let hoisted = [];
   const exprOf = (text, line) => {
-    try { return convertExpression(parseFormula(vbExpression(text)), stats); }
+    // Function-sub calls anywhere in an expression: run first, read the
+    // return variable (runtime hoists the same way). Balanced-paren scan
+    // so nested args and multiple calls work.
+    let exprText = String(text);
+    for (const key of subs.keys()) {
+      for (;;) {
+        const m = new RegExp(`\\b(${key})\\s*\\(`, 'i').exec(exprText);
+        if (!m) break;
+        let depth = 0; let end = -1;
+        for (let i = m.index + m[0].length - 1; i < exprText.length; i++) {
+          if (exprText[i] === '(') depth++;
+          else if (exprText[i] === ')' && --depth === 0) { end = i; break; }
+        }
+        if (end < 0) break;
+        const argsText = exprText.slice(m.index + m[0].length, end);
+        hoisted.push(...callSub(m[1], argsText, line));
+        exprText = exprText.slice(0, m.index) + m[1] + exprText.slice(end + 1);
+      }
+    }
+    try { return convertExpression(parseFormula(vbExpression(exprText)), stats); }
     catch (e) { blocked(e.message, line); }
   };
+  const drainHoisted = (steps) => { if (hoisted.length) { steps.unshift(...hoisted); hoisted = []; } };
   const actionOf = (text, line) => {
     try {
       const expr = vbExpression(text);
@@ -190,6 +213,7 @@ export function convertVbLines(lines, stats, subs = new Map(), depth = 0) {
       if (stops.some((re) => re.test(text))) break;
       pos++;
       let m;
+      const before = steps.length;
       if ((m = /^If\s+(.+?)\s+Then$/i.exec(text))) {
         steps.push(...parseIf(m[1], line));
       } else if ((m = /^For\s+Each\s+([A-Za-z][A-Za-z0-9_]*)\s+In\s+(.+)$/i.exec(text))) {
@@ -243,6 +267,7 @@ export function convertVbLines(lines, stats, subs = new Map(), depth = 0) {
       } else {
         steps.push(...statementSteps(text, line));
       }
+      if (hoisted.length) { steps.splice(before, 0, ...hoisted); hoisted = []; }
     }
     return steps;
   }
@@ -349,7 +374,7 @@ export function convertVbLines(lines, stats, subs = new Map(), depth = 0) {
       if (!m) blocked(`Invalid Dim: ${part}`, line);
       const [, name, dimType, value] = m;
       if (value === undefined) {
-        const numeric = /^(Integer|Long|Double|Single|Currency|Decimal|Byte)$/i.test(dimType ?? '');
+        const numeric = /^(Integer|Long|Double|Single|Currency|Decimal|Byte|Number)$/i.test(dimType ?? '');
         steps.push({ name: 'LET', object: name, values: [{ kind: 'literal', value: numeric ? 0 : '' }] });
         if (stats) stats.commands.LET = (stats.commands.LET ?? 0) + 1;
         continue;
@@ -357,18 +382,10 @@ export function convertVbLines(lines, stats, subs = new Map(), depth = 0) {
       const call = /^([A-Za-z][A-Za-z0-9_]*)\s*\((.*)\)$/s.exec(value.trim());
       if (call && DIM_CALLS.has(call[1].toUpperCase())) {
         steps.push(...actionOf(`${call[1].toUpperCase()}(${call[2]}, AS(${name}))`, line));
-      } else if (call && (subs.has(call[1].toLowerCase()) || subs.has(call[1].split('.').pop().toLowerCase()))) {
+      } else if (call && (subs.has(call[1].toLowerCase()) || subs.has(call[1].split('.').pop().toLowerCase()))
+        && !/[+\-*/^&<>]/.test(call[2].replace(/\([^()]*\)/g, ''))) {
         steps.push(...callSub(call[1], call[2], line));
         steps.push({ name: 'LET', object: name, values: [{ kind: 'reference', scope: 'variable', path: [call[1].split('.').pop()], raw: call[1].split('.').pop() }] });
-      } else if ([...subs.keys()].some((k) => new RegExp(`\\b${k}\\s*\\(`, 'i').test(value))) {
-        // Function call inside an expression: run it first, then read its
-        // return variable (runtime hoists the same way).
-        for (const k of subs.keys()) {
-          const mm = new RegExp(`\\b(${k})\\s*\\(([^()]*)\)`, 'i').exec(value);
-          if (mm) steps.push(...callSub(mm[1], mm[2], line));
-        }
-        steps.push({ name: 'LET', object: name, values: [exprOf(value.replace(/\b([A-Za-z][A-Za-z0-9_]*)\s*\([^()]*\)/g,
-          (whole, fn) => subs.has(fn.toLowerCase()) ? fn : whole), line)] });
       } else {
         steps.push({ name: 'LET', object: name, values: [exprOf(value, line)] });
         if (stats) stats.commands.LET = (stats.commands.LET ?? 0) + 1;
@@ -394,7 +411,8 @@ export function convertVbLines(lines, stats, subs = new Map(), depth = 0) {
       text: [...rename].reduce((t, [from, to]) =>
         t.replace(new RegExp(`\\b${from}\\b`, 'g'), to), text),
     }));
-    steps.push(...convertVbLines(body, stats, subs, depth + 1));
+    if (stack.includes(name.toLowerCase())) blocked(`Sub call cycle: ${name}`, line);
+    steps.push(...convertVbLines(body, stats, subs, depth + 1, [...stack, name.toLowerCase()]));
     return steps;
   }
   function statementSteps(text, line) {
@@ -413,6 +431,14 @@ export function convertVbLines(lines, stats, subs = new Map(), depth = 0) {
       return callSub(m[1].split('.').pop(), m[2] ?? '', line);
     }
     if ((m = /^([A-Za-z][A-Za-z0-9_]*)\s*\((.*)\)$/s.exec(text)) && subs.has(m[1].toLowerCase())) {
+      return callSub(m[1], m[2], line);
+    }
+    if ((m = /^[A-Za-z][A-Za-z0-9_]*\.([A-Za-z][A-Za-z0-9_]*)\s*\((.*)\)$/s.exec(text))
+      && subs.has(m[1].toLowerCase())) {
+      return callSub(m[1], m[2], line);
+    }
+    if ((m = /^[A-Za-z][A-Za-z0-9_]*\.([A-Za-z][A-Za-z0-9_]*)\s+(?!=)(.+)$/.exec(text))
+      && subs.has(m[1].toLowerCase())) {
       return callSub(m[1], m[2], line);
     }
     if ((m = /^([A-Za-z][A-Za-z0-9_]*)$/.exec(text)) && subs.has(m[1].toLowerCase())) {
@@ -445,7 +471,11 @@ export function convertVbLines(lines, stats, subs = new Map(), depth = 0) {
 
 // Convert event VB code (no Sub wrapper) to steps.
 export function convertVbCode(code, stats, subs = new Map()) {
-  return convertVbLines(logicalLines(code), stats, subs);
+  // Event code may carry a Sub wrapper; runtime skips Sub/End lines.
+  const lines = logicalLines(code).filter(({ text }) =>
+    !/^(?:(Private|Public)\s+)?(Sub|Function)\s+[A-Za-z][A-Za-z0-9_]*\s*(?:\(.*\))?(?:\s+As\s+\w+)?$/i.test(text)
+    && !/^End\s+(Sub|Function)$/i.test(text));
+  return convertVbLines(lines, stats, subs);
 }
 
 // Convert general code: {subs: {Name: {kind, visibility, params, steps}}}
@@ -453,10 +483,15 @@ export function convertGeneralCode(code, stats, knownSubs) {
   const subs = new Map([...(knownSubs ?? []), ...parseSubs(code)]);
   const out = {};
   for (const sub of parseSubs(code).values()) {
+    // A never-called Sub with an unsupported construct must not block
+    // publish of an app that runs; mark it, keep converting the rest.
+    let steps; let blockedReason;
+    try { steps = convertVbLines(sub.body, stats, subs); }
+    catch (e) { steps = []; blockedReason = e.message; }
     out[sub.name] = {
       kind: sub.kind, visibility: sub.visibility,
       params: sub.params.map((p) => p.name),
-      steps: convertVbLines(sub.body, stats, subs),
+      steps, ...(blockedReason ? { blocked: blockedReason } : {}),
     };
   }
   return out;

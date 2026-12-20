@@ -25,11 +25,16 @@
 // (ObjectDefinition, SetupAudit, NamedCredential, ...) and objects this
 // app never touches. Those rules grant nothing in this app, so they are
 // STRIPPED from the package with a warning -- never granted, never a
-// publish blocker. Same for a role rule naming an unknown field, page or
-// undeclared custom permission. What still BLOCKS: an object/field the
-// APP uses but the supplied schema lacks, and an app reference to a
-// custom permission the schema does not declare -- the app itself would
-// break or silently lose a gate.
+// publish blocker. Same for a role rule naming an unknown field or page.
+// A custom permission with no definition row (Till.Refund) is declared
+// in the package deny-by-default and its role rules kept: runtime RBAC
+// grants by rule, so blocking it would break an app that runs. System
+// fields (CreatedAt/Name/...) exist on every object and never block.
+// What still BLOCKS: an object/field the APP uses that is truly unknown
+// to the runtime/schema.
+
+import { withSystemFields } from '../system-fields.mjs';
+import { withSystemObjects } from '../system-objects.mjs';
 
 const ACTIONS = ['create', 'read', 'edit', 'delete'];
 const stepAction = {
@@ -186,6 +191,7 @@ export function convertPermissionsPackage({
   // ---- supplied rules (platform) ---------------------------------------------
   const supplied = Boolean(permissionSchema);
   const roles = [];
+  let packageCustomPermissions = [];
   if (supplied) {
     for (const role of permissionSchema.roles ?? []) {
       const normalized = normalizeRole(role, strip);
@@ -208,16 +214,39 @@ export function convertPermissionsPackage({
       ? (schema.objects ?? schema)
       : data?.schema?.source === 'supplied' ? (data.schema.objects ?? {}) : null;
     const knownObjects = schemaSource && new Map(
-      Object.entries(schemaSource).map(([name, def]) => {
+      Object.entries(withSystemObjects(schemaSource)).map(([name, def]) => {
         const list = Array.isArray(def) ? def : def?.fields ?? [];
         return [name.toLowerCase(), {
           name,
-          fields: new Map(['Id', ...list.map(String)]
+          fields: new Map(withSystemFields(list.map(String))
             .map((f) => [f.toLowerCase(), f])),
         }];
       }));
-    // Missing list = none declared: grants strip, app references block.
+    // Declared = definition rows. Runtime grants by RULE even with no
+    // definition row (Till.Refund: setup create forbids dots, app checks
+    // it, rule grants it), so a permission the app references or a role
+    // grants/denies is declared in the package deny-by-default with a
+    // warning -- never invented as a grant, never a publish blocker.
     const declaredCustom = new Set(permissionSchema.customPermissions ?? []);
+    const packageCustom = new Set(declaredCustom);
+    packageCustomPermissions = [...packageCustom];
+    for (const name of Object.keys(customPermissionsReferenced)) {
+      if (!declaredCustom.has(name)) {
+        packageCustom.add(name);
+        strip(`custom permission ${name} referenced by app but not declared; `
+          + 'declared in package deny-by-default (role rules still decide)');
+      }
+    }
+    for (const role of roles) {
+      for (const name of [...Object.keys(role.customPermissions),
+        ...Object.keys(role.deny.customPermissions)]) {
+        if (!declaredCustom.has(name) && !packageCustom.has(name)) {
+          packageCustom.add(name);
+          strip(`custom permission ${name} granted/denied by role ${role.name} `
+            + 'but not declared; declared in package, rule kept as runtime runs it');
+        }
+      }
+    }
     // App-used objects must exist in the supplied schema: the app itself
     // breaks without them, so this blocks (data converter blocks too;
     // this catches usage only visible here, e.g. tables).
@@ -281,30 +310,17 @@ export function convertPermissionsPackage({
           strip(`role ${role.name}: page deny for ${page} stripped (not a page in this app)`);
         }
       }
-      if (declaredCustom) {
-        for (const name of Object.keys(role.customPermissions)) {
-          if (!declaredCustom.has(name)) {
-            delete role.customPermissions[name];
-            strip(`role ${role.name}: grant of undeclared custom permission ${name} stripped`);
-          }
-        }
-        for (const name of Object.keys(role.deny.customPermissions)) {
-          if (!declaredCustom.has(name)) {
-            delete role.deny.customPermissions[name];
-            strip(`role ${role.name}: deny of undeclared custom permission ${name} stripped`);
-          }
-        }
-      }
-    }
-    if (declaredCustom) {
-      for (const name of Object.keys(customPermissionsReferenced)) {
-        if (!declaredCustom.has(name)) {
-          block(`app references undeclared custom permission ${name}`);
-        }
-      }
+      // Custom grants/denies kept exactly: runtime RBAC decides by rule,
+      // definition row or not. Undeclared ones were declared above.
     }
   }
 
+  if (supplied) packageCustomPermissions = [...new Set([
+    ...(permissionSchema.customPermissions ?? []),
+    ...Object.keys(customPermissionsReferenced),
+    ...roles.flatMap((r) => [...Object.keys(r.customPermissions),
+      ...Object.keys(r.deny.customPermissions)]),
+  ])].sort();
   const objectsUsed = {};
   let fieldsRead = 0;
   let fieldsWritten = 0;
@@ -338,6 +354,7 @@ export function convertPermissionsPackage({
     pages,
     objectsUsed,
     customPermissionsReferenced,
+    customPermissions: packageCustomPermissions,
     pinGates: {
       total: (data?.verifyPin ?? []).length,
       byPage: pinGatesByPage,

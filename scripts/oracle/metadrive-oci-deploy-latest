@@ -91,6 +91,10 @@ chown metadrive-build:metadrive-build "$workspace"
 builder() {
   /usr/sbin/runuser -u metadrive-build -- /usr/bin/env -i \
     HOME="$workspace" npm_config_cache="$workspace/.npm" \
+    npm_config_update_notifier=false npm_config_audit=false \
+    npm_config_fund=false npm_config_fetch_retries=5 \
+    npm_config_fetch_retry_mintimeout=20000 \
+    npm_config_fetch_retry_maxtimeout=120000 \
     PATH=/usr/local/bin:/usr/bin:/bin GITHUB_SHA="$sha" PYTHONDONTWRITEBYTECODE=1 \
     "$@"
 }
@@ -128,14 +132,38 @@ script_digest=$(deployment_script_digest)
 stage=validating
 write_status running "$stage"
 append_trail validating "npm ci + check"
-printf '%s $ npm ci\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$build_log_file"
-if ! builder npm --prefix "$workspace" ci 2>&1 | timestamp_build_output | tee -a "$build_log_file"; then
-  last_error="npm ci failed: $(tail -c 400 "$build_log_file" | tr '\n' ' ')"
+# Real error lines, not the npm update-notice tail that used to hide them.
+build_error_tail() {
+  local errors
+  errors=$(grep -E 'npm error|ERR!|error:' "$build_log_file" | tail -n 6 | tr '\n' ' ')
+  if [[ -n "$errors" ]]; then
+    printf '%s' "$errors" | tail -c 400
+  else
+    tail -c 400 "$build_log_file" | tr '\n' ' '
+  fi
+}
+# npm ci on a fresh workspace/cache can die on a transient registry/network
+# or native-build hiccup (2026-12-20: failed in ~15s, same lockfile installs
+# clean elsewhere). Retry from a clean node_modules; a real lockfile/code
+# error fails all attempts and still blocks the deploy.
+npm_ci_ok=0
+for attempt in 1 2 3; do
+  printf '%s $ npm ci (attempt %s/3)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$attempt" >> "$build_log_file"
+  if builder npm --prefix "$workspace" ci --no-audit --no-fund 2>&1 | timestamp_build_output | tee -a "$build_log_file"; then
+    npm_ci_ok=1
+    break
+  fi
+  append_trail validating "npm ci attempt $attempt failed"
+  rm -rf -- "$workspace/node_modules" "$workspace"/apps/*/node_modules
+  sleep $((attempt * 10))
+done
+if [[ "$npm_ci_ok" != 1 ]]; then
+  last_error="npm ci failed after 3 attempts: $(build_error_tail)"
   exit 1
 fi
 printf '%s $ npm run check\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$build_log_file"
 if ! builder npm --prefix "$workspace" run check 2>&1 | timestamp_build_output | tee -a "$build_log_file"; then
-  last_error="npm run check failed: $(tail -c 400 "$build_log_file" | tr '\n' ' ')"
+  last_error="npm run check failed: $(build_error_tail)"
   exit 1
 fi
 
@@ -144,7 +172,7 @@ write_status running "$stage"
 append_trail building "npm run build"
 printf '%s $ npm run build\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$build_log_file"
 if ! builder npm --prefix "$workspace" run build 2>&1 | timestamp_build_output | tee -a "$build_log_file"; then
-  last_error="npm run build failed: $(tail -c 400 "$build_log_file" | tr '\n' ' ')"
+  last_error="npm run build failed: $(build_error_tail)"
   exit 1
 fi
 # Persist only a bounded history after build; the UI sees a bounded tail throughout.

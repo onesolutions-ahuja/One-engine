@@ -415,6 +415,11 @@ type FlowService interface {
 	RunFlow(ctx context.Context, session Session, flowAPI string, inputs map[string]Value) (map[string]Value, error)
 	RegisterAction(app App, bindingKey string, event string, action ActionFunc) error
 	ExecuteAction(ctx context.Context, session Session, app App, bindingKey string, event string, inputs ActionInputs) (ActionResult, error)
+	// Flow element services (proposed api.go additions, see README).
+	BusinessContext(ctx context.Context, session Session, action string, contextAPI string, recordID string) (string, error)
+	AvailableSlots(ctx context.Context, session Session, config map[string]Value, inputs map[string]Value) ([]Record, error)
+	PublishEvent(ctx context.Context, session Session, eventAPI string, values map[string]Value) error
+	OrchestrationStage(ctx context.Context, session Session, stage string, values map[string]Value) (string, error)
 }
 
 type Channel string
@@ -454,6 +459,7 @@ type GuestService interface {
 // TransactionService gives generated actions transaction behaviour.
 type TransactionService interface {
 	InTransaction(ctx context.Context, session Session, options TransactionOptions, run func(services Services) error) error
+	Rollback(ctx context.Context, session Session) error
 }
 
 // ---- stub services: deny or fail, never pretend --------------------------
@@ -556,6 +562,19 @@ func (stubServices) RunFlow(context.Context, Session, string, map[string]Value) 
 	return nil, errStub
 }
 func (stubServices) RegisterAction(App, string, string, ActionFunc) error { return nil }
+func (stubServices) BusinessContext(context.Context, Session, string, string, string) (string, error) {
+	return "", errStub
+}
+func (stubServices) AvailableSlots(context.Context, Session, map[string]Value, map[string]Value) ([]Record, error) {
+	return nil, errStub
+}
+func (stubServices) PublishEvent(context.Context, Session, string, map[string]Value) error {
+	return errStub
+}
+func (stubServices) OrchestrationStage(context.Context, Session, string, map[string]Value) (string, error) {
+	return "", errStub
+}
+func (stubServices) Rollback(context.Context, Session) error { return errStub }
 func (stubServices) ExecuteAction(context.Context, Session, App, string, string, ActionInputs) (ActionResult, error) {
 	return ActionResult{}, errStub
 }

@@ -361,6 +361,57 @@ test('WAIT inside IF resumes only the taken branch, values snapshotted', () => {
   assert.match(fn, /case "wait1":/);
 });
 
+test('every runtime flow element type generates', () => {
+  const types = [
+    'Start', 'Assignment', 'Decision', 'Create Records', 'CreateRecord',
+    'HTTP Callout', 'Action', 'End', 'Get Records', 'Get Available Slots',
+    'Update Records', 'Delete Records', 'Loop', 'Collection Filter',
+    'Collection Sort', 'Transform', 'Parse JSON', 'Get Context',
+    'Set Context', 'Clear Context', 'Subflow', 'Wait',
+    'Roll Back Records', 'Custom Error', 'Publish Platform Event',
+    'Orchestration Stage', 'Screen',
+  ];
+  const configFor = (type) => ({
+    Assignment: { variable: 'Total', value: 1 },
+    Decision: { outcomes: [] },
+    'Create Records': { object: 'Product', fieldValues: [] },
+    CreateRecord: { object: 'Product', fieldValues: [] },
+    'HTTP Callout': { operation: 'Vendor.Create' },
+    Action: { actionType: 'QuickAction' },
+    'Get Records': { object: 'Product', outputVariable: 'found' },
+    'Get Available Slots': { outputVariable: 'slots' },
+    'Update Records': { object: 'Product', recordVariable: 'found', fieldValues: [{ field: 'Name', value: 'x' }] },
+    'Delete Records': { object: 'Product', recordVariable: 'found' },
+    Loop: { collection: 'found', loopVariable: 'item' },
+    'Collection Filter': { collection: 'found', outputCollection: 'filtered', conditions: [{ field: 'Price', operator: 'GreaterThan', value: 0 }] },
+    'Collection Sort': { collection: 'found', outputCollection: 'sorted', sortField: 'Price' },
+    Transform: { collection: 'found', outputCollection: 'mapped', mappings: [{ sourceField: 'Name', targetField: 'Title' }] },
+    'Parse JSON': { source: '{"a":1}', assignments: [{ path: 'a', outputVariable: 'parsed' }] },
+    'Get Context': { contextApiName: 'Store', outputVariable: 'storeId' },
+    'Set Context': { contextApiName: 'Store', recordId: 'abc' },
+    'Clear Context': { contextApiName: 'Store' },
+    Subflow: { flowApiName: 'Other' },
+    Wait: { minutes: 1 },
+    'Publish Platform Event': { eventApiName: 'SaleDone' },
+    'Orchestration Stage': { statusVariable: 'stageStatus' },
+    Screen: { page: 'home' },
+    'Custom Error': { message: 'no' },
+  }[type] ?? {});
+  const pkg = clone(samplePackage());
+  pkg.functions.flows = [{
+    apiName: 'AllElements',
+    elements: types.map((type, index) => ({
+      id: index + 1, type, label: type, config: configFor(type),
+    })),
+    connectors: types.slice(0, -1).map((type, index) => ({
+      id: `e${index}`, from: index + 1, to: index + 2, kind: 'normal',
+    })),
+    resources: [], startConfig: {}, triggerSubscriptions: [],
+  }];
+  const flow = generate(pkg).get('app/flows/all_elements.go');
+  for (const type of types) assert.match(flow, new RegExp(`// ${type}`));
+});
+
 test('buildApp writes files and reports step timings', () => {
   const outDir = mkdtempSync(join(tmpdir(), 'go-codegen-'));
   try {

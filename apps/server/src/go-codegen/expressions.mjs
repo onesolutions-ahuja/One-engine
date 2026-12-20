@@ -107,7 +107,15 @@ export function goExpression(node, where, options = {}) {
         });
         return `formula.Table(${args[0]}, ${columns.join(', ')})`;
       }
+      if (name === 'CONNECTED' && options.connected) {
+        return options.connected(node.args ?? []);
+      }
       if (DATA_FUNCTIONS.has(name)) {
+        // Aggregates resolved into data.json read back by id.
+        const aggregateId = options.aggregateFor?.(node);
+        if (aggregateId) {
+          return `formula.Get(values, "aggregates", ${goString(aggregateId)})`;
+        }
         fail(`${name} is a data call and must be resolved into data.json by the converter, not generated inline`, where);
       }
       if (!PURE_FUNCTIONS.has(name)) {
@@ -123,15 +131,15 @@ export function goExpression(node, where, options = {}) {
 
 // A binding value that is a plain saved value (data-value / nested /
 // data-reference) as a Go expression, or null when it is not one.
-export function goBindingValue(binding, where) {
+export function goBindingValue(binding, where, options = {}) {
   if (!binding || typeof binding !== 'object') return null;
   switch (binding.kind) {
     case 'expression':
-      return goExpression(binding.expression, where);
+      return goExpression(binding.expression, where, options);
     case 'data-value':
       return goLiteral(binding.value ?? null, where);
     case 'data-reference':
-      return goExpression(binding.reference, where);
+      return goExpression(binding.reference, where, options);
     case 'nested':
       return goLiteral(binding.value ?? null, where);
     default:

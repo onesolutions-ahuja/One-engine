@@ -174,3 +174,33 @@ does not carry its own copy. Generated handlers then import
 `github.com/onesolutions-ahuja/One-engine/apps/go-runtime/formula`
 instead of the tenant-local `formula` package, and codegen stops
 emitting `formula/formula.go`. Proposal only — not done.
+
+## Proposal for Agent 2: shared formula helpers + flow services
+
+Move the generated `formula` package into `apps/go-runtime/formula`
+(one copy for every tenant; generated code imports
+`github.com/onesolutions-ahuja/One-engine/apps/go-runtime/formula`
+instead of `gopublish/<tenant>/<app>/formula`). Pure functions only:
+no data, no permissions, no secrets. Codegen then emits no
+`formula/formula.go`. Exact change: copy `formulaDart`-equivalent
+`FORMULA_GO` from `stubs.mjs` to `apps/go-runtime/formula/formula.go`
+(package `formula`, same exported names), add its tests there.
+
+Flow element services generated code now calls (stubbed in-folder,
+deny by default) — exact api.go additions proposed:
+
+```go
+// FlowService gains:
+BusinessContext(ctx context.Context, session Session, action string, contextAPI string, recordID string) (string, error)
+AvailableSlots(ctx context.Context, session Session, config map[string]Value, inputs map[string]Value) ([]Record, error)
+PublishEvent(ctx context.Context, session Session, eventAPI string, values map[string]Value) error
+OrchestrationStage(ctx context.Context, session Session, stage string, values map[string]Value) (string, error)
+
+// TransactionService gains:
+Rollback(ctx context.Context, session Session) error
+```
+
+Copy main runtime semantics: Business Context actor-only selections
+(md_user_context_selections), Available Slots availability guard,
+Publish Platform Event, Orchestration Stage approval waiting,
+Roll Back Records to flow-start savepoint.

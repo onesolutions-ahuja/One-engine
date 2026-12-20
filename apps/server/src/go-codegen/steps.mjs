@@ -21,8 +21,9 @@ export const SUPPORTED_STEPS = new Set([
 const pad = (level) => '\t'.repeat(level);
 
 export class StepWriter {
-  constructor(where) {
+  constructor(where, options = {}) {
     this.where = where;
+    this.options = options;
     this.names = new NameRegistry();
     for (const taken of ['ctx', 'services', 'session', 'inputs', 'values', 'result', 'err']) {
       this.names.claim(taken);
@@ -34,6 +35,14 @@ export class StepWriter {
 
   expr(node) {
     return goExpression(node, this.where, {
+      aggregateFor: this.options.aggregateFor,
+      connected: (args) => {
+        const name = this.names.claim('connectedNames');
+        this.prelude.push(
+          `\t${name}, err := services.Credentials.ConnectedNames(ctx, session)`,
+          '\tif err != nil {', '\t\treturn result, err', '\t}');
+        return `formula.Contains(${name}, ${this.expr(args[0])})`;
+      },
       verifyPin: (args) => {
         if (args.length !== 2) fail('VERIFYPIN needs pin and role/permission', this.where);
         const name = this.names.claim('pinVerified');
@@ -101,7 +110,13 @@ export class StepWriter {
 
   writeSteps(steps, level) {
     const lines = [];
-    for (const step of steps ?? []) lines.push(...this.writeStep(step, level));
+    for (const step of steps ?? []) {
+      const stepLines = this.writeStep(step, level);
+      lines.push(...stepLines);
+      // A step that returns unconditionally ends this block; later
+      // steps are unreachable (main runtime: box must be at the end).
+      if (stepLines.at(-1) === `${pad(level)}return result, nil`) break;
+    }
     return lines;
   }
 

@@ -425,6 +425,11 @@ type FlowService interface {
 	RunFlow(ctx context.Context, session Session, flowAPI string, inputs map[string]Value) (map[string]Value, error)
 	RegisterAction(app App, bindingKey string, event string, action ActionFunc) error
 	ExecuteAction(ctx context.Context, session Session, app App, bindingKey string, event string, inputs ActionInputs) (ActionResult, error)
+	// Flow element services (proposed api.go additions, see README).
+	BusinessContext(ctx context.Context, session Session, action string, contextAPI string, recordID string) (string, error)
+	AvailableSlots(ctx context.Context, session Session, config map[string]Value, inputs map[string]Value) ([]Record, error)
+	PublishEvent(ctx context.Context, session Session, eventAPI string, values map[string]Value) error
+	OrchestrationStage(ctx context.Context, session Session, stage string, values map[string]Value) (string, error)
 }
 
 type Channel string
@@ -464,6 +469,7 @@ type GuestService interface {
 // TransactionService gives generated actions transaction behaviour.
 type TransactionService interface {
 	InTransaction(ctx context.Context, session Session, options TransactionOptions, run func(services Services) error) error
+	Rollback(ctx context.Context, session Session) error
 }
 
 // ---- stub services: deny or fail, never pretend --------------------------
@@ -566,6 +572,19 @@ func (stubServices) RunFlow(context.Context, Session, string, map[string]Value) 
 	return nil, errStub
 }
 func (stubServices) RegisterAction(App, string, string, ActionFunc) error { return nil }
+func (stubServices) BusinessContext(context.Context, Session, string, string, string) (string, error) {
+	return "", errStub
+}
+func (stubServices) AvailableSlots(context.Context, Session, map[string]Value, map[string]Value) ([]Record, error) {
+	return nil, errStub
+}
+func (stubServices) PublishEvent(context.Context, Session, string, map[string]Value) error {
+	return errStub
+}
+func (stubServices) OrchestrationStage(context.Context, Session, string, map[string]Value) (string, error) {
+	return "", errStub
+}
+func (stubServices) Rollback(context.Context, Session) error { return errStub }
 func (stubServices) ExecuteAction(context.Context, Session, App, string, string, ActionInputs) (ActionResult, error) {
 	return ActionResult{}, errStub
 }
@@ -598,8 +617,10 @@ export function formulaGo() {
 package formula
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -726,8 +747,22 @@ func Power(left, right any) any  { return math.Pow(Number(left), Number(right)) 
 func Concat(left, right any) any { return TextValue(left) + TextValue(right) }
 func Negate(value any) any       { return -Number(value) }
 func Not(value any) any          { return !Bool(value) }
-func And(left, right any) any    { return Bool(left) && Bool(right) }
-func Or(left, right any) any     { return Bool(left) || Bool(right) }
+func And(args ...any) any {
+	for _, arg := range args {
+		if !Bool(arg) {
+			return false
+		}
+	}
+	return true
+}
+func Or(args ...any) any {
+	for _, arg := range args {
+		if Bool(arg) {
+			return true
+		}
+	}
+	return false
+}
 func Equal(left, right any) any {
 	return TextValue(left) == TextValue(right) || Number(left) == Number(right) && left != nil && right != nil
 }
@@ -781,6 +816,68 @@ func RecordMaps(value any) []map[string]any {
 		maps = append(maps, fields)
 	}
 	return maps
+}
+
+// SortRecords copies and sorts records by one field (nulls last).
+func SortRecords(value any, field string, descending bool) []Record {
+	records := append([]Record{}, Records(value)...)
+	sort.SliceStable(records, func(i, j int) bool {
+		left, right := records[i][field], records[j][field]
+		if left == nil {
+			return false
+		}
+		if right == nil {
+			return true
+		}
+		less := Number(left) < Number(right)
+		if _, isText := left.(string); isText {
+			less = TextValue(left) < TextValue(right)
+		}
+		if descending {
+			return !less
+		}
+		return less
+	})
+	return records
+}
+
+// TransformRecords maps source fields to target fields per record.
+func TransformRecords(value any, mappings map[string]string) []Record {
+	out := []Record{}
+	for _, record := range Records(value) {
+		target := Record{}
+		for sourceField, targetField := range mappings {
+			target[targetField] = record[sourceField]
+		}
+		out = append(out, target)
+	}
+	return out
+}
+
+// ParseJSONValue extracts one scalar at a dotted/indexed JSON path.
+func ParseJSONValue(source any, path string) any {
+	var document any
+	if err := json.Unmarshal([]byte(TextValue(source)), &document); err != nil {
+		return nil
+	}
+	current := document
+	for _, token := range strings.FieldsFunc(path, func(r rune) bool {
+		return r == '.' || r == '[' || r == ']'
+	}) {
+		switch node := current.(type) {
+		case map[string]any:
+			current = node[token]
+		case []any:
+			index := Int(token)
+			if index < 0 || index >= len(node) {
+				return nil
+			}
+			current = node[index]
+		default:
+			return nil
+		}
+	}
+	return current
 }
 
 // Collection flattens COLLECTION items into one list (max 200, as the

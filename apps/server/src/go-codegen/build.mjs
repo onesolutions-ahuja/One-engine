@@ -7,7 +7,8 @@
 // packageDir holds manifest.json, ui.json, functions.json, data.json,
 // permissions.json (the converter output).
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generate } from './index.mjs';
@@ -23,18 +24,45 @@ export function readPackage(packageDir) {
   };
 }
 
+// Write only files whose content changed, so republish rebuilds only
+// what changed (Go/Dart/Flutter caches key off file mtimes).
+// Returns the changed paths.
 export function writeFiles(files, outDir) {
+  // Hash cache: gofmt/dart format rewrite files on disk, so compare
+  // against the last generated hash, not the formatted content.
+  const cachePath = join(outDir, '.codegen-hashes.json');
+  let hashes = {};
+  try { hashes = JSON.parse(readFileSync(cachePath, 'utf8')); } catch { /* first build */ }
+  const changed = [];
+  const nextHashes = {};
   for (const [path, content] of files) {
+    const hash = createHash('sha256').update(content).digest('hex');
+    nextHashes[path] = hash;
     const target = join(outDir, path);
+    if (hashes[path] === hash && existsSync(target)) continue;
+    let current = null;
+    try { current = readFileSync(target, 'utf8'); } catch { /* new file */ }
+    if (current === content) continue;
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
+    changed.push(path);
   }
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(cachePath, JSON.stringify(nextHashes));
+  return changed;
 }
 
 function runStep(name, command, args, cwd, steps) {
   const started = Date.now();
   try {
-    execFileSync(command, args, { cwd, stdio: 'pipe', encoding: 'utf8' });
+    execFileSync(command, args, {
+      cwd, stdio: 'pipe', encoding: 'utf8',
+      env: {
+        ...process.env,
+        GOCACHE: process.env.GOCACHE ?? join(cwd, '..', '.go-cache'),
+        GOTMPDIR: process.env.GOTMPDIR ?? join(cwd, '..', '.go-tmp'),
+      },
+    });
     steps.push({ name, ok: true, ms: Date.now() - started });
   } catch (error) {
     const ms = Date.now() - started;
@@ -50,17 +78,36 @@ export function buildApp(pkg, outDir, options = {}) {
   const steps = [];
   const started = Date.now();
   const files = generate(pkg, options);
-  writeFiles(files, outDir);
-  steps.push({ name: 'generate', ok: true, ms: Date.now() - started, files: files.size });
+  const changed = writeFiles(files, outDir);
+  steps.push({
+    name: 'generate', ok: true, ms: Date.now() - started,
+    files: files.size, changed: changed.length,
+  });
   if (!options.skipGo) {
-    runStep('gofmt', options.gofmt ?? 'gofmt', ['-w', '.'], outDir, steps);
+    const changedGo = changed.filter((path) => path.endsWith('.go'));
+    if (changedGo.length) {
+      runStep('gofmt', options.gofmt ?? 'gofmt', ['-w', ...changedGo], outDir, steps);
+    } else {
+      steps.push({ name: 'gofmt (cached)', ok: true, ms: 0 });
+    }
     runStep('go vet', options.go ?? 'go', ['vet', './...'], outDir, steps);
     runStep('go build', options.go ?? 'go', ['build', './...'], outDir, steps);
   }
   if (!options.skipFlutter) {
     const webDir = join(outDir, 'web');
-    runStep('dart format', options.dart ?? 'dart', ['format', 'lib', 'smart_widgets/lib'], webDir, steps);
-    runStep('flutter pub get', options.flutter ?? 'flutter', ['pub', 'get'], webDir, steps);
+    const changedDart = changed.filter((path) => path.endsWith('.dart'))
+      .map((path) => path.replace(/^web\//, ''));
+    if (changedDart.length) {
+      runStep('dart format', options.dart ?? 'dart', ['format', ...changedDart], webDir, steps);
+    } else {
+      steps.push({ name: 'dart format (cached)', ok: true, ms: 0 });
+    }
+    const pubspecChanged = changed.some((path) => path.endsWith('pubspec.yaml'));
+    if (pubspecChanged || !existsSync(join(webDir, '.dart_tool', 'package_config.json'))) {
+      runStep('flutter pub get', options.flutter ?? 'flutter', ['pub', 'get'], webDir, steps);
+    } else {
+      steps.push({ name: 'flutter pub get (cached)', ok: true, ms: 0 });
+    }
     runStep('dart analyze', options.dart ?? 'dart', ['analyze'], webDir, steps);
     runStep('flutter build web', options.flutter ?? 'flutter',
       ['build', 'web', '--release'], webDir, steps);

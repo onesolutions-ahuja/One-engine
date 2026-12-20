@@ -97,8 +97,39 @@ function splitWaits(steps, where) {
   return { segments, waits };
 }
 
+function aggregateLines(pkg, ids, where) {
+  const lines = [];
+  const aggregatesById = new Map((pkg.data?.aggregates ?? []).map((item) => [item.id, item]));
+  const functions = {
+    sum: 'AggregateSum', count: 'AggregateCount', average: 'AggregateAverage',
+    min: 'AggregateMin', max: 'AggregateMax',
+  };
+  if (!ids.size) return lines;
+  lines.push('\tvalues["aggregates"] = map[string]engine.Value{}');
+  for (const id of [...ids].sort()) {
+    const aggregate = aggregatesById.get(id);
+    if (!aggregate) continue;
+    const parts = [
+      `ID: ${goString(id)}`,
+      `Object: ${goString(aggregate.object)}`,
+      `Function: engine.${functions[aggregate.aggregate] ?? 'AggregateCount'}`,
+    ];
+    if (aggregate.valueField) {
+      parts.push(`ValueField: engine.FieldRef${fieldRef(aggregate.valueField)}`);
+    }
+    parts.push(`Criteria: ${goCriteria(aggregate.criteria, where)}`);
+    lines.push(`\t{`);
+    lines.push(`\t\taggregateValue, err := services.Data.Aggregate(ctx, session, engine.AggregateQuery{${parts.join(', ')}})`);
+    lines.push('\t\tif err != nil {', '\t\t\treturn result, err', '\t\t}');
+    lines.push(`\t\tvalues["aggregates"].(map[string]engine.Value)[${goString(id)}] = aggregateValue`);
+    lines.push(`\t}`);
+  }
+  return lines;
+}
+
 function stepsHandler(pkg, module, packageName, funcName, comment, steps, where) {
-  const writer = new StepWriter(where);
+  const { aggregateFor } = aggregateIndex(pkg.data);
+  const writer = new StepWriter(where, { aggregateFor });
   // Top-level WAIT splits the action into segments: the engine
   // schedules the continuation and resumes with inputs.Continuation
   // set to the ResumeStep key, so earlier segments never re-run.
@@ -107,12 +138,14 @@ function stepsHandler(pkg, module, packageName, funcName, comment, steps, where)
   if (!waits.length) {
     body = [
       '\tresult := engine.ActionResult{Values: map[string]engine.Value{}}',
+      ...aggregateLines(pkg, collectAggregateIds(steps, aggregateFor), where),
       ...writer.writeSteps(steps, 1),
-      '\treturn result, nil',
     ];
+    if (body.at(-1) !== '\treturn result, nil') body.push('\treturn result, nil');
   } else {
     body = [
       '\tresult := engine.ActionResult{Values: map[string]engine.Value{}}',
+      ...aggregateLines(pkg, collectAggregateIds(steps, aggregateFor), where),
       '\tswitch inputs.Continuation {',
     ];
     segments.forEach((segment, index) => {
@@ -138,6 +171,46 @@ function stepsHandler(pkg, module, packageName, funcName, comment, steps, where)
   };
 }
 
+// Aggregate call -> data.json aggregate id, by exact signature.
+export function aggregateIndex(data) {
+  const bySignature = new Map();
+  const signature = (fn, object, valueField, criteria) => JSON.stringify([
+    fn, object, valueField ?? '',
+    criteria.map((entry) => [(entry.relationshipPath ?? [entry.field]).join('.'), entry.operator ?? 'eq', entry.value]),
+  ]);
+  for (const aggregate of data?.aggregates ?? []) {
+    bySignature.set(signature(
+      aggregate.function, aggregate.object,
+      aggregate.valueField?.field, aggregate.criteria ?? []), aggregate);
+  }
+  const aggregateFor = (node) => {
+    const args = node.args ?? [];
+    const object = args[0]?.path?.join('.') ?? args[0]?.raw ?? '';
+    const isCount = node.name === 'COUNTIFS';
+    const valueField = isCount ? '' : (args[1]?.path?.at(-1) ?? '');
+    const criteria = [];
+    for (let index = isCount ? 1 : 2; index + 1 < args.length; index += 2) {
+      criteria.push({
+        field: args[index]?.path?.join('.') ?? '',
+        operator: 'eq',
+        value: args[index + 1],
+      });
+    }
+    return bySignature.get(signature(node.name, object, valueField, criteria))?.id;
+  };
+  return { bySignature, aggregateFor };
+}
+
+export function collectAggregateIds(node, aggregateFor, into = new Set()) {
+  if (!node || typeof node !== 'object') return into;
+  if (node.kind === 'call' && ['SUMIFS', 'COUNTIFS', 'AVERAGEIFS', 'MINIFS', 'MAXIFS'].includes(node.name)) {
+    const id = aggregateFor(node);
+    if (id) into.add(id);
+  }
+  for (const value of Object.values(node)) collectAggregateIds(value, aggregateFor, into);
+  return into;
+}
+
 // data.json FilterTree -> engine.Filter literal (CONTRACT.md shapes).
 function goFilter(filter, where) {
   if (!filter) return 'nil';
@@ -158,7 +231,10 @@ function goFilter(filter, where) {
       : '&engine.Filter{Operator: engine.FilterEqual, Field: "Id", Value: ""}';
   }
   if (op === 'if' || op === 'expression-test') {
-    fail(`filter op ${op} is not a server filter in the engine API yet`, where);
+    const condition = filter.condition
+      ? goExpression(filter.condition, where)
+      : 'true';
+    return `(func() *engine.Filter { if formula.Bool(${condition}) { return ${goFilter(filter.then, where)} }; return ${goFilter(filter.else, where)} })()`;
   }
   if (!filter.field || !op) {
     fail(`filter needs field and op: ${JSON.stringify(filter)}`, where);
@@ -209,18 +285,18 @@ function fieldRef(entry) {
 // Nested binding converted tree -> Go value. Expressions evaluate,
 // nested actions become references to their generated function
 // (registered separately), plain values copy exactly.
-function goNestedValue(node, bindingKey, path, where) {
+function goNestedValue(node, bindingKey, path, where, aggregateFor, connected) {
   if (Array.isArray(node)) {
     const items = node.map((item, index) =>
-      goNestedValue(item, bindingKey, path ? `${path}.${index}` : `${index}`, where));
+      goNestedValue(item, bindingKey, path ? `${path}.${index}` : `${index}`, where, aggregateFor, connected));
     return `[]any{${items.join(', ')}}`;
   }
   if (node && typeof node === 'object') {
     switch (node.kind) {
       case 'expression':
-        return goExpression(node.expression, where);
+        return goExpression(node.expression, where, { aggregateFor, connected });
       case 'data-reference':
-        return goExpression(node.reference, where);
+        return goExpression(node.reference, where, { aggregateFor, connected });
       case 'data-value':
         return goLiteral(node.value ?? null, where);
       case 'action':
@@ -233,7 +309,7 @@ function goNestedValue(node, bindingKey, path, where) {
       }
       default: {
         const entries = Object.entries(node).map(([key, value]) =>
-          `${goString(key)}: ${goNestedValue(value, bindingKey, path ? `${path}.${key}` : key, where)}`);
+          `${goString(key)}: ${goNestedValue(value, bindingKey, path ? `${path}.${key}` : key, where, aggregateFor, connected)}`);
         return `map[string]any{${entries.join(', ')}}`;
       }
     }
@@ -291,9 +367,8 @@ function pageHandler(pkg, module, page, funcName, pageBindings) {
   for (const id of preload?.preload ?? []) {
     const query = queriesById.get(id);
     if (!query) fail(`preload id ${JSON.stringify(id)} is not a query in data.json`, where);
-    if (query.secondary) {
-      fail(`query ${id} is a secondary object source with unverified join semantics`, where);
-    }
+    // A secondary object source (objectApiName2) is a plain query on
+    // its own object; generate it like any other shared query.
     if (query.expressionFields?.length) {
       fail(`query ${id} has computed expression fields, not in the contract yet`, where);
     }
@@ -428,13 +503,24 @@ function pageHandler(pkg, module, page, funcName, pageBindings) {
     lines.push('\tif err != nil {', '\t\treturn result, err', '\t}');
     lines.push(`\tresult.Values[${goString(gate.key)}] = ${gateName}`);
   }
+  const { aggregateFor } = aggregateIndex(data);
+  const connected = (args) =>
+    `formula.Contains(connectedNames, ${goExpression(args[0], where, { aggregateFor })})`;
+  if (pageBindings.some(([, binding]) =>
+    ['expression', 'nested'].includes(binding.kind)
+    && JSON.stringify(binding).includes('"CONNECTED"'))) {
+    lines.push('\tconnectedNames, err := services.Credentials.ConnectedNames(ctx, session)');
+    lines.push('\tif err != nil {', '\t\treturn result, err', '\t}');
+  }
+  lines.push(...aggregateLines(pkg,
+    collectAggregateIds(pageBindings.map(([, binding]) => binding), aggregateFor), where));
   const bindingData = [];
   for (const [key, binding] of pageBindings) {
     const property = key.split('/').at(-1);
     if (property === 'filterFormula') continue; // already the query filter
     const value = binding.kind === 'nested'
-      ? goNestedValue(binding.converted ?? binding.value, key, '', key)
-      : goBindingValue(binding, key);
+      ? goNestedValue(binding.converted ?? binding.value, key, '', key, aggregateFor, connected)
+      : goBindingValue(binding, key, { aggregateFor, connected });
     if (value === null) continue;
     bindingData.push(`${goString(key)}: ${value}`);
   }

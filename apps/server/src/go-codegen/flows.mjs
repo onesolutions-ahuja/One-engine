@@ -285,6 +285,108 @@ export function flowBody(flow, where) {
         lines.push(...goNext(element.id, null, level));
         break;
       }
+
+      case 'Collection Filter': {
+        const output = String(config.outputCollection ?? '');
+        const collection = String(config.collection ?? '');
+        if (!output || !collection) fail(`flow ${flow.apiName} Collection Filter ${element.id} needs collection and outputCollection`, where);
+        const conditions = (config.conditions ?? []).map((condition) =>
+          conditionGo({ ...condition, field: { kind: 'data-reference', reference: { kind: 'reference', scope: 'variable', path: ['__item', condition.field], raw: `__item.${condition.field}` } } }, where));
+        const joiner = String(config.conditionLogic ?? 'AND').toUpperCase() === 'OR' ? ' || ' : ' && ';
+        lines.push(`${pad(level)}filtered := []formula.Record{}`);
+        lines.push(`${pad(level)}for _, item := range formula.Records(values[${goString(collection)}]) {`);
+        lines.push(`${pad(level + 1)}values["__item"] = item`);
+        lines.push(`${pad(level + 1)}if ${conditions.join(joiner) || 'true'} {`);
+        lines.push(`${pad(level + 2)}filtered = append(filtered, item)`);
+        lines.push(`${pad(level + 1)}}`, `${pad(level)}}`);
+        lines.push(`${pad(level)}delete(values, "__item")`);
+        lines.push(`${pad(level)}values[${goString(output)}] = filtered`);
+        lines.push(...goNext(element.id, null, level));
+        break;
+      }
+      case 'Collection Sort': {
+        const output = String(config.outputCollection ?? '');
+        lines.push(`${pad(level)}values[${goString(output)}] = formula.SortRecords(values[${goString(String(config.collection ?? ''))}], ${goString(String(config.sortField ?? ''))}, ${config.sortOrder === 'Descending'})`);
+        lines.push(...goNext(element.id, null, level));
+        break;
+      }
+      case 'Transform': {
+        const mappings = (config.mappings ?? []).map((mapping) =>
+          `${goString(mapping.sourceField)}: ${goString(mapping.targetField)}`).join(', ');
+        lines.push(`${pad(level)}values[${goString(String(config.outputCollection ?? ''))}] = formula.TransformRecords(values[${goString(String(config.collection ?? ''))}], map[string]string{${mappings}})`);
+        lines.push(...goNext(element.id, null, level));
+        break;
+      }
+      case 'Parse JSON': {
+        for (const assignment of config.assignments ?? []) {
+          lines.push(`${pad(level)}values[${goString(assignment.outputVariable)}] = formula.ParseJSONValue(${configValue(config.source, where)}, ${goString(assignment.path)})`);
+        }
+        lines.push(...goNext(element.id, null, level));
+        break;
+      }
+      case 'Get Context':
+      case 'Set Context':
+      case 'Clear Context': {
+        const action = element.type.split(' ')[0].toLowerCase();
+        const recordId = element.type === 'Set Context'
+          ? `formula.TextValue(${configValue(config.recordId, where)})` : '""';
+        lines.push(`${pad(level)}contextRecordID, err := services.Flows.BusinessContext(ctx, session, ${goString(action)}, ${goString(String(config.contextApiName ?? ''))}, ${recordId})`);
+        lines.push(`${pad(level)}if err != nil {`, `${pad(level + 1)}return result, err`, `${pad(level)}}`);
+        if (element.type === 'Get Context' && config.outputVariable) {
+          lines.push(`${pad(level)}values[${goString(config.outputVariable)}] = contextRecordID`);
+        }
+        lines.push(...goNext(element.id, null, level));
+        break;
+      }
+      case 'Get Available Slots': {
+        lines.push(`${pad(level)}slots, err := services.Flows.AvailableSlots(ctx, session, map[string]engine.Value{${Object.entries(config).map(([key, value]) => `${goString(key)}: ${configValue(value, where)}`).join(', ')}}, values)`);
+        lines.push(`${pad(level)}if err != nil {`, `${pad(level + 1)}return result, err`, `${pad(level)}}`);
+        if (config.outputVariable) {
+          lines.push(`${pad(level)}values[${goString(config.outputVariable)}] = slots`);
+        }
+        lines.push(...goNext(element.id, null, level));
+        break;
+      }
+      case 'Action': {
+        const actionType = String(config.actionType ?? '');
+        if (actionType === 'Send Email' || actionType === 'Email') {
+          lines.push(`${pad(level)}if _, err := services.Credentials.SendMessage(ctx, session, engine.ChannelEmail, ${goString(String(config.credential ?? config.namedCredential ?? ''))}, []string{formula.TextValue(values["to"]), formula.TextValue(values["subject"]), formula.TextValue(values["body"])}, inputs.RequestID); err != nil {`);
+          lines.push(`${pad(level + 1)}return result, err`, `${pad(level)}}`);
+        } else {
+          lines.push(`${pad(level)}actionResult, err := services.Flows.ExecuteAction(ctx, session, engine.App{}, ${goString(actionType || 'Action')}, "", engine.ActionInputs{Values: values, RequestID: inputs.RequestID})`);
+          lines.push(`${pad(level)}if err != nil {`, `${pad(level + 1)}return result, err`, `${pad(level)}}`);
+          lines.push(`${pad(level)}for key, value := range actionResult.Values { values[key] = value }`);
+        }
+        lines.push(...goNext(element.id, null, level));
+        break;
+      }
+      case 'Publish Platform Event': {
+        lines.push(`${pad(level)}if err := services.Flows.PublishEvent(ctx, session, ${goString(String(config.eventApiName ?? ''))}, values); err != nil {`);
+        lines.push(`${pad(level + 1)}return result, err`, `${pad(level)}}`);
+        lines.push(...goNext(element.id, null, level));
+        break;
+      }
+      case 'Roll Back Records': {
+        lines.push(`${pad(level)}if err := services.Transactions.Rollback(ctx, session); err != nil {`);
+        lines.push(`${pad(level + 1)}return result, err`, `${pad(level)}}`);
+        lines.push(...goNext(element.id, null, level));
+        break;
+      }
+      case 'Orchestration Stage': {
+        lines.push(`${pad(level)}stageStatus, err := services.Flows.OrchestrationStage(ctx, session, ${goString(String(element.label ?? element.id))}, values)`);
+        lines.push(`${pad(level)}if err != nil {`, `${pad(level + 1)}return result, err`, `${pad(level)}}`);
+        if (config.statusVariable) {
+          lines.push(`${pad(level)}values[${goString(config.statusVariable)}] = stageStatus`);
+        }
+        lines.push(`${pad(level)}if stageStatus == "Approved" {`);
+        lines.push(...goNext(element.id, 'Approved', level + 1));
+        lines.push(`${pad(level)}} else if stageStatus == "Rejected" {`);
+        lines.push(...goNext(element.id, 'Rejected', level + 1));
+        lines.push(`${pad(level)}} else {`);
+        lines.push(...goNext(element.id, null, level + 1));
+        lines.push(`${pad(level)}}`);
+        break;
+      }
       default:
         fail(`flow ${flow.apiName} element ${element.id} type ${JSON.stringify(element.type)} is not supported by codegen yet`, where);
     }

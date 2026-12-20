@@ -383,6 +383,9 @@ export function bundleToConvertArgs(bundle) {
     options: {
       tenantId: bundle?.tenantId,
       appId: bundle?.appId,
+      // Bundle mode is real publish: missing/placeholder tenantId blocks
+      // conversion, never the local-test fallback (task 4).
+      requireTenantId: true,
       // Always a list in bundle mode (even empty): a referenced asset with
       // no bytes then blocks conversion instead of shipping a broken image.
       assets: Array.isArray(bundle?.assets) ? bundle.assets : [],

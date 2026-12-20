@@ -63,8 +63,11 @@ sample no longer matches what the converter emits.
 
 `tenantIdSource` today is one of: `"input"`, `"option"`,
 `"env GO_CONVERTER_TENANT_ID"`, or the placeholder string starting
-`"PLACEHOLDER local test only"` (tenantId `"local-test-tenant"` — see
-Gaps). `appIdSource`: `"input"`, `"option"`, or
+`"PLACEHOLDER local test only"` (tenantId `"local-test-tenant"`, local
+export conversion only). **Real publish blocks on a missing or
+placeholder tenantId** (bundle mode sets `requireTenantId`; conversion
+throws `real publish blocked: tenantId is missing…`, no package is
+produced). `appIdSource`: `"input"`, `"option"`, or
 `"export app.apiName (export has no appId)"`.
 
 ### Page
@@ -75,6 +78,8 @@ Gaps). `appIdSource`: `"input"`, `"option"`, or
 | `variant` | string \| null | e.g. `"Desktop"`, `"Phone"`; null when no variant |
 | `variantKey` | string | `"<apiName>.<variant>"`, or `"<apiName>"` when variant null. This is the key prefix used in functions/data |
 | `label?`, `pageType?` | string | only when saved |
+| `standalonePresentation?` | true | only when standalone (page flag or any component flag, runtime derivation) |
+| `presentationLayout?` | string | layout variant from the standalone component, when saved |
 | `layout` | object | always present, may be `{}`. Keys only when saved: `mode` (renamed from `layoutMode`), `template`, `canvasWidth`, `canvasHeight`, `canvasFillColor`, `devices` |
 | `meta` | object | the whole saved page object minus `components`, copied as-is (includes `apiName`, `variant`, `variantKey`, layout fields under their saved names, and any extra saved page keys). Duplicates the fields above — treat `meta` as passthrough, not a stable API |
 | `componentCount` | integer | flat component count before nesting |
@@ -149,6 +154,22 @@ any saved count get family defaults too (saved `customButton5Label` →
   `smart_calendar.calendarShowDateStrip`,
   `smart_calendar.calendarShowHeader`,
   `smart_calendar.calendarShowEvents`.
+- **Button headerBold is three-state** (renderer truth): saved `true`
+  renders 700, saved `false` renders 400, unset renders **600** (CSS
+  `.smart-button` weight; renderer leaves `fontWeight` undefined).
+  Unset therefore fills `headerBold: null`, marked in
+  `defaultedProperties` — consumers must render null as 600, never 400.
+- **Button extras missing from the manifest plan** fill renderer
+  defaults: `iconPlacement: ""`, `underlineColor: ""` (no underline
+  bar), `underlineWidth: 3` (bar thickness when a colour is set).
+  Saved values copy exactly. Gradient companions (`<fillKey>Gradient`,
+  e.g. `backgroundColorGradient: "180:#111111:#222222"`) copy exactly
+  when saved; absent means solid fill.
+- **Presentation/layout keys** carry on any component type:
+  `standalonePresentation`, `presentationLayout`, `fillRegion`,
+  `templatePlacement: {x, y, rotation}`. Page level also lifts
+  `standalonePresentation: true` + `presentationLayout` when the page
+  flag or any component flag is set (runtime derivation).
 - If the runtime defaults module cannot be found beside the converter,
   publish **blocks** (`runtime-defaults-unavailable`) instead of
   shipping guessed defaults.
@@ -313,11 +334,21 @@ nothing invented.
 `{id: "q<n>", key, bindings: string[], kind: "query"|"picklist", object,
 componentType?, componentTypes?: string[], fields?, expressionFields?,
 filter?, sort?, limit?, autoRecordScope?, allFields?: true,
-secondary?: true, unverified?: true, note?}`
+secondary?: true, unverified?: true, note?, origin?: "function"}`
 
-- `key` = first binding key; `bindings` = all component keys sharing
-  this exact query shape (object+filter+sort+limit+scope). Identical
-  shapes are combined; same shape with different fields merges fields.
+- `key` = first binding key; `bindings` = all keys sharing this exact
+  query shape (object+filter+sort+limit+scope): component keys plus
+  function-read keys (below). Identical shapes are combined; same shape
+  with different fields merges fields.
+- **One query id per unique read**: a GETRECORD/FOREACH step, aggregate
+  or TABLE reading the same object with the same filter/criteria as a
+  UI query carries `sharedQueryId` pointing at that query and is listed
+  in its `bindings`; its fields merge into the shared fetch (superset).
+  A limited UI query never serves an unlimited function read; sorted UI
+  queries never serve row reads. Reads with no UI match dedupe among
+  themselves into `origin: "function"` shared queries, which never
+  preload. `counts.optimisation.sharedReads` =
+  `{functionReads, reusedUiQuery, functionQueries}`.
 - `fields`: `{field, relationshipPath: string[], property}[]` — fields
   the component binds (`*Source`/`*Field` properties).
 - `expressionFields`: `{property, expression: Expr}[]`.
@@ -352,7 +383,8 @@ copied as saved). `isBlank`/`isNotBlank` have no `value`.
 
 `{key, kind: "get"|"create"|"update"|"delete"|"foreach-query",
 command: string, object, criteria?, fields?, limit?, id?: Expr,
-alias?, guards?}` — `get`/`foreach-query` carry
+alias?, guards?, sharedQueryId?}` — `get`/`foreach-query` carry
+`sharedQueryId` (shared read, above) and
 `criteria: {field, relationshipPath, value: Expr, operator: "eq"}[]`
 (`get` also `limit: 1`); `create`/`update` carry
 `fields: {field, relationshipPath, value: Expr}[]`.
@@ -363,11 +395,12 @@ Aggregate: `{id: "a<n>", key, bindings: string[], kind: "aggregate",
 aggregate: "sum"|"count"|"average"|"min"|"max", function: string,
 object, valueField?: {field, relationshipPath}, criteria:
 {field, relationshipPath, operator: "eq", value: Expr}[],
-unverified?: true}`. `aggregateBindings`: `{key, sharedId}[]`.
+unverified?: true, sharedQueryId?}`. `aggregateBindings`: `{key, sharedId}[]`.
 
 Table: `{id: "t<n>", key, bindings: string[], kind: "table",
 object? | source?: Expr, columns: ({field, relationshipPath} |
-{name: string|null, expression: Expr|null} | {expression: Expr})[]}`.
+{name: string|null, expression: Expr|null} | {expression: Expr})[],
+sharedQueryId?}`.
 `tableBindings`: `{key, sharedId}[]`.
 
 ### Preload
@@ -484,9 +517,10 @@ publishes (`status` says which).
 
 ## Known gaps today (scheduled changes — do not depend on these)
 
-Task 2 (runtime defaults) and task 3 (schema detail, navigation/
-utilities/route aliases, full flow definitions) landed 2026-12-20.
-Remaining:
+Task 2 (runtime defaults), task 3 (schema detail, navigation/
+utilities/route aliases, full flow definitions), task 4 (real publish
+blocks missing tenantId) and task 5 (shared reads, presentation keys,
+headerBold three-state) landed 2026-12-20. Remaining:
 
 1. **Ribbon catalog defaults are builder-write, not render-time**
    (checked 2026-12-20): the builder spreads ribbon defaults into a
@@ -499,7 +533,4 @@ Remaining:
 2. **permissions.json has no user→role assignments** — assignments,
    data scopes, sharing, licences and role hierarchy are read live from
    platform SQL by the runtime engine, not packaged.
-3. **`local-test-tenant` placeholder** — export-format input without a
-   tenantId publishes under the placeholder instead of blocking.
-   Task 4 blocks real publish when tenantId is missing.
-4. Missing referenced asset bytes warn but do not block (above).
+3. Missing referenced asset bytes warn but do not block (above).

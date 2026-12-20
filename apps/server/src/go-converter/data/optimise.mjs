@@ -165,12 +165,17 @@ function preloadPlan(sharedQueries, sharedAggregates, ui) {
  * Pure and generic: same input shape for every app.
  */
 export function optimiseDataQueries({
-  queries = [], aggregates = [], tables = [], ui = null,
+  queries = [], aggregates = [], tables = [], steps = [], ui = null,
 } = {}) {
   const q = dedupe(queries, queryShape, 'q', mergeFields);
   const a = dedupe(aggregates, aggregateShape, 'a', null);
   const t = dedupe(tables, aggregateShape, 't', null);
   const preload = preloadPlan(q.shared, a.shared, ui);
+  // Function reads reuse shared query ids (one id per unique read).
+  // After preload: function-origin queries never preload on page load.
+  const sharedReads = attachSharedReads({
+    queries: q.shared, steps, aggregates: a.shared, tables: t.shared,
+  });
 
   const perPage = {};
   for (const plan of preload) {
@@ -191,11 +196,13 @@ export function optimiseDataQueries({
     aggregateBindings: a.bindings,
     tables: t.shared,
     tableBindings: t.bindings,
+    steps: sharedReads.steps,
     preload,
     stats: {
       queriesBefore: queries.length,
       queriesAfter: q.shared.length,
       queriesSaved: queries.length - q.shared.length,
+      sharedReads: sharedReads.stats,
       aggregatesBefore: aggregates.length,
       aggregatesAfter: a.shared.length,
       aggregatesSaved: aggregates.length - a.shared.length,
@@ -205,4 +212,133 @@ export function optimiseDataQueries({
       worstPage: worst ? { page: worst[0], ...worst[1] } : null,
     },
   };
+}
+
+// ---- shared reads: function steps reuse UI query ids --------------------
+// One query id per unique read (owner, 2026-12-20): a GETRECORD / FOREACH
+// step, an aggregate or a TABLE that reads the same object with the same
+// filter/criteria as a UI component query points at that query's shared
+// id (`sharedQueryId`) instead of fetching the same rows twice. Reads
+// with no UI match still dedupe among themselves into one function-origin
+// shared query (never preloaded: functions run on action, not page load).
+// Matching is correctness-first: a limited UI query never serves an
+// unlimited function read (it would truncate), sort must match for
+// row-returning reads, and the shared fetch merges the function read's
+// fields so it stays a superset.
+
+const normalizeFilter = (filter) => {
+  if (!filter || typeof filter !== 'object') return null;
+  if ((filter.op === 'and' || filter.op === 'or') && Array.isArray(filter.children)) {
+    const children = filter.children.map(normalizeFilter).filter(Boolean)
+      .sort((a, b) => canonical(a).localeCompare(canonical(b)));
+    if (!children.length) return null;
+    return children.length === 1 ? children[0] : { op: filter.op, children };
+  }
+  const { field, relationshipPath, operator, op, value, blankValue } = filter;
+  // Unwrap literal expressions so a structured-filter raw value and a
+  // criteria literal compare equal.
+  const unwrap = (v) => (v?.kind === 'literal' ? v.value : v);
+  return {
+    field, relationshipPath: relationshipPath ?? [field],
+    operator: operator ?? op ?? 'eq',
+    ...(value !== undefined ? { value: unwrap(value) } : {}),
+    ...(blankValue !== undefined ? { blankValue } : {}),
+  };
+};
+
+const criteriaFilter = (criteria) => normalizeFilter({
+  op: 'and',
+  children: (criteria ?? []).map((c) => ({
+    field: c.field, relationshipPath: c.relationshipPath ?? [c.field],
+    operator: c.operator ?? 'eq', value: c.value,
+  })),
+});
+
+const sameJson = (a, b) => canonical(a ?? null) === canonical(b ?? null);
+
+/** Read candidate from a step / aggregate / table, or null if not a read. */
+function readCandidate(item, source) {
+  if (!item?.object) return null;
+  if (source === 'step') {
+    if (item.kind !== 'get' && item.kind !== 'foreach-query') return null;
+    return {
+      source, key: item.key, object: item.object,
+      filter: criteriaFilter(item.criteria),
+      limit: item.kind === 'get' ? (item.limit ?? 1) : undefined,
+      fields: [], allFields: true, // alias fields are read later, unknown here
+      sortSensitive: true,
+    };
+  }
+  if (source === 'aggregate') {
+    return {
+      source, key: item.key, object: item.object,
+      filter: criteriaFilter(item.criteria),
+      limit: undefined,
+      fields: item.valueField ? [item.valueField] : [],
+      sortSensitive: false,
+    };
+  }
+  // table
+  return {
+    source, key: item.key, object: item.object, filter: null,
+    limit: undefined,
+    fields: (item.columns ?? []).filter((c) => c.field),
+    sortSensitive: true,
+  };
+}
+
+function matchesSharedQuery(candidate, query) {
+  if (query.kind !== 'query' || query.secondary) return false;
+  if (query.object !== candidate.object) return false;
+  if (!sameJson(normalizeFilter(query.filter), candidate.filter)) return false;
+  if (candidate.sortSensitive && query.sort?.length) return false;
+  // A limited fetch can serve a smaller-or-equal limited read, never an
+  // unlimited one (truncation would change rows).
+  if (query.limit !== undefined
+    && (candidate.limit === undefined || query.limit < candidate.limit)) return false;
+  return true;
+}
+
+/**
+ * Attach sharedQueryId to steps/aggregates/tables. Mutates the shared
+ * query list (function-origin reads appended, fields merged) and returns
+ * { steps, stats } with steps copied carrying sharedQueryId.
+ */
+export function attachSharedReads({ queries, steps = [], aggregates = [], tables = [] }) {
+  const stats = { functionReads: 0, reusedUiQuery: 0, functionQueries: 0 };
+  const functionReads = new Map(); // read shape -> shared query entry
+  const attach = (item, source) => {
+    const candidate = readCandidate(item, source);
+    if (!candidate) return item;
+    stats.functionReads += 1;
+    let shared = queries.find((q) => matchesSharedQuery(candidate, q));
+    if (shared) stats.reusedUiQuery += 1;
+    if (!shared) {
+      const shapeKey = canonical({
+        object: candidate.object, filter: candidate.filter,
+        limit: candidate.limit, sortSensitive: candidate.sortSensitive,
+      });
+      shared = functionReads.get(shapeKey);
+      if (!shared) {
+        shared = {
+          id: `q${queries.length + 1}`, key: candidate.key, kind: 'query',
+          object: candidate.object, origin: 'function', bindings: [],
+          ...(candidate.filter ? { filter: candidate.filter } : {}),
+          ...(candidate.limit !== undefined ? { limit: candidate.limit } : {}),
+        };
+        functionReads.set(shapeKey, shared);
+        queries.push(shared);
+        stats.functionQueries += 1;
+      }
+    }
+    if (!shared.bindings.includes(candidate.key)) shared.bindings.push(candidate.key);
+    mergeFields(shared, candidate);
+    return { ...item, sharedQueryId: shared.id };
+  };
+  const outSteps = steps.map((step) => attach(step, 'step'));
+  for (let i = 0; i < aggregates.length; i += 1) {
+    aggregates[i] = attach(aggregates[i], 'aggregate');
+  }
+  for (let i = 0; i < tables.length; i += 1) tables[i] = attach(tables[i], 'table');
+  return { steps: outSteps, stats };
 }

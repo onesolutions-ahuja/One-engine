@@ -683,6 +683,11 @@
       "queriesBefore": 1,
       "queriesAfter": 1,
       "queriesSaved": 0,
+      "sharedReads": {
+        "functionReads": 0,
+        "reusedUiQuery": 0,
+        "functionQueries": 0
+      },
       "aggregatesBefore": 0,
       "aggregatesAfter": 0,
       "aggregatesSaved": 0,

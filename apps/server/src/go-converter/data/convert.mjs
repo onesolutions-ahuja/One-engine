@@ -1028,7 +1028,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
   // fields -> merged fields; different filter/sort/limit/aggregate stays
   // separate. Per-page preload plan: visible on load, hidden/popup
   // on-demand. See src/data/optimise.mjs.
-  const optimised = optimiseDataQueries({ queries, aggregates, tables, ui });
+  const optimised = optimiseDataQueries({ queries, aggregates, tables, steps, ui });
   counts.optimisation = optimised.stats;
 
   return {
@@ -1043,7 +1043,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
     },
     queries: optimised.queries,
     queryBindings: optimised.queryBindings,
-    steps,
+    steps: optimised.steps,
     aggregates: optimised.aggregates,
     aggregateBindings: optimised.aggregateBindings,
     tables: optimised.tables,

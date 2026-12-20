@@ -61,6 +61,21 @@ export const RENDERER_TRUE_DEFAULTS = {
   smart_calendar: ['calendarShowDateStrip', 'calendarShowHeader', 'calendarShowEvents'],
 };
 
+/** Renderer-truth values smartDefault() does not know (owner 2026-12-20):
+ * - smart_button.headerBold is three-state in the renderer: true = 700,
+ *   false = 400, unset = CSS font-weight 600 (.smart-button in
+ *   smart-ios.css; SmartRuntime leaves fontWeight undefined). Filled as
+ *   null (marked defaulted) so consumers render 600, never 400.
+ * - smart_button iconPlacement/underlineColor/underlineWidth are real
+ *   saved properties missing from the manifest plan; renderer defaults
+ *   are '' / '' (no underline bar) / 3 (bar thickness when a colour is
+ *   set). Filled so the API surface is complete. */
+export const RENDERER_DEFAULT_OVERRIDES = {
+  smart_button: {
+    headerBold: null, iconPlacement: '', underlineColor: '', underlineWidth: 3,
+  },
+};
+
 /**
  * Default values for one component's unset UI properties.
  * saved: the component's saved properties object (exact, may be {}).
@@ -88,6 +103,7 @@ export function componentDefaults(type, saved, position) {
     fill.add(key);
   };
   for (const key of planKeys) consider(key);
+  for (const key of Object.keys(RENDERER_DEFAULT_OVERRIDES[type] ?? {})) consider(key);
   // Numbered families at any count the app saved: customButton5Label
   // saved means customButton5Fill/… get their runtime defaults too.
   const familySuffixes = new Map(); // prefix -> Set(suffix)
@@ -112,7 +128,10 @@ export function componentDefaults(type, saved, position) {
     const ctx = { p: working, kind: type, position };
     for (const key of fill) {
       values[key] = RENDERER_TRUE_DEFAULTS[type]?.includes(key)
-        ? true : smartDefault(type, key, ctx);
+        ? true
+        : key in (RENDERER_DEFAULT_OVERRIDES[type] ?? {})
+          ? RENDERER_DEFAULT_OVERRIDES[type][key]
+          : smartDefault(type, key, ctx);
       working[key] = values[key];
     }
   }

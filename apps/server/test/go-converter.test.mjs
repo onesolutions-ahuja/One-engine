@@ -573,3 +573,90 @@ test('task 3: unknown flow element and bad schema formula block publish', () => 
   assert.deepEqual(r3.packages.functions.flows, [{ apiName: 'LegacyFlow' }]);
   assert.ok(r3.report.warnings.some((w) => /name only/.test(w)));
 });
+
+test('task 4: bundle/real publish blocks missing or placeholder tenantId', () => {
+  const bundle = mockBundle();
+  delete bundle.tenantId; delete bundle.tenant;
+  const { input, options } = bundleToConvertArgs(bundle);
+  assert.equal(options.requireTenantId, true);
+  assert.throws(() => convertApp(input, { ...options, memory: true }),
+    /real publish blocked: tenantId is missing/);
+  const placeholder = mockBundle();
+  placeholder.tenantId = 'local-test-tenant';
+  placeholder.tenant = { id: 'local-test-tenant' };
+  const args = bundleToConvertArgs(placeholder);
+  assert.throws(() => convertApp(args.input, { ...args.options, memory: true }),
+    /real publish blocked/);
+  // Local export without requireTenantId still uses flagged placeholder.
+  const local = convertApp(
+    { app: { apiName: 'TILL' }, 'home.Tablet': { apiName: 'home', components: [] } },
+    { memory: true, version: 1 });
+  assert.equal(local.tenantId, 'local-test-tenant');
+  assert.match(local.manifest.tenantIdSource, /PLACEHOLDER/);
+});
+
+test('task 5.1: function reads reuse shared query ids, one id per unique read', () => {
+  const input = sample();
+  input.pages[0].components.push(
+    { id: 'grid', type: 'smart_card_grid', label: 'Products', visible: true, parentId: 'root',
+      properties: { objectApiName: 'Product', textSource: '=@Product.Name',
+        filterFormula: "=@Product.Kind = 'Fruit'" } },
+    { id: 'total', type: 'smart_label', label: 'Total', visible: true, parentId: 'root',
+      properties: { textSource: '=SUMIFS(Product, Price, Kind, "Fruit")' } },
+  );
+  input.pages[0].components[2].properties.actionFlows = { click: { actionType: 'Formula',
+    formula: '=ACTIONS(GETRECORD(Product, Kind, "Fruit", AS(p)), '
+      + 'FOREACH(Product, Kind, "Fruit", AS(item), INFOSCREEN("x")), '
+      + 'GETRECORD(Product, Kind, "Box", AS(q)))' } };
+  const schema = { objects: { Product: { fields: [
+    { apiName: 'Name', dataType: 'text' }, { apiName: 'Kind', dataType: 'picklist' },
+    { apiName: 'Price', dataType: 'currency' }] } } };
+  const r = convertApp(input, { memory: true, version: 1, schema });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const data = r.packages.data;
+  const uiQuery = data.queries.find((q) => q.bindings.includes('home/grid'));
+  const steps = data.steps.filter((s) => s.kind === 'get' || s.kind === 'foreach-query');
+  assert.equal(steps[0].sharedQueryId, uiQuery.id);
+  assert.equal(steps[1].sharedQueryId, uiQuery.id);
+  assert.equal(data.aggregates[0].sharedQueryId, uiQuery.id);
+  // Different criteria: own function-origin shared query, not preloaded.
+  const boxQuery = data.queries.find((q) => q.id === steps[2].sharedQueryId);
+  assert.equal(boxQuery.origin, 'function');
+  assert.ok(!data.preload.some((p) => p.preload.includes(boxQuery.id)));
+  assert.equal(data.counts.optimisation.sharedReads.reusedUiQuery, 3);
+});
+
+test('task 5.2/5.3: presentation keys carry, headerBold three-state', () => {
+  const input = sample();
+  input.pages[0].components[0].properties = {
+    backgroundColor: '#ffffff', backgroundColorGradient: '180:#111111:#222222',
+    standalonePresentation: true, presentationLayout: 'rail',
+    fillRegion: true, templatePlacement: { x: 4, y: 8, rotation: 0 },
+  };
+  input.pages[0].components[2].properties = {
+    backgroundColor: '#16a34a', iconPlacement: 'right',
+    underlineColor: '#ff0000', underlineWidth: 5,
+  };
+  const r = convertApp(input, { memory: true, version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const page = r.packages.ui.pages[0];
+  assert.equal(page.standalonePresentation, true);
+  assert.equal(page.presentationLayout, 'rail');
+  const root = page.components[0];
+  assert.equal(root.properties.backgroundColorGradient, '180:#111111:#222222');
+  assert.equal(root.properties.fillRegion, true);
+  assert.deepEqual(root.properties.templatePlacement, { x: 4, y: 8, rotation: 0 });
+  const pay = root.children.find((c) => c.id === 'pay');
+  assert.equal(pay.properties.iconPlacement, 'right');
+  assert.equal(pay.properties.underlineColor, '#ff0000');
+  assert.equal(pay.properties.underlineWidth, 5);
+  // Unset headerBold fills null (renderer 600), marked defaulted.
+  assert.equal(pay.properties.headerBold, null);
+  assert.ok(pay.defaultedProperties.includes('headerBold'));
+  const bold = sample();
+  bold.pages[0].components[2].properties = { headerBold: false };
+  const r2 = convertApp(bold, { memory: true, version: 1 });
+  const pay2 = r2.packages.ui.pages[0].components[0].children.find((c) => c.id === 'pay');
+  assert.equal(pay2.properties.headerBold, false);
+  assert.ok(!pay2.defaultedProperties.includes('headerBold'));
+});

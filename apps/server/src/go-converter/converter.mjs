@@ -80,11 +80,23 @@ function requireId(value, what, memory = false) {
 // Real export has NO tenantId/appId: appId falls back to app.apiName (stable
 // app key) and tenantId must be supplied by the platform at publish time
 // (--tenant-id / GO_CONVERTER_TENANT_ID). Local test placeholder is flagged
-// in the manifest, never invented silently.
-export function normalizeInput(input, { tenantId, appId } = {}) {
+// in the manifest, never invented silently. Real publish
+// (requireTenantId, set by bundle mode) BLOCKS on a missing or placeholder
+// tenantId: no local-test-tenant fallback ever reaches a real package.
+export const PLACEHOLDER_TENANT_ID = 'local-test-tenant';
+export function normalizeInput(input, { tenantId, appId, requireTenantId = false } = {}) {
+  const requireRealTenant = (id) => {
+    if (requireTenantId && (!id || id === PLACEHOLDER_TENANT_ID)) {
+      throw new Error('real publish blocked: tenantId is missing '
+        + '(platform must supply the real tenant id; no placeholder fallback)');
+    }
+  };
   if (Array.isArray(input.pages)) {
+    requireRealTenant(tenantId ?? input.tenant?.id ?? input.tenantId);
     return {
-      tenant: input.tenant ?? { id: input.tenantId, name: input.tenantName },
+      tenant: tenantId
+        ? { ...(input.tenant ?? {}), id: tenantId }
+        : input.tenant ?? { id: input.tenantId, name: input.tenantName },
       app: input.app ?? { id: input.appId, name: input.appName },
       tenantIdSource: 'input', appIdSource: 'input',
       version: input.version,
@@ -106,8 +118,9 @@ export function normalizeInput(input, { tenantId, appId } = {}) {
     const appIdSource = appId ? 'option' : 'export app.apiName (export has no appId)';
     let resolvedTenantId = tenantId ?? process.env.GO_CONVERTER_TENANT_ID;
     let tenantIdSource = tenantId ? 'option' : 'env GO_CONVERTER_TENANT_ID';
+    requireRealTenant(resolvedTenantId);
     if (!resolvedTenantId) {
-      resolvedTenantId = 'local-test-tenant';
+      resolvedTenantId = PLACEHOLDER_TENANT_ID;
       tenantIdSource = 'PLACEHOLDER local test only — platform must supply tenantId at publish';
       warnings.push('tenantId missing in export: using local-test placeholder; platform must supply real tenantId at publish time');
     }
@@ -331,10 +344,20 @@ function convertPage(page, report, context = {}) {
     }
   }
   const { components: _drop, ...pageMeta } = page;
+  // Standalone presentation derives exactly like the runtime
+  // (pageRuntimePresentation): page flag, or any component flag; the
+  // layout variant rides on that component's presentationLayout.
+  const standaloneComponent = flat.find(
+    (c) => c.properties?.standalonePresentation === true);
+  const standalonePresentation = page.standalonePresentation === true
+    || Boolean(standaloneComponent);
   return {
     apiName: page.apiName, variant: page.variant ?? null, variantKey: pageKey,
     ...(page.label !== undefined ? { label: page.label } : {}),
     ...(page.pageType !== undefined ? { pageType: page.pageType } : {}),
+    ...(standalonePresentation ? { standalonePresentation: true } : {}),
+    ...(typeof standaloneComponent?.properties?.presentationLayout === 'string'
+      ? { presentationLayout: standaloneComponent.properties.presentationLayout } : {}),
     layout: Object.fromEntries(['layoutMode','template','canvasWidth','canvasHeight','canvasFillColor','devices']
       .filter((k) => page[k] !== undefined).map((k) => [k === 'layoutMode' ? 'mode' : k, page[k]])),
     meta: pageMeta,
@@ -399,10 +422,10 @@ function setAlias(byNameDir, slug, tenantId, index) {
 // returns result.packages. A blocked conversion returns packages with
 // ui/data/functions/permissions null and no assets: there is no loadable
 // package to store, only manifest + report explaining why.
-export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets, memory = false } = {}) {
+export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets, memory = false, requireTenantId = false } = {}) {
   if (!Number.isInteger(keepVersions) || keepVersions < 1)
     throw new Error(`keepVersions must be a positive integer, got: ${keepVersions}`);
-  const norm = normalizeInput(input, { tenantId, appId });
+  const norm = normalizeInput(input, { tenantId, appId, requireTenantId });
   const tenantIdResolved = requireId(norm.tenant?.id, 'tenant.id', memory);
   const appIdResolved = requireId(norm.app?.id, 'app.id', memory);
   const tenantName = norm.tenant?.name ?? tenantIdResolved;

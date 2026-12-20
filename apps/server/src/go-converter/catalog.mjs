@@ -59,6 +59,9 @@ export const PROP_KEYS = DATA.propKeys;
 // (SmartRuntime.jsx, SmartCart.jsx, layerPopups, canvasPartSnap, SmartRibbon).
 export const EXTRA_UI_PROPERTIES = new Set([
   'layerPopup', 'layoutContainer', 'underlineWidth', 'underlineColor', 'iconPlacement',
+  // Page-runtime presentation/layout keys read on any component type
+  // (pageRuntimePresentation, pageRuntimeViews, pageComponentLayout):
+  'standalonePresentation', 'presentationLayout', 'fillRegion', 'templatePlacement',
   'badgeOffsetX', 'badgeOffsetY', 'qtyInput', 'qtyPlacement', 'readonly', 'placeholder',
   'visible', 'text', 'value', 'icon', 'disabled', 'enabled', 'required', 'layout',
   'direction', 'columns', 'shape', 'activeTab', 'imageWidth', 'currencyCode',

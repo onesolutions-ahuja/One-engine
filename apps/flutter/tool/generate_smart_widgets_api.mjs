@@ -279,6 +279,8 @@ class SmartMultipagePage {
 const exports = [
   "export 'src/smart_types.dart';",
   "export 'src/smart_multipage_page.dart';",
+  "export 'src/smart_mask.dart';",
+  "export 'src/smart_icon_library.g.dart';",
   ...components.map((component) => `export 'src/${component.apiName}.dart';`),
 ];
 writeFileSync(join(packageDirectory, 'lib', 'smart_widgets.dart'), `${generatedNote}
@@ -410,6 +412,17 @@ listed per component below; a stub draws nothing (\`SizedBox.shrink\`).
   truth, web is not touched, so these five API defaults are \`true\`, commented
   in the Dart as diverging from \`smartDefault()\`. Filling \`false\` would hide
   the tab bar / date strip / header / events and stop continuous scanning.
+- \`smart_button.iconPlacement\`, \`underlineColor\`, \`underlineWidth\` and
+  gradient companions (\`backgroundColorGradient\` etc.) are real saved
+  properties missing from the manifest. The first three are hand-written
+  SmartButton parameters until the generator source carries them; gradient
+  companions are substituted into the fill property by the host exactly like
+  web applyFillGradients (shell does this; codegen must too).
+- Button \`shapeId\` is overloaded: a library icon id draws a glyph, a
+  \`shape:*\` value masks the whole surface. Icon/shape paint data is
+  generated from the web library by tool/generate_smart_icons.mjs
+  (Lucide ISC licence in smart_widgets/assets/LICENSE.lucide.txt; the
+  coloured PayPal PNG is copied from the web assets).
 - Runtime flags the web page injects (\`builderPreview\`, \`designMode\`,
   \`previewOnly\`, field rules, data collections) are not saved properties and
   are not in this API yet; the shell/codegen contract must say how they are
@@ -425,6 +438,7 @@ ${components.map(readmeRow).join('\n')}
 
 \`\`\`
 node apps/flutter/tool/generate_smart_widgets_api.mjs
+node apps/flutter/tool/generate_smart_icons.mjs
 node apps/flutter/tool/check_smart_widgets_api.mjs
 \`\`\`
 

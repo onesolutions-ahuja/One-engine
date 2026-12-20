@@ -17,13 +17,11 @@ class GoPublishShellApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       home: Scaffold(
-        body: SafeArea(
-          child: UiPageRenderer(
+        body: UiPageRenderer(
             uiPackage: _demoUiPackage,
             onAction: (String componentId, String event, Object? value) {
               debugPrint('shell action: $componentId $event $value');
             },
-          ),
         ),
       ),
     );

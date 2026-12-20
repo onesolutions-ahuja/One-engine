@@ -7,8 +7,9 @@ Renders one page of a tenant `ui.json` (Agent 1 contract,
 
 - `lib/ui_page_renderer.dart`: decoded ui.json map in, widget tree out.
   Home page (or a named page), components mapped by `type`.
-- Real rendering for the first five components: `smart_container`,
-  `smart_label`, `smart_button`, `smart_textbox`, `smart_toggle`.
+- Real rendering for `smart_container`, `smart_label`, `smart_button`
+  (icon glyphs + shape masks), `smart_textbox`, `smart_toggle`,
+  `smart_multipage`.
   Common parameters (`id`, `label`, `visible`, `position`, `region`) are
   passed through; `visible: false` hides the component.
 - Every other component is a clear placeholder naming its type and label.
@@ -24,8 +25,13 @@ Renders one page of a tenant `ui.json` (Agent 1 contract,
 - No binding/data resolution: a bound text (`{kind: binding}`) shows the
   component label until the data engine supplies values.
 - No offline SQLite cache, queued actions or sync.
-- No page layout/position sizing yet: components use their default
-  footprints, containers fill the space given.
+- Layout copies the web runtime: variant by viewport width, template
+  regions (14px grid gap, sidebar column), free-canvas absolute
+  positions scaled like the published app screen, container children
+  absolute in canvas / flowing in template, layoutStyle overrides.
+  Not yet: fullscreen/rail template modes and standalone presentation
+  (contract does not carry those flags yet), extra-width canvas
+  widening, visibility formula layers.
 - No Android/iOS/desktop platform folders generated yet; this is a Dart
   package with tests until the app scaffold is approved.
 

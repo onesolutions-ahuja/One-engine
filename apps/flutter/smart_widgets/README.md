@@ -75,6 +75,17 @@ listed per component below; a stub draws nothing (`SizedBox.shrink`).
   truth, web is not touched, so these five API defaults are `true`, commented
   in the Dart as diverging from `smartDefault()`. Filling `false` would hide
   the tab bar / date strip / header / events and stop continuous scanning.
+- `smart_button.iconPlacement`, `underlineColor`, `underlineWidth` and
+  gradient companions (`backgroundColorGradient` etc.) are real saved
+  properties missing from the manifest. The first three are hand-written
+  SmartButton parameters until the generator source carries them; gradient
+  companions are substituted into the fill property by the host exactly like
+  web applyFillGradients (shell does this; codegen must too).
+- Button `shapeId` is overloaded: a library icon id draws a glyph, a
+  `shape:*` value masks the whole surface. Icon/shape paint data is
+  generated from the web library by tool/generate_smart_icons.mjs
+  (Lucide ISC licence in smart_widgets/assets/LICENSE.lucide.txt; the
+  coloured PayPal PNG is copied from the web assets).
 - Runtime flags the web page injects (`builderPreview`, `designMode`,
   `previewOnly`, field rules, data collections) are not saved properties and
   are not in this API yet; the shell/codegen contract must say how they are
@@ -96,7 +107,7 @@ listed per component below; a stub draws nothing (`SizedBox.shrink`).
 | `smart_card_grid` | `SmartCardGrid` | 153 | - | onChange, onClick, onCustomButton1, onCustomButton2 | stub |
 | `smart_spacemap` | `SmartSpacemap` | 31 | - | onClick, onLongPress, onChange | stub |
 | `smart_ticket_board` | `SmartTicketBoard` | 79 | - | onClick, onChange, onLongPress, onCustomButton1, onCustomButton2 | stub |
-| `smart_multipage` | `SmartMultipage` | 17 | children: List<Widget>, pages: List<SmartMultipagePage> | onChange | stub |
+| `smart_multipage` | `SmartMultipage` | 17 | children: List<Widget>, pages: List<SmartMultipagePage> | onChange | rendered |
 | `smart_image` | `SmartImage` | 94 | - | onChange | stub |
 | `smart_calendar` | `SmartCalendar` | 39 | - | onClick, onChange | stub |
 | `smart_navigation` | `SmartNavigation` | 31 | - | onChange | stub |
@@ -121,6 +132,7 @@ listed per component below; a stub draws nothing (`SizedBox.shrink`).
 
 ```
 node apps/flutter/tool/generate_smart_widgets_api.mjs
+node apps/flutter/tool/generate_smart_icons.mjs
 node apps/flutter/tool/check_smart_widgets_api.mjs
 ```
 

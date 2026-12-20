@@ -235,4 +235,141 @@ void main() {
       ]);
     });
   });
+
+  group('smart_button icon and shape masks', () {
+    testWidgets('library icon before label (unset alignment)',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(harness(
+        const SmartButton(label: 'Pay', shapeId: 'credit-card'),
+        width: 220,
+        height: 56,
+      ));
+      expect(find.byType(SmartIconGlyph), findsOneWidget);
+      await expectLater(find.byKey(const ValueKey<String>('golden')),
+          matchesGoldenFile('goldens/smart_button_icon.png'));
+    });
+
+    testWidgets('icon far right when labelAlignment left',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(harness(
+        const SmartButton(
+            label: 'Start Order',
+            shapeId: 'arrow-right',
+            labelAlignment: 'left'),
+        width: 260,
+        height: 56,
+      ));
+      await expectLater(find.byKey(const ValueKey<String>('golden')),
+          matchesGoldenFile('goldens/smart_button_icon_far_right.png'));
+    });
+
+    testWidgets('icon only, centred', (WidgetTester tester) async {
+      await tester.pumpWidget(harness(
+        const SmartButton(shapeId: 'house'),
+        width: 64,
+        height: 64,
+      ));
+      await expectLater(find.byKey(const ValueKey<String>('golden')),
+          matchesGoldenFile('goldens/smart_button_icon_only.png'));
+    });
+
+    testWidgets('icon above label, underline bar',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(harness(
+        const SmartButton(
+          label: 'All',
+          shapeId: 'layout-grid',
+          iconPlacement: 'top',
+          underlineColor: '#007aff',
+          backgroundColor: '#f5f5f7',
+          labelColor: '#1d1d1f',
+        ),
+        width: 120,
+        height: 84,
+      ));
+      await expectLater(find.byKey(const ValueKey<String>('golden')),
+          matchesGoldenFile('goldens/smart_button_icon_top_underline.png'));
+    });
+
+    for (final String shape in const [
+      'shape:triangle',
+      'shape:circle',
+      'shape:star',
+      'shape:arrow-right',
+      'shape:line',
+      'shape:document',
+    ]) {
+      testWidgets('shape mask $shape', (WidgetTester tester) async {
+        await tester.pumpWidget(harness(
+          SmartButton(label: 'Go', shapeId: shape, labelAlignment: 'center'),
+          width: 200,
+          height: 100,
+        ));
+        await expectLater(
+            find.byKey(const ValueKey<String>('golden')),
+            matchesGoldenFile(
+                'goldens/smart_button_${shape.replaceAll(':', '_').replaceAll('-', '_')}.png'));
+      });
+    }
+
+    testWidgets('working spinner replaces icon', (WidgetTester tester) async {
+      await tester.pumpWidget(harness(
+        const SmartButton(label: 'Paying', shapeId: 'credit-card', working: true),
+        width: 220,
+        height: 56,
+      ));
+      expect(find.byType(SmartIconGlyph), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+
+    testWidgets('every library icon and shape is known',
+        (WidgetTester tester) async {
+      expect(smartIcons.length, 104);
+      expect(smartShapes.length, 22);
+      for (final String shapeId in smartShapes.keys) {
+        expect(smartShapeMask(shapeId, const Size(200, 100)) == null,
+            const ['shape:rectangle', 'shape:round-rectangle', 'shape:oval']
+                .contains(shapeId),
+            reason: shapeId);
+      }
+    });
+  });
+
+  group('smart_multipage', () {
+    testWidgets('segmented tabs, open page fills area',
+        (WidgetTester tester) async {
+      final List<Object?> events = <Object?>[];
+      await tester.pumpWidget(harness(
+        SmartMultipage(
+          onChange: (Object? value) => events.add(value),
+          pages: const [
+            SmartMultipagePage(
+              pageKey: 'one',
+              label: 'One',
+              child: SmartContainer(children: [
+                SizedBox(height: 40, child: SmartLabel(textSource: 'First')),
+              ]),
+            ),
+            SmartMultipagePage(
+              pageKey: 'two',
+              label: 'Two',
+              child: SmartContainer(children: [
+                SizedBox(height: 40, child: SmartLabel(textSource: 'Second')),
+              ]),
+            ),
+          ],
+        ),
+        width: 420,
+        height: 320,
+      ));
+      expect(find.text('First'), findsOneWidget);
+      expect(find.text('Second'), findsNothing);
+      await expectLater(find.byKey(const ValueKey<String>('golden')),
+          matchesGoldenFile('goldens/smart_multipage_segmented.png'));
+      await tester.tap(find.text('Two'));
+      await tester.pump();
+      expect(find.text('Second'), findsOneWidget);
+      expect(events, <Object?>['two']);
+    });
+  });
 }

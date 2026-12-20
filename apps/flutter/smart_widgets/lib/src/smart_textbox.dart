@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
 import 'smart_types.dart';
 
@@ -185,7 +186,9 @@ class SmartTextbox extends SmartTextboxProps {
       );
     }
 
-    return DecoratedBox(
+    return SmartShapeMask(
+      shapeId: shapeId,
+      child: DecoratedBox(
       decoration: BoxDecoration(
         border: Border.all(
             color: smartColor(borderColor) ?? const Color(0xFFD2DBE5)),
@@ -203,6 +206,7 @@ class SmartTextbox extends SmartTextboxProps {
             Expanded(child: panel),
           ],
         ),
+      ),
       ),
     );
   }

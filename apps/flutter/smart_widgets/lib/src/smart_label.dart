@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
 import 'smart_types.dart';
 
@@ -61,7 +62,9 @@ class SmartLabel extends SmartLabelProps {
     final Color? border =
         borderColor == 'transparent' ? null : smartColor(borderColor);
     final double cornerRadius = smartNumber(radius, 12);
-    return DecoratedBox(
+    return SmartShapeMask(
+      shapeId: shapeId,
+      child: DecoratedBox(
       decoration: BoxDecoration(
         color: fill.color,
         gradient: fill.gradient,
@@ -94,6 +97,7 @@ class SmartLabel extends SmartLabelProps {
             ),
           ),
         ),
+      ),
       ),
     );
   }

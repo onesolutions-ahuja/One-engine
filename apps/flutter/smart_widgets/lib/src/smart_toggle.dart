@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
 import 'smart_types.dart';
 
@@ -140,7 +141,9 @@ class _SmartToggleSwitchState extends State<_SmartToggleSwitch> {
                   ? boxHeight
                   : boxWidth * 31 / 51;
               return Center(
-                child: AnimatedContainer(
+                child: SmartShapeMask(
+                  shapeId: widget.shapeId,
+                  child: AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
                   width: trackWidth,
                   height: trackHeight,
@@ -177,6 +180,7 @@ class _SmartToggleSwitchState extends State<_SmartToggleSwitch> {
                         ),
                       ),
                     ),
+                  ),
                   ),
                 ),
               );

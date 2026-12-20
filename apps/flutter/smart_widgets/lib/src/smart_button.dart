@@ -1,10 +1,22 @@
 // Hand-written rendering for Smart Button (`smart_button`),
 // matching the web runtime (apps/web/src/component-libraries/
-// smart_button + smart/shared). The generator never overwrites this
-// file; generated properties live in smart_button.props.g.dart.
+// smart_button + smart/shared SmartRuntime.jsx). The generator never
+// overwrites this file; generated properties live in
+// smart_button.props.g.dart.
+//
+// shapeId is overloaded on the web: a library icon id draws a glyph
+// inside a normal rounded button; a shape:* value masks the whole
+// button surface to that shape. iconPlacement / underlineColor /
+// underlineWidth are real saved properties missing from the manifest,
+// so they are hand-written parameters here (like disabled/working,
+// which the host resolves) until the generator source carries them.
+
+import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_icon_library.g.dart';
+import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
 import 'smart_types.dart';
 
@@ -39,135 +51,297 @@ class SmartButton extends SmartButtonProps {
     super.onClick,
     super.onChange,
     this.disabled = false,
+    this.working = false,
+    this.iconPlacement,
+    this.underlineColor,
+    this.underlineWidth,
+    this.clickValue,
   });
 
   /// Disabled state (web p.disabled / Disable when, host-resolved).
   final bool disabled;
 
+  /// Host-forced working state; the button also enters it itself 300ms
+  /// after a tap whose onClick returns a Future, until it settles
+  /// (web working spinner + re-tap guard).
+  final bool working;
+
+  /// Saved iconPlacement: left / top / right / bottom of the caption.
+  final String? iconPlacement;
+
+  /// Saved underlineColor / underlineWidth: bar along the bottom edge.
+  final String? underlineColor;
+  final SmartNumber? underlineWidth;
+
+  /// Record value passed to onClick (web fire('click', record)).
+  final Object? clickValue;
+
   @override
   Widget build(BuildContext context) {
     if (visible == false) return const SizedBox.shrink();
-    // Web: background backgroundColor || #007aff, text labelColor || #fff,
-    // 1px border in borderColor, radius fallback 12, padding 0 10px,
-    // font size fallback 16, weight 700 when headerBold else 400.
-    // labelAlignment null resolves to 'left' (no icon drawn yet; library
-    // icon shapeIds are SVG masks on the web and are not built yet).
-    final String alignment = labelAlignment ?? 'left';
-    final fill = smartFill(backgroundColor);
-    final double cornerRadius = smartNumber(radius, 12);
-    final Widget text = Text(
-      label ?? '',
-      textAlign: smartTextAlign(alignment),
-      softWrap: wrapText,
-      maxLines: wrapText ? null : 1,
-      overflow: wrapText ? TextOverflow.clip : TextOverflow.ellipsis,
-      style: smartTextStyle(
-        fontSize: smartNumber(textSize, 16),
-        color: smartColor(labelColor) ?? const Color(0xFFFFFFFF),
-        fontWeight: headerBold ? FontWeight.w700 : FontWeight.w400,
-      ),
-    );
-    return _SmartButtonSurface(
-      disabled: disabled,
-      onTap: disabled ? null : () => onClick?.call(null),
-      builder: (bool hovered, bool pressed) {
-        Widget surface = DecoratedBox(
-          decoration: BoxDecoration(
-            color: fill.color ?? const Color(0xFF007AFF),
-            gradient: fill.gradient,
-            border: Border.all(
-                color: smartColor(borderColor) ?? const Color(0x00000000)),
-            borderRadius: smartShapeRadius(shapeId, cornerRadius),
-            // iOS hover lift replaces the shadow on hover.
-            boxShadow: hovered && !disabled
-                ? const [
-                    BoxShadow(
-                        color: Color(0x1F000000),
-                        offset: Offset(0, 4),
-                        blurRadius: 12)
-                  ]
-                : smartShadow(shadow),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Align(
-              alignment: switch (alignment) {
-                'center' => Alignment.center,
-                'right' => Alignment.centerRight,
-                _ => Alignment.centerLeft,
-              },
-              child: text,
-            ),
-          ),
-        );
-        if (disabled) {
-          // Web disabled: opacity .4, grayscale(.7), not-allowed.
-          surface = Opacity(
-            opacity: 0.4,
-            child: ColorFiltered(
-              colorFilter: const ColorFilter.matrix(<double>[
-                0.51, 0.52, 0.07, 0, 0, //
-                0.21, 0.82, 0.07, 0, 0, //
-                0.21, 0.52, 0.37, 0, 0, //
-                0, 0, 0, 1, 0,
-              ]),
-              child: surface,
-            ),
-          );
-        }
-        // iOS press: scale .96 (brightness .92 approximated by scale).
-        return AnimatedScale(
-          scale: pressed && !disabled ? 0.96 : 1,
-          duration: const Duration(milliseconds: 180),
-          curve: const Cubic(0.2, 0.8, 0.2, 1),
-          child: surface,
-        );
-      },
-    );
+    return _SmartButtonSurface(button: this);
   }
 }
 
-/// Hover/press tracking for the button surface (web :hover / :active).
 class _SmartButtonSurface extends StatefulWidget {
-  const _SmartButtonSurface({
-    required this.disabled,
-    required this.onTap,
-    required this.builder,
-  });
+  const _SmartButtonSurface({required this.button});
 
-  final bool disabled;
-  final VoidCallback? onTap;
-  final Widget Function(bool hovered, bool pressed) builder;
+  final SmartButton button;
 
   @override
   State<_SmartButtonSurface> createState() => _SmartButtonSurfaceState();
 }
 
 class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
-  bool _hovered = false;
   bool _pressed = false;
+  bool _focused = false;
+  bool _working = false;
+  bool _tapRunning = false;
+  Timer? _workingTimer;
+
+  @override
+  void dispose() {
+    _workingTimer?.cancel();
+    super.dispose();
+  }
+
+  void _tap() {
+    final SmartButton button = widget.button;
+    if (button.disabled || _tapRunning) return;
+    _tapRunning = true;
+    _workingTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) setState(() => _working = true);
+    });
+    Future<void>.sync(() => button.onClick?.call(button.clickValue))
+        .catchError((Object _) {})
+        .whenComplete(() {
+      _workingTimer?.cancel();
+      _tapRunning = false;
+      if (mounted) setState(() => _working = false);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final SmartButton button = widget.button;
+    final bool working = button.working || _working;
+    final SmartIconData? icon = smartIcons[button.shapeId];
+    final bool hasLabel = (button.label ?? '').isNotEmpty;
+    final double fontSize = smartNumber(button.textSize, 16);
+    final Color labelColor =
+        smartColor(button.labelColor) ?? const Color(0xFFFFFFFF);
+    final fill = smartFill(button.backgroundColor);
+    final double cornerRadius = smartNumber(button.radius, 12);
+    final String? placement = hasLabel &&
+            const ['left', 'top', 'right', 'bottom']
+                .contains(button.iconPlacement)
+        ? button.iconPlacement
+        : null;
+    final bool stacked = placement == 'top' || placement == 'bottom';
+    // Web icon side: explicit placement wins; else labelAlignment left
+    // puts the icon far right, right far left, centre/unset before label.
+    final String iconSide = placement != null
+        ? 'inline'
+        : icon != null && hasLabel
+            ? button.labelAlignment == 'left'
+                ? 'end'
+                : button.labelAlignment == 'right'
+                    ? 'start'
+                    : 'inline'
+            : 'inline';
+
+    Widget glyph(String iconId, Color color, bool customColor) {
+      // Glyph box min(65%, max(24px, 1.1em)) of the content box.
+      return LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double wanted = fontSize * 1.1 > 24 ? fontSize * 1.1 : 24;
+          final double width = constraints.hasBoundedWidth
+              ? (constraints.maxWidth * 0.65 < wanted
+                  ? constraints.maxWidth * 0.65
+                  : wanted)
+              : wanted;
+          final double height = constraints.hasBoundedHeight
+              ? (constraints.maxHeight * 0.65 < wanted
+                  ? constraints.maxHeight * 0.65
+                  : wanted)
+              : wanted;
+          return SizedBox(
+            width: width,
+            height: height,
+            child: SmartIconGlyph(
+                iconId: iconId, color: color, customColor: customColor),
+          );
+        },
+      );
+    }
+
+    final Widget? glyphWidget = working
+        ? glyph('spinner', labelColor, false)
+        : icon != null
+            ? glyph(
+                button.shapeId,
+                smartColor(button.iconFillColor) ?? labelColor,
+                (button.iconFillColor ?? '').isNotEmpty)
+            : null;
+    final Widget? labelWidget = hasLabel
+        ? Flexible(
+            child: Text(
+              button.label!,
+              textAlign: smartTextAlign(button.labelAlignment),
+              softWrap: button.wrapText,
+              maxLines: button.wrapText ? null : 1,
+              overflow:
+                  button.wrapText ? TextOverflow.clip : TextOverflow.ellipsis,
+              style: smartTextStyle(
+                fontSize: fontSize,
+                color: labelColor,
+                // headerBold is boolean in the API (default false = 400);
+                // web unset headerBold is 600 — see README question.
+                fontWeight:
+                    button.headerBold ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          )
+        : null;
+
+    final List<Widget> rowChildren = [
+      if (glyphWidget != null &&
+          placement != 'right' &&
+          placement != 'bottom' &&
+          iconSide != 'end')
+        glyphWidget,
+      if (labelWidget != null) labelWidget,
+      if (glyphWidget != null &&
+          (placement == 'right' || placement == 'bottom' || iconSide == 'end'))
+        glyphWidget,
+    ];
+    final MainAxisAlignment justify = stacked
+        ? MainAxisAlignment.center
+        : !hasLabel
+            ? MainAxisAlignment.center
+            : switch (button.labelAlignment) {
+                'right' => MainAxisAlignment.end,
+                'center' => MainAxisAlignment.center,
+                _ => MainAxisAlignment.start,
+              };
+    final CrossAxisAlignment crossAlign = stacked
+        ? switch (button.labelAlignment) {
+            'left' => CrossAxisAlignment.start,
+            'right' => CrossAxisAlignment.end,
+            _ => CrossAxisAlignment.center,
+          }
+        : CrossAxisAlignment.center;
+    // marginLeft/Right auto for far-side icons.
+    final List<Widget> spacedChildren = [
+      for (int index = 0; index < rowChildren.length; index++) ...[
+        if (index > 0) SizedBox(width: stacked ? 0 : 6, height: stacked ? 4 : 0),
+        if ((iconSide == 'end' && index == rowChildren.length - 1) ||
+            (iconSide == 'start' && index == 1))
+          const Spacer(),
+        rowChildren[index],
+      ],
+    ];
+    Widget content = stacked
+        ? Column(
+            mainAxisAlignment: justify,
+            crossAxisAlignment: crossAlign,
+            mainAxisSize: MainAxisSize.min,
+            children: spacedChildren)
+        : Row(
+            mainAxisAlignment: justify,
+            crossAxisAlignment: crossAlign,
+            mainAxisSize: MainAxisSize.min,
+            children: spacedChildren);
+
+    final Color? underline = smartColor(button.underlineColor);
+    final double underlineBarWidth = underline == null
+        ? 0
+        : smartNumber(button.underlineWidth, 3, maximum: 24);
+    Widget surface = DecoratedBox(
+      decoration: BoxDecoration(
+        color: fill.color ?? const Color(0xFF007AFF),
+        gradient: fill.gradient,
+        border: Border.all(
+            color: smartColor(button.borderColor) ?? const Color(0x00000000)),
+        borderRadius: smartShapeRadius(button.shapeId, cornerRadius),
+        boxShadow: smartShadow(button.shadow),
+      ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Padding(
+            padding: icon != null && !hasLabel && !working
+                ? const EdgeInsets.all(4)
+                : stacked
+                    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
+                    : const EdgeInsets.symmetric(horizontal: 10),
+            child: Align(
+              alignment: Alignment.center,
+              child: content,
+            ),
+          ),
+          if (underlineBarWidth > 0)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: underlineBarWidth,
+              child: ColoredBox(color: underline!),
+            ),
+        ],
+      ),
+    );
+    // Shape mask clips fill/border/label/underline/shadow together.
+    surface = SmartShapeMask(shapeId: button.shapeId, child: surface);
+    if (_focused && !button.disabled) {
+      surface = DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: const Color(0x73007AFF), width: 3),
+          borderRadius: smartShapeRadius(button.shapeId, cornerRadius),
+        ),
+        child: surface,
+      );
+    }
+    if (button.disabled) {
+      surface = Opacity(
+        opacity: 0.4,
+        child: ColorFiltered(
+          colorFilter: const ColorFilter.matrix(<double>[
+            0.51, 0.52, 0.07, 0, 0, //
+            0.21, 0.82, 0.07, 0, 0, //
+            0.21, 0.52, 0.37, 0, 0, //
+            0, 0, 0, 1, 0,
+          ]),
+          child: surface,
+        ),
+      );
+    }
+    final bool reducedMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    surface = AnimatedScale(
+      scale: _pressed && !button.disabled && !reducedMotion ? 0.96 : 1,
+      duration: const Duration(milliseconds: 180),
+      curve: const Cubic(0.2, 0.8, 0.2, 1),
+      child: surface,
+    );
     return Semantics(
       button: true,
-      enabled: !widget.disabled,
-      child: MouseRegion(
-        cursor: widget.disabled
-            ? SystemMouseCursors.forbidden
-            : SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() {
-          _hovered = false;
-          _pressed = false;
-        }),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          child: widget.builder(_hovered, _pressed),
+      enabled: !button.disabled,
+      label: hasLabel ? button.label : icon?.label ?? 'Button',
+      child: Focus(
+        onFocusChange: (bool focused) => setState(() => _focused = focused),
+        child: MouseRegion(
+          cursor: button.disabled
+              ? SystemMouseCursors.forbidden
+              : SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: button.disabled ? null : _tap,
+            onTapDown: (_) => setState(() => _pressed = true),
+            onTapUp: (_) => setState(() => _pressed = false),
+            onTapCancel: () => setState(() => _pressed = false),
+            child: surface,
+          ),
         ),
       ),
     );

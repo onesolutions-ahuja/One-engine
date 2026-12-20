@@ -144,11 +144,16 @@ List<BoxShadow>? smartShadow(String shadow) => switch (shadow) {
 
 /// Web smartShapeAppearance radius: shape:oval is a 50% radius (a capsule
 /// on a wide box), shape:round-rectangle at least 14, shape:rectangle and
-/// 'none' the plain radius. Other library shapes are SVG masks on the web;
-/// they keep the plain radius here until shape masks are built (flagged).
+/// 'none' the plain radius. Other shape:* values are whole-surface masks
+/// (SmartShapeMask in smart_mask.dart) with radius 0.
 BorderRadius smartShapeRadius(String shapeId, double radius) {
-  if (shapeId == 'shape:oval' || shapeId == 'shape:circle') {
+  if (shapeId == 'shape:oval') {
     return BorderRadius.circular(999);
+  }
+  if (shapeId.startsWith('shape:') &&
+      shapeId != 'shape:rectangle' &&
+      shapeId != 'shape:round-rectangle') {
+    return BorderRadius.zero;
   }
   if (shapeId == 'shape:round-rectangle') {
     return BorderRadius.circular(radius < 14 ? 14 : radius);

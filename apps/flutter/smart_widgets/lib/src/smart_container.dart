@@ -5,6 +5,7 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
 import 'smart_types.dart';
 
@@ -43,7 +44,9 @@ class SmartContainer extends SmartContainerProps {
     final fill = smartFill(backgroundColor ?? imageBackgroundColor);
     final Color? border = smartColor(borderColor);
     final double cornerRadius = smartNumber(radius, 12);
-    return DecoratedBox(
+    return SmartShapeMask(
+      shapeId: shapeId,
+      child: DecoratedBox(
       decoration: BoxDecoration(
         color: fill.color,
         gradient: fill.gradient,
@@ -70,6 +73,7 @@ class SmartContainer extends SmartContainerProps {
             ),
           );
         },
+      ),
       ),
     );
   }

@@ -33,9 +33,14 @@ export const APP_QUERY = `
 SELECT a.id AS app_id,
        COALESCE(m.api_name, a.api_name) AS api_name,
        COALESCE(m.label, a.label) AS label,
-       m.description, m.brand_color, m.revision, m.run_published_code,
-       m.lock_enabled, m.lock_idle_minutes,
-       m.guest_enabled, m.guest_page, m.guest_profile, m.guest_object,
+       m.description, m.brand_color, m.revision,
+       (to_jsonb(m)->>'run_published_code')::boolean AS run_published_code,
+       (to_jsonb(m)->>'lock_enabled')::boolean AS lock_enabled,
+       (to_jsonb(m)->>'lock_idle_minutes')::int AS lock_idle_minutes,
+       (to_jsonb(m)->>'guest_enabled')::boolean AS guest_enabled,
+       to_jsonb(m)->>'guest_page' AS guest_page,
+       to_jsonb(m)->>'guest_profile' AS guest_profile,
+       to_jsonb(m)->>'guest_object' AS guest_object,
        a.app_type, a.enabled
 FROM md_app_installations i
 JOIN md_apps a ON a.id = i.app_id
@@ -76,7 +81,7 @@ ORDER BY slug`;
 // Only per-app sign-in setting; a missing row means the '1d' default
 // (app-sign-in-service.ts). $2 = public app api name.
 export const SIGN_IN_SETTINGS_QUERY = `
-SELECT expires_after, updated_at
+SELECT to_jsonb(md_app_sign_in_settings)->>'expires_after' AS expires_after, updated_at
 FROM md_app_sign_in_settings
 WHERE tenant_id = $1 AND app_api = $2`;
 
@@ -89,8 +94,12 @@ ORDER BY name`;
 // Published app version (or $3 = explicit version). md_app_versions is the
 // whole-app saved/live record; publish sets published on exactly one row.
 export const APP_VERSION_QUERY = `
-SELECT version, published, error_count, error_text, home_page,
-       created_at, modified_at
+SELECT version, published,
+       (to_jsonb(md_app_versions)->>'error_count')::int AS error_count,
+       to_jsonb(md_app_versions)->>'error_text' AS error_text,
+       to_jsonb(md_app_versions)->>'home_page' AS home_page,
+       created_at,
+       (to_jsonb(md_app_versions)->>'modified_at')::timestamptz AS modified_at
 FROM md_app_versions
 WHERE tenant_id = $1 AND app_api = $2
   AND ($3::int IS NULL AND published OR version = $3::int)
@@ -98,10 +107,12 @@ ORDER BY version DESC
 LIMIT 1`;
 
 export const APP_VERSION_PAGES_QUERY = `
-SELECT page_api, layout_variant, page_version, menu_position
+SELECT page_api, layout_variant, page_version,
+       (to_jsonb(md_app_version_pages)->>'menu_position')::int AS menu_position
 FROM md_app_version_pages
 WHERE tenant_id = $1 AND app_api = $2 AND version = $3
-ORDER BY menu_position NULLS LAST, page_api, layout_variant`;
+ORDER BY (to_jsonb(md_app_version_pages)->>'menu_position')::int NULLS LAST,
+         page_api, layout_variant`;
 
 // Fallback page membership when no app version exists: menu pages +
 // activation rows for the app (popups belong via activation).
@@ -146,9 +157,13 @@ WHERE tenant_id = $1 AND page_id = ANY($2::uuid[])`;
 export const LAYOUT_VERSIONS_QUERY = `
 SELECT v.page_id, v.variant, v.version, v.page_label, v.layout_mode,
        v.template, v.canvas_width, v.canvas_height, v.canvas_fill_color,
-       v.custom_target_enabled, v.custom_target_min, v.custom_target_max,
-       v.inherits_desktop, v.canvas_fill_override, v.desktop_base_version,
-       v.archived_at, v.created_at
+       (to_jsonb(v)->>'custom_target_enabled')::boolean AS custom_target_enabled,
+       (to_jsonb(v)->>'custom_target_min_width')::int AS custom_target_min_width,
+       (to_jsonb(v)->>'custom_target_max_width')::int AS custom_target_max_width,
+       (to_jsonb(v)->>'inherits_desktop')::boolean AS inherits_desktop,
+       (to_jsonb(v)->>'canvas_fill_override')::boolean AS canvas_fill_override,
+       (to_jsonb(v)->>'desktop_base_version')::int AS desktop_base_version,
+       (to_jsonb(v)->>'archived_at')::timestamptz AS archived_at, v.created_at
 FROM md_page_layout_versions v
 JOIN unnest($2::uuid[], $3::text[], $4::int[]) AS want(page_id, variant, version)
   ON want.page_id = v.page_id AND want.variant = v.variant AND want.version = v.version
@@ -222,7 +237,8 @@ WHERE tenant_id = $1 AND active = true`;
 
 // ---- object schema -------------------------------------------------------------
 export const OBJECTS_QUERY = `
-SELECT o.id, o.api_name, o.label, o.is_system, o.is_standard,
+SELECT o.id, o.api_name, o.label,
+       (to_jsonb(o)->>'is_system')::boolean AS is_system, o.is_standard,
        s.plural_label, s.description, s.help_text, s.allow_reports,
        s.allow_activities, s.allow_search, s.deployment_status,
        s.record_name_type, s.record_name_format

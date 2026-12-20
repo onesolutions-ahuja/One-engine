@@ -70,7 +70,27 @@ export const sampleInput = () => ({
     triggerSubscriptions: [
       { flowType: 'Record-Triggered Flow', triggerKey: 'Product.created', appApiName: 'TILL' },
     ],
+  }, {
+    apiName: 'NightlyReport', label: 'Nightly report',
+    flowType: 'Schedule-Triggered Flow', version: 1, active: true,
+    builder: {
+      elements: [
+        { id: 1, type: 'Start', label: 'Start', config: {
+          object: 'Product', startDate: '2026-12-20', startTime: '02:00',
+          timeZone: 'Europe/London', frequency: 'Daily' } },
+        { id: 2, type: 'End', label: 'End', config: {} },
+      ],
+      connectors: [{ id: 'edge-0', from: 1, to: 2, kind: 'normal' }],
+      resources: [], startConfig: {},
+    },
+    triggerSubscriptions: [
+      { flowType: 'Schedule-Triggered Flow', triggerKey: 'schedule', appApiName: 'TILL' },
+    ],
   }],
+  translations: [
+    { apiName: 'Welcome', language: 'en', label: 'Welcome', value: 'Welcome' },
+    { apiName: 'Welcome', language: 'cy', label: 'Welcome', value: 'Croeso' },
+  ],
 });
 
 export const sampleOptions = () => ({

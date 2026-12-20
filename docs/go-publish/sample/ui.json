@@ -754,5 +754,19 @@
         }
       ]
     }
+  ],
+  "translations": [
+    {
+      "apiName": "Welcome",
+      "language": "cy",
+      "label": "Welcome",
+      "value": "Croeso"
+    },
+    {
+      "apiName": "Welcome",
+      "language": "en",
+      "label": "Welcome",
+      "value": "Welcome"
+    }
   ]
 }

@@ -60,6 +60,7 @@ sample no longer matches what the converter emits.
 | `homePages` | object \| null | as saved (e.g. `{desktop, custom}`), null in sample-format input |
 | `app` | object \| null | `{apiName, label, homePages, signIn, settings, navigation?, utilities?, routeAliases?}` when the input carries app metadata. `navigation` = `[{entryType, apiName, sortOrder}]`, `utilities` = `[{name, sortOrder}]`, `routeAliases` = `[{slug, kind, targetApi, status?, version?}]` (lifted from `settings`, which also keeps them). Values copied as saved, may be null individually |
 | `pages` | Page[] | one entry per page **variant** |
+| `translations?` | `{apiName, language, label, value}[]` | tenant custom labels (`md_custom_labels`) sorted by apiName+language; absent when none supplied |
 
 `tenantIdSource` today is one of: `"input"`, `"option"`,
 `"env GO_CONVERTER_TENANT_ID"`, or the placeholder string starting
@@ -186,6 +187,14 @@ any saved count get family defaults too (saved `customButton5Label` →
 | `flows` | FlowDefinition[] | full server flow definitions, see below |
 | `componentDefinitions` | any[] | passed through as supplied |
 | `componentLibrary` | any[] | tenant component library rows as supplied (`{apiName, version, properties}` from the bundle) |
+| `scheduledJobs` | ScheduledJob[] | Schedule-Triggered Flows, see below |
+| `namedCredentials` | `{name, usedBy: string[]}[]` | every credential the app references, **by name only** (EMAIL/WHATSAPP/SMS step argument; flow `namedCredentialId` resolved to name). Secrets are never read or packaged; the Go server resolves the name. Real publish **blocks** (`credential-blocked`) when a referenced credential does not exist (enabled) for the tenant. CALLOUT's credential is bound server-side per connector app and is not named in the app |
+
+`ScheduledJob` = `{flowApiName, object, startDate, startTime, timeZone,
+frequency: "Once"|"Daily"|"Weekly"|"Monthly"}` from the scheduled
+flow's Start element config (runtime `ScheduledFlowRuntime`); the full
+flow definition also rides in `flows`. An invalid schedule blocks
+publish (`flow-blocked`), like the runtime dispatcher throwing.
 
 ### FlowDefinition
 
@@ -273,6 +282,7 @@ Optional members, present only when the command uses them:
 | `steps` | DataStep[] | record CRUD / GETRECORD / FOREACH-over-object |
 | `aggregates`, `aggregateBindings` | Aggregate[] / binding[] | SUMIFS/COUNTIFS/… |
 | `tables`, `tableBindings` | Table[] / binding[] | TABLE(...) |
+| `indexHints` | IndexHint[] | every object+field used in filters/sorts, see below |
 | `preload` | Preload[] | per page variant fetch plan |
 | `collections` | `{key, kind: "collection", name, items: Expr[]}[]` | COLLECTION(...) |
 | `verifyPin` | `{key, kind: "verify-pin", args: Expr[]}[]` | VERIFYPIN calls (execution is server-side) |
@@ -403,6 +413,14 @@ object? | source?: Expr, columns: ({field, relationshipPath} |
 sharedQueryId?}`.
 `tableBindings`: `{key, sharedId}[]`.
 
+### IndexHint
+
+`{object, field, relationshipPath: string[], uses: ("filter"|"sort")[],
+count}` — every object+field used in a filter or sort across UI
+queries, GETRECORD/FOREACH criteria and aggregate criteria, deduped
+and sorted, so the Go server can ensure indexes. Relationship paths
+hint the first-hop field on the object.
+
 ### Preload
 
 `{page: variantKey, kind: "page"|"on-demand", preload: queryId[],
@@ -513,14 +531,16 @@ publishes (`status` says which).
 | `dataCounts` | object | duplicate of `data.counts` |
 | `permissions` | `{file: "permissions.json", source, counts, blockedCount}` | counts = permissions.json counts |
 | `unsupportedCount`, `orphanCount` | integer | |
-| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable`, `flow-blocked`, `schema-blocked` |
+| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable`, `flow-blocked`, `schema-blocked`, `credential-blocked` |
 
 ## Known gaps today (scheduled changes — do not depend on these)
 
 Task 2 (runtime defaults), task 3 (schema detail, navigation/
 utilities/route aliases, full flow definitions), task 4 (real publish
 blocks missing tenantId) and task 5 (shared reads, presentation keys,
-headerBold three-state) landed 2026-12-20. Remaining:
+headerBold three-state) and task 6 (named credentials by name +
+real-publish existence block, index hints, scheduled jobs,
+translations) landed 2026-12-20. Remaining:
 
 1. **Ribbon catalog defaults are builder-write, not render-time**
    (checked 2026-12-20): the builder spreads ribbon defaults into a

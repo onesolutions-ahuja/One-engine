@@ -7,7 +7,8 @@ import { convertDataPackage } from './data/convert.mjs';
 import { convertPermissionsPackage } from './permissions/convert.mjs';
 import { componentDefaults } from './defaults.mjs';
 import { convertSchemaDetail } from './schema-detail.mjs';
-import { convertFlows } from './flows.mjs';
+import { convertFlows, scheduledJobs } from './flows.mjs';
+import { collectCredentialReferences } from './credentials.mjs';
 
 // ARCHITECTURE (Vishal, 2026-12-19; defaults reversed by owner
 // 2026-12-20): converter copies saved properties EXACTLY, and fills an
@@ -422,7 +423,7 @@ function setAlias(byNameDir, slug, tenantId, index) {
 // returns result.packages. A blocked conversion returns packages with
 // ui/data/functions/permissions null and no assets: there is no loadable
 // package to store, only manifest + report explaining why.
-export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets, memory = false, requireTenantId = false } = {}) {
+export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema, assets, memory = false, requireTenantId = false, tenantCredentialNames, credentialNameById } = {}) {
   if (!Number.isInteger(keepVersions) || keepVersions < 1)
     throw new Error(`keepVersions must be a positive integer, got: ${keepVersions}`);
   const norm = normalizeInput(input, { tenantId, appId, requireTenantId });
@@ -513,6 +514,12 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
     tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource,
     homePageApiName, homePages: norm.homePages, app: appMeta, pages,
+    // Translations = tenant custom labels (md_custom_labels), carried
+    // sorted; absent when the input supplied none.
+    ...(Array.isArray(input.translations) && input.translations.length
+      ? { translations: [...input.translations].sort((a, b) =>
+        `${a.apiName}.${a.language}`.localeCompare(`${b.apiName}.${b.language}`)) }
+      : {}),
   };
   // Server flows: full definitions converted, trigger subscriptions kept.
   const convertedFlows = convertFlows(
@@ -526,6 +533,39 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
       componentId: null, property: null, key: b.key, reason: b.reason,
     });
   }
+  // Scheduled jobs (Schedule-Triggered Flows) + named credentials.
+  const scheduled = scheduledJobs(convertedFlows.flows);
+  for (const b of scheduled.blocked) {
+    report.unsupported.push({
+      kind: 'flow-blocked', page: null, variant: null,
+      componentId: null, property: null, key: b.key, reason: b.reason,
+    });
+  }
+  const credentialRefs = collectCredentialReferences({
+    bindings: report.convertedBindings, flows: convertedFlows.flows,
+    credentialNameById: credentialNameById ?? {},
+  });
+  // Real publish blocks when a referenced credential does not exist
+  // (enabled) for the tenant — checked by name only, secret never read.
+  if (requireTenantId && Array.isArray(tenantCredentialNames)) {
+    const existing = new Set(tenantCredentialNames);
+    for (const ref of credentialRefs.namedCredentials) {
+      if (!existing.has(ref.name)) {
+        report.unsupported.push({
+          kind: 'credential-blocked', page: null, variant: null,
+          componentId: null, property: null, key: `credential:${ref.name}`,
+          reason: `named credential ${ref.name} does not exist (enabled) for this tenant`,
+        });
+      }
+    }
+    for (const ref of credentialRefs.unresolved) {
+      report.unsupported.push({
+        kind: 'credential-blocked', page: null, variant: null,
+        componentId: null, property: null, key: `credential:${ref.id}`,
+        reason: `flow credential id ${ref.id} does not exist for this tenant`,
+      });
+    }
+  }
   const functionsPackage = {
     schemaVersion: 1, kind: 'go-publish-functions-package',
     tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
@@ -533,6 +573,8 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     bindings: report.convertedBindings,
     codeModules: (norm.codeModules ?? input.codeModules ?? []).map((m) => m.name),
     flows: convertedFlows.flows,
+    scheduledJobs: scheduled.scheduledJobs,
+    namedCredentials: credentialRefs.namedCredentials,
     componentDefinitions: norm.componentDefinitions ?? input.componentDefinitions ?? [],
     componentLibrary: norm.componentLibrary ?? input.componentLibrary ?? [],
   };

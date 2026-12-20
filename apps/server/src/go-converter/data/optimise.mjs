@@ -342,3 +342,51 @@ export function attachSharedReads({ queries, steps = [], aggregates = [], tables
   for (let i = 0; i < tables.length; i += 1) tables[i] = attach(tables[i], 'table');
   return { steps: outSteps, stats };
 }
+
+// ---- index hints ---------------------------------------------------------
+// Every object+field used in filters/sorts (UI queries + function reads)
+// so the Go server can ensure indexes (owner, 2026-12-20). Deduped,
+// sorted, with use kinds and counts. Relationship paths hint the first
+// hop field on the object (the column an index can cover).
+export function indexHints({ queries = [], steps = [], aggregates = [] } = {}) {
+  const hints = new Map();
+  const add = (object, field, relationshipPath, use) => {
+    if (!object || !field) return;
+    const path = relationshipPath ?? [field];
+    const key = `${object}.${path.join('.')}`;
+    if (!hints.has(key)) {
+      hints.set(key, { object, field, relationshipPath: path, uses: new Set(), count: 0 });
+    }
+    const hint = hints.get(key);
+    hint.uses.add(use);
+    hint.count += 1;
+  };
+  const walkFilter = (object, filter) => {
+    if (!filter || typeof filter !== 'object') return;
+    if (Array.isArray(filter.children)) {
+      filter.children.forEach((child) => walkFilter(object, child));
+    }
+    if (filter.child) walkFilter(object, filter.child);
+    if (filter.field) add(object, filter.field, filter.relationshipPath, 'filter');
+  };
+  for (const query of queries) {
+    walkFilter(query.object, query.filter);
+    for (const sort of query.sort ?? []) {
+      add(query.object, sort.field, sort.relationshipPath, 'sort');
+    }
+  }
+  for (const step of steps) {
+    for (const criterion of step.criteria ?? []) {
+      add(step.object, criterion.field, criterion.relationshipPath, 'filter');
+    }
+  }
+  for (const aggregate of aggregates) {
+    for (const criterion of aggregate.criteria ?? []) {
+      add(aggregate.object, criterion.field, criterion.relationshipPath, 'filter');
+    }
+  }
+  return [...hints.values()]
+    .map((hint) => ({ ...hint, uses: [...hint.uses].sort() }))
+    .sort((a, b) => `${a.object}.${a.relationshipPath.join('.')}`
+      .localeCompare(`${b.object}.${b.relationshipPath.join('.')}`));
+}

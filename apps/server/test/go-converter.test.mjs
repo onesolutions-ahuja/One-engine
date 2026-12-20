@@ -660,3 +660,66 @@ test('task 5.2/5.3: presentation keys carry, headerBold three-state', () => {
   assert.equal(pay2.properties.headerBold, false);
   assert.ok(!pay2.defaultedProperties.includes('headerBold'));
 });
+
+test('task 6: credentials listed by name, real publish blocks missing one', () => {
+  const bundle = mockBundle();
+  bundle.pages['home.Desktop'].components.push(
+    { id: 'mail', type: 'smart_button', label: 'Mail', visible: true,
+      properties: { actionFlows: { click: { actionType: 'Formula',
+        formula: '=EMAIL(ShopMail, "a@b.c", "Hi", "Body")' } } } });
+  bundle.namedCredentials = [{ id: '11111111-1111-1111-1111-111111111111', name: 'OtherMail', enabled: true }];
+  const { input, options } = bundleToConvertArgs(bundle);
+  const blocked = convertApp(input, { ...options, memory: true });
+  assert.equal(blocked.status, 'blocked');
+  assert.ok(blocked.report.unsupportedGrouped.some(
+    (g) => g.kind === 'credential-blocked' && /ShopMail/.test(g.reason)));
+  bundle.namedCredentials.push(
+    { id: '22222222-2222-2222-2222-222222222222', name: 'ShopMail', enabled: true });
+  const args = bundleToConvertArgs(bundle);
+  const ok = convertApp(args.input, { ...args.options, memory: true });
+  assert.equal(ok.status, 'ok', JSON.stringify(ok.report.unsupportedGrouped));
+  assert.deepEqual(ok.packages.functions.namedCredentials,
+    [{ name: 'ShopMail', usedBy: ['home.Desktop/mail/actionFlows'] }]);
+});
+
+test('task 6: index hints, scheduled jobs, translations carried', () => {
+  const input = sample();
+  input.pages[0].components.push(
+    { id: 'grid', type: 'smart_card_grid', label: 'Products', visible: true, parentId: 'root',
+      properties: { objectApiName: 'Product', textSource: '=@Product.Name',
+        filterFormula: "=@Product.Kind = 'Fruit'", sortField: 'Price' } });
+  input.flows = [{
+    apiName: 'Nightly', flowType: 'Schedule-Triggered Flow', version: 1, active: true,
+    builder: { elements: [
+      { id: 1, type: 'Start', config: { object: 'Product', startDate: '2026-12-20',
+        startTime: '02:00', timeZone: 'Europe/London', frequency: 'Daily' } },
+      { id: 2, type: 'End', config: {} }],
+      connectors: [], resources: [], startConfig: {} },
+    triggerSubscriptions: [],
+  }];
+  input.translations = [
+    { apiName: 'Welcome', language: 'cy', label: 'Welcome', value: 'Croeso' },
+    { apiName: 'Welcome', language: 'en', label: 'Welcome', value: 'Welcome' },
+  ];
+  const schema = { objects: { Product: { fields: [
+    { apiName: 'Name', dataType: 'text' }, { apiName: 'Kind', dataType: 'picklist' },
+    { apiName: 'Price', dataType: 'currency' }] } } };
+  const r = convertApp(input, { memory: true, version: 1, schema });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const hints = r.packages.data.indexHints;
+  assert.ok(hints.some((h) => h.object === 'Product' && h.field === 'Kind'
+    && h.uses.includes('filter')));
+  assert.ok(hints.some((h) => h.object === 'Product' && h.field === 'Price'
+    && h.uses.includes('sort')));
+  assert.deepEqual(r.packages.functions.scheduledJobs, [{
+    flowApiName: 'Nightly', object: 'Product', startDate: '2026-12-20',
+    startTime: '02:00', timeZone: 'Europe/London', frequency: 'Daily',
+  }]);
+  assert.equal(r.packages.ui.translations[0].language, 'cy');
+  assert.equal(r.packages.ui.translations[1].value, 'Welcome');
+  // Invalid schedule blocks like the runtime dispatcher.
+  input.flows[0].builder.elements[0].config.frequency = 'Hourly';
+  const bad = convertApp(input, { memory: true, version: 1, schema });
+  assert.equal(bad.status, 'blocked');
+  assert.ok(bad.report.unsupportedGrouped.some((g) => g.kind === 'flow-blocked'));
+});

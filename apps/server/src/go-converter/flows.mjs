@@ -94,3 +94,41 @@ export function convertFlows(flows, stats, context = {}) {
   }
   return { flows: out, blocked, warnings };
 }
+
+/**
+ * Scheduled jobs = Schedule-Triggered Flows (runtime:
+ * flow-engine/types/ScheduledFlowRuntime.ts). The schedule lives on the
+ * Start element config {object, startDate, startTime, timeZone,
+ * frequency Once|Daily|Weekly|Monthly}; the dispatcher throws on an
+ * invalid schedule, so conversion blocks the same way.
+ * Returns {scheduledJobs, blocked}.
+ */
+export function scheduledJobs(flows) {
+  const jobs = [];
+  const blocked = [];
+  for (const flow of flows ?? []) {
+    if (flow.flowType !== 'Schedule-Triggered Flow') continue;
+    const start = (flow.elements ?? []).find((e) => e.type === 'Start');
+    const config = start?.config ?? {};
+    const job = {
+      flowApiName: flow.apiName,
+      object: config.object, startDate: config.startDate,
+      startTime: config.startTime, timeZone: config.timeZone ?? 'UTC',
+      frequency: config.frequency,
+    };
+    const valid = /^[A-Za-z][A-Za-z0-9_]*$/.test(String(job.object ?? ''))
+      && /^\d{4}-\d{2}-\d{2}$/.test(String(job.startDate ?? ''))
+      && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(job.startTime ?? ''))
+      && ['Once', 'Daily', 'Weekly', 'Monthly'].includes(job.frequency);
+    if (!valid) {
+      blocked.push({
+        key: `flow:${flow.apiName}`,
+        reason: `scheduled flow ${flow.apiName} has invalid schedule `
+          + '(object/startDate/startTime/frequency), runtime dispatcher would throw',
+      });
+      continue;
+    }
+    jobs.push(job);
+  }
+  return { scheduledJobs: jobs, blocked };
+}

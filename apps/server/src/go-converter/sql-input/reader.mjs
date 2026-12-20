@@ -884,6 +884,10 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
     // tenant-wide with no app FK, so unreferenced tenant flows stay out.
     const [activeFlows, subscriptions] = [await q(Q.FLOWS_ACTIVE_QUERY, [tenantId]),
       await q(Q.FLOW_TRIGGER_SUBSCRIPTIONS_QUERY, [tenantId])];
+    // Credential existence by name only (id/name/enabled, never secrets)
+    // and translations (custom labels).
+    const namedCredentials = await q(Q.NAMED_CREDENTIALS_QUERY, [tenantId]);
+    const customLabels = await q(Q.CUSTOM_LABELS_QUERY, [tenantId]);
     const pageText = JSON.stringify(pages);
     const objectNames = new Set(Object.keys(schema.objects));
     const includedFlows = activeFlows.filter((flow) => flow.api_name).filter((flow) => {
@@ -962,6 +966,12 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       permissions,
       assets: [],
       flows,
+      namedCredentials: namedCredentials.map((c) => clean({
+        id: String(c.id), name: c.name, enabled: c.enabled,
+      })),
+      translations: customLabels.map((l) => clean({
+        apiName: l.api_name, language: l.language, label: l.label, value: l.value,
+      })),
       codeModules: codeModules.map((m) => clean({
         name: m.name, code: m.code, version: m.version,
       })),

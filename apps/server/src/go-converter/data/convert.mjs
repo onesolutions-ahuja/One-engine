@@ -57,7 +57,7 @@
 //   formula/evaluate.mjs                  criteria pairs for GETRECORD /
 //                                         aggregates / FOREACH (field, value)
 
-import { optimiseDataQueries } from './optimise.mjs';
+import { indexHints, optimiseDataQueries } from './optimise.mjs';
 import { withSystemFields } from '../system-fields.mjs';
 import { withSystemObjects } from '../system-objects.mjs';
 
@@ -1048,6 +1048,10 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
     aggregateBindings: optimised.aggregateBindings,
     tables: optimised.tables,
     tableBindings: optimised.tableBindings,
+    indexHints: indexHints({
+      queries: optimised.queries, steps: optimised.steps,
+      aggregates: optimised.aggregates,
+    }),
     preload: optimised.preload,
     collections, verifyPin,
     references: [...referenceCatalog.values()],

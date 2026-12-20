@@ -612,6 +612,19 @@
   "aggregateBindings": [],
   "tables": [],
   "tableBindings": [],
+  "indexHints": [
+    {
+      "object": "Product",
+      "field": "Price",
+      "relationshipPath": [
+        "Price"
+      ],
+      "uses": [
+        "filter"
+      ],
+      "count": 1
+    }
+  ],
   "preload": [
     {
       "page": "home",

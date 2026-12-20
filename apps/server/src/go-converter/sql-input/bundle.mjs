@@ -354,6 +354,7 @@ export function bundleToConvertArgs(bundle) {
     flows: bundle?.flows ?? [],
     componentDefinitions: bundle?.componentDefinitions ?? [],
     componentLibrary: bundle?.componentLibrary ?? [],
+    translations: bundle?.translations ?? [],
     app: {
       apiName: app.apiName,
       label: app.label ?? app.name ?? app.apiName,
@@ -386,6 +387,13 @@ export function bundleToConvertArgs(bundle) {
       // Bundle mode is real publish: missing/placeholder tenantId blocks
       // conversion, never the local-test fallback (task 4).
       requireTenantId: true,
+      // Credential existence by name only (task 6): enabled tenant
+      // credential names + id->name for flow references. No secrets.
+      tenantCredentialNames: (bundle?.namedCredentials ?? [])
+        .filter((c) => c?.enabled !== false && c?.name).map((c) => c.name),
+      credentialNameById: Object.fromEntries(
+        (bundle?.namedCredentials ?? []).filter((c) => c?.id && c?.name)
+          .map((c) => [String(c.id), c.name])),
       // Always a list in bundle mode (even empty): a referenced asset with
       // no bytes then blocks conversion instead of shipping a broken image.
       assets: Array.isArray(bundle?.assets) ? bundle.assets : [],

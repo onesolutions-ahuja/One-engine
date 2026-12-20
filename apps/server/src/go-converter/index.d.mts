@@ -15,6 +15,9 @@ export interface ConvertAppOptions {
   /** Real publish: missing/placeholder tenantId throws (blocks), never
    *  the local-test-tenant fallback. Bundle mode sets this. */
   requireTenantId?: boolean;
+  /** Enabled tenant credential names (existence check by name only). */
+  tenantCredentialNames?: string[];
+  credentialNameById?: Record<string, string>;
   schema?: unknown;
   permissionSchema?: unknown;
   assets?: Array<Record<string, unknown>>;

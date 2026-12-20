@@ -1,0 +1,180 @@
+// Go converter core (src/go-converter) ported tests. Run:
+//   node --test test/go-converter.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  BUNDLE_KIND, bundleToConvertArgs, convertApp, readBundle, validateBundle,
+} from '../src/go-converter/index.mjs';
+import { CATALOG_SOURCE } from '../src/go-converter/catalog.mjs';
+
+const out = () => mkdtempSync(join(tmpdir(), 'go-converter-'));
+const read = (p) => JSON.parse(readFileSync(p, 'utf8'));
+
+const sample = () => ({
+  tenant: { id: 'tnt_1', name: 'Demo Stores', slug: 'demo-stores' },
+  app: { id: 'app_1', name: 'Till App', slug: 'till-app', apiName: 'TILL', homePageApiName: 'home' },
+  pages: [{
+    apiName: 'home', label: 'Home', pageType: 'App Page', layoutMode: 'template',
+    template: 'one-region', canvasWidth: 1280, canvasHeight: 800, devices: ['Tablet'],
+    components: [
+      { id: 'root', type: 'smart_container', label: 'Root', visible: true, region: 'main', properties: { gap: 12, backgroundColor: '#fff' } },
+      { id: 'title', type: 'smart_label', label: 'Title', visible: true, parentId: 'root', properties: { text: 'Hello', fontSize: 20, textColor: '#111' } },
+      { id: 'pay', type: 'smart_button', label: 'Pay', visible: true, parentId: 'root', properties: { label: 'Pay', accentColor: '#16a34a', size: 'large', disabled: false } },
+      { id: 'dock', type: 'smart_dock', label: 'Dock', visible: true, parentId: 'root', properties: {} },
+    ],
+  }],
+});
+
+test('convert sample: ui/functions/data/permissions packages written', () => {
+  const r = convertApp(sample(), { outDir: out(), version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const ui = read(join(r.versionDir, 'ui.json'));
+  const root = ui.pages[0].components[0];
+  assert.equal(root.widget, 'Container');
+  assert.equal(root.children[0].properties.text, 'Hello');
+  assert.equal(root.children[1].widget, 'ElevatedButton');
+  assert.equal(root.children[1].properties.accentColor, '#16a34a');
+  for (const f of ['ui.json', 'functions.json', 'data.json', 'permissions.json', 'manifest.json']) {
+    assert.equal(existsSync(join(r.versionDir, f)), true, f);
+  }
+  assert.deepEqual(read(join(r.versionDir, 'manifest.json')).pages, ['home']);
+});
+
+test('no baked defaults: set copies exactly, missing stays missing', () => {
+  const r = convertApp(sample(), { outDir: out(), version: 1 });
+  const ui = read(join(r.versionDir, 'ui.json'));
+  const dock = ui.pages[0].components[0].children.find((c) => c.id === 'dock');
+  assert.deepEqual(dock.properties, {});
+  assert.ok(CATALOG_SOURCE.length > 0);
+});
+
+test('formula property preserved as binding, not dropped', () => {
+  const input = sample();
+  input.pages[0].components[1].properties.text = '=@ThisPage.Cart.Total';
+  const r = convertApp(input, { outDir: out(), version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const ui = read(join(r.versionDir, 'ui.json'));
+  assert.deepEqual(ui.pages[0].components[0].children[0].properties.text,
+    { kind: 'binding', source: '=@ThisPage.Cart.Total', phase: 'data', functionsKey: 'home/title/text' });
+});
+
+test('unknown component + unknown property blocked, no loadable package', () => {
+  const input = sample();
+  input.pages[0].components.push(
+    { id: 'x', type: 'Custom:magic', label: 'Magic', visible: true, properties: {} },
+    { id: 'y', type: 'smart_label', label: 'Y', visible: true, properties: { madeUpProp: 1 } },
+  );
+  const r = convertApp(input, { outDir: out(), version: 1 });
+  assert.equal(r.status, 'blocked');
+  for (const f of ['ui.json', 'functions.json', 'data.json', 'permissions.json']) {
+    assert.equal(existsSync(join(r.versionDir, f)), false, f);
+  }
+  assert.deepEqual(r.report.unsupported.map((u) => u.kind).sort(),
+    ['unknown-component', 'unknown-property']);
+  assert.equal(read(join(r.versionDir, 'manifest.json')).status, 'blocked');
+});
+
+test('retention: version folders auto-increment, keep last 10', () => {
+  const dir = out();
+  let r;
+  for (let i = 0; i < 11; i++) r = convertApp(sample(), { outDir: dir });
+  assert.equal(r.version, 11);
+  const versions = readdirSync(join(dir, 'tenants/tnt_1/apps/app_1/versions'))
+    .sort((a, b) => a - b);
+  assert.deepEqual(versions, ['2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
+});
+
+// ---- SQL-input mock bundle -------------------------------------------------
+const TENANT_ID = '11111111-1111-4111-8111-111111111111';
+const APP_ID = '22222222-2222-4222-8222-222222222222';
+const mockBundle = () => ({
+  kind: BUNDLE_KIND,
+  tenantId: TENANT_ID,
+  appId: APP_ID,
+  version: 7,
+  tenant: { id: TENANT_ID, slug: 'demo-stores', name: 'Demo Stores Ltd' },
+  app: { apiName: 'TILL', label: 'Till App', homePages: { desktop: 'home' }, signIn: null, settings: null },
+  pages: {
+    'home.Desktop': {
+      apiName: 'home', label: 'Home', pageType: 'App Page', layoutMode: 'template',
+      template: 'one-region', canvasWidth: 1280, canvasHeight: 800, devices: ['Desktop'],
+      components: [
+        { id: 'root', type: 'Custom:smart_container', label: 'Root', visible: true, region: 'main', properties: { backgroundColor: '#fff' } },
+        { id: 'pay', type: 'Custom:smart_button', label: 'Pay', visible: true, properties: { label: 'Pay', layoutParentId: 'root' } },
+        { id: 'grid', type: 'Custom:smart_card_grid', label: 'Products', visible: true, properties: { layoutParentId: 'root', objectApiName: 'Product' } },
+      ],
+    },
+  },
+  schema: {
+    objects: {
+      Product: { label: 'Product', fields: [
+        { apiName: 'Id', dataType: 'id' },
+        { apiName: 'Name', dataType: 'text' },
+        { apiName: 'Price', dataType: 'currency' },
+      ] },
+    },
+  },
+  permissions: {
+    roles: [{
+      name: 'Cashier',
+      appAccess: { read: true, manage: false },
+      objects: { Product: { read: true, fields: { Name: { read: true }, Price: { read: true } } } },
+      customPermissions: ['Till.Discount'],
+      deny: { objects: {}, pages: {}, customPermissions: {} },
+    }],
+    customPermissions: ['Till.Discount'],
+    assignments: [{ userId: 'user_1', roles: ['Cashier'] }],
+  },
+  assets: [],
+  flows: [],
+  codeModules: [],
+  source: { mode: 'sql' },
+});
+
+test('sql-input mock bundle: validates real and converts with supplied schema/roles', () => {
+  const bundle = mockBundle();
+  assert.deepEqual(validateBundle(bundle, { real: true }), { ok: true, blocked: [], warnings: [] });
+  const { input, options } = bundleToConvertArgs(bundle);
+  const r = convertApp(input, { ...options, outDir: out() });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  assert.equal(r.tenantId, TENANT_ID);
+  assert.equal(r.appId, APP_ID);
+  assert.equal(r.version, 7);
+  assert.equal(r.manifest.data.schemaSource, 'supplied');
+  assert.equal(r.manifest.permissions.source, 'supplied');
+});
+
+test('sql-input mock bundle: missing tenant/schema/roles blocks in real mode', () => {
+  const cases = [
+    [{ tenantId: undefined, tenant: { slug: 'x', name: 'X' } }, /missing tenantId/],
+    [{ schema: undefined }, /missing schema/],
+    [{ permissions: { roles: [], customPermissions: [], assignments: [] } }, /missing permissions\.roles/],
+    [{ appId: undefined }, /missing appId/],
+    [{ pages: {} }, /missing pages/],
+  ];
+  for (const [patch, pattern] of cases) {
+    const broken = { ...structuredClone(mockBundle()), ...patch };
+    const result = validateBundle(broken, { real: true });
+    assert.equal(result.ok, false, JSON.stringify(patch));
+    assert.ok(result.blocked.some((b) => pattern.test(b)), `${pattern} in ${result.blocked}`);
+    // Test mode warns instead of blocking for the same gaps.
+    assert.equal(validateBundle(broken).blocked.some((b) => pattern.test(b)), false);
+  }
+  const secret = mockBundle();
+  secret.tenant.settings = { password_hash: 'x' };
+  assert.ok(validateBundle(secret, { real: true }).blocked.some((b) => /secret field/.test(b)));
+});
+
+test('readBundle: guards + read-only transaction rolls back on missing tenant', async () => {
+  await assert.rejects(readBundle(null, { tenantId: TENANT_ID, appApi: 'TILL' }), /client with query/);
+  await assert.rejects(readBundle({ query: async () => ({ rows: [] }) }, { appApi: 'TILL' }), /needs tenantId/);
+  const calls = [];
+  const client = { query: async (sql, params) => { calls.push({ sql, params }); return { rows: [] }; } };
+  await assert.rejects(readBundle(client, { tenantId: TENANT_ID, appApi: 'TILL' }), /not found/);
+  assert.deepEqual(calls.map((c) => c.sql),
+    ['BEGIN', 'SET TRANSACTION READ ONLY', calls[2].sql, 'ROLLBACK']);
+  assert.deepEqual(calls[2].params, [TENANT_ID]);
+});

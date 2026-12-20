@@ -6,6 +6,7 @@ coverage
 .DS_Store
 .artifacts/
 apps/server/dist-system/
+apps/server/go-published/
 
 # Converter scratch scripts
 apps/server/.tmp-*

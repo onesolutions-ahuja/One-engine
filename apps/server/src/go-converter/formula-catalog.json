@@ -1,0 +1,970 @@
+{
+ "functions": {
+  "IF": {
+   "min": 2,
+   "max": 3,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "IFERROR": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "AND": {
+   "min": 1,
+   "max": 20,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "OR": {
+   "min": 1,
+   "max": 20,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "NOT": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "ISBLANK": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "ISNULL": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "ISNUMBER": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "BLANKVALUE": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "NULLVALUE": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "TEXT": {
+   "min": 1,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "FORMAT": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "VALUE": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "LEN": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "CHAR": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "COLLECTION": {
+   "min": 2,
+   "max": 20,
+   "category": "data",
+   "contexts": [
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "TABLE": {
+   "min": 1,
+   "max": 129,
+   "category": "data",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "SUM": {
+   "min": 1,
+   "max": 30,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "LOWER": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "UPPER": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "PROPER": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "LEFT": {
+   "min": 1,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "RIGHT": {
+   "min": 1,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "FIND": {
+   "min": 2,
+   "max": 3,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "SUBSTITUTE": {
+   "min": 3,
+   "max": 3,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "MID": {
+   "min": 3,
+   "max": 3,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "TRIM": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "LPAD": {
+   "min": 2,
+   "max": 3,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "RPAD": {
+   "min": 2,
+   "max": 3,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "CONCAT": {
+   "min": 1,
+   "max": 20,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "CONCATENATE": {
+   "min": 1,
+   "max": 20,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "ABS": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "INT": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "FLOOR": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "CEILING": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "MOD": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "RANDBETWEEN": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "CONTAINS": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "BEGINS": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "ISPICKVAL": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "INCLUDES": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "ROUND": {
+   "min": 1,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "ROUNDUP": {
+   "min": 1,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "ROUNDDOWN": {
+   "min": 1,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "MIN": {
+   "min": 1,
+   "max": 20,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "MAX": {
+   "min": 1,
+   "max": 20,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "DATE": {
+   "min": 3,
+   "max": 3,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "DATEVALUE": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "TODAY": {
+   "min": 0,
+   "max": 0,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "NOW": {
+   "min": 0,
+   "max": 0,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "DAY": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "MONTH": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "YEAR": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "HOUR": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "MINUTE": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "SECOND": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "WEEKDAY": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "ADDDAYS": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "ADDMONTHS": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "TIMEVALUE": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "TIMENOW": {
+   "min": 0,
+   "max": 0,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "GEOLOCATION": {
+   "min": 2,
+   "max": 2,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "DISTANCE": {
+   "min": 3,
+   "max": 3,
+   "category": "universal",
+   "contexts": [
+    "formula_field",
+    "validation_rule",
+    "flow_formula",
+    "ribbon_binding"
+   ]
+  },
+  "COUNTIFS": {
+   "min": 3,
+   "max": 41,
+   "category": "data",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "SUMIFS": {
+   "min": 2,
+   "max": 42,
+   "category": "data",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "AVERAGEIFS": {
+   "min": 2,
+   "max": 42,
+   "category": "data",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "MINIFS": {
+   "min": 2,
+   "max": 42,
+   "category": "data",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "MAXIFS": {
+   "min": 2,
+   "max": 42,
+   "category": "data",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "VERIFYPIN": {
+   "min": 1,
+   "max": 2,
+   "category": "data",
+   "contexts": [
+    "ribbon_binding"
+   ]
+  },
+  "CONNECTED": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "ribbon_binding",
+    "component_visibility"
+   ]
+  },
+  "ISNEW": {
+   "min": 0,
+   "max": 0,
+   "category": "universal",
+   "contexts": [
+    "validation_rule"
+   ]
+  },
+  "ISCHANGED": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "validation_rule"
+   ]
+  },
+  "PRIORVALUE": {
+   "min": 1,
+   "max": 1,
+   "category": "universal",
+   "contexts": [
+    "validation_rule"
+   ]
+  }
+ },
+ "actions": {
+  "ACTIONS": {
+   "parameters": [
+    "Action1",
+    "Action2"
+   ]
+  },
+  "SCREEN": {
+   "parameters": [
+    "PageApiName",
+    "Mode"
+   ]
+  },
+  "FLOW": {
+   "parameters": [
+    "FlowApiName"
+   ]
+  },
+  "CREATERECORD": {
+   "parameters": [
+    "Object",
+    "Field1",
+    "Value1",
+    "AS(variable)"
+   ]
+  },
+  "UPDATERECORD": {
+   "parameters": [
+    "Object",
+    "RecordId",
+    "Field1",
+    "Value1",
+    "AS(variable)"
+   ]
+  },
+  "DELETERECORD": {
+   "parameters": [
+    "Object",
+    "RecordId"
+   ]
+  },
+  "EMAIL": {
+   "parameters": [
+    "NamedCredential",
+    "To",
+    "Subject",
+    "Body",
+    "Attachment1"
+   ]
+  },
+  "WHATSAPP": {
+   "parameters": [
+    "NamedCredential",
+    "Recipient",
+    "Message",
+    "Attachment1"
+   ]
+  },
+  "SMS": {
+   "parameters": [
+    "NamedCredential",
+    "To",
+    "Message"
+   ]
+  },
+  "PRINT": {
+   "parameters": [
+    "TemplateApiName",
+    "RecordId"
+   ]
+  },
+  "CREATEPDF": {
+   "parameters": [
+    "TemplateApiName",
+    "RecordId",
+    "AS(variable)"
+   ]
+  },
+  "WAIT": {
+   "parameters": [
+    "Minutes",
+    "Seconds"
+   ]
+  },
+  "GETRECORD": {
+   "parameters": [
+    "Object",
+    "Field1",
+    "Value1",
+    "AS(variable)"
+   ]
+  },
+  "STATE": {
+   "parameters": [
+    "Key",
+    "Value"
+   ]
+  },
+  "LOCATION": {
+   "parameters": [
+    "AS(variable)"
+   ]
+  },
+  "GUESTLINK": {
+   "parameters": [
+    "App",
+    "RecordId",
+    "AS(variable)"
+   ]
+  },
+  "FOREACH": {
+   "parameters": [
+    "Object",
+    "Field1",
+    "Value1",
+    "AS(item)",
+    "Action"
+   ]
+  },
+  "LOOP": {
+   "parameters": [
+    "Times",
+    "AS(item)",
+    "Action"
+   ]
+  },
+  "LET": {
+   "parameters": [
+    "Name",
+    "Value"
+   ]
+  },
+  "WHILE": {
+   "parameters": [
+    "Condition",
+    "Action"
+   ]
+  },
+  "EXITLOOP": {
+   "parameters": []
+  },
+  "EXITSUB": {
+   "parameters": []
+  },
+  "REPEAT": {
+   "parameters": [
+    "Action",
+    "UntilCondition",
+    "EverySeconds",
+    "MaxTimes"
+   ]
+  },
+  "DEVICE": {
+   "parameters": [
+    "DeviceType",
+    "Command",
+    "Text"
+   ]
+  },
+  "CALLOUT": {
+   "parameters": [
+    "Connector.Operation",
+    "Field1",
+    "Value1",
+    "AS(variable)"
+   ]
+  },
+  "CLOSESCREEN": {
+   "parameters": []
+  },
+  "INFOSCREEN": {
+   "parameters": [
+    "Message",
+    "ActionsAfterOk",
+    "Style",
+    "Size"
+   ]
+  },
+  "CONFIRMSCREEN": {
+   "parameters": [
+    "Message",
+    "ActionsAfterYes",
+    "ActionsAfterNo",
+    "Style",
+    "Size"
+   ]
+  },
+  "LOCKSCREEN": {
+   "parameters": []
+  },
+  "PAIRDISPLAY": {
+   "parameters": [
+    "Page"
+   ]
+  },
+  "PAIRGUEST": {
+   "parameters": [
+    "App",
+    "RecordId"
+   ]
+  },
+  "PAGEVALUE": {
+   "parameters": [
+    "Page",
+    "Component",
+    "Property",
+    "Value"
+   ]
+  },
+  "RUNONPAGE": {
+   "parameters": [
+    "Page",
+    "SubName"
+   ]
+  },
+  "SIGNIN": {
+   "parameters": [
+    "UserId",
+    "PinOrPassword",
+    "Page"
+   ]
+  },
+  "AS": {
+   "parameters": [
+    "variable"
+   ]
+  }
+ },
+ "screenModes": [
+  "current",
+  "popup",
+  "fullscreen",
+  "forced",
+  "newwindow",
+  "second"
+ ]
+}

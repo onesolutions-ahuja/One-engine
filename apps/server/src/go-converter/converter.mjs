@@ -1,0 +1,416 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, lstatSync, readlinkSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE } from './catalog.mjs';
+import { convertBindingValue } from './formula/bindings.mjs';
+import { newStats } from './formula/convert.mjs';
+import { convertDataPackage } from './data/convert.mjs';
+import { convertPermissionsPackage } from './permissions/convert.mjs';
+
+// ARCHITECTURE (Vishal, 2026-12-19): converter copies saved properties
+// EXACTLY and nothing else. Missing property stays missing in ui.json —
+// no runtime default is ever baked in. The shell component applies its
+// own fallback at render, so changing a runtime fallback later needs
+// only a shell update, never a converter change. Numbered families
+// (dock items, custom buttons any count) pass through as saved keys.
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+export const slugify = (s) => String(s ?? '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'unnamed';
+const writeJson = (path, data) => writeFileSync(path, JSON.stringify(data, null, 2) + '\n');
+const readJson = (path, fallback) => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : fallback;
+
+function requireId(value, what) {
+  if (!ID_RE.test(String(value ?? ''))) throw new Error(`${what} must be a safe immutable ID, got: ${JSON.stringify(value)}`);
+  return String(value);
+}
+
+// ---- Input adapters -------------------------------------------------------
+// Sample format: {tenant:{id,name,slug}, app:{id,name,slug,apiName}, pages:[...]}
+// Real export format: {app:{apiName,label,homePages,signIn,settings},
+//   "<pageApiName>.<Variant>": {apiName,label,...,components:[...]}, ...}
+// Real export has NO tenantId/appId: appId falls back to app.apiName (stable
+// app key) and tenantId must be supplied by the platform at publish time
+// (--tenant-id / GO_CONVERTER_TENANT_ID). Local test placeholder is flagged
+// in the manifest, never invented silently.
+export function normalizeInput(input, { tenantId, appId } = {}) {
+  if (Array.isArray(input.pages)) {
+    return {
+      tenant: input.tenant ?? { id: input.tenantId, name: input.tenantName },
+      app: input.app ?? { id: input.appId, name: input.appName },
+      tenantIdSource: 'input', appIdSource: 'input',
+      version: input.version, homePages: null, appMeta: null,
+      pages: input.pages.map((p) => ({ ...p, variant: p.variant ?? null, variantKey: p.apiName })),
+      warnings: [],
+    };
+  }
+  if (input.app && typeof input.app === 'object') {
+    const warnings = [];
+    const resolvedAppId = appId ?? input.app.apiName;
+    const appIdSource = appId ? 'option' : 'export app.apiName (export has no appId)';
+    let resolvedTenantId = tenantId ?? process.env.GO_CONVERTER_TENANT_ID;
+    let tenantIdSource = tenantId ? 'option' : 'env GO_CONVERTER_TENANT_ID';
+    if (!resolvedTenantId) {
+      resolvedTenantId = 'local-test-tenant';
+      tenantIdSource = 'PLACEHOLDER local test only — platform must supply tenantId at publish';
+      warnings.push('tenantId missing in export: using local-test placeholder; platform must supply real tenantId at publish time');
+    }
+    const pages = [];
+    for (const [key, page] of Object.entries(input)) {
+      if (key === 'app' || !page || typeof page !== 'object' || !Array.isArray(page.components)) continue;
+      const dot = key.lastIndexOf('.');
+      pages.push({
+        ...page,
+        variant: dot > 0 ? key.slice(dot + 1) : null,
+        variantKey: key,
+      });
+    }
+    if (!pages.length) throw new Error('real export format: no page variant entries with components[] found');
+    return {
+      tenant: { id: resolvedTenantId, name: resolvedTenantId === 'local-test-tenant' ? 'Local Test Tenant' : resolvedTenantId },
+      app: { id: resolvedAppId, name: input.app.label ?? resolvedAppId, apiName: input.app.apiName },
+      tenantIdSource, appIdSource, version: undefined,
+      homePages: input.app.homePages ?? null,
+      appMeta: {
+        apiName: input.app.apiName ?? null, label: input.app.label ?? null,
+        homePages: input.app.homePages ?? null, signIn: input.app.signIn ?? null,
+        settings: input.app.settings ?? null,
+      },
+      pages, warnings,
+    };
+  }
+  throw new Error('unrecognised input: expected {pages:[...]} sample format or real export {app:{...}, "<page>.<Variant>":{...}}');
+}
+
+// Accept nested children too: flatten to the real flat parentId format.
+function flatten(components, parentId, out) {
+  for (const c of components ?? []) {
+    const { children, ...node } = c;
+    out.push(parentId && !node.parentId ? { ...node, parentId } : node);
+    if (children?.length) flatten(children, node.id, out);
+  }
+  return out;
+}
+
+const normalizeType = (t) => String(t ?? '').replace(/^Custom:/, '');
+
+function convertPage(page, report) {
+  const pageKey = page.variantKey ?? page.apiName;
+  const flat = flatten(page.components, null, []);
+  const ids = new Set(flat.map((c) => c.id));
+  const seenIds = new Set();
+  for (const c of flat) {
+    if (!c.id || seenIds.has(c.id)) {
+      report.unsupported.push({ kind: 'duplicate-or-missing-component-id', page: pageKey, variant: page.variant, componentId: c.id ?? null });
+    }
+    seenIds.add(c.id);
+  }
+  const nodes = new Map();
+  for (const c of flat) {
+    const type = normalizeType(c.type);
+    const widget = COMPONENT_WIDGETS[type];
+    if (!widget) {
+      report.unsupported.push({ kind: 'unknown-component', page: pageKey, variant: page.variant, componentId: c.id, type: c.type });
+      continue;
+    }
+    const properties = {};
+    const builder = {};
+    for (const [key, value] of Object.entries(c.properties ?? {})) {
+      const cls = classifyProperty(type, key, value);
+      if (cls === 'binding') {
+        // Phase 2: formula/action bindings convert to structured trees in
+        // functions.json; ui.json keeps the exact source. Unknown command
+        // or parse failure blocks publish (never silently dropped).
+        let converted = null;
+        try {
+          converted = convertBindingValue(key, value, report.formulaStats);
+          report.functionsConverted += 1;
+        } catch (e) {
+          report.unsupported.push({
+            kind: 'formula-blocked', page: pageKey, variant: page.variant,
+            componentId: c.id, type, property: key, command: e.command ?? null,
+            reason: e.message,
+          });
+        }
+        if (converted) report.convertedBindings[`${pageKey}/${c.id}/${key}`] = converted;
+        properties[key] = { kind: 'binding', source: value, phase: 'data', functionsKey: `${pageKey}/${c.id}/${key}` };
+        // Report carries no source values (could be sensitive); ui.json keeps them.
+        report.bindings.push({ page: pageKey, variant: page.variant, componentId: c.id, property: key });
+      } else if (cls === 'builder') {
+        builder[key] = value;
+        report.builderOnlyCount += 1;
+      } else if (cls === 'ui' || cls === 'layout') {
+        properties[key] = value;
+      } else {
+        report.unsupported.push({ kind: 'unknown-property', page: pageKey, variant: page.variant, componentId: c.id, type, property: key });
+      }
+    }
+    const events = {};
+    for (const [key, value] of Object.entries(c.events ?? {})) {
+      events[key] = { kind: 'binding', source: value, phase: 'function-data' };
+      report.bindings.push({ page: pageKey, variant: page.variant, componentId: c.id, property: `event:${key}` });
+    }
+    // Real parent linkage: parentId, else parent, else properties.layoutParentId.
+    const rawParent = c.parentId ?? c.parent ?? c.properties?.layoutParentId ?? null;
+    const parentId = rawParent && rawParent !== c.id && ids.has(rawParent) ? rawParent : null;
+    if (rawParent && !parentId) {
+      // Runtime behaviour (standalone/layout.ts): missing parent = root on page.
+      // Keep component, flag orphan in report/manifest, do not block or drop.
+      report.orphans.push({ kind: 'missing-parent', page: pageKey, variant: page.variant, componentId: c.id, type, parentId: rawParent });
+    }
+    nodes.set(c.id, {
+      id: c.id, type, ...(c.type !== type ? { sourceType: c.type } : {}), widget,
+      label: c.label ?? '', ...(c.name ? { name: c.name } : {}),
+      visible: c.visible !== false,
+      ...(c.region ? { region: c.region } : {}),
+      ...(c.position ? { position: c.position } : {}),
+       ...(parentId ? { parentId } : {}), ...(rawParent && !parentId ? { orphanParentId: rawParent } : {}),
+      // Saved properties exactly as set (+ binding wrappers). Unset
+      // properties are absent; shell fallback applies at render.
+      properties,
+      ...(Object.keys(builder).length ? { builder } : {}),
+      ...(Object.keys(events).length ? { events } : {}),
+      children: [],
+    });
+    report.converted.push({ page: pageKey, variant: page.variant, componentId: c.id, type, widget });
+  }
+  const roots = [];
+  for (const c of flat) {
+    const node = nodes.get(c.id);
+    if (!node) continue;
+    const parent = node.parentId ? nodes.get(node.parentId) : null;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+  const seen = new Set();
+  const walk = (n) => { if (seen.has(n.id)) return; seen.add(n.id); n.children.forEach(walk); };
+  roots.forEach(walk);
+  for (const id of nodes.keys()) {
+    if (!seen.has(id)) report.unsupported.push({ kind: 'component-cycle', page: pageKey, variant: page.variant, componentId: id });
+  }
+  const { components: _drop, ...pageMeta } = page;
+  return {
+    apiName: page.apiName, variant: page.variant ?? null, variantKey: pageKey,
+    label: page.label ?? page.apiName,
+    pageType: page.pageType ?? 'App Page',
+    layout: {
+      mode: page.layoutMode ?? 'template', template: page.template ?? null,
+      canvasWidth: page.canvasWidth ?? null, canvasHeight: page.canvasHeight ?? null,
+      canvasFillColor: page.canvasFillColor ?? null, devices: page.devices ?? [],
+    },
+    meta: pageMeta,
+    componentCount: flat.length,
+    components: roots,
+  };
+}
+
+function groupUnsupported(unsupported) {
+  const groups = new Map();
+  for (const u of unsupported) {
+    const key = `${u.kind}|${u.type ?? ''}|${u.property ?? ''}|${u.reason ?? ''}`;
+    if (!groups.has(key)) {
+      groups.set(key, { kind: u.kind, type: u.type ?? null, property: u.property ?? null, ...(u.reason ? { reason: u.reason } : {}), count: 0, examples: [] });
+    }
+    const g = groups.get(key);
+    g.count += 1;
+    if (g.examples.length < 3) g.examples.push({ page: u.page, variant: u.variant ?? null, componentId: u.componentId });
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count);
+}
+
+function nextVersion(versionsDir) {
+  if (!existsSync(versionsDir)) return 1;
+  const nums = readdirSync(versionsDir).map(Number).filter(Number.isInteger);
+  return nums.length ? Math.max(...nums) + 1 : 1;
+}
+
+function pruneVersions(versionsDir, keep) {
+  if (!existsSync(versionsDir)) return [];
+  const nums = readdirSync(versionsDir).map(Number).filter(Number.isInteger).sort((a, b) => b - a);
+  const removed = nums.slice(keep);
+  for (const n of removed) rmSync(join(versionsDir, String(n)), { recursive: true, force: true });
+  return removed;
+}
+
+// Readable alias: by-name/<slug> -> ../<tenantId>. On rename the alias moves,
+// the real ID folder never does. Slug collision: alias gets a short ID suffix.
+function setAlias(byNameDir, slug, tenantId, index) {
+  mkdirSync(byNameDir, { recursive: true });
+  let alias = slug;
+  const takenBy = Object.entries(index.tenants).find(([id, t]) => id !== tenantId && t.alias === alias);
+  if (takenBy) alias = `${slug}-${tenantId.slice(-6).toLowerCase()}`;
+  for (const name of readdirSync(byNameDir)) {
+    const p = join(byNameDir, name);
+    try {
+      if (lstatSync(p).isSymbolicLink() && readlinkSync(p) === join('..', tenantId) && name !== alias) rmSync(p, { force: true });
+    } catch { /* not a link we own */ }
+  }
+  const linkPath = join(byNameDir, alias);
+  if (existsSync(linkPath) || (() => { try { lstatSync(linkPath); return true; } catch { return false; } })()) {
+    rmSync(linkPath, { force: true, recursive: true });
+  }
+  symlinkSync(join('..', tenantId), linkPath, 'dir');
+  return alias;
+}
+
+export function convertApp(input, { outDir = 'output', version, keepVersions = 10, now = new Date(), tenantId, appId, schema, permissionSchema } = {}) {
+  const norm = normalizeInput(input, { tenantId, appId });
+  const tenantIdResolved = requireId(norm.tenant?.id, 'tenant.id');
+  const appIdResolved = requireId(norm.app?.id, 'app.id');
+  const tenantName = norm.tenant?.name ?? tenantIdResolved;
+  const appName = norm.app?.name ?? norm.app?.label ?? appIdResolved;
+  const tenantSlug = slugify(norm.tenant?.slug ?? tenantName);
+  const appSlug = slugify(norm.app?.slug ?? appName);
+  if (!norm.pages.length) throw new Error('input has no pages');
+
+  const tenantsDir = join(outDir, 'tenants');
+  const appDir = join(tenantsDir, tenantIdResolved, 'apps', appIdResolved);
+  const versionsDir = join(appDir, 'versions');
+  const ver = version ?? norm.version ?? nextVersion(versionsDir);
+  if (!Number.isInteger(ver) || ver < 1) throw new Error(`version must be a positive integer, got: ${ver}`);
+  const versionDir = join(versionsDir, String(ver));
+  mkdirSync(versionDir, { recursive: true });
+
+  const report = {
+    status: 'ok', tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
+    tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource,
+    warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0,
+    functionsConverted: 0, formulaStats: newStats(), convertedBindings: {},
+  };
+  const pages = norm.pages.map((p) => convertPage(p, report));
+  const uniquePages = [...new Set(pages.map((p) => p.apiName))];
+  const homePageApiName = norm.app?.homePageApiName
+    ?? norm.homePages?.custom ?? norm.homePages?.desktop ?? pages[0].apiName;
+  // Phase order (Vishal): UI -> PERMISSION/LOGIN -> DATA RESOLVING
+  // (enforced) -> FUNCTION execution. The data
+  // package is converted from the UI + functions packages in memory; blocked
+  // data items block publish exactly like unsupported UI/formula items.
+  const uiPackage = {
+    schemaVersion: 1, kind: 'go-publish-ui-package',
+    tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
+    tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource,
+    homePageApiName, homePages: norm.homePages, app: norm.appMeta, pages,
+  };
+  const functionsPackage = {
+    schemaVersion: 1, kind: 'go-publish-functions-package',
+    tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
+    commands: report.formulaStats.commands, references: report.formulaStats.references,
+    bindings: report.convertedBindings,
+  };
+  const dataPackage = convertDataPackage({ ui: uiPackage, functions: functionsPackage, schema });
+  // Permission package converted before data resolves at runtime: login,
+  // roles/object/field/page rules, PIN gates. Blocked permission items
+  // block publish exactly like unsupported UI/formula/data items.
+  const permissionsPackage = convertPermissionsPackage({
+    ui: uiPackage, data: dataPackage, permissionSchema, schema,
+  });
+  report.permissionCounts = permissionsPackage.counts;
+  report.permissionSource = permissionsPackage.source;
+  for (const b of permissionsPackage.blocked) {
+    report.unsupported.push({
+      kind: 'permission-blocked', page: null, variant: null,
+      componentId: null, property: null, key: b.key, reason: b.reason,
+    });
+  }
+  report.dataCounts = dataPackage.counts;
+  report.dataBlocked = dataPackage.blocked;
+  report.dataSchemaSource = dataPackage.schema.source;
+  for (const b of dataPackage.blocked) {
+    const [page, componentId, ...rest] = String(b.key).split('#')[0].split('/');
+    report.unsupported.push({
+      kind: 'data-blocked', page: page ?? null, variant: null,
+      componentId: componentId ?? null,
+      property: rest.join('/') || null, key: b.key, reason: b.reason,
+    });
+  }
+  report.unsupportedGrouped = groupUnsupported(report.unsupported);
+  report.orphansGrouped = groupUnsupported(report.orphans);
+  if (report.unsupported.length) report.status = 'blocked';
+
+  const componentCounts = {};
+  for (const c of report.converted) componentCounts[c.type] = (componentCounts[c.type] ?? 0) + 1;
+  const variantCounts = {};
+  for (const p of pages) {
+    const v = p.variant ?? '(none)';
+    variantCounts[v] = variantCounts[v] ?? { pageVariants: 0, components: 0 };
+    variantCounts[v].pageVariants += 1;
+    variantCounts[v].components += p.componentCount;
+  }
+  const manifest = {
+    tenantId: tenantIdResolved, appId: appIdResolved, tenantName, appName, tenantSlug, appSlug,
+    tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource, warnings: norm.warnings,
+    appApiName: norm.app?.apiName ?? null, version: ver, status: report.status,
+    createdAt: now.toISOString(), homePageApiName, homePages: norm.homePages,
+    pages: uniquePages, pageCount: uniquePages.length,
+    pageVariants: pages.map((p) => p.variantKey), variantCount: pages.length, variantCounts,
+    componentCounts, convertedCount: report.converted.length,
+    bindingCount: report.bindings.length, builderOnlyCount: report.builderOnlyCount,
+    functionsConverted: report.functionsConverted,
+    formulaCommands: report.formulaStats.commands,
+    formulaReferences: report.formulaStats.references,
+    packages: ['ui.json', 'permissions.json', 'functions.json', 'data.json'],
+    data: {
+      file: 'data.json', schemaSource: dataPackage.schema.source,
+      counts: dataPackage.counts, blockedCount: dataPackage.blocked.length,
+    },
+    dataCounts: dataPackage.counts,
+    permissions: {
+      file: 'permissions.json', source: permissionsPackage.source,
+      counts: permissionsPackage.counts,
+      blockedCount: permissionsPackage.blocked.length,
+    },
+    unsupportedCount: report.unsupported.length, orphanCount: report.orphans.length,
+    orphansGrouped: report.orphansGrouped,
+    unsupportedGrouped: report.unsupportedGrouped,
+  };
+  report.formulaCommands = report.formulaStats.commands;
+  report.formulaReferences = report.formulaStats.references;
+  delete report.formulaStats;
+  delete report.convertedBindings;
+  writeJson(join(versionDir, 'manifest.json'), manifest);
+  writeJson(join(versionDir, 'conversion-report.json'), report);
+  if (report.status === 'ok') {
+    writeJson(join(versionDir, 'ui.json'), uiPackage);
+    writeJson(join(versionDir, 'functions.json'), functionsPackage);
+    writeJson(join(versionDir, 'data.json'), dataPackage);
+    writeJson(join(versionDir, 'permissions.json'), permissionsPackage);
+  } else {
+    // Blocked publish leaves no loadable package behind (stale or partial).
+    for (const file of ['ui.json', 'functions.json', 'data.json', 'permissions.json']) {
+      rmSync(join(versionDir, file), { force: true });
+    }
+  }
+  const pruned = report.status === 'ok' ? pruneVersions(versionsDir, keepVersions) : [];
+
+  const indexPath = join(tenantsDir, 'index.json');
+  const index = readJson(indexPath, { tenants: {} });
+  const prev = index.tenants[tenantIdResolved] ?? { apps: {} };
+  const prevApp = prev.apps?.[appIdResolved] ?? {};
+  index.tenants[tenantIdResolved] = {
+    name: tenantName, slug: tenantSlug, alias: prev.alias ?? null,
+    apps: {
+      ...prev.apps,
+      [appIdResolved]: {
+        name: appName, slug: appSlug, apiName: manifest.appApiName,
+        latestVersion: report.status === 'ok' ? ver : (prevApp.latestVersion ?? null),
+        folder: relative(outDir, appDir),
+      },
+    },
+  };
+  index.tenants[tenantIdResolved].alias = setAlias(join(tenantsDir, 'by-name'), tenantSlug, tenantIdResolved, index);
+  writeJson(indexPath, index);
+
+  return { status: report.status, tenantId: tenantIdResolved, appId: appIdResolved, version: ver, versionDir, report, manifest, dataCounts: dataPackage.counts, permissionCounts: permissionsPackage.counts, pruned, alias: index.tenants[tenantIdResolved].alias };
+}
+
+export function findInIndex(outDir, query) {
+  const index = readJson(join(outDir, 'tenants', 'index.json'), { tenants: {} });
+  const q = String(query ?? '').toLowerCase();
+  const hits = [];
+  for (const [tenantId, t] of Object.entries(index.tenants)) {
+    for (const [appId, a] of Object.entries(t.apps ?? {})) {
+      const hay = `${t.name} ${t.slug} ${t.alias ?? ''} ${a.name} ${a.slug} ${a.apiName ?? ''}`.toLowerCase();
+      if (!q || hay.includes(q)) {
+        hits.push({ tenantName: t.name, tenantSlug: t.slug, alias: t.alias, tenantId, appName: a.name, appSlug: a.slug, appId, latestVersion: a.latestVersion, folder: join(outDir, a.folder) });
+      }
+    }
+  }
+  return hits;
+}

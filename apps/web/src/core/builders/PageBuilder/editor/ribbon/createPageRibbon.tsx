@@ -191,13 +191,13 @@ export function createPageRibbon(
         title={props.appModeId?'Publish all changed pages of the app':live?'Make the saved edits live':'Activate page'}
         disabled={saving||switchingLayout}
         onClick={()=>void publishCurrentLayout()}><Check size={17}/><span className="office-ribbon-quick-text">{label}</span></button>;}
-      // PublishGO: kept for the new converter. It does nothing yet.
+      // PublishGO (app mode only): publish the app, then convert that live version.
       case 'publishGo':
         if(!props.appModeId)return null;
         return <button className="office-ribbon-icon-button" aria-label="PublishGO"
-        title="PublishGO"
+        title="Publish app, then PublishGO"
         disabled={saving||switchingLayout}
-        onClick={()=>publishGoCurrent()}><Check size={17}/><span className="office-ribbon-quick-text">PublishGO</span></button>;
+        onClick={()=>void publishGoCurrent()}><Check size={17}/><span className="office-ribbon-quick-text">PublishGO</span></button>;
       default:return null;
     }
   };

@@ -1,0 +1,480 @@
+// Phase 2 function/formula converter.
+// Formula text -> structured converted expression/action tree for the shell
+// package (functions.json). Every runtime command converts properly:
+// pure/data functions as typed calls, action commands as structured steps
+// (mirroring runtime compileActionPlan in ActionFormulas.ts).
+// @references stay typed references (data phase resolves them).
+// Unknown command / wrong argument count / parse failure = blocked,
+// never silently dropped. No defaults are baked in: missing stays missing.
+import { readFileSync } from 'node:fs';
+import { parseFormula } from './parser.mjs';
+
+const CATALOG = JSON.parse(readFileSync(new URL('../formula-catalog.json', import.meta.url), 'utf8'));
+export const FUNCTIONS = CATALOG.functions;   // 73: universal + data
+export const ACTIONS = CATALOG.actions;       // 35 action commands (incl. AS)
+export const SCREEN_MODES = CATALOG.screenModes;
+const REMOVED = { CASHMOVE: 'CASHMOVE was removed: use CREATERECORD' };
+const ACTION_NAMES = new Set(Object.keys(ACTIONS).filter((n) => n !== 'AS'));
+
+export class FormulaBlocked extends Error {
+  constructor(reason, command) { super(reason); this.command = command ?? null; }
+}
+const blocked = (reason, command) => { throw new FormulaBlocked(reason, command); };
+
+// ---- typed references -------------------------------------------------------
+export function typedReference(raw) {
+  const path = String(raw).split('.');
+  const root = path[0];
+  let scope = 'object';
+  if (/^ThisPage$/i.test(root)) scope = 'ThisPage';
+  else if (/^ThisTenant$/i.test(root)) scope = 'ThisTenant';
+  else if (/^Pages$/i.test(root)) scope = 'Pages';
+  else if (/^Reports$/i.test(root)) scope = 'Reports';
+  else if (/^event$/i.test(root)) scope = 'event';
+  else if (/^state$/i.test(root)) scope = 'state';
+  else if (/^session$/i.test(root)) scope = 'session';
+  else if (path.length === 1) scope = 'variable';
+  if (path.some((p) => /^(?:__proto__|prototype|constructor)$/.test(p))) {
+    blocked(`Invalid reference @${raw}`);
+  }
+  // Validate ThisPage/ThisTenant shape like runtime parsePageReference.
+  if (scope === 'ThisTenant') {
+    const ok = (path.length === 3 && /^(User|Company)$/i.test(path[1]))
+      || (/^Permission$/i.test(path[1]) && path.length >= 3 && path.length <= 5);
+    if (!ok) blocked(`Unknown tenant value @${raw}`);
+  }
+  if (scope === 'ThisPage' && path.length < 3) blocked(`Incomplete page value @${raw}`);
+  if (scope === 'ThisPage' && path.length > 4) blocked(`Invalid page value @${raw}`);
+  return { kind: 'reference', scope, path, raw: String(raw) };
+}
+
+// ---- expression conversion --------------------------------------------------
+export function convertExpression(node, stats) {
+  switch (node.kind) {
+    case 'literal': return { kind: 'literal', value: node.value };
+    case 'reference': {
+      const ref = typedReference(node.value);
+      if (stats) stats.references[ref.scope] = (stats.references[ref.scope] ?? 0) + 1;
+      return ref;
+    }
+    case 'unary': return { kind: 'unary', operator: node.operator, value: convertExpression(node.value, stats) };
+    case 'binary':
+      return {
+        kind: 'binary', operator: node.operator,
+        left: convertExpression(node.left, stats), right: convertExpression(node.right, stats),
+      };
+    case 'call': {
+      const name = node.name.toUpperCase();
+      if (REMOVED[name]) blocked(REMOVED[name], name);
+      const def = FUNCTIONS[name];
+      if (!def) {
+        if (ACTION_NAMES.has(name) || name === 'AS') blocked(`${name} is an action command, not a value function`, name);
+        blocked(`Unknown formula function: ${name}`, name);
+      }
+      if (node.args.length < def.min || node.args.length > def.max) {
+        blocked(`Invalid argument count for ${name} (expected ${def.min}-${def.max}, got ${node.args.length})`, name);
+      }
+      if (stats) stats.commands[name] = (stats.commands[name] ?? 0) + 1;
+      return {
+        kind: 'call', name, category: def.category,
+        args: node.args.map((a) => convertExpression(a, stats)),
+      };
+    }
+    default: return blocked(`Unsupported expression kind ${node.kind}`);
+  }
+}
+
+const isActionCall = (node) => node?.kind === 'call' && ACTION_NAMES.has(node.name.toUpperCase());
+export function containsAction(node) {
+  if (!node) return false;
+  if (node.kind === 'call') return isActionCall(node) || node.args.some(containsAction);
+  if (node.kind === 'binary') return containsAction(node.left) || containsAction(node.right);
+  if (node.kind === 'unary') return containsAction(node.value);
+  return false;
+}
+// Runtime isActionPlan: action command at root, or IF containing one,
+// or an assignment step.
+export function isActionFormula(source) {
+  let ast;
+  try { ast = parseFormula(source); } catch { return false; }
+  return isActionNode(ast);
+}
+function isActionNode(node) {
+  if (isActionCall(node)) return true;
+  if (node.kind === 'call' && node.name === 'IF') return containsAction(node);
+  if (node.kind === 'binary' && node.operator === '=') {
+    return Boolean(assignedTarget(node, new Set()));
+  }
+  return false;
+}
+
+// ---- action steps (mirror runtime compileActionPlan) ------------------------
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
+const FIELD_PATH = /^[A-Za-z][A-Za-z0-9_]{0,79}(?:\.[A-Za-z][A-Za-z0-9_]{0,79})?$/;
+const UI_PROPERTIES = ['Caption', 'Disabled', 'Visible', 'BackgroundColor', 'TextColor',
+  'BorderColor', 'IconColor', 'Icon', 'UnderlineColor'];
+const RESERVED_ALIASES = ['state', 'event', 'session', 'constructor', 'prototype', 'repeat'];
+
+function nameOf(node, label) {
+  const name = node?.kind === 'reference' ? node.value
+    : node?.kind === 'literal' ? node.value : null;
+  if (typeof name !== 'string' || !IDENTIFIER.test(name)) blocked(`Invalid ${label}`);
+  return name;
+}
+function assignedTarget(node, aliases) {
+  if (node.kind !== 'binary' || node.operator !== '=' || node.left?.kind !== 'reference') return null;
+  const path = node.left.value.replace(/^@/, '');
+  const page = /^ThisPage\.([A-Za-z][A-Za-z0-9_]{0,79})\.([A-Za-z]+)$/i.exec(path);
+  if (page && !/^(Session|Input|Till|Device|Selected)$/i.test(page[1])) {
+    const prop = UI_PROPERTIES.find((p) => p.toLowerCase() === page[2].toLowerCase());
+    if (prop) return { name: 'PROPERTY', object: `${page[1]}.${prop}` };
+    if (/^(value|text)$/i.test(page[2])) return { name: 'VALUE', object: page[1] };
+    return null;
+  }
+  const bare = /^([A-Za-z][A-Za-z0-9_]{0,79})\.(value|text)$/i.exec(path);
+  if (bare && !aliases.has(bare[1]) && !/^(event|record|ThisPage|ThisTenant)$/i.test(bare[1])) {
+    return { name: 'VALUE', object: bare[1] };
+  }
+  return null;
+}
+
+function screenStep(args, stats) {
+  // SCREEN(Page, [mode|record|MultiPage,tab,seconds] any order, blanks skipped)
+  const page = nameOf(args[0], 'SCREEN page API name');
+  const rest = args.slice(1);
+  if (rest.length > 5) blocked('SCREEN takes the page and up to 5 more: mode, record, MultiPage, tab and seconds', 'SCREEN');
+  let mode; let record; let multiPage; let tab; let seconds;
+  const whole = (n) => {
+    const v = n?.kind === 'literal' ? n.value : null;
+    const num = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,4}$/.test(v) ? Number(v) : NaN;
+    return Number.isInteger(num) && num >= 0 ? num : null;
+  };
+  const plainName = (n) => {
+    const v = n?.kind === 'reference' ? String(n.value)
+      : n?.kind === 'literal' && typeof n.value === 'string' ? n.value : '';
+    return /^[A-Za-z][A-Za-z0-9_]*$/.test(v) && !SCREEN_MODES.includes(v.toLowerCase()) ? v : null;
+  };
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg.kind === 'literal' && arg.value === null) continue;
+    const name = plainName(arg);
+    const next = whole(rest[i + 1]);
+    if (name && next !== null && multiPage === undefined) {
+      multiPage = name; tab = next; i++;
+      const after = whole(rest[i + 1]);
+      if (after !== null) {
+        if (after < 1 || after > 60) blocked('SCREEN seconds are 1-60', 'SCREEN');
+        seconds = after; i++;
+      }
+      continue;
+    }
+    const asMode = (arg.kind === 'reference' || (arg.kind === 'literal' && typeof arg.value === 'string'))
+      && SCREEN_MODES.includes(String(arg.value).toLowerCase()) ? String(arg.value).toLowerCase() : null;
+    if (asMode) {
+      if (mode) blocked('SCREEN has two modes', 'SCREEN');
+      mode = asMode; continue;
+    }
+    if (whole(arg) !== null) blocked('SCREEN needs the MultiPage name before the tab number', 'SCREEN');
+    if (record) blocked('SCREEN has two records', 'SCREEN');
+    record = convertExpression(arg, stats);
+  }
+  if (seconds !== undefined && mode && mode !== 'current') blocked('SCREEN seconds only switch a tab where the page shows', 'SCREEN');
+  return {
+    name: 'SCREEN', object: page,
+    screen: {
+      page, mode: mode ?? 'current', modeGiven: Boolean(mode),
+      ...(record ? { record } : {}),
+      ...(multiPage !== undefined ? { multiPage, tab } : {}),
+      ...(seconds !== undefined ? { seconds } : {}),
+    },
+  };
+}
+
+export function convertActionSteps(ast, stats) {
+  const aliases = new Set();
+  const takeAlias = (node, label) => {
+    if (node?.kind !== 'call' || node.name !== 'AS' || node.args.length !== 1) blocked(label, 'AS');
+    const alias = nameOf(node.args[0], 'result variable');
+    if (RESERVED_ALIASES.includes(alias)) blocked(`Reserved result variable ${alias}`, 'AS');
+    if (aliases.has(alias)) blocked(`Duplicate result variable ${alias}`, 'AS');
+    aliases.add(alias);
+    if (stats) stats.commands.AS = (stats.commands.AS ?? 0) + 1;
+    return alias;
+  };
+  const expr = (n) => convertExpression(n, stats);
+  const fieldsOf = (args, label) => {
+    if (args.length % 2 || args.length > 80) blocked(`${label} expects field and value pairs`);
+    const fields = [];
+    const seen = new Set();
+    for (let i = 0; i < args.length; i += 2) {
+      const field = nameOf(args[i], `${label} field API name`);
+      if (seen.has(field)) blocked(`Duplicate field ${field}`);
+      seen.add(field);
+      fields.push({ field, value: expr(args[i + 1]) });
+    }
+    return fields;
+  };
+  const criteriaOf = (args, label) => {
+    if (!args.length || args.length % 2 || args.length > 40) blocked(`${label} requires field and value pairs`);
+    const fields = [];
+    const seen = new Set();
+    for (let i = 0; i < args.length; i += 2) {
+      const node = args[i];
+      const field = node?.kind === 'reference' || node?.kind === 'literal' ? node.value : null;
+      if (typeof field !== 'string' || !FIELD_PATH.test(field)) blocked(`Invalid ${label} field ${String(field)}`);
+      if (seen.has(field)) blocked(`Duplicate field ${field}`);
+      seen.add(field);
+      fields.push({ field, value: expr(args[i + 1]) });
+    }
+    return fields;
+  };
+
+  function add(steps, node, guards, loop) {
+    if (node.kind === 'literal' && (node.value === '' || node.value === null)) return;
+    if (node.kind === 'call' && node.name === 'IF') {
+      if (node.args.length !== 3) blocked('IF requires condition, true action and false action', 'IF');
+      const condition = expr(node.args[0]);
+      if (stats) stats.commands.IF = (stats.commands.IF ?? 0) + 1;
+      add(steps, node.args[1], [...(guards ?? []), { condition, expected: true }], loop);
+      add(steps, node.args[2], [...(guards ?? []), { condition, expected: false }], loop);
+      return;
+    }
+    const target = assignedTarget(node, aliases);
+    if (target && node.kind === 'binary') {
+      steps.push({ ...target, values: [expr(node.right)], ...(guards?.length ? { guards } : {}) });
+      return;
+    }
+    if (node.kind !== 'call') blocked('Expected an action formula');
+    const name = node.name.toUpperCase();
+    if (REMOVED[name]) blocked(REMOVED[name], name);
+    if (!ACTION_NAMES.has(name)) {
+      if (FUNCTIONS[name]) blocked(`${name} is a value function, not an action command`, name);
+      blocked(`Unknown action command: ${name}`, name);
+    }
+    if (stats) stats.commands[name] = (stats.commands[name] ?? 0) + 1;
+    const args = [...node.args];
+    const step = (s) => steps.push({ ...s, ...(guards?.length ? { guards } : {}) });
+    const bodyOf = (arg, inLoop = loop) => {
+      const body = [];
+      if (arg) add(body, arg, [], inLoop);
+      return body;
+    };
+
+    switch (name) {
+      case 'ACTIONS': {
+        if (!args.length) blocked('ACTIONS requires at least one action', name);
+        args.forEach((a) => add(steps, a, guards, loop));
+        return;
+      }
+      case 'SCREEN': step(screenStep(args, stats)); return;
+      case 'FLOW': {
+        if (args.length !== 1) blocked('FLOW requires one Flow API name', name);
+        step({ name, object: nameOf(args[0], 'Flow API name') });
+        return;
+      }
+      case 'CLOSESCREEN': case 'LOCKSCREEN': {
+        const second = name === 'CLOSESCREEN' && args.length === 1
+          && nameOf(args[0], 'CLOSESCREEN target').toLowerCase() === 'second';
+        if (args.length && !second) blocked(`${name} takes no arguments (CLOSESCREEN also accepts "second")`, name);
+        step({ name, object: second ? 'second' : '' });
+        return;
+      }
+      case 'INFOSCREEN': case 'CONFIRMSCREEN': {
+        const confirm = name === 'CONFIRMSCREEN';
+        if (args.length < 1 || args.length > (confirm ? 5 : 4)) blocked(`${name} argument count`, name);
+        const look = args.slice(confirm ? 3 : 2);
+        const literal = (a) => (a?.kind === 'literal' ? String(a.value ?? '').trim().toLowerCase() : null);
+        const style = literal(look[0]); const size = literal(look[1]);
+        if (style !== null && style !== '' && style !== 'danger') blocked(`${name} style must be "danger" or blank`, name);
+        if (size !== null && size !== '' && !['small', 'medium', 'large'].includes(size)) blocked(`${name} size must be "small", "medium" or "large"`, name);
+        step({
+          name, object: '', message: expr(args[0]),
+          ...(look[0] ? { style: expr(look[0]) } : {}),
+          ...(look[1] ? { size: expr(look[1]) } : {}),
+          body: bodyOf(args[1]),
+          ...(confirm ? { elseBody: bodyOf(args[2]) } : {}),
+        });
+        return;
+      }
+      case 'PAGEVALUE': case 'RUNONPAGE': {
+        const value = name === 'PAGEVALUE';
+        if (args.length !== (value ? 4 : 2)) blocked(`${name} argument count`, name);
+        const names = args.slice(0, value ? 3 : 2)
+          .map((a, i) => nameOf(a, `${name} ${['page', 'component', 'property'][i]}`));
+        step({ name, object: names.join('.'), values: value ? [expr(args[3])] : [] });
+        return;
+      }
+      case 'PAIRDISPLAY': {
+        if (args.length !== 1) blocked('PAIRDISPLAY needs the page the screen shows', name);
+        step({ name, object: nameOf(args[0], 'PAIRDISPLAY page') });
+        return;
+      }
+      case 'PAIRGUEST': {
+        if (args.length !== 2) blocked('PAIRGUEST needs the app and the record', name);
+        step({ name, object: nameOf(args[0], 'PAIRGUEST app'), values: [expr(args[1])] });
+        return;
+      }
+      case 'SIGNIN': {
+        if (args.length !== 2 && args.length !== 3) blocked('SIGNIN needs the person and their PIN or password', name);
+        step({
+          name, object: args.length === 3 ? nameOf(args[2], 'SIGNIN page') : '',
+          values: [expr(args[0]), expr(args[1])],
+        });
+        return;
+      }
+      case 'WAIT': {
+        if (loop) blocked('WAIT cannot run inside FOREACH', name);
+        if (args.length !== 2) blocked('WAIT requires minutes and seconds', name);
+        step({ name, object: '', values: args.map(expr) });
+        return;
+      }
+      case 'STATE': {
+        if (args.length !== 2) blocked('STATE requires a Page State key and a value', name);
+        const key = nameOf(args[0], 'Page State key');
+        if (key.length > 63) blocked('Invalid Page State key', name);
+        step({ name, object: key, values: [expr(args[1])] });
+        return;
+      }
+      case 'LET': {
+        if (args.length !== 2) blocked('LET requires a name and a value', name);
+        const varName = nameOf(args[0], 'LET name');
+        if (RESERVED_ALIASES.includes(varName)) blocked(`Reserved variable ${varName}`, name);
+        aliases.add(varName);
+        step({ name, object: varName, values: [expr(args[1])] });
+        return;
+      }
+      case 'LOCATION': {
+        if (args.length !== 1) blocked('LOCATION requires AS(variable)', name);
+        step({ name, object: '', alias: takeAlias(args[0], 'LOCATION requires AS(variable)') });
+        return;
+      }
+      case 'GUESTLINK': {
+        const alias = takeAlias(args.at(-1), 'GUESTLINK requires AS(variable) for the link');
+        args.pop();
+        if (args.length !== 2) blocked('GUESTLINK requires the app and the record Id', name);
+        step({ name, object: '', values: args.map(expr), alias });
+        return;
+      }
+      case 'FOREACH': {
+        const bodyArg = args.pop();
+        if (!bodyArg) blocked('FOREACH requires an action', name);
+        const alias = takeAlias(args.pop(), 'FOREACH requires AS(item) before the action');
+        const body = bodyOf(bodyArg, true);
+        if (!body.length) blocked('FOREACH requires an action', name);
+        if (args[0]?.kind === 'call') {
+          if (args.length !== 1) blocked('FOREACH over a collection takes the collection, AS(item) and an action', name);
+          step({ name, object: '', source: expr(args[0]), alias, body });
+        } else {
+          const object = nameOf(args.shift(), 'FOREACH object API name');
+          step({ name, object, fields: args.length ? criteriaOf(args, 'FOREACH') : [], alias, body });
+        }
+        return;
+      }
+      case 'WHILE': {
+        if (args.length !== 2) blocked('WHILE requires a condition and an action', name);
+        const body = bodyOf(args[1], true);
+        if (!body.length) blocked('WHILE requires an action', name);
+        step({ name, object: '', values: [expr(args[0])], body });
+        return;
+      }
+      case 'LOOP': {
+        if (args.length !== 3) blocked('LOOP requires Times, AS(item) and an action', name);
+        const alias = takeAlias(args[1], 'LOOP requires AS(item) after Times');
+        const body = bodyOf(args[2], true);
+        if (!body.length) blocked('LOOP requires an action', name);
+        step({ name, object: '', source: expr(args[0]), alias, body });
+        return;
+      }
+      case 'REPEAT': {
+        if (loop) blocked('REPEAT cannot be nested inside FOREACH, LOOP or REPEAT', name);
+        if (args.length !== 4) blocked('REPEAT requires Action, Until condition, Every seconds and Max times', name);
+        const body = bodyOf(args[0], true);
+        if (!body.length) blocked('REPEAT requires an action', name);
+        step({ name, object: '', values: args.slice(1).map(expr), body });
+        return;
+      }
+      case 'EXITLOOP': case 'EXITSUB': {
+        if (args.length) blocked(`${name} takes no inputs`, name);
+        if (name === 'EXITLOOP' && !loop) blocked('Exit For / Exit Do must be inside a loop', name);
+        step({ name, object: '' });
+        return;
+      }
+      case 'DEVICE': {
+        if (args.length < 2 || args.length > 3) blocked('DEVICE requires a device type, a command and optional text', name);
+        step({ name, object: '', values: args.map(expr) });
+        return;
+      }
+      case 'CALLOUT': {
+        const target = args.shift();
+        const operation = target?.kind === 'literal' || target?.kind === 'reference' ? String(target.value) : '';
+        if (!/^[A-Za-z][A-Za-z0-9_]{0,79}\.[A-Za-z][A-Za-z0-9_]{0,79}$/.test(operation)) {
+          blocked("CALLOUT needs 'Connector.Operation'", name);
+        }
+        let alias;
+        if (args.at(-1)?.kind === 'call' && args.at(-1).name === 'AS') alias = takeAlias(args.pop(), 'AS requires one variable');
+        step({ name, object: operation, fields: fieldsOf(args, 'CALLOUT'), ...(alias ? { alias } : {}) });
+        return;
+      }
+      case 'EMAIL': case 'WHATSAPP': case 'SMS': {
+        const bounds = { EMAIL: [3, 23], WHATSAPP: [2, 22], SMS: [2, 2] }[name];
+        // First arg is the named credential (object), rest are values.
+        if (args.length - 1 < bounds[0] || args.length - 1 > bounds[1]) blocked(`Invalid ${name} arguments`, name);
+        const object = nameOf(args.shift(), `${name} named credential`);
+        step({ name, object, values: args.map(expr) });
+        return;
+      }
+      case 'GETRECORD': {
+        const object = nameOf(args.shift(), 'object API name');
+        const alias = takeAlias(args.at(-1), 'GETRECORD requires AS(variable) for the found record');
+        args.pop();
+        step({ name, object, fields: criteriaOf(args, 'GETRECORD'), alias });
+        return;
+      }
+      case 'CREATERECORD': case 'UPDATERECORD': case 'DELETERECORD':
+      case 'PRINT': case 'CREATEPDF': {
+        const object = nameOf(args.shift(), 'object API name');
+        const id = name === 'CREATERECORD' ? undefined : args.shift();
+        if (name !== 'CREATERECORD' && !id) blocked('Record ID is required', name);
+        let alias;
+        if (args.at(-1)?.kind === 'call' && args.at(-1).name === 'AS') alias = takeAlias(args.pop(), 'AS requires one variable');
+        if (['PRINT', 'CREATEPDF', 'DELETERECORD'].includes(name) && args.length) {
+          blocked(`Unexpected extra arguments for ${name}`, name);
+        }
+        if (name === 'PRINT' && alias) blocked('PRINT does not capture a result; use CREATEPDF', name);
+        if (!['PRINT', 'CREATEPDF', 'DELETERECORD'].includes(name)
+          && (args.length % 2 || (!args.length && name === 'UPDATERECORD'))) {
+          blocked('Expected field and value pairs', name);
+        }
+        step({
+          name, object,
+          ...(id ? { id: expr(id) } : {}),
+          fields: fieldsOf(args, name),
+          ...(alias ? { alias } : {}),
+        });
+        return;
+      }
+      default:
+        blocked(`Action command not converted: ${name}`, name);
+    }
+  }
+  const steps = [];
+  add(steps, ast, [], false);
+  return steps;
+}
+
+// Convert one formula string. context: 'value' | 'action' | 'filter'.
+// Returns {kind:'expression', expression} or {kind:'action', steps}.
+export function convertFormula(source, { context = 'value', stats } = {}) {
+  const text = String(source);
+  if (text.trim() === '' || text.trim() === '=') {
+    return { kind: 'expression', expression: { kind: 'literal', value: null }, blank: true };
+  }
+  let ast;
+  try { ast = parseFormula(text); } catch (e) { blocked(e.message); }
+  const action = context === 'action' || (context === 'value' && isActionNode(ast));
+  if (action) return { kind: 'action', steps: convertActionSteps(ast, stats) };
+  if (containsAction(ast)) blocked('Action command inside a value formula');
+  return { kind: 'expression', expression: convertExpression(ast, stats) };
+}
+
+export function newStats() { return { commands: {}, references: {} }; }

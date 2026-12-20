@@ -1,0 +1,208 @@
+// Query optimisation (Vishal, 2026-12-20): "converter should list and
+// combine unique ones" -- a GENERIC rule for any app, no app-specific
+// objects/pages anywhere in this file.
+//
+//   identical query (object+filter+sort+limit+scope) -> ONE shared query,
+//     every binding points at it
+//   same object+filter+sort+limit, different fields   -> merged field list,
+//     one query (subset bindings reuse the superset)
+//   different filter / sort / limit / aggregate       -> kept separate,
+//     correctness first: merging those would change rows or order
+//
+// Output: shared queries/aggregates/tables (each with `id` + `bindings`),
+// per-binding maps (original key -> shared id, own fields/expressionFields),
+// a per-page preload plan (visible on load vs on-demand popup/hidden), and
+// before/after stats. Runtime caching/invalidation is resolver.mjs; the
+// cache key there is tenant + permission scope + this shared shape +
+// resolved filter values, so a filter/page-value change re-runs only the
+// affected shared query.
+
+/** Stable stringify: object keys sorted, undefined dropped. */
+export function canonical(value) {
+  if (value === undefined) return 'undefined';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  const parts = Object.keys(value).sort()
+    .filter((k) => value[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`);
+  return `{${parts.join(',')}}`;
+}
+
+const pageOf = (key) => String(key ?? '').split('/')[0];
+const componentOf = (key) => String(key ?? '').split('/').slice(0, 2).join('/');
+
+// Shape that decides row identity. Fields/expressionFields/componentType
+// do NOT change which rows come back, so they never split a shared query.
+function queryShape(q) {
+  const { key, componentType, fields, expressionFields, ...shape } = q;
+  return shape;
+}
+function aggregateShape(a) {
+  const { key, ...shape } = a;
+  return shape;
+}
+
+function mergeFields(shared, q) {
+  if (!q.fields?.length) {
+    // A binding with no field list reads component-internal fields the
+    // converter cannot enumerate: the shared fetch must not be narrowed
+    // to another binding's fields.
+    shared.allFields = true;
+    return;
+  }
+  shared.fields ??= [];
+  for (const field of q.fields) {
+    const path = (field.relationshipPath ?? [field.field]).join('.');
+    if (!shared.fields.some((f) => (f.relationshipPath ?? [f.field]).join('.') === path)) {
+      shared.fields.push(field);
+    }
+  }
+}
+
+function dedupe(items, shapeOf, prefix, merge) {
+  const shared = [];
+  const byShape = new Map();
+  const bindings = [];
+  for (const item of items) {
+    const shapeKey = canonical(shapeOf(item));
+    let entry = byShape.get(shapeKey);
+    if (!entry) {
+      entry = { ...shapeOf(item), id: `${prefix}${shared.length + 1}`, bindings: [] };
+      byShape.set(shapeKey, entry);
+      shared.push(entry);
+    }
+    entry.bindings.push(item.key);
+    if (item.componentType) {
+      entry.componentType ??= item.componentType;
+      entry.componentTypes = [...new Set(
+        [...(entry.componentTypes ?? []), item.componentType])];
+    }
+    if (merge) merge(entry, item);
+    bindings.push({
+      key: item.key,
+      sharedId: entry.id,
+      ...(item.componentType ? { componentType: item.componentType } : {}),
+      ...(item.fields?.length ? { fields: item.fields } : {}),
+      ...(item.expressionFields?.length
+        ? { expressionFields: item.expressionFields } : {}),
+    });
+  }
+  // First binding key stays as `key` for existing consumers.
+  for (const entry of shared) entry.key = entry.bindings[0];
+  return { shared, bindings };
+}
+
+/**
+ * Component visibility per page variant from ui.json: visible !== false
+ * preloads; hidden components and In-Screen/Print pages are on-demand.
+ * A visibleFormula component still preloads (it may show on load; fetching
+ * early is the point of preload, and correctness does not depend on it).
+ */
+function visibilityByComponent(ui) {
+  const map = new Map();
+  const pageKind = new Map();
+  const walk = (component, variantKey, onDemandPage) => {
+    map.set(`${variantKey}/${component.id}`,
+      !(onDemandPage || component.visible === false));
+    for (const child of component.children ?? []) walk(child, variantKey, onDemandPage);
+  };
+  for (const page of ui?.pages ?? []) {
+    const variantKey = page.variantKey ?? page.apiName;
+    const onDemandPage = page.pageType !== undefined && page.pageType !== 'App Page';
+    pageKind.set(variantKey, onDemandPage ? 'on-demand' : 'page');
+    for (const component of page.components ?? []) walk(component, variantKey, onDemandPage);
+  }
+  return { map, pageKind };
+}
+
+function preloadPlan(sharedQueries, sharedAggregates, ui) {
+  const { map: visible, pageKind } = visibilityByComponent(ui);
+  const pages = new Map();
+  const ensure = (page) => {
+    if (!pages.has(page)) {
+      pages.set(page, {
+        page, kind: pageKind.get(page) ?? 'page',
+        preload: [], onDemand: [], aggregatePreload: [], aggregateOnDemand: [],
+        bindings: 0,
+      });
+    }
+    return pages.get(page);
+  };
+  const place = (entry, preloadList, onDemandList) => {
+    const byPage = new Map(); // page -> needs preload?
+    for (const key of entry.bindings) {
+      const page = pageOf(key);
+      ensure(page).bindings += 1;
+      // Unknown component (no ui): preload -- never delay data we cannot
+      // prove is hidden.
+      const needs = visible.get(componentOf(key)) !== false;
+      byPage.set(page, (byPage.get(page) ?? false) || needs);
+    }
+    for (const [page, needs] of byPage) {
+      const plan = ensure(page);
+      (needs ? plan[preloadList] : plan[onDemandList]).push(entry.id);
+    }
+  };
+  for (const q of sharedQueries) place(q, 'preload', 'onDemand');
+  for (const a of sharedAggregates) place(a, 'aggregatePreload', 'aggregateOnDemand');
+  return [...pages.values()].map((plan) => ({
+    ...plan,
+    counts: {
+      bindings: plan.bindings,
+      preload: plan.preload.length,
+      onDemand: plan.onDemand.length,
+      aggregatePreload: plan.aggregatePreload.length,
+      aggregateOnDemand: plan.aggregateOnDemand.length,
+      fetchesOnLoad: plan.preload.length + plan.aggregatePreload.length,
+    },
+  }));
+}
+
+/**
+ * optimiseDataQueries({queries, aggregates, tables, ui}) ->
+ * { queries, queryBindings, aggregates, aggregateBindings, tables,
+ *   tableBindings, preload, stats }
+ * Pure and generic: same input shape for every app.
+ */
+export function optimiseDataQueries({
+  queries = [], aggregates = [], tables = [], ui = null,
+} = {}) {
+  const q = dedupe(queries, queryShape, 'q', mergeFields);
+  const a = dedupe(aggregates, aggregateShape, 'a', null);
+  const t = dedupe(tables, aggregateShape, 't', null);
+  const preload = preloadPlan(q.shared, a.shared, ui);
+
+  const perPage = {};
+  for (const plan of preload) {
+    perPage[plan.page] = {
+      bindings: plan.counts.bindings,
+      sharedOnPage: plan.preload.length + plan.onDemand.length
+        + plan.aggregatePreload.length + plan.aggregateOnDemand.length,
+      fetchesOnLoad: plan.counts.fetchesOnLoad,
+    };
+  }
+  const worst = Object.entries(perPage)
+    .sort((x, y) => y[1].bindings - x[1].bindings)[0] ?? null;
+
+  return {
+    queries: q.shared,
+    queryBindings: q.bindings,
+    aggregates: a.shared,
+    aggregateBindings: a.bindings,
+    tables: t.shared,
+    tableBindings: t.bindings,
+    preload,
+    stats: {
+      queriesBefore: queries.length,
+      queriesAfter: q.shared.length,
+      queriesSaved: queries.length - q.shared.length,
+      aggregatesBefore: aggregates.length,
+      aggregatesAfter: a.shared.length,
+      aggregatesSaved: aggregates.length - a.shared.length,
+      tablesBefore: tables.length,
+      tablesAfter: t.shared.length,
+      perPage,
+      worstPage: worst ? { page: worst[0], ...worst[1] } : null,
+    },
+  };
+}

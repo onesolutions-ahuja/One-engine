@@ -1,0 +1,216 @@
+// Fixed component catalog found in One-engine:
+// apps/web/src/component-libraries/manifest.json (32 smart_* components).
+// Each maps to the native Flutter widget the shell will build for it.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const COMPONENT_WIDGETS = {
+  smart_button: 'ElevatedButton',
+  smart_toggle: 'Switch',
+  smart_lookup: 'LookupField',
+  smart_search: 'SearchField',
+  smart_selector: 'SelectorField',
+  smart_tabs: 'TabBarView',
+  smart_text: 'Text',
+  smart_textbox: 'TextField',
+  smart_label: 'Text',
+  smart_card_grid: 'CardGrid',
+  smart_spacemap: 'SpaceMap',
+  smart_ticket_board: 'TicketBoard',
+  smart_multipage: 'MultiPageTabs',
+  smart_image: 'Image',
+  smart_calendar: 'Calendar',
+  smart_navigation: 'NavigationBar',
+  smart_container: 'Container',
+  smart_cart: 'Cart',
+  smart_table: 'DataTable',
+  smart_numpad: 'Numpad',
+  smart_icon: 'Icon',
+  smart_keyboard: 'Keyboard',
+  smart_dock: 'Dock',
+  smart_chart: 'Chart',
+  smart_qr: 'QrCode',
+  smart_scanner: 'Scanner',
+  smart_video: 'VideoPlayer',
+  smart_line_items: 'LineItems',
+  smart_id_card: 'IdCard',
+  smart_paired_screens: 'PairedScreens',
+  smart_profile_grid: 'ProfileGrid',
+  smart_report_builder: 'ReportBuilder',
+};
+
+// Property knowledge generated from One-engine by tools/build-catalog.mjs:
+// savedPropertyManifest.mjs (saved props per component), common-properties.mjs,
+// standalone/components/properties.ts (LOGIC/BUILDER_ONLY/LAYOUT/PART_ALIAS/PROP).
+const DATA = JSON.parse(readFileSync(new URL('./catalog-data.json', import.meta.url), 'utf8'));
+export const SAVED_PROPERTIES = DATA.savedProperties;
+export const COMMON_PROPERTIES = new Set(DATA.commonProperties);
+export const LOGIC_PROPERTIES = new Set(DATA.logicProperties);
+export const BUILDER_ONLY_PROPERTIES = new Set(DATA.builderOnlyProperties);
+export const LAYOUT_PROPERTIES = new Set(DATA.layoutProperties);
+export const PART_ALIAS_PROPERTIES = new Set(DATA.partAliasProperties);
+export const PROP_KEYS = DATA.propKeys;
+
+// Real saved keys not in the manifest above but used by the runtime
+// (SmartRuntime.jsx, SmartCart.jsx, layerPopups, canvasPartSnap, SmartRibbon).
+export const EXTRA_UI_PROPERTIES = new Set([
+  'layerPopup', 'layoutContainer', 'underlineWidth', 'underlineColor', 'iconPlacement',
+  'badgeOffsetX', 'badgeOffsetY', 'qtyInput', 'qtyPlacement', 'readonly', 'placeholder',
+  'visible', 'text', 'value', 'icon', 'disabled', 'enabled', 'required', 'layout',
+  'direction', 'columns', 'shape', 'activeTab', 'imageWidth', 'currencyCode',
+  'showDays', 'firstDay', 'labelAlignment', 'textSize',
+]);
+// Page-code / data-source keys: preserved as bindings for function/data phase.
+export const EXTRA_BINDING_PROPERTIES = new Set([
+  'pageCodeHost', 'generalCode', 'objectSourceCount', 'filters', 'filterLogic',
+  'actionFlowApiName', 'fieldApiName', 'relationshipName', 'reportApi',
+  'dataCollection', 'dataFieldFilters', 'tableSort',
+]);
+
+const PART_PREFIX = ['header', 'supporting', 'rowSupporting', 'badge', 'footer', 'grid', 'image',
+  'plot', 'row', 'summary', 'summary2', 'table', 'focused', 'numpadHeader', 'numpadKey',
+  'customButton1', 'customButton2', 'customButton3', 'customButton4', 'cardButton',
+  'qtyIncrease', 'qtyDecrease', 'cardBody'];
+const STYLE_SUFFIX = ['Fill', 'BodyColor', 'BackgroundColor', 'BorderColor', 'BorderWidth', 'Radius',
+  'CardBorderColor', 'CardHeight', 'CardWidth', 'CardShadow', 'Shadow', 'TextColor', 'LabelColor',
+  'TextAlignment', 'Alignment', 'Bold', 'TextBold', 'TextWeight', 'WrapText', 'TextSize',
+  'BoxHeight', 'Height', 'BoxWidth', 'BodyWidth', 'BodyHeight', 'Width', 'Shape', 'Padding'];
+const LIST_PATTERNS = [
+  /^dockItem\d+(Badge|Icon|Label|Visible)$/,
+  /^cartColumn[1-5](Header|Alignment|Width|Bold|TextSize)$/,
+  /^customButton[1-4](Label|Icon|Visible|Placement|Display)$/,
+  /^chartColor[1-9]$/,
+  /^field\d+Label$/,
+];
+const LOGIC_PATTERN = /(Source|Formula|Field|Value|pulseWhen|ShowWhen)$/;
+const LOGIC_KEY = /^(autoRecordScope|contextApiName|objectApiName\d*)$/;
+
+const FORMULA_RE = /^\s*=|@(?:ThisPage|ThisTenant|Pages)\b|@\w+\.\w+|\b(?:SCREEN|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|PAGEVALUE|VERIFYPIN|TABLE|COUNTIFS|SUMIFS)\s*\(/i;
+export function isFormulaValue(value) {
+  return typeof value === 'string' && FORMULA_RE.test(value);
+}
+
+// Classify one saved property: 'ui' | 'binding' | 'builder' | 'layout' | null (unknown).
+// Plain display text/tab settings: UI even though properties.ts groups them
+// with logic (page logic may override them; a formula value still binds below).
+const DISPLAY_UI_PROPERTIES = new Set([
+  'label', 'title', 'emptyText', 'emptySubtitle', 'badgeText', 'pageKey',
+  'multiPageVisible', 'multiPageTabBar', 'multiPageTabStyle', 'multiPageTabShape',
+  'multiPageTabSize', 'multiPageTabAlign', 'multiPageIconColor', 'multiPageSelectedIconColor',
+  // UI configuration misclassified as logic by properties.ts grouping (audit
+  // 2026-12-19 vs real export): plain values are UI; formula values still
+  // bind because isFormulaValue is checked first.
+  'visualStyle', 'pageIcon', 'iconId', 'keypad', 'maskInput', 'mandatory',
+  'allowImageUpload', 'inputRows', 'displayMode', 'tabIndex', 'tabCount',
+  'dockItemCount', 'dockActiveItem', 'dockMagnify', 'dockIconSize',
+  'cardsPerRow', 'cardsPerColumn', 'cardPadding', 'badgeVisible', 'badgeAlignment',
+  'imagePlacement', 'imageIcon', 'imageIconSize', 'imageIconColor', 'imageShape',
+  'selectionMode', 'detailsReveal', 'overlayBlur', 'overlayFrosted',
+  'tableColumns', 'columnVisibility', 'summaryVisible', 'footerVisible',
+  'selectorMultiSelect', 'defaultValue', 'multiPageActive', 'multiPageNextTab',
+  'scannerAutoStart', 'scannerContinuous', 'mapMode', 'zoomToFit',
+  'chartType', 'chartValuePrefix', 'chartDecimals', 'chartMaxItems',
+  'chartShowLegend', 'chartShowGrid', 'chartShowValues', 'chartDays',
+  'ticketColumnWidth', 'ticketLineVisible', 'ticketHideDone', 'ticketLinesOnCard',
+  'ticketCardHeight', 'ticketMaxHeight', 'numpadInputMode', 'numpadMask',
+  'numpadMaxDigits', 'numpadPlaceholder', 'numpadPrefix', 'numpadSuffix',
+  'numpadDecimalPlaces', 'numpadKeyboardAlways', 'idCardFieldCount',
+  'idCardFieldColumns', 'idCardFieldLayout', 'imageSourceMode',
+]);
+// Numbered UI sub-parts (dock items, custom buttons, cart columns, qty
+// steppers): UI even when properties.ts lists them as logic.
+const UI_PART_PATTERN = /^(dockItem\d+(Label|Icon|Visible)|customButton[1-4](Label|Icon|Visible|Placement|Display)|cartColumn[1-9](Header|Alignment|Width|Bold|TextSize|HeaderTextColor)|qty(Increase|Decrease)(Visible|Placement)|column[1-9](Header|Align|Color)|field\d+(Label|Alignment|BackgroundColor|Bold|BorderColor|TextColor|TextSize|WrapText))$/;
+
+export function classifyProperty(type, key, value) {
+  if (BUILDER_ONLY_PROPERTIES.has(key) || key === 'navigatorName') return 'builder';
+  if (key === 'layoutParentId' || LAYOUT_PROPERTIES.has(key)) return 'layout';
+  if (isFormulaValue(value)) return 'binding';
+  if (DISPLAY_UI_PROPERTIES.has(key) || UI_PART_PATTERN.test(key)) return 'ui';
+  if (EXTRA_BINDING_PROPERTIES.has(key) || LOGIC_PROPERTIES.has(key)
+      || LOGIC_KEY.test(key) || LOGIC_PATTERN.test(key)) return 'binding';
+  if (EXTRA_UI_PROPERTIES.has(key) || COMMON_PROPERTIES.has(key)
+      || PART_ALIAS_PROPERTIES.has(key) || key === 'gap') return 'ui';
+  if ((SAVED_PROPERTIES[type] ?? []).includes(key)) return 'ui';
+  if ((PROP_KEYS[type] ?? []).includes(key)) return 'ui';
+  if (/^field\d+(Alignment|BackgroundColor|Bold|BorderColor|TextColor|TextSize|WrapText)$/.test(key)) return 'ui';
+  if (type === 'smart_table' && /^column\d+(Header|Align|Color)$/.test(key)) return 'ui';
+  if (LIST_PATTERNS.some((re) => re.test(key))) return 'ui';
+  if (PART_PREFIX.some((p) => key.startsWith(p) && STYLE_SUFFIX.includes(key.slice(p.length)))) return 'ui';
+  if (key.endsWith('Gradient') && classifyProperty(type, key.slice(0, -'Gradient'.length), value) === 'ui') return 'ui';
+  // Runtime manifest read at conversion time (when available): a property
+  // the runtime supports passes through generically, exactly as saved.
+  if (RUNTIME_SAVED_PROPERTIES[type]?.[key]) return 'ui';
+  // Property catalog (runtime-generated checker): supported property /
+  // numbered family item beyond catalog max (any count user added).
+  const entry = catalogProperties(type)[key];
+  if (entry) return entry.class === 'binding' ? 'binding' : entry.class;
+  const template = familyTemplateKey(type, key);
+  if (template) {
+    const t = catalogProperties(type)[template];
+    return t.class === 'binding' ? 'binding' : t.class;
+  }
+  return null;
+}
+
+// Back-compat exports (sample format / older tests).
+export const KNOWN_PROPERTIES = new Set([...COMMON_PROPERTIES, ...EXTRA_UI_PROPERTIES]);
+export const BINDING_PROPERTIES = new Set([...LOGIC_PROPERTIES, ...EXTRA_BINDING_PROPERTIES]);
+
+// ---- Property catalog: CHECKER / DOCUMENTATION ONLY ---------------------
+// Vishal design rule (2026-12-19): "no missing fallback is runtime thats
+// it... if i change runtime i dont need to change converter".
+// The converter NEVER copies/hardcodes runtime defaults. Set property ->
+// copied exactly. Missing property -> stays missing in ui.json. The shell
+// component applies its own fallback at render, so changing a runtime
+// fallback later needs only a shell component-library update, never a
+// converter change. This catalog only answers "is this property known /
+// what class is it" for the checker; its default values are documentation
+// and are never read into output.
+export const PROPERTY_CATALOG = JSON.parse(
+  readFileSync(new URL('./property-catalog.json', import.meta.url), 'utf8'));
+export const catalogProperties = (type) => PROPERTY_CATALOG.components[type]?.properties ?? {};
+export const catalogFamilies = (type) => PROPERTY_CATALOG.components[type]?.families ?? {};
+
+// Property list read from the runtime manifest/catalog at conversion time
+// where possible, so a new runtime property passes through without a
+// converter code change. In-repo location: this module lives at
+// apps/server/src/go-converter/ in source and apps/server/dist-system/
+// go-converter/ once built — both four levels below the repo root, so the
+// same relative path resolves in either. GO_CONVERTER_ONE_ENGINE (repo
+// root) overrides. Falls back to the generated checker catalog when the
+// web tree is absent (e.g. a server-only deployment).
+function loadRuntimeSavedProperties() {
+  const roots = [process.env.GO_CONVERTER_ONE_ENGINE,
+    new URL('../../../../', import.meta.url).pathname].filter(Boolean);
+  for (const root of roots) {
+    const file = join(root, 'apps/web/src/component-libraries/smart/shared/savedPropertyManifest.mjs');
+    if (!existsSync(file)) continue;
+    try {
+      const text = readFileSync(file, 'utf8');
+      const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+      return { props: JSON.parse(json), source: `runtime manifest ${file}` };
+    } catch { /* fall through to generated catalog */ }
+  }
+  return { props: {}, source: 'generated checker catalog (runtime not found)' };
+}
+const runtimeCatalog = loadRuntimeSavedProperties();
+export const RUNTIME_SAVED_PROPERTIES = runtimeCatalog.props;
+export const CATALOG_SOURCE = runtimeCatalog.source;
+
+// Numbered family key beyond catalog max (e.g. cart customButton3/5 when
+// manifest lists 1-2): supported if the family + suffix exist in catalog.
+// Runtime renders any count the user added; converter must too.
+export function familyTemplateKey(type, key) {
+  const m = /^([A-Za-z]+?)(\d+)([A-Z][A-Za-z]*)?$/.exec(key);
+  if (!m) return null;
+  const fam = catalogFamilies(type)[m[1]];
+  if (!fam) return null;
+  const suffix = m[3] ?? '';
+  if (suffix && !fam.suffixes.includes(suffix)) return null;
+  const templateIndex = Math.min(Number(m[2]), fam.maxIndex);
+  const template = `${m[1]}${templateIndex}${suffix}`;
+  return catalogProperties(type)[template] ? template : null;
+}
+export const isCatalogProperty = (type, key) =>
+  Boolean(RUNTIME_SAVED_PROPERTIES[type]?.[key])
+  || Boolean(catalogProperties(type)[key]) || Boolean(familyTemplateKey(type, key));

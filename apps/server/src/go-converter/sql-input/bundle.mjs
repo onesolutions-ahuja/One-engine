@@ -1,0 +1,305 @@
+// Go-publish input bundle: the one complete, self-contained input the
+// converter needs for a REAL publish, assembled from One-engine SQL by
+// reader.mjs (or supplied as a file to the CLI). The old app export alone
+// carries no tenantId, no object schema and no permission rules, so a real
+// publish from an export would have to invent them -- this bundle exists so
+// nothing is invented: validateBundle(bundle, { real: true }) BLOCKS when
+// tenantId / schema / roles / a referenced asset is missing. There is no
+// placeholder fallback in real mode (the export path's local-test tenant is
+// test mode only and is rejected here).
+//
+// Bundle shape (schemaVersion 1):
+// {
+//   kind: 'go-publish-input-bundle',
+//   tenantId, appId, version,               // immutable ids + app version
+//   tenant: { id, slug, name },
+//   app: { apiName, label, homePages, signIn, settings },
+//   pages: { "<pageApi>.<Variant>": page }  // export-format variant map
+//          | [ page, ... ],                 // or pages[] (variant optional)
+//   schema: { objects: { Obj: { label, fields: [ fullFieldDef, ... ],
+//                               recordTypes, validationRules, ... } } },
+//   permissions: {
+//     roles: [{ name, objects: { Obj: { create, read, edit, delete,
+//                 viewAll, modifyAll,
+//                 fields: { F: { read, create, edit, delete } } } },
+//               appAccess: { read, manage }, customPermissions: [...],
+//               deny: { objects: { Obj: true }, pages: {},
+//                       customPermissions: { name: true } },
+//               denyDetail?, otherResources? }],
+//     customPermissions: [ declaredName, ... ],
+//     assignments: [{ userId, roles: [roleName, ...], ... }],
+//     dataScopes?, sharingSettings?, licences?, roleHierarchy?
+//   },
+//   assets: [{ id, name, contentType, checksum, byteSize, contentBase64? }],
+//   flows: [...], codeModules: [...],
+//   source: { mode: 'sql', ... }
+// }
+//
+// deny uses the shape src/permissions/convert.mjs already enforces
+// (object-level, deny wins). Action/field-level deny detail from SQL is
+// kept in denyDetail for a future finer-grained package; the enforced
+// object-level deny is deliberately coarser (never weaker) than SQL.
+
+export const BUNDLE_KIND = 'go-publish-input-bundle';
+export const PLACEHOLDER_TENANT_ID = 'local-test-tenant';
+
+const ASSET_REF_RE = /asset:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/g;
+const SECRET_KEY_RE = /^(password_hash|till_pin_hash|token_hash|refresh_token_hash|verification_token|secret|client_secret)$/i;
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const fieldName = (f) => (typeof f === 'string' ? f : f?.apiName ?? f?.name ?? null);
+
+/** Pages as a list of { key, page } from either bundle pages shape. */
+export function bundlePages(bundle) {
+  const pages = bundle?.pages;
+  if (Array.isArray(pages)) {
+    return pages.map((page) => ({
+      key: page?.variant ? `${page.apiName}.${page.variant}` : page?.apiName,
+      page,
+    }));
+  }
+  if (isObj(pages)) {
+    return Object.entries(pages).map(([key, page]) => ({ key, page }));
+  }
+  return [];
+}
+
+/** Every asset:<uuid> referenced anywhere in pages/app/flows/codeModules. */
+export function referencedAssetIds(bundle) {
+  const ids = new Set();
+  const scan = (value) => {
+    if (typeof value === 'string') {
+      for (const m of value.matchAll(ASSET_REF_RE)) ids.add(m[1].toLowerCase());
+    } else if (Array.isArray(value)) value.forEach(scan);
+    else if (isObj(value)) Object.values(value).forEach(scan);
+  };
+  scan(bundle?.pages);
+  scan(bundle?.app);
+  scan(bundle?.tenant);
+  scan(bundle?.flows);
+  scan(bundle?.codeModules);
+  return [...ids].sort();
+}
+
+function findSecretKeys(value, path, out) {
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => findSecretKeys(v, `${path}[${i}]`, out));
+  } else if (isObj(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      if (SECRET_KEY_RE.test(k)) out.push(`${path}.${k}`);
+      else findSecretKeys(v, `${path}.${k}`, out);
+    }
+  }
+}
+
+/**
+ * Validate a bundle. In real mode ({ real: true }) anything a real publish
+ * needs but the bundle lacks is a blocker, never a placeholder: tenantId,
+ * appId, app apiName, pages, object schema, permission roles, declared
+ * custom permissions, and an assets[] entry for every referenced
+ * asset:<uuid>. Permission rules naming an unknown object/field, grants of
+ * undeclared custom permissions, and assignments naming an unknown role
+ * also block (the converter's own validation then re-checks object/page/
+ * custom-permission references during conversion).
+ * Non-real mode reports those gaps as warnings instead (test fixtures).
+ * Returns { ok, blocked: [reason...], warnings: [reason...] }.
+ */
+export function validateBundle(bundle, { real = false } = {}) {
+  const blocked = [];
+  const warnings = [];
+  const seen = new Set();
+  const block = (reason) => { if (!seen.has(reason)) { seen.add(reason); blocked.push(reason); } };
+  // A gap that blocks a real publish but only warns in test mode.
+  const gap = (reason) => (real ? block(reason) : warnings.push(reason));
+
+  if (!isObj(bundle)) return { ok: false, blocked: ['bundle is not an object'], warnings };
+  if (bundle.kind !== BUNDLE_KIND) {
+    block(`bundle kind must be ${BUNDLE_KIND}, got ${JSON.stringify(bundle.kind ?? null)}`);
+  }
+
+  // Secrets must never enter a bundle, in any mode.
+  const secretPaths = [];
+  findSecretKeys(bundle, 'bundle', secretPaths);
+  for (const p of secretPaths) block(`secret field present at ${p} (never export hashes/secrets)`);
+
+  // ---- identity ------------------------------------------------------------
+  if (!bundle.tenantId) gap('missing tenantId (platform must supply the real tenant id; no placeholder)');
+  else if (bundle.tenantId === PLACEHOLDER_TENANT_ID) {
+    gap(`tenantId is the ${PLACEHOLDER_TENANT_ID} placeholder, not a real tenant`);
+  }
+  if (bundle.tenant?.id && bundle.tenantId && String(bundle.tenant.id) !== String(bundle.tenantId)) {
+    block(`tenant.id ${bundle.tenant.id} does not match tenantId ${bundle.tenantId}`);
+  }
+  if (!bundle.appId) gap('missing appId (immutable app id required for the version folder)');
+  if (!bundle.app?.apiName) gap('missing app.apiName');
+  if (bundle.version !== undefined
+    && (!Number.isInteger(bundle.version) || bundle.version < 1)) {
+    block(`version must be a positive integer, got ${JSON.stringify(bundle.version)}`);
+  }
+
+  // ---- pages -----------------------------------------------------------------
+  const pages = bundlePages(bundle);
+  if (!pages.length) gap('missing pages (no page variants in bundle)');
+  const pageKeys = new Set();
+  for (const { key, page } of pages) {
+    if (!isObj(page) || !page.apiName) { block(`page ${key ?? '?'} has no apiName`); continue; }
+    if (!Array.isArray(page.components)) block(`page ${key} has no components[]`);
+    const variantKey = page.variant ? `${page.apiName}.${page.variant}` : key;
+    if (pageKeys.has(variantKey)) block(`duplicate page variant ${variantKey}`);
+    pageKeys.add(variantKey);
+  }
+
+  // ---- schema ------------------------------------------------------------------
+  const objects = isObj(bundle.schema?.objects) ? bundle.schema.objects : null;
+  if (!objects || !Object.keys(objects).length) {
+    gap('missing schema.objects (object schema must come from SQL, not be observed/invented)');
+  }
+  const schemaFields = new Map(); // object -> Set(field names)
+  for (const [name, def] of Object.entries(objects ?? {})) {
+    const fields = Array.isArray(def) ? def : def?.fields;
+    if (!Array.isArray(fields)) { block(`schema object ${name} has no fields[]`); continue; }
+    if (!fields.length) gap(`schema object ${name} has no fields (incomplete schema)`);
+    const names = new Set();
+    for (const f of fields) {
+      const fname = fieldName(f);
+      if (!fname) { block(`schema object ${name} has a field without apiName`); continue; }
+      if (names.has(fname)) block(`schema object ${name} has duplicate field ${fname}`);
+      names.add(fname);
+    }
+    schemaFields.set(name, names);
+  }
+
+  // ---- permissions ---------------------------------------------------------------
+  const perms = isObj(bundle.permissions) ? bundle.permissions : null;
+  const roles = Array.isArray(perms?.roles) ? perms.roles : null;
+  if (!roles || !roles.length) {
+    gap('missing permissions.roles (permission sets must come from SQL; deny-by-default would deny everything)');
+  }
+  const declaredCustom = Array.isArray(perms?.customPermissions)
+    ? new Set(perms.customPermissions.map(String)) : null;
+  const roleNames = new Set();
+  for (const role of roles ?? []) {
+    if (!role?.name) { block('permission role without a name'); continue; }
+    if (roleNames.has(role.name)) block(`duplicate permission role ${role.name}`);
+    roleNames.add(role.name);
+    for (const [object, rule] of Object.entries(role.objects ?? {})) {
+      if (objects && !schemaFields.has(object)) {
+        block(`role ${role.name} names unknown object ${object} (not in bundle schema)`);
+        continue;
+      }
+      for (const field of Object.keys(rule?.fields ?? {})) {
+        if (objects && !schemaFields.get(object)?.has(field)) {
+          block(`role ${role.name} names unknown field ${object}.${field} (not in bundle schema)`);
+        }
+      }
+    }
+    for (const object of Object.keys(role.deny?.objects ?? {})) {
+      if (objects && !schemaFields.has(object)) {
+        block(`role ${role.name} denies unknown object ${object} (not in bundle schema)`);
+      }
+    }
+    const granted = Array.isArray(role.customPermissions)
+      ? role.customPermissions
+      : Object.keys(role.customPermissions ?? {}).filter((k) => role.customPermissions[k]);
+    for (const name of granted) {
+      if (!declaredCustom) {
+        gap(`role ${role.name} grants custom permission ${name} but bundle declares no customPermissions list`);
+      } else if (!declaredCustom.has(String(name))) {
+        block(`role ${role.name} grants undeclared custom permission ${name}`);
+      }
+    }
+  }
+  const assignments = perms?.assignments;
+  const assignmentList = Array.isArray(assignments)
+    ? assignments
+    : isObj(assignments)
+      ? Object.entries(assignments).map(([userId, a]) => ({ userId, ...(isObj(a) ? a : { roles: a }) }))
+      : [];
+  for (const a of assignmentList) {
+    for (const name of a?.roles ?? []) {
+      if (roles?.length && !roleNames.has(name)) {
+        block(`assignment for user ${a.userId ?? '?'} names unknown role ${name}`);
+      }
+    }
+  }
+
+  // ---- assets ----------------------------------------------------------------------
+  const assets = Array.isArray(bundle.assets) ? bundle.assets : null;
+  const assetIds = new Set();
+  for (const asset of assets ?? []) {
+    if (!asset?.id) { block('asset entry without id'); continue; }
+    const id = String(asset.id).toLowerCase();
+    if (assetIds.has(id)) block(`duplicate asset ${id}`);
+    assetIds.add(id);
+  }
+  for (const id of referencedAssetIds(bundle)) {
+    if (!assetIds.has(id)) {
+      gap(`referenced asset:${id} has no assets[] entry (fetch it from md_tenant_media_assets)`);
+    }
+  }
+
+  if (bundle.flows !== undefined && !Array.isArray(bundle.flows)) block('flows must be an array');
+  if (bundle.codeModules !== undefined && !Array.isArray(bundle.codeModules)) {
+    block('codeModules must be an array');
+  }
+
+  return { ok: blocked.length === 0, blocked, warnings };
+}
+
+const normalizeHomePages = (homePages) => {
+  if (!homePages) return null;
+  if (typeof homePages === 'string') return { desktop: homePages };
+  return homePages;
+};
+
+/**
+ * Map a bundle onto the existing converter entry point:
+ *   const { input, options } = bundleToConvertArgs(bundle);
+ *   convertApp(input, { ...options, outDir });
+ * input is the real-export shape ({ app, "<page>.<Variant>": page }) so the
+ * app signIn/homePages/settings survive conversion; options carry the real
+ * tenantId/appId plus schema and permissionSchema in the exact shapes
+ * src/data/convert.mjs (normalizeSchema: objects -> field-name list) and
+ * src/permissions/convert.mjs (roles + declared customPermissions) expect.
+ * Full field definitions stay in the bundle; only field names cross into
+ * the data converter, which is all it validates against.
+ */
+export function bundleToConvertArgs(bundle) {
+  const app = bundle?.app ?? {};
+  const input = {
+    app: {
+      apiName: app.apiName,
+      label: app.label ?? app.name ?? app.apiName,
+      homePages: normalizeHomePages(app.homePages),
+      signIn: app.signIn ?? null,
+      settings: app.settings ?? null,
+    },
+  };
+  for (const { key, page } of bundlePages(bundle)) {
+    const variantKey = page.variant
+      ? `${page.apiName}.${page.variant}`
+      : (key && key.includes('.') ? key : `${page.apiName}.Desktop`);
+    input[variantKey] = page;
+  }
+  const objects = {};
+  for (const [name, def] of Object.entries(bundle?.schema?.objects ?? {})) {
+    const fields = Array.isArray(def) ? def : def?.fields ?? [];
+    objects[name] = fields.map(fieldName).filter(Boolean);
+  }
+  return {
+    input,
+    options: {
+      tenantId: bundle?.tenantId,
+      appId: bundle?.appId,
+      version: bundle?.version,
+      schema: Object.keys(objects).length ? { objects } : undefined,
+      permissionSchema: bundle?.permissions
+        ? {
+          roles: bundle.permissions.roles ?? [],
+          customPermissions: bundle.permissions.customPermissions,
+          assignments: bundle.permissions.assignments,
+        }
+        : undefined,
+    },
+  };
+}

@@ -448,7 +448,10 @@ test('generated Go compiles and vets clean', (t) => {
   assert.match(goVersion, /go1\./);
   const outDir = mkdtempSync(join(tmpdir(), 'go-codegen-'));
   try {
-    writeFiles(generate(samplePackage()), outDir);
+    writeFiles(generate(samplePackage(), {
+      runtimePath: process.env.GO_RUNTIME_PATH
+        ?? join(process.env.HOME, 'workspace/projects/One-engine-go-runtime/apps/go-runtime'),
+    }), outDir);
     execFileSync('gofmt', ['-l', '.'], { cwd: outDir, encoding: 'utf8' })
       .trim().split('\n').filter(Boolean)
       .forEach((file) => assert.fail(`gofmt would change ${file}`));

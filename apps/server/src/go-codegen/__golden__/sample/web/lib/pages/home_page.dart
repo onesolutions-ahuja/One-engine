@@ -30,6 +30,19 @@ class _HomePageState extends State<HomePage> {
       _bindings.putIfAbsent(id, SmartBindingController.new);
 
   @override
+  void initState() {
+    super.initState();
+
+    // Load page data from the Go server; each result fills only its
+    // own component's controller, rebuilding only that component.
+    GeneratedData.loadPage(
+      app: 'TILL',
+      page: 'home',
+      bindingFor: bindingFor,
+    );
+  }
+
+  @override
   void dispose() {
     for (final SmartBindingController controller in _bindings.values) {
       controller.dispose();

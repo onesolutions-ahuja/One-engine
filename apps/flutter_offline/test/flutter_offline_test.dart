@@ -53,6 +53,7 @@ void main() {
       appApiName: 'TILL',
       transport: transport,
       encryptionKey: encrypted ? () async => 'test-key' : null,
+      allowPlaintextForTests: true,
     ),
   );
 
@@ -173,6 +174,68 @@ void main() {
     await store.close();
     store = await open(encrypted: true);
     expect((await store.queuedActions()).single.bindingKey, 'till/add');
+  });
+
+  test('fail closed: no key and no dev flag refuses to open', () async {
+    await expectLater(
+      openOfflineStore(
+        OfflineConfig(
+          databasePath: '${dir.path}/prod.db',
+          appApiName: 'TILL',
+          transport: transport,
+        ),
+      ),
+      throwsStateError,
+    );
+  });
+
+  test('encrypted file cannot be read without the key', () async {
+    // With SQLCipher present (device): create encrypted, then opening
+    // without/with wrong key must fail to read. Without SQLCipher
+    // (this test box): opening with a key must refuse (fail closed)
+    // rather than silently writing plaintext.
+    try {
+      final encrypted = await openOfflineStore(
+        OfflineConfig(
+          databasePath: '${dir.path}/encrypted.db',
+          appApiName: 'TILL',
+          transport: transport,
+          encryptionKey: () async => 'correct-key',
+        ),
+      );
+      await encrypted.enqueueAction(bindingKey: 'till/secret');
+      await encrypted.close();
+      // No key: refused before reading anything.
+      await expectLater(
+        openOfflineStore(
+          OfflineConfig(
+            databasePath: '${dir.path}/encrypted.db',
+            appApiName: 'TILL',
+            transport: transport,
+          ),
+        ),
+        throwsStateError,
+      );
+      // Wrong key: SQLCipher cannot decrypt; open/read must throw.
+      await expectLater(
+        openOfflineStore(
+          OfflineConfig(
+            databasePath: '${dir.path}/encrypted.db',
+            appApiName: 'TILL',
+            transport: transport,
+            encryptionKey: () async => 'wrong-key',
+          ),
+        ).then((s) => s.queuedActions()),
+        throwsA(anything),
+      );
+      // File header is not a plain SQLite header.
+      final header = await File(
+        '${dir.path}/encrypted.db',
+      ).openRead(0, 16).first;
+      expect(String.fromCharCodes(header), isNot(startsWith('SQLite format')));
+    } on StateError catch (error) {
+      expect(error.message, contains('no SQLCipher'));
+    }
   });
 
   test('clearAll wipes cache and queue', () async {

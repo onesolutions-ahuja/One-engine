@@ -9,12 +9,25 @@ import '../flutter_offline.dart';
 /// Open the SQLite-backed offline store (SQLCipher when the shell
 /// supplies a key and ships the SQLCipher native library).
 Future<OfflineStore> openOfflineStore(OfflineConfig config) async {
-  final database = sqlite3.open(config.databasePath);
   final key = await config.encryptionKey?.call();
+  if ((key == null || key.isEmpty) && !config.allowPlaintextForTests) {
+    throw StateError('offline store refused: no encryption key (fail closed)');
+  }
+  final database = sqlite3.open(config.databasePath);
   if (key != null && key.isNotEmpty) {
-    // SQLCipher: key must be the first statement. Plain SQLite
-    // ignores the unknown pragma, so dev/tests still open.
+    // SQLCipher: key must be the first statement.
     database.execute("PRAGMA key = '${key.replaceAll("'", "''")}'");
+    final cipher = database.select('PRAGMA cipher_version');
+    final hasCipher =
+        cipher.isNotEmpty &&
+        (cipher.first.values.first?.toString().isNotEmpty ?? false);
+    if (!hasCipher && !config.allowPlaintextForTests) {
+      database.dispose();
+      throw StateError(
+        'offline store refused: native library has no SQLCipher '
+        '(fail closed)',
+      );
+    }
   }
   database.execute('PRAGMA journal_mode = WAL');
   database.execute('''

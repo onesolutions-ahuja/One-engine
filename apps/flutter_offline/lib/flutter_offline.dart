@@ -161,6 +161,7 @@ class OfflineConfig {
     required this.appApiName,
     required this.transport,
     this.encryptionKey,
+    this.allowPlaintextForTests = false,
   });
 
   final String databasePath;
@@ -171,11 +172,16 @@ class OfflineConfig {
   final OfflineTransport transport;
 
   /// SQLCipher key from platform secure storage, supplied by the
-  /// shell (never stored by this package). When set, the database is
-  /// opened with `PRAGMA key`; the shell ships SQLCipher via
+  /// shell (never stored by this package). The database is opened
+  /// with `PRAGMA key`; the shell ships SQLCipher via
   /// sqlcipher_flutter_libs and points the sqlite3 loader at it.
-  /// Null = plain SQLite (desktop/dev/tests).
+  /// Production fails closed: no key, or a native library without
+  /// SQLCipher, refuses to open.
   final Future<String> Function()? encryptionKey;
+
+  /// Tests/dev only: allow plain SQLite without encryption.
+  /// Never set in production.
+  final bool allowPlaintextForTests;
 }
 
 /// Open (creating if needed) the SQLite-backed store.

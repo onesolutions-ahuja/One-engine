@@ -3,8 +3,43 @@
 // Excel-style leading '=', AND/OR/NOT as operators or calls, postfix %,
 // left-to-right ^, SCREEN blank arguments, @references, {!ref} references,
 // doubled-quote and backslash string escapes, page limits 8192/4096.
-const LEGACY_REFERENCE = /\$(?:state|session|component|tenant|flow)\b|@[A-Za-z][A-Za-z0-9_]*\.state\.[A-Za-z]|@(?:state|session)\.[A-Za-z]/;
-const LEGACY_ERROR = 'Old $ references are no longer used. Type @ and pick from ThisPage, ThisTenant or an Object.';
+// Legacy references runtime modernizes (PageReferences.modernizeFormula):
+// converter rewrites the same way instead of blocking an app that runs.
+export function modernizeLegacy(source) {
+  const cap = (v) => v.charAt(0).toUpperCase() + v.slice(1);
+  const rewrite = (code) => code
+    .replace(/\$flow\.([A-Za-z][A-Za-z0-9_]*)/g, (_m, n) => 'FLOW(' + n + ')')
+    .replace(/\$component\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)/g,
+      (_m, n, k) => '@ThisPage.' + n + '.' + k)
+    .replace(/@([A-Za-z][A-Za-z0-9_]*)\.state\.(Id|Name|Value|Text)\b/gi,
+      (_m, n, f) => '@ThisPage.' + n + '.Selected.' + cap(f.toLowerCase()))
+    .replace(/[$@]state\.([A-Za-z][A-Za-z0-9_]*)/g, (_m, k) => '@ThisPage.Input.' + k)
+    .replace(/\$session\.cartId\b/g, '@ThisTenant.User.CartId')
+    .replace(/\$session\.user\.([A-Za-z]+)\b/g, (_m, k) => '@ThisTenant.User.' + cap(k))
+    .replace(/\$(?:session\.)?tenant\.([A-Za-z]+)\b/g,
+      (_m, k) => '@ThisTenant.Company.' + cap(k.toLowerCase()))
+    .replace(/[$@]session(?:\.id)?(?![A-Za-z0-9_.])/g, '@ThisPage.Session.Id');
+  let out = ''; let current = '';
+  const text = String(source);
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'") {
+      out += rewrite(current); current = '';
+      let literal = ch;
+      for (i++; i < text.length; i++) {
+        literal += text[i];
+        if (text[i] === '\\' && i + 1 < text.length) { literal += text[++i]; continue; }
+        if (text[i] === ch) {
+          if (text[i + 1] === ch) { literal += text[++i]; continue; }
+          break;
+        }
+      }
+      out += literal; continue;
+    }
+    current += ch;
+  }
+  return out + rewrite(current);
+}
 export const PAGE_LIMITS = { tokens: 4096, characters: 8192 };
 
 export function tokenize(source, limits = PAGE_LIMITS) {
@@ -35,19 +70,26 @@ export function tokenize(source, limits = PAGE_LIMITS) {
     const reference = /^\{!([A-Za-z_$][A-Za-z0-9_$.]*)\}/.exec(source.slice(index));
     if (reference) { push({ kind: 'reference', value: reference[1] }); index += reference[0].length; continue; }
     const shorthand = /^@([A-Za-z_$][A-Za-z0-9_$.]*)/.exec(source.slice(index));
-    if (shorthand && LEGACY_REFERENCE.test('@' + shorthand[1])) throw new Error(LEGACY_ERROR);
     if (shorthand) { push({ kind: 'reference', value: shorthand[1] }); index += shorthand[0].length; continue; }
     const number = /^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+(?![A-Za-z0-9_$.]))?/.exec(source.slice(index));
     if (number) { push({ kind: 'number', value: number[0] }); index += number[0].length; continue; }
     const identifier = /^[A-Za-z_$][A-Za-z0-9_$.]*/.exec(source.slice(index));
     if (identifier) {
       const value = identifier[0];
-      if (value.startsWith('$') && LEGACY_REFERENCE.test(value)) throw new Error(LEGACY_ERROR);
       // AND/OR/NOT: function form AND(a,b) vs operator form `x OR (y)`.
       // A parenthesised group with no top-level comma is the operator form
       // (runtime Select Case generates `= 1 OR (= 2)`); with commas, a call.
       let functionCall = false;
       if (/^(AND|OR|NOT)$/i.test(value)) {
+        // Call position (start, after operator/comma/open): AND(x) is a
+        // one-arg call (registry min 1), not the operator form x AND (y).
+        const prev = tokens[tokens.length - 1];
+        const prevOperand = prev && (prev.kind === 'reference' || prev.kind === 'string'
+          || prev.kind === 'number' || (prev.kind === 'punctuation' && prev.value === ')')
+          || (prev.kind === 'identifier' && !/^(AND|OR|NOT)$/i.test(prev.value)));
+        if (!prevOperand && /^\s*\(/.test(source.slice(index + value.length))) {
+          push({ kind: 'identifier', value }); index += value.length; continue;
+        }
         const rest = source.slice(index + value.length);
         const open = /^\s*\(/.exec(rest);
         if (open) {
@@ -173,5 +215,5 @@ export class Parser {
 }
 
 export function parseFormula(source) {
-  return new Parser(tokenize(String(source))).parse();
+  return new Parser(tokenize(modernizeLegacy(String(source)))).parse();
 }

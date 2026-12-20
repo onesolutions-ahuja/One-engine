@@ -20,12 +20,26 @@ function publishGoReportTitle(result:PublishGoResult):string{
     :result.status==='failed'?'PublishGO failed'
     :'PublishGO published with warnings';
 }
-/** Plain-text report for Copy report: title, message, grouped lists. */
+/** Warnings grouped by role + reason (302 stripped role rules read as a
+ *  handful of counted groups); each group expands to its full lines. */
+function warningGroups(lines:readonly string[]):
+    Array<{title:string;lines:string[]}>{
+  const groups=new Map<string,string[]>();
+  for(const line of lines){
+    const role=/^role ([^:]+):\s*(.*)$/.exec(line);
+    const reason=(role?role[2]:line)
+      .replace(/\b(rule|for|permission|page|object|field) [A-Za-z0-9_.:/-]+/g,'$1 …')
+      .replace(/\b[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+\b/g,'…');
+    const title=role?'role '+role[1]+' — '+reason:reason;
+    const group=groups.get(title)??[];
+    group.push(line);groups.set(title,group);
+  }
+  return [...groups].map(([title,groupLines])=>({title,lines:groupLines}));
+}
+/** Plain-text report for Copy report: FULL lists, every line. */
 function publishGoReportText(result:PublishGoResult):string{
   const group=(title:string,lines:readonly string[])=>lines.length
-    ?[title+' ('+lines.length+'):',
-      ...groupedReportLines(lines).map(({text,count})=>
-        '- '+text+(count>1?' (x'+count+')':''))]:[];
+    ?[title+' ('+lines.length+'):',...lines.map(line=>'- '+line)]:[];
   return [publishGoReportTitle(result),result.message,
     ...group('Blocked',result.blocked),
     ...group('Warnings',result.warnings)].join('\n');
@@ -73,10 +87,19 @@ export default function PageManagerDialogs({ props, editorState, management }: {
   const publishGoGroup=(title:string,lines:readonly string[])=>lines.length
     ?<div>
       <h3 style={{margin:'14px 0 6px',fontSize:14}}>{title} ({lines.length})</h3>
-      <ul style={{margin:0,paddingLeft:20,lineHeight:1.5,overflowWrap:'anywhere'}}>
-        {groupedReportLines(lines).map(({text,count},index)=>
-          <li key={index}>{text}{count>1?' (x'+count+')':''}</li>)}
-      </ul>
+      {title==='Warnings'
+        ?warningGroups(lines).map((group,index)=>
+          <details key={index} open={group.lines.length===1}>
+            <summary style={{cursor:'pointer',lineHeight:1.5,overflowWrap:'anywhere'}}>
+              {group.title} ({group.lines.length})</summary>
+            <ul style={{margin:'4px 0 8px',paddingLeft:20,lineHeight:1.5,overflowWrap:'anywhere'}}>
+              {group.lines.map((line,lineIndex)=><li key={lineIndex}>{line}</li>)}
+            </ul>
+          </details>)
+        :<ul style={{margin:0,paddingLeft:20,lineHeight:1.5,overflowWrap:'anywhere'}}>
+          {groupedReportLines(lines).map(({text,count},index)=>
+            <li key={index}>{text}{count>1?' (x'+count+')':''}</li>)}
+        </ul>}
     </div>:null;
   return <>
 {publishGoResult && <div className="modal-backdrop" role="presentation">

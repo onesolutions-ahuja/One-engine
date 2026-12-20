@@ -42,6 +42,9 @@ const syntheticPages=():Record<string,Page>=>{
    position:{x:960,y:220,width:700,height:600},
    properties:{objectApiName:'Cart',customButton1Label:'Remove',customButton2Label:'Discount',
     customButton3Label:'Hold'}},
+  {id:'sys',type:'Custom:smart_label',label:'Sys',region:'main',visible:true,parentId:'root',
+   position:{x:20,y:860,width:900,height:40},
+   properties:{textSource:'=TEXT(@OrderLine.CreatedAt) & TEXT(@Order.CreatedDate) & TEXT(@Invoice.CreatedAt) & TEXT(@Customer.CreatedAt) & TEXT(@Cart.LastModifiedDate) & @GRN.Name & IF(OR(@ThisTenant.Permission.Till.Refund,@ThisTenant.Permission.Till.AllowNegativeStock),"yes","no")'}},
   {id:'dock',type:'Custom:smart_dock',label:'Dock',region:'main',visible:true,parentId:'root',
    position:{x:20,y:980,width:900,height:80},
    properties:{dockItem1Icon:'shopping-cart',dockItem1Label:'Till',dockActiveItem:1}},
@@ -71,6 +74,8 @@ const syntheticSchema=():Record<string,string[]>=>({
  StaffMember:['Name','Role','Pin'],
  Till:['Name','Location'],
  Company:['Name','MaxDiscountPercent'],
+ // No system fields seeded (CreatedAt/Name/...): runtime supplies them.
+ OrderLine:['Quantity'],Order:['Total'],GRN:['Reference'],
 });
 
 test('PublishGO converts and stores the package in PostgreSQL (real DB)',
@@ -147,8 +152,8 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   const deniedUser=(await db.query<{id:string}>(
    'INSERT INTO md_users(tenant_id,email,password_hash) VALUES($1,$2,$3) RETURNING id',
    [tenant,'denied@example.test',await auth.hashPassword(password)])).rows[0]!.id;
-  await db.query('INSERT INTO md_custom_permission_definitions(tenant_id,name) VALUES($1,$2)',
-   [tenant,'Till.Refund']);
+  // No custom-permission definition rows: Till.Refund is granted by rule
+  // only, Till.AllowNegativeStock by nobody. Neither may block publish.
   const makeSet=async(apiName:string,rules:Array<[string,string,string]>)=>{
    const id=(await db.query<{id:string}>(
     'INSERT INTO md_permission_sets(tenant_id,api_name,label) VALUES($1,$2,$2) RETURNING id',
@@ -433,7 +438,13 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.ok(adminRole,'Administrator role in package');
   for(const systemObject of ['ObjectDefinition','SetupAudit','NamedCredential','FieldDefinition'])
    assert.ok(!(systemObject in adminRole.objects),systemObject+' must be stripped');
-  assert.ok(!('Till.Undeclared' in adminRole.customPermissions));
+  // Custom permission granted by rule, no definition row: kept + declared
+  // (runtime grants by rule), as are the app-referenced Till.Refund /
+  // Till.AllowNegativeStock with no definition rows seeded.
+  assert.ok('Till.Undeclared' in adminRole.customPermissions);
+  for(const perm of ['Till.Refund','Till.Undeclared',
+   ...(exportPath?[]:['Till.AllowNegativeStock'])])
+   assert.ok(permRow.permissions.customPermissions.includes(perm),perm+' declared');
   assert.ok(!('GhostField' in (adminRole.objects.Product?.fields??{})));
   assert.ok(permRow.permissions.roles.some((r:any)=>r.name==='Profile:TillProfile'));
   assert.ok(permRow.permissions.roles.some((r:any)=>r.name==='Group:TillGroup'));

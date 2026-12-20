@@ -40,11 +40,19 @@
 // kept in denyDetail for a future finer-grained package; the enforced
 // object-level deny is deliberately coarser (never weaker) than SQL.
 
+import { withSystemFields } from '../system-fields.mjs';
+import { withSystemObjects } from '../system-objects.mjs';
+
 export const BUNDLE_KIND = 'go-publish-input-bundle';
 export const PLACEHOLDER_TENANT_ID = 'local-test-tenant';
 
 const ASSET_REF_RE = /asset:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/g;
 const SECRET_KEY_RE = /(password|pin_hash|token|secret|api_key|private_key|credential)/i;
+// An object/field/permission NAMED like a secret (Token, Credential) is
+// runtime-accepted metadata, not a secret: only scalar credential values
+// (or hash keys) strip, never object-shaped definitions/rules.
+const isSecretEntry = (k, v) => SECRET_KEY_RE.test(k)
+  && (typeof v === 'string' || typeof v === 'number' || /(_hash|password)$/i.test(k));
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fieldName = (f) => (typeof f === 'string' ? f : f?.apiName ?? f?.name ?? null);
@@ -86,7 +94,7 @@ function findSecretKeys(value, path, out) {
     value.forEach((v, i) => findSecretKeys(v, `${path}[${i}]`, out));
   } else if (isObj(value)) {
     for (const [k, v] of Object.entries(value)) {
-      if (SECRET_KEY_RE.test(k)) out.push(`${path}.${k}`);
+      if (isSecretEntry(k, v)) out.push(`${path}.${k}`);
       else findSecretKeys(v, `${path}.${k}`, out);
     }
   }
@@ -177,6 +185,7 @@ export function validateBundle(bundle, { real = false } = {}) {
       if (names.has(fname.toLowerCase())) warn(`schema object ${name} has duplicate field ${fname}; first kept`);
       names.add(fname.toLowerCase()); // api names are case-insensitive in SQL
     }
+    for (const f of withSystemFields()) names.add(f.toLowerCase());
     schemaFields.set(name.toLowerCase(), names);
   }
 
@@ -217,12 +226,14 @@ export function validateBundle(bundle, { real = false } = {}) {
       : Object.keys(role.customPermissions ?? {}).filter((k) => role.customPermissions[k]);
     for (const name of granted) {
       if (!declaredCustom || !declaredCustom.has(String(name))) {
-        warn(`role ${role.name}: grant of undeclared custom permission ${name} stripped`);
+        warn(`role ${role.name}: grant of custom permission ${name} kept `
+          + '(no definition row; declared in package, runtime decides by rule)');
       }
     }
     for (const name of Object.keys(role.deny?.customPermissions ?? {})) {
       if (declaredCustom && !declaredCustom.has(String(name))) {
-        warn(`role ${role.name}: deny of undeclared custom permission ${name} stripped`);
+        warn(`role ${role.name}: deny of custom permission ${name} kept `
+          + '(no definition row; declared in package, runtime decides by rule)');
       }
     }
     // Page rules for pages outside this app (platform roles again).
@@ -329,7 +340,7 @@ const normalizeHomePages = (homePages) => {
 const stripSecrets = (value) => {
   if (Array.isArray(value)) return value.map(stripSecrets);
   if (isObj(value)) return Object.fromEntries(Object.entries(value)
-    .filter(([k]) => !SECRET_KEY_RE.test(k))
+    .filter(([k, v]) => !isSecretEntry(k, v))
     .map(([k, v]) => [k, stripSecrets(v)]));
   return value;
 };
@@ -358,8 +369,7 @@ export function bundleToConvertArgs(bundle) {
   const objects = {};
   for (const [name, def] of Object.entries(bundle?.schema?.objects ?? {})) {
     const fields = Array.isArray(def) ? def : def?.fields ?? [];
-    objects[name] = [...new Map(fields.map(fieldName).filter(Boolean)
-      .map((f) => [f.toLowerCase(), f])).values()];
+    objects[name] = withSystemFields(fields.map(fieldName).filter(Boolean));
   }
   return {
     input,
@@ -370,7 +380,7 @@ export function bundleToConvertArgs(bundle) {
       // no bytes then blocks conversion instead of shipping a broken image.
       assets: Array.isArray(bundle?.assets) ? bundle.assets : [],
       version: bundle?.version,
-      schema: Object.keys(objects).length ? { objects } : undefined,
+      schema: { objects: withSystemObjects(objects) },
       permissionSchema: bundle?.permissions
         ? {
           roles: bundle.permissions.roles ?? [],

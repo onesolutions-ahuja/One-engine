@@ -157,7 +157,7 @@ export function classifyProperty(type, key, value) {
   }
   if (EXTRA_BINDING_PROPERTIES.has(key) || LOGIC_PROPERTIES.has(key)
       || LOGIC_KEY.test(key) || LOGIC_PATTERN.test(key)) return 'binding';
-  if (EXTRA_UI_PROPERTIES.has(key) || COMMON_PROPERTIES.has(key)
+  if (EXTRA_UI_PROPERTIES.has(key) || COMMON_PROPERTIES.has(key) || RUNTIME_COMMON_PROPERTIES.has(key)
       || PART_ALIAS_PROPERTIES.has(key) || key === 'gap') return 'ui';
   if ((SAVED_PROPERTIES[type] ?? []).includes(key)) return 'ui';
   if ((PROP_KEYS[type] ?? []).includes(key)) return 'ui';
@@ -209,13 +209,15 @@ export const catalogFamilies = (type) => PROPERTY_CATALOG.components[type]?.fami
 // same relative path resolves in either. GO_CONVERTER_ONE_ENGINE (repo
 // root) overrides. Falls back to the generated checker catalog when the
 // web tree is absent (e.g. a server-only deployment).
-function loadRuntimeSavedProperties() {
+function runtimeRoots() {
   const here = new URL('.', import.meta.url).pathname;
-  const roots = [process.env.GO_CONVERTER_ONE_ENGINE,
+  return [process.env.GO_CONVERTER_ONE_ENGINE,
     new URL('../../../../', import.meta.url).pathname,
     join(here, '..', '..', 'One-engine'), join(here, '..', '..', '..', 'One-engine'),
   ].filter(Boolean);
-  for (const root of roots) {
+}
+function loadRuntimeSavedProperties() {
+  for (const root of runtimeRoots()) {
     const file = join(root, 'apps/web/src/component-libraries/smart/shared/savedPropertyManifest.mjs');
     if (!existsSync(file)) continue;
     try {
@@ -229,6 +231,30 @@ function loadRuntimeSavedProperties() {
 const runtimeCatalog = loadRuntimeSavedProperties();
 export const RUNTIME_SAVED_PROPERTIES = runtimeCatalog.props;
 export const CATALOG_SOURCE = runtimeCatalog.source;
+// Component types + common properties read live from the runtime too, so a
+// new component/common property the runtime accepts never blocks publish
+// waiting for a catalog regeneration (drift principle).
+function loadRuntimeManifest() {
+  const types = new Set(); const common = new Set();
+  for (const root of runtimeRoots()) {
+    const manifestFile = join(root, 'apps/web/src/component-libraries/manifest.json');
+    const commonFile = join(root, 'apps/web/src/component-libraries/common-properties.mjs');
+    try {
+      if (existsSync(manifestFile)) {
+        for (const m of readFileSync(manifestFile, 'utf8').matchAll(/smart_[a-z_]+/g)) types.add(m[0]);
+      }
+      if (existsSync(commonFile)) {
+        for (const m of readFileSync(commonFile, 'utf8')
+          .matchAll(/"propertyKey":\s*"([^"]+)"/g)) common.add(m[1]);
+      }
+    } catch { /* generated catalog fallback */ }
+    if (types.size || common.size) break;
+  }
+  return { types, common };
+}
+const runtimeManifest = loadRuntimeManifest();
+export const RUNTIME_COMPONENT_TYPES = runtimeManifest.types;
+export const RUNTIME_COMMON_PROPERTIES = runtimeManifest.common;
 
 // Numbered family key beyond catalog max (e.g. cart customButton3/5 when
 // manifest lists 1-2): supported if the family + suffix exist in catalog.
@@ -253,6 +279,7 @@ export function widgetForType(type) {
   // Component the runtime manifest knows but shell map predates: widget is
   // the type itself (shell registry decides), never a sample-list block.
   if (RUNTIME_SAVED_PROPERTIES[type]) return type;
+  if (RUNTIME_COMPONENT_TYPES.has(type)) return type;
   if (PROPERTY_CATALOG.components[type]) return type;
   return null;
 }

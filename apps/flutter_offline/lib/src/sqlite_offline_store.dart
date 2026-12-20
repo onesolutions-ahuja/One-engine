@@ -138,6 +138,13 @@ class SqliteOfflineStore implements OfflineStore {
     Map<String, Object?> body,
   ) async {
     final response = await _config.transport.postJson(path, body);
+    return _storeResponse(key, response);
+  }
+
+  Future<CachedData> _storeResponse(
+    String key,
+    Map<String, Object?> response,
+  ) async {
     final version = response['version'];
     await noteServerState(
       appVersion: version is int ? version : null,
@@ -193,6 +200,25 @@ class SqliteOfflineStore implements OfflineStore {
   @override
   Future<CachedData?> readCachedPageData(String page) async =>
       _readCache('page:$page');
+
+  @override
+  Future<CachedData> fetchAndCacheLayout() async {
+    try {
+      final response = await _config.transport.getJson('$_appPath/layout');
+      // Version in the ui.json header clears stale cache first
+      // (inside _storeResponse), then the new layout is stored.
+      return _storeResponse('layout', response);
+    } on OfflineTransportException catch (error) {
+      if (error.statusCode == 304) {
+        final cached = _readCache('layout');
+        if (cached != null) return cached;
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<CachedData?> readCachedLayout() async => _readCache('layout');
 
   @override
   Future<CachedData> fetchAndCacheQuery(

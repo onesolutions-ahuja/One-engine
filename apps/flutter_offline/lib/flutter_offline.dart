@@ -25,8 +25,14 @@ export 'src/sqlite_offline_store.dart' show openOfflineStore;
 /// One HTTP call the shell performs for this package (adds auth).
 /// Returns the decoded JSON body; throws [OfflineTransportException]
 /// for network failure or a non-2xx server error body.
-abstract interface class OfflineTransport {
+abstract class OfflineTransport {
   Future<Map<String, Object?>> postJson(String path, Map<String, Object?> body);
+
+  /// GET JSON (layout). Shell implements with auth + ETag handling:
+  /// return the body on 200, throw OfflineTransportException with
+  /// statusCode 304 when unchanged.
+  Future<Map<String, Object?>> getJson(String path) =>
+      throw UnimplementedError('transport must implement getJson');
 }
 
 class OfflineTransportException implements Exception {
@@ -200,6 +206,17 @@ abstract interface class OfflineStore {
 
   /// Cached page data, or null when never fetched.
   Future<CachedData?> readCachedPageData(String page);
+
+  /// Fetch ui.json layout online and cache it; returns the fresh
+  /// body. A version change clears the whole cache first (page data
+  /// included), then the new layout is stored. Throws
+  /// [OfflineTransportException] when offline — shell falls back to
+  /// [readCachedLayout]. A 304 from the transport returns the
+  /// cached layout unchanged.
+  Future<CachedData> fetchAndCacheLayout();
+
+  /// Cached ui.json layout, or null when never fetched.
+  Future<CachedData?> readCachedLayout();
 
   /// Fetch one shared query online and cache it by query id.
   Future<CachedData> fetchAndCacheQuery(

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_offline/flutter_offline.dart';
 import 'package:test/test.dart';
 
-class FakeTransport implements OfflineTransport {
+class FakeTransport extends OfflineTransport {
   bool online = true;
   int version = 1;
   String? permissionsVersion;
@@ -39,6 +39,24 @@ class FakeTransport implements OfflineTransport {
       return {'ok': true};
     }
     throw StateError('unexpected path $path');
+  }
+
+  bool layoutUnchanged = false;
+
+  @override
+  Future<Map<String, Object?>> getJson(String path) async {
+    if (!online) throw OfflineTransportException('network unreachable');
+    if (layoutUnchanged) {
+      throw OfflineTransportException('not modified', statusCode: 304);
+    }
+    return {
+      'schemaVersion': 1,
+      'kind': 'go-publish-ui-package',
+      'version': version,
+      'pages': [
+        {'key': 'home'},
+      ],
+    };
   }
 }
 
@@ -236,6 +254,29 @@ void main() {
     } on StateError catch (error) {
       expect(error.message, contains('no SQLCipher'));
     }
+  });
+
+  test('layout cache: fetch, offline read, 304 keeps cached', () async {
+    final fresh = await store.fetchAndCacheLayout();
+    expect(fresh.version, 1);
+    transport.online = false;
+    expect(
+      (await store.readCachedLayout())!.body['kind'],
+      'go-publish-ui-package',
+    );
+    transport.online = true;
+    transport.layoutUnchanged = true;
+    expect((await store.fetchAndCacheLayout()).version, 1);
+  });
+
+  test('layout version change clears page data cache', () async {
+    await store.fetchAndCacheLayout();
+    await store.fetchAndCachePageData('home');
+    transport.version = 2;
+    final fresh = await store.fetchAndCacheLayout();
+    expect(fresh.version, 2);
+    expect(await store.readCachedPageData('home'), isNull);
+    expect((await store.readCachedLayout())!.version, 2);
   });
 
   test('clearAll wipes cache and queue', () async {

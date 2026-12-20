@@ -35,8 +35,11 @@ GO Publish offline package. Separate Dart package; the Flutter shell
   calling `noteServerState(...)`. Queue is kept; replay validates
   server-side. Note: Agent 2's API sends `version` today but no
   permissions fingerprint yet — shell can pass one when it exists.
-- Public API: `lib/flutter_offline.dart` — cache read/fetch, enqueue,
-  `syncNow()`, status + stream, failed list, `clearAll()`.
+- Public API: `lib/flutter_offline.dart` — cache read/fetch (page
+  data, shared queries, ui.json layout via `fetchAndCacheLayout()` /
+  `readCachedLayout()`, 304 keeps cached), enqueue, `syncNow()`,
+  status + stream, failed list, `clearAll()`. Layout version change
+  clears the whole cache like page data.
 
 ## Dependencies
 

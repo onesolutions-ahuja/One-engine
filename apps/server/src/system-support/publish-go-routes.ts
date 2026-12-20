@@ -1,6 +1,6 @@
 import type {Express} from 'express';
 import {existsSync,readdirSync,readFileSync,rmSync,writeFileSync,lstatSync,readlinkSync} from 'node:fs';
-import {isAbsolute,join,relative,resolve} from 'node:path';
+import {dirname,isAbsolute,join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
@@ -29,10 +29,13 @@ import {
  * partial version. A failure here touches nothing else: normal publish and
  * the running app do not read these folders.
  *
- * Output root: GO_PUBLISH_ROOT, a disk kept across deploys like
- * UNE_PAGE_CODE_ROOT. In production Publish GO refuses to run without it:
- * the default <server>/go-published sits in the deploy tree and the next
- * deploy would wipe every published package. Dev/test keep the default.
+ * Output root, zero setup: GO_PUBLISH_ROOT when set; else, when
+ * UNE_PAGE_CODE_ROOT is set (the persistent disk prod already has), the
+ * sibling folder <parent of UNE_PAGE_CODE_ROOT>/go-published — same disk,
+ * kept across deploys, and outside the code folder so its scanner never
+ * mistakes packages for a tenant. Only when neither is set does production
+ * refuse to run: the dev default <server>/go-published sits in the deploy
+ * tree and the next deploy would wipe every published package.
  *
  * Order: the builder records the new app version, converts THAT version
  * here (body.version), and only makes it live when this succeeds — a
@@ -59,18 +62,31 @@ export type PublishGoDeps={
 export const GO_KEEP_VERSIONS=10;
 const SAFE_ID=/^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
+/**
+ * Persistent root derived from UNE_PAGE_CODE_ROOT: its sibling
+ * go-published folder. Sibling, not inside: the page-code scanner reads
+ * every folder under UNE_PAGE_CODE_ROOT as a tenant slug. Absolute only,
+ * matching pageCodeRoot(); a relative value is not a known persistent disk.
+ */
+function derivedPublishRoot(env:NodeJS.ProcessEnv):string|null{
+ const codeRoot=String(env.UNE_PAGE_CODE_ROOT??'').trim();
+ if(!codeRoot||!isAbsolute(codeRoot))return null;
+ return join(dirname(resolve(codeRoot)),'go-published');
+}
+
 export function goPublishRoot(env:NodeJS.ProcessEnv=process.env):string{
  const configured=String(env.GO_PUBLISH_ROOT??'').trim();
  if(configured)return isAbsolute(configured)?configured:resolve(configured);
- return fileURLToPath(new URL('../../go-published/',import.meta.url));
+ return derivedPublishRoot(env)
+  ??fileURLToPath(new URL('../../go-published/',import.meta.url));
 }
 
 /** Setup blocker when production has no persistent publish root, else null. */
 export function goPublishRootBlocker(env:NodeJS.ProcessEnv=process.env):string|null{
  if(env.NODE_ENV!=='production')return null;
- if(String(env.GO_PUBLISH_ROOT??'').trim())return null;
- return 'PublishGO is not set up on this server: set GO_PUBLISH_ROOT to a folder '
-  +'on a disk kept across deploys (like UNE_PAGE_CODE_ROOT), then publish again. '
+ if(String(env.GO_PUBLISH_ROOT??'').trim()||derivedPublishRoot(env))return null;
+ return 'PublishGO is not set up on this server: set GO_PUBLISH_ROOT (or '
+  +'UNE_PAGE_CODE_ROOT) to a folder on a disk kept across deploys, then publish again. '
   +'No Go package was written.';
 }
 

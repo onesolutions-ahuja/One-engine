@@ -89,9 +89,23 @@ function harness(options:{
 const versionsOf=(root:string)=>readdirSync(join(root,'tenants','tnt_1','apps','app_1','versions'))
  .sort((a,b)=>Number(a)-Number(b));
 
-test('publish root: GO_PUBLISH_ROOT wins, else a go-published folder by the server',()=>{
+test('publish root: GO_PUBLISH_ROOT wins, else sibling of UNE_PAGE_CODE_ROOT, else by the server',()=>{
  assert.equal(goPublishRoot({GO_PUBLISH_ROOT:'/srv/go'} as NodeJS.ProcessEnv),'/srv/go');
+ assert.equal(
+  goPublishRoot({GO_PUBLISH_ROOT:'/srv/go',UNE_PAGE_CODE_ROOT:'/data/page-code'} as NodeJS.ProcessEnv),
+  '/srv/go','explicit root beats the derived one');
+ // Zero setup: sibling of the persistent code folder, never inside it
+ // (the page-code scanner reads folders under it as tenant slugs).
+ assert.equal(
+  goPublishRoot({UNE_PAGE_CODE_ROOT:'/data/page-code'} as NodeJS.ProcessEnv),
+  join('/data','go-published'));
+ assert.equal(
+  goPublishRoot({UNE_PAGE_CODE_ROOT:'/data/page-code/'} as NodeJS.ProcessEnv),
+  join('/data','go-published'),'trailing slash derives the same folder');
  assert.match(goPublishRoot({} as NodeJS.ProcessEnv),/go-published\/?$/);
+ assert.match(
+  goPublishRoot({UNE_PAGE_CODE_ROOT:'relative/code'} as NodeJS.ProcessEnv),
+  /go-published\/?$/,'relative code root is not a known persistent disk');
 });
 
 test('version allocation never rewrites an existing folder',()=>{
@@ -221,7 +235,7 @@ test('blocked conversion: 422 summary, no partial version left behind',async()=>
  }finally{h.cleanup();}
 });
 
-test('production without GO_PUBLISH_ROOT: blocked setup message, no SQL read, nothing written',async()=>{
+test('production root: neither env blocked; UNE_PAGE_CODE_ROOT alone publishes zero-setup',async()=>{
  const h=harness({noPublishRoot:true,env:{NODE_ENV:'production'} as NodeJS.ProcessEnv});
  try{
   const reply=await h.call({version:4});
@@ -233,6 +247,24 @@ test('production without GO_PUBLISH_ROOT: blocked setup message, no SQL read, no
   assert.match(blocked[0]??'',/kept across deploys/);
   assert.equal(h.readCalls.length,0,'blocked before any SQL read');
  }finally{h.cleanup();}
+ // Zero setup: only UNE_PAGE_CODE_ROOT set (as on prod) — package lands in
+ // its sibling go-published folder, nothing inside the code folder.
+ const derived=harness({noPublishRoot:true,env:{
+  NODE_ENV:'production',
+  UNE_PAGE_CODE_ROOT:join(tmpdir(),'publish-go-derived','page-code'),
+ } as NodeJS.ProcessEnv});
+ try{
+  const reply=await derived.call();
+  assert.equal(reply.error,null);
+  assert.equal(reply.status,200);
+  assert.equal(reply.body?.status,'published');
+  const sibling=join(tmpdir(),'publish-go-derived','go-published');
+  assert.equal(existsSync(join(sibling,String(reply.body?.path),'ui.json')),true,
+   'package written to the derived sibling folder');
+  assert.equal(existsSync(join(tmpdir(),'publish-go-derived','page-code')),false,
+   'nothing written inside the code folder');
+  rmSync(join(tmpdir(),'publish-go-derived'),{recursive:true,force:true});
+ }finally{derived.cleanup();}
  // Dev/test default still works without the env var.
  const dev=harness({env:{NODE_ENV:'development'} as NodeJS.ProcessEnv});
  try{

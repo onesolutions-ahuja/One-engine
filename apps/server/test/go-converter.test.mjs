@@ -61,19 +61,36 @@ test('formula property preserved as binding, not dropped', () => {
     { kind: 'binding', source: '=@ThisPage.Cart.Total', phase: 'data', functionsKey: 'home/title/text' });
 });
 
-test('unknown component + unknown property kept exact with warnings', () => {
+test('unknown component + unknown property blocked, no loadable package', () => {
   const input = sample();
   input.pages[0].components.push(
     { id: 'x', type: 'Custom:magic', label: 'Magic', visible: true, properties: {} },
     { id: 'y', type: 'smart_label', label: 'Y', visible: true, properties: { madeUpProp: 1 } },
   );
   const r = convertApp(input, { outDir: out(), version: 1 });
-  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupported));
+  assert.equal(r.status, 'blocked');
   for (const f of ['ui.json', 'functions.json', 'data.json', 'permissions.json']) {
-    assert.equal(existsSync(join(r.versionDir, f)), true, f);
+    assert.equal(existsSync(join(r.versionDir, f)), false, f);
   }
-  assert.ok(r.report.warnings.some((w) => /unknown component/.test(w)));
-  assert.ok(r.report.warnings.some((w) => /unknown property/.test(w)));
+  assert.deepEqual(r.report.unsupported.map((u) => u.kind).sort(),
+    ['unknown-component', 'unknown-property']);
+  assert.equal(read(join(r.versionDir, 'manifest.json')).status, 'blocked');
+});
+
+test('broken/unknown formula and VB blocked, grouped, never kept exact', () => {
+  const input = sample();
+  input.pages[0].components[1].properties.text = '=BOGUS(1)';
+  input.pages[0].components[2].properties.actionFlows = {
+    click: { code: 'Frobnicate the thing' },
+  };
+  const r = convertApp(input, { outDir: out(), version: 1 });
+  assert.equal(r.status, 'blocked', JSON.stringify(r.report.warnings));
+  assert.deepEqual(r.report.unsupported.map((u) => u.kind),
+    ['formula-blocked', 'formula-blocked']);
+  assert.equal(r.report.unsupportedGrouped
+    .filter((g) => g.kind === 'formula-blocked')
+    .reduce((n, g) => n + g.count, 0), 2, JSON.stringify(r.report.unsupportedGrouped));
+  assert.equal(existsSync(join(r.versionDir, 'functions.json')), false);
 });
 
 test('retention: version folders auto-increment, keep last 10', () => {

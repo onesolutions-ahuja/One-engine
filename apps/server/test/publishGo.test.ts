@@ -283,11 +283,11 @@ test('blocked bundle: 422 with bundle AND converter blockers in one list, no row
  assert.equal(h.db.packages.length,0,'blocked = no row');
 });
 
-test('nasty tenant data warns+strips, never blocks: unknown component/property, missing asset, duplicate/system roles',async()=>{
+test('nasty tenant data warns+strips, never blocks: missing asset, duplicate id/system roles',async()=>{
  const nasty=bundle({
   pages:{'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
    {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{}},
-   {id:'x',type:'Custom:magic',label:'Magic',visible:true,parentId:'root',properties:{madeUp:1}},
+   {id:'x',type:'smart_label',label:'First',visible:true,parentId:'root',properties:{text:'first'}},
    {id:'x',type:'smart_label',label:'Dup',visible:true,parentId:'root',
     properties:{text:'hi',imageSource:'asset:11111111-2222-4333-8444-555555555555'}},
   ]}},
@@ -303,7 +303,7 @@ test('nasty tenant data warns+strips, never blocks: unknown component/property, 
  assert.equal(reply.error,null,JSON.stringify(reply.body));
  assert.equal(reply.status,200,JSON.stringify(reply.body).slice(0,1500));
  const warnings=reply.body?.warnings as string[];
- for(const pattern of [/unknown component/,/unknown property/,/duplicate\/missing component id/,
+ for(const pattern of [/duplicate\/missing component id/,
    /image will be missing/,/ObjectDefinition stripped/,/duplicate permission role/,
    /role without a name/,/unknown role GhostRole/])
   assert.ok(warnings.some(w=>pattern.test(w)),pattern+' in '+warnings.join('; '));

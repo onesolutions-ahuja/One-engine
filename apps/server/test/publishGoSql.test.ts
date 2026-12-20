@@ -325,8 +325,9 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
       +'(tenant_id,app_api,version,page_api,layout_variant,page_version,menu_position)'
       +' VALUES($1,$2,$3,$4,$5,1,$6)',[tenant,appApi,version,apiName,variant,position++]);
   }
-  // Nasty page only in 626: unknown component/property, duplicate
-  // component id, missing asset, string limit, bad sort/filter entries.
+  // Nasty page only in 626: duplicate component id, missing asset,
+  // bad sort/filter entries (warn+strip, never block).
+  // Unknown component/property/formula/VB block instead — unit-tested.
   const nastyPageId=(await db.query<{id:string}>(
    "INSERT INTO md_page_definitions(tenant_id,api_name,title,enabled) VALUES($1,'nasty_page','Nasty',true) RETURNING id",
    [tenant])).rows[0]!.id;
@@ -338,12 +339,12 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
    +" VALUES($1,$2,'Desktop',1,'Nasty','free-canvas',1920,1080)",[tenant,nastyPageId]);
   const nastyComponents:Component[]=[
    {id:'root',type:'Custom:smart_container',label:'Root',region:'main',visible:true,properties:{}},
-   {id:'magic',type:'Custom:magic_widget',label:'Magic',region:'main',visible:true,parentId:'root',
-    properties:{madeUpProp:1,imageSource:'asset:99999999-8888-4777-8666-555555555555'}},
+   {id:'magic',type:'Custom:smart_label',label:'Magic',region:'main',visible:true,parentId:'root',
+    properties:{text:'magic',imageSource:'asset:99999999-8888-4777-8666-555555555555'}},
    {id:'magic',type:'Custom:smart_label',label:'Dup',region:'main',visible:true,parentId:'root',
     properties:{text:'dup'}},
    {id:'grid',type:'Custom:smart_card_grid',label:'Grid',region:'main',visible:true,parentId:'root',
-    properties:{objectApiName:'Product',titleField:'Name',limit:'10',
+    properties:{objectApiName:'Product',titleField:'Name',
      tableSort:'Name sideways, Price desc',sortDirection:'sideways',
      filters:[{field:'Name',operator:'SoundsLike',value:'x'},
       {field:'Bad Field!',operator:'Equals',value:'y'}],filterLogic:'XOR'}},
@@ -419,7 +420,7 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.ok(publishWarnings.some(w=>/some_other_app.*stripped/.test(w)),
    JSON.stringify(publishWarnings).slice(0,1000));
   // Reader strips system rules before packaging; warnings carry them.
-  for(const pattern of [/unknown component/,/unknown property/,/image will be missing/,
+  for(const pattern of [/image will be missing/,
     /unknown filter operator/,/unknown tableSort/])
    assert.ok(publishWarnings.some(w=>pattern.test(w)),
     pattern+' in '+JSON.stringify(publishWarnings).slice(0,2000));

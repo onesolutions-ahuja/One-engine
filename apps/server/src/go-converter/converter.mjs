@@ -151,12 +151,13 @@ function convertPage(page, report) {
   const nodes = new Map();
   for (const c of flat) {
     const type = normalizeType(c.type);
-    const widget = COMPONENT_WIDGETS[type] ?? 'unknown-placeholder';
-    if (!COMPONENT_WIDGETS[type]) {
-      // Tenant/custom component the catalog does not know: keep it exact
-      // as a placeholder node + warn. Dropping/blocking loses the page;
-      // shell renders a placeholder until the component is converted.
-      report.warnings.push(`${pageKey}/${c.id}: unknown component ${c.type} kept as placeholder`);
+    const widget = COMPONENT_WIDGETS[type];
+    if (!widget) {
+      // Proper converter, no shortcuts: a component the catalog does not
+      // know cannot run in the shell, so it blocks publish (grouped in
+      // the report with every other blocker, never a placeholder).
+      report.unsupported.push({ kind: 'unknown-component', page: pageKey, variant: page.variant, componentId: c.id, type: c.type });
+      continue;
     }
     const properties = {};
     const builder = {};
@@ -171,10 +172,14 @@ function convertPage(page, report) {
           converted = convertBindingValue(key, value, report.formulaStats);
           report.functionsConverted += 1;
         } catch (e) {
-          // Broken/unknown formula: runtime already errors/no-ops per
-          // component and the page runs. Keep exact source + warn;
-          // shell mirrors runtime. Never block whole publish for one.
-          report.warnings.push(`${pageKey}/${c.id}.${key}: formula not converted (${e.message}); source kept exact`);
+          // Broken/unknown formula or VB: the shell cannot run source it
+          // could not convert, so it blocks publish (grouped, with the
+          // command/reason). Never warn-and-keep-exact.
+          report.unsupported.push({
+            kind: 'formula-blocked', page: pageKey, variant: page.variant,
+            componentId: c.id, type, property: key, command: e.command ?? null,
+            reason: e.message,
+          });
         }
         if (converted) report.convertedBindings[`${pageKey}/${c.id}/${key}`] = converted;
         properties[key] = { kind: 'binding', source: value, phase: 'data', functionsKey: `${pageKey}/${c.id}/${key}` };
@@ -186,10 +191,10 @@ function convertPage(page, report) {
       } else if (cls === 'ui' || cls === 'layout') {
         properties[key] = value;
       } else {
-        // Unknown/new runtime property: copy exact + warn (shell fallback
-        // ignores what it does not know). Never block, never drop.
-        properties[key] = value;
-        report.warnings.push(`${pageKey}/${c.id}: unknown property ${type}.${key} kept exact`);
+        // Unknown property: converter does not know what it does, shell
+        // cannot honour it. Blocks publish (grouped), never kept exact
+        // as a silent no-op.
+        report.unsupported.push({ kind: 'unknown-property', page: pageKey, variant: page.variant, componentId: c.id, type, property: key });
       }
     }
     const events = {};

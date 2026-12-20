@@ -100,6 +100,18 @@ test('one component per type is used with props, not copied per instance', () =>
   assert.match(back, /label="Back"/);
 });
 
+test('saved text with quotes still builds: it goes in as an expression, not an attribute string', () => {
+  // Live Quidtill: a hint reading `show as "No bacon" choices` was written
+  // text="show as \"No bacon\" choices", which JSX cannot parse.
+  const jsx = renderComponent(
+    component('a', 'Custom:smart_button', {x: 0, y: 0, width: 180, height: 48},
+      {caption: 'Say "hi" \\ now'}),
+    'SayButton', '', {props: {}, handlers: {}},
+  );
+  assert.match(jsx, /label=\{"Say \\"hi\\" \\\\ now"\}/);
+  assert.doesNotMatch(jsx, /label="Say \\"/);
+});
+
 test('an instance only gets props its component declares', () => {
   const jsx = renderComponent(
     component('a', 'Custom:smart_text', {x: 0, y: 0, width: 200, height: 24}, {

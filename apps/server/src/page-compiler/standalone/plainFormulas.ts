@@ -58,6 +58,8 @@ type Scope={
  rowObject:string;
  /** AS(x) names bound here. */
  aliases:Set<string>;
+ /** Action variables declared once at the top of the action (shared by every nested scope). */
+ declared:Set<string>;
  /** An action: its steps may await. */
  action:boolean;
  loops:number;
@@ -89,7 +91,7 @@ export function parsePlainFormula(source:string):Expression{
  catch(error){return fail(error instanceof Error?error.message:'Invalid formula');}
 }
 
-const scopeOf=(rowObject:string,action:boolean,server=false):Scope=>({usesRow:false,rowObject,aliases:new Set(),
+const scopeOf=(rowObject:string,action:boolean,server=false):Scope=>({usesRow:false,rowObject,aliases:new Set(),declared:new Set(),
  action,loops:0,flags:{navigates:false,data:false},helpers:new Set(),objects:new Set(),issues:[],server});
 
 /** The page value a reference names, as the generated app reads it. */
@@ -488,7 +490,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    const alias=takeAlias(args.pop(),scope,'GETRECORD needs AS(variable) at the end');
    scope.objects.add(object);
    scope.flags.data=true;
-   out.push(declare(scope)+alias+' = await '+(scope.server?'db.get(':'getRecord(')
+   out.push(declare(scope,alias)+alias+' = await '+(scope.server?'db.get(':'getRecord(')
     +q(object)+', '+pairsOf(args,scope,'GETRECORD')+');');
    return;
   }
@@ -509,7 +511,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     :(node.name==='CREATERECORD'
       ?'queueCreate('+q(object)+', '+values+')'
       :'queueUpdate('+q(object)+', '+id+', '+values+')');
-   out.push(alias?declare(scope)+alias+' = '+call+';':call+';');
+   out.push(alias?declare(scope,alias)+alias+' = '+call+';':call+';');
    return;
   }
   case 'DELETERECORD':{
@@ -523,11 +525,15 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
   case 'FOREACH':{
    const body=args.pop()!;
    const alias=takeAlias(args.pop(),scope,'FOREACH needs AS(item) before the step');
+   // The item is the action's own variable when the action also sets that name (LET(item, …)
+   // in the body, or after the loop): then each round assigns it. A `const item` there would
+   // shadow the declared variable and the body's assignment would not build.
+   const item=scope.declared.has(alias)?alias:'const '+alias;
    if(args[0]?.kind==='call'&&args.length===1){
     const inner:string[]=[];
     const itemScope={...scope,aliases:new Set([...scope.aliases,alias])};
     steps(body,itemScope,inner);
-    out.push('for (const '+alias+' of collectionItems('+value(args[0])+')) {',...indent(inner),'}');
+    out.push('for ('+item+' of collectionItems('+value(args[0])+')) {',...indent(inner),'}');
     scope.helpers.add('collectionItems');
     return;
    }
@@ -536,7 +542,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    scope.flags.data=true;
    const inner:string[]=[];
    steps(body,{...scope,aliases:new Set([...scope.aliases,alias])},inner);
-   out.push('for (const '+alias+' of await '+(scope.server?'db.list(':'list(')
+   out.push('for ('+item+' of await '+(scope.server?'db.list(':'list(')
     +q(object)+', '+pairsOf(args,scope,'FOREACH')+')) {',...indent(inner),'}');
    return;
   }
@@ -547,9 +553,10 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    // (the loop declares it before itself when the body first names it), so every round ASSIGNS
    // it. A let here would make a fresh variable each round, and LET(n, n + 1) would read the one
    // it is declaring (TDZ) instead of the previous round's value.
-   const declared=scope.aliases.has(name);
    scope.aliases.add(name);
-   out.push((scope.loops>0&&declared?'':'let ')+name+' = '+value(args[1])+';');
+   // Declared once at the top of the action (compileActionFormula): Dim x = … then x = … is
+   // LET(x, …) twice, and a second `let x` in the same function is a build error.
+   out.push(name+' = '+value(args[1])+';');
    return;
   }
   case 'WHILE':{
@@ -559,22 +566,31 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    // read it before it existed.
    const names=new Set<string>();
    letNamesIn(args[1]!,names);
-   const fresh=[...names].filter(name=>!scope.aliases.has(name));
+   const fresh=[...names].filter(name=>!scope.declared.has(name));
+   for(const name of fresh)scope.declared.add(name);
    if(fresh.length)out.push('let '+fresh.join(', ')+';');
    for(const name of names)scope.aliases.add(name);
    const inner:string[]=[];
    const loopScope:Scope={...scope,loops:scope.loops+1};
    steps(args[1]!,loopScope,inner);
-   out.push('for (let rounds = 0; '+expression(args[0]!,loopScope)+'; rounds++) {',
-    '  if (rounds >= 1000) throw new Error("Do loop stopped after 1000 rounds");',...indent(inner),'}');
+   // The counter is the converter's, never the action's: a variable the action itself calls
+   // "rounds" must stay the action's, in the test and in the body.
+   const rounds=generatedName(scope,'rounds');
+   out.push('for (let '+rounds+' = 0; '+expression(args[0]!,loopScope)+'; '+rounds+'++) {',
+    '  if ('+rounds+' >= 1000) throw new Error("Do loop stopped after 1000 rounds");',
+    ...indent(inner),'}');
    return;
   }
   case 'LOOP':{
    const alias=takeAlias(args[1],scope,'LOOP needs AS(item) after the number of times');
    const inner:string[]=[];
    steps(args[2]!,{...scope,loops:scope.loops+1,aliases:new Set([...scope.aliases,alias])},inner);
-   out.push('for (let index = 1, most = Math.trunc('+value(args[0])+'); index <= most; index++) {',
-    '  const '+alias+' = {Index: index};',...indent(inner),'}');
+   const index=generatedName(scope,'index'),most=generatedName(scope,'most');
+   out.push('for (let '+index+' = 1, '+most+' = Math.trunc('+value(args[0])+'); '
+    +index+' <= '+most+'; '+index+'++) {',
+    // As FOREACH: an item the action also sets is assigned, not re-declared as a const.
+    '  '+(scope.declared.has(alias)?'':'const ')+alias+' = {Index: '+index+'};',
+    ...indent(inner),'}');
    return;
   }
   case 'REPEAT':{
@@ -586,14 +602,18 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    const kept=new Set<string>();
    aliasNamesIn(body,kept);
    for(const name of kept){if(RESERVED.has(name))fail('Invalid result name '+name);scope.aliases.add(name);}
-   if(kept.size)out.push('let '+[...kept].join(', ')+';');
+   const keptFresh=[...kept].filter(name=>!scope.declared.has(name));
+   for(const name of keptFresh)scope.declared.add(name);
+   if(keptFresh.length)out.push('let '+keptFresh.join(', ')+';');
    const inner:string[]=[];
    steps(body,{...scope,loops:scope.loops+1,noDeclare:true},inner);
-   const most=times?value(times):'10';
+   const mostValue=times?value(times):'10';
    const wait=every?value(every):'2';
-   out.push('for (let tries = 0, most = Math.max(1, Math.min(200, Math.trunc(Number('+most+') || 1)));'
-    +' tries < most; tries++) {',...indent(inner),'  if ('+expression(until,scope)+') break;',
-    '  if (tries < most - 1) await waitFor(0, '+wait+');','}');
+   const tries=generatedName(scope,'tries'),most=generatedName(scope,'most');
+   out.push('for (let '+tries+' = 0, '+most+' = Math.max(1, Math.min(200, Math.trunc(Number('
+    +mostValue+') || 1))); '+tries+' < '+most+'; '+tries+'++) {',
+    ...indent(inner),'  if ('+expression(until,scope)+') break;',
+    '  if ('+tries+' < '+most+' - 1) await waitFor(0, '+wait+');','}');
    return;
   }
   case 'EXITLOOP':
@@ -612,7 +632,7 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     // LOCATION(AS(x)): the device's position (data.ts whereIAm, the browser asks for it).
     case 'LOCATION':{
      const alias=takeAlias(args[0],scope,'LOCATION needs AS(x)');
-     out.push(declare(scope)+alias+' = await whereIAm();');
+     out.push(declare(scope,alias)+alias+' = await whereIAm();');
      return;
     }
   case 'SCREEN':{
@@ -697,11 +717,11 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
       // On the server, inside the action (serverActionRuntime.ts): the print service draws it
       // and the step keeps the file it made.
       scope.flags.data=true;
-      out.push((alias?declare(scope)+alias+' = ':'')+'await db.createPdf('
+      out.push((alias?declare(scope,alias)+alias+' = ':'')+'await db.createPdf('
        +args.map(value).join(', ')+');');
       return;
      }
-     out.push((alias?'const '+alias+' = ':'')+'await createPdf('
+     out.push((alias?declare(scope,alias)+alias+' = ':'')+'await createPdf('
       +args.map(value).join(', ')+');');
      return;
     }
@@ -732,11 +752,11 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     // formula uses their result — serverActionRuntime.ts).
     if(scope.server&&SERVER_STEP_CALLS.has(node.name)){
      scope.flags.data=true;
-     out.push((alias?declare(scope)+alias+' = ':'')+'await db.'+call+'('
+     out.push((alias?declare(scope,alias)+alias+' = ':'')+'await db.'+call+'('
       +args.map(value).join(', ')+');');
      return;
     }
-    out.push((alias?declare(scope)+alias+' = ':'')+'await '+call+'('
+    out.push((alias?declare(scope,alias)+alias+' = ':'')+'await '+call+'('
      +args.map(value).join(', ')+');');
    return;
   }
@@ -744,7 +764,18 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
 }
 
 /** The word before a result name: `const` the first time, nothing in a loop that declares it. */
-const declare=(scope:Scope):string=>scope.noDeclare?'':'const ';
+const declare=(scope:Scope,alias?:string):string=>
+ scope.noDeclare||(alias!==undefined&&scope.declared.has(alias))?'':'const ';
+
+/**
+ * A name the converter makes for itself (a loop counter): readable, and never one the action
+ * already uses, so it cannot shadow the action's own variable of that name.
+ */
+function generatedName(scope:Scope,base:string):string{
+ let name=base;
+ for(let n=2;scope.declared.has(name)||scope.aliases.has(name);n++)name=base+n;
+ return name;
+}
 
 /** Every AS(name) inside a step, so a loop can declare its results before it. */
 function aliasNamesIn(node:Expression,out:Set<string>):void{
@@ -819,11 +850,51 @@ export function compileDisplayFormula(source:string,rowObject:string):PlainCode{
  return {expr,helpers:scope.helpers,objects:scope.objects,usesRow:scope.usesRow};
 }
 
+/** Every variable an action sets (LET names and AS results; a loop's own item is not one). */
+function actionVariableNames(node:Expression,out:Set<string>):void{
+ if(!node||typeof node!=='object')return;
+ const record=node as {name?:string;args?:Expression[];left?:Expression;right?:Expression;value?:unknown};
+ const given=(arg:Expression|undefined):string=>{
+  const value=arg?.kind==='literal'||arg?.kind==='reference'?String(arg.value):'';
+  return NAME.test(value)&&!RESERVED.has(value)?value:'';
+ };
+ if(record.name==='LET'){const name=given(record.args?.[0]);if(name)out.add(name);}
+ if(record.name==='AS'){const name=given(record.args?.[0]);if(name)out.add(name);}
+ const args=record.args??[];
+ args.forEach((arg,index)=>{
+  // FOREACH(…, AS(item), body) / LOOP(times, AS(item), body): item is the loop's const.
+  const loopItem=(record.name==='FOREACH'&&index===args.length-2)||(record.name==='LOOP'&&index===1);
+  if(!loopItem)actionVariableNames(arg,out);
+ });
+ if(record.left)actionVariableNames(record.left,out);
+ if(record.right)actionVariableNames(record.right,out);
+ const inside=record.value as {kind?:unknown}|undefined;
+ if(inside&&typeof inside==='object'&&'kind' in inside)actionVariableNames(inside as Expression,out);
+}
+
+/**
+ * An action's variables belong to the action, as Page Builder keeps them in one map: declared
+ * once at the top, assigned wherever the steps set them. Declaring at the first LET instead
+ * broke Dim x = … then x = … (LET twice -> `let x` twice, a build error) and a variable first
+ * set inside an IF/loop branch then read after it.
+ */
+function actionLines(source:string,scope:Scope):string[]{
+ const parsed=parsePlainFormula(source);
+ const names=new Set<string>();
+ actionVariableNames(parsed,names);
+ const out:string[]=[];
+ if(names.size){
+  out.push('let '+[...names].join(', ')+';');
+  for(const name of names){scope.aliases.add(name);scope.declared.add(name);}
+ }
+ steps(parsed,scope,out);
+ return out;
+}
+
 /** An action formula -> the statements of an action function. */
 export function compileActionFormula(source:string,rowObject:string):PlainActionCode{
  const scope=scopeOf(rowObject,true);
- const out:string[]=[];
- steps(parsePlainFormula(source),scope,out);
+ const out=actionLines(source,scope);
  return {lines:out,helpers:scope.helpers,objects:scope.objects,navigates:scope.flags.navigates,
   data:scope.flags.data,issues:scope.issues};
 }
@@ -834,8 +905,7 @@ export function compileActionFormula(source:string,rowObject:string):PlainAction
  */
 export function compileServerActionFormula(source:string,rowObject:string):PlainActionCode{
  const scope=scopeOf(rowObject,true,true);
- const out:string[]=[];
- steps(parsePlainFormula(source),scope,out);
+ const out=actionLines(source,scope);
  return {lines:out,helpers:scope.helpers,objects:scope.objects,navigates:scope.flags.navigates,
   data:scope.flags.data,issues:scope.issues};
 }

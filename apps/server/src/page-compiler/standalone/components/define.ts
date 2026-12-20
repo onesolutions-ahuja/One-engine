@@ -87,7 +87,11 @@ export function literalAttribute(kind: PropKind, value: unknown): string | null 
   // A saved false is written too: a template whose default is on must see it.
   if (kind === 'boolean') return typeof value === 'boolean' ? '={' + String(value) + '}' : null;
   if (kind === 'number') return typeof value === 'number' && Number.isFinite(value) ? '={' + String(value) + '}' : null;
-  if (kind === 'text') return typeof value === 'string' ? '=' + JSON.stringify(value) : null;
+  // A JSX attribute string cannot hold a quote or a backslash escape (`text="say \"hi\""`
+  // does not build): text with either, or a line break, goes in as an expression instead.
+  if (kind === 'text') return typeof value === 'string'
+    ? (/["\\\n\r]/.test(value) ? '={' + JSON.stringify(value) + '}' : '=' + JSON.stringify(value))
+    : null;
   if (kind === 'options' || kind === 'list') return Array.isArray(value) ? '={' + JSON.stringify(value) + '}' : null;
   return null;
 }

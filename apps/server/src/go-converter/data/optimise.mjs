@@ -230,7 +230,9 @@ const normalizeFilter = (filter) => {
   if (!filter || typeof filter !== 'object') return null;
   if ((filter.op === 'and' || filter.op === 'or') && Array.isArray(filter.children)) {
     const children = filter.children.map(normalizeFilter).filter(Boolean)
-      .sort((a, b) => canonical(a).localeCompare(canonical(b)));
+      .map((child) => [canonical(child), child])
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([, child]) => child);
     if (!children.length) return null;
     return children.length === 1 ? children[0] : { op: filter.op, children };
   }

@@ -34,7 +34,14 @@ export function collectCredentialReferences({
       && typeof node.object === 'string' && node.object) {
       add(node.object, usedBy);
     }
-    for (const value of Object.values(node)) walk(value, usedBy);
+    // Steps live under steps/body/elseBody/subs/events; expression trees
+    // (kind: literal/reference/binary/call) never contain steps.
+    if (node.kind && node.kind !== 'action' && node.kind !== 'action-flows'
+      && node.kind !== 'general-code' && node.kind !== 'nested') return;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'expression' || key === 'values' || key === 'fields') continue;
+      walk(value, usedBy);
+    }
   };
   for (const [key, binding] of Object.entries(bindings)) walk(binding, key);
   for (const flow of flows) {

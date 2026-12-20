@@ -50,6 +50,7 @@ function referencedAssetIds(value) {
 }
 /** Deep-rewrite asset:<uuid> references to their package path. */
 function resolveAssetRefs(value, pathById, seen = new WeakMap()) {
+  if (!pathById.size) return value; // no assets: no walk over the package
   if (typeof value === 'string')
     return value.replace(ASSET_REF_RE, (whole, id) => pathById.get(id.toLowerCase()) ?? whole);
   if (Array.isArray(value) || (value && typeof value === 'object')) {
@@ -569,7 +570,8 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const functionsPackage = {
     schemaVersion: 1, kind: 'go-publish-functions-package',
     tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
-    commands: report.formulaStats.commands, references: report.formulaStats.references,
+    commands: { ...report.formulaStats.commands },
+    references: { ...report.formulaStats.references },
     bindings: report.convertedBindings,
     codeModules: (norm.codeModules ?? input.codeModules ?? []).map((m) => m.name),
     flows: convertedFlows.flows,

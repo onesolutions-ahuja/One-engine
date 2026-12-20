@@ -144,7 +144,17 @@ export function familyKnownForType(type, prefix) {
   if (catalogFamilies(type)[prefix]) return true;
   return Object.keys(catalogProperties(type)).some((k) => k.startsWith(prefix));
 }
+// Memoised: classification depends only on type + key + formula-or-not,
+// and a real app classifies ~50k properties (defaults fill included).
+const classifyCache = new Map();
 export function classifyProperty(type, key, value) {
+  const cacheKey = `${type}|${key}|${isFormulaValue(value) ? 1 : 0}`;
+  if (classifyCache.has(cacheKey)) return classifyCache.get(cacheKey);
+  const result = classifyPropertyUncached(type, key, value);
+  classifyCache.set(cacheKey, result);
+  return result;
+}
+function classifyPropertyUncached(type, key, value) {
   if (CONTAINER_PROPERTIES.has(key)) return 'binding';
   // Runtime manifest property type drives class: data = binding.
   const manifestEntry = RUNTIME_SAVED_PROPERTIES[type]?.[key];

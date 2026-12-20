@@ -19,4 +19,10 @@ export async function seedInstalledAppMetadata(
   const {seedOwnerStaff}=await import('./owner-staff.js');
   await seedOwnerStaff(client,tenantId,installerUserId);
  }
+ // A till app sells gift cards from day one: category + denomination products, once.
+ // The seeder itself waits when the app brought no till catalogue fields.
+ if(!isConnectorApp(appApiName)){
+  const {seedGiftCardProducts}=await import('./gift-card-products.js');
+  await seedGiftCardProducts(client,tenantId,installerUserId);
+ }
 }

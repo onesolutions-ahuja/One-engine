@@ -256,9 +256,16 @@ export const F={
   const span=b-a+1;
   if(span>2**32)throw Error('RANDBETWEEN range is too large');
   const buffer=new Uint32Array(1);
-  // Reject the top sliver so every number is equally likely.
+  // Reject the top sliver so every number is equally likely. The server isolate
+  // supplies crypto from the host's secure source; a runtime without it (an
+  // insecure browser context) falls back instead of failing the whole action.
   const limit=Math.floor(2**32/span)*span;
-  do globalThis.crypto.getRandomValues(buffer);while(buffer[0]>=limit);
+  const secure=(globalThis as {crypto?:{getRandomValues?:(a:Uint32Array)=>void}}).crypto;
+  if(typeof secure?.getRandomValues==='function'){
+   do secure.getRandomValues(buffer);while(buffer[0]>=limit);
+  }else{
+   do buffer[0]=Math.floor(Math.random()*2**32);while(buffer[0]>=limit);
+  }
   return a+buffer[0]%span;
  },
  MIN:(...values:unknown[])=>Math.min(...values.map(num)),

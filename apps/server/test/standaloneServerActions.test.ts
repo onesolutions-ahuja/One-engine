@@ -531,3 +531,10 @@ test('a value the action sets is the value its later steps read (the price of TH
  assert.equal(store.InvoiceLine[0]!.Qty,7);
  assert.deepEqual(answer.effects,[{set:{component:'uP',property:'Value',value:7}}]);
 });
+
+test('crypto.getRandomValues works in the standalone sandbox from host entropy',async()=>{
+ const message=await messageOf('var b=new Uint32Array(1); crypto.getRandomValues(b);'
+  +'return {effects:[{dialog:{message:String(1000+b[0]%9000)}}]};');
+ const pin=Number(message);
+ assert.ok(pin>=1000&&pin<=9999,message);
+});

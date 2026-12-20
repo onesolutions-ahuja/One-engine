@@ -70,6 +70,16 @@ export function sandboxIsolateLimit():number{
  return Math.max(1,Math.min(wanted,poolCap));
 }
 
+/** Secure bytes for one action's isolate crypto pool, from the host's crypto.
+ * Loaded by name like node:os above: the web build type-checks this file too. */
+function entropyPool():number[]{
+ const host=(globalThis as {process?:{getBuiltinModule?:(id:string)=>unknown}}).process;
+ const crypto=host?.getBuiltinModule?.('node:crypto') as
+  {randomBytes?:(size:number)=>Iterable<number>}|undefined;
+ if(!crypto?.randomBytes)throw new Error('Secure random source unavailable');
+ return [...crypto.randomBytes(4096)];
+}
+
 let sandboxLimit=0;
 let sandboxRunning=0;
 const sandboxWaiting:Array<()=>void>=[];
@@ -198,6 +208,20 @@ const DESCRIBE=`(function () {
 const BRIDGE=`(function () {
  var host = __une_bridge;
  delete globalThis.__une_bridge;
+ // The isolate has no crypto: the host hands in secure bytes (JSON, like every
+ // other value) and getRandomValues serves from that pool. RANDBETWEEN makes
+ // gift-card PINs, so Math.random alone is not enough on the server.
+ var pool = JSON.parse(__une_entropy);
+ delete globalThis.__une_entropy;
+ var poolAt = 0;
+ globalThis.crypto = { getRandomValues: function (array) {
+  var length = array && array.byteLength;
+  if (!length || length > 65536) throw new Error('getRandomValues needs 1 to 65536 bytes');
+  if (poolAt + length > pool.length) throw new Error('Random source exhausted for this action');
+  new Uint8Array(array.buffer, array.byteOffset, length).set(pool.slice(poolAt, poolAt + length));
+  poolAt += length;
+  return array;
+ } };
  globalThis.__une_call = function (method, argsJson) {
   return host.apply(undefined, [method, argsJson],
    {arguments: {copy: true}, result: {promise: true, copy: true}});
@@ -319,6 +343,7 @@ export async function runSandboxedAction(options:SandboxedActionOptions):
       message:String(step.message??'').slice(0,500)}:null}});
    }
   })));
+  context.global.setSync('__une_entropy',JSON.stringify(entropyPool()));
   isolate.compileScriptSync(BRIDGE,{filename:'une-sandbox'}).runSync(context,{timeout});
   context.global.setSync('__une_action',action);
   context.global.setSync('__une_names',JSON.stringify(DB_METHODS));

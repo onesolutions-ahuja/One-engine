@@ -204,3 +204,15 @@ test('a field the action clears after a save is read as it was on every pass (th
  assert.ok(calls.some(call=>call.startsWith('create Cash')&&call.includes('"Amount":50')),calls.join('\n'));
  assert.equal(values.Float,'');
 });
+
+test('RANDBETWEEN works in the isolate and a replayed pass gets the same PIN',async()=>{
+ const server=serverCode('=ACTIONS(CREATERECORD(GiftCard, Pin, RANDBETWEEN(1000, 9999)), '
+  +'CREATERECORD(CartLine, Quantity, 1))');
+ const calls:string[]=[];
+ await server.actions['pay:click'].run(scope(calls,[]));
+ const pin=calls.find(call=>call.startsWith('create GiftCard'));
+ assert.ok(pin,calls.join('\n'));
+ const value=Number(/"Pin":(\d+)/.exec(pin!)?.[1]);
+ assert.ok(value>=1000&&value<=9999,pin);
+ assert.equal(calls.filter(call=>call.startsWith('create GiftCard')).length,1);
+});

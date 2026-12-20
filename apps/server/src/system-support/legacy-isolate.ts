@@ -26,6 +26,7 @@
  * code runs: they cost no pass and change nothing on the host.
  */
 import ivm from 'isolated-vm';
+import {randomBytes} from 'node:crypto';
 import {buildSync} from 'esbuild';
 import {checkScriptCode,takeSandboxSlotNow,withSandboxSlot,SANDBOX_MEMORY_MB,
  SANDBOX_TIMEOUT_MS} from './script-sandbox.js';
@@ -97,6 +98,24 @@ const PRELUDE=`(function () {
    ? answer.error.message : 'The action failed');
   return answer.value;
  }
+ // The isolate has no crypto of its own: RANDBETWEEN (a gift-card PIN) reads the
+ // host's secure source through the bridge. Bytes are kept by call order and the
+ // order restarts each pass, so a replayed pass gets the same numbers it first
+ // got and its recorded steps still match.
+ var randomKept = [], randomAt = 0;
+ globalThis.__une_random_reset = function () { randomAt = 0; };
+ globalThis.crypto = { getRandomValues: function (array) {
+  var length = array && array.byteLength;
+  if (!length || length > 65536) throw new Error('getRandomValues needs 1 to 65536 bytes');
+  var at = randomAt++;
+  var kept = randomKept[at];
+  if (!kept || kept.length !== length) {
+   kept = value('randomBytes', [length]);
+   randomKept[at] = kept;
+  }
+  new Uint8Array(array.buffer, array.byteOffset, length).set(kept);
+  return array;
+ } };
  function step(method, args) {
   if (__une_need) throw pause;
   var at = __une_calls++;
@@ -152,7 +171,8 @@ function preludeText():string{
 /** The state of ONE pass, on the isolate's global object: the prelude's steps read it there. */
 const PASS_START=`globalThis.__une_memo = JSON.parse(__une_memo_json);
  globalThis.__une_calls = 0;
- globalThis.__une_need = null;`;
+ globalThis.__une_need = null;
+ if (globalThis.__une_random_reset) globalThis.__une_random_reset();`;
 
 const ASYNC_DRIVER=`(async function () {
 ${'@@PASS@@'}
@@ -307,7 +327,12 @@ function openIsolate(options:LegacyRunOptions){
  const context=isolate.createContextSync();
  context.global.setSync('__une_read',new ivm.Reference((method:unknown,argsJson:unknown)=>{
   try{
-   const value=options.host.read(String(method),JSON.parse(String(argsJson)) as unknown[]);
+   const args=JSON.parse(String(argsJson)) as unknown[];
+   // Secure random for the isolate's crypto (see the prelude): host-generated,
+   // never the page scope's, and bounded like the web API.
+   const value=String(method)==='randomBytes'
+    ?[...randomBytes(Math.max(1,Math.min(65536,Math.trunc(Number(args[0]))||1)))]
+    :options.host.read(String(method),args);
    return JSON.stringify({ok:true,value:value===undefined?null:value});
   }catch(error){
    return JSON.stringify({ok:false,error:{message:error instanceof Error?error.message:String(error)}});

@@ -168,7 +168,16 @@ const HELPERS:Record<string,Helper>={
   "const randomBetween = (low: unknown, high: unknown): number => {\n"+
   "  const from = Math.ceil(number(low)), to = Math.floor(number(high));\n"+
   "  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) throw new Error('RANDBETWEEN needs low <= high');\n"+
-  "  return from + Math.floor(Math.random() * (to - from + 1));\n};"},
+  "  const span = to - from + 1;\n"+
+  "  if (span > 4294967296) throw new Error('RANDBETWEEN range is too large');\n"+
+  "  const limit = Math.floor(4294967296 / span) * span;\n"+
+  "  const buffer = new Uint32Array(1);\n"+
+  "  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {\n"+
+  "    do crypto.getRandomValues(buffer); while (buffer[0] >= limit);\n"+
+  "  } else {\n"+
+  "    do buffer[0] = Math.floor(Math.random() * 4294967296); while (buffer[0] >= limit);\n"+
+  "  }\n"+
+  "  return from + buffer[0] % span;\n};"},
  minValue:{needs:['number'],source:"const minValue = (...values: unknown[]): number => Math.min(...values.map(number));"},
  maxValue:{needs:['number'],source:"const maxValue = (...values: unknown[]): number => Math.max(...values.map(number));"},
  formatValue:{needs:['money','text'],source:

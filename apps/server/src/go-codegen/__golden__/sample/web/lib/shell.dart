@@ -99,7 +99,19 @@ class GeneratedData {
       final String encoded = jsonEncode(entry.value);
       if (_lastSeen[entry.key] == encoded) continue;
       _lastSeen[entry.key] = encoded;
-      applyResult(bindingFor(parts[1]), entry.value);
+      // visibleFormula / disabledFormula results drive binding
+      // state only, preserving rows/value already applied.
+      if (entry.key.endsWith('/visibleFormula')) {
+        bindingFor(parts[1]).update(
+            (SmartBinding current) =>
+                current.copyWith(visible: entry.value == true));
+      } else if (entry.key.endsWith('/disabledFormula')) {
+        bindingFor(parts[1]).update(
+            (SmartBinding current) =>
+                current.copyWith(disabled: entry.value == true));
+      } else {
+        applyResult(bindingFor(parts[1]), entry.value);
+      }
     }
   }
 
@@ -136,20 +148,21 @@ class GeneratedData {
         for (final Object? record in result['Records'] as List)
           if (record is Map) Map<String, Object?>.from(record),
       ];
-      controller.value = SmartBinding(
-        value: rows.isEmpty ? null : rows.first,
-        record: rows.isEmpty ? null : rows.first,
-        rows: rows,
-        options: <SmartOption>[
-          for (final Map<String, Object?> row in rows)
-            SmartOption(
-              value: row['Id'] ?? row['id'],
-              label: '${row['Name'] ?? row['Label'] ?? row['Id'] ?? ''}',
-            ),
-        ],
-      );
+      controller.update((SmartBinding current) => current.copyWith(
+            value: rows.isEmpty ? null : rows.first,
+            record: rows.isEmpty ? null : rows.first,
+            rows: rows,
+            options: <SmartOption>[
+              for (final Map<String, Object?> row in rows)
+                SmartOption(
+                  value: row['Id'] ?? row['id'],
+                  label: '${row['Name'] ?? row['Label'] ?? row['Id'] ?? ''}',
+                ),
+            ],
+          ));
     } else {
-      controller.value = SmartBinding(value: result);
+      controller.update(
+          (SmartBinding current) => current.copyWith(value: result));
     }
   }
 }

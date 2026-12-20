@@ -712,8 +712,52 @@ class SmartBinding {
   final Future<void> Function(Object? value)? onChange;
   final Future<void> Function(Object? value)? onTap;
 
-  SmartBinding copyWith({Object? value}) =>
-      SmartBinding(value: value ?? this.value);
+  static const Object _unchanged = Object();
+
+  SmartBinding copyWith({
+    Object? value = _unchanged,
+    Object? displayText = _unchanged,
+    Object? record = _unchanged,
+    Object? disabled = _unchanged,
+    Object? visible = _unchanged,
+    Object? readonly = _unchanged,
+    Object? working = _unchanged,
+    Object? error = _unchanged,
+    Object? options = _unchanged,
+    Object? rows = _unchanged,
+    Object? onChange = _unchanged,
+    Object? onTap = _unchanged,
+  }) =>
+      SmartBinding(
+        value: identical(value, _unchanged) ? this.value : value,
+        displayText: identical(displayText, _unchanged)
+            ? this.displayText
+            : displayText as String?,
+        record: identical(record, _unchanged)
+            ? this.record
+            : record as Map<String, Object?>?,
+        disabled:
+            identical(disabled, _unchanged) ? this.disabled : disabled as bool?,
+        visible:
+            identical(visible, _unchanged) ? this.visible : visible as bool?,
+        readonly:
+            identical(readonly, _unchanged) ? this.readonly : readonly as bool?,
+        working:
+            identical(working, _unchanged) ? this.working : working as bool?,
+        error: identical(error, _unchanged) ? this.error : error as String?,
+        options: identical(options, _unchanged)
+            ? this.options
+            : options as List<SmartOption>?,
+        rows: identical(rows, _unchanged)
+            ? this.rows
+            : rows as List<Map<String, Object?>?>?,
+        onChange: identical(onChange, _unchanged)
+            ? this.onChange
+            : onChange as Future<void> Function(Object? value)?,
+        onTap: identical(onTap, _unchanged)
+            ? this.onTap
+            : onTap as Future<void> Function(Object? value)?,
+      );
 }
 
 class SmartOption {

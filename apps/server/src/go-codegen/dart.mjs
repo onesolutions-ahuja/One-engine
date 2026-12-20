@@ -17,10 +17,15 @@ import { smartWidgetsDart, smartWidgetsPubspec } from './stubs.mjs';
 // as a compile error.
 const WIDGET_CATALOG = JSON.parse(readFileSync(
   new URL('./widget-catalog.json', import.meta.url), 'utf8'));
-// Dropped-key classification checked against the web runtime source:
-// "runtime ignores" is safe to drop; "needs widget" must block
-// publish once Agent 4 has added the real properties. Unknown keys
-// default to "needs widget" (fail safe).
+// Dropped-key classification from Agent 4's audit of all 363
+// PARITY.md keys against the web runtime (2026-12-20): real
+// properties are in the widget catalog and no longer drop;
+// "host-handled" keys are resolved by generated code / the Go
+// server (layout nesting, data.json query filter/object/columns/
+// sort, visible/disabled binding state, page code); "runtime
+// ignores" keys are dead in the web runtime and drop silently.
+// Anything else is "needs widget" and blocks publish by default
+// (options.blockOnNeedsWidget === false opts out, tests only).
 const DROPPED_CLASSIFICATION = JSON.parse(readFileSync(
   new URL('./dropped-classification.json', import.meta.url), 'utf8'));
 export const droppedClassification = (key) =>
@@ -540,7 +545,19 @@ class GeneratedData {
       final String encoded = jsonEncode(entry.value);
       if (_lastSeen[entry.key] == encoded) continue;
       _lastSeen[entry.key] = encoded;
-      applyResult(bindingFor(parts[1]), entry.value);
+      // visibleFormula / disabledFormula results drive binding
+      // state only, preserving rows/value already applied.
+      if (entry.key.endsWith('/visibleFormula')) {
+        bindingFor(parts[1]).update(
+            (SmartBinding current) =>
+                current.copyWith(visible: entry.value == true));
+      } else if (entry.key.endsWith('/disabledFormula')) {
+        bindingFor(parts[1]).update(
+            (SmartBinding current) =>
+                current.copyWith(disabled: entry.value == true));
+      } else {
+        applyResult(bindingFor(parts[1]), entry.value);
+      }
     }
   }
 
@@ -577,20 +594,21 @@ class GeneratedData {
         for (final Object? record in result['Records'] as List)
           if (record is Map) Map<String, Object?>.from(record),
       ];
-      controller.value = SmartBinding(
-        value: rows.isEmpty ? null : rows.first,
-        record: rows.isEmpty ? null : rows.first,
-        rows: rows,
-        options: <SmartOption>[
-          for (final Map<String, Object?> row in rows)
-            SmartOption(
-              value: row['Id'] ?? row['id'],
-              label: '\${row['Name'] ?? row['Label'] ?? row['Id'] ?? ''}',
-            ),
-        ],
-      );
+      controller.update((SmartBinding current) => current.copyWith(
+            value: rows.isEmpty ? null : rows.first,
+            record: rows.isEmpty ? null : rows.first,
+            rows: rows,
+            options: <SmartOption>[
+              for (final Map<String, Object?> row in rows)
+                SmartOption(
+                  value: row['Id'] ?? row['id'],
+                  label: '\${row['Name'] ?? row['Label'] ?? row['Id'] ?? ''}',
+                ),
+            ],
+          ));
     } else {
-      controller.value = SmartBinding(value: result);
+      controller.update(
+          (SmartBinding current) => current.copyWith(value: result));
     }
   }
 }
@@ -686,18 +704,28 @@ linter:
 </html>
 `);
   if (droppedProperties.size) {
-    const lines = [...droppedProperties.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([key, count]) => `- ${key}: ${count} (${droppedClassification(key)})`);
-    if (options.blockOnNeedsWidget) {
-      const blocking = [...droppedProperties.keys()]
-        .filter((key) => droppedClassification(key) === 'needs widget');
-      if (blocking.length) {
-        fail(`publish blocked: ${blocking.length} dropped properties need widget support: ${blocking.slice(0, 10).join(', ')}`, 'PARITY.md');
-      }
+    const blocking = [...droppedProperties.keys()]
+      .filter((key) => droppedClassification(key) === 'needs widget');
+    if (blocking.length && options.blockOnNeedsWidget !== false) {
+      fail(`publish blocked: ${blocking.length} dropped properties need widget support: ${blocking.slice(0, 10).join(', ')}`, 'PARITY.md');
     }
+    const section = (title, classification) => {
+      const lines = [...droppedProperties.entries()]
+        .filter(([key]) => droppedClassification(key) === classification)
+        .sort((a, b) => b[1] - a[1])
+        .map(([key, count]) => `- ${key}: ${count}`);
+      return lines.length ? `## ${title}\n\n${lines.join('\n')}\n` : '';
+    };
     files.set('web/PARITY.md',
-      `# Properties the smart_widgets API does not accept yet\n\n${lines.join('\n')}\n`);
+      '# Dropped properties (not widget parameters)\n\n'
+      + 'Host-handled keys are resolved by generated code / the Go '
+      + 'server (layout nesting, data.json query filter/object/'
+      + 'columns/sort, visible/disabled binding state, page code). '
+      + 'Runtime-ignored keys are dead in the web runtime and drop '
+      + 'silently. Any other dropped key blocks publish.\n\n'
+      + section('Host-handled', 'host-handled')
+      + section('Runtime ignores', 'runtime ignores')
+      + section('Needs widget (blocks publish)', 'needs widget'));
   }
   if (options.includeSmartWidgetsStub !== false) {
     const usedWidgets = [...used.values()]

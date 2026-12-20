@@ -98,11 +98,17 @@ on the Go server.
    merged proposal is approved. Also still
    failing: increment/decrement sibling formulas, query
    `expressionFields`, secondary-object queries.
-3. smart_widgets API gaps: no component id/label/region/position/
-   visible parameters (id is kept as the widget `key`, visible=false
-   wraps in `Visibility`; label/region/position are dropped), and
-   children only on smart_container / pages only on smart_multipage
-   (other nested children fail generation).
+3. Dropped properties: `widget-catalog.json` is extracted from
+   Agent 4's `*.props.g.dart` plus hand-written widget parameters.
+   A saved property the widget does not accept is classified in
+   `dropped-classification.json` (Agent 4 audit, 2026-12-20):
+   host-handled (layout nesting, data.json query filter/object/
+   columns/sort, visible/disabled binding state, page code) or
+   runtime-ignored (dead in the web runtime, drops silently), and
+   listed in generated `web/PARITY.md`. Any other dropped key is
+   "needs widget" and blocks generation by default
+   (`blockOnNeedsWidget: false` opts out, tests only). Children
+   only on smart_container / pages only on smart_multipage.
 4. Agent 1 sample uses property names that are not saved properties
    (`gap`, `fontSize`, `textColor`, `label`, `accentColor`, `size`,
    `disabled`, `text`); against the real smart_widgets those named

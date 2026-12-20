@@ -237,6 +237,34 @@ test('REPEAT, STATE, TABLE, COLLECTION and nested formulas generate plain logic'
   assert.match(page, /home\/grid\/customButtons#0\.action/);
 });
 
+test('needs-widget dropped property blocks publish by default', () => {
+  const pkg = clone(samplePackage());
+  pkg.ui.pages[0].components[0].children[0].properties.totallyUnknownProp = 'x';
+  assert.throws(() => generate(pkg),
+    /publish blocked: 1 dropped properties need widget support: smart_\w+\.totallyUnknownProp/);
+  // Opt-out exists for tests only; PARITY.md still lists the key.
+  const files = generate(pkg, { blockOnNeedsWidget: false });
+  assert.match(files.get('web/PARITY.md'), /Needs widget \(blocks publish\)/);
+});
+
+test('host-handled and runtime-ignored dropped keys do not block', () => {
+  const pkg = clone(samplePackage());
+  const props = pkg.ui.pages[0].components[0].children[0].properties;
+  props.layoutParentId = 'parent-1';
+  props.visibleFormula = 'TRUE()';
+  props.filterFormula = 'TRUE()';
+  props.glassBlur = 4;
+  props.tabletColumns = 3;
+  const files = generate(pkg);
+  const parity = files.get('web/PARITY.md');
+  assert.match(parity, /## Host-handled[\s\S]*layoutParentId/);
+  assert.match(parity, /## Runtime ignores[\s\S]*glassBlur/);
+  assert.doesNotMatch(parity, /Needs widget/);
+  // visibleFormula results drive binding visible state in the shell.
+  assert.match(files.get('web/lib/shell.dart'), /visibleFormula/);
+  assert.match(files.get('web/lib/shell.dart'), /copyWith\(visible:/);
+});
+
 test('SIGNIN, GUESTLINK, VERIFYPIN, FLOW and CREATEPDF use the new api.go', () => {
   const pkg = clone(samplePackage());
   pkg.functions.bindings['home/pay/actionFlows'].events.click.steps = [

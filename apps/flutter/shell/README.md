@@ -26,8 +26,24 @@ flutter run --dart-define=SERVER_BASE=https://go.example \
 ```
 
 With no `SERVER_BASE`, `main.dart` renders a small built-in demo page.
-No Android/iOS/desktop platform folders yet; this is a Dart package
-with tests until the app scaffold is approved.
+
+## App identity
+
+- App ID (Android `applicationId`/`namespace`, iOS bundle ID):
+  `uk.co.unesolutions.app`. Android `MainActivity` package matches.
+- App name: **Unesolutions** (may change). It lives in exactly two
+  places, one line each to rename: `android:label` in
+  `android/app/src/main/AndroidManifest.xml`, and
+  `CFBundleDisplayName`/`CFBundleName` in `ios/Runner/Info.plist`.
+- Platform folders: `android/`, `ios/`, `linux/`. Android
+  `minSdk = 24` (highest plugin floor: video_player_android,
+  path_provider_android). iOS deployment target 13.0 (highest plugin
+  floor: video_player_avfoundation, path_provider_foundation).
+- Permissions, no extras: camera (Android `CAMERA`, iOS
+  `NSCameraUsageDescription`) for smart_scanner barcode reading;
+  Android `INTERNET` for platform login, Go API and asset images.
+  No photo/library permission: image upload is a host callback, no
+  picker plugin is bundled.
 
 ## How it works
 

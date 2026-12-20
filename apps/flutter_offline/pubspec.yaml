@@ -1,0 +1,17 @@
+name: flutter_offline
+description: >-
+  GO Publish offline package: SQLite cache of permitted app data and
+  queued actions replayed in order through Agent 2's HTTP API.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  # SQLite via FFI; the shell adds sqlite3_flutter_libs on mobile so
+  # the native library ships with the app. Desktop uses the system one.
+  sqlite3: ^2.9.0
+
+dev_dependencies:
+  test: ^1.26.0

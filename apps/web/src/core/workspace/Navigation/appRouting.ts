@@ -92,19 +92,6 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
     ?{kind:'app-page',appId:shortEntry,pageApiName:page}
     :{kind:'app-home',appId:shortEntry};
   }
-  // A Go app lives at /s/<app>, lower case: a full page load to that address opens
-  // it in the app shell (a frame at this address, like any published app), never in
-  // the Setup workspace. The frame's source is the build's hash address; the outer
-  // address stays /s/<app> and never gains a hash.
-  if (pathSegments[0] === 's' && pathSegments[1] && pathSegments.length === 2) {
-    const appId = decodeURIComponent(pathSegments[1]).toUpperCase();
-    if (/^[A-Z][A-Z0-9_]*_GO$/.test(appId) && pathSegments[1] === appId.toLowerCase()) {
-      const page = new URLSearchParams(search).get('page');
-      return page && /^[A-Za-z][A-Za-z0-9_]*$/.test(page)
-        ? { kind: 'app-page', appId, pageApiName: page }
-        : { kind: 'app-home', appId };
-    }
-  }
   try {
     if (segments.length === 3 && segments[0] === 'apps' && segments[2] === 'home') {
       return { kind: 'app-home', appId: renamedAppId(decodeURIComponent(segments[1])) };
@@ -179,14 +166,6 @@ export function parseAppRoute(pathname: string, search = ''): AppRoute {
   return { kind: 'setup', workspace: 'home' };
 }
 
-/** A Go app ("<APP>_GO", quidtill -> QUIDTILL_GO) lives at one address, /s/<app>,
- *  lower case. It never changes: a Go app is opened by a full page load to /s/<app>,
- *  never through the workspace's /une/apps/<APP>/home address. The app shell opens
- *  it in a frame at /s/<app>; the frame's source is the build's hash address, but
- *  the outer address stays /s/<app> and never gains a hash. */
-export const isGoAppId = (appId: string): boolean => /_GO$/i.test(appId);
-export const goAppPath = (appId: string): string => '/s/' + encodeURIComponent(appId.toLowerCase());
-
 export function appRoutePath(route: AppRoute): string {
   const path = appRoutePathWithoutBase(route);
   const basePath = (import.meta.env?.BASE_URL ?? '').replace(/\/$/, '');
@@ -216,14 +195,12 @@ export function appRoutePathWithoutBase(route: AppRoute): string {
   }
   if (route.kind === 'app-home') {
     if (renamedAppId(route.appId)==='quidtill') return '/quidtill';
-    if (isGoAppId(route.appId)) return goAppPath(route.appId);
     const standalone=standaloneEntryForAppId(route.appId);
     return standalone?`/${standalone.slug}`:`/une/apps/${encodeURIComponent(route.appId)}/home`;
   }
   if (route.kind === 'app-page') {
     // Just /quidtill: the page name never goes in the address.
     if (renamedAppId(route.appId)==='quidtill') return '/quidtill';
-    if (isGoAppId(route.appId)) return `${goAppPath(route.appId)}?page=${encodeURIComponent(route.pageApiName)}`;
     const standalone=standaloneEntryForAppId(route.appId);
     return standalone?`/${standalone.slug}?page=${encodeURIComponent(route.pageApiName)}`:
       `/une/apps/${encodeURIComponent(route.appId)}/pages/${encodeURIComponent(route.pageApiName)}`;

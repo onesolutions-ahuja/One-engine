@@ -11,7 +11,7 @@ import { apiBase, getAccessToken, setAccessToken, setSessionUserId, forgetLandin
 
 
 
-import { parseAppRoute, appRoutePath, isGoAppId } from '../Navigation/appRouting';
+import { parseAppRoute, appRoutePath } from '../Navigation/appRouting';
 import {resolveStandaloneEntry,standaloneCanonicalPath,standaloneEntryForAppId} from '../Standalone/standaloneEntries';
 import {publishedAppIdFromPath} from '../AppShell/appRuntimeMetadata';
 import {rememberBootAppRuntime} from '../AppShell/bootAppRuntime';
@@ -140,17 +140,6 @@ function App() {
       }).catch(()=>undefined);
     return ()=>{active=false;};
   },[]);
-  // Published apps (/une/apps/<APP>) run in the page runtime Page Builder's Preview uses, full
-  // screen, with the published pages (not the converted standalone build). Only a Go app
-  // (/s/<app>) still opens in the app shell.
-  const [fullWorkspace, setFullWorkspace] = useState(()=>{
-    const appId=publishedAppIdFromPath(entryPath);
-    return standaloneEntry!==null||!appId||!isGoAppId(appId);
-  });
-  const leaveAppShell = React.useCallback(()=>setFullWorkspace(true),[]);
-  // App pages are their published standalone build: only the gate is downloaded here, in
-  // parallel with the sign-in refresh. The page runtime is Preview's and Page Builder's.
-  useEffect(()=>{if(fullWorkspace)return;void import('../AppShell/AppPageShell').catch(()=>undefined);},[]);
   const [authState, setAuthState] = useState<AuthState>('restoring');
   const [authError, setAuthError] = useState('');
   const [entryTiming, setEntryTiming] = useState<EntryTiming | null>(null);
@@ -383,10 +372,7 @@ function App() {
   if(needsLandingRedirect)return <div className="auth-loading" role="status">Opening assigned application…</div>;
   if(isMailboxAdminRoute)return <MailboxAdminAccessGate onLogout={onLogout}/>;
   return <>
-    {fullWorkspace?<SetupApp entryTiming={entryTiming} onLogout={onLogout} />
-      :<React.Suspense fallback={<div className="auth-loading" role="status">Opening app…</div>}>
-        <LazyAppPageShell onLeave={leaveAppShell}/>
-      </React.Suspense>}
+    <SetupApp entryTiming={entryTiming} onLogout={onLogout} />
     {onPairedScreenPage()?<React.Suspense fallback={null}><ScreenCornerCode/></React.Suspense>:null}
   </>;
 }
@@ -417,7 +403,6 @@ async function loadPageRuntimeViews() {
 const LazyLightningAppRuntime = React.lazy(async () => ({
   default: (await loadPageRuntimeViews()).LightningAppRuntime
 }));
-const LazyAppPageShell = React.lazy(() => import('../AppShell/AppPageShell'));
 const LazySetupWorkspace = React.lazy(async () => {
   const [{ createSetupApp }, { ProfilePasswordMenu, ConnectionHealthIndicator }, { customTabStyles }] = await Promise.all([
     import('../SetupShell/setupAppShell'), import('../../authentication/AuthStatus/authStatusViews'), import('../SetupShell/customTabStyles')

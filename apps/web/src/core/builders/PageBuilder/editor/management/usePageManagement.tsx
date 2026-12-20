@@ -314,7 +314,7 @@ export function usePageManagement(
     }
     return saved;
   };
-  /** Publish and PublishGO: the open page, saved first. Typed code (Code mode) is saved as the Save
+  /** Publish: the open page, saved first. Typed code (Code mode) is saved as the Save
    *  button does. Nothing (null) stops the publish, so old code never goes live in its place. */
   const saveOpenPage=async():Promise<LightningPageMetadata|null>=>{
     const codeSave=pendingCodeSave();
@@ -346,51 +346,9 @@ export function usePageManagement(
     }
     if(message)onNotify(message);
   };
-  /** PublishGO button (app mode only): its own steps, not the old Publish. Save, check links and
-   *  formulas, fill values, record a version (not made live), then the Go converter makes that
-   *  exact version into "<APP_API>_GO", a separate app with its own versions. */
-  const publishGoCurrent=async()=>{
-    if(!appModeId||saving||publishingRef.current)return;
-    publishingRef.current=true;
-    setPublishing(true);
-    startPublishQuiet();
-    let message='';
-    try{message=await publishGoSteps(appModeId);}
-    catch(error){message='Go app not made. '+publishErrorText(error);}
-    finally{
-      setSaving(false);
-      publishingRef.current=false;
-      setPublishing(false);
-      endPublishQuiet();
-    }
-    if(message)onNotify(message);
-  };
-  const publishGoSteps=async(appId:string):Promise<string>=>{
-    const deleting=new Set(pendingAppPageDeletes(appId));
-    // 1. Save the changed pages of the app (the open page and the other app pages).
-    const saved=await saveOpenPage();
-    if(!saved)return '';
-    await saveOtherAppPages(false);
-    setSaving(true);
-    // 2. Broken links and formula errors stop it.
-    const checked=await checkApp(appId,saved,deleting);
-    if(checked.errors.length)return 'Go app not made. '+linkWarning(checked.errors);
-    const formulas=checkPageFormulas(saved as never,objects as never);
-    if(formulas.length)return 'Go app not made. '+formulas.length+' formula error'+(formulas.length===1?'':'s')+': '
-      +formulas.slice(0,3).map(entry=>entry.where+': '+entry.error).join('; ')+(formulas.length>3?' …':'');
-    // 3. The final value of every property is written.
-    const filled=await resolveStoredPages(saved,deleting);
-    if(filled.failed.length)return 'Go app not made. These pages could not be saved: '+filled.failed.join('; ');
-    // 4. A new version is recorded: saved, not published.
-    const {version,errors}=await recordVersion(appId,saved,deleting);
-    if(errors.length)return 'Go app not made. '+linkWarning(errors);
-    // 5. The Go converter reads that exact version.
-    const go=await request<{appApi:string;version:number;url:string;issues:unknown[]}>(
-      '/metadata/apps/'+encodeURIComponent(appId)+'/publish-go',{method:'POST',body:JSON.stringify({version})});
-    setSavedFeedback(true);
-    return 'Saved version '+version+'. Go app '+go.appApi+' version '+go.version+' is live at '+go.url
-      +(go.issues.length?' ('+go.issues.length+' notes)':'')+'.';
-  };
+  /** PublishGO button (app mode only): kept for the new converter. It does nothing yet:
+   *  no save, no version, no request. */
+  const publishGoCurrent=()=>{};
   /** The Publish steps. Returns the message to show ('' when a step already showed its own). */
   const publishSteps=async():Promise<string>=>{
     if(appModeId){

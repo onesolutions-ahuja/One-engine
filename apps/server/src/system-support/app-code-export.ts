@@ -8,8 +8,8 @@ import type {CompilerObject,CompilerPage} from '../page-compiler/compilePage.js'
 /**
  * App Studio's downloads, read only:
  *
- *  GET  /api/metadata/apps/:apiName/code-export       the app's INPUT file (what the Go converter
- *                                                     reads): one top-level "app" object with
+ *  GET  /api/metadata/apps/:apiName/code-export       the app's INPUT file: one top-level
+ *                                                     "app" object with
  *                                                     its Settings (home pages per device, sign-in,
  *                                                     guest access, menu, colours), then the page
  *                                                     designs of its newest published package keyed
@@ -116,7 +116,7 @@ async function appPageRows(db:SqlPersistence,tenantId:string,appApi:string):
  return {rows,designs:[]};
 }
 
-/* ---------------- the input file (the app's Settings and the page designs the Go converter reads) ---------------- */
+/* ---------------- the input file (the app's Settings and its page designs) ---------------- */
 
 /** The app's chosen start page on each device (md_app_home_pages, by form factor). */
 export type AppInputHomePages={desktop:string;tablet:string;phone:string;custom:string};

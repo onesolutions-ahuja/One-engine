@@ -191,13 +191,13 @@ export function createPageRibbon(
         title={props.appModeId?'Publish all changed pages of the app':live?'Make the saved edits live':'Activate page'}
         disabled={saving||switchingLayout}
         onClick={()=>void publishCurrentLayout()}><Check size={17}/><span className="office-ribbon-quick-text">{label}</span></button>;}
-      // PublishGO: Publish the app, then make its separate Go app ("<APP_API>_GO").
+      // PublishGO: kept for the new converter. It does nothing yet.
       case 'publishGo':
         if(!props.appModeId)return null;
-        return <button className="office-ribbon-icon-button" aria-label="Publish app and make Go app"
-        title="Publish the app, then make it a plain React app (its own app, <APP>_GO)"
+        return <button className="office-ribbon-icon-button" aria-label="PublishGO"
+        title="PublishGO"
         disabled={saving||switchingLayout}
-        onClick={()=>void publishGoCurrent()}><Check size={17}/><span className="office-ribbon-quick-text">PublishGO</span></button>;
+        onClick={()=>publishGoCurrent()}><Check size={17}/><span className="office-ribbon-quick-text">PublishGO</span></button>;
       default:return null;
     }
   };

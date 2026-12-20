@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {publishedAppIdFromPath,readAppRuntimeMetadata,cachedAppRuntimeMetadata,rememberAppRuntimeMetadata,
  pageCanvasOf,appRuntimeCacheKey} from '../src/core/workspace/AppShell/appRuntimeMetadata.ts';
-import {isGoAppId,goAppPath,appRoutePathWithoutBase,appRoutePathForWindow,keepScreenParams,parseAppRoute} from '../src/core/workspace/Navigation/appRouting.ts';
+import {appRoutePathWithoutBase,appRoutePathForWindow,keepScreenParams,parseAppRoute} from '../src/core/workspace/Navigation/appRouting.ts';
 import {shortAppEntry} from '../src/core/workspace/Navigation/shortAppEntry.ts';
 import {rememberBootAppRuntime,takeBootAppRuntime} from '../src/core/workspace/AppShell/bootAppRuntime.ts';
 
@@ -16,7 +16,7 @@ const sample=(appId='SMARTTILL')=>({appId,objects:[{apiName:'Product'}],apps:[{a
  pages:[{apiName:'smart_till_billing',pageType:'App Page',status:'Active',canvasWidth:1366,canvasHeight:1024,standalonePresentation:true},
   {apiName:'payment_popup',pageType:'In-Screen Page',status:'Active',canvasWidth:600,canvasHeight:400}]});
 
-test('only published app page addresses open in the app shell',()=>{
+test('only published app page addresses name a published app',()=>{
  assert.equal(publishedAppIdFromPath('/une/apps/CRM/pages/billing'),'CRM');
  assert.equal(publishedAppIdFromPath('/une/apps/Kiosk/home'),'Kiosk');
  assert.equal(publishedAppIdFromPath('/une/apps/Kiosk/home/'),'Kiosk');
@@ -62,38 +62,8 @@ test('popups are sized from the page summaries',()=>{
  assert.equal(pageCanvasOf(pages,'missing'),undefined);
 });
 
-/** Every module the app shell loads up front (static imports only; import() loads on demand). */
-function staticClosure(entry:string):Set<string>{
- const seen=new Set<string>();
- const visit=(file:string)=>{
-  if(seen.has(file))return;seen.add(file);
-  const text=readFileSync(file,'utf8');
-  for(const match of text.matchAll(/^\s*import\s+(?!type\b)(?:[^'";]*?\s+from\s+)?['"](\.[^'"]+)['"]/gm)){
-   const base=path.resolve(path.dirname(file),match[1]);
-   const candidates=[base,base.replace(/\.js$/,'.ts'),base+'.ts',base+'.tsx',base+'.js',base+'.jsx',base+'.mjs',path.join(base,'index.ts')];
-   const found=candidates.find(item=>existsSync(item)&&!item.endsWith('.css')&&/\.(tsx?|jsx?|mjs)$/.test(item));
-   if(found)visit(found);
-  }
- };
- visit(entry);
- return seen;
-}
-
-test('the app shell does not load the Setup shell or the landing bootstrap',()=>{
- const closure=[...staticClosure(path.join(src,'core/workspace/AppShell/AppPageShell.tsx'))];
- const setup=closure.filter(file=>/SetupShell|builders[\\/]|settings[\\/]|setupAppShell/.test(file));
- assert.deepEqual(setup,[],'Setup modules in the app shell: '+setup.join(', '));
- const shell=read('core/workspace/AppShell/AppPageShell.tsx');
- assert.doesNotMatch(shell,/landing-bootstrap|prefetchLandingBootstrap|cachedLanding/);
- // The live app is its published build, so the shell asks for the build, not the old metadata.
- assert.match(shell,/\/standalone/);
- assert.doesNotMatch(shell,/runtime-metadata/);
-});
-
-test('a published app runs in the page runtime full screen; only a Go app opens in the app shell',()=>{
+test('a published app runs in the page runtime full screen',()=>{
  const app=read('core/workspace/App/App.tsx');
- assert.match(app,/const LazyAppPageShell = React\.lazy\(\(\) => import\('\.\.\/AppShell\/AppPageShell'\)\)/);
- assert.match(app,/return standaloneEntry!==null\|\|!appId\|\|!isGoAppId\(appId\);/);
  // Opening an app from Setup renders it here (no reload into the build), and moving between
  // its pages replaces the address: Back does not step through the app's pages.
  const setupShell=read('core/workspace/SetupShell/setupAppShell.tsx');
@@ -101,61 +71,25 @@ test('a published app runs in the page runtime full screen; only a Go app opens 
  assert.match(setupShell,/if \(withinApp\) window\.history\.replaceState\(\{\}, '', path\);/);
  // The runtime hides the platform header and fills the screen for a running app.
  assert.match(read('core/workspace/SetupShell/setupShellPresentation.tsx'),/' md-app-runtime'/);
- assert.match(app,/fullWorkspace\?<SetupApp/);
+ assert.match(app,/<SetupApp entryTiming=\{entryTiming\} onLogout=\{onLogout\} \/>/);
  // The refresh carries the app's runtime metadata; the Setup bootstrap is not requested.
  assert.match(app,/refreshQuery\.set\('app', bootApp\)/);
  assert.match(app,/if \(!session\.landing && !bootApp\) prefetchLandingBootstrap\(\)/);
  assert.match(app,/rememberBootAppRuntime\(session\.appRuntime\)/);
- const shell=read('core/workspace/AppShell/AppPageShell.tsx');
- assert.match(shell,/if \(!appRoute\) onLeave\(\)/);
- assert.match(shell,/keepScreenParams\(appRoutePath\(route\), window\.location\.search\)/);
- // The runtime is not a fallback any more: the build is opened, and a build that cannot be
- // made is shown as an error on screen (its reason comes from the server).
- assert.match(shell,/\/standalone/);
- assert.match(shell,/role="alert"/);
- assert.doesNotMatch(shell,/WorkspaceFormulaScreen|CompiledPageRuntime|LightningAppRuntime/);
 });
 
-test('a Go app lives at /s/<app>, a normal app at /une/apps/<APP>/home',()=>{
- assert.equal(isGoAppId('SMARTTILL_GO'),true);
- assert.equal(isGoAppId('SMARTTILL'),false);
- assert.equal(goAppPath('SMARTTILL_GO'),'/s/smarttill_go');
- assert.equal(appRoutePathWithoutBase({kind:'app-home',appId:'SMARTTILL_GO'}),'/s/smarttill_go');
+test('a normal app lives at /une/apps/<APP>/home',()=>{
  assert.equal(appRoutePathWithoutBase({kind:'app-home',appId:'CRM'}),'/une/apps/CRM/home');
- assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'SMARTTILL_GO',pageApiName:'kds'}),'/s/smarttill_go?page=kds');
  assert.equal(appRoutePathWithoutBase({kind:'app-page',appId:'CRM',pageApiName:'kds'}),'/une/apps/CRM/pages/kds');
 });
 
-test('/s/<app> opens the Go app in the app shell, never Setup Home',()=>{
- assert.deepEqual(parseAppRoute('/s/smarttill_go'),{kind:'app-home',appId:'SMARTTILL_GO'});
- assert.deepEqual(parseAppRoute('/s/smarttill_go','?page=kds'),{kind:'app-page',appId:'SMARTTILL_GO',pageApiName:'kds'});
- assert.equal(publishedAppIdFromPath('/s/smarttill_go'),'SMARTTILL_GO');
- assert.equal(publishedAppIdFromPath('/s/smarttill_go/'),'SMARTTILL_GO');
- // Anything that is not a Go app still falls through to Setup Home.
- assert.deepEqual(parseAppRoute('/s/smarttill'),{kind:'setup',workspace:'home'});
+test('/s/<app> is not a workspace route',()=>{
+ assert.deepEqual(parseAppRoute('/s/crm'),{kind:'setup',workspace:'home'});
  assert.deepEqual(parseAppRoute('/s/'),{kind:'setup',workspace:'home'});
- assert.equal(publishedAppIdFromPath('/s/smarttill'),undefined);
-});
-
-test('the outer address never gains a hash from the app inside the frame',()=>{
- const shell=read('core/workspace/AppShell/AppPageShell.tsx');
- // The frame's source carries the search (?page=) but never the hash.
- assert.doesNotMatch(shell,/window\.location\.hash/);
- assert.doesNotMatch(shell,/syncHash|setInterval/);
- // A refresh opens the app at its home page; the address stays clean.
- assert.match(shell,/initialSearch\.current/);
+ assert.equal(publishedAppIdFromPath('/s/crm'),undefined);
 });
 
 test('the app address never changes to the build hash address',()=>{
- const shell=read('core/workspace/AppShell/AppPageShell.tsx');
- // The build is shown in a frame at /une/apps/<APP>/home; the hash address is only the frame's source.
- assert.match(shell,/<iframe/);
- assert.match(shell,/setOpening\(\{ url: answer\.url/);
- assert.doesNotMatch(shell,/window\.location\.replace\(answer\.url/);
- // A Go app link is a full page load to /s/<app>, never a pushState the workspace would render.
- const setup=read('core/workspace/SetupShell/setupAppShell.tsx');
- assert.match(setup,/isGoAppId\(routeWithApp\.appId\)/);
- assert.match(setup,/window\.location\.assign\(appRoutePath\(routeWithApp\)\)/);
  // /s/<app> serves the newest build's page directly, with no-store, instead of redirecting to it.
  const server=readFileSync(path.resolve(src,'../../server/src/system-support/server.ts'),'utf8');
  assert.match(server,/app\.get\('\/s\/:appApi'/);

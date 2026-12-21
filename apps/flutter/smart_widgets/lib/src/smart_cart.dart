@@ -384,6 +384,274 @@ String _literalOr(String source, String fallback) {
   return source;
 }
 
+/// Host pre-resolved per-row column values arrive under the saved
+/// property key (the smart_table _resolve propKey pattern).
+const Set<String> _columnSourceKeys = {
+  'column2Source',
+  'column3Source',
+  'column4Source',
+  'column5Source',
+};
+
+/// One cart cell value, like the web fieldExpression(source, record):
+/// a host pre-resolved value under the property key wins, then a direct
+/// @Field, then a formula evaluated against the (grouped) record --
+/// FORMAT/TEXT patterns, field maths, comparisons, IF and & concat.
+/// Anything outside that grammar is null (shown as —), never guessed.
+Object? _cellValue(String source, Map<String, Object?> record, String propKey) {
+  if (record.containsKey(propKey)) return record[propKey];
+  final String? field = _directField(source);
+  if (field != null) return record[field];
+  final String text = source.trim();
+  if (text.isEmpty) return null;
+  if (!text.startsWith('=') && !text.contains('@') && !text.contains('(')) {
+    return source;
+  }
+  try {
+    final Object? value = _CartFormula(text, record).parse();
+    return value is double &&
+            value == value.roundToDouble() &&
+            value.abs() < 1e15
+        ? value.toInt()
+        : value;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// FORMAT/TEXT pattern, mirroring the Go runtime formatValue: number
+/// patterns (#,##0.00, 0%, £#,##0.00) with prefix/suffix kept.
+String _formatPattern(Object? value, String pattern) {
+  final double? number = value is num
+      ? value.toDouble()
+      : double.tryParse('${value ?? ''}'.trim());
+  if (number == null || !number.isFinite) return '${value ?? ''}';
+  final int start = pattern.indexOf(RegExp(r'[#0]'));
+  if (start < 0) return pattern;
+  int end = start;
+  while (end < pattern.length && '#0,.%'.contains(pattern[end])) {
+    end++;
+  }
+  final String prefix = pattern.substring(0, start);
+  String core = pattern.substring(start, end);
+  String suffix = pattern.substring(end);
+  double amount = number;
+  if (core.contains('%')) {
+    amount *= 100;
+    core = core.replaceAll('%', '');
+    suffix = '%$suffix';
+  }
+  final int dot = core.indexOf('.');
+  final int decimals = dot < 0 ? 0 : core.length - dot - 1;
+  final List<String> parts = amount.abs().toStringAsFixed(decimals).split('.');
+  if (core.contains(',')) {
+    final StringBuffer grouped = StringBuffer();
+    for (int i = 0; i < parts[0].length; i++) {
+      if (i > 0 && (parts[0].length - i) % 3 == 0) grouped.write(',');
+      grouped.write(parts[0][i]);
+    }
+    parts[0] = grouped.toString();
+  }
+  return '$prefix${amount < 0 ? '-' : ''}${parts.join('.')}$suffix';
+}
+
+class _CartFormula {
+  _CartFormula(String source, this.record)
+      : text = source.trim().startsWith('=')
+            ? source.trim().substring(1)
+            : source.trim();
+
+  final String text;
+  final Map<String, Object?> record;
+  int _at = 0;
+
+  Object? parse() {
+    final Object? value = _comparison();
+    _skip();
+    if (_at != text.length) throw const FormatException('trailing input');
+    return value;
+  }
+
+  void _skip() {
+    while (_at < text.length && ' \t\n'.contains(text[_at])) {
+      _at++;
+    }
+  }
+
+  bool _eat(String token) {
+    _skip();
+    if (text.startsWith(token, _at)) {
+      _at += token.length;
+      return true;
+    }
+    return false;
+  }
+
+  double _number(Object? value) {
+    final double? parsed = value is num
+        ? value.toDouble()
+        : value is bool
+            ? (value ? 1 : 0)
+            : double.tryParse('${value ?? ''}'.trim());
+    if (parsed == null || !parsed.isFinite) {
+      throw const FormatException('not a number');
+    }
+    return parsed;
+  }
+
+  bool _truthy(Object? value) =>
+      value == true ||
+      (value is num && value != 0) ||
+      (value is String &&
+          value.isNotEmpty &&
+          value.toLowerCase() != 'false' &&
+          value != '0');
+
+  Object? _comparison() {
+    final Object? left = _concat();
+    for (final String op in const ['<>', '!=', '>=', '<=', '=', '>', '<']) {
+      if (_eat(op)) {
+        final Object? right = _concat();
+        final double? a = double.tryParse('${left ?? ''}');
+        final double? b = double.tryParse('${right ?? ''}');
+        final int order = a != null && b != null
+            ? a.compareTo(b)
+            : '${left ?? ''}'.compareTo('${right ?? ''}');
+        return switch (op) {
+          '=' => order == 0,
+          '<>' || '!=' => order != 0,
+          '>=' => order >= 0,
+          '<=' => order <= 0,
+          '>' => order > 0,
+          _ => order < 0,
+        };
+      }
+    }
+    return left;
+  }
+
+  Object? _concat() {
+    Object? left = _sum();
+    while (_eat('&')) {
+      left = '${left ?? ''}${_sum() ?? ''}';
+    }
+    return left;
+  }
+
+  Object? _sum() {
+    Object? left = _product();
+    while (true) {
+      if (_eat('+')) {
+        left = _number(left) + _number(_product());
+      } else if (_eat('-')) {
+        left = _number(left) - _number(_product());
+      } else {
+        return left;
+      }
+    }
+  }
+
+  Object? _product() {
+    Object? left = _atom();
+    while (true) {
+      if (_eat('*')) {
+        left = _number(left) * _number(_atom());
+      } else if (_eat('/')) {
+        final double divisor = _number(_atom());
+        if (divisor == 0) throw const FormatException('divide by zero');
+        left = _number(left) / divisor;
+      } else {
+        return left;
+      }
+    }
+  }
+
+  Object? _atom() {
+    _skip();
+    if (_at >= text.length) throw const FormatException('unexpected end');
+    final String char = text[_at];
+    if (char == '(') {
+      _at++;
+      final Object? value = _comparison();
+      if (!_eat(')')) throw const FormatException('missing )');
+      return value;
+    }
+    if (char == '-') {
+      _at++;
+      return -_number(_atom());
+    }
+    if (char == '"') {
+      final int close = text.indexOf('"', _at + 1);
+      if (close < 0) throw const FormatException('unterminated string');
+      final String value = text.substring(_at + 1, close);
+      _at = close + 1;
+      return value;
+    }
+    if (char == '@') {
+      final Match? match =
+          RegExp(r'@((?:[A-Za-z][A-Za-z0-9_]*\.)*[A-Za-z][A-Za-z0-9_]*)')
+              .matchAsPrefix(text, _at);
+      if (match == null) throw const FormatException('bad reference');
+      _at = match.end;
+      final String path = match.group(1)!;
+      final Object? mentions = record['__mentionValues'];
+      if (mentions is Map && mentions.containsKey('@$path')) {
+        return mentions['@$path'];
+      }
+      final List<String> parts = path.split('.');
+      final String field = parts.last == 'Name' && parts.length > 1
+          ? parts[parts.length - 2]
+          : parts.last;
+      final Object? held = record[field];
+      if (held is Map) return held['Name'];
+      if (parts.last == 'Name' && parts.length > 1) {
+        final Object? related = record['${field}__r'];
+        if (related is Map) return related['Name'];
+        if (record.containsKey('Name') && parts.length == 2) {
+          return record['Name'];
+        }
+      }
+      return held;
+    }
+    final Match? number =
+        RegExp(r'\d+(?:\.\d+)?|\.\d+').matchAsPrefix(text, _at);
+    if (number != null) {
+      _at = number.end;
+      return double.parse(number.group(0)!);
+    }
+    final Match? name =
+        RegExp(r'[A-Za-z][A-Za-z0-9_]*').matchAsPrefix(text, _at);
+    if (name == null) throw const FormatException('unexpected input');
+    final String word = name.group(0)!.toUpperCase();
+    _at = name.end;
+    if (word == 'TRUE') return true;
+    if (word == 'FALSE') return false;
+    if (!_eat('(')) throw FormatException('unknown name $word');
+    final List<Object?> args = [];
+    if (!_eat(')')) {
+      while (true) {
+        args.add(_comparison());
+        if (_eat(',')) continue;
+        if (_eat(')')) break;
+        throw const FormatException('bad arguments');
+      }
+    }
+    return switch (word) {
+      'FORMAT' ||
+      'TEXT' when args.length == 2 =>
+        _formatPattern(args[0], '${args[1] ?? ''}'),
+      'IF' when args.length == 3 => _truthy(args[0]) ? args[1] : args[2],
+      'ROUND' when args.isNotEmpty => double.parse(_number(args[0])
+          .toStringAsFixed(args.length > 1 ? _number(args[1]).toInt() : 0)),
+      'ABS' when args.length == 1 => _number(args[0]).abs(),
+      'BLANKVALUE' ||
+      'NULLVALUE' when args.length == 2 =>
+        args[0] == null || args[0] == '' ? args[1] : args[0],
+      _ => throw FormatException('unsupported function $word'),
+    };
+  }
+}
+
 /// cartGrouping.js: group on every item-defining value (ids, quantity,
 /// system fields and __ keys never define an item; LineTotal/LineAmount
 /// define by unit amount and sum), zero lines drop, negative
@@ -447,6 +715,7 @@ List<Map<String, Object?>> _groupCartRows(
         .where((String key) =>
             key != quantityField &&
             !nonIdentity.contains(key.toLowerCase()) &&
+            !_columnSourceKeys.contains(key) &&
             !key.startsWith('__'))
         .toList()
       ..sort();
@@ -484,6 +753,12 @@ List<Map<String, Object?>> _groupCartRows(
       row[quantityField] = row['Quantity'];
     }
     (row['__cartSourceRows'] as List).add(source);
+    // A host pre-resolved column value (e.g. a formatted row total)
+    // described one source line; the merged line re-derives it from
+    // the grouped record in _cell instead of keeping a stale total.
+    for (final String key in _columnSourceKeys) {
+      row.remove(key);
+    }
     for (final String key in source.keys) {
       if (!amountFields.contains(key.toLowerCase())) continue;
       if (numericAmount(row[key]) && numericAmount(source[key])) {
@@ -1086,8 +1361,8 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       );
     }
     final String source = _columnSource(column);
-    final String? field = _directField(source);
-    final Object? value = field != null ? record[field] : null;
+    final Object? value =
+        _cellValue(source, record, 'column${column + 1}Source');
     final fill = smartFill(_columnFill(column, false));
     return DecoratedBox(
       decoration: BoxDecoration(color: fill.color, gradient: fill.gradient),

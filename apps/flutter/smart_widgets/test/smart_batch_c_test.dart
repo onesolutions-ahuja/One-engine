@@ -200,6 +200,37 @@ void main() {
       await golden(tester, 'smart_tabs_rows');
     });
 
+    testWidgets('data rows uncapped when tabCount unset, capped when set',
+        (WidgetTester tester) async {
+      final List<Map<String, Object?>> rows = [
+        for (int i = 1; i <= 6; i++) {'Id': '$i', 'Name': 'Cat $i'},
+      ];
+      await tester.pumpWidget(harness(
+        SmartTabs(
+          objectApiName: 'Category',
+          textSource: 'Name',
+          binding: SmartBindingController(SmartBinding(rows: rows)),
+        ),
+        width: 900,
+        height: 80,
+      ));
+      for (int i = 1; i <= 6; i++) {
+        expect(find.text('Cat $i'), findsOneWidget);
+      }
+      await tester.pumpWidget(harness(
+        SmartTabs(
+          tabCount: 2,
+          objectApiName: 'Category',
+          textSource: 'Name',
+          binding: SmartBindingController(SmartBinding(rows: rows)),
+        ),
+        width: 900,
+        height: 80,
+      ));
+      expect(find.text('Cat 2'), findsOneWidget);
+      expect(find.text('Cat 3'), findsNothing);
+    });
+
     testWidgets('empty data source', (WidgetTester tester) async {
       await tester.pumpWidget(harness(
         SmartTabs(

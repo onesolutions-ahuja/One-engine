@@ -26,6 +26,7 @@
 //     -> ActionResult {Values, Effects, Warnings, Needs, Wait}
 //     (PascalCase, no Go JSON tags; a SIGNIN wraps it as
 //     {result, access_token?, refresh_token?, staff?}).
+// - GET  /api/go/apps/{app}/manifest Bearer -> {assets:[{id,path,url,...}]}
 // - GET  /api/go/apps/{app}/assets/{path...} Bearer -> file bytes.
 // - POST /api/go/apps/{app}/sync       -> unavailable error (replay
 //     queued actions through the actions endpoint instead).
@@ -458,4 +459,32 @@ class GoServerClient {
   /// (assets/<uuid>.<ext>) join onto this.
   Uri assetBaseUrl(String appApiName) =>
       _go('/api/go/apps/${Uri.encodeComponent(appApiName)}/');
+
+  /// Manifest asset id -> package path (assets/<uuid>.<ext>), so a
+  /// runtime record value `asset:<uuid>` (a photo field, never named
+  /// in ui.json) resolves to the Go asset route. Entries without a
+  /// safe package path are dropped, never guessed.
+  Future<Map<String, String>> fetchAssetPaths(
+      String appApiName, String accessToken) async {
+    final ShellHttpResponse response = await _send(
+        'GET', _go('/api/go/apps/${Uri.encodeComponent(appApiName)}/manifest'),
+        accessToken: accessToken);
+    final Map<String, dynamic> json = decodeJsonObject(response);
+    final Map<String, String> paths = {};
+    final Object? assets = json['assets'];
+    if (assets is List) {
+      for (final Object? asset in assets) {
+        if (asset is! Map) continue;
+        final Object? id = asset['id'];
+        final Object? path = asset['path'];
+        if (id is String &&
+            id.isNotEmpty &&
+            path is String &&
+            RegExp(r'^assets/[A-Za-z0-9._-]+$').hasMatch(path)) {
+          paths[id.toLowerCase()] = path;
+        }
+      }
+    }
+    return paths;
+  }
 }

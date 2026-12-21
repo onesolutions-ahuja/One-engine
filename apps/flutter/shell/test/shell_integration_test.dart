@@ -182,6 +182,18 @@ class FakeGoServer {
             },
           });
         }
+      case '/api/go/apps/TILL/manifest':
+        json(200, {
+          'app': 'TILL',
+          'assets': [
+            {
+              'id': '123e4567-e89b-12d3-a456-426614174000',
+              'path': 'assets/123e4567-e89b-12d3-a456-426614174000.jpg',
+              'url':
+                  '/api/go/apps/TILL/assets/123e4567-e89b-12d3-a456-426614174000.jpg',
+            }
+          ],
+        });
       case '/api/go/apps/TILL/layout':
         if (!bearer('app-access')) {
           json(401, {
@@ -476,6 +488,7 @@ void main() {
     expect(find.text('Paid'), findsOneWidget);
     expect(find.text('Other stays'), findsOneWidget);
     expect(server.paths, contains('GET /api/go/apps/TILL/layout'));
+    expect(server.paths, contains('GET /api/go/apps/TILL/manifest'));
     expect(server.paths, contains('POST /api/go/apps/TILL/pages/home/data'));
     await finish(tester);
   });

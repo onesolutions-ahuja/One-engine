@@ -582,6 +582,9 @@ func (service *recordService) writeNativeFields(ctx context.Context, tx querier,
 	for _, field := range fields {
 		meta, known := native.fields[field]
 		if !known {
+			if err := native.skippedFieldError(field); err != nil {
+				return err
+			}
 			return &Error{Code: CodeValidation, Message: "Unknown field " + field, Field: field}
 		}
 		value := values[field]

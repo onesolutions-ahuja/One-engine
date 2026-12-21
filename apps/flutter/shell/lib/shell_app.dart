@@ -98,6 +98,14 @@ class _GoPublishShellState extends State<GoPublishShell>
   String _appLabel = '';
   String? _appAccessToken;
   Map<String, dynamic>? _uiPackage;
+  // Manifest asset id -> package path, for runtime asset:<uuid>
+  // record values ui.json never names. Empty until fetched; the
+  // ui.json scan in _assets() is the fallback.
+  Map<String, String> _manifestAssetPaths = const {};
+  // One app-token refresh at a time: refresh rotates the refresh
+  // token, so parallel session errors must share one refresh or
+  // the loser presents the just-revoked token and fails.
+  Future<String>? _appRefreshInFlight;
   String? _currentPageApiName;
   final Map<String, SmartBindingController> _bindings = {};
   final Map<String, Object?> _pageValues = {};
@@ -226,6 +234,7 @@ class _GoPublishShellState extends State<GoPublishShell>
     _appApiName = appApiName;
     _appLabel = label;
     _appAccessToken = tokens.accessToken;
+    _manifestAssetPaths = const {};
     await _tokenStore.write(
         ShellTokenKeys.appRefreshToken, tokens.refreshToken);
     await _tokenStore.write(ShellTokenKeys.appApiName, appApiName);
@@ -233,6 +242,7 @@ class _GoPublishShellState extends State<GoPublishShell>
     _pageValues.clear();
     await _openOfflineStore(appApiName);
     await _loadLayout();
+    await _loadAssetPaths();
     _currentPageApiName =
         _uiPackage?['homePageApiName'] as String? ?? _firstPageApiName();
     if (mounted) setState(() => _phase = _Phase.app);
@@ -336,6 +346,7 @@ class _GoPublishShellState extends State<GoPublishShell>
       return;
     }
     if (_layoutVersion != before) {
+      await _loadAssetPaths();
       _showMessage('App updated to version $_layoutVersion.');
       await _loadPageData();
     }
@@ -349,16 +360,49 @@ class _GoPublishShellState extends State<GoPublishShell>
       return await call(_appAccessToken ?? '');
     } on ShellServerException catch (error) {
       if (!error.isSession) rethrow;
-      final String? refresh =
+      return call(await _refreshAppToken());
+    }
+  }
+
+  /// Refresh the app session once, shared by every caller that hit
+  /// a session error at the same time (rotation revokes the old
+  /// refresh token, so a second parallel refresh would fail).
+  Future<String> _refreshAppToken() {
+    final Future<String>? inFlight = _appRefreshInFlight;
+    if (inFlight != null) return inFlight;
+    final Future<String> refresh = () async {
+      final String? stored =
           await _tokenStore.read(ShellTokenKeys.appRefreshToken);
-      if (refresh == null || refresh.isEmpty) rethrow;
+      if (stored == null || stored.isEmpty) {
+        throw ShellServerException('Sign in again',
+            statusCode: 401, code: 'session_invalid');
+      }
       final ShellTokens tokens = await _client.refreshAppSession(
-          appApiName: _appApiName, refreshToken: refresh);
+          appApiName: _appApiName, refreshToken: stored);
       _appAccessToken = tokens.accessToken;
       await _tokenStore.write(
           ShellTokenKeys.appRefreshToken, tokens.refreshToken);
       if (mounted) setState(() {}); // asset headers carry the new token
-      return call(tokens.accessToken);
+      return tokens.accessToken;
+    }();
+    _appRefreshInFlight = refresh;
+    return refresh.whenComplete(() {
+      if (identical(_appRefreshInFlight, refresh)) {
+        _appRefreshInFlight = null;
+      }
+    });
+  }
+
+  /// Manifest asset paths for runtime asset:<uuid> values. A failed
+  /// fetch (offline, older server) keeps what we have; _assets()
+  /// still resolves everything ui.json names.
+  Future<void> _loadAssetPaths() async {
+    try {
+      final Map<String, String> paths = await _withAppToken(
+          (String token) => _client.fetchAssetPaths(_appApiName, token));
+      if (paths.isNotEmpty) _manifestAssetPaths = paths;
+    } on ShellServerException {
+      // Non-fatal: images named in ui.json still resolve.
     }
   }
 
@@ -781,6 +825,7 @@ class _GoPublishShellState extends State<GoPublishShell>
       _platformRefreshToken = null;
       _appAccessToken = null;
       _uiPackage = null;
+      _manifestAssetPaths = const {};
       _message = null;
     });
   }
@@ -813,12 +858,13 @@ class _GoPublishShellState extends State<GoPublishShell>
   }
 
   SmartAssets _assets() {
-    // Manifest is not served by the Go API yet, so uuid -> path is
-    // recovered from the package paths the converter wrote into
-    // ui.json (assets/<uuid>.<ext>); runtime asset:<uuid> values for
-    // those assets then resolve. The asset route needs the Bearer
+    // uuid -> path from the package manifest (every asset the
+    // package carries, including runtime asset:<uuid> record
+    // values), topped up from the package paths the converter
+    // wrote into ui.json (assets/<uuid>.<ext>) when the manifest
+    // fetch has not landed. The asset route needs the Bearer
     // token, sent as an image header.
-    final Map<String, String> assetPaths = {};
+    final Map<String, String> assetPaths = {..._manifestAssetPaths};
     final RegExp pattern =
         RegExp(r'assets/([0-9a-fA-F-]{36})\.([a-z0-9]{1,8})');
     for (final RegExpMatch match

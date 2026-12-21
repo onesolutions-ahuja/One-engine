@@ -112,11 +112,18 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
   }
 
   String get _placeholder {
-    // Web: placeholder ?? label ?? 'Search'.
+    // Web: placeholder ?? label ?? 'Search'. An unset label is saved
+    // as the component type ('smart_search'); never show that.
     final String? placeholder = _component.placeholder;
-    if (placeholder != null) return placeholder;
+    if (placeholder != null &&
+        placeholder.isNotEmpty &&
+        placeholder != 'smart_search') {
+      return placeholder;
+    }
     final String? label = _component.label;
-    return label == null || label.isEmpty ? 'Search' : label;
+    return label == null || label.isEmpty || label == 'smart_search'
+        ? 'Search'
+        : label;
   }
 
   static String? _externalText(SmartBinding bound) =>

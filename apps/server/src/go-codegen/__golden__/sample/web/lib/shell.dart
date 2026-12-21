@@ -15,43 +15,226 @@ class GeneratedPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Runtime pages fill the viewport: no app bar, no page scroll.
-    return Scaffold(body: SizedBox.expand(child: child));
+    // SmartAssetsScope resolves asset:<uuid> / package paths against
+    // the Go server asset route for this app, with the session token;
+    // it rebuilds when the token changes (sign-in / renewal).
+    return Scaffold(
+      body: SizedBox.expand(
+        child: ValueListenableBuilder<String>(
+          valueListenable: GeneratedSession.tokenChanges,
+          builder: (BuildContext context, String token, Widget? ignored) =>
+              SmartAssetsScope(
+            assets: SmartAssets(
+              baseUrl:
+                  '${GeneratedSession.baseUrl}/api/go/apps/${GeneratedSession.appApiName}/',
+              assetPaths: GeneratedSession.assetPaths,
+              headers: token.isEmpty
+                  ? const <String, String>{}
+                  : <String, String>{'Authorization': 'Bearer $token'},
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
   }
 }
 
-/// Platform session for this tenant app. Login is always via the
-/// platform; the shell sets the access token after sign-in. The token
-/// is never written into the generated package.
+/// App session for this tenant app. Login is always via the platform;
+/// the token itself is never written into the generated package.
+///
+/// First token: POST /api/auth/app/session {app} verifies the
+/// platform sign-in cookie read-only (it never rotates the platform
+/// refresh family, so a platform tab open beside this app is not
+/// revoked) and sets this app's own cookie. Renewal: POST
+/// /api/auth/app/refresh {app} rotates only the app family.
 class GeneratedSession {
-  static String accessToken = '';
+  /// Baked at publish: the app this package belongs to.
+  static const String appApiName = 'TILL';
+
+  /// Baked at publish from the manifest: asset id (lowercase) ->
+  /// package path (assets/<uuid>.<ext>).
+  static const Map<String, String> assetPaths = <String, String>{
+    '11111111-2222-4333-8444-555555555555': 'assets/11111111-2222-4333-8444-555555555555.png',
+  };
+
   static String baseUrl = '';
 
-  /// On the platform domain the user is already signed in: the platform's
-  /// refresh cookie gives a platform access token, which the Go server
-  /// accepts (same session table). Returns false when not signed in.
-  static Future<bool> ensure({bool force = false}) async {
-    if (accessToken.isNotEmpty && !force) return true;
-    try {
-      final http.Response response =
-          await http.post(Uri.parse('${baseUrl}/api/auth/refresh'));
-      if (response.statusCode != 200) return false;
-      final Object? decoded = jsonDecode(response.body);
-      if (decoded is Map && decoded['access_token'] is String) {
-        accessToken = decoded['access_token'] as String;
-        return accessToken.isNotEmpty;
+  /// Current access token; listen to rebuild token-dependent UI
+  /// (the SmartAssetsScope headers) when it changes.
+  static final ValueNotifier<String> tokenChanges =
+      ValueNotifier<String>('');
+
+  static String get accessToken => tokenChanges.value;
+
+  static set accessToken(String token) {
+    if (tokenChanges.value != token) tokenChanges.value = token;
+  }
+
+  static DateTime? _expiresAt;
+  static bool _hasAppSession = false;
+  static Future<bool>? _inFlight;
+
+  static bool get _fresh =>
+      accessToken.isNotEmpty &&
+      (_expiresAt == null ||
+          DateTime.now()
+              .isBefore(_expiresAt!.subtract(const Duration(seconds: 30))));
+
+  /// A usable app token, renewing when forced, missing, or within
+  /// 30s of expiry. Concurrent callers share one in-flight request
+  /// (single-flight: parallel renewals would rotate the app cookie
+  /// against each other). Returns false when not signed in.
+  static Future<bool> ensure({bool force = false}) {
+    if (!force && _fresh) return Future<bool>.value(true);
+    return _inFlight ??=
+        _ensure().whenComplete(() => _inFlight = null);
+  }
+
+  static Future<bool> _ensure() async {
+    // Renew the app family when we already have one; otherwise ask
+    // for an app session from the platform cookie.
+    final bool renew = _hasAppSession || accessToken.isNotEmpty;
+    int status = await _post(renew ? 'refresh' : 'session');
+    if (status == 200) return true;
+    if (status == 401) {
+      // Another tab may have just rotated the app cookie; the jar
+      // now holds the new one. Wait briefly and retry refresh once.
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      status = await _post('refresh');
+      if (status == 200) return true;
+      if (renew) {
+        // App family is gone; the platform cookie may still mint a
+        // fresh app session.
+        status = await _post('session');
+        if (status == 200) return true;
       }
-    } catch (error) {
-      debugPrint('GeneratedSession.ensure: $error');
+      if (status == 401) {
+        accessToken = '';
+        _expiresAt = null;
+        _hasAppSession = false;
+      }
     }
     return false;
   }
+
+  /// One app session/refresh call; stores token + expiry on 200 and
+  /// returns the HTTP status (0 on a network error).
+  static Future<int> _post(String route) async {
+    try {
+      final http.Response response = await http.post(
+        Uri.parse('${baseUrl}/api/auth/app/$route'),
+        headers: const <String, String>{'Content-Type': 'application/json'},
+        body: jsonEncode(<String, Object?>{'app': appApiName}),
+      );
+      if (response.statusCode != 200) return response.statusCode;
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is Map && decoded['access_token'] is String) {
+        accessToken = decoded['access_token'] as String;
+        final Object? expiresIn = decoded['expires_in'];
+        _expiresAt = expiresIn is num
+            ? DateTime.now().add(Duration(seconds: expiresIn.toInt()))
+            : null;
+        _hasAppSession = accessToken.isNotEmpty;
+        return _hasAppSession ? 200 : 401;
+      }
+      return 401;
+    } catch (error) {
+      debugPrint('GeneratedSession.ensure: $error');
+      return 0;
+    }
+  }
 }
 
-/// A nested formula/action binding resolved from the Go server.
+/// Nested formula/action bindings resolved from the Go server.
+///
+/// A nested property (tabs, custom buttons, ...) is generated as its
+/// saved tree with GeneratedFormula.binding('page/component/prop#0.label')
+/// in each formula slot. The Go page handler evaluates the whole tree
+/// and returns it keyed by the binding key (inside Values['bindings'],
+/// or flat in page data); GeneratedData stores it here and bumps that
+/// key's revision, so only the owning component rebuilds and its
+/// label/value slots re-read the resolved values. Before data lands
+/// (or if it never does) a formula slot is null, like a web formula
+/// still loading; a nested action slot is its registered function
+/// key, exactly what the Go handler returns for it.
 class GeneratedFormula {
+  /// Binding keys whose nested tree contains formula/action slots.
+  static const Set<String> nestedKeys = <String>{};
+
+  static final Map<String, Object?> _trees = <String, Object?>{};
+  static final Map<String, ValueNotifier<int>> _revisions =
+      <String, ValueNotifier<int>>{};
+
+  /// Rebuild signal for components with nested slots in [keys].
+  static Listenable listenableFor(List<String> keys) =>
+      Listenable.merge(<Listenable>[
+        for (final String key in keys)
+          _revisions.putIfAbsent(key, () => ValueNotifier<int>(0)),
+      ]);
+
+  /// The resolved value at 'bindingKey#path' (path segments walk
+  /// lists by index and maps by key), or null until page data for
+  /// that binding arrives.
   static Object? binding(String key) {
-    debugPrint('GeneratedFormula.binding $key (stub)');
-    return null;
+    if (_trees.containsKey(key)) return _trees[key];
+    final int hash = key.lastIndexOf('#');
+    if (hash < 0) return _trees[key];
+    Object? node = _trees[key.substring(0, hash)];
+    final String path = key.substring(hash + 1);
+    if (path.isEmpty) return node;
+    for (final String segment in path.split('.')) {
+      if (node is List) {
+        final int? index = int.tryParse(segment);
+        if (index == null || index < 0 || index >= node.length) return null;
+        node = node[index];
+      } else if (node is Map) {
+        if (!node.containsKey(segment)) return null;
+        node = node[segment];
+      } else {
+        return null;
+      }
+    }
+    return node;
+  }
+
+  /// A nested action slot: the server value when present, else the
+  /// registered function key itself (bindingKey#path).
+  static Object? actionBinding(String key) => binding(key) ?? key;
+
+  /// Stores one resolved binding tree/value and rebuilds only the
+  /// components waiting on that key. Unchanged data does not bump.
+  static void store(String key, Object? value) {
+    if (_trees.containsKey(key) &&
+        jsonEncode(_trees[key]) == jsonEncode(value)) {
+      return;
+    }
+    _trees[key] = value;
+    final int hash = key.lastIndexOf('#');
+    final String base = hash < 0 ? key : key.substring(0, hash);
+    final ValueNotifier<int>? revision = _revisions[base];
+    if (revision != null) revision.value++;
+  }
+
+  /// Test/dev: forget every resolved tree.
+  static void reset() {
+    _trees.clear();
+    for (final ValueNotifier<int> revision in _revisions.values) {
+      revision.value++;
+    }
+  }
+
+  /// Web pageFormulaTruth: TRUE, a non-zero number, or any text other
+  /// than blank / 0 / FALSE / FORMULAERROR is true.
+  static bool formulaTruth(Object? value) {
+    if (value == true) return true;
+    if (value == false || value == null) return false;
+    if (value is num) return value != 0 && !value.isNaN;
+    final String text = value.toString().trim();
+    return text.isNotEmpty &&
+        text != '0' &&
+        text.toUpperCase() != 'FALSE' &&
+        text != 'FORMULAERROR';
   }
 }
 
@@ -69,6 +252,7 @@ class GeneratedData {
   static String currentPage = '';
   static SmartBindingController Function(String id)? currentBindingFor;
   static final Map<String, String> _lastSeen = <String, String>{};
+  static SmartBindingController Function(String id)? _lastBindingFor;
 
   static Future<void> loadPage({
     required String app,
@@ -84,18 +268,26 @@ class GeneratedData {
     if (testData != null) {
       data = testData!;
     } else {
-      if (!await GeneratedSession.ensure()) return;
-      final http.Response response = await http.post(
-        Uri.parse(
-            '${GeneratedSession.baseUrl}/api/go/apps/$app/pages/$page/data'),
-        headers: <String, String>{
-          'Authorization': 'Bearer ${GeneratedSession.accessToken}',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode(<String, Object?>{'values': values}),
-      );
-      if (response.statusCode != 200) {
-        debugPrint('GeneratedData.loadPage $page: ${response.statusCode}');
+      // On 401 the token was revoked/expired server-side: renew the
+      // app session once (force) and retry the load once.
+      http.Response? response;
+      for (int attempt = 0; attempt < 2; attempt++) {
+        if (!await GeneratedSession.ensure(force: attempt > 0)) return;
+        response = await http.post(
+          Uri.parse(
+            '${GeneratedSession.baseUrl}/api/go/apps/$app/pages/$page/data',
+          ),
+          headers: <String, String>{
+            'Authorization': 'Bearer ${GeneratedSession.accessToken}',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode(<String, Object?>{'values': values}),
+        );
+        if (response.statusCode != 401) break;
+      }
+      if (response == null || response.statusCode != 200) {
+        debugPrint('GeneratedData.loadPage $page: '
+            '${response?.statusCode}');
         return;
       }
       final Object? decoded = jsonDecode(response.body);
@@ -113,22 +305,55 @@ class GeneratedData {
     Map<String, Object?> data,
     SmartBindingController Function(String id) bindingFor,
   ) {
+    // A fresh page instance has fresh controllers seeded hidden/
+    // disabled: identical data must apply again, not dedupe away.
+    if (_lastBindingFor != bindingFor) {
+      _lastSeen.clear();
+      _lastBindingFor = bindingFor;
+    }
     for (final MapEntry<String, Object?> entry in data.entries) {
+      // The Go page handler returns every evaluated binding tree
+      // under one 'bindings' map keyed by binding key.
+      if (entry.key == 'bindings' && entry.value is Map) {
+        applyData(
+          Map<String, Object?>.from(entry.value as Map),
+          bindingFor,
+        );
+        continue;
+      }
+      // A single nested slot refreshed on its own: 'key#path'.
+      if (entry.key.contains('#')) {
+        GeneratedFormula.store(entry.key, entry.value);
+        continue;
+      }
       final List<String> parts = entry.key.split('/');
       if (parts.length < 2) continue;
+      // Every result is also a resolved tree for nested slots.
+      GeneratedFormula.store(entry.key, entry.value);
       final String encoded = jsonEncode(entry.value);
       if (_lastSeen[entry.key] == encoded) continue;
       _lastSeen[entry.key] = encoded;
       // visibleFormula / disabledFormula results drive binding
-      // state only, preserving rows/value already applied.
+      // state only, preserving rows/value already applied. Truth is
+      // the web pageFormulaTruth; a disabled formula that errors
+      // stays disabled (web disabledWhen fails closed), a visible
+      // formula that errors hides. No result at all leaves the
+      // seeded hidden/disabled state untouched.
       if (entry.key.endsWith('/visibleFormula')) {
         bindingFor(parts[1]).update(
-            (SmartBinding current) =>
-                current.copyWith(visible: entry.value == true));
+          (SmartBinding current) => current.copyWith(visible: GeneratedFormula.formulaTruth(entry.value)),
+        );
       } else if (entry.key.endsWith('/disabledFormula')) {
         bindingFor(parts[1]).update(
-            (SmartBinding current) =>
-                current.copyWith(disabled: entry.value == true));
+          (SmartBinding current) => current.copyWith(
+            disabled: entry.value == 'FORMULAERROR' ||
+                GeneratedFormula.formulaTruth(entry.value),
+          ),
+        );
+      } else if (GeneratedFormula.nestedKeys.contains(entry.key)) {
+        // Nested tree: the owning component rebuilds from
+        // GeneratedFormula; its scalar binding value is not the tree.
+        continue;
       } else {
         applyResult(bindingFor(parts[1]), entry.value);
       }
@@ -153,7 +378,8 @@ class GeneratedData {
         applyData(
           <String, Object?>{
             for (final MapEntry<dynamic, dynamic> entry in values.entries)
-              if ('${entry.key}'.contains('/'))
+              if ('${entry.key}'.contains('/') ||
+                  '${entry.key}' == 'bindings')
                 '${entry.key}': entry.value,
           },
           bindingFor,
@@ -190,7 +416,7 @@ class GeneratedData {
 /// Runs a generated Go action through Agent 2's HTTP API:
 /// POST /api/go/apps/{app}/actions {bindingKey, event, values}.
 class GeneratedActions {
-  static String app = '';
+  static String app = GeneratedSession.appApiName;
 
   static Future<void> run(
     BuildContext context,
@@ -198,26 +424,39 @@ class GeneratedActions {
     String event,
     Object? value,
   ) async {
-    if (app.isEmpty || !await GeneratedSession.ensure()) {
+    if (app.isEmpty) {
       debugPrint('GeneratedActions.run $bindingKey $event (no session)');
       return;
     }
-    final http.Response response = await http.post(
-      Uri.parse('${GeneratedSession.baseUrl}/api/go/apps/$app/actions'),
-      headers: <String, String>{
-        'Authorization': 'Bearer ${GeneratedSession.accessToken}',
-        'Content-Type': 'application/json',
-      },
-      body: jsonEncode(<String, Object?>{
-        'bindingKey': bindingKey,
-        'event': event,
-        'page': GeneratedData.currentPage,
-        'values': <String, Object?>{'value': value},
-        'requestId': '$bindingKey:$event:${DateTime.now().microsecondsSinceEpoch}',
-      }),
-    );
-    if (response.statusCode != 200) {
-      debugPrint('GeneratedActions.run $bindingKey: ${response.statusCode}');
+    // Same requestId on the 401 retry: the first attempt was refused
+    // before running, and the id dedupes if it somehow did run.
+    final String requestId =
+        '$bindingKey:$event:${DateTime.now().microsecondsSinceEpoch}';
+    http.Response? response;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      if (!await GeneratedSession.ensure(force: attempt > 0)) {
+        debugPrint('GeneratedActions.run $bindingKey $event (no session)');
+        return;
+      }
+      response = await http.post(
+        Uri.parse('${GeneratedSession.baseUrl}/api/go/apps/$app/actions'),
+        headers: <String, String>{
+          'Authorization': 'Bearer ${GeneratedSession.accessToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(<String, Object?>{
+          'bindingKey': bindingKey,
+          'event': event,
+          'page': GeneratedData.currentPage,
+          'values': <String, Object?>{'value': value},
+          'requestId': requestId,
+        }),
+      );
+      if (response.statusCode != 401) break;
+    }
+    if (response == null || response.statusCode != 200) {
+      debugPrint('GeneratedActions.run $bindingKey: '
+          '${response?.statusCode}');
       return;
     }
     Object? result;

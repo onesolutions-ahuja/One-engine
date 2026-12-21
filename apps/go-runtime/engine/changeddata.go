@@ -91,7 +91,7 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 		if shared == nil || !written[shared.Object] {
 			continue
 		}
-		query, err := convertSharedQuery(shared, session, values)
+		query, err := server.convertSharedQuery(ctx, shared, session, values)
 		if err != nil {
 			continue
 		}

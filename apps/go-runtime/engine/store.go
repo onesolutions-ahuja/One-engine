@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -46,8 +48,96 @@ func openPostgres(ctx context.Context, databaseURL string) (*postgresStore, erro
 
 func (store *postgresStore) close() { store.pool.Close() }
 
+// sanitizePostgresArgs strips NUL bytes from text parameters.
+// Postgres text cannot contain \x00: binding one fails the whole
+// statement with "invalid byte sequence for encoding UTF8: 0x00"
+// (a 500 for what is usually a stray control character in a page
+// value or formula result). Stripping keeps the query running with
+// the value the user effectively typed; every strip is logged with
+// the parameter position, never the value. []byte is left alone:
+// pgx binds it as bytea, where NUL is legitimate binary data.
+func sanitizePostgresArgs(args []any) []any {
+	cleaned := args
+	copied := false
+	for index, arg := range args {
+		value, stripped := stripNULValue(arg)
+		if stripped == 0 {
+			continue
+		}
+		if !copied {
+			cleaned = append([]any{}, args...)
+			copied = true
+		}
+		cleaned[index] = value
+		log.Printf("go-runtime: stripped %d NUL byte(s) from Postgres parameter $%d (text parameters cannot contain \\x00)",
+			stripped, index+1)
+	}
+	return cleaned
+}
+
+func stripNULValue(value any) (any, int) {
+	switch typed := value.(type) {
+	case string:
+		count := strings.Count(typed, "\x00")
+		if count == 0 {
+			return value, 0
+		}
+		return strings.ReplaceAll(typed, "\x00", ""), count
+	case []string:
+		total := 0
+		cleaned := typed
+		for index, item := range typed {
+			count := strings.Count(item, "\x00")
+			if count == 0 {
+				continue
+			}
+			if total == 0 {
+				cleaned = append([]string{}, typed...)
+			}
+			cleaned[index] = strings.ReplaceAll(item, "\x00", "")
+			total += count
+		}
+		return cleaned, total
+	case []any:
+		total := 0
+		cleaned := typed
+		for index, item := range typed {
+			replacement, count := stripNULValue(item)
+			if count == 0 {
+				continue
+			}
+			if total == 0 {
+				cleaned = append([]any{}, typed...)
+			}
+			cleaned[index] = replacement
+			total += count
+		}
+		return cleaned, total
+	case map[string]any:
+		total := 0
+		cleaned := typed
+		for key, item := range typed {
+			replacement, count := stripNULValue(item)
+			if count == 0 {
+				continue
+			}
+			if total == 0 {
+				cleaned = make(map[string]any, len(typed))
+				for existingKey, existing := range typed {
+					cleaned[existingKey] = existing
+				}
+			}
+			cleaned[key] = replacement
+			total += count
+		}
+		return cleaned, total
+	default:
+		return value, 0
+	}
+}
+
 func (store *postgresStore) query(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
-	rows, err := store.pool.Query(ctx, sql, args...)
+	rows, err := store.pool.Query(ctx, sql, sanitizePostgresArgs(args)...)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +146,7 @@ func (store *postgresStore) query(ctx context.Context, sql string, args ...any) 
 }
 
 func (store *postgresStore) exec(ctx context.Context, sql string, args ...any) (int64, error) {
-	tag, err := store.pool.Exec(ctx, sql, args...)
+	tag, err := store.pool.Exec(ctx, sql, sanitizePostgresArgs(args)...)
 	if err != nil {
 		return 0, err
 	}
@@ -80,7 +170,7 @@ type postgresTx struct {
 }
 
 func (tx *postgresTx) query(ctx context.Context, sql string, args ...any) ([]map[string]any, error) {
-	rows, err := tx.tx.Query(ctx, sql, args...)
+	rows, err := tx.tx.Query(ctx, sql, sanitizePostgresArgs(args)...)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +179,7 @@ func (tx *postgresTx) query(ctx context.Context, sql string, args ...any) ([]map
 }
 
 func (tx *postgresTx) exec(ctx context.Context, sql string, args ...any) (int64, error) {
-	tag, err := tx.tx.Exec(ctx, sql, args...)
+	tag, err := tx.tx.Exec(ctx, sql, sanitizePostgresArgs(args)...)
 	if err != nil {
 		return 0, err
 	}

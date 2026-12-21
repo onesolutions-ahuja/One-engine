@@ -545,7 +545,13 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
     final bool showDescription = description.isNotEmpty && !detailsHidden;
     if (showDescription) {
       detailsNode = Padding(
-        padding: EdgeInsets.all(padding),
+        // Web .smart-card-details padding 4px 10px 10px until Card
+        // Padding is set (the filled default 10 means unset, as in
+        // smart_id_card); all-round 10 pushed the role line down
+        // into the card edge.
+        padding: padding == 10
+            ? const EdgeInsets.fromLTRB(10, 4, 10, 10)
+            : EdgeInsets.all(padding),
         child: Container(
           width: smartNumberIsTyped(grid.supportingBoxWidth)
               ? smartNumber(grid.supportingBoxWidth, 0, maximum: 1200)
@@ -654,7 +660,9 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
           children: [
             if (imageNode != null)
               Padding(
-                padding: EdgeInsets.only(top: padding),
+                // Web shaped image margin: gap above AND below the
+                // avatar; top-only left it offset against the name.
+                padding: EdgeInsets.symmetric(vertical: padding),
                 child: Center(child: imageNode),
               ),
             if (headerNode != null) headerNode,

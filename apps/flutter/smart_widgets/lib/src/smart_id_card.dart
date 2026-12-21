@@ -864,12 +864,14 @@ class _SmartIdCardItem extends StatelessWidget {
           color: smartColor(card.idCardLabelColor) ?? const Color(0xFF6B7280),
         ),
       );
+      // Web .smart-id-card-value is white-space:pre-line +
+      // overflow-wrap:anywhere: a role/value always wraps onto the
+      // next line, never one clipped line, whatever wrapText says.
       final Widget valueNode = Text(
         value,
         textAlign: smartTextAlign(field.alignment),
-        softWrap: field.wrapText,
-        maxLines: field.wrapText ? null : 1,
-        overflow: field.wrapText ? TextOverflow.clip : TextOverflow.ellipsis,
+        softWrap: true,
+        overflow: TextOverflow.clip,
         style: smartTextStyle(
           fontSize: valueFontSize,
           color: focusedText ??

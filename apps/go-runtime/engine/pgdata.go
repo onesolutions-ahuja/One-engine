@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,11 +21,28 @@ type nativeField struct {
 	columnName string // empty means the value lives in extras jsonb
 	sqlType    string
 	dataType   string
+	system     bool // md_records system field (Id, OwnerId, ...), not in present_fields
 }
 
 type nativeObject struct {
 	tableName string
 	fields    map[string]nativeField
+	// skipped holds fields whose metadata this runtime cannot use
+	// (field name -> reason). One such field must not fail the whole
+	// object: it is skipped and logged at load, and only a query or
+	// write that actually needs that field fails (skippedFieldError).
+	skipped map[string]string
+}
+
+// skippedFieldError is the failure for a query/write that needs a
+// field skipped at metadata load, or nil when the field was not
+// skipped (truly unknown fields keep their existing validation error).
+func (native *nativeObject) skippedFieldError(field string) error {
+	if reason, ok := native.skipped[field]; ok {
+		return &Error{Code: CodeUnavailable, Field: field,
+			Message: "Field " + field + " is unavailable: " + reason}
+	}
+	return nil
 }
 
 var nativeTablePattern = regexp.MustCompile(`^md_object_[a-f0-9]{32}$`)
@@ -58,7 +76,8 @@ ORDER BY f.field_api`, tenantID, object)
 	if len(rows) == 0 {
 		return nil, &Error{Code: CodeNotFound, Message: "Object has no native table"}
 	}
-	native := &nativeObject{tableName: rowString(rows[0], "table_name"), fields: map[string]nativeField{}}
+	native := &nativeObject{tableName: rowString(rows[0], "table_name"),
+		fields: map[string]nativeField{}, skipped: map[string]string{}}
 	if !nativeTablePattern.MatchString(native.tableName) {
 		return nil, &Error{Code: CodeUnavailable, Message: "Native table metadata is invalid"}
 	}
@@ -69,9 +88,25 @@ ORDER BY f.field_api`, tenantID, object)
 		}
 		column := rowString(row, "column_name")
 		sqlType := rowString(row, "sql_type")
-		if !fieldNamePattern.MatchString(field) || !nativeSQLTypes[sqlType] ||
-			(column != "" && !nativeColumnPattern.MatchString(column)) {
-			return nil, &Error{Code: CodeUnavailable, Message: "Native field metadata is invalid"}
+		// One field with metadata this runtime does not understand
+		// (a new sql_type, an unexpected column name, ...) is skipped
+		// and logged, never a 503 for the whole object. Queries that
+		// do not need the field keep working; one that does fails
+		// with the reason via skippedFieldError.
+		reason := ""
+		switch {
+		case !fieldNamePattern.MatchString(field):
+			reason = "invalid field name in native metadata"
+		case !nativeSQLTypes[sqlType]:
+			reason = fmt.Sprintf("unsupported native sql_type %q", sqlType)
+		case column != "" && !nativeColumnPattern.MatchString(column):
+			reason = fmt.Sprintf("unexpected native column name %q", column)
+		}
+		if reason != "" {
+			native.skipped[field] = reason
+			log.Printf("go-runtime: skipping native field tenant=%s object=%s field=%s sql_type=%q column=%q: %s",
+				tenantID, object, field, sqlType, column, reason)
+			continue
 		}
 		native.fields[field] = nativeField{
 			columnName: column, sqlType: sqlType, dataType: rowString(row, "data_type"),
@@ -81,11 +116,31 @@ ORDER BY f.field_api`, tenantID, object)
 	return native, nil
 }
 
+// systemFieldExpressions are the md_records system fields every
+// object has (assembleRecord's shape), readable in filters, sorts
+// and aggregates even though they are not native fields: criteria
+// such as COUNTIFS(StaffMember, Id, ...) filter on Id.
+var systemFieldExpressions = map[string]struct {
+	expression string
+	sqlType    string
+}{
+	"Id":               {"r.id", "uuid"},
+	"CreatedAt":        {"r.created_at", "timestamptz"},
+	"CreatedDate":      {"r.created_at", "timestamptz"},
+	"LastModifiedDate": {"r.updated_at", "timestamptz"},
+	"OwnerId":          {"COALESCE(r.owner_id, r.owner_queue_id)", "uuid"},
+	"RecordTypeId":     {"r.record_type_id", "uuid"},
+	"IsDeleted":        {"r.is_deleted", "boolean"},
+}
+
 // fieldExpression is the SQL expression reading one field from the
 // native row alias nr, with the runtime's guarded casts for extras.
 func (native *nativeObject) fieldExpression(field string) (string, nativeField, bool) {
 	meta, ok := native.fields[field]
 	if !ok {
+		if system, isSystem := systemFieldExpressions[field]; isSystem {
+			return system.expression, nativeField{sqlType: system.sqlType, system: true}, true
+		}
 		return "", meta, false
 	}
 	if meta.columnName != "" {
@@ -128,6 +183,16 @@ func (native *nativeObject) filterSQL(filter *Filter, builder *sqlBuilder, tenan
 		return "true", nil
 	}
 	switch filter.Operator {
+	case FilterConstTrue:
+		return "true", nil
+	case FilterConstFalse:
+		return "false", nil
+	case FilterExpressionTest:
+		// Query relaxes expression-tests before candidate selection
+		// and evaluates them per record; reaching SQL means a caller
+		// bypassed that (an aggregate filter), so fail clearly.
+		return "", &Error{Code: CodeUnavailable,
+			Message: "Expression-test filters are evaluated per record by the data resolver, not in SQL"}
 	case FilterAnd, FilterOr:
 		if len(filter.Children) == 0 {
 			return "true", nil
@@ -157,10 +222,15 @@ func (native *nativeObject) filterSQL(filter *Filter, builder *sqlBuilder, tenan
 	}
 	expression, meta, ok := native.leafExpression(filter, builder, tenantID)
 	if !ok {
+		if err := native.skippedFieldError(filter.Field); err != nil {
+			return "", err
+		}
 		return "", &Error{Code: CodeValidation, Message: "Unknown field " + filter.Field, Field: filter.Field}
 	}
 	present := fmt.Sprintf(`'%s' = ANY(nr.present_fields)`, filter.Field)
-	if len(filter.RelationshipPath) > 0 {
+	if len(filter.RelationshipPath) > 0 || meta.system {
+		// System fields are never in present_fields; blank means
+		// the md_records column itself is null (Id never is).
 		present = expression + " IS NOT NULL"
 	}
 	switch filter.Operator {
@@ -234,10 +304,15 @@ func (native *nativeObject) leafExpression(filter *Filter, builder *sqlBuilder, 
 		}
 		// md_record_field(tenant, record, field) is the platform's
 		// own field reader; the related record id comes from the
-		// lookup field, then its field is read the same way.
+		// lookup field, then its field is read the same way. The
+		// cast is guarded, as the main runtime guards its related
+		// reads with a uuid test: a lookup holding a code instead of
+		// a record id (ProductLocation.Location = "STORE1") reads
+		// as blank, not as a 500 invalid-uuid cast.
 		expression := fmt.Sprintf(
-			"md_record_field(%s, NULLIF(md_record_field(%s, r.id, %s), '')::uuid, %s)",
-			builder.bind(tenantID), builder.bind(tenantID), builder.bind(lookup), builder.bind(filter.Field))
+			"md_record_field(%s, CASE WHEN md_record_field(%s, r.id, %s) ~ '^[0-9a-fA-F-]{36}$' THEN md_record_field(%s, r.id, %s)::uuid END, %s)",
+			builder.bind(tenantID), builder.bind(tenantID), builder.bind(lookup),
+			builder.bind(tenantID), builder.bind(lookup), builder.bind(filter.Field))
 		return expression, nativeField{sqlType: "text"}, true
 	}
 	return native.fieldExpression(filter.Field)
@@ -353,6 +428,15 @@ func (service *dataService) queryPostgres(ctx context.Context, session Session, 
 	if err != nil {
 		return QueryResult{}, err
 	}
+	// An explicitly requested field that was skipped at metadata
+	// load fails here with the reason, instead of silently coming
+	// back missing. (Formula fields are not in native metadata and
+	// are not skipped, so they pass through to be computed.)
+	for _, field := range fields {
+		if err := native.skippedFieldError(field); err != nil {
+			return QueryResult{}, err
+		}
+	}
 	builder := &sqlBuilder{}
 	tenantParam := builder.bind(session.tenantID)
 	objectParam := builder.bind(query.Object)
@@ -379,6 +463,9 @@ func (service *dataService) queryPostgres(ctx context.Context, session Session, 
 		for _, sortField := range query.Sort {
 			expression, meta, ok := native.fieldExpression(sortField.Field)
 			if !ok {
+				if err := native.skippedFieldError(sortField.Field); err != nil {
+					return QueryResult{}, err
+				}
 				return QueryResult{}, &Error{Code: CodeValidation, Message: "Unknown sort field " + sortField.Field}
 			}
 			if meta.sqlType == "text" {
@@ -546,6 +633,9 @@ func (service *dataService) aggregatePostgres(ctx context.Context, session Sessi
 	if query.Function != AggregateCount {
 		expression, _, ok := native.fieldExpression(query.ValueField.Field)
 		if !ok {
+			if err := native.skippedFieldError(query.ValueField.Field); err != nil {
+				return 0, err
+			}
 			return 0, &Error{Code: CodeValidation, Message: "Unknown aggregate field " + query.ValueField.Field}
 		}
 		function := map[AggregateFunction]string{

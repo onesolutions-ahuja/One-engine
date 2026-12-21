@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -54,7 +55,7 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/go/apps/{app}/pages/{page}/data", server.requireSession(server.handlePageData))
 	mux.HandleFunc("POST /api/go/apps/{app}/data/query", server.requireSession(server.handleDataQuery))
 	mux.HandleFunc("POST /api/go/apps/{app}/actions", server.requireSession(server.handleAction))
-	mux.HandleFunc("GET /api/go/apps/{app}/assets/{path...}", server.requireSession(server.handleAsset))
+	mux.HandleFunc("GET /api/go/apps/{app}/assets/{path...}", server.requireAssetSession(server.handleAsset))
 	mux.HandleFunc("POST /api/go/apps/{app}/sync", server.requireSession(server.handleSync))
 	mux.HandleFunc("GET /api/go/apps/{app}/reports", server.requireSession(server.handleReportsList))
 	mux.HandleFunc("GET /api/go/apps/{app}/reports/{name}", server.requireSession(server.handleReportGet))
@@ -78,9 +79,29 @@ func (server *Server) Handler() http.Handler {
 type sessionContextKey struct{}
 
 func (server *Server) requireSession(next func(http.ResponseWriter, *http.Request, Session)) http.HandlerFunc {
+	return server.requireSessionToken(next, false)
+}
+
+// requireAssetSession is requireSession for the read-only asset
+// route, additionally accepting ?access_token= : a web image load
+// cannot always set an Authorization header, and without this the
+// GO web build's images 401 even for a signed-in user. The token is
+// the same short-lived access token, validated the same way; no
+// other route accepts it in the URL.
+func (server *Server) requireAssetSession(next func(http.ResponseWriter, *http.Request, Session)) http.HandlerFunc {
+	return server.requireSessionToken(next, true)
+}
+
+func (server *Server) requireSessionToken(next func(http.ResponseWriter, *http.Request, Session), allowQueryToken bool) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		token := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
 		if token == "" || token == request.Header.Get("Authorization") {
+			token = ""
+			if allowQueryToken {
+				token = request.URL.Query().Get("access_token")
+			}
+		}
+		if token == "" {
 			writeError(writer, ErrSessionInvalid)
 			return
 		}
@@ -135,6 +156,13 @@ func writeError(writer http.ResponseWriter, err error) {
 		case CodeUnavailable:
 			status = http.StatusServiceUnavailable
 		}
+	}
+	// Every 5xx is logged with its reason: the client only ever
+	// sees the safe message above, so without this line a 503 in
+	// production has no diagnosable cause in the server log.
+	if status >= 500 {
+		log.Printf("go-runtime: HTTP %d code=%s field=%q message=%q err=%v",
+			status, code, field, message, err)
 	}
 	writeJSON(writer, status, map[string]any{
 		"error": map[string]any{"code": code, "message": message, "field": field},
@@ -367,7 +395,7 @@ func (server *Server) runPreload(ctx context.Context, session Session, pkg *tena
 		if shared == nil {
 			continue
 		}
-		query, err := convertSharedQuery(shared, session, values)
+		query, err := server.convertSharedQuery(ctx, shared, session, values)
 		if err != nil {
 			return nil, err
 		}
@@ -408,7 +436,7 @@ func (server *Server) runPreload(ctx context.Context, session Session, pkg *tena
 func (server *Server) runAggregate(ctx context.Context, session Session, shared *sharedAggregate, values map[string]Value) (float64, error) {
 	criteria := make([]Criterion, 0, len(shared.Criteria))
 	for _, criterion := range shared.Criteria {
-		value, err := evaluateSimpleExpression(criterion.Value, session, values)
+		value, err := server.evaluateFilterValue(ctx, criterion.Value, session, values)
 		if err != nil {
 			return 0, err
 		}
@@ -456,7 +484,7 @@ func (server *Server) handleDataQuery(writer http.ResponseWriter, request *http.
 		return
 	}
 	if shared := pkg.data.queriesByID[body.QueryID]; shared != nil {
-		query, err := convertSharedQuery(shared, session, body.Values)
+		query, err := server.convertSharedQuery(request.Context(), shared, session, body.Values)
 		if err != nil {
 			writeError(writer, err)
 			return
@@ -569,59 +597,43 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 	writeJSON(writer, http.StatusOK, response)
 }
 
-func (server *Server) handleAsset(writer http.ResponseWriter, request *http.Request, session Session) {
-	pkg, err := server.packageFor(request.Context(), session, request.PathValue("app"))
-	if err != nil {
-		writeError(writer, err)
-		return
-	}
-	path, ok := pkg.assetPath("assets/" + request.PathValue("path"))
-	if !ok {
-		writeError(writer, ErrNotFound)
-		return
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		writeError(writer, ErrNotFound)
-		return
-	}
-	contentType := "application/octet-stream"
-	for _, asset := range pkg.manifest.Assets {
-		if asset.Path == "assets/"+request.PathValue("path") && asset.ContentType != "" {
-			contentType = asset.ContentType
-		}
-	}
-	writer.Header().Set("Content-Type", contentType)
-	writer.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
-	_, _ = writer.Write(content)
-	_ = filepath.Base
-}
+// handleAsset lives in assets.go (package files + tenant media).
 
 func (server *Server) handleSync(writer http.ResponseWriter, request *http.Request, session Session) {
 	writeError(writer, &Error{Code: CodeUnavailable,
 		Message: "Offline sync is not available yet; queued actions replay through the actions endpoint"})
 }
 
+// converterFieldPath translates a data.json field reference into
+// the engine shape (RelationshipPath [lookup], Field relatedField).
+// The converter writes a direct field as field=Active,
+// relationshipPath=[Active], and a relationship hop as
+// field=Location, relationshipPath=[Location, Code] -- the field is
+// the lookup and the path ends with the related field. Reading that
+// as engine shape would test Location.Location instead of
+// Location.Code.
+func converterFieldPath(field string, path []string) (string, []string) {
+	if len(path) == 2 && path[0] == field && path[1] != field {
+		return path[1], []string{path[0]}
+	}
+	if len(path) > 0 && path[len(path)-1] == field {
+		path = path[:len(path)-1]
+	}
+	return field, path
+}
+
 // convertSharedQuery turns one data.json shared query into an engine
 // query with filter values evaluated from page inputs and session.
-func convertSharedQuery(shared *sharedQuery, session Session, values map[string]Value) (Query, error) {
+func (server *Server) convertSharedQuery(ctx context.Context, shared *sharedQuery, session Session, values map[string]Value) (Query, error) {
 	query := Query{ID: shared.ID, Object: shared.Object, AllFields: shared.AllFields}
 	for _, field := range shared.Fields {
-		// Converter relationshipPath ends with the field itself;
-		// a longer path is a relationship hop.
-		path := field.RelationshipPath
-		if len(path) > 0 && path[len(path)-1] == field.Field {
-			path = path[:len(path)-1]
-		}
-		query.Fields = append(query.Fields, FieldRef{Field: field.Field, RelationshipPath: path})
+		name, path := converterFieldPath(field.Field, field.RelationshipPath)
+		query.Fields = append(query.Fields, FieldRef{Field: name, RelationshipPath: path})
 	}
 	for _, sortField := range shared.Sort {
-		path := sortField.RelationshipPath
-		if len(path) > 0 && path[len(path)-1] == sortField.Field {
-			path = path[:len(path)-1]
-		}
+		name, path := converterFieldPath(sortField.Field, sortField.RelationshipPath)
 		query.Sort = append(query.Sort, SortField{
-			Field: sortField.Field, RelationshipPath: path,
+			Field: name, RelationshipPath: path,
 			Descending: sortField.Direction == "desc",
 		})
 	}
@@ -629,7 +641,7 @@ func convertSharedQuery(shared *sharedQuery, session Session, values map[string]
 		query.Limit = *shared.Limit
 	}
 	if len(shared.Filter) > 0 && string(shared.Filter) != "null" {
-		filter, err := convertFilter(shared.Filter, session, values)
+		filter, err := server.convertFilter(ctx, shared.Object, shared.Filter, session, values)
 		if err != nil {
 			return Query{}, err
 		}
@@ -638,7 +650,7 @@ func convertSharedQuery(shared *sharedQuery, session Session, values map[string]
 	return query, nil
 }
 
-func convertFilter(raw json.RawMessage, session Session, values map[string]Value) (*Filter, error) {
+func (server *Server) convertFilter(ctx context.Context, object string, raw json.RawMessage, session Session, values map[string]Value) (*Filter, error) {
 	var node struct {
 		Op               string            `json:"op"`
 		Field            string            `json:"field"`
@@ -659,7 +671,7 @@ func convertFilter(raw json.RawMessage, session Session, values map[string]Value
 	case "and", "or":
 		filter := &Filter{Operator: FilterOperator(node.Op)}
 		for _, child := range node.Children {
-			converted, err := convertFilter(child, session, values)
+			converted, err := server.convertFilter(ctx, object, child, session, values)
 			if err != nil {
 				return nil, err
 			}
@@ -667,50 +679,74 @@ func convertFilter(raw json.RawMessage, session Session, values map[string]Value
 		}
 		return filter, nil
 	case "not":
-		child, err := convertFilter(node.Child, session, values)
+		child, err := server.convertFilter(ctx, object, node.Child, session, values)
 		if err != nil {
 			return nil, err
 		}
 		return &Filter{Operator: FilterNot, Child: child}, nil
 	case "const":
-		value, err := evaluateSimpleExpression(node.Value, session, values)
+		value, err := server.evaluateFilterValue(ctx, node.Value, session, values)
 		if err != nil {
 			return nil, err
 		}
 		if truthy(value) {
-			return &Filter{Operator: FilterAnd}, nil
+			return &Filter{Operator: FilterConstTrue}, nil
 		}
-		return &Filter{Operator: FilterOr, Children: []*Filter{
-			{Operator: FilterEqual, Field: "Id", Value: "\x00never"},
-		}}, nil
+		// No sentinel value: a "\x00never" Id bound as a Postgres
+		// parameter is an invalid UTF-8 byte sequence (the
+		// smart_customers 500), and a constant needs no parameter.
+		return &Filter{Operator: FilterConstFalse}, nil
 	case "if":
-		condition, err := evaluateSimpleExpression(node.Condition, session, values)
+		condition, err := server.evaluateFilterValue(ctx, node.Condition, session, values)
 		if err != nil {
 			return nil, err
 		}
 		if truthy(condition) {
-			return convertFilter(node.Then, session, values)
+			return server.convertFilter(ctx, object, node.Then, session, values)
 		}
 		if len(node.Else) > 0 {
-			return convertFilter(node.Else, session, values)
+			return server.convertFilter(ctx, object, node.Else, session, values)
 		}
-		return &Filter{Operator: FilterAnd}, nil
+		return &Filter{Operator: FilterConstTrue}, nil
 	case "expression-test":
-		// Field-to-field and computed tests need the full expression
-		// evaluator over each record; memory mode can do it, the SQL
-		// builder cannot yet. Fail clearly.
-		return nil, &Error{Code: CodeUnavailable,
-			Message: "Expression-test filters are not supported by the data resolver yet"}
+		var expression exprNode
+		if err := json.Unmarshal(node.Expression, &expression); err != nil {
+			return nil, &Error{Code: CodeUnavailable,
+				Message: "Unsupported filter expression: " + err.Error()}
+		}
+		if !expressionRowDependent(&expression) {
+			// A page-only test (@ThisPage.cart.Value <> "", a
+			// page-only aggregate): evaluate once, exactly as the
+			// web runtime folds it to a truth constant.
+			value, err := server.evaluateFilterValue(ctx, node.Expression, session, values)
+			if err != nil {
+				return nil, err
+			}
+			if truthy(value) {
+				return &Filter{Operator: FilterConstTrue}, nil
+			}
+			return &Filter{Operator: FilterConstFalse}, nil
+		}
+		// Reads the record itself: the data resolver evaluates it
+		// per candidate record (expressionfilter.go), with the page
+		// values it may also read carried along.
+		copied := make(map[string]Value, len(values))
+		for key, value := range values {
+			copied[key] = value
+		}
+		return &Filter{
+			Operator:         FilterExpressionTest,
+			expression:       &expression,
+			expressionObject: object,
+			expressionValues: copied,
+		}, nil
 	}
-	path := node.RelationshipPath
-	if len(path) > 0 && path[len(path)-1] == node.Field {
-		path = path[:len(path)-1]
-	}
+	field, path := converterFieldPath(node.Field, node.RelationshipPath)
 	filter := &Filter{
-		Operator: FilterOperator(node.Op), Field: node.Field, RelationshipPath: path,
+		Operator: FilterOperator(node.Op), Field: field, RelationshipPath: path,
 	}
 	if len(node.Value) > 0 {
-		value, err := evaluateSimpleExpression(node.Value, session, values)
+		value, err := server.evaluateFilterValue(ctx, node.Value, session, values)
 		if err != nil {
 			return nil, err
 		}
@@ -722,114 +758,44 @@ func convertFilter(raw json.RawMessage, session Session, values map[string]Value
 	return filter, nil
 }
 
-// evaluateSimpleExpression handles the expression shapes filter
-// values use: literals, session/page references and simple binary
-// operations. The full evaluator lives in expr.go for actions.
-func evaluateSimpleExpression(raw json.RawMessage, session Session, values map[string]Value) (Value, error) {
+// evaluateFilterValue evaluates one filter or aggregate criteria
+// value with the full formula evaluator (expr.go), the same one
+// action steps use for their criteria: literals, references
+// (ThisTenant/ThisPage/session/page values), unary and binary
+// operations and calls such as BLANKVALUE, ISBLANK, IF and TEXT,
+// including data calls (COUNTIFS and friends) through the server
+// core. Only a truly unsupported expression fails, as unavailable
+// with the evaluator's reason.
+func (server *Server) evaluateFilterValue(ctx context.Context, raw json.RawMessage, session Session, values map[string]Value) (Value, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
-	var node struct {
-		Kind     string          `json:"kind"`
-		Value    json.RawMessage `json:"value"`
-		Scope    string          `json:"scope"`
-		Path     []string        `json:"path"`
-		Operator string          `json:"operator"`
-		Left     json.RawMessage `json:"left"`
-		Right    json.RawMessage `json:"right"`
-	}
-	if err := json.Unmarshal(raw, &node); err != nil {
-		// A plain scalar filter value.
+	if trimmed := strings.TrimSpace(string(raw)); !strings.HasPrefix(trimmed, "{") {
+		// A plain scalar or list filter value, not an expression node.
 		var scalar any
 		if err := json.Unmarshal(raw, &scalar); err != nil {
-			return nil, err
+			return nil, &Error{Code: CodeUnavailable,
+				Message: "Unsupported filter expression: " + err.Error()}
 		}
 		return scalar, nil
 	}
-	switch node.Kind {
-	case "literal":
-		var value any
-		if err := json.Unmarshal(node.Value, &value); err != nil {
-			return nil, err
-		}
-		return value, nil
-	case "reference":
-		key := strings.Join(node.Path, ".")
-		switch node.Scope {
-		case "session":
-			if key == "Id" || key == "Session.Id" {
-				return session.familyID, nil
-			}
-			return values["session."+key], nil
-		case "ThisTenant":
-			if len(node.Path) >= 2 && node.Path[0] == "User" {
-				switch node.Path[1] {
-				case "Id":
-					return session.userID, nil
-				case "Email":
-					return session.email, nil
-				case "StaffId":
-					return session.staffID, nil
-				}
-			}
-			if len(node.Path) >= 2 && node.Path[0] == "Company" && node.Path[1] == "Id" {
-				return session.tenantID, nil
-			}
-			return values[node.Scope+"."+key], nil
-		default:
-			if value, ok := values[key]; ok {
-				return value, nil
-			}
-			return values[node.Scope+"."+key], nil
-		}
-	case "binary":
-		left, err := evaluateSimpleExpression(node.Left, session, values)
-		if err != nil {
-			return nil, err
-		}
-		right, err := evaluateSimpleExpression(node.Right, session, values)
-		if err != nil {
-			return nil, err
-		}
-		leftNumber, _ := numberValue(left)
-		rightNumber, _ := numberValue(right)
-		switch node.Operator {
-		case "+":
-			return leftNumber + rightNumber, nil
-		case "-":
-			return leftNumber - rightNumber, nil
-		case "*":
-			return leftNumber * rightNumber, nil
-		case "/":
-			if rightNumber == 0 {
-				return nil, &Error{Code: CodeValidation, Message: "Division by zero"}
-			}
-			return leftNumber / rightNumber, nil
-		case "&":
-			return fmt.Sprint(left) + fmt.Sprint(right), nil
-		case "=", "==":
-			return valuesEqual(left, right), nil
-		case "<>", "!=":
-			return !valuesEqual(left, right), nil
-		case ">":
-			return compareValues(left, right) > 0, nil
-		case ">=":
-			return compareValues(left, right) >= 0, nil
-		case "<":
-			return compareValues(left, right) < 0, nil
-		case "<=":
-			return compareValues(left, right) <= 0, nil
-		case "AND":
-			return truthy(left) && truthy(right), nil
-		case "OR":
-			return truthy(left) || truthy(right), nil
-		}
+	var node exprNode
+	if err := json.Unmarshal(raw, &node); err != nil {
+		return nil, &Error{Code: CodeUnavailable,
+			Message: "Unsupported filter expression: " + err.Error()}
 	}
-	return nil, &Error{Code: CodeUnavailable, Message: "Unsupported filter expression " + node.Kind}
+	state := newActionState(server.core, session, nil, ActionInputs{Values: values})
+	value, err := state.eval(ctx, &node)
+	if err != nil {
+		var engineError *Error
+		if errors.As(err, &engineError) {
+			return nil, err
+		}
+		return nil, &Error{Code: CodeUnavailable,
+			Message: "Unsupported filter expression: " + err.Error()}
+	}
+	return value, nil
 }
-
-// truthy copies page truthiness: false only for false, nil, 0, "",
-// "0" and "FALSE" in any case.
 
 // handleInternalReload reloads tenant packages without restart.
 // Guarded by GO_RELOAD_SECRET; unset secret = endpoint disabled.

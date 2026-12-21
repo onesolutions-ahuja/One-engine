@@ -781,6 +781,36 @@ class SmartBindingController extends ValueNotifier<SmartBinding> {
       update((SmartBinding current) => current.copyWith(value: newValue));
 }
 
+/// Host asset resolution (Agent 4 smart_assets.dart): package base
+/// URL, manifest asset id -> path, and image-load headers.
+class SmartAssets {
+  const SmartAssets(
+      {this.baseUrl, this.assetPaths = const {}, this.headers = const {}});
+
+  final String? baseUrl;
+  final Map<String, String> assetPaths;
+  final Map<String, String> headers;
+}
+
+class SmartAssetsScope extends InheritedWidget {
+  const SmartAssetsScope({
+    super.key,
+    required this.assets,
+    required super.child,
+  });
+
+  final SmartAssets assets;
+
+  static SmartAssets? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<SmartAssetsScope>()?.assets;
+
+  @override
+  bool updateShouldNotify(SmartAssetsScope oldWidget) =>
+      assets.baseUrl != oldWidget.assets.baseUrl ||
+      !identical(assets.assetPaths, oldWidget.assets.assetPaths) ||
+      assets.headers.toString() != oldWidget.assets.headers.toString();
+}
+
 class SmartMultipagePage {
   const SmartMultipagePage({
     required this.pageKey,

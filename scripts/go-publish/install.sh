@@ -74,6 +74,14 @@ else
   run "link flutter/dart into /usr/local/bin" ln -sf /opt/flutter/bin/flutter /usr/local/bin/flutter
   run "link dart into /usr/local/bin" ln -sf /opt/flutter/bin/dart /usr/local/bin/dart
 fi
+# Flutter's first run needs unzip to extract the Dart SDK.
+if ! command -v unzip >/dev/null 2>&1; then
+  run "install unzip" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
+    apt-get install -y unzip
+fi
+# Flutter runs as metadrive and checks the current folder; the owner's home
+# is not readable by metadrive, so run it from a neutral folder.
+cd /tmp
 # Publish builds run as metadrive, so it must own Flutter and its cache.
 # Always run (cheap when done) so a pre-existing install is fixed too.
 run "own flutter" chown -R metadrive:metadrive /opt/flutter

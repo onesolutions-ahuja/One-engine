@@ -112,6 +112,8 @@ Environment=GOPATH=$BUILD_HOME/go
 Environment=PUB_CACHE=$BUILD_HOME/pub-cache
 Environment=FLUTTER_SUPPRESS_ANALYTICS=true
 Environment=GO_PUBLISH_BUILD_HOME=$BUILD_HOME
+# Build starts 90s after publish so the publish reply is never starved.
+Environment=GO_PUBLISH_BUILD_DELAY_MS=90000
 ReadWritePaths=$PUBLISH_ROOT /opt/flutter $BUILD_HOME
 EOF
   echo "==> wrote $API_OVERRIDE"

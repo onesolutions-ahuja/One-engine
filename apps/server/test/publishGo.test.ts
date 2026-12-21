@@ -369,7 +369,7 @@ test('nasty tenant data warns+strips, never blocks: missing asset, duplicate id/
  assert.equal(reply.status,200,JSON.stringify(reply.body).slice(0,1500));
  const warnings=reply.body?.warnings as string[];
  for(const pattern of [/duplicate\/missing component id/,
-   /image will be missing/,/ObjectDefinition stripped/,/duplicate permission role/,
+   /image will be missing/,/role permission rules for things outside this app were left out/,/duplicate permission role/,
    /role without a name/,/unknown role GhostRole/])
   assert.ok(warnings.some(w=>pattern.test(w)),pattern+' in '+warnings.join('; '));
  assert.equal(h.db.packages.length,1);

@@ -1,5 +1,5 @@
 import type {Express} from 'express';
-import {cpSync,existsSync,mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
+import {cpSync,existsSync,mkdirSync,readFileSync,readdirSync,renameSync,writeFileSync} from 'node:fs';
 import {dirname,isAbsolute,join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
@@ -574,6 +574,28 @@ export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
   });
   res.setHeader('Cache-Control','private, no-store');
   res.status(outcome.status==='published'?200:422).json(outcome.body);
+ }));
+ // Live GO apps of this tenant (built and switched on) for the Apps menu:
+ // "<App> (GO)" opens /<app>_go/ beside the current app.
+ app.get('/api/go-publish/apps',wrap(async(req,res)=>{
+  const actor=authenticated(req);
+  const root=goPublishRoot();
+  const apps:Array<{apiName:string;version:number;tenantId:string}>=[];
+  const tenantApps=root?join(root,'tenants',actor.tenant_id,'apps'):null;
+  if(tenantApps&&existsSync(tenantApps)){
+   for(const appId of readdirSync(tenantApps)){
+    const pointer=join(tenantApps,appId,'current.json');
+    if(!existsSync(pointer))continue;
+    try{
+     const current=JSON.parse(readFileSync(pointer,'utf8')) as {appApi?:string;version?:number};
+     if(!current.appApi||!api.test(current.appApi))continue;
+     await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+current.appApi,'read');
+     apps.push({apiName:current.appApi,version:Number(current.version??0),tenantId:actor.tenant_id});
+    }catch{/* unreadable pointer or no access: not listed */}
+   }
+  }
+  res.setHeader('Cache-Control','private, no-store');
+  res.status(200).json({apps});
  }));
  app.get('/api/metadata/apps/:apiName/publish-go/report',wrap(async(req,res)=>{
   const actor=authenticated(req);

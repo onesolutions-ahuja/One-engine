@@ -471,6 +471,26 @@ class GeneratedPage extends StatelessWidget {
 class GeneratedSession {
   static String accessToken = '';
   static String baseUrl = '';
+
+  /// On the platform domain the user is already signed in: the platform's
+  /// refresh cookie gives a platform access token, which the Go server
+  /// accepts (same session table). Returns false when not signed in.
+  static Future<bool> ensure({bool force = false}) async {
+    if (accessToken.isNotEmpty && !force) return true;
+    try {
+      final http.Response response =
+          await http.post(Uri.parse('\${baseUrl}/api/auth/refresh'));
+      if (response.statusCode != 200) return false;
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is Map && decoded['access_token'] is String) {
+        accessToken = decoded['access_token'] as String;
+        return accessToken.isNotEmpty;
+      }
+    } catch (error) {
+      debugPrint('GeneratedSession.ensure: \$error');
+    }
+    return false;
+  }
 }
 
 /// A nested formula/action binding resolved from the Go server.
@@ -510,7 +530,7 @@ class GeneratedData {
     if (testData != null) {
       data = testData!;
     } else {
-      if (GeneratedSession.accessToken.isEmpty) return;
+      if (!await GeneratedSession.ensure()) return;
       final http.Response response = await http.post(
         Uri.parse(
             '\${GeneratedSession.baseUrl}/api/go/apps/\$app/pages/\$page/data'),
@@ -624,7 +644,7 @@ class GeneratedActions {
     String event,
     Object? value,
   ) async {
-    if (GeneratedSession.accessToken.isEmpty || app.isEmpty) {
+    if (app.isEmpty || !await GeneratedSession.ensure()) {
       debugPrint('GeneratedActions.run \$bindingKey \$event (no session)');
       return;
     }

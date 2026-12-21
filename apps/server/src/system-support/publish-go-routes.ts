@@ -118,8 +118,24 @@ function serialised<T>(run:()=>Promise<T>):Promise<T>{
 // Builds run one at a time, queued, low priority (build.mjs nice/ionice)
 // so live traffic wins. Status lands in the publish report.
 let buildChain:Promise<unknown>=Promise.resolve();
+/** Role rules for things outside this app are left out of the package and
+ * grant nothing; listing each one buried the warnings that matter. They
+ * are folded into one line. */
+export function summarizeWarnings(list:string[]):string[]{
+ const unique=[...new Set(list)];
+ const stripped=unique.filter(w=>/^role .+: .* stripped \(/.test(w));
+ const rest=unique.filter(w=>!/^role .+: .* stripped \(/.test(w));
+ return stripped.length
+  ?[...rest,`${stripped.length} role permission rules for things outside this app were left out (they grant nothing in this app)`]
+  :rest;
+}
+
+// The heavy build waits a little so the publish reply and App Studio's
+// make-live call finish first (they timed out at 60s with the build racing).
+const BUILD_START_DELAY_MS=Number(process.env.GO_PUBLISH_BUILD_DELAY_MS??0);
 function queueBuild(run:()=>Promise<void>):void{
- const result=buildChain.then(run,run);
+ const delayed=()=>new Promise<void>(r=>setTimeout(r,BUILD_START_DELAY_MS)).then(run);
+ const result=buildChain.then(delayed,delayed);
  buildChain=result.catch(()=>undefined);
 }
 
@@ -265,7 +281,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
      ?error.message:'codegen: '+(error as Error).message;
     break;
    }
-   result.report.warnings=[...new Set([...bundleWarnings,...(result.report.warnings??[])])];
+   result.report.warnings=summarizeWarnings([...bundleWarnings,...(result.report.warnings??[])]);
    try{
     pruned=await storePackage(client,actor,apiName,appId,bundleVersion,result,generatedFiles);
     break;
@@ -301,7 +317,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     blockedCount:blocked.length,
     unsupportedGrouped:grouped,
     unsupportedCount:result?.report.unsupported?.length??0,
-    warnings:[...new Set([...bundleWarnings,...(result?.report.warnings??[])])],
+    warnings:summarizeWarnings([...bundleWarnings,...(result?.report.warnings??[])]),
    }};
   }
   // Folder + build, only when GO_PUBLISH_ROOT is explicitly set.

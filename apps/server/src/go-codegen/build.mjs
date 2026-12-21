@@ -134,7 +134,7 @@ export async function buildGenerated(dir, options = {}) {
     const stepStarted = Date.now();
     const wrapped = options.lowPriority === false
       ? [command, args]
-      : ['nice', ['-n', '10', 'ionice', '-c', '3', command, ...args]];
+      : ['nice', ['-n', '19', 'ionice', '-c', '3', command, ...args]];
     execFile(wrapped[0], wrapped[1], {
       cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
       env: {

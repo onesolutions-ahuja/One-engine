@@ -68,7 +68,9 @@ function logicalLines(code) {
   const out = [];
   let pending = null;
   String(code).split(/\r?\n/).forEach((raw, i) => {
-    let text = stripVbComment(raw).trim();
+    // Same as runtime VbCode.ts: a line starting with ' is a whole-line comment,
+    // even when a later apostrophe (StockCommon's) would close a '...' pair.
+    let text = raw.trim().startsWith("'") ? '' : stripVbComment(raw).trim();
     if (/^Rem\b/i.test(text) || /^Option\s+Explicit$/i.test(text)) text = '';
     text = text.replace(/^Else\s+If\b/i, 'ElseIf').replace(/^EndIf$/i, 'End If');
     if (pending) { text = pending.text + ' ' + text; }

@@ -661,7 +661,7 @@ test('task 5.2/5.3: presentation keys carry, headerBold three-state', () => {
   assert.ok(!pay2.defaultedProperties.includes('headerBold'));
 });
 
-test('task 6: credentials listed by name, real publish blocks missing one', () => {
+test('task 6: credentials listed by name, missing one warns (not blocks, like main)', () => {
   const bundle = mockBundle();
   bundle.pages['home.Desktop'].components.push(
     { id: 'mail', type: 'smart_button', label: 'Mail', visible: true,
@@ -669,10 +669,9 @@ test('task 6: credentials listed by name, real publish blocks missing one', () =
         formula: '=EMAIL(ShopMail, "a@b.c", "Hi", "Body")' } } } });
   bundle.namedCredentials = [{ id: '11111111-1111-1111-1111-111111111111', name: 'OtherMail', enabled: true }];
   const { input, options } = bundleToConvertArgs(bundle);
-  const blocked = convertApp(input, { ...options, memory: true });
-  assert.equal(blocked.status, 'blocked');
-  assert.ok(blocked.report.unsupportedGrouped.some(
-    (g) => g.kind === 'credential-blocked' && /ShopMail/.test(g.reason)));
+  const missing = convertApp(input, { ...options, memory: true });
+  assert.equal(missing.status, 'ok', JSON.stringify(missing.report.unsupportedGrouped));
+  assert.ok(missing.report.warnings.some((w) => /ShopMail/.test(w)));
   bundle.namedCredentials.push(
     { id: '22222222-2222-2222-2222-222222222222', name: 'ShopMail', enabled: true });
   const args = bundleToConvertArgs(bundle);

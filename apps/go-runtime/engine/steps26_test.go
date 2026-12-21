@@ -120,7 +120,8 @@ func TestIndexHintStatements(t *testing.T) {
 	}
 }
 
-// Step 4: missing named credential fails the version at load.
+// Missing named credential: like main, the app still serves; only the
+// action that uses it fails, at call time.
 func TestNamedCredentialLoadValidation(t *testing.T) {
 	writePackage := func(t *testing.T, root string) {
 		t.Helper()
@@ -157,11 +158,11 @@ func TestNamedCredentialLoadValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if server.LoadError() == nil || !strings.Contains(server.LoadError().Error(), "VendorMail") {
-		t.Fatalf("load error %v, want missing VendorMail", server.LoadError())
+	if server.LoadError() != nil {
+		t.Fatalf("missing credential must not block load: %v", server.LoadError())
 	}
-	if server.loader.current("tnt_1", "app_1") != nil {
-		t.Fatal("package with missing credential is serving")
+	if server.loader.current("tnt_1", "app_1") == nil {
+		t.Fatal("package with missing credential must still serve")
 	}
 	server.Close()
 

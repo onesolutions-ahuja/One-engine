@@ -546,25 +546,18 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     bindings: report.convertedBindings, flows: convertedFlows.flows,
     credentialNameById: credentialNameById ?? {},
   });
-  // Real publish blocks when a referenced credential does not exist
-  // (enabled) for the tenant — checked by name only, secret never read.
+  // A missing named credential does not block publish (same as the current
+  // publish: connections are non-blocking). The action that uses it fails
+  // at call time, like the runtime. Warn so the owner sees it.
   if (requireTenantId && Array.isArray(tenantCredentialNames)) {
     const existing = new Set(tenantCredentialNames);
     for (const ref of credentialRefs.namedCredentials) {
       if (!existing.has(ref.name)) {
-        report.unsupported.push({
-          kind: 'credential-blocked', page: null, variant: null,
-          componentId: null, property: null, key: `credential:${ref.name}`,
-          reason: `named credential ${ref.name} does not exist (enabled) for this tenant`,
-        });
+        report.warnings.push(`named credential ${ref.name} does not exist (enabled) for this tenant; actions using it will fail until it is set up`);
       }
     }
     for (const ref of credentialRefs.unresolved) {
-      report.unsupported.push({
-        kind: 'credential-blocked', page: null, variant: null,
-        componentId: null, property: null, key: `credential:${ref.id}`,
-        reason: `flow credential id ${ref.id} does not exist for this tenant`,
-      });
+      report.warnings.push(`flow credential id ${ref.id} does not exist for this tenant; the flow step using it will fail until it is set up`);
     }
   }
   const functionsPackage = {

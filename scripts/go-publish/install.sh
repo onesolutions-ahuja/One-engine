@@ -151,7 +151,9 @@ EOF
   echo "==> wrote /etc/systemd/system/$SERVICE"
 fi
 run "systemd daemon-reload" systemctl daemon-reload
-run "enable + restart $SERVICE" systemctl enable --now "$SERVICE"
+run "enable $SERVICE" systemctl enable "$SERVICE"
+# restart, not enable --now: --now leaves an already-running old binary.
+run "restart $SERVICE" systemctl restart "$SERVICE"
 if [[ "$DRY_RUN" == 0 ]]; then
   systemctl restart "$SERVICE"
   for attempt in $(seq 1 15); do

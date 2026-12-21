@@ -150,18 +150,22 @@ type schemaObject struct {
 // as definition objects, so either converter shape loads.
 func (object *schemaObject) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		Fields            []json.RawMessage       `json:"fields"`
-		Verified          bool                    `json:"verified"`
-		FieldDefinitions  []schemaFieldDefinition `json:"fieldDefinitions"`
-		ValidationRules   []schemaValidationRule  `json:"validationRules"`
-		TrackFieldHistory bool                    `json:"trackFieldHistory"`
-		PreventDelete     bool                    `json:"preventDelete"`
+		Fields            []json.RawMessage      `json:"fields"`
+		Verified          bool                   `json:"verified"`
+		FieldDefinitions  json.RawMessage        `json:"fieldDefinitions"`
+		ValidationRules   []schemaValidationRule `json:"validationRules"`
+		TrackFieldHistory bool                   `json:"trackFieldHistory"`
+		PreventDelete     bool                   `json:"preventDelete"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
 	object.Verified = raw.Verified
-	object.FieldDefinitions = raw.FieldDefinitions
+	definitions, err := decodeFieldDefinitions(raw.FieldDefinitions)
+	if err != nil {
+		return err
+	}
+	object.FieldDefinitions = definitions
 	object.ValidationRules = raw.ValidationRules
 	object.TrackFieldHistory = raw.TrackFieldHistory
 	object.PreventDelete = raw.PreventDelete
@@ -181,6 +185,40 @@ func (object *schemaObject) UnmarshalJSON(data []byte) error {
 		}
 	}
 	return nil
+}
+
+// decodeFieldDefinitions reads fieldDefinitions as the contract writes it,
+// {<Field>: def} (the key is the field name), or as a list of defs.
+func decodeFieldDefinitions(data json.RawMessage) ([]schemaFieldDefinition, error) {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		return nil, nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var list []schemaFieldDefinition
+		if err := json.Unmarshal(data, &list); err != nil {
+			return nil, err
+		}
+		return list, nil
+	}
+	var byName map[string]schemaFieldDefinition
+	if err := json.Unmarshal(data, &byName); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(byName))
+	for name := range byName {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	list := make([]schemaFieldDefinition, 0, len(names))
+	for _, name := range names {
+		definition := byName[name]
+		if definition.APIName == "" {
+			definition.APIName = name
+		}
+		list = append(list, definition)
+	}
+	return list, nil
 }
 
 // schemaFieldDefinition is one field's record-engine metadata as the
@@ -280,9 +318,20 @@ func (definition *schemaFieldDefinition) UnmarshalJSON(data []byte) error {
 		definition.PicklistRestricted = &restricted
 	}
 	if value, ok := raw["picklistValues"]; ok {
-		_ = json.Unmarshal(value, &definition.PicklistValues)
+		definition.PicklistValues = picklistValueNames(value)
 	} else if value, ok := raw["values"]; ok {
-		_ = json.Unmarshal(value, &definition.PicklistValues)
+		definition.PicklistValues = picklistValueNames(value)
+	}
+	if len(definition.PicklistValues) == 0 {
+		// Global value set: {apiName, values}.
+		if value, ok := raw["globalValueSet"]; ok {
+			var set struct {
+				Values json.RawMessage `json:"values"`
+			}
+			if json.Unmarshal(value, &set) == nil {
+				definition.PicklistValues = picklistValueNames(set.Values)
+			}
+		}
 	}
 	definition.RelationshipType = text("relationshipType")
 	definition.DeleteBehavior = text("deleteBehavior", "delete_behavior")
@@ -292,6 +341,32 @@ func (definition *schemaFieldDefinition) UnmarshalJSON(data []byte) error {
 	definition.RollupOperation = text("rollupOperation", "rollup_operation")
 	definition.RollupSourceField = text("rollupSourceField", "rollup_source_field")
 	definition.RollupFilterLogic = text("rollupFilterLogic", "rollup_filter_logic")
+	if value, ok := raw["rollup"]; ok {
+		var rollup struct {
+			ChildObject       string `json:"childObject"`
+			RelationshipField string `json:"relationshipField"`
+			Operation         string `json:"operation"`
+			SourceField       string `json:"sourceField"`
+			FilterLogic       string `json:"filterLogic"`
+		}
+		if json.Unmarshal(value, &rollup) == nil {
+			if definition.RollupChildObject == "" {
+				definition.RollupChildObject = rollup.ChildObject
+			}
+			if definition.RollupRelationship == "" {
+				definition.RollupRelationship = rollup.RelationshipField
+			}
+			if definition.RollupOperation == "" {
+				definition.RollupOperation = rollup.Operation
+			}
+			if definition.RollupSourceField == "" {
+				definition.RollupSourceField = rollup.SourceField
+			}
+			if definition.RollupFilterLogic == "" {
+				definition.RollupFilterLogic = rollup.FilterLogic
+			}
+		}
+	}
 	if value, ok := raw["rollupFilters"]; ok {
 		_ = json.Unmarshal(value, &definition.RollupFilters)
 	}
@@ -845,4 +920,38 @@ func (loader *packageLoader) currentPointerMtimes() map[string]int64 {
 		}
 	}
 	return mtimes
+}
+
+// picklistValueNames accepts ["A","B"] or [{"value":"A","sortOrder":1},...]
+// (the contract shape), in saved sort order.
+func picklistValueNames(data json.RawMessage) []string {
+	var names []string
+	if json.Unmarshal(data, &names) == nil {
+		return names
+	}
+	names = nil // a failed decode can leave empty entries behind
+	var entries []struct {
+		Value     string   `json:"value"`
+		APIName   string   `json:"apiName"`
+		SortOrder *float64 `json:"sortOrder"`
+	}
+	if json.Unmarshal(data, &entries) != nil {
+		return nil
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].SortOrder == nil || entries[j].SortOrder == nil {
+			return false
+		}
+		return *entries[i].SortOrder < *entries[j].SortOrder
+	})
+	for _, entry := range entries {
+		value := entry.Value
+		if value == "" {
+			value = entry.APIName
+		}
+		if value != "" {
+			names = append(names, value)
+		}
+	}
+	return names
 }

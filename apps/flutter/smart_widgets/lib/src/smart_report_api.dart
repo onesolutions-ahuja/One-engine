@@ -78,7 +78,7 @@ class SmartReportResult {
   factory SmartReportResult.fromMap(SmartReportRow map) {
     List<SmartReportRow> rowsOf(Object? value) => value is List
         ? value
-            .whereType<Map>()
+            .whereType<Map<dynamic, dynamic>>()
             .map((Map<dynamic, dynamic> row) => row.map(
                 (dynamic key, dynamic cell) =>
                     MapEntry<String, Object?>('$key', cell)))

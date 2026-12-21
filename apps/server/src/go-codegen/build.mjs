@@ -125,6 +125,11 @@ export function buildApp(pkg, outDir, options = {}) {
 export async function buildGenerated(dir, options = {}) {
   const steps = [];
   const started = Date.now();
+  // Go refuses a GOTMPDIR/GOCACHE that does not exist yet.
+  const goCache = process.env.GOCACHE ?? join(dir, '..', '.go-cache');
+  const goTmp = process.env.GOTMPDIR ?? join(dir, '..', '.go-tmp');
+  mkdirSync(goCache, { recursive: true });
+  mkdirSync(goTmp, { recursive: true });
   const run = (name, command, args, cwd) => new Promise((resolve, reject) => {
     const stepStarted = Date.now();
     const wrapped = options.lowPriority === false
@@ -134,8 +139,8 @@ export async function buildGenerated(dir, options = {}) {
       cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
       env: {
         ...process.env,
-        GOCACHE: process.env.GOCACHE ?? join(dir, '..', '.go-cache'),
-        GOTMPDIR: process.env.GOTMPDIR ?? join(dir, '..', '.go-tmp'),
+        GOCACHE: goCache,
+        GOTMPDIR: goTmp,
         // Let go fill go.sum/download modules for this folder only.
         GOFLAGS: process.env.GOFLAGS ?? '-mod=mod',
         // The API's own HOME may be read-only (systemd ProtectHome);

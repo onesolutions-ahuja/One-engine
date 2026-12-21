@@ -1769,7 +1769,8 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                     onTap: i == 0
                         ? null
                         : () => setState(() {
-                              final List list = block['columns'] as List;
+                              final List<dynamic> list =
+                                  block['columns'] as List<dynamic>;
                               final Object? moved = list.removeAt(i);
                               list.insert(i - 1, moved);
                             })),
@@ -1777,14 +1778,15 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                     onTap: i == columns.length - 1
                         ? null
                         : () => setState(() {
-                              final List list = block['columns'] as List;
+                              final List<dynamic> list =
+                                  block['columns'] as List<dynamic>;
                               final Object? moved = list.removeAt(i);
                               list.insert(i + 1, moved);
                             })),
                 _button('Remove',
                     link: true,
                     onTap: () =>
-                        setState(() => (block['columns'] as List).removeAt(i))),
+                        setState(() => (block['columns'] as List<dynamic>).removeAt(i))),
               ]),
             ),
           if (columns.length < 20)

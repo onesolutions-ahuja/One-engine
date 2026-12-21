@@ -1854,7 +1854,6 @@
   "zoomToFit": "bool"
  },
  "SmartTable": {
-  "align": "String",
   "backgroundColor": "String",
   "binding": "SmartBindingController?",
   "borderColor": "String",

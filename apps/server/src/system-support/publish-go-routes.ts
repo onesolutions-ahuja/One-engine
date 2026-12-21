@@ -1,5 +1,5 @@
 import type {Express} from 'express';
-import {mkdirSync,renameSync,writeFileSync} from 'node:fs';
+import {cpSync,existsSync,mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {dirname,isAbsolute,join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
@@ -337,11 +337,28 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     let runtimeReplace=relative(versionDir,
      join(repoRoot,'apps','go-runtime'));
     if(!runtimeReplace.startsWith('.'))runtimeReplace='./'+runtimeReplace;
-    for(const [path,content] of generatedFiles)
+    for(const [path,content] of generatedFiles){
+     // The codegen ships a placeholder smart_widgets package for its own
+     // tests; the real app must use the real widgets (copied below).
+     if(path.startsWith('web/smart_widgets/'))continue;
      write(join(versionDir,path),path==='go.mod'
       ?content.replace(/=> \.\/apps\/go-runtime\s*$/m,
         '=> '+runtimeReplace)
       :content);
+    }
+    // go.sum: the generated module only adds go-runtime (replaced), so the
+    // runtime's own go.sum holds every checksum the build needs.
+    const runtimeSum=join(repoRoot,'apps','go-runtime','go.sum');
+    if(existsSync(runtimeSum))write(join(versionDir,'go.sum'),readFileSync(runtimeSum));
+    // Real smart_widgets into the version folder (the release folder is
+    // read-only for the API), plus its generated PayPal image.
+    const widgetsSource=join(repoRoot,'apps','flutter','smart_widgets');
+    const widgetsTarget=join(versionDir,'web','smart_widgets');
+    cpSync(widgetsSource,widgetsTarget,{recursive:true,force:true,
+     filter:source=>!/[\\/](test|build|\.dart_tool)([\\/]|$)/.test(
+      source.slice(widgetsSource.length))});
+    write(join(widgetsTarget,'assets','paypal.png'),
+     readFileSync(join(repoRoot,'apps','web','public','smart-icons','paypal.png')));
     for(const asset of result.packages.assets)
      write(join(versionDir,asset.path),
       Buffer.from(asset.contentBase64,'base64'));

@@ -191,6 +191,7 @@
  "smart_spacemap.visibleFormula": "host-handled",
  "smart_table.accentColor": "runtime ignores",
  "smart_table.actionFlowApiName": "runtime ignores",
+ "smart_table.align": "runtime ignores",
  "smart_table.borderWidth": "runtime ignores",
  "smart_table.column1Source": "host-handled",
  "smart_table.column6Source": "host-handled",

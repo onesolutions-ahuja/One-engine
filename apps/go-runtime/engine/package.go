@@ -567,6 +567,22 @@ func (loader *packageLoader) currentByAPI(tenantID, appAPI string) *tenantPackag
 	return loader.snapshot.Load().byTenantAPI[tenantID+"/"+appAPI]
 }
 
+// currentByAPIFold is currentByAPI ignoring letter case of the app API name
+// (URLs are lower case: /quidtill_go/ for app quidtill or Quidtill).
+func (loader *packageLoader) currentByAPIFold(tenantID, appAPI string) *tenantPackage {
+	snapshot := loader.snapshot.Load()
+	if pkg := snapshot.byTenantAPI[tenantID+"/"+appAPI]; pkg != nil {
+		return pkg
+	}
+	prefix := tenantID + "/"
+	for key, pkg := range snapshot.byTenantAPI {
+		if strings.HasPrefix(key, prefix) && strings.EqualFold(key[len(prefix):], appAPI) {
+			return pkg
+		}
+	}
+	return nil
+}
+
 func (loader *packageLoader) version(app App) *tenantPackage {
 	key := fmt.Sprintf("%s/%s/%d", app.TenantID, app.AppID, app.Version)
 	if pkg := loader.snapshot.Load().versions[key]; pkg != nil {

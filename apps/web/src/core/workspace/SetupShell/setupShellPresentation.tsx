@@ -13,6 +13,8 @@ import './InstalledAppMenu.css';
 const WorkspaceShortcutHelp = React.lazy(() => import('../Navigation/WorkspaceShortcutHelp'));
 const GlobalQuickActionLauncher=React.lazy(()=>import('./GlobalQuickActionLauncher'));
 import { MobileAppLauncher, MobilePageActions } from './MobileAppLauncher';
+import { GoAppOptions } from './GoAppOptions';
+import { openGoAppValue } from './goApps';
 import { resolvePageToolbarActions } from '../../pages/PageRuntime/pageToolbarActions';
 import { appPageOpensOn } from './appPageDevices';
 import { type ObjectMetadata, type LightningPageMetadata, type LightningAppMetadata } from '../../metadata/Definitions/metadata';
@@ -85,7 +87,7 @@ export function renderSetupShell(ctx: any) {
         <button type="button" className="brand brand-home-button" aria-label="Go to home" title="Home" onClick={() => openSetupWorkspace('home')}><UneBrandLogo className="brand-logo" src={uneSolutionsLogoUrl} decorative /><span className="brand-home-label">Home</span></button>
         <label className="header-installed-apps">
           <span>Apps</span>
-          <select aria-label="Open installed app" value={installedAppValue} onChange={(event) => openInstalledApp(event.target.value)}>
+          <select aria-label="Open installed app" value={installedAppValue} onChange={(event) => { if (!openGoAppValue(event.target.value)) openInstalledApp(event.target.value); }}>
             <option value="" disabled>Select app…</option>
             <option value="__setup__">Setup</option>
             <option value="__home__">Home</option>
@@ -93,6 +95,7 @@ export function renderSetupShell(ctx: any) {
             <option value="__mail_admin__">Mail Administration</option>
             {readableRecordObjects.length > 0 && <option value="__records__">Records</option>}
             {apps.filter((app) => app.apiName !== 'Records').map(app=><option key={app.apiName} value={app.apiName}>{app.label}</option>)}
+            <GoAppOptions request={apiRequest} apps={apps} />
           </select>
         </label>
         <span className="header-mobile-app-name" aria-label="Current application">{installedAppLabel}</span>

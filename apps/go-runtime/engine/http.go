@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -849,9 +850,37 @@ func (server *Server) handleInternalReload(writer http.ResponseWriter, request *
 // handleWeb serves the generated web build (web/ in the version
 // folder) for a bound custom domain. Platform/API hosts and apps
 // without a web build keep existing behaviour (404).
+// goAppPath matches the platform-domain address of a GO app: /quidtill_go/...
+var goAppPath = regexp.MustCompile(`^/([A-Za-z][A-Za-z0-9_]*)_go(/.*)?$`)
+
+// tenantCookie names the tenant whose GO build the platform launcher opened.
+// The web build is code only (no data); every data call still needs the
+// user's own session, so this cookie only picks which build to serve.
+var tenantCookieValue = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
+
 func (server *Server) handleWeb(writer http.ResponseWriter, request *http.Request) {
 	if strings.HasPrefix(request.URL.Path, "/api/") || strings.HasPrefix(request.URL.Path, "/internal/") {
 		http.NotFound(writer, request)
+		return
+	}
+	// Platform domain: /<app>_go/ beside the current app, tenant from the
+	// launcher's cookie.
+	if match := goAppPath.FindStringSubmatch(request.URL.Path); match != nil {
+		if match[2] == "" {
+			http.Redirect(writer, request, request.URL.Path+"/", http.StatusFound)
+			return
+		}
+		cookie, err := request.Cookie("go_tenant")
+		if err != nil || !tenantCookieValue.MatchString(cookie.Value) {
+			http.NotFound(writer, request)
+			return
+		}
+		pkg := server.loader.currentByAPIFold(cookie.Value, match[1])
+		if pkg == nil {
+			http.NotFound(writer, request)
+			return
+		}
+		server.serveWebBuild(writer, request, pkg, match[2], "/"+match[1]+"_go/")
 		return
 	}
 	binding, err := server.services.Sessions.ResolveHost(request.Context(), request.Host)
@@ -864,12 +893,19 @@ func (server *Server) handleWeb(writer http.ResponseWriter, request *http.Reques
 		http.NotFound(writer, request)
 		return
 	}
-	webDir := filepath.Join(pkg.dir, "web")
+	server.serveWebBuild(writer, request, pkg, request.URL.Path, "/")
+}
+
+// serveWebBuild serves the Flutter web build (web/build/web) of a package.
+// base is where the app lives on this host; index.html's <base href> is
+// rewritten to it so assets load from the right path.
+func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Request, pkg *tenantPackage, path string, base string) {
+	webDir := filepath.Join(pkg.dir, "web", "build", "web")
 	if info, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil || info.IsDir() {
 		http.NotFound(writer, request)
 		return
 	}
-	relative := strings.TrimPrefix(filepath.Clean("/"+request.URL.Path), "/")
+	relative := strings.TrimPrefix(filepath.Clean("/"+path), "/")
 	full := filepath.Join(webDir, relative)
 	if relative == "" || !strings.HasPrefix(full, filepath.Clean(webDir)+string(os.PathSeparator)) {
 		full = filepath.Join(webDir, "index.html")
@@ -884,6 +920,9 @@ func (server *Server) handleWeb(writer http.ResponseWriter, request *http.Reques
 	if err != nil {
 		http.NotFound(writer, request)
 		return
+	}
+	if relative == "index.html" && base != "/" {
+		content = baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`))
 	}
 	contentType := mime.TypeByExtension(filepath.Ext(full))
 	if contentType == "" {
@@ -900,6 +939,8 @@ func (server *Server) handleWeb(writer http.ResponseWriter, request *http.Reques
 	}
 	_, _ = writer.Write(content)
 }
+
+var baseHref = regexp.MustCompile(`<base href="[^"]*">`)
 
 // hashedAssetName matches build-hashed names like main.a1b2c3d4.js.
 func hashedAssetName(name string) bool {

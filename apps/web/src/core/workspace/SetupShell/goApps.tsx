@@ -1,0 +1,52 @@
+// GO Publish: published GO versions sit beside the current app in the Apps
+// menu as "<App> (GO)" and open at /<app>_go/ on this same domain.
+import * as React from 'react';
+
+export type GoApp = { apiName: string; version: number; tenantId: string };
+
+const GO_PREFIX = 'go:';
+
+let cache: Promise<GoApp[]> | undefined;
+
+function loadGoApps(request: <T>(path: string) => Promise<T>): Promise<GoApp[]> {
+  if (!cache) {
+    cache = request<{ apps: GoApp[] }>('/go-publish/apps')
+      .then((body) => (Array.isArray(body?.apps) ? body.apps : []))
+      .catch(() => {
+        cache = undefined; // try again next time the menu renders
+        return [];
+      });
+  }
+  return cache;
+}
+
+export function useGoApps(request: <T>(path: string) => Promise<T>): GoApp[] {
+  const [apps, setApps] = React.useState<GoApp[]>([]);
+  React.useEffect(() => {
+    let alive = true;
+    void loadGoApps(request).then((list) => { if (alive) setApps(list); });
+    return () => { alive = false; };
+  }, [request]);
+  return apps;
+}
+
+/** Menu value for a GO app; read back by openGoAppValue. */
+export const goAppValue = (app: GoApp) => `${GO_PREFIX}${app.tenantId}:${app.apiName}`;
+
+/** True (and navigates) when the chosen menu value is a GO app. */
+export function openGoAppValue(value: string): boolean {
+  if (!value.startsWith(GO_PREFIX)) return false;
+  const [tenantId, apiName] = value.slice(GO_PREFIX.length).split(':');
+  if (!tenantId || !apiName) return false;
+  // The Go server serves this tenant's build at /<app>_go/; the cookie only
+  // picks the build (code, no data). Data calls use the user's own session.
+  document.cookie = `go_tenant=${encodeURIComponent(tenantId)}; path=/; SameSite=Lax`
+    + (location.protocol === 'https:' ? '; Secure' : '');
+  window.location.assign(`/${apiName.toLowerCase()}_go/`);
+  return true;
+}
+
+export function goAppLabel(app: GoApp, apps: readonly { apiName: string; label: string }[]): string {
+  const current = apps.find((item) => item.apiName === app.apiName);
+  return `${current?.label || app.apiName} (GO)`;
+}

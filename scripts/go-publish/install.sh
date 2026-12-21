@@ -164,42 +164,56 @@ if [[ "$DRY_RUN" == 0 ]]; then
   echo "go server: answering on 127.0.0.1:$GO_PORT"
 fi
 
-# --- 4. Reverse proxy: /api/go/ -> Go server, rest untouched ------------
-if [[ -f "$NGINX_SITE" ]] && grep -q "location /api/go/" "$NGINX_SITE"; then
-  echo "nginx: /api/go/ route already present"
-elif [[ -f "$NGINX_SITE" ]]; then
+# --- 4. Reverse proxy: /api/go/ and /<app>_go/ -> Go server ------------
+# Added inside every server block that has the catch-all "location / {"
+# (so both http and https servers route), only where missing.
+if [[ -f "$NGINX_SITE" ]]; then
   if [[ "$DRY_RUN" == 1 ]]; then
-    echo "would: add 'location /api/go/ { proxy_pass http://127.0.0.1:$GO_PORT; }' to $NGINX_SITE, nginx -t, reload"
+    echo "would: add /api/go/ and /<app>_go/ locations -> 127.0.0.1:$GO_PORT in $NGINX_SITE, nginx -t, reload"
   else
     BACKUP="$(mktemp /etc/nginx/sites-available/.metadrive-frontend.XXXXXXXX)"
     cp "$NGINX_SITE" "$BACKUP"
-    python3 - "$NGINX_SITE" "$GO_PORT" <<'PY'
-import sys
+    python3 - "$NGINX_SITE" "$GO_PORT" <<'PY2'
+import re, sys
 path, port = sys.argv[1], sys.argv[2]
 text = open(path).read()
-block = ("    location /api/go/ {\n"
-         f"        proxy_pass http://127.0.0.1:{port};\n"
-         "        proxy_set_header Host $host;\n"
-         "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
-         "        proxy_set_header X-Forwarded-Proto $scheme;\n"
-         "    }\n")
-# Insert before the first existing location block in the server.
-index = text.find("    location /")
-if index < 0:
-    sys.exit("no location block found; nginx site left unchanged")
-open(path, "w").write(text[:index] + block + text[index:])
-PY
+def block(location):
+    return (f"    location {location} {{\n"
+            f"        proxy_pass http://127.0.0.1:{port};\n"
+            "        proxy_set_header Host $host;\n"
+            "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+            "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+            "    }\n")
+wanted = [("location /api/go/", block("/api/go/")),
+          ("_go(/|$)", block("~ ^/[A-Za-z][A-Za-z0-9_]*_go(/|$)"))]
+parts = re.split(r"(?m)^(?=server\s*\{)", text)
+changed = False
+for i, part in enumerate(parts):
+    if not re.search(r"(?m)^\s*location / \{", part):
+        continue
+    for marker, add in wanted:
+        if marker not in part:
+            # Before the server's first location, so no earlier regex
+            # (e.g. static *.js caching) can catch /<app>_go/ files.
+            part = re.sub(r"(?m)^(\s*location )", lambda m: add + m.group(1), part, count=1)
+            changed = True
+    parts[i] = part
+if not changed:
+    print("nginx: GO routes already present")
+    sys.exit(0)
+open(path, "w").write("".join(parts))
+PY2
     if nginx -t; then
       nginx -s reload
-      echo "nginx: /api/go/ -> 127.0.0.1:$GO_PORT (backup $BACKUP)"
+      echo "nginx: /api/go/ and /<app>_go/ -> 127.0.0.1:$GO_PORT (backup $BACKUP)"
     else
       cp "$BACKUP" "$NGINX_SITE"
-      echo "nginx rejected the route; restored $NGINX_SITE" >&2
+      echo "nginx rejected the routes; restored $NGINX_SITE" >&2
       exit 1
     fi
   fi
 else
-  echo "nginx: $NGINX_SITE not found; add location /api/go/ -> 127.0.0.1:$GO_PORT manually" >&2
+  echo "nginx: $NGINX_SITE not found; route /api/go/ and /<app>_go/ to 127.0.0.1:$GO_PORT manually" >&2
 fi
 
 # --- 5. Restart Node API once for GO_PUBLISH_ROOT, health-check ---------

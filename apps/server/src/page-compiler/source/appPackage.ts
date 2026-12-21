@@ -1,13 +1,11 @@
 import {readNames,uiImports} from './pageCodeNames.js';
-import {auditPageCode} from './pageCodeAudit.js';
 import {PAGE_CODE_CONVERTER} from './generatePageSource.js';
 import {createHash} from 'node:crypto';
 import {build,type Plugin} from 'esbuild';
-import {compilePage,type CompiledPage,type CompilerObject,type CompilerPage} from '../compilePage.js';
+import type {CompiledPage,CompilerObject} from '../compilePage.js';
 import {publishedPageCodeError,recordPublishedPageCode} from './publishedPageCode.js';
 import {latestPageCodeVersion,type SqlClient} from './pageCodeVersionStore.js';
-import {readPageSource} from './readPageSource.js';
-import {serverCodeFromFiles} from './serverPageCodeFromFiles.js';
+import {runBuildJob} from '../../system-support/build-process.js';
 
 /**
  * The app package: ONE script file per app that every device keeps. It is built from the
@@ -252,19 +250,22 @@ export async function buildAppPackage(client:SqlClient,input:{tenantId:string;ap
  if(!objects.length)return {code:'',hash:'',pages:[],pagesJson:'{}',issues:{'(app)':['No Objects for this company']}};
  const screens:PackageScreen[]=[];
  const issues:Record<string,string[]>={};
+ const found=new Map<string,NonNullable<Awaited<ReturnType<typeof screenFiles>>>>();
  for(const key of [...resolved.pages.keys()].sort()){
   try{
-   const found=await screenFiles(client,input.tenantId,key,resolved.pages.get(key)!);
-   if(!found){issues[key]=['No code files'];continue;}
-   const read=readPageSource(found.files,found.pageApi);
-   const plan=compilePage(read.page as unknown as CompilerPage,objects,{strictLegacy:true});
-   // The server runs the screen's own actions: they must build for the server too.
-   await serverCodeFromFiles(found.files,found.pageApi);
-   screens.push({key,...found,page:read.page as PackageScreen['page'],plan,issues:read.issues});
-   // Everything not converted to plain code is reported ([] = this screen is fully code).
-   const notCode=[...read.issues,...auditPageCode(found.files,found.pageApi)];
-   if(notCode.length)issues[key]=notCode;
+   const files=await screenFiles(client,input.tenantId,key,resolved.pages.get(key)!);
+   if(files)found.set(key,files);else issues[key]=['No code files'];
   }catch(error){issues[key]=[error instanceof Error?error.message:String(error)];}
+ }
+ // Every screen is read and compiled in the build process, so no other company waits for it.
+ const results=await runBuildJob('screens',{objects,screens:[...found].map(([key,item])=>
+  ({key,pageApi:item.pageApi,files:item.files}))},{keepAlive:()=>client.query('SELECT 1')});
+ for(const result of results){
+  if('error' in result){issues[result.key]=[result.error];continue;}
+  screens.push({key:result.key,...found.get(result.key)!,page:result.page,plan:result.plan,issues:result.issues});
+  // Everything not converted to plain code is reported ([] = this screen is fully code).
+  const notCode=[...result.issues,...result.notCode];
+  if(notCode.length)issues[result.key]=notCode;
  }
  if(!screens.length)return {code:'',hash:'',pages:[],pagesJson:'{}',issues};
  // A screen whose code does not build is left out (it opens the old way) and reported.

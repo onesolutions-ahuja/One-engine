@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"log"
 	"context"
 	"net/http"
 	"os"
@@ -158,8 +159,14 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		core.allowInsecureCallouts = config.Memory != nil && config.Memory.AllowInsecureCallouts
 	}
 	server.core = core
+	// Like main: a missing named credential never stops the app serving.
+	// The action that uses it fails with main's error at call time; here
+	// it is only logged so the owner can see it.
 	server.loader.validate = func(pkg *tenantPackage) error {
-		return core.validatePackageCredentials(ctx, pkg)
+		if err := core.validatePackageCredentials(ctx, pkg); err != nil {
+			log.Printf("go-runtime: warning: %v", err)
+		}
+		return nil
 	}
 	server.services = core.buildServices()
 	core.services = server.services

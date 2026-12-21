@@ -188,7 +188,7 @@ any saved count get family defaults too (saved `customButton5Label` →
 | `componentDefinitions` | any[] | passed through as supplied |
 | `componentLibrary` | any[] | tenant component library rows as supplied (`{apiName, version, properties}` from the bundle) |
 | `scheduledJobs` | ScheduledJob[] | Schedule-Triggered Flows, see below |
-| `namedCredentials` | `{name, usedBy: string[]}[]` | every credential the app references, **by name only** (EMAIL/WHATSAPP/SMS step argument; flow `namedCredentialId` resolved to name). Secrets are never read or packaged; the Go server resolves the name. Real publish **blocks** (`credential-blocked`) when a referenced credential does not exist (enabled) for the tenant. CALLOUT's credential is bound server-side per connector app and is not named in the app |
+| `namedCredentials` | `{name, usedBy: string[]}[]` | every credential the app references, **by name only** (EMAIL/WHATSAPP/SMS step argument; flow `namedCredentialId` resolved to name). Secrets are never read or packaged; the Go server resolves the name. A missing (or disabled) credential is a publish **warning**, not a blocker, same as the current publish; the action using it fails at call time, like the runtime. CALLOUT's credential is bound server-side per connector app and is not named in the app |
 
 `ScheduledJob` = `{flowApiName, object, startDate, startTime, timeZone,
 frequency: "Once"|"Daily"|"Weekly"|"Monthly"}` from the scheduled
@@ -531,7 +531,7 @@ publishes (`status` says which).
 | `dataCounts` | object | duplicate of `data.counts` |
 | `permissions` | `{file: "permissions.json", source, counts, blockedCount}` | counts = permissions.json counts |
 | `unsupportedCount`, `orphanCount` | integer | |
-| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable`, `flow-blocked`, `schema-blocked`, `credential-blocked` |
+| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable`, `flow-blocked`, `schema-blocked` |
 
 ## Known gaps today (scheduled changes — do not depend on these)
 

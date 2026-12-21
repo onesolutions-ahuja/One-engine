@@ -1752,7 +1752,7 @@ func TestPostgresIntegration(t *testing.T) {
 	})
 
 	t.Run("credential-load-validation", func(t *testing.T) {
-		// A package naming a missing credential must not load.
+		// A package naming a missing credential still loads (like main).
 		root := t.TempDir()
 		versionDir := filepath.Join(root, "tenants", pgTenant1, "apps", pgAppID, "versions", "1")
 		if err := os.MkdirAll(versionDir, 0o755); err != nil {
@@ -1787,8 +1787,11 @@ func TestPostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer bad.Close()
-		if bad.LoadError() == nil || !strings.Contains(bad.LoadError().Error(), "MissingCredential") {
-			t.Fatalf("missing credential load error %v", bad.LoadError())
+		if bad.LoadError() != nil {
+			t.Fatalf("missing credential must not block load: %v", bad.LoadError())
+		}
+		if bad.loader.current(pgTenant1, pgAppID) == nil {
+			t.Fatal("package with missing credential must still serve")
 		}
 	})
 

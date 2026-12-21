@@ -64,20 +64,23 @@ else
 fi
 export PATH="/usr/local/go/bin:/opt/flutter/bin:$PATH"
 
-if command -v flutter >/dev/null 2>&1 || [[ -x /opt/flutter/bin/flutter ]]; then
+if [[ -x /opt/flutter/bin/flutter ]]; then
   echo "flutter: already installed"
 else
-  run "clone Flutter stable to /opt/flutter" low git clone --depth 1 \
+  # Ignore root git config: it may rewrite https://github.com to SSH.
+  run "clone Flutter stable to /opt/flutter" low env GIT_CONFIG_GLOBAL=/dev/null \
+    GIT_CONFIG_NOSYSTEM=1 git clone --depth 1 \
     -b stable https://github.com/flutter/flutter.git /opt/flutter
   run "link flutter/dart into /usr/local/bin" ln -sf /opt/flutter/bin/flutter /usr/local/bin/flutter
   run "link dart into /usr/local/bin" ln -sf /opt/flutter/bin/dart /usr/local/bin/dart
-  # First run downloads the Dart SDK + web engine; do it now, low
-  # priority, as the service user so publish builds can reuse the cache.
-  run "flutter first-run setup (web)" low runuser -u metadrive -- \
-    env HOME=/opt/metadrive /opt/flutter/bin/flutter config --enable-web
-  run "flutter precache web" low runuser -u metadrive -- \
-    env HOME=/opt/metadrive /opt/flutter/bin/flutter precache --web
 fi
+# Publish builds run as metadrive, so it must own Flutter and its cache.
+# Always run (cheap when done) so a pre-existing install is fixed too.
+run "own flutter" chown -R metadrive:metadrive /opt/flutter
+run "flutter first-run setup (web)" low runuser -u metadrive -- \
+  env HOME=/opt/metadrive /opt/flutter/bin/flutter config --enable-web
+run "flutter precache web" low runuser -u metadrive -- \
+  env HOME=/opt/metadrive /opt/flutter/bin/flutter precache --web
 
 # --- 2. Publish root + env for the Node server --------------------------
 run "create publish root" install -d -o metadrive -g metadrive -m 0750 "$PUBLISH_ROOT"
@@ -116,7 +119,7 @@ EnvironmentFile=$ENV_FILE
 Environment=GO_ENV=production
 Environment=GO_PUBLISH_ROOT=$PUBLISH_ROOT
 Environment=PORT=$GO_PORT
-ExecStart=/bin/sh -c 'DATABASE_URL="\${DATABASE_URL:-\$METADRIVE_DATABASE_URL}" exec /opt/metadrive/go-runtime'
+ExecStart=/bin/sh -c 'DATABASE_URL="\${DATABASE_URL:-\$METADRIVE_DATABASE_URL}" PORT=$GO_PORT exec /opt/metadrive/go-runtime'
 Restart=always
 RestartSec=3
 Nice=5

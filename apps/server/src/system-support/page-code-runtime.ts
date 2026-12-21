@@ -33,6 +33,7 @@ import {canHold,heldName,heldWrites,loadHeldValues,saveHeldValues,type HeldValue
 import {ScheduledActionService} from './scheduled-action-service.js';
 import {sendActionCommunication,type CommunicationChannel} from './action-formula-communication-service.js';
 import {FlowRecordQuery} from '../system-files/flow-record-query.js';
+import {parseRecordCursor} from '../system-files/record-query.js';
 import {runActionCallout} from './action-formula-callout-service.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import type {NamedCredentialService} from './named-credential-service.js';
@@ -155,7 +156,7 @@ const scalarState=(state:unknown):Record<string,unknown>=>{
  return out;
 };
 
-class ServerScope{
+export class ServerScope{
  /** Same read between two writes of that Object = one SQL read (SUMIFS asked 3 times costs 1). */
  private readonly reads=new Map<string,Promise<unknown>>();
  private cached<T>(object:string,key:string,read:()=>Promise<T>):Promise<T>{
@@ -390,7 +391,7 @@ class ServerScope{
   let cursor:unknown;
   for(;;){
    const page=await this.records.list(this.actor.tenant_id,this.actor.user_id,object,100,0,
-    {filters,...(cursor?{cursor:cursor as never}:{})}) as {records:Row[];total:number;nextCursor?:unknown};
+    {filters,...(cursor?{cursor:parseRecordCursor(String(cursor)) as never}:{})}) as {records:Row[];total:number;nextCursor?:unknown};
    rows.push(...page.records);
    if(rows.length>=max)return {rows:rows.slice(0,max),complete:page.total<=max};
    if(page.records.length<100||!page.nextCursor||rows.length>=page.total)return {rows,complete:true};

@@ -330,6 +330,18 @@ const (
 	FilterIsBlank     FilterOperator = "isBlank"
 	FilterIsNotBlank  FilterOperator = "isNotBlank"
 	FilterIncludesAny FilterOperator = "includesAny"
+	// FilterConstTrue / FilterConstFalse are a folded constant test
+	// (the converter's const node, or a page-only expression-test
+	// evaluated once): every record matches, or none does. They
+	// carry no value, so no sentinel ever reaches Postgres.
+	FilterConstTrue  FilterOperator = "constTrue"
+	FilterConstFalse FilterOperator = "constFalse"
+	// FilterExpressionTest is the converter's expression-test node:
+	// a test that reads the record itself (field-to-field, or a
+	// correlated COUNTIFS/SUMIFS over the record's Id). The data
+	// resolver evaluates it per candidate record; see
+	// expressionfilter.go.
+	FilterExpressionTest FilterOperator = "expression-test"
 )
 
 // Filter is a filter tree with every value already evaluated by the
@@ -350,6 +362,14 @@ type Filter struct {
 	OtherRelationship []string
 	Children          []*Filter
 	Child             *Filter
+
+	// Expression-test only: the converted expression, the object
+	// whose records it tests, and the page values it may read.
+	// Unexported because only the package-data converter builds
+	// these; filterFingerprint covers them for cache keys.
+	expression       *exprNode
+	expressionObject string
+	expressionValues map[string]Value
 }
 
 // Criterion is one simple field test, as GETRECORD and FOREACH use.

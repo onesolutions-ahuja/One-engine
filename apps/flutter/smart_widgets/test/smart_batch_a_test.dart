@@ -531,6 +531,38 @@ void main() {
       await golden(tester, 'smart_id_card_default');
     });
 
+    testWidgets('long role value wraps instead of clipping to one line',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(harness(
+        SmartIdCard(
+          binding: SmartBindingController(
+              const SmartBinding(rows: <Map<String, Object?>?>[
+            <String, Object?>{
+              'Id': 1,
+              'Name': 'Jane Smith',
+              'Role': 'Senior Manager and Duty Supervisor',
+            },
+          ])),
+          textSource: '@Name',
+          cardsPerRow: 1,
+          cardsPerColumn: 1,
+          field1Label: 'Role',
+          field1Source: '@Role',
+        ),
+        width: 360,
+        height: 200,
+      ));
+      final Text role =
+          tester.widget<Text>(find.text('Senior Manager and Duty Supervisor'));
+      expect(role.softWrap, isTrue);
+      expect(role.maxLines, isNull);
+      expect(
+          tester
+              .getSize(find.text('Senior Manager and Duty Supervisor'))
+              .height,
+          greaterThan(30));
+    });
+
     testWidgets('empty grid', (WidgetTester tester) async {
       await tester
           .pumpWidget(harness(const SmartIdCard(), width: 720, height: 420));

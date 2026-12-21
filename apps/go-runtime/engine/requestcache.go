@@ -64,9 +64,8 @@ func invalidateRequestCache(ctx context.Context) {
 }
 
 func sharedQueryCacheKey(session Session, query Query) string {
-	filter, _ := json.Marshal(query.Filter)
 	return session.tenantID + "/" + session.userID + "/" + query.ID + "|" +
-		query.Object + "|" + string(filter) + "|" + query.Search
+		query.Object + "|" + filterFingerprint(query.Filter) + "|" + query.Search
 }
 
 func sharedAggregateCacheKey(session Session, query AggregateQuery) string {

@@ -120,6 +120,53 @@ void main() {
       await golden(tester, 'smart_cart_data');
     });
 
+    testWidgets('formula columns resolve FORMAT and field maths',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(harness(
+        SmartCart(
+          binding: rowsBinding(const [
+            {
+              'Id': 'line-1',
+              'Name': 'Burger',
+              'UnitPrice': 8.5,
+              'Quantity': 2,
+            },
+            {
+              'Id': 'line-2',
+              'Name': 'Burger',
+              'UnitPrice': 8.5,
+              'Quantity': 1,
+              // Host pre-resolved total for this one source line; the
+              // merged line must re-derive it, not keep £8.50.
+              'column4Source': '£8.50',
+            },
+            {
+              'Id': 'line-3',
+              'Name': 'Cola',
+              'UnitPrice': 1.25,
+              'Quantity': 1,
+              'column2Source': '£1.25 each',
+            },
+          ]),
+          label: 'Basket',
+          textSource: '@Name',
+          column2Source: '=FORMAT(@UnitPrice, "£#,##0.00")',
+          column3Source: '@Quantity',
+          column4Source: '=FORMAT(@UnitPrice * @Quantity, "£#,##0.00")',
+          column5Source: '=IF(@Quantity > 1, "multi", "single")',
+        ),
+        width: 680,
+        height: 520,
+      ));
+      // Grouped Burger x3: each £8.50, total £25.50 (not —, not stale).
+      expect(find.text('£8.50'), findsOneWidget);
+      expect(find.text('£25.50'), findsOneWidget);
+      expect(find.text('multi'), findsOneWidget);
+      // Host pre-resolved value wins over the formula.
+      expect(find.text('£1.25 each'), findsOneWidget);
+      expect(find.text('£1.25'), findsOneWidget);
+    });
+
     testWidgets('empty', (WidgetTester tester) async {
       await tester.pumpWidget(harness(
         cart(binding: rowsBinding(const [])),

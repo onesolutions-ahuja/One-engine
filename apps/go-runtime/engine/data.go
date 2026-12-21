@@ -92,12 +92,32 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 			}
 		}
 	}
+	// Expression-test filters read record fields directly: check
+	// readability for those too, so an unreadable field reads as
+	// blank in the test instead of leaking through row presence.
+	var expressionFields []string
+	if filterHasExpressionTest(query.Filter) {
+		expressionFields = expressionFilterFields(query.Filter)
+		seen := map[string]bool{}
+		for _, field := range readableFields {
+			seen[field] = true
+		}
+		for _, field := range expressionFields {
+			if !seen[field] {
+				readableFields = append(append([]string{}, readableFields...), field)
+				seen[field] = true
+			}
+		}
+	}
 	readable, err := service.core.readableFields(ctx, session, query.Object, readableFields)
 	if err != nil {
 		return QueryResult{}, err
 	}
 	var result QueryResult
-	if service.core.postgres() {
+	if len(expressionFields) > 0 || filterHasExpressionTest(query.Filter) {
+		result, err = service.scanExpressionFilterCandidates(ctx, session,
+			query, fields, rules, readable, expressionFields)
+	} else if service.core.postgres() {
 		result, err = service.queryPostgres(ctx, session, query, fields)
 	} else {
 		result, err = service.queryMemory(ctx, session, query)
@@ -106,7 +126,7 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 		return QueryResult{}, err
 	}
 	stripReadable := readable
-	if wantedFormulas != nil && !query.AllFields {
+	if (wantedFormulas != nil || len(expressionFields) > 0) && !query.AllFields {
 		stripReadable = map[string]bool{}
 		for _, field := range fields {
 			stripReadable[field] = readable[field]
@@ -168,7 +188,7 @@ func (service *dataService) QueryMany(ctx context.Context, session Session, quer
 			key = named.Name
 		} else {
 			encoded, _ := json.Marshal(named.Query)
-			key = key + "|" + string(encoded)
+			key = key + "|" + string(encoded) + "|" + filterFingerprint(named.Query.Filter)
 		}
 		if _, seen := unique[key]; !seen {
 			order = append(order, key)
@@ -453,6 +473,10 @@ func matchesFilter(record Record, filter *Filter) bool {
 		return true
 	}
 	switch filter.Operator {
+	case FilterConstTrue:
+		return true
+	case FilterConstFalse:
+		return false
 	case FilterAnd:
 		for _, child := range filter.Children {
 			if !matchesFilter(record, child) {
@@ -482,6 +506,12 @@ func matchesFilter(record Record, filter *Filter) bool {
 			present = false
 		}
 	}
+	return matchesLeafValue(filter, value, present)
+}
+
+// matchesLeafValue applies one leaf operator to an already-resolved
+// field value, with the runtime blank rules.
+func matchesLeafValue(filter *Filter, value Value, present bool) bool {
 	blank := !present || value == nil || value == ""
 	switch filter.Operator {
 	case FilterIsBlank:

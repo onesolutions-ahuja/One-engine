@@ -10,7 +10,8 @@
 // 4px selected left border. Static tabs come from the saved `tabs` list /
 // tabCount (default 3, first caption = label); data tabs arrive
 // host-resolved as binding.options or binding.rows (label from textSource
-// field, id from Id/id), capped at tabCount (1..20) like the web, with
+// field, id from Id/id), capped only by a set tabCount (1..20); with
+// tabCount unset every data tab shows and the bar scrolls, with
 // "No matching records" when a data source resolves empty. Selection:
 // binding.value wins (an unmatched value, e.g. "*", selects none), then a
 // tapped tab, then defaultValue naming a caption (a formula default with
@@ -193,6 +194,11 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
         .floor();
   }
 
+  // Data tabs are capped only when tabCount was actually set; unset
+  // shows/scrolls all of them (the static default of 3 must not cut a
+  // category list down to three).
+  int? get _dataCap => smartNumberIsTyped(widget.tabs.tabCount) ? _count : null;
+
   String _rowLabel(Map<String, Object?> row) {
     final String source = widget.tabs.textSource.trim();
     final RegExpMatch? field =
@@ -216,13 +222,15 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
     final SmartBinding bound = widget.bound;
     if (bound.options != null) {
       return [
-        for (final SmartOption option in bound.options!.take(_count))
+        for (final SmartOption option
+            in bound.options!.take(_dataCap ?? bound.options!.length))
           _TabItem(label: option.label, id: option.value),
       ];
     }
     if (bound.rows != null) {
       return [
-        for (final Map<String, Object?>? row in bound.rows!.take(_count))
+        for (final Map<String, Object?>? row
+            in bound.rows!.take(_dataCap ?? bound.rows!.length))
           if (row != null)
             _TabItem(
               label: _rowLabel(row),

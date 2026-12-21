@@ -601,6 +601,17 @@ void main() {
       await golden(tester, 'smart_search_default');
     });
 
+    testWidgets('type-name label falls back to Search placeholder',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(harness(
+        const SmartSearch(label: 'smart_search'),
+        width: 320,
+        height: 44,
+      ));
+      expect(find.text('Search'), findsOneWidget);
+      expect(find.text('smart_search'), findsNothing);
+    });
+
     testWidgets('with text and clear button', (WidgetTester tester) async {
       await tester.pumpWidget(harness(
         SmartSearch(

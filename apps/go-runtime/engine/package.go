@@ -865,17 +865,6 @@ func loadPackage(dir, tenantID, appID string, version int64) (*tenantPackage, er
 	return pkg, nil
 }
 
-// assetPath resolves one package asset safely inside the version
-// folder. Anything escaping the folder is refused.
-func (pkg *tenantPackage) assetPath(name string) (string, bool) {
-	clean := filepath.Clean("/" + strings.TrimPrefix(name, "/"))
-	full := filepath.Join(pkg.dir, clean)
-	if !strings.HasPrefix(full, filepath.Clean(pkg.dir)+string(os.PathSeparator)) {
-		return "", false
-	}
-	return full, true
-}
-
 // readCurrentPointer reads tenants/<t>/apps/<app>/current.json
 // ({"version":n}). Absent = no pointer (highest version serves).
 // Present but invalid = error; caller keeps last good version.

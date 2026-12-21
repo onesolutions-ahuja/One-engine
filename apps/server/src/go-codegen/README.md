@@ -79,7 +79,17 @@ on the Go server.
   COLLECTION lists from data.json generate as plain Go; nested
   bindings evaluate expressions in Go, register nested actions as
   their own functions, and pass the converted tree in Dart with
-  GeneratedFormula.binding references.
+  GeneratedFormula.binding references; the shell stores each
+  resolved tree from page data (`bindings` map or flat keys) and
+  rebuilds only the owning component so label/value slots resolve.
+  Components with a visibleFormula/disabledFormula seed
+  hidden/disabled until the server result lands (web truth rules;
+  FORMULAERROR hides / stays disabled). The generated web session
+  uses POST /api/auth/app/session then /api/auth/app/refresh
+  (single-flight, 30s expiry window, 401 retry) — never the bare
+  platform refresh, which would rotate/revoke a platform tab — and
+  every page wraps its child in SmartAssetsScope with the manifest
+  assetPaths baked in and the session token as image headers.
 - All 32 smart component types as widget classes.
 
 ## Proposed changes (waiting, not done)

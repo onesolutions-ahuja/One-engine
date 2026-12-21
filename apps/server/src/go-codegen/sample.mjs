@@ -8,6 +8,11 @@ export function samplePackage() {
       appName: 'Till App', tenantSlug: 'demo-stores', appSlug: 'till-app',
       appApiName: 'TILL', version: 1, status: 'ok',
       homePageApiName: 'home', pages: ['home'], unsupportedCount: 0,
+      assets: [{
+        id: '11111111-2222-4333-8444-555555555555',
+        path: 'assets/11111111-2222-4333-8444-555555555555.png',
+        name: 'logo.png', contentType: 'image/png',
+      }],
     },
     ui: {
       schemaVersion: 1, kind: 'go-publish-ui-package',

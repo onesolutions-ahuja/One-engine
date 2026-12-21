@@ -158,6 +158,9 @@ type actionState struct {
 	// recordContext is set only when evaluating stored record
 	// formulas (formula fields, formula defaults, validation rules).
 	recordContext *recordEvalContext
+	// rowFilter is set only when evaluating an expression-test
+	// filter against one candidate record.
+	rowFilter *rowFilterContext
 }
 
 // recordEvalContext resolves $Record and bare field references, and
@@ -552,6 +555,9 @@ func (state *actionState) evalReference(ctx context.Context, node *exprNode) (Va
 	joined := strings.Join(path, ".")
 	switch node.Scope {
 	case "record":
+		if state.rowFilter != nil {
+			return state.rowFilter.resolvePath(ctx, path)
+		}
 		if state.recordContext == nil || state.recordContext.resolve == nil {
 			return nil, fmt.Errorf("record reference @%s has no record context", node.Raw)
 		}
@@ -559,6 +565,13 @@ func (state *actionState) evalReference(ctx context.Context, node *exprNode) (Va
 	case "variable":
 		if len(path) == 0 {
 			return nil, nil
+		}
+		// In an expression-test filter a bare @Field names a field
+		// of the candidate record (the converter's fieldSide rule);
+		// anything else keeps the variable/input reading.
+		if state.rowFilter != nil &&
+			state.rowFilter.evaluator.knownField(state.rowFilter.record, path[0]) {
+			return state.rowFilter.resolvePath(ctx, path)
 		}
 		if value, ok := state.variables[path[0]]; ok {
 			return walkPath(value, path[1:]), nil
@@ -570,6 +583,19 @@ func (state *actionState) evalReference(ctx context.Context, node *exprNode) (Va
 	case "object":
 		if len(path) == 0 {
 			return nil, nil
+		}
+		// In an expression-test filter @Object.Field reads the
+		// candidate record; the web runtime ignores the prefix and
+		// reads the field off the component's own object, so any
+		// object-scope field reference is a row read here.
+		if state.rowFilter != nil {
+			if len(path) == 1 {
+				if strings.EqualFold(path[0], state.rowFilter.evaluator.object) {
+					return state.rowFilter.record, nil
+				}
+			} else {
+				return state.rowFilter.resolvePath(ctx, path[1:])
+			}
 		}
 		if value, ok := state.variables[path[0]]; ok {
 			return walkPath(value, path[1:]), nil
@@ -588,7 +614,17 @@ func (state *actionState) evalReference(ctx context.Context, node *exprNode) (Va
 		return nil, nil
 	case "ThisTenant":
 		return state.evalTenantReference(ctx, path)
-	case "event", "state", "session", "navigate", "filter":
+	case "session":
+		// @session.Id is the page session, same as
+		// @ThisPage.Session.Id; other session values come from inputs.
+		if strings.EqualFold(joined, "Id") || strings.EqualFold(joined, "Session.Id") {
+			return state.session.FamilyID(), nil
+		}
+		if value, ok := state.inputValue(node.Scope+"."+joined, joined); ok {
+			return value, nil
+		}
+		return nil, nil
+	case "event", "state", "navigate", "filter":
 		if value, ok := state.inputValue(node.Scope+"."+joined, joined); ok {
 			return value, nil
 		}

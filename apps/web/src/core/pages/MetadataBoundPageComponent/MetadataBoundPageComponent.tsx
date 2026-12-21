@@ -14,7 +14,7 @@ import {resolveMetadataProperties} from '../../metadata/Definitions/metadataRefe
 import * as React from 'react';
 import {useState,useEffect,useRef,useMemo} from 'react';
 import {ensureTenantBrand} from '../../branding/tenantBrandLoader';
-import {pageReportApi} from '../PageRuntime/pageReports';
+import {reportApiProps} from '../PageRuntime/pageReports';
 import {pageStateDependencies,applyPageSelection} from '../PageRuntime/pageStateDependencies';
 import {loadFlowScreenRecordPage,getAccessToken} from '../../authentication/Client/authClient';
 import {uploadTenantImageFile} from '../../builders/ComponentProperties/TenantMediaPicker';
@@ -693,7 +693,7 @@ export default function MetadataBoundPageComponent({
       :notices.map((message,index)=><div key={index} className="records-message" role="alert">{message}</div>)}
     <RegisteredComponent formulaInstanceId={component.id} definition={definition} layoutTransparent={smartCanvas} editorPreview={builderPreview===true&&disableActions} props={{
       ...rowResolvedProperties, ...componentLayoutProps(properties, formFactor),
-      ...(definition.apiName==='smart_report_builder'&&currentAppId?{reportApi:pageReportApi(apiRequest as never,currentAppId)}:{}),
+      ...reportApiProps(definition.apiName,apiRequest,currentAppId),
       ...(smartCanvas?{canvasFrameSized:true}:{}),
       ...(boundedCardGrid?{boundedViewport:true}:{}),
       ...(categoryFilterKey ? {

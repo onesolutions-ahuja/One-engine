@@ -4,7 +4,7 @@ import {runComponentFormula} from "../shared/formulaCodeLookup.js";
 import {tenantCompanyValue} from "../shared/TenantBrand.js";
 import SmartChart from "../smart_chart/SmartChart.jsx";
 import SmartEmptyState from "../smart/shared/SmartEmptyState.jsx";
-import {DATE_PRESETS,SUMMARIES,OPERATORS,BUCKETS,SHOW_AS,fieldChoices,blankReport,nameFromLabel,parseInputs,
+import {DATE_PRESETS,SUMMARIES,OPERATORS,BUCKETS,SHOW_AS,fieldChoices,blankReport,dateFieldWarning,nameFromLabel,parseInputs,
  formatCell,cutMessage,inputFilters,chartColumns,UNFILED,reportsIn,folderCounts,SHARE_TYPES,principalChoices,
  sharingSummary,moveColumn,sortChoices,fieldGroups,searchChoices,emptyView,viewChanged,viewColumns,viewRows,columnValues,
  viewTotals,isNumberField} from "./reportModel.mjs";
@@ -377,6 +377,7 @@ function ReportEditor({api,draft,setDraft,objects,folders,onSaved,onCancel,onDel
   {!table&&!pivot&&draft.blocks.length<4?<button type="button" className="smart-report-link"
    onClick={()=>setDraft(current=>({...current,blocks:[...current.blocks,{object:"",label:"",dateField:"",groupBy:"",
     columns:[{field:"",summary:"COUNT",label:""}],filters:[]}]}))}>+ Add another Object side by side (e.g. Refunds next to Sales)</button>:null}
+  {dateFieldWarning(draft)?<p className="smart-report-note" role="status">{dateFieldWarning(draft)} Choose a Date field above.</p>:null}
   {error?<p className="smart-report-error" role="alert">{error}</p>:null}
   <div className="smart-report-footer">
    <span className="smart-report-muted">{name?"Use on any page as @Reports."+api.app+"."+name:""}</span>
@@ -598,6 +599,7 @@ export default function SmartComponent(rawProps){const p=applyFillGradients(rawP
    {inputFilters(report).map(item=><label key={item.name} className="smart-report-filter">{item.name}
     <input className="smart-report-input" value={inputs[item.name]??""} placeholder="All" onChange={event=>setInput(item.name,event.target.value)}/></label>)}
   </div>:null}
+  {report&&dateFieldWarning(report,inputs.DatePreset)?<p className="smart-report-note" role="status">{dateFieldWarning(report,inputs.DatePreset)}</p>:null}
   {errorLine}
   {result?<>
    {result.cut?<p className="smart-report-note">{cutMessage(result)}</p>:null}

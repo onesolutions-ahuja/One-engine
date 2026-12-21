@@ -34,6 +34,11 @@ export function pageReportApi(request:Request,app:string){
  if(!api){api=createReportApi(request,app);byApp.set(app,api);}
  return api;
 }
+/** What a component gets for its reports: only the Smart Report Builder, and only inside an app.
+ * Every way a page draws a component spreads this; one that leaves it out shows the sample report. */
+export function reportApiProps(componentApiName:string,request:unknown,app:string|undefined){
+ return componentApiName==='smart_report_builder'&&app?{reportApi:pageReportApi(request as Request,app)}:{};
+}
 function createReportApi(request:Request,app:string){
  const base='/metadata/apps/'+encodeURIComponent(app);
  const one=(name:string)=>base+'/reports/'+encodeURIComponent(name);

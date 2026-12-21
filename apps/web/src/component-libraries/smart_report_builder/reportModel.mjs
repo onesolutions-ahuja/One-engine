@@ -56,6 +56,15 @@ export function blankReport(object=""){
   sortBy:"",sortDir:"asc",showAs:"table",
   blocks:[{object,label:"",dateField:"",groupBy:"",columns:[{field:"",summary:"COUNT",label:""}],filters:[]}]};
 }
+/** Says when a date range does nothing because an Object has no Date field ('' = all fine). */
+export function dateFieldWarning(report,preset=report?.datePreset){
+ if(!report||!preset||preset==="all")return "";
+ const blocks=(report.blocks||[]).filter(block=>block.object);
+ const missing=blocks.filter(block=>!block.dateField);
+ if(!missing.length)return "";
+ const which=blocks.length>1?" for "+missing.map(block=>block.label||block.object).join(", "):"";
+ return "No Date field is chosen"+which+", so the dates are ignored and all-time figures are shown.";
+}
 /** A report name from its label: "Sales by product" -> SalesByProduct. */
 export function nameFromLabel(label){
  const words=String(label??"").replace(/[^A-Za-z0-9 ]+/g," ").trim().split(/\s+/).filter(Boolean);

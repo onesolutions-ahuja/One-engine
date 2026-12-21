@@ -132,6 +132,7 @@ const StandardApprovals=React.lazy(()=>import('./StandardApprovals'));
 import { inspectPageDependencies } from './pageDependencies';
 import { requestPageWithLayoutFallback } from './pageLayoutFallback';
 import {CompiledPageProvider,MemoizedCompiledComponentNode,PageCodeFormulas} from '../PageCompiler/CompiledPageRuntime';
+import {reportApiProps} from './pageReports';
 import type {CompiledPage} from '../PageCompiler/compilePage';
 import {issuedAppPageScript,type LoadedPageScript} from '../PageCompiler/serverPageScript';
 import {preloadAppPageScript,primeAppPageScript,useAppPageScript} from '../PageCompiler/useAppPageScript';
@@ -949,6 +950,7 @@ function MetadataBoundPageComponent({
       // builderPreview is reset to false and builder aids (area tags) never render.
       editorPreview={builderPreview===true&&disableActions} props={{
       ...rowResolvedProperties, ...componentLayoutProps(properties, formFactor),
+      ...reportApiProps(definition.apiName,apiRequest,currentAppId),
       ...(definition.apiName.startsWith('smart_') && component.position
         ? {canvasFrameSized:true}:{}),
       label: runtimeComponentLabel(component, resolvedProperties.label),
@@ -1493,6 +1495,8 @@ function LightningAppRuntime({
             ...component.properties, pageState:layoutState,
             ...(formulaCode?{__formulaCode:formulaCode}:{}),
             ...componentLayoutProps(component.properties, layoutDevice),
+            // A report builder with only its look set has no data source, so it is drawn here.
+            ...reportApiProps(definition.apiName,apiRequest,appId),
             ...(definition.apiName.startsWith('smart_') && component.position
               ? {canvasFrameSized:true}:{}),
             disabled:behaviorAction(component.properties,'click',appVisibilityContext)!=='enabled',

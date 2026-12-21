@@ -92,6 +92,8 @@ run "flutter precache web" low runuser -u metadrive -- \
 
 # --- 2. Publish root + env for the Node server --------------------------
 run "create publish root" install -d -o metadrive -g metadrive -m 0750 "$PUBLISH_ROOT"
+BUILD_HOME=/opt/metadrive/go-build-home
+run "create build cache folder" install -d -o metadrive -g metadrive -m 0750 "$BUILD_HOME"
 # systemd override, not production.env: removing this one file is the
 # rollback. PATH so publish builds find go/flutter/dart.
 if [[ "$DRY_RUN" == 1 ]]; then
@@ -102,6 +104,15 @@ else
 [Service]
 Environment=GO_PUBLISH_ROOT=$PUBLISH_ROOT
 Environment=PATH=/usr/local/go/bin:/opt/flutter/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The API runs with ProtectSystem=strict: /opt is read-only unless listed.
+# Publish writes the app folder and runs Go/Flutter builds, which need
+# their caches writable. Build caches live in one folder of their own.
+Environment=GOCACHE=$BUILD_HOME/go-cache
+Environment=GOPATH=$BUILD_HOME/go
+Environment=PUB_CACHE=$BUILD_HOME/pub-cache
+Environment=FLUTTER_SUPPRESS_ANALYTICS=true
+Environment=GO_PUBLISH_BUILD_HOME=$BUILD_HOME
+ReadWritePaths=$PUBLISH_ROOT /opt/flutter $BUILD_HOME
 EOF
   echo "==> wrote $API_OVERRIDE"
 fi

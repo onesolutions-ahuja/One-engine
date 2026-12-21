@@ -136,6 +136,12 @@ export async function buildGenerated(dir, options = {}) {
         ...process.env,
         GOCACHE: process.env.GOCACHE ?? join(dir, '..', '.go-cache'),
         GOTMPDIR: process.env.GOTMPDIR ?? join(dir, '..', '.go-tmp'),
+        // Let go fill go.sum/download modules for this folder only.
+        GOFLAGS: process.env.GOFLAGS ?? '-mod=mod',
+        // The API's own HOME may be read-only (systemd ProtectHome);
+        // Flutter/Dart keep config and caches under HOME.
+        ...(process.env.GO_PUBLISH_BUILD_HOME
+          ? { HOME: process.env.GO_PUBLISH_BUILD_HOME } : {}),
       },
     }, (error, stdout, stderr) => {
       const ms = Date.now() - stepStarted;
@@ -154,11 +160,14 @@ export async function buildGenerated(dir, options = {}) {
   }
   if (!options.skipFlutter) {
     const webDir = join(dir, 'web');
-    // Same asset setup as buildApp (#552): paypal.png etc. are not in
-    // git, so a clean server must generate them before pub get.
-    await run('setup flutter assets', process.execPath,
-      [join(dirname(fileURLToPath(import.meta.url)),
-        '../../../flutter/tool/setup_assets.mjs')], webDir);
+    // Assets: publish copies the real smart_widgets (with paypal.png)
+    // into this folder; setup_assets would write into the read-only
+    // release folder, so it is not run here.
+    if (!existsSync(join(webDir, 'smart_widgets', 'assets', 'paypal.png'))) {
+      await run('setup flutter assets', process.execPath,
+        [join(dirname(fileURLToPath(import.meta.url)),
+          '../../../flutter/tool/setup_assets.mjs')], webDir);
+    }
     if (!existsSync(join(webDir, '.dart_tool', 'package_config.json'))) {
       await run('flutter pub get', options.flutter ?? 'flutter', ['pub', 'get'], webDir);
     }

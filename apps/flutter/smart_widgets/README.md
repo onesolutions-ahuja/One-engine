@@ -38,7 +38,7 @@ Before that first run, missing goldens are reported as skips, not failures.
   constructor default is exactly the web `smartDefault()` value
   (`smart/shared/SmartResolvedProperties.mjs`), except the five
   renderer-truth booleans below. No extra defaults.
-- 240 of 1807 properties have no const default because
+- 240 of 1831 properties have no const default because
   `smartDefault()` works them out from the other properties or the layout
   position (for example `headerTextColor` follows `labelColor`; `width` and
   `height` are the layout position). Decided (owner, 2026-12-20): those
@@ -250,7 +250,7 @@ no-camera fallback (Linux/Windows) stay.
 | `smart_tabs` | `SmartTabs` | 36 | - | onChange | rendered |
 | `smart_text` | `SmartText` | 35 | - | onChange | rendered |
 | `smart_textbox` | `SmartTextbox` | 34 | - | none | rendered |
-| `smart_label` | `SmartLabel` | 27 | - | none | rendered |
+| `smart_label` | `SmartLabel` | 28 | - | none | rendered |
 | `smart_card_grid` | `SmartCardGrid` | 161 | - | onChange, onClick, onCustomButton1, onCustomButton2 | rendered |
 | `smart_spacemap` | `SmartSpacemap` | 31 | - | onClick, onLongPress, onChange | rendered |
 | `smart_ticket_board` | `SmartTicketBoard` | 79 | - | onClick, onChange, onLongPress, onCustomButton1, onCustomButton2 | rendered |
@@ -260,7 +260,7 @@ no-camera fallback (Linux/Windows) stay.
 | `smart_navigation` | `SmartNavigation` | 31 | - | onChange | rendered |
 | `smart_container` | `SmartContainer` | 17 | children: List<Widget> | onChange | rendered |
 | `smart_cart` | `SmartCart` | 256 | - | onClick, onQtyIcon, onCustomButton1, onCustomButton2, onChange, onCustomButton3, onCustomButton4 | rendered |
-| `smart_table` | `SmartTable` | 158 | - | onCustomButton1, onCustomButton2, onCustomButton3, onCustomButton4, onRowSelect | rendered |
+| `smart_table` | `SmartTable` | 181 | - | onCustomButton1, onCustomButton2, onCustomButton3, onCustomButton4, onRowSelect | rendered |
 | `smart_numpad` | `SmartNumpad` | 90 | - | onClick, onChange, onClear, onBackspace, onCustomButton1, onCustomButton2, onCustomButton3 | rendered |
 | `smart_icon` | `SmartIcon` | 10 | - | none | rendered |
 | `smart_keyboard` | `SmartKeyboard` | 37 | - | onChange, onClick, onDismiss | rendered |

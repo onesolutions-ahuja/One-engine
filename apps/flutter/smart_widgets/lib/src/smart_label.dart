@@ -48,6 +48,7 @@ class SmartLabel extends SmartLabelProps {
     super.shapeId,
     super.textSize,
     super.textSource,
+    super.value,
     super.visualStyle,
     super.width,
     super.wrapText,
@@ -62,10 +63,12 @@ class SmartLabel extends SmartLabelProps {
 
   Widget _buildBound(BuildContext context, SmartBinding bound) {
     if (visible == false) return const SizedBox.shrink();
-    // Web text: bound displayText/value wins, else textSource when set,
-    // else defaultValue.
+    // Web text priority (SmartRuntime.jsx): bound displayText/value
+    // wins, else first non-empty of textSource, defaultValue, value,
+    // label.
     final String text = smartBindingText(bound) ??
-        (textSource.isNotEmpty ? textSource : defaultValue);
+        [textSource, defaultValue, value, label ?? '']
+            .firstWhere((String item) => item.isNotEmpty, orElse: () => '');
     final fill = smartFill(backgroundColor);
     // Web: borderColor 'transparent' is the unset default, width 0; any
     // other colour draws a 1px solid border.

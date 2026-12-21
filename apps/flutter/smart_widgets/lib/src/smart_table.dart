@@ -27,36 +27,59 @@ class SmartTable extends SmartTableProps {
     super.visible,
     super.position,
     super.region,
+    super.column1Align,
     super.column1Color,
     super.column1Header,
+    super.column1Source,
     super.column2Align,
     super.column2Color,
     super.column2Header,
+    super.column2Source,
     super.column3Align,
     super.column3Color,
     super.column3Header,
+    super.column3Source,
     super.column4Align,
     super.column4Color,
     super.column4Header,
+    super.column4Source,
     super.column5Align,
     super.column5Color,
     super.column5Header,
+    super.column5Source,
     super.column6Align,
     super.column6Color,
     super.column6Header,
+    super.column6Source,
+    super.column7Align,
     super.column7Color,
     super.column7Header,
+    super.column7Source,
+    super.column8Align,
+    super.column8Color,
     super.column8Header,
+    super.column8Source,
+    super.column9Align,
+    super.column9Color,
     super.column9Header,
+    super.column9Source,
+    super.column10Align,
+    super.column10Color,
+    super.column10Header,
+    super.column10Source,
+    super.column11Align,
+    super.column11Color,
+    super.column11Header,
+    super.column11Source,
+    super.column12Align,
+    super.column12Color,
+    super.column12Header,
+    super.column12Source,
     super.customButton1Visible,
     super.customButton2Visible,
     super.customButton3Visible,
     super.backgroundColor,
     super.borderColor,
-    super.column2Source,
-    super.column3Source,
-    super.column4Source,
-    super.column5Source,
     super.customButton1Alignment,
     super.customButton1Bold,
     super.customButton1BorderColor,
@@ -475,10 +498,18 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       ];
 
   String? _columnSource(int index) => switch (index) {
+        0 => table.column1Source,
         1 => table.column2Source,
         2 => table.column3Source,
         3 => table.column4Source,
         4 => table.column5Source,
+        5 => table.column6Source,
+        6 => table.column7Source,
+        7 => table.column8Source,
+        8 => table.column9Source,
+        9 => table.column10Source,
+        10 => table.column11Source,
+        11 => table.column12Source,
         _ => null,
       };
 
@@ -509,26 +540,17 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       ].take(128).toList();
     }
     // Listed mode only: columnNHeader/Align/Color slot properties.
-    final List<String> headers = [
-      table.column1Header, table.column2Header, table.column3Header,
-      table.column4Header, table.column5Header, table.column6Header,
-      table.column7Header, table.column8Header, table.column9Header,
-    ];
-    final List<String> aligns = [
-      '', table.column2Align, table.column3Align, table.column4Align,
-      table.column5Align, table.column6Align,
-    ];
-    final List<String> colors = [
-      table.column1Color, table.column2Color, table.column3Color,
-      table.column4Color, table.column5Color, table.column6Color,
-      table.column7Color,
-    ];
+    final List<String> headers = [table.column1Header, table.column2Header, table.column3Header, table.column4Header, table.column5Header, table.column6Header, table.column7Header, table.column8Header, table.column9Header, table.column10Header, table.column11Header, table.column12Header];
+    final List<String> aligns = [table.column1Align, table.column2Align, table.column3Align, table.column4Align, table.column5Align, table.column6Align, table.column7Align, table.column8Align, table.column9Align, table.column10Align, table.column11Align, table.column12Align];
+    final List<String> colors = [table.column1Color, table.column2Color, table.column3Color, table.column4Color, table.column5Color, table.column6Color, table.column7Color, table.column8Color, table.column9Color, table.column10Color, table.column11Color, table.column12Color];
     return [
       for (int index = 0; index < keys.length; index++)
         _TableColumn(
           keys[index],
           index,
-          (index > 0 && index < 5) ? _columnSource(index) : null,
+          (listed.isNotEmpty || (index > 0 && index < 5))
+              ? _columnSource(index)
+              : null,
           header: listed.isNotEmpty && index < headers.length
               ? headers[index]
               : '',

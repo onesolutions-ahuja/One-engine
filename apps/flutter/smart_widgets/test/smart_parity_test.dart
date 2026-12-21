@@ -248,4 +248,46 @@ void main() {
     expect(find.text('Photo'), findsOneWidget);
     await golden(tester, 'parity_image_appearance');
   });
+
+  testWidgets('table column 10 header/source/align/colour (listed)',
+      (WidgetTester tester) async {
+    final SmartBindingController binding = SmartBindingController(
+      const SmartBinding(rows: <Map<String, Object?>>[
+        {
+          'Id': '1', 'A': 'a', 'B': 'b', 'C': 'c', 'D': 'd', 'E': 'e',
+          'F': 'f', 'G': 'g', 'H': 'h', 'I': 'i', 'J': 'j',
+        },
+      ]),
+    );
+    await tester.pumpWidget(harness(
+      SmartTable(
+        tableColumns: 'A,B,C,D,E,F,G,H,I,J',
+        column10Header: 'Tenth',
+        column10Source: '="ten"',
+        column10Align: 'right',
+        column10Color: '#b91c1c',
+        binding: binding,
+      ),
+      width: 900,
+      height: 260,
+    ));
+    expect(find.text('Tenth'), findsOneWidget);
+    expect(find.text('ten'), findsOneWidget);
+  });
+
+  testWidgets('label value in text priority', (WidgetTester tester) async {
+    await tester.pumpWidget(harness(
+      const SmartLabel(value: 'From value', label: 'From label'),
+      width: 320,
+      height: 80,
+    ));
+    expect(find.text('From value'), findsOneWidget);
+    await tester.pumpWidget(harness(
+      const SmartLabel(
+          defaultValue: 'From default', value: 'From value'),
+      width: 320,
+      height: 80,
+    ));
+    expect(find.text('From default'), findsOneWidget);
+  });
 }

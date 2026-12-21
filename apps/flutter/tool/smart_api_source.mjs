@@ -91,20 +91,12 @@ const appearanceNumber = (name) =>
 const appearanceText = (name) =>
   ({name, control: 'data', defaultValue: ''});
 const tableColumnProperties = () => {
+  // SmartTable.jsx slot(index, part) reads Header/Source/Color/Align
+  // for any listed column index; generate all 12 x 4, not only the
+  // ones an app happened to save before.
   const properties = [];
-  const parts = {
-    1: ['Color', 'Header'],
-    2: ['Align', 'Color', 'Header'],
-    3: ['Align', 'Color', 'Header'],
-    4: ['Align', 'Color', 'Header'],
-    5: ['Align', 'Color', 'Header'],
-    6: ['Align', 'Color', 'Header'],
-    7: ['Color', 'Header'],
-    8: ['Header'],
-    9: ['Header'],
-  };
-  for (const [column, columnParts] of Object.entries(parts)) {
-    for (const part of columnParts) {
+  for (let column = 1; column <= 12; column++) {
+    for (const part of ['Align', 'Color', 'Header', 'Source']) {
       properties.push({
         name: `column${column}${part}`,
         control: part === 'Color' ? 'color' : 'data',
@@ -168,7 +160,12 @@ const parityProperties = {
     appearanceNumber('opacity'),
     appearanceNumber('padding'),
   ],
-  smart_label: [appearanceNumber('borderWidth')],
+  smart_label: [
+    appearanceNumber('borderWidth'),
+    // SmartRuntime.jsx label text priority: textSource, defaultValue,
+    // value, label (first non-empty).
+    {name: 'value', control: 'data', defaultValue: ''},
+  ],
   smart_lookup: [
     // placeholder ?? label ?? 'Search records…': null = not set.
     {name: 'placeholder', control: 'data', defaultValue: null,
@@ -375,6 +372,7 @@ export function loadComponents() {
       ? reportBuilderProperties.map((property) => ({savedClass: 'open', contextDependent: false, ...property}))
       : manifestProperties(apiName);
     for (const gap of manifestGaps[apiName] ?? []) {
+      if (properties.some((property) => property.name === gap.name)) continue;
       properties.push({savedClass: 'catalog', contextDependent: false, manifestGap: true, ...gap});
     }
     for (const property of properties) {

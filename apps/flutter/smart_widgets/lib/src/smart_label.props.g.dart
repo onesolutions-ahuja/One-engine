@@ -44,6 +44,7 @@ abstract class SmartLabelProps extends StatelessWidget {
     this.shapeId = 'none',
     this.textSize = '',
     this.textSource = '',
+    this.value = '',
     this.visualStyle = 'none',
     this.width,
     this.wrapText = false,
@@ -123,6 +124,10 @@ abstract class SmartLabelProps extends StatelessWidget {
   final SmartNumber textSize;
 
   final String textSource;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String value;
 
   final String visualStyle;
 

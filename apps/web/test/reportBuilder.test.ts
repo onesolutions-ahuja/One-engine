@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,rmSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {fieldChoices,parseInputs,formatCell,cutMessage,inputFilters,chartColumns,nameFromLabel,blankReport}
  from '../src/component-libraries/smart_report_builder/reportModel.mjs';
 import {reportReference,reportFieldNames,reportCollection,type ReportResult} from '../src/core/pages/PageRuntime/pageReports';
@@ -22,7 +23,6 @@ test('Smart Report Builder is registered like every Smart component',()=>{
  assert.match(read('../../server/src/app-seeders/smart-components.ts'),/"smart_report_builder"/);
  assert.match(read('../../server/src/system-support/system-migrations.ts'),/applySmartReportBuilder\(client\)/);
  assert.match(read('../../server/src/system-support/system-migrations.ts'),/await client\.query\(REPORT_DDL\)/);
- assert.match(read('../src/core/pages/PageCompiler/CompiledPageRuntime.tsx'),/definition\.apiName==='smart_report_builder'&&currentAppId\?\{reportApi:pageReportApi/);
 });
 
 test('field choices follow lookups up to three steps, and only own fields for totals and dates',()=>{
@@ -142,8 +142,43 @@ test('pivot results: subtotal rows are for reading only',async()=>{
  assert.match(component,/"Columns":"Values"/);
 });
 
-test('live pages pass the report api to the report builder',()=>{
- const source=read('../src/core/pages/MetadataBoundPageComponent/MetadataBoundPageComponent.tsx');
- assert.match(source,/import \{pageReportApi\} from '\.\.\/PageRuntime\/pageReports'/);
- assert.match(source,/definition\.apiName==='smart_report_builder'&&currentAppId\?\{reportApi:pageReportApi\(apiRequest as never,currentAppId\)/);
+test('live pages: the report builder gets its reports, however the page draws it',async()=>{
+ const React=(await import('react')).default;
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ // Built as the app builds it (the page runtime imports .css files, which Node cannot load).
+ const {build}=await import('esbuild');
+ const bundle=new URL('./.report-builder-runtime.'+process.pid+'.mjs',import.meta.url);
+ await build({entryPoints:[fileURLToPath(new URL('../src/core/pages/PageRuntime/pageRuntimeViews.tsx',import.meta.url))],
+  bundle:true,outfile:fileURLToPath(bundle),format:'esm',platform:'node',packages:'external',jsx:'automatic',logLevel:'silent',
+  loader:{'.css':'empty','.svg':'empty','.png':'empty'},define:{'import.meta.env':'{}'}});
+ const {createPageRuntimeViews}=await import(bundle.href).finally(()=>rmSync(bundle,{force:true}));
+ const {LightningAppRuntime}=createPageRuntimeViews((async()=>({})) as never);
+ // Stands in for the real component: says whether the page gave it the report api, and for which app.
+ const definition=(apiName:string)=>({id:apiName,apiName,label:apiName,category:'Data',surfaces:['page'],version:1,status:'Active',
+  trustedBundled:true,propertyDefinitions:[],eventDefinitions:[],scopedCss:'',
+  compiledJs:'exports.default=function(p){return React.createElement("i",null,p.reportApi&&typeof p.reportApi.list==="function"?"api:"+p.reportApi.app:"sample");}'});
+ const draw=(properties:Record<string,unknown>,apiName='smart_report_builder')=>{
+  const page={id:'p',apiName:'reports_page',label:'Reports',pageType:'App Page',layoutMode:'free-canvas',canvasWidth:1920,canvasHeight:1080,
+   status:'Active',components:[{id:'rb',type:'Custom:'+apiName,label:'Reports',region:'main',visible:true,
+    position:{x:0,y:0,width:800,height:600},properties}]};
+  return renderToStaticMarkup(React.createElement(LightningAppRuntime as never,{appId:'quidtill',objects:[],apps:[],pages:[],reports:[],
+   libraryComponents:[definition(apiName)],availableFlows:[],formFactor:'Desktop',pageDefinitionCache:new Map(),
+   onNavigate(){},onLaunchFlow(){},onStandaloneModeChange(){},previewPage:page} as never));
+ };
+ assert.match(draw({label:'Reports',backgroundColor:'#ffffff',radius:14}),/api:quidtill/,'only its look set (as on the live Reports page)');
+ assert.match(draw({label:'Reports',filterFormula:'="Till=1"'}),/api:quidtill/,'with a filter formula');
+ assert.match(draw({label:'x'},'smart_label'),/sample/,'other components do not get it');
+ // The compiled page and Setup pages use the same helper.
+ for(const file of ['PageCompiler/CompiledPageRuntime.tsx','MetadataBoundPageComponent/MetadataBoundPageComponent.tsx'])
+  assert.match(read('../src/core/pages/'+file),/\.\.\.reportApiProps\(definition\.apiName,/);
+});
+
+test('a date range with no Date field says that it does nothing',async()=>{
+ const {dateFieldWarning}=await import('../src/component-libraries/smart_report_builder/reportModel.mjs');
+ const report={...blankReport('CartLine'),datePreset:'this_month'};
+ assert.match(dateFieldWarning(report),/dates are ignored/);
+ assert.equal(dateFieldWarning(report,'all'),'','all time needs no Date field');
+ assert.equal(dateFieldWarning({...report,blocks:[{...report.blocks[0],dateField:'CreatedDate'}]}),'');
+ assert.match(dateFieldWarning({...report,blocks:[{...report.blocks[0],dateField:'CreatedDate'},{object:'Refund',label:'Refunds',dateField:''}]}),/for Refunds,/);
+ assert.equal(dateFieldWarning(blankReport('')),'');
 });

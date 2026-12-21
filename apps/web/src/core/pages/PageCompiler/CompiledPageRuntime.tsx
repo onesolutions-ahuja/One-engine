@@ -59,7 +59,7 @@ import {resolveMentionProperties,referencedMentionPaths,resolveCollectionMention
 import {explicitMentionRecordId,useRelationshipMentionContext} from '../../records/RecordFormDialog/useRelationshipMentionContext';
 import {resolveSmartToggleFieldBinding,updateSmartToggleField} from '../PageRuntime/smartToggleFieldBinding';
 import {appRoutePathForWindow} from '../../workspace/Navigation/appRouting';
-import {pageReportApi,reportReference,useReportCollection} from '../PageRuntime/pageReports';
+import {reportApiProps,reportReference,useReportCollection} from '../PageRuntime/pageReports';
 // Page runtime errors (window errors, failed loads) go to the server's page error log.
 installPageErrorReporter();
 
@@ -1128,7 +1128,7 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
     saved({objectApiNames:[objectApiName]});
    }}:{}),
    // Smart Report Builder: this app's reports (read, run, export; build when allowed).
-   ...(definition.apiName==='smart_report_builder'&&currentAppId?{reportApi:pageReportApi(runtime.request as never,currentAppId)}:{}),
+   ...reportApiProps(definition.apiName,runtime.request,currentAppId),
    loadCompanySettings:()=>runtime.request('/metadata/currencies'),
    uploadImage:(file:File)=>uploadTenantImageFile(file),
    fieldAccess:(objectApi:string)=>loadFieldAccess(runtime.request as never,objectApi),

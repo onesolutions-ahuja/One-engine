@@ -723,3 +723,10 @@ test('task 6: index hints, scheduled jobs, translations carried', () => {
   assert.equal(bad.status, 'blocked');
   assert.ok(bad.report.unsupportedGrouped.some((g) => g.kind === 'flow-blocked'));
 });
+
+test('VB: a line starting with an apostrophe is a whole-line comment, like the runtime', async () => {
+  const { parseSubs } = await import('../src/go-converter/formula/vb.mjs');
+  // Real Quidtill code module (PublishGO v721 blocked on this line).
+  const subs = parseSubs("'   + StockCommon's scBatchId, scBatchNo, scCost\nSub A()\n  ' it's fine\nEnd Sub\n");
+  assert.deepEqual([...subs.keys()], ['a']);
+});

@@ -112,6 +112,7 @@
  "smart_label.padding": "runtime ignores",
  "smart_label.size": "runtime ignores",
  "smart_label.tabletColumns": "runtime ignores",
+ "smart_label.text": "runtime ignores",
  "smart_label.textColor": "runtime ignores",
  "smart_label.visibleFormula": "host-handled",
  "smart_lookup.filterFormula": "host-handled",

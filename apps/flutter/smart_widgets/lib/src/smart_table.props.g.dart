@@ -22,8 +22,22 @@ abstract class SmartTableProps extends StatelessWidget {
     this.region,
     this.backgroundColor = '#ffffff',
     this.borderColor = 'transparent',
+    this.column10Align = '',
+    this.column10Color = '',
+    this.column10Header = '',
+    this.column10Source = '',
+    this.column11Align = '',
+    this.column11Color = '',
+    this.column11Header = '',
+    this.column11Source = '',
+    this.column12Align = '',
+    this.column12Color = '',
+    this.column12Header = '',
+    this.column12Source = '',
+    this.column1Align = '',
     this.column1Color = '',
     this.column1Header = '',
+    this.column1Source = '',
     this.column2Align = '',
     this.column2Color = '',
     this.column2Header = '',
@@ -43,10 +57,19 @@ abstract class SmartTableProps extends StatelessWidget {
     this.column6Align = '',
     this.column6Color = '',
     this.column6Header = '',
+    this.column6Source = '',
+    this.column7Align = '',
     this.column7Color = '',
     this.column7Header = '',
+    this.column7Source = '',
+    this.column8Align = '',
+    this.column8Color = '',
     this.column8Header = '',
+    this.column8Source = '',
+    this.column9Align = '',
+    this.column9Color = '',
     this.column9Header = '',
+    this.column9Source = '',
     this.customButton1Alignment = 'center',
     this.customButton1Bold = true,
     this.customButton1BorderColor = 'none',
@@ -212,11 +235,67 @@ abstract class SmartTableProps extends StatelessWidget {
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
+  final String column10Align;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column10Color;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column10Header;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column10Source;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column11Align;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column11Color;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column11Header;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column11Source;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column12Align;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column12Color;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column12Header;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column12Source;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column1Align;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
   final String column1Color;
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
   final String column1Header;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column1Source;
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
@@ -288,6 +367,14 @@ abstract class SmartTableProps extends StatelessWidget {
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
+  final String column6Source;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column7Align;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
   final String column7Color;
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
@@ -296,11 +383,39 @@ abstract class SmartTableProps extends StatelessWidget {
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
+  final String column7Source;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column8Align;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column8Color;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
   final String column8Header;
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
+  final String column8Source;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column9Align;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column9Color;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
   final String column9Header;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String column9Source;
 
   final String customButton1Alignment;
 

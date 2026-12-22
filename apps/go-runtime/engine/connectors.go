@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -31,6 +32,13 @@ type connectorOperationDef struct {
 	Outputs map[string]string   `json:"outputs"`
 	Before  string              `json:"before"`
 	Results map[string][]string `json:"results"`
+	// BodyFormat "form" sends the JSON template form-encoded.
+	BodyFormat string `json:"bodyFormat"`
+	// FailedWhen lists output values that mean Failed; an empty
+	// list means any value.
+	FailedWhen map[string][]string `json:"failedWhen"`
+	// SkipWhenBlank stops after Before while this output is blank.
+	SkipWhenBlank string `json:"skipWhenBlank"`
 }
 
 type connectorProvider struct {
@@ -333,6 +341,9 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 	}
 	status := 0
 	for index, step := range chain {
+		if index > 0 && step.SkipWhenBlank != "" && calloutText(variables[step.SkipWhenBlank]) == "" {
+			break
+		}
 		required := connectorNeeds(step)
 		if required["DeviceId"] {
 			current, present := variables["DeviceId"]
@@ -371,7 +382,7 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 			stepKey = fmt.Sprintf("%s-%d", idempotencyKey, index)
 		}
 		result, err := service.callCredentialLoadedWithHeaders(ctx, session, credential,
-			step.Method, step.Path, step.Headers, step.Body, textVariables, stepKey, 32768)
+			step.Method, step.Path, step.Headers, connectorBody(step.Body, variables), step.BodyFormat, textVariables, stepKey, 32768)
 		if err != nil {
 			return CalloutResult{Status: result.Status}, err
 		}
@@ -402,6 +413,18 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 				}
 			}
 		}
+		if result == "Pending" {
+			for name, list := range operation.FailedWhen {
+				value := calloutText(output[name])
+				failed := value != "" && len(list) == 0
+				for _, candidate := range list {
+					failed = failed || strings.EqualFold(candidate, value)
+				}
+				if failed {
+					result = "Failed"
+				}
+			}
+		}
 		output["Result"] = result
 	}
 	if deviceID, present := variables["DeviceId"]; present && deviceID != nil {
@@ -410,6 +433,50 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 		}
 	}
 	return CalloutResult{Status: status, Body: output}, nil
+}
+
+// connectorBody keeps numbers as JSON numbers, as main does:
+// "amount":"{!AmountMinor}" is sent as "amount":1250.
+func connectorBody(template string, variables map[string]Value) string {
+	for name, value := range variables {
+		if number, ok := value.(float64); ok {
+			template = strings.ReplaceAll(template, `"{!`+name+`}"`, formatNumber(number))
+		}
+	}
+	return template
+}
+
+// formEncodeBody turns a JSON body into form fields: {"a":{"b":1}}
+// is a[b]=1. Used by providers that only read forms (Stripe).
+func formEncodeBody(body string) (string, error) {
+	decoder := json.NewDecoder(strings.NewReader(body))
+	decoder.UseNumber()
+	var parsed map[string]any
+	if err := decoder.Decode(&parsed); err != nil {
+		return "", &Error{Code: CodeValidation, Message: "Invalid callout body"}
+	}
+	form := url.Values{}
+	var add func(name string, value any)
+	add = func(name string, value any) {
+		switch typed := value.(type) {
+		case nil:
+		case map[string]any:
+			for part, item := range typed {
+				if name != "" {
+					part = name + "[" + part + "]"
+				}
+				add(part, item)
+			}
+		case []any:
+			for index, item := range typed {
+				add(fmt.Sprintf("%s[%d]", name, index), item)
+			}
+		default:
+			form.Set(name, fmt.Sprint(typed))
+		}
+	}
+	add("", parsed)
+	return form.Encode(), nil
 }
 
 // calloutText renders one scalar as main String(value ?? ”).

@@ -321,7 +321,7 @@ func substituteTemplate(template string, variables map[string]string, configurat
 // destination locking and SSRF guards. The secret is injected here
 // and nowhere else.
 func (service *credentialService) callCredentialLoaded(ctx context.Context, session Session, credential *namedCredential, method, path, body string, variables map[string]string, idempotencyKey string, maxBody int) (CalloutResult, error) {
-	return service.callCredentialLoadedWithHeaders(ctx, session, credential, method, path, "", body, variables, idempotencyKey, maxBody)
+	return service.callCredentialLoadedWithHeaders(ctx, session, credential, method, path, "", body, "", variables, idempotencyKey, maxBody)
 }
 
 var (
@@ -363,7 +363,7 @@ func connectorHeaders(template string, variables map[string]string, configuratio
 	return headers, nil
 }
 
-func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Context, session Session, credential *namedCredential, method, path, headersTemplate, body string, variables map[string]string, idempotencyKey string, maxBody int) (CalloutResult, error) {
+func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Context, session Session, credential *namedCredential, method, path, headersTemplate, body, bodyFormat string, variables map[string]string, idempotencyKey string, maxBody int) (CalloutResult, error) {
 	if method == "" {
 		method = "GET"
 	}
@@ -382,6 +382,13 @@ func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Co
 	resolvedBody, err := substituteTemplate(body, variables, credential.configuration)
 	if err != nil {
 		return CalloutResult{}, err
+	}
+	contentType := "application/json"
+	if bodyFormat == "form" && resolvedBody != "" {
+		contentType = "application/x-www-form-urlencoded"
+		if resolvedBody, err = formEncodeBody(resolvedBody); err != nil {
+			return CalloutResult{}, err
+		}
 	}
 	if len(resolvedBody) > maxBody {
 		return CalloutResult{}, &Error{Code: CodeValidation, Message: "Callout body is too large"}
@@ -428,7 +435,7 @@ func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Co
 		request.Header.Set(name, value)
 	}
 	if bodyReader != nil {
-		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Content-Type", contentType)
 	}
 	if method != "GET" && idempotencyKey != "" {
 		request.Header.Set("Idempotency-Key", idempotencyKey)
@@ -458,7 +465,8 @@ func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Co
 	}
 	var parsed Value = bodyText
 	var jsonValue any
-	if json.Unmarshal([]byte(bodyText), &jsonValue) == nil {
+	// Parse the whole reply: a cut-off JSON would lose the payment status.
+	if json.Unmarshal(content, &jsonValue) == nil {
 		parsed = jsonValue
 	}
 	return CalloutResult{Status: response.StatusCode, Body: parsed}, nil

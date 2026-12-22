@@ -68,6 +68,17 @@ export function prepareFlowHttpRequest(config:Record<string,unknown>,vars:FlowHt
   throw new Error('HTTP Callout body too large');
  return {path:url.pathname.slice(1)+url.search,body:mappedBody};
 }
+/** JSON body to form fields for providers that only read forms: {a:{b:1}} is a[b]=1. */
+export function formEncodeHttpBody(json:string):string {
+ const form=new URLSearchParams();
+ const add=(name:string,value:unknown):void=>{
+  if(value===null||value===undefined)return;
+  if(typeof value==='object')for(const [part,item] of Object.entries(value))add(name?name+'['+part+']':part,item);
+  else form.append(name,String(value));
+ };
+ add('',JSON.parse(json));
+ return form.toString();
+}
 export function mapFlowHttpResponse(value:unknown,body:string,
  allowedOutputs:ReadonlyArray<string|{name:string;dataType:string}>):Record<string,FlowHttpScalar> {
  if(typeof value!=='string'||!value.trim())return {};

@@ -101,7 +101,7 @@ func TestConnectorSumUpCardFlow(t *testing.T) {
 	}
 	hit := (*hits)[0]
 	if hit.auth != "Bearer sumup-secret" || !strings.Contains(hit.path, "/merchants/M123/readers/reader-9/checkout") ||
-		!strings.Contains(hit.body, `"value":"1250"`) || !strings.Contains(hit.body, "key-12345678") ||
+		!strings.Contains(hit.body, `"value":1250`) || !strings.Contains(hit.body, "key-12345678") ||
 		hit.idempotency != "key-12345678" {
 		t.Fatalf("hit %+v", hit)
 	}
@@ -299,4 +299,90 @@ func TestConnectorErrorsCopyMain(t *testing.T) {
 	if strings.Contains(string(encoded), `"s"`) {
 		t.Fatal("secret in result")
 	}
+}
+
+func TestConnectorFormBodyAndDecline(t *testing.T) {
+	service, session, hits := connectorTestService(t,
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			// A long reply must still be read whole.
+			_, _ = w.Write([]byte(`{"pad":"` + strings.Repeat("x", 6000) + `","id":"pi_1","status":"requires_payment_method","last_payment_error":{"code":"card_declined"}}`))
+		},
+		map[string]map[string]Value{"tnt_1/StripeConnector": providerProperties("Stripe_API", "Card Terminal",
+			map[string]any{
+				"CreateIntent": map[string]any{"method": "POST", "path": "v1/payment_intents", "bodyFormat": "form",
+					"body":    `{"amount":"{!AmountMinor}","payment_method_types":["card_present"],"metadata":{"reference":"{!Reference}"}}`,
+					"outputs": map[string]any{"IntentId": "id"}},
+				"CheckStatus": map[string]any{"method": "GET", "path": "v1/payment_intents/{!PaymentId}",
+					"outputs":    map[string]any{"Status": "status", "DeclineCode": "last_payment_error.code"},
+					"results":    map[string]any{"Paid": []any{"succeeded"}, "Failed": []any{"canceled"}},
+					"failedWhen": map[string]any{"DeclineCode": []any{}}},
+			})},
+		map[string]MemoryCredential{"Stripe_API": {AuthType: "Bearer", Secret: "stripe-secret"}},
+		nil,
+	)
+	if _, err := service.Callout(context.Background(), session, "Stripe.CreateIntent",
+		map[string]Value{"Amount": 12.5, "Reference": "A&B"}, "stripe-key-1"); err != nil {
+		t.Fatal(err)
+	}
+	if body := (*hits)[0].body; body != "amount=1250&metadata%5Breference%5D=A%26B&payment_method_types%5B0%5D=card_present" {
+		t.Fatalf("form body %q", body)
+	}
+	result, err := service.Callout(context.Background(), session, "Stripe.CheckStatus",
+		map[string]Value{"PaymentId": "pi_1"}, "stripe-key-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output, _ := result.Body.(Record); output["Result"] != "Failed" {
+		t.Fatalf("output %v", output)
+	}
+}
+
+func TestConnectorRevolutPaidOnlyWhenPaymentSucceeded(t *testing.T) {
+	intent, payment := `{"state":"processing"}`, `{"state":"declined"}`
+	service, session, hits := connectorTestService(t,
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.URL.Path, "payment-intents") {
+				_, _ = w.Write([]byte(intent))
+				return
+			}
+			_, _ = w.Write([]byte(payment))
+		},
+		map[string]map[string]Value{"tnt_1/RevolutConnector": providerProperties("Revolut_API", "Card Terminal",
+			map[string]any{
+				"GetTerminalPayment": map[string]any{"method": "GET", "path": "api/payment-intents/{!PaymentId}",
+					"outputs": map[string]any{"TerminalStatus": "state", "RevolutPaymentId": "payment_id"}},
+				"CheckStatus": map[string]any{"method": "GET", "before": "GetTerminalPayment",
+					"skipWhenBlank": "RevolutPaymentId", "path": "api/payments/{!RevolutPaymentId}",
+					"outputs":    map[string]any{"Status": "state"},
+					"results":    map[string]any{"Paid": []any{"captured", "completed"}, "Failed": []any{"declined"}},
+					"failedWhen": map[string]any{"TerminalStatus": []any{"failed", "cancelled"}}},
+			})},
+		map[string]MemoryCredential{"Revolut_API": {AuthType: "Bearer", Secret: "revolut-secret"}},
+		nil,
+	)
+	check := func(want string) {
+		t.Helper()
+		result, err := service.Callout(context.Background(), session, "Revolut.CheckStatus",
+			map[string]Value{"PaymentId": "pi_1"}, "revolut-key")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if output, _ := result.Body.(Record); output["Result"] != want {
+			t.Fatalf("want %s, output %v", want, output)
+		}
+	}
+	check("Pending")
+	if len(*hits) != 1 {
+		t.Fatalf("payment read too early: %d calls", len(*hits))
+	}
+	intent = `{"state":"cancelled"}`
+	check("Failed")
+	intent = `{"state":"completed"}`
+	check("Pending")
+	intent = `{"state":"completed","payment_id":"pay_1"}`
+	check("Failed")
+	payment = `{"state":"captured"}`
+	check("Paid")
 }

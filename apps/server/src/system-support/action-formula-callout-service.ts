@@ -14,7 +14,13 @@ type Operation={method:string;path:string;headers?:string;body?:string;outputs?:
  /** Run this operation of the same connector first and feed its outputs in (e.g. Dojo intent). */
  before?:string;
  /** Normalised Result output: Paid / Failed / Pending, so one till formula fits every provider. */
- results?:Record<string,string[]>};
+ results?:Record<string,string[]>;
+ /** Send the body as a form. */
+ bodyFormat?:'form';
+ /** Outputs whose listed values mean Failed; an empty list means any value (e.g. a decline code). */
+ failedWhen?:Record<string,string[]>;
+ /** Do not run this step while this output of the `before` step is blank (nothing to read yet). */
+ skipWhenBlank?:string};
 type Provider={api_name:string;properties:{operations?:Record<string,Operation>;credentialName?:string;providerType?:string}};
 type Scalar=string|number|boolean|null;
 const name=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
@@ -115,6 +121,7 @@ export async function runActionCallout(
  const output:Record<string,Scalar>=Object.create(null);
  const chain=operation.before&&operations[operation.before]?[operations[operation.before],operation]:[operation];
  for(const [index,step] of chain.entries()){
+  if(index>0&&step.skipWhenBlank&&!variables[step.skipWhenBlank])break;
   const required=needs(step);
   // The card reader / terminal comes from Named Devices when the formula does not name one:
   // the default Active device for this connector, or the only Active one.
@@ -133,7 +140,8 @@ export async function runActionCallout(
   }
   const result=await deps.callout(tenantId,userId,{
    namedCredentialId:credentials[0].id,method:step.method,path:step.path,
-   headers:step.headers??'',...(step.body?{body:step.body}:{})
+   headers:step.headers??'',connectorOperation:true,...(step.body?{body:step.body}:{}),
+   ...(step.bodyFormat?{bodyFormat:step.bodyFormat}:{})
   },variables,index===chain.length-1?key:key+'-'+index);
   let payload:unknown=null;
   try{payload=result.body?JSON.parse(result.body):null;}catch{payload=null;}
@@ -148,6 +156,10 @@ export async function runActionCallout(
  if(operation.results){
   const status=String(output.Status??'').toUpperCase();
   output.Result=Object.entries(operation.results).find(([,list])=>list.some(item=>item.toUpperCase()===status))?.[0]??'Pending';
+  if(output.Result==='Pending'&&Object.entries(operation.failedWhen??{}).some(([name,list])=>{
+   const value=String(output[name]??'').toUpperCase();
+   return Boolean(value)&&(!list.length||list.some(item=>item.toUpperCase()===value));
+  }))output.Result='Failed';
  }
  if(variables.DeviceId&&output.DeviceId===undefined)output.DeviceId=variables.DeviceId;
  return output;

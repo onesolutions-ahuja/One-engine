@@ -9,7 +9,7 @@ import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {decodeMetadataValues,type MetadataValueRow} from '../system-files/component-runtime.js';
 import {flowAppIsEntitled} from '../system-files/flow-validation.js';
-import {prepareFlowHttpRequest,bindPublicHttpCredentialVariables} from '../system-files/flow-http-mapping.js';
+import {prepareFlowHttpRequest,bindPublicHttpCredentialVariables,formEncodeHttpBody} from '../system-files/flow-http-mapping.js';
 import {resolveFlowIntegrationCallout} from '../system-files/flow-integration-connection.js';
 import {writeIntegrationActivity,type IntegrationActivityWriter,type IntegrationCommunicationDetails} from './integration-api-log.js';
 import {sendPlatformRecoveryEmail} from './platform-recovery-mailer.js';
@@ -1210,9 +1210,10 @@ export class NamedCredentialService {
    header.Authorization='Bearer '+result.access_token;
   }
   if(method!=='GET')header['Idempotency-Key']=idempotencyKey;
-  const body=prepared.body;
+  const form=config.bodyFormat==='form'&&Boolean(prepared.body);
+  const body=form?formEncodeHttpBody(prepared.body!):prepared.body;
   if(body&&Buffer.byteLength(body)>maxBodyBytes)throw new Error('HTTP Callout body too large');
-  if(body)header['Content-Type']='application/json';
+  if(body)header['Content-Type']=form?'application/x-www-form-urlencoded':'application/json';
   const timeout=Math.min(30000,Math.max(1000,Number(config.timeoutMs)||15000));
   const requestStartedAt=Date.now();
   const requestBytes=body?Buffer.byteLength(body):0;
@@ -1243,7 +1244,8 @@ export class NamedCredentialService {
    communication:mappedCommunicationDetails(config,flowVariables,successful?result.body:undefined,body)
   },this.integrationActivityWriter);
   if(!successful)throw new Error('HTTP Callout failed with status '+result.status);
-  return {status:result.status,body:result.body.slice(0,4096)};
+  // Connector operations read named paths out of the reply, so it must stay whole JSON (64 KB limit above).
+  return {status:result.status,body:config.connectorOperation===true?result.body:result.body.slice(0,4096)};
  }
 
 }

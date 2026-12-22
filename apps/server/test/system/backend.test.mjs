@@ -384,7 +384,7 @@ test('incoming webhooks summarise common provider payloads',()=>{
 });
 
 test('payment connector manifests declare valid operations',async()=>{
- for(const folder of ['paypal','sumup','dojo','square','zeller','revolut']){
+ for(const folder of ['paypal','sumup','dojo','square','zeller','revolut','stripe']){
   const {default:manifest}=await import('../../../connectors/'+folder+'/scripts/install.mjs');
   assert.ok(['Card Terminal','QR Payment'].includes(manifest.providerType),folder);
   for(const [name,operation] of Object.entries(manifest.operations)){
@@ -416,6 +416,51 @@ test('Card.* runs the default reader connector, chains before-steps and normalis
  assert.equal(start.PaymentId,'ts_1');
  const check=await runActionCallout(deps,'t','u','Card.CheckStatus',{PaymentId:'ts_1',OrderId:''},'key-87654321');
  assert.equal(check.Result,'Paid');
+});
+
+test('Stripe connector: start, tap, decline and form body',async()=>{
+ const stripe=(await import('../../../connectors/stripe/scripts/install.mjs')).default;
+ const {formEncodeHttpBody,prepareFlowHttpRequest}=await import('../../src/system-files/flow-http-mapping.ts');
+ const sent=[];let intent={id:'pi_1',status:'requires_payment_method',last_payment_error:null};
+ const deps={rbac:{require:async()=>{}},
+  query:{find:async()=>[{DeviceType:'Card Reader',Connector:'StripeConnector',DeviceId:'tmr_1',IsDefault:true,Active:true}]},
+  db:{query:async(sql)=>/md_named_credentials/.test(sql)?{rows:[{id:'00000000-0000-4000-8000-000000000009'}]}
+   :{rows:[{api_name:'StripeConnector',properties:{operations:stripe.operations,credentialName:'onesys_stripe'}}]}},
+  callout:async(_t,_u,config,variables)=>{
+   const request=prepareFlowHttpRequest(config,{...variables,public_currency:'GBP',public_locationId:'tml_1'});
+   sent.push([config.method,request.path,config.bodyFormat==='form'?decodeURIComponent(formEncodeHttpBody(request.body)):undefined]);
+   return {status:200,body:JSON.stringify(request.path.includes('/readers/')
+    ?{id:'tmr_1',status:'online',action:{status:'in_progress',process_payment_intent:{payment_intent:'pi_1'}}}:intent)};}};
+ const start=await runActionCallout(deps,'t','u','Card.StartPayment',{Amount:12.5,Reference:'S1'},'key-12345678');
+ assert.equal(start.PaymentId,'pi_1');
+ assert.deepEqual(sent,[
+  ['POST','v1/payment_intents','amount=1250&currency=GBP&payment_method_types[0]=card_present&capture_method=automatic&metadata[reference]=S1'],
+  ['POST','v1/terminal/readers/tmr_1/process_payment_intent','payment_intent=pi_1']]);
+ const check=async()=>(await runActionCallout(deps,'t','u','Card.CheckStatus',{PaymentId:'pi_1',OrderId:''},'key-87654321')).Result;
+ assert.equal(await check(),'Pending','waiting for the card is not paid');
+ intent={...intent,last_payment_error:{code:'card_declined'}};
+ assert.equal(await check(),'Failed');
+ intent={...intent,status:'succeeded'};
+ assert.equal(await check(),'Paid');
+ intent={id:'pi_1',status:'canceled'};
+ assert.equal((await runActionCallout(deps,'t','u','Card.Cancel',{PaymentId:'pi_1',OrderId:''},'key-11111111')).Status,'canceled');
+ assert.equal(sent.at(-2)[1],'v1/terminal/readers/tmr_1/cancel_action');
+});
+
+test('Revolut is Paid only when the payment itself succeeded',async()=>{
+ const revolut=(await import('../../../connectors/revolut/scripts/install.mjs')).default;
+ const paths=[];let intent={state:'processing'},payment={state:'declined'};
+ const deps={rbac:{require:async()=>{}},query:{find:async()=>[{DeviceType:'Card Reader',Connector:'RevolutConnector',DeviceId:'t1',IsDefault:true,Active:true}]},
+  db:{query:async(sql)=>/md_named_credentials/.test(sql)?{rows:[{id:'00000000-0000-4000-8000-000000000009'}]}
+   :{rows:[{api_name:'RevolutConnector',properties:{operations:revolut.operations,credentialName:'onesys_revolut'}}]}},
+  callout:async(_t,_u,config)=>{paths.push(config.path);
+   return {status:200,body:JSON.stringify(config.path.startsWith('api/payment-intents')?intent:payment)};}};
+ const check=async()=>(await runActionCallout(deps,'t','u','Card.CheckStatus',{PaymentId:'pi_1',OrderId:'o_1'},'key-12345678')).Result;
+ assert.equal(await check(),'Pending');assert.equal(paths.length,1,'no payment to read yet');
+ intent={state:'cancelled'};assert.equal(await check(),'Failed');
+ intent={state:'completed'};assert.equal(await check(),'Pending','a finished request alone is never Paid');
+ intent={state:'completed',payment_id:'pay_1'};assert.equal(await check(),'Failed');
+ payment={state:'captured'};assert.equal(await check(),'Paid');
 });
 
 test('DEVICE compiles and builds ESC/POS print, drawer and cut bytes',async()=>{

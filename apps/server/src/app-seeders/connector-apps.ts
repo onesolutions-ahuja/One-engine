@@ -3,12 +3,14 @@ import {pathToFileURL,fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import type {PoolClient} from 'pg';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
+import {seedCardReaderDevice} from './connector-card-reader.js';
 
 export const connectorApps=Object.freeze({
  WhatsAppConnector:'whatsapp',SmsGateConnector:'sms-gate',BrevoConnector:'brevo',
  UberEatsConnector:'uber-eats',DeliverooConnector:'deliveroo',JustEatConnector:'just-eat',
  RevolutConnector:'revolut',PayPalConnector:'paypal',SumUpConnector:'sumup',
- DojoConnector:'dojo',SquareConnector:'square',ZellerConnector:'zeller'
+ DojoConnector:'dojo',SquareConnector:'square',ZellerConnector:'zeller',
+ StripeConnector:'stripe'
 } as const);
 export type ConnectorAppName=keyof typeof connectorApps;
 export const isConnectorApp=(name:string):name is ConnectorAppName=>
@@ -18,6 +20,9 @@ type Field={apiName:string;label:string;required:boolean;defaultValue:string};
  * names mapped to JSON paths in the provider response (e.g. "Status":"data.state"). */
 type Operation={method:'GET'|'POST'|'PUT'|'PATCH'|'DELETE';path:string;headers?:string;
  body?:string;outputs?:Record<string,string>;label?:string;before?:string;results?:Record<string,string[]>;
+ /** form: the JSON body template is sent form-encoded (Stripe). failedWhen: outputs whose listed values
+  * (or any value, for an empty list) mean Failed. skipWhenBlank: stop after `before` while this output is blank. */
+ bodyFormat?:'form';failedWhen?:Record<string,string[]>;skipWhenBlank?:string;
  communicationFields?:{recipient?:string;sender?:string;body?:string;responseId?:string}};
 /** Payment role shown in Company Settings and Named Devices. */
 export const PROVIDER_TYPES=['Card Terminal','QR Payment','Online Payment','Delivery','Messaging','Other'] as const;
@@ -36,6 +41,9 @@ function validOutputs(outputs:unknown):boolean{
  return entries.length<=30&&entries.every(([name,path])=>id.test(name)&&typeof path==='string'
   &&/^([A-Za-z_][A-Za-z0-9_]*|\[\d+\])(\.[A-Za-z_][A-Za-z0-9_]*|\[\d+\])*$/.test(path));
 }
+/** An output of the operation itself or of the one that runs before it. */
+const known=(value:Definition,operation:Operation,name:string)=>Object.hasOwn(operation.outputs??{},name)
+ ||Boolean(operation.before)&&Object.hasOwn(value.operations[operation.before!]?.outputs??{},name);
 function validate(value:Definition,apiName:string):Definition{
  if(value.appApi!==apiName||!id.test(value.credential)||!value.label||!value.description
   ||!['Bearer','Basic','API Key','OAuth Client Credentials','OAuth Authorization Code','Authorization Scheme'].includes(value.auth)
@@ -60,6 +68,11 @@ function validate(value:Definition,apiName:string):Definition{
        !/^(?:X-[A-Za-z0-9-]+|Revolut-Api-Version|Square-Version|version|software-house-id|reseller-id|PayPal-Request-Id): (?:[A-Za-z0-9._:-]{1,128}|\{!(?:public_)?[A-Za-z][A-Za-z0-9_]*\})$/i.test(line))))
    ||(definition.body!==undefined&&!validBodyTemplate(definition.body))
    ||(definition.outputs!==undefined&&!validOutputs(definition.outputs))
+   ||(definition.bodyFormat!==undefined&&(definition.bodyFormat!=='form'||!definition.body))
+   ||(definition.failedWhen!==undefined&&Object.entries(definition.failedWhen).some(([name,list])=>
+     !Array.isArray(list)||!known(value,definition,name)))
+   ||(definition.skipWhenBlank!==undefined&&(!definition.before
+     ||!Object.hasOwn(value.operations[definition.before]?.outputs??{},definition.skipWhenBlank)))
    ||(definition.before!==undefined&&(typeof definition.before!=='string'||!value.operations[definition.before]
      ||value.operations[definition.before].before!==undefined))
    ||(definition.results!==undefined&&(typeof definition.results!=='object'||Array.isArray(definition.results)
@@ -166,7 +179,7 @@ export async function installConnectorApp(client:PoolClient,tenantId:string,name
  for(const field of d.fields){
   await client.query(`INSERT INTO md_connector_app_fields
     (tenant_id,app_id,credential_name,field_api,label,required,default_value)
-    VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO UPDATE
+    VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tenant_id,app_id,credential_name,field_api) DO UPDATE
     SET label=EXCLUDED.label,required=EXCLUDED.required,default_value=EXCLUDED.default_value`,
     [tenantId,appId,credentialName,field.apiName,field.label,field.required,field.defaultValue]);
  }
@@ -183,12 +196,17 @@ export async function installConnectorApp(client:PoolClient,tenantId:string,name
   ...(d.providerType?{providerType:d.providerType}:{}),
   ...(d.communicationChannel?{communicationChannel:d.communicationChannel}:{}),
   ...(d.defaultCommunicationFields?{defaultCommunicationFields:d.defaultCommunicationFields}:{})};
+ // Reinstall refreshes this package's own operations; operations the tenant added stay.
  await client.query(`INSERT INTO md_system_definitions
   (tenant_id,kind,api_name,label,properties,enabled)
   VALUES($1,'connector-providers',$2,$3,$4::jsonb,true)
   ON CONFLICT(tenant_id,kind,api_name)
   DO UPDATE SET enabled=true,
-    properties=EXCLUDED.properties || md_system_definitions.properties,
+    properties=EXCLUDED.properties || md_system_definitions.properties
+     || jsonb_build_object(
+      'operations',COALESCE(md_system_definitions.properties->'operations','{}'::jsonb)
+       || (EXCLUDED.properties->'operations'),
+      'documentation',EXCLUDED.properties->'documentation'),
     updated_at=now()`,
   [tenantId,name,d.label,JSON.stringify(properties)]);
  const connection={status:'ACTIVE',connectorKey:name,configuration:{namedCredentialId:credentialId}};
@@ -198,6 +216,7 @@ export async function installConnectorApp(client:PoolClient,tenantId:string,name
   ON CONFLICT(tenant_id,kind,api_name)
   DO UPDATE SET enabled=true,updated_at=now()`,
   [tenantId,name,name,JSON.stringify(connection)]);
+ if(d.providerType==='Card Terminal')await seedCardReaderDevice(client,tenantId,name,d.label);
 }
 /** Called by AppExchange only after tenant dependencies are checked and before removing installation. */
 export async function uninstallConnectorApp(client:PoolClient,tenantId:string,name:string):Promise<void>{

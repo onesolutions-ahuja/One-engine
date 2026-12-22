@@ -104,6 +104,12 @@ const asState=(node:Expression,state:Readonly<Record<string,unknown>>,sessionId=
  }
  throw Error('IF condition must use constants or @ThisPage values (e.g. ISBLANK(@ThisPage.Tabs1.Selected.Id))');
 };
+/** When a record was made or last changed: every record has them although the Object's field list
+ * does not show them. Rows carry the made date as CreatedAt, so both names work. */
+const SYSTEM_DATES:Readonly<Record<string,{apiName:string;label:string;dataType:string}>>=Object.assign(Object.create(null),{
+ CreatedDate:{apiName:'CreatedDate',label:'Created Date',dataType:'DateTime'},
+ CreatedAt:{apiName:'CreatedDate',label:'Created Date',dataType:'DateTime'},
+ LastModifiedDate:{apiName:'LastModifiedDate',label:'Last Modified Date',dataType:'DateTime'}});
 const simpleField=(node:Expression,fields:ReadonlyArray<FieldMetadata>):FieldMetadata|null=>{
  if(node.kind!=='reference'||isPageReference(node.value))return null;
  // @Field or @Object.Field (the component's own Object): both name one field.
@@ -119,7 +125,8 @@ const simpleField=(node:Expression,fields:ReadonlyArray<FieldMetadata>):FieldMet
  if(!match||/^(?:state|event|session)\./i.test(node.value))return null;
  // Id is the record's system ID column; the Record API filters it like any field.
  return fields.find(f=>f.apiName===match[1])
-  ??(match[1]==='Id'?{apiName:'Id',label:'Record ID',dataType:'Text'} as FieldMetadata:null);
+  ??(match[1]==='Id'?{apiName:'Id',label:'Record ID',dataType:'Text'} as FieldMetadata:null)
+  ??(SYSTEM_DATES[match[1]]?{...SYSTEM_DATES[match[1]]} as FieldMetadata:null);
 };
 const remap=(logic:string,offset:number):string=>
  logic.replace(/\b\d+\b/g,value=>String(Number(value)+offset));

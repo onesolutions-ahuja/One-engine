@@ -53,3 +53,12 @@ test('a PIN box is not a password box the browser saves and fills',()=>{
   assert.match(render('smart_text',{label:'PIN',maskInput:true,keypad:'number'}),/type="password"/);
  }finally{globalThis.CSS=before;}
 });
+
+test('a tab made from a plain word list stays picked (it used to jump back to the first)',()=>{
+ const words=['Today','Tomorrow','Waitlist'];
+ const records=words.map((word,index)=>({Id:'',Name:word,__collectionLabel:word,__collectionValue:word,__collectionManual:true,__collectionIndex:index}));
+ const picked=html=>[...html.matchAll(/aria-selected="(true|false)"[^>]*>([^<]*)</g)].filter(match=>match[1]==='true').map(match=>match[2]);
+ const tabs=pageState=>picked(render('smart_tabs',{records,dataCollection:{name:'Days',items:words},pageState}));
+ assert.deepEqual(tabs({}),['Today']);
+ assert.deepEqual(tabs({collectionSelections:{Days:{Id:'Waitlist',Name:'Waitlist',Value:'Waitlist'}}}),['Waitlist']);
+});

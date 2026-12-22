@@ -748,6 +748,11 @@ function SmartLookup({p,style,fire}){
     }</div>}
  </div>;
 }
+/** The Id of a Tabs entry made from a collection. A plain word (COLLECTION("Days", "Today", …)) has
+ * no record, so its Id is blank: the word itself is its Id, or the picked tab was never found
+ * again and the first tab came back. */
+const collectionTabId=tab=>[tab?.record?.Id,tab?.record?.id,tab?.value]
+ .find(id=>id!==undefined&&id!==null&&id!=="");
 function SmartTabs({p,record,fire}){
  // Zero-based default; invalid/fractional values revert to the legacy first tab.
  const configuredTabIndex=Number.isInteger(Number(p.tabIndex))&&Number(p.tabIndex)>=0
@@ -800,7 +805,7 @@ function SmartTabs({p,record,fire}){
   :stateKey&&p.pageState?p.pageState[stateKey]:undefined;
  const indexForSelection=selectedId===null||selectedId===undefined||selectedId===""?-1:
   tabs.findIndex((tab,index)=>{
-   const id=hasCollection?tab?.record?.Id??tab?.record?.id??tab?.value:tab?.id;
+   const id=hasCollection?collectionTabId(tab):tab?.id;
    return String(id??"")===String(selectedId);
   });
  // Default index is bounded by the filtered, permission-checked tab list.
@@ -821,7 +826,7 @@ function SmartTabs({p,record,fire}){
  // picks again: the tab with that Id, or none (e.g. "*" for All).
  const givenSelection=p.givenValue?String(p.givenValue.value??""):null;
  const givenIndex=givenSelection===null||givenSelection===""?-1:tabs.findIndex(tab=>
-  String((hasCollection?tab?.record?.Id??tab?.record?.id??tab?.value:tab?.id)??"")===givenSelection);
+  String((hasCollection?collectionTabId(tab):tab?.id)??"")===givenSelection);
  const selectedTabIndex=givenSelection!==null?givenIndex
   :(hasCollection||stateKey)
   ?indexForSelection>=0?indexForSelection:heldOtherValue?-1:defaultTabIndex
@@ -832,7 +837,7 @@ function SmartTabs({p,record,fire}){
   setActive(index);
   if(hasCollection){
    const item=recordTabs[index];
-   const itemId=item?.record?.Id??item?.record?.id??item?.value;
+   const itemId=collectionTabId(item);
    fire("change",{index,value:itemId??"",record:{
     ...item?.record,Id:itemId??"",Name:item?.label??item?.record?.Name??"",
     ...(item?.record?.__collectionCriteriaField?{
@@ -854,7 +859,7 @@ function SmartTabs({p,record,fire}){
  };
  const defaultItem=tabs[defaultTabIndex];
  const defaultItemId=defaultItem
-  ?hasCollection?defaultItem?.record?.Id??defaultItem?.record?.id??defaultItem?.value
+  ?hasCollection?collectionTabId(defaultItem)
    :defaultItem?.id??defaultItem?.value
   :null;
  // Publish the selected default into the already-authorised state pathway;

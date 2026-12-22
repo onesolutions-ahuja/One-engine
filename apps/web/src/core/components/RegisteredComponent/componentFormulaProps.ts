@@ -68,6 +68,9 @@ export function resolveComponentFormulaProps(
   ?configuredProps.record as Record<string,unknown>
   :Array.isArray(configuredProps.records)&&configuredProps.records.length
    ?configuredProps.records[0] as Record<string,unknown>:undefined;
+ // Keys whose formula has run: the answer is text to show, never a formula again. Without this
+ // "25/12/1990" was divided and a text with an email address in it read FORMULAERROR.
+ const done:string[]=[];
  for(const [key,source] of Object.entries(result)){
   if(typeof source!=='string'||nonDisplayProperties.has(key)
     ||isRowDisplayProperty(apiName,key,configuredProps)&&!readsNoRow(source))continue;
@@ -76,6 +79,7 @@ export function resolveComponentFormulaProps(
    ?codeFunctions.get(source.trim())??convertedFormula(codeFunctions,source)??undefined:undefined;
   if(!run&&!isSelectedSqlFormula(source))continue;
   if(run){
+   done.push(key);
    try{result[key]=run(sqlRecord??{})??'';}
    catch(error){result[key]=(error as {notHeld?:boolean})?.notHeld?'':(error as {hidden?:boolean})?.hidden?'••••':'FORMULAERROR';}
    continue;
@@ -88,5 +92,6 @@ export function resolveComponentFormulaProps(
   // (blank, shown as "—"), not an error; Preview and published pages stay strict.
   result[key]=editorPreview&&!codeFunctions?'':'FORMULAERROR';
  }
+ if(done.length)result.__resolvedText=done;
  return result;
 }

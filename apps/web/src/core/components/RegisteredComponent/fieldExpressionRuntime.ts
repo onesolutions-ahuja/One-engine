@@ -203,6 +203,8 @@ export function resolveRegisteredTextProperties(
       &&!definitions.some(field=>field.propertyKey===key)).map(([propertyKey])=>({propertyKey,kind:'TEXT'})):[];
   for(const definition of [...definitions,...extra]){
     if(!['TEXT','LONG_TEXT','TEXTAREA','STRING'].includes(definition.kind))continue;
+    // Its formula has already run (componentFormulaProps): the answer is plain text.
+    if(Array.isArray(properties.__resolvedText)&&properties.__resolvedText.includes(definition.propertyKey))continue;
     const value=properties[definition.propertyKey];
     if(typeof value!=='string'||!isFieldExpression(value))continue;
     // Selected functions are resolved by the mounted SQL display adapter.

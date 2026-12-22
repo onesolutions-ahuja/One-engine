@@ -264,7 +264,7 @@ export class AuthenticationService {
     return { ...identity,accessToken:nextAccess,refreshToken:nextRefresh };
   }
   async authenticate(token:string,context:LoginContext={}) {
-    const {rows}=await this.db.query<{tenant_id:string;user_id:string;family_id?:string;staff_id:string|null;staff_name:string|null}>(`WITH active AS (
+    const {rows}=await this.db.query<{tenant_id:string;user_id:string;family_id?:string;staff_id:string|null;staff_name:string|null;staff_permission_set:string|null}>(`WITH active AS (
       SELECT s.tenant_id,s.user_id,s.family_id,
              s.last_seen_at<now()-interval '5 seconds' AS stale
       FROM md_sessions s
@@ -295,7 +295,8 @@ export class AuthenticationService {
       UPDATE md_refresh_sessions r SET last_seen_at=now() FROM active a
       WHERE a.stale AND r.family_id=a.family_id AND r.tenant_id=a.tenant_id AND r.user_id=a.user_id
        AND r.revoked_at IS NULL AND r.expires_at>now() RETURNING r.id
-    ) SELECT a.tenant_id,a.user_id,a.family_id,st.staff_member_id AS staff_id,st.staff_name FROM active a
+    ) SELECT a.tenant_id,a.user_id,a.family_id,st.staff_member_id AS staff_id,st.staff_name,
+      md_staff_permission_set(a.tenant_id,st.staff_member_id) AS staff_permission_set FROM active a
       -- Staff Member signed in on this device (SIGNIN with a staff PIN): kept for the session family.
       LEFT JOIN md_session_staff st ON st.tenant_id=a.tenant_id AND st.family_id=a.family_id`,[fingerprint(token),normalizedLoginIp(context.ip),context.path??'',context.method??'']);
     if(!rows[0])throw Error('Invalid session');

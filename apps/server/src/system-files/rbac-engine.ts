@@ -34,7 +34,7 @@ export class RbacEngine{
  async prime(tenantId:string,userId:string,checks:readonly PermissionCheck[]):Promise<void>{
   const memo=this.memo();
   if(!memo)return;
-  const keyOf=(check:PermissionCheck)=>tenantId+'\u0000'+userId+'\u0000'+check.resource+'\u0000'+check.action;
+  const keyOf=this.keyOf(tenantId,userId);
   const seen=new Set<string>();
   const missing=checks.filter(check=>{const key=keyOf(check);if(memo.has(key)||seen.has(key))return false;seen.add(key);return true;});
   if(!missing.length)return;
@@ -44,7 +44,7 @@ export class RbacEngine{
  async allowedMany(tenantId:string,userId:string,checks:readonly PermissionCheck[]):Promise<boolean[]>{
   if(!checks.length)return [];
   const memo=this.memo();
-  const keyOf=(check:PermissionCheck)=>tenantId+'\u0000'+userId+'\u0000'+check.resource+'\u0000'+check.action;
+  const keyOf=this.keyOf(tenantId,userId);
   if(memo){
    const missing=checks.filter(check=>!memo.has(keyOf(check)));
    if(missing.length){
@@ -55,10 +55,30 @@ export class RbacEngine{
   }
   return this.decide(tenantId,userId,checks);
  }
+ /** The Permission Set of the Staff Member working on this user's sign-in ('' = none). */
+ private staffSet(tenantId:string,userId:string):string{
+  const staff=auditContext()?.staffRights;
+  return staff&&staff.tenant===tenantId&&staff.user===userId?staff.permissionSet:'';
+ }
+ private keyOf(tenantId:string,userId:string){
+  const who=tenantId+'\u0000'+userId+'\u0000'+this.staffSet(tenantId,userId)+'\u0000';
+  return (check:PermissionCheck)=>who+check.resource+'\u0000'+check.action;
+ }
+ /** The one permission decision: the user's rights AND, while a Staff Member (PIN) works on this
+  * sign-in, the rights of their Permission Set. A custom permission may be asked with a dot
+  * (Till.Refund) and saved with an underscore (Till_Refund): both names are the same permission. */
  private async decide(tenantId:string,userId:string,checks:readonly PermissionCheck[]):Promise<boolean[]>{
+  const staff=this.staffSet(tenantId,userId);
+  const dotted=checks.some(check=>/^CustomPermission:.*\./.test(check.resource));
   const {rows}=await this.db.query<{ordinal:number;allow_granted:boolean;deny_granted:boolean}>(
-   'SELECT q.ordinal::integer AS ordinal,d.allow_granted,d.deny_granted FROM unnest($3::text[],$4::text[]) WITH ORDINALITY AS q(resource,action,ordinal) CROSS JOIN LATERAL md_rbac_decision($1,$2,q.resource,q.action) d ORDER BY q.ordinal',
-   [tenantId,userId,checks.map(c=>c.resource),checks.map(c=>c.action)]);
+   'SELECT q.ordinal::integer AS ordinal,'
+   +(dotted?'(d.allow_granted OR COALESCE(o.allow_granted,false))':'d.allow_granted')
+   +(staff?' AND md_staff_allowed($1,$5::uuid,q.resource,q.action)':'')+' AS allow_granted,'
+   +(dotted?'(d.deny_granted OR COALESCE(o.deny_granted,false))':'d.deny_granted')+' AS deny_granted'
+   +' FROM unnest($3::text[],$4::text[]) WITH ORDINALITY AS q(resource,action,ordinal) CROSS JOIN LATERAL md_rbac_decision($1,$2,q.resource,q.action) d'
+   +(dotted?" LEFT JOIN LATERAL md_rbac_decision($1,$2,replace(q.resource,'.','_'),q.action) o ON q.resource LIKE 'CustomPermission:%.%'":'')
+   +' ORDER BY q.ordinal',
+   [tenantId,userId,checks.map(c=>c.resource),checks.map(c=>c.action),...(staff?[staff]:[])]);
   const byIndex=new Map(rows.map(row=>[Number(row.ordinal)-1,row]));
   return checks.map((_,index)=>byIndex.get(index)?.allow_granted===true&&byIndex.get(index)?.deny_granted!==true);
  }
@@ -81,5 +101,6 @@ export class RbacEngine{
    'SELECT md_record_access($1,$2,id,$5) AS allowed FROM md_records WHERE tenant_id=$1 AND object_api=$3 AND id=$4',
    [tenantId,userId,objectApi,id,action]);
   if(!rows[0]?.allowed)throw Error('Permission denied');
+  if(this.staffSet(tenantId,userId))await this.require(tenantId,userId,objectApi,action);
  }
 }

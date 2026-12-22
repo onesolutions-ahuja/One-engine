@@ -54,8 +54,9 @@ export async function seedCoreObjects(client:PoolClient,tenantId:string):Promise
  // After Product and CartLine: shared categories and product options for every selling app.
  await seedCatalogueObjects(client,tenantId);
  await seedCoreCashLedger(client,tenantId);
- await seedEposObjects(client,tenantId);
+ // Before the shop objects: TimeEntry.Till points at NamedDevice (a new tenant has none yet).
  await seedNamedDeviceObjects(client,tenantId);
+ await seedEposObjects(client,tenantId);
  await seedFreshProductImageField(client,tenantId);
  await seedFreshSmartComponents(client,tenantId);
  // After Location, Cart, Invoice and CashLedger: adds to them, then the starter Location/Till.
@@ -87,7 +88,8 @@ export async function seedCoreObjects(client:PoolClient,tenantId:string):Promise
 // InvoiceLine.VatRate, Order.SlotTime, OrderLine.KitchenSection, Company.AutoCloseTime.
 // v30: smart_profile_grid. v31: ObjectAccess / FieldAccess (a role's rights as editable rows). v33: smart_scanner.
 // v34: smart_report_builder (reports per app: @Reports.<app>.<Name>).
-export const CORE_OBJECTS_BOOTSTRAP_VERSION='core-objects-unified-v34';
+// v35: StaffMember.PermissionSet (narrows the sign-in for that person), CustomPermission.App.
+export const CORE_OBJECTS_BOOTSTRAP_VERSION='core-objects-unified-v35';
 const metadata=[
  FRESH_CORE_OBJECTS,FRESH_STANDARD_FIELDS,COMMUNICATION_OBJECTS,
  COMMUNICATION_PICKLISTS,COMMUNICATION_ACTIVITY_FIELDS,QUOTATION_OBJECTS,

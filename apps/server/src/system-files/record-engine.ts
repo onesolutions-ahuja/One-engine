@@ -1,6 +1,6 @@
 import {StaffPinService} from '../system-support/till-pin-service.js';
 import {recordWriteListeners,recordSavedHooks} from '../system-support/record-write-listeners.js';
-import {setupObject,setupRecords,changeSetupRecord,editableSetupObject,updateSetupAccess} from '../system-support/setup-records.js';
+import {setupObject,setupRecords,changeSetupRecord,editableSetupObject,updateSetupAccess,updateCustomPermission} from '../system-support/setup-records.js';
 import {randomUUID} from 'node:crypto';
 import {auditContext} from '../system-support/audit-context.js';
 import {scopedMetadata} from '../system-support/record-read-scope.js';
@@ -818,6 +818,28 @@ export class RecordEngine {
     }
   }
 
+  /** Staff cannot widen their own rights: a Permission Set is given by someone who may Manage
+   * Users, never to oneself; and while a limited Staff Member works on the sign-in, adding staff
+   * (a new member has no limit yet) or moving one to another user needs that right too. */
+  private async guardStaffRights(tenantId:string,userId:string,values:Record<string,unknown>,creating:boolean,
+    recordId?:string,prior?:Record<string,unknown>){
+    const staff=auditContext()?.staffRights;
+    const id=(value:unknown)=>value===null||value===undefined||value===''?'':
+      String(typeof value==='object'?(value as {id?:unknown;Id?:unknown}).id??(value as {Id?:unknown}).Id??'':value);
+    const changes=(key:string)=>Object.hasOwn(values,key)
+      &&!(prior&&Object.hasOwn(prior,key)&&id(prior[key])===id(values[key]))&&!(creating&&!id(values[key]));
+    const set=changes('PermissionSet');
+    if(set&&staff&&recordId&&staff.staffId===recordId)throw new Error('You cannot change your own permission set (Permission denied)');
+    if(set||staff&&(creating||changes('User')))
+      await this.rbac.require(tenantId,userId,'SystemPermission:ManageUsers','read');
+  }
+  /** A limited Staff Member may set their own PIN, or the first PIN of someone who has none. */
+  private async guardStaffPin(tenantId:string,userId:string,id:string){
+    const staff=auditContext()?.staffRights;
+    if(!staff||staff.staffId===id)return;
+    if((await this.db.query('SELECT 1 FROM md_staff_pins WHERE tenant_id=$1 AND staff_member_id=$2',[tenantId,id])).rowCount)
+      await this.rbac.require(tenantId,userId,'SystemPermission:ManageUsers','read');
+  }
   private async prepare(tenantId:string,userId:string,objectApi:string,values:Record<string,unknown>,creating:boolean,client?:PoolClient,recordId?:string,deferRequired=false,prior?:Record<string,unknown>,
     /** The record's current record type, when the caller has just read it under its lock. */
     knownRecordTypeId?:string|null) {
@@ -825,6 +847,8 @@ export class RecordEngine {
     const definitions=await this.fields(tenantId,objectApi,client);
     const fields=new Map(definitions.map(f=>[f.api_name,f]));
     const inputValues={...values};
+    // Which rights a Staff Member gets is a permission change, not an ordinary field.
+    if(objectApi==='StaffMember')await this.guardStaffRights(tenantId,userId,inputValues,creating,recordId,prior);
     if(creating)for(const field of definitions){
       if(inputValues[field.api_name]===undefined&&field.default_value!==null)
         inputValues[field.api_name]=['number','currency','percent'].includes(field.data_type)
@@ -2194,6 +2218,11 @@ export class RecordEngine {
         await updateSetupAccess(this.db,this.rbac,tenantId,userId,objectApi,id,values);
         return;
       }
+      if(objectApi==='CustomPermission'){
+        if(!uuid.test(id))throw new Error('Invalid record ID');
+        await updateCustomPermission(this.db,this.rbac,tenantId,userId,id,values);
+        return;
+      }
       throw Error("Read-only setup fields");
     }
     if(!recordReadScope())return this.soloScope(()=>
@@ -2205,6 +2234,7 @@ export class RecordEngine {
     const staffPin=takeStaffPin(objectApi,values);
     if(staffPin.pin!==undefined){
       await this.requireObjectAccess(tenantId,userId,objectApi,'edit',Object.keys(staffPin.rest),client);
+      await this.guardStaffPin(tenantId,userId,id);
       await new StaffPinService(this.db).set(tenantId,id,staffPin.pin);
       values=staffPin.rest;
     }

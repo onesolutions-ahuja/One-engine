@@ -12,7 +12,8 @@ type Field={name:string;type:string;length?:number;target?:string;choices?:strin
  /** Auto Number format, e.g. '{0}'. */ format?:string};
 export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Field[]}>= [
  {name:'PermissionSet',existing:true,fields:[{name:'Name',type:'text'},{name:'Label',type:'text'},{name:'Description',type:'text'}]},
- {name:'CustomPermission',existing:false,fields:[{name:'Name',type:'text'},{name:'Label',type:'text'}]},
+ // App = the API name of the app it belongs to (blank = every app).
+ {name:'CustomPermission',existing:false,fields:[{name:'Name',type:'text'},{name:'Label',type:'text'},{name:'App',type:'text',length:200}]},
  {name:'PermissionSetCustomPermission',existing:false,fields:[{name:'PermissionSet',type:'reference',target:'PermissionSet'},{name:'CustomPermission',type:'reference',target:'CustomPermission'}]},
  {name:'UserPermissionSet',existing:false,fields:[{name:'PermissionSet',type:'reference',target:'PermissionSet'},{name:'User',type:'reference',target:'User'}]},
  // A role's rights per Object and per field, as rows any app can show as a toggle grid and change
@@ -166,13 +167,15 @@ export const EPOS_OBJECTS:ReadonlyArray<{name:string;existing:boolean;fields:Fie
   {name:'Options',type:'text',length:500},
   {name:'MadeQty',type:'number'},
  ]},
- // Staff of an email user (share its login and permissions). Pin is hashed on save (never stored on the
+ // Staff of an email user (share its login). PermissionSet narrows that login's rights while the staff
+ // member works: both must allow (system-support/staff-permissions.ts). Blank = the login's rights. Pin is hashed on save (never stored on the
  // record); SIGNIN(StaffMemberId, PIN) marks who is working (@ThisTenant.User.StaffName).
  {name:'StaffMember',existing:false,fields:[
   {name:'Name',type:'text',length:80},
   {name:'User',type:'reference',target:'User'},
   {name:'Role',type:'text',length:80},
   {name:'Active',type:'boolean'},
+  {name:'PermissionSet',type:'reference',target:'PermissionSet'},
   {name:'Pin',type:'text',length:8},
   {name:'PinSet',type:'boolean'},
  ]},

@@ -6,6 +6,7 @@ import {applySmartNumpadRound} from './smart-numpad-round.js';
 import {applySmartSavedPropertyDefaults} from './smart-saved-property-defaults.js';
 import {NATIVE_OBJECT_DDL,applyNativeObjectStorage} from './native-object-storage.js';
 import {RECORD_ACCESS_FAST_DDL} from './record-access-fast.js';
+import {STAFF_PERMISSIONS_DDL} from './staff-permissions.js';
 import {createHash} from 'node:crypto';
 import {REVOLUT_PAYMENT_DDL,LEGACY_REVOLUT_PAYMENT_COPY} from './revolut-payment-legacy-migration.js';
 import {PAYMENT_ORDER_DDL} from './payment-order-service.js';
@@ -1091,6 +1092,7 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
   `);
   await client.query(NATIVE_OBJECT_DDL);
   await client.query(RECORD_ACCESS_FAST_DDL);
+  await client.query(STAFF_PERMISSIONS_DDL);
   // Cover setup tables introduced by later migrations in the same transaction.
   // Last ribbon writer: switch on properties the component code already supports.
   await applySupportedRibbonProperties(client);

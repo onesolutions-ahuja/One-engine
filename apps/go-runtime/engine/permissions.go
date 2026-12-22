@@ -82,7 +82,7 @@ func (service *permissionService) AllowedMany(ctx context.Context, session Sessi
 	if service.core.postgres() {
 		missing := make([]PermissionCheck, 0, len(checks))
 		for _, check := range checks {
-			key := session.tenantID + "/" + session.userID + "/" + check.Resource + "/" + string(check.Action)
+			key := session.tenantID + "/" + session.userID + "/" + session.staffID + "/" + check.Resource + "/" + string(check.Action)
 			if allowed, ok := service.core.cachedDecision(key); ok {
 				answers[check] = allowed
 			} else {
@@ -99,11 +99,29 @@ func (service *permissionService) AllowedMany(ctx context.Context, session Sessi
 			resources[index] = check.Resource
 			actions[index] = string(check.Action)
 		}
+		// The platform's one decision (rbac-engine.ts): the user's rights
+		// AND, while a Staff Member works on the session, their set's.
+		// Till.Refund and Till_Refund are the same custom permission.
+		staffCheck, arguments := "", []any{session.tenantID, session.userID, resources, actions}
+		if session.staffID != "" {
+			staffCheck = `
+  AND (st.permission_set IS NULL OR md_staff_allowed($1, st.permission_set, q.resource, q.action))`
+			arguments = append(arguments, session.staffID)
+		}
+		staffJoin := ""
+		if session.staffID != "" {
+			staffJoin = `
+CROSS JOIN (SELECT md_staff_permission_set($1, $5::uuid) AS permission_set) st`
+		}
 		rows, err := service.core.querierFor(ctx).query(ctx, `
-SELECT q.ordinal::integer AS ordinal, d.allow_granted, d.deny_granted
+SELECT q.ordinal::integer AS ordinal,
+  (d.allow_granted OR COALESCE(o.allow_granted, false))`+staffCheck+` AS allow_granted,
+  (d.deny_granted OR COALESCE(o.deny_granted, false)) AS deny_granted
 FROM unnest($3::text[], $4::text[]) WITH ORDINALITY AS q(resource, action, ordinal)
 CROSS JOIN LATERAL md_rbac_decision($1, $2, q.resource, q.action) d
-ORDER BY q.ordinal`, session.tenantID, session.userID, resources, actions)
+LEFT JOIN LATERAL md_rbac_decision($1, $2, replace(q.resource, '.', '_'), q.action) o
+  ON q.resource LIKE 'CustomPermission:%.%'`+staffJoin+`
+ORDER BY q.ordinal`, arguments...)
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +136,7 @@ ORDER BY q.ordinal`, session.tenantID, session.userID, resources, actions)
 			if _, ok := answers[check]; !ok {
 				answers[check] = false
 			}
-			key := session.tenantID + "/" + session.userID + "/" + check.Resource + "/" + string(check.Action)
+			key := session.tenantID + "/" + session.userID + "/" + session.staffID + "/" + check.Resource + "/" + string(check.Action)
 			service.core.storeDecision(key, answers[check])
 		}
 		return answers, nil
@@ -152,6 +170,9 @@ FROM md_records WHERE tenant_id = $1 AND object_api = $3 AND id = $4`,
 		}
 		if len(rows) == 0 || !rowBool(rows[0], "allowed") {
 			return ErrPermissionDenied
+		}
+		if session.staffID != "" {
+			return service.Require(ctx, session, object, action)
 		}
 		return nil
 	}
@@ -492,7 +513,7 @@ VALUES ($1, $2, $3, $4)`, session.tenantID, session.userID, targetID, action)
 func (service *permissionService) verifyStaffPINPostgres(ctx context.Context, session Session, staffID, pin string) (bool, error) {
 	// Staff fallback only when the StaffMember record is readable by
 	// the actor, active, and belongs to the actor (server.ts).
-	staff, err := service.core.services.Records.Get(ctx, session, "StaffMember", staffID)
+	staff, err := service.core.services.Records.Get(ctx, session.withoutStaff(), "StaffMember", staffID)
 	if err != nil {
 		return false, nil
 	}

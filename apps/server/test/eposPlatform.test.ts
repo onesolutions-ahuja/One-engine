@@ -49,7 +49,7 @@ test('Postgres seeds preserve tenant edits and setup record grants round-trip',{
    CREATE TEMP TABLE md_permission_sets(tenant_id uuid,id uuid DEFAULT gen_random_uuid(),api_name text,label text,description text,navigation_default_access text,UNIQUE(tenant_id,api_name));
    CREATE TEMP TABLE md_permission_rules(tenant_id uuid,permission_set_id uuid,resource text,action text,effect text,UNIQUE(tenant_id,permission_set_id,resource,action));
    CREATE TEMP TABLE md_permission_assignments(tenant_id uuid,user_id uuid,permission_set_id uuid,PRIMARY KEY(tenant_id,user_id,permission_set_id));
-   CREATE TEMP TABLE md_custom_permission_definitions(tenant_id uuid,name text,PRIMARY KEY(tenant_id,name));`);
+   CREATE TEMP TABLE md_custom_permission_definitions(tenant_id uuid,name text,app_api text,PRIMARY KEY(tenant_id,name));`);
   for(const obj of EPOS_OBJECTS.filter(o=>o.existing))await client.query('INSERT INTO md_object_definitions(tenant_id,api_name) VALUES($1,$2)',[tenant,obj.name]);
   await seedEposObjects(client,tenant);
   await client.query("UPDATE md_field_definitions SET label='Tenant note' WHERE object_api='Product' AND api_name='PopupNote'");

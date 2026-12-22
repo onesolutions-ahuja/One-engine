@@ -25,8 +25,9 @@ const names=`SELECT name FROM md_custom_permission_definitions WHERE tenant_id=$
 const sources={
  PermissionSet:`SELECT id AS "Id",api_name AS "Name",COALESCE(label,api_name) AS "Label",description AS "Description"
   FROM md_permission_sets WHERE tenant_id=$1`,
- CustomPermission:`SELECT ${customId} AS "Id",name AS "Name",regexp_replace(replace(name,'_',' '),'([a-z])([A-Z])','\\1 \\2','g') AS "Label"
-  FROM (SELECT $1::uuid AS tenant_id,name FROM (${names}) n) p`,
+ CustomPermission:`SELECT ${customId} AS "Id",name AS "Name",regexp_replace(replace(name,'_',' '),'([a-z])([A-Z])','\\1 \\2','g') AS "Label",app AS "App"
+  FROM (SELECT $1::uuid AS tenant_id,n.name,(SELECT d.app_api FROM md_custom_permission_definitions d
+   WHERE d.tenant_id=$1 AND d.name=n.name) AS app FROM (${names}) n) p`,
  UserPermissionSet:`SELECT ${assignmentId} AS "Id",user_id AS "User",permission_set_id AS "PermissionSet"
   FROM md_permission_assignments WHERE tenant_id=$1`,
  PermissionSetCustomPermission:`SELECT ${grantId} AS "Id",permission_set_id AS "PermissionSet",${customId} AS "CustomPermission"
@@ -47,7 +48,7 @@ const sources={
 /** Each setup Object's fields and kinds (filters compare with the right type). */
 const shapes:Record<string,Record<string,'text'|'reference'|'boolean'>>={
  PermissionSet:{Id:'text',Name:'text',Label:'text',Description:'text'},
- CustomPermission:{Id:'text',Name:'text',Label:'text'},
+ CustomPermission:{Id:'text',Name:'text',Label:'text',App:'text'},
  UserPermissionSet:{Id:'text',User:'reference',PermissionSet:'reference'},
  PermissionSetCustomPermission:{Id:'text',PermissionSet:'reference',CustomPermission:'reference'},
  ObjectAccess:{Id:'text',PermissionSet:'reference',Object:'text',Read:'boolean',Create:'boolean',Edit:'boolean',Delete:'boolean'},
@@ -152,20 +153,48 @@ export async function changeSetupRecord(db:SqlPersistence,rbac:RbacEngine,tenant
 }
 
 const permissionName=/^[A-Za-z][A-Za-z0-9_]{0,79}$/;
-/** A new Custom Permission (Till_Refund...): any app's pages check it with
+/** The app a custom permission belongs to: a real app of this tenant, or blank = every app. */
+async function permissionApp(client:Pick<SqlPersistence,'query'>,tenant:string,value:unknown):Promise<string|null>{
+ if(value===undefined||value===null||value==='')return null;
+ const found=typeof value==='string'?(await client.query<{api_name:string}>(`SELECT api_name FROM (
+   SELECT COALESCE(m.api_name,a.api_name) AS api_name FROM md_apps a JOIN md_app_installations i ON i.app_id=a.id AND i.tenant_id=$1
+    LEFT JOIN md_tenant_app_metadata m ON m.tenant_id=$1 AND m.app_id=a.id
+   UNION SELECT api_name FROM md_tenant_app_metadata WHERE tenant_id=$1) apps
+  WHERE lower(api_name)=lower($2) LIMIT 1`,[tenant,value])).rows[0]:undefined;
+ if(!found)throw Error('App must be the API name of an app you have, or blank for every app');
+ return found.api_name;
+}
+/** Move a custom permission to an app: UPDATERECORD(CustomPermission, id, App, "MyApp"). Its name
+ * stays: pages and roles use it. */
+export async function updateCustomPermission(db:SqlPersistence,rbac:RbacEngine,tenant:string,user:string,id:string,values:Record<string,unknown>){
+ if(Object.keys(values).length!==1||!Object.hasOwn(values,'App'))throw Error('Only the App of a custom permission can be changed');
+ return db.transaction(async client=>{
+  resetRecordReadScope();clearRequestRbacMemo();
+  await rbac.require(tenant,user,'Security','manage');
+  const row=(await client.query(`SELECT "Name" FROM (${sources.CustomPermission}) c WHERE "Id"=$2`,[tenant,id])).rows[0];
+  if(!row)throw Error('Setup record not found');
+  const app=await permissionApp(client as never,tenant,values.App);
+  await client.query(`INSERT INTO md_custom_permission_definitions(tenant_id,name,app_api) VALUES($1,$2,$3)
+   ON CONFLICT(tenant_id,name) DO UPDATE SET app_api=EXCLUDED.app_api`,[tenant,row.Name,app]);
+  await client.query("INSERT INTO md_security_events(tenant_id,actor_user_id,action,details) VALUES($1,$2,'rbac.custom-permission.update',$3)",
+   [tenant,user,JSON.stringify({name:row.Name,app})]);
+ });
+}
+/** A new Custom Permission (Till_Refund...), optionally of one app: pages check it with
  * @ThisTenant.Permission.<Name>; roles get it through PermissionSetCustomPermission. */
 async function createCustomPermission(db:SqlPersistence,rbac:RbacEngine,tenant:string,user:string,values:Record<string,unknown>){
- const keys=Object.keys(values).filter(key=>key!=='Label');
+ const keys=Object.keys(values).filter(key=>key!=='Label'&&key!=='App');
  if(keys.length!==1||keys[0]!=='Name'||typeof values.Name!=='string'||!permissionName.test(values.Name))
   throw Error('A custom permission needs a Name: letters, digits and _ (e.g. Till_Refund)');
  return db.transaction(async client=>{
   resetRecordReadScope();clearRequestRbacMemo();
   await rbac.require(tenant,user,'Security','manage');
-  const added=await client.query(`INSERT INTO md_custom_permission_definitions(tenant_id,name) VALUES($1,$2)
-   ON CONFLICT DO NOTHING RETURNING name`,[tenant,values.Name]);
+  const app=await permissionApp(client as never,tenant,values.App);
+  const added=await client.query(`INSERT INTO md_custom_permission_definitions(tenant_id,name,app_api) VALUES($1,$2,$3)
+   ON CONFLICT DO NOTHING RETURNING name`,[tenant,values.Name,app]);
   if(!added.rowCount)throw Error('That custom permission already exists');
   await client.query("INSERT INTO md_security_events(tenant_id,actor_user_id,action,details) VALUES($1,$2,'rbac.custom-permission.create',$3)",
-   [tenant,user,JSON.stringify({name:values.Name})]);
+   [tenant,user,JSON.stringify({name:values.Name,app})]);
   const {rows}=await client.query(`SELECT "Id" FROM (${sources.CustomPermission}) c WHERE "Name"=$2`,[tenant,values.Name]);
   return String(rows[0].Id);
  });

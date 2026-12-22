@@ -130,7 +130,7 @@ VALUES ($1, $2, $3, $4)`, session.tenantID, session.userID, userID, action); err
 }
 
 func (service *sessionService) signInStaffPostgres(ctx context.Context, session Session, staffID, secret string) (Session, TokenPair, error) {
-	staff, err := service.core.services.Records.Get(ctx, session, "StaffMember", staffID)
+	staff, err := service.core.services.Records.Get(ctx, session.withoutStaff(), "StaffMember", staffID)
 	if err != nil {
 		return Session{}, TokenPair{}, wrongPINOrPassword()
 	}

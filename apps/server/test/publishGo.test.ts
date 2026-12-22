@@ -12,6 +12,11 @@ import {
  convertApp,validateBundle,bundleToConvertArgs,
 } from '../src/go-converter/index.mjs';
 
+/** Files are copied without blocking the API, so a publish takes real time: wait for it (10 s at most). */
+async function until(ready:()=>boolean):Promise<void>{
+ for(const end=Date.now()+10_000;!ready()&&Date.now()<end;)await new Promise(done=>setTimeout(done,2));
+}
+
 // A minimal bundle that passes validateBundle({real:true}) and converts ok
 // with the REAL converter; only readBundle (the SQL read) is mocked. The
 // package store is a fake pool (below) holding md_go_published_packages /
@@ -238,8 +243,7 @@ function harness(options:{
   };
   handlers.get(method+' '+path)!({actor,params:{apiName},body},res,
    (error:Error)=>{reply.error=error;});
-  for(let i=0;i<200&&reply.body===null&&reply.error===null;i++)
-   await new Promise(done=>setImmediate(done));
+  await until(()=>reply.body!==null||reply.error!==null);
   return reply;
  };
  return {db,rbacCalls,readCalls,paths,
@@ -553,11 +557,12 @@ test('GO_PUBLISH_ROOT set: package also exported to that folder',async()=>{
    assert.equal(existsSync(join(root,String(reply.body?.path),file)),true,file);
   assert.equal(h.db.files.length,1,'generated files stored in SQL');
   // Build runs async; current.json flips only after build success.
-  for(let i=0;i<100&&!existsSync(join(root,'tenants','tnt_1','apps','app_1','current.json'));i++)
-   await new Promise(done=>setImmediate(done));
+  await until(()=>existsSync(join(root,'tenants','tnt_1','apps','app_1','current.json')));
   const pointer=JSON.parse(readFileSync(
    join(root,'tenants','tnt_1','apps','app_1','current.json'),'utf8'));
   assert.equal(pointer.version,3);
+  // The report is written just after the pointer flips.
+  await until(()=>JSON.stringify(h.db.reports).includes('"built"'));
   const report=await h.report();
   assert.equal(((report.body?.report as Record<string,unknown>).build as
    Record<string,unknown>).status,'built');

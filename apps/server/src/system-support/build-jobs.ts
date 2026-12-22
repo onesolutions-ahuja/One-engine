@@ -4,6 +4,7 @@ import {checkPageFormulas} from '../page-compiler/code/checkPageFormulas.js';
 import {readPageSource} from '../page-compiler/source/readPageSource.js';
 import {serverCodeFromFiles} from '../page-compiler/source/serverPageCodeFromFiles.js';
 import {auditPageCode} from '../page-compiler/source/pageCodeAudit.js';
+import {convertGoPackage} from './go-publish-convert.js';
 import {generateStandaloneApp} from '../page-compiler/standalone/standaloneApp.js';
 import {pageServerFiles} from '../page-compiler/standalone/pageServerFiles.js';
 
@@ -74,6 +75,12 @@ export const buildJobs={
   const app=generateStandaloneApp({appApi:input.appApi,title:input.appApi,pages,objects:input.objects as never,...(home?{home}:{})});
   return {files:app.files,issues:[...leftOut,...app.issues],notes:app.notes,
    server:input.server?await pageServerFiles(app.files):{}};
+ },
+ /** Publish GO: check, convert and write the app's Go and Dart code (loaded only when used). */
+ async goPackage(input:{bundle:Record<string,unknown>;version:number}){
+  const [{convertApp,validateBundle,bundleToConvertArgs},{generate}]=await Promise.all([
+   import('../go-converter/index.mjs'),import('../go-codegen/index.mjs')]);
+  return convertGoPackage({convertApp,validateBundle,bundleToConvertArgs,generate},input.bundle,input.version);
  }
 };
 export type BuildJobs=typeof buildJobs;

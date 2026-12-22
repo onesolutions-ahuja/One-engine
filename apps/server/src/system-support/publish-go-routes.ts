@@ -1,5 +1,6 @@
 import type {Express} from 'express';
-import {cpSync,existsSync,mkdirSync,readFileSync,readdirSync,renameSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync,readdirSync} from 'node:fs';
+import {cp,mkdir,readFile,rename,writeFile} from 'node:fs/promises';
 import {dirname,isAbsolute,join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
@@ -12,8 +13,11 @@ import {
  validateBundle as realValidateBundle,
  bundleToConvertArgs as realBundleToConvertArgs,
 } from '../go-converter/index.mjs';
-import {generate as realGenerate,CodegenError} from '../go-codegen/index.mjs';
+import {generate as realGenerate} from '../go-codegen/index.mjs';
 import {buildGenerated as realBuildGenerated} from '../go-codegen/build.mjs';
+import {runBuildJob} from './build-process.js';
+import {convertGoPackage,type GoConverted} from './go-publish-convert.js';
+import {answerWhenReady,EVERY_MS,START_MS} from './long-answer.js';
 
 /**
  * Publish GO: convert one app (pages + schema + roles + assets, read from SQL
@@ -233,54 +237,43 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
   // Defence in depth: the bundle must be this session tenant's, whatever SQL said.
   if(String(bundle.tenantId??'')!==actor.tenant_id)
    throw new UserActionError('Bundle tenant does not match the signed-in tenant. No Go package was published.',422);
-  const check=converter.validateBundle(bundle,{real:true});
-  // Strip warnings from the SQL reader + bundle validation (system/
-  // unused role rules etc.) belong in the stored report and the reply,
-  // not silently dropped on success.
-  const bundleWarnings=[...new Set([
-   ...(((bundle.source as Record<string,unknown>|undefined)?.warnings as string[]|undefined)??[]),
-   ...check.warnings])];
-  // Collect EVERY blocker in one pass: bundle validation failing must not
-  // hide converter blockers behind it (one live click = full list, not
-  // one new surprise per deploy). Conversion still runs; only storing
-  // requires both bundle and conversion to be ok.
-  const bundleBlocked=[...check.blocked];
   const tenantId=String(bundle.tenantId);
   const appId=String(bundle.appId??'');
   const safeIds=SAFE_ID.test(tenantId)&&SAFE_ID.test(appId);
-  if(!safeIds)bundleWarnings.push('tenant/app id is not a folder-safe id; SQL package only, no folder export');
   const bundleVersion=Number.isInteger(bundle.version)?bundle.version as number:undefined;
-  const {input,options}=converter.bundleToConvertArgs(bundle);
+  // Checked, converted and generated in the build process, so no other company waits.
+  // Tests that bring their own converter or codegen run it right here.
+  const convert=(version:number)=>deps.converter||deps.codegen
+   ?convertGoPackage({...converter,generate:deps.codegen?.generate??realGenerate},bundle,version)
+   :runBuildJob('goPackage',{bundle,version});
   // Convert in memory first; only an ok conversion is stored. The version
   // is baked into the packages, so allocate it from the stored max before
   // converting. A primary-key clash means another process published in
   // between: re-allocate and convert again (bounded, then give up).
-  let result:ReturnType<typeof realConvertApp>|null=null;
+  let result:GoConverted['result']=null;
   let convertError:string|null=null;
   let codegenBlocked:string|null=null;
   let generatedFiles=new Map<string,string>();
   let pruned:number[]=[];
+  // Collect EVERY blocker in one pass: bundle validation failing must not
+  // hide converter blockers behind it (one live click = full list, not
+  // one new surprise per deploy). Only storing requires both to be ok.
+  let bundleBlocked:string[]=[];
+  let bundleWarnings:string[]=[];
   for(let attempt=0;attempt<3;attempt++){
    const version=allocatePublishVersion(
     await maxStoredVersion(client,tenantId,appId),bundleVersion);
-   try{
-    result=converter.convertApp(input,{...options,memory:true,version});
-   }catch(error){
-    // A converter throw is a blocker like any other: report it in the
-    // full list instead of hiding bundle blockers behind a bare 500.
-    convertError=(error as Error).message;
-    break;
-   }
-   if(result.status!=='ok'||bundleBlocked.length)break;
-   // Codegen before storing: anything it cannot represent exactly
-   // blocks the publish, nothing is stored.
-   try{
-    generatedFiles=(deps.codegen?.generate??realGenerate)(result.packages);
-   }catch(error){
-    codegenBlocked=error instanceof CodegenError
-     ?error.message:'codegen: '+(error as Error).message;
-    break;
-   }
+   const converted=await convert(version);
+   ({result,convertError,codegenBlocked,files:generatedFiles}=converted);
+   bundleBlocked=[...converted.check.blocked];
+   // Strip warnings from the SQL reader + bundle validation (system/
+   // unused role rules etc.) belong in the stored report and the reply,
+   // not silently dropped on success.
+   bundleWarnings=[...new Set([
+    ...(((bundle.source as Record<string,unknown>|undefined)?.warnings as string[]|undefined)??[]),
+    ...converted.check.warnings])];
+   if(!safeIds)bundleWarnings.push('tenant/app id is not a folder-safe id; SQL package only, no folder export');
+   if(convertError||codegenBlocked||!result||result.status!=='ok'||bundleBlocked.length)break;
    result.report.warnings=summarizeWarnings([...bundleWarnings,...(result.report.warnings??[])]);
    try{
     pruned=await storePackage(client,actor,apiName,appId,bundleVersion,result,generatedFiles);
@@ -335,12 +328,12 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
    const appDir=join(exportRoot,'tenants',tenantId,'apps',appId);
    const versionDir=join(appDir,'versions',String(result.version));
    try{
-    const write=(path:string,content:string|Buffer)=>{
-     mkdirSync(dirname(path),{recursive:true});
-     writeFileSync(path,content);
+    const write=async(path:string,content:string|Buffer)=>{
+     await mkdir(dirname(path),{recursive:true});
+     await writeFile(path,content);
     };
     for(const name of ['manifest','ui','data','functions','permissions'] as const)
-     write(join(versionDir,name+'.json'),
+     await write(join(versionDir,name+'.json'),
       JSON.stringify(result.packages[name],null,1));
     // Generated go.mod replace is repo-relative (./apps/go-runtime),
     // which does not resolve inside the tenant folder. Rewrite it at
@@ -357,7 +350,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
      // The codegen ships a placeholder smart_widgets package for its own
      // tests; the real app must use the real widgets (copied below).
      if(path.startsWith('web/smart_widgets/'))continue;
-     write(join(versionDir,path),path==='go.mod'
+     await write(join(versionDir,path),path==='go.mod'
       ?content.replace(/=> \.\/apps\/go-runtime\s*$/m,
         '=> '+runtimeReplace)
       :content);
@@ -365,18 +358,18 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     // go.sum: the generated module only adds go-runtime (replaced), so the
     // runtime's own go.sum holds every checksum the build needs.
     const runtimeSum=join(repoRoot,'apps','go-runtime','go.sum');
-    if(existsSync(runtimeSum))write(join(versionDir,'go.sum'),readFileSync(runtimeSum));
+    if(existsSync(runtimeSum))await write(join(versionDir,'go.sum'),await readFile(runtimeSum));
     // Real smart_widgets into the version folder (the release folder is
     // read-only for the API), plus its generated PayPal image.
     const widgetsSource=join(repoRoot,'apps','flutter','smart_widgets');
     const widgetsTarget=join(versionDir,'web','smart_widgets');
-    cpSync(widgetsSource,widgetsTarget,{recursive:true,force:true,
+    await cp(widgetsSource,widgetsTarget,{recursive:true,force:true,
      filter:source=>!/[\\/](test|build|\.dart_tool)([\\/]|$)/.test(
       source.slice(widgetsSource.length))});
-    write(join(widgetsTarget,'assets','paypal.png'),
-     readFileSync(join(repoRoot,'apps','web','public','smart-icons','paypal.png')));
+    await write(join(widgetsTarget,'assets','paypal.png'),
+     await readFile(join(repoRoot,'apps','web','public','smart-icons','paypal.png')));
     for(const asset of result.packages.assets)
-     write(join(versionDir,asset.path),
+     await write(join(versionDir,asset.path),
       Buffer.from(asset.contentBase64,'base64'));
     exportedPath=relative(exportRoot,versionDir);
     build={status:'queued',version:result.version};
@@ -391,10 +384,10 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
       const built=await (deps.codegen?.buildGenerated??realBuildGenerated)(versionDir);
       // Atomic pointer flip: write temp, rename over current.json.
       const pointer=join(appDir,'current.json');
-      writeFileSync(pointer+'.tmp',JSON.stringify({
+      await writeFile(pointer+'.tmp',JSON.stringify({
        version:publishedResult.version,appApi:apiName,
        tenantId,appId,builtAt:new Date().toISOString()}));
-      renameSync(pointer+'.tmp',pointer);
+      await rename(pointer+'.tmp',pointer);
       build={status:'built',version:publishedResult.version,
        steps:built.steps,totalMs:built.totalMs};
      }catch(error){
@@ -556,12 +549,14 @@ export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
   // Record the last report inside the serialised publish, so a later
   // publish cannot overwrite it out of order. A thrown failure is recorded
   // as 'failed' (message only), then rethrown unchanged.
-  const outcome=await serialised(async()=>{
+  res.setHeader('Cache-Control','private, no-store');
+  // Blocked is 422; on a very long publish the 200 is already sent and the body says 'blocked'.
+  await answerWhenReady(res,()=>serialised(async()=>{
    try{
     const result=await publishGo(deps,actor,apiName,
      typeof requested==='number'?requested:undefined);
     await recordPublishReport(deps,actor,apiName,result.status,result.body);
-    return result;
+    return result.body;
    }catch(error){
     await recordPublishReport(deps,actor,apiName,'failed',{
      status:'failed',
@@ -571,9 +566,7 @@ export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
     });
     throw error;
    }
-  });
-  res.setHeader('Cache-Control','private, no-store');
-  res.status(outcome.status==='published'?200:422).json(outcome.body);
+  }),START_MS,EVERY_MS,body=>body.status==='published'?200:422);
  }));
  // Live GO apps of this tenant (built and switched on) for the Apps menu:
  // "<App> (GO)" opens /<app>_go/ beside the current app.

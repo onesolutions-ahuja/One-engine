@@ -20,41 +20,20 @@ import {createRequire} from 'node:module';
 import {build as esbuild} from 'esbuild';
 import type {SqlPersistence} from '../../system-files/sql-persistence.js';
 import {appCodeExport} from '../../system-support/app-code-export.js';
-import {generateStandaloneApp} from './standaloneApp.js';
+import {declaredPage,failureDetail,type ServerModules} from './pageServerFiles.js';
+import {runBuildJob} from '../../system-support/build-process.js';
 import {joinServerFiles,serverModuleIssue,serverModuleJs} from './serverActions.js';
 import {pageCodeRoot} from '../source/pageCodeFolder.js';
 import {latestPageCodeVersion} from '../source/pageCodeVersionStore.js';
 import {recordPublishedPageCode} from '../source/publishedPageCode.js';
 
+export {pageServerFiles,type ServerModules} from './pageServerFiles.js';
 const SAFE=/^[A-Za-z0-9_.-]{1,80}$/;
 /** The app's files this build owns: a rebuild replaces them. */
 const KEEP=10;
 
 export type StandaloneBuild={appApi:string;version:number;hash:string;fileCount:number;
  issues:string[];builtAt:string};
-/** One page's server actions, as its page.server.ts declares them. */
-export type ServerModules=Record<string,string>;
-/** The page API name a page.server.ts declares (the key its actions are called by). */
-const declaredPage=/export const pageApi = ["']([A-Za-z0-9_.-]{1,120})["']/;
-export const pageServerFiles=async(files:ReadonlyArray<{path:string;content:string}>):Promise<ServerModules>=>{
- const modules:ServerModules={};
- for(const file of files){
-  if(!/^(pages|popups|prints)\/[^/]+\/[^/]+\.server\.ts$/.test(file.path))continue;
-  const declared=declaredPage.exec(file.content);
-  if(!declared)continue;
-  // A page's tab server files join its own: ONE module per page, as the server runs it.
-  const folder=file.path.slice(0,file.path.lastIndexOf('/')+1);
-  const joined=joinServerFiles(file.content,module=>files.find(other=>other.path===folder+module)?.content);
-  // Stored as plain JavaScript (the types stripped): the endpoint loads it as it is.
-  try{
-   modules[declared[1]!]=await serverModuleJs(joined);
-  }catch(error){
-   // The page that failed, not only "Transform failed with 3 errors".
-   throw new Error('page.server.ts of '+declared[1]+': '+failureDetail(error));
-  }
- }
- return modules;
-};
 /** The page.server.ts files of a build's folder (a developer's edits are read back). */
 async function folderServerModules(folder:string):Promise<ServerModules|undefined>{
  const modules:ServerModules={};
@@ -223,6 +202,19 @@ export async function resolveStandaloneHome(db:SqlPersistence,tenantId:string,ap
  return home;
 }
 
+/** The exported rows as pages: each page layout with its code files. */
+export function pageGroups(rows:ReadonlyArray<{page_api:string;layout_variant:string;path:string;content:string}>):
+ Array<{pageApi:string;variant:string;files:Record<string,string>}>{
+ const groups=new Map<string,{pageApi:string;variant:string;files:Record<string,string>}>();
+ for(const row of rows){
+  const key=row.page_api+'|'+row.layout_variant;
+  const group=groups.get(key)??{pageApi:row.page_api,variant:row.layout_variant,files:{}};
+  group.files[row.path]=row.content;
+  groups.set(key,group);
+ }
+ return [...groups.values()];
+}
+
 /** What the app's PRINT(name) needs published first: the app's own page code, templates too. */
 export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;appApi:string;
  /** Publishes a print template the app uses (the page runtime of this server). */
@@ -242,42 +234,17 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
  // An app's pages need not include one named after the app (quidtill's start at login):
  // any published page is enough to build it.
  if(!exported.rows.length)return null;
- const {readPageSource}=await import('../source/readPageSource.js');
- const {compilePage}=await import('../compilePage.js');
- const {buildPageCode}=await import('../code/pageCode.js');
  const {appPackageObjects}=await import('../source/appPackage.js');
  const objects=await appPackageObjects(input.tenantId).catch(()=>[]);
- const groups=new Map<string,Record<string,string>>();
- for(const row of exported.rows){
-  const key=row.page_api+'|'+row.layout_variant;
-  const files=groups.get(key)??{};
-  files[row.path]=row.content;
-  groups.set(key,files);
- }
- const pages=[];
- // A page that cannot be read is left out and named in the build's issues, never dropped silently.
- const leftOut:string[]=[];
- for(const [key,files] of groups){
-  const [pageApi,variant]=key.split('|') as [string,string];
-  try{
-   const read=readPageSource(files,pageApi);
-   pages.push({apiName:pageApi,variant,page:read.page,
-    pageCode:buildPageCode(compilePage(read.page as never,objects as never)),issues:read.issues});
-  }catch(error){
-   leftOut.push(pageApi+' ('+variant+'): left out, it does not build: '+(error instanceof Error?error.message:String(error)));
-  }
- }
- if(!pages.length)return null;
- // A and B write the components and the page logic when both halves are in this build.
- const home=await resolveStandaloneHome(db,input.tenantId,input.appApi,pages);
- // An app without its home page opens on some other page (a blank KDS, not the till):
- // that build never goes live, the app keeps its last build and the publish shows why.
- if(home&&!pages.some(page=>page.apiName===home))
-  throw new Error('Home page '+home+' is not in the build'+(leftOut.length?': '+leftOut.join('; '):''));
- const app=generateStandaloneApp({appApi:input.appApi,title:input.appApi,pages,objects,
-  ...(home?{home}:{})});
+ // The home page that is set ('' = none: the build takes its first page that has components).
+ const home=await resolveStandaloneHome(db,input.tenantId,input.appApi,[]);
+ // Converting and formatting the whole app is ~30 s of work: in the build process, so no other
+ // company waits. A page that cannot be read is left out and named in the build's issues.
+ const app=await runBuildJob('standaloneApp',{appApi:input.appApi,objects,pages:pageGroups(exported.rows),
+  home,leaveOut:true,server:true},{keepAlive:()=>db.query('SELECT 1')});
+ if(!app)return null;
  // One line per template that cannot print, exactly as the download reports it.
- const issues=[...leftOut,...app.issues];
+ const issues=[...app.issues];
  for(const template of exported.missingPrintTemplates)
   issues.push('PRINT '+template+': no published code in this company, so it cannot print');
  const {rows}=await db.query<{version:number}>(`SELECT COALESCE(max(version),0) AS version
@@ -295,7 +262,7 @@ export async function buildStandalone(db:SqlPersistence,input:{tenantId:string;a
  const html=standaloneHtml(input.appApi);
  const hash=hashOf(bundled.js,bundled.css);
  // Every page's data actions, for POST /api/apps/:app/actions (one call, one transaction each).
- const server=await pageServerFiles(app.files);
+ const server=app.server;
  await db.query(`INSERT INTO md_app_standalone(tenant_id,app_api,version,hash,js,css,html,issues,file_count,server,chunks)
   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(tenant_id,app_api,version) DO UPDATE SET
   hash=EXCLUDED.hash,js=EXCLUDED.js,css=EXCLUDED.css,html=EXCLUDED.html,
@@ -426,29 +393,6 @@ export async function refreshStandaloneFromFolder(db:SqlPersistence,input:{tenan
   console.error('standalone rebuild from folder failed',input.appApi,error);
   return false;
  }
-}
-
-/**
- * esbuild's own failure, as one line: what is wrong, where, and how many more of the same.
- * A build used to say only "Transform failed with 3 errors:", which names neither the page nor
- * the line, so nobody could fix it from App Studio.
- */
-function failureDetail(error:unknown):string{
- const failures=error&&typeof error==='object'
-  ?(error as {errors?:ReadonlyArray<{text?:unknown;
-   location?:{file?:unknown;line?:unknown}}>}).errors
-  :undefined;
- const first=Array.isArray(failures)?failures[0]:undefined;
- if(!first)return '';
- const text=typeof first.text==='string'&&first.text.trim()
-  ?first.text.trim().replace(/\s+/g,' '):'the build failed';
- const file=typeof first.location?.file==='string'?first.location.file:'';
- const line=Number(first.location?.line);
- const where=file&&file!=='<stdin>'?' ('+file+(Number.isFinite(line)?':'+line:'')+')'
-  :Number.isFinite(line)?' (line '+line+')':'';
- const others=Array.isArray(failures)&&failures.length>1
-  ?' (+'+(failures.length-1)+' more)':'';
- return text+where+others;
 }
 
 /** The build's own error, as one line App Studio can show: never empty, never a stack trace. */

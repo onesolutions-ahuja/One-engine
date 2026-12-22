@@ -113,6 +113,7 @@ import {AppDomainService} from './app-domain-service.js';
 import {registerAppDomainPublicRoutes,registerAppDomainSignedInRoutes,requestHost} from './app-domain-routes.js';
 import {PageScriptService} from '../page-compiler/pageScriptService.js';
 import {latestStandalone,madeByThisConverter,parseStandaloneAssetPath,rebuildStandalone,refreshStandaloneFromFolder,standaloneAssetPath,standaloneByKey,standaloneChunk} from '../page-compiler/standalone/standaloneStore.js';
+import {answerWhenReady} from './long-answer.js';
 import {pageTotals,parseServerActionRequest,runServerAction} from '../page-compiler/standalone/serverActionRuntime.js';
 import {BackendPrintTemplatePdfService} from './backend-print-template-pdf-service.js';
 import {registerSeederManagerRoutes} from './seeder-manager-routes.js';
@@ -2342,7 +2343,7 @@ export function createSystemServer(db:SqlPersistence) {
     const expected=req.body?.draftRevision;
     if(expected!==undefined&&(!Number.isInteger(expected)||expected<1))throw new Error('Invalid draft revision');
     res.setHeader('Cache-Control','private, no-store');
-    res.json({page:await pages.publishLayoutChecked(actor.tenant_id,req.params.apiName,variant,expected,actor.user_id)});
+    await answerWhenReady(res,async()=>({page:await pages.publishLayoutChecked(actor.tenant_id,req.params.apiName,variant,expected,actor.user_id)}));
   }));
   // App versions (Save = a new version of the whole app, Publish = make one version live).
   registerAppVersionRoutes(app,db,rbac,pages);

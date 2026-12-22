@@ -3,7 +3,7 @@ import {deflateRawSync} from 'node:zlib';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {appPackageObjects,appPackagePageApis,latestAppPackage,resolveAppId,type StoredScreen} from '../page-compiler/source/appPackage.js';
-import type {CompilerObject,CompilerPage} from '../page-compiler/compilePage.js';
+import {runBuildJob} from './build-process.js';
 
 /**
  * App Studio's downloads, read only:
@@ -295,30 +295,11 @@ export function zipFiles(files:ReadonlyArray<{path:string;content:string}>):Buff
 export async function buildStandaloneAppZip(db:SqlPersistence,tenantId:string,appApi:string):
  Promise<{zip:Buffer;files:number;issues:string[]}>{
  const {rows,missingPrintTemplates}=await appCodeExport(db,tenantId,appApi);
- const [{readPageSource},{compilePage},{buildPageCode},{generateStandaloneApp}]=await Promise.all([
-  import('../page-compiler/source/readPageSource.js'),
-  import('../page-compiler/compilePage.js'),
-  import('../page-compiler/code/pageCode.js'),
-  import('../page-compiler/standalone/standaloneApp.js')
- ]);
  const objects=await appPackageObjects(tenantId).catch(()=>[]);
- const groups=new Map<string,Record<string,string>>();
- for(const row of rows){
-  const key=row.page_api+'|'+row.layout_variant;
-  const files=groups.get(key)??{};
-  files[row.path]=row.content;
-  groups.set(key,files);
- }
- const pages=[];
- for(const [key,files] of groups){
-  const [pageApi,variant]=key.split('|') as [string,string];
-  const read=readPageSource(files,pageApi);
-  pages.push({apiName:pageApi,variant,page:read.page,
-   pageCode:buildPageCode(compilePage(read.page as unknown as CompilerPage,objects as readonly CompilerObject[])),
-   issues:read.issues});
- }
- if(!pages.length)throw new Error('This app has no code yet: publish it (or rebuild the app) first.');
- const app=generateStandaloneApp({appApi,title:appApi,pages,objects});
+ const {pageGroups}=await import('../page-compiler/standalone/standaloneStore.js');
+ // In the build process: a download must not stop the other companies either.
+ const app=await runBuildJob('standaloneApp',{appApi,objects,pages:pageGroups(rows),leaveOut:false,server:false});
+ if(!app)throw new Error('This app has no code yet: publish it (or rebuild the app) first.');
  // One line per missing template: the download knows why it is missing, so its message wins.
  const issues=app.issues.filter(issue=>!missingPrintTemplates.some(template=>
   issue.startsWith('PRINT '+template+': no page of that name')));

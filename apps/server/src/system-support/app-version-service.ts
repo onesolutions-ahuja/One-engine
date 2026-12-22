@@ -4,6 +4,7 @@ import type {RbacEngine} from '../system-files/rbac-engine.js';
 import type {PageRuntime} from '../system-files/page-runtime.js';
 import {pageLayoutVariant} from '../system-files/page-layout-version-runtime.js';
 import {PublishFormulaError} from '../page-compiler/source/publishedPageCode.js';
+import {answerWhenReady} from './long-answer.js';
 import {rebuildStandalone,type StandaloneBuilder} from '../page-compiler/standalone/standaloneStore.js';
 import {assertMetadataPackageEditable} from './metadata-package-service.js';
 import {deletePagePermanently} from './page-permanent-delete.js';
@@ -323,9 +324,11 @@ export function registerAppVersionRoutes(app:Express,db:SqlPersistence,rbac:Rbac
   await rbac.require(actor.tenant_id,actor.user_id,'App:'+name,'manage');
   const version=Number(req.params.version);
   if(!Number.isSafeInteger(version)||version<1)throw new Error('Invalid app version');
-  const published=await publishAppVersion(db,pages,actor.tenant_id,name,version,actor.user_id);
   res.setHeader('Cache-Control', 'private, no-store');
-  res.json({versions:await listAppVersions(db,actor.tenant_id,name),standalone:published.standalone});
+  await answerWhenReady(res,async()=>{
+   const published=await publishAppVersion(db,pages,actor.tenant_id,name,version,actor.user_id);
+   return {versions:await listAppVersions(db,actor.tenant_id,name),standalone:published.standalone};
+  });
  }));
  const manage=async(req:Request&{actor?:Actor})=>{
   const actor=actorOf(req),name=appName(req);

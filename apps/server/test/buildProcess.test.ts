@@ -68,3 +68,28 @@ test('a long publish keeps the browser waiting, and its answer is still plain JS
   await assert.rejects(fetch(base+'/late').then(res=>res.json()),'a late failure is never read as published');
  }finally{server.closeAllConnections();server.close();}
 });
+
+test('Publish GO converts in the build process, with the same result',async()=>{
+ const {convertGoPackage}=await import('../src/system-support/go-publish-convert.js');
+ const go=await import('../src/go-converter/index.mjs'),{generate}=await import('../src/go-codegen/index.mjs');
+ const bundle=(over:Record<string,unknown>={})=>({kind:'go-publish-input-bundle',schemaVersion:1,tenantId:'tnt_1',appId:'app_1',version:3,
+  tenant:{id:'tnt_1',slug:'demo',name:'Demo'},app:{apiName:'TILL',label:'Till',homePages:{desktop:'home'}},
+  pages:{'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
+   {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{gap:12}},
+   {id:'title',type:'smart_label',label:'Title',visible:true,parentId:'root',properties:{}}]}},
+  schema:{objects:{Product:{label:'Product',fields:[{apiName:'Name',dataType:'text'}]}}},
+  permissions:{roles:[{name:'Manager',objects:{Product:{read:true,fields:{Name:{read:true}}}},
+   appAccess:{read:true,manage:true},customPermissions:[]}],customPermissions:[],assignments:[]},
+  assets:[],flows:[],codeModules:[],...over});
+ const here=convertGoPackage({...go,generate},bundle(),4);
+ const there=await runBuildJob('goPackage',{bundle:bundle(),version:4});
+ assert.equal(there.result?.status,'ok');
+ assert.equal(there.result?.version,4);
+ assert.equal(there.codegenBlocked,here.codegenBlocked);assert.equal(there.convertError,null);
+ assert.ok(there.files.size>0,'the Go and Dart code comes back');
+ assert.deepEqual([...there.files],[...here.files]);
+ assert.deepEqual(there.result?.packages.ui,here.result?.packages.ui);
+ const blocked=await runBuildJob('goPackage',{bundle:bundle({tenantId:''}),version:4});
+ assert.ok(blocked.check.blocked.length,'a blocked app is told, not thrown');
+ assert.equal(blocked.files.size,0);
+});

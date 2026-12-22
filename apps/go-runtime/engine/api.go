@@ -160,9 +160,17 @@ type Session struct {
 	lastSeenAt      time.Time
 }
 
-func (session Session) TenantID() string        { return session.tenantID }
-func (session Session) UserID() string          { return session.userID }
-func (session Session) StaffID() string         { return session.staffID }
+func (session Session) TenantID() string { return session.tenantID }
+func (session Session) UserID() string   { return session.userID }
+func (session Session) StaffID() string  { return session.staffID }
+
+// withoutStaff is the session with the sign-in's own rights: checking
+// a PIN reads a Staff Member whoever is on the till now.
+func (session Session) withoutStaff() Session {
+	session.staffID, session.staffName = "", ""
+	return session
+}
+
 func (session Session) StaffName() string       { return session.staffName }
 func (session Session) FamilyID() string        { return session.familyID }
 func (session Session) AppAPI() string          { return session.appAPI }

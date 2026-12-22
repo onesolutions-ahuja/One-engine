@@ -12,6 +12,12 @@ export async function assertLookupTargetExists(db:SqlPersistence|PoolClient,tena
   const user=await db.query('SELECT id FROM md_users WHERE tenant_id=$1 AND id=$2',[tenantId,recordId]);
   if(user.rowCount)return;
  }
+ // Permission Sets are setup rows too (StaffMember.PermissionSet).
+ if(objectApi==='PermissionSet'){
+  const set=await db.query('SELECT id FROM md_permission_sets WHERE tenant_id=$1 AND id=$2',[tenantId,recordId]);
+  if(set.rowCount)return;
+  throw new Error('Invalid relationship target: '+fieldKey);
+ }
  const match=await db.query(actorUserId
   ?"SELECT id FROM md_records WHERE tenant_id=$1 AND object_api=$2 AND id=$3 AND is_deleted=false AND md_record_access($1,$4,id,'read')"
   :'SELECT id FROM md_records WHERE tenant_id=$1 AND object_api=$2 AND id=$3 AND is_deleted=false',

@@ -12,7 +12,7 @@ import {TillDeviceService,TILL_DEVICE_EXPIRED} from './till-device-service.js';
 import {ScreenPairingService,SCREEN_GONE,UserActionError} from './screen-pairing-service.js';
 import {duplicateMultiPageTabId} from './multipage-tab-ids.js';
 import {GuestAccessService,GUEST_LINK_GONE,GUEST_ACCESS_OFF} from './guest-access-service.js';
-import {withAuditContext,auditContext,setAuditActor,setAuditSession} from './audit-context.js';
+import {withAuditContext,auditContext,setAuditActor,setAuditSession,setAuditStaff,withoutStaffRights} from './audit-context.js';
 import {ConnectedAppService} from './connected-app-service.js';
 import {SecurityMonitorService} from './security-monitor-service.js';
 import {normalizedLoginIp} from './session-policy-service.js';
@@ -452,6 +452,7 @@ export function createSystemServer(db:SqlPersistence) {
       req.actor=await auth.authenticate(token,{ip:req.ip,path,method:req.method});
       setAuditActor(req.actor.tenant_id,req.actor.user_id);
       setAuditSession((req.actor as {family_id?:string}).family_id??'');
+      setAuditStaff(req.actor.tenant_id,req.actor.user_id,(req.actor as {staff_permission_set?:string|null}).staff_permission_set,(req.actor as {staff_id?:string|null}).staff_id);
       const event=await securityMonitor.enforce({actor:req.actor,correlationId:auditContext()!.correlationId,eventType:path.startsWith('/api/metadata/')?'metadata':'api',path,method:req.method,ip:normalizedLoginIp(req.ip)});
       res.once('finish',()=>{void securityMonitor.complete(req.actor!.tenant_id,event.id,res.statusCode,Date.now()-started).catch(()=>console.error('Security monitoring completion failed'));});
       if(event.blocked){res.status(403).json({error:'Blocked by transaction security policy'});return;}
@@ -808,7 +809,7 @@ export function createSystemServer(db:SqlPersistence) {
       const user=await db.query('SELECT 1 FROM md_users WHERE tenant_id=$1 AND id=$2',[actor.tenant_id,id]);
       if(!user.rowCount){
         let staff:Record<string,unknown>|null=null;
-        try{staff=await records.get(actor.tenant_id,actor.user_id,'StaffMember',id) as Record<string,unknown>;}catch{staff=null;}
+        try{staff=await withoutStaffRights(()=>records.get(actor.tenant_id,actor.user_id,'StaffMember',id)) as Record<string,unknown>;}catch{staff=null;}
         const owner=staff?String((staff.User as {id?:unknown}|undefined)?.id??staff.User??''):'';
         if(!staff||staff.Active===false||owner!==actor.user_id)return false;
         return await new StaffPinService(db).verify(actor.tenant_id,id,pin,actor.user_id)==='ok';
@@ -2729,7 +2730,7 @@ export function createSystemServer(db:SqlPersistence) {
       // A Staff Member of this email user: the device stays signed in as the user; the staff member
       // is marked as working on this session family (@ThisTenant.User.StaffName / StaffId).
       let staff:Record<string,unknown>|null=null;
-      try{staff=await records.get(actor.tenant_id,actor.user_id,'StaffMember',userId) as Record<string,unknown>;}catch{staff=null;}
+      try{staff=await withoutStaffRights(()=>records.get(actor.tenant_id,actor.user_id,'StaffMember',userId)) as Record<string,unknown>;}catch{staff=null;}
       const owner=staff?String((staff.User as {id?:unknown}|undefined)?.id??staff.User??''):'';
       if(!staff||staff.Active===false||owner!==actor.user_id||!/^\d{4,8}$/.test(secret)){res.status(401).json({error:'Wrong PIN or password'});return;}
       const checked=await new StaffPinService(db).verify(actor.tenant_id,userId,secret,actor.user_id);
@@ -3710,6 +3711,8 @@ export function createSystemServer(db:SqlPersistence) {
     else if(/^(Cannot alter own|Cannot escalate own|Standard profile|Reserved permission|Managed package metadata is read-only)/.test(err.message))res.status(403).json({error:err.message});
     else if(err.message==='Login blocked by transaction security policy'||err.message==='MFA required for connected app consent')res.status(403).json({error:err.message});
     else if(err.message==='Permission denied') res.status(403).json({error:'Permission denied'});
+    // The same refusal, saying what for (a field, their own permission set).
+    else if(err.message.endsWith(' (Permission denied)')) res.status(403).json({error:err.message});
     else if(err.message.startsWith('Developer mailbox provisioning failed'))res.status(502).json({error:err.message});
     else if(err.message==='App licence or entitlement unavailable')
       res.status(403).json({error:err.message});

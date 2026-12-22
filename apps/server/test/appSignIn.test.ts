@@ -49,6 +49,7 @@ test('app sign-in: issue, expiry, refresh, revoke, landing (PostgreSQL)',{skip:!
   for(const name of ['20261121-login-password-policy.sql','20261023-mfa-identity.sql','20261122-identity-session-controls.sql'])
    await client.query(readBaselineMigration(name));
   await client.query('CREATE TABLE IF NOT EXISTS md_session_staff(tenant_id uuid,family_id uuid,staff_member_id uuid,staff_name text)');
+  await client.query('CREATE OR REPLACE FUNCTION md_staff_permission_set(uuid,uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$');
   // The real upgrade DDL, twice: it must be safe to run again.
   await client.query(APP_SIGN_IN_DDL);await client.query(APP_SIGN_IN_DDL);
   await client.query(TILL_LOGIN_DDL);await client.query(TILL_LOGIN_DDL);

@@ -67,7 +67,8 @@ export const tenantValue=(name:string):unknown=>tenantCompanyValue(name);
 export function permissionValue(name:string):boolean{
  const known=identity()?.customPermissions;
  if(!known)return false;
- const value=known.names[name.toLowerCase()];
+ // Till.Refund and Till_Refund are the same permission (rbac-engine.ts).
+ const key=name.toLowerCase(),value=known.names[key]??known.names[key.replace(/\./g,'_')];
  return value===undefined?known.others:value;
 }
 

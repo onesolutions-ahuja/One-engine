@@ -104,8 +104,12 @@ const fieldAllows=(p,key,record)=>{
  return !p.dataFieldFilters||typeof p.dataFieldFilters!=='object'
    ||!Object.prototype.hasOwnProperty.call(p.dataFieldFilters,key);
 };
+/** Text that is shown as it is: the answer of a formula that already ran, or a value given to
+ * the box (typed, or set by an action: 25/12/1990, 2-4). A configured value formula starts with = @ or ". */
+const plainText=(p,key,source)=>typeof source==="string"&&source===p[key]
+ &&(Array.isArray(p.__resolvedText)&&p.__resolvedText.includes(key)||key==="value"&&!/^\s*[=@"]/.test(source));
 const scopedExpression=(p,key,source,record)=>fieldAllows(p,key,record)
- ?(key==="textSource"&&p.dataCollection&&record&&
+ ?plainText(p,key,source)?source:(key==="textSource"&&p.dataCollection&&record&&
     (/(?:^|[=(,])\s*COLLECTION\s*\(/i.test(String(source??""))
      ||/^\s*=?\s*@[A-Za-z][A-Za-z0-9_]*\s*$/i.test(String(source??"")))
     ?text(isGridKind(p.kind)&&record.__collectionManual===false
@@ -113,6 +117,7 @@ const scopedExpression=(p,key,source,record)=>fieldAllows(p,key,record)
     :expression(source,record,p.pageState,p.objectApiName,p.formulaCollectionSources,p.namedCollections,undefined,p.sessionId,p.readComponent,p.objects,p.__codeLookup,p.builderPreview===true)):"";
 const scopedDisplayExpression=(p,key,source,record)=>{
  if(!fieldAllows(p,key,record))return {value:""};
+ if(plainText(p,key,source))return {value:source};
  // A selected collection row already provides its authorised caption.
  if(key==="textSource"&&p.dataCollection&&record&&
    (/(?:^|[=(,])\s*COLLECTION\s*\(/i.test(String(source??""))
@@ -752,7 +757,9 @@ function SmartTabs({p,record,fire}){
  const [active,setActive]=React.useState(configuredTabIndex);
  React.useEffect(()=>setActive(configuredTabIndex),[configuredTabIndex]);
  const vertical=p.tabOrientation==="vertical";
- const count=number(p.tabCount,Array.isArray(p.tabs)?Math.max(1,p.tabs.length):3,1,20);
+ // No Count set: every tab of the collection (it used to stop at 3, silently).
+ const count=number(p.tabCount===""||p.tabCount===null?undefined:p.tabCount,Array.isArray(p.dataCollection?.items)?Math.max(1,Math.min(20,p.dataCollection.items.length))
+  :Array.isArray(p.tabs)?Math.max(1,p.tabs.length):3,1,20);
  // When bound to an Object, the shared Page Runtime supplies only filtered,
  // permission-checked records. Never generate unlimited tabs from raw records.
  const dynamic=Boolean(p.objectApiName&&p.textSource);
@@ -976,6 +983,10 @@ function SmartToggle({p,fire}){
 // value changes asynchronously. Do not key/remount the native input on changes.
 /** Mask input (PINs, passwords): typed characters show as dots. */
 const masked=p=>p.maskInput===true||p.maskInput==="true";
+/** A PIN box (masked, number keypad) is dots over a plain text box where the browser can draw
+ * them: browsers offer to save and fill every password box, and a till's PIN must never be kept. */
+const pinDots=p=>masked(p)&&p.keypad==="number"&&typeof CSS!=="undefined"
+ &&typeof CSS.supports==="function"&&CSS.supports("-webkit-text-security","disc");
 function SmartReactiveInput({value,onValueChange,rows=1,type="text",uploadImage=null,keypad="",...props}){
  const [draft,setDraft]=React.useState(value);
  const draftRef=React.useRef(value);
@@ -1376,7 +1387,8 @@ export default function SmartRuntime(rawProperties){
    /^\s*=/.test(value)||/@[A-Za-z]/.test(value)||
    /^\s*"/.test(value)||
    /^\s*-?(?:\d+(?:\.\d*)?|\.\d+)\s*[+\-*/&]/.test(value)||
-   /^\s*[A-Za-z][A-Za-z0-9_]*\s*\(/.test(value));
+   // NAME( with no space: "Amount (£)" is a caption, and must not make the box read-only.
+   /^\s*[A-Za-z][A-Za-z0-9_]*\(/.test(value));
   const dataBound=typeof p.textSource==="string"&&p.textSource.trim().length>0
    ||["label","defaultValue","value"].some(key=>formulaValue(p[key]));
   const editable=p.readonly===false||Boolean(p.actionFlows?.change);
@@ -1400,14 +1412,15 @@ export default function SmartRuntime(rawProperties){
        ?(p.borderColor||(p.builderPreview&&contentResult.error)?1:0):number(p.borderWidth,0,0,24),
      borderColor:contentResult.error&&p.builderPreview?formulaDisplayErrorColor:p.borderColor||"transparent"}}>{text(contentValue)||(name==="smart_label"&&p.builderPreview?"Label":"")}</div>
    :(fieldRule.seen(fieldRule.hidden?"":inputContentValue),fieldRule.wrap(<SmartReactiveInput value={fieldRule.hidden?"••••":inputContentValue} readOnly={fieldRule.locked||fieldRule.hidden||undefined} aria-required={fieldRule.required||undefined} aria-invalid={fieldRule.missing||undefined}
-  title={inputResult.error?"Formula error: "+inputResult.error:fieldRule.locked?"You don't have permission to edit "+fieldRule.label:fieldRule.missing?fieldRule.label+" is required":undefined} data-md-bind={p.builderPreview?inputKey:undefined} data-md-bind-titles={p.builderPreview?"Input value":undefined} className="smart-input-box" type={p.maskInput===true&&inputRows<=1?"password":"text"}
-  autoComplete={masked(p)?"off":undefined} spellCheck={masked(p)?false:undefined} type={masked(p)?"password":undefined}
+  title={inputResult.error?"Formula error: "+inputResult.error:fieldRule.locked?"You don't have permission to edit "+fieldRule.label:fieldRule.missing?fieldRule.label+" is required":undefined} data-md-bind={p.builderPreview?inputKey:undefined} data-md-bind-titles={p.builderPreview?"Input value":undefined} className="smart-input-box"
+  autoComplete={masked(p)?"off":undefined} spellCheck={masked(p)?false:undefined} type={masked(p)&&!pinDots(p)?"password":"text"}
+  {...(pinDots(p)?{"data-1p-ignore":"true","data-lpignore":"true"}:{})}
   aria-label={label||text(p.placeholder||"Input")}
   placeholder={p.builderPreview===true&&![p.placeholder,p.textSource,p.defaultValue,p.value].some(v=>v!==undefined&&v!==null&&v!=="")
     &&!(p.properties&&Object.prototype.hasOwnProperty.call(p.properties,"label"))
     ?"Text Here":label||text(p.placeholder||"")}
   style={{...style,...shadowStyle,...smartShapeAppearance(p.shapeId,number(p.radius,12)),width:"100%",height:"100%",minWidth:0,minHeight:0,
-    fontSize:number(p.textSize,16),color:inputResult.error?formulaDisplayErrorColor:p.defaultValueColor||p.labelColor||undefined,
+    fontSize:number(p.textSize,16),...(pinDots(p)?{WebkitTextSecurity:"disc"}:{}),color:inputResult.error?formulaDisplayErrorColor:p.defaultValueColor||p.labelColor||undefined,
     // Explicit solid border on every side instead of the browser's native inset border.
     // A configured zero border width intentionally removes the visible outline.
     borderStyle:"solid",

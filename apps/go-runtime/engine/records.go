@@ -61,6 +61,10 @@ func (service *recordService) checkWriteFields(ctx context.Context, session Sess
 func (core *engineCore) withWriteTransaction(ctx context.Context, run func(txCore *engineCore) error) error {
 	if core.postgres() {
 		return core.querierFor(ctx).transaction(ctx, func(tx querier) error {
+			// Inside an action it is marked already.
+			if core.txFrame == nil {
+				markClient(ctx, tx)
+			}
 			txCore := *core
 			txCore.database = tx
 			txCore.services = txCore.buildServices()

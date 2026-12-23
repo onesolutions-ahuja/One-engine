@@ -234,10 +234,12 @@ function convertPage(page, report, context = {}) {
       } else if (cls === 'ui' || cls === 'layout') {
         properties[key] = value;
       } else {
-        // Unknown property: converter does not know what it does, shell
-        // cannot honour it. Blocks publish (grouped), never kept exact
-        // as a silent no-op.
-        report.unsupported.push({ kind: 'unknown-property', page: pageKey, variant: page.variant, componentId: c.id, type, property: key });
+        // A setting no list knows: kept exactly as saved and named in the
+        // publish warnings, never a blocked publish (owner, 2026-12-23).
+        properties[key] = value;
+        const name = `${type}.${key}`;
+        report.unknownSettings ??= {};
+        report.unknownSettings[name] = (report.unknownSettings[name] ?? 0) + 1;
       }
     }
     // Runtime defaults for unset UI properties (defaults.mjs): filled
@@ -631,6 +633,8 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
       property: rest.join('/') || null, key: b.key, reason: b.reason,
     });
   }
+  for (const [name, count] of Object.entries(report.unknownSettings ?? {}))
+    report.warnings.push(`setting ${name} is not known to GO; kept as saved (x${count})`);
   report.unsupportedGrouped = groupUnsupported(report.unsupported);
   report.orphansGrouped = groupUnsupported(report.orphans);
   if (report.unsupported.length) report.status = 'blocked';

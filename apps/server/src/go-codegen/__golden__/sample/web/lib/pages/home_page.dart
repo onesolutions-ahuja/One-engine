@@ -54,110 +54,81 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     return GeneratedPage(
       title: 'Home',
-      child: LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final double scaleX = constraints.maxWidth / 1440;
-            final double scaleY = constraints.maxHeight / 900;
-            return Stack(
+      child: SmartTemplatePage(
+        template: 'one-region',
+        children: <SmartFlowBox>[
+          SmartFlowBox(
+            region: 'main',
+            child: SmartContainer(
+              key: const ValueKey('root'),
+              binding: bindingFor('root'),
+              id: 'root',
+              label: 'Root',
+              visible: true,
+              region: 'main',
+              backgroundColor: '#fff',
               children: <Widget>[
-              Positioned(
-                left: 0 * scaleX,
-                top: 0 * scaleY,
-                width: 320 * scaleX,
-                height: 180 * scaleY,
-                child: SmartContainer(
-                key: const ValueKey('root'),
-                binding: bindingFor('root'),
-                id: 'root',
-                label: 'Root',
-                visible: true,
-                region: 'main',
-                backgroundColor: '#fff',
-                children: <Widget>[
-                  SizedBox(
-                    height: 180,
-                    child: LayoutBuilder(
-                      builder: (BuildContext context, BoxConstraints constraints) {
-                        final double scaleX = constraints.maxWidth / 320;
-                        final double scaleY = constraints.maxHeight / 180;
-                        return Stack(
-                          children: <Widget>[
-                            Positioned(
-                              left: 0 * scaleX,
-                              top: 0 * scaleY,
-                              width: 320 * scaleX,
-                              height: 180 * scaleY,
-                              child: SmartLabel(
-                            key: const ValueKey('title'),
-                            binding: bindingFor('title'),
-                            id: 'title',
-                            label: 'Title',
-                            visible: true,
-                            textSource: '=@Product.Name',
-                            textSize: 20,
-                            labelColor: '#111',
-                          ),
-                            ),
-                            Positioned(
-                              left: 0 * scaleX,
-                              top: 0 * scaleY,
-                              width: 320 * scaleX,
-                              height: 180 * scaleY,
-                              child: SmartButton(
-                            key: const ValueKey('pay'),
-                            binding: bindingFor('pay'),
-                            id: 'pay',
-                            label: 'Pay',
-                            visible: true,
-                            backgroundColor: '#16a34a',
-                            labelColor: '#ffffff',
-                            onClick: (value) => GeneratedActions.run(
-                              context,
-                              'home/pay/actionFlows',
-                              'click',
-                              value,
-                            ),
-                          ),
-                            ),
-                            Positioned(
-                              left: 0 * scaleX,
-                              top: 0 * scaleY,
-                              width: 320 * scaleX,
-                              height: 180 * scaleY,
-                              child: SmartCardGrid(
-                            key: const ValueKey('grid'),
-                            binding: bindingFor('grid'),
-                            id: 'grid',
-                            label: 'Products',
-                            visible: true,
-                            objectApiName: 'Product',
-                          ),
-                            ),
-                            Positioned(
-                              left: 0 * scaleX,
-                              top: 0 * scaleY,
-                              width: 320 * scaleX,
-                              height: 180 * scaleY,
-                              child: SmartDock(
-                            key: const ValueKey('dock'),
-                            binding: bindingFor('dock'),
-                            id: 'dock',
-                            label: 'Dock',
-                            visible: true,
-                          ),
-                            ),
-                          ],
-                        );
-                      },
+                SmartFlowBox(
+                  region: 'main',
+                  height: 40,
+                  child: SmartLabel(
+                    key: const ValueKey('title'),
+                    binding: bindingFor('title'),
+                    id: 'title',
+                    label: 'Title',
+                    visible: true,
+                    textSource: '=@Product.Name',
+                    textSize: 20,
+                    labelColor: '#111',
+                  ),
+                ),
+                SmartFlowBox(
+                  region: 'main',
+                  height: 48,
+                  child: SmartButton(
+                    key: const ValueKey('pay'),
+                    binding: bindingFor('pay'),
+                    id: 'pay',
+                    label: 'Pay',
+                    visible: true,
+                    backgroundColor: '#16a34a',
+                    labelColor: '#ffffff',
+                    onClick: (value) => GeneratedActions.run(
+                      context,
+                      'home/pay/actionFlows',
+                      'click',
+                      value,
                     ),
                   ),
-                ],
-              ),
-              ),
+                ),
+                SmartFlowBox(
+                  region: 'main',
+                  height: 350,
+                  child: SmartCardGrid(
+                    key: const ValueKey('grid'),
+                    binding: bindingFor('grid'),
+                    id: 'grid',
+                    label: 'Products',
+                    visible: true,
+                    objectApiName: 'Product',
+                  ),
+                ),
+                SmartFlowBox(
+                  region: 'main',
+                  height: 72,
+                  child: SmartDock(
+                    key: const ValueKey('dock'),
+                    binding: bindingFor('dock'),
+                    id: 'dock',
+                    label: 'Dock',
+                    visible: true,
+                  ),
+                ),
               ],
-            );
-          },
-        ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

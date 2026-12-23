@@ -67,6 +67,37 @@ export const EXTRA_UI_PROPERTIES = new Set([
   'direction', 'columns', 'shape', 'activeTab', 'imageWidth', 'currencyCode',
   'showDays', 'firstDay', 'labelAlignment', 'textSize',
 ]);
+// Page Builder's own bookkeeping, saved on a component but never read by a
+// running page: Lock, Group, the parent copy, the print ribbon's page break.
+export const EXTRA_BUILDER_PROPERTIES = new Set([
+  'editorLocked', 'canvasGroupId', 'printBreakBefore',
+]);
+// Settings the running page reads on any component that are in no manifest
+// (audit 2026-12-23 of pageRuntimeViews, CompiledPageRuntime, FlowScreen,
+// RegisteredComponent, SmartRibbon). They pass through exactly as saved.
+export const RUNTIME_READ_PROPERTIES = new Set([
+  'partFonts', 'liveRefreshEnabled', 'liveFlowRefreshEnabled', 'liveFlowRefreshEvents',
+  'liveFlowRefreshIntervalMs', 'hideOnTablet', 'hideOnDesktop', 'printRows',
+  'topbarActionEvent', 'topbarActionLabel', 'topbarActionLabelProperty', 'topbarActionRequiresProperty',
+  'stateSyncEnabled', 'stateReadFlowApiName', 'stateWriteFlowApiName', 'stateObjectApiName',
+  'stateValueFieldApiName', 'stateVersionFieldApiName', 'stateKeyInput', 'stateValueInput',
+  'stateValueOutput', 'stateVersionOutput', 'stateRecordIdOutput', 'stateSessionQueryParam',
+  'statePollIntervalMs', 'recordPresenterApiName', 'channelAccessPath', 'contactsObjectApiName',
+  'contactNameFieldApiName', 'contactPhoneFieldApiName', 'categoryFieldApiName',
+  'relatedFieldApiName', 'relatedFilterKey', 'relatedLookupFieldApiName', 'recordFilterFieldApiName',
+  'filterByCurrentRecord', 'inputRecordIdAs', 'filterKey', 'searchKey', 'selectedCategory',
+  'pageSize', 'savedViewId', 'serverPaged', 'fieldRules', 'actionVisibility', 'tabVisibility',
+  'validationRules', 'conditionalFormatting', 'readOnlyFieldApiNames', 'requiredFieldApiNames',
+  'readOnlyOnLayout', 'requiredOnLayout', 'conversationAccessMode', 'conversationDefaultAccount',
+  'conversationNameFromParticipant', 'conversationNormalizePhoneNumbers',
+  'conversationOutgoingOccurredFieldApiName', 'sendEnabled', 'viewMode', 'restrictToAssigned',
+  'enableAssignment', 'recordViewAdapter', 'primaryFieldApiNames', 'secondaryFieldApiNames',
+  'stageFieldApiName', 'titleFieldApiName', 'priceFieldApiName', 'featuredFieldApiName',
+  'reportApiName', 'dashboardApiName', 'listObjectApiName', 'flowApiName', 'fieldApiNames', 'fields',
+  'embed', 'content', 'showCloneAction', 'showEditAction', 'tabLabel', 'tabGap', 'refreshInterval',
+  'imageUrl', 'url', 'actionIds', 'actionOverrides', 'customLinks', 'layoutPane', 'iframeMinHeight',
+  'platformSlotKey', 'controlLabel', 'controlDescription', 'controlHelpText', 'controlPlaceholder',
+]);
 // Page-code / data-source keys: preserved as bindings for function/data phase.
 export const EXTRA_BINDING_PROPERTIES = new Set([
   'pageCodeHost', 'generalCode', 'objectSourceCount', 'filters', 'filterLogic',
@@ -164,8 +195,8 @@ function classifyPropertyUncached(type, key, value) {
     if (manifestEntry[1] !== 'data') return 'ui';
     return /(?:Source|Field)$|^objectApiName\d*$/.test(key) ? 'binding' : 'ui';
   }
-  if (BUILDER_ONLY_PROPERTIES.has(key) || key === 'navigatorName') return 'builder';
-  if (key === 'layoutParentId' || LAYOUT_PROPERTIES.has(key)) return 'layout';
+  if (BUILDER_ONLY_PROPERTIES.has(key) || EXTRA_BUILDER_PROPERTIES.has(key) || key === 'navigatorName') return 'builder';
+  if (key === 'layoutParentId' || key === 'parentId' || LAYOUT_PROPERTIES.has(key)) return 'layout';
   if (isFormulaValue(value)) return 'binding';
   if (DISPLAY_UI_PROPERTIES.has(key)) return 'ui';
   if (UI_PART_PATTERN.test(key)) {
@@ -174,6 +205,7 @@ function classifyPropertyUncached(type, key, value) {
   }
   if (EXTRA_BINDING_PROPERTIES.has(key) || LOGIC_PROPERTIES.has(key)
       || LOGIC_KEY.test(key) || LOGIC_PATTERN.test(key)) return 'binding';
+  if (RUNTIME_READ_PROPERTIES.has(key)) return 'ui';
   if (EXTRA_UI_PROPERTIES.has(key) || COMMON_PROPERTIES.has(key) || RUNTIME_COMMON_PROPERTIES.has(key)
       || PART_ALIAS_PROPERTIES.has(key) || key === 'gap') return 'ui';
   if ((SAVED_PROPERTIES[type] ?? []).includes(key)) return 'ui';

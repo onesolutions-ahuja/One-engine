@@ -1,5 +1,5 @@
 import type {bundleToConvertArgs,convertApp,ConvertAppResult,validateBundle,ValidateBundleResult} from '../go-converter/index.mjs';
-import type {generate} from '../go-codegen/index.mjs';
+import {uiGaps,type generate} from '../go-codegen/index.mjs';
 
 export type GoConvertSteps={validateBundle:typeof validateBundle;bundleToConvertArgs:typeof bundleToConvertArgs;
  convertApp:typeof convertApp;generate:typeof generate};
@@ -22,7 +22,12 @@ export function convertGoPackage(steps:GoConvertSteps,bundle:Record<string,unkno
  if(answer.result.status!=='ok'||check.blocked.length)return answer;
  // Codegen before storing: anything it cannot represent exactly
  // blocks the publish, nothing is stored.
- try{answer.files=steps.generate(answer.result.packages);}
+ try{
+  answer.files=steps.generate(answer.result.packages);
+  // Saved settings GO does not draw yet: the publish goes through and names every one of them.
+  answer.result.report.warnings=[...(answer.result.report.warnings??[]),
+   ...uiGaps().map(gap=>`GO does not draw this setting yet: ${gap.key} (x${gap.count})`)];
+ }
  catch(error){
   const text=(error as Error).message;
   answer.codegenBlocked=(error as Error).name==='CodegenError'?text:'codegen: '+text;

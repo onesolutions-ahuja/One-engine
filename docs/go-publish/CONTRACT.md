@@ -531,7 +531,7 @@ publishes (`status` says which).
 | `dataCounts` | object | duplicate of `data.counts` |
 | `permissions` | `{file: "permissions.json", source, counts, blockedCount}` | counts = permissions.json counts |
 | `unsupportedCount`, `orphanCount` | integer | |
-| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable`, `flow-blocked`, `schema-blocked` |
+| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable`, `flow-blocked`, `schema-blocked`. An unknown setting is not blocked (owner, 2026-12-23): it is kept in `properties` as saved and named in `report.warnings` |
 
 ## Known gaps today (scheduled changes — do not depend on these)
 

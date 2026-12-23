@@ -24,13 +24,25 @@ const WIDGET_CATALOG = JSON.parse(readFileSync(
 // server (layout nesting, data.json query filter/object/columns/
 // sort, visible/disabled binding state, page code); "runtime
 // ignores" keys are dead in the web runtime and drop silently.
-// Anything else is "needs widget" and blocks publish by default
-// (options.blockOnNeedsWidget === false opts out, tests only).
+// Anything else is "needs widget": a gap, warned in the publish report
+// (uiGaps); options.blockOnNeedsWidget === true makes it a hard stop.
 const DROPPED_CLASSIFICATION = JSON.parse(readFileSync(
   new URL('./dropped-classification.json', import.meta.url), 'utf8'));
+// Settings the generator itself turns into layout, on every component.
+const LAYOUT_SETTINGS = new Set([
+  'layoutParentId', 'parentId', 'layoutStyle', 'layoutResponsive', 'templatePlacement',
+  'fillRegion', 'standalonePresentation', 'presentationLayout',
+  'visibleFormula', 'disabledFormula',
+]);
 export const droppedClassification = (key) =>
-  DROPPED_CLASSIFICATION[key] ?? 'needs widget';
+  DROPPED_CLASSIFICATION[key]
+  ?? (LAYOUT_SETTINGS.has(key.slice(key.indexOf('.') + 1)) ? 'host-handled' : 'needs widget');
 export const droppedProperties = new Map();
+/** The saved settings of the last generated app that GO does not draw yet. */
+export const uiGaps = () => [...droppedProperties]
+  .filter(([key]) => droppedClassification(key) === 'needs widget')
+  .map(([key, count]) => ({ key, count }))
+  .sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1));
 
 // Every component type the converter catalog knows, plus
 // smart_report_builder from the smart_widgets API. Class name is
@@ -122,6 +134,66 @@ function hasFormula(value) {
   return value !== undefined && value !== null;
 }
 
+// Saved layout object, or the source of the converter's binding wrapper.
+const savedMap = (value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return value.kind === 'binding' ? savedMap(value.source) : value;
+};
+// Page layout -> device, as the web form factor names it.
+const deviceOf = (page) => page.variant === 'Mobile' ? 'Phone'
+  : page.variant === 'Tablet' ? 'Tablet' : 'Desktop';
+// layoutStyle with the device's own overrides on top (web
+// resolvePageComponentStyle; Dart twin: componentLayoutStyle).
+const layoutStyleOf = (component, device) => ({
+  ...savedMap(component.properties?.layoutStyle),
+  ...savedMap(savedMap(component.properties?.layoutResponsive)[device]),
+});
+// Not drawn at all: hidden in the layout settings for this device.
+const layoutHidden = (component, device) =>
+  layoutStyleOf(component, device).hidden === true;
+// Place and size on a free canvas (web fallbacks 0 / 0 / 320 / 180).
+function canvasFrame(component, device) {
+  const position = component.position ?? {};
+  const style = layoutStyleOf(component, device);
+  const pick = (styleKey, positionKey, fallback) =>
+    [style[styleKey], position[positionKey]]
+      .find((value) => typeof value === 'number' && Number.isFinite(value)) ?? fallback;
+  return {
+    left: pick('left', 'x', 0), top: pick('top', 'y', 0),
+    width: pick('width', 'width', 320), height: pick('height', 'height', 180),
+  };
+}
+// Drawing order: saved order, layoutStyle.zIndex on top (stable).
+const inDrawingOrder = (components, device) => components
+  .filter((component) => !layoutHidden(component, device))
+  .map((component, index) => ({
+    component, index, z: Number(layoutStyleOf(component, device).zIndex) || 0,
+  }))
+  .sort((a, b) => a.z - b.z || a.index - b.index)
+  .map(({ component }) => component);
+
+// A page is a free canvas only when it says so; every other page is a
+// template (web layoutMode).
+const isCanvasPage = (page) =>
+  (page.layout?.mode ?? page.meta?.layoutMode) === 'free-canvas';
+// Heights of a template component with no saved height (component.json
+// resize; Dart twin: flowFootprintHeights).
+const FLOW_HEIGHTS = {
+  smart_button: 48, smart_label: 40, smart_textbox: 46, smart_toggle: 40,
+  smart_multipage: 320, smart_card_grid: 350, smart_cart: 520, smart_dock: 72,
+  smart_icon: 64, smart_image: 300, smart_table: 440,
+};
+
+// Web event -> widget callback where the names differ. The cart's own
+// + / - actions reach the widget as one callback carrying delta 1 / -1.
+const EVENT_CALLBACKS = {
+  smart_cart: {
+    qtyIncrease: { callback: 'onQtyIcon', delta: 1 },
+    qtyDecrease: { callback: 'onQtyIcon', delta: -1 },
+    qtyIcon: { callback: 'onQtyIcon' },
+  },
+};
+
 // Saved JSON types vs widget parameter types (runtime coerces too).
 function coerceValue(value, type) {
   if (value === null || value === undefined || !type) return value;
@@ -135,7 +207,63 @@ function coerceValue(value, type) {
   return value;
 }
 
-function componentDart(component, page, level, used, bindings, nestedKeys) {
+// One component at its saved place on a canvas, in canvas pixels.
+function positionedDart(component, page, level, used, bindings, nestedKeys, device) {
+  const pad = '  '.repeat(level);
+  const frame = canvasFrame(component, device);
+  const child = componentDart(component, page, level + 1, used, bindings, nestedKeys)
+    .trim().replace(/,$/, '');
+  if (page.standalonePresentation === true && component.properties?.standalonePresentation === true) {
+    // The standalone component itself fills the screen.
+    return `${pad}Positioned.fill(\n${pad}  child: ${child},\n${pad}),`;
+  }
+  return [
+    `${pad}Positioned(`,
+    `${pad}  left: ${frame.left},`,
+    `${pad}  top: ${frame.top},`,
+    `${pad}  width: ${frame.width},`,
+    `${pad}  height: ${frame.height},`,
+    `${pad}  child: ${child},`,
+    `${pad}),`,
+  ].join('\n');
+}
+
+// One component in a template region or a template container.
+function flowDart(component, page, level, used, bindings, nestedKeys, device) {
+  const pad = '  '.repeat(level);
+  const style = layoutStyleOf(component, device);
+  const properties = component.properties ?? {};
+  const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+  const height = number(style.height) ?? number(properties.height)
+    ?? FLOW_HEIGHTS[component.type]
+    ?? (component.type === 'smart_container' ? undefined : 64);
+  const placement = savedMap(properties.templatePlacement ?? component.templatePlacement);
+  const bounded = (value, bound) => Math.max(-bound, Math.min(bound, number(value) ?? 0));
+  const settings = {
+    width: number(style.width), height,
+    padding: number(style.padding) || undefined,
+    margin: number(style.margin) || undefined,
+    opacity: number(style.opacity),
+    offsetX: bounded(placement.x, 10000) || undefined,
+    offsetY: bounded(placement.y, 10000) || undefined,
+    rotation: bounded(placement.rotation, 360) || undefined,
+  };
+  const child = componentDart(component, page, level + 1, used, bindings, nestedKeys)
+    .trim().replace(/,$/, '');
+  return [
+    `${pad}SmartFlowBox(`,
+    `${pad}  region: ${dartString(component.region || 'main')},`,
+    ...Object.entries(settings).filter(([, value]) => value !== undefined)
+      .map(([name, value]) => `${pad}  ${name}: ${value},`),
+    ...(properties.fillRegion === true ? [`${pad}  fillRegion: true,`] : []),
+    `${pad}  child: ${child},`,
+    `${pad}),`,
+  ].join('\n');
+}
+
+// tabOf: the MultiPage this component is a tab of (the tab fills it).
+function componentDart(component, page, level, used, bindings, nestedKeys, tabOf) {
+  const device = deviceOf(page);
   const widget = COMPONENT_WIDGETS[component.type];
   const where = `page ${page.variantKey ?? page.apiName}`;
   if (!widget) {
@@ -217,7 +345,9 @@ function componentDart(component, page, level, used, bindings, nestedKeys) {
       bindingKey: `${page.variantKey ?? page.apiName}/${component.id}/event:${event}`,
     });
   }
+  const routed = callbacks.filter(({ event }) => EVENT_CALLBACKS[component.type]?.[event]);
   for (const { event, bindingKey } of callbacks) {
+    if (routed.some((entry) => entry.event === event)) continue;
     const callback = `on${pascal(event)}`;
     if (!accepted.has(callback)) {
       const key = `${component.type}.${callback}`;
@@ -232,62 +362,71 @@ function componentDart(component, page, level, used, bindings, nestedKeys) {
     lines.push(`${inner}  value,`);
     lines.push(`${inner}),`);
   }
+  if (routed.length) {
+    // One widget callback, several saved actions: the web fires the
+    // button's own action, else the shared one (qtyIcon).
+    const own = (delta) => routed.find(({ event }) =>
+      EVENT_CALLBACKS[component.type][event].delta === delta)
+      ?? routed.find(({ event }) => EVENT_CALLBACKS[component.type][event].delta === undefined);
+    entry.events.add('onQtyIcon');
+    lines.push(`${inner}onQtyIcon: (value) {`);
+    lines.push(`${inner}  final Object? delta = value is Map ? value['delta'] : null;`);
+    for (const delta of [1, -1]) {
+      const target = own(delta);
+      if (!target) continue;
+      lines.push(`${inner}  if (delta == ${delta}) {`);
+      lines.push(`${inner}    GeneratedActions.run(`);
+      lines.push(`${inner}      context,`);
+      lines.push(`${inner}      ${dartString(target.bindingKey)},`);
+      lines.push(`${inner}      ${dartString(target.event)},`);
+      lines.push(`${inner}      value,`);
+      lines.push(`${inner}    );`);
+      lines.push(`${inner}  }`);
+    }
+    lines.push(`${inner}},`);
+  }
   const children = component.children ?? [];
   if (children.length && component.type === 'smart_container') {
     entry.children = true;
-    // Container children sit at their saved x/y like the runtime
-    // canvas, scaled to the container's rendered size.
-    const containerWidth = Number(component.position?.width) || 320;
-    const containerHeight = Number(component.position?.height) || 180;
+    // Children sit at their saved x/y INSIDE the container (web
+    // nestedCanvasStyle), never scaled on their own: the page canvas
+    // scales everything once. A MultiPage tab is as big as the MultiPage.
+    const frame = canvasFrame(tabOf ?? component, device);
+    if (!isCanvasPage(page)) {
+      const gap = Number(layoutStyleOf(component, device).gap) || 0;
+      lines.push(`${inner}children: <Widget>[`);
+      children.filter((child) => !layoutHidden(child, device)).forEach((child, index) => {
+        if (index && gap > 0) lines.push(`${inner}  const SizedBox(height: ${gap}),`);
+        lines.push(flowDart(child, page, level + 2, used, bindings, nestedKeys, device));
+      });
+      lines.push(`${inner}],`);
+    } else {
     lines.push(`${inner}children: <Widget>[`);
-    lines.push(`${inner}  SizedBox(`);
-    lines.push(`${inner}    height: ${containerHeight},`);
-    lines.push(`${inner}    child: LayoutBuilder(`);
-    lines.push(`${inner}      builder: (BuildContext context, BoxConstraints constraints) {`);
-    lines.push(`${inner}        final double scaleX = constraints.maxWidth / ${containerWidth};`);
-    lines.push(`${inner}        final double scaleY = constraints.maxHeight / ${containerHeight};`);
-    lines.push(`${inner}        return Stack(`);
-    lines.push(`${inner}          children: <Widget>[`);
-    for (const child of children) {
-      const position = child.position ?? {};
-      // Saved child positions are page-canvas coordinates at page
-      // level and container-relative inside popups; a child that
-      // fits inside the container at its saved x/y is relative.
-      const rawX = Number(position.x) || 0;
-      const rawY = Number(position.y) || 0;
-      const relative = rawX + (Number(position.width) || 0) <= containerWidth + 60
-        && rawY + (Number(position.height) || 0) <= containerHeight + 60
-        && (Number(component.position?.x) || 0) > 0;
-      const x = relative ? rawX : rawX - (Number(component.position?.x) || 0);
-      const y = relative ? rawY : rawY - (Number(component.position?.y) || 0);
-      const width = Number(position.width) || 320;
-      const height = Number(position.height) || 180;
-      const childDart = componentDart(child, page, level + 6, used, bindings, nestedKeys)
-        .trimEnd().replace(/,$/, '');
-      lines.push(`${inner}            Positioned(`);
-      lines.push(`${inner}              left: ${x} * scaleX,`);
-      lines.push(`${inner}              top: ${y} * scaleY,`);
-      lines.push(`${inner}              width: ${width} * scaleX,`);
-      lines.push(`${inner}              height: ${height} * scaleY,`);
-      lines.push(`${inner}              child: ${childDart.trimStart()},`);
-      lines.push(`${inner}            ),`);
+    lines.push(`${inner}  SmartContainerCanvas(`);
+    lines.push(`${inner}    width: ${frame.width},`);
+    lines.push(`${inner}    height: ${frame.height},`);
+    lines.push(`${inner}    children: <Widget>[`);
+    for (const child of inDrawingOrder(children, device)) {
+      lines.push(positionedDart(child, page, level + 3, used, bindings, nestedKeys, device));
     }
-    lines.push(`${inner}          ],`);
-    lines.push(`${inner}        );`);
-    lines.push(`${inner}      },`);
-    lines.push(`${inner}    ),`);
+    lines.push(`${inner}    ],`);
     lines.push(`${inner}  ),`);
     lines.push(`${inner}],`);
+    }
   } else if (children.length && component.type === 'smart_multipage') {
     entry.pages = true;
     lines.push(`${inner}pages: <SmartMultipagePage>[`);
-    for (const child of children) {
+    for (const child of children.filter((item) => !layoutHidden(item, device))) {
       lines.push(`${inner}  SmartMultipagePage(`);
       lines.push(`${inner}    pageKey: ${dartString(child.id)},`);
       if (typeof child.label === 'string') {
         lines.push(`${inner}    label: ${dartString(child.label)},`);
       }
-      const childDart = componentDart(child, page, level + 3, used, bindings, nestedKeys)
+      const pageIcon = child.properties?.pageIcon;
+      if (typeof pageIcon === 'string' && pageIcon && pageIcon !== 'none') {
+        lines.push(`${inner}    icon: ${dartString(pageIcon)},`);
+      }
+      const childDart = componentDart(child, page, level + 3, used, bindings, nestedKeys, component)
         .trimEnd().replace(/,$/, '');
       lines.push(`${inner}    child: ${childDart.trimStart()},`);
       lines.push(`${inner}  ),`);
@@ -311,8 +450,10 @@ function componentDart(component, page, level, used, bindings, nestedKeys) {
       + `${inner}    ${rendered.trimStart().replace(/,$/, '')},\n`
       + `${pad}),`;
   }
-  if (component.visible === false || component.properties?.layerPopup === true) {
-    // Popups start hidden like the runtime; binding visible opens.
+  if (component.visible === false) {
+    // Switched off in Page Builder: the web never draws it. A popup
+    // (layerPopup) is not switched off: its visible formula or an action
+    // opens it, so it must stay able to show.
     return `${pad}Visibility(\n${inner}visible: false,\n${inner}child: ${rendered.trimStart()}\n${pad}),`;
   }
   return rendered;
@@ -320,43 +461,42 @@ function componentDart(component, page, level, used, bindings, nestedKeys) {
 
 function pageDart(pkg, page, className, used, bindings, nestedKeys) {
   const roots = page.components;
+  const device = deviceOf(page);
   let child;
   if (!roots.length) {
     child = 'SizedBox.shrink()';
+  } else if (!isCanvasPage(page)) {
+    const fill = page.layout?.canvasFillColor;
+    child = [
+      'SmartTemplatePage(',
+      `        template: ${dartString(page.layout?.template || 'one-region')},`,
+      ...(page.standalonePresentation === true ? ['        fullscreen: true,'] : []),
+      ...(page.presentationLayout ? [`        presentationLayout: ${dartString(page.presentationLayout)},`] : []),
+      ...(typeof fill === 'string' && fill ? [`        canvasFillColor: ${dartString(fill)},`] : []),
+      '        children: <SmartFlowBox>[',
+      ...roots.filter((component) => !layoutHidden(component, device)).map((component) =>
+        flowDart(component, page, 5, used, bindings, nestedKeys, device)),
+      '        ],',
+      '      )',
+    ].join('\n');
   } else {
-    // Free-canvas layout like the web runtime: roots at their saved
-    // x/y/width/height, scaled from canvas size to the viewport.
-    const canvasWidth = Number(page.layout?.canvasWidth) || 1440;
-    const canvasHeight = Number(page.layout?.canvasHeight) || 900;
-    const positioned = roots.map((component) => {
-      const position = component.position ?? {};
-      const x = Number(position.x) || 0;
-      const y = Number(position.y) || 0;
-      const width = Number(position.width) || 320;
-      const height = Number(position.height) || 180;
-      const inner = componentDart(component, page, 7, used, bindings, nestedKeys)
-        .trimEnd().replace(/,$/, '');
-      return [
-        '              Positioned(',
-        `                left: ${x} * scaleX,`,
-        `                top: ${y} * scaleY,`,
-        `                width: ${width} * scaleX,`,
-        `                height: ${height} * scaleY,`,
-        `                child: ${inner.trimStart()},`,
-        '              ),',
-      ].join('\n');
-    }).join('\n');
-    child = `LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final double scaleX = constraints.maxWidth / ${canvasWidth};
-            final double scaleY = constraints.maxHeight / ${canvasHeight};
-            return Stack(
-              children: <Widget>[
-${positioned}
-              ],
-            );
-          },
-        )`;
+    // Every component at its saved place; SmartPageCanvas scales the whole
+    // page evenly, exactly like the published web page.
+    const canvasWidth = Number(page.layout?.canvasWidth) || 1920;
+    const canvasHeight = Number(page.layout?.canvasHeight) || 1080;
+    const fill = page.layout?.canvasFillColor;
+    child = [
+      'SmartPageCanvas(',
+      `        canvasWidth: ${canvasWidth},`,
+      `        canvasHeight: ${canvasHeight},`,
+      ...(typeof fill === 'string' && fill ? [`        canvasFillColor: ${dartString(fill)},`] : []),
+      ...(page.standalonePresentation === true ? ['        standalone: true,'] : []),
+      '        children: <Widget>[',
+      ...inDrawingOrder(roots, device).map((component) =>
+        positionedDart(component, page, 5, used, bindings, nestedKeys, device)),
+      '        ],',
+      '      )',
+    ].join('\n');
   }
   const title = typeof page.label === 'string' ? page.label : page.apiName;
   const componentIds = [];
@@ -469,19 +609,48 @@ export function generateDart(pkg, options = {}) {
       pageDart(pkg, page, className, used, bindings, nestedKeys));
     pages.push({ page, className, fileName });
   }
-  const home = pages.find(
-    (entry) => entry.page.apiName === (pkg.ui.homePageApiName ?? pkg.ui.pages[0].apiName),
-  ) ?? pages[0];
+  // One entry per page: the layouts saved for it, picked by screen size.
+  const byApi = new Map();
+  for (const entry of pages) {
+    byApi.set(entry.page.apiName, [...(byApi.get(entry.page.apiName) ?? []), entry]);
+  }
+  const homeApi = byApi.has(pkg.ui.homePageApiName)
+    ? pkg.ui.homePageApiName : pkg.ui.pages[0].apiName;
+  const pageWidget = (api) => {
+    const entries = byApi.get(api);
+    if (entries.length === 1) return `const ${entries[0].className}()`;
+    const variants = entries.map(({ page, className }) => {
+      const meta = page.meta ?? {};
+      const custom = page.variant === 'Custom' && meta.customTargetEnabled === true;
+      return [
+        '          SmartPageVariant(',
+        `            variant: ${page.variant ? dartString(page.variant) : 'null'},`,
+        ...(custom ? [
+          `            customMinWidth: ${Number(meta.customTargetMinWidth) || 320},`,
+          `            customMaxWidth: ${Number(meta.customTargetMaxWidth) || 10000},`,
+        ] : []),
+        `            builder: (BuildContext context) => const ${className}(),`,
+        '          ),',
+      ].join('\n');
+    }).join('\n');
+    return `SmartPageVariants(\n        variants: <SmartPageVariant>[\n${variants}\n        ],\n      )`;
+  };
   const imports = pages
     .map((entry) => `import 'pages/${entry.fileName}.dart';`)
     .join('\n');
-  const routes = pages
-    .map((entry) => `        ${dartString(entry.page.variantKey ?? entry.page.apiName)}: (context) => const ${entry.className}(),`)
-    .join('\n');
+  const variantKeys = pages.filter(({ page }) =>
+    page.variantKey && !byApi.has(page.variantKey));
+  const routes = [
+    ...[...byApi.keys()].map((api) =>
+      `        ${dartString(api)}: (context) => ${pageWidget(api)},`),
+    ...variantKeys.map(({ page, className }) =>
+      `        ${dartString(page.variantKey)}: (context) => const ${className}(),`),
+  ].join('\n');
+  const anyVariants = [...byApi.values()].some((entries) => entries.length > 1);
   const appName = pkg.manifest?.appName ?? pkg.manifest?.appApiName ?? 'App';
   files.set('web/lib/main.dart', `// Code generated by GO Publish codegen from ${appName} v${pkg.manifest?.version ?? pkg.ui.version ?? 1}. DO NOT EDIT.
 import 'package:flutter/material.dart';
-
+${anyVariants ? "import 'package:smart_widgets/smart_widgets.dart';\n" : ''}
 ${imports}
 
 /// Generated web app. Login is always via the platform; the shell
@@ -495,7 +664,7 @@ class GeneratedApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: ${dartString(appName)},
-      home: const ${home.className}(),
+      home: ${pageWidget(homeApi)},
       routes: <String, WidgetBuilder>{
 ${routes}
       },
@@ -1057,7 +1226,10 @@ linter:
   if (droppedProperties.size) {
     const blocking = [...droppedProperties.keys()]
       .filter((key) => droppedClassification(key) === 'needs widget');
-    if (blocking.length && options.blockOnNeedsWidget !== false) {
+    // Owner decision 2026-12-23: a setting GO does not draw yet is a
+    // warning in the publish report (uiGaps), never a blocked publish.
+    // blockOnNeedsWidget: true is for tests that want the hard stop.
+    if (blocking.length && options.blockOnNeedsWidget === true) {
       fail(`publish blocked: ${blocking.length} dropped properties need widget support: ${blocking.slice(0, 10).join(', ')}`, 'PARITY.md');
     }
     const section = (title, classification) => {
@@ -1073,10 +1245,10 @@ linter:
       + 'server (layout nesting, data.json query filter/object/'
       + 'columns/sort, visible/disabled binding state, page code). '
       + 'Runtime-ignored keys are dead in the web runtime and drop '
-      + 'silently. Any other dropped key blocks publish.\n\n'
+      + 'silently. Any other dropped key is a gap: listed here and in the publish warnings.\n\n'
       + section('Host-handled', 'host-handled')
       + section('Runtime ignores', 'runtime ignores')
-      + section('Needs widget (blocks publish)', 'needs widget'));
+      + section('Needs widget (gap)', 'needs widget'));
   }
   if (options.includeSmartWidgetsStub !== false) {
     const usedWidgets = [...used.values()]

@@ -18,7 +18,7 @@ import { validatePackage } from './validate.mjs';
 export { CodegenError } from './names.mjs';
 export { validatePackage } from './validate.mjs';
 export { generateGo, goModuleName } from './go.mjs';
-export { generateDart, COMPONENT_WIDGETS } from './dart.mjs';
+export { generateDart, COMPONENT_WIDGETS, uiGaps } from './dart.mjs';
 export { SUPPORTED_STEPS } from './steps.mjs';
 export { PURE_FUNCTIONS, DATA_FUNCTIONS } from './expressions.mjs';
 

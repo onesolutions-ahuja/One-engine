@@ -32,6 +32,8 @@ export function generateDart(
   options?: CodegenOptions,
 ): Map<string, string>;
 export function goModuleName(pkg: Record<string, unknown>): string;
+/** Saved settings of the last generated app that GO does not draw yet (type.setting + how many). */
+export function uiGaps(): Array<{ key: string; count: number }>;
 export const COMPONENT_WIDGETS: Record<string, string>;
 export const SUPPORTED_STEPS: Set<string>;
 export const PURE_FUNCTIONS: Set<string>;

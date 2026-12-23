@@ -828,6 +828,123 @@ class SmartMultipagePage {
   final bool selected;
   final String requested;
 }
+
+/// Page layout API of the real package (smart_page_layout.dart).
+class SmartPageCanvas extends StatelessWidget {
+  const SmartPageCanvas({
+    super.key,
+    required this.canvasWidth,
+    required this.canvasHeight,
+    this.canvasFillColor,
+    this.standalone = false,
+    this.children = const <Widget>[],
+  });
+
+  final double canvasWidth;
+  final double canvasHeight;
+  final String? canvasFillColor;
+  final bool standalone;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Stack(children: children);
+}
+
+class SmartContainerCanvas extends StatelessWidget {
+  const SmartContainerCanvas({
+    super.key,
+    required this.width,
+    required this.height,
+    required this.children,
+  });
+
+  final double width;
+  final double height;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: width,
+        height: height,
+        child: Stack(children: children),
+      );
+}
+
+class SmartFlowBox extends StatelessWidget {
+  const SmartFlowBox({
+    super.key,
+    this.region = 'main',
+    this.width,
+    this.height,
+    this.padding = 0,
+    this.margin = 0,
+    this.opacity,
+    this.offsetX = 0,
+    this.offsetY = 0,
+    this.rotation = 0,
+    this.fillRegion = false,
+    required this.child,
+  });
+
+  final String region;
+  final double? width;
+  final double? height;
+  final double padding;
+  final double margin;
+  final double? opacity;
+  final double offsetX;
+  final double offsetY;
+  final double rotation;
+  final bool fillRegion;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      SizedBox(width: width, height: height, child: child);
+}
+
+class SmartTemplatePage extends StatelessWidget {
+  const SmartTemplatePage({
+    super.key,
+    this.template = 'one-region',
+    this.fullscreen = false,
+    this.presentationLayout,
+    this.canvasFillColor,
+    this.children = const <SmartFlowBox>[],
+  });
+
+  final String template;
+  final bool fullscreen;
+  final String? presentationLayout;
+  final String? canvasFillColor;
+  final List<SmartFlowBox> children;
+
+  @override
+  Widget build(BuildContext context) => ListView(children: children);
+}
+
+class SmartPageVariant {
+  const SmartPageVariant({
+    required this.variant,
+    required this.builder,
+    this.customMinWidth,
+    this.customMaxWidth,
+  });
+
+  final String? variant;
+  final WidgetBuilder builder;
+  final double? customMinWidth;
+  final double? customMaxWidth;
+}
+
+class SmartPageVariants extends StatelessWidget {
+  const SmartPageVariants({super.key, required this.variants});
+
+  final List<SmartPageVariant> variants;
+
+  @override
+  Widget build(BuildContext context) => variants.first.builder(context);
+}
 ${widgets}
 `;
 }

@@ -405,13 +405,11 @@ class _FreeCanvasPage extends StatelessWidget {
       height: sizing.scrolls ? frameHeight : availableHeight,
       child: Padding(
         padding: EdgeInsets.only(left: marginLeft),
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: Transform.scale(
-            scale: sizing.scale,
-            alignment: Alignment.topLeft,
-            child: canvas,
-          ),
+        child: SmartScaledCanvas(
+          width: canvasWidth + extraWidth,
+          height: canvasHeight,
+          scale: sizing.scale,
+          child: canvas,
         ),
       ),
     );

@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { generate, CodegenError } from '../src/go-codegen/index.mjs';
+import { generate, CodegenError, uiGaps } from '../src/go-codegen/index.mjs';
 import { buildApp, writeFiles } from '../src/go-codegen/build.mjs';
 import { samplePackage } from '../src/go-codegen/sample.mjs';
 
@@ -240,14 +240,14 @@ test('REPEAT, STATE, TABLE, COLLECTION and nested formulas generate plain logic'
   assert.match(page, /home\/grid\/customButtons#0\.action/);
 });
 
-test('needs-widget dropped property blocks publish by default', () => {
+test('a setting GO does not draw is a named gap, not a blocked publish', () => {
   const pkg = clone(samplePackage());
   pkg.ui.pages[0].components[0].children[0].properties.totallyUnknownProp = 'x';
-  assert.throws(() => generate(pkg),
+  assert.throws(() => generate(pkg, { blockOnNeedsWidget: true }),
     /publish blocked: 1 dropped properties need widget support: smart_\w+\.totallyUnknownProp/);
-  // Opt-out exists for tests only; PARITY.md still lists the key.
-  const files = generate(pkg, { blockOnNeedsWidget: false });
-  assert.match(files.get('web/PARITY.md'), /Needs widget \(blocks publish\)/);
+  const files = generate(pkg);
+  assert.match(files.get('web/PARITY.md'), /Needs widget \(gap\)[\s\S]*totallyUnknownProp/);
+  assert.ok(uiGaps().some(({ key, count }) => /totallyUnknownProp$/.test(key) && count === 1));
 });
 
 test('host-handled and runtime-ignored dropped keys do not block', () => {

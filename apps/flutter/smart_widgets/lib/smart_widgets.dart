@@ -14,6 +14,15 @@ export 'src/smart_report_api.dart';
 export 'src/smart_types.dart';
 export 'src/smart_multipage_page.dart';
 export 'src/smart_mask.dart';
+export 'src/smart_page_layout.dart'
+    show
+        SmartContainerCanvas,
+        SmartFlowBox,
+        SmartPageCanvas,
+        SmartPageVariant,
+        SmartPageVariants,
+        SmartScaledCanvas,
+        SmartTemplatePage;
 export 'src/smart_icon_library.g.dart';
 export 'src/smart_button.dart';
 export 'src/smart_toggle.dart';

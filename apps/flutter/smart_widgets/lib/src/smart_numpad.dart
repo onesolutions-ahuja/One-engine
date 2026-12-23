@@ -960,14 +960,14 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                     focusNode: _headerFocus,
                     readOnly: _disabled,
                     obscureText: _isPin,
-                    style: smartTextStyle(
+                    style: smartInputStyle(context, smartTextStyle(
                       fontSize: headerFontSize,
                       color: smartColor(component.headerTextColor) ??
                           const Color(0xFF0F172A),
                       fontWeight: component.headerBold
                           ? FontWeight.w700
                           : FontWeight.w400,
-                    ),
+                    )),
                     cursorColor: const Color(0xFF2563EB),
                     backgroundCursorColor: const Color(0x00000000),
                     textAlign: headerAlign,

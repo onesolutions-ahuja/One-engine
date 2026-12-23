@@ -17,3 +17,4 @@
   and GO drift apart. The list only shrinks.
 - "Handled" in that list means the widget uses the setting, not that it was compared on screen.
 - If something cannot match, stop and ask the owner. Say plainly what is done, not done and not checked.
+- Font: Inter in the published web app and the GO web app; the GO phone app keeps the phone's own font.

@@ -373,8 +373,8 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
                 child: EditableText(
                   controller: _addingName,
                   focusNode: _addingFocus,
-                  style: smartTextStyle(
-                      fontSize: 13.3333, color: const Color(0xFF000000)),
+                  style: smartInputStyle(context, smartTextStyle(
+                      fontSize: 13.3333, color: const Color(0xFF000000))),
                   cursorColor: const Color(0xFF007AFF),
                   backgroundCursorColor: const Color(0xFF8E8E93),
                   onSubmitted: (_) => _submitAdd(),

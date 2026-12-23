@@ -46,4 +46,6 @@ test('Inter ships with the app: font file, licence and one global @font-face',()
  const css=readFileSync(new URL('src/core/workspace/WorkspaceTheme/design-system.css',root),'utf8');
  assert.match(css,/@font-face\{font-family:"Inter"[^}]*\/fonts\/inter-latin-wght-normal\.woff2/);
  assert.match(fontStack('inter')!,/^Inter,/);
+ // Smart components use it by default, like the GO web app.
+ assert.match(css,/:root\{--md-font-family:Inter,/);
 });

@@ -325,7 +325,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
               child: EditableText(
                 controller: controller,
                 focusNode: focusNode,
-                style: code
+                style: smartInputStyle(context, code
                     ? const TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w600,
@@ -334,7 +334,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
                         color: Color(0xFF1D1D1F),
                         fontFamily: 'monospace',
                       )
-                    : style(14, color: const Color(0xFF1D1D1F)),
+                    : style(14, color: const Color(0xFF1D1D1F))),
                 cursorColor: const Color(0xFF007AFF),
                 backgroundCursorColor: const Color(0xFF8E8E93),
                 textAlign: code ? TextAlign.center : TextAlign.left,

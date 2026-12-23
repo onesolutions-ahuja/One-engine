@@ -831,8 +831,8 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                       EditableText(
                         controller: _searchController,
                         focusNode: _searchFocus,
-                        style: smartTextStyle(
-                            fontSize: 14, color: const Color(0xFF1D1D1F)),
+                        style: smartInputStyle(context, smartTextStyle(
+                            fontSize: 14, color: const Color(0xFF1D1D1F))),
                         cursorColor: const Color(0xFF007AFF),
                         backgroundCursorColor: const Color(0x00000000),
                         maxLines: 1,

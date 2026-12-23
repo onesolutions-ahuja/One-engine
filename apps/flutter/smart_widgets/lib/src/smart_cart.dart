@@ -2217,7 +2217,7 @@ class _QtyBoxState extends State<_QtyBox> {
             focusNode: _focusNode,
             readOnly: widget.disabled,
             textAlign: TextAlign.center,
-            style: widget.style,
+            style: smartInputStyle(context, widget.style),
             cursorColor: const Color(0xFF007AFF),
             backgroundCursorColor: const Color(0xFF8E8E93),
             keyboardType: TextInputType.number,

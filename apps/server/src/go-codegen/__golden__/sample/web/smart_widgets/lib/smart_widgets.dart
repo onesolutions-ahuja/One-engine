@@ -158,6 +158,9 @@ class SmartMultipagePage {
   final String requested;
 }
 
+/// Inter, as the real package ships it (smart_font.dart).
+const String smartWebFontFamily = 'packages/smart_widgets/Inter';
+
 /// Page layout API of the real package (smart_page_layout.dart).
 class SmartPageCanvas extends StatelessWidget {
   const SmartPageCanvas({

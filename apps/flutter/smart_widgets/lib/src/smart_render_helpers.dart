@@ -7,6 +7,8 @@ import 'dart:ui' show ColorFilter, ImageFilter;
 
 import 'package:flutter/widgets.dart';
 
+import 'smart_font.dart';
+
 /// Web number(value, fallback, min, max): a numeric value clamped to
 /// [minimum]..[maximum], anything else the fallback. Saved '' means "not
 /// set" (the converter fills it as the default), so it takes the fallback
@@ -176,7 +178,7 @@ String? smartFontFamily(String? value) => switch (value) {
       'segoe-ui' => 'Segoe UI',
       'segoe-ui-variable' => 'Segoe UI Variable Text',
       'cascadia-mono' => 'Cascadia Mono',
-      'inter' => 'Inter',
+      'inter' => smartWebFontFamily,
       'sans' => 'Arial',
       'serif' => 'Georgia',
       'mono' => 'Consolas',
@@ -264,6 +266,14 @@ TextStyle smartTextStyle({
     fontFamilyFallback: smartFontFamilyFallback,
   );
 }
+
+/// A typing box in the font around it: EditableText does not take the
+/// surrounding font by itself (web inputs use font: inherit).
+TextStyle smartInputStyle(BuildContext context, TextStyle style) =>
+    style.fontFamily != null
+        ? style
+        : style.copyWith(
+            fontFamily: DefaultTextStyle.of(context).style.fontFamily);
 
 /// Card overlay box (SmartCardOverlay.js smartOverlayBoxStyle): solid
 /// card-body colour, or frosted - that colour at 60% alpha over a

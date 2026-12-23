@@ -310,7 +310,7 @@ class _SmartTextboxValueState extends State<_SmartTextboxValue> {
     return EditableText(
       controller: _controller,
       focusNode: _focusNode,
-      style: widget.style,
+      style: smartInputStyle(context, widget.style),
       cursorColor: widget.style.color ?? const Color(0xFF1E293B),
       backgroundCursorColor: const Color(0x00000000),
       textAlign: widget.textAlign,

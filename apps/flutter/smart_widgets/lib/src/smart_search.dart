@@ -299,11 +299,11 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                           controller: _controller,
                           focusNode: _focusNode,
                           readOnly: _disabled,
-                          style: smartTextStyle(
+                          style: smartInputStyle(context, smartTextStyle(
                               fontSize: fontSize,
                               color: foreground,
                               fontFamily:
-                                  smartFontFamily(component.fontFamily)),
+                                  smartFontFamily(component.fontFamily))),
                           cursorColor: const Color(0xFF007AFF),
                           backgroundCursorColor: const Color(0x00000000),
                           textAlign: smartTextAlign(component.labelAlignment),

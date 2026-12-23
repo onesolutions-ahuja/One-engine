@@ -325,7 +325,7 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
           EditableText(
             controller: controller,
             focusNode: focusNode,
-            style: smartTextStyle(fontSize: 13, color: const Color(0xFF1D1D1F)),
+            style: smartInputStyle(context, smartTextStyle(fontSize: 13, color: const Color(0xFF1D1D1F))),
             cursorColor: const Color(0xFF007AFF),
             backgroundCursorColor: const Color(0xFF8E8E93),
             onChanged: onChanged,
@@ -2573,8 +2573,8 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                 controller: _promptController,
                 focusNode: _promptFocus,
                 autofocus: true,
-                style: smartTextStyle(
-                    fontSize: 14, color: const Color(0xFF1D1D1F)),
+                style: smartInputStyle(context, smartTextStyle(
+                    fontSize: 14, color: const Color(0xFF1D1D1F))),
                 cursorColor: const Color(0xFF007AFF),
                 backgroundCursorColor: const Color(0xFF8E8E93),
               ),
@@ -2706,8 +2706,8 @@ class _ReportTextFieldState extends State<_ReportTextField> {
               EditableText(
                 controller: _controller,
                 focusNode: _focusNode,
-                style: smartTextStyle(
-                    fontSize: 13, color: const Color(0xFF1D1D1F)),
+                style: smartInputStyle(context, smartTextStyle(
+                    fontSize: 13, color: const Color(0xFF1D1D1F))),
                 cursorColor: const Color(0xFF007AFF),
                 backgroundCursorColor: const Color(0xFF8E8E93),
                 onChanged: (String value) {

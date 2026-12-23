@@ -497,13 +497,13 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                     controller: _controller,
                     focusNode: _focusNode,
                     readOnly: _disabled,
-                    style: smartTextStyle(
+                    style: smartInputStyle(context, smartTextStyle(
                       fontSize: fontSize,
                       color: foreground,
                       fontWeight: component.headerBold
                           ? FontWeight.w700
                           : FontWeight.w400,
-                    ),
+                    )),
                     cursorColor: const Color(0xFF007AFF),
                     backgroundCursorColor: const Color(0x00000000),
                     textAlign: smartTextAlign(component.labelAlignment),

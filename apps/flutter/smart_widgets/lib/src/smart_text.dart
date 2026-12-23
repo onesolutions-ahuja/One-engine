@@ -540,7 +540,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
                 child: EditableText(
                   controller: _controller,
                   focusNode: _focusNode,
-                  style: widget.style,
+                  style: smartInputStyle(context, widget.style),
                   cursorColor: widget.style.color ?? const Color(0xFF1D1D1F),
                   backgroundCursorColor: const Color(0x00000000),
                   selectionColor: const Color(0x4D007AFF),

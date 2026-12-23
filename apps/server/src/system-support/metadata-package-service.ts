@@ -62,6 +62,13 @@ const apiNamePattern=/^[A-Za-z][A-Za-z0-9_]{0,127}$/;
 const DEVICE_LAYOUT_VARIANTS=['Tablet','Mobile','Custom'] as const;
 const canonicalPackage=(value:Omit<MetadataPackage,'digest'>)=>JSON.stringify(value);
 const digestOf=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+/** Key order is not part of a package: SQL jsonb storage reorders object keys. */
+const sortedKeys=(value:unknown):unknown=>Array.isArray(value)?value.map(sortedKeys)
+ :value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort()
+  .map(key=>[key,sortedKeys((value as Record<string,unknown>)[key])])):value;
+export const packageDigest=(value:unknown)=>digestOf(sortedKeys(JSON.parse(JSON.stringify(value))));
+/** Largest app package (design only, no records). Set by the owner. */
+export const MAX_PACKAGE_BYTES=21_000_000;
 const definitionFields=(value:MetadataObject)=>value.fields.map(({id:_id,...field})=>field);
 const objectDigest=(value:MetadataObject)=>digestOf({
  apiName:value.apiName,label:value.label,kind:value.kind,fields:definitionFields(value)
@@ -237,7 +244,9 @@ function validatePackage(raw:unknown):MetadataPackage{
    ...(contents.objectConfigurations!==undefined?{objectConfigurations:objectConfigurations as ObjectConfiguration[]}:{}),
    ...(contents.permissionSets!==undefined?{permissionSets:permissionSets as PackagePermissionSet[]}:{})}
  };
- if(Buffer.byteLength(canonicalPackage(body))>1_000_000||digestOf(body)!==p.digest)
+ // Files exported before the order-independent digest keep working.
+ if(Buffer.byteLength(canonicalPackage(body))>MAX_PACKAGE_BYTES
+  ||(packageDigest(body)!==p.digest&&digestOf(body)!==p.digest))
   throw Error('Metadata package integrity check failed');
  const names=new Set<string>();
  for(const item of [...body.contents.objects.map(x=>['object',x.apiName]),
@@ -498,8 +507,8 @@ export class MetadataPackageService{
    dependencies:this.dependencies(contents),contents
   };
   const json=canonicalPackage(body);
-  if(Buffer.byteLength(json)>1_000_000)throw Error('Package exceeds the 1 MB portable artifact limit');
-  return {...body,digest:createHash('sha256').update(json).digest('hex')};
+  if(Buffer.byteLength(json)>MAX_PACKAGE_BYTES)throw Error('Package exceeds the 21 MB limit');
+  return {...body,digest:packageDigest(body)};
  }
  private async dependenciesMissing(tenant:string,dependencies:Dependency[],contents:PackageContent){
   const internal=new Set<string>();
@@ -864,7 +873,8 @@ export class MetadataPackageService{
      const editor=await pages.editor(tenant,page.apiName,variant) as Record<string,unknown>;
      await pages.saveLayoutDraft(tenant,page.apiName,variant,{...layout,apiName:page.apiName,
       label:editor.label,activationAssignments:editor.activationAssignments,
-      draftRevision:editor.draftRevision,desktopDraftRevision:editor.desktopDraftRevision},user);
+      // Its Desktop parent may only be created by this very save, so no parent revision is sent.
+      draftRevision:editor.draftRevision,desktopDraftRevision:undefined},user);
      await pages.publishLayout(tenant,page.apiName,variant,undefined,user);
     }
    }

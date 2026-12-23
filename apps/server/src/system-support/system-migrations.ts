@@ -237,6 +237,16 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
  FOREIGN KEY(app_id,version) REFERENCES md_app_package_versions(app_id,version) ON DELETE CASCADE
 );
 `);
+  // AppExchange: the publisher may hide an app from the store or delete it from the store.
+  // Tenants that installed it keep their copy either way.
+  await client.query(`ALTER TABLE md_app_publications
+    ADD COLUMN IF NOT EXISTS listed boolean NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS removed_at timestamptz`);
+  // Which App Studio version the store last wrote in a tenant (a later version means: edited).
+  await client.query(`CREATE TABLE IF NOT EXISTS md_app_store_copies(
+    tenant_id uuid NOT NULL REFERENCES md_tenants(id), app_id uuid NOT NULL REFERENCES md_apps(id),
+    store_version integer NOT NULL, app_version integer NOT NULL, written_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(tenant_id,app_id))`);
   // App prerequisites (connectors / tenant callouts) detected at publish time.
   await client.query(`ALTER TABLE md_app_package_manifests
     ADD COLUMN IF NOT EXISTS prerequisites jsonb NOT NULL DEFAULT '[]'::jsonb`);

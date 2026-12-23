@@ -30,8 +30,10 @@ type requestCache struct {
 	// writtenObjects collects objects written in this request,
 	// for changed-data refresh after an action.
 	writtenObjects map[string]bool
-	hits           int
-	misses         int
+	// pageValues: the page's values as this request's action left them.
+	pageValues map[string]Value
+	hits       int
+	misses     int
 }
 
 // withRequestCache returns a context carrying a request cache,

@@ -161,6 +161,86 @@ class SmartMultipagePage {
 /// Inter, as the real package ships it (smart_font.dart).
 const String smartWebFontFamily = 'packages/smart_widgets/Inter';
 
+/// Page session API of the real package (smart_page_session.dart).
+enum SmartScreenMode { popup, fullscreen, forced }
+
+class SmartScreenRequest {
+  const SmartScreenRequest({
+    this.page = '',
+    this.recordId = '',
+    this.popup,
+    this.multiPage = '',
+    this.tab = 0,
+  });
+
+  final String page;
+  final String recordId;
+  final SmartScreenMode? popup;
+  final String multiPage;
+  final int tab;
+}
+
+class SmartPageError implements Exception {
+  const SmartPageError(this.message);
+  final String message;
+}
+
+abstract class SmartPageServer {
+  Future<Map<String, Object?>> pageData(
+      String page, Map<String, Object?> values, List<String> changed);
+
+  Future<Map<String, Object?>> action({
+    required String page,
+    required String bindingKey,
+    required String event,
+    required Map<String, Object?> values,
+    required List<String> changed,
+    required String requestId,
+  });
+}
+
+class SmartPageSession {
+  SmartPageSession({
+    required this.page,
+    required SmartPageServer server,
+    required SmartBindingController Function(String id) bindingFor,
+    required this.context,
+    required BuildContext? Function() host,
+    required void Function(String key, Object? value) onSetting,
+    required Future<bool> Function(
+            SmartPageSession from, SmartScreenRequest request)
+        onScreen,
+    void Function(String id, String property, Object? value)? onLook,
+    Map<String, String> names = const <String, String>{},
+    String recordId = '',
+  });
+
+  final String page;
+  final BuildContext? Function() context;
+
+  void start({
+    Iterable<String> ids = const <String>[],
+    Set<String> plain = const <String>{},
+    Map<String, String> tapActions = const <String, String>{},
+    Map<String, String> changeActions = const <String, String>{},
+    Map<String, List<String>> tabs = const <String, List<String>>{},
+    SmartScreenRequest request = const SmartScreenRequest(),
+  }) {}
+
+  Future<void> run(
+          String id, String bindingKey, String event, Object? value) async {}
+
+  void close() {}
+}
+
+Future<void> openSmartScreen(
+  BuildContext context, {
+  required WidgetBuilder page,
+  required double canvasWidth,
+  required double canvasHeight,
+  SmartScreenMode mode = SmartScreenMode.popup,
+}) async {}
+
 /// Page layout API of the real package (smart_page_layout.dart).
 class SmartPageCanvas extends StatelessWidget {
   const SmartPageCanvas({

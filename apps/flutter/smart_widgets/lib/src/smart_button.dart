@@ -133,7 +133,9 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         widget.bound.record ?? widget.bound.value ?? button.clickValue;
     Future<void>.sync(() async {
       await widget.bound.onTap?.call(tapValue);
-      button.onClick?.call(tapValue);
+      // The page's action: the button stays busy until it is done.
+      final dynamic running = (button.onClick as dynamic)?.call(tapValue);
+      if (running is Future) await running;
     }).catchError((Object _) {}).whenComplete(() {
       _workingTimer?.cancel();
       _tapRunning = false;

@@ -55,6 +55,7 @@ type stepGuard struct {
 type screenSpec struct {
 	Page      string
 	Mode      string
+	ModeGiven *bool
 	Record    *exprNode
 	MultiPage string
 	Tab       *int
@@ -173,6 +174,7 @@ func (target *screenSpec) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Page      string    `json:"page"`
 		Mode      string    `json:"mode"`
+		ModeGiven *bool     `json:"modeGiven"`
 		Record    *exprNode `json:"record"`
 		MultiPage string    `json:"multiPage"`
 		Tab       *int      `json:"tab"`
@@ -335,7 +337,6 @@ var (
 	errExitLoop   = errors.New("exit loop")
 	errExitSub    = errors.New("exit sub")
 	errNeedsInput = errors.New("action needs client input")
-	errStopAction = errors.New("stop action")
 )
 
 // runBinding executes one binding: an action-flows event or action
@@ -352,22 +353,12 @@ func (core *engineCore) runBinding(ctx context.Context, session Session, pkg *te
 	state := newActionState(core, session, pkg, inputs)
 	state.bindingKey = bindingKey
 	state.event = event
-	if event == "ok" || event == "yes" || event == "no" {
-		// Branch re-run after an info/confirm screen: the same
-		// binding's steps, skipping everything before that screen.
-		state.branchEvent = event
-	}
+	// The answer of a message box runs as an action of its own:
+	// "click__box1__yes" is what follows Yes or OK in the first box.
+	event, answers := splitBoxEvent(event)
 	switch parsed.Kind {
 	case "action-flows":
 		flow := parsed.Events[event]
-		if flow == nil && state.branchEvent != "" {
-			flow = parsed.Events["click"]
-			if flow == nil && len(parsed.Events) == 1 {
-				for _, only := range parsed.Events {
-					flow = only
-				}
-			}
-		}
 		if flow == nil && event == "" && len(parsed.Events) == 1 {
 			for _, only := range parsed.Events {
 				flow = only
@@ -376,9 +367,9 @@ func (core *engineCore) runBinding(ctx context.Context, session Session, pkg *te
 		if flow == nil {
 			return ActionResult{}, &Error{Code: CodeNotFound, Message: "Binding " + bindingKey + " has no event " + event}
 		}
-		return state.runStepsResult(ctx, flow.Steps)
+		return state.runAnswer(ctx, bindingKey, event, answers, flow.Steps)
 	case "action":
-		return state.runStepsResult(ctx, parsed.Steps)
+		return state.runAnswer(ctx, bindingKey, event, answers, parsed.Steps)
 	case "general-code":
 		// Subs are inlined at call sites by the converter; a bare
 		// general-code binding has nothing to run on its own.
@@ -439,7 +430,7 @@ func (state *actionState) runStepsResult(ctx context.Context, steps []*step) (Ac
 		result.Values[name] = value
 	}
 	switch {
-	case err == nil, errors.Is(err, errExitSub), errors.Is(err, errStopAction),
+	case err == nil, errors.Is(err, errExitSub),
 		errors.Is(err, errWait):
 		return result, nil
 	case errors.Is(err, errNeedsInput):
@@ -458,12 +449,6 @@ func (state *actionState) runSteps(ctx context.Context, steps []*step) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if state.branchEvent != "" && !state.branchDone && current != nil &&
-			!state.isBranchStep(current) {
-			// Already saved before the info/confirm screen; the
-			// branch re-run must not run it again.
-			continue
-		}
 		if err := state.runStep(ctx, current); err != nil {
 			if errors.Is(err, errWait) {
 				state.waitRemaining = append(state.waitRemaining, steps[index+1:]...)
@@ -474,16 +459,70 @@ func (state *actionState) runSteps(ctx context.Context, steps []*step) error {
 	return nil
 }
 
-// isBranchStep reports whether a step is the info/confirm screen a
-// branch event answers (ACTIONS containers are searched inside).
-func (state *actionState) isBranchStep(current *step) bool {
-	switch state.branchEvent {
-	case "ok":
-		return current.Name == "INFOSCREEN" || current.Name == "ACTIONS"
-	case "yes", "no":
-		return current.Name == "CONFIRMSCREEN" || current.Name == "ACTIONS"
+// splitBoxEvent takes "click__box1__yes__box2__no" apart: the event and
+// the answers given, first box first.
+func splitBoxEvent(event string) (string, []string) {
+	parts := strings.Split(event, "__box")
+	return parts[0], parts[1:]
+}
+
+// boxNames numbers the message boxes of one action from top to bottom,
+// also those inside IF; the boxes inside an answer belong to that
+// answer. The generated code numbers them the same way.
+func boxNames(steps []*step, prefix string) map[*step]string {
+	names := map[*step]string{}
+	var walk func(steps []*step)
+	walk = func(steps []*step) {
+		for _, current := range steps {
+			if current == nil {
+				continue
+			}
+			if current.Name == "INFOSCREEN" || current.Name == "CONFIRMSCREEN" {
+				names[current] = fmt.Sprintf("%s__box%d", prefix, len(names)+1)
+				continue
+			}
+			walk(current.Body)
+			walk(current.ElseBody)
+		}
 	}
-	return false
+	walk(steps)
+	return names
+}
+
+func (state *actionState) answerEvent(box *step, answer string, steps []*step) string {
+	name := state.boxes[box]
+	if name == "" || len(steps) == 0 {
+		return ""
+	}
+	return name + "__" + answer
+}
+
+// runAnswer runs an action, or only what follows one answer in it.
+func (state *actionState) runAnswer(ctx context.Context, bindingKey string, event string,
+	answers []string, steps []*step) (ActionResult, error) {
+	state.event = event
+	state.boxes = boxNames(steps, event)
+	for _, answer := range answers {
+		number, choice, _ := strings.Cut(answer, "__")
+		name := state.event + "__box" + number
+		var box *step
+		for candidate, known := range state.boxes {
+			if known == name {
+				box = candidate
+			}
+		}
+		if box == nil || choice != "yes" && choice != "no" {
+			return ActionResult{}, &Error{Code: CodeNotFound,
+				Message: "Binding " + bindingKey + " has no answer " + name + "__" + choice}
+		}
+		steps = box.Body
+		if choice == "no" {
+			steps = box.ElseBody
+		}
+		state.event = name + "__" + choice
+		state.boxes = boxNames(steps, state.event)
+	}
+	return state.runStepsResult(ctx, steps)
 }
 
 // guardsPass evaluates a step's guards: every guard must be true for
@@ -614,6 +653,7 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 			return err
 		}
 		state.variables[current.Object] = value
+		SetPageValue(state.inputs.Values, current.Object, value)
 		state.addEffect(Effect{Kind: EffectSetValue, Component: current.Object, Value: value})
 		return nil
 	case "EXITLOOP":
@@ -629,18 +669,15 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		state.addEffect(Effect{Kind: EffectLockScreen})
 		return nil
 	case "INFOSCREEN":
-		if state.branchEvent == "ok" && !state.branchDone {
-			state.branchDone = true
-			return state.runSteps(ctx, current.Body)
-		}
 		message, style, size, err := state.messageStyleSize(ctx, current)
 		if err != nil {
 			return err
 		}
-		state.addEffect(Effect{Kind: EffectInfoScreen, Message: message, Style: style, Size: size})
-		// The save before the box commits; the branch body runs
-		// when the client re-runs this binding with event "ok".
-		return errStopAction
+		// Shown after the save. What follows OK runs when it is tapped;
+		// the other steps of this action go on.
+		state.addEffect(Effect{Kind: EffectInfoScreen, Message: message, Style: style, Size: size,
+			Yes: state.answerEvent(current, "yes", current.Body)})
+		return nil
 	case "CONFIRMSCREEN":
 		return state.confirmScreen(ctx, current)
 	case "LOCATION":
@@ -741,6 +778,11 @@ func (state *actionState) screenEffect(ctx context.Context, current *step) error
 		}
 		if screen.MultiPage != "" {
 			effect.Component = screen.MultiPage
+			// SCREEN(Page, Pages, 3) only switches the tab where Page is
+			// open; a blank mode says so.
+			if screen.ModeGiven != nil && !*screen.ModeGiven {
+				effect.Mode = ""
+			}
 		}
 		if screen.Tab != nil {
 			effect.Tab = fmt.Sprintf("%d", *screen.Tab)
@@ -787,22 +829,15 @@ func (state *actionState) messageStyleSize(ctx context.Context, current *step) (
 }
 
 func (state *actionState) confirmScreen(ctx context.Context, current *step) error {
-	if (state.branchEvent == "yes" || state.branchEvent == "no") && !state.branchDone {
-		branch := state.branchEvent
-		state.branchDone = true
-		if branch == "yes" {
-			return state.runSteps(ctx, current.Body)
-		}
-		return state.runSteps(ctx, current.ElseBody)
-	}
 	message, style, size, err := state.messageStyleSize(ctx, current)
 	if err != nil {
 		return err
 	}
-	state.addEffect(Effect{Kind: EffectConfirmScreen, Message: message, Style: style, Size: size})
-	// The save before the box commits; Yes/No re-run this binding
-	// with event "yes"/"no", each in its own transaction.
-	return errStopAction
+	// Shown after the save; Yes and No run as actions of their own.
+	state.addEffect(Effect{Kind: EffectConfirmScreen, Message: message, Style: style, Size: size,
+		Yes: state.answerEvent(current, "yes", current.Body),
+		No:  state.answerEvent(current, "no", current.ElseBody)})
+	return nil
 }
 
 // waitStep stops the action and asks the engine to schedule the
@@ -888,12 +923,14 @@ func (state *actionState) setEffect(ctx context.Context, current *step) error {
 	}
 	switch current.Name {
 	case "VALUE":
+		SetPageValue(state.inputs.Values, current.Object, value)
 		state.addEffect(Effect{Kind: EffectSetValue, Component: current.Object, Value: value})
 	case "PROPERTY":
 		component, property := current.Object, ""
 		if dot := strings.LastIndex(current.Object, "."); dot > 0 {
 			component, property = current.Object[:dot], current.Object[dot+1:]
 		}
+		SetPageProperty(state.inputs.Values, component, property, value)
 		state.addEffect(Effect{Kind: EffectSetProperty, Component: component, Property: property, Value: value})
 	case "PAGEVALUE":
 		parts := strings.SplitN(current.Object, ".", 3)

@@ -281,14 +281,14 @@ func TestConfirmEffectAndBranches(t *testing.T) {
 	if result.Values["before"] != 1.0 {
 		t.Fatalf("before = %v", result.Values["before"])
 	}
-	if _, ran := result.Values["after"]; ran {
-		t.Fatal("steps after confirm must not run before the answer")
+	if result.Values["after"] != 2.0 {
+		t.Fatal("the box shows after the save: the other steps go on")
 	}
-	// Yes: branch body, then steps after the screen. Steps before
-	// the screen already saved and do not re-run.
+	yes, no := result.Effects[0].Yes, result.Effects[0].No
+	// Yes runs only its own steps: the rest is saved already.
 	session := Session{tenantID: "tenant-1", userID: "user-1"}
 	result, err = core.runBinding(context.Background(), session, pkg,
-		"TillPage/PayButton/click", "yes", ActionInputs{})
+		"TillPage/PayButton/click", yes, ActionInputs{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,11 +298,11 @@ func TestConfirmEffectAndBranches(t *testing.T) {
 	if _, ran := result.Values["before"]; ran {
 		t.Fatal("pre-confirm steps must not re-run on the branch")
 	}
-	if result.Values["after"] != 2.0 {
-		t.Fatalf("after = %v", result.Values["after"])
+	if _, ran := result.Values["after"]; ran {
+		t.Fatal("steps after the box must not run twice")
 	}
 	result, err = core.runBinding(context.Background(), session, pkg,
-		"TillPage/PayButton/click", "no", ActionInputs{})
+		"TillPage/PayButton/click", no, ActionInputs{})
 	if err != nil {
 		t.Fatal(err)
 	}

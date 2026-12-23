@@ -77,7 +77,7 @@ func TestPageFormulasReachTheirSettings(t *testing.T) {
 
 	// A written Product refreshes the total and the rows, nothing else.
 	noteWrittenObject(ctx, "Product")
-	_, changed, err := server.changedDataFor(ctx, session, pkg, "home", nil)
+	_, changed, err := server.changedDataFor(ctx, session, pkg, "home", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestPageFormulasReachTheirSettings(t *testing.T) {
 	// A page value alone refreshes what reads it.
 	ctx = withRequestCache(context.Background())
 	_, changed, err = server.changedDataFor(ctx, session, pkg, "home",
-		map[string]Value{"ThisPage.dark.Value": true})
+		map[string]Value{"ThisPage.dark.Value": true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

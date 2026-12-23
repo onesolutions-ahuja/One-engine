@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, lstatSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE, formulaScope, isFormulaValue, widgetForType } from './catalog.mjs';
+import { componentInstanceNames, componentStateName } from './component-names.mjs';
 import { convertBindingValue, collectSubs } from './formula/bindings.mjs';
 import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
@@ -192,8 +193,11 @@ function convertPage(page, report, context = {}) {
     seenIds.add(c.id);
   }
   const nodes = new Map();
+  // @ThisPage.<name> of every part, by the published app's rule.
+  const stateNames = componentInstanceNames(flat);
   for (const c of flat) {
     const type = normalizeType(c.type);
+    const stateName = componentStateName(stateNames.get(c.id));
     const widget = widgetForType(type);
     if (!widget) {
       // Proper converter, no shortcuts: a component the catalog does not
@@ -319,6 +323,7 @@ function convertPage(page, report, context = {}) {
     nodes.set(c.id, {
       id: c.id, type, ...(c.type !== type ? { sourceType: c.type } : {}), widget,
       ...(c.label !== undefined ? { label: c.label } : {}), ...(c.name ? { name: c.name } : {}),
+      ...(stateName ? { stateName } : {}),
       ...(c.visible !== undefined ? { visible: c.visible } : {}),
       ...(Object.keys(extraTop).length ? { meta: extraTop } : {}),
       ...(c.region ? { region: c.region } : {}),

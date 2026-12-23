@@ -3,6 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:smart_widgets/smart_widgets.dart';
 
 import 'pages/home_page.dart';
+import 'shell.dart';
+
+/// Every page SCREEN can open, by its API name.
+final Map<String, GeneratedScreen> _screens = <String, GeneratedScreen>{
+  'home': GeneratedScreen(
+    size: const Size(1920, 1080),
+    builder: (BuildContext context, SmartScreenRequest request) => HomePage(request: request),
+  ),
+};
 
 /// Generated web app. Login is always via the platform; the shell
 /// binds the session to this tenant app before showing a page. A
@@ -15,6 +24,7 @@ class GeneratedApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Till App',
+      navigatorKey: GeneratedScreens.navigator,
       // Inter, like the published web app, also in menus and pop-ups.
       theme: ThemeData(fontFamily: smartWebFontFamily),
       builder: (BuildContext context, Widget? child) => DefaultTextStyle(
@@ -30,5 +40,6 @@ class GeneratedApp extends StatelessWidget {
 }
 
 void main() {
+  GeneratedScreens.pages = _screens;
   runApp(const GeneratedApp());
 }

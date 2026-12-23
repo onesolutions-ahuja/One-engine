@@ -72,7 +72,7 @@ test('generated Dart: one page file, smart widgets, binding keys', () => {
   // A formula shows the server's answer, never its own text.
   assert.match(page, /textSource: GeneratedFormula\.text\('home\/title\/textSource'\)/);
   assert.doesNotMatch(page, /=@Product\.Name/);
-  assert.match(page, /onClick: \(value\) => GeneratedActions\.run\(/);
+  assert.match(page, /onClick: \(value\) => page\.run\(/);
   assert.match(files.get('web/pubspec.yaml'), /smart_widgets:/);
   assert.match(files.get('web/smart_widgets/lib/smart_widgets.dart'),
     /STUB smart_widgets package/);
@@ -172,9 +172,11 @@ test('CONFIRMSCREEN is an effect with yes/no branch functions', () => {
   const fn = files.get('app/functions/home_pay_action_flows_click.go');
   assert.match(fn, /Kind: engine\.EffectConfirmScreen/);
   assert.doesNotMatch(fn, /NeedsConfirm/);
-  assert.match(files.get('app/functions/home_pay_action_flows_click_yes.go'), /"Yes"/);
-  assert.match(files.get('app/functions/home_pay_action_flows_click_no.go'), /"No"/);
-  assert.match(files.get('app/app.go'), /"yes"/);
+  const answer = (name) => files.get([...files.keys()].find((path) =>
+    path.startsWith('app/functions/home_pay_action_flows_click') && path.endsWith(`_${name}.go`)));
+  assert.match(answer('yes'), /"Yes"/);
+  assert.match(answer('no'), /"No"/);
+  assert.match(files.get('app/app.go'), /"click__box1__yes"/);
 });
 
 test('REPEAT, STATE, TABLE, COLLECTION and nested formulas generate plain logic', () => {
@@ -265,8 +267,8 @@ test('host-handled and runtime-ignored dropped keys do not block', () => {
   assert.match(parity, /## Host-handled[\s\S]*layoutParentId/);
   assert.match(parity, /## Runtime ignores[\s\S]*glassBlur/);
   assert.doesNotMatch(parity, /Needs widget/);
-  // visibleFormula results drive binding visible state in the shell.
-  assert.match(files.get('web/lib/shell.dart'), /smartBindingWithResult\(/);
+  // visibleFormula results drive binding visible state (SmartPageSession).
+  assert.match(files.get('web/lib/pages/home_page.dart'), /page\.start\(/);
 });
 
 test('SIGNIN, GUESTLINK, VERIFYPIN, FLOW and CREATEPDF use the new api.go', () => {
@@ -513,4 +515,29 @@ test('generated Go compiles and vets clean', (t) => {
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
+});
+
+test('page parts are named, tapped and recoloured by actions', () => {
+  const pkg = clone(samplePackage());
+  const parts = (list) => list.flatMap((item) => [item, ...parts(item.children ?? [])]);
+  const pay = parts(pkg.ui.pages[0].components).find((item) => item.id === 'pay');
+  pay.stateName = 'Pay_Button';
+  pkg.functions.bindings['home/pay/actionFlows'].events.click.steps = [
+    { name: 'PROPERTY', object: 'pay_button.Caption', values: [{ kind: 'literal', value: 'Paid' }] },
+    { name: 'PROPERTY', object: 'pay_button.BackgroundColor', values: [{ kind: 'literal', value: '#000' }] },
+  ];
+  const page = generate(pkg).get('web/lib/pages/home_page.dart');
+  assert.match(page, /'pay': 'Pay_Button',/);
+  assert.match(page, /label: GeneratedFormula\.caption\('~home\/pay\/caption'\) \?\? 'Pay'/);
+  assert.match(page, /backgroundColor: GeneratedFormula\.look\('~home\/pay\/backgroundcolor'\) \?\? '#16a34a'/);
+});
+
+test('SCREEN with a tab says whether it may open the page', () => {
+  const pkg = clone(samplePackage());
+  const screen = (modeGiven) => ({ name: 'SCREEN', object: 'home',
+    screen: { page: 'home', mode: 'current', modeGiven, multiPage: 'Pages', tab: 3 } });
+  pkg.functions.bindings['home/pay/actionFlows'].events.click.steps = [screen(false), screen(true)];
+  const fn = generate(pkg).get('app/functions/home_pay_action_flows_click.go');
+  assert.match(fn, /Page: "home", Component: "Pages", Tab: "3"/);
+  assert.match(fn, /Page: "home", Mode: "current", Component: "Pages", Tab: "3"/);
 });

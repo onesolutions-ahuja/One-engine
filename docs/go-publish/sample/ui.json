@@ -101,6 +101,7 @@
           "type": "smart_container",
           "widget": "Container",
           "label": "Root",
+          "stateName": "smartcontainer1",
           "visible": true,
           "region": "main",
           "position": {
@@ -135,6 +136,7 @@
               "type": "smart_label",
               "widget": "Text",
               "label": "Title",
+              "stateName": "smartlabel1",
               "visible": true,
               "position": {
                 "x": 16,
@@ -202,6 +204,7 @@
               "type": "smart_button",
               "widget": "ElevatedButton",
               "label": "Pay",
+              "stateName": "smartbutton1",
               "visible": true,
               "position": {
                 "x": 16,
@@ -265,6 +268,7 @@
               "type": "smart_card_grid",
               "widget": "CardGrid",
               "label": "Products",
+              "stateName": "smartcardgrid1",
               "visible": true,
               "position": {
                 "x": 16,
@@ -599,6 +603,7 @@
               "type": "smart_dock",
               "widget": "Dock",
               "label": "Dock",
+              "stateName": "smartdock1",
               "visible": true,
               "position": {
                 "x": 0,

@@ -69,10 +69,10 @@ function fixture() {
 
 test('visible/disabled formulas seed hidden/disabled until evaluated', () => {
   const page = generate(fixture()).get('web/lib/pages/home_page.dart');
-  // Seeded in initState, before first build and before loadPage.
+  // Seeded in initState, before first build and before the page starts.
   assert.match(page,
     /bindingFor\('pay'\)\.value = const SmartBinding\(visible: false, disabled: true\);/);
-  assert.ok(page.indexOf("bindingFor('pay')") < page.indexOf('GeneratedData.loadPage'));
+  assert.ok(page.indexOf("bindingFor('pay')") < page.indexOf('page.start('));
   // Blank formula is no rule: title is not seeded.
   assert.doesNotMatch(page, /bindingFor\('title'\)\.value/);
 });
@@ -111,13 +111,11 @@ test('nested formula slots resolve via GeneratedFormula store + rebuild', () => 
   // Only the owning component rebuilds when its tree arrives.
   assert.match(page,
     /ListenableBuilder\(\s+listenable: GeneratedFormula\.listenableFor\(const <String>\['home\/tabs1\/tabs'\]\)/);
-  // Shell knows the nested key, expands the Go bindings map, stores
-  // trees, and never sets the tree as the scalar binding value.
+  // Shell knows the nested key; every answer of the page is stored as a
+  // tree too (which answers go to the component itself is decided by
+  // SmartPageSession, tested in smart_page_session_test.dart).
   assert.match(shell, /nestedKeys = <String>\{\s+'home\/tabs1\/tabs',/);
-  assert.match(shell, /entry\.key == 'bindings'/);
-  assert.match(shell, /GeneratedFormula\.store\(entry\.key, entry\.value\)/);
-  // Rows, shown text and rights go to the binding; nothing else does.
-  assert.match(shell, /smartBindingWithResult\(current, property, entry\.value\) \?\? current/);
+  assert.match(shell, /onSetting: GeneratedFormula\.store/);
   // Path walk: list index then map key; unresolved is null.
   assert.match(shell, /node is List/);
   assert.match(shell, /node is Map/);
@@ -136,8 +134,9 @@ test('app session: no platform refresh rotation, single-flight, expiry', () => {
   assert.match(shell, /Duration\(seconds: 30\)/);
   assert.match(shell, /expires_in/);
   assert.match(shell, /Duration\(milliseconds: 250\)/);
-  // loadPage and actions renew once (force) and retry once on 401.
-  assert.equal(shell.match(/ensure\(force: attempt > 0\)/g).length, 2);
+  // Page data and actions share one sender: renew once (force) and
+  // retry once on 401.
+  assert.equal(shell.match(/ensure\(force: attempt > 0\)/g).length, 1);
   assert.match(shell, /response\.statusCode != 401/);
 });
 

@@ -6,7 +6,10 @@ import '../shell.dart';
 
 /// Home page (home).
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.request = const SmartScreenRequest()});
+
+  /// What the page was opened with: its record, its tab.
+  final SmartScreenRequest request;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -29,21 +32,33 @@ class _HomePageState extends State<HomePage> {
   SmartBindingController bindingFor(String id) =>
       _bindings.putIfAbsent(id, SmartBindingController.new);
 
+  /// This page while it is open: its values and its actions.
+  late final SmartPageSession page = GeneratedScreens.session(
+    app: 'TILL',
+    page: 'home',
+    bindingFor: bindingFor,
+    context: () => mounted ? context : null,
+    recordId: widget.request.recordId,
+    names: const <String, String>{
+
+    },
+  );
+
   @override
   void initState() {
     super.initState();
 
-    // Load page data from the Go server; each result fills only its
-    // own component's controller, rebuilding only that component.
-    GeneratedData.loadPage(
-      app: 'TILL',
-      page: 'home',
-      bindingFor: bindingFor,
+    // The page loads its data and takes the taps; each answer fills only
+    // its own component's controller, rebuilding only that component.
+    page.start(
+      ids: _bindings.keys.toList(),
+      request: widget.request,
     );
   }
 
   @override
   void dispose() {
+    page.close();
     for (final SmartBindingController controller in _bindings.values) {
       controller.dispose();
     }
@@ -97,8 +112,8 @@ class _HomePageState extends State<HomePage> {
                     visible: true,
                     backgroundColor: '#16a34a',
                     labelColor: '#ffffff',
-                    onClick: (value) => GeneratedActions.run(
-                      context,
+                    onClick: (value) => page.run(
+                      'pay',
                       'home/pay/actionFlows',
                       'click',
                       value,

@@ -363,6 +363,16 @@ type Effect struct {
 	Style         string
 	Size          string
 	FlowAPI       string
+	Yes           string
+	No            string
+}
+
+// SetPageValue and SetPageProperty change the page's values for the
+// rest of the action and return the value.
+func SetPageValue(values map[string]Value, part string, value Value) Value { return value }
+
+func SetPageProperty(values map[string]Value, part string, property string, value Value) Value {
+	return value
 }
 
 type NeedsKind string

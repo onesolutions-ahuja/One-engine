@@ -345,6 +345,9 @@ func (server *Server) handleTranslations(writer http.ResponseWriter, request *ht
 
 type pageDataRequest struct {
 	Values map[string]Value `json:"values"`
+	// Changed names the page values that changed since the page last
+	// asked: only what reads them is answered. Empty = the whole page.
+	Changed []string `json:"changed"`
 }
 
 func (server *Server) handlePageData(writer http.ResponseWriter, request *http.Request, session Session) {
@@ -363,6 +366,18 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 	if plan == nil {
 		writeJSON(writer, http.StatusOK, map[string]any{
 			"page": page, "version": pkg.app.Version, "data": map[string]any{},
+		})
+		return
+	}
+	if len(body.Changed) > 0 {
+		ids, changed, err := server.changedDataFor(withRequestCache(request.Context()),
+			session, pkg, page, body.Values, body.Changed)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		writeJSON(writer, http.StatusOK, map[string]any{
+			"page": page, "version": pkg.app.Version, "data": changed, "changedQueryIds": ids,
 		})
 		return
 	}
@@ -562,6 +577,8 @@ type actionRequest struct {
 	Values     map[string]Value `json:"values"`
 	Answers    map[string]Value `json:"answers"`
 	RequestID  string           `json:"requestId"`
+	// Changed: page values that changed since the page last asked.
+	Changed []string `json:"changed"`
 }
 
 func (server *Server) handleAction(writer http.ResponseWriter, request *http.Request, session Session) {
@@ -591,7 +608,9 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 	// Changed data: only shared queries touching objects this
 	// action wrote, so clients update those components and never
 	// re-read the whole page after a tap.
-	changedIDs, changedData, changedErr := server.changedDataFor(ctx, session, pkg, body.Page, body.Values)
+	after := pageValuesAfter(ctx, body.Values)
+	changedIDs, changedData, changedErr := server.changedDataFor(ctx, session, pkg, body.Page,
+		after, append(changedPageNames(body.Values, after), body.Changed...))
 	if changedErr != nil {
 		changedIDs, changedData = []string{}, map[string]any{}
 		result.Warnings = append(result.Warnings, "Changed data could not be refreshed")

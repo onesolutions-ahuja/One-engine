@@ -16,6 +16,7 @@ export 'src/smart_multipage_page.dart';
 export 'src/smart_mask.dart';
 export 'src/smart_font.dart';
 export 'src/smart_page_data.dart';
+export 'src/smart_page_session.dart';
 export 'src/smart_page_layout.dart'
     show
         SmartContainerCanvas,

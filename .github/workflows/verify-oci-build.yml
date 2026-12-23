@@ -186,9 +186,10 @@ jobs:
       - name: Mail server operations
         run: python3 -B scripts/oracle/test_mcp_broker_senders.py
       - name: Mailbox worker against a real Dovecot
+        # In a container: the runner's own security rules stop Dovecot from using a test folder.
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q dovecot-imapd
-          sudo python3 -B apps/server/scripts/test_mail_protocol.py
+          docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash -c \
+            'apt-get update -qq && apt-get install -y -qq dovecot-imapd python3 >/dev/null && python3 -B /repo/apps/server/scripts/test_mail_protocol.py'
       - name: GO engine tests
         working-directory: apps/go-runtime
         run: go test ./...

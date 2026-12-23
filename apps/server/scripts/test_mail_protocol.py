@@ -65,12 +65,15 @@ service imap-login {{
  }}
 }}
 '''.replace('\\\\\\\\','\\\\').replace('\\\\','\\'))
-  cls.server=subprocess.Popen(['dovecot','-F','-c',cls.dir+'/conf'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  cls.server=subprocess.Popen(['dovecot','-F','-c',cls.dir+'/conf'],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
   mail.open_imap=lambda:imaplib.IMAP4('127.0.0.1',cls.port,timeout=15)
   mail.open_smtp=Smtp
   for _ in range(100):
    try: mail.open_imap().logout();break
    except OSError: time.sleep(.1)
+  else:
+   cls.server.kill();log=pathlib.Path(cls.dir+'/log')
+   raise RuntimeError('Dovecot did not start: '+cls.server.communicate()[1]+(log.read_text() if log.exists() else ''))
  @classmethod
  def tearDownClass(cls):
   cls.server.terminate();cls.server.wait(10);shutil.rmtree(cls.dir,ignore_errors=True)

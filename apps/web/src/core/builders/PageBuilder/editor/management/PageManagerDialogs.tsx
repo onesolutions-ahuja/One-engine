@@ -140,7 +140,7 @@ export default function PageManagerDialogs({ props, editorState, management }: {
       })()}
       {dependenciesOpen && <div className="modal-backdrop" role="presentation"
         onMouseDown={event => { if (event.target === event.currentTarget) setDependenciesOpen(false); }}>
-        <section className="modal" role="dialog" aria-modal="true" aria-labelledby="page-dependencies-title"
+        <section className="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="page-dependencies-title"
           style={{maxHeight:'85vh',overflowY:'auto'}}>
           <div className="modal-header"><h2 id="page-dependencies-title">Page dependencies</h2>
             <button className="btn btn-small" type="button" onClick={() => setDependenciesOpen(false)}>Close</button></div>

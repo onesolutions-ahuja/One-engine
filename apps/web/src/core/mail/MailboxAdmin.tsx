@@ -222,7 +222,7 @@ export default function MailboxAdmin({onLogout}:Props){
   </section>
   <section style={{...panel,marginBottom:18}}>
    <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap'}}>
-    <div><h2 style={{margin:'0 0 4px',fontSize:18}}>Mailbox accounts</h2><p style={{margin:0,color:'#52677b',fontSize:14}}>Only mailboxes assigned to your signed-in MetaDrive tenant are listed.</p></div>
+    <div><h2 style={{margin:'0 0 4px',fontSize:18}}>Mailbox accounts</h2><p style={{margin:0,color:'#52677b',fontSize:14}}>Every mailbox on the mail domains this tenant owns.</p></div>
     <div style={{display:'flex',gap:8}}><button style={button} onClick={()=>void refresh()} disabled={loading||busy}>Refresh</button><button style={primary} onClick={()=>{setShowCreate(v=>!v);if(platformDomains.length&&!platformDomains.some(d=>d.id===domainId))
      setDomainId((platformDomains.find(d=>d.tenant===target)??platformDomains[0]).id);}} disabled={busy||!(domains.some(d=>d.isEnabled)||platformDomains.length)}>＋ Create mailbox</button></div>
    </div>

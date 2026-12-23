@@ -5,9 +5,12 @@ import './AppPublishDialog.css';
 type Request = <T>(path: string, init?: RequestInit) => Promise<T>;
 type Item = { apiName: string; label: string; suggested: boolean };
 type Category = 'objects' | 'objectConfigurations' | 'pages' | 'components' | 'flows' | 'permissionSets';
-type Discovery = {
+export type Discovery = {
   app: { apiName: string; label: string; description: string };
-  published: { appExchangeApiName: string; latestVersion: number } | null;
+  published: { appExchangeApiName: string; latestVersion: number; listed: boolean; installs: number } | null;
+  /** The live App Studio version, and what it always takes along. */
+  liveVersion: number | null;
+  included: { pages: string[]; templates: string[]; missingTemplates: string[] };
   nextVersion: number;
   navigation: Array<{ type: string; apiName: string }>;
   available: Record<Category, Item[]>;
@@ -15,15 +18,14 @@ type Discovery = {
 const CATEGORIES: Array<[Category, string, string]> = [
   ['objects', 'Objects and fields', 'Installing tenants reuse objects they already have and gain only missing fields.'],
   ['objectConfigurations', 'Page layouts and record types', 'Skipped in tenants that already have the object.'],
-  ['pages', 'Pages', 'Navigation and home pages are required.'],
   ['components', 'Custom components', ''],
   ['flows', 'Flows', 'Callouts use each tenant\'s own Named Credential (for example from the WhatsApp Connector). Flows active here are activated after install.'],
   ['permissionSets', 'Permission sets', '']
 ];
 
 /** Publish a tenant-built app to AppExchange so any licensed tenant can install it. */
-export default function AppPublishDialog({ appApiName, request, onClose }: {
-  appApiName: string; request: Request; onClose: () => void;
+export default function AppPublishDialog({ appApiName, request, onClose, onPublished }: {
+  appApiName: string; request: Request; onClose: () => void; onPublished?: () => void;
 }) {
   const base = '/platform/apps/' + encodeURIComponent(appApiName) + '/publish';
   const [data, setData] = useState<Discovery | null>(null);
@@ -53,9 +55,10 @@ export default function AppPublishDialog({ appApiName, request, onClose }: {
     setBusy(true); setError(''); setResult('');
     try {
       const published = await request<{ appExchangeApiName: string; version: number; activateFlows: string[] }>(base, {
-        method: 'POST', body: JSON.stringify({ version: data.nextVersion, description, ...selected }) });
+        method: 'POST', body: JSON.stringify({ version: data.nextVersion, description, ...selected, pages: [] }) });
       setResult(data.app.label + ' version ' + published.version + ' is now on AppExchange as "' + published.appExchangeApiName
         + '". Licensed tenants can install it from Setup → AppExchange.');
+      onPublished?.();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Publishing failed'); }
     finally { setBusy(false); }
   };
@@ -76,6 +79,13 @@ export default function AppPublishDialog({ appApiName, request, onClose }: {
         <label className="form-label">Description shown in AppExchange
           <textarea className="form-control" rows={2} maxLength={4000} value={description}
             onChange={(event) => setDescription(event.target.value)} /></label>
+        {data.liveVersion === null
+          ? <p className="form-error" role="alert"><CircleAlert size={14} /> Publish the app in App Studio first.</p>
+          : <p>Takes App Studio version {data.liveVersion} (live now), complete: {data.included.pages.length} pages
+            and {data.included.templates.length} print templates.</p>}
+        {data.included.missingTemplates.length > 0 && <p className="form-error" role="alert"><CircleAlert size={14} />
+          {' '}Printed by this app but not found: {data.included.missingTemplates.join(', ')}</p>}
+        <details><summary>What else goes with it</summary>
         {CATEGORIES.map(([key, label, help]) => data.available[key].length > 0 && <fieldset key={key} className="app-publish-group">
           <legend>{label} <span>({selected[key].length} of {data.available[key].length})</span></legend>
           {help && <p className="app-publish-help">{help}</p>}
@@ -84,9 +94,10 @@ export default function AppPublishDialog({ appApiName, request, onClose }: {
             {item.label}{item.label !== item.apiName && <code>{item.apiName}</code>}
           </label>)}</div>
         </fieldset>)}
+        </details>
         <div className="app-publish-actions">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="button" className="btn btn-brand" onClick={() => void publish()} disabled={busy}>
+          <button type="button" className="btn btn-brand" onClick={() => void publish()} disabled={busy || data.liveVersion === null}>
             {busy ? 'Publishing…' : 'Publish version ' + data.nextVersion}</button>
         </div>
       </>}

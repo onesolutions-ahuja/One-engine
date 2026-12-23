@@ -17,12 +17,12 @@ const GATE_MESSAGE='Tenant mail onboarding requires security approval: a platfor
 const localPart=/^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/;
 const socketPath=process.env.METADRIVE_MCP_BROKER_SOCKET??'/run/metadrive-mcp-broker.sock';
 const domainPattern=/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-type Operation='mailbox_add'|'mailbox_reset'|'mailbox_delete'|'mailbox_list'|'sender_approve';
+type Operation='mailbox_add'|'mailbox_reset'|'mailbox_delete'|'mailbox_list'|'sender_approve'|'sender_release';
 export function broker(action:Operation,address?:string,password?:string):Promise<string>{
  return new Promise((resolve,reject)=>{
   const conn=createConnection(socketPath);let data='',settled=false;
   const fail=(error:Error)=>{if(!settled){settled=true;conn.destroy();reject(error);}};
-  conn.setTimeout(action==='sender_approve'?65000:21000,()=>fail(new Error('Mailbox administration timed out')));
+  conn.setTimeout(action==='sender_approve'?65000:action==='sender_release'?30000:21000,()=>fail(new Error('Mailbox administration timed out')));
   conn.on('error',fail);
   conn.setEncoding('utf8');
   conn.on('data',(part:string)=>{
@@ -38,6 +38,9 @@ export function broker(action:Operation,address?:string,password?:string):Promis
   conn.on('connect',()=>conn.end(JSON.stringify({action,service:'api',...(address?{address}:{}),...(password?{password}:{})})+'\n'));
  });
 }
+/** The platform's own From address must stay approved even without a mailbox. */
+const platformSender=()=>(process.env.METADRIVE_PLATFORM_MAIL_FROM_EMAIL
+ ??process.env.METADRIVE_PLATFORM_SMTP_FROM_EMAIL??'').trim().toLowerCase();
 const handler=(fn:(req:MailRequest,res:Response)=>Promise<void>)=>(req:Request,res:Response,next:NextFunction)=>{
  void fn(req as MailRequest,res).catch(next);
 };
@@ -124,9 +127,12 @@ export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac
   if(!rows[0])throw new Error('Mail domain not found or not verified');
   return rows[0];
  };
+ // The owner of a verified mail domain manages every mailbox on it, and nobody else does:
+ // tenant developer mailboxes on the platform domain belong to the platform tenant here.
  const account=async(actor:Actor,address:string)=>{
   const {rows}=await db.query<{email:string;status:string}>(
-   'SELECT email,status FROM md_mail_accounts WHERE tenant_id=$1 AND email=$2',[actor.tenant_id,address]);
+   `SELECT a.email,a.status FROM md_mail_accounts a JOIN md_mail_domains d ON d.domain=a.domain
+     WHERE d.tenant_id=$1 AND d.verified_at IS NOT NULL AND a.email=$2`,[actor.tenant_id,address]);
   if(!rows[0]||rows[0].status!=='active')throw new Error('Mailbox not found');
   return rows[0];
  };
@@ -198,8 +204,8 @@ export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac
   try{const actor=await permission(req,'read');const {rows}=await db.query<{
    email:string;domain:string;description:string;created_at:Date;domain_id:string
   }>(`SELECT a.email,a.domain,a.description,a.created_at,d.id AS domain_id
-     FROM md_mail_accounts a JOIN md_mail_domains d ON d.domain=a.domain AND d.tenant_id=a.tenant_id
-     WHERE a.tenant_id=$1 AND a.status='active' ORDER BY a.email`,[actor.tenant_id]);
+     FROM md_mail_accounts a JOIN md_mail_domains d ON d.domain=a.domain
+     WHERE d.tenant_id=$1 AND d.verified_at IS NOT NULL AND a.status='active' ORDER BY a.email`,[actor.tenant_id]);
    res.setHeader('Cache-Control','private, no-store');res.json({mailboxes:rows.map(row=>({
     id:row.email,emailAddress:row.email,name:row.email.split('@')[0],domainId:row.domain_id,
     description:row.description,usedDiskQuota:0,quotas:{},createdAt:row.created_at
@@ -259,16 +265,22 @@ export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac
    const description=req.body?.description;
    if(typeof description!=='string'||description.length>500)throw new Error('Invalid description');
    if(req.body?.quotas&&Object.keys(req.body.quotas).length)throw new Error('Mailbox quota editing is not supported yet');
-   await db.query(`UPDATE md_mail_accounts SET description=$3,updated_at=now()
-    WHERE tenant_id=$1 AND email=$2`,[actor.tenant_id,address,description]);
+   await db.query(`UPDATE md_mail_accounts SET description=$2,updated_at=now()
+    WHERE email=$1`,[address,description]);
    await audit(actor,'mailbox_updated',address);res.json({mailbox:{id:address,emailAddress:address,description}});
   }catch(e){problem(res,e);}
  }));
  app.delete('/api/mail/mailboxes/:id',handler(async(req,res)=>{
   try{const actor=await permission(req,'manage'),address=req.params.id;
    await account(actor,address);await broker('mailbox_delete',address);
-   await db.query('DELETE FROM md_mail_accounts WHERE tenant_id=$1 AND email=$2',[actor.tenant_id,address]);
-   await audit(actor,'mailbox_deleted',address);res.status(204).end();
+   await db.query('DELETE FROM md_mail_accounts WHERE email=$1',[address]);
+   await audit(actor,'mailbox_deleted',address);
+   // The mailbox is already gone: a failed OCI clean-up is logged, never reported as a failed delete.
+   if(address!==platformSender())try{
+    await broker('sender_release',address);
+    await audit(actor,'mail_sender_released',address);
+   }catch(error){console.error('Approved sender was not released',error);}
+   res.status(204).end();
   }catch(e){problem(res,e);}
  }));
 }

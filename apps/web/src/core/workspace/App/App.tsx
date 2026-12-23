@@ -353,7 +353,7 @@ function App() {
   // /oauth/authorize (Metadrive / connected-app sign-in) shows the login form here and returns to the consent.
   if (authState === 'anonymous' && !standaloneEntry && window.location.pathname!=='/login' && window.location.pathname!=='/oauth/authorize' && !(tillHere&&tillMode==='email'&&tillPeople().length>0)) return <div role="status">Opening login…</div>;
   if (authState === 'anonymous') return <Login branding={standaloneEntry??undefined} onStart={cancelRestore} onSuccess={loginSuccess}
-    tillDefault={tillHere&&(tillPeople().length>0||lockedWithoutPin)} lockedWithoutPin={tillHere&&lockedWithoutPin} onBackToTill={tillHere&&tillPeople().length?()=>setTillMode('lock'):undefined} />;
+    tillSignIn={tillHere} tillDefault={tillHere&&(tillPeople().length>0||lockedWithoutPin)} lockedWithoutPin={tillHere&&lockedWithoutPin} onBackToTill={tillHere&&tillPeople().length?()=>setTillMode('lock'):undefined} />;
   if (authState === 'error') return <Login branding={standaloneEntry??undefined} error={authError} onStart={cancelRestore} onSuccess={loginSuccess} onRetry={() => { setAuthError(''); setAuthState('anonymous'); void restoreSession(); }} />;
   if(window.location.pathname==='/oauth/authorize')return <React.Suspense fallback={<div role="status">Loading consent…</div>}><LazyOAuthConsent/></React.Suspense>;
   const onLogout=()=>{

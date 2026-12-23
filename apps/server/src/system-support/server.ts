@@ -2826,10 +2826,9 @@ export function createSystemServer(db:SqlPersistence) {
     await rbac.require(actor.tenant_id,actor.user_id,'AppExchange','manage');
     if(req.body?.pageSeed)await rbac.require(actor.tenant_id,actor.user_id,'PageDefinition','create');
     // installPrerequisites: also install the connectors this app needs ("Install both").
-    const result=await appPublishing.install(actor,req.params.apiName,req.body?.pageSeed,
-      {installPrerequisites:req.body?.installPrerequisites===true});
-    if(!result.packaged){res.status(204).end();return;}
-    res.json(result);
+    // Installing also publishes every page of the app, which can take over a minute.
+    await answerWhenReady(res,()=>appPublishing.install(actor,req.params.apiName,req.body?.pageSeed,
+      {installPrerequisites:req.body?.installPrerequisites===true}));
   }));
   // What installing a published AppExchange app will create, reuse or still needs.
   app.get('/api/apps/:apiName/install-preview',route(async(req,res)=>{
@@ -2845,6 +2844,13 @@ export function createSystemServer(db:SqlPersistence) {
   }));
   app.post('/api/platform/apps/:apiName/publish',route(async(req,res)=>{
     res.status(201).json(await appPublishing.publish(req.actor!,req.params.apiName,req.body));
+  }));
+  // Hide an app from the store or show it again; delete it from the store. Installed copies stay.
+  app.put('/api/platform/apps/:apiName/publish/listing',route(async(req,res)=>{
+    res.json(await appPublishing.setListed(req.actor!,req.params.apiName,req.body?.listed));
+  }));
+  app.delete('/api/platform/apps/:apiName/publish',route(async(req,res)=>{
+    res.json(await appPublishing.removeFromStore(req.actor!,req.params.apiName));
   }));
   app.delete('/api/metadata/apps/:apiName',route(async(req,res)=>{
     const actor=req.actor!;
@@ -2898,7 +2904,7 @@ export function createSystemServer(db:SqlPersistence) {
       LEFT JOIN md_tenant_app_metadata m ON m.app_id=a.id AND m.tenant_id=$1
       WHERE COALESCE(m.api_name,a.api_name)=$2
         AND (a.tenant_owner_id IS NULL OR a.tenant_owner_id=$1)
-      LIMIT 1`,[actor.tenant_id,appName]);
+      ORDER BY (i.app_id IS NOT NULL) DESC LIMIT 1`,[actor.tenant_id,appName]);
     const found=rows[0],installed=found?.installed===true;
     const licensed=found?.licensed===true,enabled=found?.enabled===true;
     const permitted=installed&&licensed&&enabled
@@ -3718,6 +3724,8 @@ export function createSystemServer(db:SqlPersistence) {
       res.status(403).json({error:err.message});
     else if(/^(Install dependency first:|Uninstall dependent app first:|Missing app package resource:|Missing app navigation resource:|App package metadata conflict:|Unresolved app package Page Component reference:|App package Page Component dependency missing|App package Page Component property target unavailable or ambiguous|App downgrade is not allowed)/.test(err.message))
       res.status(409).json({error:err.message});
+    else if(/^(App update locked|App is not in AppExchange|Metadata package integrity)/.test(err.message))res.status(409).json({error:err.message});
+    else if(/^(Package exceeds|Flow (contains a tenant-specific|references an unavailable|requires a configured))/.test(err.message))res.status(400).json({error:err.message});
     else if(err.message==='File storage quota exceeded')res.status(413).json({error:err.message});
     else if(err.message==='Too many inline images for this field')res.status(409).json({error:err.message});
     else if(err.message.startsWith('Converted values conflict')||err.message.startsWith('Field type migrations must')

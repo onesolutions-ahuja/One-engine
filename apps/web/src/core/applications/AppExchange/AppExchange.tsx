@@ -9,6 +9,8 @@ import {PlatformPageSlot} from '../../platform/Workspace/PlatformPageSlot';
 /** Server preview of installing a published AppExchange app into this tenant. */
 export type AppInstallPreview = { packaged: false } | {
   packaged: true; version: number; upToDate: boolean; canInstall: boolean;
+  /** The app was edited in this workspace: store updates would replace that work. */
+  locked?: boolean;
   create: Record<'objects'|'pages'|'components'|'flows'|'permissionSets', string[]>;
   reused: Array<{type: string; apiName: string}>; addedFields: string[];
   missingDependencies: Array<{type: string; apiName: string}>;
@@ -108,7 +110,7 @@ export default function AppExchange(props: Props) {
     if (busy) return;
     setBusy(true); setError(''); setNotice('');
     const report = (result: unknown) => {
-      const value = result as {flowWarnings?: string[]; installedConnectors?: string[]; needsKeys?: string[]} | undefined;
+      const value = result as {publishWarning?: string; flowWarnings?: string[]; installedConnectors?: string[]; needsKeys?: string[]} | undefined;
       const parts: string[] = [];
       const warnings = value?.flowWarnings ?? [];
       const connectors = value?.installedConnectors ?? [];
@@ -116,6 +118,7 @@ export default function AppExchange(props: Props) {
       if (connectors.length) parts.push('Also installed ' + connectors.join(', ') + '.');
       if (keys.length) parts.push('Enter the keys for ' + keys.join(', ') + ' in App Exchange to turn those features on.');
       if (warnings.length) parts.push('Some flows stayed inactive: ' + warnings.join('; '));
+      if (value?.publishWarning) parts.push('It is not live yet. Open it in App Studio and publish it: ' + value.publishWarning);
       if (parts.length) setNotice(app.Name + ' installed. ' + parts.join(' '));
     };
     try {
@@ -252,6 +255,7 @@ export default function AppExchange(props: Props) {
           <h3>What installing does in your workspace</h3>
           {!preview?.value && !preview?.error && <p role="status">Checking your existing objects and fields…</p>}
           {preview?.error && <p role="alert">{preview.error}</p>}
+          {plan?.packaged && plan.locked && <p role="alert">Updates are locked: this app was edited in your workspace, and an update would replace your changes.</p>}
           {plan?.packaged && plan.upToDate && <p>Metadata is already up to date; this refreshes the app's navigation.</p>}
           {plan?.packaged && !plan.upToDate && <ul>
             {plan.create.objects.length > 0 && <li>Creates {plural(plan.create.objects.length, 'object')}: {plan.create.objects.join(', ')}</li>}

@@ -237,6 +237,16 @@ CREATE TABLE IF NOT EXISTS md_app_package_manifests (
  FOREIGN KEY(app_id,version) REFERENCES md_app_package_versions(app_id,version) ON DELETE CASCADE
 );
 `);
+  // AppExchange: the publisher may hide an app from the store or delete it from the store.
+  // Tenants that installed it keep their copy either way.
+  await client.query(`ALTER TABLE md_app_publications
+    ADD COLUMN IF NOT EXISTS listed boolean NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS removed_at timestamptz`);
+  // Which App Studio version the store last wrote in a tenant (a later version means: edited).
+  await client.query(`CREATE TABLE IF NOT EXISTS md_app_store_copies(
+    tenant_id uuid NOT NULL REFERENCES md_tenants(id), app_id uuid NOT NULL REFERENCES md_apps(id),
+    store_version integer NOT NULL, app_version integer NOT NULL, written_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(tenant_id,app_id))`);
   // App prerequisites (connectors / tenant callouts) detected at publish time.
   await client.query(`ALTER TABLE md_app_package_manifests
     ADD COLUMN IF NOT EXISTS prerequisites jsonb NOT NULL DEFAULT '[]'::jsonb`);
@@ -1087,6 +1097,26 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
        WHERE conrelid='md_mail_accounts'::regclass AND conname='md_mail_accounts_domain_fkey') THEN
       ALTER TABLE md_mail_accounts ADD CONSTRAINT md_mail_accounts_domain_fkey
        FOREIGN KEY(domain) REFERENCES md_mail_domains(domain);
+     END IF;
+    END $$;
+  `);
+  // The mail domain's owner may open any mailbox on it, including a tenant developer
+  // mailbox, so a session's tenant can differ from the mailbox's tenant.
+  await client.query(`
+    DO $$
+    DECLARE legacy text;
+    BEGIN
+     FOR legacy IN
+      SELECT c.conname FROM pg_constraint c
+      WHERE c.conrelid='md_mail_admin_sessions'::regclass AND c.contype='f'
+        AND c.confrelid='md_mail_accounts'::regclass AND cardinality(c.conkey)=2
+     LOOP
+      EXECUTE format('ALTER TABLE md_mail_admin_sessions DROP CONSTRAINT %I',legacy);
+     END LOOP;
+     IF NOT EXISTS(SELECT 1 FROM pg_constraint
+       WHERE conrelid='md_mail_admin_sessions'::regclass AND conname='md_mail_admin_sessions_mailbox_fkey') THEN
+      ALTER TABLE md_mail_admin_sessions ADD CONSTRAINT md_mail_admin_sessions_mailbox_fkey
+       FOREIGN KEY(mailbox_email) REFERENCES md_mail_accounts(email) ON DELETE CASCADE;
      END IF;
     END $$;
   `);

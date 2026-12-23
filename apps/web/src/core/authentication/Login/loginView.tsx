@@ -28,7 +28,9 @@ let federationCompletion:Promise<LoginResult|undefined>|undefined;
 export type ProductLoginBrand = { label: string; eyebrow: string; tagline: string; accent: string; signInDescription: string };
 
 export function createLoginView(logoUrl: string) {
-  function Login({ error, onStart, onSuccess, onRetry, branding, tillDefault=false, lockedWithoutPin=false, onBackToTill }: {
+  function Login({ error, onStart, onSuccess, onRetry, branding, tillSignIn=false, tillDefault=false, lockedWithoutPin=false, onBackToTill }: {
+    /** Opened from a till (lock-screen app or a locked tab). The platform login never offers a PIN. */
+    tillSignIn?: boolean;
     /** The till was locked while nobody was saved here for PIN sign-in. */
     lockedWithoutPin?: boolean;
     /** Shared till: "Save me on this till" starts ticked (opened from the till lock screen). */
@@ -54,6 +56,7 @@ export function createLoginView(logoUrl: string) {
     const [code,setCode]=useState('');
     const [saveTill,setSaveTill]=useState(tillDefault);
     const [tillPin,setTillPin]=useState('');
+    const savingTill=tillSignIn&&saveTill;
     const [providers,setProviders]=useState<Array<{id:string;label:string}>>([]);
     const [recovering,setRecovering]=useState(()=>{
       const query=new URLSearchParams(window.location.search);
@@ -119,8 +122,8 @@ export function createLoginView(logoUrl: string) {
         }>(challenge?'/auth/mfa/verify?landing=1':'/auth/login?landing=1', {
           method: 'POST',
           signal: controller.signal,
-          body: JSON.stringify(challenge?{challenge_token:challenge.challenge_token,code,...(saveTill?{tillDevice:true}:{})}
-            :{ email: submittedEmail, password: submittedPassword,...(saveTill?{tillDevice:true,tillPin}:{}) })
+          body: JSON.stringify(challenge?{challenge_token:challenge.challenge_token,code,...(savingTill?{tillDevice:true}:{})}
+            :{ email: submittedEmail, password: submittedPassword,...(savingTill?{tillDevice:true,tillPin}:{}) })
         });
         accept(session,startedAt);
       } catch (failure) {
@@ -197,11 +200,11 @@ export function createLoginView(logoUrl: string) {
         </div>
         {fieldErrors.password&&<small id="login-password-error" className="auth-field-error">{fieldErrors.password}</small>}
         {lockedWithoutPin&&<p className="auth-till-hint" role="status">Till locked. Nobody is saved on this till for PIN sign-in yet, so sign in here once with "Save me on this till" ticked and a PIN. After that, Lock shows the PIN screen.</p>}
-        <label className="auth-till-save">
+        {tillSignIn&&<label className="auth-till-save">
           <input type="checkbox" checked={saveTill} onChange={event=>setSaveTill(event.target.checked)}/>
           <span>Save me on this till (sign back in with a PIN)</span>
-        </label>
-        {saveTill&&<>
+        </label>}
+        {savingTill&&<>
           <label className="form-label" htmlFor="login-till-pin">Till PIN (4–8 digits; leave blank to keep your current PIN)</label>
           <input className="form-control" id="login-till-pin" type="password" inputMode="numeric" autoComplete="off"
             pattern="[0-9]{4,8}" maxLength={8} value={tillPin} onChange={event=>setTillPin(event.target.value.replace(/[^0-9]/g,''))}/>

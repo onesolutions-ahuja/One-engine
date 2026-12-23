@@ -120,7 +120,7 @@ export function createFlowStartSettings(
         </label>
         <label className="form-label">Width (px)
           <input className="form-control" type="number" min={320} max={1600}
-            value={displayValue(flow.startConfig.windowWidth)||480}
+            value={displayValue(flow.startConfig.windowWidth)||720}
             onChange={event=>setStartConfig('windowWidth',Number(event.target.value))} />
         </label>
         <label className="form-label">Height (px; blank = automatic)

@@ -1655,6 +1655,10 @@ linter:
 </html>
 `);
   files.set('web/web/go_device.js', GO_DEVICE);
+  // Flutter's own start-up without its service worker: the app waited up to
+  // four seconds for it at every start, and it keeps old versions.
+  files.set('web/web/flutter_bootstrap.js',
+    '{{flutter_js}}\n{{flutter_build_config}}\n_flutter.loader.load();\n');
   if (droppedProperties.size) {
     const blocking = [...droppedProperties.keys()]
       .filter((key) => droppedClassification(key) === 'needs widget');

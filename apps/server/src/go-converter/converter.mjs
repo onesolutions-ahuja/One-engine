@@ -517,6 +517,16 @@ function setAlias(byNameDir, slug, tenantId, index) {
 // written, indexed or pruned, and outDir/keepVersions are ignored. The
 // caller gets the packages back (result.packages) and stores them itself
 // (PublishGO stores them in SQL). Folder mode is unchanged and also
+// The layouts a page really shows. The page says for which devices it is made
+// (page-runtime.ts resolveAppPage); a layout kept for another device, often
+// empty, is never shown.
+export function shownLayouts(pages) {
+  const shown = (page) => !Array.isArray(page.devices) || !page.devices.length || !page.variant
+    || page.devices.some((device) => (device === 'Phone' ? 'Mobile' : device) === page.variant);
+  const kept = new Set(pages.filter(shown).map((page) => page.apiName));
+  return pages.filter((page) => shown(page) || !kept.has(page.apiName));
+}
+
 // returns result.packages. A blocked conversion returns packages with
 // ui/data/functions/permissions null and no assets: there is no loadable
 // package to store, only manifest + report explaining why.
@@ -548,6 +558,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0, defaultedCount: 0,
     functionsConverted: 0, formulaStats: newStats(), convertedBindings: {}, linkErrors: [],
   };
+  norm.pages = shownLayouts(norm.pages);
   const subs = collectSubs(norm.pages, norm.codeModules ?? input.codeModules);
   const pages = norm.pages.map((p) => convertPage(p, report, { subs }));
   const uniquePages = [...new Set(pages.map((p) => p.apiName))];

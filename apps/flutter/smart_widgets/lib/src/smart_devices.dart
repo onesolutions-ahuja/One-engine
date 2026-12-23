@@ -251,7 +251,7 @@ class SmartDevices {
               : '$value';
 
   void _later(SmartPageSession from, String before,
-      Future<Object?> Function() work) {
+      Future<void> Function() work) {
     unawaited(() async {
       try {
         await work();

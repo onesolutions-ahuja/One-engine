@@ -129,6 +129,7 @@ func (hub *liveHub) listen(store *postgresStore, stop <-chan struct{}) {
 		go func() { <-stop; cancel() }()
 	}
 	go func() {
+		defer cancel()
 		wait := 250 * time.Millisecond
 		for ctx.Err() == nil {
 			err := store.listen(ctx, "md_live_changes", func() { hub.miss(); wait = 250 * time.Millisecond }, hub.take)

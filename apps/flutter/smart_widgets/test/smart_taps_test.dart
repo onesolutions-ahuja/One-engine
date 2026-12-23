@@ -258,7 +258,7 @@ class _Server implements SmartPageServer {
   }) {
     sent.add(values);
     final Completer<_Json> answer = Completer<_Json>();
-    answers.add(answer);
+    this.answers.add(answer);
     return answer.future;
   }
 }

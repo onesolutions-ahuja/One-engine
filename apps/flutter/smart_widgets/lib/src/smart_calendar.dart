@@ -604,7 +604,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                   Expanded(
                     child: ListView.builder(
                       itemCount: 1,
-                      itemBuilder: (BuildContext context, int _) => Row(
+                      itemBuilder: (BuildContext context, int _) => SmartLayerOrigin(child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           SizedBox(
@@ -648,7 +648,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                               ),
                             ),
                         ],
-                      ),
+                      )),
                     ),
                   ),
                 ],

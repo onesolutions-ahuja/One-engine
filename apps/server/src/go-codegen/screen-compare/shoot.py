@@ -13,7 +13,9 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=site))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as p:
-    browser = p.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader"])
+    browser = p.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader",
+        # Coloured letter edges depend on the computer; letter edges are the one agreed exception.
+        "--disable-lcd-text"])
     for page_no in range(pages):
         page = browser.new_page(viewport={"width": 1900, "height": height})
         errors = []

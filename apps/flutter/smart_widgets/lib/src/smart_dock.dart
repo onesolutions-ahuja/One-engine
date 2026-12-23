@@ -22,6 +22,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show ImageFilterConfig;
 import 'package:flutter/widgets.dart';
 
 import 'smart_binding.dart';
@@ -625,10 +626,13 @@ class _SmartDockViewState extends State<_SmartDockView> {
             child: glass && !reducedMotion
                 ? ClipRRect(
                     borderRadius: BorderRadius.circular(radius),
+                    // The blur only takes what lies behind the dock itself,
+                    // so nothing beside it shines in.
                     child: BackdropFilter(
-                      filter: ui.ImageFilter.compose(
-                        outer: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                        inner: const ui.ColorFilter.matrix(<double>[
+                      filterConfig: const ImageFilterConfig.blur(
+                          sigmaX: 20, sigmaY: 20, bounded: true),
+                      child: BackdropFilter(
+                        filter: const ui.ColorFilter.matrix(<double>[
                           1.54,
                           -0.54,
                           0,
@@ -650,8 +654,8 @@ class _SmartDockViewState extends State<_SmartDockView> {
                           1,
                           0,
                         ]),
+                        child: list,
                       ),
-                      child: list,
                     ),
                   )
                 : ClipRRect(

@@ -464,7 +464,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
               final Object? recordId = row['Id'] ?? row['id'];
               final bool isSelected =
                   recordId != null && selected.contains('$recordId');
-              return _card(row, isSelected);
+              return SmartLayerOrigin(child: _card(row, isSelected));
             },
           );
           // Fixed card tracks like the web: a narrower component scrolls
@@ -504,6 +504,17 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       ),
     );
   }
+
+  /// A card that is one big button gives its text a button's spacing.
+  bool get _tight => !(grid.onClick != null &&
+      grid.cardButtonText.trim().isEmpty &&
+      !(grid.customButton1Visible &&
+          (grid.onCustomButton1 != null ||
+              grid.customButton1Label.trim().isNotEmpty)) &&
+      !(grid.customButton2Visible &&
+          (grid.onCustomButton2 != null ||
+              grid.customButton2Label.trim().isNotEmpty)) &&
+      !_selectable);
 
   Widget _card(Map<String, Object?> row, bool selected) {
     final bool disabled =
@@ -594,7 +605,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
           softWrap: (grid.headerWrapText ?? grid.wrapText),
           overflow: TextOverflow.clip,
           style: smartTextStyle(
-            tight: true,
+            tight: _tight,
             height: 1.5,
             fontSize: smartNumberIsTyped(grid.headerTextSize)
                 ? smartNumber(grid.headerTextSize, 16, minimum: 8, maximum: 96)
@@ -630,7 +641,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
             softWrap: grid.footerWrapText,
             maxLines: grid.footerWrapText ? null : 1,
             overflow: TextOverflow.clip,
-            style: smartTextStyle(tight: true, 
+            style: smartTextStyle(tight: _tight, 
               fontSize: smartNumberIsTyped(grid.footerTextSize)
                   ? smartNumber(grid.footerTextSize, 19,
                       minimum: 8, maximum: 96)
@@ -699,7 +710,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                   textAlign: smartTextAlign(grid.supportingAlignment),
                   softWrap: grid.supportingWrapText,
                   overflow: TextOverflow.clip,
-                  style: smartTextStyle(tight: true, 
+                  style: smartTextStyle(tight: _tight, 
                     fontSize: smartNumberIsTyped(grid.supportingTextSize)
                         ? smartNumber(grid.supportingTextSize, 14,
                             minimum: 8, maximum: 96)
@@ -1116,18 +1127,18 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                     smartNumber(grid.badgeRadius, 999, maximum: 600)),
                 boxShadow: smartShadow(grid.badgeShadow),
               ),
-              child: WebText(
+              child: Align(widthFactor: 1, heightFactor: 1, alignment: Alignment.centerLeft, child: WebText(
                 badge,
                 textAlign: smartTextAlign(grid.badgeTextAlignment),
                 softWrap: grid.badgeWrapText,
                 overflow: TextOverflow.clip,
-                style: smartTextStyle(tight: true, height: 1.5, 
+                style: smartTextStyle(tight: _tight, height: 1.5, 
                   fontSize: smartNumber(grid.badgeTextSize, 12, maximum: 96),
                   color: smartReadableText(fill, smartColor(grid.badgeTextColor)),
                   fontWeight:
                       grid.badgeBold ? FontWeight.w700 : FontWeight.w400,
                 ),
-              ),
+              )),
             ),
           ),
         ),

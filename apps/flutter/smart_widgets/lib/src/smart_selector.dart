@@ -426,7 +426,7 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
                 ),
               ),
             ),
-            SizedBox(width: _multi ? 8 : 14),
+            SizedBox(width: _multi ? 8 : 15),
             if (_bound.working == true)
               const SizedBox(
                 width: 18,

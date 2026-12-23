@@ -884,7 +884,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
       ),
     );
 
-    return Semantics(
+    return SmartLayerOrigin(child: Semantics(
       container: true,
       label: ticket.title.isEmpty ? 'Ticket' : ticket.title,
       child: GestureDetector(
@@ -894,7 +894,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
         onTap: disabled ? null : selectTicket,
         child: card,
       ),
-    );
+    ));
   }
 
   /// The thin line above the ticket lines.
@@ -1061,7 +1061,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
     if (line.state == 'held') {
       content = Opacity(opacity: 0.5, child: content);
     }
-    return Semantics(
+    return SmartLayerOrigin(child: Semantics(
       button: lineTaps,
       enabled: !disabled,
       label:
@@ -1093,7 +1093,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
             : null,
         child: content,
       ),
-    );
+    ));
   }
 
   Widget _ticketButton(

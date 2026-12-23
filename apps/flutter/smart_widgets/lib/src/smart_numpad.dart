@@ -593,8 +593,11 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               : smartShapeRadius(shapeId, effectiveRadius),
           boxShadow: plainText && !focused
               ? null
-              : _shadow(focused ? component.numpadFocusedShadow : shadow) ??
-                  _shadow(component.numpadKeyShadow),
+              : _shadow(focused
+                  ? component.numpadFocusedShadow
+                  : key.startsWith('key-')
+                      ? component.numpadKeyShadow
+                      : shadow),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Align(
@@ -920,7 +923,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                   component.numpadPrefix,
                   style: smartTextStyle(
                       height: 1.5,
-                      fontSize: headerFontSize * 0.85,
+                      fontSize: 13.6,
                       color: const Color(0xFF64748B)),
                 ),
               ),
@@ -1009,7 +1012,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                   component.numpadSuffix,
                   style: smartTextStyle(
                       height: 1.5,
-                      fontSize: headerFontSize * 0.85,
+                      fontSize: 13.6,
                       color: const Color(0xFF64748B)),
                 ),
               ),
@@ -1033,7 +1036,6 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
       container: true,
       label: 'Numeric keypad',
       child: Container(
-        padding: EdgeInsets.all(padding),
         decoration: SmartDecoration(
           color: fillBody.color,
           gradient: fillBody.gradient,
@@ -1043,7 +1045,9 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
           boxShadow: _shadow(component.shadow),
         ),
         child: SingleChildScrollView(
-          child: Column(
+          // The room round the keys scrolls with them.
+          padding: EdgeInsets.all(padding),
+          child: SmartLayerOrigin(child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               header,
@@ -1089,7 +1093,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                     ),
               ]),
             ],
-          ),
+          )),
         ),
       ),
     );

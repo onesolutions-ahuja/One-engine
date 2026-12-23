@@ -946,7 +946,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         );
       }
 
-      return Semantics(
+      return SmartLayerOrigin(child: Semantics(
         button: true,
         selected: selected,
         enabled: !disabled,
@@ -997,7 +997,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             ),
           ),
         ),
-      );
+      ));
     }
 
     // Footer, as web: a partial list never reads as the whole list.

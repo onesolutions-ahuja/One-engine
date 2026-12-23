@@ -573,6 +573,30 @@ class WebText extends StatelessWidget {
       );
 }
 
+/// Where the picture layer being painted starts on the screen. A scrolling
+/// list paints into a layer of its own, which may start on part of a dot.
+Offset _layerOrigin = Offset.zero;
+
+/// Put round the content of a scrolling list, so that what is inside can find
+/// the whole dots of the screen.
+class SmartLayerOrigin extends SingleChildRenderObjectWidget {
+  const SmartLayerOrigin({super.key, super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderLayerOrigin();
+}
+
+class _RenderLayerOrigin extends RenderProxyBox {
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final Offset before = _layerOrigin;
+    _layerOrigin = localToGlobal(Offset.zero) - offset;
+    super.paint(context, offset);
+    _layerOrigin = before;
+  }
+}
+
 /// Draws the text lines inside it on the pixel rows a browser uses
 /// ([smartWebBaseline]); their size and place in the layout stay the same.
 class SmartTextShift extends SingleChildRenderObjectWidget {
@@ -621,8 +645,14 @@ class _RenderTextShift extends RenderProxyBox {
   /// of a pixel, so ten lines would end up lower.
   @override
   void performLayout() {
-    super.performLayout();
     _inset = 0;
+    // A forced height is not the text's own height.
+    if (child is RenderParagraph && smartWebBaseline(_style, _dots) != null) {
+      child!.layout(constraints.copyWith(minHeight: 0), parentUsesSize: true);
+      size = constraints.constrain(child!.size);
+    } else {
+      super.performLayout();
+    }
     final RenderBox? text = child;
     final double line = (_style.fontSize ?? 0) * (_style.height ?? 0);
     if (text is! RenderParagraph ||
@@ -669,7 +699,9 @@ class _RenderTextShift extends RenderProxyBox {
         text.getDistanceToBaseline(TextBaseline.alphabetic, onlyReal: true) ??
             web;
     double moveOf(double top) =>
-        ((top + web) * _dots + 0.01).roundToDouble() / _dots - (top + own);
+        ((top + web + _layerOrigin.dy) * _dots + 0.01).roundToDouble() / _dots -
+        _layerOrigin.dy -
+        (top + own);
     _moved = Offset(_sideways - _inset, moveOf(offset.dy));
     final double line = (_style.fontSize ?? 0) * (_style.height ?? 0);
     final int lines =
@@ -720,9 +752,13 @@ double smartCaretRoom(TextAlign align) => switch (align) {
 /// box, so an edge is never half a dot wide.
 Rect smartSnap(Rect rect, double? dots) {
   final double d = dots ?? 1;
-  double at(double value) => (value * d + 0.01).roundToDouble() / d;
+  double at(double value, double origin) =>
+      ((value + origin) * d + 0.01).roundToDouble() / d - origin;
   return Rect.fromLTRB(
-      at(rect.left), at(rect.top), at(rect.right), at(rect.bottom));
+      at(rect.left, _layerOrigin.dx),
+      at(rect.top, _layerOrigin.dy),
+      at(rect.right, _layerOrigin.dx),
+      at(rect.bottom, _layerOrigin.dy));
 }
 
 /// A box drawn like a CSS box: its edges on whole screen dots, and its shadow

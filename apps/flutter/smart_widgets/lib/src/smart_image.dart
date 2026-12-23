@@ -426,7 +426,7 @@ class SmartImage extends SmartImageProps {
                 : null,
             // Web .smart-badge padding 3px 8px.
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            child: WebText(
+            child: Align(widthFactor: 1, heightFactor: 1, alignment: Alignment.centerLeft, child: WebText(
               badge,
               textAlign: smartTextAlign(badgeTextAlignment),
               softWrap: badgeWrapText,
@@ -441,7 +441,7 @@ class SmartImage extends SmartImageProps {
                 fontWeight: badgeBold ? FontWeight.w700 : FontWeight.w400,
                 height: 1.5,
               ),
-            ),
+            )),
           ),
         ));
     // Web badge alignment classes, 8px insets.

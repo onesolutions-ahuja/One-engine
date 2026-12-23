@@ -560,7 +560,7 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
                       smartHasRowProperty(record, 'itemDisabledWhen') &&
                           smartRowPropertyTruth(record, 'itemDisabledWhen') ||
                       card.itemDisabledWhen.trim().toUpperCase() == 'TRUE';
-                  Widget item = _SmartIdCardItem(
+                  Widget item = SmartLayerOrigin(child: _SmartIdCardItem(
                     card: card,
                     record: record,
                     selected: selected,
@@ -568,7 +568,7 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
                     onTap: _actionable && !itemDisabled
                         ? () => _tap(record, index)
                         : null,
-                  );
+                  ));
                   if (itemDisabled) {
                     item = Opacity(opacity: 0.5, child: item);
                   }
@@ -598,7 +598,7 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
     return Semantics(
       container: true,
       label: 'Record cards',
-      child: DecoratedBox(
+      child: Container(
         decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,
@@ -664,14 +664,13 @@ class _SmartIdCardItem extends StatelessWidget {
     final Widget? headerNode = header.isNotEmpty && _headerHeight > 0
         ? _header(header, focusedText, focusedSize, cardPadding)
         : null;
+    final Widget fields = _fields(focusedText, textSize, cardPadding);
     final Widget body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (headerNode != null) headerNode,
         Expanded(
-          child: SingleChildScrollView(
-            child: _fields(focusedText, textSize, cardPadding),
-          ),
+          child: SingleChildScrollView(child: SmartLayerOrigin(child: fields)),
         ),
       ],
     );
@@ -705,17 +704,31 @@ class _SmartIdCardItem extends StatelessWidget {
         },
       );
     } else {
+      // CSS flex column: the text takes what it needs, and picture and text
+      // share the rest evenly, the picture up to its own height.
       final double imageHeightPx =
           smartNumber(card.imageHeight, 220, maximum: 1200);
-      final Widget imageBox = imageNode == null
-          ? const SizedBox.shrink()
-          : SizedBox(height: imageHeightPx, child: imageNode);
-      content = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: imageAfter
-            ? [Expanded(child: body), imageBox]
-            : [imageBox, Expanded(child: body)],
-      );
+      content = imageNode == null
+          ? body
+          : CustomMultiChildLayout(
+              delegate: _PictureAndText(
+                height: imageHeightPx,
+                fixed: smartNumberIsTyped(card.imageHeight) ||
+                    card.imageShape.startsWith('shape:'),
+                pictureLast: imageAfter,
+              ),
+              children: [
+                LayoutId(id: 'picture', child: imageNode),
+                LayoutId(
+                  id: 'text',
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [if (headerNode != null) headerNode, fields],
+                  ),
+                ),
+              ],
+            );
     }
     final fill = selected && card.selectedCardColor != null
         ? smartFillWithCompanion(
@@ -861,9 +874,6 @@ class _SmartIdCardItem extends StatelessWidget {
             .truncate();
     final bool stacked = card.idCardFieldLayout == 'stacked';
     final double fieldsFontSize = textSize * 0.875;
-    final double labelFontSize = card.idCardLabelSize == null
-        ? fieldsFontSize * 0.85
-        : smartNumber(card.idCardLabelSize, 12, minimum: 8, maximum: 96);
     final List<Widget> nodes = <Widget>[];
     for (int index = 0; index < count && index < card._fields.length; index++) {
       final _SmartIdField field = card._fields[index];
@@ -879,6 +889,9 @@ class _SmartIdCardItem extends StatelessWidget {
       final double valueFontSize = field.textSize == null
           ? fieldsFontSize
           : smartNumber(field.textSize, 14, minimum: 8, maximum: 96);
+      final double labelFontSize = smartNumberIsTyped(card.idCardLabelSize)
+          ? smartNumber(card.idCardLabelSize, 12, minimum: 8, maximum: 96)
+          : valueFontSize * 0.85;
       final Widget labelNode = WebText(
         label,
         maxLines: 1,
@@ -906,7 +919,7 @@ class _SmartIdCardItem extends StatelessWidget {
         ),
       );
       nodes.add(
-        DecoratedBox(
+        Container(
           decoration: SmartDecoration(
             color: fill.color,
             gradient: fill.gradient,
@@ -1108,7 +1121,7 @@ class _SmartIdCardItem extends StatelessWidget {
                 ? smartNumber(card.badgeHeight, 0, maximum: 1200)
                 : null,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            child: WebText(
+            child: Align(widthFactor: 1, heightFactor: 1, alignment: Alignment.centerLeft, child: WebText(
               badge,
               textAlign: smartTextAlign(card.badgeTextAlignment),
               softWrap: card.badgeWrapText,
@@ -1121,7 +1134,7 @@ class _SmartIdCardItem extends StatelessWidget {
                     smartColor(card.badgeTextColor)),
                 fontWeight: card.badgeBold ? FontWeight.w700 : FontWeight.w400,
               ),
-            ),
+            )),
           ),
         ));
     return switch (card.badgeAlignment) {
@@ -1270,7 +1283,14 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
             final double size = (MediaQuery.sizeOf(context).width * 0.022)
                 .clamp(16, 26)
                 .toDouble();
-            return Center(
+            // A circle taller than its room starts at the top.
+            return OverflowBox(
+              alignment: diameter > constraints.maxHeight
+                  ? Alignment.topCenter
+                  : Alignment.center,
+              minWidth: 0,
+              minHeight: 0,
+              maxHeight: double.infinity,
               child: Container(
                 width: diameter,
                 height: diameter,
@@ -1360,4 +1380,33 @@ class _SmartOuterShadowPainter extends CustomPainter {
   @override
   bool shouldRepaint(_SmartOuterShadowPainter oldDelegate) =>
       oldDelegate.shadows != shadows || oldDelegate.radius != radius;
+}
+
+class _PictureAndText extends MultiChildLayoutDelegate {
+  _PictureAndText({
+    required this.height,
+    required this.fixed,
+    required this.pictureLast,
+  });
+
+  final double height;
+  final bool fixed;
+  final bool pictureLast;
+
+  @override
+  void performLayout(Size size) {
+    final double text = layoutChild(
+            'text', BoxConstraints(minWidth: size.width, maxWidth: size.width))
+        .height;
+    final double room = math.max(0, size.height - text);
+    final double picture = math.min(height, fixed ? room : room / 2);
+    layoutChild(
+        'picture', BoxConstraints.tight(Size(size.width, picture)));
+    positionChild(
+        'picture', Offset(0, pictureLast ? size.height - picture : 0));
+    positionChild('text', Offset(0, pictureLast ? 0 : picture));
+  }
+
+  @override
+  bool shouldRelayout(_PictureAndText old) => true;
 }

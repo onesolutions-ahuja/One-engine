@@ -560,7 +560,7 @@ class _SmartChartSurface extends StatelessWidget {
       itemCount: points.length,
       itemBuilder: (BuildContext context, int index) {
         final _ChartPoint point = points[index];
-        return Padding(
+        return SmartLayerOrigin(child: Padding(
           padding:
               EdgeInsets.only(bottom: index == points.length - 1 ? 0 : gap),
           child: ConstrainedBox(
@@ -597,7 +597,7 @@ class _SmartChartSurface extends StatelessWidget {
               ],
             ),
           ),
-        );
+        ));
       },
     )));
   }
@@ -673,7 +673,7 @@ class _SmartChartSurface extends StatelessWidget {
                     final _ChartPoint point = points[index];
                     final double share =
                         total <= 0 ? 0 : math.max(0, point.value) / total;
-                    return Padding(
+                    return SmartLayerOrigin(child: Padding(
                       padding: EdgeInsets.only(
                           bottom: index == points.length - 1 ? 0 : 6),
                       child: Row(
@@ -701,7 +701,7 @@ class _SmartChartSurface extends StatelessWidget {
                                   ])),
                         ],
                       ),
-                    );
+                    ));
                   },
                 ),
               ),

@@ -326,7 +326,7 @@ class _SmartLineItemsBody extends StatelessWidget {
         );
       }
 
-      return Semantics(
+      return SmartLayerOrigin(child: Semantics(
         container: true,
         enabled: !disabled,
         label: [
@@ -373,7 +373,7 @@ class _SmartLineItemsBody extends StatelessWidget {
                 ),
           ),
         ),
-      );
+      ));
     }
 
     final fill = smartFill(items.backgroundColor);
@@ -381,7 +381,7 @@ class _SmartLineItemsBody extends StatelessWidget {
     return Semantics(
       container: true,
       label: heading.isEmpty ? 'Line items' : heading,
-      child: DecoratedBox(
+      child: Container(
         decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,

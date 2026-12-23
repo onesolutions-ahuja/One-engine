@@ -1310,8 +1310,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                           _literalOr(
                               _columnHeaderProp(index), _headings[index]),
                           textAlign: smartTextAlign(_columnAlignment(index)),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          // A long heading goes on to a second line.
                           style: _cellStyle(index, header: true),
                         ),
                       ),
@@ -1322,7 +1321,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                       ? _emptyState()
                       : SingleChildScrollView(
                           controller: _scroll,
-                          child: Column(
+                          child: SmartLayerOrigin(child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               if (hiddenLines > 0)
@@ -1349,7 +1348,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                               ],
                               SizedBox(height: 3 + _roomBelow),
                             ],
-                          ),
+                          )),
                         ),
                 ),
                 const SizedBox(height: 6),
@@ -1478,7 +1477,14 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
 
   Widget _cell(Map<String, Object?> record, int index, int column, String name,
       Map<String, Object?> payload, Object? itemId) {
-    if (column == 0) return _productCell(record, name, payload, itemId);
+    if (column == 0) {
+      final productFill = smartFill(_columnFill(0, false));
+      return DecoratedBox(
+        decoration: SmartDecoration(
+            color: productFill.color, gradient: productFill.gradient),
+        child: _productCell(record, name, payload, itemId),
+      );
+    }
     if (column == 2) {
       return Align(
         alignment: switch (cart.cartColumn3Alignment) {

@@ -465,7 +465,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
       ),
       child: Padding(
         // A browser's search box keeps room for its clear cross at the end.
-        padding: EdgeInsets.fromLTRB(12, 8, 12 + fontSize, 8),
+        padding: EdgeInsets.fromLTRB(12, 8, 11 + fontSize, 8),
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[

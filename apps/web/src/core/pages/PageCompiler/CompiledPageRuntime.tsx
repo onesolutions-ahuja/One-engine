@@ -293,8 +293,9 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    .filter(source=>source.objectApiName===object)
    .map(source=>runtime.data.subscribe(source.id,()=>runtime.code?.shownChanged())));
   // A state value the held rows depend on ($state.x in their criteria) reloads them.
+  // Packing the app shortens names, so $ can be any name here.
   const setStateKeys=new Set((runtime.code?.code.recordSets??[]).flatMap(set=>
-   [...String(set.criteria).matchAll(/\$\.state\("([A-Za-z0-9_]+)"\)/g)].map(match=>match[1].toLowerCase())));
+   [...String(set.criteria).matchAll(/[\w$]\.state\(["'`]([A-Za-z0-9_]+)["'`]\)/g)].map(match=>match[1].toLowerCase())));
   const unsubscribeState=setStateKeys.size?runtime.store.subscribeKeys([...setStateKeys],()=>{
    void runtime.code?.loadSets().catch(reportedAs('Record sets did not load'));
   }):undefined;

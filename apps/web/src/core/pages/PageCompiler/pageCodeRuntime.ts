@@ -107,6 +107,8 @@ export type PageCodeHost={
  /** Local copy of the held rows (localCopy.ts): drawn at page open while the server answers. */
  local?:{key():string|null;read<T>(key:string):Promise<T|undefined>;write(key:string,value:unknown):void};
 };
+/** Does this page code read these values ($.till, $.device)? Packing the app shortens names, so $ can be any name. */
+const readsValue=(run:unknown,values:string):boolean=>new RegExp('[\\w$]\\.(?:'+values+')\\(').test(String(run));
 /** Parent key of a set held for the rows of an Object the page shows (generateCode SHOWN_ROWS). */
 const SHOWN_ROWS='@shown:';
 
@@ -596,9 +598,9 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  const post=<T>(path:string,body:unknown)=>host.request<T>(host.endpoint+path,{method:'POST',body:JSON.stringify(body)});
  // The device key goes with every request: the server maps it to this device's Till.
  const usesDevice=Object.values(code.sources).some(source=>/@ThisPage\.(?:Till|Device)\./i.test(String(source)))
-  ||Object.values(code.actions).some(action=>/\$\.(?:till|device)\(/.test(String(action.run)));
+  ||Object.values(code.actions).some(action=>readsValue(action.run,'till|device'));
  const usesTill=usesDevice&&(Object.values(code.sources).some(source=>/@ThisPage\.(?:Till\.|Device\.MirrorKey)/i.test(String(source)))
-  ||Object.values(code.actions).some(action=>String(action.run).includes('$.till(')));
+  ||Object.values(code.actions).some(action=>readsValue(action.run,'till')));
  if(usesTill){
   subscribeDeviceTill(changed);
   void loadDeviceTill(host.request);
@@ -616,7 +618,7 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   usesTill,
   /** The page needs THIS device's Till (@ThisPage.Till.*), not only the Till it mirrors (a customer display). */
   asksTill:Object.values(code.sources).some(source=>/@ThisPage\.Till\./i.test(String(source)))
-   ||Object.values(code.actions).some(action=>String(action.run).includes('$.till(')),
+   ||Object.values(code.actions).some(action=>readsValue(action.run,'till')),
   /** Lookups the held rows could not answer (shown by the till speed test). */
   /** Lookups the held rows could not answer: {componentName,event,reason,object,criteria}. */
   misses:[] as Array<{componentName:string;event:string;reason:string;object?:string;criteria?:unknown}>,

@@ -279,3 +279,15 @@ test('starter Location LOC1 + Till 1: once per tenant, never brought back after 
  assert.equal(await seedTillNumberingStarters(waiting.client,'t'),'waiting');
  assert.ok(!waiting.calls.some(c=>c.sql.includes('INSERT')));
 });
+
+test('a packed (shortened) app still tells the server which till it is',async()=>{
+ const {createPageCodeRuntime}=await import('../src/core/pages/PageCompiler/pageCodeRuntime');
+ const {transformSync}=await import('esbuild');
+ const plain='globalThis.packed=({"save.click":{data:true,reads:[],writes:[],ui:[],run:async ($) => { const tl = $.till("Id"); await $.create("Invoice", {TillId: tl}); }}})';
+ const packed=transformSync(plain,{minify:true}).code;
+ assert.doesNotMatch(packed,/\$\.till/,'packing shortens the name');
+ const asks=(source:string)=>createPageCodeRuntime({formulas:{},sources:{},texts:{},recordSets:[],actions:(0,eval)(source)} as never,
+  {endpoint:'/apps/X',build:{buildId:'b'},sessionId:()=>'s',state:()=>({}),request:(async()=>({till:null,tills:[]})) as never,page:'p'} as never);
+ for(const source of [plain,packed]){assert.equal(asks(source).usesTill,true);assert.equal(asks(source).asksTill,true);}
+ assert.equal(asks(plain.replace('$.till("Id")','1')).asksTill,false);
+});

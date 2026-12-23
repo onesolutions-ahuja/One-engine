@@ -341,7 +341,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
         content = Center(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Text(
+            child: SmartText(
               bound.error!,
               textAlign: TextAlign.center,
               style:
@@ -360,7 +360,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Text(
+                child: SmartText(
                   'Nothing to show yet',
                   textAlign: TextAlign.center,
                   style: smartTextStyle(
@@ -418,7 +418,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
       container: true,
       label: 'Product cards',
       child: DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,
           border: smartColor(grid.gridBorderColor) == null
@@ -489,7 +489,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
                 : padding == 10
                     ? 4
                     : padding),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: smartFill(grid.headerBodyColor).color,
           gradient: smartFill(grid.headerBodyColor).gradient,
           border: smartColor(grid.headerBorderColor) == null
@@ -504,7 +504,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
           'right' => Alignment.centerRight,
           _ => Alignment.centerLeft,
         },
-        child: Text(
+        child: SmartText(
           header,
           textAlign:
               smartTextAlign(grid.headerAlignment ?? grid.labelAlignment),
@@ -550,7 +550,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
                 ? smartNumber(grid.supportingBoxHeight, 0, maximum: 1200)
                 : 0,
           ),
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: smartFill(grid.supportingBackgroundColor).color,
             gradient: smartFill(grid.supportingBackgroundColor).gradient,
             border: smartColor(grid.supportingBorderColor) == null
@@ -560,7 +560,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
                 smartNumber(grid.supportingRadius, 0, maximum: 600)),
             boxShadow: smartShadow(grid.supportingShadow),
           ),
-          child: Text(
+          child: SmartText(
             description,
             textAlign: smartTextAlign(grid.supportingAlignment),
             softWrap: grid.supportingWrapText,
@@ -686,7 +686,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
     final double stroke =
         smartAppearanceNumber(null, 0, 24) ?? 1;
     Widget card = Container(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: cardFill,
         gradient: selected ? null : smartFill(grid.backgroundColor).gradient,
         border: Border.all(
@@ -826,7 +826,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
     }
 
     Widget box = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: smartFill(grid.imageBackgroundColor).color,
         gradient: smartFill(grid.imageBackgroundColor).gradient,
         border: smartColor(grid.imageBorderColor) == null
@@ -919,7 +919,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
                   ? smartNumber(grid.badgeHeight, 0, maximum: 1200)
                   : null,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: fill,
                 border: smartColor(grid.badgeBorderColor) == null
                     ? null
@@ -928,7 +928,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
                     smartNumber(grid.badgeRadius, 999, maximum: 600)),
                 boxShadow: smartShadow(grid.badgeShadow),
               ),
-              child: Text(
+              child: SmartText(
                 badge,
                 textAlign: smartTextAlign(grid.badgeTextAlignment),
                 softWrap: grid.badgeWrapText,

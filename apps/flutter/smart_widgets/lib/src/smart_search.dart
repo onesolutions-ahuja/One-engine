@@ -237,7 +237,7 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
         : smartColor(component.borderColor) ?? const Color(0xFFD1D5DB);
 
     Widget box = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFE9E9EE),
         gradient: fill.gradient,
         border: Border.all(color: borderColor),
@@ -275,12 +275,13 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                         'right' => Alignment.centerRight,
                         _ => Alignment.centerLeft,
                       },
-                      child: Text(
+                      child: SmartText(
                         _placeholder,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: smartTextAlign(component.labelAlignment),
                         style: smartTextStyle(
+                            height: 1.5,
                             fontSize: fontSize,
                             // Hint colour: Label Colour once picked.
                             color: smartHintColor(component.labelColor),
@@ -290,9 +291,11 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                     ),
                   Align(
                     alignment: Alignment.center,
-                    child: SizedBox(
-                      height: fontSize * 1.2,
-                      child: Semantics(
+                    child: smartInputLine(
+                      context,
+                      smartTextStyle(
+                          fontSize: fontSize, color: foreground, height: 1.5),
+                      Semantics(
                         textField: true,
                         enabled: !_disabled,
                         label: _placeholder,
@@ -301,6 +304,7 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                           focusNode: _focusNode,
                           readOnly: _disabled,
                           style: smartInputStyle(context, smartTextStyle(
+                              height: 1.5,
                               fontSize: fontSize,
                               color: foreground,
                               fontFamily:
@@ -352,7 +356,7 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                         shape: BoxShape.circle,
                       ),
                       child: Center(
-                        child: Text(
+                        child: SmartText(
                           '✕',
                           style: TextStyle(
                             color: const Color(0xFFFFFFFF),

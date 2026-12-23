@@ -510,7 +510,7 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Opacity(
             opacity: 0.85,
-            child: Text(
+            child: SmartText(
               'Nothing to show yet',
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -728,7 +728,7 @@ class _SmartIdCardItem extends StatelessWidget {
         ? 0
         : smartAppearanceNumber(card.borderWidth, 0, 24) ?? 1;
     Widget item = Container(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
         border: border == null
@@ -794,7 +794,7 @@ class _SmartIdCardItem extends StatelessWidget {
     final bool wrap = card.headerWrapText ?? card.wrapText;
     final bool fixedHeight = smartNumberIsTyped(card.headerBoxHeight);
     Widget node = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         border: border == null ? null : Border.all(color: border),
@@ -813,7 +813,7 @@ class _SmartIdCardItem extends StatelessWidget {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
+          child: SmartText(
             header,
             textAlign: smartTextAlign(alignment),
             softWrap: wrap,
@@ -879,7 +879,7 @@ class _SmartIdCardItem extends StatelessWidget {
       final double valueFontSize = field.textSize == null
           ? fieldsFontSize
           : smartNumber(field.textSize, 14, minimum: 8, maximum: 96);
-      final Widget labelNode = Text(
+      final Widget labelNode = SmartText(
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -891,7 +891,7 @@ class _SmartIdCardItem extends StatelessWidget {
       // Web .smart-id-card-value is white-space:pre-line +
       // overflow-wrap:anywhere: a role/value always wraps onto the
       // next line, never one clipped line, whatever wrapText says.
-      final Widget valueNode = Text(
+      final Widget valueNode = SmartText(
         value,
         textAlign: smartTextAlign(field.alignment),
         softWrap: true,
@@ -1039,7 +1039,7 @@ class _SmartIdCardItem extends StatelessWidget {
     }
     final fill = smartFillWithCompanion(card.imageBackgroundColor, card.imageBackgroundColorGradient);
     Widget node = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         border: border == null ? null : Border.all(color: border),
@@ -1092,7 +1092,7 @@ class _SmartIdCardItem extends StatelessWidget {
         card.badgeOffsetX,
         card.badgeOffsetY,
         DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: fill.color ?? const Color(0xFF007AFF),
             gradient: fill.gradient,
             border: border == null ? null : Border.all(color: border),
@@ -1108,7 +1108,7 @@ class _SmartIdCardItem extends StatelessWidget {
                 ? smartNumber(card.badgeHeight, 0, maximum: 1200)
                 : null,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            child: Text(
+            child: SmartText(
               badge,
               textAlign: smartTextAlign(card.badgeTextAlignment),
               softWrap: card.badgeWrapText,
@@ -1279,7 +1279,7 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
                   color: Color(0xFFE5F0FF),
                   shape: BoxShape.circle,
                 ),
-                child: Text(
+                child: SmartText(
                   _initials,
                   style: smartTextStyle(
                     fontSize: size,

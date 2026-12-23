@@ -1082,7 +1082,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
 
     final fill = smartFill(cart.backgroundColor);
     Widget root = Container(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
         border: Border.all(
@@ -1129,7 +1129,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                       ),
                     if (bound.error != null && bound.error!.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      Text(bound.error!,
+                      SmartText(bound.error!,
                           style: smartTextStyle(
                               fontSize: 12, color: const Color(0xFFC4161C))),
                     ],
@@ -1189,7 +1189,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             Container(
           height: height,
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: fill.color ?? const Color(0xFF255D9D),
             gradient: fill.gradient,
             border: Border.all(
@@ -1204,7 +1204,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
+          child: SmartText(
             _literalOr(cart.label ?? '', 'Smart Cart'),
             maxLines: cart.headerWrapText ? null : 1,
             overflow: cart.headerWrapText ? null : TextOverflow.ellipsis,
@@ -1255,7 +1255,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         'right' => Alignment.centerRight,
         _ => Alignment.centerLeft,
       },
-      child: Text(
+      child: SmartText(
         text,
         textAlign: smartTextAlign(cart.supportingAlignment),
         style: smartTextStyle(
@@ -1278,7 +1278,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         (String key, GlobalKey box) => !rowKeys.contains(key));
     _showSelected(rowKeys);
     return Container(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
         border: Border.all(
@@ -1290,7 +1290,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       child: visible.isEmpty
           ? Padding(
               padding: const EdgeInsets.all(14),
-              child: Text('No columns selected',
+              child: SmartText('No columns selected',
                   style: smartTextStyle(
                       fontSize: 13, color: const Color(0xFF6B7A8E))),
             )
@@ -1306,7 +1306,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                             color: smartFill(_columnFill(index, true)).color,
                             gradient:
                                 smartFill(_columnFill(index, true)).gradient),
-                        child: Text(
+                        child: SmartText(
                           _literalOr(
                               _columnHeaderProp(index), _headings[index]),
                           textAlign: smartTextAlign(_columnAlignment(index)),
@@ -1329,7 +1329,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                                 Padding(
                                   padding: EdgeInsets.symmetric(
                                       horizontal: sidePadding, vertical: 4),
-                                  child: Text(
+                                  child: SmartText(
                                       'Showing ${rows.length} of $total lines',
                                       style: smartTextStyle(
                                           fontSize: 12,
@@ -1371,7 +1371,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
               child: CustomPaint(painter: _BagIconPainter()),
             ),
             const SizedBox(height: 12),
-            Text(
+            SmartText(
               _literalOr(cart.emptyText, 'No items yet'),
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -1381,7 +1381,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                   height: 1.2),
             ),
             const SizedBox(height: 6),
-            Text(
+            SmartText(
               _literalOr(
                   cart.emptySubtitle, 'Tap a product to add it to the sale.'),
               textAlign: TextAlign.center,
@@ -1431,7 +1431,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         ? smartFill(cart.selectedRowColor)
         : smartFill(cart.rowBackgroundColor);
     return _boxed(cart.rowWidth, 10000, Container(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? (selected ? const Color(0xFFF2F7FF) : null),
         gradient: fill.gradient,
         // Web .smart-cart-row-wrap.is-selected (style sheet, not a setting).
@@ -1495,7 +1495,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
     final fill = smartFill(_columnFill(column, false));
     return DecoratedBox(
       decoration: BoxDecoration(color: fill.color, gradient: fill.gradient),
-      child: Text(
+      child: SmartText(
         source.trim().isEmpty ? '—' : _display(value),
         // Column alignment, else the row's own (web inherits it).
         textAlign: smartTextAlign(_columnAlignment(column).isEmpty
@@ -1525,7 +1525,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         : imageHeight;
     final fill = smartFill(cart.imageBackgroundColor);
     Widget placeholder = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         border: Border.all(
@@ -1579,7 +1579,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: canClick ? () => cart.onClick?.call(payload) : null,
-        child: Text(
+        child: SmartText(
           name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -1600,7 +1600,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                   minHeight: smartNumberIsTyped(cart.rowSupportingHeight)
                       ? smartNumber(cart.rowSupportingHeight, 0, maximum: 600)
                       : 0),
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: smartFill(cart.rowSupportingBackgroundColor).color,
                 gradient: smartFill(cart.rowSupportingBackgroundColor).gradient,
                 border: smartColor(cart.rowSupportingBorderColor) == null
@@ -1611,7 +1611,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                     smartNumber(cart.rowSupportingRadius, 0, maximum: 128)),
                 boxShadow: smartShadow(cart.rowSupportingShadow),
               ),
-              child: Text(
+              child: SmartText(
                 supporting,
                 maxLines: cart.rowSupportingWrapText ? null : 1,
                 overflow:
@@ -1662,7 +1662,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
     final bool numeric = fieldName != null && quantity != null;
     final TextStyle qtyStyle = _cellStyle(2, header: false);
     if (!numeric || (qtyInSelected && !bar)) {
-      return Text(_display(computed), style: qtyStyle);
+      return SmartText(_display(computed), style: qtyStyle);
     }
     final Object? recordId = payload['recordId'];
     final bool canType = cart.qtyInput == true && cart.onChange != null;
@@ -1689,7 +1689,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             decrease ? cart.qtyDecreaseHeight : cart.qtyIncreaseHeight,
             _narrow ? 24 : 26,
             minimum: 24, maximum: 1200),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: fill.color ?? const Color(0xFFFFFFFF),
           gradient: fill.gradient,
           border: Border.all(
@@ -1711,7 +1711,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
           'right' => Alignment.centerRight,
           _ => Alignment.center,
         },
-        child: Text(
+        child: SmartText(
           glyph,
           style: smartTextStyle(
             fontSize: smartNumber(
@@ -1801,7 +1801,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                   ))
               : ConstrainedBox(
                   constraints: BoxConstraints(minWidth: _narrow ? 10 : 18),
-                  child: Text(quantityText,
+                  child: SmartText(quantityText,
                       textAlign: TextAlign.center, style: qtyStyle),
                 ),
         ),
@@ -1995,7 +1995,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             ? smartNumber(look.width, 0, maximum: 1200)
             : null,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: fill.color ?? const Color(0xFFFFFFFF),
           gradient: fill.gradient,
           border: Border.all(
@@ -2025,7 +2025,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             ],
             if (!iconOnly)
               Flexible(
-                child: Text(
+                child: SmartText(
                   label,
                   maxLines: look.wrap ? null : 1,
                   overflow: look.wrap ? null : TextOverflow.ellipsis,
@@ -2152,10 +2152,10 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       );
       final bool wraps = total ? wrapTotal : cart.summaryWrapText;
       final Widget labelWidget = Flexible(
-          child: Text(label,
+          child: SmartText(label,
               style: style, softWrap: wraps, maxLines: wraps ? null : 1));
       final Widget amountWidget =
-          Text(amount, style: style, softWrap: wraps, maxLines: wraps ? null : 1);
+          SmartText(amount, style: style, softWrap: wraps, maxLines: wraps ? null : 1);
       final MainAxisAlignment justify = switch (alignment) {
         'left' => MainAxisAlignment.start,
         'center' => MainAxisAlignment.center,
@@ -2206,7 +2206,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
           constraints: BoxConstraints(
               minHeight: smartNumber(cart.summaryHeight, 148, minimum: 40)),
           padding: EdgeInsets.fromLTRB(sidePadding, 10, sidePadding, 10),
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: fill.color ?? const Color(0xFFF7F9FC),
             gradient: fill.gradient,
             border: Border.all(

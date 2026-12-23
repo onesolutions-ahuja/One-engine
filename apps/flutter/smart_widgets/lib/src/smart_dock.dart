@@ -360,7 +360,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
                         color: const Color(0x29767680),
                         borderRadius: BorderRadius.circular(iconSize * 0.3),
                       ),
-                      child: Text(
+                      child: SmartText(
                         (item.label.isEmpty ? '${item.index}' : item.label)
                             .substring(0, 1)
                             .toUpperCase(),
@@ -384,7 +384,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
                       constraints: const BoxConstraints(minWidth: 17),
                       height: 17,
                       padding: const EdgeInsets.symmetric(horizontal: 5),
-                      decoration: BoxDecoration(
+                      decoration: SmartDecoration(
                         color: const Color(0xFFFF3B30),
                         borderRadius: BorderRadius.circular(999),
                         // The white ring lies outside the badge.
@@ -393,7 +393,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
                         ],
                       ),
                       alignment: Alignment.center,
-                      child: Text(
+                      child: SmartText(
                         item.badge,
                         style: smartTextStyle(
                           fontSize: 11,
@@ -416,7 +416,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
           iconBox,
           if (dock.dockShowLabels && item.label.isNotEmpty) ...[
             const SizedBox(height: 3),
-            Text(
+            SmartText(
               item.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,

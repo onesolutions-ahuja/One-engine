@@ -349,7 +349,7 @@ Widget _emptyState(
           ),
           const SizedBox(height: 12),
           if (title.isNotEmpty)
-            Text(
+            SmartText(
               title,
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -360,7 +360,7 @@ Widget _emptyState(
             ),
           if (subtitle != null && subtitle.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text(
+            SmartText(
               subtitle,
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -861,7 +861,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             width: width,
             height: headerHeight,
             padding: pad,
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: headerFill,
               border: Border(
                 bottom: BorderSide(
@@ -877,7 +877,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
               'right' => Alignment.centerRight,
               _ => Alignment.centerLeft,
             },
-            child: Text(
+            child: SmartText(
               headerCaption(column),
               maxLines: table.wrapText ? null : 1,
               overflow: TextOverflow.clip,
@@ -923,7 +923,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
+          child: SmartText(
             _cellValue(row, column),
             maxLines: table.rowWrapText ? null : 1,
             softWrap: table.rowWrapText,
@@ -951,7 +951,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             opacity: disabled ? 0.5 : 1,
             child: Container(
               height: rowHeight,
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: rowFill,
                 borderRadius: BorderRadius.circular(
                     smartNumber(table.rowRadius, 0, maximum: 100)),
@@ -1018,7 +1018,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           ? 'Smart Table'
           : table.label,
       child: Container(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: fill.color ?? const Color(0xFFFFFFFF),
           gradient: fill.gradient,
           // No colour is a see-through 1px line, which still takes its room.
@@ -1034,7 +1034,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             children: [
               Expanded(
                 child: Container(
-                  decoration: BoxDecoration(
+                  decoration: SmartDecoration(
                     color: smartFill(table.tableBackgroundColor).color ??
                         const Color(0xFFFFFFFF),
                     gradient: smartFill(table.tableBackgroundColor).gradient,
@@ -1051,7 +1051,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                           children: [
                             Padding(
                               padding: const EdgeInsets.all(18),
-                              child: Text(
+                              child: SmartText(
                                 'Select a table source to display fields.',
                                 style: smartTextStyle(
                                   fontSize: 14,
@@ -1213,7 +1213,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       width: width,
       height: height,
       padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFF9F9FB),
         gradient: fill.gradient,
         border: Border.all(
@@ -1227,7 +1227,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       // The web footer is a flex row: one line always starts at the left;
       // the saved alignment only shows once the text wraps.
       alignment: Alignment.centerLeft,
-      child: Text(
+      child: SmartText(
         text,
         textAlign:
             smartTextAlign(table.footerAlignment ?? table.summaryAlignment),
@@ -1376,7 +1376,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             height: look.height,
             constraints: const BoxConstraints(minHeight: 26),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               // The style sheet's pill: grey fill and never a border line.
               color: look.fill.isEmpty
                   ? const Color.fromRGBO(118, 118, 128, 0.12)
@@ -1406,7 +1406,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                 ],
                 if (!iconOnly)
                   Flexible(
-                    child: Text(
+                    child: SmartText(
                       action.label,
                       maxLines: look.wrap ? null : 1,
                       softWrap: look.wrap,

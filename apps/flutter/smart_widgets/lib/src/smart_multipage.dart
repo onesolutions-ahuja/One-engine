@@ -180,7 +180,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
             const SizedBox(width: 6),
           ],
           Flexible(
-            child: Text(
+            child: SmartText(
               page.label ?? page.pageKey,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -197,7 +197,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
       content = Container(
         constraints: const BoxConstraints(minWidth: 72),
         padding: tabPadding,
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: style == 'Segmented' && active
               ? const Color(0xFFFFFFFF)
               : style == 'Pills' && active
@@ -290,7 +290,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
     );
 
     return DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: smartColor(multipage.backgroundColor) ?? const Color(0xFFFFFFFF),
         border: smartColor(multipage.borderColor) == null
             ? null
@@ -307,7 +307,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
             Expanded(
               child: open == null
                   ? Center(
-                      child: Text(
+                      child: SmartText(
                         multipage.multiPageEmptyText,
                         style: smartTextStyle(
                             fontSize: 13, color: const Color(0xFF64748B)),

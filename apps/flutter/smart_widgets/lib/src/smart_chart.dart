@@ -314,7 +314,7 @@ class _SmartChartSurface extends StatelessWidget {
 
     Widget body;
     if (points.isEmpty) {
-      body = Center(child: Text('No data to chart', style: text));
+      body = Center(child: SmartText('No data to chart', style: text));
     } else if (settings.type == 'horizontal') {
       body =
           _horizontal(points, settings, axis, text, valueStyle, barRadius, gap);
@@ -345,7 +345,7 @@ class _SmartChartSurface extends StatelessWidget {
                         right: 6,
                         top: constraints.maxHeight * (1 - fraction) -
                             labelSize * 0.6,
-                        child: Text(
+                        child: SmartText(
                           _format(axis.min + (axis.max - axis.min) * fraction,
                               settings),
                           maxLines: 1,
@@ -367,7 +367,7 @@ class _SmartChartSurface extends StatelessWidget {
 
     final plotFill = smartFill(chart.plotBackgroundColor);
     Widget root = Container(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
         border: Border.all(
@@ -387,7 +387,7 @@ class _SmartChartSurface extends StatelessWidget {
               if (title.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
+                  child: SmartText(
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -404,7 +404,7 @@ class _SmartChartSurface extends StatelessWidget {
                 ),
               Expanded(
                 child: Container(
-                  decoration: BoxDecoration(
+                  decoration: SmartDecoration(
                     color: plotFill.color,
                     gradient: plotFill.gradient,
                     border: smartColor(chart.plotBorderColor) == null
@@ -420,7 +420,7 @@ class _SmartChartSurface extends StatelessWidget {
               if (settings.type == 'donut' && negatives)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text(
+                  child: SmartText(
                     'Values below 0 are not part of a donut; '
                     'use a bar chart to see them',
                     style: text,
@@ -429,7 +429,7 @@ class _SmartChartSurface extends StatelessWidget {
               if (bound.error != null && bound.error!.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text(bound.error!,
+                  child: SmartText(bound.error!,
                       style: smartTextStyle(
                           fontSize: 12, color: const Color(0xFFC4161C))),
                 ),
@@ -508,7 +508,7 @@ class _SmartChartSurface extends StatelessWidget {
                               math.max(axis.zero, axis.at(points[i].value)) *
                                       constraints.maxHeight +
                                   4,
-                          child: Text(
+                          child: SmartText(
                             _format(points[i].value, settings),
                             textAlign: TextAlign.center,
                             maxLines: 1,
@@ -530,7 +530,7 @@ class _SmartChartSurface extends StatelessWidget {
               for (int i = 0; i < points.length; i++) ...[
                 if (i > 0) SizedBox(width: gap),
                 Expanded(
-                  child: Text(points[i].label,
+                  child: SmartText(points[i].label,
                       textAlign: TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -569,7 +569,7 @@ class _SmartChartSurface extends StatelessWidget {
               children: [
                 SizedBox(
                   width: box.maxWidth * 0.32,
-                  child: Text(point.label,
+                  child: SmartText(point.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: text),
@@ -588,7 +588,7 @@ class _SmartChartSurface extends StatelessWidget {
                   const SizedBox(width: 10),
                   ConstrainedBox(
                     constraints: const BoxConstraints(minWidth: 56),
-                    child: Text(_format(point.value, settings),
+                    child: SmartText(_format(point.value, settings),
                         textAlign: TextAlign.right,
                         maxLines: 1,
                         style: valueStyle),
@@ -626,7 +626,7 @@ class _SmartChartSurface extends StatelessWidget {
             children: [
               for (final _ChartPoint point in points)
                 Flexible(
-                  child: Text(point.label,
+                  child: SmartText(point.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: text.copyWith(height: 22 / text.fontSize!)),
@@ -659,7 +659,7 @@ class _SmartChartSurface extends StatelessWidget {
                   if (settings.showValues)
                     Center(
                         child:
-                            Text(_format(total, settings), style: valueStyle)),
+                            SmartText(_format(total, settings), style: valueStyle)),
                 ],
               ),
             ),
@@ -686,13 +686,13 @@ class _SmartChartSurface extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(point.label,
+                            child: SmartText(point.label,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: text),
                           ),
                           const SizedBox(width: 10),
-                          Text('${(share * 100).round()}%',
+                          SmartText('${(share * 100).round()}%',
                               style: text.copyWith(
                                   height: 1.5,
                                   fontWeight: FontWeight.w600,

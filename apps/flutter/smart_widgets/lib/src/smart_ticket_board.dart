@@ -469,7 +469,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
         child: bound.working == true
             ? _loadingState('Loading tickets')
             : Center(
-                child: Text(
+                child: SmartText(
                   bound.error != null && bound.error!.isNotEmpty
                       ? bound.error!
                       : board.emptyText.isNotEmpty
@@ -641,9 +641,9 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
       if (line.section.isNotEmpty && line.section != section) {
         lineWidgets.add(Padding(
           padding: EdgeInsets.fromLTRB(pad, 8, pad, 2),
-          child: Text(
+          child: SmartText(
             line.section.toUpperCase(),
-            style: smartTextStyle(
+            style: smartTextStyle(height: 1.5, 
               fontSize: 11,
               color: const Color(0xFF8E8E93),
               fontWeight: FontWeight.w700,
@@ -662,10 +662,10 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
           color: const Color(0xFFF2F2F5),
           borderRadius: BorderRadius.circular(9),
         ),
-        child: Text(
+        child: SmartText(
           '+$more more',
           textAlign: TextAlign.center,
-          style: smartTextStyle(
+          style: smartTextStyle(height: 1.5, 
             fontSize: 12.5,
             color: const Color(0xFF3A3A3C),
             fontWeight: FontWeight.w700,
@@ -691,9 +691,9 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                           color: const Color(0xFF30B158), strokeWidth: 2.6)),
                 ),
                 const SizedBox(width: 8),
-                Text(
+                SmartText(
                   'All done',
-                  style: smartTextStyle(
+                  style: smartTextStyle(height: 1.5, 
                     fontSize: 18,
                     color: const Color(0xFF248A3D),
                     fontWeight: FontWeight.w700,
@@ -718,8 +718,8 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
             ),
           );
 
-    final Widget card = DecoratedBox(
-      decoration: BoxDecoration(
+    final Widget card = Container(
+      decoration: SmartDecoration(
         color:
             smartFill(board.backgroundColor).color ?? const Color(0xFFFFFFFF),
         gradient: smartFill(board.backgroundColor).gradient,
@@ -763,9 +763,9 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        SmartText(
                           ticket.title,
-                          style: smartTextStyle(
+                          style: smartTextStyle(height: 1.5, 
                             fontSize: smartNumber(board.headerTextSize, 17,
                                 minimum: 8, maximum: 96),
                             color: smartColor(board.headerTextColor) ??
@@ -777,9 +777,9 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                         ),
                         if (ticket.subtitle.isNotEmpty) ...[
                           const SizedBox(height: 2),
-                          Text(
+                          SmartText(
                             ticket.subtitle,
-                            style: smartTextStyle(
+                            style: smartTextStyle(height: 1.5, 
                               fontSize: smartNumber(
                                   board.supportingTextSize, 13,
                                   minimum: 8, maximum: 96),
@@ -810,9 +810,9 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                                 board.badgeRadius, 999,
                                 maximum: 600)),
                           ),
-                          child: Text(
+                          child: SmartText(
                             ticket.badge,
-                            style: smartTextStyle(
+                            style: smartTextStyle(height: 1.5, 
                               fontSize: smartNumber(board.badgeTextSize, 13,
                                   minimum: 8, maximum: 96),
                               color: smartColor(board.badgeTextColor) ??
@@ -826,9 +826,9 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                         ),
                       if (age != null) ...[
                         if (ticket.badge.isNotEmpty) const SizedBox(height: 5),
-                        Text(
+                        SmartText(
                           fresh ? 'New' : _formatAge(age),
-                          style: smartTextStyle(
+                          style: smartTextStyle(height: 1.5, 
                             fontSize: 13,
                             color: ageColor,
                             fontWeight: FontWeight.w700,
@@ -842,12 +842,10 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                 ],
               ),
             ),
-            Container(
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: Color(0xFFF0F0F3))),
-              ),
-              child: fixed ? Expanded(child: linesArea) : linesArea,
-            ),
+            if (fixed)
+              Expanded(child: _ruled(linesArea))
+            else
+              _ruled(linesArea),
             if (_buttons.isNotEmpty || open > 0)
               Container(
                 padding: EdgeInsets.fromLTRB(pad, pad - 2, pad, pad),
@@ -857,7 +855,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
+                      child: SmartText(
                         hideDone
                             ? (allDone
                                 ? 'Ready to complete'
@@ -866,7 +864,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                         maxLines: 1,
                         softWrap: false,
                         overflow: TextOverflow.clip,
-                        style: smartTextStyle(
+                        style: smartTextStyle(height: 1.5, 
                           fontSize: 12.5,
                           color: const Color(0xFF8E8E93),
                           fontWeight: FontWeight.w600,
@@ -898,6 +896,14 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
       ),
     );
   }
+
+  /// The thin line above the ticket lines.
+  static Widget _ruled(Widget child) => Container(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Color(0xFFF0F0F3))),
+        ),
+        child: child,
+      );
 
   Widget _lineWidget(
       _Ticket ticket, _TicketLine line, double pad, bool disabled) {
@@ -943,7 +949,6 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
             Container(
               constraints: const BoxConstraints(minWidth: 30),
               height: 26,
-              padding: const EdgeInsets.symmetric(horizontal: 4),
               decoration: BoxDecoration(
                 color: switch (line.state) {
                   'done' => const Color(0xFFE8F7ED),
@@ -954,9 +959,9 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                 borderRadius: BorderRadius.circular(7),
               ),
               alignment: Alignment.center,
-              child: Text(
+              child: SmartText(
                 line.qty,
-                style: smartTextStyle(
+                style: smartTextStyle(height: 1.5, 
                   fontSize: smartNumber(board.rowTextSize, 15,
                       minimum: 8, maximum: 96),
                   color: switch (line.state) {
@@ -976,7 +981,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                SmartText(
                   line.text,
                   style: smartTextStyle(
                     fontSize: smartNumber(board.rowTextSize, 15,
@@ -984,12 +989,15 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                     color: nameColor,
                     fontWeight:
                         board.rowBold ? FontWeight.w600 : FontWeight.w500,
-                    height: 26 / 15,
+                    // The style sheet's fixed 26px line.
+                    height: 26 /
+                        smartNumber(board.rowTextSize, 15,
+                            minimum: 8, maximum: 96),
                   ).copyWith(decoration: strike),
                 ),
                 if (line.note.isNotEmpty) ...[
                   const SizedBox(height: 2),
-                  Text(
+                  SmartText(
                     line.note,
                     style: smartTextStyle(
                       fontSize: smartNumber(board.rowSupportingTextSize, 13,
@@ -1016,7 +1024,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                       },
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: Text(
+                    child: SmartText(
                       tagText,
                       style: smartTextStyle(
                         fontSize: 11.5,
@@ -1146,7 +1154,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                     maximum: 1200)
                 : null,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: background,
               gradient: defaultLook ? null : smartFill(fillValue).gradient,
               border: Border.all(
@@ -1167,7 +1175,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                   ? board.customButton1Shadow
                   : board.customButton2Shadow),
             ),
-            child: Text(
+            child: SmartText(
               label,
               maxLines: (first
                       ? board.customButton1WrapText
@@ -1181,7 +1189,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
               textAlign: smartTextAlign(first
                   ? board.customButton1Alignment
                   : board.customButton2Alignment),
-              style: smartTextStyle(
+              style: smartTextStyle(height: 1.5, 
                 fontSize: smartNumber(
                     first
                         ? board.customButton1TextSize

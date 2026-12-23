@@ -176,7 +176,7 @@ class _SmartToggleSwitchState extends State<_SmartToggleSwitch> {
                     width: trackWidth,
                     height: trackHeight,
                     padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
+                    decoration: SmartDecoration(
                       // Web: checked backgroundColor || #34c759, else #e5e5ea.
                       color: _checked
                           ? smartColor(widget.backgroundColor) ??

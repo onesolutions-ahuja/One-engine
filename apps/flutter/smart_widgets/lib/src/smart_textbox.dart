@@ -100,7 +100,7 @@ class SmartTextbox extends SmartTextboxProps {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
+          child: SmartText(
             label ?? '',
             textAlign: smartTextAlign(labelAlignment),
             style: smartTextStyle(tight: true, 
@@ -207,7 +207,7 @@ class SmartTextbox extends SmartTextboxProps {
       SmartShapeMask(
         shapeId: shapeId,
         child: Container(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             border: Border.all(
                 color: smartColor(borderColor) ?? const Color(0xFFD2DBE5)),
             borderRadius:
@@ -300,7 +300,7 @@ class _SmartTextboxValueState extends State<_SmartTextboxValue> {
   @override
   Widget build(BuildContext context) {
     if (!widget.editable) {
-      return Text(
+      return SmartText(
         widget.text,
         textAlign: widget.textAlign,
         softWrap: widget.wrapText,
@@ -309,7 +309,9 @@ class _SmartTextboxValueState extends State<_SmartTextboxValue> {
         style: widget.style,
       );
     }
-    return EditableText(
+    return SmartTextShift(
+      style: DefaultTextStyle.of(context).style.merge(widget.style),
+      child: EditableText(
       controller: _controller,
       focusNode: _focusNode,
       style: smartInputStyle(context, widget.style),
@@ -319,6 +321,6 @@ class _SmartTextboxValueState extends State<_SmartTextboxValue> {
       maxLines: widget.wrapText ? null : 1,
       onChanged: _typed,
       onSubmitted: (_) => _flush(),
-    );
+    ));
   }
 }

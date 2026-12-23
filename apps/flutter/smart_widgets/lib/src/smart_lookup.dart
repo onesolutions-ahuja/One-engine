@@ -345,7 +345,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                   label: _placeholder,
                   child: Container(
                     constraints: const BoxConstraints(maxHeight: 220),
-                    decoration: BoxDecoration(
+                    decoration: SmartDecoration(
                       color: const Color(0xFFFFFFFF),
                       borderRadius: BorderRadius.circular(12),
                       boxShadow: const <BoxShadow>[
@@ -396,7 +396,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                                       : const Color(0x00000000),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: Text(
+                                child: SmartText(
                                   option.label,
                                   textAlign:
                                       smartTextAlign(_component.labelAlignment),
@@ -423,7 +423,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                   label: feedback,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 4, left: 2, right: 2),
-                    child: Text(
+                    child: SmartText(
                       feedback,
                       style: smartTextStyle(
                         fontSize: fontSize,
@@ -455,8 +455,8 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
         ? const Color(0xFFDC2626)
         : smartColor(component.borderColor) ?? const Color(0xFFB8C7D7);
 
-    Widget box = DecoratedBox(
-      decoration: BoxDecoration(
+    Widget box = Container(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
         border: Border.all(color: borderColor),
@@ -475,21 +475,24 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                   'right' => Alignment.centerRight,
                   _ => Alignment.centerLeft,
                 },
-                child: Text(
+                child: SmartText(
                   _placeholder,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: smartTextAlign(component.labelAlignment),
                   style: smartTextStyle(
                       fontSize: fontSize,
+                      height: 1.5,
                       color: smartHintColor(component.labelColor)),
                 ),
               ),
             Align(
               alignment: Alignment.center,
-              child: SizedBox(
-                height: fontSize * 1.2,
-                child: Semantics(
+              child: smartInputLine(
+                context,
+                smartTextStyle(
+                    fontSize: fontSize, color: foreground, height: 1.5),
+                Semantics(
                   textField: true,
                   enabled: !_disabled,
                   expanded: _menuVisible,
@@ -499,6 +502,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                     focusNode: _focusNode,
                     readOnly: _disabled,
                     style: smartInputStyle(context, smartTextStyle(
+                      height: 1.5,
                       fontSize: fontSize,
                       color: foreground,
                       fontWeight: component.headerBold

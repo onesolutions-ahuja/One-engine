@@ -67,3 +67,24 @@ for kind, items in pictures.items():
         print(f"{kind} base spots:", " ".join(f"{x},{y}={off}" for off, x, y in sorted(cells, reverse=True)[:14] if off))
     own = sorted((row for row in rows if row["type"] == kind and row["key"]), key=lambda row: -row["off"])
     print(f"{kind} worst settings:", " ".join(f"{row['key']}={row['off']}" for row in own[:12]))
+
+# Is a different line only a line in the wrong place? Best shift per 20px band.
+def moved(web, go, bad):
+    a, b = np.asarray(web.convert("L"), np.int16), np.asarray(go.convert("L"), np.int16)
+    found = []
+    for top in range(0, bad.shape[0] - 19, 20):
+        if bad[top:top + 20].mean() < 0.01:
+            continue
+        def cost(dx, dy):
+            y0, y1 = max(4, top), min(a.shape[0] - 4, top + 20)
+            return np.abs(a[y0:y1, 4:-4] - b[y0 + dy:y1 + dy, 4 + dx:b.shape[1] - 4 + dx]).mean() if y1 > y0 else 1e9
+        best = min((cost(dx, dy), abs(dx) + abs(dy), dx, dy) for dx in range(-4, 5) for dy in range(-4, 5))
+        found.append(f"y{top}: go is {best[2]:+d},{best[3]:+d} ({cost(0, 0):.1f}->{best[0]:.1f})")
+    return "; ".join(found)
+
+
+for kind, items in pictures.items():
+    for share, case, web, go, bad in [item for item in items if not item[1]["key"]] + sorted(
+            (item for item in items if item[1]["key"]), key=lambda item: -item[0])[:3]:
+        if share > 0.5:
+            print(f"{kind} {case['key'] or 'base'}={case['value']} moved:", moved(web, go, bad))

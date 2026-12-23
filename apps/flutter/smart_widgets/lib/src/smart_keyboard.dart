@@ -576,14 +576,14 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
         child: Container(
           height: keyHeight,
           padding: const EdgeInsets.symmetric(horizontal: 2),
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: fill,
             border: border == null ? null : Border.all(color: border),
             borderRadius: BorderRadius.circular(radius),
             boxShadow: keyShadow,
           ),
           child: Center(
-            child: Text(
+            child: SmartText(
               item.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -638,7 +638,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
                             constraints: const BoxConstraints(minWidth: 44),
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
+                            decoration: SmartDecoration(
                               color: const Color(0xFFFFFFFF),
                               borderRadius: BorderRadius.circular(10),
                               boxShadow: const <BoxShadow>[
@@ -648,7 +648,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
                                     blurRadius: 14),
                               ],
                             ),
-                            child: Text(
+                            child: SmartText(
                               item.label,
                               textAlign: TextAlign.center,
                               style: const TextStyle(
@@ -682,7 +682,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
         label: 'On-screen keyboard',
         child: Container(
           padding: EdgeInsets.all(padding),
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: bodyFill,
             border: bodyBorder == null ? null : Border.all(color: bodyBorder),
             borderRadius: BorderRadius.circular(

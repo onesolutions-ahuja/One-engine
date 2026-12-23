@@ -7,6 +7,7 @@ import 'dart:math' as math;
 
 import 'dart:ui' show ColorFilter, ImageFilter;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'smart_font.dart';
@@ -327,6 +328,8 @@ TextStyle smartTextStyle({
     color: color,
     fontWeight: fontWeight,
     height: height,
+    // CSS shares the room above and below a line evenly.
+    leadingDistribution: TextLeadingDistribution.even,
     letterSpacing: tight ? -0.07 : 0,
     fontFamilyFallback: smartFontFamilyFallback,
   );
@@ -514,4 +517,183 @@ class SmartStripesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(SmartStripesPainter oldDelegate) => false;
+}
+
+/// How far a line of [style] moves so its letters stand where a browser puts
+/// them: Chrome rounds the font's height above and below the line to whole
+/// pixels and the room round it down. Only for the shared web font, whose
+/// measures are known; a phone keeps its own font and its own rhythm.
+double smartTextShift(TextStyle style) {
+  final double? size = style.fontSize;
+  final double? height = style.height;
+  if (style.fontFamily != smartWebFontFamily || size == null) return 0;
+  const double above = 1984 / 2048;
+  const double below = 494 / 2048;
+  final double top = (size * above).roundToDouble();
+  final double bottom = (size * below).roundToDouble();
+  if (height == null) return top - size * above;
+  final double line = size * height;
+  final double browser = ((line - top - bottom) / 2).floorToDouble() + top;
+  final double own = (line - size * (above + below)) / 2 + size * above;
+  return browser - own;
+}
+
+/// Text on the same pixel rows as the published web app.
+class SmartText extends StatelessWidget {
+  const SmartText(
+    this.data, {
+    super.key,
+    this.style,
+    this.textAlign,
+    this.softWrap,
+    this.overflow,
+    this.maxLines,
+    this.semanticsLabel,
+  });
+
+  final String data;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+  final bool? softWrap;
+  final TextOverflow? overflow;
+  final int? maxLines;
+  final String? semanticsLabel;
+
+  @override
+  Widget build(BuildContext context) => SmartTextShift(
+        style: DefaultTextStyle.of(context).style.merge(style),
+        child: Text(
+          data,
+          style: style,
+          textAlign: textAlign,
+          softWrap: softWrap,
+          overflow: overflow,
+          maxLines: maxLines,
+          semanticsLabel: semanticsLabel,
+        ),
+      );
+}
+
+/// Moves the drawing of a text line by [smartTextShift]; its size and place
+/// in the layout stay the same.
+class SmartTextShift extends SingleChildRenderObjectWidget {
+  const SmartTextShift({super.key, required this.style, super.child});
+
+  final TextStyle style;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderTextShift(smartTextShift(style));
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderTextShift).shift = smartTextShift(style);
+  }
+}
+
+class _RenderTextShift extends RenderProxyBox {
+  _RenderTextShift(this._shift);
+
+  double _shift;
+  set shift(double value) {
+    if (value == _shift) return;
+    _shift = value;
+    markNeedsLayout();
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) {
+    final double? own = super.computeDistanceToActualBaseline(baseline);
+    return own == null ? null : own + _shift;
+  }
+
+  @override
+  void applyPaintTransform(RenderObject child, Matrix4 transform) =>
+      transform.translateByDouble(0, _shift, 0, 1);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      super.paint(context, offset + Offset(0, _shift));
+}
+
+/// The one line of a typing box, as high as its line and on the same pixel
+/// rows as the published web app.
+Widget smartInputLine(BuildContext context, TextStyle style, Widget child) =>
+    SmartTextShift(
+      style: DefaultTextStyle.of(context).style.merge(style),
+      child: SizedBox(
+        height: (style.fontSize ?? 16) * (style.height ?? 1.2),
+        child: child,
+      ),
+    );
+
+/// A box whose shadow is drawn like a CSS box-shadow: outside the box only,
+/// so it never shows through a see-through fill.
+class SmartDecoration extends BoxDecoration {
+  const SmartDecoration({
+    super.color,
+    super.image,
+    super.border,
+    super.borderRadius,
+    super.boxShadow,
+    super.gradient,
+    super.shape,
+  });
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      boxShadow == null || boxShadow!.isEmpty
+          ? super.createBoxPainter(onChanged)
+          : _SmartBoxPainter(
+              this,
+              BoxDecoration(
+                color: color,
+                image: image,
+                border: border,
+                borderRadius: borderRadius,
+                gradient: gradient,
+                shape: shape,
+              ).createBoxPainter(onChanged ?? () {}),
+              onChanged,
+            );
+}
+
+class _SmartBoxPainter extends BoxPainter {
+  _SmartBoxPainter(this.decoration, this.box, super.onChanged);
+
+  final SmartDecoration decoration;
+  final BoxPainter box;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final Rect rect = offset & configuration.size!;
+    final BorderRadius radius =
+        decoration.borderRadius?.resolve(configuration.textDirection) ??
+            BorderRadius.zero;
+    RRect shapeOf(Rect area) => decoration.shape == BoxShape.circle
+        ? RRect.fromRectXY(
+            Rect.fromCircle(center: area.center, radius: area.shortestSide / 2),
+            area.shortestSide / 2,
+            area.shortestSide / 2)
+        : radius.toRRect(area);
+    canvas.save();
+    canvas.clipPath(Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(rect.inflate(200))
+      ..addRRect(shapeOf(rect)));
+    for (final BoxShadow shadow in decoration.boxShadow!) {
+      canvas.drawRRect(
+        shapeOf(rect.shift(shadow.offset).inflate(shadow.spreadRadius)),
+        shadow.toPaint(),
+      );
+    }
+    canvas.restore();
+    box.paint(canvas, offset, configuration);
+  }
+
+  @override
+  void dispose() {
+    box.dispose();
+    super.dispose();
+  }
 }

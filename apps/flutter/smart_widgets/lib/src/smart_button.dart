@@ -213,7 +213,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
             : null;
     final Widget? labelWidget = hasLabel
         ? Flexible(
-            child: Text(
+            child: SmartText(
               labelText,
               textAlign: smartTextAlign(button.labelAlignment),
               softWrap: button.wrapText,
@@ -290,7 +290,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         ? 0
         : smartNumber(button.underlineWidth, 3, maximum: 24);
     Widget surface = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFF007AFF),
         gradient: fill.gradient,
         border: Border.all(

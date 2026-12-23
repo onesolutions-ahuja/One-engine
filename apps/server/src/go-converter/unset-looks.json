@@ -163,6 +163,7 @@
   "gap": 8,
   "headerBold": true,
   "numpadHeaderRadius": 8,
+  "numpadKeyAlignment": "",
   "numpadKeyBold": false,
   "numpadKeyBorderColor": "#cbd5e1",
   "numpadKeyFill": "#f1f5f9",
@@ -226,6 +227,7 @@
   "wrapText": true
  },
  "smart_tabs": {
+  "borderColor": "",
   "headerBold": null,
   "radius": 10,
   "tabHeight": 44,

@@ -86,7 +86,7 @@ class SmartQr extends SmartQrProps {
       label: caption.isNotEmpty ? caption : 'QR code',
       child: ExcludeSemantics(
         child: DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: light,
             border: border == null ? null : Border.all(color: border),
             borderRadius: BorderRadius.circular(cornerRadius),
@@ -125,7 +125,7 @@ class SmartQr extends SmartQrProps {
                   ),
                   if (caption.isNotEmpty) ...[
                     const SizedBox(height: 6),
-                    Text(
+                    SmartText(
                       caption,
                       textAlign: TextAlign.center,
                       style: smartTextStyle(

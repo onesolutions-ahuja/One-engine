@@ -105,7 +105,7 @@ class SmartLabel extends SmartLabelProps {
                 'right' => Alignment.centerRight,
                 _ => Alignment.centerLeft,
               },
-              child: Text(
+              child: SmartText(
                 text,
                 textAlign: smartTextAlign(labelAlignment),
                 // wrapText false is nowrap + clipped on the web (no ellipsis);

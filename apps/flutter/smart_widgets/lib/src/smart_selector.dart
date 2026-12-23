@@ -375,7 +375,6 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
     } else {
       shown = _bound.displayText ?? _caption;
     }
-    final bool placeholderLook = empty || _options.isEmpty;
     final fill = smartFill(component.backgroundColor);
     final BorderRadius radius =
         smartShapeRadius(component.shapeId, smartNumber(component.radius, 12));
@@ -385,8 +384,8 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
             ? smartColor(component.defaultValueColor) ?? const Color(0xFF007AFF)
             : smartColor(component.borderColor) ?? const Color(0xFFB8C7D7);
 
-    Widget control = DecoratedBox(
-      decoration: BoxDecoration(
+    Widget control = Container(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
         border: Border.all(
@@ -404,11 +403,15 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
                 smartAppearanceNumber(component.padding, 0, 128) != null
             ? EdgeInsets.all(
                 smartAppearanceNumber(component.padding, 0, 128)!)
-            : const EdgeInsets.symmetric(horizontal: 12),
+            // The browser's own drop-down keeps 4px before its text and
+            // draws its arrow 4px from the right edge, inside the padding.
+            : _multi
+                ? const EdgeInsets.symmetric(horizontal: 12)
+                : const EdgeInsets.only(left: 16, right: 3),
         child: Row(
           children: <Widget>[
             Expanded(
-              child: Text(
+              child: SmartText(
                 shown,
                 textAlign: smartTextAlign(component.labelAlignment),
                 softWrap: component.wrapText,
@@ -417,12 +420,13 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
                     ? TextOverflow.clip
                     : TextOverflow.ellipsis,
                 style: smartTextStyle(
+                  height: 1.5,
                   fontSize: fontSize,
-                  color: placeholderLook ? const Color(0xFF64748B) : foreground,
+                  color: foreground,
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            SizedBox(width: _multi ? 8 : 14),
             if (_bound.working == true)
               const SizedBox(
                 width: 18,
@@ -431,10 +435,16 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
                     SmartIconGlyph(iconId: 'spinner', color: Color(0xFF64748B)),
               )
             else
-              Text(
-                '▾',
-                style: smartTextStyle(fontSize: fontSize, color: foreground),
-              ),
+              _multi
+                  ? SmartText(
+                      '▾',
+                      style: smartTextStyle(
+                          fontSize: fontSize, color: foreground, height: 1.5),
+                    )
+                  : CustomPaint(
+                      size: const Size(10, 6),
+                      painter: _DropArrowPainter(foreground),
+                    ),
           ],
         ),
       ),
@@ -606,7 +616,7 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
         child: Container(
           width: widget.width < 160 ? 160 : widget.width,
           constraints: BoxConstraints(maxHeight: widget.maxHeight + 12),
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: const Color(0xFFFFFFFF),
             border: Border.all(color: const Color(0x33000000)),
             borderRadius: BorderRadius.circular(10),
@@ -628,7 +638,7 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
                 return Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                  child: Text(
+                  child: SmartText(
                     'Only the first 200 of ${widget.cut} are listed: '
                     'narrow the list',
                     style: smartTextStyle(
@@ -672,7 +682,7 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
                       child: Row(
                         children: <Widget>[
                           Expanded(
-                            child: Text(
+                            child: SmartText(
                               option.label,
                               textAlign: widget.textAlign,
                               maxLines: 1,
@@ -689,7 +699,7 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
                             ),
                           ),
                           if (isSelected)
-                            Text(
+                            SmartText(
                               '✓',
                               style: smartTextStyle(
                                 fontSize: widget.fontSize,
@@ -792,7 +802,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
         label: widget.caption,
         child: Container(
           width: width > 320 ? 320 : width,
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: const Color(0xFFFFFFFF),
             border: Border.all(color: const Color(0x333C3C43)),
             borderRadius: BorderRadius.circular(10),
@@ -822,7 +832,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                       if (_query.isEmpty)
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: Text(
+                          child: SmartText(
                             'Search…',
                             style: smartTextStyle(
                                 fontSize: 14, color: const Color(0xFF64748B)),
@@ -863,7 +873,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
               if (visible.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(6),
-                  child: Text(
+                  child: SmartText(
                     'No matches',
                     style: smartTextStyle(
                         fontSize: 14, color: const Color(0xFF8E8E93)),
@@ -917,7 +927,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                                     ),
                                     child: checked
                                         ? const Center(
-                                            child: Text(
+                                            child: SmartText(
                                               '✓',
                                               style: TextStyle(
                                                 color: Color(0xFFFFFFFF),
@@ -931,7 +941,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
-                                    child: Text(
+                                    child: SmartText(
                                       option.label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -970,7 +980,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Text(
+            child: SmartText(
               label,
               style:
                   smartTextStyle(fontSize: 13, color: const Color(0xFF007AFF)),
@@ -980,4 +990,26 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
       ),
     );
   }
+}
+
+/// The arrow a browser draws in a drop-down: 10 by 6, two 2px strokes.
+class _DropArrowPainter extends CustomPainter {
+  const _DropArrowPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawPath(
+        Path()
+          ..moveTo(1, 1)
+          ..lineTo(5, 5)
+          ..lineTo(9, 1),
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+
+  @override
+  bool shouldRepaint(_DropArrowPainter old) => old.color != color;
 }

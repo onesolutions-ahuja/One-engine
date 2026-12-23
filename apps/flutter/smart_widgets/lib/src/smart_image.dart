@@ -349,7 +349,7 @@ class SmartImage extends SmartImageProps {
     final Color? border = smartColor(headerBorderColor);
     final bool wrap = headerWrapText ?? wrapText;
     Widget node = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         border: border == null ? null : Border.all(color: border),
@@ -364,7 +364,7 @@ class SmartImage extends SmartImageProps {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
+          child: SmartText(
             header,
             textAlign: smartTextAlign(alignment),
             softWrap: wrap,
@@ -409,7 +409,7 @@ class SmartImage extends SmartImageProps {
         badgeOffsetX,
         badgeOffsetY,
         DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: fill.color ?? const Color(0xFF007AFF),
             gradient: fill.gradient,
             border: border == null ? null : Border.all(color: border),
@@ -426,7 +426,7 @@ class SmartImage extends SmartImageProps {
                 : null,
             // Web .smart-badge padding 3px 8px.
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            child: Text(
+            child: SmartText(
               badge,
               textAlign: smartTextAlign(badgeTextAlignment),
               softWrap: badgeWrapText,
@@ -740,7 +740,7 @@ class _SmartImageUploadButtonsState extends State<_SmartImageUploadButtons> {
             width: 40,
             height: 40,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: background,
               borderRadius: BorderRadius.circular(10),
               boxShadow: const [
@@ -751,7 +751,7 @@ class _SmartImageUploadButtonsState extends State<_SmartImageUploadButtons> {
               ],
             ),
             child: ExcludeSemantics(
-                child: Text(glyph,
+                child: SmartText(glyph,
                     style:
                         TextStyle(color: color, fontSize: 16, height: 1))),
           ),

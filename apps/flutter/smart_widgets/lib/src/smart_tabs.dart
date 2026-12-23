@@ -386,7 +386,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
         padding: smartAppearanceNumber(tabs.padding, 0, 128) == null
             ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
             : EdgeInsets.all(smartAppearanceNumber(tabs.padding, 0, 128)!),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color:
               isSelected && selectedFill.gradient != null ? null : background,
           gradient: isSelected ? selectedFill.gradient : fill.gradient,
@@ -415,7 +415,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                 _ => Alignment.center,
               },
               widthFactor: vertical || tabs.wrapText ? null : 1,
-              child: Text(
+              child: SmartText(
                 item.label,
                 textAlign: smartTextAlign(tabs.labelAlignment),
                 maxLines: tabs.wrapText ? null : 1,
@@ -593,7 +593,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                     alignment: Alignment.centerLeft,
                     child: Padding(
                       padding: EdgeInsets.all(segmented ? 2 : 0),
-                      child: Text(
+                      child: SmartText(
                         'No matching records',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

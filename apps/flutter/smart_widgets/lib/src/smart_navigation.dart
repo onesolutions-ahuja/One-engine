@@ -197,7 +197,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
               widget.bound.value.toString() == item.label);
       final ImageProvider? image =
           item.imageSrc.isEmpty ? null : _provider(item.imageSrc);
-      final Widget labelText = Text(
+      final Widget labelText = SmartText(
         item.label,
         maxLines: nav.wrapText ? null : 1,
         softWrap: nav.wrapText,
@@ -253,7 +253,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
         width: nav.wrapText ? smartNumber(nav.tabWidth, 140) : null,
         padding: EdgeInsets.symmetric(
             horizontal: 12, vertical: nav.wrapText ? 8 : 0),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: fill.color ?? const Color(0xD1FFFFFF),
           gradient: fill.gradient,
           border: Border.all(

@@ -84,7 +84,7 @@ class SmartContainer extends SmartContainerProps {
     Widget surface = SmartShapeMask(
       shapeId: shapeId,
       child: DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,
           border: border == null && appearanceBorderWidth == null

@@ -2182,7 +2182,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
           smartTextWidth(context, amount, style) +
           (wraps ? label.split(RegExp(r'\s+')) : [label])
               .map((String word) => smartTextWidth(context, word, style))
-              .fold(0, math.max)
+              .fold<double>(0, math.max)
               .ceilToDouble();
       Widget row = SmartAtLeast(
         width: least.ceilToDouble(),

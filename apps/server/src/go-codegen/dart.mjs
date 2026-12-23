@@ -1238,8 +1238,10 @@ class GeneratedData implements SmartPageServer {
   }
 
   @override
-  Future<Map<String, Object?>> plan(String page) async =>
-      testData != null ? const <String, Object?>{} : _send('pages/\$page/plan');
+  Future<Map<String, Object?>> plan(String page) async {
+    if (testData != null) return const <String, Object?>{};
+    return _send('pages/\$page/plan');
+  }
 
   @override
   Future<Map<String, Object?>> held(

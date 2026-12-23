@@ -608,7 +608,8 @@ List<List<bool>> smartQrMatrix(String text) {
   }
 
   int best = 0;
-  int lowest = 1 << 62;
+  // Not 1 << 62: that is 0 in a browser, and no pattern would ever win.
+  int lowest = 0x3FFFFFFF;
   for (int mask = 0; mask < 8; mask++) {
     apply(mask);
     format(mask);

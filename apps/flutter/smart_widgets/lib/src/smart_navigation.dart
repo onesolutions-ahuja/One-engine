@@ -205,8 +205,12 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
         style: smartTextStyle(
           fontSize: fontSize,
           color: textColor,
-          fontWeight: nav.headerBold ? FontWeight.w700 : FontWeight.w400,
-          height: nav.wrapText ? 1.15 : 1.2,
+          fontWeight: switch (nav.headerBold) {
+            true => FontWeight.w700,
+            false => FontWeight.w400,
+            null => FontWeight.w500,
+          },
+          height: nav.wrapText ? 1.15 : 1.5,
         ),
       );
       Widget content = Row(
@@ -239,18 +243,21 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
         ],
       );
       content = Container(
+        // One line is always 32 high; wrapped text may grow.
+        height: nav.wrapText ? null : 32,
         constraints: BoxConstraints(
-          minHeight: 34,
+          minHeight: 32,
           maxWidth:
               nav.wrapText ? smartNumber(nav.tabWidth, 140) : double.infinity,
         ),
         width: nav.wrapText ? smartNumber(nav.tabWidth, 140) : null,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: EdgeInsets.symmetric(
+            horizontal: 12, vertical: nav.wrapText ? 8 : 0),
         decoration: BoxDecoration(
-          color: fill.color ?? const Color(0xD9FFFFFF),
+          color: fill.color ?? const Color(0xD1FFFFFF),
           gradient: fill.gradient,
           border: Border.all(
-              color: smartColor(nav.borderColor) ?? const Color(0x00000000)),
+              color: smartColor(nav.borderColor) ?? const Color(0x243C3C43)),
           borderRadius: BorderRadius.circular(radius),
           boxShadow: smartShadow(nav.shadow),
         ),

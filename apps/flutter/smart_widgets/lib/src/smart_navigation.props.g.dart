@@ -25,7 +25,7 @@ abstract class SmartNavigationProps extends StatelessWidget {
     this.borderColor = 'rgba(60, 60, 67, 0.14)',
     this.collectionFormula = '',
     this.contextApiName = '',
-    this.headerBold = false,
+    this.headerBold,
     this.height,
     this.imageBackgroundColor = 'transparent',
     this.imageBorderColor = 'none',
@@ -85,7 +85,12 @@ abstract class SmartNavigationProps extends StatelessWidget {
 
   final String contextApiName;
 
-  final bool headerBold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? headerBold;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.

@@ -246,7 +246,7 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
       ),
       child: Row(
         children: <Widget>[
-          SizedBox(width: fontSize * 0.75),
+          SizedBox(width: fontSize * 0.75 + 1),
           Opacity(
             opacity: 0.55,
             child: SizedBox(
@@ -282,7 +282,8 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                         textAlign: smartTextAlign(component.labelAlignment),
                         style: smartTextStyle(
                             fontSize: fontSize,
-                            color: const Color(0xFF8E8E93),
+                            // Hint colour: Label Colour once picked.
+                            color: smartHintColor(component.labelColor),
                             fontFamily:
                                 smartFontFamily(component.fontFamily)),
                       ),

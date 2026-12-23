@@ -38,7 +38,7 @@ Before that first run, missing goldens are reported as skips, not failures.
   constructor default is exactly the web `smartDefault()` value
   (`smart/shared/SmartResolvedProperties.mjs`), except the five
   renderer-truth booleans below. No extra defaults.
-- 240 of 1831 properties have no const default because
+- 246 of 1831 properties have no const default because
   `smartDefault()` works them out from the other properties or the layout
   position (for example `headerTextColor` follows `labelColor`; `width` and
   `height` are the layout position). Decided (owner, 2026-12-20): those

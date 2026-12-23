@@ -188,6 +188,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
                 fontSize: fontSize,
                 color: textColor,
                 fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                height: 1.5,
               ),
             ),
           ),

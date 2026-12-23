@@ -71,7 +71,7 @@ abstract class SmartTableProps extends StatelessWidget {
     this.column9Header = '',
     this.column9Source = '',
     this.customButton1Alignment = 'center',
-    this.customButton1Bold = true,
+    this.customButton1Bold,
     this.customButton1BorderColor = 'none',
     this.customButton1Display = 'none',
     this.customButton1Fill = 'rgba(118, 118, 128, 0.12)',
@@ -88,7 +88,7 @@ abstract class SmartTableProps extends StatelessWidget {
     this.customButton1Width = 'auto',
     this.customButton1WrapText = false,
     this.customButton2Alignment = 'center',
-    this.customButton2Bold = true,
+    this.customButton2Bold,
     this.customButton2BorderColor = 'none',
     this.customButton2Display = 'none',
     this.customButton2Fill = 'rgba(118, 118, 128, 0.12)',
@@ -105,7 +105,7 @@ abstract class SmartTableProps extends StatelessWidget {
     this.customButton2Width = 'auto',
     this.customButton2WrapText = false,
     this.customButton3Alignment = 'center',
-    this.customButton3Bold = true,
+    this.customButton3Bold,
     this.customButton3BorderColor = 'none',
     this.customButton3Display = 'none',
     this.customButton3Fill = 'rgba(118, 118, 128, 0.12)',
@@ -122,7 +122,7 @@ abstract class SmartTableProps extends StatelessWidget {
     this.customButton3Width = 'auto',
     this.customButton3WrapText = false,
     this.customButton4Alignment = 'center',
-    this.customButton4Bold = true,
+    this.customButton4Bold,
     this.customButton4BorderColor = 'none',
     this.customButton4Display = 'none',
     this.customButton4Fill = 'rgba(118, 118, 128, 0.12)',
@@ -419,7 +419,12 @@ abstract class SmartTableProps extends StatelessWidget {
 
   final String customButton1Alignment;
 
-  final bool customButton1Bold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? customButton1Bold;
 
   final String customButton1BorderColor;
 
@@ -457,7 +462,12 @@ abstract class SmartTableProps extends StatelessWidget {
 
   final String customButton2Alignment;
 
-  final bool customButton2Bold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? customButton2Bold;
 
   final String customButton2BorderColor;
 
@@ -495,7 +505,12 @@ abstract class SmartTableProps extends StatelessWidget {
 
   final String customButton3Alignment;
 
-  final bool customButton3Bold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? customButton3Bold;
 
   final String customButton3BorderColor;
 
@@ -533,7 +548,12 @@ abstract class SmartTableProps extends StatelessWidget {
 
   final String customButton4Alignment;
 
-  final bool customButton4Bold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? customButton4Bold;
 
   final String customButton4BorderColor;
 

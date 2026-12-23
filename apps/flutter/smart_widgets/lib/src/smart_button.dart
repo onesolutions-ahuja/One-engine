@@ -283,7 +283,6 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         : Row(
             mainAxisAlignment: justify,
             crossAxisAlignment: crossAlign,
-            mainAxisSize: MainAxisSize.min,
             children: spacedChildren);
 
     final Color? underline = smartColor(button.underlineColor);
@@ -314,10 +313,18 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
                     ? const EdgeInsets.all(4)
                     : stacked
                         ? const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 6)
-                        : const EdgeInsets.symmetric(horizontal: 10),
+                            horizontal: 9, vertical: 7)
+                        // 10px and the 1px border CSS lays outside it.
+                        : const EdgeInsets.symmetric(horizontal: 11),
+            // The caption starts at its own side, across the whole button.
             child: Align(
-              alignment: Alignment.center,
+              alignment: stacked
+                  ? switch (button.labelAlignment) {
+                      'left' => Alignment.centerLeft,
+                      'right' => Alignment.centerRight,
+                      _ => Alignment.center,
+                    }
+                  : Alignment.center,
               child: content,
             ),
           ),

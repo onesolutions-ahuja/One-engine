@@ -77,7 +77,10 @@ class SmartLabel extends SmartLabelProps {
     final double cornerRadius = smartNumber(radius, 12);
     return smartBindingWrap(
       bound,
-      SmartShapeMask(
+      SmartOuterShadow(
+        shadows: smartShadow(shadow),
+        radius: smartShapeRadius(shapeId, cornerRadius),
+        child: SmartShapeMask(
         shapeId: shapeId,
         child: DecoratedBox(
           decoration: BoxDecoration(
@@ -91,7 +94,6 @@ class SmartLabel extends SmartLabelProps {
                     color: border,
                     width: smartAppearanceNumber(borderWidth, 0, 24) ?? 1),
             borderRadius: smartShapeRadius(shapeId, cornerRadius),
-            boxShadow: smartShadow(shadow),
           ),
           child: Padding(
             // Web .smart-display-text: padding 0 12px, vertically centred
@@ -111,7 +113,7 @@ class SmartLabel extends SmartLabelProps {
                 softWrap: wrapText,
                 maxLines: wrapText ? null : 1,
                 overflow: TextOverflow.clip,
-                style: smartTextStyle(
+                style: smartTextStyle(tight: true, 
                   fontSize: smartNumber(textSize, 16),
                   color: smartColor(labelColor) ?? const Color(0xFF1D1D1F),
                   fontWeight: headerBold ? FontWeight.w700 : FontWeight.w400,
@@ -120,7 +122,7 @@ class SmartLabel extends SmartLabelProps {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }

@@ -57,3 +57,13 @@ for kind in pictures:
     own = [row for row in rows if row["type"] == kind]
     base = next(row["off"] for row in own if not row["key"])
     print(f"{kind}: base {base}%, {sum(row['off'] <= 0.5 for row in own)}/{len(own)} within 0.5%")
+# Where the untouched component differs: rows and columns of 20px, in %.
+for kind, items in pictures.items():
+    for share, case, web, go, bad in items:
+        if case["key"] or share <= 0.5:
+            continue
+        cells = [(round(float(bad[y:y + 20, x:x + 20].mean() * 100)), x, y)
+                 for y in range(0, bad.shape[0], 20) for x in range(0, bad.shape[1], 20)]
+        print(f"{kind} base spots:", " ".join(f"{x},{y}={off}" for off, x, y in sorted(cells, reverse=True)[:14] if off))
+    own = sorted((row for row in rows if row["type"] == kind and row["key"]), key=lambda row: -row["off"])
+    print(f"{kind} worst settings:", " ".join(f"{row['key']}={row['off']}" for row in own[:12]))

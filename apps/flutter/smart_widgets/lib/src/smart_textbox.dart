@@ -103,7 +103,7 @@ class SmartTextbox extends SmartTextboxProps {
           child: Text(
             label ?? '',
             textAlign: smartTextAlign(labelAlignment),
-            style: smartTextStyle(
+            style: smartTextStyle(tight: true, 
               fontSize: pairFontSize,
               color: smartColor(labelColor) ?? const Color(0xFF334155),
             ),
@@ -113,7 +113,8 @@ class SmartTextbox extends SmartTextboxProps {
     );
 
     final valueFill = smartFill(supportingBackgroundColor);
-    Widget value = DecoratedBox(
+    // As tall as its text, in the middle of the panel.
+    Widget value = Container(
       decoration: BoxDecoration(
         color: valueFill.color,
         gradient: valueFill.gradient,
@@ -122,10 +123,12 @@ class SmartTextbox extends SmartTextboxProps {
                 smartColor(supportingBorderColor) ?? const Color(0x00000000)),
         borderRadius: BorderRadius.circular(
             smartNumber(supportingRadius, 3, maximum: 128)),
+        boxShadow: smartShadow(supportingShadow),
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: valuePadding),
         child: Align(
+          heightFactor: 1,
           alignment: switch (supportingAlignment ?? headerAlignment) {
             'center' => Alignment.center,
             'right' => Alignment.centerRight,
@@ -141,7 +144,7 @@ class SmartTextbox extends SmartTextboxProps {
             onChanged: bound.onChange,
             textAlign: smartTextAlign(supportingAlignment ?? headerAlignment),
             wrapText: wrapText,
-            style: smartTextStyle(
+            style: smartTextStyle(tight: true, 
               fontSize: valueFontSize,
               color: smartColor(supportingTextColor ?? headerTextColor) ??
                   const Color(0xFF1E293B),
@@ -204,7 +207,7 @@ class SmartTextbox extends SmartTextboxProps {
       bound,
       SmartShapeMask(
         shapeId: shapeId,
-        child: DecoratedBox(
+        child: Container(
           decoration: BoxDecoration(
             border: Border.all(
                 color: smartColor(borderColor) ?? const Color(0xFFD2DBE5)),

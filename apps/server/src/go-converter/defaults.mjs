@@ -19,7 +19,7 @@
 // catalog.mjs uses) so a deployment without apps/web does not crash the
 // server at startup; in that case conversion blocks with
 // runtime-defaults-unavailable instead of shipping guessed defaults.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { classifyProperty } from './catalog.mjs';
@@ -76,6 +76,16 @@ export const RENDERER_DEFAULT_OVERRIDES = {
   },
 };
 
+/** What the published component draws while a setting is blank, measured on
+ * the real component (go-codegen/screen-compare/measure.py): smartDefault()
+ * only knows this for the settings it lists itself. null = a third look,
+ * neither yes nor no (a medium weight), the widget's own. */
+const UNSET_LOOKS = JSON.parse(readFileSync(new URL('./unset-looks.json', import.meta.url), 'utf8'));
+// A colour nobody measured stays blank, so the widget keeps its own; the
+// inherited text colour smartDefault() falls back to is not what is drawn.
+const blankWhenUnknown = (plan, key, value) =>
+  plan[key]?.[0] === 'catalog' && value === '#1d1d1f' && /(Color\d*|Fill)$/.test(key) ? '' : value;
+
 /**
  * Default values for one component's unset UI properties.
  * saved: the component's saved properties object (exact, may be {}).
@@ -131,7 +141,9 @@ export function componentDefaults(type, saved, position) {
         ? true
         : key in (RENDERER_DEFAULT_OVERRIDES[type] ?? {})
           ? RENDERER_DEFAULT_OVERRIDES[type][key]
-          : smartDefault(type, key, ctx);
+          : key in (UNSET_LOOKS[type] ?? {})
+            ? UNSET_LOOKS[type][key]
+            : blankWhenUnknown(plan, key, smartDefault(type, key, ctx));
       working[key] = values[key];
     }
   }

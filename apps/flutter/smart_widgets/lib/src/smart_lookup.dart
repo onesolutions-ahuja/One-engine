@@ -481,7 +481,8 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                   overflow: TextOverflow.ellipsis,
                   textAlign: smartTextAlign(component.labelAlignment),
                   style: smartTextStyle(
-                      fontSize: fontSize, color: const Color(0xFF64748B)),
+                      fontSize: fontSize,
+                      color: smartHintColor(component.labelColor)),
                 ),
               ),
             Align(

@@ -370,7 +370,7 @@ class SmartImage extends SmartImageProps {
             softWrap: wrap,
             maxLines: wrap ? null : 1,
             overflow: TextOverflow.clip,
-            style: smartTextStyle(
+            style: smartTextStyle(tight: true, 
               fontSize: fontSize,
               color: formulaError
                   ? const Color(0xFFDC2626)
@@ -433,7 +433,7 @@ class SmartImage extends SmartImageProps {
               softWrap: badgeWrapText,
               maxLines: badgeWrapText ? null : 1,
               overflow: TextOverflow.clip,
-              style: smartTextStyle(
+              style: smartTextStyle(tight: true, 
                 fontSize: smartNumber(badgeTextSize, 12),
                 color:
                     smartColor(badgeTextColor) ?? _readableText(badgeBodyColor),

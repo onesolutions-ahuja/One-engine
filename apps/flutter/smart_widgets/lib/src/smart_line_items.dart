@@ -340,15 +340,14 @@ class _SmartLineItemsBody extends StatelessWidget {
         child: Opacity(
           opacity: disabled ? 0.5 : 1,
           child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            decoration: !last && separator != 'none'
+            // A painted (dashed, dotted) line takes the border's 1px too.
+            padding: EdgeInsets.fromLTRB(
+                0, 4, 0, !last && const ['dashed', 'dotted'].contains(separator) ? 5 : 4),
+            decoration: !last && separator == 'solid'
                 ? BoxDecoration(
                     border: Border(
                       bottom: BorderSide(
                         color: separatorColor,
-                        // Dashed/dotted separators are painted below; the
-                        // border keeps the row height identical.
-                        width: separator == 'solid' ? 1 : 0,
                       ),
                     ),
                   )
@@ -380,7 +379,7 @@ class _SmartLineItemsBody extends StatelessWidget {
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: -4,
+                    bottom: -5,
                     child: CustomPaint(
                       size: const Size(double.infinity, 1),
                       painter: _SeparatorPainter(

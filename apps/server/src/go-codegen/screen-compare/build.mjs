@@ -29,7 +29,7 @@ const sheets = [...main.matchAll(/import\(?\s*'(\.\/[^']+\.css)'/g)].map((match)
 const bundle = async (contents, loader) => (await build({ stdin: { contents, loader, resolveDir: `${ROOT}apps/web/src` }, bundle: true,
   write: false, format: 'iife', external: ['/fonts/*', '/smart-icons/*', '*.png', '*.svg'], define: { 'process.env.NODE_ENV': '"production"' } })).outputFiles[0].text;
 const appCss = await bundle(sheets.map((path) => `@import '${path}';`).join('\n'), 'css');
-const react = await bundle('import * as R from "react";import {createRoot} from "react-dom/client";window.React=R;window.createRoot=createRoot;', 'js');
+const react = await bundle('import * as R from "react";import {createRoot} from "react-dom/client";import {flushSync} from "react-dom";window.React=R;window.createRoot=createRoot;window.flushSync=flushSync;', 'js');
 put('web/index.html', `<!doctype html><html lang="en"><meta charset="utf-8"><style>${appCss}</style><style>${css}</style>
 <style>html,body{margin:0;background:#fff}*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}</style>
 <div id="root" class="md-app-runtime" style="position:relative;width:${PAGE_WIDTH}px;height:${plan.height}px;background:#fff"></div><script>${react.replaceAll('</script', '<\\/script')}</script>
@@ -39,7 +39,8 @@ var CASES=${JSON.stringify(plan.cases)},ROWS=${JSON.stringify(ROWS)},OBJECT=${JS
 // only use plain fields (=@Item.Name).
 var compile=function(source){var m=/^\\s*=?\\s*@Item\\.(\\w+)\\s*$/.exec(source);return m?function(row){return row[m[1]]==null?'':row[m[1]]}:null};
 var page=Number(new URLSearchParams(location.search).get('p')||0),h=React.createElement;
-createRoot(document.getElementById('root')).render(CASES.filter(function(c){return c.page===page}).map(function(c){
+window.draw=function(c,props){var p=props,rows=p.objectApiName?ROWS:[];var kids=c.type==='smart_multipage'?['One','Two'].map(function(l,i){return h('div',{key:i,'data-page-key':c.id+'t'+i,'data-page-label':l})}):undefined;return h('div',{style:{position:'absolute',left:10,top:10,width:c.w,height:c.h}},h(LIB[c.type],Object.assign({},p,{canvasFrameSized:true,label:p.label,properties:p,objects:[OBJECT],records:rows,record:rows[0]||{},pageState:{},__formulaCode:{compile:compile},children:kids,onAction:function(){},onNavigate:function(){}})))};
+if(page>=0)createRoot(document.getElementById('root')).render(CASES.filter(function(c){return c.page===page}).map(function(c){
  var p=c.properties,rows=p.objectApiName?ROWS:[];
  var kids=c.type==='smart_multipage'?['One','Two'].map(function(label,i){return h('div',{key:i,'data-page-key':c.id+'t'+i,'data-page-label':label})}):undefined;
  return h('div',{key:c.id,style:{position:'absolute',left:c.x,top:c.y,width:c.w,height:c.h}},

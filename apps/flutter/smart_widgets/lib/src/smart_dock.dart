@@ -383,14 +383,16 @@ class _SmartDockViewState extends State<_SmartDockView> {
                     child: Container(
                       constraints: const BoxConstraints(minWidth: 17),
                       height: 17,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 5, vertical: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
                       decoration: BoxDecoration(
                         color: const Color(0xFFFF3B30),
                         borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                            color: const Color(0xFFFFFFFF), width: 2),
+                        // The white ring lies outside the badge.
+                        boxShadow: const <BoxShadow>[
+                          BoxShadow(color: Color(0xFFFFFFFF), spreadRadius: 2)
+                        ],
                       ),
+                      alignment: Alignment.center,
                       child: Text(
                         item.badge,
                         style: smartTextStyle(
@@ -558,13 +560,26 @@ class _SmartDockViewState extends State<_SmartDockView> {
                         items.length,
                   ),
                 );
+          final double spare = vertical || items.isEmpty
+              ? 0
+              : math.max(
+                  0,
+                  (constraints.maxWidth -
+                          padding * 2 -
+                          gap * (items.length - 1) -
+                          itemWidth * items.length) /
+                      items.length);
           Widget list = ListView.builder(
             scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
-            padding: EdgeInsets.all(padding),
+            // Room left over is shared round the items (space-around).
+            padding: vertical
+                ? EdgeInsets.all(padding)
+                : EdgeInsets.symmetric(
+                    vertical: padding, horizontal: padding + spare / 2),
             itemCount: items.length,
             itemBuilder: (BuildContext context, int position) => Padding(
               padding: EdgeInsets.only(
-                right: !vertical && position < items.length - 1 ? gap : 0,
+                right: !vertical && position < items.length - 1 ? gap + spare : 0,
                 bottom: vertical && position < items.length - 1 ? gap : 0,
               ),
               child: SizedBox(
@@ -595,7 +610,10 @@ class _SmartDockViewState extends State<_SmartDockView> {
                   ]
                 : null,
           };
-          Widget bar = DecoratedBox(
+          Widget bar = SmartOuterShadow(
+            shadows: shadow,
+            radius: BorderRadius.circular(radius),
+            child: DecoratedBox(
             decoration: BoxDecoration(
               color: glass ? const Color(0xB8FAFAFC) : fill.color,
               gradient: fill.gradient,
@@ -603,7 +621,6 @@ class _SmartDockViewState extends State<_SmartDockView> {
                   ? null
                   : Border.all(color: smartColor(dock.borderColor)!),
               borderRadius: BorderRadius.circular(radius),
-              boxShadow: shadow,
             ),
             child: glass && !reducedMotion
                 ? ClipRRect(
@@ -639,7 +656,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
                   )
                 : ClipRRect(
                     borderRadius: BorderRadius.circular(radius), child: list),
-          );
+          ));
           return bar;
         },
       ),

@@ -504,7 +504,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
         ];
     final bool hasError = _bound.error != null && _bound.error!.isNotEmpty;
 
-    Widget keyWidget(_KeyboardKey item, int rowIndex) {
+    Widget keyWidget(_KeyboardKey item, int rowIndex, double width) {
       final bool special = item.kind == 'shift' ||
           item.kind == 'backspace' ||
           item.kind == 'page' ||
@@ -602,8 +602,8 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
         ),
       );
       if (_disabled) surface = Opacity(opacity: 0.55, child: surface);
-      return Expanded(
-        flex: (item.width * 10).round(),
+      return SizedBox(
+        width: width,
         child: Semantics(
           button: true,
           enabled: !_disabled,
@@ -717,29 +717,36 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
     );
   }
 
+  /// CSS flex row: every key keeps its own 2px side padding and shares the
+  /// room that is left by its weight.
   Widget _rowWidget(
     List<List<_KeyboardKey>> rows,
     int rowIndex,
     double gap,
-    Widget Function(_KeyboardKey, int) keyWidget,
+    Widget Function(_KeyboardKey, int, double) keyWidget,
   ) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        if (rowIndex == 1 && _page == 'letters')
-          const Expanded(flex: 5, child: SizedBox.shrink()),
-        for (int keyIndex = 0;
-            keyIndex < rows[rowIndex].length;
-            keyIndex++) ...<Widget>[
-          if (keyIndex > 0 || (rowIndex == 1 && _page == 'letters'))
-            SizedBox(width: gap),
-          keyWidget(rows[rowIndex][keyIndex], rowIndex),
-        ],
-        if (rowIndex == 1 && _page == 'letters') ...<Widget>[
-          SizedBox(width: gap),
-          const Expanded(flex: 5, child: SizedBox.shrink()),
-        ],
-      ],
+    final List<_KeyboardKey> keys = rows[rowIndex];
+    final bool indented = rowIndex == 1 && _page == 'letters';
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double weights = keys.fold<double>(indented ? 1 : 0,
+            (double sum, _KeyboardKey key) => sum + key.width);
+        final int gaps = keys.length - 1 + (indented ? 2 : 0);
+        final double share = (constraints.maxWidth -
+                gaps * gap -
+                keys.length * 4) /
+            weights;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            if (indented) SizedBox(width: share * 0.5 + gap),
+            for (int index = 0; index < keys.length; index++) ...<Widget>[
+              if (index > 0) SizedBox(width: gap),
+              keyWidget(keys[index], rowIndex, 4 + share * keys[index].width),
+            ],
+          ],
+        );
+      },
     );
   }
 }

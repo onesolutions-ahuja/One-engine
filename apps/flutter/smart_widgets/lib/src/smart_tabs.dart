@@ -376,6 +376,13 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                 ? tabWidth
                 : null,
         height: vertical ? null : math.min(tabHeight, viewportHeight),
+        alignment: vertical
+            ? null
+            : switch (tabs.labelAlignment) {
+                'left' => Alignment.centerLeft,
+                'right' => Alignment.centerRight,
+                _ => Alignment.center,
+              },
         padding: smartAppearanceNumber(tabs.padding, 0, 128) == null
             ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
             : EdgeInsets.all(smartAppearanceNumber(tabs.padding, 0, 128)!),
@@ -420,8 +427,13 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                   color: tabTextColor,
                   fontFamily: smartFontFamily(tabs.fontFamily),
                   fontWeight:
-                      tabs.headerBold ? FontWeight.w700 : FontWeight.w400,
-                  height: tabs.wrapText ? 1.15 : 1.2,
+                      // Unset is the style sheet's medium weight.
+                      switch (tabs.headerBold) {
+                    true => FontWeight.w700,
+                    false => FontWeight.w400,
+                    null => FontWeight.w500,
+                  },
+                  height: tabs.wrapText ? 1.15 : 1.5,
                 ),
               ),
             ),

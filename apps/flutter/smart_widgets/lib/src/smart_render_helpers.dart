@@ -208,9 +208,7 @@ List<BoxShadow>? smartShadow(String shadow) => switch (shadow) {
 /// 'none' the plain radius. Other shape:* values are whole-surface masks
 /// (SmartShapeMask in smart_mask.dart) with radius 0.
 BorderRadius smartShapeRadius(String shapeId, double radius) {
-  if (shapeId == 'shape:oval') {
-    return BorderRadius.circular(999);
-  }
+  if (shapeId == 'shape:oval') return const _OvalRadius();
   if (shapeId.startsWith('shape:') &&
       shapeId != 'shape:rectangle' &&
       shapeId != 'shape:round-rectangle') {
@@ -220,6 +218,69 @@ BorderRadius smartShapeRadius(String shapeId, double radius) {
     return BorderRadius.circular(radius < 14 ? 14 : radius);
   }
   return BorderRadius.circular(radius);
+}
+
+/// CSS border-radius 50%: an ellipse as wide and high as the box, not a
+/// capsule.
+class _OvalRadius extends BorderRadius {
+  const _OvalRadius() : super.all(const Radius.circular(9999));
+
+  @override
+  RRect toRRect(Rect rect) =>
+      RRect.fromRectXY(rect, rect.width / 2, rect.height / 2);
+
+  @override
+  BorderRadius resolve(TextDirection? direction) => this;
+}
+
+/// A CSS box shadow: drawn outside the box only, so it never shows
+/// through a see-through fill.
+class SmartOuterShadow extends StatelessWidget {
+  const SmartOuterShadow({
+    super.key,
+    required this.shadows,
+    required this.radius,
+    required this.child,
+  });
+
+  final List<BoxShadow>? shadows;
+  final BorderRadius radius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => shadows == null || shadows!.isEmpty
+      ? child
+      : CustomPaint(
+          painter: _OuterShadowPainter(shadows!, radius), child: child);
+}
+
+class _OuterShadowPainter extends CustomPainter {
+  const _OuterShadowPainter(this.shadows, this.radius);
+
+  final List<BoxShadow> shadows;
+  final BorderRadius radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Rect box = Offset.zero & size;
+    final Path outside = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(box.inflate(200))
+      ..addRRect(radius.toRRect(box));
+    canvas.save();
+    canvas.clipPath(outside);
+    for (final BoxShadow shadow in shadows) {
+      canvas.drawRRect(
+        radius.toRRect(box.shift(shadow.offset).inflate(shadow.spreadRadius)),
+        shadow.toPaint(),
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_OuterShadowPainter old) =>
+      old.shadows != shadows || old.radius != radius;
 }
 
 /// Web text alignment choices: left / center / right, anything else left.
@@ -247,14 +308,16 @@ const List<String> smartFontFamilyFallback = [
   'sans-serif',
 ];
 
-/// Base text style: web font stack, letter-spacing -.005em, line-height
-/// set by each component.
+/// Base text style: web font stack, line-height set by each component.
+/// [tight] is the Smart runtime's own letter-spacing (-.005em of its 14px
+/// base, inherited as a fixed -0.07px); buttons and typing boxes reset it.
 TextStyle smartTextStyle({
   required double fontSize,
   required Color color,
   FontWeight fontWeight = FontWeight.w400,
   double height = 1.2,
   String? fontFamily,
+  bool tight = false,
 }) {
   return TextStyle(
     fontFamily: fontFamily,
@@ -262,7 +325,7 @@ TextStyle smartTextStyle({
     color: color,
     fontWeight: fontWeight,
     height: height,
-    letterSpacing: -0.005 * fontSize,
+    letterSpacing: tight ? -0.07 : 0,
     fontFamilyFallback: smartFontFamilyFallback,
   );
 }
@@ -364,4 +427,32 @@ bool smartRowPropertyTruth(Map<String, Object?> row, String property) {
   if (value is num) return value != 0;
   final String text = '${value ?? ''}'.trim().toLowerCase();
   return text.isNotEmpty && text != '0' && text != 'false';
+}
+
+/// The hint inside an empty box: grey until a label colour is picked. The
+/// inherited text colour is what a blank setting is saved as.
+Color smartHintColor(String? labelColor) =>
+    (labelColor ?? '').trim().toLowerCase() == '#1d1d1f'
+        ? const Color(0xFF64748B)
+        : smartColor(labelColor) ?? const Color(0xFF64748B);
+
+final Map<Object, double> _textWidths = <Object, double>{};
+
+/// How wide [text] is on one line, for layouts CSS sizes by content.
+/// Answers are kept, so scrolling a long list never measures twice.
+double smartTextWidth(BuildContext context, String text, TextStyle style) {
+  final TextStyle full = DefaultTextStyle.of(context).style.merge(style);
+  final TextScaler scaler = MediaQuery.textScalerOf(context);
+  final Object key = (text, full, scaler);
+  final double? known = _textWidths[key];
+  if (known != null) return known;
+  if (_textWidths.length > 4000) _textWidths.clear();
+  final TextPainter painter = TextPainter(
+    text: TextSpan(text: text, style: full),
+    textDirection: TextDirection.ltr,
+    textScaler: scaler,
+  )..layout();
+  final double width = painter.width;
+  painter.dispose();
+  return _textWidths[key] = width;
 }

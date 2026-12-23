@@ -28,7 +28,7 @@ abstract class SmartTabsProps extends StatelessWidget {
     this.contextApiName = '',
     this.defaultValue = '',
     this.fontFamily = '',
-    this.headerBold = false,
+    this.headerBold,
     this.height,
     this.itemDisabledWhen = '',
     this.labelAlignment = 'center',
@@ -104,7 +104,12 @@ abstract class SmartTabsProps extends StatelessWidget {
   /// default is the catalog default.
   final String fontFamily;
 
-  final bool headerBold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? headerBold;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.

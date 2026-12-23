@@ -430,6 +430,10 @@ type sharedQuery struct {
 	Sort        []querySort     `json:"sort"`
 	Limit       *int            `json:"limit"`
 	ComponentTp string          `json:"componentType"`
+	// AutoRecordScope: only the rows of the current sale (session
+	// parent). Context: only the person's chosen context record.
+	AutoRecordScope bool   `json:"autoRecordScope"`
+	Context         string `json:"context"`
 }
 
 type queryField struct {
@@ -598,6 +602,10 @@ type tenantPackage struct {
 	data        dataPackage
 	permissions permissionsPackage
 	pagesByKey  map[string]*uiPage
+	// pageBindings are the formulas each page shows, by page key.
+	pageBindings map[string][]pageBinding
+	// linkedFields are the inputs linked to a field, by page key.
+	linkedFields map[string][]linkedField
 }
 
 func (pkg *tenantPackage) homePage() string {
@@ -862,6 +870,8 @@ func loadPackage(dir, tenantID, appID string, version int64) (*tenantPackage, er
 		}
 		pkg.functions.bindings[key] = parsed
 	}
+	pkg.pageBindings = indexPageBindings(pkg.functions.bindings)
+	pkg.linkedFields = indexLinkedFields(pkg.ui.Pages)
 	return pkg, nil
 }
 

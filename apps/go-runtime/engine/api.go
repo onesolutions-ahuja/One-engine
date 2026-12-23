@@ -618,6 +618,10 @@ type Effect struct {
 	Style         string // info/confirm: "" or "danger"
 	Size          string // info/confirm: "small", "medium", "large"
 	FlowAPI       string // flow: the flow to run after save
+	// info/confirm: the event to run after OK or Yes, and after No;
+	// blank when nothing follows.
+	Yes string
+	No  string
 }
 
 // NeedsKind is a question the client must answer before the action can

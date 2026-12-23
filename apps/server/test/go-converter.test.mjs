@@ -125,10 +125,27 @@ test('formula property preserved as binding, not dropped', () => {
   assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
   const ui = read(join(r.versionDir, 'ui.json'));
   assert.deepEqual(ui.pages[0].components[0].children[0].properties.text,
-    { kind: 'binding', source: '=@ThisPage.Cart.Total', phase: 'data', functionsKey: 'home/title/text' });
+    { kind: 'binding', source: '=@ThisPage.Cart.Total', phase: 'data', functionsKey: 'home/title/text', answer: 'setting' });
 });
 
-test('unknown component + unknown property blocked, no loadable package', () => {
+test('a formula is marked with where its answer goes', () => {
+  const input = sample();
+  input.pages[0].components.push(
+    { id: 'cards', type: 'smart_card_grid', visible: true, properties: {
+      objectApiName: 'Product', cardValue: '=@Product.Price', gridBackgroundColor: '=IF(TRUE, "#fff", "#000")' } },
+    { id: 'cap', type: 'smart_label', visible: true, properties: { textSource: '=@Product.Name', label: '=1+1' } },
+  );
+  const r = convertApp(input, { outDir: out(), version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const { bindings } = read(join(r.versionDir, 'functions.json'));
+  const scope = (name) => Object.entries(bindings).find(([key]) => key.endsWith(name))[1].scope;
+  assert.equal(scope('cards/cardValue'), 'row');
+  assert.equal(scope('cards/gridBackgroundColor'), undefined);
+  assert.equal(scope('cap/textSource'), 'text');
+  assert.equal(scope('cap/label'), undefined, 'only the first filled one is shown');
+});
+
+test('unknown component blocks; an unknown setting only warns', () => {
   const input = sample();
   input.pages[0].components.push(
     { id: 'x', type: 'Custom:magic', label: 'Magic', visible: true, properties: {} },
@@ -140,8 +157,23 @@ test('unknown component + unknown property blocked, no loadable package', () => 
     assert.equal(existsSync(join(r.versionDir, f)), false, f);
   }
   assert.deepEqual(r.report.unsupported.map((u) => u.kind).sort(),
-    ['unknown-component', 'unknown-property']);
+    ['unknown-component']);
+  assert.ok(r.report.warnings.some((w) => /smart_label\.madeUpProp is not known to GO/.test(w)));
   assert.equal(read(join(r.versionDir, 'manifest.json')).status, 'blocked');
+});
+
+test('unknown and Page Builder-only settings never block and keep their place', () => {
+  const input = sample();
+  Object.assign(input.pages[0].components[1].properties,
+    { madeUpProp: 1, liveRefreshEnabled: true, editorLocked: true, canvasGroupId: 'g1', parentId: 'root' });
+  const r = convertApp(input, { outDir: out(), version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const node = read(join(r.versionDir, 'ui.json')).pages[0].components[0].children[0];
+  assert.equal(node.properties.madeUpProp, 1);
+  assert.equal(node.properties.liveRefreshEnabled, true);
+  assert.equal(node.builder.editorLocked, true);
+  assert.equal(node.properties.editorLocked, undefined);
+  assert.equal(r.report.warnings.filter((w) => /not known to GO/.test(w)).length, 1);
 });
 
 test('broken/unknown formula and VB blocked, grouped, never kept exact', () => {

@@ -117,6 +117,16 @@ Each saved property is classified exactly one way:
   wrapper: `{kind: "binding", source: <exact saved value>, phase: "data",
   functionsKey: "<variantKey>/<componentId>/<property>"}`. The converted
   form lives in functions.json under `functionsKey`.
+  `answer` says where the server's answer goes: `plain` (not a formula),
+  `row` (answered on every row), `text` / `value` (what the component shows
+  or holds) or `setting` (that setting itself). functions.json carries the
+  same as `scope` on the binding.
+- Page data and `changedData` keys: `page/component` = its rows (per-row
+  answers in each record's `__props`), `page/component/property` = one
+  setting, `.../@text`, `.../@value`, `.../@field` (rights on the linked
+  field). A formula that fails answers `FORMULAERROR`.
+- Queries: `autoRecordScope: true` = only the current sale's rows,
+  `context` = only the person's chosen context record.
 - **Builder-only property** → moved to `builder`, not in `properties`.
 - **Unknown property** → blocks publish; never appears in an ok package.
 
@@ -531,7 +541,7 @@ publishes (`status` says which).
 | `dataCounts` | object | duplicate of `data.counts` |
 | `permissions` | `{file: "permissions.json", source, counts, blockedCount}` | counts = permissions.json counts |
 | `unsupportedCount`, `orphanCount` | integer | |
-| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `unknown-property`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable`, `flow-blocked`, `schema-blocked` |
+| `orphansGrouped`, `unsupportedGrouped` | Group[] | `{kind, type, property, reason?, count, examples: [{page, variant, componentId}]}` (max 3 examples). Unsupported kinds: `unknown-component`, `formula-blocked`, `data-blocked`, `permission-blocked`, `runtime-defaults-unavailable`, `flow-blocked`, `schema-blocked`. An unknown setting is not blocked (owner, 2026-12-23): it is kept in `properties` as saved and named in `report.warnings` |
 
 ## Known gaps today (scheduled changes — do not depend on these)
 

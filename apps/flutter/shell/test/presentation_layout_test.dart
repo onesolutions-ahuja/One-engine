@@ -232,10 +232,10 @@ void main() {
           }),
           component('next', 'smart_label', properties: {'textSource': 'Next'}),
         ]));
-    expect(tester.getTopLeft(find.text('Moved')).dx, 42); // 30 + label inset 12
+    expect(tester.getTopLeft(find.text('Moved')).dx, 72); // page edge 30 + 30 + label inset 12
     // Next keeps its flow place, unmoved by the placement above it.
-    expect(tester.getTopLeft(find.text('Next')).dx, 12);
-    expect(tester.getTopLeft(find.text('Next')).dy, 64.5);
+    expect(tester.getTopLeft(find.text('Next')).dx, 42);
+    expect(tester.getTopLeft(find.text('Next')).dy, 90.5);
   });
 
   testWidgets('standalone free-canvas component fills the screen, scale 1',

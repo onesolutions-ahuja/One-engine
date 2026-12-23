@@ -180,7 +180,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
             const SizedBox(width: 6),
           ],
           Flexible(
-            child: Text(
+            child: WebText(
               page.label ?? page.pageKey,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -188,6 +188,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
                 fontSize: fontSize,
                 color: textColor,
                 fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                height: 1.5,
               ),
             ),
           ),
@@ -196,7 +197,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
       content = Container(
         constraints: const BoxConstraints(minWidth: 72),
         padding: tabPadding,
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: style == 'Segmented' && active
               ? const Color(0xFFFFFFFF)
               : style == 'Pills' && active
@@ -258,7 +259,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
         child: Container(
           padding:
               style == 'Segmented' ? const EdgeInsets.all(3) : EdgeInsets.zero,
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: style == 'Segmented' ? const Color(0x1F767680) : null,
             borderRadius: BorderRadius.circular(trackRadius),
             border: style == 'Tabs'
@@ -289,7 +290,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
     );
 
     return DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: smartColor(multipage.backgroundColor) ?? const Color(0xFFFFFFFF),
         border: smartColor(multipage.borderColor) == null
             ? null
@@ -306,7 +307,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
             Expanded(
               child: open == null
                   ? Center(
-                      child: Text(
+                      child: WebText(
                         multipage.multiPageEmptyText,
                         style: smartTextStyle(
                             fontSize: 13, color: const Color(0xFF64748B)),

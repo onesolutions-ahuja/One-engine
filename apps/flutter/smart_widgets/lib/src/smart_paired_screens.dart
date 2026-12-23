@@ -237,7 +237,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
                 constraints: const BoxConstraints(minHeight: 32),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 alignment: Alignment.center,
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   color: primary ? const Color(0xFF007AFF) : null,
                   border: Border.all(
                     color: primary
@@ -246,7 +246,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
                   ),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text(
+                child: WebText(
                   label,
                   style: style(14,
                       color: primary
@@ -279,7 +279,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
               minHeight: 36, maxWidth: code ? 180 : double.infinity),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           alignment: Alignment.centerLeft,
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: const Color(0xFFFFFFFF),
             border: Border.all(color: const Color(0x4D603C43)),
             borderRadius: BorderRadius.circular(8),
@@ -304,7 +304,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
                       child: Align(
                         alignment:
                             code ? Alignment.center : Alignment.centerLeft,
-                        child: Text(
+                        child: WebText(
                           placeholder,
                           style: code
                               ? const TextStyle(
@@ -325,7 +325,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
               child: EditableText(
                 controller: controller,
                 focusNode: focusNode,
-                style: code
+                style: smartInputStyle(context, code
                     ? const TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w600,
@@ -334,7 +334,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
                         color: Color(0xFF1D1D1F),
                         fontFamily: 'monospace',
                       )
-                    : style(14, color: const Color(0xFF1D1D1F)),
+                    : style(14, color: const Color(0xFF1D1D1F))),
                 cursorColor: const Color(0xFF007AFF),
                 backgroundCursorColor: const Color(0xFF8E8E93),
                 textAlign: code ? TextAlign.center : TextAlign.left,
@@ -355,7 +355,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
     final Widget header = Row(
       children: [
         Expanded(
-          child: Text(
+          child: WebText(
             title,
             style: style(
               smartNumber(props.headerTextSize, 15),
@@ -453,7 +453,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
               Container(
                 width: 18,
                 height: 18,
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   color: _autoOpen
                       ? const Color(0xFF007AFF)
                       : const Color(0xFFFFFFFF),
@@ -467,7 +467,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text("Open on this computer's second screen",
+                child: WebText("Open on this computer's second screen",
                     style: style(13)),
               ),
             ],
@@ -481,7 +481,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
       return Container(
         constraints: const BoxConstraints(minHeight: 40),
         padding: const EdgeInsets.symmetric(vertical: 4),
-        decoration: const BoxDecoration(
+        decoration: const SmartDecoration(
           border: Border(top: BorderSide(color: Color(0x1F603C43))),
         ),
         child: Row(
@@ -489,7 +489,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
             Container(
               width: 9,
               height: 9,
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: screen.online
                     ? const Color(0xFF34C759)
                     : const Color(0xFFAEAEB2),
@@ -509,7 +509,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
                             () => setState(() => _renaming = ''),
                           ),
                       onEscape: () => setState(() => _renaming = ''))
-                  : Text(
+                  : WebText(
                       screen.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -518,7 +518,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
             ),
             const SizedBox(width: 8),
             Flexible(
-              child: Text(
+              child: WebText(
                 screen.online ? 'Online' : _ago(screen.lastSeenAt),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -566,7 +566,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
       explicitChildNodes: true,
       label: title,
       child: DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: background,
           gradient: gradient,
           border: smartColor(props.borderColor) == null
@@ -594,7 +594,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
                 sliver: SliverToBoxAdapter(
-                  child: Text('No other screens yet.',
+                  child: WebText('No other screens yet.',
                       style: style(13, color: const Color(0xFF6E6E73))),
                 ),
               ),
@@ -612,7 +612,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
                 sliver: SliverToBoxAdapter(
                   child: Semantics(
                     liveRegion: true,
-                    child: Text(message,
+                    child: WebText(message,
                         style: style(13, color: const Color(0xFF6E6E73))),
                   ),
                 ),

@@ -36,7 +36,17 @@ func Get(values Values, path ...string) any {
 				return nil
 			}
 		}
-		current = record[part]
+		next, found := record[part]
+		if !found {
+			// Formulas match names in any case, as on the page.
+			for name, value := range record {
+				if strings.EqualFold(name, part) {
+					next = value
+					break
+				}
+			}
+		}
+		current = next
 	}
 	return current
 }

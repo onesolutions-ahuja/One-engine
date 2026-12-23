@@ -16,6 +16,9 @@ abstract final class ShellTokenKeys {
   static const String platformRefreshToken = 'platformRefreshToken';
   static const String appRefreshToken = 'appRefreshToken';
   static const String appApiName = 'appApiName';
+
+  /// Which till this phone is; kept when a person signs out.
+  static const String deviceKey = 'deviceKey';
 }
 
 class InMemoryTokenStore implements TokenStore {

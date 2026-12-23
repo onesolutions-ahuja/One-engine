@@ -185,7 +185,7 @@ class SmartImage extends SmartImageProps {
         ? cardRadius
         : smartNumber(imageRadius, 0, maximum: 600);
     final Color? imageBorder = smartColor(imageBorderColor ?? borderColor);
-    final Widget picture = _SmartPicture(
+    final Widget photo = _SmartPicture(
       source: image,
       alt: header,
       fit: switch (imageFill) {
@@ -202,6 +202,16 @@ class SmartImage extends SmartImageProps {
       opacity: smartAppearanceOpacity(opacity),
       padding: smartAppearanceNumber(padding, 0, 128),
     );
+    // Web image box shadow: outside the picture, square unless the image
+    // radius is set.
+    final Widget picture = smartShadow(imageShadow) == null
+        ? photo
+        : _SmartOuterShadow(
+            shadows: smartShadow(imageShadow),
+            radius: imageRadius == null
+                ? 0
+                : smartNumber(imageRadius, 0, maximum: 600),
+            child: photo);
     final Widget? headerNode =
         header.isNotEmpty ? _header(header, formulaError) : null;
     final Widget body;
@@ -261,7 +271,7 @@ class SmartImage extends SmartImageProps {
     }
     final fill = smartFill(imageBackgroundColor ?? backgroundColor);
     Widget card = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         borderRadius: BorderRadius.circular(cardRadius),
@@ -339,7 +349,7 @@ class SmartImage extends SmartImageProps {
     final Color? border = smartColor(headerBorderColor);
     final bool wrap = headerWrapText ?? wrapText;
     Widget node = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         border: border == null ? null : Border.all(color: border),
@@ -354,13 +364,13 @@ class SmartImage extends SmartImageProps {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
+          child: WebText(
             header,
             textAlign: smartTextAlign(alignment),
             softWrap: wrap,
             maxLines: wrap ? null : 1,
             overflow: TextOverflow.clip,
-            style: smartTextStyle(
+            style: smartTextStyle(tight: true, height: 1.5, 
               fontSize: fontSize,
               color: formulaError
                   ? const Color(0xFFDC2626)
@@ -399,7 +409,7 @@ class SmartImage extends SmartImageProps {
         badgeOffsetX,
         badgeOffsetY,
         DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: fill.color ?? const Color(0xFF007AFF),
             gradient: fill.gradient,
             border: border == null ? null : Border.all(color: border),
@@ -416,21 +426,22 @@ class SmartImage extends SmartImageProps {
                 : null,
             // Web .smart-badge padding 3px 8px.
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            alignment: Alignment.center,
-            child: Text(
+            child: Align(widthFactor: 1, heightFactor: 1, alignment: Alignment.centerLeft, child: WebText(
               badge,
               textAlign: smartTextAlign(badgeTextAlignment),
               softWrap: badgeWrapText,
               maxLines: badgeWrapText ? null : 1,
               overflow: TextOverflow.clip,
-              style: smartTextStyle(
+              style: smartTextStyle(tight: true, 
                 fontSize: smartNumber(badgeTextSize, 12),
                 color:
-                    smartColor(badgeTextColor) ?? _readableText(badgeBodyColor),
+                    smartReadableText(
+                        smartColor(badgeBodyColor) ?? const Color(0xFF007AFF),
+                        smartColor(badgeTextColor)),
                 fontWeight: badgeBold ? FontWeight.w700 : FontWeight.w400,
-                height: 1.2,
+                height: 1.5,
               ),
-            ),
+            )),
           ),
         ));
     // Web badge alignment classes, 8px insets.
@@ -486,33 +497,6 @@ class SmartImage extends SmartImageProps {
     }
     if (text.startsWith('=') || text.contains('@')) return '';
     return source;
-  }
-
-  /// Web readableText: white or near-black, whichever contrasts more
-  /// with the fill.
-  static Color _readableText(String fill) {
-    final Color? color = smartColor(fill);
-    if (color == null) return const Color(0xFFFFFFFF);
-    double luminance(Color value) {
-      double channel(double component) {
-        final double scaled = component;
-        return scaled <= 0.04045
-            ? scaled / 12.92
-            : math.pow((scaled + 0.055) / 1.055, 2.4).toDouble();
-      }
-
-      return channel(value.r) * 0.2126 +
-          channel(value.g) * 0.7152 +
-          channel(value.b) * 0.0722;
-    }
-
-    final double background = luminance(color);
-    final double whiteContrast = (1.05) / (background + 0.05);
-    final double darkContrast =
-        (background + 0.05) / (luminance(const Color(0xFF1D1D1F)) + 0.05);
-    return whiteContrast >= darkContrast
-        ? const Color(0xFFFFFFFF)
-        : const Color(0xFF1D1D1F);
   }
 }
 
@@ -610,8 +594,8 @@ class _SmartPictureState extends State<_SmartPicture> {
           label: widget.alt.isNotEmpty ? '${widget.alt}: no image' : 'No image',
           child: _stripes(),
         );
-    return DecoratedBox(
-      decoration: BoxDecoration(
+    return Container(
+      decoration: SmartDecoration(
         border: widget.border == null
             ? null
             : Border.all(
@@ -619,7 +603,10 @@ class _SmartPictureState extends State<_SmartPicture> {
         borderRadius: BorderRadius.circular(widget.cornerRadius),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(widget.cornerRadius),
+        borderRadius: BorderRadius.circular(math.max(
+            0,
+            widget.cornerRadius -
+                (widget.border == null ? 0 : widget.borderWidth ?? 1))),
         child: SizedBox.expand(child: content),
       ),
     );
@@ -628,36 +615,11 @@ class _SmartPictureState extends State<_SmartPicture> {
   /// Web .smart-image-none: repeating 135deg stripes #f1f5f9 / #e9eff6,
   /// 10px bands.
   Widget _stripes() => const CustomPaint(
-        painter: _SmartStripesPainter(),
+        painter: SmartStripesPainter(),
         size: Size.infinite,
       );
 }
 
-class _SmartStripesPainter extends CustomPainter {
-  const _SmartStripesPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-        Offset.zero & size, Paint()..color = const Color(0xFFF1F5F9));
-    final Paint stripe = Paint()..color = const Color(0xFFE9EFF6);
-    // 135deg bands: diagonal stripes 10px wide along the gradient axis.
-    const double band = 10;
-    final double diagonal = size.width + size.height;
-    for (double start = -size.height; start < diagonal; start += band * 2) {
-      final Path path = Path()
-        ..moveTo(start, 0)
-        ..lineTo(start + band, 0)
-        ..lineTo(start + band + size.height, size.height)
-        ..lineTo(start + size.height, size.height)
-        ..close();
-      canvas.drawPath(path, stripe);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_SmartStripesPainter oldDelegate) => false;
-}
 
 /// CSS box-shadow is clipped out of the element's own box; Flutter's
 /// BoxShadow paints behind the whole decoration and shows through a
@@ -781,7 +743,7 @@ class _SmartImageUploadButtonsState extends State<_SmartImageUploadButtons> {
             width: 40,
             height: 40,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: background,
               borderRadius: BorderRadius.circular(10),
               boxShadow: const [
@@ -792,7 +754,7 @@ class _SmartImageUploadButtonsState extends State<_SmartImageUploadButtons> {
               ],
             ),
             child: ExcludeSemantics(
-                child: Text(glyph,
+                child: WebText(glyph,
                     style:
                         TextStyle(color: color, fontSize: 16, height: 1))),
           ),

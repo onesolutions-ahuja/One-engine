@@ -156,7 +156,8 @@ void main() {
           onCustomButton1: (Object? value) => deleted = value,
           onRowSelect: (Object? value) => selected = value,
         ),
-        width: 640,
+        // Columns are as wide as their text, and the test font is very wide.
+        width: 1200,
         height: 360,
       ));
       await tester.tap(find.text('Chicken Burger'));
@@ -168,14 +169,14 @@ void main() {
       expect((deleted! as Map)['recordId'], 'p1');
 
       // Header tap sorts ascending by price: Large Fries first.
-      await tester.tap(find.text('Price'));
+      await tester.tap(find.text('PRICE'));
       await tester.pump();
       expect(
         tester.getTopLeft(find.text('Large Fries')).dy,
         lessThan(tester.getTopLeft(find.text('Cheeseburger')).dy),
       );
       // Second tap reverses.
-      await tester.tap(find.text('Price ▲'));
+      await tester.tap(find.text('PRICE ▲'));
       await tester.pump();
       expect(
         tester.getTopLeft(find.text('Cheeseburger')).dy,

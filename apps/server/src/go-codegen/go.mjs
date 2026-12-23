@@ -127,9 +127,9 @@ function aggregateLines(pkg, ids, where) {
   return lines;
 }
 
-function stepsHandler(pkg, module, packageName, funcName, comment, steps, where) {
+function stepsHandler(pkg, module, packageName, funcName, comment, steps, where, event) {
   const { aggregateFor } = aggregateIndex(pkg.data);
-  const writer = new StepWriter(where, { aggregateFor });
+  const writer = new StepWriter(where, { aggregateFor, event });
   // Top-level WAIT splits the action into segments: the engine
   // schedules the continuation and resumes with inputs.Continuation
   // set to the ResumeStep key, so earlier segments never re-run.
@@ -571,10 +571,10 @@ export function generateGo(pkg, options = {}) {
   const addFunction = (registryKey, event, nameSource, comment, steps, where) => {
     const funcName = functionFuncNames.claim(pascal(nameSource));
     const fileName = functionFileNames.claim(snake(nameSource));
-    const handler = stepsHandler(pkg, module, 'functions', funcName, comment, steps, where);
+    const handler = stepsHandler(pkg, module, 'functions', funcName, comment, steps, where, event);
     files.set(`app/functions/${fileName}.go`, handler.text);
     functions.push({ key: registryKey, event, funcName, packageName: 'functions' });
-    // Confirm/info branches: same binding key, yes/no/ok events.
+    // What follows a message box: same binding key, its own event.
     for (const branch of handler.branches) {
       addFunction(registryKey, branch.event, `${nameSource} ${branch.event}`,
         `${pascal(`${nameSource} ${branch.event}`)} runs the ${branch.event} branch of ${registryKey}.`,
@@ -645,15 +645,20 @@ export function generateGo(pkg, options = {}) {
         flowBody(flow, `flow ${name}`)));
     } else if (Array.isArray(flow?.steps)) {
       const handler = stepsHandler(pkg, module, 'flows', funcName,
-        `${funcName} runs the ${name} flow.`, flow.steps, `flow ${name}`);
+        `${funcName} runs the ${name} flow.`, flow.steps, `flow ${name}`, 'run');
       files.set(`app/flows/${fileName}.go`, handler.text);
-      for (const branch of handler.branches) {
+      const branches = [...handler.branches];
+      for (const branch of branches) {
         const branchName = flowFuncNames.claim(pascal(`${name} ${branch.event}`));
         const branchFile = flowFileNames.claim(snake(`${name} ${branch.event}`));
         files.set(`app/flows/${branchFile}.go`,
-          stepsHandler(pkg, module, 'flows', branchName,
-            `${branchName} runs the ${branch.event} branch of the ${name} flow.`,
-            branch.steps, `flow ${name}`).text);
+          (() => {
+            const answered = stepsHandler(pkg, module, 'flows', branchName,
+              `${branchName} runs the ${branch.event} branch of the ${name} flow.`,
+              branch.steps, `flow ${name}`, branch.event);
+            branches.push(...answered.branches);
+            return answered.text;
+          })());
         flows.push({ key: name, event: branch.event, funcName: branchName, packageName: 'flows' });
       }
     } else {

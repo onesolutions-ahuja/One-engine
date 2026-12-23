@@ -245,7 +245,7 @@ String _mention(Map<String, Object?> row, String path) {
 }
 
 String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) return _plain(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) return _plain(smartRowProperty(row, propKey));
   final String text = source.trim();
   if (text.isEmpty) return '';
   if (RegExp(r'^(?:https?:|asset:|data:image/)', caseSensitive: false)
@@ -298,8 +298,8 @@ String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
 }
 
 bool _resolveBool(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) {
-    return _truthy(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) {
+    return _truthy(smartRowProperty(row, propKey));
   }
   if (source.trim().isEmpty) return false;
   final RegExpMatch? simple =
@@ -311,33 +311,6 @@ bool _resolveBool(String source, Map<String, Object?> row, {String? propKey}) {
   return _truthy(_resolve(source, row));
 }
 
-/// Web readableText: the preferred colour when it contrasts with the fill,
-/// else white or near-black, whichever contrasts more.
-Color _readableText(Color fill, Color? preferred) {
-  double luminance(Color color) {
-    double channel(double value) {
-      final double scaled = value / 255;
-      return scaled <= 0.04045
-          ? scaled / 12.92
-          : math.pow((scaled + 0.055) / 1.055, 2.4).toDouble();
-    }
-
-    return channel(color.r * 255) * 0.2126 +
-        channel(color.g * 255) * 0.7152 +
-        channel(color.b * 255) * 0.0722;
-  }
-
-  double contrast(Color a, Color b) {
-    final double la = luminance(a) + 0.05;
-    final double lb = luminance(b) + 0.05;
-    return la > lb ? la / lb : lb / la;
-  }
-
-  if (preferred != null && contrast(fill, preferred) >= 3) return preferred;
-  const Color white = Color(0xFFFFFFFF);
-  const Color ink = Color(0xFF1D1D1F);
-  return contrast(fill, white) >= contrast(fill, ink) ? white : ink;
-}
 
 /// Loading: the web marks the region aria-busy and hides the empty state;
 /// here the spinner glyph (web iconPaint spinner) shows while working.
@@ -436,7 +409,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
         content = Center(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Text(
+            child: WebText(
               bound.error!,
               textAlign: TextAlign.center,
               style:
@@ -455,7 +428,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Text(
+                child: WebText(
                   'Nothing to show yet',
                   textAlign: TextAlign.center,
                   style: smartTextStyle(
@@ -478,7 +451,9 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
           final double totalWidth =
               columns * cardWidth + (columns - 1) * gap + 8;
           final Widget gridView = GridView.builder(
-            padding: const EdgeInsets.all(4),
+            // A wider component shows more room, never wider cards.
+ padding: EdgeInsets.fromLTRB(4, 4,
+ 4 + math.max(0, constraints.maxWidth - totalWidth), 4),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
               mainAxisSpacing: gap,
@@ -491,7 +466,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
               final Object? recordId = row['Id'] ?? row['id'];
               final bool isSelected =
                   recordId != null && selected.contains('$recordId');
-              return _card(row, isSelected);
+              return SmartLayerOrigin(child: _card(row, isSelected));
             },
           );
           // Fixed card tracks like the web: a narrower component scrolls
@@ -512,8 +487,8 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
     return Semantics(
       container: true,
       label: 'Product cards',
-      child: DecoratedBox(
-        decoration: BoxDecoration(
+      child: Container(
+        decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,
           border: smartColor(grid.gridBorderColor) == null
@@ -532,9 +507,21 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
     );
   }
 
+  /// A card that is one big button gives its text a button's spacing.
+  bool get _tight => !(grid.onClick != null &&
+      grid.cardButtonText.trim().isEmpty &&
+      !(grid.customButton1Visible &&
+          (grid.onCustomButton1 != null ||
+              grid.customButton1Label.trim().isNotEmpty)) &&
+      !(grid.customButton2Visible &&
+          (grid.onCustomButton2 != null ||
+              grid.customButton2Label.trim().isNotEmpty)) &&
+      !_selectable);
+
   Widget _card(Map<String, Object?> row, bool selected) {
     final bool disabled =
-        bound.disabled == true || _resolveBool(grid.itemDisabledWhen, row);
+        bound.disabled == true || _resolveBool(grid.itemDisabledWhen, row,
+            propKey: 'itemDisabledWhen');
     final String header = _resolve(grid.textSource, row, propKey: 'textSource')
         .ifEmpty(grid.textSource.trim().isEmpty ? (grid.label ?? '') : '');
     final String description =
@@ -579,13 +566,26 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       final double headerHeight =
           smartNumber(grid.headerBoxHeight, 44, maximum: 1200);
       headerNode = Container(
-        height: headerHeight,
+        height: fixedHeader || !(grid.headerWrapText ?? grid.wrapText)
+            ? headerHeight
+            : null,
+        constraints: BoxConstraints(minHeight: headerHeight),
         width: smartNumberIsTyped(grid.headerBoxWidth)
             ? smartNumber(grid.headerBoxWidth, 0, maximum: 1200)
             : null,
         padding: EdgeInsets.symmetric(
-            horizontal: padding, vertical: fixedHeader ? 0 : 4),
-        decoration: BoxDecoration(
+            horizontal: padding,
+            vertical: fixedHeader
+                ? math.min(
+                    padding == 10 ? 4 : padding,
+                    math.max(
+                        0,
+                        ((headerHeight - (textSize * 1.2).ceilToDouble()) / 2)
+                            .floorToDouble()))
+                : padding == 10
+                    ? 4
+                    : padding),
+        decoration: SmartDecoration(
           color: smartFillWithCompanion(grid.headerBodyColor, grid.headerBodyColorGradient).color,
           gradient: smartFillWithCompanion(grid.headerBodyColor, grid.headerBodyColorGradient).gradient,
           border: smartColor(grid.headerBorderColor) == null
@@ -600,13 +600,16 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
           'right' => Alignment.centerRight,
           _ => Alignment.centerLeft,
         },
-        child: Text(
+        child: WebText(
           header,
+          breakWords: true,
           textAlign:
               smartTextAlign(grid.headerAlignment ?? grid.labelAlignment),
           softWrap: (grid.headerWrapText ?? grid.wrapText),
           overflow: TextOverflow.clip,
           style: smartTextStyle(
+            tight: _tight,
+            height: 1.5,
             fontSize: smartNumberIsTyped(grid.headerTextSize)
                 ? smartNumber(grid.headerTextSize, 16, minimum: 8, maximum: 96)
                 : textSize,
@@ -622,6 +625,11 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       );
     }
 
+    if (headerNode != null && smartNumberIsTyped(grid.headerBoxWidth)) {
+      headerNode = Align(
+          alignment: Alignment.centerLeft, heightFactor: 1, child: headerNode);
+    }
+
     Widget? detailsNode;
     final bool showDescription = description.isNotEmpty && !detailsHidden;
     final bool showButtons =
@@ -630,11 +638,13 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       final List<Widget> footerChildren = [];
       if (value.isNotEmpty) {
         footerChildren.add(Flexible(
-          child: Text(
+          child: WebText(
             value,
-            maxLines: 1,
+            // Web footerWrapText: No keeps one line, else it wraps.
+            softWrap: grid.footerWrapText,
+            maxLines: grid.footerWrapText ? null : 1,
             overflow: TextOverflow.clip,
-            style: smartTextStyle(
+            style: smartTextStyle(tight: _tight, 
               fontSize: smartNumberIsTyped(grid.footerTextSize)
                   ? smartNumber(grid.footerTextSize, 19,
                       minimum: 8, maximum: 96)
@@ -648,14 +658,23 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
           ),
         ));
       }
+      // Web smartPartOrderStyle: a button set to the left goes before
+      // the value; the others keep their place.
+      final List<Widget> leftButtons = <Widget>[];
       if (showButtons && buttonText.isNotEmpty) {
-        footerChildren.add(_cardButton(buttonText, row, disabled));
+        (grid.cardButtonPlacement == 'left' ? leftButtons : footerChildren)
+            .add(_cardButton(buttonText, row, disabled));
       }
       if (showButtons) {
         for (final int number in customButtons) {
-          footerChildren.add(_customButton(number, row, disabled));
+          final String placement = number == 1
+              ? grid.customButton1Placement
+              : grid.customButton2Placement;
+          (placement == 'left' ? leftButtons : footerChildren)
+              .add(_customButton(number, row, disabled));
         }
       }
+      footerChildren.insertAll(0, leftButtons);
       detailsNode = Padding(
         // Web .smart-card-details padding 4px 10px 10px until Card
         // Padding is set (the filled default 10 means unset, as in
@@ -669,7 +688,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (showDescription)
-              Container(
+              _ownWidth(grid.supportingBoxWidth, Container(
                 width: smartNumberIsTyped(grid.supportingBoxWidth)
                     ? smartNumber(grid.supportingBoxWidth, 0, maximum: 1200)
                     : null,
@@ -678,7 +697,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                       ? smartNumber(grid.supportingBoxHeight, 0, maximum: 1200)
                       : 0,
                 ),
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   color: smartFill(grid.supportingBackgroundColor).color,
                   gradient: smartFill(grid.supportingBackgroundColor).gradient,
                   border: smartColor(grid.supportingBorderColor) == null
@@ -689,12 +708,13 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                       smartNumber(grid.supportingRadius, 0, maximum: 600)),
                   boxShadow: smartShadow(grid.supportingShadow),
                 ),
-                child: Text(
+                child: WebText(
                   description,
+                  breakWords: true,
                   textAlign: smartTextAlign(grid.supportingAlignment),
                   softWrap: grid.supportingWrapText,
                   overflow: TextOverflow.clip,
-                  style: smartTextStyle(
+                  style: smartTextStyle(tight: _tight, 
                     fontSize: smartNumberIsTyped(grid.supportingTextSize)
                         ? smartNumber(grid.supportingTextSize, 14,
                             minimum: 8, maximum: 96)
@@ -709,18 +729,18 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                     height: 1.35,
                   ),
                 ),
-              ),
+              )),
             if (showDescription && footerChildren.isNotEmpty)
               const SizedBox(height: 6),
             if (footerChildren.isNotEmpty)
-              Container(
+              _ownWidth(grid.footerWidth, Container(
                 height: smartNumberIsTyped(grid.footerHeight)
                     ? smartNumber(grid.footerHeight, 0, maximum: 1200)
                     : null,
                 width: smartNumberIsTyped(grid.footerWidth)
                     ? smartNumber(grid.footerWidth, 0, maximum: 1200)
                     : null,
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   color: smartFill(grid.footerBackgroundColor).color,
                   gradient: smartFill(grid.footerBackgroundColor).gradient,
                   border: smartColor(grid.footerBorderColor) == null
@@ -744,7 +764,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                     ],
                   ],
                 ),
-              ),
+              )),
           ],
         ),
       );
@@ -789,25 +809,34 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
         ],
       );
     } else if (horizontal) {
-      final Widget textColumn = Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (headerNode != null) headerNode,
-          if (detailsNode != null) detailsNode,
-        ],
-      );
-      final bool splitImage =
-          imageNode != null && !shaped && !smartNumberIsTyped(grid.imageWidth);
-      body = Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (placement == 'left' && imageNode != null)
-            splitImage ? Expanded(child: imageNode) : imageNode,
-          Expanded(child: textColumn),
-          if (placement == 'right' && imageNode != null)
-            splitImage ? Expanded(child: imageNode) : imageNode,
-        ],
+      // CSS flex row: the title has half the card, the details are as wide as
+      // they need, and the picture gets what is left (or its own width).
+      final bool ownWidth = shaped || smartNumberIsTyped(grid.imageWidth);
+      final Widget? picture = imageNode == null
+          ? null
+          : ownWidth
+              ? imageNode
+              : Expanded(child: imageNode);
+      body = LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) => Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (placement == 'left' && picture != null) picture,
+            if (headerNode != null)
+              if (picture != null && !ownWidth)
+                SizedBox(
+                    width: box.maxWidth / 2, child: Center(child: headerNode))
+              else
+                Expanded(child: Center(child: headerNode)),
+            if (placement == 'right' && picture != null) picture,
+            if (detailsNode != null)
+              Align(
+                alignment: Alignment.topLeft,
+                widthFactor: 1,
+                child: IntrinsicWidth(child: detailsNode),
+              ),
+          ],
+        ),
       );
     } else if (shaped) {
       // Web card overflow-y is auto: a tall shaped image scrolls.
@@ -832,7 +861,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (headerNode != null) headerNode,
-          if (imageNode != null) Expanded(child: imageNode),
+          if (imageNode != null) _roomForImage(imageNode),
           if (detailsNode != null) detailsNode,
         ],
       );
@@ -840,7 +869,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (imageNode != null) Expanded(child: imageNode),
+          if (imageNode != null) _roomForImage(imageNode),
           if (headerNode != null) headerNode,
           if (detailsNode != null) detailsNode,
         ],
@@ -852,16 +881,21 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
             grid.selectedCardColor, grid.selectedCardColorGradient)
         : smartFillWithCompanion(
             grid.backgroundColor, grid.backgroundColorGradient);
-    Widget card = DecoratedBox(
-      decoration: BoxDecoration(
+    final double stroke =
+        smartAppearanceNumber(grid.borderWidth, 0, 24) ?? 1;
+    Widget card = Container(
+      decoration: SmartDecoration(
         color: cardFill.color ?? const Color(0xFFFFFFFF),
         gradient: cardFill.gradient,
         border: Border.all(
           color: (focused ? smartColor(grid.focusedCardBorderColor) : null) ??
               smartColor(grid.borderColor) ??
               const Color(0xFFE2E8F0),
-          // Saved borderWidth: undefined = 1, clamp 0-24, 0 = none.
-          width: smartAppearanceNumber(grid.borderWidth, 0, 24) ?? 1,
+          // Saved borderWidth: undefined = 1, clamp 0-24, 0 = none; a
+          // focus colour always shows at least 1px.
+          width: focused && smartColor(grid.focusedCardBorderColor) != null
+              ? math.max(1, stroke)
+              : stroke,
         ),
         borderRadius: BorderRadius.circular(radius),
         boxShadow: smartShadow(focused && grid.focusedCardShadow != null
@@ -869,7 +903,8 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
             : grid.shadow),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius:
+            BorderRadius.circular(math.max(0, radius - stroke)),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -909,6 +944,15 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       ),
     );
   }
+
+  /// The picture takes the room the text leaves, up to its own height.
+  Widget _roomForImage(Widget image) => Flexible(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: smartNumber(grid.imageHeight, 220, maximum: 1200)),
+          child: image,
+        ),
+      );
 
   Widget? _image(String image, String header, bool horizontal, bool shaped,
       double padding) {
@@ -984,8 +1028,8 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       picture = _imagePlaceholder(header);
     }
 
-    Widget box = DecoratedBox(
-      decoration: BoxDecoration(
+    Widget box = Container(
+      decoration: SmartDecoration(
         color: smartFillWithCompanion(grid.imageBackgroundColor, grid.imageBackgroundColorGradient).color,
         gradient: smartFillWithCompanion(grid.imageBackgroundColor, grid.imageBackgroundColorGradient).gradient,
         border: smartColor(grid.imageBorderColor) == null
@@ -1043,7 +1087,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
     return Semantics(
       image: true,
       label: header.isEmpty ? 'No image' : '$header: no image',
-      child: CustomPaint(painter: _StripesPainter()),
+      child: const CustomPaint(painter: SmartStripesPainter()),
     );
   }
 
@@ -1078,7 +1122,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                   ? smartNumber(grid.badgeHeight, 0, maximum: 1200)
                   : null,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: fill,
                 border: smartColor(grid.badgeBorderColor) == null
                     ? null
@@ -1087,18 +1131,18 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                     smartNumber(grid.badgeRadius, 999, maximum: 600)),
                 boxShadow: smartShadow(grid.badgeShadow),
               ),
-              child: Text(
+              child: Align(widthFactor: 1, heightFactor: 1, alignment: Alignment.centerLeft, child: WebText(
                 badge,
                 textAlign: smartTextAlign(grid.badgeTextAlignment),
                 softWrap: grid.badgeWrapText,
                 overflow: TextOverflow.clip,
-                style: smartTextStyle(
+                style: smartTextStyle(tight: _tight, height: 1.5, 
                   fontSize: smartNumber(grid.badgeTextSize, 12, maximum: 96),
-                  color: _readableText(fill, smartColor(grid.badgeTextColor)),
+                  color: smartReadableText(fill, smartColor(grid.badgeTextColor)),
                   fontWeight:
                       grid.badgeBold ? FontWeight.w700 : FontWeight.w400,
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -1129,7 +1173,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                 : null,
             constraints: const BoxConstraints(minHeight: 34),
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: fill.color,
               gradient: fill.gradient,
               border: Border.all(
@@ -1144,24 +1188,43 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
               ),
               boxShadow: smartShadow(grid.cardButtonShadow),
             ),
-            child: Text(
+            child: _middle(grid.cardButtonAlignment, WebText(
               text,
+              breakWords: true,
               textAlign: smartTextAlign(grid.cardButtonAlignment),
               softWrap: grid.cardButtonWrapText,
               style: smartTextStyle(
                 fontSize: smartNumber(grid.cardButtonTextSize, 14,
                     minimum: 8, maximum: 48),
-                color: _readableText(
+                color: smartReadableText(
                     fillColor, smartColor(grid.cardButtonTextColor)),
                 fontWeight:
                     grid.cardButtonBold ? FontWeight.w700 : FontWeight.w400,
               ),
-            ),
+            )),
           ),
         ),
       ),
     );
   }
+
+  /// A box with its own width does not stretch across the card.
+  static Widget _ownWidth(SmartNumber? width, Widget box) =>
+      smartNumberIsTyped(width)
+          ? Align(
+              alignment: Alignment.centerLeft, heightFactor: 1, child: box)
+          : box;
+
+  static Widget _middle(String alignment, Widget child) => Align(
+        widthFactor: 1,
+        heightFactor: 1,
+        alignment: switch (alignment) {
+          'left' => Alignment.centerLeft,
+          'right' => Alignment.centerRight,
+          _ => Alignment.center,
+        },
+        child: child,
+      );
 
   Widget _customButton(int number, Map<String, Object?> row, bool disabled) {
     final bool first = number == 1;
@@ -1205,9 +1268,9 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                     minimum: 24,
                     maximum: 1200)
                 : null,
-            constraints: const BoxConstraints(minHeight: 34, minWidth: 34),
+            constraints: const BoxConstraints(minHeight: 34),
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: fill.color,
               gradient: fill.gradient,
               border: Border.all(
@@ -1225,7 +1288,11 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
               boxShadow: smartShadow(
                   first ? grid.customButton1Shadow : grid.customButton2Shadow),
             ),
-            child: Text(
+            child: _middle(
+                first
+                    ? grid.customButton1Alignment
+                    : grid.customButton2Alignment,
+                WebText(
               label,
               textAlign: smartTextAlign(first
                   ? grid.customButton1Alignment
@@ -1238,7 +1305,8 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                     first
                         ? grid.customButton1TextSize
                         : grid.customButton2TextSize,
-                    14,
+                    // Not set: the size of the card's own text.
+                    smartNumber(grid.textSize, 16, minimum: 8),
                     minimum: 8,
                     maximum: 96),
                 color: smartColor(first
@@ -1250,7 +1318,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                         ? FontWeight.w700
                         : FontWeight.w400,
               ),
-            ),
+            )),
           ),
         ),
       ),
@@ -1262,24 +1330,3 @@ extension on String {
   String ifEmpty(String fallback) => isEmpty ? fallback : this;
 }
 
-/// Web .smart-image-none: grey diagonal stripes for "no image".
-class _StripesPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-        Offset.zero & size, Paint()..color = const Color(0xFFF1F5F9));
-    final Paint stripe = Paint()
-      ..color = const Color(0xFFE9EFF6)
-      ..strokeWidth = 10;
-    for (double offset = -size.height; offset < size.width; offset += 20) {
-      canvas.drawLine(
-        Offset(offset, size.height),
-        Offset(offset + size.height, 0),
-        stripe,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_StripesPainter oldDelegate) => false;
-}

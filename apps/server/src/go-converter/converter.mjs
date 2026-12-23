@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, lstatSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE, widgetForType } from './catalog.mjs';
+import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE, formulaScope, isFormulaValue, widgetForType } from './catalog.mjs';
+import { collectionNames, componentInstanceNames, componentStateName, pageClears } from './component-names.mjs';
 import { convertBindingValue, collectSubs } from './formula/bindings.mjs';
 import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
@@ -192,8 +193,13 @@ function convertPage(page, report, context = {}) {
     seenIds.add(c.id);
   }
   const nodes = new Map();
+  // @ThisPage.<name> of every part, by the published app's rule.
+  const stateNames = componentInstanceNames(flat);
+  const clears = pageClears(flat, stateNames);
   for (const c of flat) {
     const type = normalizeType(c.type);
+    const stateName = componentStateName(stateNames.get(c.id));
+    const collections = collectionNames(c.properties);
     const widget = widgetForType(type);
     if (!widget) {
       // Proper converter, no shortcuts: a component the catalog does not
@@ -201,6 +207,11 @@ function convertPage(page, report, context = {}) {
       // the report with every other blocker, never a placeholder).
       report.unsupported.push({ kind: 'unknown-component', page: pageKey, variant: page.variant, componentId: c.id, type: c.type });
       continue;
+    }
+    // The caption saved on the component itself is its label setting while
+    // that setting is not saved (web MetadataBoundPageComponent).
+    if (isFormulaValue(c.label) && !Object.hasOwn(c.properties ?? {}, 'label')) {
+      c.properties = { ...c.properties, label: c.label };
     }
     const properties = {};
     const builder = {};
@@ -211,6 +222,7 @@ function convertPage(page, report, context = {}) {
         // functions.json; ui.json keeps the exact source. Unknown command
         // or parse failure blocks publish (never silently dropped).
         let converted = null;
+        let scope = null;
         try {
           converted = convertBindingValue(key, value, report.formulaStats, context);
           report.functionsConverted += 1;
@@ -224,8 +236,16 @@ function convertPage(page, report, context = {}) {
             reason: e.message,
           });
         }
+        scope = ['expression', 'data-reference'].includes(converted?.kind)
+          ? formulaScope(type, key, c.properties ?? {}) : null;
+        if (scope) converted = { ...converted, scope };
         if (converted) report.convertedBindings[`${pageKey}/${c.id}/${key}`] = converted;
-        properties[key] = { kind: 'binding', source: value, phase: 'data', functionsKey: `${pageKey}/${c.id}/${key}` };
+        properties[key] = {
+          kind: 'binding', source: value, phase: 'data', functionsKey: `${pageKey}/${c.id}/${key}`,
+          // For the phone app, which draws ui.json itself: a plain value,
+          // or a formula and where its answer goes.
+          ...(converted ? { answer: converted.kind === 'data-value' ? 'plain' : scope ?? 'setting' } : {}),
+        };
         // Report carries no source values (could be sensitive); ui.json keeps them.
         report.bindings.push({ page: pageKey, variant: page.variant, componentId: c.id, property: key });
       } else if (cls === 'builder') {
@@ -234,10 +254,12 @@ function convertPage(page, report, context = {}) {
       } else if (cls === 'ui' || cls === 'layout') {
         properties[key] = value;
       } else {
-        // Unknown property: converter does not know what it does, shell
-        // cannot honour it. Blocks publish (grouped), never kept exact
-        // as a silent no-op.
-        report.unsupported.push({ kind: 'unknown-property', page: pageKey, variant: page.variant, componentId: c.id, type, property: key });
+        // A setting no list knows: kept exactly as saved and named in the
+        // publish warnings, never a blocked publish (owner, 2026-12-23).
+        properties[key] = value;
+        const name = `${type}.${key}`;
+        report.unknownSettings ??= {};
+        report.unknownSettings[name] = (report.unknownSettings[name] ?? 0) + 1;
       }
     }
     // Runtime defaults for unset UI properties (defaults.mjs): filled
@@ -303,6 +325,8 @@ function convertPage(page, report, context = {}) {
     nodes.set(c.id, {
       id: c.id, type, ...(c.type !== type ? { sourceType: c.type } : {}), widget,
       ...(c.label !== undefined ? { label: c.label } : {}), ...(c.name ? { name: c.name } : {}),
+      ...(stateName ? { stateName } : {}),
+      ...(collections.length ? { collections } : {}),
       ...(c.visible !== undefined ? { visible: c.visible } : {}),
       ...(Object.keys(extraTop).length ? { meta: extraTop } : {}),
       ...(c.region ? { region: c.region } : {}),
@@ -364,8 +388,42 @@ function convertPage(page, report, context = {}) {
       .filter((k) => page[k] !== undefined).map((k) => [k === 'layoutMode' ? 'mode' : k, page[k]])),
     meta: pageMeta,
     componentCount: flat.length,
+    ...(Object.keys(clears).length ? { clears } : {}),
     components: roots,
   };
+}
+
+const PRINT_TEMPLATE = 'Print Template';
+const PAGE_OPENERS = new Set(['SCREEN', 'PAIRDISPLAY']);
+
+function printLinkIssues({ bindings, flows }, pages, templates) {
+  const where = (at) => (at.page ? `page "${at.page}"` : at.property);
+  const issues = [];
+  const walk = (node, at) => {
+    if (Array.isArray(node)) { node.forEach((item) => walk(item, at)); return; }
+    if (!node || typeof node !== 'object') return;
+    const target = node.object;
+    if (typeof target !== 'string') {
+      // Not a step: look inside.
+    } else if (node.name === 'PRINT' || node.name === 'CREATEPDF') {
+      if (!pages.has(target)) {
+        issues.push({ ...at, reason: `${where(at)}: ${node.name} names page "${target}", which this app does not have` });
+      } else if (!templates.has(target)) {
+        issues.push({ ...at, reason: `${where(at)}: ${node.name} names page "${target}", which is not a print template` });
+      }
+    } else if (PAGE_OPENERS.has(node.name) && templates.has(target)) {
+      issues.push({ ...at, reason: `${where(at)}: ${node.name} opens "${target}", a print template; use PRINT` });
+    }
+    Object.values(node).forEach((value) => walk(value, at));
+  };
+  for (const [key, binding] of Object.entries(bindings)) {
+    const [page, componentId, ...property] = key.split('/');
+    walk(binding, { key, page, componentId: componentId ?? null, property: property.join('/') || null });
+  }
+  for (const flow of flows) {
+    walk(flow, { key: flow.apiName, page: null, componentId: null, property: `flow ${flow.apiName}` });
+  }
+  return issues;
 }
 
 function groupUnsupported(unsupported) {
@@ -457,9 +515,28 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const uniquePages = [...new Set(pages.map((p) => p.apiName))];
   const homePageApiName = norm.app?.homePageApiName
     ?? norm.homePages?.custom ?? norm.homePages?.desktop
-    ?? Object.values(norm.homePages ?? {}).find(Boolean) ?? pages[0].apiName;
+    ?? Object.values(norm.homePages ?? {}).find(Boolean)
+    // Never a print template: that is paper, not a screen.
+    ?? pages.find((p) => p.pageType !== PRINT_TEMPLATE)?.apiName;
+  if (!homePageApiName) throw new Error('app has no page to open: it only has print templates');
   if (!uniquePages.includes(homePageApiName))
     report.warnings.push(`home page ${homePageApiName} is not in the published pages`);
+  const printTemplates = new Set(
+    pages.filter((p) => p.pageType === PRINT_TEMPLATE).map((p) => p.apiName));
+  // GO is matched to the published app on free-canvas pages only.
+  for (const page of pages) {
+    if (page.pageType === PRINT_TEMPLATE || page.layout.mode === 'free-canvas') continue;
+    report.warnings.push(`${page.variantKey}: this is a template page (header/main/sidebar); GO shows it, but it can look a little different from the published app`);
+  }
+  const startPages = new Set([homePageApiName, ...Object.values(norm.homePages ?? {}),
+    norm.appMeta?.settings?.guestAccess?.page]);
+  for (const page of startPages) {
+    if (printTemplates.has(page)) {
+      report.unsupported.push({ kind: 'page-link', page, variant: null,
+        componentId: null, property: null,
+        reason: `start page "${page}" is a print template; choose an app page` });
+    }
+  }
   // Phase order (Vishal): UI -> PERMISSION/LOGIN -> DATA RESOLVING
   // (enforced) -> FUNCTION execution. The data
   // package is converted from the UI + functions packages in memory; blocked
@@ -504,7 +581,12 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const appMeta = norm.appMeta ? {
     ...norm.appMeta,
     ...(Array.isArray(norm.appMeta.settings?.navigation)
-      ? { navigation: norm.appMeta.settings.navigation } : {}),
+      ? { navigation: norm.appMeta.settings.navigation.filter((entry) => {
+        // Paper has no place in the menu.
+        const paper = entry.entryType === 'App Page' && printTemplates.has(entry.apiName);
+        if (paper) report.warnings.push(`menu entry ${entry.apiName} is a print template; left out of the menu`);
+        return !paper;
+      }) } : {}),
     ...(Array.isArray(norm.appMeta.settings?.utilities)
       ? { utilities: norm.appMeta.settings.utilities } : {}),
     ...(Array.isArray(norm.appMeta.settings?.routeAliases)
@@ -546,6 +628,16 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     bindings: report.convertedBindings, flows: convertedFlows.flows,
     credentialNameById: credentialNameById ?? {},
   });
+  // Every page a formula or flow names for printing must be a print template
+  // of this app, and a print template is never opened as a screen.
+  const knownPages = new Set(uniquePages);
+  for (const issue of printLinkIssues(
+    { bindings: report.convertedBindings, flows: convertedFlows.flows }, knownPages, printTemplates)) {
+    report.unsupported.push({
+      kind: 'page-link', page: issue.page, variant: null, componentId: issue.componentId,
+      property: issue.property, key: issue.key, reason: issue.reason,
+    });
+  }
   // A missing named credential does not block publish (same as the current
   // publish: connections are non-blocking). The action that uses it fails
   // at call time, like the runtime. Warn so the owner sees it.
@@ -631,6 +723,8 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
       property: rest.join('/') || null, key: b.key, reason: b.reason,
     });
   }
+  for (const [name, count] of Object.entries(report.unknownSettings ?? {}))
+    report.warnings.push(`setting ${name} is not known to GO; kept as saved (x${count})`);
   report.unsupportedGrouped = groupUnsupported(report.unsupported);
   report.orphansGrouped = groupUnsupported(report.orphans);
   if (report.unsupported.length) report.status = 'blocked';

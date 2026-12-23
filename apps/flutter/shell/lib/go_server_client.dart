@@ -406,13 +406,20 @@ class GoServerClient {
     required String pageApiName,
     required String accessToken,
     Map<String, Object?> values = const {},
+    List<String> changed = const [],
+    List<String> live = const [],
   }) async {
     final ShellHttpResponse response = await _send(
         'POST',
         _go('/api/go/apps/${Uri.encodeComponent(appApiName)}/pages/'
             '${Uri.encodeComponent(pageApiName)}/data'),
         accessToken: accessToken,
-        jsonBody: {'values': values});
+        jsonBody: {
+          'values': values,
+          // Only what reads these page values comes back.
+          if (changed.isNotEmpty) 'changed': changed,
+          if (live.isNotEmpty) 'live': live,
+        });
     return decodeJsonObject(response);
   }
 
@@ -438,8 +445,10 @@ class GoServerClient {
     required String accessToken,
     required String bindingKey,
     String event = 'click',
+    String? page,
     Map<String, Object?> values = const {},
     Map<String, Object?> answers = const {},
+    List<String> changed = const [],
     required String requestId,
   }) async {
     final ShellHttpResponse response = await _send(
@@ -448,8 +457,11 @@ class GoServerClient {
         jsonBody: {
           'bindingKey': bindingKey,
           'event': event,
+          // Only this page's changed components come back.
+          if (page != null) 'page': page,
           'values': values,
           'answers': answers,
+          if (changed.isNotEmpty) 'changed': changed,
           'requestId': requestId,
         });
     return decodeJsonObject(response);

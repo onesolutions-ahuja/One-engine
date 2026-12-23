@@ -158,6 +158,236 @@ class SmartMultipagePage {
   final String requested;
 }
 
+/// Inter, as the real package ships it (smart_font.dart).
+const String smartWebFontFamily = 'packages/smart_widgets/Inter';
+
+/// Page session API of the real package (smart_page_session.dart).
+enum SmartScreenMode { popup, fullscreen, forced }
+
+class SmartScreenRequest {
+  const SmartScreenRequest({
+    this.page = '',
+    this.recordId = '',
+    this.popup,
+    this.multiPage = '',
+    this.tab = 0,
+  });
+
+  final String page;
+  final String recordId;
+  final SmartScreenMode? popup;
+  final String multiPage;
+  final int tab;
+}
+
+class SmartPageValues {
+  static String deviceKey = '';
+}
+
+String smartBrowserDeviceKey() => '';
+
+class SmartPageError implements Exception {
+  const SmartPageError(this.message);
+  final String message;
+}
+
+class SmartPageAction {
+  const SmartPageAction(this.id, this.key, this.event);
+  final String id;
+  final String key;
+  final String event;
+}
+
+class SmartPageSchedule {
+  const SmartPageSchedule({
+    this.opens = const <SmartPageAction>[],
+    this.subs = const <SmartPageAction>[],
+    this.live = const <String>[],
+    this.repeats = const <SmartPageAction, int>{},
+  });
+  final List<SmartPageAction> opens;
+  final List<SmartPageAction> subs;
+  final List<String> live;
+  final Map<SmartPageAction, int> repeats;
+}
+
+abstract class SmartPageServer {
+  Future<Map<String, Object?>> pageData(
+      String page, Map<String, Object?> values, List<String> changed,
+      {List<String> live = const <String>[]});
+
+  Future<Map<String, Object?>> action({
+    required String page,
+    required String bindingKey,
+    required String event,
+    required Map<String, Object?> values,
+    required List<String> changed,
+    required String requestId,
+  });
+}
+
+class SmartPageSession {
+  SmartPageSession({
+    required this.page,
+    required SmartPageServer server,
+    required SmartBindingController Function(String id) bindingFor,
+    required this.context,
+    required BuildContext? Function() host,
+    required void Function(String key, Object? value) onSetting,
+    required Future<bool> Function(
+            SmartPageSession from, SmartScreenRequest request)
+        onScreen,
+    void Function(String id, String property, Object? value)? onLook,
+    Map<String, String> names = const <String, String>{},
+    Map<String, List<String>> collections = const <String, List<String>>{},
+    Map<String, List<String>> clears = const <String, List<String>>{},
+    String recordId = '',
+  });
+
+  final String page;
+  final BuildContext? Function() context;
+
+  void start({
+    Iterable<String> ids = const <String>[],
+    Set<String> plain = const <String>{},
+    Map<String, String> tapActions = const <String, String>{},
+    Map<String, String> changeActions = const <String, String>{},
+    Map<String, List<String>> tabs = const <String, List<String>>{},
+    SmartScreenRequest request = const SmartScreenRequest(),
+    SmartPageSchedule schedule = const SmartPageSchedule(),
+  }) {}
+
+  Future<void> run(
+          String id, String bindingKey, String event, Object? value) async {}
+
+  void close() {}
+}
+
+Future<void> openSmartScreen(
+  BuildContext context, {
+  required WidgetBuilder page,
+  required double canvasWidth,
+  required double canvasHeight,
+  SmartScreenMode mode = SmartScreenMode.popup,
+}) async {}
+
+/// Page layout API of the real package (smart_page_layout.dart).
+class SmartPageCanvas extends StatelessWidget {
+  const SmartPageCanvas({
+    super.key,
+    required this.canvasWidth,
+    required this.canvasHeight,
+    this.canvasFillColor,
+    this.standalone = false,
+    this.children = const <Widget>[],
+  });
+
+  final double canvasWidth;
+  final double canvasHeight;
+  final String? canvasFillColor;
+  final bool standalone;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Stack(children: children);
+}
+
+class SmartContainerCanvas extends StatelessWidget {
+  const SmartContainerCanvas({
+    super.key,
+    required this.width,
+    required this.height,
+    required this.children,
+  });
+
+  final double width;
+  final double height;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: width,
+        height: height,
+        child: Stack(children: children),
+      );
+}
+
+class SmartFlowBox extends StatelessWidget {
+  const SmartFlowBox({
+    super.key,
+    this.region = 'main',
+    this.width,
+    this.height,
+    this.padding = 0,
+    this.margin = 0,
+    this.opacity,
+    this.offsetX = 0,
+    this.offsetY = 0,
+    this.rotation = 0,
+    this.fillRegion = false,
+    required this.child,
+  });
+
+  final String region;
+  final double? width;
+  final double? height;
+  final double padding;
+  final double margin;
+  final double? opacity;
+  final double offsetX;
+  final double offsetY;
+  final double rotation;
+  final bool fillRegion;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      SizedBox(width: width, height: height, child: child);
+}
+
+class SmartTemplatePage extends StatelessWidget {
+  const SmartTemplatePage({
+    super.key,
+    this.template = 'one-region',
+    this.fullscreen = false,
+    this.presentationLayout,
+    this.canvasFillColor,
+    this.children = const <SmartFlowBox>[],
+  });
+
+  final String template;
+  final bool fullscreen;
+  final String? presentationLayout;
+  final String? canvasFillColor;
+  final List<SmartFlowBox> children;
+
+  @override
+  Widget build(BuildContext context) => ListView(children: children);
+}
+
+class SmartPageVariant {
+  const SmartPageVariant({
+    required this.variant,
+    required this.builder,
+    this.customMinWidth,
+    this.customMaxWidth,
+  });
+
+  final String? variant;
+  final WidgetBuilder builder;
+  final double? customMinWidth;
+  final double? customMaxWidth;
+}
+
+class SmartPageVariants extends StatelessWidget {
+  const SmartPageVariants({super.key, required this.variants});
+
+  final List<SmartPageVariant> variants;
+
+  @override
+  Widget build(BuildContext context) => variants.first.builder(context);
+}
+
 // SmartButton stub: draws its children only.
 class SmartButton extends StatelessWidget {
   const SmartButton({

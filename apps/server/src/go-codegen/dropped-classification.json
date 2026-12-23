@@ -50,8 +50,6 @@
  "smart_cart.glassBlur": "runtime ignores",
  "smart_cart.layoutParentId": "host-handled",
  "smart_cart.mobileColumns": "runtime ignores",
- "smart_cart.onQtyDecrease": "runtime ignores",
- "smart_cart.onQtyIncrease": "runtime ignores",
  "smart_cart.opacity": "runtime ignores",
  "smart_cart.padding": "runtime ignores",
  "smart_cart.shapeFill": "runtime ignores",

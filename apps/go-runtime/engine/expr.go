@@ -142,15 +142,10 @@ type actionState struct {
 	variables map[string]Value
 	effects   []Effect
 	needs     *NeedsInput
-	// Main-runtime action shape: branchEvent is "ok"/"yes"/"no" when
-	// the client re-runs a binding after an info/confirm screen;
-	// steps before that screen already saved and are skipped.
-	// continuation marks steps after WAIT (FLOW/CREATEPDF then run
-	// server-side). waitRemaining/waitDelay capture a WAIT.
+	// boxes names each message box of the running steps (boxNames).
+	boxes         map[*step]string
 	bindingKey    string
 	event         string
-	branchEvent   string
-	branchDone    bool
 	continuation  bool
 	waitRemaining []*step
 	waitDelay     time.Duration
@@ -544,6 +539,11 @@ func (state *actionState) inputValue(keys ...string) (Value, bool) {
 	}
 	for _, key := range keys {
 		if value, ok := state.inputs.Answers[key]; ok {
+			return value, true
+		}
+	}
+	for _, key := range keys {
+		if value, ok := nestedValue(state.inputs.Values, strings.Split(key, ".")); ok {
 			return value, true
 		}
 	}

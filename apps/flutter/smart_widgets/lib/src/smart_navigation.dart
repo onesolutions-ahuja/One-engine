@@ -106,6 +106,8 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
   String _fieldLabel(Map<String, Object?> row) {
     final Object? own = row['label'];
     if (own is String && own.isNotEmpty) return own;
+    final String? resolved = smartRowPropertyText(row, 'textSource');
+    if (resolved != null) return resolved;
     final String source = widget.nav.textSource.trim();
     final RegExpMatch? field =
         RegExp(r'^=?\s*@?(?:[A-Za-z][A-Za-z0-9_]*\.)*([A-Za-z][A-Za-z0-9_]*)$')
@@ -122,7 +124,9 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
 
   List<_NavItem> get _items {
     final SmartBinding bound = widget.bound;
-    if (bound.options != null && bound.options!.isNotEmpty) {
+    if ((bound.rows == null || bound.rows!.isEmpty) &&
+        bound.options != null &&
+        bound.options!.isNotEmpty) {
       return [
         for (final SmartOption option in bound.options!)
           _NavItem(
@@ -193,16 +197,21 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
               widget.bound.value.toString() == item.label);
       final ImageProvider? image =
           item.imageSrc.isEmpty ? null : _provider(item.imageSrc);
-      final Widget labelText = Text(
+      final Widget labelText = WebText(
         item.label,
+        breakWords: true,
         maxLines: nav.wrapText ? null : 1,
         softWrap: nav.wrapText,
         overflow: nav.wrapText ? TextOverflow.clip : TextOverflow.ellipsis,
         style: smartTextStyle(
           fontSize: fontSize,
           color: textColor,
-          fontWeight: nav.headerBold ? FontWeight.w700 : FontWeight.w400,
-          height: nav.wrapText ? 1.15 : 1.2,
+          fontWeight: switch (nav.headerBold) {
+            true => FontWeight.w700,
+            false => FontWeight.w400,
+            null => FontWeight.w500,
+          },
+          height: nav.wrapText ? 1.15 : 1.5,
         ),
       );
       Widget content = Row(
@@ -213,7 +222,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
               width: smartNumber(nav.imageWidth, 22, minimum: 8, maximum: 200),
               height:
                   smartNumber(nav.imageHeight, 22, minimum: 8, maximum: 200),
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: smartColor(nav.imageBackgroundColor),
                 border: smartColor(nav.imageBorderColor) == null
                     ? null
@@ -235,18 +244,21 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
         ],
       );
       content = Container(
+        // One line is always 32 high; wrapped text may grow.
+        height: nav.wrapText ? null : 32,
         constraints: BoxConstraints(
-          minHeight: 34,
+          minHeight: 32,
           maxWidth:
               nav.wrapText ? smartNumber(nav.tabWidth, 140) : double.infinity,
         ),
         width: nav.wrapText ? smartNumber(nav.tabWidth, 140) : null,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: fill.color ?? const Color(0xD9FFFFFF),
+        padding: EdgeInsets.symmetric(
+            horizontal: 12, vertical: nav.wrapText ? 8 : 0),
+        decoration: SmartDecoration(
+          color: fill.color ?? const Color(0xD1FFFFFF),
           gradient: fill.gradient,
           border: Border.all(
-              color: smartColor(nav.borderColor) ?? const Color(0x00000000)),
+              color: smartColor(nav.borderColor) ?? const Color(0x243C3C43)),
           borderRadius: BorderRadius.circular(radius),
           boxShadow: smartShadow(nav.shadow),
         ),
@@ -254,7 +266,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
       );
       if (_focused == index && !disabled) {
         content = DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             border: Border.all(color: const Color(0x73007AFF), width: 3),
             borderRadius: BorderRadius.circular(radius + 2),
           ),

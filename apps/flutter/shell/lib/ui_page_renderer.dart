@@ -11,6 +11,7 @@
 // by the host/data engine; binding onChange/onTap route the action
 // with componentId + functionsKey through a stub transport (no server
 // yet). No login/fetch/offline here.
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -21,7 +22,7 @@ import 'smart_component_factory.g.dart';
 
 /// A component event, as the web onAction({event, value}) plus the id of
 /// the component that fired it, so the shell can route it to the server.
-typedef ShellActionCallback = void Function(
+typedef ShellActionCallback = FutureOr<void> Function(
     String componentId, String event, Object? value);
 
 /// Binding action transport (stub until Agent 2 server wiring): the
@@ -45,6 +46,85 @@ typedef ShellTableSortCallback = void Function(
 /// extra width instead of leaving a band.
 enum ShellCanvasFit { appScreen, widthFirst }
 
+/// The server's answers to formulas on ordinary settings (colour,
+/// caption, size...), per component. One notifier per component id: an
+/// answer redraws only the component it belongs to.
+class ShellSettings {
+  final Map<String, ValueNotifier<Map<String, Object?>>> _components = {};
+
+  ValueNotifier<Map<String, Object?>> of(String componentId) =>
+      _components.putIfAbsent(componentId,
+          () => ValueNotifier<Map<String, Object?>>(const <String, Object?>{}));
+
+  void set(String componentId, String property, Object? value) {
+    final ValueNotifier<Map<String, Object?>> settings = of(componentId);
+    if (settings.value.containsKey(property) &&
+        settings.value[property] == value) {
+      return;
+    }
+    settings.value = <String, Object?>{...settings.value, property: value};
+  }
+
+  /// A new page or sign-out: every answer is forgotten.
+  void clear() {
+    for (final ValueNotifier<Map<String, Object?>> settings
+        in _components.values) {
+      settings.value = const <String, Object?>{};
+    }
+  }
+
+  void dispose() {
+    for (final ValueNotifier<Map<String, Object?>> settings
+        in _components.values) {
+      settings.dispose();
+    }
+  }
+}
+
+class _SettingsScope extends InheritedWidget {
+  const _SettingsScope({required this.settings, required super.child});
+
+  final ShellSettings settings;
+
+  static ShellSettings? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SettingsScope>()?.settings;
+
+  @override
+  bool updateShouldNotify(_SettingsScope oldWidget) =>
+      oldWidget.settings != settings;
+}
+
+/// Settings whose saved source the widget needs, answered or not: its
+/// own row lists, and boxes that decide display/input from it.
+bool _keepsSource(String type, String property) =>
+    const {'collectionFormula', 'selectorOptionsFormula'}.contains(property) ||
+    property == 'textSource' &&
+        const {'smart_text', 'smart_qr', 'smart_table'}.contains(type);
+
+/// The settings to draw with: a saved formula is replaced by the
+/// server's answer, a plain saved value stays, and a formula with no
+/// answer yet is left out so its text never shows.
+Map<String, dynamic> shellResolvedProperties(String type,
+    Map<String, dynamic> saved, Map<String, Object?> answers) {
+  final Map<String, dynamic> out = <String, dynamic>{};
+  saved.forEach((String name, dynamic value) {
+    if (value is! Map || value['kind'] != 'binding') {
+      out[name] = answers[name] ?? value;
+    } else if (value['answer'] == 'plain' ||
+        value['answer'] == 'row' ||
+        _keepsSource(type, name)) {
+      out[name] = value['source'];
+    } else if (answers.containsKey(name)) {
+      out[name] = answers[name];
+    }
+  });
+  // Set by an action (PROPERTY) on a setting that was never saved.
+  answers.forEach((String name, Object? value) {
+    if (!saved.containsKey(name)) out[name] = value;
+  });
+  return out;
+}
+
 /// One ui.json page as a widget tree.
 class UiPageRenderer extends StatefulWidget {
   const UiPageRenderer({
@@ -54,6 +134,7 @@ class UiPageRenderer extends StatefulWidget {
     this.onAction,
     this.onBindingAction,
     this.bindings,
+    this.settings,
     this.assets,
     this.reportApi,
     this.timeZone,
@@ -72,6 +153,9 @@ class UiPageRenderer extends StatefulWidget {
   /// values into them; only that component rebuilds) and creates any
   /// missing ones in the same map. When null, the shell owns its map.
   final Map<String, SmartBindingController>? bindings;
+
+  /// Formula answers for ordinary settings, owned by the host.
+  final ShellSettings? settings;
 
   /// Tenant asset resolution, supplied once per page (SmartAssetsScope).
   /// The host builds baseUrl from the Go server package root and
@@ -241,6 +325,7 @@ class _UiPageRendererState extends State<UiPageRenderer> {
                 bindingFor: _bindingFor,
                 standalone: standalone,
                 canvasFit: widget.canvasFit,
+                fill: background,
               )
             : _TemplatePage(
                 roots: roots,
@@ -258,7 +343,16 @@ class _UiPageRendererState extends State<UiPageRenderer> {
                 canvasFillColor: layout['canvasFillColor'] as String? ??
                     meta['canvasFillColor'] as String?,
               );
-        final Widget pageBody = ColoredBox(color: background, child: body);
+        final ShellSettings? settings = widget.settings;
+        final Widget pageBody = ColoredBox(
+          // Round a page smaller than the screen; the page draws its own fill.
+          color: mode == 'free-canvas' && !standalone
+              ? smartPageSurround
+              : background,
+          child: settings == null
+              ? body
+              : _SettingsScope(settings: settings, child: body),
+        );
         final SmartAssets? assets = widget.assets;
         return assets == null
             ? pageBody
@@ -290,11 +384,13 @@ class _FreeCanvasPage extends StatelessWidget {
     required this.bindingFor,
     required this.standalone,
     required this.canvasFit,
+    required this.fill,
   });
 
   final List<Map<String, dynamic>> roots;
   final bool standalone;
   final ShellCanvasFit canvasFit;
+  final Color fill;
   final double canvasWidth;
   final double canvasHeight;
   final double availableWidth;
@@ -405,13 +501,11 @@ class _FreeCanvasPage extends StatelessWidget {
       height: sizing.scrolls ? frameHeight : availableHeight,
       child: Padding(
         padding: EdgeInsets.only(left: marginLeft),
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: Transform.scale(
-            scale: sizing.scale,
-            alignment: Alignment.topLeft,
-            child: canvas,
-          ),
+        child: SmartScaledCanvas(
+          width: canvasWidth + extraWidth,
+          height: canvasHeight,
+          scale: sizing.scale,
+          child: ColoredBox(color: fill, child: canvas),
         ),
       ),
     );
@@ -458,10 +552,10 @@ class _TemplatePage extends StatelessWidget {
       ];
 
   Widget _column(List<Map<String, dynamic>> components,
-      {bool fillHeight = false}) {
+      {bool fillHeight = false, double gap = 14}) {
     final List<Widget> children = [
       for (int index = 0; index < components.length; index++) ...[
-        if (index > 0) const SizedBox(height: 14),
+        if (index > 0 && gap > 0) SizedBox(height: gap),
         if (fillHeight && componentFillRegion(components[index]))
           Expanded(
             child: _FlowComponent(
@@ -490,9 +584,9 @@ class _TemplatePage extends StatelessWidget {
   /// component has fillRegion - then the column takes the full region
   /// height and that component expands to fill it (web height:100%).
   Widget _regionBody(List<Map<String, dynamic>> components,
-      {EdgeInsets padding = EdgeInsets.zero}) {
+      {EdgeInsets padding = EdgeInsets.zero, double gap = 14}) {
     final bool fills = components.any(componentFillRegion);
-    final Widget column = _column(components, fillHeight: fills);
+    final Widget column = _column(components, fillHeight: fills, gap: gap);
     return Padding(
       padding: padding,
       child: fills ? column : SingleChildScrollView(child: column),
@@ -508,17 +602,20 @@ class _TemplatePage extends StatelessWidget {
     final List<Map<String, dynamic>> sidebar =
         hasSidebar ? _region('sidebar') : const [];
     if (!fullscreen) {
-      return SingleChildScrollView(
+      return SmartTemplateFrame(
+        fill: smartColorForShell(canvasFillColor),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (header.isNotEmpty) ...[
-              _column(header),
-              const SizedBox(height: 14)
-            ],
-            if (sidebar.isEmpty)
+            // Header parts touch each other and what follows.
+            _column(header, gap: 0),
+            if (!hasSidebar)
               _column(main)
-            else
+            else if (MediaQuery.sizeOf(context).width <= 600) ...[
+              _column(main),
+              const SizedBox(height: 14),
+              _column(sidebar),
+            ] else
               LayoutBuilder(
                 builder: (BuildContext context, BoxConstraints constraints) {
                   // grid-template-columns: minmax(0,2fr) minmax(220px,1fr), gap 14.
@@ -555,14 +652,14 @@ class _TemplatePage extends StatelessWidget {
                     color: Color(0xFFFFFFFF),
                     border: Border(right: BorderSide(color: Color(0xFFEEEEEE))),
                   ),
-                  child: _regionBody(header),
+                  child: _regionBody(header, gap: 0),
                 ),
                 Expanded(
                   child: ColoredBox(
                     color: smartColorForShell(canvasFillColor) ??
                         const Color(0xFFF8F8F8),
                     child: _regionBody(main,
-                        padding: EdgeInsets.all(phone ? 10 : 24)),
+                        gap: 0, padding: EdgeInsets.all(phone ? 10 : 24)),
                   ),
                 ),
               ],
@@ -581,7 +678,9 @@ class _TemplatePage extends StatelessWidget {
                     ? null
                     : const Border(top: BorderSide(color: Color(0xFFE9E9E9))),
               ),
-              child: overlayOpen ? null : _column(sidebar, fillHeight: true),
+              child: overlayOpen
+                  ? null
+                  : _column(sidebar, fillHeight: true, gap: 0),
             ),
         ],
       );
@@ -602,7 +701,7 @@ class _TemplatePage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (header.isNotEmpty) _column(header),
+          if (header.isNotEmpty) _column(header, gap: 0),
           Expanded(
             child: LayoutBuilder(
               builder: (BuildContext context, BoxConstraints constraints) {
@@ -784,7 +883,8 @@ class _ComponentRenderer extends StatelessWidget {
             child,
       ];
 
-  void _fire(String event, Object? value) => onAction?.call(_id, event, value);
+  FutureOr<void> _fire(String event, Object? value) =>
+      onAction?.call(_id, event, value);
 
   /// Container children: absolute in free-canvas (nestedCanvasStyle),
   /// flowing column in template. No-position canvas children stack
@@ -817,12 +917,10 @@ class _ComponentRenderer extends StatelessWidget {
     final double frameHeight = canvasFrame(component).height;
     final double frameWidth = canvasFrame(component).width;
     return [
-      SizedBox(
+      SmartContainerCanvas(
         width: frameWidth,
         height: frameHeight,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
+        children: [
             for (final Map<String, dynamic> child in positioned)
               Positioned(
                 left: canvasFrame(child).left,
@@ -853,17 +951,33 @@ class _ComponentRenderer extends StatelessWidget {
                   ],
                 ),
               ),
-          ],
-        ),
+        ],
       ),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
+    final ShellSettings? settings = _SettingsScope.of(context);
+    if (settings == null) return _draw(const <String, Object?>{});
+    return ValueListenableBuilder<Map<String, Object?>>(
+      valueListenable: settings.of(component['id'] as String? ?? ''),
+      builder: (BuildContext context, Map<String, Object?> answers,
+              Widget? child) =>
+          _draw(answers),
+    );
+  }
+
+  Widget _draw(Map<String, Object?> answers) {
     // textSource saved as a binding wrapper resolves through the host
     // binding; with no resolved text the web shows the component label.
-    Map<String, dynamic> properties = _properties;
+    Map<String, dynamic> properties =
+        shellResolvedProperties(_type, _properties, answers);
+    // A typed or worked-out caption wins over the component's name.
+    final Object? caption = properties['label'];
+    final Map<String, dynamic> drawn = caption == null || caption == _type
+        ? component
+        : <String, dynamic>{...component, 'label': '$caption'};
     if ((_type == 'smart_label' || _type == 'smart_textbox') &&
         properties['textSource'] is! String &&
         _label.isNotEmpty) {
@@ -871,7 +985,7 @@ class _ComponentRenderer extends StatelessWidget {
     }
     final Widget? rendered = buildSmartComponent(
       type: _type,
-      component: component,
+      component: drawn,
       properties: properties,
       binding: bindingFor(component),
       children: _type == 'smart_container' ? _containerChildren() : const [],

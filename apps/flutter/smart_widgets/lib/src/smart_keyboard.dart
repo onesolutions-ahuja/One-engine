@@ -504,7 +504,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
         ];
     final bool hasError = _bound.error != null && _bound.error!.isNotEmpty;
 
-    Widget keyWidget(_KeyboardKey item, int rowIndex) {
+    Widget keyWidget(_KeyboardKey item, int rowIndex, double width) {
       final bool special = item.kind == 'shift' ||
           item.kind == 'backspace' ||
           item.kind == 'page' ||
@@ -576,14 +576,15 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
         child: Container(
           height: keyHeight,
           padding: const EdgeInsets.symmetric(horizontal: 2),
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: fill,
             border: border == null ? null : Border.all(color: border),
             borderRadius: BorderRadius.circular(radius),
             boxShadow: keyShadow,
           ),
           child: Center(
-            child: Text(
+            // The label box is one line high and cuts what sticks out.
+            child: ClipRect(child: WebText(
               item.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -597,13 +598,13 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
                 fontWeight: weight,
                 height: 1,
               ),
-            ),
+            )),
           ),
         ),
       );
       if (_disabled) surface = Opacity(opacity: 0.55, child: surface);
-      return Expanded(
-        flex: (item.width * 10).round(),
+      return SizedBox(
+        width: width,
         child: Semantics(
           button: true,
           enabled: !_disabled,
@@ -638,7 +639,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
                             constraints: const BoxConstraints(minWidth: 44),
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
+                            decoration: SmartDecoration(
                               color: const Color(0xFFFFFFFF),
                               borderRadius: BorderRadius.circular(10),
                               boxShadow: const <BoxShadow>[
@@ -648,7 +649,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
                                     blurRadius: 14),
                               ],
                             ),
-                            child: Text(
+                            child: WebText(
                               item.label,
                               textAlign: TextAlign.center,
                               style: const TextStyle(
@@ -682,7 +683,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
         label: 'On-screen keyboard',
         child: Container(
           padding: EdgeInsets.all(padding),
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: bodyFill,
             border: bodyBorder == null ? null : Border.all(color: bodyBorder),
             borderRadius: BorderRadius.circular(
@@ -717,29 +718,36 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
     );
   }
 
+  /// CSS flex row: every key keeps its own 2px side padding and shares the
+  /// room that is left by its weight.
   Widget _rowWidget(
     List<List<_KeyboardKey>> rows,
     int rowIndex,
     double gap,
-    Widget Function(_KeyboardKey, int) keyWidget,
+    Widget Function(_KeyboardKey, int, double) keyWidget,
   ) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        if (rowIndex == 1 && _page == 'letters')
-          const Expanded(flex: 5, child: SizedBox.shrink()),
-        for (int keyIndex = 0;
-            keyIndex < rows[rowIndex].length;
-            keyIndex++) ...<Widget>[
-          if (keyIndex > 0 || (rowIndex == 1 && _page == 'letters'))
-            SizedBox(width: gap),
-          keyWidget(rows[rowIndex][keyIndex], rowIndex),
-        ],
-        if (rowIndex == 1 && _page == 'letters') ...<Widget>[
-          SizedBox(width: gap),
-          const Expanded(flex: 5, child: SizedBox.shrink()),
-        ],
-      ],
+    final List<_KeyboardKey> keys = rows[rowIndex];
+    final bool indented = rowIndex == 1 && _page == 'letters';
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double weights = keys.fold<double>(indented ? 1 : 0,
+            (double sum, _KeyboardKey key) => sum + key.width);
+        final int gaps = keys.length - 1 + (indented ? 2 : 0);
+        final double share = (constraints.maxWidth -
+                gaps * gap -
+                keys.length * 4) /
+            weights;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            if (indented) SizedBox(width: share * 0.5 + gap),
+            for (int index = 0; index < keys.length; index++) ...<Widget>[
+              if (index > 0) SizedBox(width: gap),
+              keyWidget(keys[index], rowIndex, 4 + share * keys[index].width),
+            ],
+          ],
+        );
+      },
     );
   }
 }

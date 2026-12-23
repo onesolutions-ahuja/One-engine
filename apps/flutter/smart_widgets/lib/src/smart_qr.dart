@@ -86,7 +86,7 @@ class SmartQr extends SmartQrProps {
       label: caption.isNotEmpty ? caption : 'QR code',
       child: ExcludeSemantics(
         child: DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: light,
             border: border == null ? null : Border.all(color: border),
             borderRadius: BorderRadius.circular(cornerRadius),
@@ -125,7 +125,7 @@ class SmartQr extends SmartQrProps {
                   ),
                   if (caption.isNotEmpty) ...[
                     const SizedBox(height: 6),
-                    Text(
+                    WebText(
                       caption,
                       textAlign: TextAlign.center,
                       style: smartTextStyle(
@@ -608,7 +608,8 @@ List<List<bool>> smartQrMatrix(String text) {
   }
 
   int best = 0;
-  int lowest = 1 << 62;
+  // Not 1 << 62: that is 0 in a browser, and no pattern would ever win.
+  int lowest = 0x3FFFFFFF;
   for (int mask = 0; mask < 8; mask++) {
     apply(mask);
     format(mask);

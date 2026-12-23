@@ -523,9 +523,8 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
     final bool round = component.numpadKeyShape == 'shape:oval' &&
         !smartNumberIsTyped(component.numpadKeyWidth);
     final Alignment keyAlignment = switch (component.numpadKeyAlignment) {
+      'left' => Alignment.centerLeft,
       'right' => Alignment.centerRight,
-      // The generic align default 'left' is dropped on the web, where
-      // an unset alignment centres the key label.
       _ => Alignment.center,
     };
 
@@ -585,7 +584,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
           : null;
       Widget surface = Container(
         height: height ?? keyHeight,
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: keyGradient == null ? effectiveFill : null,
           gradient: keyGradient,
           border: Border.all(color: effectiveBorder),
@@ -594,17 +593,21 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               : smartShapeRadius(shapeId, effectiveRadius),
           boxShadow: plainText && !focused
               ? null
-              : _shadow(focused ? component.numpadFocusedShadow : shadow) ??
-                  _shadow(component.numpadKeyShadow),
+              : _shadow(focused
+                  ? component.numpadFocusedShadow
+                  : key.startsWith('key-')
+                      ? component.numpadKeyShadow
+                      : shadow),
         ),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Align(
           alignment: alignment,
-          child: DefaultTextStyle(
+          child: DefaultTextStyle.merge(
             style: smartTextStyle(
               fontSize: effectiveFontSize,
               color: effectiveText,
               fontWeight: effectiveWeight,
-              height: 1.2,
+              height: 1.5,
             ),
             child: label,
           ),
@@ -735,6 +738,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
 
     Widget gridRow(List<Widget> cells) {
       return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           for (int index = 0; index < cells.length; index++) ...<Widget>[
             if (index > 0) SizedBox(width: gap),
@@ -761,8 +765,8 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                           : keyText,
                     ),
                   )
-                : const Text('⌫')
-            : Text(key),
+                : const WebText('⌫')
+            : WebText(key),
         semanticsLabel: key == 'backspace'
             ? 'Backspace (hold to clear)'
             : key == 'C'
@@ -899,7 +903,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
     Widget header = Container(
       height:
           smartNumber(component.headerBoxHeight, 60, minimum: 30, maximum: 300),
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
         border: Border.all(color: headerBorder),
@@ -915,10 +919,11 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               top: 0,
               bottom: 0,
               child: Center(
-                child: Text(
+                child: WebText(
                   component.numpadPrefix,
                   style: smartTextStyle(
-                      fontSize: headerFontSize * 0.85,
+                      height: 1.5,
+                      fontSize: 13.6,
                       color: const Color(0xFF64748B)),
                 ),
               ),
@@ -941,13 +946,14 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                       TextAlign.center => Alignment.center,
                       _ => Alignment.centerRight,
                     },
-                    child: Text(
+                    child: WebText(
                       placeholder,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: headerAlign,
                       style: smartTextStyle(
                           fontSize: headerFontSize,
+                          height: 1.5,
                           color: const Color(0xFF64748B)),
                     ),
                   ),
@@ -955,19 +961,27 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                   textField: true,
                   enabled: !_disabled,
                   label: _isPin ? 'PIN input' : 'Numpad input',
-                  child: EditableText(
+                  child: Center(
+                    child: smartInputLine(
+                      context,
+                      smartTextStyle(
+                          fontSize: headerFontSize,
+                          color: const Color(0xFF0F172A),
+                          height: 1.5),
+                      EditableText(
                     controller: _controller,
                     focusNode: _headerFocus,
                     readOnly: _disabled,
                     obscureText: _isPin,
-                    style: smartTextStyle(
+                    style: smartInputStyle(context, smartTextStyle(
                       fontSize: headerFontSize,
+                      height: 1.5,
                       color: smartColor(component.headerTextColor) ??
                           const Color(0xFF0F172A),
                       fontWeight: component.headerBold
                           ? FontWeight.w700
                           : FontWeight.w400,
-                    ),
+                    )),
                     cursorColor: const Color(0xFF2563EB),
                     backgroundCursorColor: const Color(0x00000000),
                     textAlign: headerAlign,
@@ -981,6 +995,9 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                         : (String value) => _update(_normalize(value)),
                     onSubmitted: (_) => _submit(),
                   ),
+                      align: headerAlign,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -991,10 +1008,11 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               top: 0,
               bottom: 0,
               child: Center(
-                child: Text(
+                child: WebText(
                   component.numpadSuffix,
                   style: smartTextStyle(
-                      fontSize: headerFontSize * 0.85,
+                      height: 1.5,
+                      fontSize: 13.6,
                       color: const Color(0xFF64748B)),
                 ),
               ),
@@ -1018,8 +1036,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
       container: true,
       label: 'Numeric keypad',
       child: Container(
-        padding: EdgeInsets.all(padding),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: fillBody.color,
           gradient: fillBody.gradient,
           border: bodyBorder == null ? null : Border.all(color: bodyBorder),
@@ -1028,7 +1045,9 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
           boxShadow: _shadow(component.shadow),
         ),
         child: SingleChildScrollView(
-          child: Column(
+          // The room round the keys scrolls with them.
+          padding: EdgeInsets.all(padding),
+          child: SmartLayerOrigin(child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               header,
@@ -1043,7 +1062,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                   if (customs[index].visible)
                     keyButton(
                       key: 'customButton${index + 1}',
-                      label: Text(customs[index].label,
+                      label: WebText(customs[index].label,
                           maxLines: 1, overflow: TextOverflow.ellipsis),
                       semanticsLabel: customs[index].label,
                       fill: smartColor(customs[index].fill) ?? keyFill,
@@ -1074,7 +1093,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                     ),
               ]),
             ],
-          ),
+          )),
         ),
       ),
     );

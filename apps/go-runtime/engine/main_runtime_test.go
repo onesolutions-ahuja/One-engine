@@ -30,16 +30,19 @@ func TestInfoEffectAndOkBranch(t *testing.T) {
 		result.Effects[0].Size != "large" {
 		t.Fatalf("info effects = %+v", result.Effects)
 	}
-	if _, ran := result.Values["afterOk"]; ran {
-		t.Fatal("info branch body must wait for the ok event")
+	if _, ran := result.Values["afterOk"]; ran || result.Values["after"] != 2.0 {
+		t.Fatalf("what follows OK must wait, the other steps go on: %+v", result.Values)
+	}
+	if result.Effects[0].Yes != "click__box1__yes" {
+		t.Fatalf("answer event = %q", result.Effects[0].Yes)
 	}
 	session := Session{tenantID: "tenant-1", userID: "user-1"}
 	result, err = core.runBinding(context.Background(), session, pkg,
-		"TillPage/PayButton/click", "ok", ActionInputs{})
+		"TillPage/PayButton/click", result.Effects[0].Yes, ActionInputs{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Values["afterOk"] != 1.0 || result.Values["after"] != 2.0 {
+	if _, again := result.Values["after"]; again || result.Values["afterOk"] != 1.0 {
 		t.Fatalf("ok values = %+v", result.Values)
 	}
 }

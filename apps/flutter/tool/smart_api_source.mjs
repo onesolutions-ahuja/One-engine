@@ -236,6 +236,12 @@ for (const [apiName, properties] of Object.entries(parityProperties)) {
 // null = unset, the widget applies the renderer fallback.
 export const nullableProperties = {
   smart_button: ['headerBold'],
+  // Unset is a medium weight of its own, measured on the web component.
+  smart_navigation: ['headerBold'],
+  smart_tabs: ['headerBold'],
+  smart_table: ['customButton1Bold', 'customButton2Bold', 'customButton3Bold', 'customButton4Bold'],
+  smart_ticket_board: ['customButton1Bold', 'customButton2Bold'],
+  smart_cart: ['customButton1Bold', 'customButton2Bold', 'customButton3Bold'],
   // chartData.mjs flag(value, fallback): unset is values=true, grid=true
   // unless donut, legend=true only for donut; a saved false must stay
   // distinguishable from unset, so bool? with null = unset.

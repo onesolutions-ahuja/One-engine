@@ -889,6 +889,11 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
             }
             if (fields.length) query.fields = fields;
             if (expressionFields.length) query.expressionFields = expressionFields;
+            // A formula on any setting reads this component's rows: every
+            // readable field is loaded, never only the named columns.
+            if (Object.entries(props).some(([property, binding]) =>
+              !['filterFormula', 'filters', 'collectionFormula'].includes(property)
+              && ['expression', 'data-reference'].includes(binding?.kind))) query.readsFormulas = true;
             let filter = null;
             const filterBinding = props.filterFormula;
             if (filterBinding?.expression
@@ -960,9 +965,17 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
                 warn(`${componentKey}: invalid limit ${JSON.stringify(limitValue)} stripped`);
               } else query.limit = limitNumber;
             }
-            if (props.autoRecordScope?.value !== undefined) {
-              query.autoRecordScope = props.autoRecordScope.value;
+            // Follow the current sale (web usePageComponentRelatedScope): a
+            // cart does unless switched off or filtered by device.
+            const autoScope = props.autoRecordScope?.value
+              ?? uiComponent?.properties?.autoRecordScope;
+            const byDevice = /@?ThisPage\.Device\.MirrorKey\b/i.test(JSON.stringify(query.filter ?? null));
+            if (autoScope === true || (uiComponent?.type === 'smart_cart' && autoScope !== false && !byDevice)) {
+              query.autoRecordScope = true;
             }
+            const contextName = props.contextApiName?.value
+              ?? uiComponent?.properties?.contextApiName;
+            if (typeof contextName === 'string' && NAME.test(contextName)) query.context = contextName;
           }
           queries.push(query);
           counts.componentQueries += 1;

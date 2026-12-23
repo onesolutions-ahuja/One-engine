@@ -307,11 +307,11 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
           onTap: onTap,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: fill,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Text(text,
+            child: WebText(text,
                 style: smartTextStyle(
                     fontSize: 14,
                     color: foreground,
@@ -338,7 +338,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
                       vertical: constraints.maxHeight * 0.18,
                     ),
                     child: DecoratedBox(
-                      decoration: BoxDecoration(
+                      decoration: SmartDecoration(
                         border: Border.all(
                           color: _hit
                               ? const Color(0xFF34C759)
@@ -363,11 +363,11 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
             bottom: 0,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: const BoxDecoration(color: Color(0xAA000000)),
+              decoration: const SmartDecoration(color: Color(0xAA000000)),
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
+                    child: WebText(
                       last.isNotEmpty
                           ? 'Last: $last'
                           : 'Point at a barcode or QR',
@@ -387,11 +387,11 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
+                        decoration: SmartDecoration(
                           color: const Color(0xFFFFFFFF),
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Text('Stop',
+                        child: WebText('Stop',
                             style: smartTextStyle(
                                 fontSize: 14,
                                 color: const Color(0xFF111111),
@@ -427,7 +427,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
                   const Color(0xFFFFFFFF),
                 )
               else
-                Text(
+                WebText(
                   'This browser has no camera access. '
                   'A USB or Bluetooth scanner still works.',
                   textAlign: TextAlign.center,
@@ -435,20 +435,20 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
                 ),
               if (_problem.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                Text(_problem,
+                WebText(_problem,
                     textAlign: TextAlign.center,
                     style: smartTextStyle(fontSize: 14, color: labelColor)),
               ],
               if (error != null && error.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                Text(error,
+                WebText(error,
                     textAlign: TextAlign.center,
                     style: smartTextStyle(
                         fontSize: 14, color: const Color(0xFFC4161C))),
               ],
               if (last.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                Text('Last: $last',
+                WebText('Last: $last',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: smartTextStyle(fontSize: 14, color: labelColor)),
@@ -471,7 +471,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
           behavior: HitTestBehavior.opaque,
           onTap: _disabled ? null : _focusNode.requestFocus,
           child: DecoratedBox(
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: const Color(0xFF111111),
               border: Border.all(
                   color: smartColor(scanner.borderColor) ??

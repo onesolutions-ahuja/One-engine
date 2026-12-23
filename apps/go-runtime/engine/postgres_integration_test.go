@@ -2066,6 +2066,36 @@ func TestPostgresIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("device-till", func(t *testing.T) {
+		const till, key = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", "pg-till-key-0123456789abcd"
+		core := fixture.server.core
+		if found, _ := core.tillOfDevice(ctx, session, key); found["Id"] != "" {
+			t.Fatalf("not a POS Terminal yet: %v", found)
+		}
+		if _, err := services.Records.Update(ctx, session, "NamedDevice", till, map[string]Value{
+			"DeviceType": "POS Terminal", "Active": true, "DeviceId": key}, UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		found, mirror := core.tillOfDevice(ctx, session, key)
+		if found["Id"] != till || found["Name"] != "Till 1" || mirror != key {
+			t.Fatalf("till %v mirror %q", found, mirror)
+		}
+		// Another sign-in with a copied key gets nothing while this one lives.
+		copied := session
+		copied.familyID = "abababab-abab-4bab-8bab-abababababab"
+		if other, _ := core.tillOfDevice(ctx, copied, key); other["Id"] != "" {
+			t.Fatalf("copied key got the till: %v", other)
+		}
+		// Picking the till moves it to that sign-in.
+		if _, err := services.Records.Update(ctx, copied, "NamedDevice", till,
+			map[string]Value{"DeviceId": key}, UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if other, _ := core.tillOfDevice(ctx, copied, key); other["Id"] != till {
+			t.Fatalf("picked till: %v", other)
+		}
+	})
+
 	t.Run("http-and-cross-tenant", func(t *testing.T) {
 		status, body := requestJSON(t, fixture.handler, "GET", "/api/go/apps/TILL/layout", fixture.token, nil)
 		if status != http.StatusOK || body["homePageApiName"] != "home" {

@@ -513,7 +513,10 @@ VALUES ($1, $2, $3, $4, NULL, false) RETURNING id`,
 			return err
 		}
 		recordID = rowString(rows[0], "id")
-		return service.writeNativeFields(ctx, tx, native, session.tenantID, recordID, values)
+		if err := service.writeNativeFields(ctx, tx, native, session.tenantID, recordID, values); err != nil {
+			return err
+		}
+		return service.core.tillSaved(ctx, tx, session, object, recordID, values)
 	})
 	if err != nil {
 		return nil, err
@@ -550,7 +553,10 @@ WHERE tenant_id = $1 AND object_api = $2 AND id = $3`,
 			session.tenantID, object, recordID); err != nil {
 			return err
 		}
-		return service.writeNativeFields(ctx, tx, native, session.tenantID, recordID, values)
+		if err := service.writeNativeFields(ctx, tx, native, session.tenantID, recordID, values); err != nil {
+			return err
+		}
+		return service.core.tillSaved(ctx, tx, session, object, recordID, values)
 	})
 	if err != nil {
 		return nil, err

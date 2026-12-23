@@ -510,7 +510,7 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Opacity(
             opacity: 0.85,
-            child: Text(
+            child: WebText(
               'Nothing to show yet',
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -545,7 +545,9 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
               width: contentWidth,
               height: viewportHeight,
               child: GridView.builder(
-                padding: const EdgeInsets.all(4),
+                // A wider component shows more room, never wider cards.
+ padding: EdgeInsets.fromLTRB(4, 4,
+ 4 + contentWidth - (columns * cardWidth + (columns - 1) * gap + 8), 4),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
                   mainAxisSpacing: gap,
@@ -556,17 +558,36 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
                 itemBuilder: (BuildContext context, int index) {
                   final Map<String, Object?> record = rows[index];
                   final bool selected = _isSelected(record, index);
-                  Widget item = _SmartIdCardItem(
+                  final bool itemDisabled = bound.disabled == true ||
+                      smartHasRowProperty(record, 'itemDisabledWhen') &&
+                          smartRowPropertyTruth(record, 'itemDisabledWhen') ||
+                      card.itemDisabledWhen.trim().toUpperCase() == 'TRUE';
+                  Widget item = SmartLayerOrigin(child: _SmartIdCardItem(
                     card: card,
                     record: record,
                     selected: selected,
-                    disabled: bound.disabled == true,
-                    onTap: _actionable && bound.disabled != true
+                    disabled: itemDisabled,
+                    onTap: _actionable && !itemDisabled
                         ? () => _tap(record, index)
                         : null,
-                  );
-                  if (bound.disabled == true) {
+                  ));
+                  if (itemDisabled) {
                     item = Opacity(opacity: 0.5, child: item);
+                  }
+                  // Web focusedCardWidth/Height: the selected card takes
+                  // this size, never above its cell, centred.
+                  final double focusedWidth =
+                      smartNumber(card.focusedCardWidth, 0, maximum: 1200);
+                  final double focusedHeight =
+                      smartNumber(card.focusedCardHeight, 0, maximum: 1200);
+                  if (selected && (focusedWidth > 0 || focusedHeight > 0)) {
+                    item = Center(
+                      child: SizedBox(
+                        width: focusedWidth > 0 ? focusedWidth : null,
+                        height: focusedHeight > 0 ? focusedHeight : null,
+                        child: item,
+                      ),
+                    );
                   }
                   return item;
                 },
@@ -579,8 +600,8 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
     return Semantics(
       container: true,
       label: 'Record cards',
-      child: DecoratedBox(
-        decoration: BoxDecoration(
+      child: Container(
+        decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,
           border: gridBorder == null ? null : Border.all(color: gridBorder),
@@ -619,10 +640,10 @@ class _SmartIdCardItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String header = card.textSource.isNotEmpty
-        ? _resolve(card.textSource, record)
+        ? _resolve(card.textSource, record, 'textSource')
         : card.label ?? '';
-    final String image = _resolve(card.imageSource, record);
-    final String badge = _resolve(card.badgeText, record);
+    final String image = _resolve(card.imageSource, record, 'imageSource');
+    final String badge = _resolve(card.badgeText, record, 'badgeText');
     final String placement =
         card.imagePlacement.isEmpty ? 'left' : card.imagePlacement;
     final bool horizontal = placement == 'left' || placement == 'right';
@@ -645,14 +666,13 @@ class _SmartIdCardItem extends StatelessWidget {
     final Widget? headerNode = header.isNotEmpty && _headerHeight > 0
         ? _header(header, focusedText, focusedSize, cardPadding)
         : null;
+    final Widget fields = _fields(focusedText, textSize, cardPadding);
     final Widget body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (headerNode != null) headerNode,
         Expanded(
-          child: SingleChildScrollView(
-            child: _fields(focusedText, textSize, cardPadding),
-          ),
+          child: SingleChildScrollView(child: SmartLayerOrigin(child: fields)),
         ),
       ],
     );
@@ -671,8 +691,12 @@ class _SmartIdCardItem extends StatelessWidget {
                   ? math.min(smartNumber(card.imageWidth, 0, maximum: 1200),
                       math.max(0, available - 96))
                   : available * 0.34;
-          final Widget imageBox = SizedBox(
-              width: imageWidthPx, child: imageNode ?? const SizedBox());
+          // A shaped picture keeps its own size beside the text.
+          final Widget imageBox = imageNode != null &&
+                  card.imageShape.startsWith('shape:')
+              ? imageNode
+              : SizedBox(
+                  width: imageWidthPx, child: imageNode ?? const SizedBox());
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: imageAfter
@@ -682,17 +706,31 @@ class _SmartIdCardItem extends StatelessWidget {
         },
       );
     } else {
+      // CSS flex column: the text takes what it needs, and picture and text
+      // share the rest evenly, the picture up to its own height.
       final double imageHeightPx =
           smartNumber(card.imageHeight, 220, maximum: 1200);
-      final Widget imageBox = imageNode == null
-          ? const SizedBox.shrink()
-          : SizedBox(height: imageHeightPx, child: imageNode);
-      content = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: imageAfter
-            ? [Expanded(child: body), imageBox]
-            : [imageBox, Expanded(child: body)],
-      );
+      content = imageNode == null
+          ? body
+          : CustomMultiChildLayout(
+              delegate: _PictureAndText(
+                height: imageHeightPx,
+                fixed: smartNumberIsTyped(card.imageHeight) ||
+                    card.imageShape.startsWith('shape:'),
+                pictureLast: imageAfter,
+              ),
+              children: [
+                LayoutId(id: 'picture', child: imageNode),
+                LayoutId(
+                  id: 'text',
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [if (headerNode != null) headerNode, fields],
+                  ),
+                ),
+              ],
+            );
     }
     final fill = selected && card.selectedCardColor != null
         ? smartFillWithCompanion(
@@ -701,8 +739,11 @@ class _SmartIdCardItem extends StatelessWidget {
     final Color? border = focused && card.focusedCardBorderColor != null
         ? smartColor(card.focusedCardBorderColor)
         : smartColor(card.borderColor);
-    Widget item = DecoratedBox(
-      decoration: BoxDecoration(
+    final double stroke = border == null
+        ? 0
+        : smartAppearanceNumber(card.borderWidth, 0, 24) ?? 1;
+    Widget item = Container(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
         border: border == null
@@ -716,7 +757,7 @@ class _SmartIdCardItem extends StatelessWidget {
             : card.shadow),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(cardRadius),
+        borderRadius: BorderRadius.circular(math.max(0, cardRadius - stroke)),
         child: Stack(
           children: [
             Positioned.fill(child: content),
@@ -759,9 +800,7 @@ class _SmartIdCardItem extends StatelessWidget {
 
   Widget _header(String header, Color? focusedText, double focusedSize,
       double? cardPadding) {
-    final String alignment = card.labelAlignment != 'left'
-        ? card.labelAlignment
-        : (card.headerAlignment ?? card.labelAlignment);
+    final String alignment = card.headerAlignment ?? card.labelAlignment;
     final double fontSize = card.headerTextSize == null
         ? focusedSize
         : smartNumber(card.headerTextSize, 16, minimum: 8, maximum: 96);
@@ -770,7 +809,7 @@ class _SmartIdCardItem extends StatelessWidget {
     final bool wrap = card.headerWrapText ?? card.wrapText;
     final bool fixedHeight = smartNumberIsTyped(card.headerBoxHeight);
     Widget node = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         border: border == null ? null : Border.all(color: border),
@@ -789,13 +828,14 @@ class _SmartIdCardItem extends StatelessWidget {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
+          child: WebText(
             header,
+            breakWords: true,
             textAlign: smartTextAlign(alignment),
             softWrap: wrap,
             maxLines: wrap ? null : 1,
             overflow: TextOverflow.clip,
-            style: smartTextStyle(
+            style: smartTextStyle(tight: true, height: 1.5, 
               fontSize: fontSize,
               color: focusedText ??
                   smartColor(card.headerTextColor) ??
@@ -837,17 +877,14 @@ class _SmartIdCardItem extends StatelessWidget {
             .truncate();
     final bool stacked = card.idCardFieldLayout == 'stacked';
     final double fieldsFontSize = textSize * 0.875;
-    final double labelFontSize = card.idCardLabelSize == null
-        ? fieldsFontSize * 0.85
-        : smartNumber(card.idCardLabelSize, 12, minimum: 8, maximum: 96);
     final List<Widget> nodes = <Widget>[];
     for (int index = 0; index < count && index < card._fields.length; index++) {
       final _SmartIdField field = card._fields[index];
       if (field.label.isEmpty && field.source.isEmpty) continue;
       final String label =
-          field.label.isEmpty ? '' : _resolve(field.label, record);
+          field.label.isEmpty ? '' : _resolve(field.label, record, 'field${index + 1}Label');
       final String value =
-          field.source.isEmpty ? '' : _resolve(field.source, record);
+          field.source.isEmpty ? '' : _resolve(field.source, record, 'field${index + 1}Source');
       // A field with no value is left out on a published card.
       if (value.trim().isEmpty) continue;
       final fill = smartFill(field.backgroundColor);
@@ -855,11 +892,14 @@ class _SmartIdCardItem extends StatelessWidget {
       final double valueFontSize = field.textSize == null
           ? fieldsFontSize
           : smartNumber(field.textSize, 14, minimum: 8, maximum: 96);
-      final Widget labelNode = Text(
+      final double labelFontSize = smartNumberIsTyped(card.idCardLabelSize)
+          ? smartNumber(card.idCardLabelSize, 12, minimum: 8, maximum: 96)
+          : valueFontSize * 0.85;
+      final Widget labelNode = WebText(
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: smartTextStyle(
+        style: smartTextStyle(tight: true, height: 1.5, 
           fontSize: labelFontSize,
           color: smartColor(card.idCardLabelColor) ?? const Color(0xFF6B7280),
         ),
@@ -867,23 +907,24 @@ class _SmartIdCardItem extends StatelessWidget {
       // Web .smart-id-card-value is white-space:pre-line +
       // overflow-wrap:anywhere: a role/value always wraps onto the
       // next line, never one clipped line, whatever wrapText says.
-      final Widget valueNode = Text(
+      final Widget valueNode = WebText(
         value,
+        breakWords: true,
         textAlign: smartTextAlign(field.alignment),
         softWrap: true,
         overflow: TextOverflow.clip,
-        style: smartTextStyle(
+        style: smartTextStyle(tight: true, 
           fontSize: valueFontSize,
           color: focusedText ??
               smartColor(field.textColor) ??
               const Color(0xFF1D1D1F),
           fontWeight: field.bold ? FontWeight.w700 : FontWeight.w400,
-          height: 1.35,
+          height: 1.5,
         ),
       );
       nodes.add(
-        DecoratedBox(
-          decoration: BoxDecoration(
+        Container(
+          decoration: SmartDecoration(
             color: fill.color,
             gradient: fill.gradient,
             border: border == null ? null : Border.all(color: border),
@@ -1015,7 +1056,7 @@ class _SmartIdCardItem extends StatelessWidget {
     }
     final fill = smartFillWithCompanion(card.imageBackgroundColor, card.imageBackgroundColorGradient);
     Widget node = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         border: border == null ? null : Border.all(color: border),
@@ -1029,14 +1070,31 @@ class _SmartIdCardItem extends StatelessWidget {
     );
     if (shaped) {
       final double gap = cardPadding ?? 10;
+      final double? typedWidth = smartNumberIsTyped(card.imageWidth)
+          ? smartNumber(card.imageWidth, 0, maximum: 1200)
+          : null;
+      final double? typedHeight = smartNumberIsTyped(card.imageHeight)
+          ? smartNumber(card.imageHeight, 220, maximum: 1200)
+          : null;
+      final double shapeWidth =
+          typedWidth ?? (horizontal ? 120 : typedHeight ?? 120);
+      final double shapeHeight = typedHeight ?? shapeWidth;
       node = Padding(
         padding: horizontal
             ? EdgeInsets.symmetric(horizontal: gap)
             : EdgeInsets.symmetric(vertical: gap),
         child: Center(
-          child: AspectRatio(
-            aspectRatio: 1,
-            child: SmartShapeMask(shapeId: card.imageShape, child: node),
+          child: SizedBox(
+            width: shapeWidth,
+            height: shapeHeight,
+            child: SmartShapeMask(
+              shapeId: card.imageShape,
+              child: ClipRRect(
+                borderRadius: smartShapeRadius(card.imageShape,
+                    smartNumber(card.imageRadius, 12, maximum: 600)),
+                child: node,
+              ),
+            ),
           ),
         ),
       );
@@ -1051,7 +1109,7 @@ class _SmartIdCardItem extends StatelessWidget {
         card.badgeOffsetX,
         card.badgeOffsetY,
         DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: fill.color ?? const Color(0xFF007AFF),
             gradient: fill.gradient,
             border: border == null ? null : Border.all(color: border),
@@ -1067,20 +1125,20 @@ class _SmartIdCardItem extends StatelessWidget {
                 ? smartNumber(card.badgeHeight, 0, maximum: 1200)
                 : null,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            alignment: Alignment.center,
-            child: Text(
+            child: Align(widthFactor: 1, heightFactor: 1, alignment: Alignment.centerLeft, child: WebText(
               badge,
               textAlign: smartTextAlign(card.badgeTextAlignment),
               softWrap: card.badgeWrapText,
               maxLines: card.badgeWrapText ? null : 1,
               overflow: TextOverflow.clip,
-              style: smartTextStyle(
+              style: smartTextStyle(tight: true, height: 1.5, 
                 fontSize: smartNumber(card.badgeTextSize, 12),
-                color: smartColor(card.badgeTextColor) ??
-                    _readableText(card.badgeBodyColor),
+                color: smartReadableText(
+                    fill.color ?? const Color(0xFF007AFF),
+                    smartColor(card.badgeTextColor)),
                 fontWeight: card.badgeBold ? FontWeight.w700 : FontWeight.w400,
               ),
-            ),
+            )),
           ),
         ));
     return switch (card.badgeAlignment) {
@@ -1101,7 +1159,11 @@ class _SmartIdCardItem extends StatelessWidget {
     };
   }
 
-  static String _resolve(String source, Map<String, Object?> row) {
+  static String _resolve(String source, Map<String, Object?> row,
+      [String? property]) {
+    if (property != null && smartHasRowProperty(row, property)) {
+      return smartRowPropertyText(row, property)!;
+    }
     final String text = source.trim();
     if (text.isEmpty) return '';
     final RegExpMatch? field =
@@ -1125,27 +1187,6 @@ class _SmartIdCardItem extends StatelessWidget {
     }
     if (text.startsWith('=') || text.contains('@')) return '';
     return source;
-  }
-
-  static Color _readableText(String fill) {
-    final Color? color = smartColor(fill);
-    if (color == null) return const Color(0xFFFFFFFF);
-    double luminance(Color value) {
-      double channel(double component) => component <= 0.04045
-          ? component / 12.92
-          : math.pow((component + 0.055) / 1.055, 2.4).toDouble();
-      return channel(value.r) * 0.2126 +
-          channel(value.g) * 0.7152 +
-          channel(value.b) * 0.0722;
-    }
-
-    final double background = luminance(color);
-    final double whiteContrast = 1.05 / (background + 0.05);
-    final double darkContrast =
-        (background + 0.05) / (luminance(const Color(0xFF1D1D1F)) + 0.05);
-    return whiteContrast >= darkContrast
-        ? const Color(0xFFFFFFFF)
-        : const Color(0xFF1D1D1F);
   }
 }
 
@@ -1241,24 +1282,43 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
         label: widget.alt,
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
-            final double diameter = math.min(72,
-                math.min(constraints.maxWidth, constraints.maxHeight) * 0.8);
-            return Center(
-              child: Container(
-                width: diameter,
-                height: diameter,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFE5F0FF),
-                  shape: BoxShape.circle,
-                ),
-                child: Text(
-                  _initials,
-                  style: smartTextStyle(
-                    fontSize: (diameter * 0.36).clamp(16, 26).toDouble(),
-                    color: const Color(0xFF007AFF),
-                    fontWeight: FontWeight.w700,
-                  ).copyWith(letterSpacing: 0.02 * 20),
+            // clamp(16px, 2.2vw, 26px)
+            final double size = (MediaQuery.sizeOf(context).width * 0.022)
+                .clamp(16, 26)
+                .toDouble();
+            final TextStyle style = smartTextStyle(
+              fontSize: size,
+              color: const Color(0xFF007AFF),
+              fontWeight: FontWeight.w700,
+            ).copyWith(letterSpacing: 0.02 * size);
+            // A picture box is never narrower than the letters, nor the
+            // circle lower than their line.
+            final double room = math.max(constraints.maxWidth,
+                smartTextWidth(context, _initials, style));
+            final double across = math.min(72, room * 0.8);
+            final double down = math.max(across, size * 1.5);
+            // A circle taller than its room starts at the top.
+            return OverflowBox(
+              alignment: down > constraints.maxHeight
+                  ? Alignment.topLeft
+                  : Alignment.centerLeft,
+              minWidth: room,
+              maxWidth: room,
+              minHeight: 0,
+              maxHeight: double.infinity,
+              child: Center(
+                heightFactor: 1,
+                child: Container(
+                  width: across,
+                  height: down,
+                  alignment: Alignment.center,
+                  decoration: SmartDecoration(
+                    color: const Color(0xFFE5F0FF),
+                    borderRadius: BorderRadius.all(
+                        Radius.elliptical(across / 2, down / 2)),
+                  ),
+                  child: WebText(_initials,
+                      maxLines: 1, softWrap: false, style: style),
                 ),
               ),
             );
@@ -1270,37 +1330,13 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
       image: true,
       label: widget.alt.isNotEmpty ? '${widget.alt}: no image' : 'No image',
       child: const CustomPaint(
-        painter: _SmartIdStripesPainter(),
+        painter: SmartStripesPainter(),
         size: Size.infinite,
       ),
     );
   }
 }
 
-class _SmartIdStripesPainter extends CustomPainter {
-  const _SmartIdStripesPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-        Offset.zero & size, Paint()..color = const Color(0xFFF1F5F9));
-    final Paint stripe = Paint()..color = const Color(0xFFE9EFF6);
-    const double band = 10;
-    final double diagonal = size.width + size.height;
-    for (double start = -size.height; start < diagonal; start += band * 2) {
-      final Path path = Path()
-        ..moveTo(start, 0)
-        ..lineTo(start + band, 0)
-        ..lineTo(start + band + size.height, size.height)
-        ..lineTo(start + size.height, size.height)
-        ..close();
-      canvas.drawPath(path, stripe);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_SmartIdStripesPainter oldDelegate) => false;
-}
 
 /// CSS box-shadow is clipped out of the element's own box; Flutter's
 /// BoxShadow paints behind the whole decoration and shows through a
@@ -1357,4 +1393,33 @@ class _SmartOuterShadowPainter extends CustomPainter {
   @override
   bool shouldRepaint(_SmartOuterShadowPainter oldDelegate) =>
       oldDelegate.shadows != shadows || oldDelegate.radius != radius;
+}
+
+class _PictureAndText extends MultiChildLayoutDelegate {
+  _PictureAndText({
+    required this.height,
+    required this.fixed,
+    required this.pictureLast,
+  });
+
+  final double height;
+  final bool fixed;
+  final bool pictureLast;
+
+  @override
+  void performLayout(Size size) {
+    final double text = layoutChild(
+            'text', BoxConstraints(minWidth: size.width, maxWidth: size.width))
+        .height;
+    final double room = math.max(0, size.height - text);
+    final double picture = math.min(height, fixed ? room : room / 2);
+    layoutChild(
+        'picture', BoxConstraints.tight(Size(size.width, picture)));
+    positionChild(
+        'picture', Offset(0, pictureLast ? size.height - picture : 0));
+    positionChild('text', Offset(0, pictureLast ? 0 : picture));
+  }
+
+  @override
+  bool shouldRelayout(_PictureAndText old) => true;
 }

@@ -121,6 +121,7 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		idemMu:              &sync.Mutex{},
 		nativeMeta:          &sync.Map{},
 		decisions:           &sync.Map{},
+		deviceTills:         &deviceTills{},
 		pendingMu:           &sync.Mutex{},
 		pendingSignIns:      map[string]pendingSignIn{},
 		passwordFailures:    map[string]passwordFail{},
@@ -261,6 +262,8 @@ type engineCore struct {
 	idemMu     *sync.Mutex
 	nativeMeta *sync.Map // tenant/object -> *nativeObject
 	decisions  *sync.Map // tenant/user/resource/action -> cachedDecision
+	// Which till each device is, for a few seconds (devicetill.go).
+	deviceTills *deviceTills
 
 	// Sign-in token parking and password lockout (signin.go), WAIT
 	// interpreter payloads awaiting scheduling (steps.go/flows.go),

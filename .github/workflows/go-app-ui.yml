@@ -1,0 +1,67 @@
+name: GO app UI
+
+# The GO web and phone apps are Flutter: this is where that code is compiled and tested.
+on:
+  pull_request:
+    paths:
+      - 'apps/flutter/**'
+      - 'apps/go-runtime/**'
+      - 'apps/server/src/go-codegen/**'
+      - 'apps/server/src/go-converter/**'
+      - 'apps/web/src/component-libraries/**'
+      - '.github/workflows/go-app-ui.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  flutter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Prepare assets
+        run: node apps/flutter/tool/setup_assets.mjs
+      - name: Shared widgets, analyze and test
+        working-directory: apps/flutter/smart_widgets
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
+      - name: Phone shell, analyze and test
+        if: always()
+        working-directory: apps/flutter/shell
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
+      - name: Generated web app, built with the real widgets
+        if: always()
+        run: |
+          node apps/server/src/go-codegen/ci-sample.mjs /tmp/go-app
+          cd /tmp/go-app/web
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter build web --release
+
+  go-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/go-runtime/go.mod
+          cache-dependency-path: apps/go-runtime/go.sum
+      - name: GO server, vet and test
+        working-directory: apps/go-runtime
+        run: |
+          go vet ./...
+          go test ./...

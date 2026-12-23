@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Changed data after an action: clients update only components
@@ -49,26 +50,19 @@ func writtenObjects(ctx context.Context) map[string]bool {
 // changedDataFor re-runs shared queries/aggregates touching written
 // objects. When page is given only that page's preload plan is
 // refreshed; otherwise every shared query in the package.
-func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *tenantPackage, page string, values map[string]Value) ([]string, map[string]any, error) {
+func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *tenantPackage, page string, values map[string]Value, changedNames []string) ([]string, map[string]any, error) {
 	written := writtenObjects(ctx)
 	changedIDs := []string{}
 	changed := map[string]any{}
-	if len(written) == 0 {
+	if len(written) == 0 && (page == "" || len(values) == 0) {
 		return changedIDs, changed, nil
 	}
 	queryIDs := map[string]bool{}
 	aggregateIDs := map[string]bool{}
 	if page != "" {
-		plan := pkg.data.preloadByPage[page]
-		if plan == nil {
-			for _, candidate := range pkg.data.Preload {
-				if candidate.Page == page {
-					plan = &candidate
-					break
-				}
-			}
-		}
+		plan := pkg.pagePlan(page)
 		if plan != nil {
+			page = plan.Page
 			for _, id := range plan.Preload {
 				queryIDs[id] = true
 			}
@@ -88,7 +82,11 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 	bindingsByQuery := map[string][]string{}
 	for id := range queryIDs {
 		shared := pkg.data.queriesByID[id]
-		if shared == nil || !written[shared.Object] {
+		if shared == nil || shared.Kind == "picklist" ||
+			// The current sale itself may be the new record.
+			!written[shared.Object] &&
+				!(shared.AutoRecordScope && (len(written) > 0 || len(changedNames) > 0)) &&
+				!mentionsName(shared.Filter, changedNames) {
 			continue
 		}
 		query, err := server.convertSharedQuery(ctx, shared, session, values)
@@ -116,7 +114,7 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 	}
 	for id := range aggregateIDs {
 		shared := pkg.data.aggregatesByID[id]
-		if shared == nil || !written[shared.Object] {
+		if shared == nil || !written[shared.Object] && !aggregateReads(shared, changedNames) {
 			continue
 		}
 		value, err := server.runAggregate(ctx, session, shared, values)
@@ -132,8 +130,49 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 			changed[key] = value
 		}
 	}
+	if page != "" {
+		server.resolvePageBindings(ctx, session, pkg, page, values, changed, written)
+	}
 	sort.Strings(changedIDs)
 	return changedIDs, changed, nil
+}
+
+// mentionsName reports whether saved JSON names one of the page values.
+func mentionsName(raw []byte, names []string) bool {
+	if len(raw) == 0 || len(names) == 0 {
+		return false
+	}
+	text := strings.ToLower(string(raw))
+	word := func(char byte) bool {
+		return char == '_' || char >= '0' && char <= '9' || char >= 'a' && char <= 'z'
+	}
+	for _, name := range names {
+		needle := strings.ToLower(name)
+		if needle == "" {
+			continue
+		}
+		for from := 0; ; {
+			at := strings.Index(text[from:], needle)
+			if at < 0 {
+				break
+			}
+			start, end := from+at, from+at+len(needle)
+			if (start == 0 || !word(text[start-1])) && (end == len(text) || !word(text[end])) {
+				return true
+			}
+			from = end
+		}
+	}
+	return false
+}
+
+func aggregateReads(shared *sharedAggregate, names []string) bool {
+	for _, criterion := range shared.Criteria {
+		if mentionsName(criterion.Value, names) {
+			return true
+		}
+	}
+	return false
 }
 
 // permissionsFingerprint identifies the session user's effective

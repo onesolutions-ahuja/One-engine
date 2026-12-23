@@ -224,7 +224,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
             width: 40,
             height: 40,
             child: Center(
-              child: Text(glyph,
+              child: WebText(glyph,
                   style: const TextStyle(
                       color: Color(0xFFFFFFFF), fontSize: 18, height: 1)),
             ),
@@ -236,7 +236,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: const BoxDecoration(color: Color(0x99000000)),
+      decoration: const SmartDecoration(color: Color(0x99000000)),
       child: Row(
         children: [
           button(
@@ -273,7 +273,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
                           children: [
                             Container(
                               height: 4,
-                              decoration: BoxDecoration(
+                              decoration: SmartDecoration(
                                 color: const Color(0x66FFFFFF),
                                 borderRadius: BorderRadius.circular(2),
                               ),
@@ -282,7 +282,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
                               widthFactor: fraction.toDouble(),
                               child: Container(
                                 height: 4,
-                                decoration: BoxDecoration(
+                                decoration: SmartDecoration(
                                   color: const Color(0xFFFFFFFF),
                                   borderRadius: BorderRadius.circular(2),
                                 ),
@@ -298,7 +298,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
             ),
           ),
           const SizedBox(width: 8),
-          Text('${_timeText(position)} / ${_timeText(duration)}',
+          WebText('${_timeText(position)} / ${_timeText(duration)}',
               style: const TextStyle(
                   color: Color(0xFFFFFFFF), fontSize: 12, height: 1)),
           button(
@@ -367,7 +367,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
       picture = const SizedBox.expand();
     }
     Widget surface = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         // Web .smart-video background is black; a picked
         // backgroundColor paints over it.
         color: fill.color ?? const Color(0xFF000000),

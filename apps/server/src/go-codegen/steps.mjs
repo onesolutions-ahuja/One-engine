@@ -2,8 +2,8 @@
 // Handlers call only engine.Services (apps/go-runtime/engine, Agent 2).
 // Screen/info/confirm/flow/device/print steps become result effects
 // for the client shell after save, exactly as the main runtime does;
-// confirm/info branches register as yes/no/ok events on the same
-// binding key. Location and immediate CREATEPDF pause with NeedsInput. A step this generator cannot
+// what follows an answer registers as an event of its own on the same
+// binding key (click__box1__yes, numbered as in the engine). Location and immediate CREATEPDF pause with NeedsInput. A step this generator cannot
 // represent exactly fails with a clear reason.
 import { goExpression } from './expressions.mjs';
 import { NameRegistry, fail, goString } from './names.mjs';
@@ -31,6 +31,7 @@ export class StepWriter {
     this.needsCount = 0;
     this.prelude = [];
     this.branches = [];
+    this.boxCount = 0;
   }
 
   expr(node) {
@@ -54,6 +55,23 @@ export class StepWriter {
         return name;
       },
     });
+  }
+
+  // Look of a message box, and the events its answers run as.
+  boxFields(step) {
+    const look = (value) => (typeof value === 'object'
+      ? `formula.TextValue(${this.expr(value)})` : goString(value));
+    const name = `${this.options.event ?? 'run'}__box${++this.boxCount}`;
+    const fields = [];
+    if (step.style) fields.push(`Style: ${look(step.style)}`);
+    if (step.size) fields.push(`Size: ${look(step.size)}`);
+    for (const [answer, field, steps] of [['yes', 'Yes', step.body], ['no', 'No', step.elseBody]]) {
+      if (!steps?.length) continue;
+      const event = `${name}__${answer}`;
+      this.branches.push({ event, steps });
+      fields.push(`${field}: ${goString(event)}`);
+    }
+    return fields;
   }
 
   fieldsMap(fields) {
@@ -193,10 +211,11 @@ export class StepWriter {
         ];
       }
       case 'VALUE':
+        // The rest of the action reads the new value.
         return this.effect(level, [
           'Kind: engine.EffectSetValue',
           `Component: ${goString(object)}`,
-          `Value: ${values[0]}`,
+          `Value: engine.SetPageValue(values, ${goString(object)}, ${values[0]})`,
         ]);
       case 'PROPERTY': {
         const [component, ...rest] = object.split('.');
@@ -204,7 +223,7 @@ export class StepWriter {
           'Kind: engine.EffectSetProperty',
           `Component: ${goString(component)}`,
           `Property: ${goString(rest.join('.'))}`,
-          `Value: ${values[0]}`,
+          `Value: engine.SetPageProperty(values, ${goString(component)}, ${goString(rest.join('.'))}, ${values[0]})`,
         ]);
       }
       case 'PAGEVALUE': {
@@ -235,9 +254,12 @@ export class StepWriter {
           'Kind: engine.EffectScreen',
           `Page: ${goString(screen.page ?? object)}`,
         ];
-        if (screen.mode) fields.push(`Mode: ${goString(screen.mode)}`);
-        const tab = screen.multiPage ?? screen.tab;
-        if (tab) fields.push(`Tab: ${goString(tab)}`);
+        // SCREEN(Page, Pages, 3) only switches the tab where Page is open;
+        // a blank mode says so.
+        const switchOnly = screen.multiPage && screen.modeGiven === false;
+        if (!switchOnly) fields.push(`Mode: ${goString(screen.mode || 'current')}`);
+        if (screen.multiPage) fields.push(`Component: ${goString(screen.multiPage)}`);
+        if (screen.tab !== undefined && screen.tab !== null) fields.push(`Tab: ${goString(String(screen.tab))}`);
         if (screen.record) {
           fields.push(`RecordID: formula.TextValue(${this.expr(screen.record)})`);
         }
@@ -254,31 +276,21 @@ export class StepWriter {
       case 'LOCKSCREEN':
         return this.effect(level, ['Kind: engine.EffectLockScreen']);
       case 'INFOSCREEN': {
+        // Shown after the save; the other steps go on.
         const fields = [
           'Kind: engine.EffectInfoScreen',
           `Message: formula.TextValue(${this.expr(step.message)})`,
+          ...this.boxFields(step),
         ];
-        if (step.style) fields.push(`Style: ${goString(step.style)}`);
-        if (step.size) fields.push(`Size: ${goString(step.size)}`);
-        const lines = this.effect(level, fields);
-        if (step.body?.length) {
-          // AfterOk branch: client runs same binding key, event "ok".
-          this.branches.push({ event: 'ok', steps: step.body });
-          lines.push(`${pad(level)}return result, nil`);
-        }
-        return lines;
+        return this.effect(level, fields);
       }
       case 'CONFIRMSCREEN': {
         const fields = [
           'Kind: engine.EffectConfirmScreen',
           `Message: formula.TextValue(${this.expr(step.message)})`,
         ];
-        if (step.style) fields.push(`Style: ${goString(step.style)}`);
-        if (step.size) fields.push(`Size: ${goString(step.size)}`);
-        // Branches run as separate actions: same key, events yes/no.
-        if (step.body?.length) this.branches.push({ event: 'yes', steps: step.body });
-        if (step.elseBody?.length) this.branches.push({ event: 'no', steps: step.elseBody });
-        return [...this.effect(level, fields), `${pad(level)}return result, nil`];
+        fields.push(...this.boxFields(step));
+        return this.effect(level, fields);
       }
       case 'LOCATION': {
         const key = step.alias ?? `location${++this.needsCount}`;

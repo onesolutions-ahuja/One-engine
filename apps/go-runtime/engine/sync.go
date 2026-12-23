@@ -69,7 +69,8 @@ func (server *Server) handleSync(writer http.ResponseWriter, request *http.Reque
 		}
 		_, err := server.services.Flows.ExecuteAction(withRequestCache(request.Context()), session, pkg.app,
 			action.BindingKey, event, ActionInputs{
-				Values: action.Values, Answers: action.Answers, RequestID: action.RequestID,
+				Values:  server.fillPageValues(request.Context(), request, session, action.Values),
+				Answers: action.Answers, RequestID: action.RequestID,
 			})
 		if err == nil {
 			outcomes = append(outcomes, syncOutcome{RequestID: action.RequestID, Status: "done"})

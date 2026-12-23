@@ -3,7 +3,6 @@
 // smart_line_items + smart/shared). The generator never overwrites this
 // file; generated properties live in smart_line_items.props.g.dart.
 
-import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
@@ -99,7 +98,7 @@ String _mention(Map<String, Object?> row, String path) {
 }
 
 String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) return _plain(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) return _plain(smartRowProperty(row, propKey));
   final String text = source.trim();
   if (text.isEmpty) return '';
   if (RegExp(r'^(?:https?:|asset:|data:image/)', caseSensitive: false)
@@ -152,8 +151,8 @@ String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
 }
 
 bool _resolveBool(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) {
-    return _truthy(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) {
+    return _truthy(smartRowProperty(row, propKey));
   }
   if (source.trim().isEmpty) return false;
   final RegExpMatch? simple =
@@ -221,7 +220,9 @@ class _SmartLineItemsBody extends StatelessWidget {
           if (simple != null && row.containsKey(simple.group(1))) {
             return _lineText(row[simple.group(1)]);
           }
-          if (row.containsKey(propKey)) return _lineText(row[propKey]);
+          if (smartHasRowProperty(row, propKey)) {
+            return _lineText(smartRowProperty(row, propKey));
+          }
           return own;
         }
         for (final String field in fallbacks) {
@@ -300,7 +301,8 @@ class _SmartLineItemsBody extends StatelessWidget {
 
     Widget lineRow(_LineItem line, bool last) {
       final bool disabled = bound.disabled == true ||
-          _resolveBool(items.itemDisabledWhen, line.row);
+          _resolveBool(items.itemDisabledWhen, line.row,
+            propKey: 'itemDisabledWhen');
       Widget amountLine(String text, String amount, double fontSize,
           {double leftPadding = 0}) {
         return Padding(
@@ -309,10 +311,10 @@ class _SmartLineItemsBody extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Expanded(child: Text(text, style: style(fontSize))),
+              Expanded(child: WebText(text, breakWords: true, style: style(fontSize))),
               if (amount.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                Text(
+                WebText(
                   amount,
                   textAlign: TextAlign.right,
                   style: style(fontSize).copyWith(
@@ -324,7 +326,7 @@ class _SmartLineItemsBody extends StatelessWidget {
         );
       }
 
-      return Semantics(
+      return SmartLayerOrigin(child: Semantics(
         container: true,
         enabled: !disabled,
         label: [
@@ -337,23 +339,19 @@ class _SmartLineItemsBody extends StatelessWidget {
         child: Opacity(
           opacity: disabled ? 0.5 : 1,
           child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            decoration: !last && separator != 'none'
-                ? BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: separatorColor,
-                        // Dashed/dotted separators are painted below; the
-                        // border keeps the row height identical.
-                        width: separator == 'solid' ? 1 : 0,
-                      ),
-                    ),
-                  )
-                : null,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Column(
+            // A painted (dashed, dotted) line takes the border's 1px too.
+            padding: EdgeInsets.fromLTRB(
+                0, 4, 0, !last && const ['dashed', 'dotted'].contains(separator) ? 5 : 4),
+            decoration: last || separator == 'none'
+                ? null
+                : separator == 'solid'
+                    ? SmartDecoration(
+                        border:
+                            Border(bottom: BorderSide(color: separatorColor)),
+                      )
+                    : SmartDashedBottom(
+                        color: separatorColor, dotted: separator == 'dotted'),
+            child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     amountLine(line.text, line.amount, textSize),
@@ -363,7 +361,8 @@ class _SmartLineItemsBody extends StatelessWidget {
                         child: Opacity(
                           opacity: 0.75,
                           child:
-                              Text(line.second, style: style(textSize * 0.85)),
+                              WebText(line.second,
+                              breakWords: true, style: style(textSize * 0.85)),
                         ),
                       ),
                     if (line.extraText.isNotEmpty ||
@@ -373,22 +372,9 @@ class _SmartLineItemsBody extends StatelessWidget {
                           leftPadding: 12),
                   ],
                 ),
-                if (!last && separator != 'none' && separator != 'solid')
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: -4,
-                    child: CustomPaint(
-                      size: const Size(double.infinity, 1),
-                      painter: _SeparatorPainter(
-                          color: separatorColor, dotted: separator == 'dotted'),
-                    ),
-                  ),
-              ],
-            ),
           ),
         ),
-      );
+      ));
     }
 
     final fill = smartFill(items.backgroundColor);
@@ -396,8 +382,8 @@ class _SmartLineItemsBody extends StatelessWidget {
     return Semantics(
       container: true,
       label: heading.isEmpty ? 'Line items' : heading,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
+      child: Container(
+        decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,
           border: smartColor(items.borderColor) == null
@@ -416,7 +402,7 @@ class _SmartLineItemsBody extends StatelessWidget {
                 if (heading.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
+                    child: WebText(
                       heading,
                       style: style(
                         size(items.headerTextSize, textSize),
@@ -433,7 +419,7 @@ class _SmartLineItemsBody extends StatelessWidget {
                           ? _loadingState('Loading line items')
                           : bound.error != null && bound.error!.isNotEmpty
                               ? Center(
-                                  child: Text(
+                                  child: WebText(
                                     bound.error!,
                                     textAlign: TextAlign.center,
                                     style: smartTextStyle(
@@ -459,25 +445,3 @@ class _SmartLineItemsBody extends StatelessWidget {
   }
 }
 
-class _SeparatorPainter extends CustomPainter {
-  const _SeparatorPainter({required this.color, required this.dotted});
-  final Color color;
-  final bool dotted;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Paint paint = Paint()
-      ..color = color
-      ..strokeWidth = 1;
-    final double dash = dotted ? 1 : 6;
-    final double gap = dotted ? 3 : 4;
-    for (double x = 0; x < size.width; x += dash + gap) {
-      canvas.drawLine(
-          Offset(x, 0.5), Offset(math.min(x + dash, size.width), 0.5), paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_SeparatorPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.dotted != dotted;
-}

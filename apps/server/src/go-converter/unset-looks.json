@@ -1,0 +1,293 @@
+{
+ "smart_button": {
+  "radius": 12,
+  "textSize": 16,
+  "wrapText": false
+ },
+ "smart_calendar": {
+  "calendarShowHeader": true,
+  "firstDay": "",
+  "headerTextColor": "",
+  "labelColor": "",
+  "radius": 12
+ },
+ "smart_card_grid": {
+  "badgeBold": true,
+  "badgeTextColor": "",
+  "badgeTextSize": 12,
+  "cardButtonTextColor": "",
+  "cardButtonTextSize": 14,
+  "customButton1TextColor": "#1d1d1f",
+  "customButton1TextSize": "",
+  "customButton2TextColor": "#1d1d1f",
+  "customButton2TextSize": "",
+  "defaultValueColor": "",
+  "footerBold": true,
+  "footerWrapText": true,
+  "gap": 12,
+  "headerBold": true,
+  "headerTextColor": "",
+  "imageWidth": "",
+  "radius": 12,
+  "supportingBold": false,
+  "textSize": 16,
+  "wrapText": true
+ },
+ "smart_cart": {
+  "cartColumn1TextSize": "",
+  "cartColumn2TextSize": "",
+  "cartColumn3Alignment": "",
+  "cartColumn3TextSize": "",
+  "cartColumn4TextSize": "",
+  "cartColumn5TextSize": "",
+  "customButton1Bold": null,
+  "customButton2Bold": null,
+  "customButton3Bold": null,
+  "footerBold": true,
+  "footerWrapText": true,
+  "headerBold": true,
+  "imageWidth": "",
+  "qtyDecreaseHeight": "",
+  "qtyDecreaseWidth": "",
+  "qtyIncreaseHeight": "",
+  "qtyIncreaseWidth": "",
+  "radius": 12,
+  "rowHeight": 64,
+  "rowRadius": 4,
+  "rowWrapText": true,
+  "summary2TextSize": 18,
+  "summary2TextWeight": true,
+  "summaryRadius": 8,
+  "summaryTextSize": 14,
+  "summaryTextWeight": false,
+  "summaryVisible": true,
+  "summaryWrapText": true,
+  "supportingBold": false,
+  "tableRadius": 8,
+  "tableSidePadding": 6
+ },
+ "smart_chart": {
+  "backgroundColor": "#ffffff",
+  "chartColor1": "#007aff",
+  "chartShowGrid": null,
+  "chartShowLegend": null,
+  "chartShowValues": null,
+  "gap": 10,
+  "headerBold": true,
+  "headerTextColor": "#1d1d1f",
+  "headerTextSize": "",
+  "labelColor": "#8e8e93",
+  "radius": 16,
+  "rowRadius": 6,
+  "summaryTextColor": "#1d1d1f",
+  "summaryTextSize": 12,
+  "summaryTextWeight": true,
+  "textSize": 12
+ },
+ "smart_container": {
+  "radius": 12
+ },
+ "smart_dock": {
+  "dockIconSize": 28,
+  "dockShowIndicator": false,
+  "dockShowLabels": true,
+  "gap": 6,
+  "numpadFocusedFill": "transparent",
+  "numpadFocusedTextColor": "#007aff",
+  "numpadKeyBold": false,
+  "numpadKeyFill": "transparent",
+  "numpadKeyHeight": 44,
+  "numpadKeyRadius": 14,
+  "numpadKeyTextColor": "",
+  "numpadPadding": 8,
+  "radius": 22
+ },
+ "smart_icon": {
+  "radius": 12
+ },
+ "smart_id_card": {
+  "badgeBold": true,
+  "badgeTextColor": "",
+  "badgeTextSize": 12,
+  "defaultValueColor": "",
+  "gap": 12,
+  "headerBold": true,
+  "headerTextColor": "",
+  "idCardLabelSize": "",
+  "imageWidth": "",
+  "radius": 12,
+  "textSize": 16,
+  "wrapText": true
+ },
+ "smart_image": {
+  "badgeBold": true,
+  "badgeTextColor": "",
+  "badgeTextSize": 12,
+  "defaultValueColor": "",
+  "headerBold": true,
+  "headerTextColor": "",
+  "imageWidth": "",
+  "radius": 12,
+  "textSize": 16,
+  "wrapText": true
+ },
+ "smart_keyboard": {
+  "backgroundColor": "#d1d4d9",
+  "customButton1Fill": "#abb0ba",
+  "customButton1Radius": "",
+  "customButton1TextColor": "#000000",
+  "customButton1TextSize": 16,
+  "customButton3Bold": true,
+  "customButton3Fill": "#007aff",
+  "customButton3Radius": "",
+  "customButton3TextColor": "#ffffff",
+  "customButton3TextSize": 16,
+  "keyboardAutoCapitalize": true,
+  "numpadKeyBold": false,
+  "numpadKeyFill": "#ffffff",
+  "numpadKeyHeight": 42,
+  "numpadKeyRadius": 6,
+  "numpadKeyTextColor": "#000000",
+  "numpadKeyTextSize": 22,
+  "numpadPadding": 6,
+  "radius": 12
+ },
+ "smart_label": {
+  "headerBold": false,
+  "radius": 12,
+  "textSize": 16,
+  "wrapText": true
+ },
+ "smart_line_items": {
+  "headerBold": true,
+  "headerTextColor": "",
+  "headerTextSize": "",
+  "lineItemsSeparator": "",
+  "radius": 0,
+  "rowBorderColor": "#8e8e93",
+  "rowLabelColor": "#1d1d1f",
+  "rowTextSize": 13
+ },
+ "smart_lookup": {
+  "headerBold": false,
+  "radius": 12,
+  "textSize": 16
+ },
+ "smart_multipage": {
+  "multiPageTabBar": true,
+  "radius": 12
+ },
+ "smart_navigation": {
+  "headerBold": null,
+  "labelColor": "#1d1d1f",
+  "radius": 10,
+  "textSize": 16,
+  "wrapText": false
+ },
+ "smart_numpad": {
+  "customButton3Bold": false,
+  "customButton3Radius": 9,
+  "customButton3TextSize": 16,
+  "gap": 8,
+  "headerBold": true,
+  "numpadHeaderRadius": 8,
+  "numpadKeyAlignment": "",
+  "numpadKeyBold": false,
+  "numpadKeyBorderColor": "#cbd5e1",
+  "numpadKeyFill": "#f1f5f9",
+  "numpadKeyHeight": 52,
+  "numpadKeyRadius": 9,
+  "numpadKeyTextSize": 20,
+  "numpadPadding": 10,
+  "radius": 12
+ },
+ "smart_profile_grid": {
+  "badgeBold": true,
+  "badgeTextColor": "",
+  "badgeTextSize": 12,
+  "defaultValueColor": "",
+  "footerWrapText": true,
+  "gap": 12,
+  "headerBold": true,
+  "headerTextColor": "",
+  "imageBackgroundColor": "transparent",
+  "imageWidth": "",
+  "radius": 12,
+  "supportingBold": false,
+  "textSize": 16,
+  "wrapText": true
+ },
+ "smart_qr": {
+  "backgroundColor": "#ffffff",
+  "headerTextColor": "#1d1d1f",
+  "headerTextSize": 13,
+  "labelColor": "#1d1d1f",
+  "radius": 0
+ },
+ "smart_search": {
+  "radius": 12,
+  "textSize": 16
+ },
+ "smart_selector": {
+  "radius": 12,
+  "selectorMultiSelect": false,
+  "textSize": 16
+ },
+ "smart_spacemap": {
+  "radius": 10,
+  "textSize": 14
+ },
+ "smart_table": {
+  "customButton1Bold": null,
+  "customButton2Bold": null,
+  "customButton3Bold": null,
+  "customButton4Bold": null,
+  "footerBold": false,
+  "footerVisible": true,
+  "footerWrapText": true,
+  "headerBold": true,
+  "radius": 10,
+  "rowHeight": 40,
+  "rowRadius": 0,
+  "rowWrapText": true,
+  "summaryHeight": 36,
+  "summaryRadius": 4,
+  "summaryTextSize": 12,
+  "summaryTextWeight": false,
+  "tableRadius": 4,
+  "textSize": 13,
+  "wrapText": true
+ },
+ "smart_tabs": {
+  "borderColor": "",
+  "headerBold": null,
+  "radius": 10,
+  "tabHeight": 44,
+  "wrapText": false
+ },
+ "smart_text": {
+  "mandatory": false,
+  "radius": 12,
+  "textSize": 16
+ },
+ "smart_textbox": {
+  "headerBold": false,
+  "radius": 6,
+  "supportingBold": false,
+  "textSize": 14,
+  "wrapText": true
+ },
+ "smart_ticket_board": {
+  "badgeVisible": true,
+  "customButton1Bold": null,
+  "customButton2Bold": null,
+  "gap": 14,
+  "headerBold": true,
+  "radius": 16,
+  "ticketHideDone": false,
+  "ticketLineTaps": true
+ },
+ "smart_toggle": {
+  "radius": 999
+ }
+}

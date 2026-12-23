@@ -76,7 +76,7 @@ class SmartText extends SmartTextProps {
     return SmartBoundBuilder(
       binding: binding,
       builder: (BuildContext context, SmartBinding bound) =>
-          smartBindingWrap(bound, _buildBound(bound)),
+          smartBindingWrap(bound, _buildBound(bound), hiddenDots: false),
     );
   }
 
@@ -92,7 +92,8 @@ class SmartText extends SmartTextProps {
   Widget _buildBound(SmartBinding bound) {
     final int rows =
         smartNumber(inputRows, 1, minimum: 1, maximum: 12).truncate();
-    final String? boundText = smartBindingText(bound);
+    final String? boundText =
+        bound.fieldRule?.hidden == true ? '••••' : smartBindingText(bound);
     // Web value chain: textSource, else defaultValue, else label for
     // display; the input itself never starts from the label. A formula
     // the host has not resolved shows blank, never the formula text.
@@ -186,8 +187,8 @@ class SmartText extends SmartTextProps {
     );
     Widget surface = SmartShapeMask(
       shapeId: shapeId,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
+      child: Container(
+        decoration: SmartDecoration(
           color: missing ? const Color(0xFFFFF5F5) : fill.color,
           gradient: missing ? null : fill.gradient,
           // Web input: 1px solid, borderColor else transparent.
@@ -224,7 +225,7 @@ class SmartText extends SmartTextProps {
             top: 2,
             right: 7,
             child: IgnorePointer(
-              child: Text(
+              child: WebText(
                 '*',
                 style: TextStyle(
                   color: Color(0xFFFF3B30),
@@ -504,7 +505,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
       // "Photo added", never the code.
       content = Align(
         alignment: Alignment.centerLeft,
-        child: Text(
+        child: WebText(
           'Photo added',
           style: widget.style.copyWith(color: const Color(0xFF1D1D1F)),
         ),
@@ -513,12 +514,13 @@ class _SmartTextFieldState extends State<_SmartTextField> {
       final String shown = widget.value;
       content = Align(
         alignment: widget.rows > 1 ? Alignment.topLeft : widget.alignment,
-        child: Text(
+        child: WebText(
           shown.isNotEmpty
               ? (widget.masked ? '•' * shown.length : shown)
               : widget.display
                   ? ''
                   : widget.placeholder,
+          breakWords: true,
           textAlign: widget.textAlign,
           softWrap: widget.display ? widget.wrapText : widget.rows > 1,
           maxLines: widget.display
@@ -536,10 +538,12 @@ class _SmartTextFieldState extends State<_SmartTextField> {
               alignment: widget.rows > 1 ? Alignment.topLeft : widget.alignment,
               child: SizedBox(
                 width: double.infinity,
-                child: EditableText(
+                child: SmartTextShift(
+                  style: DefaultTextStyle.of(context).style.merge(widget.style), sideways: smartCaretRoom(widget.textAlign),
+                  child: EditableText(
                   controller: _controller,
                   focusNode: _focusNode,
-                  style: widget.style,
+                  style: smartInputStyle(context, widget.style),
                   cursorColor: widget.style.color ?? const Color(0xFF1D1D1F),
                   backgroundCursorColor: const Color(0x00000000),
                   selectionColor: const Color(0x4D007AFF),
@@ -553,7 +557,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
                       ? TextInputAction.newline
                       : TextInputAction.done,
                   onChanged: _typed,
-                ),
+                )),
               ),
             ),
           ),
@@ -563,7 +567,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
                 child: Align(
                   alignment:
                       widget.rows > 1 ? Alignment.topLeft : widget.alignment,
-                  child: Text(
+                  child: WebText(
                     widget.placeholder,
                     textAlign: widget.textAlign,
                     maxLines: 1,
@@ -664,7 +668,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
     // iOS focus ring: 3px accent at 35%, no offset.
     if (_focused && widget.editable) {
       content = DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           border: Border.all(color: const Color(0x59007AFF), width: 3),
         ),
         child: content,
@@ -693,12 +697,12 @@ class _SmartTextFieldState extends State<_SmartTextField> {
             width: 40,
             height: 40,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: background,
               borderRadius: BorderRadius.circular(10),
             ),
             child: ExcludeSemantics(
-              child: Text(
+              child: WebText(
                 glyph,
                 style: TextStyle(
                   color: color,
@@ -814,12 +818,12 @@ class _SmartKeypadPopover extends StatelessWidget {
           child: Container(
             height: 56,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: const Color(0xFFF2F2F7),
               border: Border.all(color: const Color(0xFFE3E7ED)),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Text(key,
+            child: WebText(key,
                 style: smartTextStyle(
                     fontSize: 22,
                     color: const Color(0xFF1D1D1F),
@@ -832,7 +836,7 @@ class _SmartKeypadPopover extends StatelessWidget {
     return Container(
       width: 264,
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: const Color(0xFFFFFFFF),
         borderRadius: BorderRadius.circular(16),
         boxShadow: const [
@@ -863,11 +867,11 @@ class _SmartKeypadPopover extends StatelessWidget {
               child: Container(
                 height: 48,
                 alignment: Alignment.center,
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   color: const Color(0xFF007AFF),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Text('Done',
+                child: WebText('Done',
                     style: smartTextStyle(
                         fontSize: 17,
                         color: const Color(0xFFFFFFFF),

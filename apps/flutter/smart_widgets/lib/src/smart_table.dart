@@ -260,7 +260,7 @@ String _mention(Map<String, Object?> row, String path) {
 }
 
 String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) return _plain(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) return _plain(smartRowProperty(row, propKey));
   final String text = source.trim();
   if (text.isEmpty) return '';
   if (RegExp(r'^(?:https?:|asset:|data:image/)', caseSensitive: false)
@@ -313,8 +313,8 @@ String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
 }
 
 bool _resolveBool(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) {
-    return _truthy(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) {
+    return _truthy(smartRowProperty(row, propKey));
   }
   if (source.trim().isEmpty) return false;
   final RegExpMatch? simple =
@@ -349,7 +349,7 @@ Widget _emptyState(
           ),
           const SizedBox(height: 12),
           if (title.isNotEmpty)
-            Text(
+            WebText(
               title,
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -360,7 +360,7 @@ Widget _emptyState(
             ),
           if (subtitle != null && subtitle.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text(
+            WebText(
               subtitle,
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -564,6 +564,15 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
     ];
   }
 
+  /// Web cellColor: the column colour, worked out for this row when it
+  /// is a formula.
+  Color? _cellColor(Map<String, Object?> row, _TableColumn column) =>
+      column.color.isEmpty
+          ? null
+          : smartColor(
+              smartRowPropertyText(row, 'column${column.index + 1}Color') ??
+                  column.color);
+
   String _cellValue(Map<String, Object?> row, _TableColumn column) {
     final String? override = column.overrideSource;
     if (override != null && override.trim().isNotEmpty) {
@@ -626,7 +635,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         .where((_TableAction action) {
           final bool? visible = visibleFlags[action.number - 1];
           if (visible != null) return visible;
-          return action.callback != null || action.label.trim().isNotEmpty;
+          // Not set: shown only when the button has an action.
+          return action.callback != null;
         })
         .map((_TableAction action) => _TableAction(
               action.number,
@@ -753,16 +763,30 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       });
     }
 
+    // Style sheet: 6/10 round every cell, 5/7 on a narrow screen.
+    final EdgeInsets pad = MediaQuery.sizeOf(context).width <= 640
+        ? const EdgeInsets.symmetric(horizontal: 7, vertical: 5)
+        : const EdgeInsets.symmetric(horizontal: 10, vertical: 6);
     final double headerFontSize = smartNumber(
         table.headerTextSize ?? table.textSize, 13,
         minimum: 9, maximum: 96);
     final double headerHeight = smartNumberIsTyped(table.headerBoxHeight)
         ? smartNumber(table.headerBoxHeight, 0, maximum: 2000)
-        : headerFontSize * 1.2 + 12;
-    final double rowHeight =
-        smartNumber(table.rowHeight, 40, minimum: 22, maximum: 300);
+        : headerFontSize * 1.5 + pad.vertical + 1;
     final double rowFontSize =
         smartNumber(table.rowTextSize, 13, minimum: 8, maximum: 96);
+    // Row height is a least height: large text or tall buttons need more.
+    double rowContent = rowFontSize * 1.5;
+    for (final _TableAction action in actions) {
+      final _RowButtonLook look = _look(action);
+      rowContent = math.max(
+          rowContent,
+          look.height ??
+              math.max(26, (look.style.fontSize ?? 12) * 1.5 + 6));
+    }
+    final double rowHeight = math.max(
+        smartNumber(table.rowHeight, 40, minimum: 22, maximum: 300),
+        rowContent + pad.vertical + 1);
     final Color headerFill =
         smartFill(table.headerBodyColor).color ?? const Color(0xFFF9F9FB);
     final Color headerText =
@@ -772,16 +796,46 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
     final Color rowBorder = smartColor(table.rowBorderColor) ??
         const Color.fromRGBO(60, 60, 67, 0.12);
     final Color selectedFill =
-        smartColor(table.selectedRowColor) ?? const Color(0xFFE5F0FF);
+        smartColor(table.selectedRowColor) ?? const Color(0xFFE7F1FF);
     final bool working = bound.working == true;
+
+    TextStyle headerStyle() => smartTextStyle(
+          fontSize: headerFontSize,
+          color: headerText,
+          fontWeight: table.headerBold ? FontWeight.w600 : FontWeight.w400,
+          height: 1.5,
+        ).copyWith(letterSpacing: headerFontSize * 0.02);
+    // Headings are shown in capitals.
+    String headerCaption(_TableColumn column) =>
+        column.headerText.toUpperCase() +
+        (sortColumn?.key == column.key
+            ? (sortDirection == 'desc' ? ' ▼' : ' ▲')
+            : '');
+    TextStyle cellStyle(Map<String, Object?> row, _TableColumn column) {
+      final Color? own = _cellColor(row, column);
+      final TextStyle style = smartTextStyle(
+        fontSize: rowFontSize,
+        // Listed columnNColor: validated colour, weight 600.
+        color: own ?? rowText,
+        fontWeight: own != null
+            ? FontWeight.w600
+            : table.rowBold
+                ? FontWeight.w700
+                : FontWeight.w400,
+        height: 1.5,
+      );
+      return column.align == 'right'
+          ? style.copyWith(
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()])
+          : style;
+    }
 
     double actionWidth(List<_TableAction> list) => list.isEmpty
         ? 0
-        : list.fold<double>(
-                0,
-                (double sum, _TableAction action) =>
-                    sum + 36 + action.label.length * 9.0) +
-            16;
+        : list.fold<double>(pad.horizontal, (double sum, _TableAction action) {
+            final _RowButtonLook look = _look(action);
+            return sum + 4 + look.widthOf(context, action);
+          });
 
     Widget actionButtons(
         List<_TableAction> list, Map<String, Object?> row, Object? id) {
@@ -789,8 +843,9 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final _TableAction action in list) ...[
+            if (action.placement != 'left') const SizedBox(width: 4),
             _rowButton(action, row, id),
-            const SizedBox(width: 4),
+            if (action.placement == 'left') const SizedBox(width: 4),
           ],
         ],
       );
@@ -816,8 +871,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           child: Container(
             width: width,
             height: headerHeight,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
+            padding: pad,
+            decoration: SmartDecoration(
               color: headerFill,
               border: Border(
                 bottom: BorderSide(
@@ -833,19 +888,14 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
               'right' => Alignment.centerRight,
               _ => Alignment.centerLeft,
             },
-            child: Text(
-              '${column.headerText}${sorted ? (sortDirection == 'desc' ? ' ▼' : ' ▲') : ''}',
+            child: WebText(
+              headerCaption(column),
               maxLines: table.wrapText ? null : 1,
               overflow: TextOverflow.clip,
               textAlign: smartTextAlign(column.align.isNotEmpty
                   ? column.align
                   : table.headerAlignment ?? table.labelAlignment),
-              style: smartTextStyle(
-                fontSize: headerFontSize,
-                color: headerText,
-                fontWeight:
-                    table.headerBold ? FontWeight.w700 : FontWeight.w400,
-              ),
+              style: headerStyle(),
             ),
           ),
         ),
@@ -858,7 +908,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       final String rowId = '${id ?? index}';
       final bool selected = _selectedId != null && _selectedId == rowId;
       final bool disabled =
-          bound.disabled == true || _resolveBool(table.itemDisabledWhen, row);
+          bound.disabled == true || _resolveBool(table.itemDisabledWhen, row,
+            propKey: 'itemDisabledWhen');
       final Color? rowFill =
           selected ? selectedFill : smartFill(table.rowBackgroundColor).color;
       void pick() {
@@ -872,8 +923,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         return Container(
           width: width,
           height: rowHeight,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
+          padding: pad,
+          decoration: SmartDecoration(
             border: Border(bottom: BorderSide(color: rowBorder)),
           ),
           alignment: switch (column.align.isNotEmpty
@@ -883,28 +934,19 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
+          child: WebText(
             _cellValue(row, column),
             maxLines: table.rowWrapText ? null : 1,
             softWrap: table.rowWrapText,
             overflow: TextOverflow.clip,
             textAlign: smartTextAlign(
                 column.align.isNotEmpty ? column.align : table.rowAlignment),
-            style: smartTextStyle(
-              fontSize: rowFontSize,
-              // Listed columnNColor: validated colour, weight 600.
-              color: smartColor(column.color) ?? rowText,
-              fontWeight: smartColor(column.color) != null
-                  ? FontWeight.w600
-                  : table.rowBold
-                      ? FontWeight.w700
-                      : FontWeight.w400,
-            ),
+            style: cellStyle(row, column),
           ),
         );
       }
 
-      return Semantics(
+      return SmartLayerOrigin(child: Semantics(
         button: true,
         selected: selected,
         enabled: !disabled,
@@ -920,7 +962,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             opacity: disabled ? 0.5 : 1,
             child: Container(
               height: rowHeight,
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: rowFill,
                 borderRadius: BorderRadius.circular(
                     smartNumber(table.rowRadius, 0, maximum: 100)),
@@ -929,32 +971,33 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
               child: Row(
                 children: [
                   if (startActions.isNotEmpty)
-                    SizedBox(
+                    Container(
                       width: startWidth,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 10),
-                        child: actionButtons(startActions, row, id),
-                      ),
+                      height: rowHeight,
+                      padding: EdgeInsets.only(left: pad.left),
+                      decoration: SmartDecoration(
+                          border: Border(bottom: BorderSide(color: rowBorder))),
+                      alignment: Alignment.centerLeft,
+                      child: actionButtons(startActions, row, id),
                     ),
                   for (int i = 0; i < columns.length; i++)
                     cell(columns[i], widths[i]),
                   if (endActions.isNotEmpty)
-                    SizedBox(
+                    Container(
                       width: endWidth,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: actionButtons(endActions, row, id),
-                        ),
-                      ),
+                      height: rowHeight,
+                      padding: EdgeInsets.only(right: pad.right),
+                      decoration: SmartDecoration(
+                          border: Border(bottom: BorderSide(color: rowBorder))),
+                      alignment: Alignment.centerRight,
+                      child: actionButtons(endActions, row, id),
                     ),
                 ],
               ),
             ),
           ),
         ),
-      );
+      ));
     }
 
     // Footer, as web: a partial list never reads as the whole list.
@@ -985,13 +1028,13 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       label: (table.label == null || table.label!.isEmpty)
           ? 'Smart Table'
           : table.label,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
+      child: Container(
+        decoration: SmartDecoration(
           color: fill.color ?? const Color(0xFFFFFFFF),
           gradient: fill.gradient,
-          border: smartColor(table.borderColor) == null
-              ? null
-              : Border.all(color: smartColor(table.borderColor)!),
+          // No colour is a see-through 1px line, which still takes its room.
+          border: Border.all(
+              color: smartColor(table.borderColor) ?? const Color(0x00000000)),
           borderRadius: BorderRadius.circular(radius),
           boxShadow: smartShadow(table.shadow),
         ),
@@ -1001,15 +1044,14 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
+                child: Container(
+                  decoration: SmartDecoration(
                     color: smartFill(table.tableBackgroundColor).color ??
                         const Color(0xFFFFFFFF),
                     gradient: smartFill(table.tableBackgroundColor).gradient,
-                    border: smartColor(table.tableBorderColor) == null
-                        ? null
-                        : Border.all(
-                            color: smartColor(table.tableBorderColor)!),
+                    border: Border.all(
+                        color: smartColor(table.tableBorderColor) ??
+                            const Color(0x00000000)),
                     borderRadius: BorderRadius.circular(
                         smartNumber(table.tableRadius, 4, maximum: 100)),
                     boxShadow: smartShadow(table.tableShadow),
@@ -1020,7 +1062,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                           children: [
                             Padding(
                               padding: const EdgeInsets.all(18),
-                              child: Text(
+                              child: WebText(
                                 'Select a table source to display fields.',
                                 style: smartTextStyle(
                                   fontSize: 14,
@@ -1046,48 +1088,63 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                         )
                       : LayoutBuilder(
                           builder: (BuildContext context,
-                              BoxConstraints constraints) {
-                            final double startWidth = actionWidth(startActions);
-                            final double endWidth = actionWidth(endActions);
-                            final double available =
-                                constraints.maxWidth - startWidth - endWidth;
-                            final double columnWidth = columns.isEmpty
-                                ? 0
-                                : math.max(96, available / columns.length);
-                            final List<double> widths = [
-                              for (int i = 0; i < columns.length; i++)
-                                columnWidth,
+                              BoxConstraints outer) {
+                            // Web rowWidth: a typed width replaces the full
+                            // width, with no per-column minimum.
+                            final bool typedWidth =
+                                smartNumberIsTyped(table.rowWidth);
+                            final BoxConstraints constraints = typedWidth
+                                ? outer.copyWith(
+                                    minWidth: 0,
+                                    maxWidth: smartNumber(table.rowWidth, 0,
+                                        maximum: 10000))
+                                : outer;
+                            // Every column is as wide as its longest text;
+                            // the room left over is shared in proportion.
+                            final TextStyle heading = headerStyle();
+                            final List<double> natural = [
+                              for (final _TableColumn column in columns)
+                                sortedRows.fold<double>(
+                                      smartTextWidth(context,
+                                          headerCaption(column), heading),
+                                      (double widest,
+                                              Map<String, Object?> row) =>
+                                          math.max(
+                                              widest,
+                                              smartTextWidth(
+                                                  context,
+                                                  _cellValue(row, column),
+                                                  cellStyle(row, column))),
+                                    ) +
+                                    pad.horizontal,
                             ];
-                            final double totalWidth = startWidth +
-                                endWidth +
-                                columnWidth * columns.length;
+                            final double startNatural =
+                                actionWidth(startActions);
+                            final double endNatural = actionWidth(endActions);
+                            final double naturalTotal = natural.fold<double>(
+                                startNatural + endNatural,
+                                (double sum, double width) => sum + width);
+                            final double grow = naturalTotal <= 0
+                                ? 1
+                                : math.max(
+                                    1, constraints.maxWidth / naturalTotal);
+                            final double startWidth = startNatural * grow;
+                            final double endWidth = endNatural * grow;
+                            final List<double> widths = [
+                              for (final double width in natural) width * grow,
+                            ];
+                            final double totalWidth = naturalTotal * grow;
                             return SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               child: SizedBox(
                                 width:
                                     math.max(totalWidth, constraints.maxWidth),
                                 child: Column(
+                                  verticalDirection: VerticalDirection.up,
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    Row(
-                                      children: [
-                                        if (startActions.isNotEmpty)
-                                          Container(
-                                            width: startWidth,
-                                            height: headerHeight,
-                                            color: headerFill,
-                                          ),
-                                        for (int i = 0; i < columns.length; i++)
-                                          headerCell(columns[i], widths[i]),
-                                        if (endActions.isNotEmpty)
-                                          Container(
-                                            width: endWidth,
-                                            height: headerHeight,
-                                            color: headerFill,
-                                          ),
-                                      ],
-                                    ),
+                                    // Drawn last, so its shadow falls on the rows.
                                     Expanded(
                                       child: sortedRows.isEmpty
                                           ? (working
@@ -1117,6 +1174,32 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                                           endWidth),
                                             ),
                                     ),
+                                    Row(
+                                      children: [
+                                        if (startActions.isNotEmpty)
+                                          Container(
+                                            width: startWidth,
+                                            height: headerHeight,
+                                            decoration: SmartDecoration(
+                                              color: headerFill,
+                                              boxShadow: smartShadow(
+                                                  table.headerShadow),
+                                            ),
+                                          ),
+                                        for (int i = 0; i < columns.length; i++)
+                                          headerCell(columns[i], widths[i]),
+                                        if (endActions.isNotEmpty)
+                                          Container(
+                                            width: endWidth,
+                                            height: headerHeight,
+                                            decoration: SmartDecoration(
+                                              color: headerFill,
+                                              boxShadow: smartShadow(
+                                                  table.headerShadow),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
                                   ],
                                 ),
                               ),
@@ -1139,30 +1222,36 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         minimum: 22, maximum: 300);
     final fill =
         smartFill(table.footerBackgroundColor ?? table.summaryBackgroundColor);
-    return Container(
+    // Web: footerWidth, else summaryWidth (20-2000), else the full width;
+    // never wider than the table.
+    final double? width = smartNumberIsTyped(table.footerWidth)
+        ? smartNumber(table.footerWidth, 0, maximum: 10000)
+        : smartNumberIsTyped(table.summaryWidth) &&
+                smartNumber(table.summaryWidth, 0) != 0
+            ? smartNumber(table.summaryWidth, 200, minimum: 20)
+            : null;
+    final Widget footer = Container(
+      width: width,
       height: height,
       padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFF9F9FB),
         gradient: fill.gradient,
-        border:
-            smartColor(table.footerBorderColor ?? table.summaryBorderColor) ==
-                    null
-                ? null
-                : Border.all(
-                    color: smartColor(
-                        table.footerBorderColor ?? table.summaryBorderColor)!),
+        border: Border.all(
+            color: smartColor(
+                    table.footerBorderColor ?? table.summaryBorderColor) ??
+                const Color(0x00000000)),
         borderRadius: BorderRadius.circular(
             smartNumber(table.summaryRadius, 4, maximum: 100)),
         boxShadow: smartShadow(table.summaryShadow),
       ),
-      alignment: switch (table.footerAlignment ?? table.summaryAlignment) {
-        'center' => Alignment.center,
-        'right' => Alignment.centerRight,
-        _ => Alignment.centerLeft,
-      },
-      child: Text(
+      // The web footer is a flex row: one line always starts at the left;
+      // the saved alignment only shows once the text wraps.
+      alignment: Alignment.centerLeft,
+      child: WebText(
         text,
+        textAlign:
+            smartTextAlign(table.footerAlignment ?? table.summaryAlignment),
         maxLines: table.footerWrapText ? null : 1,
         overflow: TextOverflow.clip,
         style: smartTextStyle(
@@ -1174,24 +1263,30 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           fontWeight: table.footerBold || table.summaryTextWeight
               ? FontWeight.w700
               : FontWeight.w400,
+          height: 1.5,
         ),
       ),
     );
+    return width == null
+        ? footer
+        : Align(
+            alignment: Alignment.topLeft, heightFactor: 1, child: footer);
   }
 
-  Widget _rowButton(_TableAction action, Map<String, Object?> row, Object? id) {
+  _RowButtonLook _look(_TableAction action) {
     final (
       String fillValue,
       String borderValue,
       String textValue,
       Object radiusValue,
       String shadowValue,
-      bool bold,
+      bool? bold,
       Object sizeValue,
       Object widthValue,
       Object heightValue,
       String shapeValue,
-      bool wrap
+      bool wrap,
+      String alignment
     ) = switch (action.number) {
       1 => (
           table.customButton1Fill,
@@ -1204,7 +1299,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           table.customButton1Width,
           table.customButton1Height,
           table.customButton1Shape,
-          table.customButton1WrapText
+          table.customButton1WrapText,
+          table.customButton1Alignment
         ),
       2 => (
           table.customButton2Fill,
@@ -1217,7 +1313,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           table.customButton2Width,
           table.customButton2Height,
           table.customButton2Shape,
-          table.customButton2WrapText
+          table.customButton2WrapText,
+          table.customButton2Alignment
         ),
       3 => (
           table.customButton3Fill,
@@ -1230,7 +1327,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           table.customButton3Width,
           table.customButton3Height,
           table.customButton3Shape,
-          table.customButton3WrapText
+          table.customButton3WrapText,
+          table.customButton3Alignment
         ),
       _ => (
           table.customButton4Fill,
@@ -1243,13 +1341,46 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           table.customButton4Width,
           table.customButton4Height,
           table.customButton4Shape,
-          table.customButton4WrapText
+          table.customButton4WrapText,
+          table.customButton4Alignment
         ),
     };
+    return _RowButtonLook(
+      fill: fillValue,
+      textColor: smartColor(textValue) ?? const Color(0xFF007AFF),
+      radius: smartNumberIsTyped(radiusValue)
+          ? smartNumber(radiusValue, 8, maximum: 600)
+          : null,
+      shape: shapeValue,
+      shadow: shadowValue,
+      width: smartNumberIsTyped(widthValue)
+          ? smartNumber(widthValue, 0, maximum: 1200)
+          : null,
+      height: smartNumberIsTyped(heightValue)
+          ? smartNumber(heightValue, 26, minimum: 24, maximum: 1200)
+          : null,
+      wrap: wrap,
+      alignment: alignment,
+      style: smartTextStyle(
+        fontSize: smartNumber(sizeValue, 12, minimum: 8, maximum: 96),
+        color: smartColor(textValue) ?? const Color(0xFF007AFF),
+        // Unset is the style sheet's 600.
+        fontWeight: switch (bold) {
+          true => FontWeight.w700,
+          false => FontWeight.w400,
+          null => FontWeight.w600,
+        },
+        height: 1.5,
+      ),
+    );
+  }
+
+  Widget _rowButton(_TableAction action, Map<String, Object?> row, Object? id) {
     final bool enabled = action.callback != null && bound.disabled != true;
     final bool iconOnly = action.icon.isNotEmpty && action.display == 'icon';
-    final Color textColor = smartColor(textValue) ?? const Color(0xFF007AFF);
-    final fill = smartFill(fillValue);
+    final _RowButtonLook look = _look(action);
+    final Color textColor = look.textColor;
+    final fill = smartFill(look.fill);
     return Semantics(
       button: true,
       enabled: enabled,
@@ -1262,26 +1393,28 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         child: Opacity(
           opacity: enabled ? 1 : 0.4,
           child: Container(
-            width: smartNumberIsTyped(widthValue)
-                ? smartNumber(widthValue, 0, maximum: 1200)
-                : null,
-            height: smartNumberIsTyped(heightValue)
-                ? smartNumber(heightValue, 26, minimum: 24, maximum: 1200)
-                : null,
+            width: look.width,
+            height: look.height,
             constraints: const BoxConstraints(minHeight: 26),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: fill.color,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            decoration: SmartDecoration(
+              // The style sheet's pill: grey fill and never a border line.
+              color: look.fill.isEmpty
+                  ? const Color.fromRGBO(118, 118, 128, 0.12)
+                  : fill.color,
               gradient: fill.gradient,
-              border: Border.all(
-                  color: smartColor(borderValue) ?? const Color(0xFFD1D9E4)),
-              borderRadius: smartShapeRadius(
-                  shapeValue, smartNumber(radiusValue, 6, maximum: 600)),
-              boxShadow: smartShadow(shadowValue),
+              borderRadius: look.shape.isEmpty
+                  ? BorderRadius.circular(look.radius ?? 999)
+                  : smartShapeRadius(look.shape, look.radius ?? 8),
+              boxShadow: smartShadow(look.shadow),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisAlignment: switch (look.alignment) {
+                'left' => MainAxisAlignment.start,
+                'right' => MainAxisAlignment.end,
+                _ => MainAxisAlignment.center,
+              },
               children: [
                 if (action.icon.isNotEmpty) ...[
                   SizedBox(
@@ -1294,17 +1427,12 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                 ],
                 if (!iconOnly)
                   Flexible(
-                    child: Text(
+                    child: WebText(
                       action.label,
-                      maxLines: wrap ? null : 1,
-                      softWrap: wrap,
+                      maxLines: look.wrap ? null : 1,
+                      softWrap: look.wrap,
                       overflow: TextOverflow.clip,
-                      style: smartTextStyle(
-                        fontSize:
-                            smartNumber(sizeValue, 12, minimum: 8, maximum: 96),
-                        color: textColor,
-                        fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-                      ),
+                      style: look.style,
                     ),
                   ),
               ],
@@ -1313,5 +1441,41 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         ),
       ),
     );
+  }
+}
+
+/// One row button as drawn: its saved settings over the style sheet.
+class _RowButtonLook {
+  const _RowButtonLook({
+    required this.fill,
+    required this.textColor,
+    required this.radius,
+    required this.shape,
+    required this.shadow,
+    required this.width,
+    required this.height,
+    required this.wrap,
+    required this.alignment,
+    required this.style,
+  });
+
+  final String fill;
+  final Color textColor;
+  final double? radius;
+  final String shape;
+  final String shadow;
+  final double? width;
+  final double? height;
+  final bool wrap;
+  final String alignment;
+  final TextStyle style;
+
+  double widthOf(BuildContext context, _TableAction action) {
+    if (width != null) return width!;
+    final bool iconOnly = action.icon.isNotEmpty && action.display == 'icon';
+    return 24 +
+        (action.icon.isEmpty ? 0 : 15) +
+        (action.icon.isEmpty || iconOnly ? 0 : 4) +
+        (iconOnly ? 0 : smartTextWidth(context, action.label, style));
   }
 }

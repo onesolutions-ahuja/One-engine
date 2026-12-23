@@ -130,6 +130,9 @@ func (service *flowService) executeOnce(ctx context.Context, session Session, ap
 		actionContext := context.WithValue(ctx, postCommitContextKey{}, queue)
 		actionContext = context.WithValue(actionContext, calloutCacheContextKey{}, calloutCache)
 		var result ActionResult
+		// Each try starts from what the page sent.
+		inputs := inputs
+		inputs.Values = clonePageValues(inputs.Values)
 		err := service.core.services.Transactions.InTransaction(actionContext, session,
 			TransactionOptions{RequestID: inputs.RequestID},
 			func(tx Services) error {
@@ -173,6 +176,7 @@ func (service *flowService) executeOnce(ctx context.Context, session Session, ap
 			}
 			return ActionResult{}, err
 		}
+		notePageValues(ctx, inputs.Values)
 		// Needs returns through needsSignal above, after rollback.
 		result.Warnings = append(result.Warnings, queue.run()...)
 		if result.Wait != nil {

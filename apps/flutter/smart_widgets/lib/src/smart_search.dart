@@ -236,8 +236,8 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
         ? const Color(0xFFDC2626)
         : smartColor(component.borderColor) ?? const Color(0xFFD1D5DB);
 
-    Widget box = DecoratedBox(
-      decoration: BoxDecoration(
+    Widget box = Container(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFFE9E9EE),
         gradient: fill.gradient,
         border: Border.all(color: borderColor),
@@ -275,23 +275,27 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                         'right' => Alignment.centerRight,
                         _ => Alignment.centerLeft,
                       },
-                      child: Text(
+                      child: WebText(
                         _placeholder,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: smartTextAlign(component.labelAlignment),
                         style: smartTextStyle(
+                            height: 1.5,
                             fontSize: fontSize,
-                            color: const Color(0xFF8E8E93),
+                            // Hint colour: Label Colour once picked.
+                            color: smartHintColor(component.labelColor),
                             fontFamily:
                                 smartFontFamily(component.fontFamily)),
                       ),
                     ),
                   Align(
                     alignment: Alignment.center,
-                    child: SizedBox(
-                      height: fontSize * 1.2,
-                      child: Semantics(
+                    child: smartInputLine(
+                      context,
+                      smartTextStyle(
+                          fontSize: fontSize, color: foreground, height: 1.5),
+                      Semantics(
                         textField: true,
                         enabled: !_disabled,
                         label: _placeholder,
@@ -299,11 +303,12 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                           controller: _controller,
                           focusNode: _focusNode,
                           readOnly: _disabled,
-                          style: smartTextStyle(
+                          style: smartInputStyle(context, smartTextStyle(
+                              height: 1.5,
                               fontSize: fontSize,
                               color: foreground,
                               fontFamily:
-                                  smartFontFamily(component.fontFamily)),
+                                  smartFontFamily(component.fontFamily))),
                           cursorColor: const Color(0xFF007AFF),
                           backgroundCursorColor: const Color(0x00000000),
                           textAlign: smartTextAlign(component.labelAlignment),
@@ -316,7 +321,8 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                           },
                         ),
                       ),
-                    ),
+                align: smartTextAlign(component.labelAlignment),
+              ),
                   ),
                 ],
                 ),
@@ -346,12 +352,12 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                     child: Container(
                       width: fontSize * 1.4,
                       height: fontSize * 1.4,
-                      decoration: const BoxDecoration(
+                      decoration: const SmartDecoration(
                         color: Color(0xFFC7C7CC),
                         shape: BoxShape.circle,
                       ),
                       child: Center(
-                        child: Text(
+                        child: WebText(
                           '✕',
                           style: TextStyle(
                             color: const Color(0xFFFFFFFF),
@@ -379,7 +385,7 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
           Positioned.fill(
             child: IgnorePointer(
               child: DecoratedBox(
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   border: Border.all(color: const Color(0x59007AFF), width: 3),
                   borderRadius: radius,
                 ),

@@ -4,6 +4,7 @@
 // SmartAssetsScope with the baked manifest asset paths.
 // Run: node --test apps/server/src/go-codegen/dart.test.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { generate } from './index.mjs';
 import { samplePackage } from './sample.mjs';
@@ -68,10 +69,10 @@ function fixture() {
 
 test('visible/disabled formulas seed hidden/disabled until evaluated', () => {
   const page = generate(fixture()).get('web/lib/pages/home_page.dart');
-  // Seeded in initState, before first build and before loadPage.
+  // Seeded in initState, before first build and before the page starts.
   assert.match(page,
     /bindingFor\('pay'\)\.value = const SmartBinding\(visible: false, disabled: true\);/);
-  assert.ok(page.indexOf("bindingFor('pay')") < page.indexOf('GeneratedData.loadPage'));
+  assert.ok(page.indexOf("bindingFor('pay')") < page.indexOf('page.start('));
   // Blank formula is no rule: title is not seeded.
   assert.doesNotMatch(page, /bindingFor\('title'\)\.value/);
 });
@@ -89,8 +90,11 @@ test('plain string formulas also seed, multipage value seed merges', () => {
 test('shell applies formula truth, FORMULAERROR disables, no stub', () => {
   const shell = generate(fixture()).get('web/lib/shell.dart');
   assert.doesNotMatch(shell, /\(stub\)/);
-  assert.match(shell, /visible: GeneratedFormula\.formulaTruth\(entry\.value\)/);
-  assert.match(shell, /entry\.value == 'FORMULAERROR' \|\|/);
+  // Show when / Disable when: the shared rules both apps use.
+  const rules = readFileSync(new URL(
+    '../../../flutter/smart_widgets/lib/src/smart_page_data.dart', import.meta.url), 'utf8');
+  assert.match(rules, /visible: smartFormulaTruth\(result\)/);
+  assert.match(rules, /result == 'FORMULAERROR' \|\| smartFormulaTruth\(result\)/);
   // Web pageFormulaTruth: blank / 0 / FALSE / FORMULAERROR are false.
   assert.match(shell, /text\.toUpperCase\(\) != 'FALSE'/);
   assert.match(shell, /text != 'FORMULAERROR'/);
@@ -107,12 +111,11 @@ test('nested formula slots resolve via GeneratedFormula store + rebuild', () => 
   // Only the owning component rebuilds when its tree arrives.
   assert.match(page,
     /ListenableBuilder\(\s+listenable: GeneratedFormula\.listenableFor\(const <String>\['home\/tabs1\/tabs'\]\)/);
-  // Shell knows the nested key, expands the Go bindings map, stores
-  // trees, and never sets the tree as the scalar binding value.
+  // Shell knows the nested key; every answer of the page is stored as a
+  // tree too (which answers go to the component itself is decided by
+  // SmartPageSession, tested in smart_page_session_test.dart).
   assert.match(shell, /nestedKeys = <String>\{\s+'home\/tabs1\/tabs',/);
-  assert.match(shell, /entry\.key == 'bindings'/);
-  assert.match(shell, /GeneratedFormula\.store\(entry\.key, entry\.value\)/);
-  assert.match(shell, /GeneratedFormula\.nestedKeys\.contains\(entry\.key\)/);
+  assert.match(shell, /onSetting: GeneratedFormula\.store/);
   // Path walk: list index then map key; unresolved is null.
   assert.match(shell, /node is List/);
   assert.match(shell, /node is Map/);
@@ -131,8 +134,9 @@ test('app session: no platform refresh rotation, single-flight, expiry', () => {
   assert.match(shell, /Duration\(seconds: 30\)/);
   assert.match(shell, /expires_in/);
   assert.match(shell, /Duration\(milliseconds: 250\)/);
-  // loadPage and actions renew once (force) and retry once on 401.
-  assert.equal(shell.match(/ensure\(force: attempt > 0\)/g).length, 2);
+  // Page data and actions share one sender: renew once (force) and
+  // retry once on 401.
+  assert.equal(shell.match(/ensure\(force: attempt > 0\)/g).length, 1);
   assert.match(shell, /response\.statusCode != 401/);
 });
 
@@ -188,4 +192,129 @@ test('unset label saved as the component type is not emitted', () => {
   const page = generate(pkg).get('web/lib/pages/home_page.dart');
   assert.match(page, /SmartSearch\(/);
   assert.doesNotMatch(page, /label: 'smart_search'/);
+});
+
+// ---- Page layout: the web page is the truth (ResponsivePageCanvas,
+// nestedCanvasStyle, TemplatePageRuntimeLayout, useFormFactor).
+const box = (id, type, position, properties = {}, extra = {}) => ({
+  id, type, label: id, visible: true, position, properties, children: [], ...extra,
+});
+function layoutPackage(pages) {
+  const pkg = clone(samplePackage());
+  pkg.functions.bindings = {};
+  const first = pkg.ui.pages[0];
+  pkg.ui.pages = pages.map((page) => ({
+    ...first, meta: {}, components: [], ...page,
+    layout: { mode: 'free-canvas', canvasWidth: 1920, canvasHeight: 1080, ...page.layout },
+  }));
+  return pkg;
+}
+
+test('free canvas: one even scale, page colour, saved places untouched', () => {
+  const page = generate(layoutPackage([{
+    layout: { canvasFillColor: '#112233' },
+    components: [box('a', 'smart_button', { x: 10, y: 20, width: 300, height: 40 })],
+  }])).get('web/lib/pages/home_page.dart');
+  assert.match(page, /SmartPageCanvas\(\s+canvasWidth: 1920,\s+canvasHeight: 1080,\s+canvasFillColor: '#112233'/);
+  assert.match(page, /left: 10,\s+top: 20,\s+width: 300,\s+height: 40,/);
+  // Width and height were stretched apart before; nothing scales itself now.
+  assert.doesNotMatch(page, /scaleX|scaleY/);
+});
+
+test('nested components keep their place inside the parent, at any depth', () => {
+  const page = generate(layoutPackage([{
+    components: [box('outer', 'smart_container', { x: 0, y: 84, width: 600, height: 500 }, {}, {
+      children: [box('inner', 'smart_container', { x: 700, y: 90, width: 200, height: 100 }, {}, {
+        children: [box('leaf', 'smart_label', { x: 5, y: 6, width: 70, height: 20 })],
+      })],
+    })],
+  }])).get('web/lib/pages/home_page.dart');
+  assert.match(page, /SmartContainerCanvas\(\s+width: 600,\s+height: 500,/);
+  assert.match(page, /left: 700,\s+top: 90,\s+width: 200,\s+height: 100,/);
+  assert.match(page, /left: 5,\s+top: 6,\s+width: 70,\s+height: 20,/);
+});
+
+test('a MultiPage tab is as big as the MultiPage and keeps its icon', () => {
+  const page = generate(layoutPackage([{
+    components: [box('mp', 'smart_multipage', { x: 0, y: 0, width: 1900, height: 1000 }, {}, {
+      children: [box('tab', 'smart_container', { x: 3, y: 3, width: 50, height: 9 }, { pageIcon: 'home' }, {
+        children: [box('leaf', 'smart_label', { x: 5, y: 6, width: 70, height: 20 })],
+      })],
+    })],
+  }])).get('web/lib/pages/home_page.dart');
+  assert.match(page, /SmartContainerCanvas\(\s+width: 1900,\s+height: 1000,/);
+  assert.match(page, /icon: 'home',/);
+});
+
+test('hidden, order and device settings follow layoutStyle / layoutResponsive', () => {
+  const wrapped = (source) => ({ kind: 'binding', source, phase: 'data', functionsKey: 'none' });
+  const at = { x: 0, y: 0, width: 10, height: 10 };
+  const files = generate(layoutPackage([{
+    variant: 'Tablet', variantKey: 'home.Tablet',
+    components: [
+      box('top', 'smart_label', at, { layoutStyle: wrapped({ zIndex: 5 }) }),
+      box('gone', 'smart_label', at, { layoutStyle: { hidden: true } }),
+      box('goneHere', 'smart_label', at, { layoutResponsive: wrapped({ Tablet: { hidden: true } }) }),
+      box('moved', 'smart_label', at, { layoutResponsive: { Tablet: { left: 44 }, Phone: { hidden: true } } }),
+    ],
+  }]));
+  const page = files.get('web/lib/pages/home_tablet_page.dart');
+  const body = page.slice(page.indexOf('Widget build('));
+  assert.doesNotMatch(body, /ValueKey\('gone/);
+  assert.ok(body.indexOf("ValueKey('moved')") < body.indexOf("ValueKey('top')"));
+  assert.match(body, /left: 44,/);
+});
+
+test('a popup can open; a component switched off is never drawn', () => {
+  const at = { x: 0, y: 0, width: 10, height: 10 };
+  const page = generate(layoutPackage([{
+    components: [
+      box('pop', 'smart_container', at, { layerPopup: true }),
+      box('off', 'smart_label', at, {}, { visible: false }),
+    ],
+  }])).get('web/lib/pages/home_page.dart');
+  assert.doesNotMatch(page.slice(0, page.indexOf("ValueKey('pop')")), /visible: false/);
+  assert.match(page, /Visibility\(\s+visible: false,\s+child: SmartLabel\(\s+key: const ValueKey\('off'\)/);
+});
+
+test('template pages keep their regions, heights and settings', () => {
+  const page = generate(layoutPackage([{
+    layout: { mode: 'template', template: 'main-sidebar' },
+    components: [
+      box('m', 'smart_button', undefined, { layoutStyle: { padding: 6 } }),
+      box('s', 'smart_label', undefined, { templatePlacement: { x: 3, y: 0, rotation: 0 } }, { region: 'sidebar' }),
+    ],
+  }])).get('web/lib/pages/home_page.dart');
+  assert.match(page, /SmartTemplatePage\(\s+template: 'main-sidebar',/);
+  assert.match(page, /region: 'main',\s+height: 48,\s+padding: 6,/);
+  assert.match(page, /region: 'sidebar',\s+height: 40,\s+offsetX: 3,/);
+});
+
+test('each screen size gets its own saved layout', () => {
+  const main = generate(layoutPackage([
+    { variant: 'Desktop', variantKey: 'home.Desktop' },
+    { variant: 'Mobile', variantKey: 'home.Mobile' },
+    { variant: 'Custom', variantKey: 'home.Custom',
+      meta: { customTargetEnabled: true, customTargetMinWidth: 700, customTargetMaxWidth: 900 } },
+  ])).get('web/lib/main.dart');
+  assert.match(main, /home: SmartPageVariants\(/);
+  assert.match(main, /variant: 'Mobile',\s+builder: \(BuildContext context\) => const HomeMobilePage\(\)/);
+  assert.match(main, /customMinWidth: 700,\s+customMaxWidth: 900,/);
+  assert.match(main, /'home': \(context\) => SmartPageVariants\(/);
+  assert.match(main, /'home\.Mobile': \(context\) => const HomeMobilePage\(\)/);
+});
+
+test('cart + and - run their own saved actions', () => {
+  const pkg = layoutPackage([{
+    components: [box('cart', 'smart_cart', { x: 0, y: 0, width: 10, height: 10 }, {
+      actionFlows: { kind: 'binding', phase: 'data', functionsKey: 'home/cart/actionFlows' },
+    })],
+  }]);
+  const steps = [{ name: 'INFOSCREEN', object: '', message: { kind: 'literal', value: 'x' }, body: [] }];
+  pkg.functions.bindings['home/cart/actionFlows'] = {
+    kind: 'action-flows',
+    events: { qtyIncrease: { actionType: 'Formula', steps }, qtyDecrease: { actionType: 'Formula', steps } },
+  };
+  const page = generate(pkg).get('web/lib/pages/home_page.dart');
+  assert.match(page, /onQtyIcon: \(value\) \{[\s\S]*delta == 1\)[\s\S]*'qtyIncrease'[\s\S]*delta == -1\)[\s\S]*'qtyDecrease'/);
 });

@@ -345,6 +345,12 @@ func (server *Server) handleTranslations(writer http.ResponseWriter, request *ht
 
 type pageDataRequest struct {
 	Values map[string]Value `json:"values"`
+	// Changed names the page values that changed since the page last
+	// asked: only what reads them is answered. Empty = the whole page.
+	Changed []string `json:"changed"`
+	// Live names components that show other people's changes by
+	// themselves: only what their objects feed is answered.
+	Live []string `json:"live"`
 }
 
 func (server *Server) handlePageData(writer http.ResponseWriter, request *http.Request, session Session) {
@@ -358,20 +364,27 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 		writeError(writer, &Error{Code: CodeValidation, Message: "Invalid request body"})
 		return
 	}
+	body.Values = server.fillPageValues(request.Context(), request, session, body.Values)
 	page := request.PathValue("page")
-	plan := pkg.data.preloadByPage[page]
-	if plan == nil {
-		// Variant keys and plain page names both resolve.
-		for _, candidate := range pkg.data.Preload {
-			if strings.HasPrefix(candidate.Page, page+".") || candidate.Page == page {
-				plan = &candidate
-				break
-			}
-		}
-	}
+	plan := pkg.pagePlan(page)
 	if plan == nil {
 		writeJSON(writer, http.StatusOK, map[string]any{
 			"page": page, "version": pkg.app.Version, "data": map[string]any{},
+		})
+		return
+	}
+	if len(body.Changed) > 0 || len(body.Live) > 0 {
+		ctx := withRequestCache(request.Context())
+		for _, object := range pkg.liveObjects(plan.Page, body.Live) {
+			noteWrittenObject(ctx, object)
+		}
+		ids, changed, err := server.changedDataFor(ctx, session, pkg, page, body.Values, body.Changed)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		writeJSON(writer, http.StatusOK, map[string]any{
+			"page": page, "version": pkg.app.Version, "data": changed, "changedQueryIds": ids,
 		})
 		return
 	}
@@ -388,11 +401,69 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 	})
 }
 
+// liveObjects are the objects the named components of a page show.
+func (pkg *tenantPackage) liveObjects(page string, components []string) []string {
+	if len(components) == 0 {
+		return nil
+	}
+	wanted := map[string]bool{}
+	for _, id := range components {
+		wanted[page+"/"+id] = true
+	}
+	found := map[string]bool{}
+	objects := []string{}
+	for _, shared := range pkg.data.queriesByID {
+		for _, key := range shared.Bindings {
+			parts := strings.SplitN(key, "/", 3)
+			if len(parts) < 2 || !wanted[parts[0]+"/"+parts[1]] || shared.Object == "" || found[shared.Object] {
+				continue
+			}
+			found[shared.Object] = true
+			objects = append(objects, shared.Object)
+		}
+	}
+	return objects
+}
+
+// pagePlan finds a page's load plan; variant keys (home.Desktop) and
+// plain page names both resolve.
+func (pkg *tenantPackage) pagePlan(page string) *preloadPlan {
+	if page == "" {
+		return nil
+	}
+	if plan := pkg.data.preloadByPage[page]; plan != nil {
+		return plan
+	}
+	for index := range pkg.data.Preload {
+		if strings.HasPrefix(pkg.data.Preload[index].Page, page+".") {
+			return &pkg.data.Preload[index]
+		}
+	}
+	return nil
+}
+
 func (server *Server) runPreload(ctx context.Context, session Session, pkg *tenantPackage, plan *preloadPlan, values map[string]Value) (map[string]any, error) {
+	data := map[string]any{}
 	var named []NamedQuery
-	for _, queryID := range plan.Preload {
+	wanted := plan.Preload
+	if plan.Kind == "on-demand" {
+		// The pop-up or print page itself is open now.
+		wanted = append(append([]string{}, wanted...), plan.OnDemand...)
+	}
+	for _, queryID := range wanted {
 		shared := pkg.data.queriesByID[queryID]
-		if shared == nil {
+		if shared == nil || !shared.shownOn(plan.Page) {
+			continue
+		}
+		if shared.Kind == "picklist" {
+			// The field's own list of choices, never the records.
+			choices, err := server.services.Data.PicklistValues(ctx, session, shared.Object, shared.Field)
+			if err != nil {
+				return nil, err
+			}
+			for _, bindingKey := range shared.Bindings {
+				data[bindingKey] = choices
+			}
 			continue
 		}
 		query, err := server.convertSharedQuery(ctx, shared, session, values)
@@ -410,7 +481,6 @@ func (server *Server) runPreload(ctx context.Context, session Session, pkg *tena
 	if err != nil {
 		return nil, err
 	}
-	data := map[string]any{}
 	for name, result := range results {
 		data[name] = result
 	}
@@ -429,6 +499,10 @@ func (server *Server) runPreload(ctx context.Context, session Session, pkg *tena
 		if len(shared.Bindings) == 0 {
 			data[shared.Key] = value
 		}
+	}
+	server.resolvePageBindings(ctx, session, pkg, plan.Page, values, data, nil)
+	if err := server.resolveLinkedFields(ctx, session, pkg, plan.Page, data); err != nil {
+		return nil, err
 	}
 	return data, nil
 }
@@ -483,6 +557,7 @@ func (server *Server) handleDataQuery(writer http.ResponseWriter, request *http.
 		writeError(writer, &Error{Code: CodeValidation, Message: "Invalid request body"})
 		return
 	}
+	body.Values = server.fillPageValues(request.Context(), request, session, body.Values)
 	if shared := pkg.data.queriesByID[body.QueryID]; shared != nil {
 		query, err := server.convertSharedQuery(request.Context(), shared, session, body.Values)
 		if err != nil {
@@ -534,6 +609,8 @@ type actionRequest struct {
 	Values     map[string]Value `json:"values"`
 	Answers    map[string]Value `json:"answers"`
 	RequestID  string           `json:"requestId"`
+	// Changed: page values that changed since the page last asked.
+	Changed []string `json:"changed"`
 }
 
 func (server *Server) handleAction(writer http.ResponseWriter, request *http.Request, session Session) {
@@ -552,6 +629,7 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 		event = "click"
 	}
 	ctx := withRequestCache(request.Context())
+	body.Values = server.fillPageValues(ctx, request, session, body.Values)
 	result, err := server.services.Flows.ExecuteAction(ctx, session, pkg.app,
 		body.BindingKey, event, ActionInputs{
 			Values: body.Values, Answers: body.Answers, RequestID: body.RequestID,
@@ -563,7 +641,13 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 	// Changed data: only shared queries touching objects this
 	// action wrote, so clients update those components and never
 	// re-read the whole page after a tap.
-	changedIDs, changedData, changedErr := server.changedDataFor(ctx, session, pkg, body.Page, body.Values)
+	after := pageValuesAfter(ctx, body.Values)
+	if writtenObjects(ctx)[tillObject] {
+		// This device may be another till now.
+		after = server.fillPageValues(ctx, request, session, clonePageValues(after))
+	}
+	changedIDs, changedData, changedErr := server.changedDataFor(ctx, session, pkg, body.Page,
+		after, append(changedPageNames(body.Values, after), body.Changed...))
 	if changedErr != nil {
 		changedIDs, changedData = []string{}, map[string]any{}
 		result.Warnings = append(result.Warnings, "Changed data could not be refreshed")
@@ -644,7 +728,7 @@ func (server *Server) convertSharedQuery(ctx context.Context, shared *sharedQuer
 		}
 		query.Filter = filter
 	}
-	return query, nil
+	return query, server.scopeQuery(ctx, shared, session, values, &query)
 }
 
 func (server *Server) convertFilter(ctx context.Context, object string, raw json.RawMessage, session Session, values map[string]Value) (*Filter, error) {

@@ -15,7 +15,7 @@ func TestChangedDataAndFingerprint(t *testing.T) {
 	ctx := withRequestCache(context.Background())
 	pkg := server.core.loader.all()[0]
 	// No writes: empty changed set.
-	ids, data, err := server.changedDataFor(ctx, session, pkg, "home", nil)
+	ids, data, err := server.changedDataFor(ctx, session, pkg, "home", nil, nil)
 	if err != nil || len(ids) != 0 || len(data) != 0 {
 		t.Fatalf("no-write changed %v %v %v", ids, data, err)
 	}
@@ -23,7 +23,7 @@ func TestChangedDataAndFingerprint(t *testing.T) {
 	// (Record writes call noteWrittenObject; sample Cashier has no
 	// Product create right, so note it as the write path does.)
 	noteWrittenObject(ctx, "Product")
-	ids, data, err = server.changedDataFor(ctx, session, pkg, "home", nil)
+	ids, data, err = server.changedDataFor(ctx, session, pkg, "home", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

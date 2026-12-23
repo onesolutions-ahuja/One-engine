@@ -90,7 +90,7 @@ class SmartTextbox extends SmartTextboxProps {
 
     final captionFill = smartFill(backgroundColor);
     final Widget caption = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
           color: captionFill.color, gradient: captionFill.gradient),
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: captionPadding),
@@ -100,10 +100,10 @@ class SmartTextbox extends SmartTextboxProps {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: Text(
+          child: WebText(
             label ?? '',
             textAlign: smartTextAlign(labelAlignment),
-            style: smartTextStyle(
+            style: smartTextStyle(tight: true, 
               fontSize: pairFontSize,
               color: smartColor(labelColor) ?? const Color(0xFF334155),
             ),
@@ -113,8 +113,9 @@ class SmartTextbox extends SmartTextboxProps {
     );
 
     final valueFill = smartFill(supportingBackgroundColor);
-    Widget value = DecoratedBox(
-      decoration: BoxDecoration(
+    // As tall as its text, in the middle of the panel.
+    Widget value = Container(
+      decoration: SmartDecoration(
         color: valueFill.color,
         gradient: valueFill.gradient,
         border: Border.all(
@@ -126,10 +127,18 @@ class SmartTextbox extends SmartTextboxProps {
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: valuePadding),
         child: Align(
-          alignment: switch (supportingAlignment ?? headerAlignment) {
-            'center' => Alignment.center,
-            'right' => Alignment.centerRight,
-            _ => Alignment.centerLeft,
+          heightFactor: 1,
+          // A box given its own height keeps its text at the top.
+          alignment: switch ((
+            supportingAlignment ?? headerAlignment,
+            smartNumberIsTyped(supportingBoxHeight)
+          )) {
+            ('center', false) => Alignment.center,
+            ('right', false) => Alignment.centerRight,
+            (_, false) => Alignment.centerLeft,
+            ('center', true) => Alignment.topCenter,
+            ('right', true) => Alignment.topRight,
+            _ => Alignment.topLeft,
           },
           child: _SmartTextboxValue(
             // Bound displayText/value wins; else resolved textSource.
@@ -141,7 +150,7 @@ class SmartTextbox extends SmartTextboxProps {
             onChanged: bound.onChange,
             textAlign: smartTextAlign(supportingAlignment ?? headerAlignment),
             wrapText: wrapText,
-            style: smartTextStyle(
+            style: smartTextStyle(tight: true, 
               fontSize: valueFontSize,
               color: smartColor(supportingTextColor ?? headerTextColor) ??
                   const Color(0xFF1E293B),
@@ -169,7 +178,7 @@ class SmartTextbox extends SmartTextboxProps {
     final panelFill = smartFill(headerBodyColor);
     final Color? headerBorder = smartColor(headerBorderColor);
     Widget panel = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: panelFill.color,
         gradient: panelFill.gradient,
         border: headerBorder == null ? null : Border.all(color: headerBorder),
@@ -180,21 +189,25 @@ class SmartTextbox extends SmartTextboxProps {
         padding: EdgeInsets.symmetric(horizontal: panelPadding),
         child: Row(
           mainAxisAlignment: smartMainAxisAlignment(headerAlignment),
-          children: [Expanded(child: value)],
+          children: [
+            smartNumberIsTyped(supportingBoxWidth)
+                ? Flexible(child: value)
+                : Expanded(child: value),
+          ],
         ),
       ),
     );
     if (smartNumberIsTyped(headerBoxWidth) ||
         smartNumberIsTyped(headerBoxHeight)) {
       panel = Align(
-        alignment: Alignment.centerLeft,
+        alignment: Alignment.topLeft,
         child: SizedBox(
           width: smartNumberIsTyped(headerBoxWidth)
               ? smartNumber(headerBoxWidth, 0, maximum: 1200)
               : null,
           height: smartNumberIsTyped(headerBoxHeight)
               ? smartNumber(headerBoxHeight, 0, maximum: 1200)
-              : null,
+              : double.infinity,
           child: panel,
         ),
       );
@@ -204,8 +217,8 @@ class SmartTextbox extends SmartTextboxProps {
       bound,
       SmartShapeMask(
         shapeId: shapeId,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
+        child: Container(
+          decoration: SmartDecoration(
             border: Border.all(
                 color: smartColor(borderColor) ?? const Color(0xFFD2DBE5)),
             borderRadius:
@@ -298,8 +311,9 @@ class _SmartTextboxValueState extends State<_SmartTextboxValue> {
   @override
   Widget build(BuildContext context) {
     if (!widget.editable) {
-      return Text(
+      return WebText(
         widget.text,
+        breakWords: true,
         textAlign: widget.textAlign,
         softWrap: widget.wrapText,
         maxLines: widget.wrapText ? null : 1,
@@ -307,16 +321,18 @@ class _SmartTextboxValueState extends State<_SmartTextboxValue> {
         style: widget.style,
       );
     }
-    return EditableText(
+    return SmartTextShift(
+      style: DefaultTextStyle.of(context).style.merge(widget.style), sideways: smartCaretRoom(widget.textAlign),
+      child: EditableText(
       controller: _controller,
       focusNode: _focusNode,
-      style: widget.style,
+      style: smartInputStyle(context, widget.style),
       cursorColor: widget.style.color ?? const Color(0xFF1E293B),
       backgroundCursorColor: const Color(0x00000000),
       textAlign: widget.textAlign,
       maxLines: widget.wrapText ? null : 1,
       onChanged: _typed,
       onSubmitted: (_) => _flush(),
-    );
+    ));
   }
 }

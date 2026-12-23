@@ -133,7 +133,9 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         widget.bound.record ?? widget.bound.value ?? button.clickValue;
     Future<void>.sync(() async {
       await widget.bound.onTap?.call(tapValue);
-      button.onClick?.call(tapValue);
+      // The page's action: the button stays busy until it is done.
+      final dynamic running = (button.onClick as dynamic)?.call(tapValue);
+      if (running is Future) await running;
     }).catchError((Object _) {}).whenComplete(() {
       _workingTimer?.cancel();
       _tapRunning = false;
@@ -213,8 +215,9 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
             : null;
     final Widget? labelWidget = hasLabel
         ? Flexible(
-            child: Text(
+            child: WebText(
               labelText,
+              breakWords: true,
               textAlign: smartTextAlign(button.labelAlignment),
               softWrap: button.wrapText,
               maxLines: button.wrapText ? null : 1,
@@ -283,7 +286,6 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         : Row(
             mainAxisAlignment: justify,
             crossAxisAlignment: crossAlign,
-            mainAxisSize: MainAxisSize.min,
             children: spacedChildren);
 
     final Color? underline = smartColor(button.underlineColor);
@@ -291,7 +293,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         ? 0
         : smartNumber(button.underlineWidth, 3, maximum: 24);
     Widget surface = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color ?? const Color(0xFF007AFF),
         gradient: fill.gradient,
         border: Border.all(
@@ -314,10 +316,18 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
                     ? const EdgeInsets.all(4)
                     : stacked
                         ? const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 6)
-                        : const EdgeInsets.symmetric(horizontal: 10),
+                            horizontal: 9, vertical: 7)
+                        // 10px and the 1px border CSS lays outside it.
+                        : const EdgeInsets.symmetric(horizontal: 11),
+            // The caption starts at its own side, across the whole button.
             child: Align(
-              alignment: Alignment.center,
+              alignment: stacked
+                  ? switch (button.labelAlignment) {
+                      'left' => Alignment.centerLeft,
+                      'right' => Alignment.centerRight,
+                      _ => Alignment.center,
+                    }
+                  : Alignment.center,
               child: content,
             ),
           ),
@@ -336,7 +346,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
     surface = SmartShapeMask(shapeId: button.shapeId, child: surface);
     if (_focused && !disabled) {
       surface = DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           border: Border.all(color: const Color(0x73007AFF), width: 3),
           borderRadius: smartShapeRadius(button.shapeId, cornerRadius),
         ),

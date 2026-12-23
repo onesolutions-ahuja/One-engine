@@ -5,6 +5,7 @@
 // Binding properties that are data sources pass their saved source;
 // action bindings become event callbacks into the generated Go
 // functions. Other data bindings resolve on the Go server.
+import { noEffect } from './no-effect.mjs';
 import {
   NameRegistry, dartLiteral, dartString, fail, pascal, slug, snake,
 } from './names.mjs';
@@ -24,15 +25,31 @@ const WIDGET_CATALOG = JSON.parse(readFileSync(
 // server (layout nesting, data.json query filter/object/columns/
 // sort, visible/disabled binding state, page code); "runtime
 // ignores" keys are dead in the web runtime and drop silently.
-// Anything else is "needs widget" and blocks publish by default
-// (options.blockOnNeedsWidget === false opts out, tests only).
+// Anything else is "needs widget": a gap, warned in the publish report
+// (uiGaps); options.blockOnNeedsWidget === true makes it a hard stop.
 const DROPPED_CLASSIFICATION = JSON.parse(readFileSync(
   new URL('./dropped-classification.json', import.meta.url), 'utf8'));
-export const droppedClassification = (key) =>
-  DROPPED_CLASSIFICATION[key]
-  // Which rows and in what order is the data query's work (data.json), whatever component shows them.
-  ?? (/\.(filterLogic|sortDirection|tableSort)$/.test(key) ? 'host-handled' : 'needs widget');
+// Settings the generator itself turns into layout, on every component.
+const LAYOUT_SETTINGS = new Set([
+  'layoutParentId', 'parentId', 'layoutStyle', 'layoutResponsive', 'templatePlacement',
+  'fillRegion', 'standalonePresentation', 'presentationLayout',
+  'visibleFormula', 'disabledFormula',
+  // Which rows, in which order: the GO server's query.
+  'collectionFormula', 'sortField', 'sortDirection', 'filterLogic', 'tableSort',
+]);
+export const droppedClassification = (key) => {
+  const [type, name] = [key.slice(0, key.indexOf('.')), key.slice(key.indexOf('.') + 1)];
+  // Proven on the published component, so stronger than the saved list.
+  if (noEffect(type, name)) return 'runtime ignores';
+  return DROPPED_CLASSIFICATION[key]
+    ?? (LAYOUT_SETTINGS.has(name) ? 'host-handled' : 'needs widget');
+};
 export const droppedProperties = new Map();
+/** The saved settings of the last generated app that GO does not draw yet. */
+export const uiGaps = () => [...droppedProperties]
+  .filter(([key]) => droppedClassification(key) === 'needs widget')
+  .map(([key, count]) => ({ key, count }))
+  .sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1));
 
 // Every component type the converter catalog knows, plus
 // smart_report_builder from the smart_widgets API. Class name is
@@ -124,6 +141,66 @@ function hasFormula(value) {
   return value !== undefined && value !== null;
 }
 
+// Saved layout object, or the source of the converter's binding wrapper.
+const savedMap = (value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return value.kind === 'binding' ? savedMap(value.source) : value;
+};
+// Page layout -> device, as the web form factor names it.
+const deviceOf = (page) => page.variant === 'Mobile' ? 'Phone'
+  : page.variant === 'Tablet' ? 'Tablet' : 'Desktop';
+// layoutStyle with the device's own overrides on top (web
+// resolvePageComponentStyle; Dart twin: componentLayoutStyle).
+const layoutStyleOf = (component, device) => ({
+  ...savedMap(component.properties?.layoutStyle),
+  ...savedMap(savedMap(component.properties?.layoutResponsive)[device]),
+});
+// Not drawn at all: hidden in the layout settings for this device.
+const layoutHidden = (component, device) =>
+  layoutStyleOf(component, device).hidden === true;
+// Place and size on a free canvas (web fallbacks 0 / 0 / 320 / 180).
+function canvasFrame(component, device) {
+  const position = component.position ?? {};
+  const style = layoutStyleOf(component, device);
+  const pick = (styleKey, positionKey, fallback) =>
+    [style[styleKey], position[positionKey]]
+      .find((value) => typeof value === 'number' && Number.isFinite(value)) ?? fallback;
+  return {
+    left: pick('left', 'x', 0), top: pick('top', 'y', 0),
+    width: pick('width', 'width', 320), height: pick('height', 'height', 180),
+  };
+}
+// Drawing order: saved order, layoutStyle.zIndex on top (stable).
+const inDrawingOrder = (components, device) => components
+  .filter((component) => !layoutHidden(component, device))
+  .map((component, index) => ({
+    component, index, z: Number(layoutStyleOf(component, device).zIndex) || 0,
+  }))
+  .sort((a, b) => a.z - b.z || a.index - b.index)
+  .map(({ component }) => component);
+
+// A page is a free canvas only when it says so; every other page is a
+// template (web layoutMode).
+const isCanvasPage = (page) =>
+  (page.layout?.mode ?? page.meta?.layoutMode) === 'free-canvas';
+// Heights of a template component with no saved height (component.json
+// resize; Dart twin: flowFootprintHeights).
+const FLOW_HEIGHTS = {
+  smart_button: 48, smart_label: 40, smart_textbox: 46, smart_toggle: 40,
+  smart_multipage: 320, smart_card_grid: 350, smart_cart: 520, smart_dock: 72,
+  smart_icon: 64, smart_image: 300, smart_table: 440,
+};
+
+// Web event -> widget callback where the names differ. The cart's own
+// + / - actions reach the widget as one callback carrying delta 1 / -1.
+const EVENT_CALLBACKS = {
+  smart_cart: {
+    qtyIncrease: { callback: 'onQtyIcon', delta: 1 },
+    qtyDecrease: { callback: 'onQtyIcon', delta: -1 },
+    qtyIcon: { callback: 'onQtyIcon' },
+  },
+};
+
 // Saved JSON types vs widget parameter types (runtime coerces too).
 function coerceValue(value, type) {
   if (value === null || value === undefined || !type) return value;
@@ -137,7 +214,141 @@ function coerceValue(value, type) {
   return value;
 }
 
-function componentDart(component, page, level, used, bindings, nestedKeys) {
+// Settings whose saved source the widget itself needs: it decides from it
+// whether the box is a display or an input, and hides formula text.
+const KEEPS_SOURCE = new Set(['smart_text.textSource', 'smart_qr.textSource']);
+
+// A formula on an ordinary setting -> the Dart that reads its answer, in
+// the type the widget takes; null when the widget gets the saved source.
+function formulaSlot(type, name, binding, dartType, key) {
+  if (!['expression', 'data-reference'].includes(binding?.kind) || binding.scope === 'row') return null;
+  if (LIST_SETTINGS.has(name) || /^(objectApiName\d*|contextApiName|filterFormula|filters)$/.test(name)) return null;
+  if (KEEPS_SOURCE.has(`${type}.${name}`) || (type === 'smart_table' && name === 'textSource')) return null;
+  const read = `GeneratedFormula.binding(${dartString(key)})`;
+  switch (dartType) {
+    case 'String': return `GeneratedFormula.text(${dartString(key)})`;
+    case 'String?': return `${read}?.toString()`;
+    case 'bool': return `GeneratedFormula.formulaTruth(${read})`;
+    case 'bool?': return `${read} == null ? null : GeneratedFormula.formulaTruth(${read})`;
+    case 'SmartNumber': case 'Object': return `${read} ?? ''`;
+    case 'SmartNumber?': case 'Object?': return read;
+    default: return null;
+  }
+}
+const LIST_SETTINGS = new Set(['collectionFormula', 'selectorOptionsFormula', 'selectorPicklistField']);
+
+// Tabs and options typed as a JSON list are that list (web page binding).
+function savedList(name, value) {
+  if (!['tabs', 'options', 'items'].includes(name) || typeof value !== 'string' || !value.trim().startsWith('[')) return value;
+  try { return JSON.parse(value); } catch { return value; }
+}
+
+const repeatedEvents = (properties) =>
+  String(typeof properties.liveFlowRefreshEvents === 'string' ? properties.liveFlowRefreshEvents : 'refresh')
+    .split(',').map((name) => name.trim()).filter((name) => name && name !== 'start').slice(0, 3);
+
+// What @ThisPage.Name.Caption, .BackgroundColor ... change on a component
+// (web uiPropertyProps; the phone app uses smartLookSettings).
+function lookSettings(property, type) {
+  switch (property.toLowerCase()) {
+    case 'caption': return ['label'];
+    case 'backgroundcolor': return ['backgroundColor', 'shapeFill'];
+    case 'textcolor': return ['labelColor'];
+    case 'bordercolor': return ['borderColor'];
+    case 'iconcolor': return ['iconFillColor'];
+    case 'underlinecolor': return ['underlineColor'];
+    case 'icon': return [type === 'smart_button' ? 'shapeId' : 'iconId'];
+    default: return [];
+  }
+}
+
+// Every Name.Property an action of this app sets, by lower-case name.
+function propertyTargets(functions) {
+  const targets = new Map();
+  const walk = (node) => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== 'object') return;
+    if ((node.name === 'PROPERTY' || node.name === 'PAGEVALUE') && typeof node.object === 'string') {
+      const [name, property] = node.object.split('.').slice(-2);
+      if (lookSettings(property ?? '', '').length) {
+        const key = name.toLowerCase();
+        targets.set(key, (targets.get(key) ?? new Set()).add(property));
+      }
+    }
+    Object.values(node).forEach(walk);
+  };
+  walk(functions);
+  return targets;
+}
+
+// One component at its saved place on a canvas, in canvas pixels.
+function positionedDart(component, page, level, used, bindings, nestedKeys, device) {
+  const pad = '  '.repeat(level);
+  const frame = canvasFrame(component, device);
+  const child = componentDart(component, page, level + 1, used, bindings, nestedKeys)
+    .trim().replace(/,$/, '');
+  if (page.standalonePresentation === true && component.properties?.standalonePresentation === true) {
+    // The standalone component itself fills the screen.
+    return `${pad}Positioned.fill(\n${pad}  child: ${child},\n${pad}),`;
+  }
+  return [
+    `${pad}Positioned(`,
+    `${pad}  left: ${frame.left},`,
+    `${pad}  top: ${frame.top},`,
+    `${pad}  width: ${frame.width},`,
+    `${pad}  height: ${frame.height},`,
+    `${pad}  child: ${child},`,
+    `${pad}),`,
+  ].join('\n');
+}
+
+// One component in a template region or a template container.
+function flowDart(component, page, level, used, bindings, nestedKeys, device) {
+  const pad = '  '.repeat(level);
+  const style = layoutStyleOf(component, device);
+  const properties = component.properties ?? {};
+  const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+  const height = number(style.height) ?? number(properties.height)
+    ?? FLOW_HEIGHTS[component.type]
+    ?? (component.type === 'smart_container' ? undefined : 64);
+  const placement = savedMap(properties.templatePlacement ?? component.templatePlacement);
+  const bounded = (value, bound) => Math.max(-bound, Math.min(bound, number(value) ?? 0));
+  const settings = {
+    width: number(style.width), height,
+    padding: number(style.padding) || undefined,
+    margin: number(style.margin) || undefined,
+    opacity: number(style.opacity),
+    offsetX: bounded(placement.x, 10000) || undefined,
+    offsetY: bounded(placement.y, 10000) || undefined,
+    rotation: bounded(placement.rotation, 360) || undefined,
+  };
+  const child = componentDart(component, page, level + 1, used, bindings, nestedKeys)
+    .trim().replace(/,$/, '');
+  return [
+    `${pad}SmartFlowBox(`,
+    `${pad}  region: ${dartString(component.region || 'main')},`,
+    ...Object.entries(settings).filter(([, value]) => value !== undefined)
+      .map(([name, value]) => `${pad}  ${name}: ${value},`),
+    ...(properties.fillRegion === true ? [`${pad}  fillRegion: true,`] : []),
+    `${pad}  child: ${child},`,
+    `${pad}),`,
+  ].join('\n');
+}
+
+// Older pages saved the key spacing as numpadGap: the web uses it while
+// Gap itself was never typed.
+function savedProperties(component) {
+  const { numpadGap, ...properties } = component.properties ?? {};
+  if (numpadGap !== undefined && numpadGap !== null && ['smart_dock', 'smart_keyboard', 'smart_numpad'].includes(component.type)
+    && (properties.gap === undefined || properties.gap === null || component.defaultedProperties?.includes('gap'))) {
+    properties.gap = numpadGap;
+  }
+  return properties;
+}
+
+// tabOf: the MultiPage this component is a tab of (the tab fills it).
+function componentDart(component, page, level, used, bindings, nestedKeys, tabOf) {
+  const device = deviceOf(page);
   const widget = COMPONENT_WIDGETS[component.type];
   const where = `page ${page.variantKey ?? page.apiName}`;
   if (!widget) {
@@ -171,7 +382,7 @@ function componentDart(component, page, level, used, bindings, nestedKeys) {
     entry.properties.add(common);
     lines.push(`${inner}${common}: ${dartLiteral(value, component.id, inner)},`);
   }
-  const properties = component.properties ?? {};
+  const properties = savedProperties(component);
   for (const [name, value] of Object.entries(properties)) {
     if (name === 'label' && value === component.type) continue;
     if (!accepted.has(name) && name !== 'actionFlows') {
@@ -192,17 +403,51 @@ function componentDart(component, page, level, used, bindings, nestedKeys) {
         lines.push(`${inner}${name}: ${dartNestedLiteral(nestedBinding.converted ?? nestedBinding.value, value.functionsKey, '', inner, ownNestedKeys)},`);
         continue;
       }
-      const isSource = /Source$/.test(name) || /^objectApiName\d*$/.test(name)
-        || name === 'contextApiName';
-      const source = value.source;
-      if (isSource && (source === null || ['string', 'number', 'boolean'].includes(typeof source))) {
+      const slot = formulaSlot(component.type, name, nestedBinding,
+        WIDGET_CATALOG[widget]?.[name], value.functionsKey);
+      if (slot) {
+        // The server's answer for this setting, in this setting.
+        ownNestedKeys.add(value.functionsKey);
         entry.properties.add(name);
-        lines.push(`${inner}${name}: ${dartLiteral(source, component.id, inner)},`);
+        lines.push(`${inner}${name}: ${slot},`);
+        continue;
+      }
+      if (nestedBinding?.kind === 'data-value') {
+        const plain = coerceValue(savedList(name, nestedBinding.value), WIDGET_CATALOG[widget]?.[name]);
+        entry.properties.add(name);
+        lines.push(`${inner}${name}: ${dartLiteral(plain, component.id, inner)},`);
+        continue;
+      }
+      // Read once per row, or the rows' own inputs: the saved source.
+      const source = value.source;
+      if (source === null || ['string', 'number', 'boolean'].includes(typeof source)) {
+        entry.properties.add(name);
+        lines.push(`${inner}${name}: ${dartLiteral(coerceValue(source, WIDGET_CATALOG[widget]?.[name]), component.id, inner)},`);
       }
       continue;
     }
     entry.properties.add(name);
     lines.push(`${inner}${name}: ${dartLiteral(coerceValue(value, WIDGET_CATALOG[widget]?.[name]), component.id, inner)},`);
+  }
+  // A caption or colour an action sets (@ThisPage.PayBtn.Caption = ...):
+  // that value while there is one, else the page's own.
+  for (const property of page.lookTargets?.get(component.id) ?? []) {
+    const slot = `~${page.variantKey ?? page.apiName}/${component.id}/${property.toLowerCase()}`;
+    for (const name of lookSettings(property, component.type)) {
+      const type = WIDGET_CATALOG[widget]?.[name];
+      if (!type) continue;
+      const read = property.toLowerCase() === 'caption'
+        ? `GeneratedFormula.caption(${dartString(slot)})` : `GeneratedFormula.look(${dartString(slot)})`;
+      const start = `${inner}${name}: `;
+      const at = lines.findIndex((line) => line.startsWith(start));
+      if (at < 0) {
+        lines.push(`${start}${read}${type.endsWith('?') || type === 'Object' ? '' : " ?? ''"},`);
+      } else {
+        lines[at] = `${start}${read} ?? ${lines[at].slice(start.length)}`;
+      }
+      entry.properties.add(name);
+      ownNestedKeys.add(slot);
+    }
   }
   // Event callbacks: actionFlows events plus component events.
   const callbacks = [];
@@ -219,77 +464,106 @@ function componentDart(component, page, level, used, bindings, nestedKeys) {
       bindingKey: `${page.variantKey ?? page.apiName}/${component.id}/event:${event}`,
     });
   }
+  const routed = callbacks.filter(({ event }) => EVENT_CALLBACKS[component.type]?.[event]);
   for (const { event, bindingKey } of callbacks) {
+    if (routed.some((entry) => entry.event === event)) continue;
+    // What the page does by itself (start, Page Load, its Public Subs,
+    // repeated refreshes) is run by the page, not by the widget.
+    if (event === 'start' || event === 'pageLoad' || event.startsWith('sub_')) {
+      (used.scheduled ??= []).push({ id: component.id, bindingKey, event });
+      continue;
+    }
+    if (properties.liveFlowRefreshEnabled === true
+      && repeatedEvents(properties).includes(event)) {
+      const every = Number(properties.liveFlowRefreshIntervalMs);
+      (used.scheduled ??= []).push({ id: component.id, bindingKey, event,
+        every: Number.isFinite(every) ? Math.max(5000, Math.min(120000, every)) : 15000 });
+    }
     const callback = `on${pascal(event)}`;
     if (!accepted.has(callback)) {
+      // No event of its own: the widget reports it through its binding
+      // (an icon's tap, a text box's change); the page runs the action.
+      if (event === 'click' || event === 'change') {
+        (used.bound ??= new Map()).set(`${event}:${component.id}`, bindingKey);
+        continue;
+      }
       const key = `${component.type}.${callback}`;
       droppedProperties.set(key, (droppedProperties.get(key) ?? 0) + 1);
       continue;
     }
     entry.events.add(callback);
-    lines.push(`${inner}${callback}: (value) => GeneratedActions.run(`);
-    lines.push(`${inner}  context,`);
+    lines.push(`${inner}${callback}: (value) => page.run(`);
+    lines.push(`${inner}  ${dartString(component.id)},`);
     lines.push(`${inner}  ${dartString(bindingKey)},`);
     lines.push(`${inner}  ${dartString(event)},`);
     lines.push(`${inner}  value,`);
     lines.push(`${inner}),`);
   }
+  if (routed.length) {
+    // One widget callback, several saved actions: the web fires the
+    // button's own action, else the shared one (qtyIcon).
+    const own = (delta) => routed.find(({ event }) =>
+      EVENT_CALLBACKS[component.type][event].delta === delta)
+      ?? routed.find(({ event }) => EVENT_CALLBACKS[component.type][event].delta === undefined);
+    entry.events.add('onQtyIcon');
+    lines.push(`${inner}onQtyIcon: (value) {`);
+    lines.push(`${inner}  final Object? delta = value is Map ? value['delta'] : null;`);
+    for (const delta of [1, -1]) {
+      const target = own(delta);
+      if (!target) continue;
+      lines.push(`${inner}  if (delta == ${delta}) {`);
+      lines.push(`${inner}    page.run(`);
+      lines.push(`${inner}      ${dartString(component.id)},`);
+      lines.push(`${inner}      ${dartString(target.bindingKey)},`);
+      lines.push(`${inner}      ${dartString(target.event)},`);
+      lines.push(`${inner}      value,`);
+      lines.push(`${inner}    );`);
+      lines.push(`${inner}  }`);
+    }
+    lines.push(`${inner}},`);
+  }
   const children = component.children ?? [];
   if (children.length && component.type === 'smart_container') {
     entry.children = true;
-    // Container children sit at their saved x/y like the runtime
-    // canvas, scaled to the container's rendered size.
-    const containerWidth = Number(component.position?.width) || 320;
-    const containerHeight = Number(component.position?.height) || 180;
+    // Children sit at their saved x/y INSIDE the container (web
+    // nestedCanvasStyle), never scaled on their own: the page canvas
+    // scales everything once. A MultiPage tab is as big as the MultiPage.
+    const frame = canvasFrame(tabOf ?? component, device);
+    if (!isCanvasPage(page)) {
+      const gap = Number(layoutStyleOf(component, device).gap) || 0;
+      lines.push(`${inner}children: <Widget>[`);
+      children.filter((child) => !layoutHidden(child, device)).forEach((child, index) => {
+        if (index && gap > 0) lines.push(`${inner}  const SizedBox(height: ${gap}),`);
+        lines.push(flowDart(child, page, level + 2, used, bindings, nestedKeys, device));
+      });
+      lines.push(`${inner}],`);
+    } else {
     lines.push(`${inner}children: <Widget>[`);
-    lines.push(`${inner}  SizedBox(`);
-    lines.push(`${inner}    height: ${containerHeight},`);
-    lines.push(`${inner}    child: LayoutBuilder(`);
-    lines.push(`${inner}      builder: (BuildContext context, BoxConstraints constraints) {`);
-    lines.push(`${inner}        final double scaleX = constraints.maxWidth / ${containerWidth};`);
-    lines.push(`${inner}        final double scaleY = constraints.maxHeight / ${containerHeight};`);
-    lines.push(`${inner}        return Stack(`);
-    lines.push(`${inner}          children: <Widget>[`);
-    for (const child of children) {
-      const position = child.position ?? {};
-      // Saved child positions are page-canvas coordinates at page
-      // level and container-relative inside popups; a child that
-      // fits inside the container at its saved x/y is relative.
-      const rawX = Number(position.x) || 0;
-      const rawY = Number(position.y) || 0;
-      const relative = rawX + (Number(position.width) || 0) <= containerWidth + 60
-        && rawY + (Number(position.height) || 0) <= containerHeight + 60
-        && (Number(component.position?.x) || 0) > 0;
-      const x = relative ? rawX : rawX - (Number(component.position?.x) || 0);
-      const y = relative ? rawY : rawY - (Number(component.position?.y) || 0);
-      const width = Number(position.width) || 320;
-      const height = Number(position.height) || 180;
-      const childDart = componentDart(child, page, level + 6, used, bindings, nestedKeys)
-        .trimEnd().replace(/,$/, '');
-      lines.push(`${inner}            Positioned(`);
-      lines.push(`${inner}              left: ${x} * scaleX,`);
-      lines.push(`${inner}              top: ${y} * scaleY,`);
-      lines.push(`${inner}              width: ${width} * scaleX,`);
-      lines.push(`${inner}              height: ${height} * scaleY,`);
-      lines.push(`${inner}              child: ${childDart.trimStart()},`);
-      lines.push(`${inner}            ),`);
+    lines.push(`${inner}  SmartContainerCanvas(`);
+    lines.push(`${inner}    width: ${frame.width},`);
+    lines.push(`${inner}    height: ${frame.height},`);
+    lines.push(`${inner}    children: <Widget>[`);
+    for (const child of inDrawingOrder(children, device)) {
+      lines.push(positionedDart(child, page, level + 3, used, bindings, nestedKeys, device));
     }
-    lines.push(`${inner}          ],`);
-    lines.push(`${inner}        );`);
-    lines.push(`${inner}      },`);
-    lines.push(`${inner}    ),`);
+    lines.push(`${inner}    ],`);
     lines.push(`${inner}  ),`);
     lines.push(`${inner}],`);
+    }
   } else if (children.length && component.type === 'smart_multipage') {
     entry.pages = true;
     lines.push(`${inner}pages: <SmartMultipagePage>[`);
-    for (const child of children) {
+    for (const child of children.filter((item) => !layoutHidden(item, device))) {
       lines.push(`${inner}  SmartMultipagePage(`);
       lines.push(`${inner}    pageKey: ${dartString(child.id)},`);
       if (typeof child.label === 'string') {
         lines.push(`${inner}    label: ${dartString(child.label)},`);
       }
-      const childDart = componentDart(child, page, level + 3, used, bindings, nestedKeys)
+      const pageIcon = child.properties?.pageIcon;
+      if (typeof pageIcon === 'string' && pageIcon && pageIcon !== 'none') {
+        lines.push(`${inner}    icon: ${dartString(pageIcon)},`);
+      }
+      const childDart = componentDart(child, page, level + 3, used, bindings, nestedKeys, component)
         .trimEnd().replace(/,$/, '');
       lines.push(`${inner}    child: ${childDart.trimStart()},`);
       lines.push(`${inner}  ),`);
@@ -313,52 +587,79 @@ function componentDart(component, page, level, used, bindings, nestedKeys) {
       + `${inner}    ${rendered.trimStart().replace(/,$/, '')},\n`
       + `${pad}),`;
   }
-  if (component.visible === false || component.properties?.layerPopup === true) {
-    // Popups start hidden like the runtime; binding visible opens.
+  if (component.visible === false) {
+    // Switched off in Page Builder: the web never draws it. A popup
+    // (layerPopup) is not switched off: its visible formula or an action
+    // opens it, so it must stay able to show.
     return `${pad}Visibility(\n${inner}visible: false,\n${inner}child: ${rendered.trimStart()}\n${pad}),`;
   }
   return rendered;
 }
 
-function pageDart(pkg, page, className, used, bindings, nestedKeys) {
-  const roots = page.components;
+function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets) {
+  const roots = savedPage.components;
+  const names = [];
+  const plain = [];
+  const tabs = [];
+  const collections = [];
+  const live = [];
+  const lookTargets = new Map();
+  const describe = (components) => {
+    for (const component of components ?? []) {
+      if (component.stateName) {
+        names.push([component.id, component.stateName]);
+        const sets = targets.get(component.stateName.toLowerCase());
+        if (sets) lookTargets.set(component.id, sets);
+      }
+      if (component.collections?.length) collections.push([component.id, component.collections]);
+      if (['smart_icon', 'smart_image'].includes(component.type)) plain.push(component.id);
+      if (component.type === 'smart_multipage') {
+        tabs.push([component.id, (component.children ?? []).map((child) => child.id)]);
+      }
+      if (component.properties?.liveRefreshEnabled === true) live.push(component.id);
+      describe(component.children);
+    }
+  };
+  describe(roots);
+  const page = { ...savedPage, lookTargets };
+  used.bound = new Map();
+  used.scheduled = [];
+  const device = deviceOf(page);
   let child;
   if (!roots.length) {
     child = 'SizedBox.shrink()';
+  } else if (!isCanvasPage(page)) {
+    const fill = page.layout?.canvasFillColor;
+    child = [
+      'SmartTemplatePage(',
+      `        template: ${dartString(page.layout?.template || 'one-region')},`,
+      ...(page.standalonePresentation === true ? ['        fullscreen: true,'] : []),
+      ...(page.presentationLayout ? [`        presentationLayout: ${dartString(page.presentationLayout)},`] : []),
+      ...(typeof fill === 'string' && fill ? [`        canvasFillColor: ${dartString(fill)},`] : []),
+      '        children: <SmartFlowBox>[',
+      ...roots.filter((component) => !layoutHidden(component, device)).map((component) =>
+        flowDart(component, page, 5, used, bindings, nestedKeys, device)),
+      '        ],',
+      '      )',
+    ].join('\n');
   } else {
-    // Free-canvas layout like the web runtime: roots at their saved
-    // x/y/width/height, scaled from canvas size to the viewport.
-    const canvasWidth = Number(page.layout?.canvasWidth) || 1440;
-    const canvasHeight = Number(page.layout?.canvasHeight) || 900;
-    const positioned = roots.map((component) => {
-      const position = component.position ?? {};
-      const x = Number(position.x) || 0;
-      const y = Number(position.y) || 0;
-      const width = Number(position.width) || 320;
-      const height = Number(position.height) || 180;
-      const inner = componentDart(component, page, 7, used, bindings, nestedKeys)
-        .trimEnd().replace(/,$/, '');
-      return [
-        '              Positioned(',
-        `                left: ${x} * scaleX,`,
-        `                top: ${y} * scaleY,`,
-        `                width: ${width} * scaleX,`,
-        `                height: ${height} * scaleY,`,
-        `                child: ${inner.trimStart()},`,
-        '              ),',
-      ].join('\n');
-    }).join('\n');
-    child = `LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final double scaleX = constraints.maxWidth / ${canvasWidth};
-            final double scaleY = constraints.maxHeight / ${canvasHeight};
-            return Stack(
-              children: <Widget>[
-${positioned}
-              ],
-            );
-          },
-        )`;
+    // Every component at its saved place; SmartPageCanvas scales the whole
+    // page evenly, exactly like the published web page.
+    const canvasWidth = Number(page.layout?.canvasWidth) || 1920;
+    const canvasHeight = Number(page.layout?.canvasHeight) || 1080;
+    const fill = page.layout?.canvasFillColor;
+    child = [
+      'SmartPageCanvas(',
+      `        canvasWidth: ${canvasWidth},`,
+      `        canvasHeight: ${canvasHeight},`,
+      ...(typeof fill === 'string' && fill ? [`        canvasFillColor: ${dartString(fill)},`] : []),
+      ...(page.standalonePresentation === true ? ['        standalone: true,'] : []),
+      '        children: <Widget>[',
+      ...inDrawingOrder(roots, device).map((component) =>
+        positionedDart(component, page, 5, used, bindings, nestedKeys, device)),
+      '        ],',
+      '      )',
+    ].join('\n');
   }
   const title = typeof page.label === 'string' ? page.label : page.apiName;
   const componentIds = [];
@@ -391,17 +692,51 @@ ${positioned}
   };
   collectIds(roots);
   const appApi = pkg.manifest?.appApiName ?? pkg.manifest?.appId ?? 'app';
+  const boundActions = (event) => [...used.bound]
+    .filter(([key]) => key.startsWith(`${event}:`))
+    .map(([key, bindingKey]) => [key.slice(event.length + 1), bindingKey]);
+  const constMap = (name, entries) => (entries.length
+    ? `      ${name}: const <String, String>{\n${entries.map(([key, value]) =>
+      `        ${dartString(key)}: ${dartString(value)},\n`).join('')}      },\n` : '');
+  const listMap = (name, entries, pad) => (entries.length
+    ? `${pad}${name}: const <String, List<String>>{\n${entries.map(([key, values]) =>
+      `${pad}  ${dartString(key)}: <String>[${values.map((value) => dartString(value)).join(', ')}],\n`).join('')}${pad}},\n` : '');
+  const scheduleDart = () => {
+    const action = ({ id, bindingKey, event }) =>
+      `SmartPageAction(${dartString(id)}, ${dartString(bindingKey)}, ${dartString(event)})`;
+    const all = used.scheduled;
+    // start first, then Page Load.
+    const opens = all.filter((item) => item.event === 'start')
+      .concat(all.filter((item) => item.event === 'pageLoad'));
+    const subs = all.filter((item) => item.event.startsWith('sub_'));
+    const repeats = all.filter((item) => item.every);
+    if (!opens.length && !subs.length && !repeats.length && !live.length) return '';
+    const list = (name, items) => (items.length
+      ? `        ${name}: <SmartPageAction>[\n${items.map((item) => `          ${action(item)},\n`).join('')}        ],\n` : '');
+    return '      schedule: const SmartPageSchedule(\n'
+      + list('opens', opens) + list('subs', subs)
+      + (live.length ? `        live: <String>[${live.map((id) => dartString(id)).join(', ')}],\n` : '')
+      + (repeats.length ? `        repeats: <SmartPageAction, int>{\n${repeats.map((item) =>
+        `          ${action(item)}: ${item.every},\n`).join('')}        },\n` : '')
+      + '      ),\n';
+  };
+  const startLines = [
+    plain.length ? `      plain: const <String>{${plain.map((id) => dartString(id)).join(', ')}},\n` : '',
+    constMap('tapActions', boundActions('click')),
+    constMap('changeActions', boundActions('change')),
+    listMap('tabs', tabs, '      '),
+    scheduleDart(),
+  ].join('');
   const seedLines = `
   @override
   void initState() {
     super.initState();
 ${seeds.join('\n')}
-    // Load page data from the Go server; each result fills only its
-    // own component's controller, rebuilding only that component.
-    GeneratedData.loadPage(
-      app: ${dartString(appApi)},
-      page: ${dartString(page.variantKey ?? page.apiName)},
-      bindingFor: bindingFor,
+    // The page loads its data and takes the taps; each answer fills only
+    // its own component's controller, rebuilding only that component.
+    page.start(
+      ids: _bindings.keys.toList(),
+${startLines}      request: widget.request,
     );
   }
 `;
@@ -414,7 +749,10 @@ import '${'..'}/shell.dart';
 
 /// ${title} page (${page.apiName}).
 class ${className} extends StatefulWidget {
-  const ${className}({super.key});
+  const ${className}({super.key, this.request = const SmartScreenRequest()});
+
+  /// What the page was opened with: its record, its tab.
+  final SmartScreenRequest request;
 
   @override
   State<${className}> createState() => _${className}State();
@@ -432,9 +770,22 @@ ${idList}
 
   SmartBindingController bindingFor(String id) =>
       _bindings.putIfAbsent(id, SmartBindingController.new);
+
+  /// This page while it is open: its values and its actions.
+  late final SmartPageSession page = GeneratedScreens.session(
+    app: ${dartString(appApi)},
+    page: ${dartString(page.variantKey ?? page.apiName)},
+    bindingFor: bindingFor,
+    context: () => mounted ? context : null,
+    recordId: widget.request.recordId,
+    names: const <String, String>{
+${names.map(([id, name]) => `      ${dartString(id)}: ${dartString(name)},`).join('\n')}
+    },
+${listMap('collections', collections, '    ')}${listMap('clears', Object.entries(page.clears ?? {}), '    ')}  );
 ${seedLines}
   @override
   void dispose() {
+    page.close();
     for (final SmartBindingController controller in _bindings.values) {
       controller.dispose();
     }
@@ -463,28 +814,74 @@ export function generateDart(pkg, options = {}) {
   // references; embedded in shell.dart so page data for them fills
   // GeneratedFormula only, never the component's scalar value.
   const nestedKeys = new Set();
+  const targets = propertyTargets(pkg.functions);
   const pages = [];
   for (const page of pkg.ui.pages) {
+    // A print template is paper, never a screen: it stays in ui.json only.
+    if (page.pageType === 'Print Template') continue;
     const className = classNames.claim(`${pascal(page.variantKey ?? page.apiName)}Page`);
     const fileName = fileNames.claim(`${snake(page.variantKey ?? page.apiName)}_page`);
     files.set(`web/lib/pages/${fileName}.dart`,
-      pageDart(pkg, page, className, used, bindings, nestedKeys));
+      pageDart(pkg, page, className, used, bindings, nestedKeys, targets));
     pages.push({ page, className, fileName });
   }
-  const home = pages.find(
-    (entry) => entry.page.apiName === (pkg.ui.homePageApiName ?? pkg.ui.pages[0].apiName),
-  ) ?? pages[0];
+  // One entry per page: the layouts saved for it, picked by screen size.
+  const byApi = new Map();
+  for (const entry of pages) {
+    byApi.set(entry.page.apiName, [...(byApi.get(entry.page.apiName) ?? []), entry]);
+  }
+  const homeApi = byApi.has(pkg.ui.homePageApiName)
+    ? pkg.ui.homePageApiName : pages[0].page.apiName;
+  const pageWidget = (api, request) => {
+    const entries = byApi.get(api);
+    const open = (className) => (request ? `${className}(request: request)` : `const ${className}()`);
+    if (entries.length === 1) return open(entries[0].className);
+    const variants = entries.map(({ page, className }) => {
+      const meta = page.meta ?? {};
+      const custom = page.variant === 'Custom' && meta.customTargetEnabled === true;
+      return [
+        '          SmartPageVariant(',
+        `            variant: ${page.variant ? dartString(page.variant) : 'null'},`,
+        ...(custom ? [
+          `            customMinWidth: ${Number(meta.customTargetMinWidth) || 320},`,
+          `            customMaxWidth: ${Number(meta.customTargetMaxWidth) || 10000},`,
+        ] : []),
+        `            builder: (BuildContext context) => ${open(className)},`,
+        '          ),',
+      ].join('\n');
+    }).join('\n');
+    return `SmartPageVariants(\n        variants: <SmartPageVariant>[\n${variants}\n        ],\n      )`;
+  };
   const imports = pages
     .map((entry) => `import 'pages/${entry.fileName}.dart';`)
     .join('\n');
-  const routes = pages
-    .map((entry) => `        ${dartString(entry.page.variantKey ?? entry.page.apiName)}: (context) => const ${entry.className}(),`)
-    .join('\n');
+  const variantKeys = pages.filter(({ page }) =>
+    page.variantKey && !byApi.has(page.variantKey));
+  const routes = [
+    ...[...byApi.keys()].map((api) =>
+      `        ${dartString(api)}: (context) => ${pageWidget(api)},`),
+    ...variantKeys.map(({ page, className }) =>
+      `        ${dartString(page.variantKey)}: (context) => const ${className}(),`),
+  ].join('\n');
+  const screens = [...byApi].map(([api, entries]) => {
+    const size = (page) => `Size(${Number(page.layout?.canvasWidth) || 1920}, ${Number(page.layout?.canvasHeight) || 1080})`;
+    return `  ${dartString(api)}: GeneratedScreen(
+    size: const ${size(entries[0].page)},
+    builder: (BuildContext context, SmartScreenRequest request) => ${pageWidget(api, true)},
+  ),`;
+  }).join('\n');
   const appName = pkg.manifest?.appName ?? pkg.manifest?.appApiName ?? 'App';
   files.set('web/lib/main.dart', `// Code generated by GO Publish codegen from ${appName} v${pkg.manifest?.version ?? pkg.ui.version ?? 1}. DO NOT EDIT.
 import 'package:flutter/material.dart';
+import 'package:smart_widgets/smart_widgets.dart';
 
 ${imports}
+import 'shell.dart';
+
+/// Every page SCREEN can open, by its API name.
+final Map<String, GeneratedScreen> _screens = <String, GeneratedScreen>{
+${screens}
+};
 
 /// Generated web app. Login is always via the platform; the shell
 /// binds the session to this tenant app before showing a page. A
@@ -497,7 +894,14 @@ class GeneratedApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: ${dartString(appName)},
-      home: const ${home.className}(),
+      navigatorKey: GeneratedScreens.navigator,
+      // Inter, like the published web app, also in menus and pop-ups.
+      theme: ThemeData(fontFamily: smartWebFontFamily),
+      builder: (BuildContext context, Widget? child) => DefaultTextStyle(
+        style: const TextStyle(fontFamily: smartWebFontFamily),
+        child: child ?? const SizedBox.shrink(),
+      ),
+      home: ${pageWidget(homeApi)},
       routes: <String, WidgetBuilder>{
 ${routes}
       },
@@ -506,6 +910,8 @@ ${routes}
 }
 
 void main() {
+  GeneratedScreens.pages = _screens;
+  SmartPageValues.deviceKey = smartBrowserDeviceKey();
   runApp(const GeneratedApp());
 }
 `);
@@ -538,6 +944,7 @@ void main() {
       + '\n  };'
     : 'static const Map<String, String> assetPaths = <String, String>{};';
   files.set('web/lib/shell.dart', `// Code generated by GO Publish codegen. DO NOT EDIT.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -655,6 +1062,17 @@ class GeneratedSession {
     return false;
   }
 
+  /// A person signed in on the page (SIGNIN): their token from now on.
+  static void adopt(Map<String, Object?> answer) {
+    final Object? token = answer['access_token'];
+    if (token is! String || token.isEmpty) return;
+    accessToken = token;
+    final Object? expiresIn = answer['expires_in'];
+    _expiresAt = expiresIn is num
+        ? DateTime.now().add(Duration(seconds: expiresIn.toInt()))
+        : null;
+  }
+
   /// One app session/refresh call; stores token + expiry on 200 and
   /// returns the HTTP status (0 on a network error).
   static Future<int> _post(String route) async {
@@ -739,6 +1157,23 @@ class GeneratedFormula {
   /// registered function key itself (bindingKey#path).
   static Object? actionBinding(String key) => binding(key) ?? key;
 
+  /// A text setting: blank until the server's answer arrives.
+  static String text(String key) => binding(key)?.toString() ?? '';
+
+  /// A colour or icon an action set; null while the design's own shows.
+  static String? look(String key) {
+    final String text = _trees[key]?.toString() ?? '';
+    return text.isEmpty ? null : text;
+  }
+
+  /// A caption an action set, blank included; null while none is.
+  static String? caption(String key) =>
+      _trees.containsKey(key) ? text(key) : null;
+
+  /// A page opened anew starts without the last visit's answers.
+  static void forget(String page) => _trees.removeWhere((String key, _) =>
+      key.startsWith('\$page/') || key.startsWith('~\$page/'));
+
   /// Stores one resolved binding tree/value and rebuilds only the
   /// components waiting on that key. Unchanged data does not bump.
   static void store(String key, Object? value) {
@@ -775,235 +1210,185 @@ class GeneratedFormula {
   }
 }
 
-/// Page data from Agent 2's HTTP API: POST
-/// /api/go/apps/{app}/pages/{page}/data returns data keyed by binding
-/// key. Each result fills only its component's SmartBindingController
-/// (rows, value, options), so only that component rebuilds.
-class GeneratedData {
+/// The Go server behind the pages: page data and actions.
+class GeneratedData implements SmartPageServer {
+  const GeneratedData(this.app);
+
+  final String app;
+
   /// Test/dev override: binding key -> result, no HTTP.
   static Map<String, Object?>? testData;
 
-  // Current page context for action refresh, and the last data seen
-  // per binding key so refresh touches only changed components.
-  static String currentApp = '';
-  static String currentPage = '';
-  static SmartBindingController Function(String id)? currentBindingFor;
-  static final Map<String, String> _lastSeen = <String, String>{};
-  static SmartBindingController Function(String id)? _lastBindingFor;
-
-  static Future<void> loadPage({
-    required String app,
-    required String page,
-    required SmartBindingController Function(String id) bindingFor,
-    Map<String, Object?> values = const <String, Object?>{},
+  @override
+  Future<Map<String, Object?>> pageData(
+    String page,
+    Map<String, Object?> values,
+    List<String> changed, {
+    List<String> live = const <String>[],
   }) async {
-    currentApp = app;
-    currentPage = page;
-    currentBindingFor = bindingFor;
-    GeneratedActions.app = app;
-    Map<String, Object?> data;
-    if (testData != null) {
-      data = testData!;
-    } else {
-      // On 401 the token was revoked/expired server-side: renew the
-      // app session once (force) and retry the load once.
-      http.Response? response;
-      for (int attempt = 0; attempt < 2; attempt++) {
-        if (!await GeneratedSession.ensure(force: attempt > 0)) return;
+    if (testData != null) return testData!;
+    final Map<String, Object?> answer = await _post(
+      'pages/\$page/data',
+      <String, Object?>{'values': values, 'changed': changed, 'live': live},
+    );
+    final Object? data = answer['data'];
+    return data is Map
+        ? Map<String, Object?>.from(data)
+        : const <String, Object?>{};
+  }
+
+  @override
+  Future<Map<String, Object?>> action({
+    required String page,
+    required String bindingKey,
+    required String event,
+    required Map<String, Object?> values,
+    required List<String> changed,
+    required String requestId,
+  }) async {
+    if (testData != null) return const <String, Object?>{};
+    final Map<String, Object?> answer =
+        await _post('actions', <String, Object?>{
+      'bindingKey': bindingKey,
+      'event': event,
+      'page': page,
+      'values': values,
+      'changed': changed,
+      'requestId': requestId,
+    });
+    GeneratedSession.adopt(answer);
+    return answer;
+  }
+
+  Future<Map<String, Object?>> _post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    http.Response? response;
+    // A 401 means the token ended: renew once and send again. The first
+    // try was refused before it ran, and requestId stops a double run.
+    for (int attempt = 0; attempt < 2; attempt++) {
+      if (!await GeneratedSession.ensure(force: attempt > 0)) {
+        throw const SmartPageError('Please sign in again.');
+      }
+      try {
         response = await http.post(
-          Uri.parse(
-            '\${GeneratedSession.baseUrl}/api/go/apps/\$app/pages/\$page/data',
-          ),
+          Uri.parse('\${GeneratedSession.baseUrl}/api/go/apps/\$app/\$path'),
           headers: <String, String>{
             'Authorization': 'Bearer \${GeneratedSession.accessToken}',
             'Content-Type': 'application/json',
           },
-          body: jsonEncode(<String, Object?>{'values': values}),
+          body: jsonEncode(body),
         );
-        if (response.statusCode != 401) break;
+      } on http.ClientException {
+        throw const SmartPageError('No connection. Please try again.');
       }
-      if (response == null || response.statusCode != 200) {
-        debugPrint('GeneratedData.loadPage \$page: '
-            '\${response?.statusCode}');
-        return;
-      }
-      final Object? decoded = jsonDecode(response.body);
-      data = decoded is Map && decoded['data'] is Map
-          ? Map<String, Object?>.from(decoded['data'] as Map)
-          : <String, Object?>{};
+      if (response.statusCode != 401) break;
     }
-    applyData(data, bindingFor);
-  }
-
-  /// Applies results only where the data actually changed since last
-  /// seen, so an action refresh rebuilds only changed components,
-  /// never the whole page.
-  static void applyData(
-    Map<String, Object?> data,
-    SmartBindingController Function(String id) bindingFor,
-  ) {
-    // A fresh page instance has fresh controllers seeded hidden/
-    // disabled: identical data must apply again, not dedupe away.
-    if (_lastBindingFor != bindingFor) {
-      _lastSeen.clear();
-      _lastBindingFor = bindingFor;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(response!.body);
+    } on FormatException {
+      decoded = null;
     }
-    for (final MapEntry<String, Object?> entry in data.entries) {
-      // The Go page handler returns every evaluated binding tree
-      // under one 'bindings' map keyed by binding key.
-      if (entry.key == 'bindings' && entry.value is Map) {
-        applyData(
-          Map<String, Object?>.from(entry.value as Map),
-          bindingFor,
-        );
-        continue;
-      }
-      // A single nested slot refreshed on its own: 'key#path'.
-      if (entry.key.contains('#')) {
-        GeneratedFormula.store(entry.key, entry.value);
-        continue;
-      }
-      final List<String> parts = entry.key.split('/');
-      if (parts.length < 2) continue;
-      // Every result is also a resolved tree for nested slots.
-      GeneratedFormula.store(entry.key, entry.value);
-      final String encoded = jsonEncode(entry.value);
-      if (_lastSeen[entry.key] == encoded) continue;
-      _lastSeen[entry.key] = encoded;
-      // visibleFormula / disabledFormula results drive binding
-      // state only, preserving rows/value already applied. Truth is
-      // the web pageFormulaTruth; a disabled formula that errors
-      // stays disabled (web disabledWhen fails closed), a visible
-      // formula that errors hides. No result at all leaves the
-      // seeded hidden/disabled state untouched.
-      if (entry.key.endsWith('/visibleFormula')) {
-        bindingFor(parts[1]).update(
-          (SmartBinding current) => current.copyWith(visible: GeneratedFormula.formulaTruth(entry.value)),
-        );
-      } else if (entry.key.endsWith('/disabledFormula')) {
-        bindingFor(parts[1]).update(
-          (SmartBinding current) => current.copyWith(
-            disabled: entry.value == 'FORMULAERROR' ||
-                GeneratedFormula.formulaTruth(entry.value),
-          ),
-        );
-      } else if (GeneratedFormula.nestedKeys.contains(entry.key)) {
-        // Nested tree: the owning component rebuilds from
-        // GeneratedFormula; its scalar binding value is not the tree.
-        continue;
-      } else {
-        applyResult(bindingFor(parts[1]), entry.value);
-      }
+    if (response!.statusCode != 200) {
+      Object? message = decoded is Map ? decoded['error'] : null;
+      if (message is Map) message = message['message'];
+      if (message is! String && decoded is Map) message = decoded['message'];
+      throw SmartPageError(
+        message is String && message.isNotEmpty
+            ? message
+            : 'The request failed',
+      );
     }
-  }
-
-  /// After an action: apply only changedData from the result
-  /// (Agent 2 re-runs queries touching written objects and returns
-  /// changedQueryIds + changedData keyed by binding key). No page
-  /// re-read; only those components rebuild.
-  static Future<void> refreshAfterAction(Object? result) async {
-    final SmartBindingController Function(String id)? bindingFor =
-        currentBindingFor;
-    if (bindingFor == null) return;
-    if (result is Map) {
-      final Object? changed = result['changedData'];
-      if (changed is Map) {
-        applyData(Map<String, Object?>.from(changed), bindingFor);
-      }
-      final Object? values = result['Values'] ?? result['values'];
-      if (values is Map) {
-        applyData(
-          <String, Object?>{
-            for (final MapEntry<dynamic, dynamic> entry in values.entries)
-              if ('\${entry.key}'.contains('/') ||
-                  '\${entry.key}' == 'bindings')
-                '\${entry.key}': entry.value,
-          },
-          bindingFor,
-        );
-      }
-    }
-  }
-
-  static void applyResult(SmartBindingController controller, Object? result) {
-    if (result is Map && result['Records'] is List) {
-      final List<Map<String, Object?>> rows = <Map<String, Object?>>[
-        for (final Object? record in result['Records'] as List)
-          if (record is Map) Map<String, Object?>.from(record),
-      ];
-      controller.update((SmartBinding current) => current.copyWith(
-            value: rows.isEmpty ? null : rows.first,
-            record: rows.isEmpty ? null : rows.first,
-            rows: rows,
-            options: <SmartOption>[
-              for (final Map<String, Object?> row in rows)
-                SmartOption(
-                  value: row['Id'] ?? row['id'],
-                  label: '\${row['Name'] ?? row['Label'] ?? row['Id'] ?? ''}',
-                ),
-            ],
-          ));
-    } else {
-      controller.update(
-          (SmartBinding current) => current.copyWith(value: result));
-    }
+    return decoded is Map
+        ? Map<String, Object?>.from(decoded)
+        : const <String, Object?>{};
   }
 }
 
-/// Runs a generated Go action through Agent 2's HTTP API:
-/// POST /api/go/apps/{app}/actions {bindingKey, event, values}.
-class GeneratedActions {
-  static String app = GeneratedSession.appApiName;
+/// One page SCREEN can open.
+class GeneratedScreen {
+  const GeneratedScreen({required this.size, required this.builder});
 
-  static Future<void> run(
-    BuildContext context,
-    String bindingKey,
-    String event,
-    Object? value,
+  /// The page's own canvas: a pop-up keeps this shape.
+  final Size size;
+  final Widget Function(BuildContext context, SmartScreenRequest request)
+      builder;
+}
+
+/// Opens pages: in this window or as a pop-up.
+class GeneratedScreens {
+  static final GlobalKey<NavigatorState> navigator =
+      GlobalKey<NavigatorState>();
+  static Map<String, GeneratedScreen> pages =
+      const <String, GeneratedScreen>{};
+
+  static SmartPageSession session({
+    required String app,
+    required String page,
+    required SmartBindingController Function(String id) bindingFor,
+    required BuildContext? Function() context,
+    required String recordId,
+    required Map<String, String> names,
+    Map<String, List<String>> collections = const <String, List<String>>{},
+    Map<String, List<String>> clears = const <String, List<String>>{},
+  }) {
+    GeneratedFormula.forget(page);
+    return SmartPageSession(
+      page: page,
+      server: GeneratedData(app),
+      bindingFor: bindingFor,
+      context: context,
+      host: () => navigator.currentContext ?? context(),
+      onSetting: GeneratedFormula.store,
+      onLook: (String id, String property, Object? value) =>
+          GeneratedFormula.store('~\$page/\$id/\${property.toLowerCase()}', value),
+      onScreen: open,
+      names: names,
+      collections: collections,
+      clears: clears,
+      recordId: recordId,
+    );
+  }
+
+  static Future<bool> open(
+    SmartPageSession from,
+    SmartScreenRequest request,
   ) async {
-    if (app.isEmpty) {
-      debugPrint('GeneratedActions.run \$bindingKey \$event (no session)');
-      return;
-    }
-    // Same requestId on the 401 retry: the first attempt was refused
-    // before running, and the id dedupes if it somehow did run.
-    final String requestId =
-        '\$bindingKey:\$event:\${DateTime.now().microsecondsSinceEpoch}';
-    http.Response? response;
-    for (int attempt = 0; attempt < 2; attempt++) {
-      if (!await GeneratedSession.ensure(force: attempt > 0)) {
-        debugPrint('GeneratedActions.run \$bindingKey \$event (no session)');
-        return;
+    GeneratedScreen? screen = pages[request.page];
+    for (final String name in pages.keys) {
+      if (screen != null) break;
+      if (name.toLowerCase() == request.page.toLowerCase()) {
+        screen = pages[name];
       }
-      response = await http.post(
-        Uri.parse('\${GeneratedSession.baseUrl}/api/go/apps/\$app/actions'),
-        headers: <String, String>{
-          'Authorization': 'Bearer \${GeneratedSession.accessToken}',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode(<String, Object?>{
-          'bindingKey': bindingKey,
-          'event': event,
-          'page': GeneratedData.currentPage,
-          'values': <String, Object?>{'value': value},
-          'requestId': requestId,
-        }),
+    }
+    final BuildContext? where = navigator.currentContext ?? from.context();
+    if (screen == null || where == null || !where.mounted) return false;
+    final GeneratedScreen target = screen;
+    if (request.popup != null) {
+      await openSmartScreen(
+        where,
+        page: (BuildContext context) => target.builder(context, request),
+        canvasWidth: target.size.width,
+        canvasHeight: target.size.height,
+        mode: request.popup!,
       );
-      if (response.statusCode != 401) break;
+      return true;
     }
-    if (response == null || response.statusCode != 200) {
-      debugPrint('GeneratedActions.run \$bindingKey: '
-          '\${response?.statusCode}');
-      return;
-    }
-    Object? result;
-    try {
-      result = jsonDecode(response.body);
-    } catch (_) {
-      result = null;
-    }
-    if (result is Map && result['result'] is Map) result = result['result'];
-    await GeneratedData.refreshAfterAction(result);
+    // In this window: pop-ups close and the page takes its place at once.
+    unawaited(
+      Navigator.of(where, rootNavigator: true).pushAndRemoveUntil<void>(
+        PageRouteBuilder<void>(
+          pageBuilder: (BuildContext context, _, __) =>
+              target.builder(context, request),
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+        ),
+        (_) => false,
+      ),
+    );
+    return true;
   }
 }
 `);
@@ -1059,7 +1444,10 @@ linter:
   if (droppedProperties.size) {
     const blocking = [...droppedProperties.keys()]
       .filter((key) => droppedClassification(key) === 'needs widget');
-    if (blocking.length && options.blockOnNeedsWidget !== false) {
+    // Owner decision 2026-12-23: a setting GO does not draw yet is a
+    // warning in the publish report (uiGaps), never a blocked publish.
+    // blockOnNeedsWidget: true is for tests that want the hard stop.
+    if (blocking.length && options.blockOnNeedsWidget === true) {
       fail(`publish blocked: ${blocking.length} dropped properties need widget support: ${blocking.slice(0, 10).join(', ')}`, 'PARITY.md');
     }
     const section = (title, classification) => {
@@ -1075,10 +1463,10 @@ linter:
       + 'server (layout nesting, data.json query filter/object/'
       + 'columns/sort, visible/disabled binding state, page code). '
       + 'Runtime-ignored keys are dead in the web runtime and drop '
-      + 'silently. Any other dropped key blocks publish.\n\n'
+      + 'silently. Any other dropped key is a gap: listed here and in the publish warnings.\n\n'
       + section('Host-handled', 'host-handled')
       + section('Runtime ignores', 'runtime ignores')
-      + section('Needs widget (blocks publish)', 'needs widget'));
+      + section('Needs widget (gap)', 'needs widget'));
   }
   if (options.includeSmartWidgetsStub !== false) {
     const usedWidgets = [...used.values()]

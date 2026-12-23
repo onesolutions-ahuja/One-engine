@@ -200,6 +200,8 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
   int? get _dataCap => smartNumberIsTyped(widget.tabs.tabCount) ? _count : null;
 
   String _rowLabel(Map<String, Object?> row) {
+    final String? resolved = smartRowPropertyText(row, 'textSource');
+    if (resolved != null) return resolved;
     final String source = widget.tabs.textSource.trim();
     final RegExpMatch? field =
         RegExp(r'^=?\s*@?(?:[A-Za-z][A-Za-z0-9_]*\.)*([A-Za-z][A-Za-z0-9_]*)$')
@@ -224,7 +226,12 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
       return [
         for (final SmartOption option
             in bound.options!.take(_dataCap ?? bound.options!.length))
-          _TabItem(label: option.label, id: option.value),
+          _TabItem(
+            label: option.label,
+            id: option.value,
+            record: option.record,
+            disabled: option.disabled,
+          ),
       ];
     }
     if (bound.rows != null) {
@@ -236,7 +243,10 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
               label: _rowLabel(row),
               id: row['Id'] ?? row['id'] ?? row['value'],
               record: row,
-              disabled: row['disabled'] == true || row['disabled'] == 'true',
+              disabled: row['disabled'] == true ||
+                  row['disabled'] == 'true' ||
+                  smartHasRowProperty(row, 'itemDisabledWhen') &&
+                      smartRowPropertyTruth(row, 'itemDisabledWhen'),
             ),
       ];
     }
@@ -366,10 +376,17 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                 ? tabWidth
                 : null,
         height: vertical ? null : math.min(tabHeight, viewportHeight),
+        alignment: vertical
+            ? null
+            : switch (tabs.labelAlignment) {
+                'left' => Alignment.centerLeft,
+                'right' => Alignment.centerRight,
+                _ => Alignment.center,
+              },
         padding: smartAppearanceNumber(tabs.padding, 0, 128) == null
             ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
             : EdgeInsets.all(smartAppearanceNumber(tabs.padding, 0, 128)!),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color:
               isSelected && selectedFill.gradient != null ? null : background,
           gradient: isSelected ? selectedFill.gradient : fill.gradient,
@@ -391,15 +408,19 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                   color: isSelected ? selectedColor : const Color(0x00000000),
                 ),
               ),
-            Align(
+            Padding(
+              // The edge is 4 wide where the other sides are 1.
+              padding: EdgeInsets.only(left: vertical ? 3 : 0),
+              child: Align(
               alignment: switch (tabs.labelAlignment) {
                 'left' => Alignment.centerLeft,
                 'right' => Alignment.centerRight,
                 _ => Alignment.center,
               },
               widthFactor: vertical || tabs.wrapText ? null : 1,
-              child: Text(
+              child: WebText(
                 item.label,
+                breakWords: true,
                 textAlign: smartTextAlign(tabs.labelAlignment),
                 maxLines: tabs.wrapText ? null : 1,
                 softWrap: tabs.wrapText,
@@ -410,10 +431,16 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                   color: tabTextColor,
                   fontFamily: smartFontFamily(tabs.fontFamily),
                   fontWeight:
-                      tabs.headerBold ? FontWeight.w700 : FontWeight.w400,
-                  height: tabs.wrapText ? 1.15 : 1.2,
+                      // Unset is the style sheet's medium weight.
+                      switch (tabs.headerBold) {
+                    true => FontWeight.w700,
+                    false => FontWeight.w400,
+                    null => FontWeight.w500,
+                  },
+                  height: tabs.wrapText ? 1.15 : 1.5,
                 ),
               ),
+            ),
             ),
           ],
         ),
@@ -421,7 +448,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
       if (_focused == index && !disabled) {
         content = DecoratedBox(
           position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             border: Border.all(color: const Color(0x73007AFF), width: 3),
             borderRadius: BorderRadius.circular(radius),
           ),
@@ -525,7 +552,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
               alignment: left ? Alignment.centerLeft : Alignment.centerRight,
               decoration: fadeColor == null
                   ? null
-                  : BoxDecoration(
+                  : SmartDecoration(
                       gradient: LinearGradient(
                         begin:
                             left ? Alignment.centerLeft : Alignment.centerRight,
@@ -538,7 +565,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
               child: Container(
                 width: 28,
                 height: 28,
-                decoration: const BoxDecoration(
+                decoration: const SmartDecoration(
                   color: Color(0xFFFFFFFF),
                   shape: BoxShape.circle,
                   boxShadow: [
@@ -571,7 +598,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                     alignment: Alignment.centerLeft,
                     child: Padding(
                       padding: EdgeInsets.all(segmented ? 2 : 0),
-                      child: Text(
+                      child: WebText(
                         'No matching records',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -603,7 +630,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
             );
           }
           final Widget shell = DecoratedBox(
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: segmented ? const Color(0x1F767680) : shellFill.color,
               gradient: segmented ? null : shellFill.gradient,
               borderRadius: segmented ? BorderRadius.circular(10) : null,

@@ -915,12 +915,10 @@ class _ComponentRenderer extends StatelessWidget {
     final double frameHeight = canvasFrame(component).height;
     final double frameWidth = canvasFrame(component).width;
     return [
-      SizedBox(
+      SmartContainerCanvas(
         width: frameWidth,
         height: frameHeight,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
+        children: [
             for (final Map<String, dynamic> child in positioned)
               Positioned(
                 left: canvasFrame(child).left,
@@ -951,8 +949,7 @@ class _ComponentRenderer extends StatelessWidget {
                   ],
                 ),
               ),
-          ],
-        ),
+        ],
       ),
     ];
   }

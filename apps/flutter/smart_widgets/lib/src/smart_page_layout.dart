@@ -71,6 +71,11 @@ Map<String, dynamic>? pickPageVariant(
   required double availableHeight,
 }) {
   final double byWidth = availableWidth / canvasWidth;
+  if (availableWidth <= 600) {
+    // A phone: as wide as the screen, never enlarged, and scrolls.
+    final double scale = math.min(1, math.max(0.01, byWidth));
+    return (scale: scale, scrolls: canvasHeight * scale > availableHeight + 1);
+  }
   final double byHeight = availableHeight / canvasHeight;
   if (byHeight < byWidth * 0.45) {
     return (scale: math.min(1, math.max(0.01, byWidth)), scrolls: true);
@@ -473,7 +478,8 @@ class SmartPageCanvas extends StatelessWidget {
 }
 
 /// The children of a container on a free canvas: each at its saved place
-/// inside the container, never moved or resized.
+/// inside the container, never moved or resized. When some stick out, the
+/// container scrolls to them (it scrolls down by itself).
 class SmartContainerCanvas extends StatelessWidget {
   const SmartContainerCanvas({
     super.key,
@@ -487,11 +493,34 @@ class SmartContainerCanvas extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        width: width,
-        height: height,
-        child: Stack(clipBehavior: Clip.none, children: children),
-      );
+  Widget build(BuildContext context) {
+    double right = 0;
+    double bottom = 0;
+    for (final Widget child in children) {
+      if (child is! Positioned || child.width == null || child.height == null) {
+        // Stretches over the whole container.
+        bottom = math.max(bottom, height);
+        continue;
+      }
+      right = math.max(right, (child.left ?? 0) + child.width!);
+      bottom = math.max(bottom, (child.top ?? 0) + child.height!);
+    }
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final double shown = box.hasBoundedWidth ? box.maxWidth : width;
+        final Widget canvas = SizedBox(
+          width: math.max(shown, right),
+          // The container itself fills up to its own height.
+          height: math.max(0, bottom),
+          child: Stack(clipBehavior: Clip.none, children: children),
+        );
+        return right <= shown + 0.5
+            ? canvas
+            : SingleChildScrollView(
+                scrollDirection: Axis.horizontal, child: canvas);
+      },
+    );
+  }
 }
 
 /// What shows round a page that is smaller than the screen.

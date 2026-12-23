@@ -3,6 +3,7 @@
 // smart_container + smart/shared). The generator never overwrites this
 // file; generated properties live in smart_container.props.g.dart.
 
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/widgets.dart';
@@ -71,6 +72,9 @@ class SmartContainer extends SmartContainerProps {
     final double? appearanceGap = smartAppearanceNumber(gap, 0, 160);
     final double? appearanceBorderWidth =
         smartAppearanceNumber(borderWidth, 0, 24);
+    final double edge = border == null && appearanceBorderWidth == null
+        ? 0
+        : appearanceBorderWidth ?? 1;
     final List<Widget> spacedChildren = appearanceGap == null
         ? children
         : [
@@ -83,7 +87,7 @@ class SmartContainer extends SmartContainerProps {
     // not rebuild them (identical child widget instances).
     Widget surface = SmartShapeMask(
       shapeId: shapeId,
-      child: DecoratedBox(
+      child: Container(
         decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,
@@ -98,7 +102,11 @@ class SmartContainer extends SmartContainerProps {
         // Web .smart-container: column, stretch, packed to the top,
         // scrolls with hidden scrollbars; gap/padding only from the
         // page appearance tokens above.
-        child: LayoutBuilder(
+        // What sticks out of the box is cut off at the inside of its border.
+        child: ClipRRect(
+          borderRadius: smartShapeRadius(
+              shapeId, math.max(0, cornerRadius - edge)),
+          child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             return SingleChildScrollView(
               child: ConstrainedBox(
@@ -120,6 +128,7 @@ class SmartContainer extends SmartContainerProps {
               ),
             );
           },
+          ),
         ),
       ),
     );

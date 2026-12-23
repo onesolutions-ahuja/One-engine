@@ -197,9 +197,10 @@ export function resolveRegisteredTextProperties(
   const resolvedContext=withRecordTypeContext(formulaContext,record,properties.object);
   let next=properties;
   // Binding formulas on repeating rows are resolved by the row renderer.
+  // generalCode is the page's shared code (Subs), kept on its first component: never a text to work out.
   const authored=properties.properties;
   const extra=authored&&typeof authored==='object'&&!Array.isArray(authored)
-    ?Object.entries(authored).filter(([key,value])=>typeof value==='string'&&hasPageValue(value)
+    ?Object.entries(authored).filter(([key,value])=>key!=='generalCode'&&typeof value==='string'&&hasPageValue(value)
       &&!definitions.some(field=>field.propertyKey===key)).map(([propertyKey])=>({propertyKey,kind:'TEXT'})):[];
   for(const definition of [...definitions,...extra]){
     if(!['TEXT','LONG_TEXT','TEXTAREA','STRING'].includes(definition.kind))continue;

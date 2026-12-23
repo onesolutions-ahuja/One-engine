@@ -43,8 +43,9 @@ func TestPageFormulasReachTheirSettings(t *testing.T) {
 		pkg.functions.bindings[key] = parsed
 	}
 	pkg.pageBindings = indexPageBindings(pkg.functions.bindings)
-	// The converter loads every field once a formula reads the rows.
-	pkg.data.queriesByID["q1"].AllFields = true
+	// The memory store has no field list, so the formula's field is named.
+	shared := pkg.data.queriesByID["q1"]
+	shared.Fields = append(shared.Fields, queryField{Field: "Price", RelationshipPath: []string{"Price"}})
 	ctx := withRequestCache(context.Background())
 	data, err := server.runPreload(ctx, session, pkg, pkg.data.preloadByPage["home"], nil)
 	if err != nil {

@@ -143,6 +143,7 @@ type actionState struct {
 	effects   []Effect
 	needs     *NeedsInput
 	created   []CreatedRecord
+	pdfs      int
 	// boxes names each message box of the running steps (boxNames).
 	boxes         map[*step]string
 	bindingKey    string

@@ -64,6 +64,8 @@ type tapPlan struct {
 	Formulas []tapFormula                  `json:"formulas"`
 	Queries  map[string]tapQuery           `json:"queries"`
 	Sets     []tapSet                      `json:"sets"`
+	// Context: the page is about one record of this object.
+	Context string `json:"context,omitempty"`
 
 	objects     []string
 	permissions []string
@@ -115,6 +117,7 @@ func buildTapPlan(pkg *tenantPackage, page string) *tapPlan {
 		permissions: map[string]bool{}, company: map[string]bool{},
 	}
 	plan := planner.plan
+	plan.Context = pkg.contextObject(page)
 	for index := range pkg.data.Queries {
 		shared := &pkg.data.Queries[index]
 		if shared.Kind == "picklist" {

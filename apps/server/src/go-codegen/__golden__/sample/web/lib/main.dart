@@ -13,6 +13,12 @@ final Map<String, GeneratedScreen> _screens = <String, GeneratedScreen>{
   ),
 };
 
+/// Print templates, for PRINT and CREATEPDF only.
+final Map<String, GeneratedPaperBuilder> _papers =
+    <String, GeneratedPaperBuilder>{
+
+};
+
 /// Generated web app. Login is always via the platform; the shell
 /// binds the session to this tenant app before showing a page. A
 /// custom domain is bound to this one app; on the platform the app
@@ -31,7 +37,7 @@ class GeneratedApp extends StatelessWidget {
         style: const TextStyle(fontFamily: smartWebFontFamily),
         child: child ?? const SizedBox.shrink(),
       ),
-      home: const HomePage(),
+      home: GeneratedScreens.asked() ?? const HomePage(),
       routes: <String, WidgetBuilder>{
         'home': (context) => const HomePage(),
       },
@@ -41,6 +47,9 @@ class GeneratedApp extends StatelessWidget {
 
 void main() {
   GeneratedScreens.pages = _screens;
+  GeneratedScreens.papers = _papers;
   SmartPageValues.deviceKey = smartBrowserDeviceKey();
+  GeneratedScreens.followTill();
   runApp(const GeneratedApp());
+  GeneratedScreens.watch();
 }

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, lstatSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE, formulaScope, isFormulaValue, widgetForType } from './catalog.mjs';
-import { collectionNames, componentInstanceNames, componentStateName, pageClears } from './component-names.mjs';
+import { collectionNames, componentInstanceNames, componentStateName, pageClears, pageUses } from './component-names.mjs';
 import { convertBindingValue, collectSubs } from './formula/bindings.mjs';
 import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
@@ -196,6 +196,7 @@ function convertPage(page, report, context = {}) {
   // @ThisPage.<name> of every part, by the published app's rule.
   const stateNames = componentInstanceNames(flat);
   const clears = pageClears(flat, stateNames);
+  const uses = pageUses(flat);
   for (const c of flat) {
     const type = normalizeType(c.type);
     const stateName = componentStateName(stateNames.get(c.id));
@@ -389,6 +390,7 @@ function convertPage(page, report, context = {}) {
     meta: pageMeta,
     componentCount: flat.length,
     ...(Object.keys(clears).length ? { clears } : {}),
+    ...uses,
     components: roots,
   };
 }

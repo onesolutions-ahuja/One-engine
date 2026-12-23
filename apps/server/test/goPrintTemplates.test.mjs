@@ -25,7 +25,7 @@ const convert = (formula, extra = {}, app = {}) => convertApp({
 }, { memory: true, version: 1 });
 const links = (result) => result.report.unsupported.filter((u) => u.kind === 'page-link').map((u) => u.reason);
 
-test('a print template is kept, but never a screen, route or first page', () => {
+test('a print template becomes paper, but never a screen, route or first page', () => {
   const result = convert('PRINT(a_paper, "1")');
   assert.deepEqual(links(result), []);
   assert.equal(result.packages.ui.homePageApiName, 'front');
@@ -34,7 +34,11 @@ test('a print template is kept, but never a screen, route or first page', () => 
   const text = [...(files.files ?? files).entries()].filter(([name]) => name.startsWith('web/'))
     .map(([name, body]) => name + body).join('\n');
   assert.match(text, /'front': \(context\)/);
-  assert.doesNotMatch(text, /'a_paper': \(context\)|a_paper_desktop_page|APaper/);
+  assert.doesNotMatch(text, /'a_paper': \(context\)|'a_paper': GeneratedScreen|a_paper_desktop_page/);
+  // Only PRINT and CREATEPDF reach it.
+  assert.match(text, /_papers =[^;]*'a_paper': \(BuildContext context, SmartScreenRequest request\)/);
+  assert.match(text, /SmartPaperCanvas\(\s*canvasWidth: 400,\s*canvasHeight: 300,/);
+  assert.match(text, /src="go_device.js"/);
 });
 
 test('a name alone does not make a print template', () => {

@@ -142,3 +142,17 @@ export function pageClears(components, names) {
   }
   return clears;
 }
+
+/** What a page needs from the device it is open on. asksTill: it reads the
+ * till, so a device that is none yet is asked "Which till is this?".
+ * sells: its rows belong to its own sale, which paired screens follow; a
+ * page that follows another device (MirrorKey) never sells. */
+export function pageUses(components) {
+  const text = JSON.stringify(components.map((component) => component.properties ?? {}));
+  const follows = /@ThisPage\.Device\.MirrorKey\b/i.test(text);
+  return {
+    ...(/@ThisPage\.Till\b/i.test(text) ? { asksTill: true } : {}),
+    ...(!follows && /@ThisPage\.Session\.Id\b/i.test(text) ? { sells: true } : {}),
+    ...(follows ? { follows: true } : {}),
+  };
+}

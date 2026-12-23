@@ -17,6 +17,9 @@ export 'src/smart_mask.dart';
 export 'src/smart_font.dart';
 export 'src/smart_page_data.dart';
 export 'src/smart_page_session.dart';
+export 'src/smart_devices.dart';
+export 'src/smart_paper.dart'
+    show SmartPaperCanvas, SmartPaperScope;
 export 'src/smart_formula.dart';
 export 'src/smart_taps.dart' hide SmartRow;
 export 'src/smart_device_key.dart'

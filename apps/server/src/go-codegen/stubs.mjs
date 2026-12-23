@@ -863,6 +863,7 @@ class SmartScreenRequest {
 
 class SmartPageValues {
   static String deviceKey = '';
+  static String mirrorKey = '';
 }
 
 String smartBrowserDeviceKey() => '';
@@ -903,7 +904,10 @@ class SmartPageAnswer {
 abstract class SmartPageServer {
   Future<SmartPageAnswer> pageData(
       String page, Map<String, Object?> values, List<String> changed,
-      {List<String> live = const <String>[]});
+      {List<String> live = const <String>[],
+      List<String> objects = const <String>[]});
+
+  Future<Map<String, Object?>> send(String path, Map<String, Object?> body);
 
   Future<Map<String, Object?>> plan(String page);
 
@@ -917,7 +921,62 @@ abstract class SmartPageServer {
     required Map<String, Object?> values,
     required List<String> changed,
     required String requestId,
+    Map<String, Object?> answers = const <String, Object?>{},
   });
+}
+
+/// Device API of the real package (smart_devices.dart).
+abstract class SmartDeviceHost {
+  String get app;
+  SmartPageServer get server;
+  BuildContext? get overlay;
+  WidgetBuilder? paper(String name, String recordId);
+  Future<Map<String, Object?>> device(String name, Map<String, Object?> input);
+}
+
+Future<Map<String, Object?>> smartBrowserCall(
+        String name, Map<String, Object?> input) async =>
+    <String, Object?>{};
+
+class SmartDevices {
+  SmartDevices(this.host);
+  final SmartDeviceHost host;
+
+  Future<bool> run(
+          SmartPageSession from, Map<Object?, Object?> effect) async =>
+      false;
+  Future<Object?> answer(
+          SmartPageSession from, Map<Object?, Object?> needs) async =>
+      null;
+  Future<void> pairedScreens(SmartPageSession page, String id) async {}
+  Future<void> askTill() async {}
+  Future<void> autoOpen() async {}
+  void watch() {}
+  void stop() {}
+}
+
+class SmartPaperCanvas extends StatelessWidget {
+  const SmartPaperCanvas({
+    super.key,
+    required this.canvasWidth,
+    required this.canvasHeight,
+    required this.session,
+    this.canvasFillColor,
+    this.children = const <Widget>[],
+  });
+
+  final double canvasWidth;
+  final double canvasHeight;
+  final SmartPageSession session;
+  final String? canvasFillColor;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: canvasWidth,
+        height: canvasHeight,
+        child: Stack(children: children),
+      );
 }
 
 class SmartPageSession {
@@ -932,11 +991,19 @@ class SmartPageSession {
             SmartPageSession from, SmartScreenRequest request)
         onScreen,
     void Function(String id, String property, Object? value)? onLook,
+    Future<bool> Function(
+            SmartPageSession from, Map<Object?, Object?> effect)?
+        onEffect,
+    Future<Object?> Function(
+            SmartPageSession from, Map<Object?, Object?> needs)?
+        onNeeds,
     Map<String, String> names = const <String, String>{},
     Map<String, List<String>> collections = const <String, List<String>>{},
     Map<String, List<String>> clears = const <String, List<String>>{},
     String recordId = '',
   });
+
+  static final String client = '';
 
   final String page;
   final BuildContext? Function() context;

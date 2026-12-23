@@ -1347,9 +1347,17 @@ func (state *actionState) createPDFStep(ctx context.Context, current *step) erro
 	// answer under "createPdf" (a file id string or {FileId}).
 	// Nothing is saved until then; an uploaded PDF is not rolled
 	// back by a later failure, matching the main runtime.
-	if answer, ok := state.inputs.Answers["createPdf"]; ok {
+	// Several PDFs in one action each have their own answer.
+	state.pdfs++
+	key := "createPdf"
+	if state.pdfs > 1 {
+		key = fmt.Sprintf("createPdf%d", state.pdfs)
+	}
+	if answer, ok := state.inputs.Answers[key]; ok {
 		fileID := ""
 		switch value := answer.(type) {
+		case map[string]any:
+			fileID = toText(value["FileId"])
 		case string:
 			fileID = value
 		case Record:
@@ -1359,7 +1367,7 @@ func (state *actionState) createPDFStep(ctx context.Context, current *step) erro
 		return nil
 	}
 	state.needs = &NeedsInput{
-		Kind: NeedsCreatePDF, Key: "createPdf",
+		Kind: NeedsCreatePDF, Key: key,
 		Template: current.Object, RecordID: recordID,
 	}
 	return errNeedsInput

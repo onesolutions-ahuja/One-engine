@@ -37,6 +37,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:smart_widgets/smart_widgets.dart' show SmartPageSession;
+
 /// One HTTP response, transport-neutral so tests can inject a fake or
 /// a real local HttpServer.
 class ShellHttpResponse {
@@ -408,6 +410,7 @@ class GoServerClient {
     Map<String, Object?> values = const {},
     List<String> changed = const [],
     List<String> live = const [],
+    List<String> objects = const [],
   }) async {
     final ShellHttpResponse response = await _send(
         'POST',
@@ -419,10 +422,27 @@ class GoServerClient {
           // Only what reads these page values comes back.
           if (changed.isNotEmpty) 'changed': changed,
           if (live.isNotEmpty) 'live': live,
+          if (objects.isNotEmpty) 'objects': objects,
           'hold': true,
         });
     return decodeJsonObject(response);
   }
+
+  /// Anything else the app asks: [path] is under the app, or under
+  /// /api/go when it starts with /.
+  Future<Map<String, dynamic>> sendToApp({
+    required String appApiName,
+    required String path,
+    required String accessToken,
+    required Map<String, Object?> body,
+  }) async =>
+      decodeJsonObject(await _send(
+          'POST',
+          _go(path.startsWith('/')
+              ? '/api/go$path'
+              : '/api/go/apps/${Uri.encodeComponent(appApiName)}/$path'),
+          accessToken: accessToken,
+          jsonBody: body));
 
   /// What a page's actions and formulas are (taps that show at once).
   Future<Map<String, dynamic>> fetchPagePlan({
@@ -491,6 +511,7 @@ class GoServerClient {
           'answers': answers,
           if (changed.isNotEmpty) 'changed': changed,
           'hold': true,
+          'client': SmartPageSession.client,
           'requestId': requestId,
         });
     return decodeJsonObject(response);

@@ -692,6 +692,7 @@ func (service *transactionService) InTransaction(ctx context.Context, session Se
 			if err != nil {
 				return err
 			}
+			markClient(ctx, tx)
 			savepoint := "flow_start_" + strings.ReplaceAll(id, "-", "")
 			if _, err := tx.exec(ctx, "SAVEPOINT "+savepoint); err != nil {
 				return err

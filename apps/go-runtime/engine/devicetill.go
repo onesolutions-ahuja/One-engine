@@ -360,3 +360,184 @@ func (core *engineCore) tillSaved(ctx context.Context, tx querier, session Sessi
 	_, err := tx.exec(ctx, `DELETE FROM md_till_logins WHERE tenant_id = $1 AND till_id = $2`, session.tenantID, recordID)
 	return err
 }
+
+// ---- "Which till is this?" ----------------------------------------------
+
+const tillTakeoverNeeded = "is in use on another device. Type the code shown in the corner of its customer display"
+
+type tillRequest struct {
+	Values map[string]Value `json:"values"`
+	TillID string           `json:"tillId"`
+	// Code: shown in the corner of the till's own customer display.
+	Code string `json:"code"`
+}
+
+// handleTill answers this device's till, or the tills it can be.
+func (server *Server) handleTill(writer http.ResponseWriter, request *http.Request, session Session) {
+	body, ok := server.readTillRequest(writer, request, session)
+	if !ok {
+		return
+	}
+	ctx := request.Context()
+	till, _ := nestedValue(body.Values, []string{"ThisPage", "Till"})
+	if id, _ := nestedValue(body.Values, []string{"ThisPage", "Till", "Id"}); toText(id) != "" {
+		writeJSON(writer, http.StatusOK, map[string]any{"till": till, "tills": []any{}})
+		return
+	}
+	result, err := server.services.Data.Query(ctx, session, Query{
+		Object: tillObject, AllFields: true, Limit: 100, Sort: []SortField{{Field: "Name"}},
+		Filter: &Filter{Operator: FilterAnd, Children: []*Filter{
+			{Operator: FilterEqual, Field: "DeviceType", Value: tillDeviceType},
+			{Operator: FilterEqual, Field: "Active", Value: true},
+		}},
+	})
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	tills := make([]map[string]string, 0, len(result.Records))
+	for _, record := range result.Records {
+		tills = append(tills, map[string]string{"Id": recordIDText(record),
+			"Name": toText(record["Name"]), "Code": toText(record["Code"])})
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"till": nil, "tills": tills})
+}
+
+func (server *Server) readTillRequest(writer http.ResponseWriter, request *http.Request, session Session) (tillRequest, bool) {
+	var body tillRequest
+	if _, err := server.packageFor(request.Context(), session, request.PathValue("app")); err != nil {
+		writeError(writer, err)
+		return body, false
+	}
+	if err := readJSON(request, &body); err != nil {
+		writeError(writer, &Error{Code: CodeValidation, Message: "Invalid request body"})
+		return body, false
+	}
+	body.Values = server.fillPageValues(request.Context(), request, session, body.Values)
+	return body, true
+}
+
+// handleTillAssign sets this device up as one till. It is an ordinary
+// edit of the Named Device: the person's own rights decide.
+func (server *Server) handleTillAssign(writer http.ResponseWriter, request *http.Request, session Session) {
+	body, ok := server.readTillRequest(writer, request, session)
+	if !ok {
+		return
+	}
+	key, _ := nestedValue(body.Values, []string{"ThisPage", "Device", "Key"})
+	if err := server.core.assignTill(request.Context(), session, toText(key), body.TillID, body.Code,
+		limitText(clientAddress(request), 64), limitText(request.UserAgent(), 255)); err != nil {
+		writeError(writer, err)
+		return
+	}
+	till, _ := server.core.tillOfDevice(request.Context(), session, toText(key))
+	if toText(till["Id"]) == "" {
+		writeError(writer, &Error{Code: CodeConflict, Message: "The Till could not be set up for this device"})
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"till": till})
+}
+
+func (core *engineCore) assignTill(ctx context.Context, session Session, deviceKey, tillID, code, ip, agent string) error {
+	refuse := func(message string) error { return &Error{Code: CodeValidation, Message: message} }
+	if !deviceKeyPattern.MatchString(deviceKey) {
+		return refuse("This device has no valid device key")
+	}
+	if tillID == "" {
+		return refuse("Choose a Till")
+	}
+	till, err := core.services.Records.Get(ctx, session, tillObject, tillID)
+	if err != nil {
+		return err
+	}
+	if toText(till["DeviceType"]) != tillDeviceType {
+		return refuse("Choose a Till")
+	}
+	if !truthy(till["Active"]) {
+		return refuse("That Till is not active")
+	}
+	if holder := toText(till["DeviceId"]); holder != "" && holder != deviceKey {
+		if err := core.checkTakeover(ctx, session, holder, toText(till["Name"]), code); err != nil {
+			return err
+		}
+	}
+	return core.withWriteTransaction(ctx, func(txCore *engineCore) error {
+		services := txCore.buildServices()
+		// The key moves: the till this device was before lets it go first.
+		others, err := services.Data.Query(ctx, session, Query{Object: tillObject, AllFields: true, Limit: 10,
+			Filter: &Filter{Operator: FilterAnd, Children: []*Filter{
+				{Operator: FilterEqual, Field: "DeviceType", Value: tillDeviceType},
+				{Operator: FilterEqual, Field: "DeviceId", Value: deviceKey},
+			}}})
+		if err != nil {
+			return err
+		}
+		for _, other := range others.Records {
+			if id := recordIDText(other); id != tillID {
+				if _, err := services.Records.Update(ctx, session, tillObject, id,
+					map[string]Value{"DeviceId": nil}, UpdateOptions{}); err != nil {
+					return err
+				}
+			}
+		}
+		values := map[string]Value{"DeviceId": deviceKey}
+		// Kept for the manager, where the company has these fields.
+		if rules, err := txCore.loadObjectRules(ctx, session, tillObject, false); err == nil && rules != nil {
+			for field, value := range map[string]Value{"DeviceSetUpAt": time.Now().UTC().Format(time.RFC3339),
+				"DeviceSetUpBy": session.UserID(), "DeviceIp": ip, "DeviceAgent": agent} {
+				if rules.fields[field] != nil {
+					values[field] = value
+				}
+			}
+		}
+		_, err = services.Records.Update(ctx, session, tillObject, tillID, values, UpdateOptions{})
+		return err
+	})
+}
+
+// checkTakeover: a till in use on another open device with a customer
+// display is only given to someone who can read the code on that display.
+func (core *engineCore) checkTakeover(ctx context.Context, session Session, holderKey, name, code string) error {
+	if !core.postgres() || !deviceKeyPattern.MatchString(holderKey) {
+		return nil
+	}
+	rows, err := core.querierFor(ctx).query(ctx, `
+SELECT (d.offline IS NOT TRUE AND d.seen_at > now() - interval '3 minutes') AS online,
+  EXISTS (SELECT 1 FROM md_screen_pairings p WHERE p.tenant_id = $1 AND p.mirror_key = $2
+    AND p.revoked_at IS NULL AND p.approved_at IS NOT NULL
+    AND EXISTS (SELECT 1 FROM md_sessions s WHERE s.tenant_id = p.tenant_id
+      AND s.family_id = ANY(p.session_families) AND s.revoked_at IS NULL
+      AND s.last_seen_at > now() - interval '1 minute')) AS screens,
+  COALESCE(d.corner_secret, '') AS corner_secret
+FROM md_screen_devices d WHERE d.tenant_id = $1 AND d.device_key = $2`, session.tenantID, holderKey)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 || !rowBool(rows[0], "online") || !rowBool(rows[0], "screens") || rowString(rows[0], "corner_secret") == "" {
+		return nil
+	}
+	secret, minute := rowString(rows[0], "corner_secret"), time.Now().Unix()/60
+	if typed := strings.TrimSpace(code); len(typed) == 4 &&
+		(typed == cornerCodeFor(secret, minute) || typed == cornerCodeFor(secret, minute-1)) {
+		return nil
+	}
+	if !core.allowPairingTry(session) {
+		return &Error{Code: CodeConflict, Message: "Too many tries. Wait a minute and try again"}
+	}
+	if name == "" {
+		name = "This till"
+	}
+	return &Error{Code: CodeConflict, Message: name + " " + tillTakeoverNeeded}
+}
+
+// reportSale tells the screens paired with this device which sale it is
+// on. A page is never held up by it.
+func (core *engineCore) reportSale(ctx context.Context, session Session, values map[string]Value) {
+	key, _ := nestedValue(values, []string{"ThisPage", "Device", "Key"})
+	if deviceKey, _ := key.(string); deviceKey == "" || !guestRecordPattern.MatchString(session.FamilyID()) {
+		return
+	}
+	if err := core.screenReportSession(ctx, session, key, session.FamilyID()); err != nil {
+		log.Printf("go-runtime: sale of this device: %v", err)
+	}
+}

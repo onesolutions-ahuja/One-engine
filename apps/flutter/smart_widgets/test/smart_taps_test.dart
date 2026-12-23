@@ -208,6 +208,15 @@ _Json _lines(List<_Json> rows) => <String, Object?>{
     };
 
 class _Server implements SmartPageServer {
+  final Map<String, Object?> posted = <String, Object?>{};
+
+  @override
+  Future<Map<String, Object?>> send(
+      String path, Map<String, Object?> body) async {
+    posted[path] = body;
+    return <String, Object?>{};
+  }
+
   final List<_Json> sent = <_Json>[];
   final List<Completer<_Json>> answers = <Completer<_Json>>[];
   final List<List<String>> asked = <List<String>>[];
@@ -215,7 +224,8 @@ class _Server implements SmartPageServer {
   @override
   Future<SmartPageAnswer> pageData(
       String page, _Json values, List<String> changed,
-      {List<String> live = const <String>[]}) async {
+      {List<String> live = const <String>[],
+      List<String> objects = const <String>[]}) async {
     asked.add(changed);
     return SmartPageAnswer(changed.isEmpty
         ? <String, Object?>{
@@ -244,6 +254,7 @@ class _Server implements SmartPageServer {
     required _Json values,
     required List<String> changed,
     required String requestId,
+    Map<String, Object?> answers = const <String, Object?>{},
   }) {
     sent.add(values);
     final Completer<_Json> answer = Completer<_Json>();

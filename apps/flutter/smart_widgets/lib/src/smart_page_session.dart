@@ -6,12 +6,18 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart'
+    show HitTestEntry, HitTestTarget, PointerDeviceKind;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 
 import 'smart_binding.dart';
+import 'smart_device_key.dart';
+import 'smart_formula.dart';
 import 'smart_page_data.dart';
 import 'smart_render_helpers.dart';
+import 'smart_taps.dart';
 
 /// A part's name inside formulas: spaces and hyphens become _.
 String? smartPartName(Object? name) {
@@ -119,6 +125,10 @@ class SmartPageValues {
   /// finds with it. The app sets it once when it starts.
   static String deviceKey = '';
 
+  /// The device this window follows (a customer display opened by its
+  /// till): @ThisPage.Device.MirrorKey. Blank for every other window.
+  static String mirrorKey = '';
+
   /// Component id -> its name on the page.
   final Map<String, String> names;
 
@@ -207,6 +217,9 @@ class SmartPageValues {
 
   bool get hasChanged => _changed.isNotEmpty;
 
+  /// The names changed and not yet asked for.
+  Set<String> get changedNames => <String>{..._changed};
+
   /// The names changed since the last call: what reads them is out of date.
   List<String> takeChanged() {
     final List<String> names = _changed.toList();
@@ -227,7 +240,10 @@ class SmartPageValues {
             _spelling[entry.key]!: entry.value,
           'Input': <String, Object?>{'recordId': recordId},
           if (deviceKey.isNotEmpty)
-            'Device': <String, Object?>{'Key': deviceKey},
+            'Device': <String, Object?>{
+              'Key': deviceKey,
+              if (mirrorKey.isNotEmpty) 'MirrorKey': mirrorKey,
+            },
         },
         if (withEvent)
           'event': event is Map
@@ -450,27 +466,11 @@ Future<void> openSmartScreen(
         canvasWidth,
         (screen.height * 0.94 - 4) * shape,
       ].reduce(math.min);
-      return Container(
+      return _PopupSheet(
         width: width,
         height: width / shape,
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFFFFF),
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: const <BoxShadow>[
-            BoxShadow(
-                color: Color(0x59000000),
-                offset: Offset(0, 24),
-                blurRadius: 64),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Stack(children: <Widget>[
-            Positioned.fill(child: page(context)),
-            if (!locked)
-              Positioned(left: 10, top: 10, child: _RoundClose(onTap: close)),
-          ]),
-        ),
+        onClose: locked ? null : close,
+        child: Builder(builder: page),
       );
     },
   );
@@ -490,6 +490,30 @@ bool closeSmartScreen(BuildContext context) {
   }
   return true;
 }
+
+/// A small window of the app itself (paired screens, which till): round
+/// close button at the top left, swipe down to close.
+Future<void> showSmartWindow(BuildContext context,
+        {required double width, required WidgetBuilder builder}) =>
+    Navigator.of(context, rootNavigator: true)
+        .push<void>(_SmartScreenRoute<void>(
+      barrier: const Color(0x590F172A),
+      builder: (BuildContext context) {
+        final Size screen = MediaQuery.sizeOf(context);
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: screen.height * 0.94),
+          child: _PopupSheet(
+            width: math.min(width, screen.width * 0.94),
+            onClose: () => Navigator.of(context).maybePop(),
+            shadow: const BoxShadow(
+                color: Color(0x47000000),
+                offset: Offset(0, 18),
+                blurRadius: 50),
+            child: SingleChildScrollView(child: Builder(builder: builder)),
+          ),
+        );
+      },
+    ));
 
 class _BackBar extends StatelessWidget {
   const _BackBar({required this.onTap});
@@ -522,6 +546,231 @@ class _BackBar extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// The pop-up itself: its corners follow the page's own full-size sheet
+/// (web matchSheetRadius), and a finger can swipe it down to close it.
+class _PopupSheet extends StatefulWidget {
+  const _PopupSheet({
+    required this.width,
+    this.height,
+    required this.onClose,
+    this.shadow = const BoxShadow(
+        color: Color(0x59000000), offset: Offset(0, 24), blurRadius: 64),
+    required this.child,
+  });
+
+  final double width;
+
+  /// Null: as high as what is in it.
+  final double? height;
+  final BoxShadow shadow;
+
+  /// Null when only the page itself closes it.
+  final VoidCallback? onClose;
+  final Widget child;
+
+  @override
+  State<_PopupSheet> createState() => _PopupSheetState();
+}
+
+class _PopupSheetState extends State<_PopupSheet>
+    with SingleTickerProviderStateMixin {
+  final GlobalKey _box = GlobalKey();
+  final List<Timer> _looks = <Timer>[];
+  late final AnimationController _slide;
+  double _radius = 12;
+
+  // The finger: where and when it came down; whether it moves the sheet.
+  int? _finger;
+  Offset _from = Offset.zero;
+  Duration _since = Duration.zero;
+  bool _dragging = false;
+  bool _leaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _slide = AnimationController.unbounded(vsync: this);
+    // The page is drawn a moment after the pop-up opens.
+    for (final int wait in const <int>[0, 150, 600]) {
+      _looks.add(Timer(Duration(milliseconds: wait), _matchCorners));
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final Timer timer in _looks) {
+      timer.cancel();
+    }
+    _slide.dispose();
+    super.dispose();
+  }
+
+  void _matchCorners() {
+    final RenderObject? box = _box.currentContext?.findRenderObject();
+    if (!mounted || box is! RenderBox || !box.hasSize) return;
+    double radius = 0;
+    int seen = 0;
+    void look(RenderObject object) {
+      if (++seen > 2000) return;
+      if (object is RenderDecoratedBox && object.hasSize) {
+        final Decoration drawn = object.decoration;
+        final BorderRadiusGeometry? corners =
+            drawn is BoxDecoration ? drawn.borderRadius : null;
+        if (corners is BorderRadius && corners.topLeft.x > radius) {
+          final Rect own = MatrixUtils.transformRect(
+              object.getTransformTo(box), Offset.zero & object.size);
+          if ((own.width - box.size.width).abs() <= 3 &&
+              (own.height - box.size.height).abs() <= 3) {
+            radius = corners.topLeft.x;
+          }
+        }
+      }
+      object.visitChildren(look);
+    }
+
+    box.visitChildren(look);
+    if (radius > 0 && radius != _radius) {
+      setState(() => _radius = math.min(radius, 48));
+    }
+  }
+
+  // Typing, and lists that are scrolled down, keep their own drags.
+  bool _taken(Offset place) {
+    final RenderObject? box = _box.currentContext?.findRenderObject();
+    if (box is! RenderBox) return true;
+    final BoxHitTestResult hit = BoxHitTestResult();
+    box.hitTest(hit, position: box.globalToLocal(place));
+    for (final HitTestEntry<HitTestTarget> entry in hit.path) {
+      final HitTestTarget target = entry.target;
+      if (target is RenderEditable) return true;
+    }
+    bool scrolled = false;
+    void visit(Element element) {
+      if (scrolled) return;
+      if (element is StatefulElement && element.state is ScrollableState) {
+        final ScrollableState list = element.state as ScrollableState;
+        final RenderObject? shown = element.renderObject;
+        if (axisDirectionToAxis(list.axisDirection) == Axis.vertical &&
+            list.position.hasPixels &&
+            list.position.pixels > 0 &&
+            shown is RenderBox &&
+            shown.hasSize &&
+            (Offset.zero & shown.size).contains(shown.globalToLocal(place))) {
+          scrolled = true;
+          return;
+        }
+      }
+      element.visitChildren(visit);
+    }
+
+    (_box.currentContext! as Element).visitChildren(visit);
+    return scrolled;
+  }
+
+  void _down(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.touch || _leaving) return;
+    if (_finger != null) {
+      _back();
+      return;
+    }
+    if (_taken(event.position)) return;
+    _finger = event.pointer;
+    _from = event.position;
+    _since = event.timeStamp;
+    _dragging = false;
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (event.pointer != _finger) return;
+    final Offset moved = event.position - _from;
+    if (!_dragging) {
+      if (moved.dy < 8 && moved.dx.abs() < 8) return;
+      // Sideways or upwards: an ordinary scroll, not a close.
+      if (moved.dy <= 0 || moved.dx.abs() > moved.dy) {
+        _finger = null;
+        return;
+      }
+      _dragging = true;
+    }
+    _slide.value = math.max(0, moved.dy);
+  }
+
+  void _up(PointerUpEvent event) {
+    if (event.pointer != _finger) return;
+    final double way = _slide.value;
+    final bool dragged = _dragging;
+    final int took =
+        math.max(1, (event.timeStamp - _since).inMilliseconds);
+    if (dragged &&
+        (way > math.min(140, (context.size?.height ?? 560) * 0.25) ||
+            (way > 40 && way / took > 0.6))) {
+      _finger = null;
+      _leaving = true;
+      unawaited(_slide
+          .animateTo(MediaQuery.sizeOf(context).height,
+              duration: const Duration(milliseconds: 200),
+              curve: const Cubic(.4, 0, 1, 1))
+          .whenComplete(() => widget.onClose?.call()));
+      return;
+    }
+    _back();
+  }
+
+  void _back() {
+    _finger = null;
+    if (_dragging) {
+      unawaited(_slide.animateTo(0,
+          duration: const Duration(milliseconds: 180),
+          curve: const Cubic(.2, .8, .2, 1)));
+    }
+    _dragging = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final BorderRadius corners = BorderRadius.circular(_radius);
+    final VoidCallback? close = widget.onClose;
+    final Widget sheet = Container(
+      width: widget.width,
+      height: widget.height,
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFFFF),
+        borderRadius: corners,
+        boxShadow: <BoxShadow>[widget.shadow],
+      ),
+      child: ClipRRect(
+        borderRadius: corners,
+        child: Stack(key: _box, children: <Widget>[
+          if (widget.height == null)
+            widget.child
+          else
+            Positioned.fill(child: widget.child),
+          if (close != null)
+            Positioned(left: 10, top: 10, child: _RoundClose(onTap: close)),
+        ]),
+      ),
+    );
+    if (close == null) return sheet;
+    return Listener(
+      onPointerDown: _down,
+      onPointerMove: _move,
+      onPointerUp: _up,
+      onPointerCancel: (_) => _back(),
+      child: AnimatedBuilder(
+        animation: _slide,
+        builder: (BuildContext context, Widget? child) => Transform.translate(
+          offset: Offset(0, _slide.value),
+          child: Opacity(
+            opacity: (1 - _slide.value / 800).clamp(0.6, 1).toDouble(),
+            child: child,
+          ),
+        ),
+        child: sheet,
+      ),
+    );
+  }
 }
 
 class _RoundClose extends StatelessWidget {
@@ -680,15 +929,46 @@ class SmartPageSchedule {
   final Map<SmartPageAction, int> repeats;
 }
 
+/// A page's data by binding key, and the rows its taps read.
+class SmartPageAnswer {
+  const SmartPageAnswer(this.data, [this.held]);
+
+  /// As the server sends it.
+  factory SmartPageAnswer.of(Map<String, Object?> answer) {
+    final Object? data = answer['data'];
+    return SmartPageAnswer(
+      data is Map ? Map<String, Object?>.from(data) : const <String, Object?>{},
+      answer['held'],
+    );
+  }
+
+  final Map<String, Object?> data;
+  final Object? held;
+}
+
 /// How a page reaches its GO server.
 abstract class SmartPageServer {
   /// The page's data by binding key; with [changed] only what reads those
   /// page values.
-  Future<Map<String, Object?>> pageData(
+  Future<SmartPageAnswer> pageData(
       String page, Map<String, Object?> values, List<String> changed,
-      {List<String> live = const <String>[]});
+      {List<String> live = const <String>[],
+      List<String> objects = const <String>[]});
 
-  /// Runs one action and returns the server's whole answer.
+  /// Anything else the app asks its server: devices, paper, tills ...
+  /// [path] is under the app, or under /api/go when it starts with /.
+  Future<Map<String, Object?>> send(String path, Map<String, Object?> body);
+
+  /// What the page's actions and formulas are, so taps show at once.
+  /// Empty when the server cannot say: every tap then waits for it.
+  Future<Map<String, Object?>> plan(String page);
+
+  /// The rows those actions read. [shown]: ids listed now, by object.
+  Future<Map<String, Object?>> held(String page, Map<String, Object?> values,
+      Map<String, List<String>> shown);
+
+  /// Runs one action and returns the server's whole answer. [answers]:
+  /// what the app found out for it (a location, a finished PDF).
   Future<Map<String, Object?>> action({
     required String page,
     required String bindingKey,
@@ -696,6 +976,7 @@ abstract class SmartPageServer {
     required Map<String, Object?> values,
     required List<String> changed,
     required String requestId,
+    Map<String, Object?> answers = const <String, Object?>{},
   });
 }
 
@@ -711,6 +992,7 @@ class SmartPageSession {
     required this.onScreen,
     this.onLook,
     this.onEffect,
+    this.onNeeds,
     this.onWarning,
     Map<String, String> names = const <String, String>{},
     Map<String, List<String>> collections = const <String, List<String>>{},
@@ -750,10 +1032,25 @@ class SmartPageSession {
   final Future<bool> Function(
       SmartPageSession from, Map<Object?, Object?> effect)? onEffect;
 
+  /// What the server must know before an action can go on (location,
+  /// create-pdf): the answer, or null when this app has none.
+  final Future<Object?> Function(
+      SmartPageSession from, Map<Object?, Object?> needs)? onNeeds;
+
   /// A note from the server that stops nothing.
   final void Function(String message)? onWarning;
 
   final SmartPageValues values;
+
+  /// This open app: the server does not tell it of its own saves.
+  static final String client = newSmartDeviceKey();
+
+  /// The page has its data, or [loadError] says why not.
+  bool loaded = false;
+  String loadError = '';
+
+  /// Nothing is being asked or run now.
+  bool get quiet => loaded && _running == 0 && !_refreshing;
 
   /// Every page open now, the newest last (@Pages.Name.Part.Value).
   static final List<SmartPageSession> open = <SmartPageSession>[];
@@ -774,6 +1071,14 @@ class SmartPageSession {
   int _asked = 0;
   int _running = 0;
   bool _overlapped = false;
+
+  // The server's last answers, and what waiting taps show on top of them.
+  final Map<String, Object?> _base = <String, Object?>{};
+  Map<String, Object?> _drawn = const <String, Object?>{};
+  SmartTaps? _taps;
+
+  // The last tap already shown: what comes after it is sent after it.
+  Future<void>? _saving;
   bool _refreshing = false;
 
   /// Takes taps and typing from the components, then loads the page.
@@ -825,7 +1130,7 @@ class SmartPageSession {
   }
 
   Future<void> _begin() async {
-    unawaited(load());
+    unawaited(_prepare());
     if (_schedule.live.isNotEmpty) {
       bool asking = false;
       _timers.add(Timer.periodic(const Duration(seconds: 5), (_) async {
@@ -884,6 +1189,7 @@ class SmartPageSession {
   bool _publish(String id, Object? value) {
     final bool changed = values.publish(id, value);
     _showCleared();
+    if (changed) _workOut(values.changedNames);
     return changed;
   }
 
@@ -900,18 +1206,107 @@ class SmartPageSession {
     }
   }
 
-  Future<void> load() => _ask(const <String>[]);
+  Future<void> load() async {
+    await _ask(const <String>[]);
+    await _hold();
+  }
 
-  Future<void> _ask(List<String> names,
-      {List<String> live = const <String>[]}) async {
+  bool _asking = false;
+  final Set<String> _others = <String>{};
+
+  /// Someone else saved records of [objects]: what shows them is read
+  /// again. A page asks once at a time, however fast the changes come.
+  Future<void> changedElsewhere(Iterable<String> objects) async {
+    _others.addAll(objects);
+    if (_asking || _closed) return;
+    _asking = true;
+    try {
+      while (_others.isNotEmpty && !_closed) {
+        final List<String> now = _others.toList();
+        _others.clear();
+        await _ask(const <String>[], objects: now);
+      }
+    } finally {
+      _asking = false;
+    }
+  }
+
+  /// The page first; then what makes its taps show at once.
+  Future<void> _prepare() async {
+    final Future<Map<String, Object?>> asked = server.plan(page).catchError(
+      (Object error) {
+        debugPrint('$page: $error');
+        return const <String, Object?>{};
+      },
+      test: (Object error) => error is SmartPageError,
+    );
+    await _ask(const <String>[]);
+    final Map<String, Object?> answer = await asked;
+    if (answer['plan'] is! Map || _closed) return;
+    _taps = SmartTaps(SmartTapPlan(answer))
+      ..shown = (String key) => _base[key];
+    await _hold();
+  }
+
+  int _heldOrder = 0;
+
+  // Rows from an older answer never replace newer ones.
+  void _keep(Object? held, int order) {
+    if (held is! Map || order < _heldOrder) return;
+    _heldOrder = order;
+    _taps?.hold(held);
+  }
+
+  Future<void> _hold() async {
+    final SmartTaps? taps = _taps;
+    if (taps == null || _closed) return;
+    final Map<String, List<String>> shown = <String, List<String>>{};
+    taps.plan.queries.forEach((String key, Map<String, Object?> query) {
+      final Object? list = _base[key];
+      final Object? rows = list is Map ? list['Records'] : null;
+      if (rows is! List) return;
+      (shown['${query['object']}'] ??= <String>[])
+          .addAll(rows.map(smartRowId).where((String id) => id.isNotEmpty));
+    });
     final int order = ++_asked;
     try {
-      final Map<String, Object?> data =
-          await server.pageData(page, values.toJson(), names, live: live);
-      _apply(data, order);
+      final Map<String, Object?> answer =
+          await server.held(page, SmartTaps.withoutNewRows(_now()), shown);
+      if (_closed) return;
+      if (order < _heldOrder) {
+        // A tap was saved meanwhile: these rows are from before it.
+        await _hold();
+        return;
+      }
+      _keep(answer['held'], order);
+      taps.again();
+      _redraw(const <String>{});
+    } on SmartPageError catch (error) {
+      debugPrint('$page: ${error.message}');
+    }
+  }
+
+  Future<void> _ask(List<String> names,
+      {List<String> live = const <String>[],
+      List<String> objects = const <String>[]}) async {
+    final int order = ++_asked;
+    try {
+      final SmartPageAnswer answer = await server.pageData(
+        page,
+        SmartTaps.withoutNewRows(_now()),
+        names,
+        live: live,
+        objects: objects,
+      );
+      _keep(answer.held, order);
+      if (objects.isNotEmpty) _taps?.again();
+      _apply(answer.data, order);
+      loadError = '';
     } on SmartPageError catch (error) {
       if (names.isEmpty && live.isEmpty) debugPrint('$page: ${error.message}');
+      if (!loaded) loadError = error.message;
     }
+    loaded = true;
   }
 
   // One question at a time; what changed meanwhile goes in the next one.
@@ -933,29 +1328,78 @@ class SmartPageSession {
 
   void _apply(Map<Object?, Object?> data, int order) {
     if (_closed) return;
-    data.forEach((Object? name, Object? value) {
-      final String key = '$name';
-      if (key == 'bindings' && value is Map) {
-        _apply(value, order);
-        return;
+    final Set<String> touched = <String>{};
+    void take(Map<Object?, Object?> answers) {
+      answers.forEach((Object? name, Object? value) {
+        final String key = '$name';
+        if (key == 'bindings' && value is Map) {
+          take(value);
+          return;
+        }
+        if (!key.contains('/')) return;
+        // An older answer never replaces a newer one.
+        if ((_order[key] ?? 0) > order) return;
+        _order[key] = order;
+        if (key.contains('#')) {
+          onSetting(key, value);
+          return;
+        }
+        _base[key] = value;
+        touched.add(key);
+      });
+    }
+
+    take(data);
+    _redraw(touched);
+  }
+
+  /// The page's values, with saved ids for rows made here.
+  Map<String, Object?> _now({Object? event, bool withEvent = false}) {
+    final Map<String, Object?> now =
+        values.toJson(event: event, withEvent: withEvent);
+    return _taps?.saved(now) ?? now;
+  }
+
+  /// Shows the answers under [touched], with the waiting taps on top.
+  void _redraw(Set<String> touched) {
+    if (_closed) return;
+    final Map<String, Object?> before = _drawn;
+    _drawn = _taps?.drawn(_base, _now()) ?? const <String, Object?>{};
+    for (final String key in <String>{
+      ...touched,
+      ...before.keys,
+      ..._drawn.keys,
+    }) {
+      if (_drawn.containsKey(key)) {
+        _show(key, _drawn[key]);
+      } else if (_base.containsKey(key)) {
+        _show(key, _base[key]);
       }
-      if (!key.contains('/')) return;
-      // An older answer never replaces a newer one.
-      if ((_order[key] ?? 0) > order) return;
-      _order[key] = order;
-      onSetting(key, value);
-      if (key.contains('#')) return;
-      if (_seen.containsKey(key) && smartSameData(_seen[key], value)) return;
-      _seen[key] = value;
-      final List<String> parts = key.split('/');
-      final String id = parts[1];
-      final String setting = parts.skip(2).join('/');
-      if (_given.containsKey(id) && (setting == '@value' || setting == '@text')) {
-        return;
-      }
-      bindingFor(id).update((SmartBinding current) =>
-          _keepHeld(id, smartBindingWithResult(current, setting, value) ?? current));
-    });
+    }
+  }
+
+  void _show(String key, Object? value) {
+    onSetting(key, value);
+    if (_seen.containsKey(key) && smartSameData(_seen[key], value)) return;
+    _seen[key] = value;
+    final List<String> parts = key.split('/');
+    final String id = parts[1];
+    final String setting = parts.skip(2).join('/');
+    if (_given.containsKey(id) && (setting == '@value' || setting == '@text')) {
+      return;
+    }
+    bindingFor(id).update((SmartBinding current) => _keepHeld(
+        id, smartBindingWithResult(current, setting, value) ?? current));
+  }
+
+  /// The page's own formulas that read these parts, worked out here; the
+  /// server's answer follows.
+  void _workOut(Set<String> names) {
+    final SmartTaps? taps = _taps;
+    if (taps == null || names.isEmpty || _closed) return;
+    final Map<String, Object?> data =
+        taps.after(names, _base, _now());
+    if (data.isNotEmpty) _apply(data, ++_asked);
   }
 
   // Visible and Disabled set by an action win over the page's own rule.
@@ -968,43 +1412,151 @@ class SmartPageSession {
     );
   }
 
-  /// Runs the action of component [id]. Two taps on one component run in
-  /// the order they were made.
+  /// Runs the action of component [id]. Its result shows at once when the
+  /// page holds what it reads; taps are sent in the order they were made.
   Future<void> run(String id, String bindingKey, String event, Object? value) {
     if (_closed) return Future<void>.value();
     if (_publish(id, value)) unawaited(_refresh());
+    return _tap(id, bindingKey, event, value);
+  }
+
+  Future<void> _tap(String id, String bindingKey, String event, Object? value) {
     // What the tap saw goes with it, whatever is tapped next.
-    final Map<String, Object?> sent =
-        values.toJson(event: value, withEvent: true);
-    final Future<void> before = _queue[id] ?? Future<void>.value();
+    final Map<String, Object?> sent = _now(event: value, withEvent: true);
+    final SmartTap? tap = _taps?.run(bindingKey, event, sent);
+    if (tap != null && tap.predicted && !tap.saves) {
+      // It only changes the screen: no action to send. Lists that read what
+      // it set are asked for.
+      return _effects(id, bindingKey, value, tap.effects).then((_) {
+        values.putBack(<String>[
+          for (final Map<Object?, Object?> effect in tap.effects)
+            if (effect['Kind'] == 'set-value' ||
+                effect['Kind'] == 'set-property') ...<String>[
+              '${effect['Component']}',
+              if (effect['Property'] != null) '${effect['Property']}',
+            ],
+        ]);
+        unawaited(_refresh());
+      });
+    }
+    final List<Map<Object?, Object?>> early = <Map<Object?, Object?>>[];
+    Future<void> shown = Future<void>.value();
+    if (tap != null && tap.predicted) {
+      _taps!.waiting.add(tap);
+      _redraw(const <String>{});
+      early.addAll(tap.effects.where((Map<Object?, Object?> effect) =>
+          const <String>{'set-value', 'set-property', 'screen'}
+              .contains(effect['Kind']) &&
+          !SmartTaps.namesNewRow(effect)));
+      shown = _effects(id, bindingKey, value, early);
+    }
+    final Future<void> before = Future.wait<void>(<Future<void>>[
+      if (_queue[id] case final Future<void> own) own,
+      if (_saving case final Future<void> last) last,
+    ]);
     late final Future<void> mine;
     mine = before
-        .then((_) => _run(id, bindingKey, event, value, sent))
+        .then((_) => _run(id, bindingKey, event, value, sent, tap, early))
         .whenComplete(() {
       if (identical(_queue[id], mine)) _queue.remove(id);
+      if (identical(_saving, mine)) _saving = null;
     });
+    if (tap != null && tap.predicted) {
+      _saving = mine;
+      // It shows already: the button is free again.
+      unawaited(mine);
+      return shown;
+    }
     return _queue[id] = mine;
   }
 
-  Future<void> _run(String id, String bindingKey, String event, Object? value,
-      Map<String, Object?> sent) async {
+  // The drawing of a tap that failed goes, with what it opened.
+  void _undo(SmartTap? tap, List<Map<Object?, Object?>> early) {
+    if (tap == null || !tap.predicted) return;
+    _taps!
+      ..waiting.remove(tap)
+      ..again();
+    _redraw(const <String>{});
+    _closeOpened(early);
+  }
+
+  void _closeOpened(List<Map<Object?, Object?>> effects) {
+    for (final Map<Object?, Object?> effect in effects) {
+      if (effect['Kind'] != 'screen' || effect['Mode'] == 'current') continue;
+      for (final SmartPageSession other in open.reversed.toList()) {
+        if (other.page.split('.').first.toLowerCase() !=
+            '${effect['Page']}'.toLowerCase()) {
+          continue;
+        }
+        final BuildContext? where = other.context();
+        if (where != null && where.mounted) closeSmartScreen(where);
+        break;
+      }
+    }
+  }
+
+  static bool _sameEffect(
+          Map<Object?, Object?> a, Map<Object?, Object?> b) =>
+      <String>[
+        'Kind',
+        'Page',
+        'Mode',
+        'RecordID',
+        'Component',
+        'Property',
+        'Tab',
+        'Value',
+      ].every((String name) =>
+          smartToText(a[name]).toLowerCase() ==
+          smartToText(b[name]).toLowerCase());
+
+  Future<void> _run(
+      String id,
+      String bindingKey,
+      String event,
+      Object? value,
+      Map<String, Object?> sent,
+      SmartTap? tap,
+      List<Map<Object?, Object?>> early) async {
+    // Rows made by an earlier tap are saved by now.
+    final Map<String, Object?> ready = _taps?.saved(sent) ?? sent;
+    if (SmartTaps.namesNewRow(ready['event'])) {
+      // Its row was never saved.
+      _undo(tap, early);
+      unawaited(load());
+      return;
+    }
     final int order = ++_asked;
     if (++_running > 1) _overlapped = true;
     Map<String, Object?> answer = const <String, Object?>{};
     final List<String> names = values.takeChanged();
+    final String requestId = '$bindingKey:$event:${++_requests}:'
+        '${DateTime.now().microsecondsSinceEpoch}';
+    final Map<String, Object?> answers = <String, Object?>{};
     try {
-      answer = await server.action(
-        page: page,
-        bindingKey: bindingKey,
-        event: event,
-        values: sent,
-        changed: names,
-        requestId: '$bindingKey:$event:${++_requests}:'
-            '${DateTime.now().microsecondsSinceEpoch}',
-      );
+      while (true) {
+        answer = await server.action(
+          page: page,
+          bindingKey: bindingKey,
+          event: event,
+          values: SmartTaps.withoutNewRows(ready),
+          changed: names,
+          requestId: requestId,
+          answers: answers,
+        );
+        // Nothing was saved yet: the action runs again with the answer.
+        final Object? asked = (answer['result'] is Map
+            ? answer['result']! as Map
+            : answer)['Needs'];
+        if (asked is! Map || answers.length > 20) break;
+        final Object? found = await onNeeds?.call(this, asked);
+        if (found == null) break;
+        answers['${asked['Key']}'] = found;
+      }
     } on SmartPageError catch (error) {
       values.putBack(names);
       if (names.isNotEmpty) unawaited(_refresh());
+      _undo(tap, early);
       _say(error.message);
       return;
     } finally {
@@ -1017,8 +1569,17 @@ class SmartPageSession {
     // Sign-in answers wrap the result; what changed sits beside it.
     final Object? inner = answer['result'];
     final Map<Object?, Object?> result = inner is Map ? inner : answer;
+    final SmartTaps? taps = _taps;
+    if (taps != null) {
+      _keep(answer['held'], order);
+      if (tap != null && tap.predicted) {
+        taps.answered(tap, result['Created']);
+      } else {
+        taps.again();
+      }
+    }
     final Object? data = answer['changedData'];
-    if (data is Map) _apply(data, order);
+    _apply(data is Map ? data : const <Object?, Object?>{}, order);
     final Object? warnings = result['Warnings'];
     for (final Object? warning
         in warnings is List ? warnings : const <Object?>[]) {
@@ -1026,21 +1587,42 @@ class SmartPageSession {
     }
     final Object? needs = result['Needs'];
     if (needs is Map) {
+      _closeOpened(early);
       _say('This app cannot answer "${needs['Kind']}" yet. Nothing was saved.');
       return;
     }
-    // Everything the action did shows first; its boxes come after.
-    final List<Map<Object?, Object?>> boxes = <Map<Object?, Object?>>[];
+    // What the tap already did is not done twice.
+    final List<Map<Object?, Object?>> done = early.toList();
     final Object? effects = result['Effects'];
-    for (final Object? effect in effects is List ? effects : const <Object?>[]) {
+    final List<Map<Object?, Object?>> left = <Map<Object?, Object?>>[];
+    for (final Object? effect
+        in effects is List ? effects : const <Object?>[]) {
       if (effect is! Map) continue;
+      final int at = done.indexWhere(
+          (Map<Object?, Object?> other) => _sameEffect(other, effect));
+      if (at < 0) {
+        left.add(effect);
+      } else {
+        done.removeAt(at);
+      }
+    }
+    // The server took another way: close what was opened too soon.
+    _closeOpened(done);
+    await _effects(id, bindingKey, value, left);
+    unawaited(_refresh());
+  }
+
+  /// Everything the action did shows first; its boxes come after.
+  Future<void> _effects(String id, String bindingKey, Object? value,
+      List<Map<Object?, Object?>> effects) async {
+    final List<Map<Object?, Object?>> boxes = <Map<Object?, Object?>>[];
+    for (final Map<Object?, Object?> effect in effects) {
       if (effect['Kind'] == 'info-screen' || effect['Kind'] == 'confirm-screen') {
         boxes.add(effect);
       } else {
         await _effect(id, effect);
       }
     }
-    unawaited(_refresh());
     if (boxes.isNotEmpty) {
       // The tap itself is done: the button is free while a box is open.
       unawaited(_boxes(id, bindingKey, value, boxes));
@@ -1061,11 +1643,13 @@ class SmartPageSession {
       );
       final Object? next = yes ? box['Yes'] : box['No'];
       if (next is String && next.isNotEmpty) {
-        await _run(id, bindingKey, next, value,
-            values.toJson(event: value, withEvent: true));
+        await _tap(id, bindingKey, next, value);
       }
     }
   }
+
+  /// A message for the person using the page.
+  void say(String message) => _say(message);
 
   void _say(String message) {
     final BuildContext? where = host();
@@ -1077,6 +1661,7 @@ class SmartPageSession {
   void setValue(String name, Object? value) {
     values.set(name, value);
     _showCleared();
+    _workOut(<String>{name});
     final String? id = values.idOf(name);
     if (id == null || _closed) return;
     _given[id] = value;
@@ -1089,10 +1674,21 @@ class SmartPageSession {
         ));
   }
 
+  /// The same, from another page or another screen of this device.
+  void takeValue(String name, String property, Object? value) {
+    if (property.isEmpty || property.toLowerCase() == 'value') {
+      setValue(name, value);
+    } else {
+      setProperty(name, property, value);
+    }
+    unawaited(_ask(<String>[name]));
+  }
+
   /// @ThisPage.[name].[property] := value.
   void setProperty(String name, String property, Object? value) {
     values.setProperty(name, property, value);
     _showCleared();
+    _workOut(<String>{name, property});
     final String? id = values.idOf(name);
     if (id == null || _closed) return;
     final String key = property.toLowerCase();
@@ -1117,13 +1713,9 @@ class SmartPageSession {
         final String target = '${effect['Page'] ?? ''}'.toLowerCase();
         for (final SmartPageSession other in open.toList()) {
           if (other.page.split('.').first.toLowerCase() != target) continue;
-          if (property.isEmpty || property.toLowerCase() == 'value') {
-            other.setValue(component, value);
-          } else {
-            other.setProperty(component, property, value);
-          }
-          unawaited(other._ask(<String>[component]));
+          other.takeValue(component, property, value);
         }
+        await onEffect?.call(this, effect);
       case 'run-on-page':
         for (final SmartPageSession other in open.toList()) {
           if (other.page.split('.').first.toLowerCase() ==
@@ -1131,6 +1723,7 @@ class SmartPageSession {
             other.runSub(component);
           }
         }
+        await onEffect?.call(this, effect);
       case 'filter':
         await load();
       case 'close-screen':
@@ -1160,6 +1753,10 @@ class SmartPageSession {
     return true;
   }
 
+  /// Tab [index] of [name] on [page], wherever it is open here.
+  static bool showTabOn(String page, String name, int index) =>
+      _showTabWhereOpen(page, name, index);
+
   static bool _showTabWhereOpen(String page, String name, int index) {
     bool shown = false;
     for (final SmartPageSession other in open.toList()) {
@@ -1170,6 +1767,17 @@ class SmartPageSession {
     }
     return shown;
   }
+
+  // Here, else on this device's other screens.
+  Future<bool> _showTabAnywhere(String page, String name, int index) async =>
+      _showTabWhereOpen(page, name, index) ||
+      (await onEffect?.call(this, <Object?, Object?>{
+            'Kind': 'show-tab',
+            'Page': page,
+            'Component': name,
+            'Tab': index,
+          }) ??
+          false);
 
   Future<void> _screen(Map<Object?, Object?> effect) async {
     final String target = '${effect['Page'] ?? ''}';
@@ -1195,10 +1803,12 @@ class SmartPageSession {
       if (seconds is num && seconds > 0) {
         _tabReturns[key] = Timer(Duration(seconds: seconds.toInt()), () {
           _tabReturns.remove(key);
-          _showTabWhereOpen(target, multiPage, 0);
+          unawaited(_showTabAnywhere(target, multiPage, 0));
         });
       }
-      if (_showTabWhereOpen(target, multiPage, tab) || mode.isEmpty) return;
+      if (await _showTabAnywhere(target, multiPage, tab) || mode.isEmpty) {
+        return;
+      }
     }
     // The action goes on; this page is read again when the pop-up closes.
     unawaited(onScreen(

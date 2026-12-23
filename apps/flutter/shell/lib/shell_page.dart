@@ -23,6 +23,13 @@ abstract class ShellPageHost {
 
   Future<bool> openScreen(SmartPageSession from, SmartScreenRequest request);
   Future<bool> runEffect(SmartPageSession from, Map<Object?, Object?> effect);
+
+  /// What an action must know before it can go on (a finished PDF).
+  Future<Object?> answerNeeds(
+      SmartPageSession from, Map<Object?, Object?> needs);
+
+  /// Printers, paired screens and which till this is.
+  SmartDevices get devices;
   void showNote(String message);
 }
 
@@ -93,6 +100,7 @@ class _ShellPageState extends State<ShellPage> {
       key,
       page['components'] as List<dynamic>? ?? const <dynamic>[],
       _lists(page['clears']),
+      asksTill: page['asksTill'] == true,
     );
   }
 
@@ -128,7 +136,8 @@ class _ShellPageState extends State<ShellPage> {
       };
 
   void _open(
-      String key, List<dynamic> roots, Map<String, List<String>> clears) {
+      String key, List<dynamic> roots, Map<String, List<String>> clears,
+      {bool asksTill = false}) {
     final Map<String, List<String>> collections = <String, List<String>>{};
     final Map<String, String> names = <String, String>{};
     final Set<String> plain = <String>{};
@@ -239,6 +248,7 @@ class _ShellPageState extends State<ShellPage> {
       onLook: _onLook,
       onScreen: widget.host.openScreen,
       onEffect: widget.host.runEffect,
+      onNeeds: widget.host.answerNeeds,
       onWarning: widget.host.showNote,
       names: names,
       collections: collections,
@@ -258,6 +268,16 @@ class _ShellPageState extends State<ShellPage> {
           repeats: repeats,
         ),
       );
+    final SmartPageSession session = _session!;
+    for (final MapEntry<String, Map<String, dynamic>> component
+        in _components.entries) {
+      if (component.value['type'] == 'smart_paired_screens') {
+        unawaited(widget.host.devices.pairedScreens(session, component.key));
+      }
+    }
+    if (asksTill && !SmartPaperScope.isPaper(context)) {
+      unawaited(widget.host.devices.askTill());
+    }
   }
 
   /// The action saved for [event] of component [id]; null when none is.
@@ -329,5 +349,6 @@ class _ShellPageState extends State<ShellPage> {
         reportApi: widget.host.reportApi,
         timeZone: widget.host.timeZone,
         onAction: _onAction,
+        paper: SmartPaperScope.isPaper(context) ? _session : null,
       );
 }

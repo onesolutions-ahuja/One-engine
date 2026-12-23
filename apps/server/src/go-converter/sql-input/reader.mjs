@@ -767,6 +767,18 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       return { versions, nodes, properties };
     };
     let layouts = await fetchLayouts(resolved);
+    // An app version can name a layout that is gone from the database. The
+    // page is then shown as it is published now, and the report says so.
+    const gone = resolved.filter((t) => !layouts.versions.some((v) =>
+      String(v.page_id) === String(t.pageId) && v.variant === t.variant
+      && Number(v.version) === Number(t.pageVersion)));
+    for (const t of gone) {
+      const now = headOf(t.pageId, t.variant)?.published_version;
+      if (!now || Number(now) === Number(t.pageVersion)) continue;
+      warnings.push(`page ${t.pageApi}.${t.variant}: layout version ${t.pageVersion} of this app version no longer exists; its published layout ${now} is used`);
+      t.pageVersion = now;
+    }
+    if (gone.length) layouts = await fetchLayouts(resolved);
 
     // Print templates of the app that its version list leaves out: the ones
     // assigned to the app, and the shared ones its pages or code print.

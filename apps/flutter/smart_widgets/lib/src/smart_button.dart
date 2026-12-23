@@ -17,6 +17,7 @@ import 'package:flutter/widgets.dart';
 
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
+import 'smart_paper.dart';
 import 'smart_render_helpers.dart';
 import 'smart_binding.dart';
 import 'smart_types.dart';
@@ -86,7 +87,10 @@ class SmartButton extends SmartButtonProps {
 
   @override
   Widget build(BuildContext context) {
-    if (visible == false) return const SizedBox.shrink();
+    // Buttons never print.
+    if (visible == false || SmartPaperScope.isPaper(context)) {
+      return const SizedBox.shrink();
+    }
     return SmartBoundBuilder(
       binding: binding,
       builder: (BuildContext context, SmartBinding bound) => smartBindingWrap(

@@ -16,6 +16,8 @@ dependencies:
     path: ../../flutter_offline
   flutter_secure_storage: ^10.3.4
   path_provider: ^2.1.5
+  pdf: ^3.11.1
+  printing: ^5.13.4
   smart_widgets:
     path: ../smart_widgets
   sqlcipher_flutter_libs: ^0.6.8

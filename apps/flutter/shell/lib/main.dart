@@ -50,6 +50,7 @@ class GoPublishShellApp extends StatelessWidget {
                 customDomain: _customDomain.isEmpty ? null : _customDomain,
                 timeZone: _timeZone.isEmpty ? null : _timeZone,
               ),
+              live: true,
             ),
     );
   }

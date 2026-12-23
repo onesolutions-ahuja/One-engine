@@ -9,6 +9,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/widgets.dart';
 
 import 'smart_mask.dart';
+import 'smart_paper.dart';
 import 'smart_render_helpers.dart';
 import 'smart_binding.dart';
 import 'smart_types.dart';
@@ -111,8 +112,11 @@ class SmartContainer extends SmartContainerProps {
             return SingleChildScrollView(
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  minHeight:
-                      constraints.hasBoundedHeight ? constraints.maxHeight : 0,
+                  // On paper a box is as high as what is in it.
+                  minHeight: constraints.hasBoundedHeight &&
+                          !SmartPaperScope.isPaper(context)
+                      ? constraints.maxHeight
+                      : 0,
                   minWidth:
                       constraints.hasBoundedWidth ? constraints.maxWidth : 0,
                 ),

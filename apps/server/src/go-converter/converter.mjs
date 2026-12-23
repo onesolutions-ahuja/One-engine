@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, lstatSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE, formulaScope, isFormulaValue, widgetForType } from './catalog.mjs';
-import { collectionNames, componentInstanceNames, componentStateName, pageClears } from './component-names.mjs';
+import { collectionNames, componentInstanceNames, componentStateName, pageClears, pageUses } from './component-names.mjs';
 import { convertBindingValue, collectSubs } from './formula/bindings.mjs';
 import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
@@ -196,6 +196,7 @@ function convertPage(page, report, context = {}) {
   // @ThisPage.<name> of every part, by the published app's rule.
   const stateNames = componentInstanceNames(flat);
   const clears = pageClears(flat, stateNames);
+  const uses = pageUses(flat);
   for (const c of flat) {
     const type = normalizeType(c.type);
     const stateName = componentStateName(stateNames.get(c.id));
@@ -227,10 +228,18 @@ function convertPage(page, report, context = {}) {
           converted = convertBindingValue(key, value, report.formulaStats, context);
           report.functionsConverted += 1;
         } catch (e) {
-          // Broken/unknown formula or VB: the shell cannot run source it
-          // could not convert, so it blocks publish (grouped, with the
-          // command/reason). Never warn-and-keep-exact.
-          report.unsupported.push({
+          const at = { page: pageKey, componentId: c.id, property: key };
+          const name = c.properties?.navigatorName || c.label || c.id;
+          if (key === 'actionFlows') {
+            // One broken action never stops the app: its event says so
+            // when it is tapped, the other events of the component work.
+            converted = convertEvents(value, report.formulaStats, context, (event, error) =>
+              report.linkErrors.push({ ...at, reason: `page "${pageKey}": ${name} (${event}) cannot run: ${error.message}` }));
+          } else if (!ROWS_SETTING.test(key)) {
+            // Nothing is shown for it: a "show when" stays hidden.
+            report.linkErrors.push({ ...at, reason: `page "${pageKey}": ${name}, setting ${key}: ${e.message}` });
+          } else report.unsupported.push({
+            // Without its filter a list would show rows it must not show.
             kind: 'formula-blocked', page: pageKey, variant: page.variant,
             componentId: c.id, type, property: key, command: e.command ?? null,
             reason: e.message,
@@ -293,9 +302,11 @@ function convertPage(page, report, context = {}) {
         events[key] = { kind: 'binding', source: value, converted: handler };
         report.convertedBindings[`${pageKey}/${c.id}/event:${key}`] = { kind: 'action-flows', events: { [key]: handler } };
       } catch (e) {
-        report.unsupported.push({ kind: 'formula-blocked', page: pageKey, variant: page.variant,
-          componentId: c.id, type, property: `event:${key}`, command: e.command ?? null, reason: e.message });
-        events[key] = { kind: 'binding', source: value };
+        const handler = brokenAction(e);
+        events[key] = { kind: 'binding', source: value, converted: handler };
+        report.convertedBindings[`${pageKey}/${c.id}/event:${key}`] = { kind: 'action-flows', events: { [key]: handler } };
+        report.linkErrors.push({ page: pageKey, componentId: c.id, property: `event:${key}`,
+          reason: `page "${pageKey}": ${c.properties?.navigatorName || c.label || c.id} (${key}) cannot run: ${e.message}` });
       }
       report.bindings.push({ page: pageKey, variant: page.variant, componentId: c.id, property: `event:${key}` });
     }
@@ -389,8 +400,35 @@ function convertPage(page, report, context = {}) {
     meta: pageMeta,
     componentCount: flat.length,
     ...(Object.keys(clears).length ? { clears } : {}),
+    ...uses,
     components: roots,
   };
+}
+
+// Settings that choose which rows are shown.
+const ROWS_SETTING = /filter|collection|aggregate|query|object/i;
+
+/** An action that could not be converted: it tells the person, and does nothing else. */
+const brokenAction = (error) => ({ actionType: 'Formula', steps: [{ name: 'INFOSCREEN', object: '',
+  message: { kind: 'literal', value: `This action cannot run: ${error.message}` }, body: [] }] });
+
+/** Every event by itself; a broken one is reported and says so when tapped. */
+function convertEvents(value, stats, context, onError) {
+  let flows = value;
+  if (typeof value === 'string') {
+    try { flows = JSON.parse(value); } catch { flows = null; }
+    if (!flows || typeof flows !== 'object') flows = { click: { actionType: 'Formula', formula: value } };
+  }
+  const events = {};
+  for (const [event, flow] of Object.entries(flows)) {
+    try {
+      events[event] = convertBindingValue('actionFlows', { [event]: flow }, stats, context).events[event];
+    } catch (error) {
+      onError(event, error);
+      events[event] = brokenAction(error);
+    }
+  }
+  return { kind: 'action-flows', events };
 }
 
 const PRINT_TEMPLATE = 'Print Template';
@@ -508,7 +546,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     status: 'ok', tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
     tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource,
     warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0, defaultedCount: 0,
-    functionsConverted: 0, formulaStats: newStats(), convertedBindings: {},
+    functionsConverted: 0, formulaStats: newStats(), convertedBindings: {}, linkErrors: [],
   };
   const subs = collectSubs(norm.pages, norm.codeModules ?? input.codeModules);
   const pages = norm.pages.map((p) => convertPage(p, report, { subs }));
@@ -633,8 +671,10 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const knownPages = new Set(uniquePages);
   for (const issue of printLinkIssues(
     { bindings: report.convertedBindings, flows: convertedFlows.flows }, knownPages, printTemplates)) {
-    report.unsupported.push({
-      kind: 'page-link', page: issue.page, variant: null, componentId: issue.componentId,
+    // Named as an error in the publish report; the rest of the app is
+    // published, and that one button says it too when it is tapped.
+    report.linkErrors.push({
+      page: issue.page, componentId: issue.componentId,
       property: issue.property, key: issue.key, reason: issue.reason,
     });
   }
@@ -727,6 +767,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     report.warnings.push(`setting ${name} is not known to GO; kept as saved (x${count})`);
   report.unsupportedGrouped = groupUnsupported(report.unsupported);
   report.orphansGrouped = groupUnsupported(report.orphans);
+  report.warnings.unshift(...new Set(report.linkErrors.map((issue) => `ERROR: ${issue.reason}`)));
   if (report.unsupported.length) report.status = 'blocked';
 
   const componentCounts = {};

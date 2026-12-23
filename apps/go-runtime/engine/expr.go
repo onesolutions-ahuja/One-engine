@@ -142,6 +142,8 @@ type actionState struct {
 	variables map[string]Value
 	effects   []Effect
 	needs     *NeedsInput
+	created   []CreatedRecord
+	pdfs      int
 	// boxes names each message box of the running steps (boxNames).
 	boxes         map[*step]string
 	bindingKey    string
@@ -674,12 +676,33 @@ func (state *actionState) evalTenantReference(ctx context.Context, path []string
 		if strings.EqualFold(field, "Id") {
 			return state.session.TenantID(), nil
 		}
-		return nil, nil
+		return state.companyValue(ctx, field), nil
 	case strings.EqualFold(subject, "Permission"):
 		return state.evalPermissionReference(ctx, path[1:])
 	default:
 		return nil, nil
 	}
+}
+
+// companyValue reads @ThisTenant.Company.Field, once per request.
+func (state *actionState) companyValue(ctx context.Context, field string) Value {
+	if state.core == nil || (state.core.database == nil && state.core.memory == nil) {
+		return nil
+	}
+	cache := requestCacheFrom(ctx)
+	if cache == nil {
+		return state.core.companyValues(ctx, state.session)[strings.ToLower(field)]
+	}
+	cache.mu.Lock()
+	company := cache.company
+	cache.mu.Unlock()
+	if company == nil {
+		company = state.core.companyValues(ctx, state.session)
+		cache.mu.Lock()
+		cache.company = company
+		cache.mu.Unlock()
+	}
+	return company[strings.ToLower(field)]
 }
 
 var permissionRights = map[string]PermissionAction{

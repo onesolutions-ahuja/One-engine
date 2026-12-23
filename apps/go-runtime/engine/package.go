@@ -606,6 +606,8 @@ type tenantPackage struct {
 	pageBindings map[string][]pageBinding
 	// linkedFields are the inputs linked to a field, by page key.
 	linkedFields map[string][]linkedField
+	// taps are the pages' plans for showing taps at once (tapplan.go).
+	taps tapPlans
 }
 
 func (pkg *tenantPackage) homePage() string {

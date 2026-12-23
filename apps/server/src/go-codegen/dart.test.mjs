@@ -297,7 +297,7 @@ test('each screen size gets its own saved layout', () => {
     { variant: 'Custom', variantKey: 'home.Custom',
       meta: { customTargetEnabled: true, customTargetMinWidth: 700, customTargetMaxWidth: 900 } },
   ])).get('web/lib/main.dart');
-  assert.match(main, /home: SmartPageVariants\(/);
+  assert.match(main, /home: GeneratedScreens\.asked\(\) \?\? SmartPageVariants\(/);
   assert.match(main, /variant: 'Mobile',\s+builder: \(BuildContext context\) => const HomeMobilePage\(\)/);
   assert.match(main, /customMinWidth: 700,\s+customMaxWidth: 900,/);
   assert.match(main, /'home': \(context\) => SmartPageVariants\(/);

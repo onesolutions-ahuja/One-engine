@@ -318,6 +318,19 @@ func (server *Server) resolvePageBindings(ctx context.Context, session Session,
 	rows := &pageRowContext{server: server, session: session,
 		evaluators: map[string]*expressionFilterEvaluator{}}
 	objects := pkg.queryObjects()
+	// A record page or print template is about the record it was opened
+	// with: parts without rows of their own read that record.
+	contextObject := pkg.contextObject(page)
+	var contextRecord Record
+	if contextObject != "" {
+		if id, ok := nestedValue(values, []string{"ThisPage", "Input", "recordId"}); ok && recordIDText(id) != "" {
+			record, err := server.services.Records.Get(ctx, session, contextObject, recordIDText(id))
+			if err != nil {
+				log.Printf("go-runtime: page %s record: %v", page, err)
+			}
+			contextRecord = record
+		}
+	}
 	byComponent := map[string][]pageBinding{}
 	for _, item := range pkg.pageBindings[page] {
 		byComponent[item.component] = append(byComponent[item.component], item)
@@ -380,6 +393,8 @@ func (server *Server) resolvePageBindings(ctx context.Context, session Session,
 		var first Record
 		if loaded && len(result.Records) > 0 {
 			first = result.Records[0]
+		} else if object == "" && contextRecord != nil {
+			object, first = contextObject, contextRecord
 		}
 		var perRow []pageBinding
 		for _, item := range wanted {
@@ -464,6 +479,34 @@ func (server *Server) componentRows(ctx context.Context, session Session,
 		}
 	}
 	return QueryResult{}, false
+}
+
+// sells: the page's rows belong to its own sale (converter pageUses).
+func (pkg *tenantPackage) sells(page string) bool {
+	saved := pkg.pagesByKey[page]
+	if saved == nil {
+		return false
+	}
+	var decoded struct {
+		Sells bool `json:"sells"`
+	}
+	_ = json.Unmarshal(saved.raw, &decoded)
+	return decoded.Sells
+}
+
+// contextObject is the object a page's record is of ("" for an app page).
+func (pkg *tenantPackage) contextObject(page string) string {
+	saved := pkg.pagesByKey[page]
+	if saved == nil {
+		return ""
+	}
+	var decoded struct {
+		Meta struct {
+			TargetObject string `json:"targetObject"`
+		} `json:"meta"`
+	}
+	_ = json.Unmarshal(saved.raw, &decoded)
+	return decoded.Meta.TargetObject
 }
 
 func (pkg *tenantPackage) queryObjects() map[string]string {

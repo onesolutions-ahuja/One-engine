@@ -15,6 +15,7 @@ import 'login_screen.dart';
 import 'package:flutter_offline/flutter_offline.dart';
 import 'report_api_unavailable.dart';
 import 'secure_storage.dart';
+import 'shell_devices.dart';
 import 'shell_page.dart';
 import 'token_store.dart';
 
@@ -56,6 +57,7 @@ class GoPublishShell extends StatefulWidget {
     this.layoutCache,
     this.offlineStoreFactory,
     this.onEffect,
+    this.live = false,
   });
 
   final ShellConfig config;
@@ -68,6 +70,9 @@ class GoPublishShell extends StatefulWidget {
   /// flow, pair, lock). Return true when handled; unhandled effects
   /// show a clear message, never a fake success.
   final bool Function(Map<String, dynamic> effect)? onEffect;
+
+  /// Follow what other tills save, for as long as the app is open.
+  final bool live;
 
   @override
   State<GoPublishShell> createState() => _GoPublishShellState();
@@ -135,6 +140,7 @@ class _GoPublishShellState extends State<GoPublishShell>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    devices.stop();
     unawaited(_offlineStore?.close() ?? Future<void>.value());
     super.dispose();
   }
@@ -241,6 +247,7 @@ class _GoPublishShellState extends State<GoPublishShell>
     await _loadAssetPaths();
     _show(SmartScreenRequest(page: _homePage() ?? ''));
     if (mounted) setState(() => _phase = _Phase.app);
+    if (widget.live) devices.watch();
     await _syncOffline(showMessage: false);
   }
 
@@ -253,6 +260,38 @@ class _GoPublishShellState extends State<GoPublishShell>
       await _tokenStore.write(ShellTokenKeys.deviceKey, key);
     }
     SmartPageValues.deviceKey = key;
+  }
+
+  @override
+  late final SmartDevices devices = SmartDevices(ShellDevices(
+    server: server,
+    tokenStore: _tokenStore,
+    serverHost: widget.config.serverBaseUrl.host,
+    appName: () => _appApiName,
+    context: () => overlayContext,
+    page: _paper,
+  ));
+
+  /// The print template called [name], for PRINT and CREATEPDF only.
+  WidgetBuilder? _paper(String name, String recordId) {
+    for (final dynamic page
+        in _uiPackage?['pages'] as List<dynamic>? ?? const []) {
+      if (page is! Map ||
+          page['pageType'] != 'Print Template' ||
+          '${page['apiName']}'.toLowerCase() != name.toLowerCase()) {
+        continue;
+      }
+      return (BuildContext context) => Material(
+            type: MaterialType.transparency,
+            child: ShellPage(
+              uiPackage: _uiPackage ?? const <String, dynamic>{},
+              request: SmartScreenRequest(
+                  page: '${page['apiName']}', recordId: recordId),
+              host: this,
+            ),
+          );
+    }
+    return null;
   }
 
   /// The pages that can be shown. A print template is paper, never a screen.
@@ -500,7 +539,13 @@ class _GoPublishShellState extends State<GoPublishShell>
   @override
   Future<bool> runEffect(
           SmartPageSession from, Map<Object?, Object?> effect) async =>
-      widget.onEffect?.call(effect.cast<String, dynamic>()) ?? false;
+      (widget.onEffect?.call(effect.cast<String, dynamic>()) ?? false) ||
+      await devices.run(from, effect);
+
+  @override
+  Future<Object?> answerNeeds(
+          SmartPageSession from, Map<Object?, Object?> needs) =>
+      devices.answer(from, needs);
 
   Future<void> _syncOffline({bool showMessage = true}) async {
     final OfflineStore? store = _offlineStore;
@@ -711,10 +756,11 @@ class _ShellPageServer implements SmartPageServer {
   final _GoPublishShellState _state;
 
   @override
-  Future<Map<String, Object?>> pageData(String page,
+  Future<SmartPageAnswer> pageData(String page,
       Map<String, Object?> values, List<String> changed,
-      {List<String> live = const <String>[]}) async {
-    final bool whole = changed.isEmpty && live.isEmpty;
+      {List<String> live = const <String>[],
+      List<String> objects = const <String>[]}) async {
+    final bool whole = changed.isEmpty && live.isEmpty && objects.isEmpty;
     final OfflineStore? store = _state._offlineStore;
     late final Map<String, Object?> body;
     try {
@@ -739,18 +785,61 @@ class _ShellPageServer implements SmartPageServer {
                 accessToken: token,
                 values: values,
                 changed: changed,
-                live: live));
+                live: live,
+                objects: objects));
       }
     } on ShellServerException catch (error) {
       if (whole) {
         _state._showMessage('Could not load page data. ${error.message}');
       }
-      return const <String, Object?>{};
+      throw SmartPageError(error.message);
     }
-    final Object? data = body['data'];
-    return data is Map
-        ? data.cast<String, Object?>()
-        : const <String, Object?>{};
+    return SmartPageAnswer.of(body);
+  }
+
+  @override
+  Future<Map<String, Object?>> send(
+      String path, Map<String, Object?> body) async {
+    try {
+      return await _state._withAppToken((String token) => _state._client
+          .sendToApp(
+              appApiName: _state._appApiName,
+              path: path,
+              accessToken: token,
+              body: body));
+    } on ShellServerException catch (error) {
+      throw SmartPageError(error.message);
+    }
+  }
+
+  @override
+  Future<Map<String, Object?>> plan(String page) async {
+    try {
+      return await _state._withAppToken((String token) =>
+          _state._client.fetchPagePlan(
+              appApiName: _state._appApiName,
+              pageApiName: page,
+              accessToken: token));
+    } on ShellServerException catch (error) {
+      // Offline, or an older server: taps wait for the server.
+      throw SmartPageError(error.message);
+    }
+  }
+
+  @override
+  Future<Map<String, Object?>> held(String page, Map<String, Object?> values,
+      Map<String, List<String>> shown) async {
+    try {
+      return await _state._withAppToken((String token) =>
+          _state._client.fetchPageHeld(
+              appApiName: _state._appApiName,
+              pageApiName: page,
+              accessToken: token,
+              values: values,
+              shown: shown));
+    } on ShellServerException catch (error) {
+      throw SmartPageError(error.message);
+    }
   }
 
   @override
@@ -761,6 +850,7 @@ class _ShellPageServer implements SmartPageServer {
     required Map<String, Object?> values,
     required List<String> changed,
     required String requestId,
+    Map<String, Object?> answers = const <String, Object?>{},
   }) async {
     try {
       final Map<String, dynamic> answer = await _state._withAppToken(
@@ -772,6 +862,7 @@ class _ShellPageServer implements SmartPageServer {
               page: page,
               values: values,
               changed: changed,
+              answers: answers,
               requestId: requestId));
       // SIGNIN: the person's own session from now on.
       final Object? access = answer['access_token'];

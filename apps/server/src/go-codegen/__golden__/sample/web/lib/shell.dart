@@ -41,6 +41,30 @@ class GeneratedPage extends StatelessWidget {
   }
 }
 
+/// A print template: no frame, no scrolling, only its own size.
+class GeneratedPaper extends StatelessWidget {
+  const GeneratedPaper({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        type: MaterialType.transparency,
+        child: SmartAssetsScope(
+          assets: SmartAssets(
+            baseUrl:
+                '${GeneratedSession.baseUrl}/api/go/apps/${GeneratedSession.appApiName}/',
+            assetPaths: GeneratedSession.assetPaths,
+            headers: <String, String>{
+              if (GeneratedSession.accessToken.isNotEmpty)
+                'Authorization': 'Bearer ${GeneratedSession.accessToken}',
+            },
+          ),
+          child: child,
+        ),
+      );
+}
+
 /// App session for this tenant app. Login is always via the platform;
 /// the token itself is never written into the generated package.
 ///
@@ -74,6 +98,10 @@ class GeneratedSession {
 
   static DateTime? _expiresAt;
   static bool _hasAppSession = false;
+
+  /// A window opened by the till is on the till's own sign-in, so both
+  /// show the same sale.
+  static void shareOpenSession() => _hasAppSession = true;
   static Future<bool>? _inFlight;
 
   static bool get _fresh =>
@@ -279,22 +307,50 @@ class GeneratedData implements SmartPageServer {
   static Map<String, Object?>? testData;
 
   @override
-  Future<Map<String, Object?>> pageData(
+  Future<SmartPageAnswer> pageData(
     String page,
     Map<String, Object?> values,
     List<String> changed, {
     List<String> live = const <String>[],
+    List<String> objects = const <String>[],
   }) async {
-    if (testData != null) return testData!;
-    final Map<String, Object?> answer = await _post(
-      'pages/$page/data',
-      <String, Object?>{'values': values, 'changed': changed, 'live': live},
+    if (testData != null) return SmartPageAnswer(testData!);
+    return SmartPageAnswer.of(
+      await _post('pages/$page/data', <String, Object?>{
+        'values': values,
+        'changed': changed,
+        'live': live,
+        'objects': objects,
+        'hold': true,
+      }),
     );
-    final Object? data = answer['data'];
-    return data is Map
-        ? Map<String, Object?>.from(data)
-        : const <String, Object?>{};
   }
+
+  @override
+  Future<Map<String, Object?>> send(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    if (testData != null) return const <String, Object?>{};
+    return _send(path, body);
+  }
+
+  @override
+  Future<Map<String, Object?>> plan(String page) async {
+    if (testData != null) return const <String, Object?>{};
+    return _send('pages/$page/plan');
+  }
+
+  @override
+  Future<Map<String, Object?>> held(
+    String page,
+    Map<String, Object?> values,
+    Map<String, List<String>> shown,
+  ) =>
+      _post(
+        'pages/$page/held',
+        <String, Object?>{'values': values, 'shown': shown},
+      );
 
   @override
   Future<Map<String, Object?>> action({
@@ -304,6 +360,7 @@ class GeneratedData implements SmartPageServer {
     required Map<String, Object?> values,
     required List<String> changed,
     required String requestId,
+    Map<String, Object?> answers = const <String, Object?>{},
   }) async {
     if (testData != null) return const <String, Object?>{};
     final Map<String, Object?> answer =
@@ -313,16 +370,22 @@ class GeneratedData implements SmartPageServer {
       'page': page,
       'values': values,
       'changed': changed,
+      'answers': answers,
+      'hold': true,
+      'client': SmartPageSession.client,
       'requestId': requestId,
     });
     GeneratedSession.adopt(answer);
     return answer;
   }
 
-  Future<Map<String, Object?>> _post(
-    String path,
-    Map<String, Object?> body,
-  ) async {
+  Future<Map<String, Object?>> _post(String path, Map<String, Object?> body) =>
+      _send(path, body);
+
+  Future<Map<String, Object?>> _send(
+    String path, [
+    Map<String, Object?>? body,
+  ]) async {
     http.Response? response;
     // A 401 means the token ended: renew once and send again. The first
     // try was refused before it ran, and requestId stops a double run.
@@ -331,14 +394,22 @@ class GeneratedData implements SmartPageServer {
         throw const SmartPageError('Please sign in again.');
       }
       try {
-        response = await http.post(
-          Uri.parse('${GeneratedSession.baseUrl}/api/go/apps/$app/$path'),
-          headers: <String, String>{
-            'Authorization': 'Bearer ${GeneratedSession.accessToken}',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode(body),
+        final Uri address = Uri.parse(
+          path.startsWith('/')
+              ? '${GeneratedSession.baseUrl}/api/go$path'
+              : '${GeneratedSession.baseUrl}/api/go/apps/$app/$path',
         );
+        final Map<String, String> headers = <String, String>{
+          'Authorization': 'Bearer ${GeneratedSession.accessToken}',
+          'Content-Type': 'application/json',
+        };
+        response = body == null
+            ? await http.get(address, headers: headers)
+            : await http.post(
+                address,
+                headers: headers,
+                body: jsonEncode(body),
+              );
       } on http.ClientException {
         throw const SmartPageError('No connection. Please try again.');
       }
@@ -376,12 +447,94 @@ class GeneratedScreen {
       builder;
 }
 
+/// Draws one print template for a record.
+typedef GeneratedPaperBuilder = Widget Function(
+  BuildContext context,
+  SmartScreenRequest request,
+);
+
+/// Printers, cash drawers, the second screen and paired screens, as this
+/// browser reaches them.
+class GeneratedDevices implements SmartDeviceHost {
+  const GeneratedDevices();
+
+  @override
+  String get app => GeneratedSession.appApiName;
+
+  @override
+  SmartPageServer get server => const GeneratedData(GeneratedSession.appApiName);
+
+  @override
+  BuildContext? get overlay => GeneratedScreens.navigator.currentContext;
+
+  @override
+  WidgetBuilder? paper(String name, String recordId) {
+    for (final MapEntry<String, GeneratedPaperBuilder> entry
+        in GeneratedScreens.papers.entries) {
+      if (entry.key.toLowerCase() == name.toLowerCase()) {
+        return (BuildContext context) => entry.value(
+              context,
+              SmartScreenRequest(page: entry.key, recordId: recordId),
+            );
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<Map<String, Object?>> device(
+    String name,
+    Map<String, Object?> input,
+  ) =>
+      smartBrowserCall(name, input);
+}
+
 /// Opens pages: in this window or as a pop-up.
 class GeneratedScreens {
   static final GlobalKey<NavigatorState> navigator =
       GlobalKey<NavigatorState>();
   static Map<String, GeneratedScreen> pages =
       const <String, GeneratedScreen>{};
+  static Map<String, GeneratedPaperBuilder> papers =
+      const <String, GeneratedPaperBuilder>{};
+  static final SmartDevices devices = SmartDevices(const GeneratedDevices());
+
+  /// The page named in the address (?page=, ?tab=MultiPage:2), as a second
+  /// screen or a new window is opened; null for the first page.
+  static Widget? asked() {
+    final Map<String, String> address = Uri.base.queryParameters;
+    final String name = (address['page'] ?? '').toLowerCase();
+    final List<String> tab = (address['tab'] ?? '').split(':');
+    for (final MapEntry<String, GeneratedScreen> page in pages.entries) {
+      if (page.key.toLowerCase() != name) continue;
+      return Builder(
+        builder: (BuildContext context) => page.value.builder(
+          context,
+          SmartScreenRequest(
+            page: page.key,
+            multiPage: tab.length == 2 ? tab.first : '',
+            tab: tab.length == 2 ? int.tryParse(tab.last) ?? 0 : 0,
+          ),
+        ),
+      );
+    }
+    return null;
+  }
+
+  /// A customer display opened by its till (?mirror=) follows that till.
+  static void followTill() {
+    final String till = Uri.base.queryParameters['mirror'] ?? '';
+    if (!RegExp(r'^[A-Za-z0-9_-]{16,128}$').hasMatch(till)) return;
+    SmartPageValues.mirrorKey = till;
+    GeneratedSession.shareOpenSession();
+  }
+
+  /// Changes made on other tills show at once.
+  static void watch() {
+    if (GeneratedData.testData != null) return;
+    devices.watch();
+    if (SmartPageValues.mirrorKey.isEmpty) unawaited(devices.autoOpen());
+  }
 
   static SmartPageSession session({
     required String app,
@@ -404,6 +557,8 @@ class GeneratedScreens {
       onLook: (String id, String property, Object? value) =>
           GeneratedFormula.store('~$page/$id/${property.toLowerCase()}', value),
       onScreen: open,
+      onEffect: devices.run,
+      onNeeds: devices.answer,
       names: names,
       collections: collections,
       clears: clears,

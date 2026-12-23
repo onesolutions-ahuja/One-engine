@@ -176,20 +176,26 @@ test('unknown and Page Builder-only settings never block and keep their place', 
   assert.equal(r.report.warnings.filter((w) => /not known to GO/.test(w)).length, 1);
 });
 
-test('broken/unknown formula and VB blocked, grouped, never kept exact', () => {
+test('a broken formula or action is an error on its own component; a broken filter still blocks', () => {
   const input = sample();
   input.pages[0].components[1].properties.text = '=BOGUS(1)';
   input.pages[0].components[2].properties.actionFlows = {
     click: { code: 'Frobnicate the thing' },
+    change: { actionType: 'Formula', formula: 'INFOSCREEN("works")' },
   };
   const r = convertApp(input, { outDir: out(), version: 1 });
-  assert.equal(r.status, 'blocked', JSON.stringify(r.report.warnings));
-  assert.deepEqual(r.report.unsupported.map((u) => u.kind),
-    ['formula-blocked', 'formula-blocked']);
-  assert.equal(r.report.unsupportedGrouped
-    .filter((g) => g.kind === 'formula-blocked')
-    .reduce((n, g) => n + g.count, 0), 2, JSON.stringify(r.report.unsupportedGrouped));
-  assert.equal(existsSync(join(r.versionDir, 'functions.json')), false);
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  assert.equal(r.report.warnings.filter((w) => w.startsWith('ERROR: ')).length, 2);
+  const { bindings } = read(join(r.versionDir, 'functions.json'));
+  const flows = Object.values(bindings).find((b) => b.kind === 'action-flows' && b.events.change);
+  assert.match(flows.events.click.steps[0].message.value, /^This action cannot run: /);
+  assert.equal(flows.events.change.steps[0].message.value, 'works');
+  // The setting has no answer: its source is never shown or run.
+  assert.equal(Object.keys(bindings).some((key) => key.endsWith('/text')), false);
+
+  const filtered = sample();
+  filtered.pages[0].components[1].properties.filterFormula = '=BOGUS(1)';
+  assert.equal(convertApp(filtered, { outDir: out(), version: 1 }).status, 'blocked');
 });
 
 test('retention: version folders auto-increment, keep last 10', () => {

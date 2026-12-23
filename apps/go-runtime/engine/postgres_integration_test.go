@@ -210,6 +210,12 @@ CREATE TABLE IF NOT EXISTS md_app_domains(
 		extractMainDDL(t, "system-support/report-definition.ts", "REPORT_DDL"))
 	execScript("report access DDL",
 		extractMainDDL(t, "system-support/report-access.ts", "REPORT_ACCESS_DDL"))
+	execScript("staff permissions DDL",
+		extractMainDDL(t, "system-support/staff-permissions.ts", "STAFF_PERMISSIONS_DDL"))
+	execScript("live changes DDL",
+		extractMainDDL(t, "system-support/live-changes.ts", "LIVE_CHANGES_DDL"))
+	execScript("print jobs DDL",
+		extractMainDDL(t, "system-support/cloudprnt-routes.ts", "DEVICE_JOB_DDL"))
 	execScript("guest metadata columns", `
 ALTER TABLE md_tenant_app_metadata
   ADD COLUMN IF NOT EXISTS guest_enabled boolean NOT NULL DEFAULT false,
@@ -280,7 +286,7 @@ func (fixture *pgFixture) seedIdentity() {
 		"Audit":       {"Name", "Message"},
 		"Store":       {"Name"},
 		"Appointment": {"Name", "StartsAt", "EndsAt", "StaffId"},
-		"NamedDevice": {"Name", "DeviceId", "Connector", "DeviceType", "Active", "IsDefault"},
+		"NamedDevice": {"Name", "DeviceId", "Connector", "DeviceType", "Active", "IsDefault", "Connection"},
 		"StaffMember": {"Name", "User", "Active"},
 		"Schedule":    {"Name", "Staff", "Weekday", "StartTime", "EndTime", "Active"},
 	}
@@ -392,6 +398,7 @@ func (fixture *pgFixture) seedObjects() {
 		{"NamedDevice", "DeviceType", "text", "", nil},
 		{"NamedDevice", "Active", "boolean", "", nil},
 		{"NamedDevice", "IsDefault", "boolean", "", nil},
+		{"NamedDevice", "Connection", "text", "", nil},
 		{"StaffMember", "Name", "text", "", nil},
 		{"StaffMember", "Active", "boolean", "", nil},
 	}
@@ -890,7 +897,8 @@ func TestPostgresIntegration(t *testing.T) {
 			t.Fatalf("sign in on bound domain: %v", err)
 		}
 		apps, err := services.Sessions.ListApps(ctx, session)
-		if err != nil || len(apps) != 1 || apps[0].AppAPI != "TILL" {
+		// The app and its GO version.
+		if err != nil || len(apps) != 2 || apps[0].AppAPI != "TILL" || !apps[1].Go {
 			t.Fatalf("list apps %v %+v", err, apps)
 		}
 		_, tokens, err := services.Sessions.RefreshPlatformSession(ctx, fixture.refresh)
@@ -2093,6 +2101,75 @@ func TestPostgresIntegration(t *testing.T) {
 		}
 		if other, _ := core.tillOfDevice(ctx, copied, key); other["Id"] != till {
 			t.Fatalf("picked till: %v", other)
+		}
+	})
+
+	t.Run("devices-and-live", func(t *testing.T) {
+		const till, printer = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2"
+		device := map[string]any{"ThisPage": map[string]any{
+			"Device": map[string]any{"Key": "pg-second-till-0123456789"}}}
+		post := func(path string, body map[string]any) (int, map[string]any) {
+			body["values"] = device
+			return requestJSON(t, fixture.handler, "POST", "/api/go/apps/TILL/"+path, fixture.token, body)
+		}
+		status, answer := post("till", map[string]any{})
+		if status != http.StatusOK || answer["till"] != nil || len(answer["tills"].([]any)) != 1 {
+			t.Fatalf("which till %d %v", status, answer)
+		}
+		// In use on another open device: only its display's code gives it.
+		status, answer = post("till/assign", map[string]any{"tillId": till})
+		if status != http.StatusConflict || !strings.Contains(fmt.Sprint(answer), "in use on another device") {
+			t.Fatalf("taken without a code %d %v", status, answer)
+		}
+		secret := fmt.Sprint(fixture.scalar(`SELECT corner_secret FROM md_screen_devices
+			WHERE tenant_id=$1 AND device_key='pg-till-key-0123456789abcd'`, pgTenant1))
+		status, answer = post("till/assign", map[string]any{"tillId": till,
+			"code": cornerCodeFor(secret, time.Now().Unix()/60)})
+		if chosen, _ := answer["till"].(map[string]any); status != http.StatusOK || chosen["Id"] != till {
+			t.Fatalf("assign %d %v", status, answer)
+		}
+		if _, err := services.Records.Update(ctx, session, "NamedDevice", printer, map[string]Value{
+			"DeviceType": "Receipt Printer", "Active": true, "Connection": "Network",
+			"DeviceId": "pg-printer-key-0123456789abcdef"}, UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		// No cash drawer of its own: it hangs off the receipt printer.
+		status, answer = post("device", map[string]any{"type": "Cash Drawer", "command": "Open"})
+		if status != http.StatusOK || answer["queued"] != true {
+			t.Fatalf("drawer %d %v", status, answer)
+		}
+		if jobs := fixture.scalar(`SELECT count(*) FROM md_device_print_jobs WHERE tenant_id=$1 AND drawer`,
+			pgTenant1); fmt.Sprint(jobs) != "1" {
+			t.Fatalf("queued %v", jobs)
+		}
+		if status, answer = post("device", map[string]any{"type": "Label Printer", "command": "Print"}); status != http.StatusBadRequest {
+			t.Fatalf("no such device %d %v", status, answer)
+		}
+
+		live := func(since any, client string) map[string]any {
+			status, news := requestJSON(t, fixture.handler, "POST", "/api/go/apps/TILL/live", fixture.token,
+				map[string]any{"since": since, "client": client})
+			if status != http.StatusOK {
+				t.Fatalf("live %d %v", status, news)
+			}
+			return news
+		}
+		first := live(0, "pg-client-one-0123456789")
+		// Listening starts with the first question.
+		ready := live(first["number"], "pg-client-one-0123456789")
+		if ready["again"] != true {
+			t.Fatalf("ready %v", ready)
+		}
+		if _, err := services.Records.Update(withClientID(ctx, "pg-client-two-0123456789"), session,
+			"Product", pgTeaID, map[string]Value{"Note": "live"}, UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if news := live(ready["number"], "pg-client-one-0123456789"); !strings.Contains(fmt.Sprint(news["objects"]), "Product") {
+			t.Fatalf("another till's change %v", news)
+		}
+		if news, _ := fixture.server.core.live.since(int64(ready["number"].(float64)), pgTenant1,
+			"pg-client-two-0123456789"); len(news.Objects) != 0 {
+			t.Fatalf("own change came back: %v", news)
 		}
 	})
 

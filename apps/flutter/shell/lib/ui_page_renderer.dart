@@ -141,6 +141,7 @@ class UiPageRenderer extends StatefulWidget {
     this.onTableSortRequest,
     this.overlayOpen = false,
     this.canvasFit = ShellCanvasFit.appScreen,
+    this.paper,
   });
 
   final Map<String, dynamic> uiPackage;
@@ -177,6 +178,9 @@ class UiPageRenderer extends StatefulWidget {
   final bool overlayOpen;
 
   final ShellCanvasFit canvasFit;
+
+  /// Set for a print template: it is drawn at its own size, on paper.
+  final SmartPageSession? paper;
 
   @override
   State<UiPageRenderer> createState() => _UiPageRendererState();
@@ -263,10 +267,14 @@ class _UiPageRendererState extends State<UiPageRenderer> {
     final ShellActionCallback? onAction = widget.onAction;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
+        // Paper has no size of its own yet: its layout is this screen's.
+        final Size open = widget.paper == null
+            ? const Size(1280, 800)
+            : MediaQuery.sizeOf(context);
         final double width =
-            constraints.hasBoundedWidth ? constraints.maxWidth : 1280;
+            constraints.hasBoundedWidth ? constraints.maxWidth : open.width;
         final double height =
-            constraints.hasBoundedHeight ? constraints.maxHeight : 800;
+            constraints.hasBoundedHeight ? constraints.maxHeight : open.height;
         final List<Map<String, dynamic>> pages = [
           for (final dynamic page
               in uiPackage['pages'] as List<dynamic>? ?? const [])
@@ -309,7 +317,7 @@ class _UiPageRendererState extends State<UiPageRenderer> {
                     meta['canvasFillColor'] as String?) ??
             const Color(0xFFFFFFFF);
         final bool standalone = pageStandalonePresentation(page);
-        final Widget body = mode == 'free-canvas'
+        final Widget body = mode == 'free-canvas' || widget.paper != null
             ? _FreeCanvasPage(
                 roots: roots,
                 canvasWidth: (layout['canvasWidth'] as num?)?.toDouble() ??
@@ -326,6 +334,8 @@ class _UiPageRendererState extends State<UiPageRenderer> {
                 standalone: standalone,
                 canvasFit: widget.canvasFit,
                 fill: background,
+                paper: widget.paper,
+                paperFill: layout['canvasFillColor'] as String?,
               )
             : _TemplatePage(
                 roots: roots,
@@ -385,9 +395,13 @@ class _FreeCanvasPage extends StatelessWidget {
     required this.standalone,
     required this.canvasFit,
     required this.fill,
+    this.paper,
+    this.paperFill,
   });
 
   final List<Map<String, dynamic>> roots;
+  final SmartPageSession? paper;
+  final String? paperFill;
   final bool standalone;
   final ShellCanvasFit canvasFit;
   final Color fill;
@@ -446,6 +460,31 @@ class _FreeCanvasPage extends StatelessWidget {
               0;
       return zA != zB ? zA.compareTo(zB) : order[a]!.compareTo(order[b]!);
     });
+    final SmartPageSession? page = paper;
+    if (page != null) {
+      return SmartPaperCanvas(
+        canvasWidth: canvasWidth,
+        canvasHeight: canvasHeight,
+        canvasFillColor: paperFill,
+        session: page,
+        children: <Widget>[
+          for (final Map<String, dynamic> component in ordered)
+            Positioned(
+              left: canvasFrame(component).left,
+              top: canvasFrame(component).top,
+              width: canvasFrame(component).width,
+              height: canvasFrame(component).height,
+              child: _ComponentRenderer(
+                component: component,
+                canvasMode: true,
+                device: device,
+                onAction: onAction,
+                bindingFor: bindingFor,
+              ),
+            ),
+        ],
+      );
+    }
     final Widget canvas = SizedBox(
       width: standalone ? availableWidth : canvasWidth + extraWidth,
       height: standalone ? availableHeight : canvasHeight,

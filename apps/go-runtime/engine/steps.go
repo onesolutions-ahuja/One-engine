@@ -138,11 +138,12 @@ func (source *screenSpec) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Page      string    `json:"page,omitempty"`
 		Mode      string    `json:"mode,omitempty"`
+		ModeGiven *bool     `json:"modeGiven,omitempty"`
 		Record    *exprNode `json:"record,omitempty"`
 		MultiPage string    `json:"multiPage,omitempty"`
 		Tab       *int      `json:"tab,omitempty"`
 		Seconds   *int      `json:"seconds,omitempty"`
-	}{Page: source.Page, Mode: source.Mode, Record: source.Record,
+	}{Page: source.Page, Mode: source.Mode, ModeGiven: source.ModeGiven, Record: source.Record,
 		MultiPage: source.MultiPage, Tab: source.Tab, Seconds: source.Seconds})
 }
 
@@ -425,6 +426,7 @@ func (state *actionState) runStepsResult(ctx context.Context, steps []*step) (Ac
 		Effects: state.effects,
 		Needs:   state.needs,
 		Wait:    state.waitRequest,
+		Created: state.created,
 	}
 	for name, value := range state.variables {
 		result.Values[name] = value
@@ -1037,6 +1039,7 @@ func (state *actionState) writeRecord(ctx context.Context, current *step) error 
 		if err != nil {
 			return err
 		}
+		state.created = append(state.created, CreatedRecord{Object: current.Object, ID: recordIDText(saved)})
 		state.setAlias(current.Alias, saved)
 		return nil
 	case "UPDATERECORD":
@@ -1344,9 +1347,17 @@ func (state *actionState) createPDFStep(ctx context.Context, current *step) erro
 	// answer under "createPdf" (a file id string or {FileId}).
 	// Nothing is saved until then; an uploaded PDF is not rolled
 	// back by a later failure, matching the main runtime.
-	if answer, ok := state.inputs.Answers["createPdf"]; ok {
+	// Several PDFs in one action each have their own answer.
+	state.pdfs++
+	key := "createPdf"
+	if state.pdfs > 1 {
+		key = fmt.Sprintf("createPdf%d", state.pdfs)
+	}
+	if answer, ok := state.inputs.Answers[key]; ok {
 		fileID := ""
 		switch value := answer.(type) {
+		case map[string]any:
+			fileID = toText(value["FileId"])
 		case string:
 			fileID = value
 		case Record:
@@ -1356,7 +1367,7 @@ func (state *actionState) createPDFStep(ctx context.Context, current *step) erro
 		return nil
 	}
 	state.needs = &NeedsInput{
-		Kind: NeedsCreatePDF, Key: "createPdf",
+		Kind: NeedsCreatePDF, Key: key,
 		Template: current.Object, RecordID: recordID,
 	}
 	return errNeedsInput

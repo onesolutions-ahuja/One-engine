@@ -53,6 +53,14 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/go/apps/{app}/layout", server.requireSession(server.handleLayout))
 	mux.HandleFunc("GET /api/go/apps/{app}/translations", server.requireSession(server.handleTranslations))
 	mux.HandleFunc("POST /api/go/apps/{app}/pages/{page}/data", server.requireSession(server.handlePageData))
+	mux.HandleFunc("POST /api/go/apps/{app}/live", server.requireSession(server.handleLive))
+	mux.HandleFunc("POST /api/go/apps/{app}/till", server.requireSession(server.handleTill))
+	mux.HandleFunc("POST /api/go/apps/{app}/till/assign", server.requireSession(server.handleTillAssign))
+	mux.HandleFunc("POST /api/go/apps/{app}/device", server.requireSession(server.handleDevice))
+	mux.HandleFunc("POST /api/go/apps/{app}/paper", server.requireSession(server.handlePaper))
+	mux.HandleFunc("POST /api/go/apps/{app}/flows/{flow}/run", server.requireSession(server.handleFlow))
+	mux.HandleFunc("GET /api/go/apps/{app}/pages/{page}/plan", server.requireSession(server.handlePagePlan))
+	mux.HandleFunc("POST /api/go/apps/{app}/pages/{page}/held", server.requireSession(server.handlePageHeld))
 	mux.HandleFunc("POST /api/go/apps/{app}/data/query", server.requireSession(server.handleDataQuery))
 	mux.HandleFunc("POST /api/go/apps/{app}/actions", server.requireSession(server.handleAction))
 	mux.HandleFunc("GET /api/go/apps/{app}/assets/{path...}", server.requireAssetSession(server.handleAsset))
@@ -351,6 +359,10 @@ type pageDataRequest struct {
 	// Live names components that show other people's changes by
 	// themselves: only what their objects feed is answered.
 	Live []string `json:"live"`
+	// Objects someone else saved: what shows them is answered again.
+	Objects []string `json:"objects"`
+	// Hold: the page shows taps at once, so the rows it holds go along.
+	Hold bool `json:"hold"`
 }
 
 func (server *Server) handlePageData(writer http.ResponseWriter, request *http.Request, session Session) {
@@ -373,9 +385,9 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 		})
 		return
 	}
-	if len(body.Changed) > 0 || len(body.Live) > 0 {
+	if len(body.Changed) > 0 || len(body.Live) > 0 || len(body.Objects) > 0 {
 		ctx := withRequestCache(request.Context())
-		for _, object := range pkg.liveObjects(plan.Page, body.Live) {
+		for _, object := range append(pkg.liveObjects(plan.Page, body.Live), body.Objects...) {
 			noteWrittenObject(ctx, object)
 		}
 		ids, changed, err := server.changedDataFor(ctx, session, pkg, page, body.Values, body.Changed)
@@ -383,10 +395,18 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 			writeError(writer, err)
 			return
 		}
-		writeJSON(writer, http.StatusOK, map[string]any{
+		answer := map[string]any{
 			"page": page, "version": pkg.app.Version, "data": changed, "changedQueryIds": ids,
-		})
+		}
+		if body.Hold {
+			answer["held"] = server.heldFor(ctx, session, pkg, plan.Page, body.Values, changed, nil,
+				false, writtenObjects(ctx), body.Changed)
+		}
+		writeJSON(writer, http.StatusOK, answer)
 		return
+	}
+	if pkg.sells(page) {
+		server.core.reportSale(request.Context(), session, body.Values)
 	}
 	data, err := server.runPreload(withRequestCache(request.Context()), session, pkg, plan, body.Values)
 	if err != nil {
@@ -611,6 +631,10 @@ type actionRequest struct {
 	RequestID  string           `json:"requestId"`
 	// Changed: page values that changed since the page last asked.
 	Changed []string `json:"changed"`
+	// Hold: the page shows taps at once, so the rows it holds go along.
+	Hold bool `json:"hold"`
+	// Client names the open app, so it is not told of its own saves.
+	Client string `json:"client"`
 }
 
 func (server *Server) handleAction(writer http.ResponseWriter, request *http.Request, session Session) {
@@ -628,7 +652,7 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 	if event == "" {
 		event = "click"
 	}
-	ctx := withRequestCache(request.Context())
+	ctx := withClientID(withRequestCache(request.Context()), body.Client)
 	body.Values = server.fillPageValues(ctx, request, session, body.Values)
 	result, err := server.services.Flows.ExecuteAction(ctx, session, pkg.app,
 		body.BindingKey, event, ActionInputs{
@@ -646,18 +670,23 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 		// This device may be another till now.
 		after = server.fillPageValues(ctx, request, session, clonePageValues(after))
 	}
-	changedIDs, changedData, changedErr := server.changedDataFor(ctx, session, pkg, body.Page,
-		after, append(changedPageNames(body.Values, after), body.Changed...))
+	names := append(changedPageNames(body.Values, after), body.Changed...)
+	changedIDs, changedData, changedErr := server.changedDataFor(ctx, session, pkg, body.Page, after, names)
 	if changedErr != nil {
 		changedIDs, changedData = []string{}, map[string]any{}
 		result.Warnings = append(result.Warnings, "Changed data could not be refreshed")
+	}
+	var held map[string]any
+	if plan := pkg.pagePlan(body.Page); body.Hold && plan != nil {
+		held = server.heldFor(ctx, session, pkg, plan.Page, after, changedData, nil,
+			false, writtenObjects(ctx), names)
 	}
 	// SIGNIN tokens: ActionResult has no token field (approved
 	// api.go), so SignInPerson parks them on the core and they are
 	// surfaced once here, beside the action result.
 	if pending, ok := server.core.takePendingSignIn(session); ok {
 		response := map[string]any{"result": result,
-			"changedQueryIds": changedIDs, "changedData": changedData,
+			"changedQueryIds": changedIDs, "changedData": changedData, "held": held,
 			"permissionsFingerprint": server.core.permissionsFingerprint(request.Context(), session)}
 		if pending.tokens.AccessToken != "" {
 			response["access_token"] = pending.tokens.AccessToken
@@ -677,6 +706,7 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 	_ = json.Unmarshal(encoded, &response)
 	response["changedQueryIds"] = changedIDs
 	response["changedData"] = changedData
+	response["held"] = held
 	response["permissionsFingerprint"] = server.core.permissionsFingerprint(request.Context(), session)
 	writeJSON(writer, http.StatusOK, response)
 }

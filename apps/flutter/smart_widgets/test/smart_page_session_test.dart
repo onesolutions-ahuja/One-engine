@@ -8,6 +8,15 @@ import 'package:smart_widgets/smart_widgets.dart';
 typedef _Call = ({String event, Map<String, Object?> values, List<String> changed});
 
 class _Server implements SmartPageServer {
+  final Map<String, Object?> posted = <String, Object?>{};
+
+  @override
+  Future<Map<String, Object?>> send(
+      String path, Map<String, Object?> body) async {
+    posted[path] = body;
+    return <String, Object?>{};
+  }
+
   final List<_Call> actions = <_Call>[];
   final List<List<String>> asked = <List<String>>[];
   Map<String, Object?> data = <String, Object?>{};
@@ -15,12 +24,24 @@ class _Server implements SmartPageServer {
       (_) async => <String, Object?>{};
 
   @override
-  Future<Map<String, Object?>> pageData(
+  Future<SmartPageAnswer> pageData(
       String page, Map<String, Object?> values, List<String> changed,
-      {List<String> live = const <String>[]}) async {
+      {List<String> live = const <String>[],
+      List<String> objects = const <String>[]}) async {
     asked.add(live.isEmpty ? changed : <String>['live', ...live]);
-    return data;
+    return SmartPageAnswer(data);
   }
+
+  Map<String, Object?> planned = <String, Object?>{};
+  Map<String, Object?> rows = <String, Object?>{};
+
+  @override
+  Future<Map<String, Object?>> plan(String page) async => planned;
+
+  @override
+  Future<Map<String, Object?>> held(String page, Map<String, Object?> values,
+          Map<String, List<String>> shown) async =>
+      rows;
 
   @override
   Future<Map<String, Object?>> action({
@@ -30,6 +51,7 @@ class _Server implements SmartPageServer {
     required Map<String, Object?> values,
     required List<String> changed,
     required String requestId,
+    Map<String, Object?> answers = const <String, Object?>{},
   }) {
     actions.add((event: event, values: values, changed: changed));
     return answer(event);

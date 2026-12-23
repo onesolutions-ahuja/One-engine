@@ -338,6 +338,50 @@ func TestConnectorFormBodyAndDecline(t *testing.T) {
 	}
 }
 
+func TestConnectorRefusalIsAnsweredWithItsReason(t *testing.T) {
+	status, reply, version := 400, `{"error":{"message":"Reader is offline","code":"terminal_reader_offline"}}`, ""
+	service, session, _ := connectorTestService(t,
+		func(w http.ResponseWriter, r *http.Request) {
+			version = r.Header.Get("Stripe-Version")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(reply))
+		},
+		map[string]map[string]Value{"tnt_1/StripeConnector": providerProperties("Stripe_API", "Card Terminal",
+			map[string]any{
+				"StartPayment": map[string]any{"method": "POST", "path": "v1/x", "headers": "Stripe-Version: 2026-12-16.endive",
+					"refused": map[string]any{"unsure": []any{"terminal_reader_timeout"}},
+					"outputs": map[string]any{"PaymentId": "id"}},
+				"CheckStatus": map[string]any{"method": "GET", "path": "v1/x", "outputs": map[string]any{"Status": "status"}},
+			})},
+		map[string]MemoryCredential{"Stripe_API": {AuthType: "Bearer", Secret: "stripe-secret"}},
+		nil,
+	)
+	call := func(operation string) (Record, error) {
+		result, err := service.Callout(context.Background(), session, "Stripe."+operation, map[string]Value{}, "key")
+		output, _ := result.Body.(Record)
+		return output, err
+	}
+	output, err := call("StartPayment")
+	if err != nil || output["Result"] != "Failed" || output["Error"] != "Reader is offline" || output["PaymentId"] != nil {
+		t.Fatalf("refusal %v %v", output, err)
+	}
+	if version != "2026-12-16.endive" {
+		t.Fatalf("version %q", version)
+	}
+	if _, err := call("CheckStatus"); err == nil || err.Error() != "Stripe: Reader is offline" {
+		t.Fatalf("status check %v", err)
+	}
+	// The payment may be running on the machine: never answered as refused.
+	reply = `{"error":{"message":"Timeout","code":"terminal_reader_timeout"}}`
+	if _, err := call("StartPayment"); err == nil {
+		t.Fatal("unsure answer taken as refused")
+	}
+	status, reply = 502, "{}"
+	if _, err := call("StartPayment"); err == nil {
+		t.Fatal("server error taken as refused")
+	}
+}
+
 func TestConnectorRevolutPaidOnlyWhenPaymentSucceeded(t *testing.T) {
 	intent, payment := `{"state":"processing"}`, `{"state":"declined"}`
 	service, session, hits := connectorTestService(t,

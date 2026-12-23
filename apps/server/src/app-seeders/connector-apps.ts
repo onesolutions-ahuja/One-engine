@@ -23,6 +23,9 @@ type Operation={method:'GET'|'POST'|'PUT'|'PATCH'|'DELETE';path:string;headers?:
  /** form: the JSON body template is sent form-encoded (Stripe). failedWhen: outputs whose listed values
   * (or any value, for an empty list) mean Failed. skipWhenBlank: stop after `before` while this output is blank. */
  bodyFormat?:'form';failedWhen?:Record<string,string[]>;skipWhenBlank?:string;
+ /** A clear "no" from the provider is a reply (Result Failed, Error), not a stop. unsure: error codes after
+  * which the payment may still be running. */
+ refused?:{unsure:string[]};
  communicationFields?:{recipient?:string;sender?:string;body?:string;responseId?:string}};
 /** Payment role shown in Company Settings and Named Devices. */
 export const PROVIDER_TYPES=['Card Terminal','QR Payment','Online Payment','Delivery','Messaging','Other'] as const;
@@ -65,7 +68,7 @@ function validate(value:Definition,apiName:string):Definition{
    ||(definition.headers!==undefined&&(typeof definition.headers!=='string'
      ||definition.headers.length>512
      ||definition.headers.split(/\r?\n/).some(line=>
-       !/^(?:X-[A-Za-z0-9-]+|Revolut-Api-Version|Square-Version|version|software-house-id|reseller-id|PayPal-Request-Id): (?:[A-Za-z0-9._:-]{1,128}|\{!(?:public_)?[A-Za-z][A-Za-z0-9_]*\})$/i.test(line))))
+       !/^(?:X-[A-Za-z0-9-]+|Revolut-Api-Version|Square-Version|Stripe-Version|version|software-house-id|reseller-id|PayPal-Request-Id): (?:[A-Za-z0-9._:-]{1,128}|\{!(?:public_)?[A-Za-z][A-Za-z0-9_]*\})$/i.test(line))))
    ||(definition.body!==undefined&&!validBodyTemplate(definition.body))
    ||(definition.outputs!==undefined&&!validOutputs(definition.outputs))
    ||(definition.bodyFormat!==undefined&&(definition.bodyFormat!=='form'||!definition.body))
@@ -73,6 +76,8 @@ function validate(value:Definition,apiName:string):Definition{
      !Array.isArray(list)||!known(value,definition,name)))
    ||(definition.skipWhenBlank!==undefined&&(!definition.before
      ||!Object.hasOwn(value.operations[definition.before]?.outputs??{},definition.skipWhenBlank)))
+   ||(definition.refused!==undefined&&(!Array.isArray(definition.refused?.unsure)
+     ||definition.refused.unsure.some(code=>typeof code!=='string'||!/^[a-z0-9_]{1,80}$/i.test(code))))
    ||(definition.before!==undefined&&(typeof definition.before!=='string'||!value.operations[definition.before]
      ||value.operations[definition.before].before!==undefined))
    ||(definition.results!==undefined&&(typeof definition.results!=='object'||Array.isArray(definition.results)
@@ -110,6 +115,15 @@ export async function seedConnectorAppCatalog(db:Pick<SqlPersistence,'transactio
       (app_id,version,published,description,brand_color)
       VALUES($1,1,true,$2,'#3A6073')
       ON CONFLICT(app_id,version) DO NOTHING`,[rows[0].id,d.description]);
+   // An installed connector gets this release's own operations, exactly as a reinstall does:
+   // keys, settings and operations the tenant added stay.
+   await client.query(`UPDATE md_system_definitions p SET
+     properties=p.properties||jsonb_build_object('operations',COALESCE(p.properties->'operations','{}'::jsonb)||$2::jsonb),updated_at=now()
+    FROM md_apps a JOIN md_app_installations i ON i.app_id=a.id
+    WHERE a.api_name=$1 AND a.tenant_owner_id IS NULL AND p.tenant_id=i.tenant_id AND p.api_name=a.api_name
+     AND p.kind='connector-providers'
+     AND COALESCE(p.properties->'operations','{}'::jsonb)||$2::jsonb<>COALESCE(p.properties->'operations','{}'::jsonb)`,
+    [name,JSON.stringify(d.operations)]);
    // Upgrade only already-installed connector metadata. Do not install apps,
    // replace tenant credentials or overwrite customer-authored properties.
    if(d.defaultCommunicationFields){

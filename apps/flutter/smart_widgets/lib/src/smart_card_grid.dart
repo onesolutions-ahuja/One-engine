@@ -409,7 +409,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
         content = Center(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: SmartText(
+            child: WebText(
               bound.error!,
               textAlign: TextAlign.center,
               style:
@@ -428,7 +428,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: SmartText(
+                child: WebText(
                   'Nothing to show yet',
                   textAlign: TextAlign.center,
                   style: smartTextStyle(
@@ -587,7 +587,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
           'right' => Alignment.centerRight,
           _ => Alignment.centerLeft,
         },
-        child: SmartText(
+        child: WebText(
           header,
           textAlign:
               smartTextAlign(grid.headerAlignment ?? grid.labelAlignment),
@@ -619,7 +619,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       final List<Widget> footerChildren = [];
       if (value.isNotEmpty) {
         footerChildren.add(Flexible(
-          child: SmartText(
+          child: WebText(
             value,
             // Web footerWrapText: No keeps one line, else it wraps.
             softWrap: grid.footerWrapText,
@@ -689,7 +689,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                       smartNumber(grid.supportingRadius, 0, maximum: 600)),
                   boxShadow: smartShadow(grid.supportingShadow),
                 ),
-                child: SmartText(
+                child: WebText(
                   description,
                   textAlign: smartTextAlign(grid.supportingAlignment),
                   softWrap: grid.supportingWrapText,
@@ -1102,7 +1102,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                     smartNumber(grid.badgeRadius, 999, maximum: 600)),
                 boxShadow: smartShadow(grid.badgeShadow),
               ),
-              child: SmartText(
+              child: WebText(
                 badge,
                 textAlign: smartTextAlign(grid.badgeTextAlignment),
                 softWrap: grid.badgeWrapText,
@@ -1159,7 +1159,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
               ),
               boxShadow: smartShadow(grid.cardButtonShadow),
             ),
-            child: _middle(grid.cardButtonAlignment, SmartText(
+            child: _middle(grid.cardButtonAlignment, WebText(
               text,
               textAlign: smartTextAlign(grid.cardButtonAlignment),
               softWrap: grid.cardButtonWrapText,
@@ -1255,7 +1255,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
                 first
                     ? grid.customButton1Alignment
                     : grid.customButton2Alignment,
-                SmartText(
+                WebText(
               label,
               textAlign: smartTextAlign(first
                   ? grid.customButton1Alignment

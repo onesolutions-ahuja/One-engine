@@ -349,7 +349,7 @@ Widget _emptyState(
           ),
           const SizedBox(height: 12),
           if (title.isNotEmpty)
-            SmartText(
+            WebText(
               title,
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -360,7 +360,7 @@ Widget _emptyState(
             ),
           if (subtitle != null && subtitle.isNotEmpty) ...[
             const SizedBox(height: 6),
-            SmartText(
+            WebText(
               subtitle,
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -877,7 +877,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
               'right' => Alignment.centerRight,
               _ => Alignment.centerLeft,
             },
-            child: SmartText(
+            child: WebText(
               headerCaption(column),
               maxLines: table.wrapText ? null : 1,
               overflow: TextOverflow.clip,
@@ -923,7 +923,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: SmartText(
+          child: WebText(
             _cellValue(row, column),
             maxLines: table.rowWrapText ? null : 1,
             softWrap: table.rowWrapText,
@@ -1051,7 +1051,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                           children: [
                             Padding(
                               padding: const EdgeInsets.all(18),
-                              child: SmartText(
+                              child: WebText(
                                 'Select a table source to display fields.',
                                 style: smartTextStyle(
                                   fontSize: 14,
@@ -1227,7 +1227,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       // The web footer is a flex row: one line always starts at the left;
       // the saved alignment only shows once the text wraps.
       alignment: Alignment.centerLeft,
-      child: SmartText(
+      child: WebText(
         text,
         textAlign:
             smartTextAlign(table.footerAlignment ?? table.summaryAlignment),
@@ -1406,7 +1406,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                 ],
                 if (!iconOnly)
                   Flexible(
-                    child: SmartText(
+                    child: WebText(
                       action.label,
                       maxLines: look.wrap ? null : 1,
                       softWrap: look.wrap,

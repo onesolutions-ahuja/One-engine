@@ -100,7 +100,7 @@ class SmartTextbox extends SmartTextboxProps {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: SmartText(
+          child: WebText(
             label ?? '',
             textAlign: smartTextAlign(labelAlignment),
             style: smartTextStyle(tight: true, 
@@ -300,7 +300,7 @@ class _SmartTextboxValueState extends State<_SmartTextboxValue> {
   @override
   Widget build(BuildContext context) {
     if (!widget.editable) {
-      return SmartText(
+      return WebText(
         widget.text,
         textAlign: widget.textAlign,
         softWrap: widget.wrapText,

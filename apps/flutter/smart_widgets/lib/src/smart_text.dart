@@ -225,7 +225,7 @@ class SmartText extends SmartTextProps {
             top: 2,
             right: 7,
             child: IgnorePointer(
-              child: SmartText(
+              child: WebText(
                 '*',
                 style: TextStyle(
                   color: Color(0xFFFF3B30),
@@ -505,7 +505,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
       // "Photo added", never the code.
       content = Align(
         alignment: Alignment.centerLeft,
-        child: SmartText(
+        child: WebText(
           'Photo added',
           style: widget.style.copyWith(color: const Color(0xFF1D1D1F)),
         ),
@@ -514,7 +514,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
       final String shown = widget.value;
       content = Align(
         alignment: widget.rows > 1 ? Alignment.topLeft : widget.alignment,
-        child: SmartText(
+        child: WebText(
           shown.isNotEmpty
               ? (widget.masked ? '•' * shown.length : shown)
               : widget.display
@@ -566,7 +566,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
                 child: Align(
                   alignment:
                       widget.rows > 1 ? Alignment.topLeft : widget.alignment,
-                  child: SmartText(
+                  child: WebText(
                     widget.placeholder,
                     textAlign: widget.textAlign,
                     maxLines: 1,
@@ -701,7 +701,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
               borderRadius: BorderRadius.circular(10),
             ),
             child: ExcludeSemantics(
-              child: SmartText(
+              child: WebText(
                 glyph,
                 style: TextStyle(
                   color: color,
@@ -822,7 +822,7 @@ class _SmartKeypadPopover extends StatelessWidget {
               border: Border.all(color: const Color(0xFFE3E7ED)),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: SmartText(key,
+            child: WebText(key,
                 style: smartTextStyle(
                     fontSize: 22,
                     color: const Color(0xFF1D1D1F),
@@ -870,7 +870,7 @@ class _SmartKeypadPopover extends StatelessWidget {
                   color: const Color(0xFF007AFF),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: SmartText('Done',
+                child: WebText('Done',
                     style: smartTextStyle(
                         fontSize: 17,
                         color: const Color(0xFFFFFFFF),

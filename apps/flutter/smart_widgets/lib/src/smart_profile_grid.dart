@@ -341,7 +341,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
         content = Center(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: SmartText(
+            child: WebText(
               bound.error!,
               textAlign: TextAlign.center,
               style:
@@ -360,7 +360,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: SmartText(
+                child: WebText(
                   'Nothing to show yet',
                   textAlign: TextAlign.center,
                   style: smartTextStyle(
@@ -504,7 +504,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
           'right' => Alignment.centerRight,
           _ => Alignment.centerLeft,
         },
-        child: SmartText(
+        child: WebText(
           header,
           textAlign:
               smartTextAlign(grid.headerAlignment ?? grid.labelAlignment),
@@ -560,7 +560,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
                 smartNumber(grid.supportingRadius, 0, maximum: 600)),
             boxShadow: smartShadow(grid.supportingShadow),
           ),
-          child: SmartText(
+          child: WebText(
             description,
             textAlign: smartTextAlign(grid.supportingAlignment),
             softWrap: grid.supportingWrapText,
@@ -928,7 +928,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
                     smartNumber(grid.badgeRadius, 999, maximum: 600)),
                 boxShadow: smartShadow(grid.badgeShadow),
               ),
-              child: SmartText(
+              child: WebText(
                 badge,
                 textAlign: smartTextAlign(grid.badgeTextAlignment),
                 softWrap: grid.badgeWrapText,

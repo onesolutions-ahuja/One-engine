@@ -364,7 +364,7 @@ class SmartImage extends SmartImageProps {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: SmartText(
+          child: WebText(
             header,
             textAlign: smartTextAlign(alignment),
             softWrap: wrap,
@@ -426,7 +426,7 @@ class SmartImage extends SmartImageProps {
                 : null,
             // Web .smart-badge padding 3px 8px.
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            child: SmartText(
+            child: WebText(
               badge,
               textAlign: smartTextAlign(badgeTextAlignment),
               softWrap: badgeWrapText,
@@ -751,7 +751,7 @@ class _SmartImageUploadButtonsState extends State<_SmartImageUploadButtons> {
               ],
             ),
             child: ExcludeSemantics(
-                child: SmartText(glyph,
+                child: WebText(glyph,
                     style:
                         TextStyle(color: color, fontSize: 16, height: 1))),
           ),

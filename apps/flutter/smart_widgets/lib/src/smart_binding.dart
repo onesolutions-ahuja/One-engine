@@ -19,6 +19,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'smart_render_helpers.dart';
 import 'smart_report_api.dart';
 
 /// One resolved choice for selector/lookup/tabs style components.
@@ -385,7 +386,7 @@ Widget smartBindingWrap(SmartBinding binding, Widget child,
               child: IgnorePointer(
                 child: Center(
                   widthFactor: 1,
-                  child: SmartText('••••',
+                  child: WebText('••••',
                       textDirection: TextDirection.ltr,
                       style: TextStyle(
                           color: Color(0xFF1D1D1F),
@@ -399,7 +400,7 @@ Widget smartBindingWrap(SmartBinding binding, Widget child,
               top: 2,
               right: 7,
               child: IgnorePointer(
-                child: SmartText('*',
+                child: WebText('*',
                     textDirection: TextDirection.ltr,
                     style: TextStyle(
                         color: Color(0xFFFF3B30),
@@ -418,7 +419,7 @@ Widget smartBindingWrap(SmartBinding binding, Widget child,
                   widthFactor: 1,
                   child: Opacity(
                     opacity: 0.7,
-                    child: SmartText('🔒',
+                    child: WebText('🔒',
                         textDirection: TextDirection.ltr,
                         style: TextStyle(fontSize: 13)),
                   ),

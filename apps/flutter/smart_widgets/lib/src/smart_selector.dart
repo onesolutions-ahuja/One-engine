@@ -411,7 +411,7 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
         child: Row(
           children: <Widget>[
             Expanded(
-              child: SmartText(
+              child: WebText(
                 shown,
                 textAlign: smartTextAlign(component.labelAlignment),
                 softWrap: component.wrapText,
@@ -436,7 +436,7 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
               )
             else
               _multi
-                  ? SmartText(
+                  ? WebText(
                       '▾',
                       style: smartTextStyle(
                           fontSize: fontSize, color: foreground, height: 1.5),
@@ -638,7 +638,7 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
                 return Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                  child: SmartText(
+                  child: WebText(
                     'Only the first 200 of ${widget.cut} are listed: '
                     'narrow the list',
                     style: smartTextStyle(
@@ -682,7 +682,7 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
                       child: Row(
                         children: <Widget>[
                           Expanded(
-                            child: SmartText(
+                            child: WebText(
                               option.label,
                               textAlign: widget.textAlign,
                               maxLines: 1,
@@ -699,7 +699,7 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
                             ),
                           ),
                           if (isSelected)
-                            SmartText(
+                            WebText(
                               '✓',
                               style: smartTextStyle(
                                 fontSize: widget.fontSize,
@@ -832,7 +832,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                       if (_query.isEmpty)
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: SmartText(
+                          child: WebText(
                             'Search…',
                             style: smartTextStyle(
                                 fontSize: 14, color: const Color(0xFF64748B)),
@@ -873,7 +873,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
               if (visible.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(6),
-                  child: SmartText(
+                  child: WebText(
                     'No matches',
                     style: smartTextStyle(
                         fontSize: 14, color: const Color(0xFF8E8E93)),
@@ -927,7 +927,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                                     ),
                                     child: checked
                                         ? const Center(
-                                            child: SmartText(
+                                            child: WebText(
                                               '✓',
                                               style: TextStyle(
                                                 color: Color(0xFFFFFFFF),
@@ -941,7 +941,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
-                                    child: SmartText(
+                                    child: WebText(
                                       option.label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -980,7 +980,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: SmartText(
+            child: WebText(
               label,
               style:
                   smartTextStyle(fontSize: 13, color: const Color(0xFF007AFF)),

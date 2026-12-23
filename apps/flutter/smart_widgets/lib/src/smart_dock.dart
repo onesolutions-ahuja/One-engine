@@ -360,7 +360,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
                         color: const Color(0x29767680),
                         borderRadius: BorderRadius.circular(iconSize * 0.3),
                       ),
-                      child: SmartText(
+                      child: WebText(
                         (item.label.isEmpty ? '${item.index}' : item.label)
                             .substring(0, 1)
                             .toUpperCase(),
@@ -393,7 +393,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
                         ],
                       ),
                       alignment: Alignment.center,
-                      child: SmartText(
+                      child: WebText(
                         item.badge,
                         style: smartTextStyle(
                           fontSize: 11,
@@ -416,7 +416,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
           iconBox,
           if (dock.dockShowLabels && item.label.isNotEmpty) ...[
             const SizedBox(height: 3),
-            SmartText(
+            WebText(
               item.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,

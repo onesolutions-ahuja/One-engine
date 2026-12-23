@@ -115,7 +115,7 @@ void main() {
       height: 260,
     ));
     expect(find.text('ITEM'), findsOneWidget);
-    expect(find.text('Cost'), findsOneWidget);
+    expect(find.text('COST'), findsOneWidget);
     expect(find.text('Delete'), findsNothing);
     expect(find.text('View'), findsWidgets);
     await golden(tester, 'parity_table_columns');

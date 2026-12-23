@@ -583,7 +583,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
             boxShadow: keyShadow,
           ),
           child: Center(
-            child: SmartText(
+            child: WebText(
               item.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -648,7 +648,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
                                     blurRadius: 14),
                               ],
                             ),
-                            child: SmartText(
+                            child: WebText(
                               item.label,
                               textAlign: TextAlign.center,
                               style: const TextStyle(

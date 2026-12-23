@@ -396,7 +396,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                                       : const Color(0x00000000),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: SmartText(
+                                child: WebText(
                                   option.label,
                                   textAlign:
                                       smartTextAlign(_component.labelAlignment),
@@ -423,7 +423,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                   label: feedback,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 4, left: 2, right: 2),
-                    child: SmartText(
+                    child: WebText(
                       feedback,
                       style: smartTextStyle(
                         fontSize: fontSize,
@@ -475,7 +475,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                   'right' => Alignment.centerRight,
                   _ => Alignment.centerLeft,
                 },
-                child: SmartText(
+                child: WebText(
                   _placeholder,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

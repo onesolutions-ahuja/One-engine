@@ -539,8 +539,8 @@ double smartTextShift(TextStyle style) {
 }
 
 /// Text on the same pixel rows as the published web app.
-class SmartText extends StatelessWidget {
-  const SmartText(
+class WebText extends StatelessWidget {
+  const WebText(
     this.data, {
     super.key,
     this.style,

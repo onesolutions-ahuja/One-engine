@@ -180,7 +180,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
             const SizedBox(width: 6),
           ],
           Flexible(
-            child: SmartText(
+            child: WebText(
               page.label ?? page.pageKey,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -307,7 +307,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
             Expanded(
               child: open == null
                   ? Center(
-                      child: SmartText(
+                      child: WebText(
                         multipage.multiPageEmptyText,
                         style: smartTextStyle(
                             fontSize: 13, color: const Color(0xFF64748B)),

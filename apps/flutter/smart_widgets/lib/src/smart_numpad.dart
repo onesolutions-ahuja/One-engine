@@ -761,8 +761,8 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                           : keyText,
                     ),
                   )
-                : const SmartText('⌫')
-            : SmartText(key),
+                : const WebText('⌫')
+            : WebText(key),
         semanticsLabel: key == 'backspace'
             ? 'Backspace (hold to clear)'
             : key == 'C'
@@ -915,7 +915,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               top: 0,
               bottom: 0,
               child: Center(
-                child: SmartText(
+                child: WebText(
                   component.numpadPrefix,
                   style: smartTextStyle(
                       height: 1.5,
@@ -942,7 +942,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                       TextAlign.center => Alignment.center,
                       _ => Alignment.centerRight,
                     },
-                    child: SmartText(
+                    child: WebText(
                       placeholder,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1003,7 +1003,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
               top: 0,
               bottom: 0,
               child: Center(
-                child: SmartText(
+                child: WebText(
                   component.numpadSuffix,
                   style: smartTextStyle(
                       height: 1.5,
@@ -1056,7 +1056,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                   if (customs[index].visible)
                     keyButton(
                       key: 'customButton${index + 1}',
-                      label: SmartText(customs[index].label,
+                      label: WebText(customs[index].label,
                           maxLines: 1, overflow: TextOverflow.ellipsis),
                       semanticsLabel: customs[index].label,
                       fill: smartColor(customs[index].fill) ?? keyFill,

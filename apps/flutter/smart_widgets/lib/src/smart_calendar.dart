@@ -486,7 +486,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
             // As wide as its caption, never the whole header.
             child: Center(
               widthFactor: 1,
-              child: SmartText(
+              child: WebText(
                 today ? 'Today' : label,
                 style: base.copyWith(
                   fontSize: today ? headerSize * 0.82 : headerSize,
@@ -504,7 +504,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
       if (visibleMonthWeekdays.isEmpty) {
         return Padding(
             padding: const EdgeInsets.all(12),
-            child: SmartText('No days enabled.', style: base));
+            child: WebText('No days enabled.', style: base));
       }
       // One even grid with 2px between: the day names take a full row.
       return Padding(
@@ -526,7 +526,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                             ? Padding(
                                 padding:
                                     const EdgeInsets.fromLTRB(3, 7, 3, 0),
-                                child: SmartText(
+                                child: WebText(
                                   _weekdays[visibleMonthWeekdays[column]]
                                       .substring(0, 3)
                                       .toUpperCase(),
@@ -567,7 +567,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
       if (shownDays.isEmpty) {
         return Padding(
             padding: const EdgeInsets.all(12),
-            child: SmartText('No days enabled.', style: base));
+            child: WebText('No days enabled.', style: base));
       }
       final List<int> slots = [
         for (int minute = startHour * 60;
@@ -618,7 +618,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                                               color: Color.fromRGBO(60, 60, 67, 0.14))),
                                     ),
                                     alignment: Alignment.topCenter,
-                                    child: SmartText(_timeLabel(minute),
+                                    child: WebText(_timeLabel(minute),
                                         style: base.copyWith(
                                             fontSize: fontSize * 0.76,
                                             color: const Color(0xFF8E8E93))),
@@ -695,7 +695,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                     headerButton('‹', () => _step(-1)),
                     const SizedBox(width: 6),
                     Expanded(
-                      child: SmartText(
+                      child: WebText(
                         currentPeriod,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -722,13 +722,13 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
             if (totalRows > shownRows)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-                child: SmartText('Showing $shownRows of $totalRows appointments',
+                child: WebText('Showing $shownRows of $totalRows appointments',
                     style: base.copyWith(fontSize: 12)),
               ),
             if (widget.bound.error != null && widget.bound.error!.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-                child: SmartText(widget.bound.error!,
+                child: WebText(widget.bound.error!,
                     style: smartTextStyle(
                         fontSize: 12, color: const Color(0xFFC4161C))),
               ),
@@ -759,7 +759,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                               ),
                               child: Column(
                                 children: [
-                                  SmartText(_weekdayShort[day.weekday % 7],
+                                  WebText(_weekdayShort[day.weekday % 7],
                                       style: base.copyWith(
                                         fontSize: fontSize * 0.75,
                                         color: _iso(day) == selectedIso
@@ -767,7 +767,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                                             : labelColour,
                                       )),
                                   const SizedBox(height: 2),
-                                  SmartText('${day.day}',
+                                  WebText('${day.day}',
                                       style: base.copyWith(
                                         color: _iso(day) == selectedIso
                                             ? const Color(0xFFFFFFFF)
@@ -816,7 +816,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
         color: const Color(0xFFF9F9FB),
         border: Border.all(color: const Color.fromRGBO(60, 60, 67, 0.14)),
       ),
-      child: SmartText(text,
+      child: WebText(text,
           maxLines: 1,
           style: base.copyWith(
               fontSize: (base.fontSize ?? 14) * 0.84,
@@ -876,7 +876,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                SmartText('$day',
+                WebText('$day',
                     style: base.copyWith(
                       color: chosen
                           ? const Color(0xFFFFFFFF)
@@ -896,7 +896,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                       color: const Color(0xFFDBEAFE),
                       borderRadius: BorderRadius.circular(999),
                     ),
-                    child: SmartText('$count',
+                    child: WebText('$count',
                         textAlign: TextAlign.center,
                         style: smartTextStyle(
                             fontSize: 10, color: const Color(0xFF1D4ED8))),
@@ -1020,7 +1020,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              SmartText(event.title,
+                              WebText(event.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: smartTextStyle(
@@ -1028,7 +1028,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                                       color: const Color(0xFFFFFFFF),
                                       fontWeight: FontWeight.w700,
                                       height: 1.2)),
-                              SmartText(
+                              WebText(
                                   '${_timeLabel(event.minute)}'
                                   '${event.status.isNotEmpty ? ' · ${event.status}' : ''}',
                                   maxLines: 1,

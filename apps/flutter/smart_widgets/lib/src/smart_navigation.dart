@@ -197,7 +197,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
               widget.bound.value.toString() == item.label);
       final ImageProvider? image =
           item.imageSrc.isEmpty ? null : _provider(item.imageSrc);
-      final Widget labelText = SmartText(
+      final Widget labelText = WebText(
         item.label,
         maxLines: nav.wrapText ? null : 1,
         softWrap: nav.wrapText,

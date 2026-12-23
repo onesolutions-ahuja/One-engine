@@ -275,7 +275,7 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                         'right' => Alignment.centerRight,
                         _ => Alignment.centerLeft,
                       },
-                      child: SmartText(
+                      child: WebText(
                         _placeholder,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -356,7 +356,7 @@ class _SmartSearchSurfaceState extends State<_SmartSearchSurface> {
                         shape: BoxShape.circle,
                       ),
                       child: Center(
-                        child: SmartText(
+                        child: WebText(
                           '✕',
                           style: TextStyle(
                             color: const Color(0xFFFFFFFF),

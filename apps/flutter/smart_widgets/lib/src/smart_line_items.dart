@@ -312,10 +312,10 @@ class _SmartLineItemsBody extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Expanded(child: SmartText(text, style: style(fontSize))),
+              Expanded(child: WebText(text, style: style(fontSize))),
               if (amount.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                SmartText(
+                WebText(
                   amount,
                   textAlign: TextAlign.right,
                   style: style(fontSize).copyWith(
@@ -365,7 +365,7 @@ class _SmartLineItemsBody extends StatelessWidget {
                         child: Opacity(
                           opacity: 0.75,
                           child:
-                              SmartText(line.second, style: style(textSize * 0.85)),
+                              WebText(line.second, style: style(textSize * 0.85)),
                         ),
                       ),
                     if (line.extraText.isNotEmpty ||
@@ -418,7 +418,7 @@ class _SmartLineItemsBody extends StatelessWidget {
                 if (heading.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: SmartText(
+                    child: WebText(
                       heading,
                       style: style(
                         size(items.headerTextSize, textSize),
@@ -435,7 +435,7 @@ class _SmartLineItemsBody extends StatelessWidget {
                           ? _loadingState('Loading line items')
                           : bound.error != null && bound.error!.isNotEmpty
                               ? Center(
-                                  child: SmartText(
+                                  child: WebText(
                                     bound.error!,
                                     textAlign: TextAlign.center,
                                     style: smartTextStyle(

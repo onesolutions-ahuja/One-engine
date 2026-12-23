@@ -415,7 +415,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                 _ => Alignment.center,
               },
               widthFactor: vertical || tabs.wrapText ? null : 1,
-              child: SmartText(
+              child: WebText(
                 item.label,
                 textAlign: smartTextAlign(tabs.labelAlignment),
                 maxLines: tabs.wrapText ? null : 1,
@@ -593,7 +593,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                     alignment: Alignment.centerLeft,
                     child: Padding(
                       padding: EdgeInsets.all(segmented ? 2 : 0),
-                      child: SmartText(
+                      child: WebText(
                         'No matching records',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

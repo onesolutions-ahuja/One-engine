@@ -156,7 +156,8 @@ void main() {
           onCustomButton1: (Object? value) => deleted = value,
           onRowSelect: (Object? value) => selected = value,
         ),
-        width: 640,
+        // Columns are as wide as their text, and the test font is very wide.
+        width: 1200,
         height: 360,
       ));
       await tester.tap(find.text('Chicken Burger'));

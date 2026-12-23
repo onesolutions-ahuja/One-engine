@@ -311,7 +311,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
               color: fill,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: SmartText(text,
+            child: WebText(text,
                 style: smartTextStyle(
                     fontSize: 14,
                     color: foreground,
@@ -367,7 +367,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
               child: Row(
                 children: [
                   Expanded(
-                    child: SmartText(
+                    child: WebText(
                       last.isNotEmpty
                           ? 'Last: $last'
                           : 'Point at a barcode or QR',
@@ -391,7 +391,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
                           color: const Color(0xFFFFFFFF),
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: SmartText('Stop',
+                        child: WebText('Stop',
                             style: smartTextStyle(
                                 fontSize: 14,
                                 color: const Color(0xFF111111),
@@ -427,7 +427,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
                   const Color(0xFFFFFFFF),
                 )
               else
-                SmartText(
+                WebText(
                   'This browser has no camera access. '
                   'A USB or Bluetooth scanner still works.',
                   textAlign: TextAlign.center,
@@ -435,20 +435,20 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
                 ),
               if (_problem.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                SmartText(_problem,
+                WebText(_problem,
                     textAlign: TextAlign.center,
                     style: smartTextStyle(fontSize: 14, color: labelColor)),
               ],
               if (error != null && error.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                SmartText(error,
+                WebText(error,
                     textAlign: TextAlign.center,
                     style: smartTextStyle(
                         fontSize: 14, color: const Color(0xFFC4161C))),
               ],
               if (last.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                SmartText('Last: $last',
+                WebText('Last: $last',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: smartTextStyle(fontSize: 14, color: labelColor)),

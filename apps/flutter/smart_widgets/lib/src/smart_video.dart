@@ -224,7 +224,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
             width: 40,
             height: 40,
             child: Center(
-              child: SmartText(glyph,
+              child: WebText(glyph,
                   style: const TextStyle(
                       color: Color(0xFFFFFFFF), fontSize: 18, height: 1)),
             ),
@@ -298,7 +298,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
             ),
           ),
           const SizedBox(width: 8),
-          SmartText('${_timeText(position)} / ${_timeText(duration)}',
+          WebText('${_timeText(position)} / ${_timeText(duration)}',
               style: const TextStyle(
                   color: Color(0xFFFFFFFF), fontSize: 12, height: 1)),
           button(

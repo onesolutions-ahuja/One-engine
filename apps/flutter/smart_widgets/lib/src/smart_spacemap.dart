@@ -316,7 +316,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
               border: Border.all(color: const Color(0xFF767680)),
               borderRadius: BorderRadius.circular(4),
             ),
-            child: SmartText(
+            child: WebText(
               label,
               style: smartTextStyle(
                 fontSize: 13.3333,
@@ -362,7 +362,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
                       const Positioned.fill(
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: SmartText('Item name',
+                          child: WebText('Item name',
                               style: TextStyle(
                                   fontSize: 13.3333, color: Color(0xFFAEAEB2))),
                         ),
@@ -462,7 +462,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
                 customColor: true,
               ),
             ),
-          SmartText(
+          WebText(
             tile.label,
             textAlign: TextAlign.center,
             style: smartTextStyle(
@@ -473,7 +473,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
             ),
           ),
           if (tile.subLabel.isNotEmpty)
-            SmartText(
+            WebText(
               tile.subLabel,
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -483,7 +483,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
               ),
             ),
           if (tile.badge.isNotEmpty)
-            SmartText(
+            WebText(
               tile.badge,
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -546,7 +546,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
                         _moveGesture(e.position, scale),
                     onPointerUp: (_) => _endGesture(tile),
                     onPointerCancel: (_) => _cancelGesture(),
-                    child: SmartText('↘',
+                    child: WebText('↘',
                         style: smartTextStyle(
                             fontSize: fontSize,
                             color: smartColor(map.labelColor) ??
@@ -567,7 +567,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
                         _moveGesture(e.position, scale),
                     onPointerUp: (_) => _endGesture(tile),
                     onPointerCancel: (_) => _cancelGesture(),
-                    child: SmartText('↻',
+                    child: WebText('↻',
                         style: smartTextStyle(
                             fontSize: fontSize,
                             color: smartColor(map.labelColor) ??
@@ -655,7 +655,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
           if (error.isNotEmpty)
             Semantics(
               liveRegion: true,
-              child: SmartText(error,
+              child: WebText(error,
                   style: smartTextStyle(
                       fontSize: 14, color: const Color(0xFFB42318))),
             ),

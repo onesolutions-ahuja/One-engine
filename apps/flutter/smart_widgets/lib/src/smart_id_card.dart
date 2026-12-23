@@ -510,7 +510,7 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Opacity(
             opacity: 0.85,
-            child: SmartText(
+            child: WebText(
               'Nothing to show yet',
               textAlign: TextAlign.center,
               style: smartTextStyle(
@@ -813,7 +813,7 @@ class _SmartIdCardItem extends StatelessWidget {
             'right' => Alignment.centerRight,
             _ => Alignment.centerLeft,
           },
-          child: SmartText(
+          child: WebText(
             header,
             textAlign: smartTextAlign(alignment),
             softWrap: wrap,
@@ -879,7 +879,7 @@ class _SmartIdCardItem extends StatelessWidget {
       final double valueFontSize = field.textSize == null
           ? fieldsFontSize
           : smartNumber(field.textSize, 14, minimum: 8, maximum: 96);
-      final Widget labelNode = SmartText(
+      final Widget labelNode = WebText(
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -891,7 +891,7 @@ class _SmartIdCardItem extends StatelessWidget {
       // Web .smart-id-card-value is white-space:pre-line +
       // overflow-wrap:anywhere: a role/value always wraps onto the
       // next line, never one clipped line, whatever wrapText says.
-      final Widget valueNode = SmartText(
+      final Widget valueNode = WebText(
         value,
         textAlign: smartTextAlign(field.alignment),
         softWrap: true,
@@ -1108,7 +1108,7 @@ class _SmartIdCardItem extends StatelessWidget {
                 ? smartNumber(card.badgeHeight, 0, maximum: 1200)
                 : null,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            child: SmartText(
+            child: WebText(
               badge,
               textAlign: smartTextAlign(card.badgeTextAlignment),
               softWrap: card.badgeWrapText,
@@ -1279,7 +1279,7 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
                   color: Color(0xFFE5F0FF),
                   shape: BoxShape.circle,
                 ),
-                child: SmartText(
+                child: WebText(
                   _initials,
                   style: smartTextStyle(
                     fontSize: size,

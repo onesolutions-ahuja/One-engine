@@ -125,7 +125,7 @@ class SmartQr extends SmartQrProps {
                   ),
                   if (caption.isNotEmpty) ...[
                     const SizedBox(height: 6),
-                    SmartText(
+                    WebText(
                       caption,
                       textAlign: TextAlign.center,
                       style: smartTextStyle(

@@ -213,7 +213,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
             : null;
     final Widget? labelWidget = hasLabel
         ? Flexible(
-            child: SmartText(
+            child: WebText(
               labelText,
               textAlign: smartTextAlign(button.labelAlignment),
               softWrap: button.wrapText,

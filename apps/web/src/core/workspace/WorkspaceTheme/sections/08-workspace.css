@@ -605,13 +605,20 @@
 
 /* Object creation is a medium dialog, never a full-height desktop sheet. */
 .lightning .modal[aria-labelledby="new-object-title"]{
-  width:min(640px,calc(100vw - 32px));
-  max-width:640px;
+  width:min(920px,calc(100vw - 32px));
+  max-width:920px;
   max-height:90dvh;
   overflow-y:auto;
   overscroll-behavior:contain;
   margin:5dvh auto;
+  padding-bottom:0;
   scrollbar-gutter:stable;
+}
+@media (min-width:700px){
+  .lightning .modal[aria-labelledby="new-object-title"] .metadata-card{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px
+  }
+  .lightning .modal[aria-labelledby="new-object-title"] .metadata-card > :is(h3,.form-label){grid-column:1 / -1}
 }
 .lightning .modal[aria-labelledby="new-object-title"] .modal-header{
   position:sticky;top:0;z-index:3;background:var(--md-surface,#fff)

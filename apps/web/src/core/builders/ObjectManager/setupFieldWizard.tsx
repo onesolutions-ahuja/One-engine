@@ -92,7 +92,7 @@ export default function FieldWizardModal({ context }: { context: any }) {
   return <>
       {showNewField && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { resetNewFieldDraft(); setShowNewField(false); } }}>
-          <section className="modal" role="dialog" aria-modal="true" aria-labelledby="new-field-title">
+          <section className="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="new-field-title">
             <div className="modal-header"><h2 id="new-field-title">New Field</h2><button className="icon-button dark" onClick={() => { resetNewFieldDraft(); setShowNewField(false); }} aria-label="Close"><X size={18} /></button></div>
             <p className="modal-copy">Create a field on {object.label}. Formula and relationship definitions are stored as object metadata.</p>
             <div className="wizard-progress" aria-label="New field steps">
@@ -106,9 +106,11 @@ export default function FieldWizardModal({ context }: { context: any }) {
               {newFieldType === 'Text (Encrypted)' && <p className="permission-help">Encrypted with the platform key at rest. Values are masked unless the user has View Encrypted Data access. Maximum 175 characters; encrypted values cannot be unique or external IDs.</p>}
               <p className="permission-help">External Lookup and Indirect Lookup require external objects, which are not supported for this object. Hierarchical Relationship is available for User.</p>
             </div>}
-            {newFieldStage === 1 && <div>
+            {newFieldStage === 1 && <div className="modal-form-grid">
+            <div className="modal-form-pair">
             <label className="form-label" htmlFor="new-field-label">Field Label</label>
             <input className="form-control" id="new-field-label" value={newFieldLabel} onChange={(event) => setNewFieldLabel(event.target.value)} placeholder="Enter a field label" autoFocus />
+            </div>
             <label className="form-label">Field Name<div className="form-display">{newFieldApiName || 'Enter a field label to generate the API name'}</div></label>
             {newFieldType === 'Text' && <label className="form-label" htmlFor="new-field-text-length">Length<input className="form-control" id="new-field-text-length" type="number" min={1} max={255} step={1} value={newFieldTextLength} onChange={(event) => setNewFieldTextLength(Number(event.target.value))} /></label>}
             {newFieldType === 'Auto Number' && <label className="form-label">Display Format
@@ -353,13 +355,17 @@ export default function FieldWizardModal({ context }: { context: any }) {
               })}
             </>}
             {newFieldType === 'Formula' && <>
+              <div className="modal-form-pair">
               <label className="form-label" htmlFor="new-field-return-type">Formula Return Type</label>
               <select className="form-control" id="new-field-return-type" value={newFieldReturnType} onChange={(event) => { setNewFieldReturnType(event.target.value); setNewFieldFormulaValidation({ status: 'idle', message: '' }); }}>{['Number', 'Currency', 'Percent', 'Text', 'Date', 'DateTime', 'Time', 'Checkbox'].map((type) => <option key={type}>{type}</option>)}</select>
+              </div>
+              <div className="modal-form-pair modal-form-full">
               <label className="form-label" htmlFor="new-field-formula">Formula</label>
               <SmartFieldInput textareaRef={formulaEditorRef} id="new-field-formula" multiline rows={4} kind="formula"
                 value={newFieldFormula} objects={objects} primaryObjectApiName={object.apiName}
                 onChange={next => { setNewFieldFormula(next); setNewFieldFormulaValidation({ status: 'idle', message: '' }); }}
                 placeholder="For example: @Sale.Amount * @Sale.Probability" />
+              </div>
               <div className="formula-builder-tools">
                 <label className="form-label">Insert Field
                   <select className="form-control" value="" onChange={(event) => { if (event.target.value) insertFormulaText(event.target.value); }}>
@@ -399,10 +405,14 @@ export default function FieldWizardModal({ context }: { context: any }) {
                 {newFieldFormulaValidation.message && <span className={newFieldFormulaValidation.status === 'valid' ? 'formula-validation-success' : 'formula-validation-error'} role="status">{newFieldFormulaValidation.message}</span>}
               </div>
             </>}
+            <div className="modal-form-pair">
             <label className="form-label" htmlFor="new-field-description">Description</label>
             <input className="form-control" id="new-field-description" value={newFieldDescription} onChange={(event) => setNewFieldDescription(event.target.value)} placeholder="Optional field description" />
+            </div>
+            <div className="modal-form-pair modal-form-full">
             <label className="form-label" htmlFor="new-field-help-text">Help Text</label>
             <textarea className="form-control" id="new-field-help-text" value={newFieldHelpText} onChange={(event) => setNewFieldHelpText(event.target.value)} placeholder="Optional guidance shown to users" maxLength={255} rows={2} />
+            </div>
             {!['Formula', 'Roll-Up Summary', 'Auto Number', 'Address', 'Geolocation', 'Lookup Relationship', 'Master-Detail Relationship', 'Hierarchical Relationship', 'Text (Encrypted)'].includes(newFieldType) && (newFieldType === 'Checkbox'
               ? <div className="form-options"><label className="checkbox-row"><input type="checkbox" checked={newFieldHasDefault} onChange={(event) => setNewFieldHasDefault(event.target.checked)} />Set a default value</label><label className="checkbox-row"><input type="checkbox" disabled={!newFieldHasDefault} checked={newFieldDefaultValue === 'true'} onChange={(event) => setNewFieldDefaultValue(String(event.target.checked))} />Default to checked</label></div>
               : ['Picklist', 'Multi-Select Picklist'].includes(newFieldType)

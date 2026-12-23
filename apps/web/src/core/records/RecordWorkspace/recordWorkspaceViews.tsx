@@ -2499,7 +2499,7 @@ function RecordWorkspace({
         </section>}
         {renderActionComponent()}
         {emailAction && <div className="modal-backdrop" role="presentation">
-          <form className="modal" role="dialog" aria-modal="true" aria-label="Send email"
+          <form className="modal modal-medium" role="dialog" aria-modal="true" aria-label="Send email"
             onSubmit={async event=>{
               event.preventDefault();
               if(!object||!record||emailSaving)return;
@@ -3160,7 +3160,7 @@ function RecordWorkspace({
       </section>
     </div>}
     {importFileName && <div className="record-form-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !importSaving) { setImportFileName(''); setImportRows([]); setImportError(''); } }}>
-      <section className="record-form-dialog surface" role="dialog" aria-modal="true" aria-labelledby="import-records-title">
+      <section className="record-form-dialog record-form-dialog-wide surface" role="dialog" aria-modal="true" aria-labelledby="import-records-title">
         <header><div><div className="eyebrow">{object.label}</div><h2 id="import-records-title">Import Records</h2></div><button className="icon-button" aria-label="Close" disabled={importSaving} onClick={() => { setImportFileName(''); setImportRows([]); setImportError(''); }}><X size={16} /></button></header>
         <form onSubmit={(event) => { event.preventDefault(); void runImport(); }}>
           <p className="modal-copy">{importFileName}: ready to import {importRows.length} record{importRows.length === 1 ? '' : 's'}. CSV headers may use field API names or labels. Include an Id column to update existing records atomically; omit Id to create new records. Review all values before submitting.</p>

@@ -24,7 +24,7 @@ export default function SetupFlowDialogs({ context }: { context: any }) {
    ?String(flowRun.launchInputs[sourceSessionBinding]).slice(0,128):'';
  const mode=['modal','drawer','floating','fullscreen'].includes(settings.windowMode)?settings.windowMode:'modal';
  const position=settings.windowPlacement||'center';
- const width=Number.isInteger(settings.windowWidth)?Math.max(320,Math.min(1600,settings.windowWidth)):480;
+ const width=Number.isInteger(settings.windowWidth)?Math.max(320,Math.min(1600,settings.windowWidth)):720;
  const height=Number.isInteger(settings.windowHeight)?Math.max(320,Math.min(1000,settings.windowHeight)):undefined;
  const isWindow=flowMetadata?.flowType==='In-Screen Flow';
  const horizontal=mode==='drawer'||position.endsWith('right')?'flex-end':
@@ -39,7 +39,7 @@ export default function SetupFlowDialogs({ context }: { context: any }) {
  return <>
       {flowRun && (
         <div className="modal-backdrop" role="presentation" style={backdropStyle}>
-          <section className="modal" role="dialog" aria-modal="true" aria-labelledby="flow-screen-title" style={windowStyle}>
+          <section className="modal modal-medium" role="dialog" aria-modal="true" aria-labelledby="flow-screen-title" style={windowStyle}>
             <div className="modal-header"><h2 id="flow-screen-title">{flowRun.screen.label}</h2><button className="icon-button dark" type="button" onClick={() => { window.dispatchEvent(new CustomEvent('metadrive:flow-cancelled', { detail: { requestId:flowRun.requestId,flowApiName: flowRun.flowApiName } })); setFlowRun(null); }} aria-label="Close"><X size={18} /></button></div>
             {flowRunnerError && <div className="flow-screen-error" role="alert" aria-live="assertive">{flowRunnerError}</div>}
             {windowPage&&windowAppId&&LightningAppRuntime&&<div className="in-screen-page-host" style={{maxHeight:'65vh',overflow:'auto'}}>
@@ -75,7 +75,7 @@ export default function SetupFlowDialogs({ context }: { context: any }) {
       )}
       {flowDebug && (
         <div className="modal-backdrop" role="presentation">
-          <section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="flow-debug-title">
+          <section className="modal modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="flow-debug-title">
             <div className="modal-header">
               <div>
                 <h2 id="flow-debug-title">{flowDebug.mode === 'debug' ? 'Debug' : 'Run'} {flowDebug.flow.label}</h2>

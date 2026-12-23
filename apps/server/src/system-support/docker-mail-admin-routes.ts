@@ -6,6 +6,7 @@ import type {PlatformTenantService} from '../system-files/platform-tenant-servic
 import {createConnection} from 'node:net';
 import {randomBytes} from 'node:crypto';
 import {checkDnsTxtProof,dnsProofFailureMessage} from './dns-txt-proof.js';
+import {mailDnsRecords} from './mail-dns-records.js';
 
 type Actor={tenant_id:string;user_id:string};
 type MailRequest=Request<Record<string,string>>&{actor?:Actor};
@@ -17,12 +18,15 @@ const GATE_MESSAGE='Tenant mail onboarding requires security approval: a platfor
 const localPart=/^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/;
 const socketPath=process.env.METADRIVE_MCP_BROKER_SOCKET??'/run/metadrive-mcp-broker.sock';
 const domainPattern=/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-type Operation='mailbox_add'|'mailbox_reset'|'mailbox_delete'|'mailbox_list'|'sender_approve'|'sender_release';
-export function broker(action:Operation,address?:string,password?:string):Promise<string>{
+type Operation='mailbox_add'|'mailbox_reset'|'mailbox_delete'|'mailbox_list'|'sender_approve'|'sender_release'
+ |'mailbox_quota'|'mailbox_suspend'|'mailbox_resume'|'alias_add'|'alias_delete'|'forward_set'|'forward_clear'
+ |'domain_dkim'|'domain_dkim_create';
+export type MailServer=(action:Operation,address?:string,password?:string,more?:{target?:string;quota?:number})=>Promise<string>;
+export function broker(action:Operation,address?:string,password?:string,more:{target?:string;quota?:number}={}):Promise<string>{
  return new Promise((resolve,reject)=>{
   const conn=createConnection(socketPath);let data='',settled=false;
   const fail=(error:Error)=>{if(!settled){settled=true;conn.destroy();reject(error);}};
-  conn.setTimeout(action==='sender_approve'?65000:action==='sender_release'?30000:21000,()=>fail(new Error('Mailbox administration timed out')));
+  conn.setTimeout(action==='sender_approve'||action.startsWith('domain_dkim')?65000:action==='sender_release'?30000:21000,()=>fail(new Error('Mailbox administration timed out')));
   conn.on('error',fail);
   conn.setEncoding('utf8');
   conn.on('data',(part:string)=>{
@@ -35,9 +39,22 @@ export function broker(action:Operation,address?:string,password?:string):Promis
     settled=true;conn.end();resolve(result.output??'');
    }catch{fail(new Error('Invalid mail administration response'));}
   });
-  conn.on('connect',()=>conn.end(JSON.stringify({action,service:'api',...(address?{address}:{}),...(password?{password}:{})})+'\n'));
+  conn.on('connect',()=>conn.end(JSON.stringify({action,service:'api',...(address?{address}:{}),...(password?{password}:{}),...more})+'\n'));
  });
 }
+/** Every address the mail server knows, mailboxes and extra addresses alike. */
+const listed=(output:string,address:string)=>output.toLowerCase().split(/[\s,]+/).includes(address);
+const sizes:Record<string,number>={'':1,K:1024,M:1024**2,G:1024**3,T:1024**4};
+/** "* shop@example.com ( 1.5M / 2.0G ) [1%]" -> bytes used, by mailbox. */
+export function mailboxUsage(output:string){
+ const used=new Map<string,number>();
+ for(const line of output.split('\n')){
+  const match=/^\*\s+(\S+@\S+)\s+\(\s*([\d.]+)([KMGT]?)\s*\/ /.exec(line);
+  if(match)used.set(match[1].toLowerCase(),Math.round(Number(match[2])*sizes[match[3]]));
+ }
+ return used;
+}
+class Conflict extends Error{}
 /** The platform's own From address must stay approved even without a mailbox. */
 const platformSender=()=>(process.env.METADRIVE_PLATFORM_MAIL_FROM_EMAIL
  ??process.env.METADRIVE_PLATFORM_SMTP_FROM_EMAIL??'').trim().toLowerCase();
@@ -47,16 +64,18 @@ const handler=(fn:(req:MailRequest,res:Response)=>Promise<void>)=>(req:Request,r
 function problem(res:Response,error:unknown){
  const message=error instanceof Error?error.message:'Mail administration failed';
  const pg=error&&typeof error==='object'&&'code' in error?(error as {code?:string}).code:'';
- const status=message==='Permission denied'?403:pg==='23505'||/already registered/.test(message)?409:
+ const status=message==='Permission denied'?403:pg==='23505'||error instanceof Conflict||/already registered/.test(message)?409:
   message.startsWith('DNS ')?422:
   /Invalid|must be|not available|not verified|not found|not supported|requires security approval/.test(message)?400:503;
  if(status===503)console.error('Mail administration failed',error);
- const shown=status===503?'Mail administration unavailable':
+ const shown=status===503?'The mail server could not do this right now. Try again in a minute.':
   pg==='23505'?'Mail domain or mailbox already registered':message;
  res.status(status).json({error:shown});
 }
+const mailBroker:MailServer=broker;
 export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac:RbacEngine,
-  adminAccess?:MailAdminAccess,platform?:Pick<PlatformTenantService,'isPlatformAdministrator'>){
+  adminAccess?:MailAdminAccess,platform?:Pick<PlatformTenantService,'isPlatformAdministrator'>,broker:MailServer=mailBroker,
+  dnsRecords:typeof mailDnsRecords=mailDnsRecords){
  const isPlatformAdmin=async(actor:Actor)=>
   platform?platform.isPlatformAdministrator(actor.tenant_id,actor.user_id):false;
  /**
@@ -129,12 +148,30 @@ export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac
  };
  // The owner of a verified mail domain manages every mailbox on it, and nobody else does:
  // tenant developer mailboxes on the platform domain belong to the platform tenant here.
- const account=async(actor:Actor,address:string)=>{
-  const {rows}=await db.query<{email:string;status:string}>(
-   `SELECT a.email,a.status FROM md_mail_accounts a JOIN md_mail_domains d ON d.domain=a.domain
+ type Account={email:string;status:string;description:string;quota_mb:number;suspended:boolean;forward_to:string|null;aliases:string[]};
+ const anyAccount=async(actor:Actor,address:string)=>{
+  const {rows}=await db.query<Account>(
+   `SELECT a.email,a.status,a.description,a.quota_mb,a.suspended,a.forward_to,a.aliases
+     FROM md_mail_accounts a JOIN md_mail_domains d ON d.domain=a.domain
      WHERE d.tenant_id=$1 AND d.verified_at IS NOT NULL AND a.email=$2`,[actor.tenant_id,address]);
-  if(!rows[0]||rows[0].status!=='active')throw new Error('Mailbox not found');
+  if(!rows[0])throw new Error('Mailbox not found');
   return rows[0];
+ };
+ const account=async(actor:Actor,address:string)=>{
+  const found=await anyAccount(actor,address);
+  if(found.status!=='active')throw new Error('Mailbox not found');
+  return found;
+ };
+ // Sizes come from the mail server and take a moment, so they are asked for once a minute at most.
+ let sizeCache:{until:number;value:Promise<Map<string,number>>}|undefined;
+ const mailboxSizes=()=>{
+  if(!sizeCache||sizeCache.until<Date.now()){
+   const value=broker('mailbox_list').then(mailboxUsage);
+   const entry={until:Date.now()+60_000,value};
+   sizeCache=entry;
+   value.catch(()=>{if(sizeCache===entry)sizeCache=undefined;});
+  }
+  return sizeCache.value;
  };
  // Platform administrators: every tenant's verified mail domains, so a mailbox can be
  // created for any tenant without switching the tenant picker first.
@@ -187,6 +224,40 @@ export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac
    res.json({verified:true});
   }catch(e){problem(res,e);}
  }));
+ app.get('/api/mail/domains/:id/dns',handler(async(req,res)=>{
+  try{
+   const actor=await permission(req,'read'),domain=await scopedDomain(actor,req.params.id);
+   // The other records are still shown when the delivery service cannot be asked.
+   const dkim=await broker('domain_dkim',domain.domain).then(text=>JSON.parse(text) as {name?:string;value?:string}).catch(()=>null);
+   res.setHeader('Cache-Control','private, no-store');
+   res.json({domain:domain.domain,records:await dnsRecords(domain.domain,dkim)});
+  }catch(e){problem(res,e);}
+ }));
+ app.post('/api/mail/domains/:id/dkim',handler(async(req,res)=>{
+  try{
+   const actor=await permission(req,'manage'),domain=await scopedDomain(actor,req.params.id);
+   if(domain.domain!==SYSTEM_MAIL_DOMAIN&&!(await tenantMailEnabled()))throw new Error(GATE_MESSAGE);
+   const dkim=JSON.parse(await broker('domain_dkim_create',domain.domain)) as {name?:string;value?:string};
+   await audit(actor,'mail_domain_dkim_created',domain.domain);
+   res.json({domain:domain.domain,records:await dnsRecords(domain.domain,dkim)});
+  }catch(e){problem(res,e);}
+ }));
+ app.delete('/api/mail/domains/:id',handler(async(req,res)=>{
+  try{
+   const actor=await permission(req,'manage');
+   const {rows}=await db.query<{domain:string}>('SELECT domain FROM md_mail_domains WHERE tenant_id=$1 AND id::text=$2',[actor.tenant_id,req.params.id]);
+   const domain=rows[0]?.domain;
+   if(!domain)throw new Error('Mail domain not found');
+   if(domain===SYSTEM_MAIL_DOMAIN)throw new Conflict('The platform mail domain cannot be removed.');
+   const boxes=await db.query<{n:number}>('SELECT count(*)::int AS n FROM md_mail_accounts WHERE domain=$1',[domain]);
+   if(boxes.rows[0].n)throw new Conflict('Delete the '+boxes.rows[0].n+' mailbox'+(boxes.rows[0].n===1?'':'es')+' on '+domain+' first.');
+   const extra=await db.query('SELECT 1 FROM md_mail_accounts WHERE EXISTS(SELECT 1 FROM unnest(aliases) x WHERE split_part(x,$2,2)=$1) LIMIT 1',[domain,'@']);
+   if(extra.rows.length)throw new Conflict('Remove the extra addresses on '+domain+' first.');
+   await db.query('DELETE FROM md_mail_domains WHERE tenant_id=$1 AND domain=$2',[actor.tenant_id,domain]);
+   await audit(actor,'mail_domain_removed',domain);
+   res.status(204).end();
+  }catch(e){problem(res,e);}
+ }));
  app.post('/api/mail/domains/:id/approve-sender',handler(async(req,res)=>{
   try{
    const actor=await permission(req,'manage');
@@ -201,15 +272,26 @@ export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac
   }catch(e){problem(res,e);}
  }));
  app.get('/api/mail/mailboxes',handler(async(req,res)=>{
-  try{const actor=await permission(req,'read');const {rows}=await db.query<{
-   email:string;domain:string;description:string;created_at:Date;domain_id:string
-  }>(`SELECT a.email,a.domain,a.description,a.created_at,d.id AS domain_id
+  try{const actor=await permission(req,'read');const {rows}=await db.query<Account&{created_at:Date;domain_id:string}>(
+   `SELECT a.email,a.description,a.created_at,a.status,a.quota_mb,a.suspended,a.forward_to,a.aliases,d.id AS domain_id
      FROM md_mail_accounts a JOIN md_mail_domains d ON d.domain=a.domain
-     WHERE d.tenant_id=$1 AND d.verified_at IS NOT NULL AND a.status='active' ORDER BY a.email`,[actor.tenant_id]);
+     WHERE d.tenant_id=$1 AND d.verified_at IS NOT NULL ORDER BY a.email`,[actor.tenant_id]);
    res.setHeader('Cache-Control','private, no-store');res.json({mailboxes:rows.map(row=>({
     id:row.email,emailAddress:row.email,name:row.email.split('@')[0],domainId:row.domain_id,
-    description:row.description,usedDiskQuota:0,quotas:{},createdAt:row.created_at
+    // A mailbox whose creation did not finish is shown, so it can be tried again or removed.
+    status:row.status==='active'?row.suspended?'suspended':'active':'unfinished',
+    description:row.description,quotaMb:row.quota_mb,forwardTo:row.forward_to,aliases:row.aliases,createdAt:row.created_at
    }))});}catch(e){problem(res,e);}
+ }));
+ app.get('/api/mail/usage',handler(async(req,res)=>{
+  try{
+   const actor=await permission(req,'read');
+   const [{rows},sizes]=await Promise.all([db.query<{email:string}>(
+    `SELECT a.email FROM md_mail_accounts a JOIN md_mail_domains d ON d.domain=a.domain
+      WHERE d.tenant_id=$1 AND d.verified_at IS NOT NULL`,[actor.tenant_id]),mailboxSizes()]);
+   res.setHeader('Cache-Control','private, no-store');
+   res.json({usage:Object.fromEntries(rows.filter(row=>sizes.has(row.email)).map(row=>[row.email,sizes.get(row.email)]))});
+  }catch(e){problem(res,e);}
  }));
  app.post('/api/mail/mailboxes',handler(async(req,res)=>{
   try{
@@ -220,14 +302,23 @@ export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac
     ||/[\r\n\0]/.test(password)||typeof description!=='string'||description.length>500)throw new Error('Invalid mailbox request');
    const domain=await scopedDomain(actor,domainId),address=name+'@'+domain.domain;
    if(domain.domain!==SYSTEM_MAIL_DOMAIN&&!(await tenantMailEnabled()))throw new Error(GATE_MESSAGE);
-   // Approve first: an OCI outage must not reserve a mailbox in an unretryable error state.
+   const taken=await db.query<{email:string;tenant_id:string;status:string}>(
+    'SELECT email,tenant_id,status FROM md_mail_accounts WHERE email=$1 OR $1=ANY(aliases)',[address]);
+   const earlier=taken.rows.find(row=>row.email===address);
+   if(taken.rows.some(row=>row.email!==address))throw new Conflict(address+' is already an extra address of another mailbox.');
+   if(earlier&&(earlier.status==='active'||earlier.tenant_id!==actor.tenant_id))throw new Conflict('Mailbox already registered');
+   // Approve first: an OCI outage must not reserve a mailbox.
    await broker('sender_approve',address);
    const {rows}=await db.query<{email:string}>(
     `INSERT INTO md_mail_accounts(email,tenant_id,domain,description,status)
-     VALUES($1,$2,$3,$4,'pending') RETURNING email`,[address,actor.tenant_id,domain.domain,description]);
-   if(!rows[0])throw new Error('Mailbox already registered');
+     VALUES($1,$2,$3,$4,'pending') ON CONFLICT(email) DO UPDATE SET status='pending',description=EXCLUDED.description,updated_at=now()
+      WHERE md_mail_accounts.tenant_id=EXCLUDED.tenant_id AND md_mail_accounts.status<>'active' RETURNING email`,
+    [address,actor.tenant_id,domain.domain,description]);
+   if(!rows[0])throw new Conflict('Mailbox already registered');
    try{
-    await broker('mailbox_add',address,password);
+    // The first try may have reached the mail server after all: then only the password is set.
+    const there=Boolean(earlier)&&listed(await broker('mailbox_list'),address);
+    await broker(there?'mailbox_reset':'mailbox_add',address,password);
     await db.query(`UPDATE md_mail_accounts SET status='active',updated_at=now()
       WHERE tenant_id=$1 AND email=$2`,[actor.tenant_id,address]);
    }catch(error){
@@ -259,22 +350,72 @@ export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac
    await audit(actor,'mailbox_password_reset',address);res.status(204).end();
   }catch(e){problem(res,e);}
  }));
+ /** Each setting is applied on the mail server and then saved, one at a time, so a failure never hides what did change. */
  app.patch('/api/mail/mailboxes/:id',handler(async(req,res)=>{
-  try{const actor=await permission(req,'manage'),address=req.params.id;
-   await account(actor,address);
-   const description=req.body?.description;
-   if(typeof description!=='string'||description.length>500)throw new Error('Invalid description');
-   if(req.body?.quotas&&Object.keys(req.body.quotas).length)throw new Error('Mailbox quota editing is not supported yet');
-   await db.query(`UPDATE md_mail_accounts SET description=$2,updated_at=now()
-    WHERE email=$1`,[address,description]);
-   await audit(actor,'mailbox_updated',address);res.json({mailbox:{id:address,emailAddress:address,description}});
+  try{const actor=await permission(req,'manage'),address=req.params.id,body=(req.body??{}) as Record<string,unknown>;
+   if(Object.keys(body).some(key=>!['description','quotaMb','suspended','forwardTo','aliases'].includes(key)))throw new Error('Invalid mailbox request');
+   const before=await account(actor,address);
+   const {description,quotaMb,suspended,aliases}=body,forwardTo=body.forwardTo===''?null:body.forwardTo;
+   if(description!==undefined&&(typeof description!=='string'||description.length>500))throw new Error('Invalid description');
+   if(quotaMb!==undefined&&(!Number.isInteger(quotaMb)||Number(quotaMb)<0||Number(quotaMb)>1048576))throw new Error('Invalid mailbox size');
+   if(suspended!==undefined&&typeof suspended!=='boolean')throw new Error('Invalid mailbox request');
+   const owned=await db.query<{domain:string}>('SELECT domain FROM md_mail_domains WHERE tenant_id=$1 AND verified_at IS NOT NULL',[actor.tenant_id]);
+   const ours=(value:unknown):value is string=>typeof value==='string'&&localPart.test(value.split('@')[0])
+    &&owned.rows.some(row=>value===value.split('@')[0]+'@'+row.domain);
+   if(forwardTo!==undefined&&forwardTo!==null&&forwardTo!==before.forward_to){
+    if(!ours(forwardTo)||forwardTo===address)throw new Error('Invalid forwarding address: choose another mailbox of yours');
+    const target=await anyAccount(actor,forwardTo).catch(()=>null);
+    if(target?.status!=='active')throw new Error('Invalid forwarding address: choose another mailbox of yours');
+    if(target.forward_to===address)throw new Error('Invalid forwarding address: '+forwardTo+' already forwards to this mailbox');
+   }
+   if(aliases!==undefined){
+    if(!Array.isArray(aliases)||aliases.length>20||new Set(aliases).size!==aliases.length)throw new Error('Invalid extra addresses: 20 at most');
+    const wrong=aliases.find(value=>!ours(value)||value===address);
+    if(wrong!==undefined)throw new Error('Invalid extra address '+String(wrong).slice(0,100)+': use one of your own verified domains');
+    const {rows}=await db.query<{email:string}>('SELECT email FROM md_mail_accounts WHERE email=ANY($2::text[]) OR (email<>$1 AND aliases && $2::text[])',[address,aliases]);
+    if(rows[0])throw new Conflict('An extra address is already used by '+rows[0].email+'.');
+   }
+   const save=async(column:'description'|'quota_mb'|'suspended'|'forward_to'|'aliases',value:unknown,action:string)=>{
+    await db.query('UPDATE md_mail_accounts SET '+column+'=$2,updated_at=now() WHERE email=$1',[address,value]);
+    await audit(actor,action,address);
+   };
+   if(description!==undefined&&description!==before.description)await save('description',description,'mailbox_updated');
+   if(quotaMb!==undefined&&quotaMb!==before.quota_mb){await broker('mailbox_quota',address,undefined,{quota:Number(quotaMb)});await save('quota_mb',quotaMb,'mailbox_size_limit_changed');}
+   if(suspended!==undefined&&suspended!==before.suspended){
+    await broker(suspended?'mailbox_suspend':'mailbox_resume',address);
+    await save('suspended',suspended,suspended?'mailbox_suspended':'mailbox_resumed');
+   }
+   if(forwardTo!==undefined&&forwardTo!==before.forward_to){
+    if(forwardTo===null)await broker('forward_clear',address);else await broker('forward_set',address,undefined,{target:forwardTo as string});
+    await save('forward_to',forwardTo,'mailbox_forwarding_changed');
+   }
+   if(aliases!==undefined){
+    let current=before.aliases;
+    for(const alias of before.aliases.filter(value=>!aliases.includes(value))){
+     await broker('alias_delete',alias,undefined,{target:address});
+     current=current.filter(value=>value!==alias);await save('aliases',current,'mailbox_alias_removed');
+    }
+    for(const alias of (aliases as string[]).filter(value=>!before.aliases.includes(value))){
+     await broker('alias_add',alias,undefined,{target:address});
+     current=[...current,alias];await save('aliases',current,'mailbox_alias_added');
+    }
+   }
+   res.json({mailbox:{id:address,emailAddress:address}});
   }catch(e){problem(res,e);}
  }));
  app.delete('/api/mail/mailboxes/:id',handler(async(req,res)=>{
   try{const actor=await permission(req,'manage'),address=req.params.id;
-   await account(actor,address);await broker('mailbox_delete',address);
+   const box=await anyAccount(actor,address);
+   // The block belongs to the address, so a new mailbox with this name would start suspended.
+   if(box.suspended)await broker('mailbox_resume',address);
+   if(box.status==='active'||listed(await broker('mailbox_list'),address))await broker('mailbox_delete',address);
    await db.query('DELETE FROM md_mail_accounts WHERE email=$1',[address]);
    await audit(actor,'mailbox_deleted',address);
+   const {rows:forwarding}=await db.query<{email:string}>('SELECT email FROM md_mail_accounts WHERE forward_to=$1',[address]);
+   for(const {email} of forwarding)try{
+    await broker('forward_clear',email);
+    await db.query('UPDATE md_mail_accounts SET forward_to=NULL,updated_at=now() WHERE email=$1',[email]);
+   }catch(error){console.error('Forwarding to a deleted mailbox was not cleared',error);}
    // The mailbox is already gone: a failed OCI clean-up is logged, never reported as a failed delete.
    if(address!==platformSender())try{
     await broker('sender_release',address);

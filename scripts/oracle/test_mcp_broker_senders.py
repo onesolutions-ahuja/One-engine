@@ -94,5 +94,75 @@ class Senders(unittest.TestCase):
             broker.sender_address({"address": "@a.co.uk"}, "api", None)
 
 
+class MailboxSettings(unittest.TestCase):
+    """Fixed mail server commands; nothing a caller sends becomes a command."""
+
+    def use(self, listed=""):
+        calls = []
+
+        def run(argv, **_):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, listed if "list" in argv else "", "")
+        patch = mock.patch.object(broker.subprocess, "run", run)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return calls
+
+    def ask(self, action, **more):
+        return broker.mailbox_settings({"action": action, "address": "one@a.co.uk", **more}, "api", None)
+
+    def test_size_limit_and_alias(self):
+        calls = self.use()
+        self.ask("mailbox_quota", quota=2048)
+        self.ask("mailbox_quota", quota=0)
+        self.ask("alias_add", target="two@a.co.uk")
+        self.assertEqual([c[5:] for c in calls], [["quota", "set", "one@a.co.uk", "2048M"], ["quota", "set", "one@a.co.uk", "0"],
+                                                  ["alias", "add", "one@a.co.uk", "two@a.co.uk"]])
+
+    def test_suspend_never_touches_look_alike_addresses(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            pathlib.Path(root, "main.cf").write_text("postfix-send-access.cf postfix-receive-access.cf")
+            script = broker.RESTRICT.replace("/tmp/docker-mailserver", root).replace("/etc/postfix/main.cf", root + "/main.cf")
+
+            def go(address, mode, *expected):
+                subprocess.run(["/bin/bash", "-c", script, "script", address, mode], check=True)
+                for way in ("send", "receive"):
+                    rows = pathlib.Path(root, "postfix-%s-access.cf" % way).read_text().splitlines()
+                    self.assertTrue(all(row.endswith("REJECT") for row in rows))
+                    self.assertEqual([row.split()[0] for row in rows], list(expected))
+            go("someone@a.co.uk", "block", "someone@a.co.uk")
+            go("one@a.co.uk", "block", "someone@a.co.uk", "one@a.co.uk")
+            go("one@a.co", "block", "someone@a.co.uk", "one@a.co.uk", "one@a.co")
+            go("one@a.co", "block", "someone@a.co.uk", "one@a.co.uk", "one@a.co")
+            go("one@a.co", "allow", "someone@a.co.uk", "one@a.co.uk")
+            go("one@a.co.uk", "allow", "someone@a.co.uk")
+            go("someone@a.co.uk", "allow")
+
+    def test_bad_input_is_refused(self):
+        calls = self.use()
+        for action, more in (("mailbox_quota", {}), ("mailbox_quota", {"quota": "5"}), ("mailbox_quota", {"quota": True}),
+                             ("mailbox_quota", {"quota": -1}), ("alias_add", {}), ("alias_add", {"target": 'x"@a.co.uk'}),
+                             ("forward_set", {"target": "a@b"}), ("forward_clear", {"target": "two@a.co.uk"}),
+                             ("mailbox_suspend", {"address": "-x@a.co.uk"}), ("mailbox_suspend", {"address": "../x@a.co.uk"})):
+            with self.assertRaises(ValueError, msg=(action, more)):
+                self.ask(action, **more)
+        self.assertEqual(calls, [])
+
+    def test_forward_script_writes_and_removes_only_its_own_filter(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            box = pathlib.Path(root, "a.co.uk", "one")
+            box.mkdir(parents=True)
+            script = broker.FORWARD.replace("/var/mail/", root + "/")
+            go = lambda target: subprocess.run(["/bin/bash", "-c", script, "forward", "one@a.co.uk", target]).returncode
+            file = box / "home" / ".dovecot.sieve"
+            self.assertEqual(go("two@a.co.uk"), 0)
+            self.assertIn('redirect :copy "two@a.co.uk";', file.read_text())
+            self.assertEqual((go(""), file.exists()), (0, False))
+            file.write_text("keep;\n")
+            self.assertEqual((go("two@a.co.uk"), go(""), file.read_text()), (3, 3, "keep;\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

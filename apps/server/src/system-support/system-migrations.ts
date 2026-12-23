@@ -1120,6 +1120,12 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
      END IF;
     END $$;
   `);
+  // Mailbox settings applied on the mail server and shown in Mail admin.
+  await client.query(`ALTER TABLE md_mail_accounts
+    ADD COLUMN IF NOT EXISTS quota_mb integer NOT NULL DEFAULT 0 CHECK(quota_mb>=0),
+    ADD COLUMN IF NOT EXISTS suspended boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS forward_to text,
+    ADD COLUMN IF NOT EXISTS aliases text[] NOT NULL DEFAULT '{}'`);
   await client.query(NATIVE_OBJECT_DDL);
   await client.query(RECORD_ACCESS_FAST_DDL);
   await client.query(STAFF_PERMISSIONS_DDL);

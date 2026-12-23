@@ -7,12 +7,13 @@ import {fileURLToPath} from 'node:url';
 import {resolve,dirname} from 'node:path';
 import {existsSync} from 'node:fs';
 import type {MailAdminAccess} from './mail-admin-access.js';
+import {broker,type MailServer} from './docker-mail-admin-routes.js';
 
 const base=dirname(fileURLToPath(import.meta.url));
 const packaged=resolve(base,'../scripts/mail-protocol.py');
 const script=existsSync(packaged)?packaged:resolve(base,'../../scripts/mail-protocol.py');
 const maxBody=32*1024*1024;
-const actions=new Set(['login','folders','messages','message','mark_read','send','draft']);
+const actions=new Set(['login','folders','messages','message','mark_read','delete','move','send','draft','change_password']);
 const failures=new Map<string,{count:number;until:number}>();
 function getCredentials(req:Request){
  const header=req.get('authorization')??'';
@@ -42,7 +43,8 @@ function execute(body:Record<string,unknown>):Promise<Record<string,unknown>>{
 }
 type MailRunner=(body:Record<string,unknown>)=>Promise<Record<string,unknown>>;
 export function registerDockerMailWebRoutes(app:Express,db?:Pick<SqlPersistence,'query'>,
- activityWriter?:IntegrationActivityWriter,runMail:MailRunner=execute,getAdminAccess?:()=>MailAdminAccess|undefined){
+ activityWriter?:IntegrationActivityWriter,runMail:MailRunner=execute,getAdminAccess?:()=>MailAdminAccess|undefined,
+ mailServer:MailServer=broker){
  const allowed=(process.env.METADRIVE_MAIL_WEB_ORIGINS??'https://unesolutions.co.uk').split(',').map(x=>x.trim());
  app.use('/api/mail-client',async(req:Request,res:Response)=>{
   res.setHeader('Cache-Control','private, no-store');
@@ -82,6 +84,9 @@ export function registerDockerMailWebRoutes(app:Express,db?:Pick<SqlPersistence,
    }
    if(!actions.has(String(body.action))){res.status(400).json({error:'Invalid operation'});return;}
    const {action,folder,uid,to,subject,body:messageBody,attachments}=body;
+   // Only known fields reach the worker.
+   const fields=Object.fromEntries(['folder','uid','uids','target','before','search','to','cc','bcc','subject','body','attachments',
+    'inReplyTo','references','draftUid','draftValidity'].filter(key=>body[key]!==undefined).map(key=>[key,body[key]]));
    let login: {username:string;password:string};
    if(adminToken){
     if(!access){res.status(503).json({error:'Admin mailbox access unavailable'});return;}
@@ -89,7 +94,26 @@ export function registerDockerMailWebRoutes(app:Express,db?:Pick<SqlPersistence,
     catch(error){res.status(error instanceof Error&&error.message==='Admin mailbox access is read-only'?403:401)
      .json({error:error instanceof Error?error.message:'Admin session denied'});return;}
    }else{login=credentials!;}
-   const result=await runMail({...login,action,folder,uid,to,subject,body:messageBody,attachments});
+   const mailbox=login.username.trim().toLowerCase();
+   const suspended=!adminToken&&db?(await db.query<{suspended:boolean}>('SELECT suspended FROM md_mail_accounts WHERE email=$1',[mailbox])).rows[0]?.suspended===true:false;
+   const changing=action==='change_password';
+   // A suspended mailbox is only told so to someone who knows its password.
+   const result=await runMail(suspended||changing?{...login,action:'login'}:{...login,action,...fields});
+   if(result.ok===true&&suspended){failures.delete(ip);res.status(403).json({error:'This mailbox is suspended. Ask your administrator.'});return;}
+   if(result.ok===true&&changing){
+    failures.delete(ip);
+    const next=body.newPassword;
+    if(typeof next!=='string'||next.length<12||next.length>256||/[\r\n\0]/.test(next)){res.status(400).json({error:'Use a new password of 12 to 256 characters.'});return;}
+    if(next===login.password){res.status(400).json({error:'The new password is the same as the old one.'});return;}
+    const {rows}=db?await db.query<{tenant_id:string}>("SELECT tenant_id FROM md_mail_accounts WHERE email=$1 AND status='active'",[mailbox]):{rows:[]};
+    if(!rows[0]){res.status(400).json({error:'Ask your administrator to change this password.'});return;}
+    await mailServer('mailbox_reset',mailbox,next);
+    // The audit log names a user: only mailboxes that belong to one can be written there.
+    await db!.query(`INSERT INTO md_security_events(tenant_id,actor_user_id,action,details)
+     SELECT tenant_id,id,'mailbox_password_changed',$2::jsonb FROM md_users WHERE tenant_id=$1 AND lower(email)=$3 LIMIT 1`,
+     [rows[0].tenant_id,JSON.stringify({provider:'docker-mailserver',email:mailbox}),mailbox]);
+    res.json({ok:true});return;
+   }
    // Record only actions authenticated by the actual IMAP mailbox. Logging
    // failures never change the SMTP result or expose mail credentials.
    try{
@@ -102,7 +126,7 @@ export function registerDockerMailWebRoutes(app:Express,db?:Pick<SqlPersistence,
    if(result.ok!==true){
     if(result.mailAuthenticated!==true)
      failures.set(ip,{count:prior&&prior.until>now?prior.count+1:1,until:now+15*60_000});
-    res.status(result.mailAuthenticated===true?502:401)
+    res.status(result.invalid===true?400:result.mailAuthenticated===true?502:401)
      .json({error:typeof result.error==='string'?result.error:'Mailbox request failed'});return;
    }
    failures.delete(ip);res.json(result.result);

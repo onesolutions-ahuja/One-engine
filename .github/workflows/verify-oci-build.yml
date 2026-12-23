@@ -96,6 +96,18 @@ jobs:
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
         run: node --import tsx apps/server/scripts/payment-order-sql-smoke.mjs
+      - name: Call log, field type change, Flow checks, tenant usage and domains
+        env:
+          METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
+        run: node --import tsx --test apps/server/test/nativeRestored.test.ts
+      - name: Mail administration
+        env:
+          METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
+        run: node --import tsx --test apps/server/test/mailAdmin.test.ts
+      - name: Publish GO on a database
+        env:
+          METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/metadrive_native_copy_test
+        run: node --import tsx --test apps/server/test/publishGoSql.test.ts
   db-probes:
     runs-on: ubuntu-latest
     # Speed probes (each uses its own database schema). Its own Postgres, so it runs in parallel with the other database jobs; steps stay serial inside the job.
@@ -171,6 +183,15 @@ jobs:
         run: npm run test:system --workspace apps/server
       - name: Page activation regression tests
         run: node --import tsx --test --test-name-pattern='Page Builder activat|publishing standalone Page Builder templates' apps/web/test/frontend.test.mjs apps/server/test/system/backend.test.mjs
+      - name: Mail server operations
+        run: python3 -B scripts/oracle/test_mcp_broker_senders.py
+      - name: Mailbox worker against a real Dovecot
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q dovecot-imapd
+          sudo python3 -B apps/server/scripts/test_mail_protocol.py
+      - name: GO engine tests
+        working-directory: apps/go-runtime
+        run: go test ./...
       - name: Compile server exactly as OCI
         run: npm run build --workspace apps/server
       - name: Compile frontend

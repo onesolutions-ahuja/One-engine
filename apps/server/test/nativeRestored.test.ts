@@ -1,5 +1,5 @@
 /** What was switched off when records moved to typed tables, working on them again (real database):
- * the outside call log, changing a field's type (and back), and the Flow record checks. */
+ * the outside call log, changing a field's type (and back), the Flow record checks, tenant usage and domains. */
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -121,6 +121,29 @@ test('call log, field type change and Flow checks on typed tables (PostgreSQL)',
     doc.Status='Issued';
     await assert.rejects(prepareDocumentLineMutation(context,config,undefined,{...fields}),/after the financial document is issued/);
    });
+  });
+
+  await t.test('usage and domains are shown per tenant again',async()=>{
+   const express=(await import('express')).default;
+   const {registerTenantInspectionRoutes}=await import('../src/system-support/tenant-inspection-routes.js');
+   const other=(await db.query<{id:string}>("INSERT INTO md_tenants(slug,name) VALUES('empty','Empty') RETURNING id")).rows[0]!.id;
+   let actor={tenant_id:tenant,user_id:user};
+   const app=express();app.use(express.json(),(req,_res,next)=>{(req as unknown as {actor:object}).actor=actor;next();});
+   registerTenantInspectionRoutes(app,db,{require:async()=>{}} as never,{requirePlatform:async()=>{}} as never);
+   const server=app.listen(0),base='http://127.0.0.1:'+(server.address() as {port:number}).port+'/api/';
+   const get=async(path:string)=>(await (await fetch(base+path)).json()) as Record<string,any>;
+   try{
+    const {usage}=await get('tenant/usage'),empty=(await get('platform/tenants/empty/usage')).usage;
+    assert.ok(usage.counts.records>0);assert.equal(empty.counts.records,0);
+    const records=(await db.query<{n:string}>('SELECT sum(pg_column_size(r))::text AS n FROM md_records r WHERE tenant_id=$1',[tenant])).rows[0]!.n;
+    // More than the record list alone: the values in the typed tables are counted too.
+    assert.ok(usage.storageBytes>Number(records));assert.equal(empty.storageBytes,0);
+    const added=await fetch(base+'tenant/domains',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hostname:'https://Shop.Customer.com/'})});
+    assert.equal(added.status,201);
+    assert.deepEqual((await get('tenant/domains')).domains.map((d:{hostname:string;status:string})=>[d.hostname,d.status]),[['shop.customer.com','PENDING']]);
+    actor={tenant_id:other,user_id:user};
+    assert.deepEqual((await get('tenant/domains')).domains,[]);
+   }finally{server.close();}
   });
  }finally{
   await db.close();await setup.query('DROP SCHEMA '+schema+' CASCADE');await setup.end();

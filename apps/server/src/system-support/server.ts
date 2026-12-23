@@ -304,7 +304,7 @@ export function createSystemServer(db:SqlPersistence) {
     next();
   }));
   let adminMailAccess:MailAdminAccess|undefined;
-  registerDockerMailWebRoutes(app,undefined,undefined,undefined,()=>adminMailAccess);
+  registerDockerMailWebRoutes(app,db,undefined,undefined,()=>adminMailAccess);
   app.use('/api/media-assets',express.json({limit:'8mb'}));
   // XLSX is carried as base64 JSON; bound this route separately from ordinary API payloads.
   app.use('/api/metadata/loader',express.json({limit:'15mb'}));

@@ -407,6 +407,7 @@ class GoServerClient {
     required String accessToken,
     Map<String, Object?> values = const {},
     List<String> changed = const [],
+    List<String> live = const [],
   }) async {
     final ShellHttpResponse response = await _send(
         'POST',
@@ -417,6 +418,7 @@ class GoServerClient {
           'values': values,
           // Only what reads these page values comes back.
           if (changed.isNotEmpty) 'changed': changed,
+          if (live.isNotEmpty) 'live': live,
         });
     return decodeJsonObject(response);
   }

@@ -243,6 +243,10 @@ function savedList(name, value) {
   try { return JSON.parse(value); } catch { return value; }
 }
 
+const repeatedEvents = (properties) =>
+  String(typeof properties.liveFlowRefreshEvents === 'string' ? properties.liveFlowRefreshEvents : 'refresh')
+    .split(',').map((name) => name.trim()).filter((name) => name && name !== 'start').slice(0, 3);
+
 // What @ThisPage.Name.Caption, .BackgroundColor ... change on a component
 // (web uiPropertyProps; the phone app uses smartLookSettings).
 function lookSettings(property, type) {
@@ -463,6 +467,18 @@ function componentDart(component, page, level, used, bindings, nestedKeys, tabOf
   const routed = callbacks.filter(({ event }) => EVENT_CALLBACKS[component.type]?.[event]);
   for (const { event, bindingKey } of callbacks) {
     if (routed.some((entry) => entry.event === event)) continue;
+    // What the page does by itself (start, Page Load, its Public Subs,
+    // repeated refreshes) is run by the page, not by the widget.
+    if (event === 'start' || event === 'pageLoad' || event.startsWith('sub_')) {
+      (used.scheduled ??= []).push({ id: component.id, bindingKey, event });
+      continue;
+    }
+    if (properties.liveFlowRefreshEnabled === true
+      && repeatedEvents(properties).includes(event)) {
+      const every = Number(properties.liveFlowRefreshIntervalMs);
+      (used.scheduled ??= []).push({ id: component.id, bindingKey, event,
+        every: Number.isFinite(every) ? Math.max(5000, Math.min(120000, every)) : 15000 });
+    }
     const callback = `on${pascal(event)}`;
     if (!accepted.has(callback)) {
       // No event of its own: the widget reports it through its binding
@@ -586,6 +602,7 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
   const plain = [];
   const tabs = [];
   const collections = [];
+  const live = [];
   const lookTargets = new Map();
   const describe = (components) => {
     for (const component of components ?? []) {
@@ -599,12 +616,14 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
       if (component.type === 'smart_multipage') {
         tabs.push([component.id, (component.children ?? []).map((child) => child.id)]);
       }
+      if (component.properties?.liveRefreshEnabled === true) live.push(component.id);
       describe(component.children);
     }
   };
   describe(roots);
   const page = { ...savedPage, lookTargets };
   used.bound = new Map();
+  used.scheduled = [];
   const device = deviceOf(page);
   let child;
   if (!roots.length) {
@@ -682,11 +701,31 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
   const listMap = (name, entries, pad) => (entries.length
     ? `${pad}${name}: const <String, List<String>>{\n${entries.map(([key, values]) =>
       `${pad}  ${dartString(key)}: <String>[${values.map((value) => dartString(value)).join(', ')}],\n`).join('')}${pad}},\n` : '');
+  const scheduleDart = () => {
+    const action = ({ id, bindingKey, event }) =>
+      `SmartPageAction(${dartString(id)}, ${dartString(bindingKey)}, ${dartString(event)})`;
+    const all = used.scheduled;
+    // start first, then Page Load.
+    const opens = all.filter((item) => item.event === 'start')
+      .concat(all.filter((item) => item.event === 'pageLoad'));
+    const subs = all.filter((item) => item.event.startsWith('sub_'));
+    const repeats = all.filter((item) => item.every);
+    if (!opens.length && !subs.length && !repeats.length && !live.length) return '';
+    const list = (name, items) => (items.length
+      ? `        ${name}: <SmartPageAction>[\n${items.map((item) => `          ${action(item)},\n`).join('')}        ],\n` : '');
+    return '      schedule: const SmartPageSchedule(\n'
+      + list('opens', opens) + list('subs', subs)
+      + (live.length ? `        live: <String>[${live.map((id) => dartString(id)).join(', ')}],\n` : '')
+      + (repeats.length ? `        repeats: <SmartPageAction, int>{\n${repeats.map((item) =>
+        `          ${action(item)}: ${item.every},\n`).join('')}        },\n` : '')
+      + '      ),\n';
+  };
   const startLines = [
     plain.length ? `      plain: const <String>{${plain.map((id) => dartString(id)).join(', ')}},\n` : '',
     constMap('tapActions', boundActions('click')),
     constMap('changeActions', boundActions('change')),
     listMap('tabs', tabs, '      '),
+    scheduleDart(),
   ].join('');
   const seedLines = `
   @override
@@ -1184,12 +1223,13 @@ class GeneratedData implements SmartPageServer {
   Future<Map<String, Object?>> pageData(
     String page,
     Map<String, Object?> values,
-    List<String> changed,
-  ) async {
+    List<String> changed, {
+    List<String> live = const <String>[],
+  }) async {
     if (testData != null) return testData!;
     final Map<String, Object?> answer = await _post(
       'pages/\$page/data',
-      <String, Object?>{'values': values, 'changed': changed},
+      <String, Object?>{'values': values, 'changed': changed, 'live': live},
     );
     final Object? data = answer['data'];
     return data is Map

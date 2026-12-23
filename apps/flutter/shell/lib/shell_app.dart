@@ -712,11 +712,13 @@ class _ShellPageServer implements SmartPageServer {
 
   @override
   Future<Map<String, Object?>> pageData(String page,
-      Map<String, Object?> values, List<String> changed) async {
+      Map<String, Object?> values, List<String> changed,
+      {List<String> live = const <String>[]}) async {
+    final bool whole = changed.isEmpty && live.isEmpty;
     final OfflineStore? store = _state._offlineStore;
     late final Map<String, Object?> body;
     try {
-      if (store != null && changed.isEmpty) {
+      if (store != null && whole) {
         try {
           body =
               (await store.fetchAndCachePageData(page, values: values)).body;
@@ -736,10 +738,11 @@ class _ShellPageServer implements SmartPageServer {
                 pageApiName: page,
                 accessToken: token,
                 values: values,
-                changed: changed));
+                changed: changed,
+                live: live));
       }
     } on ShellServerException catch (error) {
-      if (changed.isEmpty) {
+      if (whole) {
         _state._showMessage('Could not load page data. ${error.message}');
       }
       return const <String, Object?>{};

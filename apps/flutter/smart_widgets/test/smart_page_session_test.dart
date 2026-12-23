@@ -16,8 +16,9 @@ class _Server implements SmartPageServer {
 
   @override
   Future<Map<String, Object?>> pageData(
-      String page, Map<String, Object?> values, List<String> changed) async {
-    asked.add(changed);
+      String page, Map<String, Object?> values, List<String> changed,
+      {List<String> live = const <String>[]}) async {
+    asked.add(live.isEmpty ? changed : <String>['live', ...live]);
     return data;
   }
 
@@ -217,6 +218,34 @@ void main() {
     await tester.tap(find.text('OK'));
     await tester.pump();
     expect(find.text('Cart is empty'), findsNothing);
+  });
+
+  testWidgets('a page starts, repeats and runs its own Subs',
+      (WidgetTester tester) async {
+    await show(tester);
+    const SmartPageSchedule schedule = SmartPageSchedule(
+      opens: <SmartPageAction>[
+        SmartPageAction('code', 'once', 'start'),
+        SmartPageAction('code', 'each', 'pageLoad'),
+      ],
+      subs: <SmartPageAction>[SmartPageAction('code', 'sub', 'sub_CardTake')],
+      live: <String>['orders'],
+    );
+    final SmartPageSession page = session()..start(schedule: schedule);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    expect(server.asked.last, <String>['live', 'orders']);
+    expect(page.runSub('cardtake'), isTrue);
+    await tester.pump();
+    expect(server.actions.map((_Call call) => call.event),
+        <String>['start', 'pageLoad', 'sub_CardTake']);
+    page.close();
+    final SmartPageSession again = session()..start(schedule: schedule);
+    await tester.pump();
+    again.close();
+    // start runs once in a sitting, pageLoad each time.
+    expect(server.actions.last.event, 'pageLoad');
+    expect(server.actions.length, 4);
   });
 
   testWidgets('two taps on one part run in order', (WidgetTester tester) async {

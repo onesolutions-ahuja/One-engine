@@ -191,9 +191,30 @@ class SmartPageError implements Exception {
   final String message;
 }
 
+class SmartPageAction {
+  const SmartPageAction(this.id, this.key, this.event);
+  final String id;
+  final String key;
+  final String event;
+}
+
+class SmartPageSchedule {
+  const SmartPageSchedule({
+    this.opens = const <SmartPageAction>[],
+    this.subs = const <SmartPageAction>[],
+    this.live = const <String>[],
+    this.repeats = const <SmartPageAction, int>{},
+  });
+  final List<SmartPageAction> opens;
+  final List<SmartPageAction> subs;
+  final List<String> live;
+  final Map<SmartPageAction, int> repeats;
+}
+
 abstract class SmartPageServer {
   Future<Map<String, Object?>> pageData(
-      String page, Map<String, Object?> values, List<String> changed);
+      String page, Map<String, Object?> values, List<String> changed,
+      {List<String> live = const <String>[]});
 
   Future<Map<String, Object?>> action({
     required String page,
@@ -233,6 +254,7 @@ class SmartPageSession {
     Map<String, String> changeActions = const <String, String>{},
     Map<String, List<String>> tabs = const <String, List<String>>{},
     SmartScreenRequest request = const SmartScreenRequest(),
+    SmartPageSchedule schedule = const SmartPageSchedule(),
   }) {}
 
   Future<void> run(

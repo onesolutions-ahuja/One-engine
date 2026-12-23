@@ -136,6 +136,12 @@ class _ShellPageState extends State<ShellPage> {
     final Map<String, String> changes = <String, String>{};
     final Map<String, List<String>> tabs = <String, List<String>>{};
 
+    final List<SmartPageAction> starts = <SmartPageAction>[];
+    final List<SmartPageAction> loads = <SmartPageAction>[];
+    final List<SmartPageAction> subs = <SmartPageAction>[];
+    final List<String> live = <String>[];
+    final Map<SmartPageAction, int> repeats = <SmartPageAction, int>{};
+
     void read(List<dynamic> components) {
       for (final Object? component in components) {
         if (component is! Map<String, dynamic>) continue;
@@ -164,6 +170,39 @@ class _ShellPageState extends State<ShellPage> {
         if (tap != null && !own.contains('click')) taps[id] = tap;
         final String? change = _actionKey(id, 'change');
         if (change != null && !own.contains('change')) changes[id] = change;
+        // What the page does by itself.
+        final Object? flows = properties['actionFlows'];
+        final Object? source = flows is Map ? flows['source'] : null;
+        final Object? saved = component['events'];
+        for (final String event in <String>{
+          if (source is Map) ...source.keys.map((Object? name) => '$name'),
+          if (saved is Map) ...saved.keys.map((Object? name) => '$name'),
+        }) {
+          final String? action = _actionKey(id, event);
+          if (action == null) continue;
+          final SmartPageAction own = SmartPageAction(id, action, event);
+          if (event == 'start') {
+            starts.add(own);
+          } else if (event == 'pageLoad') {
+            loads.add(own);
+          } else if (event.startsWith('sub_')) {
+            subs.add(own);
+          } else if (properties['liveFlowRefreshEnabled'] == true) {
+            final Object? named = properties['liveFlowRefreshEvents'];
+            final Iterable<String> events =
+                (named is String ? named : 'refresh')
+                    .split(',')
+                    .map((String name) => name.trim())
+                    .take(3);
+            final num every =
+                num.tryParse('${properties['liveFlowRefreshIntervalMs']}') ??
+                    15000;
+            if (events.contains(event)) {
+              repeats[own] = every.clamp(5000, 120000).toInt();
+            }
+          }
+        }
+        if (properties['liveRefreshEnabled'] == true) live.add(id);
         _bindingFor(id).value = SmartBinding(
           value: childIds.isNotEmpty &&
                   (type == 'smart_multipage' || type == 'smart_tabs')
@@ -212,6 +251,12 @@ class _ShellPageState extends State<ShellPage> {
         changeActions: changes,
         tabs: tabs,
         request: widget.request,
+        schedule: SmartPageSchedule(
+          opens: <SmartPageAction>[...starts, ...loads],
+          subs: subs,
+          live: live,
+          repeats: repeats,
+        ),
       );
   }
 

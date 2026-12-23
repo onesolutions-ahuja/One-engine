@@ -650,12 +650,43 @@ class SmartPageError implements Exception {
   String toString() => message;
 }
 
+/// One saved action of component [id]: its key on the server and event.
+class SmartPageAction {
+  const SmartPageAction(this.id, this.key, this.event);
+  final String id;
+  final String key;
+  final String event;
+}
+
+/// What a page does by itself, without a tap.
+class SmartPageSchedule {
+  const SmartPageSchedule({
+    this.opens = const <SmartPageAction>[],
+    this.subs = const <SmartPageAction>[],
+    this.live = const <String>[],
+    this.repeats = const <SmartPageAction, int>{},
+  });
+
+  /// start (once in a sitting) and pageLoad (each time the page opens).
+  final List<SmartPageAction> opens;
+
+  /// Public Subs other pages can run: sub_Name.
+  final List<SmartPageAction> subs;
+
+  /// Components that show other people's changes every five seconds.
+  final List<String> live;
+
+  /// Actions repeated every so many milliseconds.
+  final Map<SmartPageAction, int> repeats;
+}
+
 /// How a page reaches its GO server.
 abstract class SmartPageServer {
   /// The page's data by binding key; with [changed] only what reads those
   /// page values.
   Future<Map<String, Object?>> pageData(
-      String page, Map<String, Object?> values, List<String> changed);
+      String page, Map<String, Object?> values, List<String> changed,
+      {List<String> live = const <String>[]});
 
   /// Runs one action and returns the server's whole answer.
   Future<Map<String, Object?>> action({
@@ -755,8 +786,10 @@ class SmartPageSession {
     Map<String, String> changeActions = const <String, String>{},
     Map<String, List<String>> tabs = const <String, List<String>>{},
     SmartScreenRequest request = const SmartScreenRequest(),
+    SmartPageSchedule schedule = const SmartPageSchedule(),
   }) {
     open.add(this);
+    _schedule = schedule;
     _tabs = tabs;
     if (request.multiPage.isNotEmpty) showTab(request.multiPage, request.tab);
     for (final String id in ids) {
@@ -779,11 +812,63 @@ class SmartPageSession {
                   },
           ));
     }
+    unawaited(_begin());
+  }
+
+  SmartPageSchedule _schedule = const SmartPageSchedule();
+  final List<Timer> _timers = <Timer>[];
+  static final Set<String> _started = <String>{};
+
+  static bool get _inSight {
+    final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  Future<void> _begin() async {
     unawaited(load());
+    if (_schedule.live.isNotEmpty) {
+      bool asking = false;
+      _timers.add(Timer.periodic(const Duration(seconds: 5), (_) async {
+        if (asking || !_inSight) return;
+        asking = true;
+        await _ask(const <String>[], live: _schedule.live);
+        asking = false;
+      }));
+    }
+    _schedule.repeats.forEach((SmartPageAction action, int every) {
+      bool running = false;
+      _timers.add(Timer.periodic(Duration(milliseconds: every), (_) async {
+        if (running || !_inSight) return;
+        running = true;
+        await run(action.id, action.key, action.event, null);
+        running = false;
+      }));
+    });
+    for (final SmartPageAction action in _schedule.opens) {
+      if (action.event == 'start' && !_started.add('$page|${action.key}')) {
+        continue;
+      }
+      await run(action.id, action.key, action.event, null);
+    }
+  }
+
+  /// @Pages.<this page>.[name]: runs a Public Sub of this page.
+  bool runSub(String name) {
+    for (final SmartPageAction sub in _schedule.subs) {
+      if (sub.event.toLowerCase() == 'sub_${name.toLowerCase()}') {
+        unawaited(run(sub.id, sub.key, sub.event, null));
+        return true;
+      }
+    }
+    return false;
   }
 
   void close() {
     _closed = true;
+    for (final Timer timer in _timers) {
+      timer.cancel();
+    }
+    _timers.clear();
     open.remove(this);
   }
 
@@ -817,14 +902,15 @@ class SmartPageSession {
 
   Future<void> load() => _ask(const <String>[]);
 
-  Future<void> _ask(List<String> names) async {
+  Future<void> _ask(List<String> names,
+      {List<String> live = const <String>[]}) async {
     final int order = ++_asked;
     try {
       final Map<String, Object?> data =
-          await server.pageData(page, values.toJson(), names);
+          await server.pageData(page, values.toJson(), names, live: live);
       _apply(data, order);
     } on SmartPageError catch (error) {
-      if (names.isEmpty) debugPrint('$page: ${error.message}');
+      if (names.isEmpty && live.isEmpty) debugPrint('$page: ${error.message}');
     }
   }
 
@@ -1037,6 +1123,13 @@ class SmartPageSession {
             other.setProperty(component, property, value);
           }
           unawaited(other._ask(<String>[component]));
+        }
+      case 'run-on-page':
+        for (final SmartPageSession other in open.toList()) {
+          if (other.page.split('.').first.toLowerCase() ==
+              '${effect['Page'] ?? ''}'.toLowerCase()) {
+            other.runSub(component);
+          }
         }
       case 'filter':
         await load();

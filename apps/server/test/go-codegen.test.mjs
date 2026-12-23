@@ -541,3 +541,15 @@ test('SCREEN with a tab says whether it may open the page', () => {
   assert.match(fn, /Page: "home", Component: "Pages", Tab: "3"/);
   assert.match(fn, /Page: "home", Mode: "current", Component: "Pages", Tab: "3"/);
 });
+
+test('start, Page Load, Public Subs and live lists belong to the page', () => {
+  const pkg = clone(samplePackage());
+  const parts = (list) => list.flatMap((item) => [item, ...parts(item.children ?? [])]);
+  parts(pkg.ui.pages[0].components).find((item) => item.id === 'grid').properties.liveRefreshEnabled = true;
+  const events = pkg.functions.bindings['home/pay/actionFlows'].events;
+  for (const name of ['sub_Take', 'pageLoad', 'start']) events[name] = { steps: [] };
+  const page = generate(pkg).get('web/lib/pages/home_page.dart');
+  assert.match(page, /opens: <SmartPageAction>\[\s+SmartPageAction\('pay', 'home\/pay\/actionFlows', 'start'\),\s+SmartPageAction\('pay', 'home\/pay\/actionFlows', 'pageLoad'\)/);
+  assert.match(page, /subs: <SmartPageAction>\[\s+SmartPageAction\('pay', 'home\/pay\/actionFlows', 'sub_Take'\)/);
+  assert.match(page, /live: <String>\['grid'\]/);
+});

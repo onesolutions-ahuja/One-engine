@@ -282,12 +282,13 @@ class GeneratedData implements SmartPageServer {
   Future<Map<String, Object?>> pageData(
     String page,
     Map<String, Object?> values,
-    List<String> changed,
-  ) async {
+    List<String> changed, {
+    List<String> live = const <String>[],
+  }) async {
     if (testData != null) return testData!;
     final Map<String, Object?> answer = await _post(
       'pages/$page/data',
-      <String, Object?>{'values': values, 'changed': changed},
+      <String, Object?>{'values': values, 'changed': changed, 'live': live},
     );
     final Object? data = answer['data'];
     return data is Map

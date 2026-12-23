@@ -348,6 +348,9 @@ type pageDataRequest struct {
 	// Changed names the page values that changed since the page last
 	// asked: only what reads them is answered. Empty = the whole page.
 	Changed []string `json:"changed"`
+	// Live names components that show other people's changes by
+	// themselves: only what their objects feed is answered.
+	Live []string `json:"live"`
 }
 
 func (server *Server) handlePageData(writer http.ResponseWriter, request *http.Request, session Session) {
@@ -370,9 +373,12 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 		})
 		return
 	}
-	if len(body.Changed) > 0 {
-		ids, changed, err := server.changedDataFor(withRequestCache(request.Context()),
-			session, pkg, page, body.Values, body.Changed)
+	if len(body.Changed) > 0 || len(body.Live) > 0 {
+		ctx := withRequestCache(request.Context())
+		for _, object := range pkg.liveObjects(plan.Page, body.Live) {
+			noteWrittenObject(ctx, object)
+		}
+		ids, changed, err := server.changedDataFor(ctx, session, pkg, page, body.Values, body.Changed)
 		if err != nil {
 			writeError(writer, err)
 			return
@@ -393,6 +399,30 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 		// Offline caches clear when permissions change.
 		"permissionsFingerprint": server.core.permissionsFingerprint(request.Context(), session),
 	})
+}
+
+// liveObjects are the objects the named components of a page show.
+func (pkg *tenantPackage) liveObjects(page string, components []string) []string {
+	if len(components) == 0 {
+		return nil
+	}
+	wanted := map[string]bool{}
+	for _, id := range components {
+		wanted[page+"/"+id] = true
+	}
+	found := map[string]bool{}
+	objects := []string{}
+	for _, shared := range pkg.data.queriesByID {
+		for _, key := range shared.Bindings {
+			parts := strings.SplitN(key, "/", 3)
+			if len(parts) < 2 || !wanted[parts[0]+"/"+parts[1]] || shared.Object == "" || found[shared.Object] {
+				continue
+			}
+			found[shared.Object] = true
+			objects = append(objects, shared.Object)
+		}
+	}
+	return objects
 }
 
 // pagePlan finds a page's load plan; variant keys (home.Desktop) and

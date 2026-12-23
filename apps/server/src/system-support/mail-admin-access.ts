@@ -27,7 +27,7 @@ export class MailAdminAccess {
   this.master();
   await this.rbac.require(actor.tenant_id,actor.user_id,'Mailbox','manage');
   const {rows}=await this.db.query<{email:string}>(
-   "SELECT email FROM md_mail_accounts WHERE tenant_id=$1 AND email=$2 AND status='active'",
+   "SELECT a.email FROM md_mail_accounts a JOIN md_mail_domains d ON d.domain=a.domain WHERE d.tenant_id=$1 AND d.verified_at IS NOT NULL AND a.email=$2 AND a.status='active'",
    [actor.tenant_id,address]);
   if(!rows[0])throw new Error('Mailbox not found');
   const ticket=key();
@@ -54,7 +54,7 @@ export class MailAdminAccess {
   if(!['folders','messages','message'].includes(action))throw new Error('Admin mailbox access is read-only');
   if(!tokenPattern.test(token))throw new Error('Invalid admin session');
   const {rows}=await this.db.query<Row>(
-   "SELECT s.tenant_id,s.actor_user_id AS user_id,s.mailbox_email FROM md_mail_admin_sessions s JOIN md_mail_accounts a ON a.tenant_id=s.tenant_id AND a.email=s.mailbox_email AND a.status='active' JOIN md_users u ON u.tenant_id=s.tenant_id AND u.id=s.actor_user_id AND u.enabled=true WHERE s.token_hash=$1 AND s.kind='session' AND s.expires_at>now()",
+   "SELECT s.tenant_id,s.actor_user_id AS user_id,s.mailbox_email FROM md_mail_admin_sessions s JOIN md_mail_accounts a ON a.email=s.mailbox_email AND a.status='active' JOIN md_mail_domains d ON d.domain=a.domain AND d.tenant_id=s.tenant_id AND d.verified_at IS NOT NULL JOIN md_users u ON u.tenant_id=s.tenant_id AND u.id=s.actor_user_id AND u.enabled=true WHERE s.token_hash=$1 AND s.kind='session' AND s.expires_at>now()",
    [hash(token)]);
   const row=rows[0];
   if(!row)throw new Error('Invalid admin session');

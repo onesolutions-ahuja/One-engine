@@ -1090,6 +1090,26 @@ INSERT INTO md_system_permission_catalogue(permission_key,label,description,reso
      END IF;
     END $$;
   `);
+  // The mail domain's owner may open any mailbox on it, including a tenant developer
+  // mailbox, so a session's tenant can differ from the mailbox's tenant.
+  await client.query(`
+    DO $$
+    DECLARE legacy text;
+    BEGIN
+     FOR legacy IN
+      SELECT c.conname FROM pg_constraint c
+      WHERE c.conrelid='md_mail_admin_sessions'::regclass AND c.contype='f'
+        AND c.confrelid='md_mail_accounts'::regclass AND cardinality(c.conkey)=2
+     LOOP
+      EXECUTE format('ALTER TABLE md_mail_admin_sessions DROP CONSTRAINT %I',legacy);
+     END LOOP;
+     IF NOT EXISTS(SELECT 1 FROM pg_constraint
+       WHERE conrelid='md_mail_admin_sessions'::regclass AND conname='md_mail_admin_sessions_mailbox_fkey') THEN
+      ALTER TABLE md_mail_admin_sessions ADD CONSTRAINT md_mail_admin_sessions_mailbox_fkey
+       FOREIGN KEY(mailbox_email) REFERENCES md_mail_accounts(email) ON DELETE CASCADE;
+     END IF;
+    END $$;
+  `);
   await client.query(NATIVE_OBJECT_DDL);
   await client.query(RECORD_ACCESS_FAST_DDL);
   await client.query(STAFF_PERMISSIONS_DDL);

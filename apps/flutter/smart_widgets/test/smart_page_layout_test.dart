@@ -84,7 +84,7 @@ void main() {
       ),
     );
     await tester.drag(find.byType(SmartPageCanvas), const Offset(0, -5000));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(tester.getRect(find.byKey(leaf)).top, 200);
   });
 

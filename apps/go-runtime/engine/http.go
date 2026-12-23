@@ -599,10 +599,7 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 
 // handleAsset lives in assets.go (package files + tenant media).
 
-func (server *Server) handleSync(writer http.ResponseWriter, request *http.Request, session Session) {
-	writeError(writer, &Error{Code: CodeUnavailable,
-		Message: "Offline sync is not available yet; queued actions replay through the actions endpoint"})
-}
+// handleSync lives in sync.go.
 
 // converterFieldPath translates a data.json field reference into
 // the engine shape (RelationshipPath [lookup], Field relatedField).

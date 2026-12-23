@@ -29,7 +29,9 @@ const WIDGET_CATALOG = JSON.parse(readFileSync(
 const DROPPED_CLASSIFICATION = JSON.parse(readFileSync(
   new URL('./dropped-classification.json', import.meta.url), 'utf8'));
 export const droppedClassification = (key) =>
-  DROPPED_CLASSIFICATION[key] ?? 'needs widget';
+  DROPPED_CLASSIFICATION[key]
+  // Which rows and in what order is the data query's work (data.json), whatever component shows them.
+  ?? (/\.(filterLogic|sortDirection|tableSort)$/.test(key) ? 'host-handled' : 'needs widget');
 export const droppedProperties = new Map();
 
 // Every component type the converter catalog knows, plus

@@ -109,6 +109,7 @@
       },
       "CustomPermission": {
         "fields": [
+          "App",
           "CreatedAt",
           "CreatedBy",
           "CreatedById",
@@ -691,7 +692,7 @@
     "unverifiedReferences": 0,
     "blocked": 0,
     "objects": 21,
-    "fields": 336,
+    "fields": 337,
     "optimisation": {
       "queriesBefore": 1,
       "queriesAfter": 1,

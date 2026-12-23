@@ -3,7 +3,7 @@ import {enforceRecordOverlap,enforceUniqueRecordInput} from './RecordOverlapGuar
 import {enforceRecordAvailability} from './RecordAvailabilityGuard.js';
 import {enforceFlowBusinessCalendar} from '../../flow-engine/FlowBusinessCalendarGuard.js';
 import type {SqlPersistence} from '../sql-persistence.js';
-import {defaultDocumentLineTotalsConfig,enforceDocumentConversion,enforceDocumentSourceLink,prepareDocumentLineMutation,recalculateDocumentLineTotals} from './DocumentFinancialGuard.js';
+import {standardDocumentLineTotals,enforceDocumentConversion,enforceDocumentSourceLink,prepareDocumentLineMutation,recalculateDocumentLineTotals} from './DocumentFinancialGuard.js';
 import {enforceManualPaymentGuard,enforceCashLedgerReversal} from './RecordPaymentGuard.js';
 async function enforceCashLedgerReversalIfConfigured(context:FlowNodeContext,guard:unknown,
  fields:Record<string,unknown>){
@@ -32,7 +32,7 @@ export async function executeCreateRecordsNode(context:FlowNodeContext):Promise<
     const objectApi=String(config.object??config.objectApi??'');
     if(!apiName.test(objectApi))throw new Error('Invalid Flow Object');
     const lineTotalsConfig=(objectApi==='QuotationLine'||objectApi==='InvoiceLine')
-      ?config.documentLineTotals??defaultDocumentLineTotalsConfig(objectApi):null;
+      ?config.documentLineTotals??await standardDocumentLineTotals(context,objectApi):null;
     // With no step check that reads records (guards, document lines), the whole collection
     // is one bulk save. The records and errors are the same as saving them one by one.
     const guarded=objectApi==='QuotationLine'||objectApi==='InvoiceLine'||CREATE_GUARDS.some(name=>
@@ -62,7 +62,7 @@ export async function executeCreateRecordsNode(context:FlowNodeContext):Promise<
             throw new Error('Invalid Create Records collection field: '+field);
           fields[field]=value;
         }
-        const lineMutation=objectApi==='QuotationLine'||objectApi==='InvoiceLine'
+        const lineMutation=lineTotalsConfig
           ?await prepareDocumentLineMutation(context,lineTotalsConfig,undefined,fields):null;
       await enforceFlowBusinessCalendar(client as unknown as SqlPersistence,tenantId,config.businessCalendarGuard,fields);
       await enforceRecordOverlap(client,tenantId,objectApi,config.overlapGuard,fields);
@@ -90,8 +90,8 @@ export async function executeCreateRecordsNode(context:FlowNodeContext):Promise<
         if(!scalar(value))throw new Error('Create Records values must be scalar');
         fields[field]=value;
       }
-      const lineMutation=objectApi==='QuotationLine'||objectApi==='InvoiceLine'
-        ?await prepareDocumentLineMutation(context,config.documentLineTotals,undefined,fields):null;
+      const lineMutation=lineTotalsConfig
+        ?await prepareDocumentLineMutation(context,lineTotalsConfig,undefined,fields):null;
       await enforceFlowBusinessCalendar(client as unknown as SqlPersistence,tenantId,config.businessCalendarGuard,fields);
       await enforceRecordOverlap(client,tenantId,objectApi,config.overlapGuard,fields);
       await enforceUniqueRecordInput(client,tenantId,objectApi,config.uniqueInputGuard,fields);
@@ -101,7 +101,7 @@ export async function executeCreateRecordsNode(context:FlowNodeContext):Promise<
       await enforceManualPaymentGuard(context,config.manualPaymentGuard,fields);
       await enforceCashLedgerReversalIfConfigured(context,config.cashReversalGuard,fields);
       const id=await records.createInTransaction(client,tenantId,userId,objectApi,fields);
-      if(lineMutation)await recalculateDocumentLineTotals(context,config.documentLineTotals,lineMutation.newParent);
+      if(lineMutation)await recalculateDocumentLineTotals(context,lineTotalsConfig,lineMutation.newParent);
       // Make the newly created record available to subsequent steps as {!record<stepId>.Id}.
       // The optional scalar resultVariable retains its existing Id-only contract.
       vars['record'+node.id]={...fields,Id:id};

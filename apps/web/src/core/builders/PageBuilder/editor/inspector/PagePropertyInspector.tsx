@@ -308,52 +308,6 @@ export default function PagePropertyInspector({ editorState, props, placement, c
                 </select>
               </label>;
             })()}
-            {selected.type === 'Report Chart' && <>
-              <div className="properties-section-title">Report</div>
-              <label className="form-label" htmlFor="page-component-report">Source report</label>
-              <select id="page-component-report" className="form-control"
-                value={typeof selected.properties.reportApiName==='string'?selected.properties.reportApiName:''}
-                onChange={event=>{
-                  const report=reports.find(item=>item.apiName===event.target.value);
-                  const source=objects.find(item=>item.apiName===report?.objectApiName);
-                  const lookup=report?.objectApiName===page.targetObject?''
-                    :source?.fields.find(field=>field.relationship?.targetObject===page.targetObject)?.apiName??'';
-                  updateComponent(selected.id,{properties:{...selected.properties,
-                    reportApiName:event.target.value,recordFilterFieldApiName:lookup}});
-                }}>
-                <option value="">Select a report…</option>
-                {reports.filter(report=>page.pageType!=='Record Page'
-                  ||report.objectApiName===page.targetObject
-                  ||objects.find(item=>item.apiName===report.objectApiName)?.fields.some(field=>
-                    field.relationship?.targetObject===page.targetObject))
-                  .map(report=><option key={report.apiName} value={report.apiName}>{report.label}</option>)}
-              </select>
-              {page.pageType==='Record Page'&&<>
-                <label className="checkbox-row property-check"><input type="checkbox"
-                  checked={selected.properties.filterByCurrentRecord!==false}
-                  onChange={event=>updateComponent(selected.id,{properties:{
-                    ...selected.properties,filterByCurrentRecord:event.target.checked}})}/>
-                  Filter report by current record
-                </label>
-                {(()=>{
-                  const report=reports.find(item=>item.apiName===selected.properties.reportApiName);
-                  const source=objects.find(item=>item.apiName===report?.objectApiName);
-                  const relationFields=source?.fields.filter(field=>
-                    field.relationship?.targetObject===page.targetObject)??[];
-                  return report&&report.objectApiName!==page.targetObject
-                    ?<label className="form-label">Related record lookup field
-                       <select className="form-control"
-                         value={typeof selected.properties.recordFilterFieldApiName==='string'
-                           ?selected.properties.recordFilterFieldApiName:''}
-                         onChange={event=>updateComponent(selected.id,{properties:{
-                           ...selected.properties,recordFilterFieldApiName:event.target.value}})}>
-                         <option value="">Choose relationship…</option>
-                         {relationFields.map(field=><option key={field.apiName} value={field.apiName}>{field.label}</option>)}
-                       </select>
-                     </label>:null;
-                })()}
-              </>}
-            </>}
             {selected.type === 'Record Detail' && <>
               <div className="properties-section-title">Displayed Fields</div>
               {fields.map((field) => {

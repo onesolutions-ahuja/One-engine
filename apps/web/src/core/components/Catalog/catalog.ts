@@ -20,9 +20,7 @@ export const standardPageComponents: StandardPageComponent[] = [
   { apiName: 'Highlights Panel', label: 'Highlights Panel', description: 'Show key record fields and actions at the top of the page.' },
   { apiName: 'Related List', label: 'Related List', description: 'Show records related to the current record.' },
   { apiName: 'Tabs', label: 'Tabs', description: 'Organize page content into selectable tabs.' },
-  { apiName: 'Record Detail', label: 'Record Detail', description: 'Show the record fields configured for the page.' },
-  { apiName: 'Report Chart', label: 'Report Chart', description: 'Display a chart based on report data.' },
-  { apiName: 'Dashboard', label: 'Dashboard', description: 'Embed an accessible, published dashboard with its saved widgets.' }
+  { apiName: 'Record Detail', label: 'Record Detail', description: 'Show the record fields configured for the page.' }
 ];
 
 export const standardDashboardComponents: StandardDashboardComponent[] = [

@@ -172,11 +172,7 @@ export function usePageComponentActions(
               || (def.propertyKey==='layoutContainer'&&def.defaultValue===true))
               .map(def=>[def.propertyKey,Array.isArray(def.defaultValue)?[...def.defaultValue]:def.defaultValue])),
             ...(parentId ? { layoutParentId: parentId } : {}) }
-        : type === 'Report Chart'
-          ? { navigatorName:allocated,reportApiName: '' }
-          : type === 'Dashboard'
-            ? { navigatorName:allocated,dashboardApiName: '' }
-          : type === 'Related List Quick Links'
+        : type === 'Related List Quick Links'
             ? { relatedLists: defaultRelatedLists }
           : type === 'Rich Text'
             ? { content: '' }

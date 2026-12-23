@@ -1,3 +1,5 @@
+import TenantDomains from '../TenantDomains/TenantDomains';
+import TenantUsagePanel from '../TenantUsagePanel/TenantUsagePanel';
 import ResponsiveDataList from '../../records/ResponsiveDataList/ResponsiveDataList';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, Building2, ChevronLeft, ChevronRight, CircleAlert, Mail, Plus, RefreshCw, Search, ShieldCheck } from 'lucide-react';
@@ -49,7 +51,7 @@ export default function TenantManagement({ request, permitted }: { request: Requ
   const [emailCheckError,setEmailCheckError] = useState('');
   const [createKey, setCreateKey] = useState(() => crypto.randomUUID());
   const [showCreate, setShowCreate] = useState(false);
-  const [detailTab, setDetailTab] = useState<'details' | 'users' | 'recovery' | 'seeders'>('details');
+  const [detailTab, setDetailTab] = useState<'details' | 'users' | 'usage' | 'domains' | 'recovery' | 'seeders'>('details');
   const [editDetails, setEditDetails] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -284,7 +286,7 @@ export default function TenantManagement({ request, permitted }: { request: Requ
   const mailboxLabel = { active: 'Ready', pending: 'Provisioning', error: 'Failed', missing: 'Not created' } as const;
   const closeTenant = () => { setSelected(null); setEditDetails(false); setError(''); setNotice(''); };
 
-  const tenantDetailTabs = [['details','Overview'],['users','Users'],['recovery','Recovery'],['seeders','Seeders']] as const;
+  const tenantDetailTabs = [['details','Overview'],['users','Users'],['usage','Usage'],['domains','Domains'],['recovery','Recovery'],['seeders','Seeders']] as const;
   return <div className="tenant-console">
     {selected ? <header className="tenant-heading tenant-heading-detail">
       <div>
@@ -400,7 +402,7 @@ export default function TenantManagement({ request, permitted }: { request: Requ
           <p id="tenant-retention-help" className="tenant-help">Leave the date blank if no retention deadline applies. Changes are audited. Nothing is ever deleted automatically.</p>
         </section>
       </div>}
-      {detailTab === "users" && <TenantUsersPanel request={request} tenantId={selected.tenantId} permitted={permitted} />}{detailTab === "seeders" && <SeederManager request={request} tenantId={selected.tenantId} />}{detailTab === "recovery" && <PlatformPageSlot slotKey="tenant-recovery"><TenantRecoveryPanel request={request} operator permitted={permitted} tenantId={selected.tenantId} /></PlatformPageSlot>}
+      {detailTab === "users" && <TenantUsersPanel request={request} tenantId={selected.tenantId} permitted={permitted} />}{detailTab === "usage" && <TenantUsagePanel request={request} tenantId={selected.tenantId} permitted={permitted} />}{detailTab === "domains" && <TenantDomains request={request} permitted={permitted} tenantId={selected.tenantId} />}{detailTab === "seeders" && <SeederManager request={request} tenantId={selected.tenantId} />}{detailTab === "recovery" && <PlatformPageSlot slotKey="tenant-recovery"><TenantRecoveryPanel request={request} operator permitted={permitted} tenantId={selected.tenantId} /></PlatformPageSlot>}
       </div>
     </section></PlatformPageSlot>}
     {showCreate&&<div className="tenant-create-backdrop" role="presentation">

@@ -15,14 +15,20 @@ import {OutboundWebhookDispatcher,registerOutboundWebhookJobHandler}
  from './outbound-webhook-worker.js';
 import {decodeMetadataValues,type MetadataValueRow} from '../system-files/component-runtime.js';
 import {applySystemMigrations} from './system-migrations.js';
+import {createIntegrationCommunicationWriter,IntegrationCommunicationOutbox} from './integration-api-log.js';
 
 export async function startDurableJobWorker(env:NodeJS.ProcessEnv=process.env) {
  const db=new SqlPersistence(env.DATABASE_URL??'');
+ let callLogSettled=async()=>{};
  try {
   await applySystemMigrations(db);
   const rbac=new RbacEngine(db);
   const records=new RecordEngine(db,rbac);
   const credentials=new NamedCredentialService(db,rbac);
+  // Calls made by background Flows and webhooks are logged like the API's own.
+  const callLog=new IntegrationCommunicationOutbox(db,createIntegrationCommunicationWriter(db));
+  credentials.setIntegrationActivityWriter(callLog.write);
+  callLogSettled=()=>callLog.settled();
   const service=new DurableJobService(db);
   const flows=new FlowRuntime(db,rbac,records,
    (tenant,user,config,vars,key)=>credentials.callout(tenant,user,config,vars,key),
@@ -81,12 +87,14 @@ export async function startDurableJobWorker(env:NodeJS.ProcessEnv=process.env) {
     // Claims use tenant-scoped SQL row locks; uncertain outcomes stay quarantined.
     try { await credentials.dispatchOne(); }
     catch(error){console.error('Durable HTTP Callout poll failed',error);}
+    try { await callLog.dispatchOne(); }
+    catch(error){console.error('Outside call log retry failed',error);}
     if(running)await new Promise<void>(resolve=>setTimeout(resolve,interval));
    }
   } finally {
    process.removeListener('SIGTERM',terminate);
    process.removeListener('SIGINT',terminate);
   }
- } finally {await db.close();}
+ } finally {await callLogSettled();await db.close();}
 }
 startDurableJobWorker().catch(error=>{console.error('Durable worker startup failed',error);process.exitCode=1;});

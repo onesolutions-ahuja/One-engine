@@ -2093,7 +2093,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         ?.toString();
     final List<Widget> children = [];
     // A button set to the right stands after all the others.
-    if (!qtyInSelected && firstRight != null) {
+    if (firstRight != null) {
       final right = actions
           .where((action) => action.placement == 'right')
           .toList();
@@ -2123,11 +2123,21 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             : qtyInSelected
             ? Row(
                 children: [
-                  ...children,
+                  // + and - stand in the middle, between left and right buttons.
+                  for (int i = 0; i < children.length; i++)
+                    if (actions[i].placement != 'right') ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      children[i],
+                    ],
                   Expanded(
                     child: Center(
                         child: _quantity(record, name, payload, bar: true)),
                   ),
+                  for (int i = 0; i < children.length; i++)
+                    if (actions[i].placement == 'right') ...[
+                      const SizedBox(width: 8),
+                      children[i],
+                    ],
                 ],
               )
             : Row(

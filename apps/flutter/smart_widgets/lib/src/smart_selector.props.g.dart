@@ -41,6 +41,7 @@ abstract class SmartSelectorProps extends StatelessWidget {
     this.objectApiName2 = '',
     this.objectApiName3 = '',
     this.opacity,
+    this.options = const [],
     this.padding,
     this.pageIcon = 'none',
     this.placeholder,
@@ -131,6 +132,10 @@ abstract class SmartSelectorProps extends StatelessWidget {
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
   final SmartNumber? opacity;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final Object options;
 
   /// Not set (null) resolves like smartDefault() on the web: it follows the
   /// other properties or the layout position, so it has no const default.

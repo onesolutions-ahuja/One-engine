@@ -74,6 +74,7 @@ class SmartSelector extends SmartSelectorProps {
     super.objectApiName,
     super.objectApiName2,
     super.objectApiName3,
+    super.options,
     super.pageIcon,
     super.radius,
     super.selectorMultiSelect,
@@ -129,7 +130,38 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
   bool get _controlled => _bound.onChange != null;
   bool get _multi => _component.selectorMultiSelect;
 
-  List<SmartOption> get _allOptions => _bound.options ?? const <SmartOption>[];
+  // The rows from the server, else the choices typed on the component.
+  List<SmartOption> get _allOptions => _bound.options ?? _fixedOptions;
+
+  /// Web: a plain choice is its own value and caption; a typed row gives them.
+  List<SmartOption> get _fixedOptions {
+    final Object choices = _component.options;
+    if (choices is! List) return const <SmartOption>[];
+    Object? first(Map<Object?, Object?> row, List<String> names) {
+      for (final String name in names) {
+        if (row[name] != null) return row[name];
+      }
+      return null;
+    }
+
+    return <SmartOption>[
+      for (int index = 0; index < choices.length; index++)
+        if (choices[index] case final Map<Object?, Object?> row)
+          SmartOption(
+            value: first(row, const <String>['value', 'Id', 'id']) ?? index,
+            label:
+                '${first(row, const <String>['label', 'Name', 'name', 'title', 'id']) ?? ''}',
+            record: row.cast<String, Object?>(),
+          )
+        else
+          SmartOption(
+            value: choices[index],
+            label: '${choices[index] ?? ''}',
+            record: <String, Object?>{'Name': choices[index]},
+          ),
+    ];
+  }
+
   List<SmartOption> get _options =>
       _allOptions.length > 200 ? _allOptions.sublist(0, 200) : _allOptions;
   int get _cut => _allOptions.length > 200 ? _allOptions.length : 0;

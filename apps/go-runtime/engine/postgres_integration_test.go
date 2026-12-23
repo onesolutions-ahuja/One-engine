@@ -957,6 +957,32 @@ func TestPostgresIntegration(t *testing.T) {
 		if err != nil || many["a"].Total != 2 || many["b"].Total != 2 {
 			t.Fatalf("queryMany %v %v", err, many)
 		}
+		// A value the field cannot hold matches no record; it is no database error.
+		for _, odd := range []struct {
+			filter *Filter
+			total  int64
+		}{
+			{&Filter{Operator: FilterEqual, Field: "Id", Value: "none"}, 0},
+			{&Filter{Operator: FilterIn, Field: "Id", Values: []any{"x", pgTeaID}}, 1},
+			{&Filter{Operator: FilterGreater, Field: "Price", Value: "abc"}, 0},
+			{&Filter{Operator: FilterAnd, Children: []*Filter{
+				{Operator: FilterGreater, Field: "Price", Value: 0.0},
+				{Operator: FilterNotEqual, Field: "Id", Value: "none"}}}, 2},
+		} {
+			result, err := services.Data.Query(ctx, session, Query{Object: "Product", AllFields: true, Filter: odd.filter})
+			if err != nil || result.Total != odd.total {
+				t.Fatalf("odd value %+v: total %d err %v", odd.filter, result.Total, err)
+			}
+		}
+		// One bad query of a page never takes the others with it.
+		each, failed := services.Data.QueryEach(ctx, session, []NamedQuery{
+			{Name: "good", Query: Query{ID: "q1", Object: "Product", AllFields: true}},
+			{Name: "bad", Query: Query{ID: "q2", Object: "Product", AllFields: true,
+				Filter: &Filter{Operator: FilterEqual, Field: "NoSuchField", Value: "a"}}},
+		})
+		if each["good"].Total == 0 || len(failed) != 1 || failed["bad"] == nil {
+			t.Fatalf("queryEach %v failed %v", each, failed)
+		}
 		first, found, err := services.Data.First(ctx, session, "Product",
 			[]Criterion{{Field: "Name", Value: "Tea"}})
 		if err != nil || !found || first["Id"] != pgTeaID {

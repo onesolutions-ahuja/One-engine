@@ -38,7 +38,7 @@ Before that first run, missing goldens are reported as skips, not failures.
   constructor default is exactly the web `smartDefault()` value
   (`smart/shared/SmartResolvedProperties.mjs`), except the five
   renderer-truth booleans below. No extra defaults.
-- 251 of 1831 properties have no const default because
+- 251 of 1832 properties have no const default because
   `smartDefault()` works them out from the other properties or the layout
   position (for example `headerTextColor` follows `labelColor`; `width` and
   `height` are the layout position). Decided (owner, 2026-12-20): those
@@ -246,7 +246,7 @@ no-camera fallback (Linux/Windows) stay.
 | `smart_toggle` | `SmartToggle` | 18 | - | onClick, onChange | rendered |
 | `smart_lookup` | `SmartLookup` | 24 | - | onChange, onSelect | rendered |
 | `smart_search` | `SmartSearch` | 20 | - | onChange, onEnter | rendered |
-| `smart_selector` | `SmartSelector` | 36 | - | onChange | rendered |
+| `smart_selector` | `SmartSelector` | 37 | - | onChange | rendered |
 | `smart_tabs` | `SmartTabs` | 36 | - | onChange | rendered |
 | `smart_text` | `SmartText` | 35 | - | onChange | rendered |
 | `smart_textbox` | `SmartTextbox` | 34 | - | none | rendered |

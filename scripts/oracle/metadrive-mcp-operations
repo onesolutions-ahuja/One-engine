@@ -13,6 +13,11 @@ case "$action" in
  logs)
   [[ $# == 2 ]] || exit 64
   journalctl --unit="$unit" --lines=100 --no-pager --output=short-iso
+  # The GO app server says there which component got no data, and why.
+  if [[ $2 == api ]] && systemctl cat metadrive-go.service >/dev/null 2>&1; then
+   echo '--- GO app server ---'
+   journalctl --unit=metadrive-go.service --lines=60 --no-pager --output=short-iso
+  fi
   ;;
  restart)
   [[ $# == 2 ]] || exit 64

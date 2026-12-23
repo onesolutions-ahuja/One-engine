@@ -243,33 +243,6 @@ bool _resolveBool(String source, Map<String, Object?> row, {String? propKey}) {
   return _truthy(_resolve(source, row));
 }
 
-/// Web readableText: the preferred colour when it contrasts with the fill,
-/// else white or near-black, whichever contrasts more.
-Color _readableText(Color fill, Color? preferred) {
-  double luminance(Color color) {
-    double channel(double value) {
-      final double scaled = value / 255;
-      return scaled <= 0.04045
-          ? scaled / 12.92
-          : math.pow((scaled + 0.055) / 1.055, 2.4).toDouble();
-    }
-
-    return channel(color.r * 255) * 0.2126 +
-        channel(color.g * 255) * 0.7152 +
-        channel(color.b * 255) * 0.0722;
-  }
-
-  double contrast(Color a, Color b) {
-    final double la = luminance(a) + 0.05;
-    final double lb = luminance(b) + 0.05;
-    return la > lb ? la / lb : lb / la;
-  }
-
-  if (preferred != null && contrast(fill, preferred) >= 3) return preferred;
-  const Color white = Color(0xFFFFFFFF);
-  const Color ink = Color(0xFF1D1D1F);
-  return contrast(fill, white) >= contrast(fill, ink) ? white : ink;
-}
 
 /// Loading: the web marks the region aria-busy and hides the empty state;
 /// here the spinner glyph (web iconPaint spinner) shows while working.
@@ -911,7 +884,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
     return Semantics(
       image: true,
       label: header.isEmpty ? 'No image' : '$header: no image',
-      child: CustomPaint(painter: _StripesPainter()),
+      child: const CustomPaint(painter: SmartStripesPainter()),
     );
   }
 
@@ -962,7 +935,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
                 overflow: TextOverflow.clip,
                 style: smartTextStyle(tight: true, height: 1.5, 
                   fontSize: smartNumber(grid.badgeTextSize, 12, maximum: 96),
-                  color: _readableText(fill, smartColor(grid.badgeTextColor)),
+                  color: smartReadableText(fill, smartColor(grid.badgeTextColor)),
                   fontWeight:
                       grid.badgeBold ? FontWeight.w700 : FontWeight.w400,
                 ),
@@ -979,24 +952,3 @@ extension on String {
   String ifEmpty(String fallback) => isEmpty ? fallback : this;
 }
 
-/// Web .smart-image-none: grey diagonal stripes for "no image".
-class _StripesPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-        Offset.zero & size, Paint()..color = const Color(0xFFF1F5F9));
-    final Paint stripe = Paint()
-      ..color = const Color(0xFFE9EFF6)
-      ..strokeWidth = 10;
-    for (double offset = -size.height; offset < size.width; offset += 20) {
-      canvas.drawLine(
-        Offset(offset, size.height),
-        Offset(offset + size.height, 0),
-        stripe,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_StripesPainter oldDelegate) => false;
-}

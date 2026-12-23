@@ -370,7 +370,7 @@ class SmartImage extends SmartImageProps {
             softWrap: wrap,
             maxLines: wrap ? null : 1,
             overflow: TextOverflow.clip,
-            style: smartTextStyle(tight: true, 
+            style: smartTextStyle(tight: true, height: 1.5, 
               fontSize: fontSize,
               color: formulaError
                   ? const Color(0xFFDC2626)
@@ -426,7 +426,6 @@ class SmartImage extends SmartImageProps {
                 : null,
             // Web .smart-badge padding 3px 8px.
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            alignment: Alignment.center,
             child: Text(
               badge,
               textAlign: smartTextAlign(badgeTextAlignment),
@@ -436,9 +435,11 @@ class SmartImage extends SmartImageProps {
               style: smartTextStyle(tight: true, 
                 fontSize: smartNumber(badgeTextSize, 12),
                 color:
-                    smartColor(badgeTextColor) ?? _readableText(badgeBodyColor),
+                    smartReadableText(
+                        smartColor(badgeBodyColor) ?? const Color(0xFF007AFF),
+                        smartColor(badgeTextColor)),
                 fontWeight: badgeBold ? FontWeight.w700 : FontWeight.w400,
-                height: 1.2,
+                height: 1.5,
               ),
             ),
           ),
@@ -496,33 +497,6 @@ class SmartImage extends SmartImageProps {
     }
     if (text.startsWith('=') || text.contains('@')) return '';
     return source;
-  }
-
-  /// Web readableText: white or near-black, whichever contrasts more
-  /// with the fill.
-  static Color _readableText(String fill) {
-    final Color? color = smartColor(fill);
-    if (color == null) return const Color(0xFFFFFFFF);
-    double luminance(Color value) {
-      double channel(double component) {
-        final double scaled = component;
-        return scaled <= 0.04045
-            ? scaled / 12.92
-            : math.pow((scaled + 0.055) / 1.055, 2.4).toDouble();
-      }
-
-      return channel(value.r) * 0.2126 +
-          channel(value.g) * 0.7152 +
-          channel(value.b) * 0.0722;
-    }
-
-    final double background = luminance(color);
-    final double whiteContrast = (1.05) / (background + 0.05);
-    final double darkContrast =
-        (background + 0.05) / (luminance(const Color(0xFF1D1D1F)) + 0.05);
-    return whiteContrast >= darkContrast
-        ? const Color(0xFFFFFFFF)
-        : const Color(0xFF1D1D1F);
   }
 }
 
@@ -638,36 +612,11 @@ class _SmartPictureState extends State<_SmartPicture> {
   /// Web .smart-image-none: repeating 135deg stripes #f1f5f9 / #e9eff6,
   /// 10px bands.
   Widget _stripes() => const CustomPaint(
-        painter: _SmartStripesPainter(),
+        painter: SmartStripesPainter(),
         size: Size.infinite,
       );
 }
 
-class _SmartStripesPainter extends CustomPainter {
-  const _SmartStripesPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-        Offset.zero & size, Paint()..color = const Color(0xFFF1F5F9));
-    final Paint stripe = Paint()..color = const Color(0xFFE9EFF6);
-    // 135deg bands: diagonal stripes 10px wide along the gradient axis.
-    const double band = 10;
-    final double diagonal = size.width + size.height;
-    for (double start = -size.height; start < diagonal; start += band * 2) {
-      final Path path = Path()
-        ..moveTo(start, 0)
-        ..lineTo(start + band, 0)
-        ..lineTo(start + band + size.height, size.height)
-        ..lineTo(start + size.height, size.height)
-        ..close();
-      canvas.drawPath(path, stripe);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_SmartStripesPainter oldDelegate) => false;
-}
 
 /// CSS box-shadow is clipped out of the element's own box; Flutter's
 /// BoxShadow paints behind the whole decoration and shows through a

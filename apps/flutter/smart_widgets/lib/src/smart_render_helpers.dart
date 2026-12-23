@@ -3,6 +3,8 @@
 // SmartRuntime.jsx number()/shadow mapping, SmartShapeAppearance.js shape
 // radius, fillGradient.mjs gradient fills. Not generated; the generator never
 // overwrites this file.
+import 'dart:math' as math;
+
 import 'dart:ui' show ColorFilter, ImageFilter;
 
 import 'package:flutter/widgets.dart';
@@ -455,4 +457,61 @@ double smartTextWidth(BuildContext context, String text, TextStyle style) {
   final double width = painter.width;
   painter.dispose();
   return _textWidths[key] = width;
+}
+
+/// Web readableText: the picked colour when it can be read on [fill], else
+/// white or near-black, whichever stands out more.
+Color smartReadableText(Color fill, Color? preferred) {
+  double luminance(Color color) {
+    double channel(double value) => value <= 0.04045
+        ? value / 12.92
+        : math.pow((value + 0.055) / 1.055, 2.4).toDouble();
+    return channel(color.r) * 0.2126 +
+        channel(color.g) * 0.7152 +
+        channel(color.b) * 0.0722;
+  }
+
+  double contrast(Color a, Color b) {
+    final double first = luminance(a) + 0.05;
+    final double second = luminance(b) + 0.05;
+    return first > second ? first / second : second / first;
+  }
+
+  if (preferred != null && contrast(fill, preferred) >= 3) return preferred;
+  const Color white = Color(0xFFFFFFFF);
+  const Color ink = Color(0xFF1D1D1F);
+  return contrast(fill, white) >= contrast(fill, ink) ? white : ink;
+}
+
+/// Web .smart-image-none: 10px bands at 135 degrees, starting in the top
+/// left corner.
+class SmartStripesPainter extends CustomPainter {
+  const SmartStripesPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.drawRect(
+        Offset.zero & size, Paint()..color = const Color(0xFFF1F5F9));
+    final Paint stripe = Paint()..color = const Color(0xFFE9EFF6);
+    final double band = 10 * math.sqrt2;
+    for (double start = band;
+        start < size.width + size.height;
+        start += band * 2) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(start, 0)
+          ..lineTo(start + band, 0)
+          ..lineTo(start + band - size.height, size.height)
+          ..lineTo(start - size.height, size.height)
+          ..close(),
+        stripe,
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(SmartStripesPainter oldDelegate) => false;
 }

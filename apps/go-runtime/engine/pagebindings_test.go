@@ -43,6 +43,8 @@ func TestPageFormulasReachTheirSettings(t *testing.T) {
 		pkg.functions.bindings[key] = parsed
 	}
 	pkg.pageBindings = indexPageBindings(pkg.functions.bindings)
+	// The converter loads every field once a formula reads the rows.
+	pkg.data.queriesByID["q1"].AllFields = true
 	ctx := withRequestCache(context.Background())
 	data, err := server.runPreload(ctx, session, pkg, pkg.data.preloadByPage["home"], nil)
 	if err != nil {

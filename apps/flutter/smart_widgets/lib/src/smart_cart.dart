@@ -1177,7 +1177,6 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                 const Color(0x00000000)),
         borderRadius: BorderRadius.circular(
             smartNumber(cart.supportingRadius, 0, maximum: 600)),
-        boxShadow: smartShadow(cart.supportingShadow),
       ),
       alignment: switch (cart.supportingAlignment) {
         'center' => Alignment.center,
@@ -1186,7 +1185,6 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       },
       child: Text(
         text,
-        softWrap: cart.supportingWrapText,
         textAlign: smartTextAlign(cart.supportingAlignment),
         style: smartTextStyle(
           fontSize:
@@ -2071,7 +2069,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
               decoration: BoxDecoration(
                 color: smartFill(cart.footerBackgroundColor).color,
                 gradient: smartFill(cart.footerBackgroundColor).gradient,
-                boxShadow: smartShadow(cart.footerShadow),
+
                 border: Border(
                     top: BorderSide(
                         color: smartColor(cart.footerBorderColor) ??

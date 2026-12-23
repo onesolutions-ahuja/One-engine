@@ -148,7 +148,8 @@
                   "kind": "binding",
                   "source": "=@Product.Name",
                   "phase": "data",
-                  "functionsKey": "home/title/textSource"
+                  "functionsKey": "home/title/textSource",
+                  "answer": "text"
                 },
                 "textSize": 20,
                 "labelColor": "#111111",
@@ -223,7 +224,8 @@
                     }
                   },
                   "phase": "data",
-                  "functionsKey": "home/pay/actionFlows"
+                  "functionsKey": "home/pay/actionFlows",
+                  "answer": "setting"
                 },
                 "borderColor": "transparent",
                 "headerBold": null,
@@ -276,19 +278,22 @@
                   "kind": "binding",
                   "source": "Product",
                   "phase": "data",
-                  "functionsKey": "home/grid/objectApiName"
+                  "functionsKey": "home/grid/objectApiName",
+                  "answer": "plain"
                 },
                 "textSource": {
                   "kind": "binding",
                   "source": "=@Product.Name",
                   "phase": "data",
-                  "functionsKey": "home/grid/textSource"
+                  "functionsKey": "home/grid/textSource",
+                  "answer": "row"
                 },
                 "filterFormula": {
                   "kind": "binding",
                   "source": "=@Product.Price > 0",
                   "phase": "data",
-                  "functionsKey": "home/grid/filterFormula"
+                  "functionsKey": "home/grid/filterFormula",
+                  "answer": "setting"
                 },
                 "cardsPerRow": 4,
                 "gap": 12,

@@ -1028,8 +1028,11 @@ class GeneratedPage extends StatelessWidget {
           builder: (BuildContext context, String token, Widget? ignored) =>
               SmartAssetsScope(
             assets: SmartAssets(
-              baseUrl:
-                  '\${GeneratedSession.baseUrl}/api/go/apps/\${GeneratedSession.appApiName}/',
+              // Pictures need the sign-in: asked for before it is there,
+              // they are refused and stay away.
+              baseUrl: token.isEmpty
+                  ? null
+                  : '\${GeneratedSession.baseUrl}/api/go/apps/\${GeneratedSession.appApiName}/',
               assetPaths: GeneratedSession.assetPaths,
               headers: token.isEmpty
                   ? const <String, String>{}

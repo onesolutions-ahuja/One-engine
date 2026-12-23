@@ -1235,7 +1235,8 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
         '';
     Widget? image;
     if (source.isNotEmpty && !_failed) {
-      if (RegExp(r'^https?://', caseSensitive: false).hasMatch(source)) {
+      // The web app's own pictures have an address on the same site: /api/...
+      if (RegExp(r'^(https?://|/)', caseSensitive: false).hasMatch(source)) {
         image = Image.network(
           source,
           headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true

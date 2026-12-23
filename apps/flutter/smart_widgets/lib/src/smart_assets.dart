@@ -21,8 +21,8 @@
 //   - http:// / https:// / data: sources are used unchanged;
 //   - `asset:<uuid>` (or a bare uuid, as the web TenantImage idPattern
 //     accepts) resolves through assetPaths against baseUrl; with no
-//     mapping it is unresolvable (the extension is not knowable from
-//     the uuid) and the widget draws the web no-image stripes;
+//     mapping it is baseUrl + assets/<uuid>: a record's own picture,
+//     which the server finds by its id;
 //   - `asset:<uuid>.<ext>` resolves to baseUrl + assets/<uuid>.<ext>;
 //   - a site-relative path (`/x.png`) resolves against the origin of
 //     baseUrl (scheme + host + port), like a browser;
@@ -134,7 +134,8 @@ String? smartResolveImageSource(String? source, SmartAssets? assets) {
     if (extension != null) {
       return _joinBase(baseUrl, 'assets/$uuid.$extension');
     }
-    return null;
+    // A record's own picture (a product photo): the server knows it by id.
+    return _joinBase(baseUrl, 'assets/$uuid');
   }
   if (RegExp(r'^[a-z][a-z0-9+.-]*:', caseSensitive: false).hasMatch(value)) {
     return null;
@@ -146,7 +147,8 @@ String? smartResolveImageSource(String? source, SmartAssets? assets) {
   }
   if (value.startsWith('/')) {
     final Uri? base = Uri.tryParse(baseUrl);
-    if (base == null || !base.hasAuthority) return null;
+    // The app is on the same site: the address is already whole.
+    if (base == null || !base.hasAuthority) return value;
     return '${base.origin}$value';
   }
   return _joinBase(baseUrl, value);

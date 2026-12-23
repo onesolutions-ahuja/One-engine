@@ -17,12 +17,12 @@ const GATE_MESSAGE='Tenant mail onboarding requires security approval: a platfor
 const localPart=/^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/;
 const socketPath=process.env.METADRIVE_MCP_BROKER_SOCKET??'/run/metadrive-mcp-broker.sock';
 const domainPattern=/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-type Operation='mailbox_add'|'mailbox_reset'|'mailbox_delete'|'mailbox_list'|'sender_approve';
+type Operation='mailbox_add'|'mailbox_reset'|'mailbox_delete'|'mailbox_list'|'sender_approve'|'sender_release';
 export function broker(action:Operation,address?:string,password?:string):Promise<string>{
  return new Promise((resolve,reject)=>{
   const conn=createConnection(socketPath);let data='',settled=false;
   const fail=(error:Error)=>{if(!settled){settled=true;conn.destroy();reject(error);}};
-  conn.setTimeout(action==='sender_approve'?65000:21000,()=>fail(new Error('Mailbox administration timed out')));
+  conn.setTimeout(action==='sender_approve'?65000:action==='sender_release'?30000:21000,()=>fail(new Error('Mailbox administration timed out')));
   conn.on('error',fail);
   conn.setEncoding('utf8');
   conn.on('data',(part:string)=>{
@@ -38,6 +38,9 @@ export function broker(action:Operation,address?:string,password?:string):Promis
   conn.on('connect',()=>conn.end(JSON.stringify({action,service:'api',...(address?{address}:{}),...(password?{password}:{})})+'\n'));
  });
 }
+/** The platform's own From address must stay approved even without a mailbox. */
+const platformSender=()=>(process.env.METADRIVE_PLATFORM_MAIL_FROM_EMAIL
+ ??process.env.METADRIVE_PLATFORM_SMTP_FROM_EMAIL??'').trim().toLowerCase();
 const handler=(fn:(req:MailRequest,res:Response)=>Promise<void>)=>(req:Request,res:Response,next:NextFunction)=>{
  void fn(req as MailRequest,res).catch(next);
 };
@@ -268,7 +271,13 @@ export function registerDockerMailAdminRoutes(app:Express,db:SqlPersistence,rbac
   try{const actor=await permission(req,'manage'),address=req.params.id;
    await account(actor,address);await broker('mailbox_delete',address);
    await db.query('DELETE FROM md_mail_accounts WHERE tenant_id=$1 AND email=$2',[actor.tenant_id,address]);
-   await audit(actor,'mailbox_deleted',address);res.status(204).end();
+   await audit(actor,'mailbox_deleted',address);
+   // The mailbox is already gone: a failed OCI clean-up is logged, never reported as a failed delete.
+   if(address!==platformSender())try{
+    await broker('sender_release',address);
+    await audit(actor,'mail_sender_released',address);
+   }catch(error){console.error('Approved sender was not released',error);}
+   res.status(204).end();
   }catch(e){problem(res,e);}
  }));
 }

@@ -669,7 +669,7 @@ class _RenderTextShift extends RenderProxyBox {
         text.getDistanceToBaseline(TextBaseline.alphabetic, onlyReal: true) ??
             web;
     double moveOf(double top) =>
-        ((top + web) * _dots).roundToDouble() / _dots - (top + own);
+        ((top + web) * _dots + 0.01).roundToDouble() / _dots - (top + own);
     _moved = Offset(_sideways - _inset, moveOf(offset.dy));
     final double line = (_style.fontSize ?? 0) * (_style.height ?? 0);
     final int lines =
@@ -720,7 +720,7 @@ double smartCaretRoom(TextAlign align) => switch (align) {
 /// box, so an edge is never half a dot wide.
 Rect smartSnap(Rect rect, double? dots) {
   final double d = dots ?? 1;
-  double at(double value) => (value * d + 0.001).roundToDouble() / d;
+  double at(double value) => (value * d + 0.01).roundToDouble() / d;
   return Rect.fromLTRB(
       at(rect.left), at(rect.top), at(rect.right), at(rect.bottom));
 }

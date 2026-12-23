@@ -469,7 +469,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
               fontSize: fontSize,
               color: smartColor(map.labelColor) ?? const Color(0xFF1D1D1F),
               fontWeight: FontWeight.w700,
-              height: 1.2,
+              height: 1.5,
             ),
           ),
           if (tile.subLabel.isNotEmpty)
@@ -479,7 +479,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
               style: smartTextStyle(
                 fontSize: fontSize * 0.8125,
                 color: smartColor(map.labelColor) ?? const Color(0xFF1D1D1F),
-                height: 1.2,
+                height: 1.5,
               ),
             ),
           if (tile.badge.isNotEmpty)
@@ -489,7 +489,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
               style: smartTextStyle(
                 fontSize: fontSize,
                 color: smartColor(map.labelColor) ?? const Color(0xFF1D1D1F),
-                height: 1.2,
+                height: 1.5,
               ),
             ),
         ],
@@ -521,7 +521,16 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-            Positioned.fill(child: Center(child: content)),
+            // Text taller than the tile sticks out above and below.
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: OverflowBox(
+                    minHeight: 0,
+                    maxHeight: double.infinity,
+                    child: content),
+              ),
+            ),
             if (selected)
               Positioned.fill(
                 child: DecoratedBox(

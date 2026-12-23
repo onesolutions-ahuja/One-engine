@@ -128,10 +128,17 @@ class SmartTextbox extends SmartTextboxProps {
         padding: EdgeInsets.symmetric(horizontal: valuePadding),
         child: Align(
           heightFactor: 1,
-          alignment: switch (supportingAlignment ?? headerAlignment) {
-            'center' => Alignment.center,
-            'right' => Alignment.centerRight,
-            _ => Alignment.centerLeft,
+          // A box given its own height keeps its text at the top.
+          alignment: switch ((
+            supportingAlignment ?? headerAlignment,
+            smartNumberIsTyped(supportingBoxHeight)
+          )) {
+            ('center', false) => Alignment.center,
+            ('right', false) => Alignment.centerRight,
+            (_, false) => Alignment.centerLeft,
+            ('center', true) => Alignment.topCenter,
+            ('right', true) => Alignment.topRight,
+            _ => Alignment.topLeft,
           },
           child: _SmartTextboxValue(
             // Bound displayText/value wins; else resolved textSource.

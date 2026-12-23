@@ -417,7 +417,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
     return Semantics(
       container: true,
       label: 'Product cards',
-      child: DecoratedBox(
+      child: Container(
         decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,
@@ -530,6 +530,11 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
 
     // Profile cards carry one supporting line under the name (the web
     // card description); there is no value/button footer on this kind.
+    if (headerNode != null && smartNumberIsTyped(grid.headerBoxWidth)) {
+      headerNode = Align(
+          alignment: Alignment.centerLeft, heightFactor: 1, child: headerNode);
+    }
+
     Widget? detailsNode;
     final bool showDescription = description.isNotEmpty && !detailsHidden;
     if (showDescription) {
@@ -541,7 +546,14 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
         padding: padding == 10
             ? const EdgeInsets.fromLTRB(10, 4, 10, 10)
             : EdgeInsets.all(padding),
-        child: Container(
+        child: Align(
+          alignment: Alignment.centerLeft,
+          heightFactor: 1,
+          child: SizedBox(
+          width: smartNumberIsTyped(grid.supportingBoxWidth)
+              ? null
+              : double.infinity,
+          child: Container(
           width: smartNumberIsTyped(grid.supportingBoxWidth)
               ? smartNumber(grid.supportingBoxWidth, 0, maximum: 1200)
               : null,
@@ -578,7 +590,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
               height: 1.35,
             ),
           ),
-        ),
+        ))),
       );
     }
 
@@ -621,25 +633,34 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
         ],
       );
     } else if (horizontal) {
-      final Widget textColumn = Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (headerNode != null) headerNode,
-          if (detailsNode != null) detailsNode,
-        ],
-      );
-      final bool splitImage =
-          imageNode != null && !shaped && !smartNumberIsTyped(grid.imageWidth);
-      body = Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (placement == 'left' && imageNode != null)
-            splitImage ? Expanded(child: imageNode) : imageNode,
-          Expanded(child: textColumn),
-          if (placement == 'right' && imageNode != null)
-            splitImage ? Expanded(child: imageNode) : imageNode,
-        ],
+      // CSS flex row: the title has half the card, the details are as wide as
+      // they need, and the picture gets what is left (or its own width).
+      final bool ownWidth = shaped || smartNumberIsTyped(grid.imageWidth);
+      final Widget? picture = imageNode == null
+          ? null
+          : ownWidth
+              ? imageNode
+              : Expanded(child: imageNode);
+      body = LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) => Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (placement == 'left' && picture != null) picture,
+            if (headerNode != null)
+              if (picture != null && !ownWidth)
+                SizedBox(
+                    width: box.maxWidth / 2, child: Center(child: headerNode))
+              else
+                Expanded(child: Center(child: headerNode)),
+            if (placement == 'right' && picture != null) picture,
+            if (detailsNode != null)
+              Align(
+                alignment: Alignment.topLeft,
+                widthFactor: 1,
+                child: IntrinsicWidth(child: detailsNode),
+              ),
+          ],
+        ),
       );
     } else if (shaped) {
       // Web card overflow-y is auto: a tall shaped image scrolls.
@@ -825,7 +846,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
       picture = _imagePlaceholder(header);
     }
 
-    Widget box = DecoratedBox(
+    Widget box = Container(
       decoration: SmartDecoration(
         color: smartFill(grid.imageBackgroundColor).color,
         gradient: smartFill(grid.imageBackgroundColor).gradient,

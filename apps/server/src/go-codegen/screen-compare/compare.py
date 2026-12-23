@@ -83,8 +83,30 @@ def moved(web, go, bad):
     return "; ".join(found)
 
 
+# The colours of both pictures along one line through the worst spot.
+def runs(line, start):
+    out, last = [], None
+    for at, colour in enumerate(line):
+        if last is None or np.abs(colour.astype(int) - last.astype(int)).max() > 12:
+            out.append(f"{start + at}:{colour[0]:02x}{colour[1]:02x}{colour[2]:02x}")
+            last = colour
+    return " ".join(out[:16])
+
+
+def lines(web, go, bad):
+    a, b = np.asarray(web), np.asarray(go)
+    cells = [(bad[y:y + 20, x:x + 20].mean(), x, y) for y in range(0, bad.shape[0], 20) for x in range(0, bad.shape[1], 20)]
+    _, x, y = max(cells)
+    cell = bad[y:y + 20, x:x + 20]
+    column, row = x + int(cell.sum(axis=0).argmax()), y + int(cell.sum(axis=1).argmax())
+    top, left = max(0, y - 10), max(0, x - 20)
+    return (f"down x={column} web {runs(a[top:y + 30, column], top)} | go {runs(b[top:y + 30, column], top)}\n"
+            f"      along y={row} web {runs(a[row, left:x + 40], left)} | go {runs(b[row, left:x + 40], left)}")
+
+
 for kind, items in pictures.items():
-    for share, case, web, go, bad in [item for item in items if not item[1]["key"]] + sorted(
-            (item for item in items if item[1]["key"]), key=lambda item: -item[0])[:3]:
-        if share > 0.5:
-            print(f"{kind} {case['key'] or 'base'}={case['value']} moved:", moved(web, go, bad))
+    worst = sorted((item for item in items if item[0] > 0.5), key=lambda item: -item[0])
+    base = [item for item in worst if not item[1]["key"]]
+    for share, case, web, go, bad in base + [item for item in worst if item[1]["key"]][:7]:
+        print(f"{kind} {case['key'] or 'base'}={case['value']} {share:.2f}% moved: {moved(web, go, bad)[:260]}")
+        print("     ", lines(web, go, bad))

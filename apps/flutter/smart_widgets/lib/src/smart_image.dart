@@ -594,7 +594,7 @@ class _SmartPictureState extends State<_SmartPicture> {
           label: widget.alt.isNotEmpty ? '${widget.alt}: no image' : 'No image',
           child: _stripes(),
         );
-    return DecoratedBox(
+    return Container(
       decoration: SmartDecoration(
         border: widget.border == null
             ? null
@@ -603,7 +603,10 @@ class _SmartPictureState extends State<_SmartPicture> {
         borderRadius: BorderRadius.circular(widget.cornerRadius),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(widget.cornerRadius),
+        borderRadius: BorderRadius.circular(math.max(
+            0,
+            widget.cornerRadius -
+                (widget.border == null ? 0 : widget.borderWidth ?? 1))),
         child: SizedBox.expand(child: content),
       ),
     );

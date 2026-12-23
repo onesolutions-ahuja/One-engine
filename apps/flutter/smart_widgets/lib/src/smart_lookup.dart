@@ -464,7 +464,8 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
         boxShadow: smartShadow(component.shadow),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        // A browser's search box keeps room for its clear cross at the end.
+        padding: EdgeInsets.fromLTRB(12, 8, 12 + fontSize, 8),
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
@@ -483,6 +484,9 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                   style: smartTextStyle(
                       fontSize: fontSize,
                       height: 1.5,
+                      fontWeight: component.headerBold
+                          ? FontWeight.w700
+                          : FontWeight.w400,
                       color: smartHintColor(component.labelColor)),
                 ),
               ),

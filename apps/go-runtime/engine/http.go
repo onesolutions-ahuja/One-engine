@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -1000,6 +1002,20 @@ func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Re
 	}
 	if relative == "index.html" && base != "/" {
 		content = baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`))
+	}
+	// The names of these files never change, and browsers and the network in
+	// front keep them for hours: their address changes with each build.
+	if build, err := os.Stat(filepath.Join(webDir, "main.dart.js")); err == nil {
+		stamp := "?v=" + strconv.FormatInt(build.ModTime().UnixNano(), 36)
+		switch relative {
+		case "index.html":
+			for _, name := range []string{"flutter_bootstrap.js", "go_device.js"} {
+				content = bytes.ReplaceAll(content, []byte(`src="`+name+`"`), []byte(`src="`+name+stamp+`"`))
+			}
+		case "flutter_bootstrap.js":
+			content = bytes.ReplaceAll(content, []byte(`"mainJsPath":"main.dart.js"`),
+				[]byte(`"mainJsPath":"main.dart.js`+stamp+`"`))
+		}
 	}
 	contentType := mime.TypeByExtension(filepath.Ext(full))
 	if contentType == "" {

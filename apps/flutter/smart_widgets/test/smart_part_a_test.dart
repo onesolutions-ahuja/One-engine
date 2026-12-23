@@ -299,6 +299,31 @@ void main() {
           isNull);
       expect(smartResolveImageSource('https://x.test/a.png', null),
           'https://x.test/a.png');
+      // A record's own picture is asked for by its id.
+      expect(
+          smartResolveImageSource(
+              'asset:123e4567-e89b-12d3-a456-426614174009', assets),
+          'https://go.example.test/apps/quidtill/assets/123e4567-e89b-12d3-a456-426614174009');
+    });
+
+    // The web app asks its own site: no https:// in front.
+    testWidgets('the web app draws its own pictures',
+        (WidgetTester tester) async {
+      const SmartAssets own = SmartAssets(baseUrl: '/api/go/apps/shop/');
+      const String logo = 'assets/123e4567-e89b-12d3-a456-426614174001.png';
+      expect(smartResolveImageSource('/media/a.png', own), '/media/a.png');
+      await tester.pumpWidget(harness(
+        const SmartAssetsScope(
+          assets: own,
+          child: SmartImage(imageSource: logo),
+        ),
+        width: 100,
+        height: 100,
+      ));
+      final Image drawn = tester.widget<Image>(find.byType(Image).first);
+      expect((drawn.image as NetworkImage).url, '/api/go/apps/shop/$logo');
+      await tester.pump();
+      tester.takeException();
     });
   });
 

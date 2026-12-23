@@ -5,10 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMPONENT_WIDGETS, generate } from './index.mjs';
 import { samplePackage } from './sample.mjs';
-import { RUNTIME_SAVED_PROPERTIES } from '../go-converter/catalog.mjs';
 
 const out = process.argv[2];
-const SAVED = Object.fromEntries(Object.entries(RUNTIME_SAVED_PROPERTIES).map(([type, props]) => [type, Object.keys(props)]));
 if (!out) throw new Error('usage: node ci-sample.mjs <outDir>');
 const pkg = samplePackage();
 const box = (id, type, position, properties = {}, children = []) => ({
@@ -34,13 +32,13 @@ for (const [api, variant, layout, components] of [
 }
 // Values that do not belong in a setting never stop the app from building.
 const settings = JSON.parse(readFileSync(new URL('./widget-catalog.json', import.meta.url), 'utf8'));
-const WRONG = [null, 'abc', '', { a: 1 }, [1, null], -1.5, true];
+const WRONG = [null, 'abc', '', { a: 1 }, [1, null], ['Cash', 'Card'], -1.5, true];
 WRONG.forEach((wrong, index) => pkg.ui.pages.push({ ...first, apiName: `wrong${index}`, variant: null,
   variantKey: `wrong${index}`, label: 'wrong', meta: {}, layout: { mode: 'free-canvas', canvasWidth: 800, canvasHeight: 600 },
   components: Object.entries(COMPONENT_WIDGETS).map(([type, widget]) => box(`w${index}_${type}`, type,
     { x: 0, y: 0, width: 90, height: 40 }, Object.fromEntries(Object.entries(settings[widget])
-      .filter(([, kind]) => /^(String|bool|int|double|num|SmartNumber)\??$/.test(kind))
-      .filter(([name]) => SAVED[type]?.includes(name)).map(([name]) => [name, wrong])))) }));
+      .filter(([name, kind]) => !['id', 'visible', 'region', 'position'].includes(name)
+        && /^(String|bool|int|double|num|SmartNumber|Object)\??$/.test(kind)).map(([name]) => [name, wrong])))) }));
 for (const [path, content] of generate(pkg, { go: false })) {
   if (!path.startsWith('web/') || path.startsWith('web/smart_widgets/')) continue;
   mkdirSync(dirname(join(out, path)), { recursive: true });

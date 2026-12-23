@@ -1731,6 +1731,7 @@ Widget? buildSmartComponent({
         objectApiName2: textProperty(properties, 'objectApiName2', ''),
         objectApiName3: textProperty(properties, 'objectApiName3', ''),
         opacity: nullableNumberProperty(properties, 'opacity'),
+        options: properties['options'] ?? const [],
         padding: nullableNumberProperty(properties, 'padding'),
         pageIcon: textProperty(properties, 'pageIcon', 'none'),
         placeholder: nullableTextProperty(properties, 'placeholder'),

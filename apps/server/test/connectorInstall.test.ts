@@ -29,6 +29,8 @@ test('card connector install adds its device and keeps keys on reinstall (Postgr
   const box=(apiName:string)=>({apiName,label:apiName,dataType:'Checkbox'});
   await definitions.create(tenant,'NamedDevice','Named Device',[...['Name','DeviceType','Connection','Connector','DeviceId'].map(text),box('Active'),box('IsDefault')] as never);
   await activateNativeObject(db,tenant,'NamedDevice');
+  // As AppExchange does before it installs an app.
+  await db.query(`INSERT INTO md_app_installations(tenant_id,app_id) SELECT $1,id FROM md_apps WHERE api_name IN ('StripeConnector','SquareConnector')`,[tenant]);
   const install=(name:'StripeConnector'|'SquareConnector')=>db.transaction(client=>installConnectorApp(client as never,tenant,name));
   const devices=async()=>db.transaction(async client=>{
    const meta=await loadNativeFields(client as never,tenant,'NamedDevice');
@@ -61,6 +63,14 @@ test('card connector install adds its device and keeps keys on reinstall (Postgr
    WHERE tenant_id=$1 AND kind='connector-providers' AND api_name='SquareConnector'`,[tenant])).rows[0]!.operations;
   assert.equal(operations.StartPayment!.path,'v2/terminals/checkouts');
   assert.equal(operations.Mine!.path,'mine');
+  // A new release reaches an installed connector by itself, with the same care as a reinstall.
+  await db.query(`UPDATE md_system_definitions SET properties=jsonb_set(properties,'{operations,StartPayment,path}','"old/path"')
+   WHERE tenant_id=$1 AND kind='connector-providers' AND api_name='SquareConnector'`,[tenant]);
+  await seedConnectorAppCatalog(db);
+  const after=(await db.query<{start:string;mine:string;secret:string}>(`SELECT p.properties#>>'{operations,StartPayment,path}' start,p.properties#>>'{operations,Mine,path}' mine,
+   (SELECT encode(secret_ciphertext,'hex') FROM md_named_credentials WHERE tenant_id=$1 AND name='onesys_square') secret
+   FROM md_system_definitions p WHERE p.tenant_id=$1 AND p.kind='connector-providers' AND p.api_name='SquareConnector'`,[tenant])).rows[0]!;
+  assert.deepEqual({...after},{start:'v2/terminals/checkouts',mine:'mine',secret:'0102'});
   assert.equal((await devices()).length,2);
  }finally{
   await db.close?.();

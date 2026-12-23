@@ -28,6 +28,28 @@ const isCalloutScalar=(value:unknown):value is CalloutScalar=>
  value===null||typeof value==='string'||typeof value==='boolean'
  ||typeof value==='number'&&Number.isFinite(value);
 
+/** The outside service answered "no". reason: its own words, for connector operations. */
+export class CalloutRefused extends Error{
+ readonly reason:string;readonly code:string;
+ constructor(readonly status:number,body:string){
+  const found=refusalReason(body);
+  super(found.reason||'HTTP Callout failed with status '+status);
+  this.reason=found.reason;this.code=found.code;
+ }
+}
+/** The message and code in a provider's error reply, as one plain line. Never the reply itself. */
+export function refusalReason(body:string):{reason:string;code:string}{
+ let reply:unknown;
+ try{reply=JSON.parse(body);}catch{return {reason:'',code:''};}
+ const row=(value:unknown)=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};
+ const top=row(reply),first=row(Array.isArray(reply)?reply[0]:Array.isArray(top.errors)?top.errors[0]:undefined);
+ const places=[row(top.error),first,top],text=(value:unknown)=>typeof value==='string'?value.trim():'';
+ const pick=(...keys:string[])=>places.flatMap(place=>keys.map(key=>text(place[key]))).find(Boolean)??'';
+ const reason=(pick('message','detail','error_description','title')||text(top.error)).replace(/[\u0000-\u001f\u007f]+/g,' ')
+  // A key or token is never shown, should a provider repeat one.
+  .replace(/\b(?:sk|rk|pk|whsec)_[A-Za-z0-9_*]+/g,'[key]').replace(/\bBearer\s+\S+/gi,'[key]').replace(/\b[A-Za-z0-9_-]{40,}\b/g,'[key]').slice(0,300);
+ return {reason,code:pick('code','error_code').slice(0,80)};
+}
 function mappedCommunicationDetails(config:Record<string,unknown>,
  variables:Record<string,string|number|boolean|null>,responseBody?:string,requestBody?:string):IntegrationCommunicationDetails|undefined{
  const raw=config.communicationLog;
@@ -1098,6 +1120,7 @@ export class NamedCredentialService {
     if(!/^X-[a-z0-9-]+$/i.test(name)
       &&!((lower==='revolut-api-version'||lower==='square-version'||lower==='version')
         &&/^\d{4}-\d{2}-\d{2}$/.test(value))
+      &&!(lower==='stripe-version'&&/^\d{4}-\d{2}-\d{2}(?:\.[a-z]{1,30})?$/.test(value))
       &&!((lower==='software-house-id'||lower==='reseller-id'||lower==='paypal-request-id')
         &&/^[A-Za-z0-9._:-]{1,128}$/.test(value))
       ||/[\r\n]/.test(value))throw new Error('Restricted HTTP header');
@@ -1243,7 +1266,7 @@ export class NamedCredentialService {
    errorCode:successful?null:'HTTP_STATUS_'+result.status,
    communication:mappedCommunicationDetails(config,flowVariables,successful?result.body:undefined,body)
   },this.integrationActivityWriter);
-  if(!successful)throw new Error('HTTP Callout failed with status '+result.status);
+  if(!successful)throw new CalloutRefused(result.status,config.connectorOperation===true?result.body:'');
   // Connector operations read named paths out of the reply, so it must stay whole JSON (64 KB limit above).
   return {status:result.status,body:config.connectorOperation===true?result.body:result.body.slice(0,4096)};
  }

@@ -1,3 +1,4 @@
+import {CalloutRefused} from './named-credential-service.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import type {FlowRecordQuery} from '../system-files/flow-record-query.js';
@@ -19,6 +20,8 @@ type Operation={method:string;path:string;headers?:string;body?:string;outputs?:
  bodyFormat?:'form';
  /** Outputs whose listed values mean Failed; an empty list means any value (e.g. a decline code). */
  failedWhen?:Record<string,string[]>;
+ /** A clear "no" is a reply (Result Failed, Error). unsure: codes after which it may still be running. */
+ refused?:{unsure:string[]};
  /** Do not run this step while this output of the `before` step is blank (nothing to read yet). */
  skipWhenBlank?:string};
 type Provider={api_name:string;properties:{operations?:Record<string,Operation>;credentialName?:string;providerType?:string}};
@@ -138,11 +141,22 @@ export async function runActionCallout(
    if(blankName.startsWith('public_'))continue;
    if(!Object.hasOwn(variables,blankName))throw Error('CALLOUT '+label+'.'+operationName+' needs the field '+blankName);
   }
-  const result=await deps.callout(tenantId,userId,{
+  let result:{status:number;body:string};
+  try{result=await deps.callout(tenantId,userId,{
    namedCredentialId:credentials[0].id,method:step.method,path:step.path,
    headers:step.headers??'',connectorOperation:true,...(step.body?{body:step.body}:{}),
    ...(step.bodyFormat?{bodyFormat:step.bodyFormat}:{})
-  },variables,index===chain.length-1?key:key+'-'+index);
+  },variables,index===chain.length-1?key:key+'-'+index);}
+  catch(error){
+   if(!(error instanceof CalloutRefused))throw error;
+   // Only a sure "no" may be answered: after a timeout, a clash or a busy provider the payment can still be running.
+   const sure=error.status>=400&&error.status<500&&![408,409,425,429].includes(error.status);
+   if(!operation.refused||!sure||operation.refused.unsure.includes(error.code))throw Error(label+': '+error.message);
+   for(const name of Object.keys(operation.outputs??{}))output[name]=null;
+   output.HttpStatus=error.status;output.Result='Failed';output.Error=error.message;
+   if(variables.DeviceId)output.DeviceId=variables.DeviceId;
+   return output;
+  }
   let payload:unknown=null;
   try{payload=result.body?JSON.parse(result.body):null;}catch{payload=null;}
   output.HttpStatus=result.status;
@@ -186,7 +200,7 @@ export async function listActionCallouts(db:SqlPersistence,rbac:RbacEngine,tenan
    if(before)for(const blankName of needs(before))
     if(!blankName.startsWith('public_')&&blankName!=='CalloutKey')fields.add(helper.exec(blankName)?.[1]||blankName);
    return {apiName:connector+'.'+operation,label:row.label+': '+(definition.label??operation),
-    fields:[...fields],outputs:[...Object.keys(definition.outputs??{}),...(definition.results?['Result']:[])]};
+    fields:[...fields],outputs:[...Object.keys(definition.outputs??{}),...(definition.results||definition.refused?['Result']:[]),...(definition.refused?['Error']:[])]};
   });
  });
  // Provider-neutral names for any app: Card.* uses the default card reader's connector,

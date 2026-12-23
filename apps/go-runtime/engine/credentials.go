@@ -327,6 +327,7 @@ func (service *credentialService) callCredentialLoaded(ctx context.Context, sess
 var (
 	connectorHeaderNamePattern  = regexp.MustCompile(`(?i)^X-[a-z0-9-]+$`)
 	connectorVersionHeaderValue = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	stripeVersionHeaderValue    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}(?:\.[a-z]{1,30})?$`)
 	connectorPartnerHeaderValue = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 )
 
@@ -353,6 +354,7 @@ func connectorHeaders(template string, variables map[string]string, configuratio
 		allowed := connectorHeaderNamePattern.MatchString(name) ||
 			((lower == "revolut-api-version" || lower == "square-version" || lower == "version") &&
 				connectorVersionHeaderValue.MatchString(value)) ||
+			(lower == "stripe-version" && stripeVersionHeaderValue.MatchString(value)) ||
 			((lower == "software-house-id" || lower == "reseller-id" || lower == "paypal-request-id") &&
 				connectorPartnerHeaderValue.MatchString(value))
 		if !allowed || strings.ContainsAny(value, "\r\n") {
@@ -456,8 +458,10 @@ func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Co
 		return CalloutResult{}, &Error{Code: CodeUnavailable, Message: "HTTP Callout response is too large"}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		reason, code := refusalReason(content)
 		return CalloutResult{Status: response.StatusCode},
-			&Error{Code: CodeUnavailable, Message: fmt.Sprintf("HTTP Callout failed with status %d", response.StatusCode)}
+			&Error{Code: CodeUnavailable, Message: fmt.Sprintf("HTTP Callout failed with status %d", response.StatusCode),
+				Cause: &calloutRefusal{reason: reason, code: code}}
 	}
 	bodyText := string(content)
 	if len(bodyText) > 4096 {

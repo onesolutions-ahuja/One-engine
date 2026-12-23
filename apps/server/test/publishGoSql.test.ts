@@ -34,10 +34,10 @@ const syntheticPages=():Record<string,Page>=>{
    properties:{textSource:'=@Product.Name & " £" & TEXT(@Product.Price)',textSize:24}},
   {id:'pay',type:'Custom:smart_button',label:'Pay',region:'main',visible:true,parentId:'root',
    position:{x:20,y:120,width:220,height:64},
-   properties:{label:'Pay',actionFlows:{click:'SCREEN(manager_pin, popup)'}}},
+   properties:{label:'Pay',actionFlows:{click:{actionType:'Formula',formula:'SCREEN(manager_pin, popup)'}}}},
   {id:'grid',type:'Custom:smart_card_grid',label:'Products',region:'main',visible:true,parentId:'root',
    position:{x:20,y:220,width:900,height:600},
-   properties:{objectApiName:'Product',titleField:'Name',priceField:'Price',imageSource:asset}},
+   properties:{objectApiName:'Product',titleField:'Name',imageSource:asset}},
   {id:'cart',type:'Custom:smart_cart',label:'Cart',region:'main',visible:true,parentId:'root',
    position:{x:960,y:220,width:700,height:600},
    properties:{objectApiName:'Cart',customButton1Label:'Remove',customButton2Label:'Discount',
@@ -344,8 +344,8 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
    +" VALUES($1,$2,'Desktop',1,'Nasty','free-canvas',1920,1080)",[tenant,nastyPageId]);
   const nastyComponents:Component[]=[
    {id:'root',type:'Custom:smart_container',label:'Root',region:'main',visible:true,properties:{}},
-   {id:'magic',type:'Custom:smart_label',label:'Magic',region:'main',visible:true,parentId:'root',
-    properties:{text:'magic',imageSource:'asset:99999999-8888-4777-8666-555555555555'}},
+   {id:'magic',type:'Custom:smart_image',label:'Magic',region:'main',visible:true,parentId:'root',
+    properties:{imageSource:'asset:99999999-8888-4777-8666-555555555555'}},
    {id:'magic',type:'Custom:smart_label',label:'Dup',region:'main',visible:true,parentId:'root',
     properties:{text:'dup'}},
    {id:'grid',type:'Custom:smart_card_grid',label:'Grid',region:'main',visible:true,parentId:'root',
@@ -420,16 +420,15 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.ok(published.body.counts.assets>=1,JSON.stringify(published.body.counts));
   // System/unused rules stripped with warnings, in reply and stored report.
   const publishWarnings=(published.body.warnings??[]) as string[];
-  assert.ok(publishWarnings.some(w=>/ObjectDefinition stripped/.test(w)),
-   JSON.stringify(publishWarnings).slice(0,1000));
-  assert.ok(publishWarnings.some(w=>/some_other_app.*stripped/.test(w)),
+  // One line says how many rules for things outside the app were left out.
+  assert.ok(publishWarnings.some(w=>/^\d+ role permission rules for things outside this app were left out/.test(w)),
    JSON.stringify(publishWarnings).slice(0,1000));
   // Reader strips system rules before packaging; warnings carry them.
   for(const pattern of [/image will be missing/,
     /unknown filter operator/,/unknown tableSort/])
    assert.ok(publishWarnings.some(w=>pattern.test(w)),
     pattern+' in '+JSON.stringify(publishWarnings).slice(0,2000));
-  assert.ok(publishWarnings.filter(w=>/stripped/.test(w)).length>=5,
+  assert.ok(publishWarnings.filter(w=>/stripped/.test(w)).length>=3,
    JSON.stringify(publishWarnings).slice(0,1000));
   const permRow=(await db.query(
    'SELECT permissions,report FROM md_go_published_packages'
@@ -448,7 +447,7 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.ok(!('GhostField' in (adminRole.objects.Product?.fields??{})));
   assert.ok(permRow.permissions.roles.some((r:any)=>r.name==='Profile:TillProfile'));
   assert.ok(permRow.permissions.roles.some((r:any)=>r.name==='Group:TillGroup'));
-  assert.ok((permRow.report.warnings??[]).some((w:string)=>/SetupAudit stripped/.test(w)),
+  assert.ok((permRow.report.warnings??[]).some((w:string)=>/role permission rules for things outside this app/.test(w)),
    'stored report carries strip warnings');
 
   const latest=await http('GET',`/metadata/apps/${appApi}/go-package/latest`,token);

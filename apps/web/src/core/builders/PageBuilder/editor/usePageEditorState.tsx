@@ -74,7 +74,7 @@ export function usePageEditorState(
   const pageTypeComponents = page.pageType === 'Record Page'
     ? standardPageComponents.map((component) => component.apiName)
     : standardPageComponents
-      .filter((component) => ['Accordion', 'Tabs', 'Report Chart', 'Dashboard', 'Rich Text', 'List View', 'Screen Flow', 'Items to Approve', 'Revolut Checkout'].includes(component.apiName))
+      .filter((component) => ['Accordion', 'Tabs', 'Rich Text', 'List View', 'Screen Flow', 'Items to Approve', 'Revolut Checkout'].includes(component.apiName))
       .map((component) => component.apiName);
   const relatedListOptions = useMemo(() => [...new Map(
     relatedListRelationships(objects, page.targetObject)
@@ -84,8 +84,7 @@ export function usePageEditorState(
   const defaultRelatedLists = relatedListOptions.slice(0, 3).map((item) => item.apiName);
   const availableComponents = pageTypeComponents.filter((component) =>
     (component !== 'Activities' || targetObject?.settings?.allowActivities)
-    && (component !== 'Chatter' || targetObject?.settings?.allowInChatter)
-    && (component !== 'Report Chart' || targetObject?.settings?.allowReports));
+    && (component !== 'Chatter' || targetObject?.settings?.allowInChatter));
   const stringList = pageStringList;
   const [selectedId, setSelectedIdState] = useState('');
   const selectedIdRef = useRef(selectedId);

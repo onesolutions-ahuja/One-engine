@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import {browserSupports,findLocalDevice,newCloudPrntKey} from './deviceAccess';
 import {SERIAL_BAUD_RATES,testPrint} from '../../../../../server/src/expression-engine/ActionDevices.js';
-import {NAMED_DEVICE_TYPES,NAMED_DEVICE_CONNECTIONS,isTerminalDeviceType,needsTillSetup,namedDeviceDraftError,namedDeviceSaveValues,type NamedDeviceDraft} from './namedDeviceTypes';
+import {NAMED_DEVICE_TYPES,NAMED_DEVICE_CONNECTIONS,isTerminalDeviceType,needsTillSetup,namedDeviceDraftError,namedDeviceSaveValues,connectorHasOperation,type NamedDeviceDraft} from './namedDeviceTypes';
 import './NamedDevices.css';
 
 /** Setup → Named Devices. One list for card readers reached through a connector (Cloud API)
@@ -53,7 +53,7 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
   void request<Callout[]>('/action-formulas/callouts').then(items=>setCallouts(Array.isArray(items)?items:[])).catch(()=>setCallouts([]));
  },[reload,loadLocations,request]);
  const connectors=useMemo(()=>[...new Set(callouts.map(item=>item.apiName.split('.')[0]))].sort(),[callouts]);
- const has=(connector:string,operation:string)=>callouts.some(item=>item.apiName===connector+'.'+operation);
+ const has=(connector:string,operation:string)=>connectorHasOperation(callouts,connector,operation);
  const callout=(operation:string,values:Record<string,unknown>)=>request<Record<string,unknown>>('/action-formulas/callout',
   {method:'POST',body:JSON.stringify({operation,values})});
  const edit=(patch:Partial<NamedDevice>)=>setDraft(current=>current?{...current,...patch}:current);

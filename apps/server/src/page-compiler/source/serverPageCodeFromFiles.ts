@@ -21,7 +21,7 @@ function filesPlugin(files:Record<string,string>):Plugin{
  const EXTENSIONS=['','.ts','.tsx','.js'];
  return {name:'une-page-files',setup(on){
   on.onResolve({filter:/^@une\/formula-library$/},()=>({path:'formula-library',namespace:'une-global'}));
-  on.onLoad({filter:/.*/,namespace:'une-global'},()=>({loader:'js',contents:'module.exports = une_formula_library;'}));
+  on.onLoad({filter:/.*/,namespace:'une-global'},()=>({loader:'js',contents:'export const {F,O} = une_formula_library;'}));
   on.onResolve({filter:/^\.\//},args=>{
    const name=args.path.slice(2);
    const found=EXTENSIONS.map(ext=>name+ext).find(candidate=>Object.prototype.hasOwnProperty.call(files,candidate));

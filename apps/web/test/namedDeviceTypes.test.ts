@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {NAMED_DEVICE_PICKLISTS} from '../../server/src/app-seeders/core-named-devices';
 import {NAMED_DEVICE_TYPES,NAMED_DEVICE_CONNECTIONS,isTerminalDeviceType,needsTillSetup,
- namedDeviceDraftError,namedDeviceSaveValues,type NamedDeviceDraft}
+ namedDeviceDraftError,namedDeviceSaveValues,connectorHasOperation,type NamedDeviceDraft}
  from '../src/core/integrations/NamedDevices/namedDeviceTypes';
 
 const draft=(patch:Partial<NamedDeviceDraft>={}):NamedDeviceDraft=>({Name:'Till 2',
@@ -58,4 +58,11 @@ test('a failed Location fetch does not block editing a till',()=>{
   /could not be loaded/,'a new till cannot pick a location until the list loads');
  // Keeping an existing location also saves when the list failed to load.
  assert.equal(namedDeviceDraftError(draft({Id:existing.Id}),{locationsUnavailable:true}),'');
+});
+
+test('a saved card reader finds its connector pairing operation',()=>{
+ const callouts=[{apiName:'Stripe.PairReader'},{apiName:'Square.GetPairing'}];
+ assert.equal(connectorHasOperation(callouts,'StripeConnector','PairReader'),true);
+ assert.equal(connectorHasOperation(callouts,'StripeConnector','GetPairing'),false);
+ assert.equal(connectorHasOperation(callouts,'SquareConnector','GetPairing'),true);
 });

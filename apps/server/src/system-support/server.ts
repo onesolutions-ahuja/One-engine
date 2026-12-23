@@ -96,7 +96,8 @@ import {registerOutboundWebhookRoutes} from './outbound-webhook-service.js';
 import {registerDockerMailAdminRoutes} from './docker-mail-admin-routes.js';
 import {registerDockerMailWebRoutes} from './docker-mail-web-routes.js';
 import {MailAdminAccess} from './mail-admin-access.js';
-import type {IntegrationActivityWriter} from './integration-api-log.js';
+import {createIntegrationCommunicationWriter,IntegrationCommunicationOutbox} from './integration-api-log.js';
+import {countTenantApiRequests,registerTenantInspectionRoutes} from './tenant-inspection-routes.js';
 import {registerDurableJobAdminRoutes} from './durable-job-admin-routes.js';
 import {registerScheduledActionRoutes} from './scheduled-action-routes.js';
 import {runActionCallout,listActionCallouts} from './action-formula-callout-service.js';
@@ -327,8 +328,10 @@ export function createSystemServer(db:SqlPersistence) {
   const flowJobs=new DurableJobService(db);
   const recoverySettings=new PasswordRecoverySettingsService(db,rbac);
   const records=new RecordEngine(db,rbac,namedCredentials);
-  // TODO(native): integration API logging is switched off until native storage is ready.
-  const integrationActivityWriter:IntegrationActivityWriter=async()=>{};
+  // Every call to an outside service (payments, messages, mail server, identity) is kept as a
+  // Communication record: who was called, the answer and how long it took. Never keys or bodies.
+  const integrationActivityWriter=new IntegrationCommunicationOutbox(db,createIntegrationCommunicationWriter(db)).write;
+  namedCredentials.setIntegrationActivityWriter(integrationActivityWriter);
   const externalIdUpsert=new ExternalIdUpsert(db,rbac,records);
   const recordListViews=new RecordListViewService(db,rbac);
   const collaboration=new RecordCollaborationService(db,rbac);
@@ -794,6 +797,7 @@ export function createSystemServer(db:SqlPersistence) {
     }};
   registerAppSignInPublicRoutes(app,appSignInDeps);
   registerAppDomainPublicRoutes(app,appDomains);
+  registerTenantInspectionRoutes(app,db,rbac,platformTenants);
   registerMcpRoutes(app,{db,rbac,records,definitions,flows,pages,platform:platformTenants},authorize);
   registerAccessKeyRoutes(app,db,authorize);
   registerConnectedPublicRoutes(app,connected);
@@ -842,6 +846,7 @@ export function createSystemServer(db:SqlPersistence) {
     res.send(body);
   }));
   app.use('/api',authorize);
+  app.use('/api',countTenantApiRequests(db));
   // Publish on domain, enforced for every signed-in API call from that host too:
   // a token from another tenant (or for another app) does not work on this domain
   // unless "allow all tenants" is on. Platform-host requests skip this entirely.
@@ -3738,7 +3743,6 @@ export function createSystemServer(db:SqlPersistence) {
       ||err.message.startsWith('Field definition changed after migration')
       ||err.message.startsWith('Field type is used by'))
       res.status(409).json({error:err.message});
-    else if(err.message==='Changing a field type is switched off for now')res.status(400).json({error:err.message});
     else if(/^(Field datatype|Field datatype conversion|Existing value|Numeric value|Only ISO|Migration to Rich Text|Required field migration|Roll-Up Summary|SUM roll-ups|MIN\/MAX roll-ups|Invalid roll-up|Formula |Invalid formula|Unsupported formula|PIN must|Invalid user id)/.test(err.message))
       res.status(400).json({error:err.message});
     else if(err.message==='Page already exists'||err.message==='Page API name already exists (archived)'||err.message==='Field already exists'||err.message==='Object already exists'||err.message==='Page layout revision conflict'||err.message==='Page layout draft revision conflict'||err.message==='Page revision conflict'||err.message==='Record has changed since it was loaded')res.status(409).json({error:err.message});
@@ -3841,9 +3845,11 @@ export async function startSystemServer() {
   purgeTimer.unref();
   const dispatcherRbac=new RbacEngine(db);
   const calloutDispatcher=new NamedCredentialService(db,dispatcherRbac);
+  const dispatcherOutbox=new IntegrationCommunicationOutbox(db,createIntegrationCommunicationWriter(db));
+  calloutDispatcher.setIntegrationActivityWriter(dispatcherOutbox.write);
   const calloutTimer=setInterval(()=>{
     void Promise.all([calloutDispatcher.dispatchOne(),calloutDispatcher.dispatchOneFlowEmail(),
-     calloutDispatcher.dispatchOneQuickActionEmail()])
+     calloutDispatcher.dispatchOneQuickActionEmail(),dispatcherOutbox.dispatchOne()])
       .catch(error=>console.error('Durable outbound dispatch failed:',error));
   },1000);
   calloutTimer.unref();

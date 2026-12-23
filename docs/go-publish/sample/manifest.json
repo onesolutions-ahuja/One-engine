@@ -77,7 +77,7 @@
       "unverifiedReferences": 0,
       "blocked": 0,
       "objects": 21,
-      "fields": 336,
+      "fields": 337,
       "optimisation": {
         "queriesBefore": 1,
         "queriesAfter": 1,
@@ -134,7 +134,7 @@
     "unverifiedReferences": 0,
     "blocked": 0,
     "objects": 21,
-    "fields": 336,
+    "fields": 337,
     "optimisation": {
       "queriesBefore": 1,
       "queriesAfter": 1,
@@ -180,7 +180,7 @@
       "objectsUsed": 1,
       "fieldsRead": 2,
       "fieldsWritten": 0,
-      "fieldsObserved": 336,
+      "fieldsObserved": 337,
       "customPermissionsReferenced": 0,
       "pinGates": 0,
       "roles": 1,

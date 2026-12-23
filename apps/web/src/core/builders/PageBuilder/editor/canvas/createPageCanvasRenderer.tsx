@@ -480,15 +480,10 @@ export function createPageCanvasRenderer(
                   .map(field=><div key={field.apiName}><span>{field.label}</span><strong>{previewFieldValue(field.apiName)}</strong></div>)}
                 {!previewMode&&(!targetObject||!fields.length)&&<div><span>Field Name</span><strong>Field value</strong></div>}
               </div>
-          : component.type === 'Dashboard'
+          : component.type === 'Dashboard' || component.type === 'Report Chart'
             ? <div className="record-fields-card surface">
-                <strong>{dashboards.find(d=>d.apiName===component.properties.dashboardApiName)?.label??'Select a published dashboard'}</strong>
-                <p>Dashboard charts load from authorised published data.</p>
-              </div>
-          : component.type === 'Report Chart'
-            ? <div className="record-fields-card surface">
-                <strong>{reports.find(report=>report.apiName===component.properties.reportApiName)?.label??'Select a report'}</strong>
-                <p>Report results load when the page runs.</p>
+                <strong>{component.label}</strong>
+                <p>This old block shows nothing any more. Delete it and use Smart Report Builder.</p>
               </div>
           : component.type === 'Accordion'
             ? <details className="record-fields-card surface app-page-accordion" open>

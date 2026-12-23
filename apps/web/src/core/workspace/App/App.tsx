@@ -413,7 +413,7 @@ const LazySetupWorkspace = React.lazy(async () => {
       import('../../records/RecordWorkspace/recordWorkspaceViews'), loadPageRuntimeViews()
     ]);
     return { default: createRecordWorkspaceViews(apiRequest, runtime.usePageLayoutDevice,
-      ApiRequestError, getAccessToken, runtime.RuntimeReportChart, runtime.MetadataBoundPageComponent).RecordWorkspace };
+      ApiRequestError, getAccessToken, runtime.MetadataBoundPageComponent).RecordWorkspace };
   });
   const PageBuilder = React.lazy(async () => {
     const [createPageBuilder, { MetadataComponentProperties }, runtime] = await Promise.all([

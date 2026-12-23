@@ -256,14 +256,6 @@ function componentRowNeed(rows:string|undefined,properties:Readonly<Record<strin
   return 'none';
 }
 export function createPageRuntimeViews(apiRequest: <T>(path:string, init?:RequestInit) => Promise<T>) {
- // TODO(native): SQL report execution is disabled while storage switches to native tables.
- function RuntimeReportChart(_props: {
-   report: ReportMetadata | undefined; objects: ObjectMetadata[];
-   recordContext?: {objectApiName:string;recordId:string;relationshipFieldApiName?:string};
- }) {
-   return <div className="records-empty">Report charts are temporarily unavailable.</div>;
- }
-
 function MetadataBoundPageComponent({
   definition, component, objects, apps, pages, currentAppId, pageSessionKey, pageComponents, reports, availableFlows, formFactor, onNavigate, onLaunchFlow, disableActions = false, builderPreview = false, defaultObjectApiName = '', recordId = '', initialPageState, sessionIdOverride, children
 }: {
@@ -1557,16 +1549,8 @@ function LightningAppRuntime({
               onFinished={()=>window.dispatchEvent(new CustomEvent('metadrive:page-flow-mutated',{
                 detail:{pageSessionKey:runtimeSessionKey}}))}/>
           </React.Suspense>;
-     if (component.type === 'Dashboard') return <section className="record-fields-card surface" key={component.id}>
-       <div className="records-empty">Embedded dashboards are temporarily unavailable.</div>
-     </section>;
-    if (component.type === 'Report Chart') {
-      const reportApiName = typeof component.properties.reportApiName === 'string' ? component.properties.reportApiName : '';
-      return <section className="record-fields-card surface" key={component.id}>
-        <div className="record-fields-heading"><h2>{component.label}</h2></div>
-        <RuntimeReportChart report={reports.find((report) => report.apiName === reportApiName)} objects={objects} />
-      </section>;
-    }
+    // Replaced by Smart Report Builder: an old page that still has one shows nothing there.
+    if (component.type === 'Dashboard' || component.type === 'Report Chart') return null;
     if (component.type === 'Tabs') {
       const configuredTabs=Array.isArray(component.properties.tabs)
         ? component.properties.tabs.filter((tab): tab is string => typeof tab === 'string')
@@ -1679,5 +1663,5 @@ function LightningAppRuntime({
 }
 
 
-return { RuntimeReportChart, MetadataBoundPageComponent, usePageLayoutDevice, LightningAppRuntime };
+return { MetadataBoundPageComponent, usePageLayoutDevice, LightningAppRuntime };
 }

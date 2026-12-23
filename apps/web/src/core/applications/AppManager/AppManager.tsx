@@ -7,6 +7,7 @@ import { ArrowLeft, Globe, Plus, Save, Trash2 } from 'lucide-react';
 import AppManagerList from '../AppManagerList/AppManagerList';
 import AppPagesExcelDialog from '../AppPagesExcel/AppPagesExcelDialog';
 import AppPublishDialog from '../AppPublishDialog/AppPublishDialog';
+import AppStoreSettings from '../AppPublishDialog/AppStoreSettings';
 import { cloneAppConfiguration } from './appCloneConfiguration';
 import { appPagesOf } from '../../builders/PageBuilder/editor/canvas/AppPageBar';
 import './AppManagerLayout.css';
@@ -367,6 +368,7 @@ export default function AppManager({
               <Globe size={14}/> Publish on domain</button>
             <p className="permission-help">Open this app on your own domain (abc.com). Settings and DNS guide are in the popup.</p>
           </div>}
+          {canPublish && !creating && request && draft.apiName && <AppStoreSettings appApiName={draft.apiName} request={request}/>}
         </section>
 
         <section className="app-settings-col" aria-labelledby="app-set-lock">

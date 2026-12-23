@@ -424,7 +424,7 @@ export class AppRuntime {
       SELECT a.id,a.app_type,COALESCE(m.api_name,a.api_name) AS api_name,COALESCE(m.label,a.label) AS label,
         COALESCE(m.description,p.description) AS description,
         (i.app_id IS NOT NULL) AS installed,iv.version AS installed_version,
-        p.version AS package_version,e.expires_at,
+        CASE WHEN pub.listed=false THEN iv.version ELSE p.version END AS package_version,e.expires_at,
         c.credential_name,cred.base_url AS credential_base_url,cred.auth_type AS credential_auth_type,
         (COALESCE(e.active,false) AND
           (e.expires_at IS NULL OR e.expires_at>now())) AS licensed
@@ -439,7 +439,10 @@ export class AppRuntime {
         SELECT version,description FROM md_app_package_versions
         WHERE app_id=a.id AND published=true ORDER BY version DESC LIMIT 1
       ) p ON true
+      LEFT JOIN md_app_publications pub ON pub.app_id=a.id
       WHERE a.enabled=true AND (a.tenant_owner_id IS NULL OR a.tenant_owner_id=$1)
+        -- The publisher has the app itself, not its store copy; a hidden app stays for who installed it.
+        AND (pub.app_id IS NULL OR (pub.source_tenant_id<>$1 AND (pub.listed OR i.app_id IS NOT NULL)))
       ORDER BY a.label
     `,[tenantId]);
     return {records:rows.map(row=>({

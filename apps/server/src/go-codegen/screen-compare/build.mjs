@@ -40,13 +40,14 @@ var CASES=${JSON.stringify(plan.cases)},ROWS=${JSON.stringify(ROWS)},OBJECT=${JS
 var compile=function(source){var m=/^\\s*=?\\s*@Item\\.(\\w+)\\s*$/.exec(source);return m?function(row){return row[m[1]]==null?'':row[m[1]]}:null};
 var page=Number(new URLSearchParams(location.search).get('p')||0),h=React.createElement;
 window.draw=function(c,props){var p=props,rows=p.objectApiName?ROWS:[];var kids=c.type==='smart_multipage'?['One','Two'].map(function(l,i){return h('div',{key:i,'data-page-key':c.id+'t'+i,'data-page-label':l})}):undefined;return h('div',{style:{position:'absolute',left:10,top:10,width:c.w,height:c.h}},h(LIB[c.type],Object.assign({},p,{canvasFrameSized:true,label:p.label,properties:p,objects:[OBJECT],records:rows,record:rows[0]||{},pageState:{},__formulaCode:{compile:compile},children:kids,onAction:function(){},onNavigate:function(){}})))};
-if(page>=0)createRoot(document.getElementById('root')).render(CASES.filter(function(c){return c.page===page}).map(function(c){
+// Letters first: the cart scrolls by the height its text has when it opens.
+if(page>=0)Promise.all(Array.from(document.fonts).map(function(f){return f.load().catch(function(){})})).then(function(){createRoot(document.getElementById('root')).render(CASES.filter(function(c){return c.page===page}).map(function(c){
  var p=c.properties,rows=p.objectApiName?ROWS:[];
  var kids=c.type==='smart_multipage'?['One','Two'].map(function(label,i){return h('div',{key:i,'data-page-key':c.id+'t'+i,'data-page-label':label})}):undefined;
  return h('div',{key:c.id,style:{position:'absolute',left:c.x,top:c.y,width:c.w,height:c.h}},
   h(LIB[c.type],Object.assign({},p,{canvasFrameSized:true,label:p.label,properties:p,objects:[OBJECT],records:rows,record:rows[0]||{},pageState:{},__formulaCode:{compile:compile},
    children:kids,onAction:function(){},onNavigate:function(){}})));
-}));</script></html>`);
+}))});</script></html>`);
 cpSync(`${ROOT}apps/web/public/fonts`, join(out, 'web/fonts'), { recursive: true });
 cpSync(`${ROOT}apps/web/public/smart-icons`, join(out, 'web/smart-icons'), { recursive: true });
 

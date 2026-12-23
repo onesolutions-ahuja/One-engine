@@ -2092,6 +2092,14 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         .firstOrNull
         ?.toString();
     final List<Widget> children = [];
+    // A button set to the right stands after all the others.
+    if (!qtyInSelected && firstRight != null) {
+      final right = actions
+          .where((action) => action.placement == 'right')
+          .toList();
+      actions.removeWhere((action) => action.placement == 'right');
+      actions.addAll(right);
+    }
     for (final action in actions) {
       if (!qtyInSelected &&
           firstRight != null &&

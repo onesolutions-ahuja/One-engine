@@ -613,7 +613,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
           Widget bar = SmartOuterShadow(
             shadows: shadow,
             radius: BorderRadius.circular(radius),
-            child: DecoratedBox(
+            child: Container(
             decoration: SmartDecoration(
               color: glass ? const Color(0xB8FAFAFC) : fill.color,
               gradient: fill.gradient,
@@ -624,7 +624,11 @@ class _SmartDockViewState extends State<_SmartDockView> {
             ),
             child: glass && !reducedMotion
                 ? ClipRRect(
-                    borderRadius: BorderRadius.circular(radius),
+                    // Inside the border, not over its corners.
+                    borderRadius: BorderRadius.circular(
+                        smartColor(dock.borderColor) == null
+                            ? radius
+                            : math.max(0, radius - 1)),
                     // The blur only takes what lies behind the dock itself,
                     // so nothing beside it shines in.
                     // The outer step copies that area, the inner one blurs it.

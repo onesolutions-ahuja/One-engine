@@ -1180,7 +1180,11 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                           Container(
                                             width: startWidth,
                                             height: headerHeight,
-                                            color: headerFill,
+                                            decoration: SmartDecoration(
+                                              color: headerFill,
+                                              boxShadow: smartShadow(
+                                                  table.headerShadow),
+                                            ),
                                           ),
                                         for (int i = 0; i < columns.length; i++)
                                           headerCell(columns[i], widths[i]),
@@ -1188,7 +1192,11 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                           Container(
                                             width: endWidth,
                                             height: headerHeight,
-                                            color: headerFill,
+                                            decoration: SmartDecoration(
+                                              color: headerFill,
+                                              boxShadow: smartShadow(
+                                                  table.headerShadow),
+                                            ),
                                           ),
                                       ],
                                     ),

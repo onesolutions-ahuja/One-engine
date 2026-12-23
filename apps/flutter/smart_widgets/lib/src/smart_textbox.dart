@@ -207,7 +207,7 @@ class SmartTextbox extends SmartTextboxProps {
               : null,
           height: smartNumberIsTyped(headerBoxHeight)
               ? smartNumber(headerBoxHeight, 0, maximum: 1200)
-              : null,
+              : double.infinity,
           child: panel,
         ),
       );

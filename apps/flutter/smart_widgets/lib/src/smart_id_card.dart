@@ -1282,34 +1282,43 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
         label: widget.alt,
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
-            final double diameter = math.min(72, constraints.maxWidth * 0.8);
             // clamp(16px, 2.2vw, 26px)
             final double size = (MediaQuery.sizeOf(context).width * 0.022)
                 .clamp(16, 26)
                 .toDouble();
+            final TextStyle style = smartTextStyle(
+              fontSize: size,
+              color: const Color(0xFF007AFF),
+              fontWeight: FontWeight.w700,
+            ).copyWith(letterSpacing: 0.02 * size);
+            // A picture box is never narrower than the letters, nor the
+            // circle lower than their line.
+            final double room = math.max(constraints.maxWidth,
+                smartTextWidth(context, _initials, style));
+            final double across = math.min(72, room * 0.8);
+            final double down = math.max(across, size * 1.5);
             // A circle taller than its room starts at the top.
             return OverflowBox(
-              alignment: diameter > constraints.maxHeight
-                  ? Alignment.topCenter
-                  : Alignment.center,
-              minWidth: 0,
+              alignment: down > constraints.maxHeight
+                  ? Alignment.topLeft
+                  : Alignment.centerLeft,
+              minWidth: room,
+              maxWidth: room,
               minHeight: 0,
               maxHeight: double.infinity,
-              child: Container(
-                width: diameter,
-                height: diameter,
-                alignment: Alignment.center,
-                decoration: const SmartDecoration(
-                  color: Color(0xFFE5F0FF),
-                  shape: BoxShape.circle,
-                ),
-                child: WebText(
-                  _initials,
-                  style: smartTextStyle(
-                    fontSize: size,
-                    color: const Color(0xFF007AFF),
-                    fontWeight: FontWeight.w700,
-                  ).copyWith(letterSpacing: 0.02 * size),
+              child: Center(
+                heightFactor: 1,
+                child: Container(
+                  width: across,
+                  height: down,
+                  alignment: Alignment.center,
+                  decoration: SmartDecoration(
+                    color: const Color(0xFFE5F0FF),
+                    borderRadius: BorderRadius.all(
+                        Radius.elliptical(across / 2, down / 2)),
+                  ),
+                  child: WebText(_initials,
+                      maxLines: 1, softWrap: false, style: style),
                 ),
               ),
             );

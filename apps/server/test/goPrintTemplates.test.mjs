@@ -23,7 +23,8 @@ const convert = (formula, extra = {}, app = {}) => convertApp({
   ...page('a_paper', 'Print Template', [{ id: 't', type: 'smart_label', properties: { text: 'Total' } }]),
   ...page('front', 'App Page', formula ? [button(formula)] : []), ...extra,
 }, { memory: true, version: 1 });
-const links = (result) => result.report.unsupported.filter((u) => u.kind === 'page-link').map((u) => u.reason);
+const links = (result) => [...result.report.linkErrors, ...result.report.unsupported.filter((u) => u.kind === 'page-link')]
+  .map((u) => u.reason);
 
 test('a print template becomes paper, but never a screen, route or first page', () => {
   const result = convert('PRINT(a_paper, "1")');
@@ -51,7 +52,9 @@ test('a missing print page is a clear error, also inside IF', () => {
   for (const [formula, word] of [['PRINT(gone, "1")', 'PRINT'],
     ['IF(TRUE,CREATEPDF(gone, "1", AS(pdf)))', 'CREATEPDF']]) {
     const result = convert(formula);
-    assert.equal(result.report.status, 'blocked');
+    // The rest of the app is published; the report says what is wrong first.
+    assert.notEqual(result.report.status, 'blocked');
+    assert.match(result.report.warnings[0], /^ERROR: page "front/);
     assert.match(links(result)[0], new RegExp(`page "front.*${word} names page "gone", which this app does not have`));
   }
 });
@@ -100,4 +103,17 @@ test('the database reader adds the print templates the version list leaves out',
   assert.deepEqual(types, {
     front: 'App Page', mine: 'Print Template', shared_used: 'Print Template' });
   assert.ok(bundle.source.warnings.includes('page loose has no page type saved; left out'));
+});
+
+test('a layout the app version names but the database lost is the published one', async () => {
+  const lost = { async query(sql, params) {
+    const { rows } = await client.query(sql, params);
+    if (sql === Q.LAYOUT_HEADS_QUERY) return { rows: rows.map((row) => ({ ...row, published_version: 7 })) };
+    if (sql === Q.LAYOUT_VERSIONS_QUERY) return { rows: rows.filter((row) => row.version === 7) };
+    return { rows };
+  } };
+  const bundle = await readBundle(lost, { tenantId: 't1', appApi: 'shop' });
+  assert.equal(bundle.pages['front.Desktop'].version, 7);
+  assert.ok(bundle.source.warnings.some((w) => /front\.Desktop: layout version 1 .* published layout 7 is used/.test(w)));
+  assert.ok(!bundle.source.warnings.some((w) => /ships empty/.test(w)));
 });

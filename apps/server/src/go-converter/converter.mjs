@@ -510,7 +510,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     status: 'ok', tenantId: tenantIdResolved, appId: appIdResolved, version: ver,
     tenantIdSource: norm.tenantIdSource, appIdSource: norm.appIdSource,
     warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0, defaultedCount: 0,
-    functionsConverted: 0, formulaStats: newStats(), convertedBindings: {},
+    functionsConverted: 0, formulaStats: newStats(), convertedBindings: {}, linkErrors: [],
   };
   const subs = collectSubs(norm.pages, norm.codeModules ?? input.codeModules);
   const pages = norm.pages.map((p) => convertPage(p, report, { subs }));
@@ -635,11 +635,14 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const knownPages = new Set(uniquePages);
   for (const issue of printLinkIssues(
     { bindings: report.convertedBindings, flows: convertedFlows.flows }, knownPages, printTemplates)) {
-    report.unsupported.push({
-      kind: 'page-link', page: issue.page, variant: null, componentId: issue.componentId,
+    // Named as an error in the publish report; the rest of the app is
+    // published, and that one button says it too when it is tapped.
+    report.linkErrors.push({
+      page: issue.page, componentId: issue.componentId,
       property: issue.property, key: issue.key, reason: issue.reason,
     });
   }
+  report.warnings.unshift(...new Set(report.linkErrors.map((issue) => `ERROR: ${issue.reason}`)));
   // A missing named credential does not block publish (same as the current
   // publish: connections are non-blocking). The action that uses it fails
   // at call time, like the runtime. Warn so the owner sees it.

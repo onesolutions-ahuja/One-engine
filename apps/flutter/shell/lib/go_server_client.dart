@@ -419,9 +419,37 @@ class GoServerClient {
           // Only what reads these page values comes back.
           if (changed.isNotEmpty) 'changed': changed,
           if (live.isNotEmpty) 'live': live,
+          'hold': true,
         });
     return decodeJsonObject(response);
   }
+
+  /// What a page's actions and formulas are (taps that show at once).
+  Future<Map<String, dynamic>> fetchPagePlan({
+    required String appApiName,
+    required String pageApiName,
+    required String accessToken,
+  }) async =>
+      decodeJsonObject(await _send(
+          'GET',
+          _go('/api/go/apps/${Uri.encodeComponent(appApiName)}/pages/'
+              '${Uri.encodeComponent(pageApiName)}/plan'),
+          accessToken: accessToken));
+
+  /// The rows a page's own actions read.
+  Future<Map<String, dynamic>> fetchPageHeld({
+    required String appApiName,
+    required String pageApiName,
+    required String accessToken,
+    required Map<String, Object?> values,
+    required Map<String, List<String>> shown,
+  }) async =>
+      decodeJsonObject(await _send(
+          'POST',
+          _go('/api/go/apps/${Uri.encodeComponent(appApiName)}/pages/'
+              '${Uri.encodeComponent(pageApiName)}/held'),
+          accessToken: accessToken,
+          jsonBody: {'values': values, 'shown': shown}));
 
   /// One shared query by id (table sort refetch path).
   Future<Map<String, dynamic>> fetchDataQuery({
@@ -462,6 +490,7 @@ class GoServerClient {
           'values': values,
           'answers': answers,
           if (changed.isNotEmpty) 'changed': changed,
+          'hold': true,
           'requestId': requestId,
         });
     return decodeJsonObject(response);

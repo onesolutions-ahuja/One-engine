@@ -10,8 +10,10 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 
 import 'smart_binding.dart';
+import 'smart_formula.dart';
 import 'smart_page_data.dart';
 import 'smart_render_helpers.dart';
+import 'smart_taps.dart';
 
 /// A part's name inside formulas: spaces and hyphens become _.
 String? smartPartName(Object? name) {
@@ -206,6 +208,9 @@ class SmartPageValues {
   void save(String name, Object? value) => _saved[name] = value;
 
   bool get hasChanged => _changed.isNotEmpty;
+
+  /// The names changed and not yet asked for.
+  Set<String> get changedNames => <String>{..._changed};
 
   /// The names changed since the last call: what reads them is out of date.
   List<String> takeChanged() {
@@ -680,13 +685,38 @@ class SmartPageSchedule {
   final Map<SmartPageAction, int> repeats;
 }
 
+/// A page's data by binding key, and the rows its taps read.
+class SmartPageAnswer {
+  const SmartPageAnswer(this.data, [this.held]);
+
+  /// As the server sends it.
+  factory SmartPageAnswer.of(Map<String, Object?> answer) {
+    final Object? data = answer['data'];
+    return SmartPageAnswer(
+      data is Map ? Map<String, Object?>.from(data) : const <String, Object?>{},
+      answer['held'],
+    );
+  }
+
+  final Map<String, Object?> data;
+  final Object? held;
+}
+
 /// How a page reaches its GO server.
 abstract class SmartPageServer {
   /// The page's data by binding key; with [changed] only what reads those
   /// page values.
-  Future<Map<String, Object?>> pageData(
+  Future<SmartPageAnswer> pageData(
       String page, Map<String, Object?> values, List<String> changed,
       {List<String> live = const <String>[]});
+
+  /// What the page's actions and formulas are, so taps show at once.
+  /// Empty when the server cannot say: every tap then waits for it.
+  Future<Map<String, Object?>> plan(String page);
+
+  /// The rows those actions read. [shown]: ids listed now, by object.
+  Future<Map<String, Object?>> held(String page, Map<String, Object?> values,
+      Map<String, List<String>> shown);
 
   /// Runs one action and returns the server's whole answer.
   Future<Map<String, Object?>> action({
@@ -774,6 +804,14 @@ class SmartPageSession {
   int _asked = 0;
   int _running = 0;
   bool _overlapped = false;
+
+  // The server's last answers, and what waiting taps show on top of them.
+  final Map<String, Object?> _base = <String, Object?>{};
+  Map<String, Object?> _drawn = const <String, Object?>{};
+  SmartTaps? _taps;
+
+  // The last tap already shown: what comes after it is sent after it.
+  Future<void>? _saving;
   bool _refreshing = false;
 
   /// Takes taps and typing from the components, then loads the page.
@@ -825,7 +863,7 @@ class SmartPageSession {
   }
 
   Future<void> _begin() async {
-    unawaited(load());
+    unawaited(_prepare());
     if (_schedule.live.isNotEmpty) {
       bool asking = false;
       _timers.add(Timer.periodic(const Duration(seconds: 5), (_) async {
@@ -884,6 +922,7 @@ class SmartPageSession {
   bool _publish(String id, Object? value) {
     final bool changed = values.publish(id, value);
     _showCleared();
+    if (changed) _workOut(values.changedNames);
     return changed;
   }
 
@@ -900,15 +939,78 @@ class SmartPageSession {
     }
   }
 
-  Future<void> load() => _ask(const <String>[]);
+  Future<void> load() async {
+    await _ask(const <String>[]);
+    await _hold();
+  }
+
+  /// The page first; then what makes its taps show at once.
+  Future<void> _prepare() async {
+    final Future<Map<String, Object?>> asked = server.plan(page).catchError(
+      (Object error) {
+        debugPrint('$page: $error');
+        return const <String, Object?>{};
+      },
+      test: (Object error) => error is SmartPageError,
+    );
+    await _ask(const <String>[]);
+    final Map<String, Object?> answer = await asked;
+    if (answer['plan'] is! Map || _closed) return;
+    _taps = SmartTaps(SmartTapPlan(answer))
+      ..shown = (String key) => _base[key];
+    await _hold();
+  }
+
+  int _heldOrder = 0;
+
+  // Rows from an older answer never replace newer ones.
+  void _keep(Object? held, int order) {
+    if (held is! Map || order < _heldOrder) return;
+    _heldOrder = order;
+    _taps?.hold(held);
+  }
+
+  Future<void> _hold() async {
+    final SmartTaps? taps = _taps;
+    if (taps == null || _closed) return;
+    final Map<String, List<String>> shown = <String, List<String>>{};
+    taps.plan.queries.forEach((String key, Map<String, Object?> query) {
+      final Object? list = _base[key];
+      final Object? rows = list is Map ? list['Records'] : null;
+      if (rows is! List) return;
+      (shown['${query['object']}'] ??= <String>[])
+          .addAll(rows.map(smartRowId).where((String id) => id.isNotEmpty));
+    });
+    final int order = ++_asked;
+    try {
+      final Map<String, Object?> answer =
+          await server.held(page, SmartTaps.withoutNewRows(_now()), shown);
+      if (_closed) return;
+      if (order < _heldOrder) {
+        // A tap was saved meanwhile: these rows are from before it.
+        await _hold();
+        return;
+      }
+      _keep(answer['held'], order);
+      taps.again();
+      _redraw(const <String>{});
+    } on SmartPageError catch (error) {
+      debugPrint('$page: ${error.message}');
+    }
+  }
 
   Future<void> _ask(List<String> names,
       {List<String> live = const <String>[]}) async {
     final int order = ++_asked;
     try {
-      final Map<String, Object?> data =
-          await server.pageData(page, values.toJson(), names, live: live);
-      _apply(data, order);
+      final SmartPageAnswer answer = await server.pageData(
+        page,
+        SmartTaps.withoutNewRows(_now()),
+        names,
+        live: live,
+      );
+      _keep(answer.held, order);
+      _apply(answer.data, order);
     } on SmartPageError catch (error) {
       if (names.isEmpty && live.isEmpty) debugPrint('$page: ${error.message}');
     }
@@ -933,29 +1035,78 @@ class SmartPageSession {
 
   void _apply(Map<Object?, Object?> data, int order) {
     if (_closed) return;
-    data.forEach((Object? name, Object? value) {
-      final String key = '$name';
-      if (key == 'bindings' && value is Map) {
-        _apply(value, order);
-        return;
+    final Set<String> touched = <String>{};
+    void take(Map<Object?, Object?> answers) {
+      answers.forEach((Object? name, Object? value) {
+        final String key = '$name';
+        if (key == 'bindings' && value is Map) {
+          take(value);
+          return;
+        }
+        if (!key.contains('/')) return;
+        // An older answer never replaces a newer one.
+        if ((_order[key] ?? 0) > order) return;
+        _order[key] = order;
+        if (key.contains('#')) {
+          onSetting(key, value);
+          return;
+        }
+        _base[key] = value;
+        touched.add(key);
+      });
+    }
+
+    take(data);
+    _redraw(touched);
+  }
+
+  /// The page's values, with saved ids for rows made here.
+  Map<String, Object?> _now({Object? event, bool withEvent = false}) {
+    final Map<String, Object?> now =
+        values.toJson(event: event, withEvent: withEvent);
+    return _taps?.saved(now) ?? now;
+  }
+
+  /// Shows the answers under [touched], with the waiting taps on top.
+  void _redraw(Set<String> touched) {
+    if (_closed) return;
+    final Map<String, Object?> before = _drawn;
+    _drawn = _taps?.drawn(_base, _now()) ?? const <String, Object?>{};
+    for (final String key in <String>{
+      ...touched,
+      ...before.keys,
+      ..._drawn.keys,
+    }) {
+      if (_drawn.containsKey(key)) {
+        _show(key, _drawn[key]);
+      } else if (_base.containsKey(key)) {
+        _show(key, _base[key]);
       }
-      if (!key.contains('/')) return;
-      // An older answer never replaces a newer one.
-      if ((_order[key] ?? 0) > order) return;
-      _order[key] = order;
-      onSetting(key, value);
-      if (key.contains('#')) return;
-      if (_seen.containsKey(key) && smartSameData(_seen[key], value)) return;
-      _seen[key] = value;
-      final List<String> parts = key.split('/');
-      final String id = parts[1];
-      final String setting = parts.skip(2).join('/');
-      if (_given.containsKey(id) && (setting == '@value' || setting == '@text')) {
-        return;
-      }
-      bindingFor(id).update((SmartBinding current) =>
-          _keepHeld(id, smartBindingWithResult(current, setting, value) ?? current));
-    });
+    }
+  }
+
+  void _show(String key, Object? value) {
+    onSetting(key, value);
+    if (_seen.containsKey(key) && smartSameData(_seen[key], value)) return;
+    _seen[key] = value;
+    final List<String> parts = key.split('/');
+    final String id = parts[1];
+    final String setting = parts.skip(2).join('/');
+    if (_given.containsKey(id) && (setting == '@value' || setting == '@text')) {
+      return;
+    }
+    bindingFor(id).update((SmartBinding current) => _keepHeld(
+        id, smartBindingWithResult(current, setting, value) ?? current));
+  }
+
+  /// The page's own formulas that read these parts, worked out here; the
+  /// server's answer follows.
+  void _workOut(Set<String> names) {
+    final SmartTaps? taps = _taps;
+    if (taps == null || names.isEmpty || _closed) return;
+    final Map<String, Object?> data =
+        taps.after(names, _base, _now());
+    if (data.isNotEmpty) _apply(data, ++_asked);
   }
 
   // Visible and Disabled set by an action win over the page's own rule.
@@ -968,26 +1119,120 @@ class SmartPageSession {
     );
   }
 
-  /// Runs the action of component [id]. Two taps on one component run in
-  /// the order they were made.
+  /// Runs the action of component [id]. Its result shows at once when the
+  /// page holds what it reads; taps are sent in the order they were made.
   Future<void> run(String id, String bindingKey, String event, Object? value) {
     if (_closed) return Future<void>.value();
     if (_publish(id, value)) unawaited(_refresh());
+    return _tap(id, bindingKey, event, value);
+  }
+
+  Future<void> _tap(String id, String bindingKey, String event, Object? value) {
     // What the tap saw goes with it, whatever is tapped next.
-    final Map<String, Object?> sent =
-        values.toJson(event: value, withEvent: true);
-    final Future<void> before = _queue[id] ?? Future<void>.value();
+    final Map<String, Object?> sent = _now(event: value, withEvent: true);
+    final SmartTap? tap = _taps?.run(bindingKey, event, sent);
+    if (tap != null && tap.predicted && !tap.saves) {
+      // It only changes the screen: no action to send. Lists that read what
+      // it set are asked for.
+      return _effects(id, bindingKey, value, tap.effects).then((_) {
+        values.putBack(<String>[
+          for (final Map<Object?, Object?> effect in tap.effects)
+            if (effect['Kind'] == 'set-value' ||
+                effect['Kind'] == 'set-property') ...<String>[
+              '${effect['Component']}',
+              if (effect['Property'] != null) '${effect['Property']}',
+            ],
+        ]);
+        unawaited(_refresh());
+      });
+    }
+    final List<Map<Object?, Object?>> early = <Map<Object?, Object?>>[];
+    Future<void> shown = Future<void>.value();
+    if (tap != null && tap.predicted) {
+      _taps!.waiting.add(tap);
+      _redraw(const <String>{});
+      early.addAll(tap.effects.where((Map<Object?, Object?> effect) =>
+          const <String>{'set-value', 'set-property', 'screen'}
+              .contains(effect['Kind']) &&
+          !SmartTaps.namesNewRow(effect)));
+      shown = _effects(id, bindingKey, value, early);
+    }
+    final Future<void> before = Future.wait<void>(<Future<void>>[
+      if (_queue[id] case final Future<void> own) own,
+      if (_saving case final Future<void> last) last,
+    ]);
     late final Future<void> mine;
     mine = before
-        .then((_) => _run(id, bindingKey, event, value, sent))
+        .then((_) => _run(id, bindingKey, event, value, sent, tap, early))
         .whenComplete(() {
       if (identical(_queue[id], mine)) _queue.remove(id);
+      if (identical(_saving, mine)) _saving = null;
     });
+    if (tap != null && tap.predicted) {
+      _saving = mine;
+      // It shows already: the button is free again.
+      unawaited(mine);
+      return shown;
+    }
     return _queue[id] = mine;
   }
 
-  Future<void> _run(String id, String bindingKey, String event, Object? value,
-      Map<String, Object?> sent) async {
+  // The drawing of a tap that failed goes, with what it opened.
+  void _undo(SmartTap? tap, List<Map<Object?, Object?>> early) {
+    if (tap == null || !tap.predicted) return;
+    _taps!
+      ..waiting.remove(tap)
+      ..again();
+    _redraw(const <String>{});
+    _closeOpened(early);
+  }
+
+  void _closeOpened(List<Map<Object?, Object?>> effects) {
+    for (final Map<Object?, Object?> effect in effects) {
+      if (effect['Kind'] != 'screen' || effect['Mode'] == 'current') continue;
+      for (final SmartPageSession other in open.reversed.toList()) {
+        if (other.page.split('.').first.toLowerCase() !=
+            '${effect['Page']}'.toLowerCase()) {
+          continue;
+        }
+        final BuildContext? where = other.context();
+        if (where != null && where.mounted) closeSmartScreen(where);
+        break;
+      }
+    }
+  }
+
+  static bool _sameEffect(
+          Map<Object?, Object?> a, Map<Object?, Object?> b) =>
+      <String>[
+        'Kind',
+        'Page',
+        'Mode',
+        'RecordID',
+        'Component',
+        'Property',
+        'Tab',
+        'Value',
+      ].every((String name) =>
+          smartToText(a[name]).toLowerCase() ==
+          smartToText(b[name]).toLowerCase());
+
+  Future<void> _run(
+      String id,
+      String bindingKey,
+      String event,
+      Object? value,
+      Map<String, Object?> sent,
+      SmartTap? tap,
+      List<Map<Object?, Object?>> early) async {
+    // Rows made by an earlier tap are saved by now.
+    final Map<String, Object?> ready = _taps?.saved(sent) ?? sent;
+    if (SmartTaps.namesNewRow(ready['event'])) {
+      // Its row was never saved.
+      _undo(tap, early);
+      unawaited(load());
+      return;
+    }
     final int order = ++_asked;
     if (++_running > 1) _overlapped = true;
     Map<String, Object?> answer = const <String, Object?>{};
@@ -997,7 +1242,7 @@ class SmartPageSession {
         page: page,
         bindingKey: bindingKey,
         event: event,
-        values: sent,
+        values: SmartTaps.withoutNewRows(ready),
         changed: names,
         requestId: '$bindingKey:$event:${++_requests}:'
             '${DateTime.now().microsecondsSinceEpoch}',
@@ -1005,6 +1250,7 @@ class SmartPageSession {
     } on SmartPageError catch (error) {
       values.putBack(names);
       if (names.isNotEmpty) unawaited(_refresh());
+      _undo(tap, early);
       _say(error.message);
       return;
     } finally {
@@ -1017,8 +1263,17 @@ class SmartPageSession {
     // Sign-in answers wrap the result; what changed sits beside it.
     final Object? inner = answer['result'];
     final Map<Object?, Object?> result = inner is Map ? inner : answer;
+    final SmartTaps? taps = _taps;
+    if (taps != null) {
+      _keep(answer['held'], order);
+      if (tap != null && tap.predicted) {
+        taps.answered(tap, result['Created']);
+      } else {
+        taps.again();
+      }
+    }
     final Object? data = answer['changedData'];
-    if (data is Map) _apply(data, order);
+    _apply(data is Map ? data : const <Object?, Object?>{}, order);
     final Object? warnings = result['Warnings'];
     for (final Object? warning
         in warnings is List ? warnings : const <Object?>[]) {
@@ -1026,21 +1281,42 @@ class SmartPageSession {
     }
     final Object? needs = result['Needs'];
     if (needs is Map) {
+      _closeOpened(early);
       _say('This app cannot answer "${needs['Kind']}" yet. Nothing was saved.');
       return;
     }
-    // Everything the action did shows first; its boxes come after.
-    final List<Map<Object?, Object?>> boxes = <Map<Object?, Object?>>[];
+    // What the tap already did is not done twice.
+    final List<Map<Object?, Object?>> done = early.toList();
     final Object? effects = result['Effects'];
-    for (final Object? effect in effects is List ? effects : const <Object?>[]) {
+    final List<Map<Object?, Object?>> left = <Map<Object?, Object?>>[];
+    for (final Object? effect
+        in effects is List ? effects : const <Object?>[]) {
       if (effect is! Map) continue;
+      final int at = done.indexWhere(
+          (Map<Object?, Object?> other) => _sameEffect(other, effect));
+      if (at < 0) {
+        left.add(effect);
+      } else {
+        done.removeAt(at);
+      }
+    }
+    // The server took another way: close what was opened too soon.
+    _closeOpened(done);
+    await _effects(id, bindingKey, value, left);
+    unawaited(_refresh());
+  }
+
+  /// Everything the action did shows first; its boxes come after.
+  Future<void> _effects(String id, String bindingKey, Object? value,
+      List<Map<Object?, Object?>> effects) async {
+    final List<Map<Object?, Object?>> boxes = <Map<Object?, Object?>>[];
+    for (final Map<Object?, Object?> effect in effects) {
       if (effect['Kind'] == 'info-screen' || effect['Kind'] == 'confirm-screen') {
         boxes.add(effect);
       } else {
         await _effect(id, effect);
       }
     }
-    unawaited(_refresh());
     if (boxes.isNotEmpty) {
       // The tap itself is done: the button is free while a box is open.
       unawaited(_boxes(id, bindingKey, value, boxes));
@@ -1061,8 +1337,7 @@ class SmartPageSession {
       );
       final Object? next = yes ? box['Yes'] : box['No'];
       if (next is String && next.isNotEmpty) {
-        await _run(id, bindingKey, next, value,
-            values.toJson(event: value, withEvent: true));
+        await _tap(id, bindingKey, next, value);
       }
     }
   }
@@ -1077,6 +1352,7 @@ class SmartPageSession {
   void setValue(String name, Object? value) {
     values.set(name, value);
     _showCleared();
+    _workOut(<String>{name});
     final String? id = values.idOf(name);
     if (id == null || _closed) return;
     _given[id] = value;
@@ -1093,6 +1369,7 @@ class SmartPageSession {
   void setProperty(String name, String property, Object? value) {
     values.setProperty(name, property, value);
     _showCleared();
+    _workOut(<String>{name, property});
     final String? id = values.idOf(name);
     if (id == null || _closed) return;
     final String key = property.toLowerCase();

@@ -1,0 +1,1149 @@
+{
+ "values": {
+  "ThisPage": {
+   "Box": {
+    "Value": "7"
+   },
+   "Tabs": {
+    "Selected": {
+     "Id": "t1"
+    }
+   }
+  }
+ },
+ "cases": [
+  {
+   "name": "0.1+0.2",
+   "node": {
+    "kind": "binary",
+    "operator": "+",
+    "left": {
+     "kind": "literal",
+     "value": 0.1
+    },
+    "right": {
+     "kind": "literal",
+     "value": 0.2
+    }
+   },
+   "want": 0.3
+  },
+  {
+   "name": "text numbers add",
+   "node": {
+    "kind": "binary",
+    "operator": "+",
+    "left": {
+     "kind": "literal",
+     "value": "5"
+    },
+    "right": {
+     "kind": "literal",
+     "value": "2.5"
+    }
+   },
+   "want": 7.5
+  },
+  {
+   "name": "blank is zero",
+   "node": {
+    "kind": "binary",
+    "operator": "+",
+    "left": {
+     "kind": "literal",
+     "value": ""
+    },
+    "right": {
+     "kind": "literal",
+     "value": 2
+    }
+   },
+   "want": 2
+  },
+  {
+   "name": "whole result",
+   "node": {
+    "kind": "binary",
+    "operator": "*",
+    "left": {
+     "kind": "literal",
+     "value": 2.5
+    },
+    "right": {
+     "kind": "literal",
+     "value": 2
+    }
+   },
+   "want": 5
+  },
+  {
+   "name": "join",
+   "node": {
+    "kind": "binary",
+    "operator": "&",
+    "left": {
+     "kind": "binary",
+     "operator": "*",
+     "left": {
+      "kind": "literal",
+      "value": 2.5
+     },
+     "right": {
+      "kind": "literal",
+      "value": 2
+     }
+    },
+    "right": {
+     "kind": "literal",
+     "value": " items"
+    }
+   },
+   "want": "5 items"
+  },
+  {
+   "name": "join true",
+   "node": {
+    "kind": "binary",
+    "operator": "&",
+    "left": {
+     "kind": "literal",
+     "value": "x"
+    },
+    "right": {
+     "kind": "literal",
+     "value": true
+    }
+   },
+   "want": "xTRUE"
+  },
+  {
+   "name": "small number text",
+   "node": {
+    "kind": "binary",
+    "operator": "&",
+    "left": {
+     "kind": "literal",
+     "value": ""
+    },
+    "right": {
+     "kind": "literal",
+     "value": 1e-07
+    }
+   },
+   "want": "0.0000001"
+  },
+  {
+   "name": "minus remainder",
+   "node": {
+    "kind": "binary",
+    "operator": "%",
+    "left": {
+     "kind": "literal",
+     "value": -7
+    },
+    "right": {
+     "kind": "literal",
+     "value": 3
+    }
+   },
+   "want": -1
+  },
+  {
+   "name": "power",
+   "node": {
+    "kind": "binary",
+    "operator": "^",
+    "left": {
+     "kind": "literal",
+     "value": 2
+    },
+    "right": {
+     "kind": "literal",
+     "value": 10
+    }
+   },
+   "want": 1024
+  },
+  {
+   "name": "blank equals zero",
+   "node": {
+    "kind": "binary",
+    "operator": "=",
+    "left": {
+     "kind": "literal",
+     "value": ""
+    },
+    "right": {
+     "kind": "literal",
+     "value": 0
+    }
+   },
+   "want": true
+  },
+  {
+   "name": "text equals number",
+   "node": {
+    "kind": "binary",
+    "operator": "=",
+    "left": {
+     "kind": "literal",
+     "value": "5.0"
+    },
+    "right": {
+     "kind": "literal",
+     "value": 5
+    }
+   },
+   "want": true
+  },
+  {
+   "name": "capitals equal",
+   "node": {
+    "kind": "binary",
+    "operator": "=",
+    "left": {
+     "kind": "literal",
+     "value": "Open"
+    },
+    "right": {
+     "kind": "literal",
+     "value": "OPEN"
+    }
+   },
+   "want": true
+  },
+  {
+   "name": "not equal",
+   "node": {
+    "kind": "binary",
+    "operator": "<>",
+    "left": {
+     "kind": "literal",
+     "value": "a"
+    },
+    "right": {
+     "kind": "literal",
+     "value": "b"
+    }
+   },
+   "want": true
+  },
+  {
+   "name": "text order",
+   "node": {
+    "kind": "binary",
+    "operator": "<",
+    "left": {
+     "kind": "literal",
+     "value": "apple"
+    },
+    "right": {
+     "kind": "literal",
+     "value": "Banana"
+    }
+   },
+   "want": true
+  },
+  {
+   "name": "number order",
+   "node": {
+    "kind": "binary",
+    "operator": ">",
+    "left": {
+     "kind": "literal",
+     "value": "10"
+    },
+    "right": {
+     "kind": "literal",
+     "value": 9
+    }
+   },
+   "want": true
+  },
+  {
+   "name": "not",
+   "node": {
+    "kind": "unary",
+    "operator": "NOT",
+    "value": {
+     "kind": "literal",
+     "value": "FALSE"
+    }
+   },
+   "want": true
+  },
+  {
+   "name": "negative",
+   "node": {
+    "kind": "unary",
+    "operator": "-",
+    "value": {
+     "kind": "literal",
+     "value": "3"
+    }
+   },
+   "want": -3
+  },
+  {
+   "name": "and stops",
+   "node": {
+    "kind": "binary",
+    "operator": "AND",
+    "left": {
+     "kind": "literal",
+     "value": false
+    },
+    "right": {
+     "kind": "binary",
+     "operator": "/",
+     "left": {
+      "kind": "literal",
+      "value": 1
+     },
+     "right": {
+      "kind": "literal",
+      "value": 0
+     }
+    }
+   },
+   "want": false
+  },
+  {
+   "name": "if without else",
+   "node": {
+    "kind": "call",
+    "name": "IF",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 0
+     },
+     {
+      "kind": "literal",
+      "value": "a"
+     }
+    ]
+   },
+   "want": null
+  },
+  {
+   "name": "iferror",
+   "node": {
+    "kind": "call",
+    "name": "IFERROR",
+    "args": [
+     {
+      "kind": "binary",
+      "operator": "/",
+      "left": {
+       "kind": "literal",
+       "value": 1
+      },
+      "right": {
+       "kind": "literal",
+       "value": 0
+      }
+     },
+     {
+      "kind": "literal",
+      "value": "none"
+     }
+    ]
+   },
+   "want": "none"
+  },
+  {
+   "name": "blankvalue",
+   "node": {
+    "kind": "call",
+    "name": "BLANKVALUE",
+    "args": [
+     {
+      "kind": "reference",
+      "scope": "ThisPage",
+      "path": [
+       "ThisPage",
+       "Box",
+       "Value"
+      ],
+      "raw": "ThisPage.Box.Value"
+     },
+     {
+      "kind": "literal",
+      "value": 1
+     }
+    ]
+   },
+   "want": "7"
+  },
+  {
+   "name": "blankvalue empty",
+   "node": {
+    "kind": "call",
+    "name": "BLANKVALUE",
+    "args": [
+     {
+      "kind": "reference",
+      "scope": "ThisPage",
+      "path": [
+       "ThisPage",
+       "Nothing",
+       "Value"
+      ],
+      "raw": "ThisPage.Nothing.Value"
+     },
+     {
+      "kind": "literal",
+      "value": "-"
+     }
+    ]
+   },
+   "want": "-"
+  },
+  {
+   "name": "any case",
+   "node": {
+    "kind": "reference",
+    "scope": "ThisPage",
+    "path": [
+     "ThisPage",
+     "box",
+     "value"
+    ],
+    "raw": "ThisPage.box.value"
+   },
+   "want": "7"
+  },
+  {
+   "name": "selected",
+   "node": {
+    "kind": "reference",
+    "scope": "ThisPage",
+    "path": [
+     "ThisPage",
+     "Tabs",
+     "Selected",
+     "Id"
+    ],
+    "raw": "ThisPage.Tabs.Selected.Id"
+   },
+   "want": "t1"
+  },
+  {
+   "name": "or",
+   "node": {
+    "kind": "call",
+    "name": "OR",
+    "args": [
+     {
+      "kind": "literal",
+      "value": ""
+     },
+     {
+      "kind": "literal",
+      "value": "0"
+     },
+     {
+      "kind": "literal",
+      "value": "x"
+     }
+    ]
+   },
+   "want": true
+  },
+  {
+   "name": "isnumber",
+   "node": {
+    "kind": "call",
+    "name": "ISNUMBER",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "12.5"
+     }
+    ]
+   },
+   "want": true
+  },
+  {
+   "name": "isnumber text",
+   "node": {
+    "kind": "call",
+    "name": "ISNUMBER",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "12a"
+     }
+    ]
+   },
+   "want": false
+  },
+  {
+   "name": "isblank zero",
+   "node": {
+    "kind": "call",
+    "name": "ISBLANK",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 0
+     }
+    ]
+   },
+   "want": false
+  },
+  {
+   "name": "len",
+   "node": {
+    "kind": "call",
+    "name": "LEN",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "£10"
+     }
+    ]
+   },
+   "want": 3
+  },
+  {
+   "name": "left",
+   "node": {
+    "kind": "call",
+    "name": "LEFT",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "£10.50"
+     },
+     {
+      "kind": "literal",
+      "value": 3
+     }
+    ]
+   },
+   "want": "£10"
+  },
+  {
+   "name": "right long",
+   "node": {
+    "kind": "call",
+    "name": "RIGHT",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "abc"
+     },
+     {
+      "kind": "literal",
+      "value": 9
+     }
+    ]
+   },
+   "want": "abc"
+  },
+  {
+   "name": "mid",
+   "node": {
+    "kind": "call",
+    "name": "MID",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "abcdef"
+     },
+     {
+      "kind": "literal",
+      "value": 2
+     },
+     {
+      "kind": "literal",
+      "value": 3
+     }
+    ]
+   },
+   "want": "bcd"
+  },
+  {
+   "name": "mid past end",
+   "node": {
+    "kind": "call",
+    "name": "MID",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "abc"
+     },
+     {
+      "kind": "literal",
+      "value": 9
+     },
+     {
+      "kind": "literal",
+      "value": 3
+     }
+    ]
+   },
+   "want": ""
+  },
+  {
+   "name": "find",
+   "node": {
+    "kind": "call",
+    "name": "FIND",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "c"
+     },
+     {
+      "kind": "literal",
+      "value": "abcabc"
+     },
+     {
+      "kind": "literal",
+      "value": 4
+     }
+    ]
+   },
+   "want": 6
+  },
+  {
+   "name": "find none",
+   "node": {
+    "kind": "call",
+    "name": "FIND",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "z"
+     },
+     {
+      "kind": "literal",
+      "value": "abc"
+     }
+    ]
+   },
+   "want": 0
+  },
+  {
+   "name": "substitute",
+   "node": {
+    "kind": "call",
+    "name": "SUBSTITUTE",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "a-b-c"
+     },
+     {
+      "kind": "literal",
+      "value": "-"
+     },
+     {
+      "kind": "literal",
+      "value": ""
+     }
+    ]
+   },
+   "want": "abc"
+  },
+  {
+   "name": "substitute second",
+   "node": {
+    "kind": "call",
+    "name": "SUBSTITUTE",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "a-b-c"
+     },
+     {
+      "kind": "literal",
+      "value": "-"
+     },
+     {
+      "kind": "literal",
+      "value": "+"
+     },
+     {
+      "kind": "literal",
+      "value": 2
+     }
+    ]
+   },
+   "want": "a-b+c"
+  },
+  {
+   "name": "trim",
+   "node": {
+    "kind": "call",
+    "name": "TRIM",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "  a   b "
+     }
+    ]
+   },
+   "want": "a b"
+  },
+  {
+   "name": "lpad",
+   "node": {
+    "kind": "call",
+    "name": "LPAD",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "7"
+     },
+     {
+      "kind": "literal",
+      "value": 3
+     },
+     {
+      "kind": "literal",
+      "value": "0"
+     }
+    ]
+   },
+   "want": "007"
+  },
+  {
+   "name": "proper",
+   "node": {
+    "kind": "call",
+    "name": "PROPER",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "o'neil and SONS"
+     }
+    ]
+   },
+   "want": "O'Neil And Sons"
+  },
+  {
+   "name": "contains",
+   "node": {
+    "kind": "call",
+    "name": "CONTAINS",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "Cola Zero"
+     },
+     {
+      "kind": "literal",
+      "value": "zero"
+     }
+    ]
+   },
+   "want": true
+  },
+  {
+   "name": "includes",
+   "node": {
+    "kind": "call",
+    "name": "INCLUDES",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "A; b"
+     },
+     {
+      "kind": "literal",
+      "value": "B"
+     }
+    ]
+   },
+   "want": true
+  },
+  {
+   "name": "max list",
+   "node": {
+    "kind": "call",
+    "name": "MAX",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 3
+     },
+     {
+      "kind": "literal",
+      "value": "9"
+     },
+     {
+      "kind": "literal",
+      "value": 4.5
+     }
+    ]
+   },
+   "want": 9
+  },
+  {
+   "name": "sum",
+   "node": {
+    "kind": "call",
+    "name": "SUM",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 0.1
+     },
+     {
+      "kind": "literal",
+      "value": 0.2
+     },
+     {
+      "kind": "literal",
+      "value": ""
+     }
+    ]
+   },
+   "want": 0.3
+  },
+  {
+   "name": "round half",
+   "node": {
+    "kind": "call",
+    "name": "ROUND",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 2.345
+     },
+     {
+      "kind": "literal",
+      "value": 2
+     }
+    ]
+   },
+   "want": 2.35
+  },
+  {
+   "name": "round negative",
+   "node": {
+    "kind": "call",
+    "name": "ROUND",
+    "args": [
+     {
+      "kind": "literal",
+      "value": -2.5
+     }
+    ]
+   },
+   "want": -3
+  },
+  {
+   "name": "round tens",
+   "node": {
+    "kind": "call",
+    "name": "ROUND",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 1234
+     },
+     {
+      "kind": "literal",
+      "value": -2
+     }
+    ]
+   },
+   "want": 1200
+  },
+  {
+   "name": "roundup",
+   "node": {
+    "kind": "call",
+    "name": "ROUNDUP",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 1.01
+     }
+    ]
+   },
+   "want": 2
+  },
+  {
+   "name": "rounddown",
+   "node": {
+    "kind": "call",
+    "name": "ROUNDDOWN",
+    "args": [
+     {
+      "kind": "literal",
+      "value": -1.99
+     }
+    ]
+   },
+   "want": -1
+  },
+  {
+   "name": "mod",
+   "node": {
+    "kind": "call",
+    "name": "MOD",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 7.5
+     },
+     {
+      "kind": "literal",
+      "value": 2
+     }
+    ]
+   },
+   "want": 1.5
+  },
+  {
+   "name": "money",
+   "node": {
+    "kind": "call",
+    "name": "FORMAT",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 1234.5
+     },
+     {
+      "kind": "literal",
+      "value": "£#,##0.00"
+     }
+    ]
+   },
+   "want": "£1,234.50"
+  },
+  {
+   "name": "money negative",
+   "node": {
+    "kind": "call",
+    "name": "FORMAT",
+    "args": [
+     {
+      "kind": "literal",
+      "value": -1234567.891
+     },
+     {
+      "kind": "literal",
+      "value": "#,##0.00"
+     }
+    ]
+   },
+   "want": "-1,234,567.89"
+  },
+  {
+   "name": "percent",
+   "node": {
+    "kind": "call",
+    "name": "FORMAT",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 0.125
+     },
+     {
+      "kind": "literal",
+      "value": "0.0%"
+     }
+    ]
+   },
+   "want": "12.5%"
+  },
+  {
+   "name": "whole money",
+   "node": {
+    "kind": "call",
+    "name": "TEXT",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "20"
+     },
+     {
+      "kind": "literal",
+      "value": "0"
+     }
+    ]
+   },
+   "want": "20"
+  },
+  {
+   "name": "date format",
+   "node": {
+    "kind": "call",
+    "name": "FORMAT",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "2026-12-05T09:07:00Z"
+     },
+     {
+      "kind": "literal",
+      "value": "DD/MM/YYYY HH:mm"
+     }
+    ]
+   },
+   "want": "05/12/2026 09:07"
+  },
+  {
+   "name": "date short",
+   "node": {
+    "kind": "call",
+    "name": "FORMAT",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "2026-12-05"
+     },
+     {
+      "kind": "literal",
+      "value": "DD MM YY YYYY"
+     }
+    ]
+   },
+   "want": "05 12 26 2026"
+  },
+  {
+   "name": "text not a number",
+   "node": {
+    "kind": "call",
+    "name": "FORMAT",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "abc"
+     },
+     {
+      "kind": "literal",
+      "value": "0.00"
+     }
+    ]
+   },
+   "want": "abc"
+  },
+  {
+   "name": "date",
+   "node": {
+    "kind": "call",
+    "name": "DATE",
+    "args": [
+     {
+      "kind": "literal",
+      "value": 2026
+     },
+     {
+      "kind": "literal",
+      "value": 2
+     },
+     {
+      "kind": "literal",
+      "value": 28
+     }
+    ]
+   },
+   "want": "2026-02-28"
+  },
+  {
+   "name": "adddays",
+   "node": {
+    "kind": "call",
+    "name": "ADDDAYS",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "2026-02-28"
+     },
+     {
+      "kind": "literal",
+      "value": 1
+     }
+    ]
+   },
+   "want": "2026-03-01"
+  },
+  {
+   "name": "adddays time",
+   "node": {
+    "kind": "call",
+    "name": "ADDDAYS",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "2026-02-28T10:00:00Z"
+     },
+     {
+      "kind": "literal",
+      "value": -1
+     }
+    ]
+   },
+   "want": "2026-02-27T10:00:00Z"
+  },
+  {
+   "name": "addmonths",
+   "node": {
+    "kind": "call",
+    "name": "ADDMONTHS",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "2026-11-15"
+     },
+     {
+      "kind": "literal",
+      "value": 3
+     }
+    ]
+   },
+   "want": "2027-02-15"
+  },
+  {
+   "name": "weekday",
+   "node": {
+    "kind": "call",
+    "name": "WEEKDAY",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "2026-12-23"
+     }
+    ]
+   },
+   "want": 4
+  },
+  {
+   "name": "hour",
+   "node": {
+    "kind": "call",
+    "name": "HOUR",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "2:05 PM"
+     }
+    ]
+   },
+   "want": 14
+  },
+  {
+   "name": "day uk",
+   "node": {
+    "kind": "call",
+    "name": "DAY",
+    "args": [
+     {
+      "kind": "literal",
+      "value": "23/12/2026"
+     }
+    ]
+   },
+   "want": 23
+  }
+ ]
+}

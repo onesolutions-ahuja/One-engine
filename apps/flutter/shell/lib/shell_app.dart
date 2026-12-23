@@ -711,7 +711,7 @@ class _ShellPageServer implements SmartPageServer {
   final _GoPublishShellState _state;
 
   @override
-  Future<Map<String, Object?>> pageData(String page,
+  Future<SmartPageAnswer> pageData(String page,
       Map<String, Object?> values, List<String> changed,
       {List<String> live = const <String>[]}) async {
     final bool whole = changed.isEmpty && live.isEmpty;
@@ -745,12 +745,39 @@ class _ShellPageServer implements SmartPageServer {
       if (whole) {
         _state._showMessage('Could not load page data. ${error.message}');
       }
-      return const <String, Object?>{};
+      return const SmartPageAnswer(<String, Object?>{});
     }
-    final Object? data = body['data'];
-    return data is Map
-        ? data.cast<String, Object?>()
-        : const <String, Object?>{};
+    return SmartPageAnswer.of(body);
+  }
+
+  @override
+  Future<Map<String, Object?>> plan(String page) async {
+    try {
+      return await _state._withAppToken((String token) =>
+          _state._client.fetchPagePlan(
+              appApiName: _state._appApiName,
+              pageApiName: page,
+              accessToken: token));
+    } on ShellServerException catch (error) {
+      // Offline, or an older server: taps wait for the server.
+      throw SmartPageError(error.message);
+    }
+  }
+
+  @override
+  Future<Map<String, Object?>> held(String page, Map<String, Object?> values,
+      Map<String, List<String>> shown) async {
+    try {
+      return await _state._withAppToken((String token) =>
+          _state._client.fetchPageHeld(
+              appApiName: _state._appApiName,
+              pageApiName: page,
+              accessToken: token,
+              values: values,
+              shown: shown));
+    } on ShellServerException catch (error) {
+      throw SmartPageError(error.message);
+    }
   }
 
   @override

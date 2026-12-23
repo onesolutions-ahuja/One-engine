@@ -1220,22 +1220,37 @@ class GeneratedData implements SmartPageServer {
   static Map<String, Object?>? testData;
 
   @override
-  Future<Map<String, Object?>> pageData(
+  Future<SmartPageAnswer> pageData(
     String page,
     Map<String, Object?> values,
     List<String> changed, {
     List<String> live = const <String>[],
   }) async {
-    if (testData != null) return testData!;
-    final Map<String, Object?> answer = await _post(
-      'pages/\$page/data',
-      <String, Object?>{'values': values, 'changed': changed, 'live': live},
+    if (testData != null) return SmartPageAnswer(testData!);
+    return SmartPageAnswer.of(
+      await _post('pages/\$page/data', <String, Object?>{
+        'values': values,
+        'changed': changed,
+        'live': live,
+        'hold': true,
+      }),
     );
-    final Object? data = answer['data'];
-    return data is Map
-        ? Map<String, Object?>.from(data)
-        : const <String, Object?>{};
   }
+
+  @override
+  Future<Map<String, Object?>> plan(String page) async =>
+      testData != null ? const <String, Object?>{} : _send('pages/\$page/plan');
+
+  @override
+  Future<Map<String, Object?>> held(
+    String page,
+    Map<String, Object?> values,
+    Map<String, List<String>> shown,
+  ) =>
+      _post(
+        'pages/\$page/held',
+        <String, Object?>{'values': values, 'shown': shown},
+      );
 
   @override
   Future<Map<String, Object?>> action({
@@ -1254,16 +1269,20 @@ class GeneratedData implements SmartPageServer {
       'page': page,
       'values': values,
       'changed': changed,
+      'hold': true,
       'requestId': requestId,
     });
     GeneratedSession.adopt(answer);
     return answer;
   }
 
-  Future<Map<String, Object?>> _post(
-    String path,
-    Map<String, Object?> body,
-  ) async {
+  Future<Map<String, Object?>> _post(String path, Map<String, Object?> body) =>
+      _send(path, body);
+
+  Future<Map<String, Object?>> _send(
+    String path, [
+    Map<String, Object?>? body,
+  ]) async {
     http.Response? response;
     // A 401 means the token ended: renew once and send again. The first
     // try was refused before it ran, and requestId stops a double run.
@@ -1272,14 +1291,20 @@ class GeneratedData implements SmartPageServer {
         throw const SmartPageError('Please sign in again.');
       }
       try {
-        response = await http.post(
-          Uri.parse('\${GeneratedSession.baseUrl}/api/go/apps/\$app/\$path'),
-          headers: <String, String>{
-            'Authorization': 'Bearer \${GeneratedSession.accessToken}',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode(body),
+        final Uri address = Uri.parse(
+          '\${GeneratedSession.baseUrl}/api/go/apps/\$app/\$path',
         );
+        final Map<String, String> headers = <String, String>{
+          'Authorization': 'Bearer \${GeneratedSession.accessToken}',
+          'Content-Type': 'application/json',
+        };
+        response = body == null
+            ? await http.get(address, headers: headers)
+            : await http.post(
+                address,
+                headers: headers,
+                body: jsonEncode(body),
+              );
       } on http.ClientException {
         throw const SmartPageError('No connection. Please try again.');
       }

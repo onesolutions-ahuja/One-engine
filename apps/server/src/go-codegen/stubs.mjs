@@ -892,10 +892,23 @@ class SmartPageSchedule {
   final Map<SmartPageAction, int> repeats;
 }
 
+class SmartPageAnswer {
+  const SmartPageAnswer(this.data, [this.held]);
+  factory SmartPageAnswer.of(Map<String, Object?> answer) =>
+      const SmartPageAnswer(<String, Object?>{});
+  final Map<String, Object?> data;
+  final Object? held;
+}
+
 abstract class SmartPageServer {
-  Future<Map<String, Object?>> pageData(
+  Future<SmartPageAnswer> pageData(
       String page, Map<String, Object?> values, List<String> changed,
       {List<String> live = const <String>[]});
+
+  Future<Map<String, Object?>> plan(String page);
+
+  Future<Map<String, Object?>> held(String page, Map<String, Object?> values,
+      Map<String, List<String>> shown);
 
   Future<Map<String, Object?>> action({
     required String page,

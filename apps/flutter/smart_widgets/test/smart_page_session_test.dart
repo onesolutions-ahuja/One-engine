@@ -15,12 +15,23 @@ class _Server implements SmartPageServer {
       (_) async => <String, Object?>{};
 
   @override
-  Future<Map<String, Object?>> pageData(
+  Future<SmartPageAnswer> pageData(
       String page, Map<String, Object?> values, List<String> changed,
       {List<String> live = const <String>[]}) async {
     asked.add(live.isEmpty ? changed : <String>['live', ...live]);
-    return data;
+    return SmartPageAnswer(data);
   }
+
+  Map<String, Object?> planned = <String, Object?>{};
+  Map<String, Object?> rows = <String, Object?>{};
+
+  @override
+  Future<Map<String, Object?>> plan(String page) async => planned;
+
+  @override
+  Future<Map<String, Object?>> held(String page, Map<String, Object?> values,
+          Map<String, List<String>> shown) async =>
+      rows;
 
   @override
   Future<Map<String, Object?>> action({

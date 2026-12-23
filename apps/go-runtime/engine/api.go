@@ -679,6 +679,14 @@ type ActionResult struct {
 	Warnings []string
 	Needs    *NeedsInput
 	Wait     *WaitRequest
+	// Created: the rows the action's own steps made, in order, so a
+	// page that already drew them knows their saved ids.
+	Created []CreatedRecord
+}
+
+type CreatedRecord struct {
+	Object string
+	ID     string
 }
 
 // ActionFunc is one generated action function. It must be safe to run

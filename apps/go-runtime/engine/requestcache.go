@@ -32,8 +32,10 @@ type requestCache struct {
 	writtenObjects map[string]bool
 	// pageValues: the page's values as this request's action left them.
 	pageValues map[string]Value
-	hits       int
-	misses     int
+	// company: the tenant's own details, read once in this request.
+	company map[string]Value
+	hits    int
+	misses  int
 }
 
 // withRequestCache returns a context carrying a request cache,

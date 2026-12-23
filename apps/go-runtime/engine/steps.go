@@ -138,11 +138,12 @@ func (source *screenSpec) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Page      string    `json:"page,omitempty"`
 		Mode      string    `json:"mode,omitempty"`
+		ModeGiven *bool     `json:"modeGiven,omitempty"`
 		Record    *exprNode `json:"record,omitempty"`
 		MultiPage string    `json:"multiPage,omitempty"`
 		Tab       *int      `json:"tab,omitempty"`
 		Seconds   *int      `json:"seconds,omitempty"`
-	}{Page: source.Page, Mode: source.Mode, Record: source.Record,
+	}{Page: source.Page, Mode: source.Mode, ModeGiven: source.ModeGiven, Record: source.Record,
 		MultiPage: source.MultiPage, Tab: source.Tab, Seconds: source.Seconds})
 }
 
@@ -425,6 +426,7 @@ func (state *actionState) runStepsResult(ctx context.Context, steps []*step) (Ac
 		Effects: state.effects,
 		Needs:   state.needs,
 		Wait:    state.waitRequest,
+		Created: state.created,
 	}
 	for name, value := range state.variables {
 		result.Values[name] = value
@@ -1037,6 +1039,7 @@ func (state *actionState) writeRecord(ctx context.Context, current *step) error 
 		if err != nil {
 			return err
 		}
+		state.created = append(state.created, CreatedRecord{Object: current.Object, ID: recordIDText(saved)})
 		state.setAlias(current.Alias, saved)
 		return nil
 	case "UPDATERECORD":

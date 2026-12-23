@@ -145,21 +145,18 @@ test('a formula is marked with where its answer goes', () => {
   assert.equal(scope('cap/label'), undefined, 'only the first filled one is shown');
 });
 
-test('unknown component blocks; an unknown setting only warns', () => {
+test('unknown component is left out and named; an unknown setting only warns', () => {
   const input = sample();
   input.pages[0].components.push(
     { id: 'x', type: 'Custom:magic', label: 'Magic', visible: true, properties: {} },
     { id: 'y', type: 'smart_label', label: 'Y', visible: true, properties: { madeUpProp: 1 } },
   );
   const r = convertApp(input, { outDir: out(), version: 1 });
-  assert.equal(r.status, 'blocked');
-  for (const f of ['ui.json', 'functions.json', 'data.json', 'permissions.json']) {
-    assert.equal(existsSync(join(r.versionDir, f)), false, f);
-  }
-  assert.deepEqual(r.report.unsupported.map((u) => u.kind).sort(),
-    ['unknown-component']);
+  assert.equal(r.status, 'ok');
+  assert.ok(r.report.warnings.some((w) => /^ERROR: .*Magic is left out: GO has no component Custom:magic/.test(w)));
+  assert.equal(JSON.stringify(read(join(r.versionDir, 'ui.json')).pages[0].components).includes('magic'), false);
   assert.ok(r.report.warnings.some((w) => /smart_label\.madeUpProp is not known to GO/.test(w)));
-  assert.equal(read(join(r.versionDir, 'manifest.json')).status, 'blocked');
+  assert.equal(read(join(r.versionDir, 'manifest.json')).status, 'ok');
 });
 
 test('unknown and Page Builder-only settings never block and keep their place', () => {
@@ -176,7 +173,7 @@ test('unknown and Page Builder-only settings never block and keep their place', 
   assert.equal(r.report.warnings.filter((w) => /not known to GO/.test(w)).length, 1);
 });
 
-test('a broken formula or action is an error on its own component; a broken filter still blocks', () => {
+test('a broken formula or action is an error on its own component; a broken filter shows no rows', () => {
   const input = sample();
   input.pages[0].components[1].properties.text = '=BOGUS(1)';
   input.pages[0].components[2].properties.actionFlows = {
@@ -195,7 +192,13 @@ test('a broken formula or action is an error on its own component; a broken filt
 
   const filtered = sample();
   filtered.pages[0].components[1].properties.filterFormula = '=BOGUS(1)';
-  assert.equal(convertApp(filtered, { outDir: out(), version: 1 }).status, 'blocked');
+  filtered.pages[0].components[1].properties.objectApiName = 'Product';
+  const safe = convertApp(filtered, { memory: true, version: 1 });
+  assert.equal(safe.status, 'ok');
+  assert.ok(safe.report.warnings.some((w) => /^ERROR: .*shows no rows, setting filterFormula/.test(w)));
+  const list = filtered.pages[0].components[1].id;
+  assert.equal(JSON.stringify(safe.packages.data.queries).includes(`/${list}`), false, 'never unfiltered rows');
+  assert.equal(JSON.stringify(safe.packages.data.queryBindings ?? {}).includes(`/${list}`), false);
 });
 
 test('retention: version folders auto-increment, keep last 10', () => {
@@ -336,8 +339,9 @@ test('memory mode: packages returned, nothing written to any folder', () => {
   assert.equal(r.packages.manifest.version, 7);
   assert.equal(r.packages.report.status, 'ok');
   // Blocked in memory: manifest + report only, no loadable packages.
-  const bad = sample();
-  bad.pages[0].components.push({ id: 'x', type: 'smart_card_grid', label: 'X', visible: true, parentId: 'root', properties: { objectApiName: 'NoSuchObject', titleField: 'Name' } });
+  const paper = (apiName, pageType) => ({ apiName, variant: 'Desktop', label: apiName, pageType, layoutMode: 'free-canvas', components: [] });
+  const bad = { tenant: { id: 't1' }, app: { id: 'a1', apiName: 'shop', homePages: { desktop: 'ticket' } },
+    'ticket.Desktop': paper('ticket', 'Print Template'), 'front.Desktop': paper('front', 'App Page') };
   const blocked = convertApp(bad, { memory: true, outDir: dir, version: 8, schema: { objects: { Product: ['Name'] } } });
   assert.equal(blocked.status, 'blocked');
   assert.equal(blocked.packages.ui, null);
@@ -428,11 +432,13 @@ test('live 9 blockers: system fields + undeclared custom permissions never block
   assert.deepEqual(Object.keys(manager.customPermissions), ['Till.Refund']);
   assert.ok(manager.objects.OrderLine.fields.CreatedAt.read);
   assert.ok(r.report.warnings.some((w) => /Till\.AllowNegativeStock.*deny-by-default/.test(w)));
-  // Truly unknown field still blocks.
+  // Truly unknown field: named, that text shows nothing, the app is published.
   bundle.pages['home.Desktop'].components[1].properties.text = '=TEXT(@OrderLine.NoSuchField)';
   const bad = bundleToConvertArgs(bundle);
   const blocked = convertApp(bad.input, { ...bad.options, memory: true, outDir: out(), version: 10 });
-  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.status, 'ok');
+  assert.ok(blocked.report.warnings.some((w) => /^ERROR: .*setting text: unknown field OrderLine\.NoSuchField/.test(w)));
+  assert.equal(Object.keys(blocked.packages.functions.bindings).some((k) => k === 'home.Desktop/' + bundle.pages['home.Desktop'].components[1].id + '/text'), false);
 });
 
 test('runtime-accepted forms never block (audit regression)', async () => {
@@ -588,21 +594,22 @@ test('task 3: bundle schema detail + navigation + full flow reach packages', () 
   assert.equal(flow.triggerSubscriptions[0].triggerKey, 'Product.created');
 });
 
-test('task 3: unknown flow element and bad schema formula block publish', () => {
+test('task 3: unknown flow element and bad schema formula are named, the app is published', () => {
   const badFlow = sample();
   badFlow.flows = [{ apiName: 'Broken', builder: {
     elements: [{ id: 1, type: 'Teleport', config: {} }], connectors: [], resources: [],
   } }];
   const r1 = convertApp(badFlow, { memory: true, version: 1 });
-  assert.equal(r1.status, 'blocked');
-  assert.ok(r1.report.unsupportedGrouped.some((g) => g.kind === 'flow-blocked'));
+  assert.equal(r1.status, 'ok');
+  assert.ok(r1.report.warnings.some((w) => /^ERROR: unknown flow element type "Teleport"/.test(w)));
+  assert.deepEqual(r1.packages.functions.flows, [{ apiName: 'Broken' }], 'never half a flow');
 
   const r2 = convertApp(sample(), { memory: true, version: 1, schema: { objects: {
     Product: { fields: [{ apiName: 'Price', dataType: 'currency',
       defaultFormula: '=NOSUCHFUNCTION(1)' }] },
   } } });
-  assert.equal(r2.status, 'blocked');
-  assert.ok(r2.report.unsupportedGrouped.some((g) => g.kind === 'schema-blocked'));
+  assert.equal(r2.status, 'ok');
+  assert.ok(r2.report.warnings.some((w) => /^ERROR: Product\.Price\/defaultFormula/.test(w)));
 
   const nameOnly = sample();
   nameOnly.flows = ['LegacyFlow'];
@@ -754,11 +761,12 @@ test('task 6: index hints, scheduled jobs, translations carried', () => {
   }]);
   assert.equal(r.packages.ui.translations[0].language, 'cy');
   assert.equal(r.packages.ui.translations[1].value, 'Welcome');
-  // Invalid schedule blocks like the runtime dispatcher.
+  // An invalid schedule never runs, and is named.
   input.flows[0].builder.elements[0].config.frequency = 'Hourly';
   const bad = convertApp(input, { memory: true, version: 1, schema });
-  assert.equal(bad.status, 'blocked');
-  assert.ok(bad.report.unsupportedGrouped.some((g) => g.kind === 'flow-blocked'));
+  assert.equal(bad.status, 'ok');
+  assert.deepEqual(bad.packages.functions.scheduledJobs, []);
+  assert.ok(bad.report.warnings.some((w) => /^ERROR: scheduled flow Nightly has invalid schedule/.test(w)));
 });
 
 test('VB: a line starting with an apostrophe is a whole-line comment, like the runtime', async () => {

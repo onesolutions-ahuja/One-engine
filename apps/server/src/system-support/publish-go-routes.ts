@@ -51,7 +51,7 @@ import {answerWhenReady,EVERY_MS,START_MS} from './long-answer.js';
  * do not read these rows.
  *
  * Order: the builder records the new app version, converts THAT version
- * here (body.version), and only makes it live when this succeeds — a
+ * here (body.version), and never makes it live in the normal app — a
  * blocked/failed conversion never advances the live version, and the
  * messages here say only what this stage did (no Go package), never
  * "nothing was published" about the app version.
@@ -358,7 +358,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     // go.sum: the generated module only adds go-runtime (replaced), so the
     // runtime's own go.sum holds every checksum the build needs.
     const runtimeSum=join(repoRoot,'apps','go-runtime','go.sum');
-    if(existsSync(runtimeSum))await write(join(versionDir,'go.sum'),await readFile(runtimeSum));
+    if(existsSync(runtimeSum)&&generatedFiles.has('go.mod'))await write(join(versionDir,'go.sum'),await readFile(runtimeSum));
     // Real smart_widgets into the version folder (the release folder is
     // read-only for the API), plus its generated PayPal image.
     const widgetsSource=join(repoRoot,'apps','flutter','smart_widgets');

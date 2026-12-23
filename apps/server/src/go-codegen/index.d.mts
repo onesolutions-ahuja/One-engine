@@ -12,6 +12,8 @@ export interface CodegenOptions {
   dart?: boolean;
   runtimePath?: string;
   blockOnNeedsWidget?: boolean;
+  /** Called for a component that cannot be written: it is left out, nothing is thrown. */
+  onBroken?: (reason: string) => void;
   [key: string]: unknown;
 }
 

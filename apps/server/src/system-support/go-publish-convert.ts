@@ -20,12 +20,19 @@ export function convertGoPackage(steps:GoConvertSteps,bundle:Record<string,unkno
   return answer;
  }
  if(answer.result.status!=='ok'||check.blocked.length)return answer;
- // Codegen before storing: anything it cannot represent exactly
- // blocks the publish, nothing is stored.
+ // Codegen before storing. A component it cannot write is left out and named; the
+ // generated Go code is only a check (the server runs the package itself), so a part
+ // it cannot write is named too and the app is still published.
+ const broken=new Set<string>();
+ const drawing={onBroken:(reason:string)=>{broken.add('ERROR: '+reason);}};
  try{
-  answer.files=steps.generate(answer.result.packages);
+  try{answer.files=steps.generate(answer.result.packages,drawing);}
+  catch(error){
+   answer.files=steps.generate(answer.result.packages,{...drawing,go:false});
+   broken.add('ERROR: '+(error as Error).message);
+  }
   // Saved settings GO does not draw yet: the publish goes through and names every one of them.
-  answer.result.report.warnings=[...(answer.result.report.warnings??[]),
+  answer.result.report.warnings=[...broken,...(answer.result.report.warnings??[]),
    ...uiGaps().map(gap=>`GO does not draw this setting yet: ${gap.key} (x${gap.count})`)];
  }
  catch(error){

@@ -45,6 +45,7 @@ export function convertFlows(flows, stats, context = {}) {
       continue;
     }
     const convertedElements = [];
+    const before = blocked.length;
     for (const element of elements) {
       if (!isObj(element) || !KNOWN_ELEMENT_TYPES.has(element.type)) {
         blocked.push({
@@ -76,6 +77,10 @@ export function convertFlows(flows, stats, context = {}) {
       startConfig = convertNested(builder.startConfig ?? {}, stats, context);
     } catch (error) {
       blocked.push({ key: `flow:${apiName}`, reason: `flow ${apiName} blocked: ${error.message}` });
+    }
+    // Never half a flow: only its name stays, so using it is a clear error.
+    if (blocked.length > before) {
+      out.push({ apiName });
       continue;
     }
     out.push({

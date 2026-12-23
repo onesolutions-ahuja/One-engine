@@ -420,7 +420,7 @@ test('success stores the package in SQL; each publish is a new version, last 10 
 });
 
 test('blocked conversion: 422 summary, no row left behind',async()=>{
- const badPages={'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
+ const badPages={'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',pageType:'Print Template',components:[
   {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{}},
   {id:'x',type:'smart_card_grid',label:'X',visible:true,parentId:'root',properties:{objectApiName:'NoSuchObject',titleField:'Name'}},
  ]}};
@@ -586,7 +586,7 @@ test('folder export failure is a warning, the SQL publish still stands',async()=
 });
 
 test('last report: 404 when none, same guards as POST, blocked then success overwrites',async()=>{
- const badPages={'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',components:[
+ const badPages={'home.Desktop':{apiName:'home',variant:'Desktop',label:'Home',pageType:'Print Template',components:[
   {id:'root',type:'smart_container',label:'Root',visible:true,region:'main',properties:{}},
   {id:'x',type:'smart_card_grid',label:'X',visible:true,parentId:'root',properties:{objectApiName:'NoSuchObject',titleField:'Name'}},
  ]}};
@@ -672,6 +672,20 @@ test('report-write failure never fails the publish (success or blocked)',async()
   assert.equal(broken.db.reports.length,0);
  }finally{console.error=originalError;}
  assert.equal(logged.length,2,'both report-write failures logged');
+});
+
+test('generated Go code that cannot be written never stops the publish',async()=>{
+ const {CodegenError,generate}=await import('../src/go-codegen/index.mjs');
+ const h=harness({codegen:{
+  generate:(pkg:Record<string,unknown>,options:{go?:boolean}={})=>{
+   if(options.go!==false)throw new CodegenError('unsupported step FOO');
+   return generate(pkg,options);
+  },
+  buildGenerated:async()=>({steps:[],totalMs:0})}});
+ const reply=await h.publish();
+ assert.equal(reply.status,200,JSON.stringify(reply.body));
+ assert.ok((reply.body?.warnings as string[]).some(line=>/^ERROR: unsupported step FOO/.test(line)));
+ assert.equal(h.db.packages.length,1);
 });
 
 test('codegen failure blocks publish, nothing stored',async()=>{

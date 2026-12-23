@@ -52,3 +52,7 @@ export function namedDeviceSaveValues(draft:NamedDeviceDraft):Record<string,unkn
  return {...common,IsDefault:draft.IsDefault,Connection:draft.Connection,Connector:draft.Connector,
   DeviceId:draft.DeviceId,Address:draft.Address,BaudRate:draft.BaudRate};
 }
+
+/** Named Devices store 'StripeConnector'; operations are listed as 'Stripe.PairReader'. */
+export const connectorHasOperation=(callouts:readonly {apiName:string}[],connector:string,operation:string)=>
+ callouts.some(item=>item.apiName===connector.replace(/Connector$/,'')+'.'+operation);

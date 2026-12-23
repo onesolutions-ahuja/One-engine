@@ -88,7 +88,9 @@ sample package only; never real tenants).
   person.
 - `POST /api/go/apps/{app}/actions` — run one binding action.
 - `GET /api/go/apps/{app}/assets/{path...}`
-- `POST /api/go/apps/{app}/sync` — not available yet (owner: later).
+- `POST /api/go/apps/{app}/sync` — `{actions:[…]}`: the actions a
+  device queued offline, in order, up to 200, each with its own
+  `requestId` (safe to send again). Answers one outcome per action.
 
 ## Dependencies
 
@@ -213,4 +215,3 @@ matches, same 5-wrong/15-minute lockout per candidate.
   md_tenant_media_assets as asset:<uuid>; immediate CREATEPDF is
   the browser device step as in main. WebP template images and
   non-Latin-1 text follow main's vector limits.
-- Offline sync endpoint is a clear unavailable error (owner: later).

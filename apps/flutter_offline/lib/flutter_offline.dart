@@ -7,10 +7,10 @@
 /// - `POST /api/go/apps/{app}/data/query` {queryId, values} -> result
 /// - `POST /api/go/apps/{app}/actions`
 ///   {bindingKey, event, values, answers, requestId} -> ActionResult
-/// - `POST /api/go/apps/{app}/sync` -> 501 unavailable; the endpoint
-///   itself says queued actions replay through the actions endpoint.
-///   So replay = actions endpoint, in queue order, stable requestId
-///   per queued action (server request-id dedupe makes retry safe).
+/// - `POST /api/go/apps/{app}/sync` {actions: [...]} runs a whole queue
+///   in one request. This package replays one by one through the
+///   actions endpoint, in queue order, stable requestId per queued
+///   action (server request-id dedupe makes retry safe).
 /// - Errors: {error: {code, message, field}} with code conflict /
 ///   validation / permission-denied / session-* / unavailable.
 ///

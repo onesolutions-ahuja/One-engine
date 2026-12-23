@@ -35,7 +35,7 @@ const LAYOUT_SETTINGS = new Set([
   'fillRegion', 'standalonePresentation', 'presentationLayout',
   'visibleFormula', 'disabledFormula',
   // Which rows, in which order: the GO server's query.
-  'collectionFormula', 'sortField', 'sortDirection',
+  'collectionFormula', 'sortField', 'sortDirection', 'filterLogic', 'tableSort',
 ]);
 export const droppedClassification = (key) => {
   const [type, name] = [key.slice(0, key.indexOf('.')), key.slice(key.indexOf('.') + 1)];

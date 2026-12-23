@@ -9,9 +9,9 @@ GO Publish offline package. Separate Dart package; the Flutter shell
 - `POST /api/go/apps/{app}/data/query` `{queryId, values}` → query result
 - `POST /api/go/apps/{app}/actions`
   `{bindingKey, event, values, answers, requestId}` → action result
-- `POST /api/go/apps/{app}/sync` → 501 unavailable; the endpoint says
-  queued actions replay through the actions endpoint. Replay is
-  therefore: actions endpoint, queue order, stable `requestId` per
+- `POST /api/go/apps/{app}/sync` `{actions:[…]}` runs a whole queue in
+  one request. This package still replays one by one through the
+  actions endpoint, in queue order, with a stable `requestId` per
   queued action (server request-id handling makes retry safe).
 - Errors: `{error:{code,message,field}}` — conflict / validation /
   permission-denied are permanent; network / 5xx / session expiry are

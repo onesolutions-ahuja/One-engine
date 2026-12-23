@@ -103,7 +103,7 @@ type SavedRecordListView = {
 
 const QuickActionComponentOverlay=React.lazy(()=>import('../QuickActionComponentOverlay'));
 
-export function createRecordWorkspaceViews(apiRequest: <T>(path: string, init?: RequestInit) => Promise<T>, usePageLayoutDevice: () => LayoutDevice, ApiRequestError: new (...args: any[]) => Error & { status: number }, getAccessToken: () => string | undefined, RuntimeReportChart: React.ComponentType<any>, MetadataBoundPageComponent: React.ComponentType<any>) {
+export function createRecordWorkspaceViews(apiRequest: <T>(path: string, init?: RequestInit) => Promise<T>, usePageLayoutDevice: () => LayoutDevice, ApiRequestError: new (...args: any[]) => Error & { status: number }, getAccessToken: () => string | undefined, MetadataBoundPageComponent: React.ComponentType<any>) {
 const dateFilterPresets = [
   {value: '@yesterday', label: 'Yesterday'},
   {value: '@today', label: 'Today'},
@@ -2398,20 +2398,7 @@ function RecordWorkspace({
             </form>
           </li>)}</ol>}
       </section>;
-       if (component.type === 'Dashboard') return <section className="record-fields-card surface" key={component.id}>
-         <div className="records-empty">Embedded dashboards are temporarily unavailable.</div>
-       </section>;
-      if (component.type === 'Report Chart') return <section className="record-fields-card surface" key={component.id}>
-        <div className="record-fields-heading"><h2>{component.label}</h2></div>
-        <RuntimeReportChart report={reports.find((report) => report.apiName === component.properties.reportApiName)}
-          objects={objects}
-          recordContext={component.properties.filterByCurrentRecord===false?undefined:{
-            objectApiName:object.apiName,recordId:String(record.Id),
-            ...(typeof component.properties.recordFilterFieldApiName==='string'
-              &&component.properties.recordFilterFieldApiName
-              ?{relationshipFieldApiName:component.properties.recordFilterFieldApiName}:{})
-          }} />
-      </section>;
+      if (component.type === 'Dashboard' || component.type === 'Report Chart') return null;
       return <div className="records-message" role="status" key={component.id}>{component.label} is not supported in record runtime.</div>;
     };
     const renderRuntimeRegion = (region: 'header' | 'main' | 'sidebar') =>

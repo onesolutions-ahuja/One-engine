@@ -19,6 +19,9 @@ services:
       - ./certs:/tmp/dms/custom-certs:ro
       - /etc/localtime:/etc/localtime:ro
     restart: unless-stopped
+    # Needed to block addresses after repeated wrong passwords.
+    cap_add:
+      - NET_ADMIN
     stop_grace_period: 1m
     security_opt:
       - no-new-privileges:true

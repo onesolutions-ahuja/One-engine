@@ -11,7 +11,9 @@ import re
 import os
 import time
 
-ALLOWED = {"status", "logs", "restart", "activate_release", "deploy_latest", "deploy_status", "mail_diagnostic", "mailbox_list", "mailbox_add", "mailbox_reset", "mailbox_delete", "sender_approve", "sender_release", "mailbox_scan"}
+ALLOWED = {"status", "logs", "restart", "activate_release", "deploy_latest", "deploy_status", "mail_diagnostic", "mailbox_list", "mailbox_add", "mailbox_reset", "mailbox_delete", "sender_approve", "sender_release", "mailbox_scan",
+           "mailbox_quota", "mailbox_suspend", "mailbox_resume", "alias_add", "alias_delete", "forward_set", "forward_clear",
+           "domain_dkim", "domain_dkim_create"}
 SERVICES = {"api", "worker"}
 MAX_INPUT = 4096
 
@@ -103,17 +105,125 @@ def release_sender(address):
             raise RuntimeError("OCI approved sender removal failed")
     return "RELEASED"
 
+MAIL_SETUP = ["/usr/bin/docker", "exec", "-i", "metadrive-docker-mailserver", "setup"]
+# Fixed scripts: the addresses arrive as positional arguments, never as script text.
+# A filter somebody wrote by hand is left alone.
+FORWARD = r"""set -eu
+home="/var/mail/${1#*@}/${1%@*}/home"; file="$home/.dovecot.sieve"; mark='# MetaDrive mail admin: forward a copy'
+if [ -e "$file" ] && [ "$(head -n 1 "$file")" != "$mark" ]; then exit 3; fi
+if [ -z "$2" ]; then rm -f "$file" "$home/.dovecot.svbin"; exit 0; fi
+mkdir -p "$home"
+printf '%s\nrequire ["copy"];\nredirect :copy "%s";\n' "$mark" "$2" > "$file.new"
+chown --reference="/var/mail/${1#*@}/${1%@*}" "$home" "$file.new"
+mv "$file.new" "$file"
+"""
+
+def mail_address(value):
+    if not isinstance(value, str) or len(value) > 254 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", value):
+        raise ValueError("Invalid mailbox")
+    return value
+
+def mail_setup(*args):
+    result = subprocess.run([*MAIL_SETUP, *args], input="", capture_output=True, text=True, timeout=17, check=False,
+                            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"})
+    if result.returncode:
+        raise RuntimeError("Mail operation failed")
+
+# The mail server's own "restrict" command matches part of an address (one@x also hits someone@x),
+# so whole lines are compared here. That command is still used once, to switch the list on.
+RESTRICT = r"""set -eu
+for way in send receive; do
+  file="/tmp/docker-mailserver/postfix-$way-access.cf"
+  if ! grep -q "postfix-$way-access.cf" /etc/postfix/main.cf; then
+    setup email restrict add "$way" setup@metadrive.invalid >/dev/null
+    setup email restrict del "$way" setup@metadrive.invalid >/dev/null
+  fi
+  touch "$file"
+  rest="$(awk -v who="$1" '$1 != who' "$file")"
+  { if [ -n "$rest" ]; then printf '%s\n' "$rest"; fi
+    if [ "$2" = block ]; then printf '%s \t\t REJECT\n' "$1"; fi; } > "$file.new"
+  cat "$file.new" > "$file"; rm -f "$file.new"
+done
+"""
+
+def mail_script(script, *args):
+    result = subprocess.run(["/usr/bin/docker", "exec", "-i", "metadrive-docker-mailserver", "/bin/bash", "-c", script, "script", *args],
+                            input="", capture_output=True, text=True, timeout=17, check=False,
+                            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"})
+    if result.returncode:
+        raise RuntimeError("Mail operation failed")
+
+def mailbox_settings(req, service, release):
+    if service != "api" or release is not None or req.get("password") is not None:
+        raise ValueError("Invalid mail operation")
+    action, address = req["action"], mail_address(req.get("address"))
+    target, quota = req.get("target"), req.get("quota")
+    if (target is not None) != (action in {"alias_add", "alias_delete", "forward_set"}) or (quota is not None) != (action == "mailbox_quota"):
+        raise ValueError("Invalid mail operation")
+    if action == "mailbox_quota":
+        if type(quota) is not int or not 0 <= quota <= 1048576:
+            raise ValueError("Invalid mailbox size")
+        mail_setup("quota", "set", address, "%dM" % quota if quota else "0")
+    elif action in {"mailbox_suspend", "mailbox_resume"}:
+        mail_script(RESTRICT, address, "block" if action == "mailbox_suspend" else "allow")
+    elif action in {"alias_add", "alias_delete"}:
+        # address is the extra address, target the mailbox its mail goes to.
+        mail_setup("alias", "add" if action == "alias_add" else "del", address, mail_address(target))
+    else:
+        mail_script(FORWARD, address, mail_address(target) if target is not None else "")
+    return "OK"
+
+def domain_dkim(req, service, release):
+    """The DKIM DNS record of one mail domain at the delivery service, as JSON; {} when there is none."""
+    domain = req.get("address")
+    if service != "api" or release is not None or req.get("password") is not None or not isinstance(domain, str):
+        raise ValueError("Invalid domain operation")
+    mail_address("a@" + domain)
+    oci, create = OciEmail(50), req["action"] == "domain_dkim_create"
+    live = lambda rows: [x for x in rows if x.get("lifecycle-state") not in {"DELETING", "DELETED", "FAILED"}]
+    find = lambda: next((x["id"] for x in live(oci.items("domain", "list", "--compartment-id", oci.compartment, "--name", domain, "--all"))
+                         if x.get("name") == domain), None)
+    domain_id = find()
+    if domain_id is None:
+        if not create:
+            return "{}"
+        if oci.call("domain", "create", "--compartment-id", oci.compartment, "--name", domain, "--wait-for-state", "ACTIVE").returncode:
+            raise RuntimeError("OCI email domain creation failed")
+        domain_id = find()
+    keys = lambda: live(oci.items("dkim", "list", "--email-domain-id", domain_id, "--all"))
+    found = keys()
+    if not found and create:
+        if oci.call("dkim", "create", "--email-domain-id", domain_id, "--name", "metadrive-" + time.strftime("%Y%m%d")).returncode:
+            raise RuntimeError("OCI DKIM creation failed")
+        found = keys()
+    if not found:
+        return "{}"
+    key = next((x for x in found if x.get("lifecycle-state") == "ACTIVE"), found[0])
+    result = oci.call("dkim", "get", "--dkim-id", key["id"])
+    if result.returncode:
+        raise RuntimeError("OCI DKIM lookup failed")
+    data = json.loads(result.stdout).get("data", {})
+    return json.dumps({"name": data.get("dns-subdomain-name") or "", "value": data.get("cname-record-value") or "",
+                       "active": data.get("lifecycle-state") == "ACTIVE"})
+
 def main():
     line = sys.stdin.buffer.readline(MAX_INPUT + 1)
     if len(line) > MAX_INPUT or not line.endswith(b"\n"):
         raise ValueError("Invalid request length")
     req = json.loads(line)
-    if not isinstance(req, dict) or set(req) - {"action", "service", "release", "address", "password", "offset"}:
+    if not isinstance(req, dict) or set(req) - {"action", "service", "release", "address", "password", "offset", "target", "quota"}:
         raise ValueError("Invalid request")
     action, service, release = req.get("action"), req.get("service", "api"), req.get("release")
     if action not in ALLOWED or service not in SERVICES:
         raise ValueError("Unsupported operation")
-    if action == "mailbox_scan":
+    settings = {"mailbox_quota", "mailbox_suspend", "mailbox_resume", "alias_add", "alias_delete", "forward_set", "forward_clear"}
+    if action not in settings and (req.get("target") is not None or req.get("quota") is not None):
+        raise ValueError("Invalid request")
+    if action in settings:
+        output = mailbox_settings(req, service, release)
+    elif action in {"domain_dkim", "domain_dkim_create"}:
+        output = domain_dkim(req, service, release)
+    elif action == "mailbox_scan":
         if service != "worker" or release is not None or req.get("password") is not None:
             raise ValueError("Invalid mailbox scan")
         address, offset = req.get("address"), req.get("offset", 0)

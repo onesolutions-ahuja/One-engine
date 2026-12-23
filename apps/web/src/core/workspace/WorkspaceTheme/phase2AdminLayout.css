@@ -214,7 +214,7 @@
 
 /* Two shorter configuration columns instead of one wide stack. */
 .lightning .named-credential-modal {
-  width: min(840px, calc(100vw - 32px));
+  width: min(1040px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   margin: 16px auto;
 }

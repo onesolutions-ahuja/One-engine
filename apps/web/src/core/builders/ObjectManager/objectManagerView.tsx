@@ -1986,7 +1986,7 @@ function ObjectManager({
         </div>
       </div>
       {editingField && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setEditingField(null); }}>
-        <section className="modal" role="dialog" aria-modal="true" aria-labelledby="field-details-title">
+        <section className="modal modal-wide modal-form-grid" role="dialog" aria-modal="true" aria-labelledby="field-details-title">
           <div className="modal-header"><h2 id="field-details-title">Field Details</h2><button className="icon-button dark" onClick={() => setEditingField(null)} aria-label="Close"><X size={18} /></button></div>
           <p className="modal-copy">Edit the field label and help metadata. The API name remains stable for existing references.</p>
           <PlatformPageSlot slotKey="field-object-29"><label className="form-label">Field Label<input className="form-control" value={editingField.label} onChange={(event) => setEditingField({ ...editingField, label: event.target.value })} /></label></PlatformPageSlot>

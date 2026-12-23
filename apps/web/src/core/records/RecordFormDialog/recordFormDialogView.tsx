@@ -514,7 +514,7 @@ export function RecordFormDialog({
     </div>;
   };
   return <div className={embedded ? "record-form-inline" : "record-form-backdrop"} role="presentation" onMouseDown={(event) => { if (!embedded && event.target === event.currentTarget && !saving) requestClose(); }}>
-    <section className="record-form-dialog surface" role={embedded ? "region" : "dialog"} aria-modal={embedded ? undefined : true} aria-labelledby="record-form-title" onKeyDown={(event) => { if (event.key === 'Escape' && !saving && !lookupDialogField) requestClose(); }}>
+    <section className={embedded ? 'record-form-dialog surface' : 'record-form-dialog record-form-dialog-wide surface'} role={embedded ? "region" : "dialog"} aria-modal={embedded ? undefined : true} aria-labelledby="record-form-title" onKeyDown={(event) => { if (event.key === 'Escape' && !saving && !lookupDialogField) requestClose(); }}>
       <header><div><div className="eyebrow">{object.label}</div><h2 id="record-form-title">{editing ? 'Edit Record' : `New ${object.label}`}</h2></div>
         <button className="icon-button" aria-label="Close" onClick={requestClose} disabled={saving}><X size={16} /></button></header>
       <form onSubmit={onSubmit}>

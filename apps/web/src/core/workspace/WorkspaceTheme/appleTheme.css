@@ -222,6 +222,18 @@
     border-radius: var(--md-radius-xl);
     box-shadow: var(--md-shadow-sheet);
   }
+  /* The open menu sits above the scrim (90): solid, with its title and search fixed and the list scrolling. */
+  .lightning .setup-layout > .setup-sidebar:not(.setup-sidebar-collapsed) {
+    height: calc(100dvh - 76px - env(safe-area-inset-top, 0px));
+    overflow: hidden;
+    background: var(--md-surface);
+    backdrop-filter: none;
+  }
+  .lightning .setup-layout > .setup-sidebar:not(.setup-sidebar-collapsed) .setup-tree {
+    max-height: none;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+  }
   .lightning .setup-layout > .setup-sidebar.setup-sidebar-collapsed { display: none; }
   .lightning .setup-layout > .workspace { min-width: 0; width: 100%; }
   .lightning :is(.page-builder-layout > .component-panel, .flow-workarea > .flow-toolbox) {

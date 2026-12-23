@@ -1,9 +1,11 @@
 name: GO screen compare
 
 # Draws every component of the published app and of GO with the same settings
-# and compares the pictures. Nothing is deployed.
+# and compares the pictures. Nothing is deployed. Only components whose own file
+# the last commit changed get every setting; the label full-compare does all.
 on:
   pull_request:
+    types: [opened, synchronize, labeled]
     paths:
       - 'apps/flutter/smart_widgets/**'
       - 'apps/server/src/go-codegen/**'
@@ -19,6 +21,9 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -30,7 +35,12 @@ jobs:
       - run: npm ci
       - run: pip install playwright pillow numpy
       - name: Build both sides
+        env:
+          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-compare') }}
         run: |
+          if [ "$FULL" != true ]; then
+            export COMPARE_TYPES=$(git diff --name-only HEAD~1 | grep -oE 'src/smart_[a-z_]+\.dart$|component-libraries/smart_[a-z_]+/' | grep -oE 'smart_[a-z_]+' | sort -u | paste -sd,)
+          fi
           node apps/flutter/tool/setup_assets.mjs
           node apps/server/src/go-codegen/screen-compare/build.mjs /tmp/sc
           cd /tmp/sc/go && flutter pub get && flutter build web --release --no-web-resources-cdn
@@ -51,4 +61,38 @@ jobs:
             /tmp/sc/diff
             /tmp/sc/result.json
             /tmp/sc/cases.json
+          retention-days: 7
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: npm ci
+      - run: pip install playwright pillow numpy
+      - name: Build both sides
+        run: |
+          node apps/flutter/tool/setup_assets.mjs
+          node apps/server/src/go-codegen/screen-compare/build.mjs /tmp/pg pages
+          cd /tmp/pg/go && flutter pub get && flutter build web --release --no-web-resources-cdn
+      - name: Pictures
+        run: |
+          mkdir -p /tmp/pg/pics
+          cd apps/server/src/go-codegen/screen-compare
+          python shoot-pages.py /tmp/pg/web /tmp/pg/pics web /tmp/pg/cases.json
+          python shoot-pages.py /tmp/pg/go/build/web /tmp/pg/pics go /tmp/pg/cases.json
+      - name: Compare
+        run: python apps/server/src/go-codegen/screen-compare/compare-pages.py /tmp/pg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: page-compare
+          path: /tmp/pg/diff
           retention-days: 7

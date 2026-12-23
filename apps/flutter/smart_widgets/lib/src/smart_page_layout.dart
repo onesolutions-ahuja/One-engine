@@ -427,8 +427,9 @@ class SmartPageCanvas extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget canvas = Stack(clipBehavior: Clip.hardEdge, children: children);
+    final Color fill = smartColor(canvasFillColor) ?? const Color(0xFFFFFFFF);
     return ColoredBox(
-      color: smartColor(canvasFillColor) ?? const Color(0xFFFFFFFF),
+      color: standalone ? fill : smartPageSurround,
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           final double width =
@@ -458,7 +459,7 @@ class SmartPageCanvas extends StatelessWidget {
                 width: canvasWidth,
                 height: canvasHeight,
                 scale: sizing.scale,
-                child: canvas,
+                child: ColoredBox(color: fill, child: canvas),
               ),
             ),
           );
@@ -490,6 +491,40 @@ class SmartContainerCanvas extends StatelessWidget {
         width: width,
         height: height,
         child: Stack(clipBehavior: Clip.none, children: children),
+      );
+}
+
+/// What shows round a page that is smaller than the screen.
+const Color smartPageSurround = Color(0xFFF5F5F7);
+
+/// A template page on the screen: at most 1500 wide, in the middle, with room
+/// round its content; it is as tall as its content and scrolls.
+class SmartTemplateFrame extends StatelessWidget {
+  const SmartTemplateFrame({super.key, this.fill, required this.child});
+
+  final Color? fill;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: smartPageSurround,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints screen) =>
+              SingleChildScrollView(
+            child: Align(
+              alignment: Alignment.topCenter,
+              heightFactor: 1,
+              child: Container(
+                width: math.min(1500, screen.maxWidth),
+                color: fill ?? const Color(0xFFFFFFFF),
+                padding: screen.maxWidth <= 820
+                    ? const EdgeInsets.fromLTRB(14, 18, 14, 28)
+                    : const EdgeInsets.fromLTRB(30, 26, 30, 40),
+                child: child,
+              ),
+            ),
+          ),
+        ),
       );
 }
 
@@ -587,12 +622,14 @@ class SmartTemplatePage extends StatelessWidget {
           if (box.region == region) box,
       ];
 
-  Widget _column(List<SmartFlowBox> boxes, {bool fillHeight = false}) => Column(
+  Widget _column(List<SmartFlowBox> boxes,
+          {bool fillHeight = false, double gap = 14}) =>
+      Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
         children: <Widget>[
           for (int index = 0; index < boxes.length; index++) ...<Widget>[
-            if (index > 0) const SizedBox(height: 14),
+            if (index > 0 && gap > 0) SizedBox(height: gap),
             if (fillHeight && boxes[index].fillRegion)
               Expanded(child: boxes[index])
             else
@@ -602,9 +639,9 @@ class SmartTemplatePage extends StatelessWidget {
       );
 
   Widget _scrolling(List<SmartFlowBox> boxes,
-      {EdgeInsets padding = EdgeInsets.zero}) {
+      {EdgeInsets padding = EdgeInsets.zero, double gap = 14}) {
     final bool fills = boxes.any((SmartFlowBox box) => box.fillRegion);
-    final Widget column = _column(boxes, fillHeight: fills);
+    final Widget column = _column(boxes, fillHeight: fills, gap: gap);
     return Padding(
       padding: padding,
       child: fills ? column : SingleChildScrollView(child: column),
@@ -623,19 +660,20 @@ class SmartTemplatePage extends StatelessWidget {
         hasSidebar ? _region('sidebar') : const <SmartFlowBox>[];
     final Color? fill = smartColor(canvasFillColor);
     if (!fullscreen) {
-      return ColoredBox(
-        color: fill ?? const Color(0xFFFFFFFF),
-        child: SingleChildScrollView(
-          child: Column(
+      return SmartTemplateFrame(
+        fill: fill,
+        child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (header.isNotEmpty) ...<Widget>[
-                _column(header),
-                const SizedBox(height: 14),
-              ],
-              if (sidebar.isEmpty)
+              // Header parts touch each other and what follows.
+              _column(header, gap: 0),
+              if (!hasSidebar)
                 _column(main)
-              else
+              else if (screen.width <= 600) ...<Widget>[
+                _column(main),
+                const SizedBox(height: 14),
+                _column(sidebar),
+              ] else
                 LayoutBuilder(
                   builder: (BuildContext context, BoxConstraints constraints) {
                     // minmax(0,2fr) minmax(220px,1fr), gap 14.
@@ -653,7 +691,6 @@ class SmartTemplatePage extends StatelessWidget {
                 ),
             ],
           ),
-        ),
       );
     }
     if (presentationLayout == 'rail-checkout') {
@@ -673,13 +710,13 @@ class SmartTemplatePage extends StatelessWidget {
                       border:
                           Border(right: BorderSide(color: Color(0xFFEEEEEE))),
                     ),
-                    child: _scrolling(header),
+                    child: _scrolling(header, gap: 0),
                   ),
                   Expanded(
                     child: ColoredBox(
                       color: fill ?? const Color(0xFFF8F8F8),
                       child: _scrolling(main,
-                          padding: EdgeInsets.all(phone ? 10 : 24)),
+                          gap: 0, padding: EdgeInsets.all(phone ? 10 : 24)),
                     ),
                   ),
                 ],
@@ -692,7 +729,7 @@ class SmartTemplatePage extends StatelessWidget {
                   color: Color(0xFFFFFFFF),
                   border: Border(top: BorderSide(color: Color(0xFFE9E9E9))),
                 ),
-                child: _column(sidebar, fillHeight: true),
+                child: _column(sidebar, fillHeight: true, gap: 0),
               ),
           ],
         ),
@@ -705,7 +742,7 @@ class SmartTemplatePage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (header.isNotEmpty) _column(header),
+          if (header.isNotEmpty) _column(header, gap: 0),
           Expanded(
             child: !hasSidebar
                 ? mainRegion

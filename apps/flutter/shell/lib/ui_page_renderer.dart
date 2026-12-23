@@ -324,6 +324,7 @@ class _UiPageRendererState extends State<UiPageRenderer> {
                 bindingFor: _bindingFor,
                 standalone: standalone,
                 canvasFit: widget.canvasFit,
+                fill: background,
               )
             : _TemplatePage(
                 roots: roots,
@@ -343,7 +344,10 @@ class _UiPageRendererState extends State<UiPageRenderer> {
               );
         final ShellSettings? settings = widget.settings;
         final Widget pageBody = ColoredBox(
-          color: background,
+          // Round a page smaller than the screen; the page draws its own fill.
+          color: mode == 'free-canvas' && !standalone
+              ? smartPageSurround
+              : background,
           child: settings == null
               ? body
               : _SettingsScope(settings: settings, child: body),
@@ -379,11 +383,13 @@ class _FreeCanvasPage extends StatelessWidget {
     required this.bindingFor,
     required this.standalone,
     required this.canvasFit,
+    required this.fill,
   });
 
   final List<Map<String, dynamic>> roots;
   final bool standalone;
   final ShellCanvasFit canvasFit;
+  final Color fill;
   final double canvasWidth;
   final double canvasHeight;
   final double availableWidth;
@@ -498,7 +504,7 @@ class _FreeCanvasPage extends StatelessWidget {
           width: canvasWidth + extraWidth,
           height: canvasHeight,
           scale: sizing.scale,
-          child: canvas,
+          child: ColoredBox(color: fill, child: canvas),
         ),
       ),
     );
@@ -545,10 +551,10 @@ class _TemplatePage extends StatelessWidget {
       ];
 
   Widget _column(List<Map<String, dynamic>> components,
-      {bool fillHeight = false}) {
+      {bool fillHeight = false, double gap = 14}) {
     final List<Widget> children = [
       for (int index = 0; index < components.length; index++) ...[
-        if (index > 0) const SizedBox(height: 14),
+        if (index > 0 && gap > 0) SizedBox(height: gap),
         if (fillHeight && componentFillRegion(components[index]))
           Expanded(
             child: _FlowComponent(
@@ -577,9 +583,9 @@ class _TemplatePage extends StatelessWidget {
   /// component has fillRegion - then the column takes the full region
   /// height and that component expands to fill it (web height:100%).
   Widget _regionBody(List<Map<String, dynamic>> components,
-      {EdgeInsets padding = EdgeInsets.zero}) {
+      {EdgeInsets padding = EdgeInsets.zero, double gap = 14}) {
     final bool fills = components.any(componentFillRegion);
-    final Widget column = _column(components, fillHeight: fills);
+    final Widget column = _column(components, fillHeight: fills, gap: gap);
     return Padding(
       padding: padding,
       child: fills ? column : SingleChildScrollView(child: column),
@@ -595,17 +601,20 @@ class _TemplatePage extends StatelessWidget {
     final List<Map<String, dynamic>> sidebar =
         hasSidebar ? _region('sidebar') : const [];
     if (!fullscreen) {
-      return SingleChildScrollView(
+      return SmartTemplateFrame(
+        fill: smartColorForShell(canvasFillColor),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (header.isNotEmpty) ...[
-              _column(header),
-              const SizedBox(height: 14)
-            ],
-            if (sidebar.isEmpty)
+            // Header parts touch each other and what follows.
+            _column(header, gap: 0),
+            if (!hasSidebar)
               _column(main)
-            else
+            else if (MediaQuery.sizeOf(context).width <= 600) ...[
+              _column(main),
+              const SizedBox(height: 14),
+              _column(sidebar),
+            ] else
               LayoutBuilder(
                 builder: (BuildContext context, BoxConstraints constraints) {
                   // grid-template-columns: minmax(0,2fr) minmax(220px,1fr), gap 14.
@@ -642,14 +651,14 @@ class _TemplatePage extends StatelessWidget {
                     color: Color(0xFFFFFFFF),
                     border: Border(right: BorderSide(color: Color(0xFFEEEEEE))),
                   ),
-                  child: _regionBody(header),
+                  child: _regionBody(header, gap: 0),
                 ),
                 Expanded(
                   child: ColoredBox(
                     color: smartColorForShell(canvasFillColor) ??
                         const Color(0xFFF8F8F8),
                     child: _regionBody(main,
-                        padding: EdgeInsets.all(phone ? 10 : 24)),
+                        gap: 0, padding: EdgeInsets.all(phone ? 10 : 24)),
                   ),
                 ),
               ],
@@ -668,7 +677,9 @@ class _TemplatePage extends StatelessWidget {
                     ? null
                     : const Border(top: BorderSide(color: Color(0xFFE9E9E9))),
               ),
-              child: overlayOpen ? null : _column(sidebar, fillHeight: true),
+              child: overlayOpen
+                  ? null
+                  : _column(sidebar, fillHeight: true, gap: 0),
             ),
         ],
       );
@@ -689,7 +700,7 @@ class _TemplatePage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (header.isNotEmpty) _column(header),
+          if (header.isNotEmpty) _column(header, gap: 0),
           Expanded(
             child: LayoutBuilder(
               builder: (BuildContext context, BoxConstraints constraints) {

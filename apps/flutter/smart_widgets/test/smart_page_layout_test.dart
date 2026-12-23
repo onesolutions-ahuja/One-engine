@@ -127,8 +127,8 @@ void main() {
       ),
     );
     expect(tester.getRect(find.byKey(const ValueKey<String>('b'))),
-        const Rect.fromLTWH(0, 54, 800, 60));
+        const Rect.fromLTWH(30, 80, 760, 60));
     expect(tester.getRect(find.byKey(leaf)),
-        const Rect.fromLTWH(814, 0, 400, 30));
+        const Rect.fromLTWH(804, 26, 380, 30));
   });
 }

@@ -24,7 +24,7 @@ const card = { ...list, cardDescription: '=@Item.Note', cardValue: '=@Item.Price
   cardsPerRow: 2, cardsPerColumn: 1, ...flows('click', 'customButton1', 'customButton2') };
 
 // type -> box size and the settings every box of that type starts with.
-const BASE = {
+export const BASE = {
   smart_button: [200, 70, { label: 'Take Payment', iconId: 'home', ...flows('click') }],
   smart_label: [200, 60, { label: 'Order total' }],
   smart_text: [220, 60, { label: 'Phone number', readonly: false }],
@@ -95,7 +95,9 @@ export function valuesFor(type, key) {
   return [];
 }
 
-export function buildCases() {
+/** only: comma-separated types to compare in full; of the others just the plain component. */
+export function buildCases(only) {
+  const full = only === undefined ? null : new Set(only.split(','));
   const cases = [], notCompared = [];
   for (const [type, keys] of Object.entries(platformSettings())) {
     if (SKIPPED_TYPES.includes(type)) continue;
@@ -103,6 +105,7 @@ export function buildCases() {
     const add = (key, value) => cases.push({ id: `c${cases.length}`, type, key, value, w, h,
       properties: key ? { ...base, [key]: value } : base });
     add('', null);
+    if (full && !full.has(type)) continue;
     for (const key of [...keys].sort()) {
       if (NO_EFFECT['*'].includes(key) || NO_EFFECT[type]?.includes(key) || DATA_SETTINGS.has(key)
         || DATA_SETTINGS.has(`${type}.${key}`) || ['actionFlows', 'width', 'height', 'visibleFormula', 'disabledFormula'].includes(key)) continue;

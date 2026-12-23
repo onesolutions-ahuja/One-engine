@@ -11,6 +11,7 @@
 // by the host/data engine; binding onChange/onTap route the action
 // with componentId + functionsKey through a stub transport (no server
 // yet). No login/fetch/offline here.
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -21,7 +22,7 @@ import 'smart_component_factory.g.dart';
 
 /// A component event, as the web onAction({event, value}) plus the id of
 /// the component that fired it, so the shell can route it to the server.
-typedef ShellActionCallback = void Function(
+typedef ShellActionCallback = FutureOr<void> Function(
     String componentId, String event, Object? value);
 
 /// Binding action transport (stub until Agent 2 server wiring): the
@@ -882,7 +883,8 @@ class _ComponentRenderer extends StatelessWidget {
             child,
       ];
 
-  void _fire(String event, Object? value) => onAction?.call(_id, event, value);
+  FutureOr<void> _fire(String event, Object? value) =>
+      onAction?.call(_id, event, value);
 
   /// Container children: absolute in free-canvas (nestedCanvasStyle),
   /// flowing column in template. No-position canvas children stack

@@ -28,6 +28,7 @@ Map<String, dynamic> uiPackage([int version = 3]) => {
           'components': [
             {
               'id': 'title',
+              'stateName': 'Title',
               'type': 'smart_label',
               'label': 'Title',
               'visible': true,
@@ -240,8 +241,9 @@ class FakeGoServer {
           socket.destroy();
         } else {
           json(200, {
-            'Values': {'title': 'Paid'},
-            'Effects': <dynamic>[],
+            'Effects': [
+              {'Kind': 'set-value', 'Component': 'title', 'Value': 'Paid'}
+            ],
             'Warnings': <dynamic>[],
             'Needs': null,
             'Wait': null,
@@ -484,6 +486,8 @@ void main() {
     expect(action['bindingKey'], 'home/pay/actionFlows');
     expect(action['event'], 'click');
     expect(action['requestId'], isNotEmpty);
+    // The page's values travel in the words formulas use.
+    expect((action['values'] as Map)['ThisPage'], isA<Map<String, dynamic>>());
     // Resolved value landed in the title component only.
     expect(find.text('Paid'), findsOneWidget);
     expect(find.text('Other stays'), findsOneWidget);

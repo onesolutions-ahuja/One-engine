@@ -39,6 +39,31 @@ Map<String, Object?> _effects(List<Map<String, Object?>> effects) =>
     <String, Object?>{'Effects': effects};
 
 void main() {
+  test('picking a parent forgets what was picked under it', () {
+    final SmartPageValues values = SmartPageValues(
+      names: const <String, String>{'a': 'Tabs', 'b': 'Items'},
+      collections: const <String, List<String>>{
+        'a': <String>['Category'],
+      },
+      clears: const <String, List<String>>{
+        'part:tabs': <String>['part:items', 'value:itemId'],
+      },
+    );
+    values
+      ..publish('a', 'drinks')
+      ..publish('b', 'tea')
+      ..setProperty('Items', 'itemId', 't1')
+      ..takeChanged()
+      ..publish('a', 'food');
+    expect(values['Tabs'], 'food');
+    expect(values['Category'], 'food');
+    expect(values['Items'], isNull);
+    expect(values.toJson()['itemId'], isNull);
+    expect(values.takeCleared(), <String>['items']);
+    expect(values.takeChanged(),
+        unorderedEquals(<String>['Tabs', 'Category', 'Items', 'itemId']));
+  });
+
   late _Server server;
   late Map<String, SmartBindingController> bindings;
   late GlobalKey<NavigatorState> navigator;

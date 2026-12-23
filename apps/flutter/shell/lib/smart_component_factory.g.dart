@@ -4,8 +4,39 @@
 // to the widget constructor; an absent property takes the constructor
 // default, exactly like Agent 3 generated code omitting it.
 
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:smart_widgets/smart_widgets.dart';
+
+/// The events each widget reports by itself. A tap or change that is not
+/// here comes through the component's binding (an icon's tap).
+const Map<String, Set<String>> smartComponentEvents = <String, Set<String>>{
+  'smart_button': <String>{'click', 'change'},
+  'smart_calendar': <String>{'click', 'change'},
+  'smart_card_grid': <String>{'change', 'click', 'customButton1', 'customButton2'},
+  'smart_cart': <String>{'click', 'qtyIcon', 'customButton1', 'customButton2', 'change', 'customButton3', 'customButton4'},
+  'smart_container': <String>{'change'},
+  'smart_dock': <String>{'click', 'dockItem1', 'dockItem2', 'dockItem3', 'dockItem4', 'dockItem5', 'dockItem6', 'dockItem7', 'dockItem8', 'dockItem9', 'dockItem10', 'dockItem11', 'dockItem12'},
+  'smart_id_card': <String>{'change', 'click'},
+  'smart_image': <String>{'change'},
+  'smart_keyboard': <String>{'change', 'click', 'dismiss'},
+  'smart_lookup': <String>{'change', 'select'},
+  'smart_multipage': <String>{'change'},
+  'smart_navigation': <String>{'change'},
+  'smart_numpad': <String>{'click', 'change', 'clear', 'backspace', 'customButton1', 'customButton2', 'customButton3'},
+  'smart_profile_grid': <String>{'change', 'click'},
+  'smart_scanner': <String>{'scan'},
+  'smart_search': <String>{'change', 'enter'},
+  'smart_selector': <String>{'change'},
+  'smart_spacemap': <String>{'click', 'longPress', 'change'},
+  'smart_table': <String>{'customButton1', 'customButton2', 'customButton3', 'customButton4', 'rowSelect'},
+  'smart_tabs': <String>{'change'},
+  'smart_text': <String>{'change'},
+  'smart_ticket_board': <String>{'click', 'change', 'longPress', 'customButton1', 'customButton2'},
+  'smart_toggle': <String>{'click', 'change'},
+  'smart_video': <String>{'ended'},
+};
 
 /// Builds the smart widget for one ui.json component, or null when the
 /// type is not a smart component (the shell shows its placeholder).
@@ -18,7 +49,7 @@ Widget? buildSmartComponent({
   required SmartBindingController binding,
   required List<Widget> children,
   required List<SmartMultipagePage> pages,
-  required void Function(String event, Object? value) fire,
+  required FutureOr<void> Function(String event, Object? value) fire,
 }) {
   String textProperty(
       Map<String, dynamic> properties, String name, String fallback) {
@@ -60,7 +91,14 @@ Widget? buildSmartComponent({
     return value is num || value is String ? value : null;
   }
 
-  final String? label = component['label'] as String?;
+  // The caption setting wins over the component's own saved label; a type
+  // name saved as label is no caption.
+  final Object? saved = component['properties'];
+  final String? own = saved is Map && saved.containsKey('label')
+      ? nullableTextProperty(properties, 'label')
+      : nullableTextProperty(properties, 'label') ??
+          component['label'] as String?;
+  final String? label = own == type ? null : own;
   return switch (type) {
     'smart_button' => SmartButton(
         binding: binding,

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, lstatSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE, formulaScope, isFormulaValue, widgetForType } from './catalog.mjs';
-import { componentInstanceNames, componentStateName } from './component-names.mjs';
+import { collectionNames, componentInstanceNames, componentStateName, pageClears } from './component-names.mjs';
 import { convertBindingValue, collectSubs } from './formula/bindings.mjs';
 import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
@@ -195,9 +195,11 @@ function convertPage(page, report, context = {}) {
   const nodes = new Map();
   // @ThisPage.<name> of every part, by the published app's rule.
   const stateNames = componentInstanceNames(flat);
+  const clears = pageClears(flat, stateNames);
   for (const c of flat) {
     const type = normalizeType(c.type);
     const stateName = componentStateName(stateNames.get(c.id));
+    const collections = collectionNames(c.properties);
     const widget = widgetForType(type);
     if (!widget) {
       // Proper converter, no shortcuts: a component the catalog does not
@@ -324,6 +326,7 @@ function convertPage(page, report, context = {}) {
       id: c.id, type, ...(c.type !== type ? { sourceType: c.type } : {}), widget,
       ...(c.label !== undefined ? { label: c.label } : {}), ...(c.name ? { name: c.name } : {}),
       ...(stateName ? { stateName } : {}),
+      ...(collections.length ? { collections } : {}),
       ...(c.visible !== undefined ? { visible: c.visible } : {}),
       ...(Object.keys(extraTop).length ? { meta: extraTop } : {}),
       ...(c.region ? { region: c.region } : {}),
@@ -385,6 +388,7 @@ function convertPage(page, report, context = {}) {
       .filter((k) => page[k] !== undefined).map((k) => [k === 'layoutMode' ? 'mode' : k, page[k]])),
     meta: pageMeta,
     componentCount: flat.length,
+    ...(Object.keys(clears).length ? { clears } : {}),
     components: roots,
   };
 }
@@ -519,6 +523,11 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     report.warnings.push(`home page ${homePageApiName} is not in the published pages`);
   const printTemplates = new Set(
     pages.filter((p) => p.pageType === PRINT_TEMPLATE).map((p) => p.apiName));
+  // GO is matched to the published app on free-canvas pages only.
+  for (const page of pages) {
+    if (page.pageType === PRINT_TEMPLATE || page.layout.mode === 'free-canvas') continue;
+    report.warnings.push(`${page.variantKey}: this is a template page (header/main/sidebar); GO shows it, but it can look a little different from the published app`);
+  }
   const startPages = new Set([homePageApiName, ...Object.values(norm.homePages ?? {}),
     norm.appMeta?.settings?.guestAccess?.page]);
   for (const page of startPages) {

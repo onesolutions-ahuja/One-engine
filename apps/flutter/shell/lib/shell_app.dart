@@ -15,8 +15,8 @@ import 'login_screen.dart';
 import 'package:flutter_offline/flutter_offline.dart';
 import 'report_api_unavailable.dart';
 import 'secure_storage.dart';
+import 'shell_page.dart';
 import 'token_store.dart';
-import 'ui_page_renderer.dart';
 
 /// Shell configuration. serverBaseUrl serves both the platform login
 /// (/api/auth/login) and the Go runtime (/api/go/...) unless
@@ -74,7 +74,8 @@ class GoPublishShell extends StatefulWidget {
 }
 
 class _GoPublishShellState extends State<GoPublishShell>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver
+    implements ShellPageHost {
   late final GoServerClient _client = widget.client ??
       GoServerClient(
           serverBaseUrl: widget.config.serverBaseUrl,
@@ -106,14 +107,12 @@ class _GoPublishShellState extends State<GoPublishShell>
   // token, so parallel session errors must share one refresh or
   // the loser presents the just-revoked token and fails.
   Future<String>? _appRefreshInFlight;
-  String? _currentPageApiName;
-  final Map<String, SmartBindingController> _bindings = {};
-  final ShellSettings _settings = ShellSettings();
-  final Map<String, Object?> _pageValues = {};
+  // The page in this window; a new visit is a new page.
+  SmartScreenRequest _current = const SmartScreenRequest();
+  int _visit = 0;
   OfflineStore? _offlineStore;
   int? _layoutVersion;
   int _queuedCount = 0;
-  int _requestCounter = 0;
 
   bool get _customDomain => _hostBinding?.isCustomDomainApp ?? false;
 
@@ -136,10 +135,6 @@ class _GoPublishShellState extends State<GoPublishShell>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    for (final SmartBindingController controller in _bindings.values) {
-      controller.dispose();
-    }
-    _settings.dispose();
     unawaited(_offlineStore?.close() ?? Future<void>.value());
     super.dispose();
   }
@@ -240,15 +235,11 @@ class _GoPublishShellState extends State<GoPublishShell>
     await _tokenStore.write(
         ShellTokenKeys.appRefreshToken, tokens.refreshToken);
     await _tokenStore.write(ShellTokenKeys.appApiName, appApiName);
-    _clearBindings();
-    _pageValues.clear();
     await _openOfflineStore(appApiName);
     await _loadLayout();
     await _loadAssetPaths();
-    _currentPageApiName =
-        _uiPackage?['homePageApiName'] as String? ?? _firstPageApiName();
+    _show(SmartScreenRequest(page: _homePage() ?? ''));
     if (mounted) setState(() => _phase = _Phase.app);
-    await _loadPageData();
     await _syncOffline(showMessage: false);
   }
 
@@ -258,6 +249,26 @@ class _GoPublishShellState extends State<GoPublishShell>
             in uiPackage?['pages'] as List<dynamic>? ?? const [])
           if (page is! Map || page['pageType'] != 'Print Template') page,
       ];
+
+  String? _homePage() =>
+      _uiPackage?['homePageApiName'] as String? ?? _firstPageApiName();
+
+  void _show(SmartScreenRequest request) {
+    _current = request;
+    _visit++;
+    if (mounted && _phase == _Phase.app) setState(() {});
+  }
+
+  /// The screen [name] means, any case; null when the app has none.
+  Map<String, dynamic>? _screenNamed(String name) {
+    for (final dynamic page in _screens(_uiPackage)) {
+      if (page is Map<String, dynamic> &&
+          '${page['apiName']}'.toLowerCase() == name.toLowerCase()) {
+        return page;
+      }
+    }
+    return null;
+  }
 
   String? _firstPageApiName() {
     final List<dynamic> pages = _screens(_uiPackage);
@@ -326,20 +337,17 @@ class _GoPublishShellState extends State<GoPublishShell>
   }
 
   /// Atomic layout swap: replace package + version together, drop
-  /// bindings built from the old layout, keep the current page when
-  /// it still exists.
+  /// what the old layout showed, keep the current page when it still
+  /// exists.
   void _swapLayout(Map<String, dynamic> uiPackage, int? version) {
     final bool changed = version != _layoutVersion || _uiPackage == null;
     _uiPackage = uiPackage;
     _layoutVersion = version ?? _layoutVersion;
     if (!changed) return;
-    _clearBindings();
-    final List<dynamic> pages = _screens(uiPackage);
-    final bool pageExists = pages.any((dynamic page) =>
-        page is Map<String, dynamic> && page['apiName'] == _currentPageApiName);
-    if (!pageExists) {
-      _currentPageApiName =
-          uiPackage['homePageApiName'] as String? ?? _firstPageApiName();
+    if (_phase == _Phase.app) {
+      _show(_screenNamed(_current.page) == null
+          ? SmartScreenRequest(page: _homePage() ?? '')
+          : _current);
     }
     if (mounted && _phase == _Phase.app) setState(() {});
   }
@@ -355,7 +363,6 @@ class _GoPublishShellState extends State<GoPublishShell>
     if (_layoutVersion != before) {
       await _loadAssetPaths();
       _showMessage('App updated to version $_layoutVersion.');
-      await _loadPageData();
     }
     await _syncOffline(showMessage: false);
   }
@@ -413,358 +420,75 @@ class _GoPublishShellState extends State<GoPublishShell>
     }
   }
 
+  /// Every page open now asks for its data again.
   Future<void> _loadPageData() async {
-    final String? page = _currentPageApiName;
-    if (page == null) return;
-    try {
-      late final Map<String, dynamic> body;
-      final OfflineStore? store = _offlineStore;
-      if (store != null) {
-        try {
-          final CachedData cached = await store.fetchAndCachePageData(page,
-              values: Map<String, Object?>.of(_pageValues));
-          body = cached.body.cast<String, dynamic>();
-        } on OfflineTransportException catch (error) {
-          final CachedData? cached = await store.readCachedPageData(page);
-          if (cached == null) {
-            _showMessage('Could not load page data. ${error.message}');
-            return;
-          }
-          body = cached.body.cast<String, dynamic>();
-          _showMessage('Offline: showing saved page data.');
-        }
-      } else {
-        body = await _withAppToken((String token) => _client.fetchPageData(
-            appApiName: _appApiName,
-            pageApiName: page,
-            accessToken: token,
-            values: Map<String, Object?>.of(_pageValues)));
-      }
-      _applyPageData(body);
-    } on ShellServerException catch (error) {
-      _showMessage('Could not load page data. ${error.message}');
+    for (final SmartPageSession page in SmartPageSession.open.toList()) {
+      await page.load();
     }
   }
 
-  /// Page data keys are "<page>/<component>" for a component's rows and
-  /// "<page>/<component>/<property>" for one worked-out setting. Rows,
-  /// shown text, held value, rights and Show when / Disable when go to
-  /// that component's controller (smart_page_data.dart, the same rules
-  /// as the published web app); any other setting goes to [_settings].
-  void _applyPageData(Map<String, dynamic> body) {
-    final Map<String, dynamic> data =
-        body['data'] as Map<String, dynamic>? ?? const {};
-    data.forEach((String bindingKey, dynamic result) {
-      if (bindingKey.contains('#')) return;
-      final List<String> parts = bindingKey.split('/');
-      if (parts.length < 2) return;
-      _applyBindingResult(parts[1], parts.skip(2).join('/'), result);
-    });
-  }
+  // ShellPageHost -----------------------------------------------------
 
-  void _applyBindingResult(
-      String componentId, String property, Object? result) {
-    final SmartBindingController? controller = _bindings[componentId];
-    final SmartBinding? next = controller == null
-        ? null
-        : smartBindingWithResult(controller.value, property, result);
-    if (next != null) {
-      controller!.update((_) => next);
-    } else if (property.isNotEmpty) {
-      _settings.set(componentId, property, result);
-    }
-  }
+  @override
+  late final SmartPageServer server = _ShellPageServer(this);
 
-  /// VALUE / PROPERTY from an action: the component's own state, else
-  /// one of its settings (colour, caption...).
-  void _applyPropertyEffect(
-      String componentId, String property, Object? value) {
-    SmartBinding change(SmartBinding current) =>
-        switch (property.toLowerCase()) {
-          '' || 'value' || 'text' => current.copyWith(
-              value: value,
-              displayText: value is String ? value : current.displayText),
-          'visible' => current.copyWith(visible: smartFormulaTruth(value)),
-          'disabled' => current.copyWith(disabled: smartFormulaTruth(value)),
-          'readonly' => current.copyWith(readonly: smartFormulaTruth(value)),
-          'error' => current.copyWith(error: value?.toString()),
-          _ => current,
-        };
-    final SmartBindingController? controller = _bindings[componentId];
-    if (controller == null) return;
-    final SmartBinding next = change(controller.value);
-    if (next != controller.value) {
-      controller.update((_) => next);
-    } else {
-      _settings.set(componentId, property, value);
-    }
-  }
+  @override
+  SmartAssets get assets => _assets();
 
-  bool _hasBindingWrapper(String componentId) {
-    bool found = false;
-    void walk(List<dynamic> components) {
-      for (final dynamic component in components) {
-        if (component is! Map<String, dynamic>) continue;
-        if (component['id'] == componentId) {
-          final Map<String, dynamic> properties =
-              component['properties'] as Map<String, dynamic>? ?? const {};
-          found = properties.values.any(
-              (Object? value) => value is Map && value['kind'] == 'binding');
-        }
-        walk(component['children'] as List<dynamic>? ?? const []);
-      }
-    }
+  @override
+  SmartReportApi get reportApi => UnavailableReportApi(_appApiName);
 
-    for (final dynamic page
-        in _uiPackage?['pages'] as List<dynamic>? ?? const []) {
-      if (page is Map<String, dynamic> &&
-          page['apiName'] == _currentPageApiName) {
-        walk(page['components'] as List<dynamic>? ?? const []);
-      }
-    }
-    return found;
-  }
+  @override
+  String? get timeZone => widget.config.timeZone;
 
-  /// Binding key for one component event: the actionFlows binding
-  /// wrapper when saved, else any binding property, else the contract
-  /// pattern "<variantKey>/<componentId>/actionFlows".
-  String _bindingKeyFor(String componentId, String? functionsKey) {
-    if (functionsKey != null && functionsKey.isNotEmpty) return functionsKey;
-    String variantKey = _currentPageApiName ?? '';
-    Map<String, dynamic>? component;
-    void walk(List<dynamic> components) {
-      for (final dynamic entry in components) {
-        if (entry is! Map<String, dynamic>) continue;
-        if (entry['id'] == componentId) component = entry;
-        walk(entry['children'] as List<dynamic>? ?? const []);
-      }
-    }
+  @override
+  BuildContext? get overlayContext => mounted ? context : null;
 
-    for (final dynamic page
-        in _uiPackage?['pages'] as List<dynamic>? ?? const []) {
-      if (page is Map<String, dynamic> &&
-          page['apiName'] == _currentPageApiName) {
-        variantKey = page['variantKey'] as String? ?? variantKey;
-        walk(page['components'] as List<dynamic>? ?? const []);
-      }
-    }
-    final Map<String, dynamic> properties =
-        component?['properties'] as Map<String, dynamic>? ?? const {};
-    for (final String name in ['actionFlows', ...properties.keys]) {
-      final Object? value = properties[name];
-      if (value is Map && value['kind'] == 'binding') {
-        final Object? key = value['functionsKey'];
-        if (key is String && key.isNotEmpty) return key;
-      }
-    }
-    return '$variantKey/$componentId/actionFlows';
-  }
+  @override
+  void showNote(String message) => _showMessage(message);
 
-  Future<void> _runAction({
-    required String componentId,
-    required String bindingKey,
-    required String event,
-    Object? value,
-    Map<String, Object?> answers = const {},
-  }) async {
-    final SmartBindingController? controller = _bindings[componentId];
-    controller
-        ?.update((SmartBinding current) => current.copyWith(working: true));
-    final Map<String, Object?> values = {
-      ..._pageValues,
-      if (value != null) componentId: value,
-    };
-    try {
-      final Map<String, dynamic> result =
-          await _withAppToken((String token) => _client.runAction(
-                appApiName: _appApiName,
-                accessToken: token,
-                bindingKey: bindingKey,
-                event: event,
-                page: _currentPageApiName,
-                values: values,
-                answers: answers,
-                requestId: 'shell-${++_requestCounter}-'
-                    '${DateTime.now().millisecondsSinceEpoch}',
-              ));
-      await _applyActionResult(componentId, bindingKey, result);
-    } on ShellServerException catch (error) {
-      final OfflineStore? store = _offlineStore;
-      if (error.isNetwork && store != null) {
-        await store.enqueueAction(
-            bindingKey: bindingKey,
-            event: event,
-            values: values,
-            answers: answers);
-        _queuedCount = store.status.queuedCount;
-        if (mounted) setState(() {});
-        _showMessage('Offline: action saved and will send when back online.');
-      } else {
-        _showMessage(error.message);
-      }
-    } finally {
-      controller
-          ?.update((SmartBinding current) => current.copyWith(working: false));
+  @override
+  Future<bool> openScreen(
+      SmartPageSession from, SmartScreenRequest request) async {
+    final Map<String, dynamic>? page = _screenNamed(request.page);
+    if (page == null || !mounted) return false;
+    final SmartScreenRequest target = SmartScreenRequest(
+      page: page['apiName'] as String,
+      recordId: request.recordId,
+      popup: request.popup,
+      multiPage: request.multiPage,
+      tab: request.tab,
+    );
+    if (request.popup == null) {
+      // In this window: pop-ups close and the page takes its place.
+      Navigator.of(context, rootNavigator: true)
+          .popUntil((Route<dynamic> route) => route.isFirst);
+      _show(target);
+      return true;
     }
-  }
-
-  Future<void> _applyActionResult(
-      String componentId, String bindingKey, Map<String, dynamic> raw) async {
-    // SIGNIN wrapper: {result, access_token?, refresh_token?, staff?}.
-    Map<String, dynamic> result = raw;
-    if (raw['result'] is Map<String, dynamic>) {
-      result = raw['result'] as Map<String, dynamic>;
-      final String? access = raw['access_token'] as String?;
-      final String? refresh = raw['refresh_token'] as String?;
-      if (access != null && access.isNotEmpty) _appAccessToken = access;
-      if (refresh != null && refresh.isNotEmpty) {
-        await _tokenStore.write(ShellTokenKeys.appRefreshToken, refresh);
-      }
-    }
-    final Map<String, dynamic> values =
-        result['Values'] as Map<String, dynamic>? ?? const {};
-    bool overlayChanged = false;
-    values.forEach((String name, dynamic value) {
-      if (_pageValues[name] != value && name == 'basketOpen') {
-        overlayChanged = true;
-      }
-      _pageValues[name] = value;
-      // A value named for a component updates only that component.
-      _bindings[name]?.update((SmartBinding current) => current.copyWith(
-          value: value,
-          displayText: value is String ? value : current.displayText));
-    });
-    if (overlayChanged && mounted) setState(() {});
-    for (final dynamic warning
-        in result['Warnings'] as List<dynamic>? ?? const []) {
-      _showMessage('$warning');
-    }
-    final Object? needs = result['Needs'];
-    if (needs is Map<String, dynamic>) {
-      _showMessage('This action needs ${needs['Kind']}, which the shell cannot '
-          'provide yet. Nothing was saved.');
-    }
-    // What the action changed, already worked out by the server: only
-    // those components redraw.
-    final Object? changed = raw['changedData'];
-    if (changed is Map<String, dynamic>) {
-      _applyPageData(<String, dynamic>{'data': changed});
-    }
-    for (final dynamic effect
-        in result['Effects'] as List<dynamic>? ?? const []) {
-      if (effect is Map<String, dynamic>) {
-        await _applyEffect(componentId, bindingKey, effect);
-      }
-    }
-  }
-
-  Future<void> _applyEffect(String componentId, String bindingKey,
-      Map<String, dynamic> effect) async {
-    final String kind = effect['Kind'] as String? ?? '';
-    switch (kind) {
-      case 'set-value':
-      case 'set-property':
-        final String target = effect['Component'] as String? ?? componentId;
-        final String property = effect['Property'] as String? ?? 'value';
-        _applyPropertyEffect(target, property, effect['Value']);
-      case 'page-value':
-        _pageValues[effect['Property'] as String? ?? ''] = effect['Value'];
-        if (effect['Property'] == 'basketOpen' && mounted) setState(() {});
-      case 'info-screen':
-        await _showInfo(effect);
-        // Branch re-run after the box, like the web (event ok).
-        await _runAction(
-            componentId: componentId, bindingKey: bindingKey, event: 'ok');
-      case 'confirm-screen':
-        final bool yes = await _showConfirm(effect);
-        await _runAction(
-            componentId: componentId,
-            bindingKey: bindingKey,
-            event: yes ? 'yes' : 'no');
-      case 'navigate':
-      case 'screen':
-        final String page = effect['Page'] as String? ?? '';
-        final String mode = effect['Mode'] as String? ?? 'current';
-        if (page.isEmpty) return;
-        if (!_screens(_uiPackage)
-            .any((dynamic item) => item is Map && item['apiName'] == page)) {
-          _showMessage('Page "$page" cannot be opened.');
-          return;
-        }
-        if (mode == 'popup' || mode == 'fullscreen' || mode == 'forced') {
-          await _showPageDialog(page, fullscreen: mode != 'popup');
-        } else {
-          _clearBindings();
-          setState(() => _currentPageApiName = page);
-          await _loadPageData();
-        }
-      case 'close-screen':
-        if (mounted) Navigator.of(context).maybePop();
-      case 'filter':
-        await _loadPageData();
-      default:
-        // device, print, flow, lock-screen, pair-*, run-on-page:
-        // host hook or a clear message, never a fake success.
-        if (!(widget.onEffect?.call(effect) ?? false)) {
-          _showMessage('"$kind" is not available in the shell yet.');
-        }
-    }
-  }
-
-  Future<void> _showPageDialog(String pageApiName,
-      {required bool fullscreen}) async {
-    if (!mounted || _uiPackage == null) return;
-    await showDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) => Dialog.fullscreen(
-        child: Stack(children: [
-          _pageRenderer(pageApiName),
-          Positioned(
-            top: 8,
-            right: 8,
-            child: IconButton(
-              icon: const Icon(Icons.close),
-              onPressed: () => Navigator.of(dialogContext).pop(),
-            ),
-          ),
-        ]),
+    final Map<dynamic, dynamic> layout =
+        page['layout'] as Map<dynamic, dynamic>? ?? const <dynamic, dynamic>{};
+    await openSmartScreen(
+      context,
+      canvasWidth: (layout['canvasWidth'] as num?)?.toDouble() ?? 1920,
+      canvasHeight: (layout['canvasHeight'] as num?)?.toDouble() ?? 1080,
+      mode: request.popup!,
+      page: (BuildContext context) => Material(
+        type: MaterialType.transparency,
+        child: ShellPage(
+          uiPackage: _uiPackage ?? const <String, dynamic>{},
+          request: target,
+          host: this,
+        ),
       ),
     );
+    return true;
   }
 
-  Future<void> _showInfo(Map<String, dynamic> effect) async {
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) => AlertDialog(
-        content: Text(effect['Message'] as String? ?? ''),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('OK')),
-        ],
-      ),
-    );
-  }
-
-  Future<bool> _showConfirm(Map<String, dynamic> effect) async {
-    if (!mounted) return false;
-    final bool? yes = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext dialogContext) => AlertDialog(
-        content: Text(effect['Message'] as String? ?? ''),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('No')),
-          FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Yes')),
-        ],
-      ),
-    );
-    return yes ?? false;
-  }
+  @override
+  Future<bool> runEffect(
+          SmartPageSession from, Map<Object?, Object?> effect) async =>
+      widget.onEffect?.call(effect.cast<String, dynamic>()) ?? false;
 
   Future<void> _syncOffline({bool showMessage = true}) async {
     final OfflineStore? store = _offlineStore;
@@ -778,6 +502,12 @@ class _GoPublishShellState extends State<GoPublishShell>
           : '${report.remaining} action(s) still waiting to send.');
     }
     if (report.replayed > 0) await _loadPageData();
+  }
+
+  void _queued(int count) {
+    _queuedCount = count;
+    if (mounted) setState(() {});
+    _showMessage('Offline: action saved and will send when back online.');
   }
 
   Future<OfflineStore> _productionOfflineStore(
@@ -795,7 +525,6 @@ class _GoPublishShellState extends State<GoPublishShell>
     await _offlineStore?.clearAll();
     await _layoutCache.clear();
     await _tokenStore.clear();
-    _clearBindings();
     setState(() {
       _phase = _Phase.login;
       _platformAccessToken = null;
@@ -805,14 +534,6 @@ class _GoPublishShellState extends State<GoPublishShell>
       _manifestAssetPaths = const {};
       _message = null;
     });
-  }
-
-  void _clearBindings() {
-    for (final SmartBindingController controller in _bindings.values) {
-      controller.dispose();
-    }
-    _bindings.clear();
-    _settings.clear();
   }
 
   Future<void> _run(Future<void> Function() work) async {
@@ -855,57 +576,6 @@ class _GoPublishShellState extends State<GoPublishShell>
       assetPaths: assetPaths,
       headers: {
         if (_appAccessToken != null) 'Authorization': 'Bearer $_appAccessToken',
-      },
-    );
-  }
-
-  Widget _pageRenderer(String pageApiName) {
-    return UiPageRenderer(
-      uiPackage: _uiPackage ?? const {},
-      pageApiName: pageApiName,
-      bindings: _bindings,
-      settings: _settings,
-      assets: _assets(),
-      reportApi: UnavailableReportApi(_appApiName),
-      timeZone: widget.config.timeZone,
-      overlayOpen: _pageValues['basketOpen'] == true,
-      onAction: (String componentId, String event, Object? value) {
-        // Widgets fire both the saved event and the binding
-        // onTap/onChange for one tap. When the component has a
-        // binding wrapper, onBindingAction below is the one route
-        // (it carries the functionsKey); saved click/change would
-        // double-run the action. Other saved events (customButton1,
-        // scan, ...) have no binding route and run here.
-        if ((event == 'click' || event == 'change') &&
-            _hasBindingWrapper(componentId)) {
-          return;
-        }
-        unawaited(_runAction(
-          componentId: componentId,
-          bindingKey: _bindingKeyFor(componentId, null),
-          event: event,
-          value: value,
-        ));
-      },
-      onBindingAction: (String componentId, String? functionsKey, String event,
-          Object? value) {
-        // Accept the value locally into this component only, then run
-        // the action; resolved values come back as effects/data.
-        if (event == 'change') _bindings[componentId]?.setValue(value);
-        unawaited(_runAction(
-          componentId: componentId,
-          bindingKey: _bindingKeyFor(componentId, functionsKey),
-          event: event == 'tap' ? 'click' : event,
-          value: value,
-        ));
-      },
-      onTableSortRequest: (String componentId, Map<String, Object?> view) {
-        // The Go API has no sort parameter and does not serve the
-        // queryId <-> bindingKey map, so the shell refetches page
-        // data with the sort in values (server gap, see README).
-        _pageValues['sortField'] = view['sortField'];
-        _pageValues['sortDirection'] = view['sortDirection'];
-        unawaited(_loadPageData());
       },
     );
   }
@@ -968,7 +638,14 @@ class _GoPublishShellState extends State<GoPublishShell>
   Widget _appPage() {
     return Scaffold(
       body: Stack(children: [
-        Positioned.fill(child: _pageRenderer(_currentPageApiName ?? '')),
+        Positioned.fill(
+          child: ShellPage(
+            key: ValueKey<int>(_visit),
+            uiPackage: _uiPackage ?? const <String, dynamic>{},
+            request: _current,
+            host: this,
+          ),
+        ),
         Positioned(
           top: 8,
           right: 8,
@@ -1011,6 +688,97 @@ class _GoPublishShellState extends State<GoPublishShell>
           ),
       ]),
     );
+  }
+}
+
+/// Page data and actions for the open pages: the offline copy when there
+/// is no connection, and actions kept until there is one.
+class _ShellPageServer implements SmartPageServer {
+  _ShellPageServer(this._state);
+
+  final _GoPublishShellState _state;
+
+  @override
+  Future<Map<String, Object?>> pageData(String page,
+      Map<String, Object?> values, List<String> changed) async {
+    final OfflineStore? store = _state._offlineStore;
+    late final Map<String, Object?> body;
+    try {
+      if (store != null && changed.isEmpty) {
+        try {
+          body =
+              (await store.fetchAndCachePageData(page, values: values)).body;
+        } on OfflineTransportException catch (error) {
+          final CachedData? cached = await store.readCachedPageData(page);
+          if (cached == null) {
+            throw ShellServerException(error.message,
+                statusCode: error.statusCode, code: error.code);
+          }
+          body = cached.body;
+          _state._showMessage('Offline: showing saved page data.');
+        }
+      } else {
+        body = await _state._withAppToken((String token) =>
+            _state._client.fetchPageData(
+                appApiName: _state._appApiName,
+                pageApiName: page,
+                accessToken: token,
+                values: values,
+                changed: changed));
+      }
+    } on ShellServerException catch (error) {
+      if (changed.isEmpty) {
+        _state._showMessage('Could not load page data. ${error.message}');
+      }
+      return const <String, Object?>{};
+    }
+    final Object? data = body['data'];
+    return data is Map
+        ? data.cast<String, Object?>()
+        : const <String, Object?>{};
+  }
+
+  @override
+  Future<Map<String, Object?>> action({
+    required String page,
+    required String bindingKey,
+    required String event,
+    required Map<String, Object?> values,
+    required List<String> changed,
+    required String requestId,
+  }) async {
+    try {
+      final Map<String, dynamic> answer = await _state._withAppToken(
+          (String token) => _state._client.runAction(
+              appApiName: _state._appApiName,
+              accessToken: token,
+              bindingKey: bindingKey,
+              event: event,
+              page: page,
+              values: values,
+              changed: changed,
+              requestId: requestId));
+      // SIGNIN: the person's own session from now on.
+      final Object? access = answer['access_token'];
+      if (access is String && access.isNotEmpty) {
+        _state._appAccessToken = access;
+      }
+      final Object? refresh = answer['refresh_token'];
+      if (refresh is String && refresh.isNotEmpty) {
+        await _state._tokenStore
+            .write(ShellTokenKeys.appRefreshToken, refresh);
+      }
+      return answer;
+    } on ShellServerException catch (error) {
+      final OfflineStore? store = _state._offlineStore;
+      if (!error.isNetwork || store == null) {
+        throw SmartPageError(error.message);
+      }
+      await store.enqueueAction(
+          bindingKey: bindingKey, event: event, values: values);
+      _state._queued(store.status.queuedCount);
+      return const <String, Object?>{};
+    }
   }
 }
 

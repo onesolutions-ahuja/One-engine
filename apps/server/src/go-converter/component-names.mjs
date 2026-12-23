@@ -46,3 +46,99 @@ export function componentStateName(name) {
   const token = name.trim().replace(/[ -]+/g, '_');
   return /^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(token) ? token : null;
 }
+
+// ---- What a pick clears -----------------------------------------------------
+// Picking another category clears the item picked under the old one: the
+// published app's rule (PageRuntime/pageStateDependencies.ts), worked out
+// here once from the saved settings.
+const KEY = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
+const DISPLAY_ONLY = /^(?:visibleFormula|disabledFormula|visibleSource|multiPageVisible|multiPageActive|label|caption|title|subtitle|placeholder|helpText|tooltip)$|(?:Color|Label|Caption|Text|Source)$/i;
+const PICKS = ['change', 'select', 'itemSelect', 'rowSelect', 'click', 'itemClick', 'rowClick'];
+const part = (name) => `part:${name.toLowerCase()}`;
+const saved = (name) => `value:${name}`;
+const outsideQuotes = (text) => text.replace(/"(?:[^"]|"")*"/g, '""');
+
+/** Names a COLLECTION("Name", ...) setting publishes its pick under. */
+export function collectionNames(properties) {
+  const names = new Set();
+  for (const value of Object.values(properties ?? {})) {
+    if (typeof value !== 'string') continue;
+    for (const match of value.matchAll(/\bCOLLECTION\(\s*(?:"([^"]+)"|([A-Za-z][A-Za-z0-9_]*)(?=\s*[,)]))/gi)) {
+      const name = componentStateName(match[1] ?? match[2]);
+      if (name) names.add(name);
+    }
+  }
+  return [...names];
+}
+
+function readsOf(value, inputs) {
+  if (typeof value !== 'string' || !/@ThisPage/i.test(value)) return;
+  for (const [, first, second, third] of outsideQuotes(value)
+    .matchAll(/@ThisPage\.([A-Za-z_]\w*)\.([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?/gi)) {
+    if (/^Session$/i.test(first)) continue;
+    if (/^(Till|Device)$/i.test(first) && !third) continue;
+    if ((/^Selected$/i.test(second) && third) || (/^(Value|Text)$/i.test(second) && !third && !/^Input$/i.test(first))) {
+      inputs.add(part(first));
+    } else if (!third && KEY.test(second)) inputs.add(saved(second));
+  }
+}
+
+/** "part:<name>" or "value:<key>" -> everything a change of it clears. */
+export function pageClears(components, names) {
+  const graph = new Map();
+  for (const { id, properties: props = {} } of components) {
+    const inputs = new Set();
+    const outputs = new Set();
+    const own = componentStateName(names.get(id));
+    if (own) outputs.add(part(own));
+    for (const name of collectionNames(props)) outputs.add(part(name));
+    const byField = props.filterMode === 'Field';
+    const noFields = !Array.isArray(props.filters) || !props.filters.length;
+    for (const filter of props.filterMode === 'Formula' || !Array.isArray(props.filters) ? [] : props.filters) {
+      const source = filter?.value;
+      if (typeof source?.key !== 'string') continue;
+      if (source.source === 'PageState' && KEY.test(source.key)) inputs.add(saved(source.key));
+      const picked = source.source === 'CollectionState'
+        && /^([A-Za-z]\w{0,79})\.state\.(?:Id|Name|Value|Text|Field|Criteria)$/i.exec(source.key);
+      if (picked) inputs.add(part(picked[1]));
+    }
+    if (!byField || noFields) readsOf(props.filterFormula, inputs);
+    for (const [name, value] of Object.entries(props)) {
+      if (name === 'filterFormula' || (name !== 'collectionFormula' && DISPLAY_ONLY.test(name))) continue;
+      readsOf(value, inputs);
+    }
+    if (typeof props.relatedFilterKey === 'string' && KEY.test(props.relatedFilterKey)) {
+      inputs.add(saved(props.relatedFilterKey));
+    }
+    for (const event of PICKS) {
+      const action = props.actionFlows?.[event];
+      if (action?.actionType === 'PageState' && KEY.test(action.stateKey ?? '')) outputs.add(saved(action.stateKey));
+      if (action?.actionType === 'Flow') {
+        for (const key of Object.values(action.outputs ?? {})) {
+          if (typeof key === 'string' && KEY.test(key)) outputs.add(saved(key));
+        }
+      }
+      const assigned = action?.actionType === 'Formula' && typeof action.formula === 'string'
+        && /^@ThisPage\.[A-Za-z_]\w{0,79}\.([A-Za-z]\w{0,63})\s*:=/i.exec(action.formula.trim());
+      if (assigned) outputs.add(saved(assigned[1]));
+    }
+    for (const input of inputs) {
+      for (const output of outputs) {
+        if (input !== output) graph.set(input, (graph.get(input) ?? new Set()).add(output));
+      }
+    }
+  }
+  const clears = {};
+  for (const root of [...graph.keys()].sort()) {
+    const seen = new Set([root]);
+    const pending = [root];
+    while (pending.length) {
+      for (const child of graph.get(pending.shift()) ?? []) {
+        if (!seen.has(child)) { seen.add(child); pending.push(child); }
+      }
+    }
+    seen.delete(root);
+    if (seen.size) clears[root] = [...seen].sort();
+  }
+  return clears;
+}

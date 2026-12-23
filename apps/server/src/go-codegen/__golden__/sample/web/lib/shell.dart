@@ -389,6 +389,8 @@ class GeneratedScreens {
     required BuildContext? Function() context,
     required String recordId,
     required Map<String, String> names,
+    Map<String, List<String>> collections = const <String, List<String>>{},
+    Map<String, List<String>> clears = const <String, List<String>>{},
   }) {
     GeneratedFormula.forget(page);
     return SmartPageSession(
@@ -402,6 +404,8 @@ class GeneratedScreens {
           GeneratedFormula.store('~$page/$id/${property.toLowerCase()}', value),
       onScreen: open,
       names: names,
+      collections: collections,
+      clears: clears,
       recordId: recordId,
     );
   }

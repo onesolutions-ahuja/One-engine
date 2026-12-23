@@ -6,7 +6,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 
@@ -71,7 +70,50 @@ Map<String, Object?>? smartStateFromEvent(Object? value) {
 
 /// The values of one open page, by part name (any case).
 class SmartPageValues {
-  SmartPageValues({this.names = const <String, String>{}, this.recordId = ''});
+  SmartPageValues({
+    this.names = const <String, String>{},
+    this.recordId = '',
+    this.collections = const <String, List<String>>{},
+    this.clears = const <String, List<String>>{},
+  });
+
+  /// Component id -> the COLLECTION names its pick is also known by.
+  final Map<String, List<String>> collections;
+
+  /// "part:name" or "value:key" -> what a change of it clears: picking
+  /// another category forgets the item picked under the old one.
+  final Map<String, List<String>> clears;
+
+  /// Parts cleared since the last call of [takeCleared].
+  final Set<String> _cleared = <String>{};
+
+  void _clear(String root) {
+    for (final String target in clears[root] ?? const <String>[]) {
+      final String key = target.substring(target.indexOf(':') + 1);
+      if (target.startsWith('part:')) {
+        final Map<String, Object?>? part = _parts[key];
+        if (part == null || !part.containsKey('Selected')) continue;
+        part
+          ..remove('Selected')
+          ..remove('Value')
+          ..remove('Text');
+        _changed.add(_spelling[key] ?? key);
+        _cleared.add(key);
+      } else if (_saved.containsKey(key)) {
+        _saved.remove(key);
+        for (final Map<String, Object?> part in _parts.values) {
+          part.remove(key);
+        }
+        _changed.add(key);
+      }
+    }
+  }
+
+  List<String> takeCleared() {
+    final List<String> parts = _cleared.toList();
+    _cleared.clear();
+    return parts;
+  }
 
   /// Component id -> its name on the page.
   final Map<String, String> names;
@@ -107,6 +149,7 @@ class SmartPageValues {
     part['Text'] = state['Text'];
     part['Selected'] = state;
     _changed.add(name);
+    _clear('part:${name.toLowerCase()}');
   }
 
   /// A tap or typing in component [id]. True when readers see something new.
@@ -126,6 +169,9 @@ class SmartPageValues {
       }
     }
     _hold(name, state);
+    for (final String other in collections[id] ?? const <String>[]) {
+      _hold(other, state);
+    }
     return true;
   }
 
@@ -147,8 +193,13 @@ class SmartPageValues {
 
   void setProperty(String name, String property, Object? value) {
     _part(name)[property] = value;
+    if (_saved.containsKey(property) && _saved[property] == value) return;
     _saved[property] = value;
+    _clear('value:$property');
   }
+
+  /// A value of the page itself (the order a table is sorted in).
+  void save(String name, Object? value) => _saved[name] = value;
 
   /// The names changed since the last call: what reads them is out of date.
   List<String> takeChanged() {
@@ -621,9 +672,17 @@ class SmartPageSession {
     required this.onScreen,
     this.onLook,
     this.onEffect,
+    this.onWarning,
     Map<String, String> names = const <String, String>{},
+    Map<String, List<String>> collections = const <String, List<String>>{},
+    Map<String, List<String>> clears = const <String, List<String>>{},
     String recordId = '',
-  }) : values = SmartPageValues(names: names, recordId: recordId);
+  }) : values = SmartPageValues(
+          names: names,
+          recordId: recordId,
+          collections: collections,
+          clears: clears,
+        );
 
   /// The page as the server knows it (home, or home.Phone).
   final String page;
@@ -651,6 +710,9 @@ class SmartPageSession {
   /// Anything else (print, device ...): true when the host did it.
   final Future<bool> Function(
       SmartPageSession from, Map<Object?, Object?> effect)? onEffect;
+
+  /// A note from the server that stops nothing.
+  final void Function(String message)? onWarning;
 
   final SmartPageValues values;
 
@@ -703,8 +765,8 @@ class SmartPageSession {
                 : (Object? value) async {
                     if (tap != null) {
                       await run(id, tap, 'click', value);
-                    } else if (values.publish(id, value)) {
-                      _refresh();
+                    } else if (_publish(id, value)) {
+                      unawaited(_refresh());
                     }
                   },
           ));
@@ -723,7 +785,26 @@ class SmartPageSession {
     if (_closed) return;
     _given.remove(id);
     bindingFor(id).setValue(value);
-    if (values.publish(id, value)) _refresh();
+    if (_publish(id, value)) unawaited(_refresh());
+  }
+
+  bool _publish(String id, Object? value) {
+    final bool changed = values.publish(id, value);
+    _showCleared();
+    return changed;
+  }
+
+  // A list whose pick was cleared shows no pick.
+  void _showCleared() {
+    for (final String name in values.takeCleared()) {
+      final String? id = values.idOf(name);
+      if (id == null || _closed) continue;
+      _given.remove(id);
+      bindingFor(id).update((SmartBinding current) =>
+          current.rows == null && current.options == null
+              ? current
+              : current.copyWith(value: null));
+    }
   }
 
   Future<void> load() => _ask(const <String>[]);
@@ -797,7 +878,7 @@ class SmartPageSession {
   /// the order they were made.
   Future<void> run(String id, String bindingKey, String event, Object? value) {
     if (_closed) return Future<void>.value();
-    if (values.publish(id, value)) unawaited(_refresh());
+    if (_publish(id, value)) unawaited(_refresh());
     // What the tap saw goes with it, whatever is tapped next.
     final Map<String, Object?> sent =
         values.toJson(event: value, withEvent: true);
@@ -844,6 +925,11 @@ class SmartPageSession {
     final Map<Object?, Object?> result = inner is Map ? inner : answer;
     final Object? data = answer['changedData'];
     if (data is Map) _apply(data, order);
+    final Object? warnings = result['Warnings'];
+    for (final Object? warning
+        in warnings is List ? warnings : const <Object?>[]) {
+      onWarning != null ? onWarning!('$warning') : debugPrint('$warning');
+    }
     final Object? needs = result['Needs'];
     if (needs is Map) {
       _say('This app cannot answer "${needs['Kind']}" yet. Nothing was saved.');
@@ -860,6 +946,7 @@ class SmartPageSession {
         await _effect(id, effect);
       }
     }
+    unawaited(_refresh());
     if (boxes.isNotEmpty) {
       // The tap itself is done: the button is free while a box is open.
       unawaited(_boxes(id, bindingKey, value, boxes));
@@ -895,6 +982,7 @@ class SmartPageSession {
   /// @ThisPage.[name].Value := value.
   void setValue(String name, Object? value) {
     values.set(name, value);
+    _showCleared();
     final String? id = values.idOf(name);
     if (id == null || _closed) return;
     _given[id] = value;
@@ -910,6 +998,7 @@ class SmartPageSession {
   /// @ThisPage.[name].[property] := value.
   void setProperty(String name, String property, Object? value) {
     values.setProperty(name, property, value);
+    _showCleared();
     final String? id = values.idOf(name);
     if (id == null || _closed) return;
     final String key = property.toLowerCase();
@@ -966,7 +1055,7 @@ class SmartPageSession {
       return false;
     }
     bindingFor(id).setValue(tabs[index]);
-    if (values.publish(id, tabs[index])) unawaited(_refresh());
+    if (_publish(id, tabs[index])) unawaited(_refresh());
     return true;
   }
 

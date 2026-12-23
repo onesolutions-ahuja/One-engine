@@ -585,6 +585,7 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
   const names = [];
   const plain = [];
   const tabs = [];
+  const collections = [];
   const lookTargets = new Map();
   const describe = (components) => {
     for (const component of components ?? []) {
@@ -593,6 +594,7 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
         const sets = targets.get(component.stateName.toLowerCase());
         if (sets) lookTargets.set(component.id, sets);
       }
+      if (component.collections?.length) collections.push([component.id, component.collections]);
       if (['smart_icon', 'smart_image'].includes(component.type)) plain.push(component.id);
       if (component.type === 'smart_multipage') {
         tabs.push([component.id, (component.children ?? []).map((child) => child.id)]);
@@ -677,12 +679,14 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
   const constMap = (name, entries) => (entries.length
     ? `      ${name}: const <String, String>{\n${entries.map(([key, value]) =>
       `        ${dartString(key)}: ${dartString(value)},\n`).join('')}      },\n` : '');
+  const listMap = (name, entries, pad) => (entries.length
+    ? `${pad}${name}: const <String, List<String>>{\n${entries.map(([key, values]) =>
+      `${pad}  ${dartString(key)}: <String>[${values.map((value) => dartString(value)).join(', ')}],\n`).join('')}${pad}},\n` : '');
   const startLines = [
     plain.length ? `      plain: const <String>{${plain.map((id) => dartString(id)).join(', ')}},\n` : '',
     constMap('tapActions', boundActions('click')),
     constMap('changeActions', boundActions('change')),
-    tabs.length ? `      tabs: const <String, List<String>>{\n${tabs.map(([id, keys]) =>
-      `        ${dartString(id)}: <String>[${keys.map((key) => dartString(key)).join(', ')}],\n`).join('')}      },\n` : '',
+    listMap('tabs', tabs, '      '),
   ].join('');
   const seedLines = `
   @override
@@ -738,7 +742,7 @@ ${idList}
     names: const <String, String>{
 ${names.map(([id, name]) => `      ${dartString(id)}: ${dartString(name)},`).join('\n')}
     },
-  );
+${listMap('collections', collections, '    ')}${listMap('clears', Object.entries(page.clears ?? {}), '    ')}  );
 ${seedLines}
   @override
   void dispose() {
@@ -1286,6 +1290,8 @@ class GeneratedScreens {
     required BuildContext? Function() context,
     required String recordId,
     required Map<String, String> names,
+    Map<String, List<String>> collections = const <String, List<String>>{},
+    Map<String, List<String>> clears = const <String, List<String>>{},
   }) {
     GeneratedFormula.forget(page);
     return SmartPageSession(
@@ -1299,6 +1305,8 @@ class GeneratedScreens {
           GeneratedFormula.store('~\$page/\$id/\${property.toLowerCase()}', value),
       onScreen: open,
       names: names,
+      collections: collections,
+      clears: clears,
       recordId: recordId,
     );
   }

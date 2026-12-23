@@ -212,6 +212,8 @@ class SmartPageSession {
         onScreen,
     void Function(String id, String property, Object? value)? onLook,
     Map<String, String> names = const <String, String>{},
+    Map<String, List<String>> collections = const <String, List<String>>{},
+    Map<String, List<String>> clears = const <String, List<String>>{},
     String recordId = '',
   });
 

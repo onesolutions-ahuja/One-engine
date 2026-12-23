@@ -7,7 +7,9 @@
   "appSlug": "till-app",
   "tenantIdSource": "input",
   "appIdSource": "input",
-  "warnings": [],
+  "warnings": [
+    "home: this is a template page (header/main/sidebar); GO shows it, but it can look a little different from the published app"
+  ],
   "appApiName": "TILL",
   "version": 1,
   "status": "ok",

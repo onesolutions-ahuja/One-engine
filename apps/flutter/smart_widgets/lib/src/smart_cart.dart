@@ -793,6 +793,74 @@ class _SmartCartSurface extends StatefulWidget {
 
 class _SmartCartSurfaceState extends State<_SmartCartSurface> {
   String? _selectedKey;
+
+  /// Style sheet: a table of 480px or less has tighter columns and smaller
+  /// quantity buttons.
+  bool _narrow = false;
+  final ScrollController _scroll = ScrollController();
+  final Map<String, GlobalKey> _rowBoxes = <String, GlobalKey>{};
+  double _roomBelow = 0;
+  String _scrolledFor = '';
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// cartRowScroll.js: the selected row shows in full and the top row is
+  /// never cut in half; the last rows may need a little room below them.
+  void _showSelected(List<String> keys) {
+    final String wanted = '$_selectedKey|${keys.join('|')}';
+    if (wanted == _scrolledFor || _selectedKey == null) return;
+    _scrolledFor = wanted;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final int selected = keys.indexOf(_selectedKey ?? '');
+      if (selected < 0) return;
+      final List<Rect> boxes = <Rect>[];
+      final RenderObject? list =
+          _scroll.position.context.storageContext.findRenderObject();
+      for (final String key in keys) {
+        final RenderObject? box =
+            _rowBoxes[key]?.currentContext?.findRenderObject();
+        if (box is! RenderBox || list is! RenderBox) return;
+        boxes.add(
+            box.localToGlobal(Offset(0, _scroll.offset), ancestor: list) &
+                box.size);
+      }
+      final double view = _scroll.position.viewportDimension;
+      final Rect row = boxes[selected];
+      double? target;
+      if (row.bottom > _scroll.offset + view) {
+        final double lowest = row.bottom - view;
+        target = row.top;
+        for (final Rect box in boxes) {
+          if (box.top >= lowest - 0.5) {
+            target = math.min(box.top, row.top);
+            break;
+          }
+        }
+      } else if (row.top < _scroll.offset) {
+        target = row.top;
+      }
+      if (target == null) return;
+      final double end = _scroll.position.maxScrollExtent - _roomBelow;
+      final double room = math.max(0, target - end).ceilToDouble();
+      void go() {
+        if (mounted && _scroll.hasClients) {
+          _scroll.jumpTo(math.min(target!, _scroll.position.maxScrollExtent));
+        }
+      }
+
+      if (room == _roomBelow) {
+        go();
+      } else {
+        setState(() => _roomBelow = room);
+        WidgetsBinding.instance.addPostFrameCallback((_) => go());
+      }
+    });
+  }
   List<String> _previousKeys = const [];
 
   SmartCart get cart => widget.cart;
@@ -949,7 +1017,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         for (int i = 0; i < visible.length; i++) ...[
-          if (i > 0) const SizedBox(width: 8),
+          if (i > 0) SizedBox(width: _narrow ? 4 : 8),
           if (smartNumber(_columnWidthProp(visible[i]), 0, maximum: 10000) > 0)
             SizedBox(
                 width: smartNumber(_columnWidthProp(visible[i]), 0,
@@ -965,6 +1033,8 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
 
   TextStyle _cellStyle(int index, {required bool header}) {
     return smartTextStyle(
+      tight: true,
+      height: 1.5,
       fontSize: smartNumber(
           _columnTextSize(index),
           header
@@ -1011,7 +1081,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
     );
 
     final fill = smartFill(cart.backgroundColor);
-    Widget root = DecoratedBox(
+    Widget root = Container(
       decoration: BoxDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
@@ -1028,6 +1098,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
           // overflowing; tall frames lay out exactly as before.
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
+              _narrow = constraints.maxWidth - 2 <= 480;
               final Widget body = SizedBox(
                 height: constraints.hasBoundedHeight
                     ? math.max(constraints.maxHeight, 340)
@@ -1139,6 +1210,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             overflow: cart.headerWrapText ? null : TextOverflow.ellipsis,
             textAlign: smartTextAlign(cart.headerAlignment),
             style: smartTextStyle(
+              tight: true,
               fontSize:
                   smartNumber(cart.headerTextSize, 18, minimum: 8, maximum: 96),
               color:
@@ -1187,6 +1259,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         text,
         textAlign: smartTextAlign(cart.supportingAlignment),
         style: smartTextStyle(
+              tight: true,
           fontSize:
               smartNumber(cart.supportingTextSize, 13, minimum: 8, maximum: 96),
           color:
@@ -1201,7 +1274,10 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
   Widget _table(List<Map<String, Object?>> rows, List<String> rowKeys,
       List<int> visible, double sidePadding, int hiddenLines, int total) {
     final fill = smartFill(cart.tableBackgroundColor);
-    return DecoratedBox(
+    _rowBoxes.removeWhere(
+        (String key, GlobalKey box) => !rowKeys.contains(key));
+    _showSelected(rowKeys);
+    return Container(
       decoration: BoxDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
@@ -1222,7 +1298,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: EdgeInsets.fromLTRB(sidePadding, 6, sidePadding, 6),
+                  padding: EdgeInsets.fromLTRB(sidePadding, 12, sidePadding, 6),
                   child: _gridRow(visible, [
                     for (final int index in visible)
                       DecoratedBox(
@@ -1244,27 +1320,39 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                 Expanded(
                   child: rows.isEmpty
                       ? _emptyState()
-                      : ListView.builder(
-                          itemCount: rows.length + (hiddenLines > 0 ? 1 : 0),
-                          itemBuilder: (BuildContext context, int index) {
-                            if (hiddenLines > 0 && index == 0) {
-                              return Padding(
-                                padding: EdgeInsets.symmetric(
-                                    horizontal: sidePadding, vertical: 4),
-                                child: Text(
-                                    'Showing ${rows.length} of $total lines',
-                                    style: smartTextStyle(
-                                        fontSize: 12,
-                                        color: const Color(0xFF6B7A8E))),
-                              );
-                            }
-                            final int rowIndex =
-                                hiddenLines > 0 ? index - 1 : index;
-                            return _row(rows[rowIndex], rowIndex,
-                                rowKeys[rowIndex], visible, sidePadding);
-                          },
+                      : SingleChildScrollView(
+                          controller: _scroll,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (hiddenLines > 0)
+                                Padding(
+                                  padding: EdgeInsets.symmetric(
+                                      horizontal: sidePadding, vertical: 4),
+                                  child: Text(
+                                      'Showing ${rows.length} of $total lines',
+                                      style: smartTextStyle(
+                                          fontSize: 12,
+                                          color: const Color(0xFF6B7A8E))),
+                                ),
+                              // Row margins meet: 3px between two rows.
+                              for (int index = 0;
+                                  index < rows.length;
+                                  index++) ...[
+                                const SizedBox(height: 3),
+                                KeyedSubtree(
+                                  key: _rowBoxes.putIfAbsent(
+                                      rowKeys[index], GlobalKey.new),
+                                  child: _row(rows[index], index,
+                                      rowKeys[index], visible, sidePadding),
+                                ),
+                              ],
+                              SizedBox(height: 3 + _roomBelow),
+                            ],
+                          ),
                         ),
                 ),
+                const SizedBox(height: 6),
               ],
             ),
     );
@@ -1343,7 +1431,6 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         ? smartFill(cart.selectedRowColor)
         : smartFill(cart.rowBackgroundColor);
     return _boxed(cart.rowWidth, 10000, Container(
-      margin: const EdgeInsets.symmetric(vertical: 3),
       decoration: BoxDecoration(
         color: fill.color ?? (selected ? const Color(0xFFF2F7FF) : null),
         gradient: fill.gradient,
@@ -1439,9 +1526,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
     final fill = smartFill(cart.imageBackgroundColor);
     Widget placeholder = DecoratedBox(
       decoration: BoxDecoration(
-        color: (fill.color == null || fill.color!.a == 0)
-            ? const Color(0xFFEDF2F7)
-            : fill.color,
+        color: fill.color,
         gradient: fill.gradient,
         border: Border.all(
             color:
@@ -1449,6 +1534,12 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         borderRadius: BorderRadius.circular(
             smartNumber(cart.imageRadius, 4, maximum: 600)),
         boxShadow: smartShadow(cart.imageShadow),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(
+            smartNumber(cart.imageRadius, 4, maximum: 600)),
+        child: const CustomPaint(
+            painter: SmartStripesPainter(), size: Size.infinite),
       ),
     );
     Widget image = smartPartOffset(
@@ -1527,6 +1618,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                     cart.rowSupportingWrapText ? null : TextOverflow.ellipsis,
                 textAlign: smartTextAlign(cart.rowSupportingAlignment),
                 style: smartTextStyle(
+              tight: true,
                   fontSize: smartNumber(cart.rowSupportingTextSize, 11,
                       minimum: 8, maximum: 96),
                   color: smartColor(cart.rowSupportingTextColor) ??
@@ -1546,8 +1638,8 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
     final bool imageRight = cart.imagePlacement == 'right';
     return Row(
       children: imageRight
-          ? [text, const SizedBox(width: 8), image]
-          : [image, const SizedBox(width: 8), text],
+          ? [text, SizedBox(width: _narrow ? 4 : 8), image]
+          : [image, SizedBox(width: _narrow ? 4 : 8), text],
     );
   }
 
@@ -1590,10 +1682,12 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       final fill = smartFill(fillValue);
       Widget button = Container(
         width: smartNumber(
-            decrease ? cart.qtyDecreaseWidth : cart.qtyIncreaseWidth, 24,
+            decrease ? cart.qtyDecreaseWidth : cart.qtyIncreaseWidth,
+            _narrow ? 20 : 24,
             maximum: 1200),
         height: smartNumber(
-            decrease ? cart.qtyDecreaseHeight : cart.qtyIncreaseHeight, 26,
+            decrease ? cart.qtyDecreaseHeight : cart.qtyIncreaseHeight,
+            _narrow ? 24 : 26,
             minimum: 24, maximum: 1200),
         decoration: BoxDecoration(
           color: fill.color ?? const Color(0xFFFFFFFF),
@@ -1676,7 +1770,11 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: _qtyParts(
-          gap: bar ? 8 : 4,
+          gap: bar
+              ? 8
+              : _narrow
+                  ? 2
+                  : 4,
           minus: qtyButton(
               glyph: '−', label: 'Decrease quantity for $name', decrease: true),
           plus: qtyButton(
@@ -1702,7 +1800,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                     }),
                   ))
               : ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 18),
+                  constraints: BoxConstraints(minWidth: _narrow ? 10 : 18),
                   child: Text(quantityText,
                       textAlign: TextAlign.center, style: qtyStyle),
                 ),
@@ -1820,7 +1918,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         String border,
         String text,
         SmartNumber size,
-        bool bold,
+        bool? bold,
         SmartNumber radius,
         String shadow,
         SmartNumber width,
@@ -1876,7 +1974,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             border: '#8badd8',
             text: '#245d9f',
             size: 12,
-            bold: true,
+            bold: null,
             radius: 6,
             shadow: 'none',
             width: 'auto',
@@ -1934,8 +2032,13 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                   style: smartTextStyle(
                     fontSize: fontSize,
                     color: smartColor(look.text) ?? const Color(0xFF245D9F),
-                    fontWeight: look.bold ? FontWeight.w700 : FontWeight.w400,
-                    height: 1.5,
+                    // Unset is the style sheet's 600.
+                    fontWeight: switch (look.bold) {
+                      true => FontWeight.w700,
+                      false => FontWeight.w400,
+                      null => FontWeight.w600,
+                    },
+                    height: 18 / fontSize,
                   ),
                 ),
               ),
@@ -1988,7 +2091,14 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       label: 'Actions for $name',
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 5, 8, 10),
-        child: qtyInSelected
+        child: !qtyInSelected && firstRight == null
+            ? Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: children,
+              )
+            : qtyInSelected
             ? Row(
                 children: [
                   ...children,
@@ -2022,6 +2132,8 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
           ? (cart.footerAlignment ?? cart.summary2Alignment)
           : cart.summaryAlignment;
       final TextStyle style = smartTextStyle(
+        tight: true,
+        height: 1.5,
         fontSize: total
             ? smartNumber(cart.footerTextSize,
                 smartNumber(cart.summary2TextSize, 18, minimum: 8, maximum: 96),

@@ -168,14 +168,14 @@ void main() {
       expect((deleted! as Map)['recordId'], 'p1');
 
       // Header tap sorts ascending by price: Large Fries first.
-      await tester.tap(find.text('Price'));
+      await tester.tap(find.text('PRICE'));
       await tester.pump();
       expect(
         tester.getTopLeft(find.text('Large Fries')).dy,
         lessThan(tester.getTopLeft(find.text('Cheeseburger')).dy),
       );
       // Second tap reverses.
-      await tester.tap(find.text('Price ▲'));
+      await tester.tap(find.text('PRICE ▲'));
       await tester.pump();
       expect(
         tester.getTopLeft(find.text('Cheeseburger')).dy,

@@ -26,9 +26,17 @@
   "wrapText": true
  },
  "smart_cart": {
+  "cartColumn3Alignment": "",
+  "customButton1Bold": null,
+  "customButton2Bold": null,
+  "customButton3Bold": null,
   "footerBold": true,
   "footerWrapText": true,
   "headerBold": true,
+  "qtyDecreaseHeight": "",
+  "qtyDecreaseWidth": "",
+  "qtyIncreaseHeight": "",
+  "qtyIncreaseWidth": "",
   "radius": 12,
   "rowHeight": 64,
   "rowRadius": 4,

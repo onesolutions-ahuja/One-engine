@@ -80,7 +80,7 @@ abstract class SmartCartProps extends StatelessWidget {
     this.contextApiName = '',
     this.currencyCode = 'GBP',
     this.customButton1Alignment = 'center',
-    this.customButton1Bold = true,
+    this.customButton1Bold,
     this.customButton1BorderColor = '#8badd8',
     this.customButton1Fill = '#ffffff',
     this.customButton1Height = 'auto',
@@ -97,7 +97,7 @@ abstract class SmartCartProps extends StatelessWidget {
     this.customButton1Width = 'auto',
     this.customButton1WrapText = true,
     this.customButton2Alignment = 'center',
-    this.customButton2Bold = true,
+    this.customButton2Bold,
     this.customButton2BorderColor = '#8badd8',
     this.customButton2Fill = '#ffffff',
     this.customButton2Height = 'auto',
@@ -114,7 +114,7 @@ abstract class SmartCartProps extends StatelessWidget {
     this.customButton2Width = 'auto',
     this.customButton2WrapText = true,
     this.customButton3Alignment = 'center',
-    this.customButton3Bold = true,
+    this.customButton3Bold,
     this.customButton3BorderColor = '#8badd8',
     this.customButton3Fill = '#ffffff',
     this.customButton3Height = '',
@@ -448,7 +448,12 @@ abstract class SmartCartProps extends StatelessWidget {
 
   final String customButton1Alignment;
 
-  final bool customButton1Bold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? customButton1Bold;
 
   final String customButton1BorderColor;
 
@@ -486,7 +491,12 @@ abstract class SmartCartProps extends StatelessWidget {
 
   final String customButton2Alignment;
 
-  final bool customButton2Bold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? customButton2Bold;
 
   final String customButton2BorderColor;
 
@@ -526,9 +536,14 @@ abstract class SmartCartProps extends StatelessWidget {
   /// default is the catalog default.
   final String customButton3Alignment;
 
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.
-  final bool customButton3Bold;
+  final bool? customButton3Bold;
 
   /// Read by the web runtime but missing from savedPropertyManifest.mjs;
   /// default is the catalog default.

@@ -426,7 +426,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
     final double fontSize =
         smartNumber(calendar.textSize, 14, minimum: 9, maximum: 36);
     final TextStyle base =
-        smartTextStyle(fontSize: fontSize, color: labelColour);
+        smartTextStyle(fontSize: fontSize, color: labelColour, height: 1.5);
 
     final DateTime monthStart = _dayDate(_selected.year, _selected.month, 1);
     final int offset = (monthStart.weekday % 7 - first + 7) % 7;
@@ -464,6 +464,8 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
             : '${week[0].day} ${_monthShort[week[0].month - 1]} – '
                 '${week[6].day} ${_monthShort[week[6].month - 1]} ${week[6].year}';
 
+    final double headerSize =
+        smartNumber(calendar.headerTextSize, 16, minimum: 10, maximum: 40);
     Widget headerButton(String label, VoidCallback onTap,
         {bool today = false}) {
       return Semantics(
@@ -476,14 +478,23 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
           child: Container(
             constraints: BoxConstraints(minWidth: today ? 44 : 27),
             height: 28,
-            padding: EdgeInsets.symmetric(horizontal: today ? 12 : 4),
+            padding: EdgeInsets.symmetric(horizontal: today ? 12 : 6),
             decoration: BoxDecoration(
-              border: Border.all(color: const Color(0xFFCBD5E1)),
-              borderRadius: BorderRadius.circular(today ? 999 : 6),
+              color: const Color.fromRGBO(118, 118, 128, 0.12),
+              borderRadius: BorderRadius.circular(today ? 999 : 8),
             ),
-            alignment: Alignment.center,
-            child: Text(today ? 'Today' : label,
-                style: base.copyWith(fontSize: fontSize * 0.82)),
+            // As wide as its caption, never the whole header.
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                today ? 'Today' : label,
+                style: base.copyWith(
+                  fontSize: today ? headerSize * 0.82 : headerSize,
+                  color: const Color(0xFF007AFF),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           ),
         ),
       );
@@ -495,55 +506,58 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
             padding: const EdgeInsets.all(12),
             child: Text('No days enabled.', style: base));
       }
+      // One even grid with 2px between: the day names take a full row.
       return Padding(
-        padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+        padding: const EdgeInsets.only(top: 10),
         child: Column(
           children: [
-            Row(
-              children: [
-                for (final int dayIndex in visibleMonthWeekdays)
-                  Expanded(
-                    child: Text(
-                      _weekdays[dayIndex].substring(0, 3).toUpperCase(),
-                      textAlign: TextAlign.center,
-                      style: base.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Expanded(
-              child: Column(
-                children: [
-                  for (int weekIndex = 0; weekIndex < monthWeeks; weekIndex++)
-                    Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final int dayIndex in visibleMonthWeekdays)
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.all(1),
-                                child: _monthCell(
-                                  weekIndex: weekIndex,
-                                  dayIndex: dayIndex,
-                                  first: first,
-                                  offset: offset,
-                                  daysInMonth: daysInMonth,
-                                  selectedIso: selectedIso,
-                                  todayIso: todayIso,
-                                  eventsByDay: eventsByDay,
-                                  focusedColor: focusedColor,
-                                  base: base,
+            for (int row = 0; row <= monthWeeks; row++) ...[
+              if (row > 0) const SizedBox(height: 2),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (int column = 0;
+                        column < visibleMonthWeekdays.length;
+                        column++) ...[
+                      if (column > 0) const SizedBox(width: 2),
+                      Expanded(
+                        child: row == 0
+                            ? Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(3, 7, 3, 0),
+                                child: Text(
+                                  _weekdays[visibleMonthWeekdays[column]]
+                                      .substring(0, 3)
+                                      .toUpperCase(),
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  style: base.copyWith(
+                                    fontSize: fontSize * 0.72,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xFF8E8E93),
+                                    letterSpacing: fontSize * 0.72 * 0.02,
+                                  ),
                                 ),
+                              )
+                            : _monthCell(
+                                weekIndex: row - 1,
+                                dayIndex: visibleMonthWeekdays[column],
+                                first: first,
+                                offset: offset,
+                                daysInMonth: daysInMonth,
+                                selectedIso: selectedIso,
+                                todayIso: todayIso,
+                                eventsByDay: eventsByDay,
+                                focusedColor: focusedColor,
+                                base: base,
                               ),
-                            ),
-                        ],
                       ),
-                    ),
-                ],
+                    ],
+                  ],
+                ),
               ),
-            ),
+            ],
           ],
         ),
       );
@@ -601,13 +615,13 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                                     decoration: const BoxDecoration(
                                       border: Border(
                                           bottom: BorderSide(
-                                              color: Color(0xFFE5EBF3))),
+                                              color: Color.fromRGBO(60, 60, 67, 0.14))),
                                     ),
                                     alignment: Alignment.topCenter,
                                     child: Text(_timeLabel(minute),
                                         style: base.copyWith(
                                             fontSize: fontSize * 0.76,
-                                            color: const Color(0xFF64748B))),
+                                            color: const Color(0xFF8E8E93))),
                                   ),
                               ],
                             ),
@@ -642,7 +656,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
     }
 
     final fill = smartFill(calendar.backgroundColor);
-    Widget root = DecoratedBox(
+    Widget root = Container(
       decoration: BoxDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
@@ -659,9 +673,8 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
               ]
             : smartShadow(calendar.shadow),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(
-            smartNumber(calendar.radius, 12, maximum: 100)),
+      padding: const EdgeInsets.all(10),
+      child: ClipRect(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -687,8 +700,9 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: smartTextStyle(
-                          fontSize: smartNumber(calendar.headerTextSize, 16,
-                              minimum: 10, maximum: 40),
+                          tight: true,
+                          height: 1.5,
+                          fontSize: headerSize * 1.05,
                           color: smartColor(calendar.headerTextColor) ??
                               labelColour,
                           fontWeight: calendar.headerBold
@@ -724,6 +738,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                 child: Row(
                   children: [
                     for (final DateTime day in dateStrip) ...[
+                      if (day != dateStrip.first) const SizedBox(width: 3),
                       Expanded(
                         child: Semantics(
                           button: true,
@@ -739,10 +754,8 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                               decoration: BoxDecoration(
                                 color: _iso(day) == selectedIso
                                     ? focusedColor
-                                    : const Color(0xFFF7FAFF),
-                                border:
-                                    Border.all(color: const Color(0xFFDBE4EF)),
-                                borderRadius: BorderRadius.circular(7),
+                                    : const Color(0xFFF2F2F7),
+                                borderRadius: BorderRadius.circular(12),
                               ),
                               child: Column(
                                 children: [
@@ -766,7 +779,6 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 3),
                     ],
                   ],
                 ),
@@ -801,8 +813,8 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
       height: 32,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: const Color(0xFFEEF3F9),
-        border: Border.all(color: const Color(0xFFDBE3ED)),
+        color: const Color(0xFFF9F9FB),
+        border: Border.all(color: const Color.fromRGBO(60, 60, 67, 0.14)),
       ),
       child: Text(text,
           maxLines: 1,
@@ -842,15 +854,21 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
         onTap: () => _setDate(date),
         child: Container(
           constraints: const BoxConstraints(minHeight: 26),
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
           decoration: BoxDecoration(
-            color: chosen ? focusedColor : const Color(0xFFF5F8FC),
-            border: Border.all(
-                color: chosen
-                    ? focusedColor
-                    : isToday
-                        ? focusedColor
-                        : const Color(0x00000000)),
+            color: chosen ? focusedColor : null,
+            // Today is a 1.5px ring in 55% of the accent colour.
+            border: isToday && !chosen
+                ? Border.all(color: const Color(0x8C007AFF), width: 1.5)
+                : null,
+            boxShadow: chosen
+                ? const <BoxShadow>[
+                    BoxShadow(
+                        color: Color(0x4D007AFF),
+                        offset: Offset(0, 2),
+                        blurRadius: 6)
+                  ]
+                : null,
             borderRadius: BorderRadius.circular(10),
           ),
           child: FittedBox(
@@ -860,8 +878,13 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
               children: [
                 Text('$day',
                     style: base.copyWith(
-                      color: chosen ? const Color(0xFFFFFFFF) : base.color,
-                      fontWeight: chosen ? FontWeight.w700 : FontWeight.w400,
+                      color: chosen
+                          ? const Color(0xFFFFFFFF)
+                          : isToday
+                              ? const Color(0xFF007AFF)
+                              : base.color,
+                      fontWeight:
+                          chosen || isToday ? FontWeight.w700 : FontWeight.w400,
                     )),
                 if (widget.calendar.calendarShowEvents && count > 0) ...[
                   const SizedBox(height: 2),
@@ -940,8 +963,8 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                         decoration: BoxDecoration(
                           color: freeColor,
                           border: const Border(
-                            top: BorderSide(color: Color(0xFFDBE3ED)),
-                            right: BorderSide(color: Color(0xFFDBE3ED)),
+                            top: BorderSide(color: Color.fromRGBO(60, 60, 67, 0.14)),
+                            right: BorderSide(color: Color.fromRGBO(60, 60, 67, 0.14)),
                           ),
                         ),
                       ),

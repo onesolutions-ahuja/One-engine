@@ -300,7 +300,7 @@ class _SmartChartSurface extends StatelessWidget {
       fontSize: smartNumber(chart.summaryTextSize, 12, minimum: 8, maximum: 72),
       color: smartColor(chart.summaryTextColor) ?? const Color(0xFF1D1D1F),
       fontWeight: chart.summaryTextWeight ? FontWeight.w600 : FontWeight.w500,
-    );
+    ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
     final String title = chart.label ?? '';
     // Same generated-default correction as the series colours:
     // background '#1d1d1f' is the generic default, renderer fallback
@@ -335,21 +335,28 @@ class _SmartChartSurface extends StatelessWidget {
             width: 52,
             child: Padding(
               padding: const EdgeInsets.only(top: 20, bottom: 22),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (final double fraction in const [1.0, 0.5, 0.0])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Text(
-                        _format(axis.min + (axis.max - axis.min) * fraction,
-                            settings),
-                        maxLines: 1,
-                        style: text,
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) =>
+                    Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    for (final double fraction in const [1.0, 0.5, 0.0])
+                      Positioned(
+                        right: 6,
+                        top: constraints.maxHeight * (1 - fraction) -
+                            labelSize * 0.6,
+                        child: Text(
+                          _format(axis.min + (axis.max - axis.min) * fraction,
+                              settings),
+                          maxLines: 1,
+                          softWrap: false,
+                          style: text.copyWith(fontFeatures: const [
+                            FontFeature.tabularFigures()
+                          ]),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -359,7 +366,7 @@ class _SmartChartSurface extends StatelessWidget {
     }
 
     final plotFill = smartFill(chart.plotBackgroundColor);
-    Widget root = DecoratedBox(
+    Widget root = Container(
       decoration: BoxDecoration(
         color: fill.color ?? const Color(0xFFFFFFFF),
         gradient: fill.gradient,
@@ -396,7 +403,7 @@ class _SmartChartSurface extends StatelessWidget {
                   ),
                 ),
               Expanded(
-                child: DecoratedBox(
+                child: Container(
                   decoration: BoxDecoration(
                     color: plotFill.color,
                     gradient: plotFill.gradient,
@@ -527,7 +534,7 @@ class _SmartChartSurface extends StatelessWidget {
                       textAlign: TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: text),
+                      style: text.copyWith(height: 22 / text.fontSize!)),
                 ),
               ],
             ],
@@ -545,7 +552,11 @@ class _SmartChartSurface extends StatelessWidget {
       TextStyle valueStyle,
       double barRadius,
       double gap) {
-    return ListView.builder(
+    // Rows sit in the middle; more rows than fit scroll.
+    return LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) => Center(
+            child: ListView.builder(
+      shrinkWrap: true,
       itemCount: points.length,
       itemBuilder: (BuildContext context, int index) {
         final _ChartPoint point = points[index];
@@ -556,8 +567,8 @@ class _SmartChartSurface extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 18),
             child: Row(
               children: [
-                Expanded(
-                  flex: 32,
+                SizedBox(
+                  width: box.maxWidth * 0.32,
                   child: Text(point.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -565,7 +576,6 @@ class _SmartChartSurface extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  flex: 68,
                   child: SizedBox(
                     height: 20,
                     child: CustomPaint(
@@ -589,7 +599,7 @@ class _SmartChartSurface extends StatelessWidget {
           ),
         );
       },
-    );
+    )));
   }
 
   Widget _line(List<_ChartPoint> points, _ChartSettings settings,
@@ -619,7 +629,7 @@ class _SmartChartSurface extends StatelessWidget {
                   child: Text(point.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: text),
+                      style: text.copyWith(height: 22 / text.fontSize!)),
                 ),
             ],
           ),
@@ -683,8 +693,12 @@ class _SmartChartSurface extends StatelessWidget {
                           ),
                           const SizedBox(width: 10),
                           Text('${(share * 100).round()}%',
-                              style:
-                                  text.copyWith(fontWeight: FontWeight.w600)),
+                              style: text.copyWith(
+                                  height: 1.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures()
+                                  ])),
                         ],
                       ),
                     );
@@ -732,12 +746,12 @@ class _ChartAxis {
 }
 
 void _paintGrid(Canvas canvas, Size size) {
-  final Paint paint = Paint()
-    ..color = const Color(0xFFE5E5EA)
-    ..strokeWidth = 1;
-  for (final double fraction in const [1.0, 0.5, 0.0]) {
-    final double y = size.height * (1 - fraction);
-    canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+  final Paint paint = Paint()..color = const Color(0xFFE5E5EA);
+  // 1px lines whose bottom edge sits on 0, half and full height.
+  for (final double fraction in const <double>[0, 0.5, 1]) {
+    canvas.drawRect(
+        Rect.fromLTWH(0, size.height * (1 - fraction) - 1, size.width, 1),
+        paint);
   }
 }
 
@@ -900,8 +914,9 @@ class _DonutPainter extends CustomPainter {
     final double stroke = diameter * 6 / 42;
     final Rect rect = Rect.fromCenter(
       center: Offset(size.width / 2, size.height / 2),
-      width: diameter - stroke,
-      height: diameter - stroke,
+      // Web ring: radius 15.9155 of a 42 wide drawing.
+      width: diameter * 2 * 15.9155 / 42,
+      height: diameter * 2 * 15.9155 / 42,
     );
     final Paint paint = Paint()
       ..style = PaintingStyle.stroke

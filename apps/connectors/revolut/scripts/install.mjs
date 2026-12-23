@@ -41,7 +41,12 @@ export default Object.freeze({
       "results":{"Paid":["captured","completed"],"Failed":["declined","failed","cancelled"]},
       "failedWhen":{"TerminalStatus":["failed","cancelled"]}},
     "Cancel":{"label":"Cancel payment on terminal","method":"POST","path":"api/payment-intents/{!PaymentId}/cancel","headers":"Revolut-Api-Version: 2026-08-17",
-      "outputs":{"Status":"state"}}
+      "outputs":{"Status":"state"}},
+    "Refund":{"label":"Refund a payment","method":"POST","path":"api/orders/{!OrderId}/refund",
+      "headers":"Revolut-Api-Version: 2026-08-17",
+      "body":"{\"amount\":\"{!AmountMinor}\",\"currency\":\"{!public_checkoutCurrency}\"}",
+      "outputs":{"RefundId":"id","Status":"state"},
+      "results":{"Paid":["pending","processing","completed"],"Failed":["failed","cancelled","declined"]}}
   },
   "docs": "https://developer.revolut.com/docs/api/merchant",
   "notes": "Use a Revolut Merchant Secret API key, never the public SDK key. Sandbox is selected by default; for an approved live Merchant account change the credential Base URL to https://merchant.revolut.com/ and use a separate live secret. For CreateOrder supply JSON amount in minor currency units (500 means GBP 5.00) and currency. Store the order id and checkout_url from the response; confirm payment using GetOrder before fulfillment. GetOrder, CaptureOrder and CancelOrder require an OrderId Flow resource. CaptureOrder requires a previously authorised manual-capture order and a JSON body with amount. Do not use real cards in Sandbox. The connector does not register or verify webhooks automatically. Terminal (Pay at Counter): set the terminal location and turn on Pay at Counter, pick it in Setup → Named Devices, set the Terminal location ID, then StartPayment and CheckStatus until Result is Paid or Failed. A finished terminal request is not proof of payment, so CheckStatus also reads the payment itself. Sandbox has a virtual terminal: 11111111-0000-0000-0000-000000000000."

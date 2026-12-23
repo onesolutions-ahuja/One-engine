@@ -447,6 +447,46 @@ test('Stripe connector: start, tap, decline and form body',async()=>{
  assert.equal(sent.at(-2)[1],'v1/terminal/readers/tmr_1/cancel_action');
 });
 
+test('every card connector refunds the original payment once, and never says done after a no',async()=>{
+ const {formEncodeHttpBody,prepareFlowHttpRequest}=await import('../../src/system-files/flow-http-mapping.ts');
+ const {CalloutRefused}=await import('../../src/system-support/named-credential-service.ts');
+ const id='11111111-2222-4333-8444-555555555555';
+ const cases={
+  stripe:['v1/refunds','payment_intent=pay-1&amount=150&metadata[reference]='+id,{id:'re_1',status:'succeeded'},{id:'re_1',status:'failed'}],
+  sumup:['v1.0/merchants/M1/payments/found-1/refunds',{amount:150},{}],
+  square:['v2/refunds',{idempotency_key:'r-'+id,payment_id:'found-1',amount_money:{amount:150,currency:'GBP'}},{refund:{id:'r1',status:'PENDING'}},{refund:{id:'r1',status:'REJECTED'}}],
+  dojo:['payment-intents/found-1/refunds',{amount:150,refundReason:'Refund at the till'},{refundId:'rfnd_1'}],
+  revolut:['api/orders/ord-1/refund',{amount:150,currency:'GBP'},{id:'o2',state:'processing'},{id:'o2',state:'failed'}]};
+ const found={id:'found-1',checkout:{payment_ids:['found-1']},details:{sale:{paymentIntentId:'found-1'}}};
+ for(const [folder,[path,body,done,failed]] of Object.entries(cases)){
+  const connector=(await import('../../../connectors/'+folder+'/scripts/install.mjs')).default;
+  let sent=[],reply=done,refuse=null;
+  const deps={rbac:{require:async()=>{}},query:{find:async()=>[]},
+   db:{query:async sql=>/md_named_credentials/.test(sql)?{rows:[{id:'00000000-0000-4000-8000-000000000009'}]}
+    :{rows:[{api_name:connector.appApi,properties:{operations:connector.operations,credentialName:'x',providerType:connector.providerType}}]}},
+   callout:async(_t,_u,config,variables,key)=>{
+    const request=prepareFlowHttpRequest(config,{...variables,public_merchantCode:'M1',public_currency:'GBP',public_checkoutCurrency:'GBP'});
+    if(config.method==='GET')return {status:200,body:JSON.stringify(found)};
+    if(refuse)throw refuse;
+    sent.push([key,request.path,config.bodyFormat==='form'?decodeURIComponent(formEncodeHttpBody(request.body)):JSON.parse(request.body)]);
+    return {status:200,body:JSON.stringify(reply)};}};
+  const refund=(key,Reference=id)=>runActionCallout(deps,'t','u',connector.appApi+'.Refund',{PaymentId:'pay-1',OrderId:'ord-1',Amount:1.5,Reference},key);
+  assert.equal((await refund('first-key')).Result,'Paid',folder);
+  await refund('second-key');
+  assert.deepEqual(sent,[['r-'+id,path,body],['r-'+id,path,body]],folder+': asked again it is the same request');
+  if(failed){reply=failed;assert.equal((await refund('k')).Result,'Failed',folder);}
+  refuse=new CalloutRefused(400,'{"error":{"message":"Already refunded"}}');
+  const no=await refund('k');assert.equal(no.Result+' '+no.Error,'Failed Already refunded',folder);
+  refuse=new CalloutRefused(500,'');await assert.rejects(refund('k'),undefined,folder+': no answer is not a no');
+  await assert.rejects(refund('k',''),/needs the refund record Id in Reference/);
+  refuse=null;const start=deps.callout;
+  deps.callout=async()=>{throw new CalloutRefused(422,'{"error":{"message":"Reader is offline"}}');};
+  const answer=await runActionCallout(deps,'t','u',connector.appApi+'.StartPayment',{DeviceId:'d1',Amount:1,Reference:'S1'},'k');
+  assert.equal(answer.Result+' '+answer.Error,'Failed Reader is offline',folder+': a clear no frees the machine');
+  deps.callout=start;
+ }
+});
+
 test('a card machine refusal is answered with its reason; an unsure one stops the till',async()=>{
  const stripe=(await import('../../../connectors/stripe/scripts/install.mjs')).default;
  const {CalloutRefused,refusalReason}=await import('../../src/system-support/named-credential-service.ts');

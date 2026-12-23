@@ -33,7 +33,14 @@ export default Object.freeze({
       "outputs":{"Status":"status"},
       "results":{"Paid":["Captured","Authorized"],"Failed":["Declined","Canceled","Cancelled","Expired","Failed"]}},
     "Cancel":{"label":"Cancel terminal session","method":"PUT","path":"terminal-sessions/{!PaymentId}/cancel",
-      "headers":"version: 2024-02-05\nsoftware-house-id: {!public_softwareHouseId}\nreseller-id: {!public_resellerId}","body":"{}"}
+      "headers":"version: 2024-02-05\nsoftware-house-id: {!public_softwareHouseId}\nreseller-id: {!public_resellerId}","body":"{}"},
+    "FindSale":{"label":"Find a card payment","method":"GET","path":"terminal-sessions/{!PaymentId}",
+      "headers":"version: 2024-02-05\nsoftware-house-id: {!public_softwareHouseId}\nreseller-id: {!public_resellerId}",
+      "outputs":{"IntentId":"details.sale.paymentIntentId"}},
+    "Refund":{"label":"Refund a payment","before":"FindSale","method":"POST","path":"payment-intents/{!IntentId}/refunds",
+      "headers":"version: 2024-02-05\nidempotencyKey: {!CalloutKey}",
+      "body":"{\"amount\":\"{!AmountMinor}\",\"refundReason\":\"Refund at the till\"}",
+      "outputs":{"RefundId":"refundId"},"results":{"Paid":[""]}}
   },
   "docs": "https://docs.dojo.tech/payments/in-person-payments/pay-at-counter",
   "notes": "Paste the Dojo secret key (sk_sandbox_... or sk_prod_...) in Secret; it is sent as 'Basic <key>'. Software house and reseller IDs are issued by Dojo for Pay at Counter. Flow: CreateIntent, then StartPayment with IntentId, then CheckStatus until Status is Captured (or Declined / Canceled). Endpoint names follow Dojo's public docs; confirm in the Dojo sandbox before live use."

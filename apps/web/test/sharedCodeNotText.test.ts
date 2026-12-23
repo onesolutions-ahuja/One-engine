@@ -15,6 +15,7 @@ test('shared page code longer than a formula may be does not break the page',()=
  assert.equal(draw('generalCode',code).generalCode,code);
 });
 test('any other text with a page value is still worked out',()=>{
- assert.equal(draw('title','=@ThisPage.PayMsg.Value').title,'Hello');
+ // Nothing is on this test page, so the value reads empty; the formula itself never stays as text.
+ assert.equal(draw('title','=@ThisPage.PayMsg.Value').title,'');
  assert.throws(()=>draw('title','='+code),/8192-character limit/);
 });

@@ -658,7 +658,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
       lineWidgets.add(Container(
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: const Color(0xFFF2F2F5),
           borderRadius: BorderRadius.circular(9),
         ),
@@ -799,7 +799,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 3),
-                          decoration: BoxDecoration(
+                          decoration: SmartDecoration(
                             color: smartColor(board.badgeBodyColor) ??
                                 const Color(0xFF1C1C1E),
                             border: smartColor(board.badgeBorderColor) == null
@@ -849,7 +849,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
             if (_buttons.isNotEmpty || open > 0)
               Container(
                 padding: EdgeInsets.fromLTRB(pad, pad - 2, pad, pad),
-                decoration: const BoxDecoration(
+                decoration: const SmartDecoration(
                   border: Border(top: BorderSide(color: Color(0xFFF0F0F3))),
                 ),
                 child: Row(
@@ -899,7 +899,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
 
   /// The thin line above the ticket lines.
   static Widget _ruled(Widget child) => Container(
-        decoration: const BoxDecoration(
+        decoration: const SmartDecoration(
           border: Border(top: BorderSide(color: Color(0xFFF0F0F3))),
         ),
         child: child,
@@ -932,7 +932,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
 
     Widget content = Container(
       padding: EdgeInsets.symmetric(horizontal: pad, vertical: 7),
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: pressed
             ? smartColor(board.selectedRowColor) ?? const Color(0xFFF3F8FF)
             : null,
@@ -949,7 +949,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
             Container(
               constraints: const BoxConstraints(minWidth: 30),
               height: 26,
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: switch (line.state) {
                   'done' => const Color(0xFFE8F7ED),
                   'void' => const Color(0xFFFFE5E3),
@@ -1016,7 +1016,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                    decoration: BoxDecoration(
+                    decoration: SmartDecoration(
                       color: switch (line.state) {
                         'void' => const Color(0xFFFFE5E3),
                         'short' => const Color(0xFFFFF4E0),
@@ -1198,10 +1198,14 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                     minimum: 8,
                     maximum: 96),
                 color: foreground,
-                fontWeight:
-                    (first ? board.customButton1Bold : board.customButton2Bold)
-                        ? FontWeight.w700
-                        : FontWeight.w600,
+                // Unset is the style sheet's 600.
+                fontWeight: switch (first
+                    ? board.customButton1Bold
+                    : board.customButton2Bold) {
+                  true => FontWeight.w700,
+                  false => FontWeight.w400,
+                  null => FontWeight.w600,
+                },
               ),
             ),
           ),

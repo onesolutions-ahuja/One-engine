@@ -1241,7 +1241,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
     return _boxed(cart.supportingBoxWidth, 10000, Container(
       height: smartNumber(cart.supportingBoxHeight, 36, minimum: 18),
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         border: Border.all(
@@ -1302,7 +1302,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                   child: _gridRow(visible, [
                     for (final int index in visible)
                       DecoratedBox(
-                        decoration: BoxDecoration(
+                        decoration: SmartDecoration(
                             color: smartFill(_columnFill(index, true)).color,
                             gradient:
                                 smartFill(_columnFill(index, true)).gradient),
@@ -1456,7 +1456,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                 constraints: BoxConstraints(
                     minHeight: smartNumber(cart.rowHeight, 64, minimum: 24)),
                 padding: EdgeInsets.fromLTRB(sidePadding, 7, sidePadding, 7),
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   border: Border.all(
                       color: smartColor(cart.rowBorderColor) ??
                           const Color(0x00000000)),
@@ -1494,7 +1494,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         _cellValue(source, record, 'column${column + 1}Source');
     final fill = smartFill(_columnFill(column, false));
     return DecoratedBox(
-      decoration: BoxDecoration(color: fill.color, gradient: fill.gradient),
+      decoration: SmartDecoration(color: fill.color, gradient: fill.gradient),
       child: WebText(
         source.trim().isEmpty ? '—' : _display(value),
         // Column alignment, else the row's own (web inherits it).
@@ -2178,7 +2178,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                       ? smartNumber(cart.footerHeight, 0, maximum: 10000)
                       : 0),
               padding: const EdgeInsets.only(top: 8),
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: smartFill(cart.footerBackgroundColor).color,
                 gradient: smartFill(cart.footerBackgroundColor).gradient,
 
@@ -2316,7 +2316,7 @@ class _QtyBoxState extends State<_QtyBox> {
         width: 56,
         height: 40,
         padding: const EdgeInsets.symmetric(horizontal: 4),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: const Color(0xFFFFFFFF),
           border: Border.all(color: const Color(0xFFD1D5DB)),
           borderRadius: BorderRadius.circular(8),

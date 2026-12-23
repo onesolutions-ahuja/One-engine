@@ -311,7 +311,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
           onTap: onTap,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: const Color(0xFFEFEEF0),
               border: Border.all(color: const Color(0xFF767680)),
               borderRadius: BorderRadius.circular(4),
@@ -350,7 +350,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
             label: 'Item name',
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6),
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: const Color(0xFFFFFFFF),
                 border: Border.all(color: const Color(0xFF767680)),
               ),
@@ -525,7 +525,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
             if (selected)
               Positioned.fill(
                 child: DecoratedBox(
-                  decoration: BoxDecoration(
+                  decoration: SmartDecoration(
                     border:
                         Border.all(color: const Color(0xFF007AFF), width: 2),
                     borderRadius: BorderRadius.circular(radius),

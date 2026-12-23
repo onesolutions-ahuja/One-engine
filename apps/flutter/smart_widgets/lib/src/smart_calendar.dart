@@ -381,7 +381,11 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
     final SmartCalendar calendar = widget.calendar;
     final String view = _view;
     final int first =
-        math.max(0, _weekdays.indexOf(calendar.firstDay.toLowerCase()));
+        // Not chosen (or no such day): the week starts on Monday / Sunday,
+        // as the published calendar does.
+        const ['', 'none'].contains(calendar.firstDay)
+            ? 1
+            : math.max(0, _weekdays.indexOf(calendar.firstDay.toLowerCase()));
     final Set<String> showDays = calendar.showDays is List
         ? (calendar.showDays as List)
             .map((Object? value) => value.toString().toLowerCase())
@@ -479,7 +483,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
             constraints: BoxConstraints(minWidth: today ? 44 : 27),
             height: 28,
             padding: EdgeInsets.symmetric(horizontal: today ? 12 : 6),
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: const Color.fromRGBO(118, 118, 128, 0.12),
               borderRadius: BorderRadius.circular(today ? 999 : 8),
             ),
@@ -612,7 +616,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                                     height: 34,
                                     padding:
                                         const EdgeInsets.fromLTRB(1, 4, 1, 0),
-                                    decoration: const BoxDecoration(
+                                    decoration: const SmartDecoration(
                                       border: Border(
                                           bottom: BorderSide(
                                               color: Color.fromRGBO(60, 60, 67, 0.14))),
@@ -682,7 +686,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
               Container(
                 constraints: const BoxConstraints(minHeight: 40),
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   color: smartColor(calendar.headerBodyColor) ??
                       const Color(0x00000000),
                   border: Border(
@@ -704,7 +708,8 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                           height: 1.5,
                           fontSize: headerSize * 1.05,
                           color: smartColor(calendar.headerTextColor) ??
-                              labelColour,
+                              smartColor(calendar.labelColor) ??
+                              const Color(0xFF172A45),
                           fontWeight: calendar.headerBold
                               ? FontWeight.w700
                               : FontWeight.w600,
@@ -751,7 +756,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                             child: Container(
                               constraints: const BoxConstraints(minWidth: 42),
                               padding: const EdgeInsets.all(3),
-                              decoration: BoxDecoration(
+                              decoration: SmartDecoration(
                                 color: _iso(day) == selectedIso
                                     ? focusedColor
                                     : const Color(0xFFF2F2F7),
@@ -812,7 +817,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
       width: width,
       height: 32,
       alignment: Alignment.center,
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: const Color(0xFFF9F9FB),
         border: Border.all(color: const Color.fromRGBO(60, 60, 67, 0.14)),
       ),
@@ -892,7 +897,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                     constraints: const BoxConstraints(minWidth: 17),
                     padding:
                         const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                    decoration: BoxDecoration(
+                    decoration: SmartDecoration(
                       color: const Color(0xFFDBEAFE),
                       borderRadius: BorderRadius.circular(999),
                     ),
@@ -960,7 +965,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                     child: Opacity(
                       opacity: occupied ? 0.75 : 1,
                       child: DecoratedBox(
-                        decoration: BoxDecoration(
+                        decoration: SmartDecoration(
                           color: freeColor,
                           border: const Border(
                             top: BorderSide(color: Color.fromRGBO(60, 60, 67, 0.14)),

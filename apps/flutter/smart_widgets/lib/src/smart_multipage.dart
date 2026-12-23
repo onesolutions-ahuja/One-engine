@@ -259,7 +259,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
         child: Container(
           padding:
               style == 'Segmented' ? const EdgeInsets.all(3) : EdgeInsets.zero,
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: style == 'Segmented' ? const Color(0x1F767680) : null,
             borderRadius: BorderRadius.circular(trackRadius),
             border: style == 'Tabs'

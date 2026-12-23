@@ -221,7 +221,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
               width: smartNumber(nav.imageWidth, 22, minimum: 8, maximum: 200),
               height:
                   smartNumber(nav.imageHeight, 22, minimum: 8, maximum: 200),
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: smartColor(nav.imageBackgroundColor),
                 border: smartColor(nav.imageBorderColor) == null
                     ? null
@@ -265,7 +265,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
       );
       if (_focused == index && !disabled) {
         content = DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             border: Border.all(color: const Color(0x73007AFF), width: 3),
             borderRadius: BorderRadius.circular(radius + 2),
           ),

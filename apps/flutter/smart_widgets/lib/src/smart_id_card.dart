@@ -599,7 +599,7 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
       container: true,
       label: 'Record cards',
       child: DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: fill.color,
           gradient: fill.gradient,
           border: gridBorder == null ? null : Border.all(color: gridBorder),
@@ -907,7 +907,7 @@ class _SmartIdCardItem extends StatelessWidget {
       );
       nodes.add(
         DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: fill.color,
             gradient: fill.gradient,
             border: border == null ? null : Border.all(color: border),
@@ -1275,7 +1275,7 @@ class _SmartIdPictureState extends State<_SmartIdPicture> {
                 width: diameter,
                 height: diameter,
                 alignment: Alignment.center,
-                decoration: const BoxDecoration(
+                decoration: const SmartDecoration(
                   color: Color(0xFFE5F0FF),
                   shape: BoxShape.circle,
                 ),

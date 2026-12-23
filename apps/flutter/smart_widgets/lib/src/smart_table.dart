@@ -635,7 +635,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         .where((_TableAction action) {
           final bool? visible = visibleFlags[action.number - 1];
           if (visible != null) return visible;
-          return action.callback != null || action.label.trim().isNotEmpty;
+          // Not set: shown only when the button has an action.
+          return action.callback != null;
         })
         .map((_TableAction action) => _TableAction(
               action.number,
@@ -772,10 +773,20 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
     final double headerHeight = smartNumberIsTyped(table.headerBoxHeight)
         ? smartNumber(table.headerBoxHeight, 0, maximum: 2000)
         : headerFontSize * 1.5 + pad.vertical + 1;
-    final double rowHeight =
-        smartNumber(table.rowHeight, 40, minimum: 22, maximum: 300);
     final double rowFontSize =
         smartNumber(table.rowTextSize, 13, minimum: 8, maximum: 96);
+    // Row height is a least height: large text or tall buttons need more.
+    double rowContent = rowFontSize * 1.5;
+    for (final _TableAction action in actions) {
+      final _RowButtonLook look = _look(action);
+      rowContent = math.max(
+          rowContent,
+          look.height ??
+              math.max(26, (look.style.fontSize ?? 12) * 1.5 + 6));
+    }
+    final double rowHeight = math.max(
+        smartNumber(table.rowHeight, 40, minimum: 22, maximum: 300),
+        rowContent + pad.vertical + 1);
     final Color headerFill =
         smartFill(table.headerBodyColor).color ?? const Color(0xFFF9F9FB);
     final Color headerText =
@@ -913,7 +924,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           width: width,
           height: rowHeight,
           padding: pad,
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             border: Border(bottom: BorderSide(color: rowBorder)),
           ),
           alignment: switch (column.align.isNotEmpty
@@ -964,7 +975,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                       width: startWidth,
                       height: rowHeight,
                       padding: EdgeInsets.only(left: pad.left),
-                      decoration: BoxDecoration(
+                      decoration: SmartDecoration(
                           border: Border(bottom: BorderSide(color: rowBorder))),
                       alignment: Alignment.centerLeft,
                       child: actionButtons(startActions, row, id),
@@ -976,7 +987,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                       width: endWidth,
                       height: rowHeight,
                       padding: EdgeInsets.only(right: pad.right),
-                      decoration: BoxDecoration(
+                      decoration: SmartDecoration(
                           border: Border(bottom: BorderSide(color: rowBorder))),
                       alignment: Alignment.centerRight,
                       child: actionButtons(endActions, row, id),

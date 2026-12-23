@@ -356,7 +356,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
                       iconId: item.icon, color: color, customColor: true)
                   : Container(
                       alignment: Alignment.center,
-                      decoration: BoxDecoration(
+                      decoration: SmartDecoration(
                         color: const Color(0x29767680),
                         borderRadius: BorderRadius.circular(iconSize * 0.3),
                       ),
@@ -435,7 +435,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
             Container(
               width: 4,
               height: 4,
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: isActive ? accent : const Color(0x00000000),
                 shape: BoxShape.circle,
               ),
@@ -446,7 +446,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
       content = Container(
         constraints: BoxConstraints(minWidth: tile),
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: isActive
               ? _savedColor(dock.numpadFocusedFill)
               : _savedColor(dock.numpadKeyFill),
@@ -461,7 +461,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
       if (_focused == item.index && !disabled) {
         content = DecoratedBox(
           position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             border: Border.all(color: const Color(0x73007AFF), width: 3),
             borderRadius: BorderRadius.circular(
                 smartNumber(dock.numpadKeyRadius, 14, maximum: 64)),
@@ -614,7 +614,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
             shadows: shadow,
             radius: BorderRadius.circular(radius),
             child: DecoratedBox(
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: glass ? const Color(0xB8FAFAFC) : fill.color,
               gradient: fill.gradient,
               border: smartColor(dock.borderColor) == null

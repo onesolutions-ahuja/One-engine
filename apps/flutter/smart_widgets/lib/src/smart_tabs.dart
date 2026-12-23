@@ -443,7 +443,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
       if (_focused == index && !disabled) {
         content = DecoratedBox(
           position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             border: Border.all(color: const Color(0x73007AFF), width: 3),
             borderRadius: BorderRadius.circular(radius),
           ),
@@ -547,7 +547,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
               alignment: left ? Alignment.centerLeft : Alignment.centerRight,
               decoration: fadeColor == null
                   ? null
-                  : BoxDecoration(
+                  : SmartDecoration(
                       gradient: LinearGradient(
                         begin:
                             left ? Alignment.centerLeft : Alignment.centerRight,
@@ -560,7 +560,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
               child: Container(
                 width: 28,
                 height: 28,
-                decoration: const BoxDecoration(
+                decoration: const SmartDecoration(
                   color: Color(0xFFFFFFFF),
                   shape: BoxShape.circle,
                   boxShadow: [
@@ -625,7 +625,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
             );
           }
           final Widget shell = DecoratedBox(
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: segmented ? const Color(0x1F767680) : shellFill.color,
               gradient: segmented ? null : shellFill.gradient,
               borderRadius: segmented ? BorderRadius.circular(10) : null,

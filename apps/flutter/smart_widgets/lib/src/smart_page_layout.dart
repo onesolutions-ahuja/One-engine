@@ -668,7 +668,7 @@ class SmartTemplatePage extends StatelessWidget {
                 children: <Widget>[
                   Container(
                     width: phone ? 132 : 224,
-                    decoration: const BoxDecoration(
+                    decoration: const SmartDecoration(
                       color: Color(0xFFFFFFFF),
                       border:
                           Border(right: BorderSide(color: Color(0xFFEEEEEE))),
@@ -688,7 +688,7 @@ class SmartTemplatePage extends StatelessWidget {
             if (hasSidebar)
               Container(
                 height: 84,
-                decoration: const BoxDecoration(
+                decoration: const SmartDecoration(
                   color: Color(0xFFFFFFFF),
                   border: Border(top: BorderSide(color: Color(0xFFE9E9E9))),
                 ),
@@ -713,7 +713,7 @@ class SmartTemplatePage extends StatelessWidget {
                     builder:
                         (BuildContext context, BoxConstraints constraints) {
                       final Widget side = Container(
-                        decoration: BoxDecoration(
+                        decoration: SmartDecoration(
                           color: const Color(0xFFFFFFFF),
                           border: phone
                               ? null

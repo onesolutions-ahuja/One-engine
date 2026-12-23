@@ -36,7 +36,7 @@ abstract class SmartTicketBoardProps extends StatelessWidget {
     this.column3Source = '',
     this.column4Source = '',
     this.customButton1Alignment = 'center',
-    this.customButton1Bold = true,
+    this.customButton1Bold,
     this.customButton1BorderColor = 'transparent',
     this.customButton1Fill = '#f2f2f5',
     this.customButton1Height = 'auto',
@@ -49,7 +49,7 @@ abstract class SmartTicketBoardProps extends StatelessWidget {
     this.customButton1Width = 'auto',
     this.customButton1WrapText = false,
     this.customButton2Alignment = 'center',
-    this.customButton2Bold = true,
+    this.customButton2Bold,
     this.customButton2BorderColor = 'transparent',
     this.customButton2Fill = '#f2f2f5',
     this.customButton2Height = 'auto',
@@ -159,7 +159,12 @@ abstract class SmartTicketBoardProps extends StatelessWidget {
 
   final String customButton1Alignment;
 
-  final bool customButton1Bold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? customButton1Bold;
 
   final String customButton1BorderColor;
 
@@ -185,7 +190,12 @@ abstract class SmartTicketBoardProps extends StatelessWidget {
 
   final String customButton2Alignment;
 
-  final bool customButton2Bold;
+  /// Not set (null) resolves like smartDefault() on the web: it follows the
+  /// other properties or the layout position, so it has no const default.
+  /// Nullable three-state (owner decision, 2026-12-20): null = unset,
+  /// so the widget applies the web renderer fallback for a missing
+  /// value; a saved true/false is honoured exactly.
+  final bool? customButton2Bold;
 
   final String customButton2BorderColor;
 

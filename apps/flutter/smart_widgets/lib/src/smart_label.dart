@@ -82,8 +82,8 @@ class SmartLabel extends SmartLabelProps {
         radius: smartShapeRadius(shapeId, cornerRadius),
         child: SmartShapeMask(
         shapeId: shapeId,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
+        child: Container(
+          decoration: SmartDecoration(
             color: fill.color,
             gradient: fill.gradient,
             // Saved borderWidth (clamp 0-24) wins; unset is 1 with a

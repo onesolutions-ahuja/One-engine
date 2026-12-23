@@ -236,7 +236,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: const BoxDecoration(color: Color(0x99000000)),
+      decoration: const SmartDecoration(color: Color(0x99000000)),
       child: Row(
         children: [
           button(
@@ -273,7 +273,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
                           children: [
                             Container(
                               height: 4,
-                              decoration: BoxDecoration(
+                              decoration: SmartDecoration(
                                 color: const Color(0x66FFFFFF),
                                 borderRadius: BorderRadius.circular(2),
                               ),
@@ -282,7 +282,7 @@ class _SmartVideoSurfaceState extends State<_SmartVideoSurface> {
                               widthFactor: fraction.toDouble(),
                               child: Container(
                                 height: 4,
-                                decoration: BoxDecoration(
+                                decoration: SmartDecoration(
                                   color: const Color(0xFFFFFFFF),
                                   borderRadius: BorderRadius.circular(2),
                                 ),

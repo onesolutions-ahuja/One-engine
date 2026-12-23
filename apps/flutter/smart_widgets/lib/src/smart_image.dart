@@ -271,7 +271,7 @@ class SmartImage extends SmartImageProps {
     }
     final fill = smartFill(imageBackgroundColor ?? backgroundColor);
     Widget card = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         borderRadius: BorderRadius.circular(cardRadius),
@@ -595,7 +595,7 @@ class _SmartPictureState extends State<_SmartPicture> {
           child: _stripes(),
         );
     return DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         border: widget.border == null
             ? null
             : Border.all(

@@ -5,6 +5,7 @@
 // overwrites this file.
 import 'dart:math' as math;
 
+import 'dart:ui' as ui show LineMetrics, TextBox;
 import 'dart:ui' show ColorFilter, ImageFilter;
 
 import 'package:flutter/rendering.dart';
@@ -457,7 +458,9 @@ double smartTextWidth(BuildContext context, String text, TextStyle style) {
     textDirection: TextDirection.ltr,
     textScaler: scaler,
   )..layout();
-  final double width = painter.width;
+  // painter.width is rounded up to a whole pixel; a browser keeps the part.
+  final double width = painter.computeLineMetrics().fold<double>(
+      0, (double widest, ui.LineMetrics line) => math.max(widest, line.width));
   painter.dispose();
   return _textWidths[key] = width;
 }
@@ -519,23 +522,19 @@ class SmartStripesPainter extends CustomPainter {
   bool shouldRepaint(SmartStripesPainter oldDelegate) => false;
 }
 
-/// How far a line of [style] moves so its letters stand where a browser puts
-/// them: Chrome rounds the font's height above and below the line to whole
-/// pixels and the room round it down. Only for the shared web font, whose
-/// measures are known; a phone keeps its own font and its own rhythm.
-double smartTextShift(TextStyle style) {
+/// Where a browser puts the letters of a line: the distance from the top of
+/// the line to its baseline, in whole screen dots. Chrome rounds the font's
+/// height above and below the line, and rounds the free room down. Only for
+/// the shared web font, whose measures are known: null for any other font,
+/// so a phone keeps its own font and its own rhythm.
+double? smartWebBaseline(TextStyle style, double dots) {
   final double? size = style.fontSize;
   final double? height = style.height;
-  if (style.fontFamily != smartWebFontFamily || size == null) return 0;
-  const double above = 1984 / 2048;
-  const double below = 494 / 2048;
-  final double top = (size * above).roundToDouble();
-  final double bottom = (size * below).roundToDouble();
-  if (height == null) return top - size * above;
-  final double line = size * height;
-  final double browser = ((line - top - bottom) / 2).floorToDouble() + top;
-  final double own = (line - size * (above + below)) / 2 + size * above;
-  return browser - own;
+  if (style.fontFamily != smartWebFontFamily || size == null) return null;
+  final double top = (size * dots * 1984 / 2048).roundToDouble();
+  final double bottom = (size * dots * 494 / 2048).roundToDouble();
+  final double line = height == null ? top + bottom : size * height * dots;
+  return (((line - top - bottom) / 2).floorToDouble() + top) / dots;
 }
 
 /// Text on the same pixel rows as the published web app.
@@ -574,61 +573,160 @@ class WebText extends StatelessWidget {
       );
 }
 
-/// Moves the drawing of a text line by [smartTextShift]; its size and place
-/// in the layout stay the same.
+/// Draws the text lines inside it on the pixel rows a browser uses
+/// ([smartWebBaseline]); their size and place in the layout stay the same.
 class SmartTextShift extends SingleChildRenderObjectWidget {
-  const SmartTextShift({super.key, required this.style, super.child});
+  const SmartTextShift({
+    super.key,
+    required this.style,
+    this.sideways = 0,
+    super.child,
+  });
 
   final TextStyle style;
 
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderTextShift(smartTextShift(style));
+  /// Moves the drawing to the right: a typing box keeps room for its caret.
+  final double sideways;
 
   @override
-  void updateRenderObject(BuildContext context, RenderObject renderObject) {
-    (renderObject as _RenderTextShift).shift = smartTextShift(style);
-  }
+  RenderObject createRenderObject(BuildContext context) => _RenderTextShift(
+      style, MediaQuery.maybeDevicePixelRatioOf(context) ?? 1, sideways);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) =>
+      (renderObject as _RenderTextShift).change(
+          style, MediaQuery.maybeDevicePixelRatioOf(context) ?? 1, sideways);
 }
 
 class _RenderTextShift extends RenderProxyBox {
-  _RenderTextShift(this._shift);
+  _RenderTextShift(this._style, this._dots, this._sideways);
 
-  double _shift;
-  set shift(double value) {
-    if (value == _shift) return;
-    _shift = value;
+  TextStyle _style;
+  double _dots;
+  double _sideways;
+  Offset _moved = Offset.zero;
+
+  /// Text starts this far into its own (rounded up) box.
+  double _inset = 0;
+
+  void change(TextStyle style, double dots, double sideways) {
+    if (style == _style && dots == _dots && sideways == _sideways) return;
+    _style = style;
+    _dots = dots;
+    _sideways = sideways;
     markNeedsLayout();
   }
 
+  /// Flutter rounds a text box up to whole pixels; a browser keeps the parts
+  /// of a pixel, so ten lines would end up lower.
   @override
-  double? computeDistanceToActualBaseline(TextBaseline baseline) {
-    final double? own = super.computeDistanceToActualBaseline(baseline);
-    return own == null ? null : own + _shift;
+  void performLayout() {
+    super.performLayout();
+    _inset = 0;
+    final RenderBox? text = child;
+    final double line = (_style.fontSize ?? 0) * (_style.height ?? 0);
+    if (text is! RenderParagraph ||
+        line <= 0 ||
+        smartWebBaseline(_style, _dots) == null) return;
+    final int lines = math.max(1, ((text.size.height - 0.5) / line).round());
+    double width = text.size.width;
+    if (lines == 1 && constraints.minWidth < width) {
+      final List<ui.TextBox> boxes = text.getBoxesForSelection(TextSelection(
+          baseOffset: 0,
+          extentOffset: text.text.toPlainText(includeSemanticsLabels: false).length));
+      if (boxes.isNotEmpty) {
+        final double left = boxes.map((ui.TextBox box) => box.left).reduce(math.min);
+        final double right =
+            boxes.map((ui.TextBox box) => box.right).reduce(math.max);
+        if (right - left > width - 1.01 && right - left <= width) {
+          _inset = left;
+          width = right - left;
+        }
+      }
+    }
+    size = constraints.constrain(Size(width, lines * line));
   }
 
   @override
-  void applyPaintTransform(RenderObject child, Matrix4 transform) =>
-      transform.translateByDouble(0, _shift, 0, 1);
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      smartWebBaseline(_style, _dots) ??
+      super.computeDistanceToActualBaseline(baseline);
 
   @override
-  void paint(PaintingContext context, Offset offset) =>
-      super.paint(context, offset + Offset(0, _shift));
+  void applyPaintTransform(RenderObject child, Matrix4 transform) =>
+      transform.multiply(Matrix4.translationValues(_moved.dx, _moved.dy, 0));
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final RenderBox? text = child;
+    final double? web = smartWebBaseline(_style, _dots);
+    if (text == null || web == null) {
+      _moved = Offset(_sideways, 0);
+      super.paint(context, offset + _moved);
+      return;
+    }
+    final double own =
+        text.getDistanceToBaseline(TextBaseline.alphabetic, onlyReal: true) ??
+            web;
+    double moveOf(double top) =>
+        ((top + web) * _dots).roundToDouble() / _dots - (top + own);
+    _moved = Offset(_sideways - _inset, moveOf(offset.dy));
+    final double line = (_style.fontSize ?? 0) * (_style.height ?? 0);
+    final int lines =
+        line <= 0 || text is! RenderParagraph
+            ? 1
+            : ((text.size.height - 0.5) / line).round();
+    if (lines <= 1) {
+      super.paint(context, offset + _moved);
+      return;
+    }
+    // Every line is rounded by itself, so each is drawn on its own.
+    for (int index = 0; index < lines; index++) {
+      final double top = offset.dy + index * line;
+      final double move = moveOf(top);
+      context.canvas.save();
+      context.canvas.clipRect(Rect.fromLTRB(
+          offset.dx - 20,
+          index == 0 ? top - line : top + move,
+          offset.dx + size.width + 20,
+          index == lines - 1 ? top + line * 2 : top + line + move));
+      context.paintChild(text, offset + Offset(_sideways - _inset, move));
+      context.canvas.restore();
+    }
+  }
 }
 
 /// The one line of a typing box, as high as its line and on the same pixel
-/// rows as the published web app.
-Widget smartInputLine(BuildContext context, TextStyle style, Widget child) =>
+/// rows as the published web app. Flutter keeps 3px free for the caret at the
+/// end of the line; a browser does not.
+Widget smartInputLine(BuildContext context, TextStyle style, Widget child,
+        {TextAlign align = TextAlign.left}) =>
     SmartTextShift(
       style: DefaultTextStyle.of(context).style.merge(style),
+      sideways: smartCaretRoom(align),
       child: SizedBox(
         height: (style.fontSize ?? 16) * (style.height ?? 1.2),
         child: child,
       ),
     );
 
-/// A box whose shadow is drawn like a CSS box-shadow: outside the box only,
-/// so it never shows through a see-through fill.
+double smartCaretRoom(TextAlign align) => switch (align) {
+      TextAlign.right || TextAlign.end => 3,
+      TextAlign.center => 1.5,
+      _ => 0,
+    };
+
+/// [rect] with its edges on whole screen dots, the way a browser draws every
+/// box, so an edge is never half a dot wide.
+Rect smartSnap(Rect rect, double? dots) {
+  final double d = dots ?? 1;
+  double at(double value) => (value * d + 0.001).roundToDouble() / d;
+  return Rect.fromLTRB(
+      at(rect.left), at(rect.top), at(rect.right), at(rect.bottom));
+}
+
+/// A box drawn like a CSS box: its edges on whole screen dots, and its shadow
+/// outside the box only, so it never shows through a see-through fill.
 class SmartDecoration extends BoxDecoration {
   const SmartDecoration({
     super.color,
@@ -641,21 +739,63 @@ class SmartDecoration extends BoxDecoration {
   });
 
   @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _SmartBoxPainter(
+        this,
+        BoxDecoration(
+          color: color,
+          image: image,
+          border: border,
+          borderRadius: borderRadius,
+          gradient: gradient,
+          shape: shape,
+        ).createBoxPainter(onChanged ?? () {}),
+        onChanged,
+      );
+}
+
+/// A CSS dashed or dotted 1px line along the bottom of a box.
+class SmartDashedBottom extends Decoration {
+  const SmartDashedBottom({required this.color, required this.dotted});
+
+  final Color color;
+  final bool dotted;
+
+  @override
   BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
-      boxShadow == null || boxShadow!.isEmpty
-          ? super.createBoxPainter(onChanged)
-          : _SmartBoxPainter(
-              this,
-              BoxDecoration(
-                color: color,
-                image: image,
-                border: border,
-                borderRadius: borderRadius,
-                gradient: gradient,
-                shape: shape,
-              ).createBoxPainter(onChanged ?? () {}),
-              onChanged,
-            );
+      _DashedBottomPainter(this);
+}
+
+class _DashedBottomPainter extends BoxPainter {
+  _DashedBottomPainter(this.line);
+
+  final SmartDashedBottom line;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final Rect box = smartSnap(
+        offset & configuration.size!, configuration.devicePixelRatio);
+    final double dash = line.dotted ? 1 : 3;
+    final double wish = line.dotted ? 1 : 2;
+    // Chrome picks the number of dashes whose gap is nearest to the wish.
+    double gapFor(int count) => count < 2
+        ? 0
+        : (box.width - count * dash) / (count - 1);
+    final int fewer = math.max(1, (box.width + wish) ~/ (dash + wish));
+    final double wide = gapFor(fewer);
+    final double narrow = gapFor(fewer + 1);
+    final double gap =
+        narrow <= 0 || (wide - wish).abs() < (narrow - wish).abs()
+            ? wide
+            : narrow;
+    final Paint paint = Paint()..color = line.color;
+    for (double x = 0; x < box.width; x += dash + gap) {
+      canvas.drawRect(
+          Rect.fromLTRB(box.left + x, box.bottom - 1,
+              math.min(box.right, box.left + x + dash), box.bottom),
+          paint);
+      if (dash + gap <= 0) break;
+    }
+  }
 }
 
 class _SmartBoxPainter extends BoxPainter {
@@ -666,7 +806,8 @@ class _SmartBoxPainter extends BoxPainter {
 
   @override
   void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
-    final Rect rect = offset & configuration.size!;
+    final Rect rect = smartSnap(
+        offset & configuration.size!, configuration.devicePixelRatio);
     final BorderRadius radius =
         decoration.borderRadius?.resolve(configuration.textDirection) ??
             BorderRadius.zero;
@@ -676,19 +817,22 @@ class _SmartBoxPainter extends BoxPainter {
             area.shortestSide / 2,
             area.shortestSide / 2)
         : radius.toRRect(area);
+    final List<BoxShadow>? shadows = decoration.boxShadow;
+    if (shadows != null && shadows.isNotEmpty) {
     canvas.save();
     canvas.clipPath(Path()
       ..fillType = PathFillType.evenOdd
       ..addRect(rect.inflate(200))
       ..addRRect(shapeOf(rect)));
-    for (final BoxShadow shadow in decoration.boxShadow!) {
+    for (final BoxShadow shadow in shadows) {
       canvas.drawRRect(
         shapeOf(rect.shift(shadow.offset).inflate(shadow.spreadRadius)),
         shadow.toPaint(),
       );
     }
     canvas.restore();
-    box.paint(canvas, offset, configuration);
+    }
+    box.paint(canvas, rect.topLeft, configuration.copyWith(size: rect.size));
   }
 
   @override

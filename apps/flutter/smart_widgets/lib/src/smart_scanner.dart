@@ -307,7 +307,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
           onTap: onTap,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: fill,
               borderRadius: BorderRadius.circular(10),
             ),
@@ -363,7 +363,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
             bottom: 0,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: const BoxDecoration(color: Color(0xAA000000)),
+              decoration: const SmartDecoration(color: Color(0xAA000000)),
               child: Row(
                 children: [
                   Expanded(
@@ -387,7 +387,7 @@ class _SmartScannerSurfaceState extends State<_SmartScannerSurface>
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
+                        decoration: SmartDecoration(
                           color: const Color(0xFFFFFFFF),
                           borderRadius: BorderRadius.circular(8),
                         ),

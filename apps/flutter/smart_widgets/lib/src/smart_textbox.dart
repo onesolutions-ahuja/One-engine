@@ -90,7 +90,7 @@ class SmartTextbox extends SmartTextboxProps {
 
     final captionFill = smartFill(backgroundColor);
     final Widget caption = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
           color: captionFill.color, gradient: captionFill.gradient),
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: captionPadding),
@@ -115,7 +115,7 @@ class SmartTextbox extends SmartTextboxProps {
     final valueFill = smartFill(supportingBackgroundColor);
     // As tall as its text, in the middle of the panel.
     Widget value = Container(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: valueFill.color,
         gradient: valueFill.gradient,
         border: Border.all(
@@ -171,7 +171,7 @@ class SmartTextbox extends SmartTextboxProps {
     final panelFill = smartFill(headerBodyColor);
     final Color? headerBorder = smartColor(headerBorderColor);
     Widget panel = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: panelFill.color,
         gradient: panelFill.gradient,
         border: headerBorder == null ? null : Border.all(color: headerBorder),
@@ -310,7 +310,7 @@ class _SmartTextboxValueState extends State<_SmartTextboxValue> {
       );
     }
     return SmartTextShift(
-      style: DefaultTextStyle.of(context).style.merge(widget.style),
+      style: DefaultTextStyle.of(context).style.merge(widget.style), sideways: smartCaretRoom(widget.textAlign),
       child: EditableText(
       controller: _controller,
       focusNode: _focusNode,

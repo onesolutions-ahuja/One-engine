@@ -673,7 +673,7 @@ class _SmartSinglePanelState extends State<_SmartSinglePanel> {
                     child: Container(
                       height: 37,
                       padding: const EdgeInsets.symmetric(horizontal: 6),
-                      decoration: BoxDecoration(
+                      decoration: SmartDecoration(
                         color: isHighlighted
                             ? const Color(0xFFF2F6FC)
                             : const Color(0x00000000),
@@ -821,7 +821,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
               Container(
                 height: 30,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   border: Border.all(color: const Color(0xFFD1D9E4)),
                   borderRadius: BorderRadius.circular(7),
                 ),
@@ -906,7 +906,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 6, vertical: 5),
-                              decoration: BoxDecoration(
+                              decoration: SmartDecoration(
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Row(
@@ -914,7 +914,7 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
                                   Container(
                                     width: 18,
                                     height: 18,
-                                    decoration: BoxDecoration(
+                                    decoration: SmartDecoration(
                                       color: checked
                                           ? const Color(0xFF007AFF)
                                           : const Color(0xFFFFFFFF),

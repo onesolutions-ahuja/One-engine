@@ -100,7 +100,7 @@ class SmartIcon extends SmartIconProps {
             ),
     );
     Widget surface = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
         // Web always draws a 1px border: the picked colour, else

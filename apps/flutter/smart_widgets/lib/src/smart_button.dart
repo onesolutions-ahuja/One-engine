@@ -343,7 +343,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
     surface = SmartShapeMask(shapeId: button.shapeId, child: surface);
     if (_focused && !disabled) {
       surface = DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           border: Border.all(color: const Color(0x73007AFF), width: 3),
           borderRadius: smartShapeRadius(button.shapeId, cornerRadius),
         ),

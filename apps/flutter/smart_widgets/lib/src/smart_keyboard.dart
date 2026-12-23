@@ -583,7 +583,8 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
             boxShadow: keyShadow,
           ),
           child: Center(
-            child: WebText(
+            // The label box is one line high and cuts what sticks out.
+            child: ClipRect(child: WebText(
               item.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -597,7 +598,7 @@ class _SmartKeyboardSurfaceState extends State<_SmartKeyboardSurface> {
                 fontWeight: weight,
                 height: 1,
               ),
-            ),
+            )),
           ),
         ),
       );

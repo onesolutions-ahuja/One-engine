@@ -195,7 +195,7 @@ class _SmartToggleSwitchState extends State<_SmartToggleSwitch> {
                       child: AspectRatio(
                         aspectRatio: 1,
                         child: DecoratedBox(
-                          decoration: const BoxDecoration(
+                          decoration: const SmartDecoration(
                             color: Color(0xFFFFFFFF),
                             shape: BoxShape.circle,
                             boxShadow: [

@@ -188,7 +188,7 @@ class SmartText extends SmartTextProps {
     Widget surface = SmartShapeMask(
       shapeId: shapeId,
       child: Container(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           color: missing ? const Color(0xFFFFF5F5) : fill.color,
           gradient: missing ? null : fill.gradient,
           // Web input: 1px solid, borderColor else transparent.
@@ -538,7 +538,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
               child: SizedBox(
                 width: double.infinity,
                 child: SmartTextShift(
-                  style: DefaultTextStyle.of(context).style.merge(widget.style),
+                  style: DefaultTextStyle.of(context).style.merge(widget.style), sideways: smartCaretRoom(widget.textAlign),
                   child: EditableText(
                   controller: _controller,
                   focusNode: _focusNode,
@@ -667,7 +667,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
     // iOS focus ring: 3px accent at 35%, no offset.
     if (_focused && widget.editable) {
       content = DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: SmartDecoration(
           border: Border.all(color: const Color(0x59007AFF), width: 3),
         ),
         child: content,
@@ -696,7 +696,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
             width: 40,
             height: 40,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: background,
               borderRadius: BorderRadius.circular(10),
             ),
@@ -817,7 +817,7 @@ class _SmartKeypadPopover extends StatelessWidget {
           child: Container(
             height: 56,
             alignment: Alignment.center,
-            decoration: BoxDecoration(
+            decoration: SmartDecoration(
               color: const Color(0xFFF2F2F7),
               border: Border.all(color: const Color(0xFFE3E7ED)),
               borderRadius: BorderRadius.circular(12),
@@ -866,7 +866,7 @@ class _SmartKeypadPopover extends StatelessWidget {
               child: Container(
                 height: 48,
                 alignment: Alignment.center,
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   color: const Color(0xFF007AFF),
                   borderRadius: BorderRadius.circular(12),
                 ),

@@ -3,7 +3,6 @@
 // smart_line_items + smart/shared). The generator never overwrites this
 // file; generated properties live in smart_line_items.props.g.dart.
 
-import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
@@ -343,19 +342,16 @@ class _SmartLineItemsBody extends StatelessWidget {
             // A painted (dashed, dotted) line takes the border's 1px too.
             padding: EdgeInsets.fromLTRB(
                 0, 4, 0, !last && const ['dashed', 'dotted'].contains(separator) ? 5 : 4),
-            decoration: !last && separator == 'solid'
-                ? BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: separatorColor,
-                      ),
-                    ),
-                  )
-                : null,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Column(
+            decoration: last || separator == 'none'
+                ? null
+                : separator == 'solid'
+                    ? SmartDecoration(
+                        border:
+                            Border(bottom: BorderSide(color: separatorColor)),
+                      )
+                    : SmartDashedBottom(
+                        color: separatorColor, dotted: separator == 'dotted'),
+            child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     amountLine(line.text, line.amount, textSize),
@@ -375,19 +371,6 @@ class _SmartLineItemsBody extends StatelessWidget {
                           leftPadding: 12),
                   ],
                 ),
-                if (!last && separator != 'none' && separator != 'solid')
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: -5,
-                    child: CustomPaint(
-                      size: const Size(double.infinity, 1),
-                      painter: _SeparatorPainter(
-                          color: separatorColor, dotted: separator == 'dotted'),
-                    ),
-                  ),
-              ],
-            ),
           ),
         ),
       );
@@ -461,25 +444,3 @@ class _SmartLineItemsBody extends StatelessWidget {
   }
 }
 
-class _SeparatorPainter extends CustomPainter {
-  const _SeparatorPainter({required this.color, required this.dotted});
-  final Color color;
-  final bool dotted;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Paint paint = Paint()
-      ..color = color
-      ..strokeWidth = 1;
-    final double dash = dotted ? 1 : 6;
-    final double gap = dotted ? 3 : 4;
-    for (double x = 0; x < size.width; x += dash + gap) {
-      canvas.drawLine(
-          Offset(x, 0.5), Offset(math.min(x + dash, size.width), 0.5), paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_SeparatorPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.dotted != dotted;
-}

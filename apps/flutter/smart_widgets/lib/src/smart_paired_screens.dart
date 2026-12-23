@@ -237,7 +237,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
                 constraints: const BoxConstraints(minHeight: 32),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 alignment: Alignment.center,
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   color: primary ? const Color(0xFF007AFF) : null,
                   border: Border.all(
                     color: primary
@@ -279,7 +279,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
               minHeight: 36, maxWidth: code ? 180 : double.infinity),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           alignment: Alignment.centerLeft,
-          decoration: BoxDecoration(
+          decoration: SmartDecoration(
             color: const Color(0xFFFFFFFF),
             border: Border.all(color: const Color(0x4D603C43)),
             borderRadius: BorderRadius.circular(8),
@@ -453,7 +453,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
               Container(
                 width: 18,
                 height: 18,
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   color: _autoOpen
                       ? const Color(0xFF007AFF)
                       : const Color(0xFFFFFFFF),
@@ -481,7 +481,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
       return Container(
         constraints: const BoxConstraints(minHeight: 40),
         padding: const EdgeInsets.symmetric(vertical: 4),
-        decoration: const BoxDecoration(
+        decoration: const SmartDecoration(
           border: Border(top: BorderSide(color: Color(0x1F603C43))),
         ),
         child: Row(
@@ -489,7 +489,7 @@ class _SmartPairedScreensViewState extends State<_SmartPairedScreensView> {
             Container(
               width: 9,
               height: 9,
-              decoration: BoxDecoration(
+              decoration: SmartDecoration(
                 color: screen.online
                     ? const Color(0xFF34C759)
                     : const Color(0xFFAEAEB2),

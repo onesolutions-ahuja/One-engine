@@ -240,6 +240,7 @@ export const nullableProperties = {
   smart_navigation: ['headerBold'],
   smart_tabs: ['headerBold'],
   smart_table: ['customButton1Bold', 'customButton2Bold', 'customButton3Bold', 'customButton4Bold'],
+  smart_ticket_board: ['customButton1Bold', 'customButton2Bold'],
   smart_cart: ['customButton1Bold', 'customButton2Bold', 'customButton3Bold'],
   // chartData.mjs flag(value, fallback): unset is values=true, grid=true
   // unless donut, legend=true only for donut; a saved false must stay

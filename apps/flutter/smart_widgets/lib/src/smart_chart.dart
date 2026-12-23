@@ -681,7 +681,7 @@ class _SmartChartSurface extends StatelessWidget {
                           Container(
                             width: 10,
                             height: 10,
-                            decoration: BoxDecoration(
+                            decoration: SmartDecoration(
                                 color: point.colour, shape: BoxShape.circle),
                           ),
                           const SizedBox(width: 8),

@@ -388,7 +388,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 12, vertical: 9),
-                                decoration: BoxDecoration(
+                                decoration: SmartDecoration(
                                   color: highlighted
                                       ? smartColor(
                                               _component.selectedRowColor) ??
@@ -519,6 +519,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
                     onSubmitted: (_) {},
                   ),
                 ),
+                align: smartTextAlign(component.labelAlignment),
               ),
             ),
           ],
@@ -536,7 +537,7 @@ class _SmartLookupSurfaceState extends State<_SmartLookupSurface> {
           Positioned.fill(
             child: IgnorePointer(
               child: DecoratedBox(
-                decoration: BoxDecoration(
+                decoration: SmartDecoration(
                   border: Border.all(color: const Color(0x59007AFF), width: 3),
                   borderRadius: radius,
                 ),

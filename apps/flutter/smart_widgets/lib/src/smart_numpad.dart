@@ -735,6 +735,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
 
     Widget gridRow(List<Widget> cells) {
       return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           for (int index = 0; index < cells.length; index++) ...<Widget>[
             if (index > 0) SizedBox(width: gap),
@@ -991,6 +992,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                         : (String value) => _update(_normalize(value)),
                     onSubmitted: (_) => _submit(),
                   ),
+                      align: headerAlign,
                     ),
                   ),
                 ),

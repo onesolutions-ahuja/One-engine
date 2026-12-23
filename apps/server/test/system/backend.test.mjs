@@ -434,7 +434,7 @@ test('Stripe connector: start, tap, decline and form body',async()=>{
  const start=await runActionCallout(deps,'t','u','Card.StartPayment',{Amount:12.5,Reference:'S1'},'key-12345678');
  assert.equal(start.PaymentId,'pi_1');
  assert.deepEqual(sent,[
-  ['POST','v1/payment_intents','amount=1250&currency=GBP&payment_method_types[0]=card_present&capture_method=automatic&metadata[reference]=S1'],
+  ['POST','v1/payment_intents','amount=1250&currency=GBP&allowed_payment_method_types[0]=card_present&capture_method=automatic&metadata[reference]=S1'],
   ['POST','v1/terminal/readers/tmr_1/process_payment_intent','payment_intent=pi_1']]);
  const check=async()=>(await runActionCallout(deps,'t','u','Card.CheckStatus',{PaymentId:'pi_1',OrderId:''},'key-87654321')).Result;
  assert.equal(await check(),'Pending','waiting for the card is not paid');
@@ -445,6 +445,35 @@ test('Stripe connector: start, tap, decline and form body',async()=>{
  intent={id:'pi_1',status:'canceled'};
  assert.equal((await runActionCallout(deps,'t','u','Card.Cancel',{PaymentId:'pi_1',OrderId:''},'key-11111111')).Status,'canceled');
  assert.equal(sent.at(-2)[1],'v1/terminal/readers/tmr_1/cancel_action');
+});
+
+test('a card machine refusal is answered with its reason; an unsure one stops the till',async()=>{
+ const stripe=(await import('../../../connectors/stripe/scripts/install.mjs')).default;
+ const {CalloutRefused,refusalReason}=await import('../../src/system-support/named-credential-service.ts');
+ assert.ok(Object.values(stripe.operations).every(item=>/^Stripe-Version: \d{4}-\d\d-\d\d\.[a-z]+$/.test(item.headers)),'every call names its Stripe version');
+ let refuse=()=>{};
+ const deps={rbac:{require:async()=>{}},query:{find:async()=>[]},
+  db:{query:async(sql)=>/md_named_credentials/.test(sql)?{rows:[{id:'00000000-0000-4000-8000-000000000009'}]}
+   :{rows:[{api_name:'StripeConnector',properties:{operations:stripe.operations,credentialName:'onesys_stripe'}}]}},
+  callout:async(_t,_u,config)=>{refuse(config.path);return {status:200,body:'{"id":"pi_1"}'};}};
+ const start=()=>runActionCallout(deps,'t','u','Stripe.StartPayment',{DeviceId:'tmr_1',Amount:1,Reference:'S1'},'key-12345678');
+ const no=(status,code,message)=>new CalloutRefused(status,JSON.stringify({error:{code,message}}));
+ refuse=()=>{throw no(400,'','Not supported');};
+ assert.deepEqual({...await start()},{PaymentId:null,Status:null,HttpStatus:400,Result:'Failed',Error:'Not supported',DeviceId:'tmr_1'});
+ refuse=path=>{if(path.includes('readers'))throw no(400,'terminal_reader_offline','Reader is offline');};
+ assert.equal((await start()).Error,'Reader is offline');
+ // The payment may be running on the machine: never answered as refused.
+ refuse=path=>{if(path.includes('readers'))throw no(400,'terminal_reader_timeout','Timeout');};
+ await assert.rejects(start(),/^Error: Stripe: Timeout$/);
+ for(const status of [408,409,429,500,502]){refuse=()=>{throw no(status,'','Busy');};await assert.rejects(start(),/Stripe: Busy/);}
+ // Asking for the status is never answered as a failed payment.
+ refuse=()=>{throw no(404,'resource_missing','No such payment');};
+ await assert.rejects(runActionCallout(deps,'t','u','Stripe.CheckStatus',{PaymentId:'pi_1',OrderId:''},'key-12345678'),/No such payment/);
+ assert.deepEqual(refusalReason('{"errors":[{"code":"BAD","detail":"Amount too small"}]}'),{reason:'Amount too small',code:'BAD'});
+ assert.equal(refusalReason('{"error":"invalid_grant"}').reason,'invalid_grant');
+ assert.equal(refusalReason('<html>').reason,'');
+ assert.equal(refusalReason('{"error":{"message":"Invalid API Key provided: sk_test_****abcd\\nx"}}').reason,'Invalid API Key provided: [key] x');
+ assert.equal(new CalloutRefused(502,'').message,'HTTP Callout failed with status 502');
 });
 
 test('Revolut is Paid only when the payment itself succeeded',async()=>{

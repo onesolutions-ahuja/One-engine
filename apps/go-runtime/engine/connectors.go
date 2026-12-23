@@ -16,6 +16,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -39,6 +40,11 @@ type connectorOperationDef struct {
 	FailedWhen map[string][]string `json:"failedWhen"`
 	// SkipWhenBlank stops after Before while this output is blank.
 	SkipWhenBlank string `json:"skipWhenBlank"`
+	// Refused: a clear "no" is a reply (Result Failed, Error), not a
+	// stop. Unsure lists codes after which it may still be running.
+	Refused *struct {
+		Unsure []string `json:"unsure"`
+	} `json:"refused"`
 }
 
 type connectorProvider struct {
@@ -298,6 +304,66 @@ ORDER BY length(api_name) LIMIT 1`,
 	return decodeConnectorProvider(rowString(rows[0], "api_name"), properties), nil
 }
 
+// calloutRefusal is what the outside service said when it refused.
+type calloutRefusal struct{ reason, code string }
+
+func (refusal *calloutRefusal) Error() string { return refusal.code }
+
+// surelyRefused: after a timeout, a clash or a busy provider the
+// payment can still be running, so that is never answered as refused.
+func surelyRefused(status int, code string, unsure []string) bool {
+	if status < 400 || status >= 500 || status == 408 || status == 409 || status == 425 || status == 429 {
+		return false
+	}
+	for _, item := range unsure {
+		if item == code {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	refusalControlPattern = regexp.MustCompile(`[\x00-\x1f\x7f]+`)
+	refusalKeyPattern     = regexp.MustCompile(`(?i)\b(?:sk|rk|pk|whsec)_[A-Za-z0-9_*]+|\bBearer\s+\S+|\b[A-Za-z0-9_-]{40,}\b`)
+)
+
+// refusalReason reads the message and code of a provider's error
+// reply, as one plain line, copying main refusalReason.
+func refusalReason(content []byte) (string, string) {
+	var reply any
+	if json.Unmarshal(content, &reply) != nil {
+		return "", ""
+	}
+	top, _ := reply.(map[string]any)
+	inner, _ := top["error"].(map[string]any)
+	list, isList := reply.([]any)
+	if !isList {
+		list, _ = top["errors"].([]any)
+	}
+	var first map[string]any
+	if len(list) > 0 {
+		first, _ = list[0].(map[string]any)
+	}
+	pick := func(keys ...string) string {
+		for _, place := range []map[string]any{inner, first, top} {
+			for _, key := range keys {
+				if text, ok := place[key].(string); ok && strings.TrimSpace(text) != "" {
+					return strings.TrimSpace(text)
+				}
+			}
+		}
+		return ""
+	}
+	reason := pick("message", "detail", "error_description", "title")
+	if reason == "" {
+		text, _ := top["error"].(string)
+		reason = strings.TrimSpace(text)
+	}
+	reason = refusalKeyPattern.ReplaceAllString(refusalControlPattern.ReplaceAllString(reason, " "), "[key]")
+	return truncateRunes(reason, 300), truncateRunes(pick("code", "error_code"), 80)
+}
+
 // runConnectorCallout is main runActionCallout. The answer Body is
 // the friendly output record (Status, Result, PaymentId, ...),
 // never the raw provider body or any secret.
@@ -384,7 +450,31 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 		result, err := service.callCredentialLoadedWithHeaders(ctx, session, credential,
 			step.Method, step.Path, step.Headers, connectorBody(step.Body, variables), step.BodyFormat, textVariables, stepKey, 32768)
 		if err != nil {
-			return CalloutResult{Status: result.Status}, err
+			var failure *Error
+			if !errors.As(err, &failure) {
+				return CalloutResult{Status: result.Status}, err
+			}
+			refusal, isRefusal := failure.Cause.(*calloutRefusal)
+			if !isRefusal {
+				return CalloutResult{Status: result.Status}, err
+			}
+			reason := refusal.reason
+			if reason == "" {
+				reason = failure.Message
+			}
+			if operation.Refused == nil || !surelyRefused(result.Status, refusal.code, operation.Refused.Unsure) {
+				return CalloutResult{Status: result.Status}, &Error{Code: failure.Code, Message: label + ": " + reason}
+			}
+			for name := range operation.Outputs {
+				output[name] = nil
+			}
+			output["HttpStatus"] = float64(result.Status)
+			output["Result"] = "Failed"
+			output["Error"] = reason
+			if device := variables["DeviceId"]; device != nil && device != "" {
+				output["DeviceId"] = device
+			}
+			return CalloutResult{Status: result.Status, Body: output}, nil
 		}
 		status = result.Status
 		output["HttpStatus"] = float64(result.Status)

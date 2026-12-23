@@ -438,6 +438,7 @@ class GoServerClient {
     required String accessToken,
     required String bindingKey,
     String event = 'click',
+    String? page,
     Map<String, Object?> values = const {},
     Map<String, Object?> answers = const {},
     required String requestId,
@@ -448,6 +449,8 @@ class GoServerClient {
         jsonBody: {
           'bindingKey': bindingKey,
           'event': event,
+          // Only this page's changed components come back.
+          if (page != null) 'page': page,
           'values': values,
           'answers': answers,
           'requestId': requestId,

@@ -4,6 +4,7 @@
 // SmartAssetsScope with the baked manifest asset paths.
 // Run: node --test apps/server/src/go-codegen/dart.test.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { generate } from './index.mjs';
 import { samplePackage } from './sample.mjs';
@@ -89,8 +90,11 @@ test('plain string formulas also seed, multipage value seed merges', () => {
 test('shell applies formula truth, FORMULAERROR disables, no stub', () => {
   const shell = generate(fixture()).get('web/lib/shell.dart');
   assert.doesNotMatch(shell, /\(stub\)/);
-  assert.match(shell, /visible: GeneratedFormula\.formulaTruth\(entry\.value\)/);
-  assert.match(shell, /entry\.value == 'FORMULAERROR' \|\|/);
+  // Show when / Disable when: the shared rules both apps use.
+  const rules = readFileSync(new URL(
+    '../../../flutter/smart_widgets/lib/src/smart_page_data.dart', import.meta.url), 'utf8');
+  assert.match(rules, /visible: smartFormulaTruth\(result\)/);
+  assert.match(rules, /result == 'FORMULAERROR' \|\| smartFormulaTruth\(result\)/);
   // Web pageFormulaTruth: blank / 0 / FALSE / FORMULAERROR are false.
   assert.match(shell, /text\.toUpperCase\(\) != 'FALSE'/);
   assert.match(shell, /text != 'FORMULAERROR'/);
@@ -112,7 +116,8 @@ test('nested formula slots resolve via GeneratedFormula store + rebuild', () => 
   assert.match(shell, /nestedKeys = <String>\{\s+'home\/tabs1\/tabs',/);
   assert.match(shell, /entry\.key == 'bindings'/);
   assert.match(shell, /GeneratedFormula\.store\(entry\.key, entry\.value\)/);
-  assert.match(shell, /GeneratedFormula\.nestedKeys\.contains\(entry\.key\)/);
+  // Rows, shown text and rights go to the binding; nothing else does.
+  assert.match(shell, /smartBindingWithResult\(current, property, entry\.value\) \?\? current/);
   // Path walk: list index then map key; unresolved is null.
   assert.match(shell, /node is List/);
   assert.match(shell, /node is Map/);

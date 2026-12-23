@@ -187,7 +187,9 @@ func (target *screenSpec) UnmarshalJSON(data []byte) error {
 
 // binding is one parsed functions.json binding.
 type binding struct {
-	Kind       string
+	Kind string
+	// Scope "row": the component reads this setting once per row.
+	Scope      string
 	Events     map[string]*flowBinding // action-flows
 	Steps      []*step                 // action
 	Expression *exprNode               // expression
@@ -212,6 +214,7 @@ type subBinding struct {
 func parseBinding(raw json.RawMessage) (*binding, error) {
 	var decoded struct {
 		Kind       string                     `json:"kind"`
+		Scope      string                     `json:"scope"`
 		Events     map[string]json.RawMessage `json:"events"`
 		Steps      []*step                    `json:"steps"`
 		Expression *exprNode                  `json:"expression"`
@@ -223,7 +226,7 @@ func parseBinding(raw json.RawMessage) (*binding, error) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		return nil, fmt.Errorf("binding is not valid JSON: %w", err)
 	}
-	parsed := &binding{Kind: decoded.Kind, Steps: decoded.Steps, Expression: decoded.Expression}
+	parsed := &binding{Kind: decoded.Kind, Scope: decoded.Scope, Steps: decoded.Steps, Expression: decoded.Expression}
 	switch decoded.Kind {
 	case "action-flows":
 		parsed.Events = map[string]*flowBinding{}

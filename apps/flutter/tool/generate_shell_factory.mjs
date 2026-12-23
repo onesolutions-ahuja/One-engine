@@ -56,11 +56,11 @@ function valueExpression(parameter) {
     case 'String':
       return `textProperty(properties, '${name}', ${fallback})`;
     case 'String?':
-      return `properties['${name}'] as String?`;
+      return `nullableTextProperty(properties, '${name}')`;
     case 'bool':
       return `flagProperty(properties, '${name}', ${fallback})`;
     case 'bool?':
-      return `properties['${name}'] as bool?`;
+      return `nullableFlagProperty(properties, '${name}')`;
     case 'SmartNumber':
       return `numberProperty(properties, '${name}', ${fallback})`;
     case 'SmartNumber?':
@@ -98,15 +98,28 @@ Widget? buildSmartComponent({
       Map<String, dynamic> properties, String name, String fallback) {
     final Object? value = properties[name];
     if (value is String) return value;
-    // A binding wrapper ({kind: 'binding', ...}) is resolved by the host
-    // into the binding, not passed as a saved string.
-    return fallback;
+    // A formula can answer with a number or yes/no.
+    return value is num || value is bool ? '\$value' : fallback;
+  }
+
+  String? nullableTextProperty(Map<String, dynamic> properties, String name) {
+    final Object? value = properties[name];
+    return value is String || value is num || value is bool ? '\$value' : null;
+  }
+
+  bool? nullableFlagProperty(Map<String, dynamic> properties, String name) {
+    final Object? value = properties[name];
+    if (value is bool) return value;
+    return value is String || value is num ? smartFormulaTruth(value) : null;
   }
 
   bool flagProperty(
       Map<String, dynamic> properties, String name, bool fallback) {
     final Object? value = properties[name];
-    return value is bool ? value : fallback;
+    if (value is bool) return value;
+    return value is String || value is num
+        ? smartFormulaTruth(value)
+        : fallback;
   }
 
   Object numberProperty(

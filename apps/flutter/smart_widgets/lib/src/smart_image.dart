@@ -185,7 +185,7 @@ class SmartImage extends SmartImageProps {
         ? cardRadius
         : smartNumber(imageRadius, 0, maximum: 600);
     final Color? imageBorder = smartColor(imageBorderColor ?? borderColor);
-    final Widget picture = _SmartPicture(
+    final Widget photo = _SmartPicture(
       source: image,
       alt: header,
       fit: switch (imageFill) {
@@ -202,6 +202,16 @@ class SmartImage extends SmartImageProps {
       opacity: smartAppearanceOpacity(opacity),
       padding: smartAppearanceNumber(padding, 0, 128),
     );
+    // Web image box shadow: outside the picture, square unless the image
+    // radius is set.
+    final Widget picture = smartShadow(imageShadow) == null
+        ? photo
+        : _SmartOuterShadow(
+            shadows: smartShadow(imageShadow),
+            radius: imageRadius == null
+                ? 0
+                : smartNumber(imageRadius, 0, maximum: 600),
+            child: photo);
     final Widget? headerNode =
         header.isNotEmpty ? _header(header, formulaError) : null;
     final Widget body;

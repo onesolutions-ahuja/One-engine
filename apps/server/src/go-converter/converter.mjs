@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, lstatSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE, widgetForType } from './catalog.mjs';
+import { COMPONENT_WIDGETS, classifyProperty, CATALOG_SOURCE, formulaScope, isFormulaValue, widgetForType } from './catalog.mjs';
 import { convertBindingValue, collectSubs } from './formula/bindings.mjs';
 import { newStats } from './formula/convert.mjs';
 import { convertDataPackage } from './data/convert.mjs';
@@ -202,6 +202,11 @@ function convertPage(page, report, context = {}) {
       report.unsupported.push({ kind: 'unknown-component', page: pageKey, variant: page.variant, componentId: c.id, type: c.type });
       continue;
     }
+    // The caption saved on the component itself is its label setting while
+    // that setting is not saved (web MetadataBoundPageComponent).
+    if (isFormulaValue(c.label) && !Object.hasOwn(c.properties ?? {}, 'label')) {
+      c.properties = { ...c.properties, label: c.label };
+    }
     const properties = {};
     const builder = {};
     for (const [key, value] of Object.entries(c.properties ?? {})) {
@@ -211,6 +216,7 @@ function convertPage(page, report, context = {}) {
         // functions.json; ui.json keeps the exact source. Unknown command
         // or parse failure blocks publish (never silently dropped).
         let converted = null;
+        let scope = null;
         try {
           converted = convertBindingValue(key, value, report.formulaStats, context);
           report.functionsConverted += 1;
@@ -224,8 +230,16 @@ function convertPage(page, report, context = {}) {
             reason: e.message,
           });
         }
+        scope = ['expression', 'data-reference'].includes(converted?.kind)
+          ? formulaScope(type, key, c.properties ?? {}) : null;
+        if (scope) converted = { ...converted, scope };
         if (converted) report.convertedBindings[`${pageKey}/${c.id}/${key}`] = converted;
-        properties[key] = { kind: 'binding', source: value, phase: 'data', functionsKey: `${pageKey}/${c.id}/${key}` };
+        properties[key] = {
+          kind: 'binding', source: value, phase: 'data', functionsKey: `${pageKey}/${c.id}/${key}`,
+          // For the phone app, which draws ui.json itself: a plain value,
+          // or a formula and where its answer goes.
+          ...(converted ? { answer: converted.kind === 'data-value' ? 'plain' : scope ?? 'setting' } : {}),
+        };
         // Report carries no source values (could be sensitive); ui.json keeps them.
         report.bindings.push({ page: pageKey, variant: page.variant, componentId: c.id, property: key });
       } else if (cls === 'builder') {

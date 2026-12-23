@@ -125,7 +125,24 @@ test('formula property preserved as binding, not dropped', () => {
   assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
   const ui = read(join(r.versionDir, 'ui.json'));
   assert.deepEqual(ui.pages[0].components[0].children[0].properties.text,
-    { kind: 'binding', source: '=@ThisPage.Cart.Total', phase: 'data', functionsKey: 'home/title/text' });
+    { kind: 'binding', source: '=@ThisPage.Cart.Total', phase: 'data', functionsKey: 'home/title/text', answer: 'setting' });
+});
+
+test('a formula is marked with where its answer goes', () => {
+  const input = sample();
+  input.pages[0].components.push(
+    { id: 'cards', type: 'smart_card_grid', visible: true, properties: {
+      objectApiName: 'Product', cardValue: '=@Product.Price', gridBackgroundColor: '=IF(TRUE, "#fff", "#000")' } },
+    { id: 'cap', type: 'smart_label', visible: true, properties: { textSource: '=@Product.Name', label: '=1+1' } },
+  );
+  const r = convertApp(input, { outDir: out(), version: 1 });
+  assert.equal(r.status, 'ok', JSON.stringify(r.report.unsupportedGrouped));
+  const { bindings } = read(join(r.versionDir, 'functions.json'));
+  const scope = (name) => Object.entries(bindings).find(([key]) => key.endsWith(name))[1].scope;
+  assert.equal(scope('cards/cardValue'), 'row');
+  assert.equal(scope('cards/gridBackgroundColor'), undefined);
+  assert.equal(scope('cap/textSource'), 'text');
+  assert.equal(scope('cap/label'), undefined, 'only the first filled one is shown');
 });
 
 test('unknown component blocks; an unknown setting only warns', () => {

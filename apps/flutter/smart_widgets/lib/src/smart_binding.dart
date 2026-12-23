@@ -58,6 +58,37 @@ class SmartOption {
   int get hashCode => Object.hash(value, label, disabled, record);
 }
 
+/// What the signed-in person may do with the field a box is linked to
+/// (web useFieldRule).
+class SmartFieldRule {
+  const SmartFieldRule({
+    this.label = '',
+    this.hidden = false,
+    this.locked = false,
+    this.required = false,
+  });
+
+  final String label;
+
+  /// No read right: the box shows dots.
+  final bool hidden;
+
+  /// No edit right: the box keeps its look but takes no taps.
+  final bool locked;
+  final bool required;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SmartFieldRule &&
+      other.label == label &&
+      other.hidden == hidden &&
+      other.locked == locked &&
+      other.required == required;
+
+  @override
+  int get hashCode => Object.hash(label, hidden, locked, required);
+}
+
 /// Host-resolved runtime state for one component instance. Every field
 /// is optional; null means the host supplies nothing and the widget
 /// renders exactly as it does with no binding (saved label /
@@ -82,6 +113,7 @@ class SmartBinding {
     this.onSortRequest,
     this.serverSortFields,
     this.totalRows,
+    this.fieldRule,
   });
 
   /// Resolved bound value: label/textbox text, toggle bool,
@@ -159,6 +191,9 @@ class SmartBinding {
   /// say so instead of presenting a partial list as the whole list.
   final int? totalRows;
 
+  /// Rights on the linked field; null when the box has none.
+  final SmartFieldRule? fieldRule;
+
   static const Object _unchanged = Object();
 
   SmartBinding copyWith({
@@ -180,6 +215,7 @@ class SmartBinding {
     Object? onSortRequest = _unchanged,
     Object? serverSortFields = _unchanged,
     Object? totalRows = _unchanged,
+    Object? fieldRule = _unchanged,
   }) {
     return SmartBinding(
       value: identical(value, _unchanged) ? this.value : value,
@@ -224,6 +260,9 @@ class SmartBinding {
           : serverSortFields as List<String>?,
       totalRows:
           identical(totalRows, _unchanged) ? this.totalRows : totalRows as int?,
+      fieldRule: identical(fieldRule, _unchanged)
+          ? this.fieldRule
+          : fieldRule as SmartFieldRule?,
     );
   }
 
@@ -247,7 +286,8 @@ class SmartBinding {
       other.onUploadImage == onUploadImage &&
       other.onSortRequest == onSortRequest &&
       listEquals(other.serverSortFields, serverSortFields) &&
-      other.totalRows == totalRows;
+      other.totalRows == totalRows &&
+      other.fieldRule == fieldRule;
 
   @override
   int get hashCode => Object.hash(
@@ -269,6 +309,7 @@ class SmartBinding {
         onSortRequest,
         serverSortFields == null ? null : Object.hashAll(serverSortFields!),
         totalRows,
+        fieldRule,
       );
 }
 
@@ -319,8 +360,75 @@ class SmartBoundBuilder extends StatelessWidget {
 /// invisible (web show-when), error becomes title/semantics (web
 /// title / aria). Returns [child] untouched when neither applies, so
 /// unbound rendering and goldens do not change.
-Widget smartBindingWrap(SmartBinding binding, Widget child) {
+Widget smartBindingWrap(SmartBinding binding, Widget child,
+    {bool hiddenDots = true}) {
   Widget wrapped = child;
+  final SmartFieldRule? rule = binding.fieldRule;
+  if (rule != null && (rule.hidden || rule.locked || rule.required)) {
+    final bool blocked = rule.hidden || rule.locked;
+    wrapped = Semantics(
+      container: true,
+      label: rule.hidden
+          ? "You don't have access to ${rule.label}"
+          : rule.locked
+              ? "You don't have permission to edit ${rule.label}"
+              : null,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: <Widget>[
+          IgnorePointer(ignoring: blocked, child: wrapped),
+          if (rule.hidden && hiddenDots)
+            const Positioned(
+              top: 0,
+              bottom: 0,
+              left: 12,
+              child: IgnorePointer(
+                child: Center(
+                  widthFactor: 1,
+                  child: Text('••••',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                          color: Color(0xFF1D1D1F),
+                          fontSize: 16,
+                          letterSpacing: 2)),
+                ),
+              ),
+            ),
+          if (rule.required && !blocked)
+            const Positioned(
+              top: 2,
+              right: 7,
+              child: IgnorePointer(
+                child: Text('*',
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                        color: Color(0xFFFF3B30),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        height: 1)),
+              ),
+            ),
+          if (blocked)
+            const Positioned(
+              top: 0,
+              bottom: 0,
+              right: 10,
+              child: IgnorePointer(
+                child: Center(
+                  widthFactor: 1,
+                  child: Opacity(
+                    opacity: 0.7,
+                    child: Text('🔒',
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(fontSize: 13)),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
   final String? error = binding.error;
   if (error != null && error.isNotEmpty) {
     wrapped = Semantics(container: true, label: error, child: wrapped);

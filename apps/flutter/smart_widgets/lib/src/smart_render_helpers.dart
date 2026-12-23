@@ -321,3 +321,37 @@ Widget smartOverlayBox({
     ),
   );
 }
+
+/// The settings the server worked out for one row (engine
+/// pagebindings.go rowPropertiesKey): property name -> answer. A plain
+/// row value under the property name is the older host convention.
+const String smartRowPropertiesKey = '__props';
+
+bool smartHasRowProperty(Map<String, Object?> row, String property) {
+  final Object? resolved = row[smartRowPropertiesKey];
+  return resolved is Map && resolved.containsKey(property) ||
+      row.containsKey(property);
+}
+
+Object? smartRowProperty(Map<String, Object?> row, String property) {
+  final Object? resolved = row[smartRowPropertiesKey];
+  return resolved is Map && resolved.containsKey(property)
+      ? resolved[property]
+      : row[property];
+}
+
+/// The row's own answer as text, or null when the server sent none.
+String? smartRowPropertyText(Map<String, Object?>? row, String property) =>
+    row == null || !smartHasRowProperty(row, property)
+        ? null
+        : '${smartRowProperty(row, property) ?? ''}';
+
+/// Web formula truth: TRUE, a non-zero number, or text other than
+/// blank / 0 / FALSE.
+bool smartRowPropertyTruth(Map<String, Object?> row, String property) {
+  final Object? value = smartRowProperty(row, property);
+  if (value is bool) return value;
+  if (value is num) return value != 0;
+  final String text = '${value ?? ''}'.trim().toLowerCase();
+  return text.isNotEmpty && text != '0' && text != 'false';
+}

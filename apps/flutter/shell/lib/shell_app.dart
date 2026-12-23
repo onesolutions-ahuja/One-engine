@@ -108,6 +108,7 @@ class _GoPublishShellState extends State<GoPublishShell>
   Future<String>? _appRefreshInFlight;
   String? _currentPageApiName;
   final Map<String, SmartBindingController> _bindings = {};
+  final ShellSettings _settings = ShellSettings();
   final Map<String, Object?> _pageValues = {};
   OfflineStore? _offlineStore;
   int? _layoutVersion;
@@ -138,6 +139,7 @@ class _GoPublishShellState extends State<GoPublishShell>
     for (final SmartBindingController controller in _bindings.values) {
       controller.dispose();
     }
+    _settings.dispose();
     unawaited(_offlineStore?.close() ?? Future<void>.value());
     super.dispose();
   }
@@ -439,78 +441,58 @@ class _GoPublishShellState extends State<GoPublishShell>
     }
   }
 
-  /// Page data keys are bindingKeys "<variantKey>/<componentId>/<property>".
-  /// A QueryResult ({Records, Total}) becomes rows (+ options for
-  /// choice components, totalRows for the table footer); a scalar
-  /// becomes the value (visible/disabled/readonly/error by property
-  /// name). Only that component's controller changes.
+  /// Page data keys are "<page>/<component>" for a component's rows and
+  /// "<page>/<component>/<property>" for one worked-out setting. Rows,
+  /// shown text, held value, rights and Show when / Disable when go to
+  /// that component's controller (smart_page_data.dart, the same rules
+  /// as the published web app); any other setting goes to [_settings].
   void _applyPageData(Map<String, dynamic> body) {
     final Map<String, dynamic> data =
         body['data'] as Map<String, dynamic>? ?? const {};
     data.forEach((String bindingKey, dynamic result) {
+      if (bindingKey.contains('#')) return;
       final List<String> parts = bindingKey.split('/');
-      if (parts.length < 3) return;
-      final String componentId = parts[parts.length - 2];
-      final String property = parts.last;
-      _applyBindingResult(componentId, property, result);
+      if (parts.length < 2) return;
+      _applyBindingResult(parts[1], parts.skip(2).join('/'), result);
     });
   }
 
   void _applyBindingResult(
       String componentId, String property, Object? result) {
     final SmartBindingController? controller = _bindings[componentId];
+    final SmartBinding? next = controller == null
+        ? null
+        : smartBindingWithResult(controller.value, property, result);
+    if (next != null) {
+      controller!.update((_) => next);
+    } else if (property.isNotEmpty) {
+      _settings.set(componentId, property, result);
+    }
+  }
+
+  /// VALUE / PROPERTY from an action: the component's own state, else
+  /// one of its settings (colour, caption...).
+  void _applyPropertyEffect(
+      String componentId, String property, Object? value) {
+    SmartBinding change(SmartBinding current) =>
+        switch (property.toLowerCase()) {
+          '' || 'value' || 'text' => current.copyWith(
+              value: value,
+              displayText: value is String ? value : current.displayText),
+          'visible' => current.copyWith(visible: smartFormulaTruth(value)),
+          'disabled' => current.copyWith(disabled: smartFormulaTruth(value)),
+          'readonly' => current.copyWith(readonly: smartFormulaTruth(value)),
+          'error' => current.copyWith(error: value?.toString()),
+          _ => current,
+        };
+    final SmartBindingController? controller = _bindings[componentId];
     if (controller == null) return;
-    final String type = _componentType(componentId);
-    if (result is Map && result['Records'] is List) {
-      final List<Map<String, Object?>?> rows = [
-        for (final dynamic record in result['Records'] as List<dynamic>)
-          if (record is Map) record.cast<String, Object?>(),
-      ];
-      controller.update((SmartBinding current) => current.copyWith(
-            rows: rows,
-            totalRows: (result['Total'] as num?)?.toInt(),
-            options: const {'smart_selector', 'smart_lookup', 'smart_tabs'}
-                    .contains(type)
-                ? [
-                    for (final Map<String, Object?>? row in rows)
-                      if (row != null)
-                        SmartOption(
-                          value: row['Id'] ?? row['id'] ?? row['Name'],
-                          label:
-                              '${row['Name'] ?? row['Label'] ?? row['Title'] ?? row['Id'] ?? ''}',
-                          record: row,
-                        ),
-                  ]
-                : current.options,
-          ));
-      return;
+    final SmartBinding next = change(controller.value);
+    if (next != controller.value) {
+      controller.update((_) => next);
+    } else {
+      _settings.set(componentId, property, value);
     }
-    if (result is List) {
-      controller.update((SmartBinding current) => current.copyWith(rows: [
-            for (final dynamic row in result)
-              row is Map ? row.cast<String, Object?>() : null,
-          ]));
-      return;
-    }
-    controller.update((SmartBinding current) {
-      final String name = property.toLowerCase();
-      if (result is bool &&
-          (name.contains('visible') || name.contains('show'))) {
-        return current.copyWith(visible: result);
-      }
-      if (result is bool && name.contains('disabled')) {
-        return current.copyWith(disabled: result);
-      }
-      if (result is bool && name.contains('readonly')) {
-        return current.copyWith(readonly: result);
-      }
-      if (name.contains('error')) {
-        return current.copyWith(error: result?.toString());
-      }
-      return current.copyWith(
-          value: result,
-          displayText: result is String ? result : current.displayText);
-    });
   }
 
   bool _hasBindingWrapper(String componentId) {
@@ -523,28 +505,6 @@ class _GoPublishShellState extends State<GoPublishShell>
               component['properties'] as Map<String, dynamic>? ?? const {};
           found = properties.values.any(
               (Object? value) => value is Map && value['kind'] == 'binding');
-        }
-        walk(component['children'] as List<dynamic>? ?? const []);
-      }
-    }
-
-    for (final dynamic page
-        in _uiPackage?['pages'] as List<dynamic>? ?? const []) {
-      if (page is Map<String, dynamic> &&
-          page['apiName'] == _currentPageApiName) {
-        walk(page['components'] as List<dynamic>? ?? const []);
-      }
-    }
-    return found;
-  }
-
-  String _componentType(String componentId) {
-    String found = '';
-    void walk(List<dynamic> components) {
-      for (final dynamic component in components) {
-        if (component is! Map<String, dynamic>) continue;
-        if (component['id'] == componentId) {
-          found = component['type'] as String? ?? '';
         }
         walk(component['children'] as List<dynamic>? ?? const []);
       }
@@ -616,6 +576,7 @@ class _GoPublishShellState extends State<GoPublishShell>
                 accessToken: token,
                 bindingKey: bindingKey,
                 event: event,
+                page: _currentPageApiName,
                 values: values,
                 answers: answers,
                 requestId: 'shell-${++_requestCounter}-'
@@ -678,6 +639,12 @@ class _GoPublishShellState extends State<GoPublishShell>
       _showMessage('This action needs ${needs['Kind']}, which the shell cannot '
           'provide yet. Nothing was saved.');
     }
+    // What the action changed, already worked out by the server: only
+    // those components redraw.
+    final Object? changed = raw['changedData'];
+    if (changed is Map<String, dynamic>) {
+      _applyPageData(<String, dynamic>{'data': changed});
+    }
     for (final dynamic effect
         in result['Effects'] as List<dynamic>? ?? const []) {
       if (effect is Map<String, dynamic>) {
@@ -694,7 +661,7 @@ class _GoPublishShellState extends State<GoPublishShell>
       case 'set-property':
         final String target = effect['Component'] as String? ?? componentId;
         final String property = effect['Property'] as String? ?? 'value';
-        _applyBindingResult(target, property, effect['Value']);
+        _applyPropertyEffect(target, property, effect['Value']);
       case 'page-value':
         _pageValues[effect['Property'] as String? ?? ''] = effect['Value'];
         if (effect['Property'] == 'basketOpen' && mounted) setState(() {});
@@ -835,6 +802,7 @@ class _GoPublishShellState extends State<GoPublishShell>
       controller.dispose();
     }
     _bindings.clear();
+    _settings.clear();
   }
 
   Future<void> _run(Future<void> Function() work) async {
@@ -886,6 +854,7 @@ class _GoPublishShellState extends State<GoPublishShell>
       uiPackage: _uiPackage ?? const {},
       pageApiName: pageApiName,
       bindings: _bindings,
+      settings: _settings,
       assets: _assets(),
       reportApi: UnavailableReportApi(_appApiName),
       timeZone: widget.config.timeZone,

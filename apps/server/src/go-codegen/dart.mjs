@@ -5,6 +5,7 @@
 // Binding properties that are data sources pass their saved source;
 // action bindings become event callbacks into the generated Go
 // functions. Other data bindings resolve on the Go server.
+import { noEffect } from './no-effect.mjs';
 import {
   NameRegistry, dartLiteral, dartString, fail, pascal, slug, snake,
 } from './names.mjs';
@@ -33,10 +34,16 @@ const LAYOUT_SETTINGS = new Set([
   'layoutParentId', 'parentId', 'layoutStyle', 'layoutResponsive', 'templatePlacement',
   'fillRegion', 'standalonePresentation', 'presentationLayout',
   'visibleFormula', 'disabledFormula',
+  // Which rows, in which order: the GO server's query.
+  'collectionFormula', 'sortField', 'sortDirection',
 ]);
-export const droppedClassification = (key) =>
-  DROPPED_CLASSIFICATION[key]
-  ?? (LAYOUT_SETTINGS.has(key.slice(key.indexOf('.') + 1)) ? 'host-handled' : 'needs widget');
+export const droppedClassification = (key) => {
+  const [type, name] = [key.slice(0, key.indexOf('.')), key.slice(key.indexOf('.') + 1)];
+  // Proven on the published component, so stronger than the saved list.
+  if (noEffect(type, name)) return 'runtime ignores';
+  return DROPPED_CLASSIFICATION[key]
+    ?? (LAYOUT_SETTINGS.has(name) ? 'host-handled' : 'needs widget');
+};
 export const droppedProperties = new Map();
 /** The saved settings of the last generated app that GO does not draw yet. */
 export const uiGaps = () => [...droppedProperties]
@@ -207,6 +214,35 @@ function coerceValue(value, type) {
   return value;
 }
 
+// Settings whose saved source the widget itself needs: it decides from it
+// whether the box is a display or an input, and hides formula text.
+const KEEPS_SOURCE = new Set(['smart_text.textSource', 'smart_qr.textSource']);
+
+// A formula on an ordinary setting -> the Dart that reads its answer, in
+// the type the widget takes; null when the widget gets the saved source.
+function formulaSlot(type, name, binding, dartType, key) {
+  if (!['expression', 'data-reference'].includes(binding?.kind) || binding.scope === 'row') return null;
+  if (LIST_SETTINGS.has(name) || /^(objectApiName\d*|contextApiName|filterFormula|filters)$/.test(name)) return null;
+  if (KEEPS_SOURCE.has(`${type}.${name}`) || (type === 'smart_table' && name === 'textSource')) return null;
+  const read = `GeneratedFormula.binding(${dartString(key)})`;
+  switch (dartType) {
+    case 'String': return `GeneratedFormula.text(${dartString(key)})`;
+    case 'String?': return `${read}?.toString()`;
+    case 'bool': return `GeneratedFormula.formulaTruth(${read})`;
+    case 'bool?': return `${read} == null ? null : GeneratedFormula.formulaTruth(${read})`;
+    case 'SmartNumber': case 'Object': return `${read} ?? ''`;
+    case 'SmartNumber?': case 'Object?': return read;
+    default: return null;
+  }
+}
+const LIST_SETTINGS = new Set(['collectionFormula', 'selectorOptionsFormula', 'selectorPicklistField']);
+
+// Tabs and options typed as a JSON list are that list (web page binding).
+function savedList(name, value) {
+  if (!['tabs', 'options', 'items'].includes(name) || typeof value !== 'string' || !value.trim().startsWith('[')) return value;
+  try { return JSON.parse(value); } catch { return value; }
+}
+
 // One component at its saved place on a canvas, in canvas pixels.
 function positionedDart(component, page, level, used, bindings, nestedKeys, device) {
   const pad = '  '.repeat(level);
@@ -261,6 +297,17 @@ function flowDart(component, page, level, used, bindings, nestedKeys, device) {
   ].join('\n');
 }
 
+// Older pages saved the key spacing as numpadGap: the web uses it while
+// Gap itself was never typed.
+function savedProperties(component) {
+  const { numpadGap, ...properties } = component.properties ?? {};
+  if (numpadGap !== undefined && numpadGap !== null && ['smart_dock', 'smart_keyboard', 'smart_numpad'].includes(component.type)
+    && (properties.gap === undefined || properties.gap === null || component.defaultedProperties?.includes('gap'))) {
+    properties.gap = numpadGap;
+  }
+  return properties;
+}
+
 // tabOf: the MultiPage this component is a tab of (the tab fills it).
 function componentDart(component, page, level, used, bindings, nestedKeys, tabOf) {
   const device = deviceOf(page);
@@ -297,7 +344,7 @@ function componentDart(component, page, level, used, bindings, nestedKeys, tabOf
     entry.properties.add(common);
     lines.push(`${inner}${common}: ${dartLiteral(value, component.id, inner)},`);
   }
-  const properties = component.properties ?? {};
+  const properties = savedProperties(component);
   for (const [name, value] of Object.entries(properties)) {
     if (name === 'label' && value === component.type) continue;
     if (!accepted.has(name) && name !== 'actionFlows') {
@@ -318,12 +365,26 @@ function componentDart(component, page, level, used, bindings, nestedKeys, tabOf
         lines.push(`${inner}${name}: ${dartNestedLiteral(nestedBinding.converted ?? nestedBinding.value, value.functionsKey, '', inner, ownNestedKeys)},`);
         continue;
       }
-      const isSource = /Source$/.test(name) || /^objectApiName\d*$/.test(name)
-        || name === 'contextApiName';
-      const source = value.source;
-      if (isSource && (source === null || ['string', 'number', 'boolean'].includes(typeof source))) {
+      const slot = formulaSlot(component.type, name, nestedBinding,
+        WIDGET_CATALOG[widget]?.[name], value.functionsKey);
+      if (slot) {
+        // The server's answer for this setting, in this setting.
+        ownNestedKeys.add(value.functionsKey);
         entry.properties.add(name);
-        lines.push(`${inner}${name}: ${dartLiteral(source, component.id, inner)},`);
+        lines.push(`${inner}${name}: ${slot},`);
+        continue;
+      }
+      if (nestedBinding?.kind === 'data-value') {
+        const plain = coerceValue(savedList(name, nestedBinding.value), WIDGET_CATALOG[widget]?.[name]);
+        entry.properties.add(name);
+        lines.push(`${inner}${name}: ${dartLiteral(plain, component.id, inner)},`);
+        continue;
+      }
+      // Read once per row, or the rows' own inputs: the saved source.
+      const source = value.source;
+      if (source === null || ['string', 'number', 'boolean'].includes(typeof source)) {
+        entry.properties.add(name);
+        lines.push(`${inner}${name}: ${dartLiteral(coerceValue(source, WIDGET_CATALOG[widget]?.[name]), component.id, inner)},`);
       }
       continue;
     }
@@ -906,6 +967,9 @@ class GeneratedFormula {
   /// registered function key itself (bindingKey#path).
   static Object? actionBinding(String key) => binding(key) ?? key;
 
+  /// A text setting: blank until the server's answer arrives.
+  static String text(String key) => binding(key)?.toString() ?? '';
+
   /// Stores one resolved binding tree/value and rebuilds only the
   /// components waiting on that key. Unchanged data does not bump.
   static void store(String key, Object? value) {
@@ -1037,30 +1101,13 @@ class GeneratedData {
       final String encoded = jsonEncode(entry.value);
       if (_lastSeen[entry.key] == encoded) continue;
       _lastSeen[entry.key] = encoded;
-      // visibleFormula / disabledFormula results drive binding
-      // state only, preserving rows/value already applied. Truth is
-      // the web pageFormulaTruth; a disabled formula that errors
-      // stays disabled (web disabledWhen fails closed), a visible
-      // formula that errors hides. No result at all leaves the
-      // seeded hidden/disabled state untouched.
-      if (entry.key.endsWith('/visibleFormula')) {
-        bindingFor(parts[1]).update(
-          (SmartBinding current) => current.copyWith(visible: GeneratedFormula.formulaTruth(entry.value)),
-        );
-      } else if (entry.key.endsWith('/disabledFormula')) {
-        bindingFor(parts[1]).update(
-          (SmartBinding current) => current.copyWith(
-            disabled: entry.value == 'FORMULAERROR' ||
-                GeneratedFormula.formulaTruth(entry.value),
-          ),
-        );
-      } else if (GeneratedFormula.nestedKeys.contains(entry.key)) {
-        // Nested tree: the owning component rebuilds from
-        // GeneratedFormula; its scalar binding value is not the tree.
-        continue;
-      } else {
-        applyResult(bindingFor(parts[1]), entry.value);
-      }
+      // One shared rule set (smart_widgets smart_page_data.dart, also
+      // used by the phone app): rows, shown text, held value, rights
+      // and Show when / Disable when go to the component's binding. Any
+      // other setting was stored above and only its component re-reads it.
+      final String property = parts.skip(2).join('/');
+      bindingFor(parts[1]).update((SmartBinding current) =>
+          smartBindingWithResult(current, property, entry.value) ?? current);
     }
   }
 
@@ -1089,30 +1136,6 @@ class GeneratedData {
           bindingFor,
         );
       }
-    }
-  }
-
-  static void applyResult(SmartBindingController controller, Object? result) {
-    if (result is Map && result['Records'] is List) {
-      final List<Map<String, Object?>> rows = <Map<String, Object?>>[
-        for (final Object? record in result['Records'] as List)
-          if (record is Map) Map<String, Object?>.from(record),
-      ];
-      controller.update((SmartBinding current) => current.copyWith(
-            value: rows.isEmpty ? null : rows.first,
-            record: rows.isEmpty ? null : rows.first,
-            rows: rows,
-            options: <SmartOption>[
-              for (final Map<String, Object?> row in rows)
-                SmartOption(
-                  value: row['Id'] ?? row['id'],
-                  label: '\${row['Name'] ?? row['Label'] ?? row['Id'] ?? ''}',
-                ),
-            ],
-          ));
-    } else {
-      controller.update(
-          (SmartBinding current) => current.copyWith(value: result));
     }
   }
 }
@@ -1169,7 +1192,13 @@ class GeneratedActions {
     } catch (_) {
       result = null;
     }
-    if (result is Map && result['result'] is Map) result = result['result'];
+    // Sign-in answers wrap the result; what changed sits beside it.
+    if (result is Map && result['result'] is Map) {
+      result = <String, Object?>{
+        ...Map<String, Object?>.from(result['result'] as Map),
+        'changedData': result['changedData'],
+      };
+    }
     await GeneratedData.refreshAfterAction(result);
   }
 }

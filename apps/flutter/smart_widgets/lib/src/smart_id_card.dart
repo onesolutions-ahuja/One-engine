@@ -556,17 +556,36 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
                 itemBuilder: (BuildContext context, int index) {
                   final Map<String, Object?> record = rows[index];
                   final bool selected = _isSelected(record, index);
+                  final bool itemDisabled = bound.disabled == true ||
+                      smartHasRowProperty(record, 'itemDisabledWhen') &&
+                          smartRowPropertyTruth(record, 'itemDisabledWhen') ||
+                      card.itemDisabledWhen.trim().toUpperCase() == 'TRUE';
                   Widget item = _SmartIdCardItem(
                     card: card,
                     record: record,
                     selected: selected,
-                    disabled: bound.disabled == true,
-                    onTap: _actionable && bound.disabled != true
+                    disabled: itemDisabled,
+                    onTap: _actionable && !itemDisabled
                         ? () => _tap(record, index)
                         : null,
                   );
-                  if (bound.disabled == true) {
+                  if (itemDisabled) {
                     item = Opacity(opacity: 0.5, child: item);
+                  }
+                  // Web focusedCardWidth/Height: the selected card takes
+                  // this size, never above its cell, centred.
+                  final double focusedWidth =
+                      smartNumber(card.focusedCardWidth, 0, maximum: 1200);
+                  final double focusedHeight =
+                      smartNumber(card.focusedCardHeight, 0, maximum: 1200);
+                  if (selected && (focusedWidth > 0 || focusedHeight > 0)) {
+                    item = Center(
+                      child: SizedBox(
+                        width: focusedWidth > 0 ? focusedWidth : null,
+                        height: focusedHeight > 0 ? focusedHeight : null,
+                        child: item,
+                      ),
+                    );
                   }
                   return item;
                 },
@@ -619,10 +638,10 @@ class _SmartIdCardItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String header = card.textSource.isNotEmpty
-        ? _resolve(card.textSource, record)
+        ? _resolve(card.textSource, record, 'textSource')
         : card.label ?? '';
-    final String image = _resolve(card.imageSource, record);
-    final String badge = _resolve(card.badgeText, record);
+    final String image = _resolve(card.imageSource, record, 'imageSource');
+    final String badge = _resolve(card.badgeText, record, 'badgeText');
     final String placement =
         card.imagePlacement.isEmpty ? 'left' : card.imagePlacement;
     final bool horizontal = placement == 'left' || placement == 'right';
@@ -845,9 +864,9 @@ class _SmartIdCardItem extends StatelessWidget {
       final _SmartIdField field = card._fields[index];
       if (field.label.isEmpty && field.source.isEmpty) continue;
       final String label =
-          field.label.isEmpty ? '' : _resolve(field.label, record);
+          field.label.isEmpty ? '' : _resolve(field.label, record, 'field${index + 1}Label');
       final String value =
-          field.source.isEmpty ? '' : _resolve(field.source, record);
+          field.source.isEmpty ? '' : _resolve(field.source, record, 'field${index + 1}Source');
       // A field with no value is left out on a published card.
       if (value.trim().isEmpty) continue;
       final fill = smartFill(field.backgroundColor);
@@ -1101,7 +1120,11 @@ class _SmartIdCardItem extends StatelessWidget {
     };
   }
 
-  static String _resolve(String source, Map<String, Object?> row) {
+  static String _resolve(String source, Map<String, Object?> row,
+      [String? property]) {
+    if (property != null && smartHasRowProperty(row, property)) {
+      return smartRowPropertyText(row, property)!;
+    }
     final String text = source.trim();
     if (text.isEmpty) return '';
     final RegExpMatch? field =

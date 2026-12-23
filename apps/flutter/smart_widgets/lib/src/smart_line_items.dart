@@ -99,7 +99,7 @@ String _mention(Map<String, Object?> row, String path) {
 }
 
 String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) return _plain(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) return _plain(smartRowProperty(row, propKey));
   final String text = source.trim();
   if (text.isEmpty) return '';
   if (RegExp(r'^(?:https?:|asset:|data:image/)', caseSensitive: false)
@@ -152,8 +152,8 @@ String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
 }
 
 bool _resolveBool(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) {
-    return _truthy(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) {
+    return _truthy(smartRowProperty(row, propKey));
   }
   if (source.trim().isEmpty) return false;
   final RegExpMatch? simple =
@@ -221,7 +221,9 @@ class _SmartLineItemsBody extends StatelessWidget {
           if (simple != null && row.containsKey(simple.group(1))) {
             return _lineText(row[simple.group(1)]);
           }
-          if (row.containsKey(propKey)) return _lineText(row[propKey]);
+          if (smartHasRowProperty(row, propKey)) {
+            return _lineText(smartRowProperty(row, propKey));
+          }
           return own;
         }
         for (final String field in fallbacks) {
@@ -300,7 +302,8 @@ class _SmartLineItemsBody extends StatelessWidget {
 
     Widget lineRow(_LineItem line, bool last) {
       final bool disabled = bound.disabled == true ||
-          _resolveBool(items.itemDisabledWhen, line.row);
+          _resolveBool(items.itemDisabledWhen, line.row,
+            propKey: 'itemDisabledWhen');
       Widget amountLine(String text, String amount, double fontSize,
           {double leftPadding = 0}) {
         return Padding(

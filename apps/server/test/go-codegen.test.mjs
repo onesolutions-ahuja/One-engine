@@ -69,7 +69,9 @@ test('generated Dart: one page file, smart widgets, binding keys', () => {
   const page = files.get('web/lib/pages/home_page.dart');
   assert.match(page, /class HomePage extends StatefulWidget/);
   assert.match(page, /SmartButton\(/);
-  assert.match(page, /textSource: '=@Product\.Name'/);
+  // A formula shows the server's answer, never its own text.
+  assert.match(page, /textSource: GeneratedFormula\.text\('home\/title\/textSource'\)/);
+  assert.doesNotMatch(page, /=@Product\.Name/);
   assert.match(page, /onClick: \(value\) => GeneratedActions\.run\(/);
   assert.match(files.get('web/pubspec.yaml'), /smart_widgets:/);
   assert.match(files.get('web/smart_widgets/lib/smart_widgets.dart'),
@@ -264,8 +266,7 @@ test('host-handled and runtime-ignored dropped keys do not block', () => {
   assert.match(parity, /## Runtime ignores[\s\S]*glassBlur/);
   assert.doesNotMatch(parity, /Needs widget/);
   // visibleFormula results drive binding visible state in the shell.
-  assert.match(files.get('web/lib/shell.dart'), /visibleFormula/);
-  assert.match(files.get('web/lib/shell.dart'), /copyWith\(visible:/);
+  assert.match(files.get('web/lib/shell.dart'), /smartBindingWithResult\(/);
 });
 
 test('SIGNIN, GUESTLINK, VERIFYPIN, FLOW and CREATEPDF use the new api.go', () => {

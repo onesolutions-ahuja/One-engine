@@ -308,7 +308,11 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
     final List<Map<String, Object?>?> rows = widget.bound.rows ?? const [];
     final List<_CalendarEvent> events = [];
     Object? read(
-        Map<String, Object?> record, String source, List<String> fallbackKeys) {
+        Map<String, Object?> record, String property, String source,
+        List<String> fallbackKeys) {
+      if (source.trim().isNotEmpty && smartHasRowProperty(record, property)) {
+        return smartRowProperty(record, property);
+      }
       final String? field = _directField(source);
       if (field != null) return record[field];
       if (source.trim().isNotEmpty) return null;
@@ -322,7 +326,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
       final Map<String, Object?>? record = rows[index];
       if (record == null) continue;
       final start = _parseEventTime(
-          read(record, calendar.calendarStartSource, const [
+          read(record, 'calendarStartSource', calendar.calendarStartSource, const [
             'StartAt',
             'StartDateTime',
             'StartTime',
@@ -334,7 +338,7 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
           timeZone);
       if (start == null) continue;
       final finish = _parseEventTime(
-          read(record, calendar.calendarEndSource, const [
+          read(record, 'calendarEndSource', calendar.calendarEndSource, const [
             'EndAt',
             'EndDateTime',
             'EndTime',
@@ -354,10 +358,11 @@ class _SmartCalendarSurfaceState extends State<_SmartCalendarSurface> {
                   finish.minute > start.minute
               ? finish.minute - start.minute
               : slotMinutes;
-      final Object? title = read(record, calendar.calendarTitleSource,
+      final Object? title = read(record, 'calendarTitleSource', calendar.calendarTitleSource,
           const ['Name', 'Title', 'Subject', 'label']);
       final Object? status = read(
-          record, calendar.calendarStatusSource, const ['Status', 'status']);
+          record, 'calendarStatusSource', calendar.calendarStatusSource,
+          const ['Status', 'status']);
       events.add(_CalendarEvent(
         day: start.day,
         minute: start.minute,

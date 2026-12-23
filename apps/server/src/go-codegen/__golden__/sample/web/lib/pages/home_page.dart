@@ -71,15 +71,19 @@ class _HomePageState extends State<HomePage> {
                 SmartFlowBox(
                   region: 'main',
                   height: 40,
-                  child: SmartLabel(
+                  child: ListenableBuilder(
+                    listenable: GeneratedFormula.listenableFor(const <String>['home/title/textSource']),
+                    builder: (BuildContext context, Widget? child) =>
+                        SmartLabel(
                     key: const ValueKey('title'),
                     binding: bindingFor('title'),
                     id: 'title',
                     label: 'Title',
                     visible: true,
-                    textSource: '=@Product.Name',
+                    textSource: GeneratedFormula.text('home/title/textSource'),
                     textSize: 20,
                     labelColor: '#111',
+                  ),
                   ),
                 ),
                 SmartFlowBox(

@@ -245,7 +245,7 @@ String _mention(Map<String, Object?> row, String path) {
 }
 
 String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) return _plain(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) return _plain(smartRowProperty(row, propKey));
   final String text = source.trim();
   if (text.isEmpty) return '';
   if (RegExp(r'^(?:https?:|asset:|data:image/)', caseSensitive: false)
@@ -298,8 +298,8 @@ String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
 }
 
 bool _resolveBool(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) {
-    return _truthy(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) {
+    return _truthy(smartRowProperty(row, propKey));
   }
   if (source.trim().isEmpty) return false;
   final RegExpMatch? simple =
@@ -534,7 +534,8 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
 
   Widget _card(Map<String, Object?> row, bool selected) {
     final bool disabled =
-        bound.disabled == true || _resolveBool(grid.itemDisabledWhen, row);
+        bound.disabled == true || _resolveBool(grid.itemDisabledWhen, row,
+            propKey: 'itemDisabledWhen');
     final String header = _resolve(grid.textSource, row, propKey: 'textSource')
         .ifEmpty(grid.textSource.trim().isEmpty ? (grid.label ?? '') : '');
     final String description =
@@ -632,7 +633,9 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
         footerChildren.add(Flexible(
           child: Text(
             value,
-            maxLines: 1,
+            // Web footerWrapText: No keeps one line, else it wraps.
+            softWrap: grid.footerWrapText,
+            maxLines: grid.footerWrapText ? null : 1,
             overflow: TextOverflow.clip,
             style: smartTextStyle(
               fontSize: smartNumberIsTyped(grid.footerTextSize)
@@ -648,14 +651,23 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
           ),
         ));
       }
+      // Web smartPartOrderStyle: a button set to the left goes before
+      // the value; the others keep their place.
+      final List<Widget> leftButtons = <Widget>[];
       if (showButtons && buttonText.isNotEmpty) {
-        footerChildren.add(_cardButton(buttonText, row, disabled));
+        (grid.cardButtonPlacement == 'left' ? leftButtons : footerChildren)
+            .add(_cardButton(buttonText, row, disabled));
       }
       if (showButtons) {
         for (final int number in customButtons) {
-          footerChildren.add(_customButton(number, row, disabled));
+          final String placement = number == 1
+              ? grid.customButton1Placement
+              : grid.customButton2Placement;
+          (placement == 'left' ? leftButtons : footerChildren)
+              .add(_customButton(number, row, disabled));
         }
       }
+      footerChildren.insertAll(0, leftButtons);
       detailsNode = Padding(
         // Web .smart-card-details padding 4px 10px 10px until Card
         // Padding is set (the filled default 10 means unset, as in

@@ -14,6 +14,9 @@ import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classifyProperty, RUNTIME_SAVED_PROPERTIES } from '../go-converter/catalog.mjs';
 import { COMPONENT_WIDGETS, droppedClassification } from './dart.mjs';
+import { NO_EFFECT, noEffect } from './no-effect.mjs';
+
+export { NO_EFFECT };
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -42,10 +45,23 @@ export function platformSettings() {
   return all;
 }
 
+// Settings that choose the DATA, not the look: the GO server uses them
+// (go-converter/data, engine/pagebindings.go, engine/queryscope.go).
+export const DATA_SETTINGS = new Set(['objectApiName', 'contextApiName', 'autoRecordScope',
+  'collectionFormula', 'selectorOptionsFormula', 'selectorPicklistField', 'boundField',
+  // Shown text / held value / list worked out by the server for these.
+  'smart_toggle.textSource', 'smart_lookup.textSource', 'smart_selector.textSource', 'smart_table.textSource',
+  'smart_lookup.lookupValueFormula', 'smart_selector.itemDisabledWhen', 'smart_tabs.itemDisabledWhen',
+  // Older key spacing: becomes Gap in the generated app (dart.mjs savedProperties).
+  'smart_dock.numpadGap', 'smart_keyboard.numpadGap', 'smart_numpad.numpadGap',
+  // The component's own box: the page layout uses it.
+  'smart_label.height']);
+
 /** How GO handles one setting: null when it matches or is no part of the look. */
 function gapOf(type, key, widgets, source) {
   const kind = classifyProperty(type, key, 'x');
   if (kind === 'builder' || key === 'actionFlows') return null;
+  if (DATA_SETTINGS.has(key) || DATA_SETTINGS.has(`${type}.${key}`) || noEffect(type, key)) return null;
   if (kind === null) return 'unknown';
   if (key in (widgets[COMPONENT_WIDGETS[type]] ?? {}))
     return new RegExp(`\\b${key}\\b`).test(source) ? null : 'not drawn';
@@ -140,5 +156,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const [type, keys] of Object.entries(gaps))
       console.log(`${type}: ${Object.entries(keys).map(([key, why]) => `${key} (${why})`).join(', ')}`);
   }
-  console.log(`${all - total} of ${all} component settings match, ${total} to fix`);
+  const idle = Object.entries(platformSettings()).reduce((sum, [type, keys]) =>
+    sum + [...keys].filter((key) => noEffect(type, key)).length, 0);
+  console.log(`${all - total} of ${all} component settings handled (${idle} of them change nothing in the published app), ${total} to fix`);
 }

@@ -53,22 +53,15 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 	written := writtenObjects(ctx)
 	changedIDs := []string{}
 	changed := map[string]any{}
-	if len(written) == 0 {
+	if len(written) == 0 && (page == "" || len(values) == 0) {
 		return changedIDs, changed, nil
 	}
 	queryIDs := map[string]bool{}
 	aggregateIDs := map[string]bool{}
 	if page != "" {
-		plan := pkg.data.preloadByPage[page]
-		if plan == nil {
-			for _, candidate := range pkg.data.Preload {
-				if candidate.Page == page {
-					plan = &candidate
-					break
-				}
-			}
-		}
+		plan := pkg.pagePlan(page)
 		if plan != nil {
+			page = plan.Page
 			for _, id := range plan.Preload {
 				queryIDs[id] = true
 			}
@@ -88,7 +81,9 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 	bindingsByQuery := map[string][]string{}
 	for id := range queryIDs {
 		shared := pkg.data.queriesByID[id]
-		if shared == nil || !written[shared.Object] {
+		if shared == nil || shared.Kind == "picklist" ||
+			// The current sale itself may be the new record.
+			!written[shared.Object] && !(shared.AutoRecordScope && len(written) > 0) {
 			continue
 		}
 		query, err := server.convertSharedQuery(ctx, shared, session, values)
@@ -131,6 +126,9 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 		for _, key := range keys {
 			changed[key] = value
 		}
+	}
+	if page != "" {
+		server.resolvePageBindings(ctx, session, pkg, page, values, changed, written)
 	}
 	sort.Strings(changedIDs)
 	return changedIDs, changed, nil

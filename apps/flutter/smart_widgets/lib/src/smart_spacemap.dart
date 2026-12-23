@@ -219,7 +219,7 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
 
   String? _look(Map<String, Object?> row, List<String> keys, String formula) {
     for (final String key in keys) {
-      final Object? value = row[key];
+      final Object? value = smartRowProperty(row, key);
       if (value != null && value.toString().isNotEmpty) return value.toString();
     }
     final String literal = formula.trim();

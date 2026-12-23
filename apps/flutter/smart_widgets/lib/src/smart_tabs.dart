@@ -200,6 +200,8 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
   int? get _dataCap => smartNumberIsTyped(widget.tabs.tabCount) ? _count : null;
 
   String _rowLabel(Map<String, Object?> row) {
+    final String? resolved = smartRowPropertyText(row, 'textSource');
+    if (resolved != null) return resolved;
     final String source = widget.tabs.textSource.trim();
     final RegExpMatch? field =
         RegExp(r'^=?\s*@?(?:[A-Za-z][A-Za-z0-9_]*\.)*([A-Za-z][A-Za-z0-9_]*)$')
@@ -224,7 +226,12 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
       return [
         for (final SmartOption option
             in bound.options!.take(_dataCap ?? bound.options!.length))
-          _TabItem(label: option.label, id: option.value),
+          _TabItem(
+            label: option.label,
+            id: option.value,
+            record: option.record,
+            disabled: option.disabled,
+          ),
       ];
     }
     if (bound.rows != null) {
@@ -236,7 +243,10 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
               label: _rowLabel(row),
               id: row['Id'] ?? row['id'] ?? row['value'],
               record: row,
-              disabled: row['disabled'] == true || row['disabled'] == 'true',
+              disabled: row['disabled'] == true ||
+                  row['disabled'] == 'true' ||
+                  smartHasRowProperty(row, 'itemDisabledWhen') &&
+                      smartRowPropertyTruth(row, 'itemDisabledWhen'),
             ),
       ];
     }

@@ -232,6 +232,47 @@ function classifyPropertyUncached(type, key, value) {
 }
 
 // Back-compat exports (sample format / older tests).
+// Settings a component reads once per row, with that row's record: the
+// GO server answers them on every row (engine/pagebindings.go).
+const CARD_ROW = /^(textSource|imageSource|badgeText|cardDescription|cardValue|cardButtonText|customButton\dLabel|itemDisabledWhen|field\d+(Source|Label))$/;
+const LIST_ROW = /^(textSource|itemDisabledWhen)$/;
+const ROW_SETTINGS = {
+  smart_card_grid: CARD_ROW, smart_profile_grid: CARD_ROW, smart_id_card: CARD_ROW,
+  smart_cart: /^(textSource|imageSource|rowSupportingSource|column\dSource|customButton\dLabel)$/,
+  smart_table: /^(column\d+(Source|Color)|itemDisabledWhen)$/,
+  smart_selector: LIST_ROW, smart_lookup: LIST_ROW, smart_tabs: LIST_ROW, smart_navigation: LIST_ROW,
+  smart_ticket_board: /^(textSource|column\dSource|rowSupportingSource|cardDescription|badgeText|customButton\dLabel|ticket(Title|Accent|Time|LineVisible|Section|Selected))$/,
+  smart_spacemap: /^(badge|colour|border)Formula$|^pulseWhen$/,
+  smart_chart: /^(textSource|column\dSource)$/,
+  smart_calendar: /^calendar\w+Source$/,
+  smart_line_items: /^(textSource|column\dSource|itemDisabledWhen)$/,
+};
+// The setting a component shows as its text, or holds as its value: the
+// first one filled in, in the web runtime's order.
+const SHOWN_SETTINGS = {
+  smart_label: ['text', 'textSource', 'defaultValue', 'value', 'label'],
+  smart_text: ['text', 'textSource', 'defaultValue', 'value'],
+  smart_textbox: ['text', 'textSource'],
+  smart_numpad: ['text', 'textSource', 'defaultValue'],
+  smart_qr: ['text', 'textSource'],
+  smart_image: ['text', 'textSource'],
+  smart_lookup: ['text', 'lookupValueFormula'],
+  smart_toggle: ['value', 'textSource', 'defaultValue'],
+};
+const filled = (value) => value !== undefined && value !== null && value !== '';
+
+/** 'row', 'text', 'value' or null: where the GO server's answer goes. */
+export function formulaScope(type, key, properties) {
+  if (ROW_SETTINGS[type]?.test(key)) return 'row';
+  const [scope, ...order] = SHOWN_SETTINGS[type] ?? [];
+  const shown = order.find((name) => filled(properties[name]));
+  if (shown) return shown === key ? scope : null;
+  // A Smart Text with only a caption formula and nothing to type in shows it.
+  if (type === 'smart_text' && key === 'label' && properties.readonly !== false
+    && !properties.actionFlows?.change) return 'text';
+  return null;
+}
+
 export const KNOWN_PROPERTIES = new Set([...COMMON_PROPERTIES, ...EXTRA_UI_PROPERTIES]);
 export const BINDING_PROPERTIES = new Set([...LOGIC_PROPERTIES, ...EXTRA_BINDING_PROPERTIES]);
 

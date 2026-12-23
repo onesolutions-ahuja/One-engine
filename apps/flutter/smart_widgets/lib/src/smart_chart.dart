@@ -216,13 +216,16 @@ class _SmartChartSurface extends StatelessWidget {
     final Map<String, double> groups = <String, double>{};
     for (final Map<String, Object?>? row in bound.rows ?? const []) {
       if (row == null) continue;
-      final Object? rawLabel = labelField != null
+      final Object? rawLabel = smartHasRowProperty(row, 'textSource')
+          ? smartRowProperty(row, 'textSource')
+          : labelField != null
           ? row[labelField]
           : row['Name'] ?? row['Label'] ?? row['label'];
       final String label =
           rawLabel == null || rawLabel == '' ? '(blank)' : rawLabel.toString();
-      final Object? rawValue =
-          valueField != null ? row[valueField] : row['Value'] ?? row['value'];
+      final Object? rawValue = smartHasRowProperty(row, 'column2Source')
+          ? smartRowProperty(row, 'column2Source')
+          : valueField != null ? row[valueField] : row['Value'] ?? row['value'];
       groups[label] = (groups[label] ?? 0) + _chartNumber(rawValue);
     }
     if (settings.days > 0) {

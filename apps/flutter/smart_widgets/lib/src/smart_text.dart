@@ -76,7 +76,7 @@ class SmartText extends SmartTextProps {
     return SmartBoundBuilder(
       binding: binding,
       builder: (BuildContext context, SmartBinding bound) =>
-          smartBindingWrap(bound, _buildBound(bound)),
+          smartBindingWrap(bound, _buildBound(bound), hiddenDots: false),
     );
   }
 
@@ -92,7 +92,8 @@ class SmartText extends SmartTextProps {
   Widget _buildBound(SmartBinding bound) {
     final int rows =
         smartNumber(inputRows, 1, minimum: 1, maximum: 12).truncate();
-    final String? boundText = smartBindingText(bound);
+    final String? boundText =
+        bound.fieldRule?.hidden == true ? '••••' : smartBindingText(bound);
     // Web value chain: textSource, else defaultValue, else label for
     // display; the input itself never starts from the label. A formula
     // the host has not resolved shows blank, never the formula text.

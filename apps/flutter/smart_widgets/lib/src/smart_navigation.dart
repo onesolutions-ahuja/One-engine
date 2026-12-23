@@ -106,6 +106,8 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
   String _fieldLabel(Map<String, Object?> row) {
     final Object? own = row['label'];
     if (own is String && own.isNotEmpty) return own;
+    final String? resolved = smartRowPropertyText(row, 'textSource');
+    if (resolved != null) return resolved;
     final String source = widget.nav.textSource.trim();
     final RegExpMatch? field =
         RegExp(r'^=?\s*@?(?:[A-Za-z][A-Za-z0-9_]*\.)*([A-Za-z][A-Za-z0-9_]*)$')
@@ -122,7 +124,9 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
 
   List<_NavItem> get _items {
     final SmartBinding bound = widget.bound;
-    if (bound.options != null && bound.options!.isNotEmpty) {
+    if ((bound.rows == null || bound.rows!.isEmpty) &&
+        bound.options != null &&
+        bound.options!.isNotEmpty) {
       return [
         for (final SmartOption option in bound.options!)
           _NavItem(

@@ -45,6 +45,85 @@ typedef ShellTableSortCallback = void Function(
 /// extra width instead of leaving a band.
 enum ShellCanvasFit { appScreen, widthFirst }
 
+/// The server's answers to formulas on ordinary settings (colour,
+/// caption, size...), per component. One notifier per component id: an
+/// answer redraws only the component it belongs to.
+class ShellSettings {
+  final Map<String, ValueNotifier<Map<String, Object?>>> _components = {};
+
+  ValueNotifier<Map<String, Object?>> of(String componentId) =>
+      _components.putIfAbsent(componentId,
+          () => ValueNotifier<Map<String, Object?>>(const <String, Object?>{}));
+
+  void set(String componentId, String property, Object? value) {
+    final ValueNotifier<Map<String, Object?>> settings = of(componentId);
+    if (settings.value.containsKey(property) &&
+        settings.value[property] == value) {
+      return;
+    }
+    settings.value = <String, Object?>{...settings.value, property: value};
+  }
+
+  /// A new page or sign-out: every answer is forgotten.
+  void clear() {
+    for (final ValueNotifier<Map<String, Object?>> settings
+        in _components.values) {
+      settings.value = const <String, Object?>{};
+    }
+  }
+
+  void dispose() {
+    for (final ValueNotifier<Map<String, Object?>> settings
+        in _components.values) {
+      settings.dispose();
+    }
+  }
+}
+
+class _SettingsScope extends InheritedWidget {
+  const _SettingsScope({required this.settings, required super.child});
+
+  final ShellSettings settings;
+
+  static ShellSettings? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SettingsScope>()?.settings;
+
+  @override
+  bool updateShouldNotify(_SettingsScope oldWidget) =>
+      oldWidget.settings != settings;
+}
+
+/// Settings whose saved source the widget needs, answered or not: its
+/// own row lists, and boxes that decide display/input from it.
+bool _keepsSource(String type, String property) =>
+    const {'collectionFormula', 'selectorOptionsFormula'}.contains(property) ||
+    property == 'textSource' &&
+        const {'smart_text', 'smart_qr', 'smart_table'}.contains(type);
+
+/// The settings to draw with: a saved formula is replaced by the
+/// server's answer, a plain saved value stays, and a formula with no
+/// answer yet is left out so its text never shows.
+Map<String, dynamic> shellResolvedProperties(String type,
+    Map<String, dynamic> saved, Map<String, Object?> answers) {
+  final Map<String, dynamic> out = <String, dynamic>{};
+  saved.forEach((String name, dynamic value) {
+    if (value is! Map || value['kind'] != 'binding') {
+      out[name] = answers[name] ?? value;
+    } else if (value['answer'] == 'plain' ||
+        value['answer'] == 'row' ||
+        _keepsSource(type, name)) {
+      out[name] = value['source'];
+    } else if (answers.containsKey(name)) {
+      out[name] = answers[name];
+    }
+  });
+  // Set by an action (PROPERTY) on a setting that was never saved.
+  answers.forEach((String name, Object? value) {
+    if (!saved.containsKey(name)) out[name] = value;
+  });
+  return out;
+}
+
 /// One ui.json page as a widget tree.
 class UiPageRenderer extends StatefulWidget {
   const UiPageRenderer({
@@ -54,6 +133,7 @@ class UiPageRenderer extends StatefulWidget {
     this.onAction,
     this.onBindingAction,
     this.bindings,
+    this.settings,
     this.assets,
     this.reportApi,
     this.timeZone,
@@ -72,6 +152,9 @@ class UiPageRenderer extends StatefulWidget {
   /// values into them; only that component rebuilds) and creates any
   /// missing ones in the same map. When null, the shell owns its map.
   final Map<String, SmartBindingController>? bindings;
+
+  /// Formula answers for ordinary settings, owned by the host.
+  final ShellSettings? settings;
 
   /// Tenant asset resolution, supplied once per page (SmartAssetsScope).
   /// The host builds baseUrl from the Go server package root and
@@ -258,7 +341,13 @@ class _UiPageRendererState extends State<UiPageRenderer> {
                 canvasFillColor: layout['canvasFillColor'] as String? ??
                     meta['canvasFillColor'] as String?,
               );
-        final Widget pageBody = ColoredBox(color: background, child: body);
+        final ShellSettings? settings = widget.settings;
+        final Widget pageBody = ColoredBox(
+          color: background,
+          child: settings == null
+              ? body
+              : _SettingsScope(settings: settings, child: body),
+        );
         final SmartAssets? assets = widget.assets;
         return assets == null
             ? pageBody
@@ -859,9 +948,26 @@ class _ComponentRenderer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ShellSettings? settings = _SettingsScope.of(context);
+    if (settings == null) return _draw(const <String, Object?>{});
+    return ValueListenableBuilder<Map<String, Object?>>(
+      valueListenable: settings.of(component['id'] as String? ?? ''),
+      builder: (BuildContext context, Map<String, Object?> answers,
+              Widget? child) =>
+          _draw(answers),
+    );
+  }
+
+  Widget _draw(Map<String, Object?> answers) {
     // textSource saved as a binding wrapper resolves through the host
     // binding; with no resolved text the web shows the component label.
-    Map<String, dynamic> properties = _properties;
+    Map<String, dynamic> properties =
+        shellResolvedProperties(_type, _properties, answers);
+    // A typed or worked-out caption wins over the component's name.
+    final Object? caption = properties['label'];
+    final Map<String, dynamic> drawn = caption == null || caption == _type
+        ? component
+        : <String, dynamic>{...component, 'label': '$caption'};
     if ((_type == 'smart_label' || _type == 'smart_textbox') &&
         properties['textSource'] is! String &&
         _label.isNotEmpty) {
@@ -869,7 +975,7 @@ class _ComponentRenderer extends StatelessWidget {
     }
     final Widget? rendered = buildSmartComponent(
       type: _type,
-      component: component,
+      component: drawn,
       properties: properties,
       binding: bindingFor(component),
       children: _type == 'smart_container' ? _containerChildren() : const [],

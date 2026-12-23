@@ -34,7 +34,7 @@ const componentOf = (key) => String(key ?? '').split('/').slice(0, 2).join('/');
 // Shape that decides row identity. Fields/expressionFields/componentType
 // do NOT change which rows come back, so they never split a shared query.
 function queryShape(q) {
-  const { key, componentType, fields, expressionFields, ...shape } = q;
+  const { key, componentType, fields, expressionFields, readsFormulas, ...shape } = q;
   return shape;
 }
 function aggregateShape(a) {
@@ -43,7 +43,7 @@ function aggregateShape(a) {
 }
 
 function mergeFields(shared, q) {
-  if (!q.fields?.length) {
+  if (!q.fields?.length || q.readsFormulas) {
     // A binding with no field list reads component-internal fields the
     // converter cannot enumerate: the shared fetch must not be narrowed
     // to another binding's fields.

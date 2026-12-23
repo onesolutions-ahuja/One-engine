@@ -177,7 +177,7 @@ String _mention(Map<String, Object?> row, String path) {
 }
 
 String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) return _plain(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) return _plain(smartRowProperty(row, propKey));
   final String text = source.trim();
   if (text.isEmpty) return '';
   if (RegExp(r'^(?:https?:|asset:|data:image/)', caseSensitive: false)
@@ -230,8 +230,8 @@ String _resolve(String source, Map<String, Object?> row, {String? propKey}) {
 }
 
 bool _resolveBool(String source, Map<String, Object?> row, {String? propKey}) {
-  if (propKey != null && row.containsKey(propKey)) {
-    return _truthy(row[propKey]);
+  if (propKey != null && smartHasRowProperty(row, propKey)) {
+    return _truthy(smartRowProperty(row, propKey));
   }
   if (source.trim().isEmpty) return false;
   final RegExpMatch? simple =
@@ -466,7 +466,8 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
 
   Widget _card(Map<String, Object?> row, bool selected) {
     final bool disabled =
-        bound.disabled == true || _resolveBool(grid.itemDisabledWhen, row);
+        bound.disabled == true || _resolveBool(grid.itemDisabledWhen, row,
+            propKey: 'itemDisabledWhen');
     final String header = _resolve(grid.textSource, row, propKey: 'textSource')
         .ifEmpty(grid.textSource.trim().isEmpty ? (grid.label ?? '') : '');
     final String description =

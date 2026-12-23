@@ -160,7 +160,9 @@ class GeneratedSession {
 /// key, exactly what the Go handler returns for it.
 class GeneratedFormula {
   /// Binding keys whose nested tree contains formula/action slots.
-  static const Set<String> nestedKeys = <String>{};
+  static const Set<String> nestedKeys = <String>{
+    'home/title/textSource',
+  };
 
   static final Map<String, Object?> _trees = <String, Object?>{};
   static final Map<String, ValueNotifier<int>> _revisions =
@@ -201,6 +203,9 @@ class GeneratedFormula {
   /// A nested action slot: the server value when present, else the
   /// registered function key itself (bindingKey#path).
   static Object? actionBinding(String key) => binding(key) ?? key;
+
+  /// A text setting: blank until the server's answer arrives.
+  static String text(String key) => binding(key)?.toString() ?? '';
 
   /// Stores one resolved binding tree/value and rebuilds only the
   /// components waiting on that key. Unchanged data does not bump.
@@ -333,30 +338,13 @@ class GeneratedData {
       final String encoded = jsonEncode(entry.value);
       if (_lastSeen[entry.key] == encoded) continue;
       _lastSeen[entry.key] = encoded;
-      // visibleFormula / disabledFormula results drive binding
-      // state only, preserving rows/value already applied. Truth is
-      // the web pageFormulaTruth; a disabled formula that errors
-      // stays disabled (web disabledWhen fails closed), a visible
-      // formula that errors hides. No result at all leaves the
-      // seeded hidden/disabled state untouched.
-      if (entry.key.endsWith('/visibleFormula')) {
-        bindingFor(parts[1]).update(
-          (SmartBinding current) => current.copyWith(visible: GeneratedFormula.formulaTruth(entry.value)),
-        );
-      } else if (entry.key.endsWith('/disabledFormula')) {
-        bindingFor(parts[1]).update(
-          (SmartBinding current) => current.copyWith(
-            disabled: entry.value == 'FORMULAERROR' ||
-                GeneratedFormula.formulaTruth(entry.value),
-          ),
-        );
-      } else if (GeneratedFormula.nestedKeys.contains(entry.key)) {
-        // Nested tree: the owning component rebuilds from
-        // GeneratedFormula; its scalar binding value is not the tree.
-        continue;
-      } else {
-        applyResult(bindingFor(parts[1]), entry.value);
-      }
+      // One shared rule set (smart_widgets smart_page_data.dart, also
+      // used by the phone app): rows, shown text, held value, rights
+      // and Show when / Disable when go to the component's binding. Any
+      // other setting was stored above and only its component re-reads it.
+      final String property = parts.skip(2).join('/');
+      bindingFor(parts[1]).update((SmartBinding current) =>
+          smartBindingWithResult(current, property, entry.value) ?? current);
     }
   }
 
@@ -385,30 +373,6 @@ class GeneratedData {
           bindingFor,
         );
       }
-    }
-  }
-
-  static void applyResult(SmartBindingController controller, Object? result) {
-    if (result is Map && result['Records'] is List) {
-      final List<Map<String, Object?>> rows = <Map<String, Object?>>[
-        for (final Object? record in result['Records'] as List)
-          if (record is Map) Map<String, Object?>.from(record),
-      ];
-      controller.update((SmartBinding current) => current.copyWith(
-            value: rows.isEmpty ? null : rows.first,
-            record: rows.isEmpty ? null : rows.first,
-            rows: rows,
-            options: <SmartOption>[
-              for (final Map<String, Object?> row in rows)
-                SmartOption(
-                  value: row['Id'] ?? row['id'],
-                  label: '${row['Name'] ?? row['Label'] ?? row['Id'] ?? ''}',
-                ),
-            ],
-          ));
-    } else {
-      controller.update(
-          (SmartBinding current) => current.copyWith(value: result));
     }
   }
 }
@@ -465,7 +429,13 @@ class GeneratedActions {
     } catch (_) {
       result = null;
     }
-    if (result is Map && result['result'] is Map) result = result['result'];
+    // Sign-in answers wrap the result; what changed sits beside it.
+    if (result is Map && result['result'] is Map) {
+      result = <String, Object?>{
+        ...Map<String, Object?>.from(result['result'] as Map),
+        'changedData': result['changedData'],
+      };
+    }
     await GeneratedData.refreshAfterAction(result);
   }
 }

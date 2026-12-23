@@ -359,16 +359,7 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 		return
 	}
 	page := request.PathValue("page")
-	plan := pkg.data.preloadByPage[page]
-	if plan == nil {
-		// Variant keys and plain page names both resolve.
-		for _, candidate := range pkg.data.Preload {
-			if strings.HasPrefix(candidate.Page, page+".") || candidate.Page == page {
-				plan = &candidate
-				break
-			}
-		}
-	}
+	plan := pkg.pagePlan(page)
 	if plan == nil {
 		writeJSON(writer, http.StatusOK, map[string]any{
 			"page": page, "version": pkg.app.Version, "data": map[string]any{},
@@ -388,11 +379,45 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 	})
 }
 
+// pagePlan finds a page's load plan; variant keys (home.Desktop) and
+// plain page names both resolve.
+func (pkg *tenantPackage) pagePlan(page string) *preloadPlan {
+	if page == "" {
+		return nil
+	}
+	if plan := pkg.data.preloadByPage[page]; plan != nil {
+		return plan
+	}
+	for index := range pkg.data.Preload {
+		if strings.HasPrefix(pkg.data.Preload[index].Page, page+".") {
+			return &pkg.data.Preload[index]
+		}
+	}
+	return nil
+}
+
 func (server *Server) runPreload(ctx context.Context, session Session, pkg *tenantPackage, plan *preloadPlan, values map[string]Value) (map[string]any, error) {
+	data := map[string]any{}
 	var named []NamedQuery
-	for _, queryID := range plan.Preload {
+	wanted := plan.Preload
+	if plan.Kind == "on-demand" {
+		// The pop-up or print page itself is open now.
+		wanted = append(append([]string{}, wanted...), plan.OnDemand...)
+	}
+	for _, queryID := range wanted {
 		shared := pkg.data.queriesByID[queryID]
-		if shared == nil {
+		if shared == nil || !shared.shownOn(plan.Page) {
+			continue
+		}
+		if shared.Kind == "picklist" {
+			// The field's own list of choices, never the records.
+			choices, err := server.services.Data.PicklistValues(ctx, session, shared.Object, shared.Field)
+			if err != nil {
+				return nil, err
+			}
+			for _, bindingKey := range shared.Bindings {
+				data[bindingKey] = choices
+			}
 			continue
 		}
 		query, err := server.convertSharedQuery(ctx, shared, session, values)
@@ -410,7 +435,6 @@ func (server *Server) runPreload(ctx context.Context, session Session, pkg *tena
 	if err != nil {
 		return nil, err
 	}
-	data := map[string]any{}
 	for name, result := range results {
 		data[name] = result
 	}
@@ -429,6 +453,10 @@ func (server *Server) runPreload(ctx context.Context, session Session, pkg *tena
 		if len(shared.Bindings) == 0 {
 			data[shared.Key] = value
 		}
+	}
+	server.resolvePageBindings(ctx, session, pkg, plan.Page, values, data, nil)
+	if err := server.resolveLinkedFields(ctx, session, pkg, plan.Page, data); err != nil {
+		return nil, err
 	}
 	return data, nil
 }
@@ -647,7 +675,7 @@ func (server *Server) convertSharedQuery(ctx context.Context, shared *sharedQuer
 		}
 		query.Filter = filter
 	}
-	return query, nil
+	return query, server.scopeQuery(ctx, shared, session, values, &query)
 }
 
 func (server *Server) convertFilter(ctx context.Context, object string, raw json.RawMessage, session Session, values map[string]Value) (*Filter, error) {

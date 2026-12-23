@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'apps/flutter/**'
+      - 'apps/go-runtime/**'
       - 'apps/server/src/go-codegen/**'
       - 'apps/server/src/go-converter/**'
       - 'apps/web/src/component-libraries/**'
@@ -49,3 +50,18 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
           flutter build web --release
+
+  go-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/go-runtime/go.mod
+          cache-dependency-path: apps/go-runtime/go.sum
+      - name: GO server, vet and test
+        working-directory: apps/go-runtime
+        run: |
+          go vet ./...
+          go test ./...

@@ -173,13 +173,17 @@ void main() {
     expect(changes, <Object?>[true]);
     // Still off: host has not rebuilt with the new value.
     expect(
-      tester.getSemantics(find.byType(SmartToggle)).flagsCollection.isToggled,
+      // A bool or a Tristate, by Flutter version.
+      '${tester.getSemantics(find.byType(SmartToggle)).flagsCollection.isToggled}'
+          .endsWith('rue'),
       isFalse,
     );
     toggleBinding.setValue(true);
     await tester.pump();
     expect(
-      tester.getSemantics(find.byType(SmartToggle)).flagsCollection.isToggled,
+      // A bool or a Tristate, by Flutter version.
+      '${tester.getSemantics(find.byType(SmartToggle)).flagsCollection.isToggled}'
+          .endsWith('rue'),
       isTrue,
     );
   });

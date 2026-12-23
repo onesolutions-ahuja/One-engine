@@ -34,12 +34,15 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
           flutter test
-      - name: Phone shell, analyze
+      - name: Phone shell, analyze and test
+        if: always()
         working-directory: apps/flutter/shell
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
       - name: Generated web app, built with the real widgets
+        if: always()
         run: |
           node apps/server/src/go-codegen/ci-sample.mjs /tmp/go-app
           cd /tmp/go-app/web

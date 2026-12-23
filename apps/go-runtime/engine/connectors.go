@@ -58,6 +58,7 @@ var (
 	calloutNamePattern      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,79}$`)
 	calloutReferencePattern = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]{0,79})\.([A-Za-z][A-Za-z0-9_]{0,79})$`)
 	calloutBlankPattern     = regexp.MustCompile(`\{!([A-Za-z][A-Za-z0-9_]*)\}`)
+	calloutOncePattern      = regexp.MustCompile(`^[A-Za-z0-9-]{8,40}$`)
 	calloutPathTokenPattern = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*|\d+`)
 )
 
@@ -396,6 +397,24 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 		}
 		return CalloutResult{}, err
 	}
+	// Every card machine, whoever makes it: a clear "no" to a payment or
+	// refund is an answer, and a refund is named by its record's Id, so
+	// asked again it is never paid out twice.
+	cardMachine := provider.providerType == "Card Terminal"
+	refusedAnswered, unsure := false, []string(nil)
+	if operation.Refused != nil {
+		refusedAnswered, unsure = true, operation.Refused.Unsure
+	} else if cardMachine && (operationName == "StartPayment" || operationName == "Refund") {
+		refusedAnswered = true
+	}
+	if cardMachine && operationName == "Refund" {
+		same, _ := fields["Reference"].(string)
+		if !calloutOncePattern.MatchString(same) {
+			return CalloutResult{}, &Error{Code: CodeValidation,
+				Message: "CALLOUT " + label + "." + operationName + " needs the refund record Id in Reference"}
+		}
+		idempotencyKey = "r-" + same
+	}
 	variables, err := calloutVariables(fields, idempotencyKey)
 	if err != nil {
 		return CalloutResult{}, err
@@ -462,7 +481,7 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 			if reason == "" {
 				reason = failure.Message
 			}
-			if operation.Refused == nil || !surelyRefused(result.Status, refusal.code, operation.Refused.Unsure) {
+			if !refusedAnswered || !surelyRefused(result.Status, refusal.code, unsure) {
 				return CalloutResult{Status: result.Status}, &Error{Code: failure.Code, Message: label + ": " + reason}
 			}
 			for name := range operation.Outputs {

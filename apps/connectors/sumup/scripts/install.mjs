@@ -28,7 +28,13 @@ export default Object.freeze({
     "CheckStatus":{"label":"Check payment status","method":"GET","path":"v2.1/merchants/{!public_merchantCode}/transactions?client_transaction_id={!PaymentId}",
       "outputs":{"Status":"status","TransactionCode":"transaction_code","Amount":"amount"},
       "results":{"Paid":["SUCCESSFUL"],"Failed":["FAILED","CANCELLED"]}},
-    "Cancel":{"label":"Cancel payment on reader","method":"POST","path":"v0.1/merchants/{!public_merchantCode}/readers/{!DeviceId}/terminate","body":"{}"}
+    "Cancel":{"label":"Cancel payment on reader","method":"POST","path":"v0.1/merchants/{!public_merchantCode}/readers/{!DeviceId}/terminate","body":"{}"},
+    "FindTransaction":{"label":"Find a card payment","method":"GET","path":"v2.1/merchants/{!public_merchantCode}/transactions?client_transaction_id={!PaymentId}",
+      "outputs":{"TransactionId":"id"}},
+    "Refund":{"label":"Refund a payment","before":"FindTransaction","method":"POST",
+      "path":"v1.0/merchants/{!public_merchantCode}/payments/{!TransactionId}/refunds",
+      "body":"{\"amount\":\"{!AmountMinor}\"}",
+      "results":{"Paid":[""]}}
   },
   "docs": "https://developer.sumup.com/terminal-payments/cloud-api",
   "notes": "Paste a SumUp API key in Secret. Set Merchant code, Affiliate key and App ID. Pair: on the Solo log out, open Connections → API to show a pairing code, then run PairReader (Setup → Named Devices → Pair). Test without hardware using Virtual Solo with a sandbox merchant. CheckStatus Status: PENDING, SUCCESSFUL, FAILED or CANCELLED."

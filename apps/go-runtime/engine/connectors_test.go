@@ -382,6 +382,48 @@ func TestConnectorRefusalIsAnsweredWithItsReason(t *testing.T) {
 	}
 }
 
+func TestCardMachineRefundIsNeverDoneTwice(t *testing.T) {
+	status := 200
+	service, session, hits := connectorTestService(t,
+		func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("idempotencyKey") != "r-11111111-2222" {
+				t.Errorf("Dojo key %q", r.Header.Get("idempotencyKey"))
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{}`))
+		},
+		map[string]map[string]Value{"tnt_1/DojoConnector": providerProperties("Dojo_API", "Card Terminal",
+			map[string]any{
+				"Refund": map[string]any{"method": "POST", "path": "v1/x", "headers": "idempotencyKey: {!CalloutKey}",
+					"body": `{"amount":"{!AmountMinor}"}`, "results": map[string]any{"Paid": []any{""}}},
+			})},
+		map[string]MemoryCredential{"Dojo_API": {AuthType: "Bearer", Secret: "dojo-secret"}},
+		nil,
+	)
+	refund := func(reference, key string) (Record, error) {
+		result, err := service.Callout(context.Background(), session, "Dojo.Refund",
+			map[string]Value{"Amount": 1.5, "Reference": reference}, key)
+		output, _ := result.Body.(Record)
+		return output, err
+	}
+	for _, key := range []string{"first-key", "second-key"} {
+		if output, err := refund("11111111-2222", key); err != nil || output["Result"] != "Paid" {
+			t.Fatalf("refund %v %v", output, err)
+		}
+	}
+	if len(*hits) != 2 || (*hits)[0].idempotency != "r-11111111-2222" || (*hits)[1].idempotency != "r-11111111-2222" ||
+		(*hits)[0].body != `{"amount":150}` {
+		t.Fatalf("asked again it must be the same request: %v", *hits)
+	}
+	if _, err := refund("", "k"); err == nil {
+		t.Fatal("refund without its record Id")
+	}
+	status = 422
+	if output, err := refund("11111111-2222", "k"); err != nil || output["Result"] != "Failed" {
+		t.Fatalf("a clear no is an answer: %v %v", output, err)
+	}
+}
+
 func TestConnectorRevolutPaidOnlyWhenPaymentSucceeded(t *testing.T) {
 	intent, payment := `{"state":"processing"}`, `{"state":"declined"}`
 	service, session, hits := connectorTestService(t,

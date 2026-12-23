@@ -32,7 +32,14 @@ export default Object.freeze({
       "outputs":{"Status":"checkout.status","SquarePaymentId":"checkout.payment_ids[0]"},
       "results":{"Paid":["COMPLETED"],"Failed":["CANCELED","CANCEL_REQUESTED"]}},
     "Cancel":{"label":"Cancel checkout","method":"POST","path":"v2/terminals/checkouts/{!PaymentId}/cancel",
-      "headers":"Square-Version: 2025-01-23","body":"{}","outputs":{"Status":"checkout.status"}}
+      "headers":"Square-Version: 2025-01-23","body":"{}","outputs":{"Status":"checkout.status"}},
+    "FindPayment":{"label":"Find a card payment","method":"GET","path":"v2/terminals/checkouts/{!PaymentId}",
+      "headers":"Square-Version: 2025-01-23","outputs":{"SquarePaymentId":"checkout.payment_ids[0]"}},
+    "Refund":{"label":"Refund a payment","before":"FindPayment","method":"POST","path":"v2/refunds",
+      "headers":"Square-Version: 2025-01-23",
+      "body":"{\"idempotency_key\":\"{!CalloutKey}\",\"payment_id\":\"{!SquarePaymentId}\",\"amount_money\":{\"amount\":\"{!AmountMinor}\",\"currency\":\"{!public_currency}\"}}",
+      "outputs":{"RefundId":"refund.id","Status":"refund.status"},
+      "results":{"Paid":["PENDING","COMPLETED"],"Failed":["REJECTED","FAILED"]}}
   },
   "docs": "https://developer.squareup.com/docs/terminal-api/overview",
   "notes": "Paste a Square access token in Secret and set Location ID. Pair: run PairReader, type the shown code on the Square Terminal, then GetPairing gives DeviceId (Setup → Named Devices → Pair). CheckStatus Status: PENDING, IN_PROGRESS, COMPLETED, CANCELED. For live change Base URL to https://connect.squareup.com/."

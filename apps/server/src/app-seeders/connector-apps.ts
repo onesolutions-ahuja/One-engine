@@ -68,7 +68,7 @@ function validate(value:Definition,apiName:string):Definition{
    ||(definition.headers!==undefined&&(typeof definition.headers!=='string'
      ||definition.headers.length>512
      ||definition.headers.split(/\r?\n/).some(line=>
-       !/^(?:X-[A-Za-z0-9-]+|Revolut-Api-Version|Square-Version|Stripe-Version|version|software-house-id|reseller-id|PayPal-Request-Id): (?:[A-Za-z0-9._:-]{1,128}|\{!(?:public_)?[A-Za-z][A-Za-z0-9_]*\})$/i.test(line))))
+       !/^(?:X-[A-Za-z0-9-]+|Revolut-Api-Version|Square-Version|Stripe-Version|version|software-house-id|reseller-id|PayPal-Request-Id|idempotencyKey): (?:[A-Za-z0-9._:-]{1,128}|\{!(?:public_)?[A-Za-z][A-Za-z0-9_]*\})$/i.test(line))))
    ||(definition.body!==undefined&&!validBodyTemplate(definition.body))
    ||(definition.outputs!==undefined&&!validOutputs(definition.outputs))
    ||(definition.bodyFormat!==undefined&&(definition.bodyFormat!=='form'||!definition.body))

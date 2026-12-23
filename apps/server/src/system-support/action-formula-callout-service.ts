@@ -120,6 +120,16 @@ export async function runActionCallout(
   SELECT id FROM md_named_credentials WHERE tenant_id=$1 AND name=$2 AND enabled=true`,
   [tenantId,provider.properties.credentialName]);
  if(!credentials[0])throw Error('The '+label+' Named Credential is missing or switched off');
+ // Every card machine, whoever makes it: a clear "no" to a payment or refund is an answer, and a refund is named
+ // by its record's Id, so asked again the provider answers about the first one instead of paying out twice.
+ const cardMachine=provider.properties.providerType==='Card Terminal';
+ const refused=operation.refused??(cardMachine&&['StartPayment','Refund'].includes(operationName)?{unsure:[]}:undefined);
+ if(cardMachine&&operationName==='Refund'){
+  const same=(values as Record<string,unknown>|undefined)?.Reference;
+  if(typeof same!=='string'||!/^[A-Za-z0-9-]{8,40}$/.test(same))
+   throw Error('CALLOUT '+label+'.'+operationName+' needs the refund record Id in Reference');
+  key='r-'+same;
+ }
  const variables=calloutVariables(values,key);
  const output:Record<string,Scalar>=Object.create(null);
  const chain=operation.before&&operations[operation.before]?[operations[operation.before],operation]:[operation];
@@ -151,7 +161,7 @@ export async function runActionCallout(
    if(!(error instanceof CalloutRefused))throw error;
    // Only a sure "no" may be answered: after a timeout, a clash or a busy provider the payment can still be running.
    const sure=error.status>=400&&error.status<500&&![408,409,425,429].includes(error.status);
-   if(!operation.refused||!sure||operation.refused.unsure.includes(error.code))throw Error(label+': '+error.message);
+   if(!refused||!sure||refused.unsure.includes(error.code))throw Error(label+': '+error.message);
    for(const name of Object.keys(operation.outputs??{}))output[name]=null;
    output.HttpStatus=error.status;output.Result='Failed';output.Error=error.message;
    if(variables.DeviceId)output.DeviceId=variables.DeviceId;

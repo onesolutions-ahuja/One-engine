@@ -355,7 +355,8 @@ func connectorHeaders(template string, variables map[string]string, configuratio
 			((lower == "revolut-api-version" || lower == "square-version" || lower == "version") &&
 				connectorVersionHeaderValue.MatchString(value)) ||
 			(lower == "stripe-version" && stripeVersionHeaderValue.MatchString(value)) ||
-			((lower == "software-house-id" || lower == "reseller-id" || lower == "paypal-request-id") &&
+			((lower == "software-house-id" || lower == "reseller-id" || lower == "paypal-request-id" ||
+				lower == "idempotencykey") &&
 				connectorPartnerHeaderValue.MatchString(value))
 		if !allowed || strings.ContainsAny(value, "\r\n") {
 			return nil, &Error{Code: CodeValidation, Message: "Restricted HTTP header"}

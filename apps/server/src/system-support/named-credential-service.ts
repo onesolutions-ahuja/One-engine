@@ -1121,7 +1121,7 @@ export class NamedCredentialService {
       &&!((lower==='revolut-api-version'||lower==='square-version'||lower==='version')
         &&/^\d{4}-\d{2}-\d{2}$/.test(value))
       &&!(lower==='stripe-version'&&/^\d{4}-\d{2}-\d{2}(?:\.[a-z]{1,30})?$/.test(value))
-      &&!((lower==='software-house-id'||lower==='reseller-id'||lower==='paypal-request-id')
+      &&!((lower==='software-house-id'||lower==='reseller-id'||lower==='paypal-request-id'||lower==='idempotencykey')
         &&/^[A-Za-z0-9._:-]{1,128}$/.test(value))
       ||/[\r\n]/.test(value))throw new Error('Restricted HTTP header');
     header[name]=value;

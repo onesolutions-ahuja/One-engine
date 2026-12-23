@@ -497,12 +497,25 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
       final double headerHeight =
           smartNumber(grid.headerBoxHeight, 44, maximum: 1200);
       headerNode = Container(
-        height: headerHeight,
+        height: fixedHeader || !(grid.headerWrapText ?? grid.wrapText)
+            ? headerHeight
+            : null,
+        constraints: BoxConstraints(minHeight: headerHeight),
         width: smartNumberIsTyped(grid.headerBoxWidth)
             ? smartNumber(grid.headerBoxWidth, 0, maximum: 1200)
             : null,
         padding: EdgeInsets.symmetric(
-            horizontal: padding, vertical: fixedHeader ? 0 : 4),
+            horizontal: padding,
+            vertical: fixedHeader
+                ? math.min(
+                    padding == 10 ? 4 : padding,
+                    math.max(
+                        0,
+                        ((headerHeight - (textSize * 1.2).ceilToDouble()) / 2)
+                            .floorToDouble()))
+                : padding == 10
+                    ? 4
+                    : padding),
         decoration: BoxDecoration(
           color: smartFill(grid.headerBodyColor).color,
           gradient: smartFill(grid.headerBodyColor).gradient,
@@ -525,6 +538,8 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
           softWrap: (grid.headerWrapText ?? grid.wrapText),
           overflow: TextOverflow.clip,
           style: smartTextStyle(
+            tight: true,
+            height: 1.5,
             fontSize: smartNumberIsTyped(grid.headerTextSize)
                 ? smartNumber(grid.headerTextSize, 16, minimum: 8, maximum: 96)
                 : textSize,
@@ -577,7 +592,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
             textAlign: smartTextAlign(grid.supportingAlignment),
             softWrap: grid.supportingWrapText,
             overflow: TextOverflow.clip,
-            style: smartTextStyle(
+            style: smartTextStyle(tight: true, 
               fontSize: smartNumberIsTyped(grid.supportingTextSize)
                   ? smartNumber(grid.supportingTextSize, 14,
                       minimum: 8, maximum: 96)
@@ -676,7 +691,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (headerNode != null) headerNode,
-          if (imageNode != null) Expanded(child: imageNode),
+          if (imageNode != null) _roomForImage(imageNode),
           if (detailsNode != null) detailsNode,
         ],
       );
@@ -684,7 +699,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (imageNode != null) Expanded(child: imageNode),
+          if (imageNode != null) _roomForImage(imageNode),
           if (headerNode != null) headerNode,
           if (detailsNode != null) detailsNode,
         ],
@@ -695,7 +710,9 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
             ? smartColor(grid.selectedCardColor)
             : smartFill(grid.backgroundColor).color) ??
         const Color(0xFFFFFFFF);
-    Widget card = DecoratedBox(
+    final double stroke =
+        smartAppearanceNumber(null, 0, 24) ?? 1;
+    Widget card = Container(
       decoration: BoxDecoration(
         color: cardFill,
         gradient: selected ? null : smartFill(grid.backgroundColor).gradient,
@@ -710,7 +727,8 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
             : grid.shadow),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius:
+            BorderRadius.circular(math.max(0, radius - stroke)),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -750,6 +768,15 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
       ),
     );
   }
+
+  /// The picture takes the room the text leaves, up to its own height.
+  Widget _roomForImage(Widget image) => Flexible(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: smartNumber(grid.imageHeight, 220, maximum: 1200)),
+          child: image,
+        ),
+      );
 
   Widget? _image(String image, String header, bool horizontal, bool shaped,
       double padding) {
@@ -933,7 +960,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
                 textAlign: smartTextAlign(grid.badgeTextAlignment),
                 softWrap: grid.badgeWrapText,
                 overflow: TextOverflow.clip,
-                style: smartTextStyle(
+                style: smartTextStyle(tight: true, height: 1.5, 
                   fontSize: smartNumber(grid.badgeTextSize, 12, maximum: 96),
                   color: _readableText(fill, smartColor(grid.badgeTextColor)),
                   fontWeight:

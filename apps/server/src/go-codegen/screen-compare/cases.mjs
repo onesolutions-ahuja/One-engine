@@ -39,7 +39,9 @@ const BASE = {
   smart_tabs: [380, 70, { tabs: ['All', 'Tables', 'Online'] }],
   smart_navigation: [380, 80, { ...list }],
   smart_card_grid: [460, 300, card],
-  smart_profile_grid: [460, 300, card],
+  // A profile card has a name, one line under it and a badge; no price or buttons.
+  smart_profile_grid: [460, 300, { ...list, cardDescription: '=@Item.Note', badgeText: 'New', cardsPerRow: 2,
+    cardsPerColumn: 1, ...flows('click') }],
   smart_id_card: [460, 260, { ...list, badgeText: 'New', cardsPerRow: 1, cardsPerColumn: 1, field1Label: 'Note',
     field1Source: '=@Item.Note', field2Label: 'Price', field2Source: '=@Item.Price' }],
   smart_cart: [460, 480, { ...list, label: 'Order', column2Source: '=@Item.Price', column3Source: '=@Item.Quantity',

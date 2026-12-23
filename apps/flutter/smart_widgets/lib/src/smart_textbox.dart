@@ -123,7 +123,6 @@ class SmartTextbox extends SmartTextboxProps {
                 smartColor(supportingBorderColor) ?? const Color(0x00000000)),
         borderRadius: BorderRadius.circular(
             smartNumber(supportingRadius, 3, maximum: 128)),
-        boxShadow: smartShadow(supportingShadow),
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: valuePadding),

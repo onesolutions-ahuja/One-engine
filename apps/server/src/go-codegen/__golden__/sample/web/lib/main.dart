@@ -41,5 +41,6 @@ class GeneratedApp extends StatelessWidget {
 
 void main() {
   GeneratedScreens.pages = _screens;
+  SmartPageValues.deviceKey = smartBrowserDeviceKey();
   runApp(const GeneratedApp());
 }

@@ -115,6 +115,10 @@ class SmartPageValues {
     return parts;
   }
 
+  /// This device's key: @ThisPage.Device.Key, and the till the server
+  /// finds with it. The app sets it once when it starts.
+  static String deviceKey = '';
+
   /// Component id -> its name on the page.
   final Map<String, String> names;
 
@@ -201,6 +205,8 @@ class SmartPageValues {
   /// A value of the page itself (the order a table is sorted in).
   void save(String name, Object? value) => _saved[name] = value;
 
+  bool get hasChanged => _changed.isNotEmpty;
+
   /// The names changed since the last call: what reads them is out of date.
   List<String> takeChanged() {
     final List<String> names = _changed.toList();
@@ -220,6 +226,8 @@ class SmartPageValues {
               in _parts.entries)
             _spelling[entry.key]!: entry.value,
           'Input': <String, Object?>{'recordId': recordId},
+          if (deviceKey.isNotEmpty)
+            'Device': <String, Object?>{'Key': deviceKey},
         },
         if (withEvent)
           'event': event is Map
@@ -822,7 +830,7 @@ class SmartPageSession {
 
   // One question at a time; what changed meanwhile goes in the next one.
   Future<void> _refresh() async {
-    if (_refreshing) return;
+    if (_refreshing || !values.hasChanged) return;
     _refreshing = true;
     try {
       // Let the action of the same tap take the change with it.

@@ -228,6 +228,7 @@ class _GoPublishShellState extends State<GoPublishShell>
     final ShellTokens tokens = await _client.signInToApp(
         appApiName: appApiName,
         platformRefreshToken: _platformRefreshToken ?? '');
+    await _nameDevice();
     _appApiName = appApiName;
     _appLabel = label;
     _appAccessToken = tokens.accessToken;
@@ -241,6 +242,17 @@ class _GoPublishShellState extends State<GoPublishShell>
     _show(SmartScreenRequest(page: _homePage() ?? ''));
     if (mounted) setState(() => _phase = _Phase.app);
     await _syncOffline(showMessage: false);
+  }
+
+  /// This phone's own key, made once: the server knows its till by it.
+  Future<void> _nameDevice() async {
+    if (SmartPageValues.deviceKey.isNotEmpty) return;
+    String? key = await _tokenStore.read(ShellTokenKeys.deviceKey);
+    if (key == null || key.isEmpty) {
+      key = newSmartDeviceKey();
+      await _tokenStore.write(ShellTokenKeys.deviceKey, key);
+    }
+    SmartPageValues.deviceKey = key;
   }
 
   /// The pages that can be shown. A print template is paper, never a screen.

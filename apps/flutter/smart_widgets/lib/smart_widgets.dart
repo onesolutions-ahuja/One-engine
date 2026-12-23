@@ -17,6 +17,8 @@ export 'src/smart_mask.dart';
 export 'src/smart_font.dart';
 export 'src/smart_page_data.dart';
 export 'src/smart_page_session.dart';
+export 'src/smart_device_key.dart'
+    if (dart.library.js_interop) 'src/smart_device_key_web.dart';
 export 'src/smart_page_layout.dart'
     show
         SmartContainerCanvas,

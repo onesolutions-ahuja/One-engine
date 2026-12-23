@@ -39,6 +39,12 @@ Map<String, Object?> _effects(List<Map<String, Object?>> effects) =>
     <String, Object?>{'Effects': effects};
 
 void main() {
+  test('a device key is one the server accepts', () {
+    final String key = newSmartDeviceKey();
+    expect(key, matches(r'^[A-Za-z0-9_-]{16,128}$'));
+    expect(newSmartDeviceKey(), isNot(key));
+  });
+
   test('picking a parent forgets what was picked under it', () {
     final SmartPageValues values = SmartPageValues(
       names: const <String, String>{'a': 'Tabs', 'b': 'Items'},

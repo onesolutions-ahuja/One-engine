@@ -861,6 +861,12 @@ class SmartScreenRequest {
   final int tab;
 }
 
+class SmartPageValues {
+  static String deviceKey = '';
+}
+
+String smartBrowserDeviceKey() => '';
+
 class SmartPageError implements Exception {
   const SmartPageError(this.message);
   final String message;

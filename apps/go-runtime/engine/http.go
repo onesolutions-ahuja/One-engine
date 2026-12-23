@@ -361,6 +361,7 @@ func (server *Server) handlePageData(writer http.ResponseWriter, request *http.R
 		writeError(writer, &Error{Code: CodeValidation, Message: "Invalid request body"})
 		return
 	}
+	body.Values = server.fillPageValues(request.Context(), request, session, body.Values)
 	page := request.PathValue("page")
 	plan := pkg.pagePlan(page)
 	if plan == nil {
@@ -526,6 +527,7 @@ func (server *Server) handleDataQuery(writer http.ResponseWriter, request *http.
 		writeError(writer, &Error{Code: CodeValidation, Message: "Invalid request body"})
 		return
 	}
+	body.Values = server.fillPageValues(request.Context(), request, session, body.Values)
 	if shared := pkg.data.queriesByID[body.QueryID]; shared != nil {
 		query, err := server.convertSharedQuery(request.Context(), shared, session, body.Values)
 		if err != nil {
@@ -597,6 +599,7 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 		event = "click"
 	}
 	ctx := withRequestCache(request.Context())
+	body.Values = server.fillPageValues(ctx, request, session, body.Values)
 	result, err := server.services.Flows.ExecuteAction(ctx, session, pkg.app,
 		body.BindingKey, event, ActionInputs{
 			Values: body.Values, Answers: body.Answers, RequestID: body.RequestID,
@@ -609,6 +612,10 @@ func (server *Server) handleAction(writer http.ResponseWriter, request *http.Req
 	// action wrote, so clients update those components and never
 	// re-read the whole page after a tap.
 	after := pageValuesAfter(ctx, body.Values)
+	if writtenObjects(ctx)[tillObject] {
+		// This device may be another till now.
+		after = server.fillPageValues(ctx, request, session, clonePageValues(after))
+	}
 	changedIDs, changedData, changedErr := server.changedDataFor(ctx, session, pkg, body.Page,
 		after, append(changedPageNames(body.Values, after), body.Changed...))
 	if changedErr != nil {

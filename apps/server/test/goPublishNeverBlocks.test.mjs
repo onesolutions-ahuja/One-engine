@@ -78,3 +78,18 @@ test('all of it together, with broken flows, is still published', () => {
   });
   assert.ok(errors.length >= Object.keys(BROKEN).length, errors.join('\n'));
 });
+
+test('a filter value picked from the page is read by the server, and never shows every row', () => {
+  const list = (filters, filterLogic) => publish([item('smart_card_grid', { objectApiName: 'Product', titleField: 'Name',
+    filters, ...(filterLogic ? { filterLogic } : {}) })]).packages.data.queries[0].filter;
+  const session = list([{ field: 'Name', operator: 'Equals', value: { source: 'Session' } }]);
+  assert.equal(session.op, 'if');
+  assert.deepEqual(session.then, { op: 'const', value: false }, 'no session: no rows');
+  assert.deepEqual(session.else.value.path, ['ThisPage', 'Session', 'Id']);
+  const optional = { field: 'Name', operator: 'Equals', value: { source: 'PageState', key: 'category', skipWhenBlank: true, allWhenStar: true } };
+  const skipped = list([optional]);
+  assert.deepEqual([skipped.then, skipped.else.then], [{ op: 'const', value: true }, { op: 'const', value: true }]);
+  const either = list([optional, { field: 'Name', operator: 'Equals', value: 'Tea' }], 'OR');
+  assert.deepEqual(either.children[0].else.then, { op: 'const', value: false }, 'left out of an OR: never every row');
+  assert.deepEqual(list([{ field: 'Name', operator: 'Equals', value: { source: 'Moon' } }]), { op: 'const', value: false });
+});

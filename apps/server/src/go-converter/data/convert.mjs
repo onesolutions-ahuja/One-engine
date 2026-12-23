@@ -361,7 +361,42 @@ export function convertFilterExpression(node, object, aliases = new Map()) {
   return { op: 'expression-test', expression: node };
 }
 
+/**
+ * A filter value picked from the page ({source: 'Session' | 'PageState' |
+ * 'CollectionState' | 'CurrentRecord', key}) -> the reference the server
+ * reads (web resolvePageFilterValue). Null for one nobody knows.
+ */
+function pageFilterReference(value) {
+  const path = value.source === 'Session' ? ['Session', 'Id']
+    : value.source === 'CurrentRecord' ? ['Input', 'recordId']
+      : ['PageState', 'CollectionState'].includes(value.source) && typeof value.key === 'string' && value.key
+        ? value.key.split('.') : null;
+  return path && { kind: 'reference', scope: 'ThisPage', path: ['ThisPage', ...path], raw: ['ThisPage', ...path].join('.') };
+}
+
+/**
+ * The condition with such a value. While the page has no value the web shows
+ * no rows, or leaves the condition out when it is set to be skipped.
+ */
+function pageValueCondition(node, value, logic, warn) {
+  const reference = pageFilterReference(value);
+  if (!reference) {
+    warn(`ERROR: filter on ${node.field}: unknown value ${JSON.stringify(value)}; it shows no rows`);
+    return { op: 'const', value: false };
+  }
+  const state = ['PageState', 'CollectionState'].includes(value.source);
+  const leftOut = { op: 'const', value: logic !== 'OR' };
+  const blank = { kind: 'call', name: 'ISBLANK', category: 'universal', args: [reference] };
+  const condition = { op: 'if', condition: blank,
+    then: state && value.skipWhenBlank === true ? leftOut : { op: 'const', value: false },
+    else: { ...node, value: reference } };
+  if (!state || value.allWhenStar !== true) return condition;
+  return { op: 'if', then: leftOut, else: condition,
+    condition: { kind: 'binary', operator: '=', left: reference, right: { kind: 'literal', value: '*' } } };
+}
+
 function convertStructuredFilters(filters, filterLogic, warn = () => {}) {
+  const logicOf = String(filterLogic ?? 'AND').toUpperCase();
   if (!Array.isArray(filters)) { warn('filters property is not a list; ignored'); return null; }
   const children = filters.flatMap((filter) => {
     if (!filter || typeof filter !== 'object') { warn('structured filter is not an object; stripped'); return []; }
@@ -377,7 +412,10 @@ function convertStructuredFilters(filters, filterLogic, warn = () => {}) {
       relationshipPath: related ? [field, related] : [field],
     };
     if (operator !== 'isBlank' && operator !== 'isNotBlank') {
-      // Value copied exactly: scalar, list, or {source:'Session'} style marker.
+      if (filter.value && typeof filter.value === 'object' && !Array.isArray(filter.value)) {
+        return [pageValueCondition(node, filter.value, logicOf, warn)];
+      }
+      // Value copied exactly: scalar or list.
       node.value = filter.value;
     }
     return [node];

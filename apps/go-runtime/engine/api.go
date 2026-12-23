@@ -458,9 +458,12 @@ type DataService interface {
 
 	// QueryMany runs a page's preload queries together: identical
 	// shared queries run once, the rest run in parallel, and results
-	// come back keyed by binding name. One failure fails the load,
-	// so a page never renders with silently missing data.
+	// come back keyed by binding name. One failure fails them all.
 	QueryMany(ctx context.Context, session Session, queries []NamedQuery) (map[string]QueryResult, error)
+
+	// QueryEach is QueryMany for a page: a query that fails is named with
+	// its error, and the others still give their rows.
+	QueryEach(ctx context.Context, session Session, queries []NamedQuery) (map[string]QueryResult, map[string]error)
 
 	// First returns the first record matching the criteria, for
 	// GETRECORD. Found is false with an empty Record when nothing

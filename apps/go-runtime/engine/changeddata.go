@@ -102,9 +102,12 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 		named = append(named, NamedQuery{Name: id, Query: query})
 	}
 	if len(named) > 0 {
-		results, err := server.services.Data.QueryMany(ctx, session, named)
-		if err != nil {
-			return nil, nil, err
+		results, failed := server.services.Data.QueryEach(ctx, session, named)
+		for id, err := range failed {
+			if stopsPage(ctx, err) {
+				return nil, nil, err
+			}
+			componentFailed(bindingsByQuery[id], err)
 		}
 		for id, result := range results {
 			for _, key := range bindingsByQuery[id] {
@@ -119,7 +122,11 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 		}
 		value, err := server.runAggregate(ctx, session, shared, values)
 		if err != nil {
-			return nil, nil, err
+			if stopsPage(ctx, err) {
+				return nil, nil, err
+			}
+			componentFailed(shared.Bindings, err)
+			continue
 		}
 		changedIDs = append(changedIDs, id)
 		keys := shared.Bindings

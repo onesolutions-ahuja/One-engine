@@ -172,6 +172,18 @@ func queryFieldNames(query Query) []string {
 }
 
 func (service *dataService) QueryMany(ctx context.Context, session Session, queries []NamedQuery) (map[string]QueryResult, error) {
+	results, failed := service.QueryEach(ctx, session, queries)
+	for _, named := range queries {
+		if err := failed[named.Name]; err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
+}
+
+// QueryEach is QueryMany for a page: a query that fails is named with its
+// error and the others still give their rows.
+func (service *dataService) QueryEach(ctx context.Context, session Session, queries []NamedQuery) (map[string]QueryResult, map[string]error) {
 	results := make(map[string]QueryResult, len(queries))
 	// De-duplicate identical shared queries: same id and same
 	// evaluated filter/sort/limit runs once.
@@ -197,6 +209,7 @@ func (service *dataService) QueryMany(ctx context.Context, session Session, quer
 		unique[key] = append(unique[key], named.Name)
 	}
 	outcomes := make(map[string]outcome, len(order))
+	failed := map[string]error{}
 	var wait sync.WaitGroup
 	var mu sync.Mutex
 	for _, key := range order {
@@ -211,14 +224,15 @@ func (service *dataService) QueryMany(ctx context.Context, session Session, quer
 	}
 	wait.Wait()
 	for _, key := range order {
-		if outcomes[key].err != nil {
-			return nil, outcomes[key].err
-		}
 		for _, name := range unique[key] {
+			if err := outcomes[key].err; err != nil {
+				failed[name] = err
+				continue
+			}
 			results[name] = outcomes[key].result
 		}
 	}
-	return results, nil
+	return results, failed
 }
 
 func (service *dataService) First(ctx context.Context, session Session, object string, criteria []Criterion) (Record, bool, error) {

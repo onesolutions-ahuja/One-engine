@@ -400,3 +400,7 @@ func TestGuestLinkUnavailable(t *testing.T) {
 		t.Fatalf("guestlink error = %v", err)
 	}
 }
+
+func (fake *stepsFakeData) QueryEach(context.Context, Session, []NamedQuery) (map[string]QueryResult, map[string]error) {
+	return nil, nil
+}

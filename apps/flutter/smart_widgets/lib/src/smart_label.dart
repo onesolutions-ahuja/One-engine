@@ -107,6 +107,7 @@ class SmartLabel extends SmartLabelProps {
               },
               child: WebText(
                 text,
+                breakWords: true,
                 textAlign: smartTextAlign(labelAlignment),
                 // wrapText false is nowrap + clipped on the web (no ellipsis);
                 // true is pre-wrap with overflow-wrap anywhere.

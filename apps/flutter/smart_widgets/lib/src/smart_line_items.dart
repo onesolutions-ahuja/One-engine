@@ -311,7 +311,7 @@ class _SmartLineItemsBody extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Expanded(child: WebText(text, style: style(fontSize))),
+              Expanded(child: WebText(text, breakWords: true, style: style(fontSize))),
               if (amount.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 WebText(
@@ -361,7 +361,8 @@ class _SmartLineItemsBody extends StatelessWidget {
                         child: Opacity(
                           opacity: 0.75,
                           child:
-                              WebText(line.second, style: style(textSize * 0.85)),
+                              WebText(line.second,
+                              breakWords: true, style: style(textSize * 0.85)),
                         ),
                       ),
                     if (line.extraText.isNotEmpty ||

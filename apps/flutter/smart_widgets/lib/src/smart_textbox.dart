@@ -189,14 +189,18 @@ class SmartTextbox extends SmartTextboxProps {
         padding: EdgeInsets.symmetric(horizontal: panelPadding),
         child: Row(
           mainAxisAlignment: smartMainAxisAlignment(headerAlignment),
-          children: [Expanded(child: value)],
+          children: [
+            smartNumberIsTyped(supportingBoxWidth)
+                ? Flexible(child: value)
+                : Expanded(child: value),
+          ],
         ),
       ),
     );
     if (smartNumberIsTyped(headerBoxWidth) ||
         smartNumberIsTyped(headerBoxHeight)) {
       panel = Align(
-        alignment: Alignment.centerLeft,
+        alignment: Alignment.topLeft,
         child: SizedBox(
           width: smartNumberIsTyped(headerBoxWidth)
               ? smartNumber(headerBoxWidth, 0, maximum: 1200)
@@ -309,6 +313,7 @@ class _SmartTextboxValueState extends State<_SmartTextboxValue> {
     if (!widget.editable) {
       return WebText(
         widget.text,
+        breakWords: true,
         textAlign: widget.textAlign,
         softWrap: widget.wrapText,
         maxLines: widget.wrapText ? null : 1,

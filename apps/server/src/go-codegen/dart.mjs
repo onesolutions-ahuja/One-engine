@@ -664,6 +664,8 @@ export function generateDart(pkg, options = {}) {
   const nestedKeys = new Set();
   const pages = [];
   for (const page of pkg.ui.pages) {
+    // A print template is paper, never a screen: it stays in ui.json only.
+    if (page.pageType === 'Print Template') continue;
     const className = classNames.claim(`${pascal(page.variantKey ?? page.apiName)}Page`);
     const fileName = fileNames.claim(`${snake(page.variantKey ?? page.apiName)}_page`);
     files.set(`web/lib/pages/${fileName}.dart`,
@@ -676,7 +678,7 @@ export function generateDart(pkg, options = {}) {
     byApi.set(entry.page.apiName, [...(byApi.get(entry.page.apiName) ?? []), entry]);
   }
   const homeApi = byApi.has(pkg.ui.homePageApiName)
-    ? pkg.ui.homePageApiName : pkg.ui.pages[0].apiName;
+    ? pkg.ui.homePageApiName : pages[0].page.apiName;
   const pageWidget = (api) => {
     const entries = byApi.get(api);
     if (entries.length === 1) return `const ${entries[0].className}()`;

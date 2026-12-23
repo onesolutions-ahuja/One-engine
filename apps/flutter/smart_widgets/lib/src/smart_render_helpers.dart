@@ -548,9 +548,14 @@ class WebText extends StatelessWidget {
     this.overflow,
     this.maxLines,
     this.semanticsLabel,
+    this.breakWords = false,
   });
 
   final String data;
+
+  /// A word wider than its box may be cut over two lines (CSS overflow-wrap
+  /// anywhere). Normally a browser keeps a word whole and lets it stick out.
+  final bool breakWords;
   final TextStyle? style;
   final TextAlign? textAlign;
   final bool? softWrap;
@@ -561,6 +566,7 @@ class WebText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SmartTextShift(
         style: DefaultTextStyle.of(context).style.merge(style),
+        wholeWords: !breakWords && maxLines != 1 && softWrap != false,
         child: Text(
           data,
           style: style,
@@ -604,6 +610,7 @@ class SmartTextShift extends SingleChildRenderObjectWidget {
     super.key,
     required this.style,
     this.sideways = 0,
+    this.wholeWords = false,
     super.child,
   });
 
@@ -612,34 +619,62 @@ class SmartTextShift extends SingleChildRenderObjectWidget {
   /// Moves the drawing to the right: a typing box keeps room for its caret.
   final double sideways;
 
+  /// Words are never cut in two.
+  final bool wholeWords;
+
   @override
   RenderObject createRenderObject(BuildContext context) => _RenderTextShift(
-      style, MediaQuery.maybeDevicePixelRatioOf(context) ?? 1, sideways);
+      style,
+      MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
+      sideways,
+      wholeWords);
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) =>
       (renderObject as _RenderTextShift).change(
-          style, MediaQuery.maybeDevicePixelRatioOf(context) ?? 1, sideways);
+          style,
+          MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
+          sideways,
+          wholeWords);
 }
 
 class _RenderTextShift extends RenderProxyBox {
-  _RenderTextShift(this._style, this._dots, this._sideways);
+  _RenderTextShift(
+      this._style, this._dots, this._sideways, this._wholeWords);
 
   TextStyle _style;
   double _dots;
   double _sideways;
+  bool _wholeWords;
   Offset _moved = Offset.zero;
 
   /// Text starts this far into its own (rounded up) box.
   double _inset = 0;
 
-  void change(TextStyle style, double dots, double sideways) {
-    if (style == _style && dots == _dots && sideways == _sideways) return;
+  void change(TextStyle style, double dots, double sideways, bool wholeWords) {
+    if (style == _style &&
+        dots == _dots &&
+        sideways == _sideways &&
+        wholeWords == _wholeWords) return;
+    _wholeWords = wholeWords;
     _style = style;
     _dots = dots;
     _sideways = sideways;
     markNeedsLayout();
   }
+
+  /// The width the lines are made for: never less than the longest word.
+  double _lineWidth(double width) => _wholeWords && child != null
+      ? math.max(width, child!.getMinIntrinsicWidth(double.infinity))
+      : width;
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      super.computeMinIntrinsicHeight(_lineWidth(width));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      super.computeMaxIntrinsicHeight(_lineWidth(width));
 
   /// Flutter rounds a text box up to whole pixels; a browser keeps the parts
   /// of a pixel, so ten lines would end up lower.
@@ -648,7 +683,10 @@ class _RenderTextShift extends RenderProxyBox {
     _inset = 0;
     // A forced height is not the text's own height.
     if (child is RenderParagraph && smartWebBaseline(_style, _dots) != null) {
-      child!.layout(constraints.copyWith(minHeight: 0), parentUsesSize: true);
+      child!.layout(
+          constraints.copyWith(
+              minHeight: 0, maxWidth: _lineWidth(constraints.maxWidth)),
+          parentUsesSize: true);
       size = constraints.constrain(child!.size);
     } else {
       super.performLayout();
@@ -673,6 +711,13 @@ class _RenderTextShift extends RenderProxyBox {
           width = right - left;
         }
       }
+    }
+    if (text.maxLines == 1 &&
+        text.getMaxIntrinsicWidth(double.infinity) > text.size.width + 0.5) {
+      // Text cut off with dots starts at the left edge, also when centred.
+      final List<ui.TextBox> first = text.getBoxesForSelection(
+          const TextSelection(baseOffset: 0, extentOffset: 1));
+      if (first.isNotEmpty) _inset = first.first.left;
     }
     size = constraints.constrain(Size(width, lines * line));
   }
@@ -876,4 +921,27 @@ class _SmartBoxPainter extends BoxPainter {
     box.dispose();
     super.dispose();
   }
+}
+
+/// Gives [child] the room there is, but never less than [width]; what does not
+/// fit sticks out on the right, as in a browser.
+class SmartAtLeast extends StatelessWidget {
+  const SmartAtLeast({super.key, required this.width, required this.child});
+
+  final double width;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints box) {
+          final double wide = math.max(box.maxWidth, width);
+          return OverflowBox(
+            fit: OverflowBoxFit.deferToChild,
+            alignment: Alignment.topLeft,
+            minWidth: wide,
+            maxWidth: wide,
+            child: child,
+          );
+        },
+      );
 }

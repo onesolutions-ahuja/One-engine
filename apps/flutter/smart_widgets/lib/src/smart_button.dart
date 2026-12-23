@@ -215,6 +215,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
         ? Flexible(
             child: WebText(
               labelText,
+              breakWords: true,
               textAlign: smartTextAlign(button.labelAlignment),
               softWrap: button.wrapText,
               maxLines: button.wrapText ? null : 1,

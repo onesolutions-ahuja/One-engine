@@ -252,9 +252,15 @@ class _GoPublishShellState extends State<GoPublishShell>
     await _syncOffline(showMessage: false);
   }
 
+  /// The pages that can be shown. A print template is paper, never a screen.
+  static List<dynamic> _screens(Map<String, dynamic>? uiPackage) => [
+        for (final dynamic page
+            in uiPackage?['pages'] as List<dynamic>? ?? const [])
+          if (page is! Map || page['pageType'] != 'Print Template') page,
+      ];
+
   String? _firstPageApiName() {
-    final List<dynamic> pages =
-        _uiPackage?['pages'] as List<dynamic>? ?? const [];
+    final List<dynamic> pages = _screens(_uiPackage);
     if (pages.isEmpty) return null;
     return (pages.first as Map<String, dynamic>)['apiName'] as String?;
   }
@@ -328,8 +334,7 @@ class _GoPublishShellState extends State<GoPublishShell>
     _layoutVersion = version ?? _layoutVersion;
     if (!changed) return;
     _clearBindings();
-    final List<dynamic> pages =
-        uiPackage['pages'] as List<dynamic>? ?? const [];
+    final List<dynamic> pages = _screens(uiPackage);
     final bool pageExists = pages.any((dynamic page) =>
         page is Map<String, dynamic> && page['apiName'] == _currentPageApiName);
     if (!pageExists) {
@@ -681,6 +686,11 @@ class _GoPublishShellState extends State<GoPublishShell>
         final String page = effect['Page'] as String? ?? '';
         final String mode = effect['Mode'] as String? ?? 'current';
         if (page.isEmpty) return;
+        if (!_screens(_uiPackage)
+            .any((dynamic item) => item is Map && item['apiName'] == page)) {
+          _showMessage('Page "$page" cannot be opened.');
+          return;
+        }
         if (mode == 'popup' || mode == 'fullscreen' || mode == 'forced') {
           await _showPageDialog(page, fullscreen: mode != 'popup');
         } else {

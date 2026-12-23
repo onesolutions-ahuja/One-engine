@@ -199,6 +199,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
           item.imageSrc.isEmpty ? null : _provider(item.imageSrc);
       final Widget labelText = WebText(
         item.label,
+        breakWords: true,
         maxLines: nav.wrapText ? null : 1,
         softWrap: nav.wrapText,
         overflow: nav.wrapText ? TextOverflow.clip : TextOverflow.ellipsis,

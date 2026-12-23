@@ -545,7 +545,9 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
               width: contentWidth,
               height: viewportHeight,
               child: GridView.builder(
-                padding: const EdgeInsets.all(4),
+                // A wider component shows more room, never wider cards.
+ padding: EdgeInsets.fromLTRB(4, 4,
+ 4 + contentWidth - (columns * cardWidth + (columns - 1) * gap + 8), 4),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
                   mainAxisSpacing: gap,
@@ -828,6 +830,7 @@ class _SmartIdCardItem extends StatelessWidget {
           },
           child: WebText(
             header,
+            breakWords: true,
             textAlign: smartTextAlign(alignment),
             softWrap: wrap,
             maxLines: wrap ? null : 1,
@@ -906,6 +909,7 @@ class _SmartIdCardItem extends StatelessWidget {
       // next line, never one clipped line, whatever wrapText says.
       final Widget valueNode = WebText(
         value,
+        breakWords: true,
         textAlign: smartTextAlign(field.alignment),
         softWrap: true,
         overflow: TextOverflow.clip,

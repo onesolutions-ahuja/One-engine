@@ -520,6 +520,7 @@ class _SmartTextFieldState extends State<_SmartTextField> {
               : widget.display
                   ? ''
                   : widget.placeholder,
+          breakWords: true,
           textAlign: widget.textAlign,
           softWrap: widget.display ? widget.wrapText : widget.rows > 1,
           maxLines: widget.display

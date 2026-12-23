@@ -1140,27 +1140,11 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                 width:
                                     math.max(totalWidth, constraints.maxWidth),
                                 child: Column(
+                                  verticalDirection: VerticalDirection.up,
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    Row(
-                                      children: [
-                                        if (startActions.isNotEmpty)
-                                          Container(
-                                            width: startWidth,
-                                            height: headerHeight,
-                                            color: headerFill,
-                                          ),
-                                        for (int i = 0; i < columns.length; i++)
-                                          headerCell(columns[i], widths[i]),
-                                        if (endActions.isNotEmpty)
-                                          Container(
-                                            width: endWidth,
-                                            height: headerHeight,
-                                            color: headerFill,
-                                          ),
-                                      ],
-                                    ),
+                                    // Drawn last, so its shadow falls on the rows.
                                     Expanded(
                                       child: sortedRows.isEmpty
                                           ? (working
@@ -1189,6 +1173,24 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                                           startWidth,
                                                           endWidth),
                                             ),
+                                    ),
+                                    Row(
+                                      children: [
+                                        if (startActions.isNotEmpty)
+                                          Container(
+                                            width: startWidth,
+                                            height: headerHeight,
+                                            color: headerFill,
+                                          ),
+                                        for (int i = 0; i < columns.length; i++)
+                                          headerCell(columns[i], widths[i]),
+                                        if (endActions.isNotEmpty)
+                                          Container(
+                                            width: endWidth,
+                                            height: headerHeight,
+                                            color: headerFill,
+                                          ),
+                                      ],
                                     ),
                                   ],
                                 ),

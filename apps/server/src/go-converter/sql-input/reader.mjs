@@ -38,6 +38,17 @@ const clean = (obj) => Object.fromEntries(
 // '/builder/...'), '~' -> '~0' and '/' -> '~1' inside key names, container
 // rows array/object with null text, scalars string/number/boolean/null.
 // undefined was never written, so a missing property stays missing.
+// Names after PRINT( or CREATEPDF( anywhere in saved formulas. Only used to
+// pick what to load; the converter checks every target itself.
+function printTargets(rows) {
+  const names = new Set();
+  for (const match of JSON.stringify(rows)
+    .matchAll(/\b(?:PRINT|CREATEPDF)\s*\(\s*(?:\\*["'])?([A-Za-z][A-Za-z0-9_]*)/gi)) {
+    names.add(match[1]);
+  }
+  return names;
+}
+
 export function decodeEavRows(rows) {
   const sorted = [...rows].sort((a, b) => {
     const pa = pick(a, 'property_path', 'propertyPath') ?? '';
@@ -705,9 +716,16 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
 
     const pageApis = [...new Set(tuples.map((t) => t.pageApi))];
     const definitions = await q(Q.PAGE_DEFINITIONS_QUERY, [tenantId, pageApis]);
-    const defByApi = new Map(definitions.map((d) => [d.api_name, d]));
+    const defByApi = new Map();
+    // A page is what its saved type says; one without a type is left out.
+    const addDefinition = (d) => {
+      if (d.page_type) defByApi.set(d.api_name, d);
+      else warnings.push(`page ${d.api_name} has no page type saved; left out`);
+    };
+    definitions.forEach(addDefinition);
+    const found = new Set(definitions.map((d) => d.api_name));
     for (const api of pageApis) {
-      if (!defByApi.has(api)) warnings.push(`page ${api} missing or disabled (enabled=false)`);
+      if (!found.has(api)) warnings.push(`page ${api} missing or disabled (enabled=false)`);
     }
     const pageIds = definitions.map((d) => d.id);
     const heads = pageIds.length ? await q(Q.LAYOUT_HEADS_QUERY, [tenantId, pageIds]) : [];
@@ -717,9 +735,9 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
 
     // Resolve every tuple to a concrete (pageId, variant, version).
     const resolved = [];
-    for (const t of tuples) {
+    const resolve = (t) => {
       const def = defByApi.get(t.pageApi);
-      if (!def) continue;
+      if (!def) return;
       if (t.variant && t.pageVersion) {
         resolved.push({ ...t, pageId: def.id });
       } else {
@@ -737,6 +755,7 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
         }
       }
     }
+    tuples.forEach(resolve);
     if (!resolved.length) throw new Error(`app ${appApi} pages have no published layout versions`);
 
     const fetchLayouts = async (list) => {
@@ -748,6 +767,41 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
       return { versions, nodes, properties };
     };
     let layouts = await fetchLayouts(resolved);
+
+    // Print templates of the app that its version list leaves out: the ones
+    // assigned to the app, and the shared ones its pages or code print.
+    const listed = new Set(resolved.map((t) => t.pageApi));
+    const candidates = (await q(Q.PRINT_TEMPLATES_QUERY, [tenantId, appApi]))
+      .filter((t) => t.status === 'Active' && !listed.has(t.api_name) && (t.in_app || t.shared));
+    const printed = candidates.some((t) => !t.in_app)
+      ? printTargets([layouts.properties, codeModules]) : new Set();
+    let templates = candidates.filter((t) => t.in_app || printed.has(t.api_name))
+      .map((t) => t.api_name);
+    while (templates.length) {
+      const from = resolved.length;
+      const defs = await q(Q.PAGE_DEFINITIONS_QUERY, [tenantId, templates]);
+      defs.forEach(addDefinition);
+      pageIds.push(...defs.map((d) => d.id));
+      if (defs.length) {
+        heads.push(...await q(Q.LAYOUT_HEADS_QUERY, [tenantId, defs.map((d) => d.id)]));
+      }
+      templates.forEach((api) => {
+        listed.add(api);
+        resolve({ pageApi: api, variant: null, pageVersion: null });
+      });
+      const added = resolved.slice(from);
+      if (!added.length) break;
+      const extra = await fetchLayouts(added);
+      layouts = {
+        versions: [...layouts.versions, ...extra.versions],
+        nodes: [...layouts.nodes, ...extra.nodes],
+        properties: [...layouts.properties, ...extra.properties],
+      };
+      // A template may itself print another one.
+      const more = printTargets(extra.properties);
+      templates = candidates.map((t) => t.api_name)
+        .filter((api) => more.has(api) && !listed.has(api));
+    }
     const layoutKey = (pageId, variant, ver) => `${pageId}\0${String(variant).toLowerCase()}\0${ver}`;
     const versionRowOf = (t) => layouts.versions.find((v) => layoutKey(v.page_id, v.variant, v.version)
       === layoutKey(t.pageId, t.variant, t.pageVersion));
@@ -807,7 +861,7 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
         apiName: t.pageApi,
         variant: t.variant,
         label: row.page_label ?? def.title ?? t.pageApi,
-        pageType: def.page_type ?? 'App Page',
+        pageType: def.page_type,
         targetObject: def.target_object,
         recordMode: def.record_mode,
         layoutMode: row.layout_mode ?? def.layout_mode,

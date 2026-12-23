@@ -384,6 +384,39 @@ function convertPage(page, report, context = {}) {
   };
 }
 
+const PRINT_TEMPLATE = 'Print Template';
+const PAGE_OPENERS = new Set(['SCREEN', 'PAIRDISPLAY']);
+
+function printLinkIssues({ bindings, flows }, pages, templates) {
+  const where = (at) => (at.page ? `page "${at.page}"` : at.property);
+  const issues = [];
+  const walk = (node, at) => {
+    if (Array.isArray(node)) { node.forEach((item) => walk(item, at)); return; }
+    if (!node || typeof node !== 'object') return;
+    const target = node.object;
+    if (typeof target !== 'string') {
+      // Not a step: look inside.
+    } else if (node.name === 'PRINT' || node.name === 'CREATEPDF') {
+      if (!pages.has(target)) {
+        issues.push({ ...at, reason: `${where(at)}: ${node.name} names page "${target}", which this app does not have` });
+      } else if (!templates.has(target)) {
+        issues.push({ ...at, reason: `${where(at)}: ${node.name} names page "${target}", which is not a print template` });
+      }
+    } else if (PAGE_OPENERS.has(node.name) && templates.has(target)) {
+      issues.push({ ...at, reason: `${where(at)}: ${node.name} opens "${target}", a print template; use PRINT` });
+    }
+    Object.values(node).forEach((value) => walk(value, at));
+  };
+  for (const [key, binding] of Object.entries(bindings)) {
+    const [page, componentId, ...property] = key.split('/');
+    walk(binding, { key, page, componentId: componentId ?? null, property: property.join('/') || null });
+  }
+  for (const flow of flows) {
+    walk(flow, { key: flow.apiName, page: null, componentId: null, property: `flow ${flow.apiName}` });
+  }
+  return issues;
+}
+
 function groupUnsupported(unsupported) {
   const groups = new Map();
   for (const u of unsupported) {
@@ -473,9 +506,23 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const uniquePages = [...new Set(pages.map((p) => p.apiName))];
   const homePageApiName = norm.app?.homePageApiName
     ?? norm.homePages?.custom ?? norm.homePages?.desktop
-    ?? Object.values(norm.homePages ?? {}).find(Boolean) ?? pages[0].apiName;
+    ?? Object.values(norm.homePages ?? {}).find(Boolean)
+    // Never a print template: that is paper, not a screen.
+    ?? pages.find((p) => p.pageType !== PRINT_TEMPLATE)?.apiName;
+  if (!homePageApiName) throw new Error('app has no page to open: it only has print templates');
   if (!uniquePages.includes(homePageApiName))
     report.warnings.push(`home page ${homePageApiName} is not in the published pages`);
+  const printTemplates = new Set(
+    pages.filter((p) => p.pageType === PRINT_TEMPLATE).map((p) => p.apiName));
+  const startPages = new Set([homePageApiName, ...Object.values(norm.homePages ?? {}),
+    norm.appMeta?.settings?.guestAccess?.page]);
+  for (const page of startPages) {
+    if (printTemplates.has(page)) {
+      report.unsupported.push({ kind: 'page-link', page, variant: null,
+        componentId: null, property: null,
+        reason: `start page "${page}" is a print template; choose an app page` });
+    }
+  }
   // Phase order (Vishal): UI -> PERMISSION/LOGIN -> DATA RESOLVING
   // (enforced) -> FUNCTION execution. The data
   // package is converted from the UI + functions packages in memory; blocked
@@ -520,7 +567,12 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   const appMeta = norm.appMeta ? {
     ...norm.appMeta,
     ...(Array.isArray(norm.appMeta.settings?.navigation)
-      ? { navigation: norm.appMeta.settings.navigation } : {}),
+      ? { navigation: norm.appMeta.settings.navigation.filter((entry) => {
+        // Paper has no place in the menu.
+        const paper = entry.entryType === 'App Page' && printTemplates.has(entry.apiName);
+        if (paper) report.warnings.push(`menu entry ${entry.apiName} is a print template; left out of the menu`);
+        return !paper;
+      }) } : {}),
     ...(Array.isArray(norm.appMeta.settings?.utilities)
       ? { utilities: norm.appMeta.settings.utilities } : {}),
     ...(Array.isArray(norm.appMeta.settings?.routeAliases)
@@ -562,6 +614,16 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     bindings: report.convertedBindings, flows: convertedFlows.flows,
     credentialNameById: credentialNameById ?? {},
   });
+  // Every page a formula or flow names for printing must be a print template
+  // of this app, and a print template is never opened as a screen.
+  const knownPages = new Set(uniquePages);
+  for (const issue of printLinkIssues(
+    { bindings: report.convertedBindings, flows: convertedFlows.flows }, knownPages, printTemplates)) {
+    report.unsupported.push({
+      kind: 'page-link', page: issue.page, variant: null, componentId: issue.componentId,
+      property: issue.property, key: issue.key, reason: issue.reason,
+    });
+  }
   // A missing named credential does not block publish (same as the current
   // publish: connections are non-blocking). The action that uses it fails
   // at call time, like the runtime. Warn so the owner sees it.

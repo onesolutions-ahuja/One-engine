@@ -1224,10 +1224,11 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
 
   /// A typed width in px, never wider than the cart (web width +
   /// maxWidth 100%); not typed keeps the full width.
-  Widget _boxed(Object? width, double maximum, Widget child) =>
+  Widget _boxed(Object? width, double maximum, Widget child,
+          {bool right = false}) =>
       smartNumberIsTyped(width)
           ? Align(
-              alignment: Alignment.topLeft,
+              alignment: right ? Alignment.topRight : Alignment.topLeft,
               heightFactor: 1,
               child: SizedBox(
                 width: smartNumber(width, 0, maximum: maximum),
@@ -1486,13 +1487,19 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
       );
     }
     if (column == 2) {
-      return Align(
-        alignment: switch (cart.cartColumn3Alignment) {
-          'left' => Alignment.centerLeft,
-          'center' => Alignment.center,
-          _ => Alignment.centerRight,
-        },
-        child: _quantity(record, name, payload, bar: false),
+      final qtyFill = smartFill(_columnFill(2, false));
+      return Container(
+        decoration:
+            SmartDecoration(color: qtyFill.color, gradient: qtyFill.gradient),
+        child: Align(
+          heightFactor: 1,
+          alignment: switch (cart.cartColumn3Alignment) {
+            'left' => Alignment.centerLeft,
+            'center' => Alignment.center,
+            _ => Alignment.centerRight,
+          },
+          child: _quantity(record, name, payload, bar: false),
+        ),
       );
     }
     final String source = _columnSource(column);
@@ -1619,6 +1626,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
               ),
               child: WebText(
                 supporting,
+                breakWords: true,
                 maxLines: cart.rowSupportingWrapText ? null : 1,
                 overflow:
                     cart.rowSupportingWrapText ? null : TextOverflow.ellipsis,
@@ -2168,11 +2176,25 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         'right' => MainAxisAlignment.end,
         _ => MainAxisAlignment.spaceBetween,
       };
-      Widget row = Row(
-        mainAxisAlignment: justify,
-        children: justify == MainAxisAlignment.spaceBetween
-            ? [labelWidget, amountWidget]
-            : [labelWidget, const SizedBox(width: 15), amountWidget],
+      // The label never gets narrower than its longest word; what does not
+      // fit sticks out on the right.
+      final double least = 15 +
+          smartTextWidth(context, amount, style) +
+          (wraps ? label.split(RegExp(r'\s+')) : [label])
+              .map((String word) => smartTextWidth(context, word, style))
+              .fold(0, math.max)
+              .ceilToDouble();
+      Widget row = SmartAtLeast(
+        width: least.ceilToDouble(),
+        child: Row(
+          mainAxisAlignment: justify,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            labelWidget,
+            const SizedBox(width: 15),
+            amountWidget,
+          ],
+        ),
       );
       if (total) {
         row = smartPartOffset(
@@ -2208,6 +2230,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                 ? null
                 : cart.summaryWidth,
             10000,
+            right: true,
             Container(
           constraints: BoxConstraints(
               minHeight: smartNumber(cart.summaryHeight, 148, minimum: 40)),

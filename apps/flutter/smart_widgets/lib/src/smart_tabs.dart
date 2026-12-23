@@ -408,7 +408,10 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                   color: isSelected ? selectedColor : const Color(0x00000000),
                 ),
               ),
-            Align(
+            Padding(
+              // The edge is 4 wide where the other sides are 1.
+              padding: EdgeInsets.only(left: vertical ? 3 : 0),
+              child: Align(
               alignment: switch (tabs.labelAlignment) {
                 'left' => Alignment.centerLeft,
                 'right' => Alignment.centerRight,
@@ -417,6 +420,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
               widthFactor: vertical || tabs.wrapText ? null : 1,
               child: WebText(
                 item.label,
+                breakWords: true,
                 textAlign: smartTextAlign(tabs.labelAlignment),
                 maxLines: tabs.wrapText ? null : 1,
                 softWrap: tabs.wrapText,
@@ -436,6 +440,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                   height: tabs.wrapText ? 1.15 : 1.5,
                 ),
               ),
+            ),
             ),
           ],
         ),

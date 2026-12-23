@@ -145,6 +145,23 @@ LEFT JOIN md_lightning_page_details d
   ON d.tenant_id = p.tenant_id AND d.page_id = p.id
 WHERE p.tenant_id = $1 AND p.api_name = ANY($2::text[]) AND p.enabled = true`;
 
+// Every Print Template of the tenant, by its saved type only, with how it
+// belongs: assigned to this app, or to no app at all (then any app of the
+// tenant may print it, as in the published app). $2 = app api name.
+export const PRINT_TEMPLATES_QUERY = `
+SELECT p.api_name, d.status,
+       EXISTS(SELECT 1 FROM md_lightning_page_activation act
+              WHERE act.tenant_id = p.tenant_id AND act.page_id = p.id
+                AND act.app_api = $2) AS in_app,
+       NOT EXISTS(SELECT 1 FROM md_lightning_page_activation act
+              WHERE act.tenant_id = p.tenant_id AND act.page_id = p.id
+                AND act.app_api IS NOT NULL) AS shared
+FROM md_page_definitions p
+JOIN md_lightning_page_details d
+  ON d.tenant_id = p.tenant_id AND d.page_id = p.id
+WHERE p.tenant_id = $1 AND p.enabled = true AND d.page_type = 'Print Template'
+ORDER BY p.api_name`;
+
 // Saved-vs-live pointers per variant (fallback path + Desktop base lookup).
 // $2 = page ids (uuid[]).
 export const LAYOUT_HEADS_QUERY = `
@@ -475,6 +492,7 @@ export const QUERIES = {
   APP_VERSION_PAGES_QUERY,
   APP_PAGES_FALLBACK_QUERY,
   PAGE_DEFINITIONS_QUERY,
+  PRINT_TEMPLATES_QUERY,
   LAYOUT_HEADS_QUERY,
   LAYOUT_VERSIONS_QUERY,
   LAYOUT_NODES_QUERY,

@@ -668,15 +668,28 @@ class _SmartChartSurface extends StatelessWidget {
               Expanded(
                 child: ListView.builder(
                   shrinkWrap: true,
+                  clipBehavior: Clip.none,
                   itemCount: points.length,
                   itemBuilder: (BuildContext context, int index) {
                     final _ChartPoint point = points[index];
                     final double share =
                         total <= 0 ? 0 : math.max(0, point.value) / total;
+                    final String percent = '${(share * 100).round()}%';
+                    final TextStyle percentStyle = text.copyWith(
+                        height: 1.5,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()]);
                     return SmartLayerOrigin(child: Padding(
                       padding: EdgeInsets.only(
                           bottom: index == points.length - 1 ? 0 : 6),
-                      child: Row(
+                      // A long name is never cut: the share runs on after it.
+                      child: SmartAtLeast(
+                          width: (38 +
+                                  smartTextWidth(context, point.label, text) +
+                                  smartTextWidth(
+                                      context, percent, percentStyle))
+                              .ceilToDouble(),
+                          child: Row(
                         children: [
                           Container(
                             width: 10,
@@ -685,22 +698,12 @@ class _SmartChartSurface extends StatelessWidget {
                                 color: point.colour, shape: BoxShape.circle),
                           ),
                           const SizedBox(width: 8),
-                          Expanded(
-                            child: WebText(point.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: text),
-                          ),
-                          const SizedBox(width: 10),
-                          WebText('${(share * 100).round()}%',
-                              style: text.copyWith(
-                                  height: 1.5,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures()
-                                  ])),
+                          WebText(point.label, maxLines: 1, style: text),
+                          const Spacer(),
+                          const SizedBox(width: 18),
+                          WebText(percent, maxLines: 1, style: percentStyle),
                         ],
-                      ),
+                      )),
                     ));
                   },
                 ),

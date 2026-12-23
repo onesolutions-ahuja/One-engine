@@ -383,7 +383,9 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
           final double totalWidth =
               columns * cardWidth + (columns - 1) * gap + 8;
           final Widget gridView = GridView.builder(
-            padding: const EdgeInsets.all(4),
+            // A wider component shows more room, never wider cards.
+ padding: EdgeInsets.fromLTRB(4, 4,
+ 4 + math.max(0, constraints.maxWidth - totalWidth), 4),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
               mainAxisSpacing: gap,
@@ -509,6 +511,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
         },
         child: WebText(
           header,
+          breakWords: true,
           textAlign:
               smartTextAlign(grid.headerAlignment ?? grid.labelAlignment),
           softWrap: (grid.headerWrapText ?? grid.wrapText),
@@ -577,6 +580,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
           ),
           child: WebText(
             description,
+            breakWords: true,
             textAlign: smartTextAlign(grid.supportingAlignment),
             softWrap: grid.supportingWrapText,
             overflow: TextOverflow.clip,

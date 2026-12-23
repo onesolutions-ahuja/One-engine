@@ -765,6 +765,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                       children: [
                         WebText(
                           ticket.title,
+                          breakWords: true,
                           style: smartTextStyle(height: 1.5, 
                             fontSize: smartNumber(board.headerTextSize, 17,
                                 minimum: 8, maximum: 96),
@@ -779,6 +780,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                           const SizedBox(height: 2),
                           WebText(
                             ticket.subtitle,
+                            breakWords: true,
                             style: smartTextStyle(height: 1.5, 
                               fontSize: smartNumber(
                                   board.supportingTextSize, 13,
@@ -983,6 +985,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
               children: [
                 WebText(
                   line.text,
+                  breakWords: true,
                   style: smartTextStyle(
                     fontSize: smartNumber(board.rowTextSize, 15,
                         minimum: 8, maximum: 96),
@@ -1133,7 +1136,7 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
                 })
             : null,
         child: Opacity(
-          opacity: enabled ? 1 : 0.5,
+          opacity: disabled ? 0.5 : 1,
           child: Container(
             width: smartNumberIsTyped(
                     first ? board.customButton1Width : board.customButton2Width)

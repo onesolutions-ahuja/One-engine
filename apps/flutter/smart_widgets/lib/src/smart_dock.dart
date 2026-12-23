@@ -22,7 +22,6 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
-import 'package:flutter/rendering.dart' show ImageFilterConfig;
 import 'package:flutter/widgets.dart';
 
 import 'smart_binding.dart';
@@ -628,11 +627,9 @@ class _SmartDockViewState extends State<_SmartDockView> {
                     borderRadius: BorderRadius.circular(radius),
                     // The blur only takes what lies behind the dock itself,
                     // so nothing beside it shines in.
+                    // The outer step copies that area, the inner one blurs it.
                     child: BackdropFilter(
-                      filterConfig: const ImageFilterConfig.blur(
-                          sigmaX: 20, sigmaY: 20, bounded: true),
-                      child: BackdropFilter(
-                        filter: const ui.ColorFilter.matrix(<double>[
+                      filter: const ui.ColorFilter.matrix(<double>[
                           1.54,
                           -0.54,
                           0,
@@ -654,6 +651,8 @@ class _SmartDockViewState extends State<_SmartDockView> {
                           1,
                           0,
                         ]),
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
                         child: list,
                       ),
                     ),

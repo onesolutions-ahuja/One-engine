@@ -1,0 +1,55 @@
+name: GO screen compare
+
+# Draws every component of the published app and of GO with the same settings
+# and compares the pictures. Nothing is deployed.
+on:
+  pull_request:
+    paths:
+      - 'apps/flutter/smart_widgets/**'
+      - 'apps/server/src/go-codegen/**'
+      - 'apps/web/src/component-libraries/**'
+      - '.github/workflows/go-screen-compare.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: npm ci
+      - run: pip install playwright pillow numpy
+      - name: Build both sides
+        run: |
+          node apps/flutter/tool/setup_assets.mjs
+          node apps/server/src/go-codegen/screen-compare/build.mjs /tmp/sc
+          cd /tmp/sc/go && flutter pub get && flutter build web --release --no-web-resources-cdn
+      - name: Pictures
+        run: |
+          mkdir -p /tmp/sc/pics
+          cd apps/server/src/go-codegen/screen-compare
+          PAGES=$(node -p 'require("/tmp/sc/cases.json").pages'); HEIGHT=$(node -p 'require("/tmp/sc/cases.json").height')
+          python shoot.py /tmp/sc/web /tmp/sc/pics web $PAGES $HEIGHT
+          python shoot.py /tmp/sc/go/build/web /tmp/sc/pics go $PAGES $HEIGHT
+      - name: Compare
+        run: python apps/server/src/go-codegen/screen-compare/compare.py /tmp/sc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-compare
+          path: |
+            /tmp/sc/diff
+            /tmp/sc/result.json
+            /tmp/sc/cases.json
+            /tmp/sc/pics
+          retention-days: 7

@@ -1,0 +1,59 @@
+"""compare.py <dir>: every box, published app against GO. Letter edges (one pixel
+of anti-aliasing) are allowed, everything else counts. Writes result.json and
+one picture per component (published | GO | differences)."""
+import json, os, sys
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+
+root = sys.argv[1]
+plan = json.load(open(f"{root}/cases.json"))
+sheets = {}
+
+
+def sheet(app, page):
+    if (app, page) not in sheets:
+        if len(sheets) > 6:
+            sheets.clear()
+        sheets[app, page] = Image.open(f"{root}/pics/{app}-{page}.png").convert("RGB")
+    return sheets[app, page]
+
+
+def outside(a, b):
+    """Pixels of a that nothing within one pixel in b explains."""
+    low = np.asarray(b.filter(ImageFilter.MinFilter(3)), np.int16) - 28
+    high = np.asarray(b.filter(ImageFilter.MaxFilter(3)), np.int16) + 28
+    value = np.asarray(a, np.int16)
+    return ((value < low) | (value > high)).any(axis=2)
+
+
+rows, pictures = [], {}
+for case in plan["cases"]:
+    box = (case["x"], case["y"], case["x"] + case["w"], case["y"] + case["h"])
+    web, go = (sheet(app, case["page"]).crop(box) for app in ("web", "go"))
+    bad = outside(web, go) | outside(go, web)
+    share = float(bad.mean() * 100)
+    rows.append({"type": case["type"], "key": case["key"], "value": case["value"], "id": case["id"], "off": round(share, 2)})
+    pictures.setdefault(case["type"], []).append((share, case, web, go, bad))
+json.dump(rows, open(f"{root}/result.json", "w"))
+os.makedirs(f"{root}/diff", exist_ok=True)
+for kind, items in pictures.items():
+    base = [item for item in items if not item[1]["key"]]
+    worst = sorted((item for item in items if item[1]["key"]), key=lambda item: -item[0])[:11]
+    height = sum(item[1]["h"] + 20 for item in base + worst)
+    page = Image.new("RGB", (items[0][1]["w"] * 3 + 40, height), "#dddddd")
+    draw, y = ImageDraw.Draw(page), 0
+    for share, case, web, go, bad in base + worst:
+        w = case["w"]
+        draw.text((4, y + 3), f"{case['key'] or 'BASE'} = {case['value']}  {share:.2f}% off", fill="red")
+        mark = Image.fromarray((np.where(bad[..., None], (255, 0, 0), np.asarray(web) // 4 + 190)).astype("uint8"))
+        for index, picture in enumerate((web, go, mark)):
+            page.paste(picture, (index * (w + 12), y + 18))
+        y += case["h"] + 20
+    page.save(f"{root}/diff/{kind}.png")
+total = len(rows)
+for limit in (0.05, 0.5, 2):
+    print(f"within {limit}%: {sum(row['off'] <= limit for row in rows)} of {total}")
+for kind in pictures:
+    own = [row for row in rows if row["type"] == kind]
+    base = next(row["off"] for row in own if not row["key"])
+    print(f"{kind}: base {base}%, {sum(row['off'] <= 0.5 for row in own)}/{len(own)} within 0.5%")

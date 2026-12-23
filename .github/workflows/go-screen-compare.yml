@@ -51,5 +51,4 @@ jobs:
             /tmp/sc/diff
             /tmp/sc/result.json
             /tmp/sc/cases.json
-            /tmp/sc/pics
           retention-days: 7

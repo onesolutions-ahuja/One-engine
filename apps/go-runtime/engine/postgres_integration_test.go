@@ -2116,7 +2116,15 @@ func TestPostgresIntegration(t *testing.T) {
 		if status != http.StatusOK || answer["till"] != nil || len(answer["tills"].([]any)) != 1 {
 			t.Fatalf("which till %d %v", status, answer)
 		}
+		// In use on another open device: only its display's code gives it.
 		status, answer = post("till/assign", map[string]any{"tillId": till})
+		if status != http.StatusConflict || !strings.Contains(fmt.Sprint(answer), "in use on another device") {
+			t.Fatalf("taken without a code %d %v", status, answer)
+		}
+		secret := fmt.Sprint(fixture.scalar(`SELECT corner_secret FROM md_screen_devices
+			WHERE tenant_id=$1 AND device_key='pg-till-key-0123456789abcd'`, pgTenant1))
+		status, answer = post("till/assign", map[string]any{"tillId": till,
+			"code": cornerCodeFor(secret, time.Now().Unix()/60)})
 		if chosen, _ := answer["till"].(map[string]any); status != http.StatusOK || chosen["Id"] != till {
 			t.Fatalf("assign %d %v", status, answer)
 		}

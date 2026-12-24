@@ -47,6 +47,7 @@ for (const root of runtimeRoots()) {
 export const DEFAULTS_SOURCE = defaultsSource;
 export const smartDefault = runtime?.smartDefault ?? null;
 export const smartPropertyPlan = runtime?.smartPropertyPlan ?? null;
+const smartRenderProperties = runtime?.smartRenderProperties ?? null;
 
 const isTyped = (value) => value !== undefined && value !== null && value !== '';
 
@@ -104,6 +105,9 @@ export function componentDefaults(type, saved, position) {
     error.kind = 'runtime-defaults-unavailable';
     throw error;
   }
+  // The published app reads a saved value that is only the default as not
+  // set, and what is not set can look different from the same value typed.
+  if (smartRenderProperties) saved = smartRenderProperties({ ...(saved ?? {}), kind: type });
   const fill = new Set();
   const consider = (key) => {
     if (isTyped(saved?.[key])) return; // saved typed value stays saved

@@ -98,7 +98,7 @@ type MemoryCredential struct {
 
 // Server is the shared engine for every tenant.
 type Server struct {
-	reloadMu sync.Mutex // one reload at a time
+	reloadMu *sync.Mutex // one reload at a time
 	config   Config
 	loader   *packageLoader
 	database *postgresStore
@@ -115,7 +115,7 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		config.PlatformHost = "unesolutions.co.uk"
 	}
 	config.PlatformHost = strings.ToLower(strings.TrimSpace(config.PlatformHost))
-	server := &Server{config: config, loader: newPackageLoader(config.TenantRoot)}
+	server := &Server{reloadMu: &sync.Mutex{}, config: config, loader: newPackageLoader(config.TenantRoot)}
 	core := &engineCore{
 		loader:              server.loader,
 		platformHost:        config.PlatformHost,

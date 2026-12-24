@@ -115,12 +115,17 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 			}
 		}
 	}
+	totals := []*sharedAggregate{}
 	for id := range aggregateIDs {
 		shared := pkg.data.aggregatesByID[id]
-		if shared == nil || !written[shared.Object] && !aggregateReads(shared, changedNames) {
+		if shared == nil || !written[shared.Object] && !aggregateReads(shared, changedNames) ||
+			page != "" && !shared.shownOn(page) {
 			continue
 		}
-		value, err := server.runAggregate(ctx, session, shared, values)
+		totals = append(totals, shared)
+	}
+	for _, answer := range server.runAggregates(ctx, session, totals, values) {
+		shared, value, err := answer.shared, answer.value, answer.err
 		if err != nil {
 			if stopsPage(ctx, err) {
 				return nil, nil, err
@@ -128,7 +133,7 @@ func (server *Server) changedDataFor(ctx context.Context, session Session, pkg *
 			componentFailed(shared.Bindings, err)
 			continue
 		}
-		changedIDs = append(changedIDs, id)
+		changedIDs = append(changedIDs, shared.ID)
 		keys := shared.Bindings
 		if len(keys) == 0 {
 			keys = []string{shared.Key}

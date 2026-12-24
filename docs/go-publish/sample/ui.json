@@ -127,6 +127,7 @@
             "height",
             "imageBackgroundColor",
             "pageIcon",
+            "shadow",
             "shapeId",
             "width"
           ],
@@ -252,6 +253,7 @@
                 "iconFillColor",
                 "iconPlacement",
                 "labelAlignment",
+                "labelColor",
                 "pageIcon",
                 "shadow",
                 "shapeId",
@@ -741,6 +743,7 @@
                 "dockShowIndicator",
                 "gap",
                 "height",
+                "labelColor",
                 "navigationDirection",
                 "numpadFocusedFill",
                 "numpadFocusedTextColor",

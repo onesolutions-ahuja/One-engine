@@ -73,8 +73,16 @@ func sharedQueryCacheKey(session Session, query Query) string {
 }
 
 func sharedAggregateCacheKey(session Session, query AggregateQuery) string {
-	criteria, _ := json.Marshal(query.Criteria)
-	return session.tenantID + "/" + session.userID + "/" + query.ID + "|" +
+	// Not the ID: the page and its formulas ask for the same total.
+	same := make([]Criterion, len(query.Criteria))
+	copy(same, query.Criteria)
+	for index := range same {
+		if len(same[index].RelationshipPath) == 0 {
+			same[index].RelationshipPath = nil
+		}
+	}
+	criteria, _ := json.Marshal(same)
+	return session.tenantID + "/" + session.userID + "|" +
 		query.Object + "|" + string(query.Function) + "|" +
 		query.ValueField.Field + "|" + string(criteria)
 }

@@ -539,22 +539,23 @@ func (server *Server) runPreload(ctx context.Context, session Session, pkg *tena
 		componentFailed([]string{name}, err)
 		data[name] = QueryResult{Records: []Record{}}
 	}
+	totals := []*sharedAggregate{}
 	for _, aggregateID := range plan.AggregatePreload {
-		shared := pkg.data.aggregatesByID[aggregateID]
-		if shared == nil {
-			continue
+		if shared := pkg.data.aggregatesByID[aggregateID]; shared != nil && shared.shownOn(plan.Page) {
+			totals = append(totals, shared)
 		}
-		keys := keysOf(shared.Bindings, shared.Key)
-		value, err := server.runAggregate(ctx, session, shared, values)
-		if err != nil {
-			if stopsPage(ctx, err) {
-				return nil, err
+	}
+	for _, answer := range server.runAggregates(ctx, session, totals, values) {
+		keys := keysOf(answer.shared.Bindings, answer.shared.Key)
+		if answer.err != nil {
+			if stopsPage(ctx, answer.err) {
+				return nil, answer.err
 			}
-			componentFailed(keys, err)
+			componentFailed(keys, answer.err)
 			continue
 		}
 		for _, key := range keys {
-			data[key] = value
+			data[key] = answer.value
 		}
 	}
 	server.resolvePageBindings(ctx, session, pkg, plan.Page, values, data, nil)

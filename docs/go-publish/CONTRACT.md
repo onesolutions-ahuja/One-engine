@@ -141,8 +141,9 @@ saved properties plus defaults filled so far (two settling passes, like
 the builder's `resolveSmartValues`) and its position, so
 context-dependent defaults (following another property, grid card size,
 image width, …) match the runtime for that component. Filled keys are
-listed in `defaultedProperties`; saved typed values are never overwritten
-and never listed, even when equal to the default. Numbered families at
+listed in `defaultedProperties`. A saved value that only repeats the default
+counts as unset, as it does in the published app (`smartRenderProperties`);
+every other saved value is never overwritten and never listed. Numbered families at
 any saved count get family defaults too (saved `customButton5Label` →
 `customButton5Fill` etc. filled). Exceptions:
 

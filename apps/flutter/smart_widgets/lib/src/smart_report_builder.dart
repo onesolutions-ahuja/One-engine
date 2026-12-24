@@ -327,18 +327,18 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: smartTextStyle(
-                    fontSize: 13, height: 1.5, color: smartPageHint)),
+                    fontSize: _touch ? 16 : 13, height: 1.5, color: smartPageHint)),
           smartInputLine(
             context,
             smartTextStyle(
-                fontSize: 13, height: 1.5, color: const Color(0xFF1D1D1F)),
+                fontSize: _touch ? 16 : 13, height: 1.5, color: const Color(0xFF1D1D1F)),
             EditableText(
               controller: controller,
               focusNode: focusNode,
               style: smartInputStyle(
                   context,
                   smartTextStyle(
-                      fontSize: 13,
+                      fontSize: _touch ? 16 : 13,
                       height: 1.5,
                       color: const Color(0xFF1D1D1F))),
               cursorColor: const Color(0xFF007AFF),
@@ -581,6 +581,9 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
     }).toList();
   }
 
+  /// Phones and tablets: larger letters in what is typed or picked.
+  bool get _touch => MediaQuery.sizeOf(context).width <= 820;
+
   /// The page's own line round a typing box or a drop-down.
   static const Color _inputBorder = Color(0x293C3C43);
 
@@ -589,7 +592,9 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
       smartTextStyle(
           fontSize: size, height: 1.5, color: color, fontWeight: weight);
 
-  Widget _folderRow(String key, String text, int count) {
+  Widget _folderRow(String key, String text, int count, bool narrow) {
+    // In a row of folders each is as wide as its name.
+    Widget fill(Widget child) => narrow ? child : Expanded(child: child);
     final bool on = _folder == key;
     final bool removable = _canManage &&
         _api != null &&
@@ -602,9 +607,10 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
         borderRadius: BorderRadius.circular(9),
       ),
       child: Row(
+        mainAxisSize: narrow ? MainAxisSize.min : MainAxisSize.max,
         children: [
-          Expanded(
-            child: Semantics(
+          fill(
+            Semantics(
               button: true,
               explicitChildNodes: true,
               selected: on,
@@ -616,10 +622,12 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   child: Row(
+                    mainAxisSize:
+                        narrow ? MainAxisSize.min : MainAxisSize.max,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: WebText(text,
+                      fill(
+                        WebText(text,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: _cellText(
@@ -689,13 +697,17 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
     final Color rowColor = smartColor(report.rowLabelColor) ??
         smartColor(report.labelColor) ??
         ink;
+    final bool touch = _touch;
+    final double headingHeight = touch ? 34.5 : 36;
     final TextStyle heading = _cellText(
         smartColor(report.headerTextColor) ?? const Color(0xFF6E6E73),
+        size: touch ? 12 : 13,
         weight: FontWeight.w600);
     final TextStyle cell = _cellText(rowColor,
-        size: smartNumber(report.rowTextSize, 13),
+        size: smartNumber(report.rowTextSize, touch ? 14 : 13),
         weight: _isBold(report.rowBold) ? FontWeight.w700 : FontWeight.w400);
-    final TextStyle control = _cellText(ink);
+    final TextStyle link = _cellText(ink);
+    final TextStyle control = _cellText(ink, size: touch ? 16 : 13);
     final TextStyle none = _cellText(const Color(0xFF6E6E73), size: 12);
     String text(Map<String, Object?> item, String key) =>
         item[key]?.toString() ?? '';
@@ -711,14 +723,14 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
             .map((String folder) => wide(folder, control))
             .reduce(math.max) +
         39;
-    final double edit = wide('Edit', control) + 26;
-    final double share = wide('Share', control) + 26;
+    final double edit = wide('Edit', link) + 26;
+    final double share = wide('Share', link) + 26;
     double widest(Iterable<double> widths) =>
         widths.fold<double>(0, (double a, double b) => math.max(a, b));
     // A heading leaves room for the handle that resizes its column.
     final List<double> natural = <double>[
       math.max(wide('Report', heading) + 27,
-          widest(shown.map((item) => wide(nameOf(item), control))) + 16),
+          widest(shown.map((item) => wide(nameOf(item), link))) + 16),
       math.max(
           wide('Folder', heading) + 27,
           widest(shown.map((item) => editable(item) && _api != null
@@ -751,7 +763,7 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
             math.max(0, smartNumber(report.tableRadius, 10, maximum: 600) - 1)),
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints box) {
-            final double content = shown.fold<double>(36,
+            final double content = shown.fold<double>(headingHeight,
                 (double sum, Map<String, Object?> item) => sum + heightOf(item));
             final double bar = content > box.maxHeight + 0.5
                 ? smartScrollbarWidth()
@@ -783,7 +795,7 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Container(
-                      height: 36,
+                      height: headingHeight,
                       decoration: const SmartDecoration(
                         border:
                             Border(bottom: BorderSide(color: Color(0xFFE5E5EA))),
@@ -911,7 +923,7 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
           ),
           child: Container(
             width: width,
-            height: 32,
+            height: _touch ? 36 : 32,
             padding: const EdgeInsets.only(left: 12, right: 3),
             decoration: SmartDecoration(
               color: const Color(0xFFFFFFFF),
@@ -961,47 +973,54 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
         _reportsIn(reports, _folder, _search);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final bool narrow = constraints.maxWidth <= 640;
-        final Widget folderNav = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final (int index, (String key, String text))
-                in <(String, String)>[
-              ('', 'All reports'),
-              (_unfiled, 'No folder'),
-              for (final String folder in folders) (folder, folder),
-            ].indexed) ...[
-              if (index > 0) const SizedBox(height: 2),
-              _folderRow(key, text, countFor(key)),
-            ],
-            if (_canCreate) ...[
-              const SizedBox(height: 2),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: _button('+ New folder',
-                    link: true,
-                    onTap: _api == null
-                        ? null
-                        : () => _prompt('Folder name', (String name) async {
-                              if (name.trim().isEmpty) return;
-                              try {
-                                final String folder =
-                                    await _api!.createFolder(name.trim());
-                                if (!mounted) return;
-                                setState(() => _folder = folder);
-                                _loadList();
-                              } catch (error) {
-                                if (mounted) {
-                                  setState(
-                                      () => _listError = _errorText(error));
-                                }
-                              }
-                            })),
-              ),
-            ],
-          ],
-        );
+        // Like the page, by the width of the screen, not of the report.
+        final bool narrow = MediaQuery.sizeOf(context).width <= 640;
+        final List<Widget> folderRows = <Widget>[
+          for (final (String key, String text) in <(String, String)>[
+            ('', 'All reports'),
+            (_unfiled, 'No folder'),
+            for (final String folder in folders) (folder, folder),
+          ])
+            _folderRow(key, text, countFor(key), narrow),
+        ];
+        final Widget newFolder = _button('+ New folder',
+            link: true,
+            onTap: _api == null
+                ? null
+                : () => _prompt('Folder name', (String name) async {
+                      if (name.trim().isEmpty) return;
+                      try {
+                        final String folder =
+                            await _api!.createFolder(name.trim());
+                        if (!mounted) return;
+                        setState(() => _folder = folder);
+                        _loadList();
+                      } catch (error) {
+                        if (mounted) {
+                          setState(() => _listError = _errorText(error));
+                        }
+                      }
+                    }));
+        final Widget folderNav = narrow
+            ? Wrap(
+                spacing: 2,
+                runSpacing: 2,
+                children: [...folderRows, if (_canCreate) newFolder],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (int index, Widget row) in folderRows.indexed) ...[
+                    if (index > 0) const SizedBox(height: 2),
+                    row,
+                  ],
+                  if (_canCreate) ...[
+                    const SizedBox(height: 2),
+                    Align(alignment: Alignment.centerLeft, child: newFolder),
+                  ],
+                ],
+              );
         final Widget main = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

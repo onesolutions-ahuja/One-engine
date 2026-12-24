@@ -349,16 +349,39 @@ func (server *Server) liveCallOf(request *http.Request, session *Session) (*tena
 	return found, code, call, nil
 }
 
-// liveSets reads the rows a page keeps, parents before their children.
+// withChildSets says which sets are among the first or held for the rows of one that is.
+func (code *liveCode) withChildSets(first func(set liveSet) bool) func(key string) bool {
+	return func(key string) bool {
+		for range code.Sets {
+			set, known := code.Sets[key]
+			if !known {
+				return false
+			}
+			if first(set) {
+				return true
+			}
+			key = set.Parent
+		}
+		return false
+	}
+}
+
+// shownLookup is a set held for the records the shown rows point at (@shown:CartLine.Product).
+func shownLookup(set liveSet) bool {
+	object, held := strings.CutPrefix(set.Parent, shownRows)
+	return held && strings.Contains(object, ".")
+}
+
+// liveSets reads the rows a page keeps, parents before their children. wanted leaves some out.
 func (server *Server) liveSets(ctx context.Context, session Session, code *liveCode, reads []liveSetRead,
-	shown map[string][]string, shownOnly bool) (map[string]any, error) {
+	shown map[string][]string, wanted func(key string) bool) (map[string]any, error) {
 	type answer struct {
 		rows     []Record
 		complete bool
 	}
 	found, asked := map[string]answer{}, map[string]liveSetRead{}
 	for _, read := range reads {
-		if set, known := code.Sets[read.Key]; known && (!shownOnly || strings.HasPrefix(set.Parent, shownRows)) {
+		if _, known := code.Sets[read.Key]; known && (wanted == nil || wanted(read.Key)) {
 			asked[read.Key] = read
 		}
 	}
@@ -504,7 +527,16 @@ func (server *Server) liveSetsCall(request *http.Request, session Session) (any,
 		return staleAnswer(map[string]any{"sets": map[string]any{}}), nil
 	}
 	ctx := withRequestCache(request.Context())
-	sets, err := server.liveSets(ctx, session, code, call.Sets, call.Request.Shown, call.ShownOnly)
+	var wanted func(key string) bool
+	if call.ShownOnly {
+		// The page names the shown rows that changed: only their sets are read.
+		wanted = code.withChildSets(func(set liveSet) bool {
+			object, held := strings.CutPrefix(set.Parent, shownRows)
+			_, named := call.Request.Shown[object]
+			return held && named
+		})
+	}
+	sets, err := server.liveSets(ctx, session, code, call.Sets, call.Request.Shown, wanted)
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +609,10 @@ func (server *Server) liveExecute(request *http.Request, session Session) (any, 
 	changes := server.uiChanges(ctx, session, result.Written)
 	sets := map[string]any{}
 	if len(changes) > 0 {
-		if sets, err = server.liveSets(ctx, session, code, call.Sets, call.Request.Shown, false); err != nil {
+		// Not the records the shown rows point at: the page keeps those current from what was saved.
+		lookups := code.withChildSets(shownLookup)
+		if sets, err = server.liveSets(ctx, session, code, call.Sets, call.Request.Shown,
+			func(key string) bool { return !lookups(key) }); err != nil {
 			return nil, err
 		}
 	}

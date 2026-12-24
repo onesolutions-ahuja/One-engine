@@ -204,13 +204,14 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    ...MIX_PAGES.map((name,part)=>page(name,MIX.slice(part*MIX_SIZE,(part+1)*MIX_SIZE).map((formula,index)=>button('F'+(part*MIX_SIZE+index),
     '=ACTIONS(GETRECORD(Item, Name, "Tea", AS(i)), GETRECORD(Item, Name, "Coffee", AS(c)), GETRECORD(Item, Name, "tea towel", AS(n)), GETRECORD(Item, Name, "50% off_pie", AS(p)), INFOSCREEN('+formula+'))','Item')))),
    page('acts',[...[...ACTIONS,...waitMix].map(([id,formula,object])=>button(id,formula,object)),own('NameBox','smart_textbox'),own('QtyBox','smart_textbox'),own('Approved','smart_label',false)]),
+   page('rows',[button('Point','=ACTIONS(GETRECORD(Item, Id, @record.Item, AS(p)), GETRECORD(KindsLine, Kinds, @recordId, AS(l)), CREATERECORD(Basket, Name, p.Name & l.Name, Total, p.Price))','Kinds')]),
    page('slip',[own('t','smart_label',true,{text:'Slip'})],'Print Template'),
    page('pay',[own('t','smart_label',true,{text:'Pay'})],'In-Screen Page')]){
    await pageRuntime.save(tenant,item.apiName,item,true);
    await pageRuntime.saveLayoutDraft(tenant,item.apiName,'Desktop',{...item,draftRevision:0},owner);
    await pageRuntime.publishLayout(tenant,item.apiName,'Desktop',undefined,owner,true);
   }
-  const pages=Object.fromEntries(await Promise.all(['front','pay','acts','slip',...MIX_PAGES].map(async name=>
+  const pages=Object.fromEntries(await Promise.all(['front','pay','acts','rows','slip',...MIX_PAGES].map(async name=>
    [name+'.Desktop',{...(await pageRuntime.metadata(tenant,name,'Desktop')),variant:'Desktop'}]as const))) as Record<string,Any>;
   const flowRuntime=new FlowRuntime(db,rbac,records),flows:Any[]=[];
   await db.query("INSERT INTO md_tenant_settings(tenant_id,setting_key,properties) VALUES($1,'business-calendar',$2) ON CONFLICT DO NOTHING",[tenant,JSON.stringify({timezone:'Europe/London',
@@ -517,6 +518,30 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    assert.deepEqual(shape(go.changes),shape(node.changes));
    assert.deepEqual(go.effects,node.effects);
    assert.deepEqual(go.state,node.state);
+  });
+  await t.test('rows held for what is on screen: read by name, and left alone by a tap',async()=>{
+   const [node,own]=await opened('/pages/rows?formFactor=Desktop&viewportWidth=1440&script=1');
+   goBuild.set(node.script.buildId,own.script.buildId);
+   // The item is set afterwards: this object numbers its records per item.
+   const shownRow=async(Name:string,Item:string)=>{const id=String(await records.create(tenant,owner,'Kinds',{Name} as never));await records.update(tenant,owner,'Kinds',id,{Item} as never);return id;};
+   const first=await shownRow('ShownA',ids.Tea!),second=await shownRow('ShownB',ids.Cake!);
+   await records.create(tenant,owner,'KindsLine',{Name:'a line',Kinds:first,Qty:1} as never);
+   const shown={Kinds:[first,second],'Kinds.Item':[ids.Tea,ids.Cake]},request={sessionId:'11111111-2222-4333-8444-555555555555',state:{},rowObject:'Kinds',shown};
+   const full=await ask(mainBase,'POST','/api'+at+'/page-code/sets',{buildId:node.script.buildId,request}),keys=Object.keys(full.body.sets);
+   assert.equal(keys.length,2,JSON.stringify(keys));
+   const said=(answer:{body:Any})=>text2(plain(Object.fromEntries(Object.entries(answer.body.sets as Record<string,Any>).map(([key,set])=>[key,{complete:set.complete,rows:set.rows.map(known)}]))));
+   const sets=keys.map(key=>({key,criteria:[]}));
+   for(const [what,body] of [['all',{request}],['one object',{shownOnly:true,request:{...request,shown:{Kinds:[first]}}}],['what they point at',{shownOnly:true,request:{...request,shown:{'Kinds.Item':[ids.Cake]}}}],
+    ['none',{shownOnly:true,request:{...request,shown:{}}}]] as const){
+    const [a,b]=await both('POST',at+'/page-code/sets',{buildId:node.script.buildId,sets,...body});
+    assert.equal(said(b),said(a),what);
+   }
+   const point={buildId:node.script.buildId,key:'Point:click',live:{batch:'0000abcd'},sets,request:{...request,shown:{Kinds:[first,second]},event:{recordId:first}}};
+   const answers=[await ask(mainBase,'POST','/api'+at+'/page-code/execute',point),await ask(goBase,'POST','/api/go/ui'+at+'/page-code/execute',point)];
+   assert.deepEqual(answers.map(answer=>[answer.body.ok,Object.keys(answer.body.sets).length]),[[true,1],[true,1]],JSON.stringify(answers.map(answer=>answer.body)));
+   assert.equal(said(answers[1]!),said(answers[0]!));
+   await records.removeMany(tenant,owner,'KindsLine',((await records.list(tenant,owner,'KindsLine',100,0) as Any).records as Any[]).filter(row=>row.Name==='a line').map(row=>row.Id));
+   await records.removeMany(tenant,owner,'Kinds',[first,second]);
   });
   await t.test('every action formula, alone and inside others, does the same on both',async()=>{
    const [node]=await opened('/pages/acts?formFactor=Desktop&viewportWidth=1440&script=1'),wrong:string[]=[];

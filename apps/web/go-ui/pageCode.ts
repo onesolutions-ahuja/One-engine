@@ -72,9 +72,20 @@ class SetScope{
  }
 }
 
-function wantedSets(code:PageCode|undefined,request:CodeRequest,changed:Values={}):SetRead[]{
+/** The sets held for records the shown rows point at (@shown:CartLine.Product), and what hangs on them. */
+function lookupSets(code:PageCode|undefined):Set<string>{
+ const all=code?.recordSets??[],keys=new Set(all.filter(set=>/^@shown:[^.]+\./.test(set.parent?.key??'')).map(set=>set.key));
+ for(let size=-1;size!==keys.size;){
+  size=keys.size;
+  for(const set of all)if(set.parent&&keys.has(set.parent.key))keys.add(set.key);
+ }
+ return keys;
+}
+
+function wantedSets(code:PageCode|undefined,request:CodeRequest,without:ReadonlySet<string>,changed:Values={}):SetRead[]{
  const scope=new SetScope(request,changed),wanted:SetRead[]=[];
  for(const set of code?.recordSets??[]){
+  if(without.has(set.key))continue;
   try{wanted.push({key:set.key,criteria:toPairs(set.criteria(scope)) as SetRead['criteria']});}
   catch(error){reportPageError('Record set criteria failed: '+set.key,error);}
  }
@@ -107,7 +118,9 @@ export async function codeCall(path:string,init:RequestInit,fetch:Fetch):Promise
  // Which till this is comes first when the rows depend on it.
  if(readsTill(code)&&['unknown','loading'].includes(deviceTillState().status))
   await loadDeviceTill((await import('../src/core/authentication/Client/authClient')).apiRequest).catch(()=>undefined);
- const sets=wantedSets(code,request),setsPath=path.replace(/\/[^/]+$/,'/sets');
+ // A tap leaves the records its rows point at alone: the page keeps those current itself.
+ const without=path.endsWith('/execute')?lookupSets(code):new Set<string>();
+ const sets=wantedSets(code,request,without),setsPath=path.replace(/\/[^/]+$/,'/sets');
  const answer=await post(path,{...body,sets});
  if(!answer.ok)return answer;
  const result=await answer.clone().json() as {ok?:boolean;main?:boolean;error?:string;needs?:unknown;
@@ -117,7 +130,7 @@ export async function codeCall(path:string,init:RequestInit,fetch:Fetch):Promise
  if(!result.ok&&!result.needs&&result.error)reportPageError({message:result.error,action:String(body.key??'')});
  if(!result.ok||!result.changes?.length||!sets.length)return answer;
  // The action changed a value the kept rows depend on: they are read again with the new one.
- const now=wantedSets(code,request,result.state);
+ const now=wantedSets(code,request,without,result.state);
  if(JSON.stringify(now)===JSON.stringify(sets))return answer;
  const again=await post(setsPath,{buildId:body.buildId,request:{...request,state:{...request.state,...result.state}},sets:now});
  if(again.ok)result.sets=(await again.json() as {sets?:unknown}).sets??{};

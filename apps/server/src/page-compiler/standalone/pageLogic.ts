@@ -144,7 +144,9 @@ type Handler={
  * its device, the session, the tenant's settings), so no whole table is read for them. A set
  * scoped to its parent (a cart's lines) is read after its parent, with the parent's Ids.
  */
-function sourcesOf(objects:Set<string>,sets:readonly RecordSetNeedLike[]|undefined):Source[]{
+function sourcesOf(objects:Set<string>,needs:readonly RecordSetNeedLike[]|undefined):Source[]{
+ // `@shown:CartLine.Product` sets only make this runtime's taps instant; a standalone app reads as before.
+ const sets=needs?.filter(set=>!(set.parent?.key.startsWith('@shown:')&&set.parent.key.includes('.')));
  const byObject=new Map<string,RecordSetNeedLike[]>();
  for(const set of sets??[])byObject.set(set.object,[...(byObject.get(set.object)??[]),set]);
  const parentObject=(key:string):string=>key.startsWith('@shown:')?key.slice('@shown:'.length)

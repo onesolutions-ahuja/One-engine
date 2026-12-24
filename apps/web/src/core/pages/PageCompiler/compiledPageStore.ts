@@ -139,6 +139,9 @@ export type SourceLoad=((source:CompiledDataSource,state:State,window:{offset:nu
 export const SOURCE_PAGE_SIZE=50;
 /** A complete (collection) source never loads more than this. */
 export const COMPLETE_SOURCE_LIMIT=200;
+/** Hidden lists start once the screen has been quiet this long, then follow with this gap. */
+const HIDDEN_LIST_WAIT_MS=1500;
+const HIDDEN_LIST_GAP_MS=150;
 /** Record API maximum per request. */
 const API_LIMIT=100;
 const emptySnapshot:SourceSnapshot=Object.freeze({records:[],total:0,loading:true,error:'',hasMore:false,
@@ -164,6 +167,15 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
  const sources=new Map<string,ViewedSource>(baseSources);
  const componentReads=new Map(compiled.components.map(item=>[item.id,item.objectReads]));
  let loads=0;
+ // Shown first (start({shownFirst:true})): only lists a mounted component draws are read as the
+ // page opens. A till page has ~35 lists on hidden tabs (reports, kitchen, stock); reading them all
+ // at once made the products wait for the slowest report. The others follow one at a time.
+ const shown=new Map<string,number>();
+ const inFlight=new Set<string>();
+ let shownFirst=false,active=false,quiet:ReturnType<typeof setTimeout>|undefined;
+ const unread=new Set<string>();
+ /** Not read yet: nothing on screen to refresh. Its first read brings the rows of that moment. */
+ const cold=(id:string)=>shownFirst&&unread.has(id);
  const sameRows=(a:readonly Record<string,unknown>[],b:readonly Record<string,unknown>[]):boolean=>{
   if(a===b)return true;
   if(a.length!==b.length)return false;
@@ -221,10 +233,12 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   if(!source)return;
   const request=(requests.get(id)??0)+1;
   requests.set(id,request);
+  unread.delete(id);
   const previous=snapshots.get(id)??emptySnapshot;
   // Keep showing current rows while the same source refreshes: no blank flash and,
   // unlike before, no redraw of every reader just because a re-read started.
   if(!previous.loading)refreshing.add(id);
+  inFlight.add(id);
   // A refresh keeps as many rows as the user has already scrolled through.
   const count=source.complete?COMPLETE_SOURCE_LIMIT:Math.max(SOURCE_PAGE_SIZE,previous.records.length);
   try{
@@ -248,7 +262,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    refreshing.delete(id);
    publish(id,{...(snapshots.get(id)??previous),loading:false,loadingMore:false,error:error instanceof Error?error.message:'Unable to load records',
     version:(snapshots.get(id)??previous).version+1});
-  }
+  }finally{if(requests.get(id)===request)inFlight.delete(id);}
  };
  const loadMore=async(id:string):Promise<void>=>{
   const source=sources.get(id);
@@ -316,15 +330,54 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   for(const filter of sources.get(source.id)?.rangeFilters?.filters??[])dotted(filter.field);
   return [...writtenLower].some(name=>targets.has(name));
  };
+ const open=(id:string):Promise<void>=>{void fromLocal(id);return reload(id);};
+ /** The lists on hidden tabs, one at a time, only while nothing on screen is being read: a tab
+  * opened later has its rows ready, as before. */
+ const readHidden=(wait=HIDDEN_LIST_WAIT_MS)=>{
+  if(quiet!==undefined)clearTimeout(quiet);
+  quiet=undefined;
+  if(!active||!shownFirst)return;
+  quiet=setTimeout(()=>{
+   quiet=undefined;
+   if(!active)return;
+   if(inFlight.size){readHidden();return;}
+   const next=[...sources.keys()].find(cold);
+   if(next!==undefined)void open(next).finally(()=>readHidden(HIDDEN_LIST_GAP_MS));
+  },wait);
+ };
  return {
   get:(id:string):SourceSnapshot=>snapshots.get(id)??emptySnapshot,
-  subscribe(id:string,listener:Listener):()=>void{
+  /** `watching`: the page itself follows the list (held rows); that alone does not read it. */
+  subscribe(id:string,listener:Listener,watching=false):()=>void{
    const set=listeners.get(id)??new Set<Listener>();
    set.add(listener);listeners.set(id,set);
-   return ()=>{set.delete(listener);};
+   if(!watching){
+    shown.set(id,(shown.get(id)??0)+1);
+    // A tab opened (or a component drawn after the page started): its list is read now.
+    if(active&&cold(id)&&sources.has(id)){void open(id);readHidden();}
+   }
+   return ()=>{
+    set.delete(listener);
+    if(!watching)shown.set(id,Math.max(0,(shown.get(id)??0)-1));
+   };
   },
-  /** Load every source once, in parallel. */
-  start:():Promise<void>=>Promise.all([...sources.keys()].map(id=>{void fromLocal(id);return reload(id);})).then(()=>undefined),
+  /** Load every source once, in parallel. `shownFirst`: the lists on screen now, the others when
+   * their component is drawn or, one at a time, once the screen has its rows. */
+  start(options:{shownFirst?:boolean}={}):Promise<void>{
+   shownFirst=options.shownFirst===true;active=true;
+   const now=[...sources.keys()].filter(id=>!shownFirst||(shown.get(id)??0)>0);
+   // A new page session starts the hidden lists again too: rows of the old one are not kept.
+   for(const id of sources.keys())if(!now.includes(id)){
+    unread.add(id);snapshots.delete(id);inFlight.delete(id);refreshing.delete(id);
+    if(requests.has(id))requests.set(id,requests.get(id)!+1);
+   }
+   const work=Promise.all(now.map(open)).then(()=>undefined);
+   readHidden();
+   return work;
+  },
+  /** The page closed: hidden lists not read yet are not needed. */
+  stop(){active=false;if(quiet!==undefined)clearTimeout(quiet);quiet=undefined;},
+  cold,
   reload,loadMore,
   /** The source as it is read now (with its view). */
   source:(id:string):ViewedSource|undefined=>sources.get(id),
@@ -343,7 +396,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
   /** Only sources whose filter reads a changed state key reload. */
   stateChanged(keys:readonly string[]):Promise<void>{
    const changed=new Set(keys.map(key=>key.toLowerCase()));
-   return Promise.all(compiled.dataSources.filter(source=>source.stateInputs.some(key=>changed.has(key.toLowerCase())))
+   return Promise.all(compiled.dataSources.filter(source=>!cold(source.id)&&source.stateInputs.some(key=>changed.has(key.toLowerCase())))
     .map(source=>reload(source.id))).then(()=>undefined);
   },
   /** A save (or a prediction of one): patch rows in place when exact, else reload only readers. */
@@ -367,6 +420,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    }
    const writtenLower=new Set((written??[]).map(name=>name.toLowerCase()));
    for(const source of compiled.dataSources){
+    if(cold(source.id))continue;
     // Only a save of the list's own rows (or a roll-up parent of them, in
     // `written`) can change which rows the list shows or their order. A
     // display formula reading another Object — a quantity badge
@@ -434,6 +488,7 @@ export function createCompiledDataLayer(compiled:CompiledPage,load:SourceLoad,ge
    const writtenLower=new Set(written.map(name=>name.toLowerCase()));
    load.invalidate?.(written);
    for(const source of compiled.dataSources){
+    if(cold(source.id))continue;
     // Same rule as saved(): a change to another Object a display formula
     // reads (the cart lines behind a product grid's quantity badge) redraws
     // that formula from held rows/totals; it does not re-read this list.

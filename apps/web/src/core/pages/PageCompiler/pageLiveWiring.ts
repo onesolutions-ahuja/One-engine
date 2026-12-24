@@ -30,7 +30,7 @@ type CodeTarget={
 export type PageLiveTarget={
  apiName:string;pageSessionKey:string;
  dataSources:readonly CompiledDataSource[];
- data:Pick<CompiledDataLayer,'saved'|'live'|'reload'>;
+ data:Pick<CompiledDataLayer,'saved'|'live'|'reload'>&Partial<Pick<CompiledDataLayer,'cold'>>;
  code?:CodeTarget|null;
  /** A screen that follows another device (a customer display): the tapping device's sale.
   * Returns true when this page moved to that sale (it then reads everything again). */
@@ -293,10 +293,11 @@ export function withoutDrawnSince(changes:readonly Pending[],now=Date.now()):Pen
  return drawn.size?withoutWaiting(changes,{ids:drawn,objects:new Set()}):[...changes];
 }
 
-/** Read everything the page shows again (the stream was down: anything may have changed). */
+/** Read everything the page shows again (the stream was down: anything may have changed).
+ * A list on a tab not opened yet has no rows to refresh. */
 export function resyncPage(target:PageLiveTarget):Promise<unknown>{
  return Promise.all([
-  ...target.dataSources.map(source=>target.data.reload(source.id,true).catch(reportedAs('List reload failed'))),
+  ...target.dataSources.filter(source=>!target.data.cold?.(source.id)).map(source=>target.data.reload(source.id,true).catch(reportedAs('List reload failed'))),
   ...(target.code?[target.code.loadSets().catch(reportedAs('Record sets did not load')),Promise.resolve(target.code.refreshTotals()).catch(reportedAs('Totals refresh failed'))]:[])
  ]);
 }

@@ -11,7 +11,7 @@ import {permissionCheck} from '../system-files/rbac-engine.js';
 import {auditContext} from './audit-context.js';
 import {mayUseTill} from './till-login-service.js';
 import type {GuestAccessService} from './guest-access-service.js';
-import {SHOWN_ROWS,compileActionNode,parseFormula} from '../page-compiler/code/generateCode.js';
+import {SHOWN_ROWS,compileActionNode,isShownLookup,parseFormula} from '../page-compiler/code/generateCode.js';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RecordEngine} from '../system-files/record-engine.js';
 import {recordWriteListeners} from './record-write-listeners.js';
@@ -733,6 +733,15 @@ export class ServerScope{
  }
 }
 
+/** These sets and every set held for their rows (their children go with them). */
+function withChildSets(code:ServerPageCode,first:(set:ServerPageCode['recordSets'][number])=>boolean):Set<string>{
+ const keys=new Set(code.recordSets.filter(first).map(set=>set.key));
+ for(let size=-1;size!==keys.size;){
+  size=keys.size;
+  for(const set of code.recordSets)if(set.parent&&keys.has(set.parent.key))keys.add(set.key);
+ }
+ return keys;
+}
 async function loadSets(scope:ServerScope,code:ServerPageCode,only?:ReadonlySet<string>,onlyKeys?:ReadonlySet<string>){
  const out:PageCodeResult['sets']={};
  const byKey=new Map(code.recordSets.map(set=>[set.key,set]));
@@ -871,8 +880,9 @@ const SHOWN_LIMIT=500;
 function shownRows(value:unknown):Record<string,string[]>|undefined{
  if(!value||typeof value!=='object'||Array.isArray(value))return undefined;
  const out:Record<string,string[]>=Object.create(null);
- for(const [object,ids] of Object.entries(value).slice(0,5)){
-  if(!key.test(object)||!Array.isArray(ids))continue;
+ for(const [object,ids] of Object.entries(value).slice(0,20)){
+  // An Object (its rows' Ids) or Object.Lookup (the Ids its rows point at).
+  if(!criteriaField.test(object)||!Array.isArray(ids))continue;
   out[object]=[...new Set(ids.filter((id):id is string=>typeof id==='string'&&uuid.test(id)))].slice(0,SHOWN_LIMIT);
  }
  return Object.keys(out).length?out:undefined;
@@ -930,7 +940,11 @@ export async function executePageCodeAction(deps:Deps,actor:Actor,code:ServerPag
     if(scope.held&&code.values)await saveHeldValues(deps.db,actor.tenant_id,family!,
      heldWrites(code.values.page,request.sessionId,scope.stateChanges,scope.effects,COMPONENT_VALUES,COMPONENT_PROPERTIES));
     // All held sets: roll-ups and triggers can change Objects the action did not write.
-    const sets=scope.written.size?await loadSets(scope,code):{};
+    // Not the records the shown rows point at (products of the grid): a tap would read hundreds
+    // of them again; the page keeps them current from the saved rows and live changes.
+    const lookups=withChildSets(code,set=>isShownLookup(set.parent?.key));
+    const sets=scope.written.size?await loadSets(scope,code,undefined,
+     lookups.size?new Set(code.recordSets.filter(set=>!lookups.has(set.key)).map(set=>set.key)):undefined):{};
     return {ok:true,changes:scope.changes,state:{...scope.stateChanges},effects:scope.effects,sets};
    })) as PageCodeResult;
   }catch(error){
@@ -1087,7 +1101,9 @@ export async function loadPageRecordSets(deps:Deps,actor:Actor,code:ServerPageCo
  options:{shownOnly?:boolean}={}){
  if(!code.recordSets.length)return {};
  const scope=await scopeFor(deps,actor,request,{identity:setsNeedIdentity(code),connections:false});
- const onlyKeys=options.shownOnly?new Set(code.recordSets.filter(set=>set.parent?.key.startsWith(SHOWN_ROWS)).map(set=>set.key)):undefined;
+ // The page names the shown rows that changed: only their sets are read (the others keep their rows).
+ const onlyKeys=options.shownOnly?withChildSets(code,set=>Boolean(set.parent?.key.startsWith(SHOWN_ROWS)
+  &&request.shown&&set.parent.key.slice(SHOWN_ROWS.length) in request.shown)):undefined;
  return deps.db.transaction(()=>withRecordReadScope(()=>loadSets(scope,code,undefined,onlyKeys)));
 }
 

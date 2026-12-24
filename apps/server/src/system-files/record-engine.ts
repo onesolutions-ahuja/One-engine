@@ -13,7 +13,7 @@ import type {RecordStoredValue} from './record-value-write.js';
 import {writeNativeValues,writeNativeValuesMany} from './native-values.js';
 import {activateNativeObject} from '../system-support/native-object-storage.js';
 import {nativeRecordJoin,nativeValueSql,nativeTypedValueSql,nativeTableSql,loadNativeFields,readNativeValueRows,type NativeFieldsMetadata,type NativeQueryField} from './native-object-query.js';
-import {decidedRecordAccess,fastRecordAccess} from '../system-support/record-access-fast.js';
+import {decidedRecordAccess,fastRecordAccess,relatedRecordAccess} from '../system-support/record-access-fast.js';
 import {validateAndMatchRecord} from '../business-rule-engine/RuleExecutionCoordinator.js';
 import {requiresUniqueValue} from '../business-rule-engine/UniqueConstraintManager.js';
 import {registeredRelationships} from '../relationship-engine/RelationshipRegistry.js';
@@ -1668,7 +1668,7 @@ export class RecordEngine {
         FROM md_records r ${nativeRecordJoin(definitions)}
         WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.is_deleted=false${native?' AND nr.is_deleted=false':''}
           ${where}
-          AND ${fastRecordAccess('$1','$3','read')}
+          AND ${fastRecordAccess('$1','$3','read','r','$2')}
       )
       SELECT ${groups.map((sql,index)=>sql+' AS group_key'+index+',').join('')}${select}
       FROM authorized a JOIN md_records r ON r.tenant_id=$1 AND r.object_api=$2 AND r.id=a.id
@@ -1852,7 +1852,7 @@ export class RecordEngine {
         const related=(await this.fields(tenantId,target)).find(field=>field.api_name===path[2]);
         if(!related)throw new Error('Invalid list field');
         filterFields.set(filter.field,{...related,
-          via:{lookupField:lookup.api_name,access:"md_record_access($1,$3,rel.id,'read')"}});
+          via:{lookupField:lookup.api_name,access:relatedRecordAccess('$1','$3',target)}});
       }
       const equalityFields=[...new Set(options.filters.filter(filter=>filter.operator==='eq'
         &&filter.field!=='Id'&&!filter.field.includes('.')).map(filter=>filter.field))];
@@ -1966,7 +1966,7 @@ export class RecordEngine {
         FROM md_records r ${nativeRecordJoin(definitions)}
         WHERE r.tenant_id=$1 AND r.object_api=$2 AND r.is_deleted=false${native?' AND nr.is_deleted=false':''}
           ${where}
-          AND ${fastRecordAccess('$1','$3','read')}
+          AND ${fastRecordAccess('$1','$3','read','r','$2')}
       ), totals AS (
         SELECT count(*)::text AS total_count FROM authorized
       ), selected AS (

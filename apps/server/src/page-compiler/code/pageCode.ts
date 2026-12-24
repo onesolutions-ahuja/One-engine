@@ -43,12 +43,14 @@ export type PageCode={
 /**
  * The fields each held set sends: every name the page code spells (a field, or a part of an
  * `Object.Field` path), plus Id, the criteria fields and the parent link. Generated code
- * names fields only as quoted literals, so this is a superset of what it can read.
+ * names fields as quoted literals ("Price"), plain properties (product?.Price) or the names of
+ * a save or a lookup ({Status: "Open"}): all are taken, so this is a superset of what it can read.
  */
 function withUsedFields(sets:RecordSetNeed[],code:string[]):RecordSetNeed[]{
  const names=new Set<string>();
  for(const js of code)for(const match of js.matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g))
   for(const part of match[2].split(/[^A-Za-z0-9_]+/))if(/^[A-Za-z_]\w*$/.test(part))names.add(part);
+ for(const js of code)for(const match of js.matchAll(/\?\.([A-Za-z_]\w*)|\b([A-Za-z_]\w*):/g))names.add((match[1]??match[2])!);
  return sets.map(set=>({...set,fields:[...new Set(['Id',...set.criteria.map(c=>c.field),...(set.parent?[set.parent.field]:[]),...names])].sort()}));
 }
 function reduceSets(sets:RecordSetNeed[]):RecordSetNeed[]{

@@ -115,7 +115,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     field('Active','Checkbox'),field('Made','Date'),field('Sold','Date/Time')],
    Basket:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('Open','Checkbox'),field('SessionKey','Text(80)')],
    BasketLine:[field('Name','Text(80)'),field('Basket','Lookup(Basket)',{relatedObject:'Basket'}),field('Qty','Number(8,0)'),field('Price','Currency(12,2)')],
-   StaffMember:[field('Name','Text(80)'),field('User','Lookup(User)',{relatedObject:'User'}),field('Active','Checkbox'),field('PinSet','Checkbox'),
+   StaffMember:[field('Name','Text(80)'),field('User','Lookup(User)',{relatedObject:'User'}),field('Active','Checkbox'),field('Pin','Text(8)'),field('PinSet','Checkbox'),
     field('PermissionSet','Lookup(PermissionSet)',{relatedObject:'PermissionSet'})],
    Kinds:[field('Name','Text(12)',{required:true,unique:true}),field('Note','Long Text Area'),field('Rich','Rich Text Area'),field('Mail','Email'),field('Phone','Phone'),
     field('Site','URL'),field('Colour','Picklist',{picklistValues:['Red','Green']}),field('Free','Picklist',{picklistValues:['A'],picklistRestricted:false}),
@@ -524,6 +524,8 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     const names=new Set(Object.values(ids)),extra=((await records.list(tenant,owner,'Item',100,0) as Any).records as Any[]).filter(row=>!names.has(row.Id));
     if(extra.length)await records.removeMany(tenant,owner,'Item',extra.map(row=>row.Id));
     await db.query('UPDATE md_users SET till_pin_failures=0,till_pin_locked_until=NULL WHERE tenant_id=$1',[tenant]);
+    await db.query("DELETE FROM md_permission_rules WHERE tenant_id=$1 AND resource='CustomPermission:Mix_Right'",[tenant]);
+    await db.query("DELETE FROM md_custom_permission_definitions WHERE tenant_id=$1 AND name='Mix_Right'",[tenant]);
     for(const item of ITEMS)await records.update(tenant,owner,'Item',ids[item.Name],{...item} as never);
     await forget();
    };
@@ -556,6 +558,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     }
     if(said[0]!==said[1])wrong.push(name+' '+formula+'\n   node '+said[0]+'\n   go   '+said[1]);
    }
+   await empty();
    // The steps after WAIT: each server keeps its own list of them; here their time comes at once.
    let later:((job:Any)=>Promise<unknown>)|undefined;
    registerScheduledActionWorker({register:(_type:string,run:(job:Any)=>Promise<unknown>)=>{later=run;}} as never,db,rbac,records,vault,flowRuntime);
@@ -723,7 +726,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    const [ownerSet,viewerSet]=[await setId('owner'),await setId('viewer')];
    await db.query("INSERT INTO md_field_definitions(tenant_id,object_api,api_name,label,data_type) VALUES($1,'User','RefundLimit','Refund limit','currency'),($1,'User','Nickname','Nickname','text') ON CONFLICT DO NOTHING",[tenant]);
    const said:string[][]=[[],[]];
-   await db.query('DELETE FROM md_staff_pins WHERE tenant_id=$1',[tenant]);
+   for(const table of ['md_staff_pins','md_security_events'])await db.query('DELETE FROM '+table+' WHERE tenant_id=$1',[tenant]);
    for(const [server,base] of [mainBase+'/api',goBase+'/api/go/ui'].entries()){
     const wide=(await db.query<{id:string}>("INSERT INTO md_permission_sets(tenant_id,api_name) VALUES($1,'wide') RETURNING id",[tenant])).rows[0]!.id;
     await db.query("INSERT INTO md_permission_rules(tenant_id,permission_set_id,resource,action,effect) VALUES($1,$2,'*','*','allow')",[tenant,wide]);

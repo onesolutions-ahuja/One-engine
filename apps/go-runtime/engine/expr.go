@@ -969,6 +969,13 @@ func (state *actionState) evalAggregate(ctx context.Context, node *exprNode) (Va
 			Field: field, RelationshipPath: path, Operator: FilterEqual, Value: value,
 		})
 	}
+	if page && query.Function == AggregateCount && state.core.isSetupObject(object) { // rights are counted as a list
+		found, err := state.core.querySetup(ctx, state.session, Query{Object: object, Filter: filter, Limit: 1})
+		if err != nil {
+			return nil, err
+		}
+		return float64(found.Total), nil
+	}
 	if page { // the live UI's own totals: exact numbers, and a date stays a date
 		server := &Server{core: state.core, services: state.core.services}
 		totals, _, err := server.liveAggregate(ctx, state.session, object, filter,

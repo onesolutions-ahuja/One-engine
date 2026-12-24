@@ -258,6 +258,9 @@ func (server *Server) liveTotals(ctx context.Context, session Session, items []j
 func (server *Server) liveAggregate(ctx context.Context, session Session, object string, filter *Filter,
 	columns []liveColumn, group *liveGroup) ([]any, []liveTotalRow, error) {
 	core := server.core
+	if core.isSetupObject(object) {
+		return nil, nil, uiInvalid("Totals are not available for " + object)
+	}
 	if err := server.services.Permissions.Require(ctx, session, object, PermissionRead); err != nil {
 		return nil, nil, err
 	}

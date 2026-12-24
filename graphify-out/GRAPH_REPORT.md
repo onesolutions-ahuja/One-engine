@@ -9,7 +9,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `7f670305`
+- Built from commit: `9e3b8e49`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -30,7 +30,7 @@
 - smart_page_session.dart
 - usePageManagement.tsx
 - smart_card_grid.dart
-- go-runtime/main.go
+- main.go
 - smart_cart.dart
 - smart_cart.props.g.dart
 - testing.T
@@ -426,7 +426,7 @@
 - Context
 - payment-order-sql-smoke.mjs
 - homeLayout.ts
-- go-converter/index.d.mts
+- index.d.mts
 - schema-detail.mjs
 - records
 - tsconfig.check.json
@@ -689,7 +689,7 @@ Nodes (156): hasCodeDrafts(), pendingCodeSave(), COMPONENT_ID_MAX_LENGTH, duplic
 Cohesion: 0.02
 Nodes (202): _badge, bound, build, _card, _cardButton, createState, _customButton, formulaLike (+194 more)
 
-### Community 16 - "go-runtime/main.go"
+### Community 16 - "main.go"
 Cohesion: 0.03
 Nodes (77): assetContentType(), assetUUIDOf(), normalizeAssetRequest(), packageAssetFile(), TestPackageAssetFileTraversal(), auditValueText(), changedFields(), mentionsName() (+69 more)
 
@@ -2221,7 +2221,7 @@ Nodes (5): db, pool, PAYMENT_ORDER_DDL, LEGACY_REVOLUT_PAYMENT_COPY, REVOLUT_PAY
 Cohesion: 0.43
 Nodes (4): HomeLayout, layoutOf(), ORDER, pickHomeLayout()
 
-### Community 414 - "go-converter/index.d.mts"
+### Community 414 - "index.d.mts"
 Cohesion: 0.29
 Nodes (5): ConvertAppOptions, ConvertAppResult, PgLikeClient, ReadBundleOptions, ValidateBundleResult
 

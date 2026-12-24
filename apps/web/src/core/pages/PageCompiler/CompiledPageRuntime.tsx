@@ -44,7 +44,7 @@ import {listenPageMessages,mirroredPageApplier,sendPageValue,runOnPage,PAGE_RUN_
 import {isLiveConnected,subscribeLiveChanges} from './liveChanges';
 import {startPermissionRefresh} from '../PageRuntime/permissionRefresh';
 import {connectPageLive,drawOwnTap,newTapLedger,waitingFor,type TapLedger} from './pageLiveWiring';
-import {startMirrorLiveRefresh,followMirroredSale,openedWithScreenSession,sellsBySession,mirrorSources,setFollowingSale} from './mirrorLiveRefresh';
+import {startMirrorLiveRefresh,timedReadDue,followMirroredSale,openedWithScreenSession,sellsBySession,mirrorSources,setFollowingSale} from './mirrorLiveRefresh';
 import {loadDeviceTill,lostDeviceTill,subscribeDeviceTill,mirrorDeviceKey,openerMirrorKey,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 import {PURE_ACTION_FUNCTIONS} from '../../../../../server/src/page-compiler/runtimeHelpers.js';
 import {isCompiledStateReference,declarativeSource,COMPONENT_VALUES} from '../../../../../server/src/expression-engine/PageReferences.js';
@@ -1043,9 +1043,11 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
   if(properties.liveRefreshEnabled!==true||!compiled.dataSourceId)return;
   const id=compiled.dataSourceId;
   // Fresh reads: another device's changes must not wait out the 30 s read cache.
-  const refresh=()=>{if(document.visibilityState==='visible')void runtime.data.reload(id,true);};
+  let last=Date.now();
+  const refresh=()=>{if(document.visibilityState==='visible'){last=Date.now();void runtime.data.reload(id,true);}};
   window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
-  const timer=window.setInterval(refresh,5000);
+  // Every 5 s only while the live stream is down; with it, saved rows are drawn as they are saved.
+  const timer=window.setInterval(()=>{if(timedReadDue(last,isLiveConnected()))refresh();},5000);
   return ()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
  },[properties.liveRefreshEnabled,compiled.dataSourceId,runtime]);
  // Live Flow refresh: run the configured refresh events on an interval and after saves.

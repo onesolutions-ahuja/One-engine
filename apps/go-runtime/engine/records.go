@@ -67,6 +67,9 @@ func (core *engineCore) withWriteTransaction(ctx context.Context, run func(txCor
 			}
 			txCore := *core
 			txCore.database = tx
+			if txCore.outer == nil {
+				txCore.outer = core
+			}
 			txCore.services = txCore.buildServices()
 			return run(&txCore)
 		})
@@ -332,11 +335,26 @@ func (service *recordService) Update(ctx context.Context, session Session, objec
 	return updated, err
 }
 
+// requireRecord also says when there is no such record, instead of only "no".
+func (service *recordService) requireRecord(ctx context.Context, session Session, object, recordID string, action PermissionAction) error {
+	err := service.core.services.Permissions.RequireRecord(ctx, session, object, recordID, action)
+	if err == nil || !service.core.postgres() {
+		return err
+	}
+	rows, findErr := service.core.querierFor(ctx).query(ctx, `
+SELECT 1 AS found FROM md_records WHERE tenant_id = $1 AND object_api = $2 AND id = $3 AND is_deleted = false`,
+		session.tenantID, object, recordID)
+	if findErr == nil && len(rows) == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 func (service *recordService) updateInternal(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {
 	if err := service.checkWriteFields(ctx, session, object, values, PermissionEdit); err != nil {
 		return nil, err
 	}
-	if err := service.core.services.Permissions.RequireRecord(ctx, session, object, recordID, PermissionEdit); err != nil {
+	if err := service.requireRecord(ctx, session, object, recordID, PermissionEdit); err != nil {
 		return nil, err
 	}
 	values = cloneRecord(values)
@@ -454,7 +472,7 @@ func (service *recordService) deleteInternal(ctx context.Context, session Sessio
 	if err := service.core.services.Permissions.Require(ctx, session, object, PermissionDelete); err != nil {
 		return err
 	}
-	if err := service.core.services.Permissions.RequireRecord(ctx, session, object, recordID, PermissionDelete); err != nil {
+	if err := service.requireRecord(ctx, session, object, recordID, PermissionDelete); err != nil {
 		return err
 	}
 	groupID, snapshot, err := service.core.deleteRecordTree(ctx, session, object, recordID)
@@ -734,6 +752,9 @@ func (service *transactionService) InTransaction(ctx context.Context, session Se
 			// become savepoints), whatever ctx the caller passes.
 			txCore := *service.core
 			txCore.database = tx
+			if txCore.outer == nil {
+				txCore.outer = service.core
+			}
 			id, err := newUUID()
 			if err != nil {
 				return err

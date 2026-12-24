@@ -84,6 +84,6 @@ jobs:
         working-directory: apps/server
         run: |
           PGPASSWORD=postgres psql -h localhost -U postgres -c 'CREATE DATABASE go_parity_test'
-          node --import tsx --test test/publishGoSql.test.ts test/publishGoParity.test.ts
+          node --import tsx --test --test-concurrency=1 test/publishGoSql.test.ts test/publishGoParity.test.ts
         env:
           METADRIVE_SQL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/go_parity_test

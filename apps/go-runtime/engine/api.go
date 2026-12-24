@@ -647,6 +647,8 @@ type Effect struct {
 	pageState                bool
 	recordGiven, timeGiven   bool
 	signInUser, signInSecret string
+	said                     Value // the message as the formula gave it
+	textGiven                bool
 }
 
 // NeedsKind is a question the client must answer before the action can

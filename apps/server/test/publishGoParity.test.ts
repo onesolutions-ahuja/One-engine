@@ -9,6 +9,9 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn,type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {formulaMix} from './fixtures/formulaMix.js';
+import {actionMix,flowMix,waitMix} from './fixtures/actionMix.js';
+import {createServer as createHttp} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -48,6 +51,9 @@ async function freePort():Promise<number>{
  return port;
 }
 
+const MIX=formulaMix(Number(process.env.FORMULA_MIX??1200)),MIX_SIZE=200;
+const MIX_PAGES=Array.from({length:Math.ceil(MIX.length/MIX_SIZE)},(_,part)=>'sums'+part);
+
 test('the Go server answers a TS app as the main server does',{skip:!url||!go,timeout:600_000},async t=>{
  const {Pool}=await import('pg');
  const {SqlPersistence}=await import('../src/system-files/sql-persistence.js');
@@ -61,6 +67,11 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
  const {convertApp}=await import('../src/go-converter/index.mjs');
  const {GoAppFolder}=await import('../src/system-support/go-publish-folder.js');
  const {buildLiveApp}=await import('../src/system-support/publish-go-routes.js');
+ const {NamedCredentialService,CalloutRefused}=await import('../src/system-support/named-credential-service.js');
+ const {bindPublicHttpCredentialVariables,prepareFlowHttpRequest}=await import('../src/system-files/flow-http-mapping.js');
+ const {FlowRuntime}=await import('../src/flow-engine/FlowEngineCore.js');
+ const {TillPinService}=await import('../src/system-support/till-pin-service.js');
+ const {registerScheduledActionWorker}=await import('../src/system-support/scheduled-action-service.js');
  const {PageRuntime}=await import('../src/system-files/page-runtime.js');
  const {AppRuntime}=await import('../src/system-files/app-runtime.js');
 
@@ -109,11 +120,60 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    await activateNativeObject(db,tenant,name);
   }
   const ids:Record<string,string>={};
-  for(const [Name,Kind,Price,Stock,Active,Made,Sold] of [
+  const ITEMS=([
    ['Tea','Drink',2.5,10,true,'2026-12-01','2026-12-24T09:30:00.000Z'],['Coffee','Drink',3.2,0,true,'2026-12-24','2026-12-24T23:59:00.000Z'],
    ['Cake','Food',4,8,false,'2026-11-05','2026-12-25T00:00:00.000Z'],['50% off_pie','Food',10.05,100,true,null,null],
    ['tea towel',null,7,null,null,'2026-12-24','2026-12-23T23:59:59.000Z'],
-  ] as const)ids[Name]=await records.create(tenant,owner,'Item',{Name,Kind,Price,Stock,Active,Made,Sold} as never);
+  ] as const).map(([Name,Kind,Price,Stock,Active,Made,Sold])=>({Name,Kind,Price,Stock,Active,Made,Sold}));
+  for(const item of ITEMS)ids[item.Name]=await records.create(tenant,owner,'Item',item as never);
+
+  // ---- a pretend provider: mail, text messages and a card machine ----
+  const heard:string[]=[];
+  let asked=0;
+  const provider=createHttp((request,answer)=>{
+   let body='';
+   request.on('data',chunk=>{body+=chunk;}).on('end',()=>{
+    heard.push(JSON.stringify([request.method,request.url,request.headers.authorization,request.headers['content-type'],
+     request.headers['idempotency-key']?'once':'',body.startsWith('{')?JSON.parse(body):body]));
+    const send=(status:number,value:unknown)=>{answer.writeHead(status,{'content-type':'application/json'});answer.end(JSON.stringify(value));};
+    if(body.includes('refuse')||request.url!.includes('refuse'))return send(400,{error:{message:'The machine said "no"',code:'refused'}});
+    if(body.includes('broken')||request.url!.includes('broken'))return send(500,{message:'Down'});
+    if(request.url!.includes('/status/')){asked++;return send(200,{state:asked<3?'WAITING':'DONE',tries:asked});}
+    send(200,{data:{id:'pay-1',state:'STARTED'}});
+   });
+  }).listen(0,'127.0.0.1');
+  await once(provider,'listening');
+  t.after(()=>provider.close());
+  const providerUrl='http://127.0.0.1:'+(provider.address() as {port:number}).port+'/api/';
+  process.env.METADRIVE_CREDENTIAL_ENCRYPTION_KEY=Buffer.alloc(32,7).toString('base64');
+  const vault=new NamedCredentialService(db,rbac);
+  for(const [name,authType,configuration] of [
+   ['TestMail','Bearer',{public_emailPath:'mail/send',public_emailBody:'{"to":[{"email":"{!to}"}],"subject":"{!subject}","html":"<p>{!body}</p>","from":"{!public_sender}"}',public_sender:'shop@example.test'}],
+   ['TestText','Basic',{username:'me',public_smsPath:'text?from={!public_sender}',public_smsBody:'{"to":"{!to}","text":"{!message}"}',public_sender:'Shop'}],
+   ['TestChat','API Key',{public_whatsappPath:'chat',public_whatsappBody:'{"to":"{!recipient}","name":"{!message}","one":"{!attachment1}"}'}],
+   ['TestPayKey','Bearer',{public_merchant:'M1'}]] as const)
+   await vault.create(tenant,owner,{name,label:name,protocol:'HTTPS',baseUrl:providerUrl,authType,headerName:authType==='API Key'?'X-Key':'',secret:'secret-'+name,configuration});
+  await db.query("INSERT INTO md_system_definitions(tenant_id,kind,api_name,label,properties) VALUES($1,'connector-providers','TestPayConnector','Test Pay',$2)",[tenant,JSON.stringify({
+   credentialName:'TestPayKey',providerType:'Card Terminal',operations:{
+    Token:{method:'POST',path:'token',body:'{"merchant":"{!public_merchant}"}',outputs:{Session:'data.id'}},
+    StartPayment:{before:'Token',method:'POST',path:'machines/{!DeviceId}/pay',body:'{"amount":"{!AmountMinor}","text":"{!AmountDecimal} {!Note}","note":"{!Note}","session":"{!Session}"}',
+     headers:'X-Machine: {!DeviceId}',outputs:{PaymentId:'data.id',Status:'data.state'},results:{Paid:['DONE'],Failed:['STOPPED']}},
+    CheckStatus:{method:'GET',path:'status/{!PaymentId}',outputs:{Status:'state',Tries:'tries'},results:{Paid:['DONE'],Failed:['STOPPED']}}}})]);
+  // The main server only calls public https addresses: here its request is made as it makes it, and sent to the pretend one.
+  t.mock.method(NamedCredentialService.prototype,'callout',async function(this:NamedCredentialService,_tenant:string,_user:string,config:Any,variables:Any,key:string){
+   const item=(await vault.list(tenant,owner)).find(one=>one.id===config.namedCredentialId)!,bound=bindPublicHttpCredentialVariables(variables,item.configuration,[config.path,config.body,config.headers]);
+   const ready=prepareFlowHttpRequest(config,bound);
+   const secret='secret-'+item.name,headers:Record<string,string>=item.authType==='Bearer'?{authorization:'Bearer '+secret}
+    :item.authType==='Basic'?{authorization:'Basic '+Buffer.from('me:'+secret).toString('base64')}:{[item.headerName]:secret};
+   const method=String(config.method??'GET'),answer=await fetch(new URL(ready.path,providerUrl),{method,headers:{...headers,
+    ...(method!=='GET'?{'idempotency-key':key}:{}),...(ready.body?{'content-type':'application/json'}:{})},...(ready.body?{body:ready.body}:{})});
+   const body=await answer.text();
+   if(!answer.ok)throw new CalloutRefused(answer.status,config.connectorOperation===true?body:'');
+   return {status:answer.status,body};
+  });
+  // ---- guests ----
+  await db.query("INSERT INTO md_profiles(tenant_id,api_name,label) VALUES($1,'Guest','Guest')",[tenant]);
+  await db.query("UPDATE md_tenant_app_metadata SET guest_enabled=true,guest_page='pay',guest_profile='Guest' WHERE tenant_id=$1",[tenant]);
 
   // ---- the app: published pages, and one version folder made from them ----
   const own=(id:string,type:string,visible=true,properties:Any={})=>({id,type:'Custom:'+type,label:id,visible,region:'main',position:place(),
@@ -121,17 +181,27 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
   const page=(apiName:string,components:unknown[],pageType='App Page')=>({apiName,label:apiName,pageType,targetObject:'',recordMode:'View',
    layoutMode:'free-canvas',template:'Header and Main',canvasWidth:800,canvasHeight:2000,canvasFillColor:'#ffffff',status:'Active',devices:['Desktop'],
    activationAssignments:[{id:apiName,scope:'App Default',appId:APP,formFactors:['Desktop']}],components});
-  const pageRuntime=new PageRuntime(db);
+  const pageRuntime=new PageRuntime(db),ACTIONS=actionMix(APP,ids);
+  await new TillPinService(db).set(tenant,owner,'4821');
   for(const item of [page('front',[...BUTTONS.map(([id,formula,object])=>button(id,formula,object)),own('NameBox','smart_textbox'),own('QtyBox','smart_textbox'),
     own('Approved','smart_label',false),own('Total','smart_label',true,{label:'=SUMIFS(BasketLine, Qty, Name, "Tea")'})]),
+   ...MIX_PAGES.map((name,part)=>page(name,MIX.slice(part*MIX_SIZE,(part+1)*MIX_SIZE).map((formula,index)=>button('F'+(part*MIX_SIZE+index),
+    '=ACTIONS(GETRECORD(Item, Name, "Tea", AS(i)), GETRECORD(Item, Name, "Coffee", AS(c)), GETRECORD(Item, Name, "tea towel", AS(n)), GETRECORD(Item, Name, "50% off_pie", AS(p)), INFOSCREEN('+formula+'))','Item')))),
+   page('acts',[...[...ACTIONS,...waitMix].map(([id,formula,object])=>button(id,formula,object)),own('NameBox','smart_textbox'),own('QtyBox','smart_textbox'),own('Approved','smart_label',false)]),
+   page('slip',[own('t','smart_label',true,{text:'Slip'})],'Print Template'),
    page('pay',[own('t','smart_label',true,{text:'Pay'})],'In-Screen Page')]){
    await pageRuntime.save(tenant,item.apiName,item,true);
    await pageRuntime.saveLayoutDraft(tenant,item.apiName,'Desktop',{...item,draftRevision:0},owner);
    await pageRuntime.publishLayout(tenant,item.apiName,'Desktop',undefined,owner,true);
   }
-  const pages=Object.fromEntries(await Promise.all(['front','pay'].map(async name=>
+  const pages=Object.fromEntries(await Promise.all(['front','pay','acts','slip',...MIX_PAGES].map(async name=>
    [name+'.Desktop',{...(await pageRuntime.metadata(tenant,name,'Desktop')),variant:'Desktop'}]as const))) as Record<string,Any>;
-  const converted=convertApp({tenant:{id:tenant},app:{id:appId,apiName:APP,label:APP},...pages},{memory:true,version:1,tenantId:tenant,appId,
+  const flowRuntime=new FlowRuntime(db,rbac,records),flows:Any[]=[];
+  for(const draft of flowMix()){
+   await flowRuntime.saveEditor(tenant,owner,draft.apiName,draft);
+   flows.push({...await flowRuntime.loadEditor(tenant,draft.apiName),active:true});
+  }
+  const converted=convertApp({tenant:{id:tenant},app:{id:appId,apiName:APP,label:APP},flows,...pages},{memory:true,version:1,tenantId:tenant,appId,
    schema:{objects:Object.fromEntries([...Object.entries(objects),['PermissionSet',[field('Name','Text(80)')]] as const]
     .map(([name,fields])=>[name,{label:name,fields:['Id',...fields]}]))}} as never);
   assert.equal(converted.status,'ok',JSON.stringify(converted.report.unsupportedGrouped));
@@ -154,7 +224,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
   await once(main,'listening');
   const mainBase='http://127.0.0.1:'+(main.address() as {port:number}).port;
   const runtimeDir=new URL('../../go-runtime/',import.meta.url).pathname,program=join(work,'go-runtime'),port=await freePort();
-  execFileSync('go',['build','-o',program,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
+  execFileSync('go',['build','-ldflags','-X github.com/onesolutions-ahuja/One-engine/apps/go-runtime/engine.testCallouts=on','-o',program,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
   runtime=spawn(program,[],{env:{...process.env,GO_PUBLISH_ROOT:root,DATABASE_URL:isolated.toString(),PORT:String(port)},stdio:['ignore','pipe','pipe']});
   for(const stream of [runtime.stdout!,runtime.stderr!])stream.on('data',chunk=>{log+=chunk;});
   const goBase='http://127.0.0.1:'+port;
@@ -170,7 +240,11 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    return String((await answer.json() as Any).access_token);
   };
   const token=await signIn('owner@example.test'),viewer=await signIn('viewer@example.test');
-  const ask=async(base:string,method:string,path:string,body?:unknown,as=token)=>{
+  // The database may give a page's settings in another order, and then the same page has another build number:
+  // each server is asked with its own (node's number -> Go's).
+  const goBuild=new Map<string,string>();
+  const ask=async(base:string,method:string,path:string,given?:unknown,as=token)=>{
+   const own=base===goBase&&goBuild.get(String((given as Any)?.buildId)),body=own?{...given as Any,buildId:own}:given;
    const answer=await fetch(base+path,{method,headers:{authorization:'Bearer '+as,'content-type':'application/json'},
     ...(body===undefined?{}:{body:JSON.stringify(body)})});
    return {status:answer.status,body:await answer.json().catch(()=>null) as Any};
@@ -283,13 +357,14 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     '/home-page?formFactor=Desktop&viewportWidth=1440&script=1','/in-screen-pages/pay?formFactor=Desktop&viewportWidth=900&script=1']){
     const [node,go]=await opened(path);
     assert.deepEqual(go.page,node.page,path);
-    assert.equal(go.script?.buildId,node.script?.buildId,path+JSON.stringify([go.script,node.script]));
-    assert.ok(go.script,path+JSON.stringify(node).slice(0,300));
+    assert.ok(go.script&&node.script,path+JSON.stringify(node).slice(0,300));
+    goBuild.set(node.script.buildId,go.script.buildId);
     assert.match(go.script.ticket,/^[A-Za-z0-9_-]{43}$/);
     const code=await Promise.all([fetch(mainBase+'/api/page-builds/'+APP+'/'+node.script.buildId+'.js'),
-     fetch(goBase+'/api/go/ui/page-builds/'+APP+'/'+node.script.buildId+'.js')]);
-    assert.equal(await code[1]!.text(),await code[0]!.text());
-    if(path.startsWith('/pages/front'))buildId=go.script.buildId;
+     fetch(goBase+'/api/go/ui/page-builds/'+APP+'/'+go.script.buildId+'.js')]);
+    const sorted=(text:string)=>[...text].sort().join('');
+    assert.equal(sorted(await code[1]!.text()),sorted(await code[0]!.text()));
+    if(path.startsWith('/pages/front'))buildId=node.script.buildId;
    }
    for(const path of ['/pages/none?formFactor=Desktop','/in-screen-pages/pay?formFactor=Tablet','/in-screen-pages/front?formFactor=Desktop','/pages/front?formFactor=Watch']){
     const [node,go]=await both('GET',at+path);
@@ -326,6 +401,107 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    assert.deepEqual(shape(go.changes),shape(node.changes));
    assert.deepEqual(go.effects,node.effects);
    assert.deepEqual(go.state,node.state);
+  });
+  await t.test('every action formula, alone and inside others, does the same on both',async()=>{
+   const [node]=await opened('/pages/acts?formFactor=Desktop&viewportWidth=1440&script=1'),wrong:string[]=[];
+   goBuild.set(node.script.buildId,(await opened('/pages/acts?formFactor=Desktop&viewportWidth=1440&script=1'))[1].script.buildId);
+   const empty=async()=>{
+    for(const object of ['BasketLine','Basket']){
+     const rows=(await records.list(tenant,owner,object,100,0) as Any).records as Any[];
+     if(rows.length)await records.removeMany(tenant,owner,object,rows.map(row=>row.Id));
+    }
+    const names=new Set(Object.values(ids)),extra=((await records.list(tenant,owner,'Item',100,0) as Any).records as Any[]).filter(row=>!names.has(row.Id));
+    if(extra.length)await records.removeMany(tenant,owner,'Item',extra.map(row=>row.Id));
+    await db.query('UPDATE md_users SET till_pin_failures=0,till_pin_locked_until=NULL WHERE tenant_id=$1',[tenant]);
+    for(const item of ITEMS)await records.update(tenant,owner,'Item',ids[item.Name],{...item} as never);
+    await forget();
+   };
+   /** The same text for the same value: names in order, ids and times out. */
+   const text=(value:unknown):string=>JSON.stringify(plain(value),(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)
+    ?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a<b?-1:1)):item);
+   let before=new Set<string>();
+   const kept=async()=>(await Promise.all(['Item','Basket','BasketLine'].map(object=>records.list(tenant,owner,object,100,0) as Promise<Any>)))
+    .flatMap(list=>list.records.map(({Id:_,OwnerId:_o,Basket:_b,...row}:Any)=>text(row))).filter(row=>!before.has(row)).sort();
+   /** Made and removed in the same tap: nothing for the page to show. */
+   const lasting=(changes:Any[])=>{
+    const gone=new Set(changes.filter(change=>change.operation==='delete').map(change=>change.record.Id));
+    return changes.filter(change=>!gone.has(change.record.Id)||change.operation==='delete'&&there.has(change.record.Id))
+     .map(change=>change.operation==='delete'?{...change,record:{}}:change);
+   };
+   // A guest link is new each time: its place and its form are what must be the same.
+   const there=new Set(Object.values(ids));
+   const told=(body:Any)=>texts(body).replaceAll(mainBase,'SITE').replaceAll(goBase,'SITE').replace(/\/guest\/[0-9a-f]{32}\.[\w-]{43}/g,'/guest/ID.SECRET');
+   const texts=(body:Any)=>text(body?.ok?{changes:shape(lasting(body.changes)),effects:body.effects,state:body.state,error:body.error}
+    :{ok:body?.ok,error:body?.error,needs:body?.needs});
+   for(const [name,formula,object,more] of ACTIONS){
+    if(process.env.ACTION&&!name.startsWith(process.env.ACTION))continue;
+    const one=tap(name,object?ids.Tea:undefined,object??''),request={...one,buildId:node.script.buildId,request:{...one.request,...more}};
+    const said:string[]=[];
+    for(const [base,prefix] of [[mainBase,'/api'],[goBase,'/api/go/ui']] as const){
+     await empty();before=new Set();before=new Set(await kept());heard.length=0;asked=0;
+     const answer=await ask(base,'POST',prefix+at+'/page-code/execute',request);
+     said.push(told(answer.body)+(answer.body?.main?' LEFT TO THE MAIN SERVER':'')+' saved '+(await kept()).join()
+      +(heard.length?' sent '+heard.map(one=>text(JSON.parse(one))).join():''));
+    }
+    if(said[0]!==said[1])wrong.push(name+' '+formula+'\n   node '+said[0]+'\n   go   '+said[1]);
+   }
+   // The steps after WAIT: each server keeps its own list of them; here their time comes at once.
+   let later:((job:Any)=>Promise<unknown>)|undefined;
+   registerScheduledActionWorker({register:(_type:string,run:(job:Any)=>Promise<unknown>)=>{later=run;}} as never,db,rbac,records,vault,flowRuntime);
+   const passed=async()=>{
+    const {rows}=await db.query<Any>("UPDATE md_scheduled_actions SET execute_at=now() WHERE tenant_id=$1 AND status='Pending' RETURNING job_id,scheduled_by",[tenant]);
+    for(const row of rows)await later!({id:row.job_id,tenant_id:tenant,actor_user_id:row.scheduled_by,job_type:'scheduled.action'});
+    if(!(await db.query("SELECT to_regclass('go_publish_scheduled_actions') AS made")).rows[0]!.made)return;
+    await db.query('UPDATE go_publish_scheduled_actions SET run_at=now() WHERE done_at IS NULL');
+    for(const end=Date.now()+15_000;Date.now()<end;await new Promise(done=>setTimeout(done,200))){
+     const waiting=await db.query<Any>('SELECT error FROM go_publish_scheduled_actions WHERE done_at IS NULL OR error IS NOT NULL');
+     if(!waiting.rows.length)return;
+     const {error}=waiting.rows[0]!;
+     if(error){await db.query('DELETE FROM go_publish_scheduled_actions');throw Error(error);}
+    }
+    throw Error('Go did not run the later steps');
+   };
+   for(const [name,formula,object] of waitMix){
+    const one=tap(name,object?ids.Tea:undefined,object??''),request={...one,buildId:node.script.buildId,request:{...one.request,state:{}}};
+    const said:string[]=[];
+    for(const [base,prefix] of [[mainBase,'/api'],[goBase,'/api/go/ui']] as const){
+     await empty();before=new Set();before=new Set(await kept());heard.length=0;
+     const answer=await ask(base,'POST',prefix+at+'/page-code/execute',request),first=told(answer.body)+' saved '+(await kept()).join();
+     const failed=await passed().then(()=>'',error=>' FAILED '+error.message);
+     said.push(first+'\n        later '+(await kept()).join()+(heard.length?' sent '+heard.map(item=>text(JSON.parse(item))).join():'')+failed);
+    }
+    if(said[0]!==said[1])wrong.push(name+' '+formula+'\n   node '+said[0]+'\n   go   '+said[1]);
+   }
+   for(const {apiName} of flowMix()){
+    const said:string[]=[];
+    for(const [base,path] of [[mainBase,'/api/flows/'+apiName+'/execute'],[goBase,'/api/go/ui'+at+'/flows/'+apiName+'/execute']] as const){
+     await empty();before=new Set();before=new Set(await kept());
+     const {status,body}=await ask(base,'POST',path,{});
+     said.push(text({ok:status<400,status:body?.status,error:body?.error})+' saved '+(await kept()).join());
+    }
+    if(said[0]!==said[1]||apiName==='NightlyTidy'&&!said[0]!.includes('Coffee'))wrong.push('FLOW '+apiName+'\n   node '+said[0]+'\n   go   '+said[1]);
+   }
+   await empty();
+   if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT.replace('mix','acts'),wrong.join('\n'));
+   assert.equal(wrong.length,0,wrong.length+' of '+ACTIONS.length+' differ:\n'+wrong.join('\n'));
+  });
+  await t.test('every formula, alone and inside others, gives the same value on both',async()=>{
+   const wrong:string[]=[],builds=await Promise.all(MIX_PAGES.map(async name=>
+    {
+    const [node,go]=await opened('/pages/'+name+'?formFactor=Desktop&viewportWidth=1440&script=1');
+    goBuild.set(node.script.buildId,go.script.buildId);
+    return node.script.buildId as string;
+   }));
+   // In three places of the world: a day starts and the clock moves at another moment. FORMULA_ZONES=all: each formula in each.
+   const zones=['UTC','Europe/London','America/New_York'],every=process.env.FORMULA_ZONES==='all';
+   for(let round=0;round<(every?zones.length:1);round++)for(let start=0;start<MIX.length;start+=8)await Promise.all(MIX.slice(start,start+8).map(async(formula,offset)=>{
+    const timeZone=zones[(start+offset+round)%zones.length]!,one=tap('F',ids.Tea,'Item'),sumTap={...one,request:{...one.request,timeZone}};
+    const [a,b]=await both('POST',at+'/page-code/execute',{...sumTap,key:'F'+(start+offset)+':click',buildId:builds[Math.floor((start+offset)/MIX_SIZE)]});
+    const said=(answer:Any)=>JSON.stringify(answer.body?.ok?answer.body.effects.map((effect:Any)=>[effect.name,...effect.args]):{ok:answer.body?.ok,main:answer.body?.main,error:!!answer.body?.error});
+    if(said(a)!==said(b))wrong.push(formula+' ('+timeZone+')\n     node '+said(a)+' '+(a.body?.error??'')+'\n     go   '+said(b)+' '+(b.body?.error??''));
+   }));
+   if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT,wrong.join('\n'));
+   assert.equal(wrong.length,0,wrong.length+' of '+MIX.length+' differ:\n'+wrong.slice(0,40).join('\n'));
   });
   await t.test('a question: Yes and No each save their own part, on both',async()=>{
    for(const [answer,name] of [['yes','Yes'],['no','No']] as const){

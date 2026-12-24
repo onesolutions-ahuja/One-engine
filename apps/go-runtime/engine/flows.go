@@ -116,11 +116,12 @@ func (service *flowService) executeOnce(ctx context.Context, session Session, ap
 	if pkg == nil && registered == nil {
 		return ActionResult{}, &Error{Code: CodeNotFound, Message: "App package is not loaded"}
 	}
-	calloutCache := map[string]CalloutResult{}
-	if existing, ok := ctx.Value(calloutCacheContextKey{}).(map[string]CalloutResult); ok {
-		calloutCache = existing
+	outside, held := ctx.Value(calloutCacheContextKey{}).(*outsideAnswers)
+	if !held {
+		outside = &outsideAnswers{callouts: map[string]CalloutResult{}}
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	// A card payment asks its machine again and again for up to a minute.
+	deadline := time.Now().Add(3 * time.Minute)
 	for attempt := 0; attempt < 250; attempt++ {
 		if time.Now().After(deadline) {
 			return ActionResult{}, &Error{Code: CodeUnavailable,
@@ -129,7 +130,7 @@ func (service *flowService) executeOnce(ctx context.Context, session Session, ap
 		queue := &postCommitQueue{}
 		forgetWritten(ctx)
 		actionContext := context.WithValue(ctx, postCommitContextKey{}, queue)
-		actionContext = context.WithValue(actionContext, calloutCacheContextKey{}, calloutCache)
+		actionContext = context.WithValue(actionContext, calloutCacheContextKey{}, outside)
 		var result ActionResult
 		// Each try starts from what the page sent.
 		inputs := inputs
@@ -173,12 +174,22 @@ func (service *flowService) executeOnce(ctx context.Context, session Session, ap
 			if errors.As(err, &signal) {
 				// Rollback already happened. Make the call outside
 				// the transaction, cache it, re-run from the start.
+				if signal.sleep > 0 {
+					select {
+					case <-ctx.Done():
+						return ActionResult{}, ctx.Err()
+					case <-time.After(signal.sleep):
+					}
+					outside.slept += signal.sleep
+					outside.callouts[signal.key] = CalloutResult{}
+					continue
+				}
 				answer, callErr := service.core.services.Credentials.Callout(ctx, session,
 					signal.operation, signal.fields, signal.idempotencyKey)
 				if callErr != nil {
 					return ActionResult{}, callErr
 				}
-				calloutCache[signal.key] = answer
+				outside.callouts[signal.key] = answer
 				continue
 			}
 			return ActionResult{}, err

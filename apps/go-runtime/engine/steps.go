@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"sync"
@@ -348,10 +349,24 @@ type calloutSignal struct {
 	fields         map[string]Value
 	key            string
 	idempotencyKey string
+	sleep          time.Duration // a pause instead of a callout
 }
 
 func (signal *calloutSignal) Error() string {
 	return "callout " + signal.operation + " must run outside the transaction"
+}
+
+// outsideAnswers are the callouts and pauses of one tap that are done: each
+// has its place in the order the action reached it, so asking a card machine
+// again in a REPEAT really asks again.
+type outsideAnswers struct {
+	callouts map[string]CalloutResult
+	slept    time.Duration
+}
+
+func (state *actionState) outsideKey(operation string, fields map[string]Value) string {
+	state.outsideSeen++
+	return calloutCacheKey(fmt.Sprintf("%s#%d", operation, state.outsideSeen), fields)
 }
 
 // calloutCacheKey identifies one callout by operation and the
@@ -362,6 +377,24 @@ func calloutCacheKey(operation string, fields map[string]Value) string {
 		encoded = []byte("{}")
 	}
 	return operation + "\x00" + string(encoded)
+}
+
+// pause waits between the tries of a REPEAT: outside the save, so no page and
+// no database connection is held. It says no when 55 seconds are used up.
+func (state *actionState) pause(ctx context.Context, seconds float64) (bool, error) {
+	wait := time.Duration(math.Max(0, math.Min(30, seconds)) * float64(time.Second))
+	outside, _ := ctx.Value(calloutCacheContextKey{}).(*outsideAnswers)
+	if wait == 0 || outside == nil {
+		return true, nil
+	}
+	key := state.outsideKey("SLEEP", nil)
+	if _, done := outside.callouts[key]; done {
+		return true, nil
+	}
+	if outside.slept+wait > 55*time.Second {
+		return false, nil
+	}
+	return false, &calloutSignal{key: key, sleep: wait}
 }
 
 var (
@@ -561,12 +594,8 @@ func (state *actionState) runAnswer(ctx context.Context, bindingKey string, even
 // the step to run.
 func (state *actionState) guardsPass(ctx context.Context, current *step) (bool, error) {
 	for _, guard := range current.Guards {
-		value, err := state.eval(ctx, guard.Condition)
-		if err != nil {
+		if value, err := state.condition(ctx, guard.Condition); err != nil || !value {
 			return false, err
-		}
-		if !truthy(value) {
-			return false, nil
 		}
 	}
 	return true, nil
@@ -615,9 +644,17 @@ func (state *actionState) evalCriteria(ctx context.Context, fields []stepFieldVa
 			relationship = []string{field.Field[:dot]}
 			name = field.Field[dot+1:]
 		}
+		operator := FilterEqual
+		if state.inputs.Live != nil {
+			leaf, err := uiCriterion(name, relationship, value)
+			if err != nil {
+				return nil, err
+			}
+			operator = leaf.Operator
+		}
 		criteria = append(criteria, Criterion{
 			Field: name, RelationshipPath: relationship,
-			Operator: FilterEqual, Value: value,
+			Operator: operator, Value: value,
 		})
 	}
 	return criteria, nil
@@ -636,7 +673,35 @@ func recordIDText(value Value) string {
 func (state *actionState) setAlias(alias string, value Value) {
 	if alias != "" {
 		state.variables[alias] = value
+		delete(state.aliasObjects, alias)
+		state.kinds = nil
 	}
+}
+
+// setRecord holds a record of an Object under a name (AS). On a page its dates
+// read as the live UI's own ("2026-12-24T00:00:00.000Z").
+func (state *actionState) setRecord(ctx context.Context, alias, object string, value Value) error {
+	if alias == "" {
+		return nil
+	}
+	record, ok := value.(Record)
+	if ok && state.inputs.Live != nil && state.core != nil {
+		record = maps.Clone(record)
+		if err := (&Server{core: state.core}).uiRecords(ctx, state.session, object, record); err != nil {
+			return err
+		}
+		value = record
+	}
+	known := state.aliasObjects[alias] == object
+	if _, held := state.variables[alias]; !held || !known {
+		state.kinds = nil
+	}
+	state.variables[alias] = value
+	if state.aliasObjects == nil {
+		state.aliasObjects = map[string]string{}
+	}
+	state.aliasObjects[alias] = object
+	return nil
 }
 
 func (state *actionState) runStep(ctx context.Context, current *step) error {
@@ -669,11 +734,10 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 	case "IF":
 		condition := true
 		if len(current.Values) > 0 {
-			value, err := state.eval(ctx, current.Values[0])
-			if err != nil {
+			var err error
+			if condition, err = state.condition(ctx, current.Values[0]); err != nil {
 				return err
 			}
-			condition = truthy(value)
 		}
 		if condition {
 			return state.runSteps(ctx, current.Body)
@@ -687,7 +751,7 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		if err != nil {
 			return err
 		}
-		state.variables[current.Object] = value
+		state.setAlias(current.Object, value)
 		return nil
 	case "STATE":
 		if len(current.Values) == 0 {
@@ -697,7 +761,7 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		if err != nil {
 			return err
 		}
-		state.variables[current.Object] = value
+		state.setAlias(current.Object, value)
 		SetPageValue(state.inputs.Values, current.Object, value)
 		state.addEffect(Effect{Kind: EffectSetValue, Component: current.Object, Value: value, pageState: true})
 		return nil
@@ -720,15 +784,19 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		}
 		// Shown after the save. What follows OK runs when it is tapped;
 		// the other steps of this action go on.
-		state.addEffect(Effect{Kind: EffectInfoScreen, Message: message, Style: style, Size: size,
+		state.addEffect(Effect{Kind: EffectInfoScreen, Message: toText(message), said: message, Style: style, Size: size,
 			Yes: state.answerEvent(current, "yes", current.Body)})
 		return nil
 	case "CONFIRMSCREEN":
 		return state.confirmScreen(ctx, current)
 	case "LOCATION":
-		answer, ok := state.inputs.Answers["location"]
+		key := "location"
+		if state.inputs.Live != nil {
+			key = deviceStepKey("LOCATION")
+		}
+		answer, ok := state.inputs.Answers[key]
 		if !ok {
-			state.needs = &NeedsInput{Kind: NeedsLocation, Key: "location"}
+			state.needs = &NeedsInput{Kind: NeedsLocation, Key: key}
 			return errNeedsInput
 		}
 		state.setAlias(current.Alias, answer)
@@ -748,7 +816,7 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 			effect.DeviceCommand = toText(values[1])
 		}
 		if len(values) > 2 {
-			effect.Text = toText(values[2])
+			effect.Text, effect.textGiven = toText(values[2]), true
 		}
 		state.addEffect(effect)
 		return nil
@@ -875,20 +943,18 @@ func (state *actionState) screenEffect(ctx context.Context, current *step) error
 	return nil
 }
 
-func (state *actionState) messageStyleSize(ctx context.Context, current *step) (string, string, string, error) {
-	message := ""
-	if current.Message != nil {
-		value, err := state.eval(ctx, current.Message)
+func (state *actionState) messageStyleSize(ctx context.Context, current *step) (Value, string, string, error) {
+	var message Value = ""
+	node := current.Message
+	if node == nil && len(current.Values) > 0 {
+		node = current.Values[0]
+	}
+	if node != nil {
+		value, err := state.eval(ctx, node)
 		if err != nil {
 			return "", "", "", err
 		}
-		message = toText(value)
-	} else if len(current.Values) > 0 {
-		value, err := state.eval(ctx, current.Values[0])
-		if err != nil {
-			return "", "", "", err
-		}
-		message = toText(value)
+		message = value
 	}
 	style, size := "", ""
 	if current.Style != nil {
@@ -914,7 +980,7 @@ func (state *actionState) confirmScreen(ctx context.Context, current *step) erro
 		return err
 	}
 	// Shown after the save; Yes and No run as actions of their own.
-	state.addEffect(Effect{Kind: EffectConfirmScreen, Message: message, Style: style, Size: size,
+	state.addEffect(Effect{Kind: EffectConfirmScreen, Message: toText(message), said: message, Style: style, Size: size,
 		Yes: state.answerEvent(current, "yes", current.Body),
 		No:  state.answerEvent(current, "no", current.ElseBody)})
 	return nil
@@ -928,27 +994,17 @@ func (state *actionState) waitStep(ctx context.Context, current *step) error {
 	if err != nil {
 		return err
 	}
-	seconds := 0.0
+	minutes, extra := 0.0, 0.0
 	if len(values) > 0 {
-		minutes, err := toNumber(values[0])
-		if err != nil {
-			return err
-		}
-		seconds += minutes * 60
+		minutes = jsNumberOf(values[0])
 	}
 	if len(values) > 1 {
-		extra, err := toNumber(values[1])
-		if err != nil {
-			return err
-		}
-		seconds += extra
+		extra = jsNumberOf(values[1])
 	}
-	// Main clamp: 1 second to 365 days.
-	if seconds < 1 {
-		seconds = 1
-	}
-	if seconds > 365*24*3600 {
-		seconds = 365 * 24 * 3600
+	seconds := minutes*60 + extra
+	if minutes != math.Trunc(minutes) || extra != math.Trunc(extra) || minutes < 0 || extra < 0 || extra >= 60 ||
+		seconds < 1 || seconds > 365*24*3600 {
+		return fmt.Errorf("WAIT needs whole minutes and seconds (0-59), at least 1 second")
 	}
 	state.waitDelay = time.Duration(seconds) * time.Second
 	resumeStep := "wait:" + freshIdempotencyKey()
@@ -980,6 +1036,10 @@ func (state *actionState) parkWaitPayload() {
 	if state.pkg != nil {
 		app = state.pkg.app
 	}
+	var live *continuationPage
+	if state.inputs.Live != nil {
+		live = &continuationPage{RowObject: state.inputs.Live.rowObject, Aliases: state.aliasObjects}
+	}
 	core.waitPayloads[state.waitRequest.ResumeStep] = continuationPayload{
 		ResumeStep: state.waitRequest.ResumeStep,
 		Session:    snapshotSession(state.session),
@@ -989,6 +1049,7 @@ func (state *actionState) parkWaitPayload() {
 		Values:     state.inputs.Values,
 		Variables:  variables,
 		Steps:      state.waitRemaining,
+		Page:       live,
 	}
 }
 
@@ -1053,6 +1114,15 @@ func (state *actionState) stepRecordID(ctx context.Context, current *step) (stri
 	return "", nil
 }
 
+// savedRecordID is the record a save is about; a blank Id saves nothing.
+func (state *actionState) savedRecordID(ctx context.Context, current *step) (string, error) {
+	recordID, err := state.stepRecordID(ctx, current)
+	if err == nil && state.inputs.Live != nil && !guestRecordPattern.MatchString(recordID) {
+		err = fmt.Errorf("%s needs a record Id", current.Name)
+	}
+	return recordID, err
+}
+
 func (state *actionState) getRecord(ctx context.Context, current *step) error {
 	if state.core == nil || state.core.services.Data == nil {
 		return &Error{Code: CodeUnavailable, Message: "Record data is not available"}
@@ -1060,6 +1130,10 @@ func (state *actionState) getRecord(ctx context.Context, current *step) error {
 	criteria, err := state.evalCriteria(ctx, current.Fields)
 	if err != nil {
 		return err
+	}
+	if state.inputs.Live != nil && len(criteria) == 1 && criteria[0].Field == "Id" && len(criteria[0].RelationshipPath) == 0 &&
+		!guestRecordPattern.MatchString(toText(criteria[0].Value)) {
+		return state.setRecord(ctx, recordAlias(current), current.Object, Record{})
 	}
 	var record Record
 	var found bool
@@ -1094,12 +1168,14 @@ func (state *actionState) getRecord(ctx context.Context, current *step) error {
 	if !found || record == nil {
 		record = Record{}
 	}
+	return state.setRecord(ctx, recordAlias(current), current.Object, record)
+}
+
+func recordAlias(current *step) string {
 	if current.Alias != "" {
-		state.variables[current.Alias] = record
-	} else {
-		state.variables[current.Object] = record
+		return current.Alias
 	}
-	return nil
+	return current.Object
 }
 
 func (state *actionState) writeRecord(ctx context.Context, current *step) error {
@@ -1118,10 +1194,9 @@ func (state *actionState) writeRecord(ctx context.Context, current *step) error 
 			return err
 		}
 		state.created = append(state.created, CreatedRecord{Object: current.Object, ID: recordIDText(saved)})
-		state.setAlias(current.Alias, saved)
-		return nil
+		return state.setRecord(ctx, current.Alias, current.Object, saved)
 	case "UPDATERECORD":
-		recordID, err := state.stepRecordID(ctx, current)
+		recordID, err := state.savedRecordID(ctx, current)
 		if err != nil {
 			return err
 		}
@@ -1133,10 +1208,9 @@ func (state *actionState) writeRecord(ctx context.Context, current *step) error 
 		if err != nil {
 			return err
 		}
-		state.setAlias(current.Alias, saved)
-		return nil
+		return state.setRecord(ctx, current.Alias, current.Object, saved)
 	default: // DELETERECORD
-		recordID, err := state.stepRecordID(ctx, current)
+		recordID, err := state.savedRecordID(ctx, current)
 		if err != nil {
 			return err
 		}
@@ -1181,7 +1255,7 @@ func (state *actionState) forEach(ctx context.Context, current *step) error {
 			children := make([]*Filter, 0, len(criteria))
 			for _, criterion := range criteria {
 				children = append(children, &Filter{
-					Operator: FilterEqual, Field: criterion.Field,
+					Operator: criterion.Operator, Field: criterion.Field,
 					RelationshipPath: criterion.RelationshipPath, Value: criterion.Value,
 				})
 			}
@@ -1192,7 +1266,7 @@ func (state *actionState) forEach(ctx context.Context, current *step) error {
 			return err
 		}
 		if result.Total > 500 || len(result.Records) > 500 {
-			return fmt.Errorf("FOREACH over %s matched more than 500 records", current.Object)
+			return fmt.Errorf("FOREACH matches more than 500 records; narrow the criteria")
 		}
 		for _, record := range result.Records {
 			items = append(items, record)
@@ -1200,7 +1274,11 @@ func (state *actionState) forEach(ctx context.Context, current *step) error {
 	}
 	for _, item := range items {
 		// The alias keeps the last item after the loop, as today.
-		state.setAlias(current.Alias, item)
+		if current.Source != nil {
+			state.setAlias(current.Alias, item)
+		} else if err := state.setRecord(ctx, current.Alias, current.Object, item); err != nil {
+			return err
+		}
 		stop, err := state.runLoopBody(ctx, current.Body)
 		if err != nil {
 			return err
@@ -1217,15 +1295,12 @@ func (state *actionState) whileLoop(ctx context.Context, current *step) error {
 		return fmt.Errorf("WHILE has no condition")
 	}
 	for bodies := 0; ; bodies++ {
-		condition, err := state.eval(ctx, current.Values[0])
-		if err != nil {
+		condition, err := state.condition(ctx, current.Values[0])
+		if err != nil || !condition {
 			return err
 		}
-		if !truthy(condition) {
-			return nil
-		}
 		if bodies >= 1000 {
-			return fmt.Errorf("WHILE ran 1000 times without finishing")
+			return fmt.Errorf("Do loop stopped after 1000 rounds")
 		}
 		stop, err := state.runLoopBody(ctx, current.Body)
 		if err != nil {
@@ -1249,14 +1324,14 @@ func (state *actionState) countedLoop(ctx context.Context, current *step) error 
 	if err != nil {
 		return err
 	}
-	number, err := toNumber(value)
+	number, err := state.formulaNumber(value)
 	if err != nil {
 		return err
 	}
-	times := int(math.Trunc(number))
-	if times < 0 || times > 500 {
-		return fmt.Errorf("LOOP times must be between 0 and 500, got %d", times)
+	if number = math.Trunc(number); number < 0 || number > 500 {
+		return fmt.Errorf("LOOP runs from 0 to 500 times (asked for %s)", jsNumberText(number))
 	}
+	times := int(number)
 	alias := current.Alias
 	if alias == "" {
 		alias = "Loop"
@@ -1301,9 +1376,10 @@ func (state *actionState) repeatLoop(ctx context.Context, current *step) error {
 			}
 		}
 	}
-	everySeconds = math.Max(0, math.Min(30, everySeconds))
+	if math.IsNaN(maxTimes) || math.Trunc(maxTimes) == 0 {
+		maxTimes = 1
+	}
 	times := int(math.Max(1, math.Min(200, math.Trunc(maxTimes))))
-	slept := time.Duration(0)
 	for run := 1; run <= times; run++ {
 		stop, err := state.runLoopBody(ctx, current.Body)
 		if err != nil {
@@ -1324,21 +1400,9 @@ func (state *actionState) repeatLoop(ctx context.Context, current *step) error {
 		if run == times {
 			break
 		}
-		wait := time.Duration(everySeconds * float64(time.Second))
-		if slept+wait > 55*time.Second {
-			wait = 55*time.Second - slept
+		if more, err := state.pause(ctx, everySeconds); err != nil || !more {
+			return err
 		}
-		if wait <= 0 {
-			continue
-		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-		slept += wait
 	}
 	return nil
 }
@@ -1364,9 +1428,9 @@ func (state *actionState) calloutStep(ctx context.Context, current *step) error 
 	if err != nil {
 		return err
 	}
-	key := calloutCacheKey(current.Object, fields)
-	if cache, ok := ctx.Value(calloutCacheContextKey{}).(map[string]CalloutResult); ok {
-		if cached, found := cache[key]; found {
+	key := state.outsideKey(current.Object, fields)
+	if outside, ok := ctx.Value(calloutCacheContextKey{}).(*outsideAnswers); ok {
+		if cached, found := outside.callouts[key]; found {
 			state.setAlias(current.Alias, cached.Body)
 			return nil
 		}
@@ -1403,6 +1467,16 @@ func (state *actionState) messageStep(ctx context.Context, current *step) error 
 	return nil
 }
 
+// deviceStepKey names a step the browser does (GPS, a drawn PDF) as the live
+// UI does, so its answer is found again.
+func deviceStepKey(name string, args ...string) string {
+	var text strings.Builder
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(append([]string{}, args...))
+	return name + ":" + strings.TrimSpace(text.String())
+}
+
 func (state *actionState) createPDFStep(ctx context.Context, current *step) error {
 	recordID, err := state.stepRecordID(ctx, current)
 	if err != nil {
@@ -1430,6 +1504,13 @@ func (state *actionState) createPDFStep(ctx context.Context, current *step) erro
 	key := "createPdf"
 	if state.pdfs > 1 {
 		key = fmt.Sprintf("createPdf%d", state.pdfs)
+	}
+	if state.inputs.Live != nil {
+		key = deviceStepKey("CREATEPDF", current.Object, recordID)
+		if answer, ok := state.inputs.Answers[key]; ok {
+			state.setAlias(current.Alias, answer)
+			return nil
+		}
 	}
 	if answer, ok := state.inputs.Answers[key]; ok {
 		fileID := ""

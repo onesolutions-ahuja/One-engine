@@ -106,6 +106,11 @@ type Server struct {
 	services Services
 }
 
+// testCallouts lets a test's own server (publishGoParity.test.ts) call a pretend
+// provider on this machine. Only a build with -ldflags -X can set it: no
+// setting or package of a running server reaches it.
+var testCallouts string
+
 // NewServer loads tenant packages and wires every service.
 func NewServer(ctx context.Context, config Config) (*Server, error) {
 	if config.PlatformHost == "" {
@@ -164,6 +169,7 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		core.memory = newMemoryState(config.Memory)
 		core.allowInsecureCallouts = config.Memory != nil && config.Memory.AllowInsecureCallouts
 	}
+	core.allowInsecureCallouts = core.allowInsecureCallouts || testCallouts != ""
 	server.core = core
 	// Like main: a missing named credential never stops the app serving.
 	// The action that uses it fails with main's error at call time; here
@@ -307,6 +313,7 @@ type engineCore struct {
 	platformEventQueue []publishedEvent
 	orchestrationStage map[string]*orchestrationStageState
 	txFrame            *txFrame
+	outer              *engineCore // the server itself, when this core is a transaction's
 }
 
 type idempotentResult struct {

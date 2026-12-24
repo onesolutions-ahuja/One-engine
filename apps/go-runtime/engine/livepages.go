@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The pages of a GO app, for the live UI. Publish GO wrote them once
@@ -340,6 +344,9 @@ func (server *Server) liveCallOf(request *http.Request, session *Session) (*tena
 	if guestRecordPattern.MatchString(call.Request.SessionID) {
 		session.pageSession = call.Request.SessionID
 	}
+	if _, err := time.LoadLocation(call.Request.TimeZone); err == nil && call.Request.TimeZone != "" {
+		session.timeZone = call.Request.TimeZone // the device's own clock
+	}
 	found, code := pkg.liveCode(call.BuildID)
 	return found, code, call, nil
 }
@@ -560,7 +567,7 @@ func (server *Server) liveExecute(request *http.Request, session Session) (any, 
 		if errors.Is(err, ErrSessionInvalid) {
 			return nil, err
 		}
-		return failed(uiErrorText(err)), nil
+		return failed(liveErrorText(err)), nil
 	}
 	if result.Needs != nil {
 		answer := failed("")
@@ -588,6 +595,18 @@ func (server *Server) liveExecute(request *http.Request, session Session) (any, 
 		answer["error"] = strings.Join(result.Warnings, "; ")
 	}
 	return answer, nil
+}
+
+// liveErrorText is why an action stopped, in the words the live UI shows. What
+// the database itself says stays inside.
+func liveErrorText(err error) string {
+	var known *Error
+	var database *pgconn.PgError
+	if errors.As(err, &known) || errors.As(err, &database) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, pgx.ErrTxClosed) {
+		return uiErrorText(err)
+	}
+	return err.Error()
 }
 
 // liveState is what the action set on its own page, in the live UI's shape.
@@ -676,7 +695,7 @@ func liveEffects(code *liveCode, action liveAction, effects []Effect) []any {
 			if name = "INFO"; effect.Kind == EffectConfirmScreen {
 				name = "CONFIRM"
 			}
-			args = []any{effect.Message, key(effect.Yes), key(effect.No), "", "", effect.Style, effect.Size}
+			args = []any{effect.said, key(effect.Yes), key(effect.No), "", "", effect.Style, effect.Size}
 		case EffectPageValue:
 			name, args = "PAGEVALUE", []any{effect.Page, effect.Component, effect.Property, effect.Value}
 		case EffectRunOnPage:
@@ -686,7 +705,9 @@ func liveEffects(code *liveCode, action liveAction, effects []Effect) []any {
 		case EffectFilter:
 			name, args = "FILTER", []any{effect.Component, effect.Value}
 		case EffectDevice:
-			name, args = "DEVICE", []any{effect.Device, effect.DeviceCommand, effect.Text}
+			if name, args = "DEVICE", []any{effect.Device, effect.DeviceCommand}; effect.textGiven {
+				args = append(args, effect.Text)
+			}
 		case EffectPrint:
 			if name, args = "PRINT", []any{effect.Template, effect.RecordID}; effect.Device != "" {
 				args = append(args, effect.Device)
@@ -777,6 +798,10 @@ func (server *Server) liveValues(ctx context.Context, request *http.Request, ses
 	if id := toText(tap["recordId"]); guestRecordPattern.MatchString(id) && uiNamePattern.MatchString(sent.RowObject) {
 		record, err := server.services.Records.Get(ctx, session, sent.RowObject, id)
 		if err == nil {
+			record = maps.Clone(record)
+			if err := server.uiRecords(ctx, session, sent.RowObject, record); err != nil {
+				return nil, err
+			}
 			row := map[string]any(record)
 			tap["record"], values[sent.RowObject] = row, row
 		} else if !IsNotFound(err) {
@@ -797,11 +822,13 @@ func (server *Server) liveValues(ctx context.Context, request *http.Request, ses
 // (page-session-values.ts, same table and names).
 type livePage struct {
 	page, session, turn string
+	rowObject           string // the Object of the tapped row
 	typed, owned        map[string]bool
 }
 
 func newLivePage(code *liveCode, sent liveRequest) *livePage {
-	live := &livePage{page: code.Page, session: sent.SessionID, typed: map[string]bool{}, owned: map[string]bool{}}
+	live := &livePage{page: code.Page, session: sent.SessionID, rowObject: sent.RowObject,
+		typed: map[string]bool{}, owned: map[string]bool{}}
 	for _, name := range code.Typed {
 		live.typed[name] = true
 	}

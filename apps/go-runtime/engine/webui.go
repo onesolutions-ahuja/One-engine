@@ -41,6 +41,7 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 		method, path, _ := strings.Cut(route, " ")
 		mux.HandleFunc(method+" "+uiPrefix+path, server.requireSession(
 			func(writer http.ResponseWriter, request *http.Request, session Session) {
+				request = request.WithContext(WithOrigin(request.Context(), siteOf(request)))
 				answer, err := run(request, session)
 				if err != nil {
 					writeUIError(writer, err)
@@ -69,8 +70,27 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 	handle("PATCH /records/{object}/{id}", server.uiUpdate)
 	handle("DELETE /records/{object}/{id}", server.uiDelete)
 	handle("POST /till-device/current", server.uiTill)
+	handle("POST /apps/{app}/flows/{flow}/execute", server.uiFlow)
 	server.registerLiveRoutes(mux, handle)
 	mux.HandleFunc("GET "+uiPrefix+"/live-changes", server.requireSession(server.uiLive))
+}
+
+var siteHostPattern = regexp.MustCompile(`^[A-Za-z0-9.-]+(:\d{1,5})?$`)
+
+// siteOf is this site's address, for links that are sent out (requestOrigin,
+// PageScriptController.ts).
+func siteOf(request *http.Request) string {
+	scheme, host, ok := strings.Cut(request.Header.Get("Origin"), "://")
+	if ok && (scheme == "http" || scheme == "https") && siteHostPattern.MatchString(host) {
+		return scheme + "://" + host
+	}
+	if !siteHostPattern.MatchString(request.Host) {
+		return ""
+	}
+	if request.TLS != nil || strings.EqualFold(request.Header.Get("X-Forwarded-Proto"), "https") {
+		return "https://" + request.Host
+	}
+	return "http://" + request.Host
 }
 
 // writeUIError answers {"error": "words"}, as the main server does.
@@ -709,4 +729,51 @@ func (server *Server) uiLive(writer http.ResponseWriter, request *http.Request, 
 			}
 		}
 	}
+}
+
+// --- flows ---
+
+// uiFlow runs a flow of this app (FLOW in a button): all of its saves or none,
+// and its messages after them. A flow with screens has no Go version yet: the
+// page is told so and asks the main server.
+func (server *Server) uiFlow(request *http.Request, session Session) (any, error) {
+	pkg, err := server.livePackage(request, session)
+	if err != nil {
+		return nil, err
+	}
+	name := request.PathValue("flow")
+	flow := pkg.flowByAPI(name)
+	if flow == nil || len(flow.Elements) == 0 || flow.hasScreen() {
+		return mainAnswer, nil
+	}
+	var inputs map[string]Value
+	if err := readLiveJSON(request, &inputs); err != nil {
+		return nil, uiInvalid("Invalid Flow inputs")
+	}
+	session.appAPI = pkg.app.AppAPI
+	queue := &postCommitQueue{}
+	ctx := context.WithValue(withRequestCache(request.Context()), postCommitContextKey{}, queue)
+	outputs := map[string]Value{}
+	err = server.services.Transactions.InTransaction(ctx, session, TransactionOptions{}, func(tx Services) error {
+		var runErr error
+		outputs, runErr = tx.Flows.RunFlow(ctx, session, name, inputs)
+		return runErr
+	})
+	if err != nil {
+		return nil, &Error{Code: CodeValidation, Message: liveErrorText(err)}
+	}
+	answer := map[string]any{"status": "completed", "completed": true, "outputs": outputs}
+	if warnings := queue.run(); len(warnings) > 0 {
+		answer["error"] = strings.Join(warnings, "; ")
+	}
+	return answer, nil
+}
+
+func (flow *packageFlow) hasScreen() bool {
+	for _, element := range flow.Elements {
+		if element.Type == "Screen" {
+			return true
+		}
+	}
+	return false
 }

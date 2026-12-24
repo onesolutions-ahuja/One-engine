@@ -33,6 +33,13 @@ type continuationPayload struct {
 	Variables  map[string]Value `json:"variables"`
 	Steps      []*step          `json:"steps"`
 	Flow       *flowResume      `json:"flow,omitempty"`
+	// Page: the waiting action is one of the live UI's.
+	Page *continuationPage `json:"page,omitempty"`
+}
+
+type continuationPage struct {
+	RowObject string            `json:"rowObject"`
+	Aliases   map[string]string `json:"aliases"`
 }
 
 // flowResume is a paused flow interview (Wait element): resume at
@@ -183,12 +190,18 @@ func (core *engineCore) executeContinuation(ctx context.Context, payload continu
 				txCore = *txTransactions.core
 			}
 			txCore.services = tx
+			if payload.Page != nil {
+				inputs.Live = &livePage{rowObject: payload.Page.RowObject}
+			}
 			state := newActionState(&txCore, session, pkg, inputs)
 			state.bindingKey = payload.BindingKey
 			state.event = payload.Event
 			state.continuation = true
 			for name, value := range payload.Variables {
 				state.variables[name] = value
+			}
+			if payload.Page != nil {
+				state.aliasObjects = payload.Page.Aliases
 			}
 			_, err := state.runStepsResult(actionContext, payload.Steps)
 			return err

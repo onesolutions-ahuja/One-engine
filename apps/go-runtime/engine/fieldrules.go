@@ -806,7 +806,7 @@ func normalizeFieldValueForWrite(rule *fieldRule, value Value) (Value, error) {
 	case "reference":
 		text, ok := value.(string)
 		if !ok || !uuidPattern.MatchString(text) {
-			return nil, validationError("Invalid relationship target: "+rule.api, rule.api)
+			return nil, validationError("Invalid relationship: "+rule.api, rule.api)
 		}
 		return text, nil
 	case "text", "longtext", "richtext", "encryptedtext", "file", "image":

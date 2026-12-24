@@ -4,25 +4,30 @@ One command on the server. Safe to re-run. Current app untouched
 except one API restart (health-checked).
 
 Production model: Publish GO writes one folder per app version. The browser
-runs the same TS app as the normal Publish; the shared Go server runs its
-data and buttons from the JSON package in that folder.
+runs the live app's own UI (the same `apps/web` files, built once more per
+release as `dist/go-ui`); the shared Go server answers its pages, lists,
+totals, saves and buttons.
 
 ```
 /opt/metadrive/go-publish/tenants/<tenant>/apps/<app>/
   current.json          the live version (rollback = write an older number)
   versions/<n>/         the newest 10 are kept
-    web/                what the browser opens (index.html, app.<hash>.js/.css)
-    source/             the plain TS app
-    actions.json        button -> Go action
+    web/                the live UI (linked files: ten versions take the room of one)
+    live/               this version's pages and their code files
+    live.json           which page opens where; button -> Go action
     ui, functions, data, permissions, manifest .json   what the Go server runs
 ```
 
-**After this update, press Publish GO once for every GO app.** Versions
-published before it hold a Flutter app, which is no longer served.
+Publish GO takes the UI from `GO_UI_DIR`, by default
+`/var/www/metadrive-frontend/current/go-ui`: deploy the web app first.
 
-Which server answers: records, totals, buttons, the till and live changes go
-to Go (`/api/go/ui`); sign-in, users, pictures, PDFs, messages, flows and
-guest links stay on Node (`/api`). One sign-in works on both.
+**After this update, press Publish GO once for every GO app.**
+
+Which server answers: pages, records, totals, saves and buttons go to Go
+(`/api/go/ui`). Sign-in, the app's settings, searches, pictures, PDFs,
+messages, flows, paired screens, live changes, and everything about people,
+rights and till devices stay on Node (`/api`). A button Go could not convert
+also runs on Node, and the publish report names it. One sign-in works on both.
 
 ## Run it (Windows)
 

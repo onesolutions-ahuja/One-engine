@@ -1148,9 +1148,8 @@ class _TapRun extends _PageRead {
         final List<Object?> given = _list(step['values']);
         variables[object] =
             given.isEmpty ? null : smartEvaluate(given.first, this);
-      case 'STATE' || 'VALUE':
+      case 'VALUE':
         final Object? given = _first(step);
-        if (step['name'] == 'STATE') variables[object] = given;
         _setPage(object, '', given);
         _effect('set-value', <Object?, Object?>{
           'Component': object,

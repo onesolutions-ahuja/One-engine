@@ -107,7 +107,7 @@ export type PageCodeResult={
  needs?:{name:string;args:unknown[];key:string};
  /** Every record the action created, updated or deleted, as saved. */
  changes:RecordChange[];
- /** Page state the action set (STATE steps). */
+ /** Page state the action set . */
  state:Record<string,unknown>;
  /** UI steps for the browser, in order (SCREEN, PRINT, LOCKSCREEN, PAIRDISPLAY, ...). */
  effects:Array<{name:string;args:unknown[]}>;
@@ -268,7 +268,7 @@ export class ServerScope{
  timeZone(){return this.request.timeZone||this.identity?.user.timeZone||'UTC';}
  state(name:string){
   if(Object.prototype.hasOwnProperty.call(this.stateChanges,name))return this.stateChanges[name]??'';
-  // A STATE key a server action set: the server's copy, never the device's.
+  // A page state key a server action set: the server's copy, never the device's.
   const kept=this.held?.values.get(heldName.state(name));
   if(kept)return kept.v===null||kept.v===undefined?'':kept.v;
   const value=this.request.state[name];

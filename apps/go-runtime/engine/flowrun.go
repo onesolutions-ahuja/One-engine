@@ -61,6 +61,7 @@ type flowRun struct {
 
 	vars      map[string]Value
 	resources map[string]*flowResource
+	shapes    []flowShape
 	record    Record // $Record (trigger/scheduled record)
 	prior     Record // $Record__Prior
 	mutated   Record // before-save $Record mutations
@@ -68,17 +69,17 @@ type flowRun struct {
 
 	steps     int
 	callStack []string
-	loops     map[string]*flowLoopCursor
+	loops     map[string]int  // Loop element: the item it takes next
 	formulas  map[string]bool // formula resources being evaluated
 
 	faultMessage Value
 	faultCode    Value
 	waiting      bool
-}
 
-type flowLoopCursor struct {
-	items []Record
-	index int
+	form  *flowForm        // a run the live UI started: it may stop at a form
+	shown map[string]Value // the formulas the form shows
+
+	person map[string]Record // $User, $Profile and $Organization, once read
 }
 
 // errFlowRollback signals a Roll Back Records element: the segment
@@ -147,7 +148,7 @@ func (core *engineCore) newFlowRun(session Session, pkg *tenantPackage, flow *pa
 		core: core, session: session, pkg: pkg, flow: flow, phase: phase,
 		vars: map[string]Value{}, resources: map[string]*flowResource{},
 		record: record, prior: prior, mutated: Record{},
-		loops: map[string]*flowLoopCursor{}, formulas: map[string]bool{},
+		loops: map[string]int{}, formulas: map[string]bool{},
 		callStack: append(append([]string{}, callStack...), flow.APIName),
 	}
 	if start := flow.startElement(); start != nil {
@@ -165,6 +166,16 @@ func (core *engineCore) newFlowRun(session Session, pkg *tenantPackage, flow *pa
 			return nil, flowErrorf("Flow resource names must be unique valid identifiers")
 		}
 		run.resources[resource.Name] = resource
+	}
+	shapes, err := flow.shapes()
+	if err != nil {
+		return nil, err
+	}
+	run.shapes = shapes
+	for _, shape := range shapes {
+		if run.resources[shape.name] == nil {
+			run.resources[shape.name] = &flowResource{Name: shape.name, Type: shape.kind, DataType: shape.dataType}
+		}
 	}
 	if err := run.applyInputs(inputs); err != nil {
 		return nil, err
@@ -234,7 +245,9 @@ func (run *flowRun) execute(ctx context.Context, resumeElementID string) (map[st
 	}
 	for {
 		var segmentErr error
-		err := run.core.services.Transactions.InTransaction(ctx, run.session, TransactionOptions{},
+		// What runs after this part must not use its transaction: that one is closed then.
+		core := run.core
+		err := core.services.Transactions.InTransaction(ctx, run.session, TransactionOptions{},
 			func(tx Services) error {
 				txCore := *run.core
 				if txTransactions, ok := tx.Transactions.(*transactionService); ok {
@@ -245,7 +258,6 @@ func (run *flowRun) execute(ctx context.Context, resumeElementID string) (map[st
 				segment.core = &txCore
 				nextID, err := segment.walk(ctx, currentID)
 				*run = segment
-				run.core = segment.core
 				if err != nil {
 					var rollback *errFlowRollback
 					if errors.As(err, &rollback) {
@@ -257,6 +269,7 @@ func (run *flowRun) execute(ctx context.Context, resumeElementID string) (map[st
 				currentID = nextID
 				return nil
 			})
+		run.core = core
 		if segmentErr != nil {
 			// Rolled back to the segment savepoint; variables and
 			// loop state survive, as in the main runtime.
@@ -265,7 +278,7 @@ func (run *flowRun) execute(ctx context.Context, resumeElementID string) (map[st
 		if err != nil {
 			return nil, run.mutated, false, err
 		}
-		if run.waiting {
+		if run.waiting || run.form != nil && run.form.paused != nil {
 			return nil, run.mutated, true, nil
 		}
 		outputs, err := run.collectOutputs(ctx)
@@ -287,6 +300,9 @@ func (run *flowRun) walk(ctx context.Context, currentID string) (string, error) 
 		if err := run.checkPhase(element); err != nil {
 			return "", err
 		}
+		if element.Type == "Screen" && run.form != nil {
+			return currentID, run.showScreen(ctx, element)
+		}
 		selected, hasSelected, err := run.executeElementGuarded(ctx, element)
 		if err != nil {
 			var rollback *errFlowRollback
@@ -296,6 +312,7 @@ func (run *flowRun) walk(ctx context.Context, currentID string) (string, error) 
 			if fault := run.faultConnector(element); fault != nil && run.faultEligible(element) {
 				run.faultMessage = err.Error()
 				run.faultCode = flowFaultCode(err)
+				run.noWayBack()
 				currentID = fault.To
 				continue
 			}
@@ -303,6 +320,11 @@ func (run *flowRun) walk(ctx context.Context, currentID string) (string, error) 
 		}
 		if run.waiting {
 			return currentID, nil
+		}
+		switch element.Type {
+		case "Create Records", "CreateRecord", "Update Records", "Delete Records", "Subflow",
+			"HTTP Callout", "Action", "Publish Platform Event":
+			run.noWayBack()
 		}
 		if strings.EqualFold(element.Type, "End") {
 			return currentID, nil
@@ -312,6 +334,13 @@ func (run *flowRun) walk(ctx context.Context, currentID string) (string, error) 
 			return "", err
 		}
 		currentID = next.To
+	}
+}
+
+// noWayBack forgets the forms shown before something was saved or sent: Back must not repeat it.
+func (run *flowRun) noWayBack() {
+	if run.form != nil {
+		run.form.history = nil
 	}
 }
 
@@ -358,7 +387,8 @@ func (run *flowRun) executeElementGuarded(ctx context.Context, element *flowElem
 	}
 	var selected string
 	var hasSelected bool
-	err := run.core.services.Transactions.InTransaction(ctx, run.session, TransactionOptions{},
+	core := run.core
+	err := core.services.Transactions.InTransaction(ctx, run.session, TransactionOptions{},
 		func(tx Services) error {
 			txCore := *run.core
 			if txTransactions, ok := tx.Transactions.(*transactionService); ok {
@@ -374,6 +404,7 @@ func (run *flowRun) executeElementGuarded(ctx context.Context, element *flowElem
 			}
 			return err
 		})
+	run.core = core
 	return selected, hasSelected, err
 }
 
@@ -384,7 +415,9 @@ func (run *flowRun) checkPhase(element *flowElement) error {
 			run.flow.triggeredFlow() {
 			return flowErrorf("Record-Triggered Flows cannot pause at a Screen")
 		}
-		return &Error{Code: CodeUnavailable, Message: "Screen Flow screens are not available in GO Publish yet"}
+		if run.form == nil {
+			return flowErrorf("Subflow did not complete synchronously")
+		}
 	}
 	if run.phase != flowPhaseBeforeSave {
 		return nil
@@ -438,13 +471,16 @@ func (run *flowRun) collectOutputs(ctx context.Context) (map[string]Value, error
 		if !resource.AvailableForOutput {
 			continue
 		}
-		value, err := run.resolveResource(ctx, resource.Name)
-		if err != nil {
-			// Unset output variables are simply absent, as main.
-			var unknown *unknownFlowResource
-			if errors.As(err, &unknown) {
+		// Unset output variables are simply absent, as main.
+		if _, set := run.vars[resource.Name]; !set {
+			switch resource.Type {
+			case "Formula", "Constant", "Choice", "Text Template":
+			default:
 				continue
 			}
+		}
+		value, err := run.resolveResource(ctx, resource.Name)
+		if err != nil {
 			return nil, err
 		}
 		outputs[resource.Name] = value
@@ -588,6 +624,97 @@ func parseFlowReference(text string) (string, []string, bool) {
 // evalExpr evaluates a converted expression with flow variables and
 // $Record globals in scope.
 func (run *flowRun) evalExpr(ctx context.Context, node *exprNode) (Value, error) {
+	node, err := run.settleErrors(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	// Every name is looked up first, also in the part of an IF that is not used: a name the flow
+	// does not know is an error, as in the main runtime.
+	paths := map[string][]string{}
+	collectExprPaths(node, paths)
+	for _, name := range sortedPaths(paths) {
+		if path := paths[name]; !strings.HasPrefix(path[0], "$") || path[0] == "$Record" || path[0] == "$Record__Prior" {
+			if _, err := run.resolveReference(ctx, path[0], path[1:]); err != nil {
+				return nil, err
+			}
+		}
+	}
+	value, err := run.evalSettled(ctx, node)
+	if err != nil && strings.HasPrefix(err.Error(), "#DIV/0!") {
+		err = flowErrorf("Division by zero")
+	}
+	return value, err
+}
+
+// settleErrors works out each IFERROR first, as only there may a name be unknown, and what is asked
+// about the person.
+func (run *flowRun) settleErrors(ctx context.Context, node *exprNode) (*exprNode, error) {
+	if node == nil {
+		return nil, nil
+	}
+	if node.Kind == "call" && strings.EqualFold(node.Name, "IFERROR") && len(node.Args) == 2 {
+		value, err := run.evalExpr(ctx, node.Args[0])
+		if err != nil {
+			if value, err = run.evalExpr(ctx, node.Args[1]); err != nil {
+				return nil, err
+			}
+		}
+		return &exprNode{Kind: "literal", Value: value}, nil
+	}
+	if path := referencePath(node); node.Kind == "reference" && len(path) > 1 {
+		switch path[0] {
+		case "$User", "$Profile", "$Organization", "$Permission":
+			value, err := run.resolveReference(ctx, path[0], path[1:])
+			return &exprNode{Kind: "literal", Value: value}, err
+		}
+	}
+	settled := *node
+	var err error
+	if settled.Left, err = run.settleErrors(ctx, node.Left); err != nil {
+		return nil, err
+	}
+	if settled.Right, err = run.settleErrors(ctx, node.Right); err != nil {
+		return nil, err
+	}
+	if settled.Operand, err = run.settleErrors(ctx, node.Operand); err != nil {
+		return nil, err
+	}
+	settled.Args = make([]*exprNode, len(node.Args))
+	for index, arg := range node.Args {
+		if settled.Args[index], err = run.settleErrors(ctx, arg); err != nil {
+			return nil, err
+		}
+	}
+	return &settled, nil
+}
+
+func collectExprPaths(node *exprNode, into map[string][]string) {
+	if node == nil {
+		return
+	}
+	if node.Kind == "reference" {
+		if path := referencePath(node); len(path) > 0 {
+			into[strings.Join(path, ".")] = path
+		}
+	}
+	collectExprPaths(node.Left, into)
+	collectExprPaths(node.Right, into)
+	collectExprPaths(node.Operand, into)
+	for _, arg := range node.Args {
+		collectExprPaths(arg, into)
+	}
+}
+
+func sortedPaths(paths map[string][]string) []string {
+	names := make([]string, 0, len(paths))
+	for name := range paths {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (run *flowRun) evalSettled(ctx context.Context, node *exprNode) (Value, error) {
 	state := newActionState(run.core, run.session, run.pkg, ActionInputs{})
 	for name, value := range run.vars {
 		state.variables[name] = value
@@ -645,12 +772,21 @@ func collectExprReferences(node *exprNode, into map[string]bool) {
 	}
 }
 
-// resolveResource returns one declared resource's current value.
+// resolveResource returns one declared resource's current value. A constant or a text is worked out
+// once and then kept until the next form or the end, as in the main runtime.
 func (run *flowRun) resolveResource(ctx context.Context, name string) (Value, error) {
 	resource := run.resources[name]
 	if value, exists := run.vars[name]; exists {
 		return value, nil
 	}
+	value, err := run.workOut(ctx, resource, name)
+	if err == nil && !strings.EqualFold(resource.Type, "Formula") {
+		run.vars[name] = value
+	}
+	return value, err
+}
+
+func (run *flowRun) workOut(ctx context.Context, resource *flowResource, name string) (Value, error) {
 	if resource == nil {
 		return nil, &unknownFlowResource{name: name}
 	}
@@ -732,31 +868,20 @@ func (run *flowRun) evalFormulaResource(ctx context.Context, resource *flowResou
 	}
 	switch strings.ToLower(resource.DataType) {
 	case "number", "currency", "percent":
-		if value == nil {
-			return nil, nil
-		}
-		number, numberErr := toNumber(value)
-		if numberErr != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+		number, isNumber := value.(float64)
+		if !isNumber || math.IsNaN(number) || math.IsInf(number, 0) {
 			return nil, flowErrorf("Flow formula did not return a finite number: %s", resource.Name)
 		}
 		return number, nil
 	case "boolean", "checkbox":
-		if value == nil {
-			return nil, nil
-		}
 		boolean, ok := value.(bool)
 		if !ok {
 			return nil, flowErrorf("Flow formula did not return a Boolean: %s", resource.Name)
 		}
 		return boolean, nil
-	case "text", "picklist", "id", "date", "datetime", "time":
-		if value == nil {
-			return nil, nil
-		}
-		if _, ok := value.(string); !ok {
-			return nil, flowErrorf("Flow formula did not return text: %s", resource.Name)
-		}
-		return value, nil
+	}
+	if _, isText := value.(string); value != nil && !isText {
+		return nil, flowErrorf("Flow formula did not return text: %s", resource.Name)
 	}
 	return value, nil
 }
@@ -794,6 +919,12 @@ func (run *flowRun) resolveReference(ctx context.Context, name string, path []st
 			recordType["Id"] = run.record["RecordTypeId"]
 		}
 		return walkPath(recordType, path), nil
+	case "$User", "$Profile", "$Organization":
+		if run.core.postgres() && len(path) > 0 {
+			return run.aboutPerson(ctx, name, path)
+		}
+	}
+	switch name {
 	case "$User":
 		user := Record{
 			"Id": run.session.userID, "Name": run.session.displayName,
@@ -905,7 +1036,9 @@ func (run *flowRun) interpolateTemplate(ctx context.Context, text string) (strin
 		switch value.(type) {
 		case nil:
 		case string, float64, bool:
-			result.WriteString(toText(value))
+			_, written, _ := flowScalarText(value)
+			text, _ := written.(string)
+			result.WriteString(text)
 		default:
 			return "", flowErrorf("Text template references a non-scalar resource")
 		}
@@ -1017,11 +1150,7 @@ func (core *engineCore) executeFlowResume(ctx context.Context, session Session, 
 	run.faultMessage = resume.FaultMessage
 	run.faultCode = resume.FaultCode
 	for elementID, snapshot := range resume.LoopVariables {
-		records, err := toRecordCollection(snapshot.Items)
-		if err != nil {
-			return err
-		}
-		run.loops[elementID] = &flowLoopCursor{items: records, index: snapshot.Index}
+		run.loops[elementID] = snapshot.Index
 	}
 	_, _, _, err = run.execute(ctx, resume.ElementID)
 	return err

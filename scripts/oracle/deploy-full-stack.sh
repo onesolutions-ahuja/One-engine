@@ -112,7 +112,7 @@ update_go_server() {
   mv -f "$program.new" "$program"
   systemctl restart metadrive-go.service || true
   port="$(systemctl show metadrive-go.service -p Environment --value | tr ' ' '\n' | sed -n 's/^PORT=//p' | tail -n 1)"
-  for attempt in $(seq 1 20); do
+  for attempt in $(seq 1 60); do
     if curl --silent --max-time 3 "http://127.0.0.1:${port:-8090}/api/go/host?host=localhost" >/dev/null; then
       report_oci_progress 'GO app server updated'
       echo "GO app server updated to $SHA"

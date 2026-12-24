@@ -321,8 +321,7 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 	}
 	credential, err := service.loadByName(ctx, session, provider.credentialName)
 	if err != nil {
-		if strings.Contains(err.Error(), "credential unavailable") ||
-			strings.Contains(err.Error(), "Credential unavailable") {
+		if strings.Contains(err.Error(), "Credential unavailable") {
 			return CalloutResult{}, &Error{Code: CodeUnavailable,
 				Message: "The " + label + " Named Credential is missing or switched off"}
 		}
@@ -379,16 +378,12 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 					Message: "CALLOUT " + label + "." + operationName + " needs the field " + blankName}
 			}
 		}
-		textVariables := map[string]string{}
-		for name, value := range variables {
-			textVariables[name] = calloutText(value)
-		}
 		stepKey := idempotencyKey
 		if index < len(chain)-1 {
 			stepKey = fmt.Sprintf("%s-%d", idempotencyKey, index)
 		}
 		result, err := service.callCredentialLoadedWithHeaders(ctx, session, credential,
-			step.Method, step.Path, step.Headers, connectorBody(step.Body, variables), step.BodyFormat, textVariables, stepKey, 32768)
+			step.Method, step.Path, step.Headers, step.Body, step.BodyFormat, variables, stepKey, 32768)
 		if err != nil {
 			var failure *Error
 			if !errors.As(err, &failure) {
@@ -463,17 +458,6 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 		}
 	}
 	return CalloutResult{Status: status, Body: output}, nil
-}
-
-// connectorBody keeps numbers as JSON numbers, as main does:
-// "amount":"{!AmountMinor}" is sent as "amount":1250.
-func connectorBody(template string, variables map[string]Value) string {
-	for name, value := range variables {
-		if number, ok := value.(float64); ok {
-			template = strings.ReplaceAll(template, `"{!`+name+`}"`, formatNumber(number))
-		}
-	}
-	return template
 }
 
 // formEncodeBody turns a JSON body into form fields: {"a":{"b":1}}

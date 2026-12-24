@@ -6,7 +6,7 @@ import {serverCodeFromFiles} from '../page-compiler/source/serverPageCodeFromFil
 import {auditPageCode} from '../page-compiler/source/pageCodeAudit.js';
 import {convertGoPackage} from './go-publish-convert.js';
 import {generateStandaloneApp} from '../page-compiler/standalone/standaloneApp.js';
-import {goTsApp,type GoTsAppInput} from './go-ts-app.js';
+import {goLiveApp,type GoLiveInput} from './go-live-app.js';
 import {pageServerFiles} from '../page-compiler/standalone/pageServerFiles.js';
 
 /**
@@ -82,7 +82,7 @@ export const buildJobs={
   const {convertApp,validateBundle,bundleToConvertArgs}=await import('../go-converter/index.mjs');
   return convertGoPackage({convertApp,validateBundle,bundleToConvertArgs},input.bundle,input.version);
  },
- /** Publish GO: the same TS app the normal publish makes, from the same saved pages. */
- goTsApp(input:GoTsAppInput){return goTsApp(input);}
+ /** Publish GO: every page of one version with its code file, as the live UI asks for them. */
+ goLiveApp(input:GoLiveInput){return goLiveApp(input);}
 };
 export type BuildJobs=typeof buildJobs;

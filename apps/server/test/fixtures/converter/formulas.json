@@ -78,7 +78,7 @@
     {"name": "VERIFYPIN", "kind": "action", "formula": "=IF(VERIFYPIN(\"1234\"), CLOSESCREEN(), \"\")"},
 
     {"name": "ACTIONS", "kind": "action", "formula": "=ACTIONS(@ThisPage.Out.Value = 1, @ThisPage.Out.Value = 2)"},
-    {"name": "STATE", "kind": "rejects", "formula": "=STATE(\"x\", 1)", "reason": "retired step"},
+    {"name": "STATE", "kind": "rejects", "formula": "=STATE(\"x\", 1)", "message": "STATE was removed: use @ThisPage.Name.Value = value"},
     {"name": "GETRECORD", "kind": "action", "formula": "=GETRECORD(Product, Name, \"Banana\", AS(p))"},
     {"name": "CREATERECORD", "kind": "action", "formula": "=CREATERECORD(Product, Name, \"New\")"},
     {"name": "UPDATERECORD", "kind": "action", "formula": "=UPDATERECORD(Product, @recordId, Name, \"Renamed\")"},

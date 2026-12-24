@@ -121,7 +121,7 @@ var (
 	ErrSessionInvalid   = &Error{Code: CodeSessionInvalid, Message: "Session is not valid"}
 	ErrSessionExpired   = &Error{Code: CodeSessionExpired, Message: "Session has expired"}
 	ErrValidation       = &Error{Code: CodeValidation, Message: "Validation failed"}
-	ErrConflict         = &Error{Code: CodeConflict, Message: "Record was changed by someone else"}
+	ErrConflict         = &Error{Code: CodeConflict, Message: "Record has changed since it was loaded"}
 	ErrUnavailable      = &Error{Code: CodeUnavailable, Message: "Service unavailable"}
 )
 
@@ -611,6 +611,7 @@ const (
 	EffectPairDisplay   EffectKind = "pair-display"
 	EffectPairGuest     EffectKind = "pair-guest"
 	EffectFlow          EffectKind = "flow"
+	EffectSignIn        EffectKind = "sign-in" // live UI only: the browser signs in
 )
 
 // Effect is one client-side effect. Only the fields its Kind uses are
@@ -640,6 +641,13 @@ type Effect struct {
 	// blank when nothing follows.
 	Yes string
 	No  string
+
+	// What the live UI also needs to know: which screen
+	// arguments the action gave, and sign-in's own values.
+	recordGiven, timeGiven   bool
+	signInUser, signInSecret string
+	said                     Value // the message as the formula gave it
+	textGiven                bool
 }
 
 // NeedsKind is a question the client must answer before the action can
@@ -672,6 +680,8 @@ type ActionInputs struct {
 	Values    map[string]Value
 	Answers   map[string]Value
 	RequestID string
+	// Live: the action runs for a page of the live UI (livepages.go).
+	Live *livePage
 	// Continuation is the opaque token the engine issued when this
 	// action was scheduled after WAIT. Empty on a normal tap.
 	Continuation string

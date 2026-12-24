@@ -1,20 +1,19 @@
 import type {Express} from 'express';
-import {createHash} from 'node:crypto';
-import {readFile,rm} from 'node:fs/promises';
-import {join} from 'node:path';
+import {copyFile,link,mkdir,readFile,readdir} from 'node:fs/promises';
+import {dirname,join,relative} from 'node:path';
 import {promisify} from 'node:util';
 import {gzip} from 'node:zlib';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {authenticated,wrap} from '../api/ApiAuthenticationGuard.js';
 import {appPackageObjects} from '../page-compiler/source/appPackage.js';
-import {bundleApp} from '../page-compiler/standalone/standaloneStore.js';
 import {UserActionError} from './screen-pairing-service.js';
 import {readBundle as realReadBundle} from '../go-converter/index.mjs';
 import {runBuildJob} from './build-process.js';
 import {convertGoPackage,type GoConverted,type GoConvertSteps} from './go-publish-convert.js';
 import {GoAppFolder,findGoApp,goApps,goPublishRoot} from './go-publish-folder.js';
-import type {GoTsAppInput} from './go-ts-app.js';
+import type {CompilerObject} from '../page-compiler/compilePage.js';
+import {goLivePages,type GoLiveSource} from './go-live-pages.js';
 import {answerWhenReady,EVERY_MS,START_MS} from './long-answer.js';
 
 /**
@@ -25,17 +24,18 @@ import {answerWhenReady,EVERY_MS,START_MS} from './long-answer.js';
  *   GET  /api/metadata/apps/:apiName/go-package/latest
  *
  * The app's pages, schema, roles and pictures are read from SQL as one consistent snapshot. From
- * that snapshot come both halves: the package the Go server runs (rights, queries, actions) and
- * the same TS app the normal publish makes, bundled for the browser. Both are written to a new
- * version folder (go-publish-folder.ts); no app file is stored in the database. The newest 10
- * versions are kept.
+ * that snapshot comes the package the Go server runs (rights, queries, actions). Beside it go the
+ * live app's own UI (apps/web, built once per release as dist/go-ui) and this version's pages as
+ * the live app would get them (go-live-pages.ts), so both apps draw with the same code. All of it
+ * is written to a new version folder (go-publish-folder.ts); no app file is stored in the
+ * database. The newest 10 versions are kept.
  *
  * The normal publish is not touched by anything here: it has its own code path, folders and table.
  *
  * Tenant and user come from the session, never the client. Guards mirror the app-code-modules
  * write routes: PageDefinition manage + App:<apiName> manage (latest-package read: App read).
  *
- * The reply comes when the app is converted; the TS app is then built in the background and the
+ * The reply comes when the app is converted; the pages are then built in the background and the
  * version goes live only when that worked. Until then, and after a failure, the version before it
  * stays live. Every attempt upserts the last report in md_go_publish_reports (status, blockers,
  * warnings), so it can be re-read; a failed report write is logged and never fails a publish.
@@ -51,8 +51,12 @@ export type PublishGoDeps={
  env?:NodeJS.ProcessEnv;
  /** Overrides the real go-converter (tests). */
  converter?:PublishGoConverter;
- /** Overrides the TS app build (tests). */
- buildApp?:typeof buildTsApp;
+ /** The services that answer the live app's pages. */
+ live?:GoLiveSource;
+ /** Overrides GO_UI_DIR (tests). */
+ uiDir?:string;
+ /** Overrides the app build (tests). */
+ buildApp?:typeof buildLiveApp;
 };
 // App public names may contain hyphens (catalogue names); RBAC still gates.
 const api=/^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -81,6 +85,14 @@ export function summarizeWarnings(list:string[]):string[]{
   :rest;
 }
 
+/**
+ * The package for the Go server is made from the whole page, but the live UI draws it. What the Go
+ * server cannot draw is no loss here (looks, texts, pictures), and an action it cannot run is named
+ * by its own line, with who runs it instead (go-live-app.ts).
+ */
+export const drawnByLiveUi=(warning:string)=>/^ERROR: page "[^"]*": .*, setting \w+: /.test(warning)
+ ||/^setting \S+ is not known to GO/.test(warning)||/^referenced asset:/.test(warning)||/: this is a template page /.test(warning);
+
 type PublishOutcome=
  |{status:'published';body:Record<string,unknown>}
  |{status:'blocked';body:Record<string,unknown>};
@@ -91,43 +103,54 @@ type PoolClient={
 };
 
 const zip=promisify(gzip);
-const hashOf=(text:string)=>createHash('sha256').update(text).digest('hex').slice(0,16);
 const escaped=(text:string)=>text.replace(/[&<>"]/g,letter=>'&#'+letter.charCodeAt(0)+';');
+/** Where the release put the live UI built for the Go server (apps/web/build-go-ui.mjs). */
+const goUiDir=(deps:PublishGoDeps)=>deps.uiDir??((deps.env??process.env).GO_UI_DIR||'/var/www/metadrive-frontend/current/go-ui');
 
-/** The page the browser opens. The Go server writes the app's address into <base>. */
-const indexHtml=(title:string,script:string,style:string)=>`<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <base href="/">
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${escaped(title)}</title>
-    <link rel="stylesheet" href="${style}" />
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="${script}"></script>
-  </body>
-</html>
-`;
+export type GoAppInput={tenantId:string;appApi:string;title:string;pages:Array<Record<string,unknown>>;
+ objects:readonly CompilerObject[];events:Record<string,Record<string,unknown>>};
 
-/** Make the TS app of one version: source/ (the plain app), web/ (bundled) and actions.json. */
-export async function buildTsApp(folder:GoAppFolder,version:number,input:GoTsAppInput):Promise<{issues:string[];files:number}>{
- const app=await runBuildJob('goTsApp',input);
- for(const file of app.files)await folder.write(version,'source/'+file.path,file.content);
- // The app reads its own name from its address; on the Go server the address is /<app>_go/.
- const bundled=await bundleApp(folder.building(version,'source'),{entry:'go-main.tsx',
-  define:{'location.pathname':JSON.stringify('/s/'+input.appApi)}});
- await rm(folder.building(version,'source','build'),{recursive:true,force:true});
- const script='app.'+hashOf(bundled.js)+'.js',style='app.'+hashOf(bundled.css)+'.css';
- for(const [name,text] of [[script,bundled.js],[style,bundled.css]] as const){
-  await folder.write(version,'web/'+name,text);
-  await folder.write(version,'web/'+name+'.gz',await zip(text,{level:9}));
+/** Every file of a folder, as paths inside it. */
+async function filesIn(dir:string):Promise<string[]>{
+ return (await readdir(dir,{withFileTypes:true,recursive:true})).filter(item=>item.isFile())
+  .map(item=>relative(dir,join(item.parentPath,item.name)));
+}
+
+const sameFile=async(a:string,b:string):Promise<boolean>=>{
+ const [first,second]=await Promise.all([a,b].map(path=>readFile(path).catch(()=>null)));
+ return Boolean(first&&second&&first.equals(second));
+};
+
+/** Make the app of one version: web/ (the live UI) and live/ + live.json (this version's pages). */
+export async function buildLiveApp(folder:GoAppFolder,version:number,input:GoAppInput,deps:PublishGoDeps):
+ Promise<{issues:string[];files:number}>{
+ if(!deps.live)throw new Error('Publish GO has no access to the app\'s pages');
+ const ui=goUiDir(deps),names=await filesIn(ui).catch(()=>[] as string[]);
+ if(!names.includes('index.html'))throw new Error('The live UI for GO apps is not on this server ('+ui+'). Deploy the web app first');
+ const {pages,routes,issues}=await goLivePages(deps.live,input.tenantId,input.appApi,input.pages);
+ const app=await runBuildJob('goLiveApp',{tenantId:input.tenantId,appApi:input.appApi,pages,objects:input.objects,events:input.events});
+ const last=await folder.current();
+ for(const name of names){
+  const target=folder.building(version,'web',name);
+  await mkdir(dirname(target),{recursive:true});
+  if(name==='index.html')continue;
+  // The same file on the disk for every version of a release: ten versions take the room of one.
+  // Where the system does not let us link the release's own file, the version before it has one.
+  const from=join(ui,name),before=last&&join(folder.versionDir(last.version),'web',name);
+  await link(from,target).catch(async()=>{
+   if(before&&await sameFile(from,before))await link(before,target).catch(()=>copyFile(from,target));
+   else await copyFile(from,target);
+  });
  }
- await folder.write(version,'web/index.html',indexHtml(input.title,script,style));
- await folder.write(version,'web/build.json',JSON.stringify({version}));
- await folder.write(version,'actions.json',JSON.stringify(app.actions));
- return {issues:app.issues,files:app.files.length};
+ const html=(await readFile(join(ui,'index.html'),'utf8')).replace(/<title>[^<]*<\/title>/,()=>'<title>'+escaped(input.title)+'</title>')
+  .replace(/data-go-app="[^"]*"/,()=>'data-go-app="'+escaped(input.appApi)+'"');
+ await folder.write(version,'web/index.html',html);
+ for(const file of app.files){
+  await folder.write(version,'live/'+file.path,file.content);
+  await folder.write(version,'live/'+file.path+'.gz',await zip(file.content,{level:9}));
+ }
+ await folder.write(version,'live.json',JSON.stringify({...routes,builds:app.builds}));
+ return {issues:[...issues,...app.issues],files:app.files.length+names.length};
 }
 
 async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:string},
@@ -172,7 +195,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
    ...check.warnings];
   if(check.blocked.length||convertError||!result||result.status!=='ok')
    return blockedOutcome(converted,appId,appVersion,bundleWarnings);
-  const warnings=summarizeWarnings([...bundleWarnings,...(result.report.warnings??[])]);
+  const warnings=summarizeWarnings([...bundleWarnings,...(result.report.warnings??[])].filter(line=>!drawnByLiveUi(line)));
   for(const name of ['manifest','ui','data','functions','permissions'] as const)
    await folder.write(version,name+'.json',JSON.stringify(result.packages[name]));
   for(const asset of result.packages.assets)
@@ -180,12 +203,10 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
 
   const app=(bundle.app??{}) as {label?:unknown};
   const bindings=(result.packages.functions as {bindings?:Record<string,{events?:Record<string,unknown>}>}).bindings??{};
-  const input:GoTsAppInput={appApi:apiName,title:String(app.label??'')||apiName,
-   pages:Object.values((bundle.pages??{}) as Record<string,GoTsAppInput['pages'][number]>),
+  const input:GoAppInput={tenantId:actor.tenant_id,appApi:apiName,title:String(app.label??'')||apiName,
+   pages:Object.values((bundle.pages??{}) as Record<string,Record<string,unknown>>),
    objects:await appPackageObjects(actor.tenant_id).catch(()=>[]),
-   home:String((result.packages.ui as {homePageApiName?:unknown}).homePageApiName??''),
-   events:Object.fromEntries(Object.entries(bindings).filter(([,item])=>item.events)
-    .map(([key,item])=>[key,Object.keys(item.events!)]))};
+   events:Object.fromEntries(Object.entries(bindings).filter(([,item])=>item.events).map(([key,item])=>[key,item.events!]))};
   const body=(build:Record<string,unknown>,all=warnings):Record<string,unknown>=>({
    status:'published',version,appVersion:appVersion??null,tenantId:actor.tenant_id,appId,
    storage:'folder',path:folder.pathOf(root,version),
@@ -205,7 +226,7 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
    await recordPublishReport(deps,actor,apiName,'published',body({status:'building',version}));
    let report:Record<string,unknown>;
    try{
-    const built=await (deps.buildApp??buildTsApp)(folder,version,input);
+    const built=await (deps.buildApp??buildLiveApp)(folder,version,input,deps);
     const pruned=await folder.finish(version,{version,appApi:apiName,tenantId:actor.tenant_id,appId,
      appVersion:appVersion??null,builtAt:new Date().toISOString(),builtBy:actor.user_id});
     report=body({status:'built',version,files:built.files,pruned,totalMs:Date.now()-started},

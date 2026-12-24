@@ -962,16 +962,28 @@ export async function readBundle(client, { tenantId, appApi, version, isolation 
         && (s.app_api_name === appApi
           || [...objectNames].some((o) => String(s.trigger_key ?? '').startsWith(o))));
     });
-    const editorValues = includedFlows.length
-      ? await q(Q.FLOW_EDITOR_VALUES_QUERY, [tenantId, includedFlows.map((f) => f.id)])
-      : [];
+    // A flow brings the flows it runs itself (Subflow), and theirs.
+    const builders = new Map();
+    for (let from = 0; from < includedFlows.length;) {
+      const found = includedFlows.slice(from);
+      from = includedFlows.length;
+      const values = await q(Q.FLOW_EDITOR_VALUES_QUERY, [tenantId, found.map((f) => f.id)]);
+      for (const flow of found) {
+        const decoded = decodeEavRows(values.filter((v) => String(v.flow_id) === String(flow.id)));
+        const builder = decoded.builder ?? decoded;
+        builders.set(flow, builder);
+        for (const element of Array.isArray(builder.elements) ? builder.elements : []) {
+          const inner = element?.type === 'Subflow'
+            && activeFlows.find((other) => other.api_name === element.config?.flowApiName);
+          if (inner && !includedFlows.includes(inner)) includedFlows.push(inner);
+        }
+      }
+    }
     const flows = includedFlows.map((flow) => {
-      const decoded = decodeEavRows(
-        editorValues.filter((v) => String(v.flow_id) === String(flow.id)));
       return clean({
         id: flow.id, apiName: flow.api_name, label: flow.label,
         flowType: flow.flow_type, version: flow.version, active: flow.active,
-        builder: decoded.builder ?? decoded,
+        builder: builders.get(flow),
         triggerSubscriptions: subscriptions
           .filter((s) => String(s.flow_id) === String(flow.id))
           .map((s) => clean({

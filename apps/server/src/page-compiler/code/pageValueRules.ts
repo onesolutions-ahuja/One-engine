@@ -8,7 +8,7 @@
  *  owned  components page code writes that are not typed: the server reads only its own copy
  *         (blank until a server action wrote one), so a value put in by devtools is ignored.
  *
- * An action that writes an owned value, a STATE key or PAGEVALUE is marked `server`: the device
+ * An action that writes an owned value, a page state key or PAGEVALUE is marked `server`: the device
  * still shows its change at once, and always sends it, so the server's copy is never behind.
  */
 import type {CompilerPage} from '../compilePage.js';

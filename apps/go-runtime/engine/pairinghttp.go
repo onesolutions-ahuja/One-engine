@@ -68,19 +68,23 @@ func sendScreenSession(writer http.ResponseWriter, request *http.Request, body m
 	if cookie == "" {
 		cookie = "md_refresh"
 	}
-	sameSite := "Lax"
-	secure := ""
-	if origin := request.Header.Get("Origin"); origin != "" &&
-		!strings.Contains(origin, "://"+request.Host) {
-		sameSite = "None"
-		secure = "; Secure"
-	}
-	writer.Header().Set("Set-Cookie", cookie+"="+tokens.RefreshToken+
-		"; HttpOnly; Path=/api/auth; Max-Age=2592000; SameSite="+sameSite+secure)
+	writer.Header().Set("Set-Cookie", refreshCookie(request, cookie, tokens.RefreshToken))
 	body["access_token"] = tokens.AccessToken
 	body["refresh_token"] = tokens.RefreshToken
 	body["expires_in"] = int64(time.Until(tokens.AccessExpiresAt) / time.Second)
 	writeJSON(writer, http.StatusOK, body)
+}
+
+// refreshCookie keeps a sign-in going in this browser, as the main server sets it.
+func refreshCookie(request *http.Request, name, token string) string {
+	sameSite, secure := "Lax", ""
+	if origin := request.Header.Get("Origin"); origin != "" && !strings.Contains(origin, "://"+request.Host) {
+		sameSite, secure = "None", "; Secure"
+	}
+	if strings.HasPrefix(siteOf(request), "https://") {
+		secure = "; Secure"
+	}
+	return name + "=" + token + "; HttpOnly; Path=/api/auth; Max-Age=2592000; SameSite=" + sameSite + secure
 }
 
 func (server *Server) handleGuestOpen(writer http.ResponseWriter, request *http.Request) {

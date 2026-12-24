@@ -236,7 +236,7 @@ export const PLAIN_INLINE:ReadonlySet<string>=new Set(['IF','AND','OR','NOT','BL
  'NULLVALUE','IFERROR']);
 /** Formulas with their own case in expression()/steps() instead of a plain helper. */
 export const PLAIN_SPECIAL:ReadonlySet<string>=new Set(['SUM','TENANT','CONNECTED','VERIFYPIN',
- 'ACTIONS','STATE','GETRECORD','CREATERECORD','UPDATERECORD','DELETERECORD','FOREACH','LET','WHILE',
+ 'ACTIONS','GETRECORD','CREATERECORD','UPDATERECORD','DELETERECORD','FOREACH','LET','WHILE',
  'LOOP','REPEAT','EXITLOOP','EXITSUB','SCREEN','CLOSESCREEN','INFOSCREEN','CONFIRMSCREEN',
  'LOCKSCREEN','LOCATION','AS']);
 
@@ -622,12 +622,6 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
    out.push('break;');
    return;
   case 'EXITSUB':out.push('return;');return;
-     // STATE(name, value): retired, refused here as the Page Builder refuses it
-     // (code/generateCode.ts:762): a component holds its own value, and a name set here would be
-     // a second place to look that never refreshes. The message is the Page Builder's own.
-    case 'STATE':
-     fail('STATE is no longer used. Give the value to a component instead, e.g. @ThisPage.CashBox.Value = '
-      +(args[1]?'…':'"1"')+', and read it with @ThisPage.CashBox.Value');
     // LOCKSCREEN(): the till covers this screen until its PIN is typed (data.ts lockScreen).
     case 'LOCKSCREEN':out.push('lockScreen();');return;
     // LOCATION(AS(x)): the device's position (data.ts whereIAm, the browser asks for it).

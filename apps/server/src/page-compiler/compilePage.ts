@@ -62,7 +62,7 @@ export type CompiledComponent={
  /** null = reads cannot be determined statically: refresh on any Object write. */
  objectReads:string[]|null;
  dataSourceId?:string;
- /** Lower-case authored text, for state keys only known at run time (STATE() results). */
+ /** Lower-case authored text, for state keys only known at run time (Flow outputs). */
  searchText:string;
 };
 /** Which parent record scopes a list (a cart shows only its own lines). */
@@ -225,11 +225,8 @@ export function compileComponentAction(event:string,raw:unknown):CompiledAction|
   let split:ReturnType<typeof splitServerDataActionPlan>=null;
   try{split=/\bFOREACH\s*\(/i.test(formula)?null:splitServerDataActionPlan(formula);}catch{split=null;}
   const writes=steps.filter(step=>['CREATERECORD','UPDATERECORD','DELETERECORD'].includes(step.name)).map(step=>step.object);
-  // STATE(key, …) and STATE("key", …) both write Page State key: take it from the
-  // compiled steps (the unquoted form was missed, so readers never refreshed).
-  const stateWrites=steps.filter(step=>step.name==='STATE'&&identifier.test(step.object)).map(step=>step.object);
   return {...base,kind:'ActionPlan',formula,steps,serverDataSteps:split?.dataSteps??0,totalSteps:steps.length,
-   writesObjects:unique(writes),writesState:unique(stateWrites)};
+   writesObjects:unique(writes)};
  }catch(error){
   return {...base,kind:'ActionPlan',formula,error:error instanceof Error?error.message:String(error)};
  }
@@ -377,7 +374,7 @@ export function compilePage(page:CompilerPage,objects:readonly CompilerObject[],
    // action never redraws the component (a product grid must not redraw on cart change).
    searchText:(JSON.stringify({...properties,actionFlows:undefined})
     // Tabs / Navigation / Selector show the selection their own change action
-    // stores (=STATE(category, @value)), so another control can change it.
+    // stores (@ThisPage.Tabs.category := @value), so another control can change it.
     +(['smart_tabs','smart_navigation','smart_selector'].includes(libraryApiName)?' '+stateWrites.join(' '):'')).toLowerCase()});
  }
  // State reads are resolved once the page's full set of state keys is known.

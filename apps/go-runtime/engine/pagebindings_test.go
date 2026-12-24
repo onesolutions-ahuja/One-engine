@@ -129,3 +129,37 @@ func TestListFormulaAndSessionParentRules(t *testing.T) {
 		t.Fatal("an action's own query must not run on page load")
 	}
 }
+
+func TestPageTotalsRunOnceAndOnlyWhenShown(t *testing.T) {
+	total := &sharedAggregate{Bindings: []string{"home/pay/actionFlows#event.click.1"}}
+	if total.shownOn("home") {
+		t.Fatal("an action's own total must not run on page load")
+	}
+	total.Bindings = append(total.Bindings, "home/sum/label#label.args0")
+	if !total.shownOn("home") {
+		t.Fatal("a shown total runs on page load")
+	}
+	session := Session{tenantID: "t", userID: "u"}
+	page := AggregateQuery{ID: "a1", Object: "Cart", Function: AggregateCount,
+		Criteria: []Criterion{{Field: "Status", RelationshipPath: []string{}, Operator: FilterEqual, Value: "Open"}}}
+	formula := AggregateQuery{ID: "aggregate", Object: "Cart", Function: AggregateCount,
+		Criteria: []Criterion{{Field: "Status", Operator: FilterEqual, Value: "Open"}}}
+	if sharedAggregateCacheKey(session, page) != sharedAggregateCacheKey(session, formula) {
+		t.Fatal("the page and its formulas must share one total")
+	}
+}
+
+func TestInParallelRunsEachPartOnceAndSurvivesAPanic(t *testing.T) {
+	done := make([]int, 50)
+	inParallel(context.Background(), len(done), func(index int) {
+		done[index]++
+		if index == 7 {
+			panic("broken part")
+		}
+	})
+	for index, times := range done {
+		if times != 1 {
+			t.Fatalf("part %d ran %d times", index, times)
+		}
+	}
+}

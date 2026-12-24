@@ -330,7 +330,7 @@ func TestCalloutSignalAndCachedRerun(t *testing.T) {
 	}
 	// Re-run with the cached answer: no signal, alias carries the body.
 	ctx := context.WithValue(context.Background(), calloutCacheContextKey{},
-		map[string]CalloutResult{signal.key: {Status: 200, Body: Record{"Status": "ok"}}})
+		&outsideAnswers{callouts: map[string]CalloutResult{signal.key: {Status: 200, Body: Record{"Status": "ok"}}}})
 	session := Session{tenantID: "tenant-1", userID: "user-1"}
 	result, err := core.runBinding(ctx, session, pkg, "TillPage/PayButton/click", "click", ActionInputs{})
 	if err != nil {

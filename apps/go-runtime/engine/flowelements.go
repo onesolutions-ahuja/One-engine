@@ -59,10 +59,8 @@ func (run *flowRun) executeElement(ctx context.Context, element *flowElement) (s
 	case "Action":
 		return "", false, run.elementAction(ctx, element)
 	case "Screen":
-		// checkPhase already refused triggered/before-save screens;
-		// manual screen interviews need the client round-trip.
-		return "", false, &Error{Code: CodeUnavailable,
-			Message: "Screen Flow screens are not available in GO Publish yet"}
+		// walk stops at a form before it gets here.
+		return "", false, flowErrorf("Record-Triggered Flows cannot pause at a Screen")
 	case "Get Context", "Set Context", "Clear Context":
 		return "", false, run.elementBusinessContext(ctx, element)
 	case "Get Available Slots":
@@ -654,36 +652,28 @@ func (run *flowRun) elementDecision(ctx context.Context, element *flowElement) (
 // --- Loop / collections ----------------------------------------------------
 
 func (run *flowRun) elementLoop(ctx context.Context, element *flowElement) (string, error) {
-	collectionName := cfgText(element.Config, "collection")
+	records, isList := run.vars[cfgText(element.Config, "collection")].([]Record)
+	if !isList || len(records) > flowCollectionCap {
+		return "", flowErrorf("Loop source must be a record collection of at most 200 records")
+	}
+	step, first := 1, 0
+	if cfgText(element.Config, "direction") == "Last to first" {
+		step, first = -1, len(records)-1
+	}
+	index, started := run.loops[element.ID]
+	if !started {
+		index = first
+	}
+	if index < 0 || index >= len(records) {
+		delete(run.loops, element.ID)
+		return "After Last", nil
+	}
 	loopVariable := cfgText(element.Config, "loopVariable")
 	if !flowNamePattern.MatchString(loopVariable) {
 		return "", flowErrorf("Invalid Loop variable")
 	}
-	cursor := run.loops[element.ID]
-	if cursor == nil {
-		value, err := run.resolveResource(ctx, collectionName)
-		if err != nil {
-			return "", err
-		}
-		records, err := toRecordCollection(value)
-		if err != nil {
-			return "", err
-		}
-		items := append([]Record{}, records...)
-		if strings.EqualFold(cfgText(element.Config, "direction"), "Last to first") {
-			for left, right := 0, len(items)-1; left < right; left, right = left+1, right-1 {
-				items[left], items[right] = items[right], items[left]
-			}
-		}
-		cursor = &flowLoopCursor{items: items}
-		run.loops[element.ID] = cursor
-	}
-	if cursor.index >= len(cursor.items) {
-		delete(run.loops, element.ID)
-		return "After Last", nil
-	}
-	run.vars[loopVariable] = cursor.items[cursor.index]
-	cursor.index++
+	run.vars[loopVariable] = records[index]
+	run.loops[element.ID] = index + step
 	return "For Each", nil
 }
 
@@ -693,12 +683,17 @@ func (run *flowRun) collectionSource(ctx context.Context, element *flowElement) 
 	if !flowNamePattern.MatchString(outputName) {
 		return nil, "", flowErrorf("Invalid collection output variable")
 	}
-	value, err := run.resolveResource(ctx, collectionName)
-	if err != nil {
-		return nil, "", err
-	}
-	records, err := toRecordCollection(value)
+	records, err := run.heldRecords(collectionName)
 	return records, outputName, err
+}
+
+// heldRecords is a list the flow holds now.
+func (run *flowRun) heldRecords(name string) ([]Record, error) {
+	records, isList := run.vars[name].([]Record)
+	if !isList || len(records) > flowCollectionCap {
+		return nil, flowErrorf("Flow record collection must contain at most 200 records")
+	}
+	return records, nil
 }
 
 func (run *flowRun) elementCollectionFilter(ctx context.Context, element *flowElement) error {
@@ -952,6 +947,9 @@ func (run *flowRun) elementWait(ctx context.Context, element *flowElement) error
 	if err != nil {
 		return err
 	}
+	if run.form != nil {
+		return run.waitForm(ctx, next.To, delay, false)
+	}
 	resume := &flowResume{
 		FlowAPI:       run.flow.APIName,
 		ElementID:     next.To,
@@ -992,10 +990,8 @@ func (run *flowRun) snapshotVariables() map[string]Value {
 
 func (run *flowRun) snapshotLoops() map[string]flowLoopSnapshot {
 	loops := map[string]flowLoopSnapshot{}
-	for elementID, cursor := range run.loops {
-		loops[elementID] = flowLoopSnapshot{
-			Items: recordsToValues(cursor.items), Index: cursor.index,
-		}
+	for elementID, index := range run.loops {
+		loops[elementID] = flowLoopSnapshot{Index: index}
 	}
 	return loops
 }
@@ -1231,6 +1227,9 @@ func (run *flowRun) elementOrchestrationStage(ctx context.Context, element *flow
 		if err == errOrchestrationWaiting {
 			// Pause durably and resume at this element to re-check
 			// the decision, as main waits on the approval stage.
+			if run.form != nil {
+				return "", run.waitForm(ctx, element.ID, time.Minute, true)
+			}
 			resume := &flowResume{
 				FlowAPI: run.flow.APIName, ElementID: element.ID,
 				Phase: string(run.phase), Variables: run.snapshotVariables(),

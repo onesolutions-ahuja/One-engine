@@ -784,10 +784,6 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    }finally{scope.after=before;}
    return lines;
   }
-  // Values belong to components, as in VB: `@ThisPage.CashBox.Value = …` replaces STATE.
-  case 'STATE':
-   return fail('STATE is no longer used. Give the value to a component instead, e.g. @ThisPage.CashBox.Value = '
-    +(args[1]?'…':'"1"')+', and read it with @ThisPage.CashBox.Value');
   case 'GETRECORD':{
    const object=literalName(args.shift(),'GETRECORD Object');
    const alias=takeAlias(args.pop(),scope,'GETRECORD needs AS(variable) at the end');

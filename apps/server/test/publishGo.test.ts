@@ -136,7 +136,7 @@ function harness(options:{
   }},
   ...(options.env?{env:options.env}:{publishRoot:root}),
   converter,
-  // The app itself is built for real in goTsApp.test.ts.
+  // The app itself is built for real in goLiveApp.test.ts.
   buildApp:options.buildApp??(async(folder,version)=>{
    await folder.write(version,'web/index.html','<p>'+version+'</p>');
    return {issues:[],files:1};
@@ -308,7 +308,7 @@ test('nasty tenant data warns+strips, never blocks: missing asset, duplicate id/
  assert.equal(reply.status,200,JSON.stringify(reply.body).slice(0,1500));
  const warnings=reply.body?.warnings as string[];
  for(const pattern of [/duplicate\/missing component id/,
-   /image will be missing/,/role permission rules for things outside this app were left out/,/duplicate permission role/,
+   /role permission rules for things outside this app were left out/,/duplicate permission role/,
    /role without a name/,/unknown role GhostRole/])
   assert.ok(warnings.some(w=>pattern.test(w)),pattern+' in '+warnings.join('; '));
 });

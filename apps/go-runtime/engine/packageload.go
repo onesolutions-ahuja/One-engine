@@ -91,6 +91,10 @@ func (core *engineCore) ensurePackageIndexes(ctx context.Context) []string {
 	var warnings []string
 	seen := map[string]bool{}
 	for _, pkg := range core.loader.all() {
+		if pkg.indexed {
+			continue // done for these files
+		}
+		before := len(warnings)
 		for _, hint := range pkg.data.IndexHints {
 			native, err := core.nativeMetadata(ctx, pkg.app.TenantID, hint.Object)
 			if err != nil {
@@ -106,6 +110,7 @@ func (core *engineCore) ensurePackageIndexes(ctx context.Context) []string {
 				warnings = append(warnings, fmt.Sprintf("index hint %s.%s: %v", hint.Object, hint.Field, err))
 			}
 		}
+		pkg.indexed = len(warnings) == before
 	}
 	return warnings
 }

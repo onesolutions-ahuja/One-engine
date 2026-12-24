@@ -49,7 +49,7 @@
     "INFOSCREEN": 1
   },
   "formulaReferences": {
-    "object": 5
+    "object": 4
   },
   "packages": [
     "ui.json",

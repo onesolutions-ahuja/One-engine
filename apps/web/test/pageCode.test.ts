@@ -146,7 +146,7 @@ test('trusted registered components receive the host tenant asset loader',()=>{
 });
 
 test('unknown functions are save errors, not run-time interpretation', ()=>{
- assert.throws(()=>compileActionFormula('=STATE(err, "x")',''),/STATE is no longer used/);
+ assert.throws(()=>compileActionFormula('=STATE(err, "x")',''),/STATE was removed/);
  assert.throws(()=>compileDisplayFormula('=NOPE(1)'),/not in the formula dictionary/);
  assert.throws(()=>compileDisplayFormula('=CREATERECORD(Cart, Name, "x")'),/is an action/);
 });
@@ -471,7 +471,7 @@ test('one-time saved-formula rewrite names the owning component and is idempoten
   assert.doesNotThrow(()=>change.path.includes('actionFlows')?compileActionFormula(change.after,''):compileDisplayFormula(change.after));
 });
 
-test('values saved with STATE() belong to that component; rewrite moves them off Input', async ()=>{
+test('page state a component saves belongs to that component; rewrite moves them off Input', async ()=>{
  const {modernizePageRows}=await import('../../server/src/system-support/modernize-formula-references');
  const {encodeMetadataValue}=await import('../../server/src/system-files/component-runtime');
  const encode=(component:string,type:string,props:Record<string,unknown>)=>{
@@ -481,8 +481,8 @@ test('values saved with STATE() belong to that component; rewrite moves them off
    property_path:item.path,value_kind:item.kind,value_text:item.text}));
  };
  const rows=[
-  ...encode('b1','smart_button',{navigatorName:'ResumeButton',actionFlows:{click:{actionType:'Formula',
-   formula:'=IF(COUNTIFS(CartLine, Status, "Open") > 0, STATE(heldError, "Hold or finish the current sale first"), CLOSESCREEN())'}}}),
+  ...encode('b1','smart_button',{navigatorName:'ResumeButton',actionFlows:{click:{actionType:'PageState',
+   stateKey:'heldError'}}}),
   ...encode('t1','smart_text',{navigatorName:'Error1',textSource:'=@ThisPage.Input.heldError & @ThisPage.Input.recordId'})
  ];
  const changes=modernizePageRows(rows as never);

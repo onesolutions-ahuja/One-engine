@@ -1,24 +1,26 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// The calls of a published TS app (Publish GO), under /api/go/ui. They take
-// and answer exactly what the main server's /api routes do for the same app
-// (server.ts records routes, serverActionRuntime.ts, live-changes.ts), so
-// the TS app is the same code on both. Rights, rules, triggers and saves are
-// the engine's own services. Sign-in, PDFs and messages stay on /api: the
-// two servers share the same sign-in tables.
+// The calls of a published GO app under /api/go/ui. The app is the live UI
+// (apps/web/go-ui), so they take and answer exactly what the main server's
+// /api routes do: records here, pages and buttons in livepages.go. Rights,
+// rules, triggers and saves are the engine's own services. What the Go
+// server does not do stays on /api: the two share the same sign-in tables.
 
 const (
 	uiPrefix        = "/api/go/ui"
@@ -34,8 +36,6 @@ const (
 var (
 	uiNamePattern  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,79}$`)
 	uiFieldPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,79}(?:\.[A-Za-z][A-Za-z0-9_]{0,79})?$`)
-	uiPagePattern  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,120}$`)
-	uiEventPattern = regexp.MustCompile(`^[A-Za-z0-9_]{1,300}$`)
 	uiBatchPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
@@ -44,6 +44,7 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 		method, path, _ := strings.Cut(route, " ")
 		mux.HandleFunc(method+" "+uiPrefix+path, server.requireSession(
 			func(writer http.ResponseWriter, request *http.Request, session Session) {
+				request = request.WithContext(WithOrigin(request.Context(), siteOf(request)))
 				answer, err := run(request, session)
 				if err != nil {
 					writeUIError(writer, err)
@@ -58,9 +59,6 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 	}
 	handle("POST /records-batch", server.uiRecordsBatch)
 	handle("POST /records-transaction", server.uiRecordsTransaction)
-	handle("GET /records/{object}", func(request *http.Request, session Session) (any, error) {
-		return server.uiList(withRequestCache(request.Context()), session, request.PathValue("object"), request.URL.Query())
-	})
 	handle("GET /records/{object}/aggregate", func(request *http.Request, session Session) (any, error) {
 		query := request.URL.Query()
 		return server.uiSum(request.Context(), session, request.PathValue("object"), query.Get("field"), query.Get("filters"))
@@ -68,16 +66,72 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 	handle("GET /records/{object}/typed-aggregate/{field}", func(request *http.Request, session Session) (any, error) {
 		return server.uiSum(request.Context(), session, request.PathValue("object"), request.PathValue("field"), "")
 	})
-	handle("POST /records/{object}", server.uiCreate)
-	handle("PATCH /records/{object}/{id}", server.uiUpdate)
-	handle("DELETE /records/{object}/{id}", server.uiDelete)
-	handle("POST /apps/{app}/actions", server.uiAction)
+	// People and the company are kept in the platform's own tables (people.go).
+	own := func(people, company, record func(*http.Request, Session) (any, error)) func(*http.Request, Session) (any, error) {
+		return func(request *http.Request, session Session) (any, error) {
+			switch object := request.PathValue("object"); {
+			case object == "User" && people != nil:
+				return people(request, session)
+			case object == "Tenant" && company != nil:
+				return company(request, session)
+			}
+			return record(request, session)
+		}
+	}
+	handle("GET /records/{object}", own(server.uiUsers, server.uiTenants, func(request *http.Request, session Session) (any, error) {
+		return server.uiList(withRequestCache(request.Context()), session, request.PathValue("object"), request.URL.Query())
+	}))
+	handle("POST /records/{object}", own(server.uiCreateUser, nil, server.uiCreate))
+	handle("PATCH /records/{object}/{id}", own(server.uiUpdateUser, nil, server.uiUpdate))
+	handle("PUT /records/{object}/{id}", own(server.uiUpdateUser, nil, server.uiUpdate))
+	handle("DELETE /records/{object}/{id}", own(server.uiDeleteUser, nil, server.uiDelete))
+	handle("GET /records/{object}/{id}", own(server.uiUser, server.uiTenant, func(*http.Request, Session) (any, error) {
+		return nil, uiInvalid("A record with its page is opened by the main server")
+	}))
 	handle("POST /till-device/current", server.uiTill)
+	handle("POST /apps/{app}/flows/{flow}/execute", server.uiFlow)
+	handle("POST /apps/{app}/flow-interviews/{run}/next", server.uiFlowNext)
+	handle("POST /action-formulas/device-job", server.uiDeviceJob)
+	// What a formula asks for after the tap: SIGNIN, PAIRDISPLAY, PAIRGUEST,
+	// a value or a Sub on another screen, and a PDF drawn by CREATEPDF.
+	for route, run := range map[string]sessionHandler{
+		"/me/staff-signin": server.uiStaffSignIn, "/media-assets": server.uiSaveFile,
+		"/screens/approve": server.handleScreenApprove, "/screens/list": server.handleScreenList,
+		"/screens/rename": server.handleScreenRename, "/screens/revoke": server.handleScreenRevoke,
+		"/screens/session": server.handleScreenSession, "/screens/current-session": server.handleScreenCurrentSession,
+		"/screens/tab": server.handleScreenTab, "/screens/value": server.handleScreenValue,
+		"/screens/run": server.handleScreenRun, "/screens/corner": server.handleScreenCorner,
+	} {
+		mux.HandleFunc("POST "+uiPrefix+route, server.requireSession(run))
+	}
+	server.registerLiveRoutes(mux, handle)
 	mux.HandleFunc("GET "+uiPrefix+"/live-changes", server.requireSession(server.uiLive))
+}
+
+var siteHostPattern = regexp.MustCompile(`^[A-Za-z0-9.-]+(:\d{1,5})?$`)
+
+// siteOf is this site's address, for links that are sent out (requestOrigin,
+// PageScriptController.ts).
+func siteOf(request *http.Request) string {
+	scheme, host, ok := strings.Cut(request.Header.Get("Origin"), "://")
+	if ok && (scheme == "http" || scheme == "https") && siteHostPattern.MatchString(host) {
+		return scheme + "://" + host
+	}
+	if !siteHostPattern.MatchString(request.Host) {
+		return ""
+	}
+	if request.TLS != nil || strings.EqualFold(request.Header.Get("X-Forwarded-Proto"), "https") {
+		return "https://" + request.Host
+	}
+	return "http://" + request.Host
 }
 
 // writeUIError answers {"error": "words"}, as the main server does.
 func writeUIError(writer http.ResponseWriter, err error) {
+	var database *pgconn.PgError
+	if errors.As(err, &database) && (database.Code == "23503" || database.Code == "23505") {
+		err = &Error{Code: CodeConflict, Message: "Policy dependency or duplicate identity conflict"}
+	}
 	recorder := &uiErrorWriter{header: http.Header{}}
 	writeError(recorder, err)
 	writeJSON(writer, recorder.status, map[string]any{"error": uiErrorText(err)})
@@ -180,45 +234,23 @@ func (server *Server) uiList(ctx context.Context, session Session, object string
 	if err := uiObject(object); err != nil {
 		return nil, err
 	}
-	// Anything this list does not know is refused, never ignored: a filter
-	// left out would show more rows than were asked for.
-	for name := range query {
-		switch name {
-		case "limit", "offset", "filters", "cursor", "sortField", "sortDirection":
-		default:
-			return nil, uiInvalid("Invalid record list query")
-		}
-	}
-	filter, err := uiFilters(query.Get("filters"))
+	question, err := parseListQuestion(query)
 	if err != nil {
 		return nil, err
 	}
-	read := Query{Object: object, AllFields: true, Filter: filter, Limit: 50, Cursor: query.Get("cursor")}
-	if text := query.Get("limit"); text != "" {
-		if read.Limit, err = strconv.Atoi(text); err != nil || read.Limit < 1 {
-			return nil, uiInvalid("Invalid pagination")
+	if view := query.Get("viewId"); view != "" {
+		if err := server.core.savedView(ctx, session, object, view, question); err != nil {
+			return nil, err
 		}
 	}
-	if text := query.Get("offset"); text != "" {
-		if read.Offset, err = strconv.Atoi(text); err != nil || read.Offset < 0 {
-			return nil, uiInvalid("Invalid pagination")
-		}
+	var result *QueryResult
+	if server.core.isSetupObject(object) {
+		result, err = server.core.listSetupRecords(ctx, session, object, question)
+	} else {
+		result, err = server.core.listRecords(ctx, session, object, question)
 	}
-	if field := query.Get("sortField"); field != "" {
-		if !uiNamePattern.MatchString(field) {
-			return nil, uiInvalid("Invalid sort field")
-		}
-		read.Sort = []SortField{{Field: field, Descending: query.Get("sortDirection") == "desc"}}
-	}
-	if err := server.services.Permissions.Require(ctx, session, object, PermissionRead); err != nil {
-		return nil, err
-	}
-	result, err := server.services.Data.Query(ctx, session, read)
 	if err != nil {
 		return nil, err
-	}
-	if result.Records == nil {
-		result.Records = []Record{}
 	}
 	if err := server.uiRecords(ctx, session, object, result.Records...); err != nil {
 		return nil, err
@@ -298,6 +330,9 @@ func (server *Server) uiAggregate(ctx context.Context, session Session, object, 
 		if !readable[field] {
 			return 0, &Error{Code: CodePermissionDenied, Message: "Insufficient permission to read " + object + "." + field}
 		}
+	}
+	if err := server.uiMayFilter(ctx, session, object, filter); err != nil {
+		return 0, err
 	}
 	query := AggregateQuery{Object: object, Function: function, ValueField: FieldRef{Field: field}}
 	if filter != nil {
@@ -476,7 +511,11 @@ func (server *Server) uiUpdate(request *http.Request, session Session) (any, err
 	if err != nil {
 		return nil, err
 	}
-	record, err := server.services.Records.Update(withRequestCache(request.Context()), session, object, id, values, UpdateOptions{})
+	options, err := unchangedSince(request)
+	if err != nil {
+		return nil, err
+	}
+	record, err := server.services.Records.Update(withRequestCache(request.Context()), session, object, id, values, options)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +527,45 @@ func (server *Server) uiDelete(request *http.Request, session Session) (any, err
 	if err := uiObject(object); err != nil {
 		return nil, err
 	}
-	return nil, server.services.Records.Delete(withRequestCache(request.Context()), session, object, request.PathValue("id"))
+	options, err := unchangedSince(request)
+	if err != nil {
+		return nil, err
+	}
+	ctx, id := withRequestCache(request.Context()), request.PathValue("id")
+	if options.IfUnmodifiedSince == nil {
+		return nil, server.services.Records.Delete(ctx, session, object, id)
+	}
+	return nil, server.services.Transactions.InTransaction(ctx, session, TransactionOptions{}, func(tx Services) error {
+		if err := server.core.stillAsRead(ctx, tx, session, object, id, *options.IfUnmodifiedSince); err != nil {
+			return err
+		}
+		return tx.Records.Delete(ctx, session, object, id)
+	})
+}
+
+// unchangedSince reads If-Unmodified-Since: save only if nobody else did.
+func unchangedSince(request *http.Request) (UpdateOptions, error) {
+	text := request.Header.Get("If-Unmodified-Since")
+	if text == "" {
+		return UpdateOptions{}, nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, http.TimeFormat, time.RFC1123, time.RFC1123Z} {
+		if at, err := time.Parse(layout, text); err == nil {
+			return UpdateOptions{IfUnmodifiedSince: &at}, nil
+		}
+	}
+	return UpdateOptions{}, uiInvalid("Invalid record modification precondition")
+}
+
+func (core *engineCore) stillAsRead(ctx context.Context, tx Services, session Session, object, id string, read time.Time) error {
+	record, err := tx.Records.Get(ctx, session, object, id)
+	if err != nil {
+		return err
+	}
+	if changed, err := time.Parse(time.RFC3339Nano, toText(record["LastModifiedDate"])); err == nil && changed.After(read.Add(999*time.Millisecond)) {
+		return ErrConflict
+	}
+	return nil
 }
 
 type uiWrite struct {
@@ -534,13 +611,24 @@ func (server *Server) uiRecordsTransaction(request *http.Request, session Sessio
 			return nil, uiInvalid("Invalid record transaction")
 		}
 	}
-	if body.BatchID != nil {
-		// Offline batches are remembered by the main server.
-		return nil, uiInvalid("Offline batches are saved by the main server")
-	}
 	ctx := withRequestCache(request.Context())
 	ids := make([]any, len(body.Writes))
-	err := server.services.Transactions.InTransaction(ctx, session, TransactionOptions{}, func(tx Services) error {
+	err := server.core.inTransactionWith(ctx, session, func(txCore *engineCore) error {
+		tx, database := txCore.services, txCore.querierFor(ctx)
+		if body.BatchID != nil {
+			// A till that was offline sends its batch again until it is answered:
+			// one already saved is answered with its saved ids, never saved twice.
+			if _, err := database.query(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, session.tenantID+":"+*body.BatchID); err != nil {
+				return err
+			}
+			saved, err := database.query(ctx, `SELECT ids::text AS ids FROM md_record_batches WHERE tenant_id = $1 AND batch_id = $2`, session.tenantID, *body.BatchID)
+			if err != nil {
+				return err
+			}
+			if len(saved) > 0 {
+				return json.Unmarshal([]byte(rowString(saved[0], "ids")), &ids)
+			}
+		}
 		for index, write := range body.Writes {
 			resolved, err := uiResolve(write.ID, ids, index)
 			if err != nil {
@@ -578,6 +666,14 @@ func (server *Server) uiRecordsTransaction(request *http.Request, session Sessio
 				return uiInvalid("Invalid record transaction")
 			}
 		}
+		if body.BatchID != nil {
+			encoded, err := json.Marshal(ids)
+			if err != nil {
+				return err
+			}
+			_, err = database.exec(ctx, `INSERT INTO md_record_batches (tenant_id, batch_id, ids) VALUES ($1, $2, $3::jsonb)`, session.tenantID, *body.BatchID, string(encoded))
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -605,142 +701,6 @@ func (server *Server) uiTill(request *http.Request, session Session) (any, error
 	return map[string]any{"till": till, "mirrorKey": mirrorKey}, nil
 }
 
-// --- actions ---
-
-type uiActionRequest struct {
-	Page      string `json:"page"`
-	Action    string `json:"action"`
-	Event     string `json:"event"` // what follows a message box's answer
-	RequestID string `json:"requestId"`
-	ClientID  string `json:"clientId"`
-	Input     struct {
-		Values    map[string]Value `json:"values"`
-		RecordID  string           `json:"recordId"`
-		RowObject string           `json:"rowObject"`
-		Event     map[string]Value `json:"event"`
-		SessionID string           `json:"sessionId"`
-		DeviceKey string           `json:"deviceKey"`
-		Answers   map[string]Value `json:"answers"`
-	} `json:"input"`
-}
-
-// uiPageValues turns the TS page's flat values ("Pin_DOT_Value") into the
-// nested ones formulas read (@ThisPage.Pin.Value).
-func uiPageValues(sent map[string]Value) map[string]Value {
-	values := map[string]Value{}
-	named := map[string]map[string]Value{}
-	for name, value := range sent {
-		part, property, ok := strings.Cut(strings.ReplaceAll(name, "_DOT_", "."), ".")
-		if !ok || part == "" || property == "" {
-			continue
-		}
-		if named[part] == nil {
-			named[part] = map[string]Value{}
-		}
-		named[part][property] = value
-	}
-	for part, properties := range named {
-		for property, value := range properties {
-			if strings.EqualFold(property, "Value") {
-				SetPageValue(values, part, value)
-			}
-		}
-		child := childMap(childMap(values, "ThisPage"), part)
-		for property, value := range properties {
-			property = strings.TrimPrefix(property, "Selected.")
-			switch strings.ToLower(property) {
-			case "value":
-			case "id", "name", "text", "field", "criteria":
-				// What is picked: @ThisPage.List.Id and .Selected.Id.
-				putValue(child, property, value)
-				putValue(childMap(child, "Selected"), property, value)
-			default:
-				SetPageProperty(values, part, property, value)
-			}
-		}
-	}
-	return values
-}
-
-func (server *Server) uiAction(request *http.Request, session Session) (any, error) {
-	var body uiActionRequest
-	if err := readJSON(request, &body); err != nil || !uiPagePattern.MatchString(body.Page) || len(body.Action) > 160 ||
-		body.Event != "" && !uiEventPattern.MatchString(body.Event) {
-		return nil, uiInvalid("Invalid action")
-	}
-	pkg, err := server.packageFor(request.Context(), session, request.PathValue("app"))
-	if err != nil {
-		return nil, err
-	}
-	action, known := pkg.uiActions[body.Page][body.Action]
-	if !known {
-		return nil, &Error{Code: CodeNotFound, Message: "This action is not in the published app. Publish GO again."}
-	}
-	event := action.Event
-	if body.Event != "" {
-		// Only an answer of this same action's own boxes.
-		if first, _ := splitBoxEvent(body.Event); first != action.Event {
-			return nil, uiInvalid("Invalid action")
-		}
-		event = body.Event
-	}
-	// The sale of this page and tab, as its lists filter on it.
-	if guestRecordPattern.MatchString(body.Input.SessionID) {
-		session.pageSession = body.Input.SessionID
-	}
-	ctx := withClientID(withRequestCache(request.Context()), body.ClientID)
-	values := uiPageValues(body.Input.Values)
-	page := childMap(values, "ThisPage")
-	page["Input"] = map[string]any{"recordId": body.Input.RecordID}
-	page["Device"] = map[string]any{"Key": body.Input.DeviceKey}
-	tap := map[string]any{"recordId": body.Input.RecordID}
-	for _, name := range []string{"value", "index", "label"} {
-		if value, sent := body.Input.Event[name]; sent && value != nil {
-			tap[name] = value
-		}
-	}
-	// The tapped row is read again with this person's rights: nothing about
-	// it comes from the browser.
-	if body.Input.RecordID != "" && uiNamePattern.MatchString(body.Input.RowObject) {
-		record, err := server.services.Records.Get(ctx, session, body.Input.RowObject, body.Input.RecordID)
-		if err == nil {
-			row := map[string]any(record)
-			tap["record"], values[body.Input.RowObject] = row, row
-		} else if !IsNotFound(err) && !IsPermissionDenied(err) {
-			return nil, err
-		}
-	}
-	values["event"] = tap
-	values = server.fillPageValues(ctx, request, session, values)
-	requestID := ""
-	if uiBatchPattern.MatchString(body.RequestID) {
-		requestID = body.RequestID
-	}
-	result, err := server.services.Flows.ExecuteAction(ctx, session, pkg.app, action.BindingKey, event,
-		ActionInputs{Values: values, Answers: body.Input.Answers, RequestID: requestID})
-	if err != nil {
-		return nil, err
-	}
-	if result.Needs != nil {
-		return map[string]any{"ok": false, "effects": []any{}, "changes": []any{}, "needs": map[string]any{
-			"kind": result.Needs.Kind, "key": result.Needs.Key, "message": result.Needs.Prompt,
-			"template": result.Needs.Template, "recordId": result.Needs.RecordID}}, nil
-	}
-	effects := []any{}
-	for _, effect := range result.Effects {
-		if answer := uiEffect(effect); answer != nil {
-			effects = append(effects, answer)
-		} else {
-			result.Warnings = append(result.Warnings, "This app cannot do "+string(effect.Kind)+" here")
-		}
-	}
-	answer := map[string]any{"ok": true, "effects": effects, "changes": server.uiChanges(ctx, session, result.Written)}
-	if len(result.Warnings) > 0 {
-		answer["warning"] = strings.Join(result.Warnings, "; ")
-	}
-	return answer, nil
-}
-
 // uiChanges reads what the action saved as this person sees it now, after
 // every rule and roll-up of the save.
 func (server *Server) uiChanges(ctx context.Context, session Session, written []WrittenRecord) []any {
@@ -758,58 +718,6 @@ func (server *Server) uiChanges(ctx context.Context, session Session, written []
 			"objectApiName": item.Object, "operation": item.Operation, "record": record})
 	}
 	return changes
-}
-
-func uiAddress(effect Effect) string {
-	query := []string{}
-	if effect.Component != "" && effect.Tab != "" {
-		query = append(query, "tab="+url.QueryEscape(effect.Component)+":"+url.QueryEscape(effect.Tab))
-	}
-	if effect.Mode == "popup" || effect.Mode == "fullscreen" || effect.Mode == "forced" {
-		query = append(query, "popup=1")
-	}
-	if effect.RecordID != "" {
-		query = append(query, "recordId="+url.QueryEscape(effect.RecordID))
-	}
-	address := "/pages/" + url.PathEscape(effect.Page)
-	if len(query) > 0 {
-		address += "?" + strings.Join(query, "&")
-	}
-	return address
-}
-
-// uiEffect is one step as the TS app applies it (data/actions.ts), or nil
-// when that app has no such step.
-func uiEffect(effect Effect) map[string]any {
-	switch effect.Kind {
-	case EffectScreen:
-		if effect.Mode == "popup" || effect.Mode == "fullscreen" || effect.Mode == "forced" {
-			return map[string]any{"popup": map[string]any{"to": uiAddress(effect)}}
-		}
-		return map[string]any{"go": uiAddress(effect)}
-	case EffectCloseScreen:
-		return map[string]any{"close": true}
-	case EffectLockScreen:
-		return map[string]any{"lockscreen": true}
-	case EffectInfoScreen, EffectConfirmScreen:
-		kind := "info"
-		if effect.Kind == EffectConfirmScreen {
-			kind = "confirm"
-		}
-		return map[string]any{"box": map[string]any{"kind": kind, "message": effect.Message,
-			"yes": effect.Yes, "no": effect.No}}
-	case EffectSetValue:
-		return map[string]any{"set": map[string]any{"component": effect.Component, "property": "Value", "value": effect.Value}}
-	case EffectSetProperty:
-		return map[string]any{"set": map[string]any{"component": effect.Component, "property": effect.Property, "value": effect.Value}}
-	case EffectPrint:
-		return map[string]any{"print": map[string]any{"template": effect.Template, "value": effect.RecordID, "printer": effect.Device}}
-	case EffectDevice:
-		return map[string]any{"device": map[string]any{"device": effect.Device, "command": effect.DeviceCommand, "text": effect.Text}}
-	case EffectFlow:
-		return map[string]any{"flow": effect.FlowAPI}
-	}
-	return nil
 }
 
 // --- live changes ---
@@ -894,4 +802,136 @@ func (server *Server) uiLive(writer http.ResponseWriter, request *http.Request, 
 			}
 		}
 	}
+}
+
+// --- after the tap ---
+
+type sessionHandler = func(http.ResponseWriter, *http.Request, Session)
+
+// uiStaffSignIn is SIGNIN: another person takes over this device
+// (POST /api/me/staff-signin).
+func (server *Server) uiStaffSignIn(writer http.ResponseWriter, request *http.Request, session Session) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if request.Header.Get("X-Une-Guest") == "1" {
+		writePlainError(writer, http.StatusForbidden, "Guest screens cannot sign staff in")
+		return
+	}
+	var body struct {
+		UserID any `json:"userId"`
+		Secret any `json:"secret"`
+	}
+	if err := readJSON(request, &body); err != nil {
+		writePlainError(writer, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	person, _ := body.UserID.(string)
+	secret, _ := body.Secret.(string)
+	ctx := WithClientIP(request.Context(), clientAddress(request))
+	next, tokens, err := server.services.Sessions.SignInPerson(ctx, session, person, secret)
+	server.core.takePendingSignIn(session)
+	if err != nil {
+		var known *Error
+		switch {
+		case errors.As(err, &known) && known.Code == CodeConflict:
+			writePlainError(writer, http.StatusLocked, known.Message)
+		case errors.As(err, &known) && known.Code == CodePermissionDenied:
+			writePlainError(writer, http.StatusForbidden, known.Message)
+		case errors.As(err, &known) && known.Code == CodeSessionInvalid:
+			writePlainError(writer, http.StatusUnauthorized, known.Message)
+		default:
+			writeUIError(writer, err)
+		}
+		return
+	}
+	if tokens.AccessToken == "" { // a staff member: the same sign-in goes on
+		writeJSON(writer, http.StatusOK, map[string]any{"staff": map[string]any{"id": next.staffID, "name": next.staffName}})
+		return
+	}
+	writer.Header().Set("Set-Cookie", refreshCookie(request, "md_refresh", tokens.RefreshToken))
+	writeJSON(writer, http.StatusOK, map[string]any{"access_token": tokens.AccessToken,
+		"expires_in": int64(time.Until(tokens.AccessExpiresAt).Round(time.Second) / time.Second)})
+}
+
+func (server *Server) uiDeviceJob(request *http.Request, session Session) (any, error) {
+	var body struct {
+		Key, Command, Text, Image any
+	}
+	if err := readLargeJSON(request, &body, 4<<20); err != nil {
+		return nil, uiInvalid("Invalid request body")
+	}
+	text := func(value any) string { word, _ := value.(string); return word }
+	key, command := text(body.Key), strings.ToUpper(text(body.Command))
+	switch {
+	case !networkDeviceKey.MatchString(key):
+		return nil, uiInvalid("This network device has no CloudPRNT key. Create one in Setup → Named Devices.")
+	case command != "PRINT" && command != "OPEN" && command != "CUT":
+		return nil, uiInvalid("DEVICE command must be Print, Open or Cut")
+	case len([]rune(text(body.Text))) > 20000:
+		return nil, uiInvalid("DEVICE text is limited to 20,000 characters")
+	}
+	found, err := server.services.Data.Query(request.Context(), session, Query{Object: tillObject, AllFields: true, Limit: 1,
+		Filter: &Filter{Operator: FilterAnd, Children: []*Filter{{Operator: FilterEqual, Field: "DeviceId", Value: key},
+			{Operator: FilterEqual, Field: "Active", Value: true}}}})
+	if err != nil {
+		return nil, err
+	}
+	if len(found.Records) == 0 {
+		return nil, uiInvalid("Network device not found or inactive")
+	}
+	if err := server.core.queueDeviceJob(request.Context(), session, key, command, text(body.Text), text(body.Image)); err != nil {
+		return nil, err
+	}
+	return map[string]any{"queued": true}, nil
+}
+
+const uiFileBytes = 5 << 20
+
+// uiSaveFile keeps a PDF the browser drew (CREATEPDF) with the company's
+// files. Pictures are the main server's: it checks and resizes them.
+func (server *Server) uiSaveFile(writer http.ResponseWriter, request *http.Request, session Session) {
+	answer, err := server.saveFile(request, session)
+	if err != nil {
+		writeUIError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusCreated, answer)
+}
+
+func (server *Server) saveFile(request *http.Request, session Session) (any, error) {
+	ctx := request.Context()
+	if err := server.services.Permissions.Require(ctx, session, "Files", PermissionCreate); err != nil {
+		return nil, err
+	}
+	var body struct {
+		Name          string `json:"name"`
+		ContentType   string `json:"contentType"`
+		ContentBase64 string `json:"contentBase64"`
+	}
+	if err := readLargeJSON(request, &body, 8<<20); err != nil {
+		return nil, uiInvalid("Invalid media asset upload")
+	}
+	name := strings.Map(func(char rune) rune {
+		if char < 0x20 || char == 0x7f || char == '/' || char == '\\' {
+			return '_'
+		}
+		return char
+	}, body.Name)
+	name = truncateRunes(strings.TrimSpace(name), 255)
+	if name == "" {
+		return nil, uiInvalid("Invalid media asset name")
+	}
+	content, err := base64.StdEncoding.Strict().DecodeString(body.ContentBase64)
+	if body.ContentType != "application/pdf" || len(content) > uiFileBytes {
+		return nil, uiInvalid("Invalid document format or size")
+	}
+	if err != nil || len(content) < 12 || !bytes.HasPrefix(content, []byte("%PDF-")) ||
+		!bytes.Contains(content[max(0, len(content)-2048):], []byte("%%EOF")) {
+		return nil, uiInvalid("Invalid PDF document content")
+	}
+	id, err := server.core.storeMediaPDF(ctx, session, name, content)
+	if err != nil {
+		return nil, err
+	}
+	id = strings.TrimPrefix(id, "asset:")
+	return map[string]any{"id": id, "name": name, "contentType": body.ContentType, "size": len(content), "assetRef": "asset:" + id}, nil
 }

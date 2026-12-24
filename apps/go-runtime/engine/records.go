@@ -22,8 +22,8 @@ import (
 // -> after-save flows; update before-save (merged) -> validation ->
 // write -> history -> rollups old+new parents -> after-save; delete
 // cascade -> rollups -> after-save deleted flows. The whole write
-// is one transaction. Not yet ported: autonumber, encrypted-field
-// masking, recycle-bin purge.
+// is one transaction. Automatic numbers, owners, encrypted text, duplicate
+// rules and the rest of a save are in savefields.go.
 
 type recordService struct {
 	core *engineCore
@@ -67,6 +67,9 @@ func (core *engineCore) withWriteTransaction(ctx context.Context, run func(txCor
 			}
 			txCore := *core
 			txCore.database = tx
+			if txCore.outer == nil {
+				txCore.outer = core
+			}
 			txCore.services = txCore.buildServices()
 			return run(&txCore)
 		})
@@ -80,13 +83,23 @@ func (core *engineCore) withWriteTransaction(ctx context.Context, run func(txCor
 }
 
 func (service *recordService) Create(ctx context.Context, session Session, object string, values map[string]Value) (Record, error) {
+	if service.core.isSetupObject(object) {
+		return service.core.createSetup(ctx, session, object, values)
+	}
+	if err := service.core.guardedSave(ctx, session, object, "", values); err != nil {
+		return nil, err
+	}
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
 	noteWrittenObject(ctx, object)
+	values, pin := takeStaffPIN(object, values)
 	var created Record
 	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
 		record, err := (&recordService{core: txCore}).createInternal(ctx, session, object, values)
 		created = record
+		if err == nil && pin != "" {
+			err = txCore.setStaffPIN(ctx, session, toText(record["Id"]), pin)
+		}
 		if err == nil {
 			noteWrittenRecord(ctx, object, toText(record["Id"]), "create")
 		}
@@ -103,6 +116,20 @@ func (service *recordService) createInternal(ctx context.Context, session Sessio
 	rules, err := service.core.loadObjectRules(ctx, session, object, true)
 	if err != nil {
 		return nil, err
+	}
+	if err := service.core.lockObject(ctx, session, object); err != nil {
+		return nil, err
+	}
+	if object == "Company" && service.core.postgres() {
+		// The company's own details: exactly one record, checked under the lock.
+		found, err := service.core.querierFor(ctx).query(ctx, `
+SELECT 1 AS found FROM md_records WHERE tenant_id = $1 AND object_api = 'Company' AND is_deleted = false LIMIT 1`, session.tenantID)
+		if err != nil {
+			return nil, err
+		}
+		if len(found) > 0 {
+			return nil, &Error{Code: CodeConflict, Message: "There is only one Company record: edit it instead"}
+		}
 	}
 	if rules != nil {
 		if err := service.core.applyDefaults(ctx, session, object, rules, values); err != nil {
@@ -121,9 +148,21 @@ func (service *recordService) createInternal(ctx context.Context, session Sessio
 			return nil, err
 		}
 	}
+	var duplicates []duplicateMatch
+	if service.core.postgres() && rules != nil {
+		if duplicates, err = service.core.findDuplicates(ctx, session, object, "", values); err != nil {
+			return nil, err
+		}
+		if err := service.core.giveNumbers(ctx, session, object, rules, values); err != nil {
+			return nil, err
+		}
+	}
 	var record Record
 	if service.core.postgres() {
 		record, err = service.createPostgres(ctx, session, object, values)
+		if err == nil {
+			err = service.core.keepDuplicates(ctx, session, object, toText(record["Id"]), duplicates)
+		}
 		if err == nil && rules != nil && len(rules.rollupFields()) > 0 {
 			initial := map[string]Value{}
 			initialiseRollups(rules, initial)
@@ -180,6 +219,9 @@ func (service *recordService) createInternal(ctx context.Context, session Sessio
 }
 
 func (service *recordService) Get(ctx context.Context, session Session, object string, recordID string) (Record, error) {
+	if service.core.isSetupObject(object) {
+		return service.core.getSetup(ctx, session, object, recordID)
+	}
 	if service.core.postgres() {
 		native, err := service.core.nativeMetadata(ctx, session.tenantID, object)
 		if err != nil {
@@ -224,6 +266,9 @@ WHERE r.tenant_id = %s AND r.object_api = %s AND r.id = %s
 func (service *recordService) stripRecordWithFormulas(ctx context.Context, session Session, object string, record Record) (Record, error) {
 	rules, err := service.core.loadObjectRules(ctx, session, object, false)
 	if err != nil {
+		return nil, err
+	}
+	if err := service.core.showEncrypted(ctx, session, object, rules, record); err != nil {
 		return nil, err
 	}
 	if rules == nil || len(rules.formulaFields()) == 0 {
@@ -311,11 +356,29 @@ func (service *recordService) stripRecord(ctx context.Context, session Session, 
 }
 
 func (service *recordService) Update(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {
+	if service.core.isSetupObject(object) {
+		return service.core.updateSetup(ctx, session, object, recordID, values)
+	}
+	if err := service.core.guardedSave(ctx, session, object, recordID, values); err != nil {
+		return nil, err
+	}
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
 	noteWrittenObject(ctx, object)
+	values, pin := takeStaffPIN(object, values)
 	var updated Record
 	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
+		if pin != "" {
+			if err := (&recordService{core: txCore}).checkWriteFields(ctx, session, object, values, PermissionEdit); err != nil {
+				return err
+			}
+			if err := txCore.guardStaffPIN(ctx, session, recordID); err != nil {
+				return err
+			}
+			if err := txCore.setStaffPIN(ctx, session, recordID, pin); err != nil {
+				return err
+			}
+		}
 		record, err := (&recordService{core: txCore}).updateInternal(ctx, session, object, recordID, values, options)
 		updated = record
 		if err == nil {
@@ -326,16 +389,34 @@ func (service *recordService) Update(ctx context.Context, session Session, objec
 	return updated, err
 }
 
+// requireRecord also says when there is no such record, instead of only "no".
+func (service *recordService) requireRecord(ctx context.Context, session Session, object, recordID string, action PermissionAction) error {
+	err := service.core.services.Permissions.RequireRecord(ctx, session, object, recordID, action)
+	if err == nil || !service.core.postgres() {
+		return err
+	}
+	rows, findErr := service.core.querierFor(ctx).query(ctx, `
+SELECT 1 AS found FROM md_records WHERE tenant_id = $1 AND object_api = $2 AND id = $3 AND is_deleted = false`,
+		session.tenantID, object, recordID)
+	if findErr == nil && len(rows) == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 func (service *recordService) updateInternal(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {
 	if err := service.checkWriteFields(ctx, session, object, values, PermissionEdit); err != nil {
 		return nil, err
 	}
-	if err := service.core.services.Permissions.RequireRecord(ctx, session, object, recordID, PermissionEdit); err != nil {
+	if err := service.requireRecord(ctx, session, object, recordID, PermissionEdit); err != nil {
 		return nil, err
 	}
 	values = cloneRecord(values)
 	rules, err := service.core.loadObjectRules(ctx, session, object, true)
 	if err != nil {
+		return nil, err
+	}
+	if err := service.core.lockObject(ctx, session, object); err != nil {
 		return nil, err
 	}
 	prior, err := service.priorRecord(ctx, session, object, recordID)
@@ -373,8 +454,29 @@ func (service *recordService) updateInternal(ctx context.Context, session Sessio
 	}
 	var record Record
 	if service.core.postgres() {
+		var duplicates []duplicateMatch
+		if rules != nil {
+			proposed := cloneRecord(prior)
+			for field, value := range values {
+				proposed[field] = value
+			}
+			if duplicates, err = service.core.findDuplicates(ctx, session, object, recordID, proposed); err != nil {
+				return nil, err
+			}
+		}
 		record, err = service.updatePostgres(ctx, session, object, recordID, values, options)
 		if err != nil {
+			return nil, err
+		}
+		if rules != nil {
+			if err := service.core.dropUnusedFiles(ctx, session, object, recordID, rules, values); err != nil {
+				return nil, err
+			}
+		}
+		if err := service.core.keepDuplicates(ctx, session, object, recordID, duplicates); err != nil {
+			return nil, err
+		}
+		if err := service.core.refreshFormulaRollups(ctx, session, object, recordID); err != nil {
 			return nil, err
 		}
 	} else {
@@ -429,6 +531,12 @@ func (service *recordService) updateInternal(ctx context.Context, session Sessio
 }
 
 func (service *recordService) Delete(ctx context.Context, session Session, object string, recordID string) error {
+	if object == cashLedger {
+		return uiInvalid("CashLedger entries cannot be deleted; post a reversal")
+	}
+	if service.core.isSetupObject(object) {
+		return service.core.deleteSetup(ctx, session, object, recordID)
+	}
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
 	noteWrittenObject(ctx, object)
@@ -445,7 +553,10 @@ func (service *recordService) deleteInternal(ctx context.Context, session Sessio
 	if err := service.core.services.Permissions.Require(ctx, session, object, PermissionDelete); err != nil {
 		return err
 	}
-	if err := service.core.services.Permissions.RequireRecord(ctx, session, object, recordID, PermissionDelete); err != nil {
+	if err := service.requireRecord(ctx, session, object, recordID, PermissionDelete); err != nil {
+		return err
+	}
+	if err := service.core.lockObject(ctx, session, object); err != nil {
 		return err
 	}
 	groupID, snapshot, err := service.core.deleteRecordTree(ctx, session, object, recordID)
@@ -513,9 +624,15 @@ func (service *recordService) createPostgres(ctx context.Context, session Sessio
 	}
 	var recordID string
 	err = service.core.querierFor(ctx).transaction(ctx, func(tx querier) error {
-		ownerID := session.userID
-		if owner, ok := values["OwnerId"].(string); ok && owner != "" {
-			ownerID = owner
+		var ownerID, queueID any = session.userID, nil
+		if _, supplied := values["OwnerId"]; supplied {
+			owner, err := service.core.checkOwner(ctx, session, object, values["OwnerId"], PermissionCreate)
+			if err != nil {
+				return err
+			}
+			if ownerID = owner.id; owner.queue {
+				ownerID, queueID = nil, owner.id
+			}
 		}
 		recordType, _ := values["RecordTypeId"].(string)
 		if recordType == "" {
@@ -530,8 +647,8 @@ func (service *recordService) createPostgres(ctx context.Context, session Sessio
 		}
 		rows, err := tx.query(ctx, `
 INSERT INTO md_records (tenant_id, object_api, record_type_id, owner_id, owner_queue_id, is_clone)
-VALUES ($1, $2, $3, $4, NULL, false) RETURNING id`,
-			session.tenantID, object, recordTypeParam, ownerID)
+VALUES ($1, $2, $3, $4, $5, false) RETURNING id`,
+			session.tenantID, object, recordTypeParam, ownerID, queueID)
 		if err != nil {
 			return err
 		}
@@ -584,10 +701,25 @@ WHERE tenant_id = $1 AND object_api = $2 AND id = $3 AND is_deleted = false FOR 
 				}
 			}
 		}
+		if value, supplied := values["OwnerId"]; supplied {
+			owner, err := service.core.checkOwner(ctx, session, object, value, PermissionEdit)
+			if err != nil {
+				return err
+			}
+			var ownerID, queueID any = owner.id, nil
+			if owner.queue {
+				ownerID, queueID = nil, owner.id
+			}
+			if _, err := tx.exec(ctx, `
+UPDATE md_records SET owner_id = $4, owner_queue_id = $5 WHERE tenant_id = $1 AND object_api = $2 AND id = $3`,
+				session.tenantID, object, recordID, ownerID, queueID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.exec(ctx, `
-UPDATE md_records SET updated_at = now()
+UPDATE md_records SET updated_at = now(), record_type_id = COALESCE($4, record_type_id)
 WHERE tenant_id = $1 AND object_api = $2 AND id = $3`,
-			session.tenantID, object, recordID); err != nil {
+			session.tenantID, object, recordID, values["RecordTypeId"]); err != nil {
 			return err
 		}
 		if err := service.writeNativeFields(ctx, tx, native, session.tenantID, recordID, values); err != nil {
@@ -718,6 +850,12 @@ type txFrame struct {
 }
 
 func (service *transactionService) InTransaction(ctx context.Context, session Session, options TransactionOptions, run func(services Services) error) error {
+	return service.core.inTransactionWith(ctx, session, func(txCore *engineCore) error { return run(txCore.services) })
+}
+
+// inTransactionWith is InTransaction for code that also reads the database itself.
+func (core *engineCore) inTransactionWith(ctx context.Context, session Session, run func(txCore *engineCore) error) error {
+	service := &transactionService{core: core}
 	if service.core.postgres() {
 		return service.core.querierFor(ctx).transaction(ctx, func(tx querier) error {
 			// A core copy bound to this transaction: every service
@@ -725,6 +863,9 @@ func (service *transactionService) InTransaction(ctx context.Context, session Se
 			// become savepoints), whatever ctx the caller passes.
 			txCore := *service.core
 			txCore.database = tx
+			if txCore.outer == nil {
+				txCore.outer = service.core
+			}
 			id, err := newUUID()
 			if err != nil {
 				return err
@@ -736,14 +877,14 @@ func (service *transactionService) InTransaction(ctx context.Context, session Se
 			}
 			txCore.txFrame = &txFrame{savepoint: savepoint}
 			txCore.services = txCore.buildServices()
-			return run(txCore.services)
+			return run(&txCore)
 		})
 	}
 	txCore := *service.core
 	snapshot := service.core.memory.snapshot()
 	txCore.txFrame = &txFrame{snapshot: snapshot}
 	txCore.services = txCore.buildServices()
-	if err := run(txCore.services); err != nil {
+	if err := run(&txCore); err != nil {
 		service.core.memory.restore(snapshot)
 		return err
 	}

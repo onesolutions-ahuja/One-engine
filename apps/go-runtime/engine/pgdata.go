@@ -25,6 +25,7 @@ type nativeField struct {
 }
 
 type nativeObject struct {
+	readAt    time.Time
 	tableName string
 	fields    map[string]nativeField
 	// skipped holds fields whose metadata this runtime cannot use
@@ -32,6 +33,8 @@ type nativeObject struct {
 	// object: it is skipped and logged at load, and only a query or
 	// write that actually needs that field fails (skippedFieldError).
 	skipped map[string]string
+	// columns: rights shown as records have these instead (setuprecords.go).
+	columns map[string]nativeField
 }
 
 // skippedFieldError is the failure for a query/write that needs a
@@ -55,12 +58,15 @@ var nativeSQLTypes = map[string]bool{
 	"date": true, "timestamptz": true, "text[]": true, "double precision[]": true,
 }
 
+const nativeMetaFor = 30 * time.Second
+
 func (core *engineCore) nativeMetadata(ctx context.Context, tenantID, object string) (*nativeObject, error) {
 	if !objectNamePattern.MatchString(object) {
 		return nil, &Error{Code: CodeValidation, Message: "Invalid object name"}
 	}
 	key := tenantID + "/" + object
-	if cached, ok := core.nativeMeta.Load(key); ok {
+	// A field added in App Studio is known here within half a minute.
+	if cached, ok := core.nativeMeta.Load(key); ok && time.Since(cached.(*nativeObject).readAt) < nativeMetaFor {
 		return cached.(*nativeObject), nil
 	}
 	rows, err := core.querierFor(ctx).query(ctx, `
@@ -76,7 +82,7 @@ ORDER BY f.field_api`, tenantID, object)
 	if len(rows) == 0 {
 		return nil, &Error{Code: CodeNotFound, Message: "Object has no native table"}
 	}
-	native := &nativeObject{tableName: rowString(rows[0], "table_name"),
+	native := &nativeObject{readAt: time.Now(), tableName: rowString(rows[0], "table_name"),
 		fields: map[string]nativeField{}, skipped: map[string]string{}}
 	if !nativeTablePattern.MatchString(native.tableName) {
 		return nil, &Error{Code: CodeUnavailable, Message: "Native table metadata is invalid"}
@@ -136,6 +142,10 @@ var systemFieldExpressions = map[string]struct {
 // fieldExpression is the SQL expression reading one field from the
 // native row alias nr, with the runtime's guarded casts for extras.
 func (native *nativeObject) fieldExpression(field string) (string, nativeField, bool) {
+	if native.columns != nil {
+		meta, ok := native.columns[field]
+		return meta.columnName, meta, ok
+	}
 	meta, ok := native.fields[field]
 	if !ok {
 		if system, isSystem := systemFieldExpressions[field]; isSystem {
@@ -163,6 +173,19 @@ func (native *nativeObject) fieldExpression(field string) (string, nativeField, 
 	default:
 		return fmt.Sprintf(`NULLIF(%s, '')`, text), meta, true
 	}
+}
+
+// textExpression reads one field as text, as nativeValueSql(..., true) does.
+func (native *nativeObject) textExpression(field string) (string, bool) {
+	meta, ok := native.fields[field]
+	if !ok {
+		system, isSystem := systemFieldExpressions[field]
+		return system.expression + "::text", isSystem
+	}
+	if meta.columnName != "" {
+		return fmt.Sprintf(`nr.%q::text`, meta.columnName), true
+	}
+	return fmt.Sprintf(`(nr.extras->>'%s')`, field), true
 }
 
 // sqlBuilder accumulates bound parameters.
@@ -465,6 +488,8 @@ func databaseValue(value Value, meta nativeField) any {
 			return boolean
 		}
 		return fmt.Sprint(value) == "true"
+	case "text[]", "double precision[]":
+		return value
 	default:
 		if text, ok := value.(string); ok {
 			return text
@@ -488,11 +513,12 @@ func excelWildcardToLike(pattern string) string {
 		case '?':
 			builder.WriteByte('_')
 		case '~':
-			if index+1 < len(runes) {
+			// ~* ~? ~~ are the characters themselves, and so is a ~ alone.
+			builder.WriteString("~")
+			if index+1 < len(runes) && strings.ContainsRune("*?~", runes[index+1]) {
 				index++
-				builder.WriteByte('~')
-				builder.WriteRune(runes[index])
 			}
+			builder.WriteRune(runes[index])
 		case '%', '_':
 			builder.WriteByte('~')
 			builder.WriteRune(runes[index])
@@ -712,13 +738,17 @@ func (native *nativeObject) assembleRecord(row map[string]any) Record {
 	}
 	for field := range present {
 		meta, known := native.fields[field]
+		value, found := extras[field]
 		if known && meta.columnName != "" {
-			if value, ok := row["field:"+field]; ok && value != nil {
-				record[field] = normalizeFieldValue(value, meta)
+			if value, found = row["field:"+field]; !found || value == nil {
+				continue
 			}
-			continue
+			value = normalizeFieldValue(value, meta)
 		}
-		if value, ok := extras[field]; ok {
+		if meta.dataType == "geolocation" || meta.dataType == "address" {
+			value, _ = compoundValue(meta.dataType, value)
+		}
+		if found {
 			record[field] = value
 		}
 	}

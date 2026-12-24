@@ -13,7 +13,10 @@ const CATALOG = JSON.parse(readFileSync(new URL('../formula-catalog.json', impor
 export const FUNCTIONS = CATALOG.functions;   // 73: universal + data
 export const ACTIONS = CATALOG.actions;       // 35 action commands (incl. AS)
 export const SCREEN_MODES = CATALOG.screenModes;
-const REMOVED = { CASHMOVE: 'CASHMOVE was removed: use CREATERECORD' };
+const REMOVED = {
+  CASHMOVE: 'CASHMOVE was removed: use CREATERECORD',
+  STATE: 'STATE was removed: use @ThisPage.Name.Value = value',
+};
 const ACTION_NAMES = new Set(Object.keys(ACTIONS).filter((n) => n !== 'AS'));
 
 export class FormulaBlocked extends Error {
@@ -393,12 +396,6 @@ export function convertActionSteps(ast, stats) {
         if (loop) blocked('WAIT cannot run inside FOREACH', name);
         if (args.length !== 2) blocked('WAIT requires minutes and seconds', name);
         step({ name, object: '', values: args.map(expr) });
-        return;
-      }
-      case 'STATE': {
-        // Runtime action plan accepts STATE(key, value); convert as step.
-        if (args.length !== 2) blocked('STATE requires a key and a value', name);
-        step({ name, object: nameOf(args[0], 'STATE key'), values: [expr(args[1])] });
         return;
       }
       case 'LET': {

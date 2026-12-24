@@ -44,7 +44,7 @@ export function createCompiledPageStore(compiled:CompiledPage,initial:State={},
  const byComponent=new Map<string,Set<Listener>>();
  const anyListeners=new Set<Listener>();
  const keyListeners=new Set<{keys:ReadonlySet<string>;listener:Listener}>();
- // Keys only known at run time (STATE() results, Flow outputs, collection
+ // Keys only known at run time (Flow outputs, collection
  // names): resolve their readers once, then cache.
  const readers=new Map<string,string[]>(Object.entries(compiled.stateReaders));
  const readersOf=(key:string):string[]=>{

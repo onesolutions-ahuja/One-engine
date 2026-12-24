@@ -53,6 +53,9 @@ type fieldRule struct {
 	rollupFilterLogic  string
 	rollupFilters      []rollupFilter
 	allowReparenting   bool
+	autoNumberFormat   string
+	autoNumberScope    string // the fields it is numbered separately for
+	controllerField    string // the field a dependent picklist follows
 	maxLength          *int
 	precision          *int
 	scale              *int
@@ -165,7 +168,11 @@ SELECT f.api_name, f.label, f.data_type, f.related_object, f.required,
   `+optional("rollup_relationship_field", "rollup_relationship_field")+`,
   `+optional("rollup_operation", "rollup_operation")+`,
   `+optional("rollup_source_field", "rollup_source_field")+`,
-  `+optional("rollup_filter_logic", "rollup_filter_logic")+`
+  `+optional("rollup_filter_logic", "rollup_filter_logic")+`,
+  `+optional("auto_number_format", "auto_number_format")+`,
+  `+optional("auto_number_scope_field", "auto_number_scope_field")+`,
+  (SELECT c.controller_field_api FROM md_field_dependencies c
+   WHERE c.tenant_id = f.tenant_id AND c.object_api = f.object_api AND c.field_api = f.api_name) AS controller_field
 FROM md_field_definitions f
 LEFT JOIN md_field_default_formulas d
   ON d.tenant_id = f.tenant_id AND d.object_api = f.object_api AND d.field_api = f.api_name
@@ -196,6 +203,9 @@ ORDER BY f.api_name`, session.tenantID, object)
 			rollupSourceField:  rowString(row, "rollup_source_field"),
 			rollupFilterLogic:  rowString(row, "rollup_filter_logic"),
 			allowReparenting:   rowBool(row, "allow_reparenting"),
+			autoNumberFormat:   rowString(row, "auto_number_format"),
+			autoNumberScope:    rowString(row, "auto_number_scope_field"),
+			controllerField:    rowString(row, "controller_field"),
 		}
 		if value, ok := row["default_value"].(string); ok {
 			rule.defaultValue = &value
@@ -733,19 +743,7 @@ func normalizeFieldValueForWrite(rule *fieldRule, value Value) (Value, error) {
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
 			return nil, validationError("Invalid number field: "+rule.api, rule.api)
 		}
-		if rule.precision != nil {
-			scale := 0
-			if rule.scale != nil {
-				scale = *rule.scale
-			}
-			factor := math.Pow(10, float64(scale))
-			rounded := math.Round(number*factor) / factor
-			if math.Abs(rounded) >= math.Pow(10, float64(*rule.precision-scale)) {
-				return nil, validationError("Number exceeds field precision or scale: "+rule.api, rule.api)
-			}
-			return rounded, nil
-		}
-		return number, nil
+		return normalizeNumber(rule, number)
 	case "boolean":
 		if _, ok := value.(bool); !ok {
 			return nil, validationError("Invalid boolean field: "+rule.api, rule.api)
@@ -806,16 +804,25 @@ func normalizeFieldValueForWrite(rule *fieldRule, value Value) (Value, error) {
 	case "reference":
 		text, ok := value.(string)
 		if !ok || !uuidPattern.MatchString(text) {
-			return nil, validationError("Invalid relationship target: "+rule.api, rule.api)
+			return nil, validationError("Invalid relationship: "+rule.api, rule.api)
 		}
 		return text, nil
-	case "text", "longtext", "richtext", "encryptedtext", "file", "image":
+	case "geolocation":
+		return normalizePlace(rule, value)
+	case "address":
+		return normalizeAddress(rule, value)
+	case "text", "textarea", "longtext", "richtext", "encryptedtext", "file", "image":
 		text, ok := value.(string)
 		if !ok {
 			return nil, validationError("Invalid text field: "+rule.api, rule.api)
 		}
-		if rule.maxLength != nil && len([]rune(text)) > *rule.maxLength {
+		if rule.maxLength != nil && utf16Length(text) > *rule.maxLength {
 			return nil, validationError("Invalid text length: "+rule.api, rule.api)
+		}
+		if rule.dataType == "richtext" {
+			if text = sanitizeRichText(text); rule.maxLength != nil && utf16Length(text) > *rule.maxLength {
+				return nil, validationError("Invalid text length: "+rule.api, rule.api)
+			}
 		}
 		return text, nil
 	default:
@@ -873,7 +880,9 @@ func (core *engineCore) validateRecordWrite(ctx context.Context, session Session
 		supplied = append(supplied, field)
 	}
 	sort.Strings(supplied)
+	givenNull := map[string]bool{}
 	for _, field := range supplied {
+		givenNull[field] = values[field] == nil
 		if field == "OwnerId" || field == "RecordTypeId" || field == "Id" {
 			continue
 		}
@@ -890,7 +899,16 @@ func (core *engineCore) validateRecordWrite(ctx context.Context, session Session
 		}
 		values[field] = normalized
 	}
-	// Restricted picklists and reference targets.
+	if core.postgres() {
+		action := PermissionEdit
+		if creating {
+			action = PermissionCreate
+		}
+		if _, err := core.checkSystemFields(ctx, session, object, values, action); err != nil {
+			return err
+		}
+	}
+	// Restricted picklists, files and reference targets.
 	for _, field := range supplied {
 		rule, known := rules.fields[field]
 		if !known {
@@ -905,6 +923,12 @@ func (core *engineCore) validateRecordWrite(ctx context.Context, session Session
 			text, _ := value.(string)
 			if err := core.checkPicklistValue(ctx, session, object, rule, text); err != nil {
 				return err
+			}
+		case "image", "file":
+			if text, given := value.(string); given && core.postgres() {
+				if err := core.checkAsset(ctx, session, rule, text); err != nil {
+					return err
+				}
 			}
 		case "reference":
 			if value == nil {
@@ -946,13 +970,21 @@ func (core *engineCore) validateRecordWrite(ctx context.Context, session Session
 			continue
 		}
 		value, present := values[api]
-		if creating && !present {
+		if creating && (!present || givenNull[api]) {
 			return validationError(fmt.Sprintf("%s is required (Required field missing: %s)",
 				rule.displayLabel(), api), api)
 		}
 		if present && value == nil {
 			return validationError(fmt.Sprintf("%s is required (Required field cannot be null: %s)",
 				rule.displayLabel(), api), api)
+		}
+	}
+	if core.postgres() {
+		if err := core.checkPicklistRules(ctx, session, object, rules, values, prior, creating); err != nil {
+			return err
+		}
+		if err := core.checkLookupFilters(ctx, session, object, rules, values, prior); err != nil {
+			return err
 		}
 	}
 	// Declarative validation rules: true means invalid, first
@@ -981,6 +1013,20 @@ func (core *engineCore) validateRecordWrite(ctx context.Context, session Session
 			if invalid {
 				return validationError(rule.errorMessage, rule.errorField)
 			}
+		}
+	}
+	// Encrypted last: the rules above read what was typed.
+	for _, field := range supplied {
+		rule := rules.fields[field]
+		if rule == nil || rule.dataType != "encryptedtext" || !core.postgres() {
+			continue
+		}
+		if text, given := values[field].(string); given {
+			sealed, err := core.encryptField(session, object, field, text)
+			if err != nil {
+				return err
+			}
+			values[field] = sealed
 		}
 	}
 	return nil
@@ -1061,9 +1107,8 @@ func (core *engineCore) checkReferenceTarget(ctx context.Context, session Sessio
 		}
 		return nil
 	}
-	if rule.relatedObject == "User" {
-		rows, err := core.querierFor(ctx).query(ctx, `
-SELECT 1 AS found FROM md_users WHERE tenant_id = $1 AND id = $2`,
+	if table := map[string]string{"User": "md_users", "PermissionSet": "md_permission_sets"}[rule.relatedObject]; table != "" {
+		rows, err := core.querierFor(ctx).query(ctx, "SELECT 1 AS found FROM "+table+" WHERE tenant_id = $1 AND id = $2",
 			session.tenantID, targetID)
 		if err != nil {
 			return err

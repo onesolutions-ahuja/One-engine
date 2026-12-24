@@ -13,7 +13,6 @@ export const ACTION_FORMULA_DECLARATIONS=[
  {name:'CREATEPDF',parameters:['TemplateApiName','RecordId','AS(variable)']},
  {name:'WAIT',parameters:['Minutes','Seconds']},
  {name:'GETRECORD',parameters:['Object','Field1','Value1','AS(variable)']},
- {name:'STATE',parameters:['Key','Value']},
  {name:'LOCATION',parameters:['AS(variable)']},
  {name:'GUESTLINK',parameters:['App','RecordId','AS(variable)']},
  {name:'FOREACH',parameters:['Object','Field1','Value1','AS(item)','Action']},

@@ -177,7 +177,7 @@ func TestRequiredQuirks(t *testing.T) {
 	}
 	err = core.validateRecordWrite(context.Background(), session, "Product", rules,
 		map[string]Value{"Name": "Tea", "Price": nil}, nil, true)
-	if err == nil || err.Error() != "Price is required (Required field cannot be null: Price)" {
+	if err == nil || err.Error() != "Price is required (Required field missing: Price)" {
 		t.Fatalf("null required: %v", err)
 	}
 	// "" currency becomes null before the required check.

@@ -438,7 +438,7 @@ type pairingDevice struct {
 // key, as main pairingDevice does; the record must be readable.
 func (core *engineCore) pairingDeviceFor(ctx context.Context, session Session, deviceKey string) (pairingDevice, error) {
 	if !pairingDevicePattern.MatchString(deviceKey) {
-		return pairingDevice{}, pairingFail("Set this device up first")
+		return pairingDevice{}, pairingFail("Set this device up first (e.g. choose which till it is)")
 	}
 	if !core.postgres() {
 		core.memory.mu.Lock()
@@ -449,7 +449,7 @@ func (core *engineCore) pairingDeviceFor(ctx context.Context, session Session, d
 				return pairingDevice{id: id, name: name, deviceKey: deviceKey}, nil
 			}
 		}
-		return pairingDevice{}, pairingFail("Set this device up first")
+		return pairingDevice{}, pairingFail("Set this device up first (e.g. choose which till it is)")
 	}
 	// NamedDevice lookup by DeviceId through the record service so
 	// record access is enforced exactly as a normal read.
@@ -462,13 +462,13 @@ func (core *engineCore) pairingDeviceFor(ctx context.Context, session Session, d
 		return pairingDevice{}, err
 	}
 	if len(result.Records) == 0 {
-		return pairingDevice{}, pairingFail("Set this device up first")
+		return pairingDevice{}, pairingFail("Set this device up first (e.g. choose which till it is)")
 	}
 	record := result.Records[0]
 	id, _ := record["Id"].(string)
 	name, _ := record["Name"].(string)
 	if !guestRecordPattern.MatchString(id) {
-		return pairingDevice{}, pairingFail("Set this device up first")
+		return pairingDevice{}, pairingFail("Set this device up first (e.g. choose which till it is)")
 	}
 	return pairingDevice{id: id, name: name, deviceKey: deviceKey}, nil
 }
@@ -502,7 +502,7 @@ func (core *engineCore) screenApprove(ctx context.Context, session Session, mfaV
 		return pairedScreen{}, pairingFail("Choose the page this screen shows")
 	}
 	if !guestRecordPattern.MatchString(device.id) || !pairingDevicePattern.MatchString(device.deviceKey) {
-		return pairedScreen{}, pairingFail("Set this device up first")
+		return pairedScreen{}, pairingFail("Set this device up first (e.g. choose which till it is)")
 	}
 	if !core.allowPairingTry(session) {
 		return pairedScreen{}, pairingFail(pairingLimitError)

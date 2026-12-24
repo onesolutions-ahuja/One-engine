@@ -447,7 +447,7 @@ test('runtime-accepted forms never block (audit regression)', async () => {
     await import('../src/go-converter/formula/vb.mjs');
   const ok = (src, ctx) => convertFormula(src, { context: ctx ?? 'value' });
   ok('=AND(TRUE)'); ok('=IF(OR(@ThisPage.Box.Value),1,2)');
-  ok('=TENANT("currency")'); ok('STATE("cart", 1)', 'action');
+  ok('=TENANT("currency")');
   ok('=$state.cartId'); ok('=$session.cartId'); ok('=$tenant.name');
   ok('=@Box.state.Value'); ok('=$component.Box.Value'); ok('=$flow.MyFlow');
   ok('=TEXT(FLOW(MyFlow))');
@@ -589,7 +589,8 @@ test('task 3: bundle schema detail + navigation + full flow reach packages', () 
   assert.equal(r.packages.data.schema.lookupFilters[0].field_api, 'Kind');
   const flow = r.packages.functions.flows[0];
   assert.equal(flow.flowType, 'Record-Triggered Flow');
-  assert.equal(flow.elements[1].config.value.kind, 'expression');
+  // A step's setting is read as typed when the flow runs, as in the main runtime.
+  assert.equal(flow.elements[1].config.value, '=@Product.Price * 2');
   assert.equal(flow.connectors[0].to, 2);
   assert.equal(flow.triggerSubscriptions[0].triggerKey, 'Product.created');
 });

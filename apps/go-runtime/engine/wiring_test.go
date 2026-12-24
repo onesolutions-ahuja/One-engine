@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // copySampleVersion writes the sample package as another version.
@@ -59,6 +61,59 @@ func TestCurrentPointerRollback(t *testing.T) {
 	_ = server.Reload()
 	if got := server.loader.currentByAPI("tnt_1", "TILL").app.Version; got != 1 {
 		t.Fatalf("bad pointer: want last good 1, got %d", got)
+	}
+}
+
+// A reload keeps what did not change on disk, reads what did, and a quick
+// start leaves the older versions for later.
+func TestReloadReadsOnlyChangedVersions(t *testing.T) {
+	server, root := sampleServer(t)
+	first := server.loader.currentByAPI("tnt_1", "TILL")
+	copySampleVersion(t, root, "2")
+	if err := server.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	second := server.loader.currentByAPI("tnt_1", "TILL")
+	if second.app.Version != 2 || server.loader.version(first.app) != first {
+		t.Fatalf("version 1 was read again, or 2 is not served: %d", second.app.Version)
+	}
+	copySampleVersion(t, root, "2") // written again
+	path := filepath.Join(root, "tenants", "tnt_1", "apps", "app_1", "versions", "2", "ui.json")
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if server.loader.currentByAPI("tnt_1", "TILL") == second {
+		t.Fatal("a changed version was not read again")
+	}
+	// Ten versions on disk: the served one in memory, plus the one served
+	// just before it while screens may still be open on it.
+	fresh := newPackageLoader(root)
+	for version := 3; version <= 10; version++ {
+		copySampleVersion(t, root, strconv.Itoa(version))
+		if err := fresh.reload(); err != nil {
+			t.Fatal(err)
+		}
+		if err := fresh.reload(); err != nil {
+			t.Fatal(err)
+		}
+		want := 2
+		if version == 3 {
+			want = 1
+		}
+		if got := len(fresh.snapshot.Load().versions); got != want {
+			t.Fatalf("version %d: %d versions in memory, want %d", version, got, want)
+		}
+	}
+	writePointer(t, root, `{"version": 5}`)
+	if err := fresh.reload(); err != nil {
+		t.Fatal(err)
+	}
+	if got := fresh.currentByAPI("tnt_1", "TILL").app.Version; got != 5 {
+		t.Fatalf("going back serves version %d, want 5", got)
 	}
 }
 

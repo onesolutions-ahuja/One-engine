@@ -15,10 +15,19 @@ const sessionParentLimit = 20
 // shownOn reports whether a component of the page shows this query.
 // Queries only an action's steps read run with that action.
 func (shared *sharedQuery) shownOn(page string) bool {
-	if len(shared.Bindings) == 0 {
+	return shownOn(shared.Bindings, page)
+}
+
+// shownOn: a total only an action reads is worked out by that action.
+func (shared *sharedAggregate) shownOn(page string) bool {
+	return shownOn(shared.Bindings, page)
+}
+
+func shownOn(bindings []string, page string) bool {
+	if len(bindings) == 0 {
 		return true
 	}
-	for _, key := range shared.Bindings {
+	for _, key := range bindings {
 		if strings.HasPrefix(key, page+"/") && !strings.Contains(key, "/actionFlows#") {
 			return true
 		}

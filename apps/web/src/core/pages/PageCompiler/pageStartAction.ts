@@ -4,7 +4,7 @@
  * Live and Preview first draw the page before its page code has loaded, then
  * build the runtime again when the code arrives (and again on a metadata
  * reload). Two things must survive that:
- *  - a Formula start action (e.g. =STATE(sk, @ThisPage.Session.Id)) runs as
+ *  - a Formula start action (e.g. @ThisPage.Till.sk = @ThisPage.Session.Id) runs as
  *    page code, so it waits for the code instead of failing once and never
  *    running again;
  *  - the page state of the same page session (sk, picked tabs...) is kept,

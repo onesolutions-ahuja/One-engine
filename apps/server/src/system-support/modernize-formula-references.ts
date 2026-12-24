@@ -7,7 +7,7 @@
  *   $session(.id)   -> @ThisPage.Session.Id        $session.cartId -> @ThisTenant.User.CartId
  *   $session.user.* -> @ThisTenant.User.*          $session.tenant.* / $tenant.* -> @ThisTenant.Company.*
  *   $flow.X         -> FLOW(X)                     TABLE(@P, Name) -> TABLE(@P, @P.Name)
- *   @ThisPage.Input.x -> @ThisPage.<Owner>.x when a component saves x (e.g. STATE(x, …))
+ *   @ThisPage.Input.x -> @ThisPage.<Owner>.x when a component saves x (its Page State action)
  *
  * Covers every page layout version, Lightning page and page component of every
  * tenant. Idempotent: running it twice changes nothing more. Quoted text is

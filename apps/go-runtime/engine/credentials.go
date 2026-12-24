@@ -4,15 +4,18 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -122,7 +125,7 @@ WHERE tenant_id = $1 AND name = $2 AND enabled = true AND protocol = 'HTTPS'`,
 		return nil, err
 	}
 	if len(rows) == 0 {
-		return nil, &Error{Code: CodeUnavailable, Message: "HTTPS credential unavailable"}
+		return nil, &Error{Code: CodeUnavailable, Message: "Named Credential unavailable"}
 	}
 	row := rows[0]
 	credential := &namedCredential{
@@ -148,6 +151,29 @@ WHERE tenant_id = $1 AND name = $2 AND enabled = true AND protocol = 'HTTPS'`,
 	return credential, nil
 }
 
+// connectorDefaults adds the settings an installed connector declares for this
+// credential, where nobody has set or removed them.
+func (service *credentialService) connectorDefaults(ctx context.Context, session Session, credential *namedCredential) error {
+	if !service.core.postgres() {
+		return nil
+	}
+	rows, err := service.core.querierFor(ctx).query(ctx, `
+SELECT f.field_api, f.default_value FROM md_connector_app_fields f
+JOIN md_app_installations a ON a.tenant_id = f.tenant_id AND a.app_id = f.app_id
+WHERE f.tenant_id = $1 AND f.credential_name = $2`, session.tenantID, credential.name)
+	if err != nil {
+		return err
+	}
+	removed := strings.Split(credential.configuration["__removedPublicFields"], ",")
+	for _, row := range rows {
+		name := rowString(row, "field_api")
+		if _, set := credential.configuration[name]; !set && !slices.Contains(removed, name) && publicSettingPattern.MatchString(name) {
+			credential.configuration[name] = rowString(row, "default_value")
+		}
+	}
+	return nil
+}
+
 func (service *credentialService) requireUse(ctx context.Context, session Session) error {
 	if err := service.core.services.Permissions.Require(ctx, session, "NamedCredential", PermissionRead); err != nil {
 		return err
@@ -169,12 +195,18 @@ func (service *credentialService) SendMessage(ctx context.Context, session Sessi
 		return service.sendMessageNow(ctx, session, channel, credentialName, arguments, idempotencyKey)
 	}
 	if queue := postCommitFrom(ctx); queue != nil {
-		// Inside an action: queue for after commit, in order.
+		// Inside an action: queue for after commit, in order. The action's
+		// transaction is closed by then: the server's own connection sends.
+		if service.core.outer != nil {
+			service = &credentialService{core: service.core.outer}
+		}
 		var status int
 		queue.add(func() error {
 			var err error
-			status, err = send()
-			return err
+			if status, err = send(); err != nil {
+				return fmt.Errorf("%s: %w", channel, err)
+			}
+			return nil
 		})
 		return status, nil
 	}
@@ -205,6 +237,9 @@ func (service *credentialService) sendMessageNow(ctx context.Context, session Se
 	if err != nil {
 		return 0, err
 	}
+	if err := service.connectorDefaults(ctx, session, credential); err != nil {
+		return 0, err
+	}
 	prefix := "public_" + strings.ToLower(string(channel))
 	path := credential.configuration[prefix+"Path"]
 	body := credential.configuration[prefix+"Body"]
@@ -212,7 +247,7 @@ func (service *credentialService) sendMessageNow(ctx context.Context, session Se
 		return 0, &Error{Code: CodeUnavailable,
 			Message: "Configure " + prefix + "Path and " + prefix + "Body on the Named Credential"}
 	}
-	variables := map[string]string{
+	variables := map[string]Value{
 		"to": arguments[0], "recipient": arguments[0],
 		"message": arguments[minimum-1], "body": arguments[minimum-1],
 	}
@@ -289,7 +324,7 @@ ORDER BY name`, session.tenantID)
 	return names, nil
 }
 
-func (service *credentialService) callCredential(ctx context.Context, session Session, credentialName, method, path, body string, variables map[string]string, idempotencyKey string, maxBody int) (CalloutResult, error) {
+func (service *credentialService) callCredential(ctx context.Context, session Session, credentialName, method, path, body string, variables map[string]Value, idempotencyKey string, maxBody int) (CalloutResult, error) {
 	credential, err := service.loadByName(ctx, session, credentialName)
 	if err != nil {
 		return CalloutResult{}, err
@@ -297,30 +332,108 @@ func (service *credentialService) callCredential(ctx context.Context, session Se
 	return service.callCredentialLoaded(ctx, session, credential, method, path, body, variables, idempotencyKey, maxBody)
 }
 
-var templatePattern = regexp.MustCompile(`\{!([A-Za-z][A-Za-z0-9_]*)\}`)
+var (
+	templatePattern      = regexp.MustCompile(`\{!([A-Za-z_$][A-Za-z0-9_$.]*)\}`)
+	wholeTemplatePattern = regexp.MustCompile(`^\{!([A-Za-z_$][A-Za-z0-9_$.]*)\}$`)
+	publicSettingPattern = regexp.MustCompile(`^public_[A-Za-z][A-Za-z0-9_]*$`)
+	secretSettingPattern = regexp.MustCompile(`(?i)(secret|token|password|passphrase|private|pin|credential|authorization|api_?key)`)
+	mappingNamePattern   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,99}$`)
+)
 
-func substituteTemplate(template string, variables map[string]string, configuration map[string]string) (string, error) {
+// templateValue is one blank of a template: a value of the call, or a public
+// setting of the Named Credential.
+func templateValue(name string, variables map[string]Value, configuration map[string]string) (Value, error) {
+	if strings.HasPrefix(name, "public_") {
+		if value := configuration[name]; value != "" && publicSettingPattern.MatchString(name) && !secretSettingPattern.MatchString(name) {
+			return value, nil
+		}
+		return nil, &Error{Code: CodeValidation, Message: "Required Named Credential public setting is unavailable: " + name}
+	}
+	value, known := variables[name]
+	if !known {
+		return nil, &Error{Code: CodeValidation, Message: "Unknown HTTP Callout resource"}
+	}
+	return value, nil
+}
+
+func substituteTemplate(template string, variables map[string]Value, configuration map[string]string) (string, error) {
 	var failure error
 	result := templatePattern.ReplaceAllStringFunc(template, func(match string) string {
-		name := templatePattern.FindStringSubmatch(match)[1]
-		if value, ok := variables[name]; ok {
-			return value
+		value, err := templateValue(templatePattern.FindStringSubmatch(match)[1], variables, configuration)
+		if err != nil {
+			failure = err
+			return match
 		}
-		if strings.HasPrefix(name, "public_") {
-			if value, ok := configuration[name]; ok {
-				return value
-			}
-		}
-		failure = &Error{Code: CodeValidation, Message: "Unknown template variable " + name}
-		return match
+		return calloutText(value)
 	})
 	return result, failure
+}
+
+// substituteBody fills in a request body. A JSON body is filled in value by
+// value, so a quote or a new line in a message stays inside its own text, and
+// a number stays a number ("{!AmountMinor}" is sent as 1250).
+func substituteBody(template string, variables map[string]Value, configuration map[string]string) (string, error) {
+	trimmed := strings.TrimSpace(template)
+	if trimmed == "" {
+		return "", nil
+	}
+	if trimmed[0] != '{' && trimmed[0] != '[' {
+		return substituteTemplate(template, variables, configuration)
+	}
+	decoder := json.NewDecoder(strings.NewReader(template))
+	decoder.UseNumber()
+	var parsed any
+	if err := decoder.Decode(&parsed); err != nil {
+		return "", &Error{Code: CodeValidation, Message: "Invalid HTTP mapping JSON"}
+	}
+	nodes := 0
+	var fill func(value any, depth int) (any, error)
+	fill = func(value any, depth int) (any, error) {
+		if nodes++; nodes > 500 || depth > 8 {
+			return nil, &Error{Code: CodeValidation, Message: "HTTP mapping exceeds limits"}
+		}
+		var err error
+		switch typed := value.(type) {
+		case string:
+			if whole := wholeTemplatePattern.FindStringSubmatch(typed); whole != nil {
+				return templateValue(whole[1], variables, configuration)
+			}
+			return substituteTemplate(typed, variables, configuration)
+		case []any:
+			for index := range typed {
+				if typed[index], err = fill(typed[index], depth+1); err != nil {
+					return nil, err
+				}
+			}
+		case map[string]any:
+			for name := range typed {
+				if !mappingNamePattern.MatchString(name) {
+					return nil, &Error{Code: CodeValidation, Message: "Invalid HTTP mapping property name"}
+				}
+				if typed[name], err = fill(typed[name], depth+1); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return value, nil
+	}
+	filled, err := fill(parsed, 0)
+	if err != nil {
+		return "", err
+	}
+	var text strings.Builder
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(filled); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(text.String()), nil
 }
 
 // callCredentialLoaded makes the outbound request with the runtime's
 // destination locking and SSRF guards. The secret is injected here
 // and nowhere else.
-func (service *credentialService) callCredentialLoaded(ctx context.Context, session Session, credential *namedCredential, method, path, body string, variables map[string]string, idempotencyKey string, maxBody int) (CalloutResult, error) {
+func (service *credentialService) callCredentialLoaded(ctx context.Context, session Session, credential *namedCredential, method, path, body string, variables map[string]Value, idempotencyKey string, maxBody int) (CalloutResult, error) {
 	return service.callCredentialLoadedWithHeaders(ctx, session, credential, method, path, "", body, "", variables, idempotencyKey, maxBody)
 }
 
@@ -335,7 +448,7 @@ var (
 // main named-credential-service allowlist: X-* headers, provider
 // version headers (Revolut/Square/Dojo) and partner-id headers
 // (Dojo software-house/reseller, PayPal request id).
-func connectorHeaders(template string, variables map[string]string, configuration map[string]string) (map[string]string, error) {
+func connectorHeaders(template string, variables map[string]Value, configuration map[string]string) (map[string]string, error) {
 	headers := map[string]string{}
 	if strings.TrimSpace(template) == "" {
 		return headers, nil
@@ -366,7 +479,7 @@ func connectorHeaders(template string, variables map[string]string, configuratio
 	return headers, nil
 }
 
-func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Context, session Session, credential *namedCredential, method, path, headersTemplate, body, bodyFormat string, variables map[string]string, idempotencyKey string, maxBody int) (CalloutResult, error) {
+func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Context, session Session, credential *namedCredential, method, path, headersTemplate, body, bodyFormat string, variables map[string]Value, idempotencyKey string, maxBody int) (CalloutResult, error) {
 	if method == "" {
 		method = "GET"
 	}
@@ -382,7 +495,7 @@ func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Co
 	if err != nil {
 		return CalloutResult{}, err
 	}
-	resolvedBody, err := substituteTemplate(body, variables, credential.configuration)
+	resolvedBody, err := substituteBody(body, variables, credential.configuration)
 	if err != nil {
 		return CalloutResult{}, err
 	}
@@ -446,14 +559,27 @@ func (service *credentialService) callCredentialLoadedWithHeaders(ctx context.Co
 	if err := service.injectAuth(ctx, session, credential, request); err != nil {
 		return CalloutResult{}, err
 	}
+	call := integrationCall{provider: credential.name, credentialID: credential.id, method: method,
+		endpoint: destination.Scheme + "://" + destination.Host + destination.Path, started: time.Now()}
+	if bodyReader != nil {
+		call.requestBytes = len(resolvedBody)
+	}
 	response, err := service.core.httpClient.Do(request)
 	if err != nil {
+		service.core.logIntegration(session, call, "network_error", "NETWORK_ERROR")
 		return CalloutResult{}, &Error{Code: CodeUnavailable, Message: "HTTP Callout failed", Cause: err}
 	}
 	defer response.Body.Close()
 	content, err := io.ReadAll(io.LimitReader(response.Body, 65537))
+	call.status, call.responseBytes = response.StatusCode, len(content)
 	if err != nil {
+		service.core.logIntegration(session, call, "network_error", "NETWORK_ERROR")
 		return CalloutResult{}, err
+	}
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		service.core.logIntegration(session, call, "success", "")
+	} else {
+		service.core.logIntegration(session, call, "http_error", fmt.Sprintf("HTTP_STATUS_%d", response.StatusCode))
 	}
 	if len(content) > 65536 {
 		return CalloutResult{}, &Error{Code: CodeUnavailable, Message: "HTTP Callout response is too large"}
@@ -510,8 +636,11 @@ func (service *credentialService) injectAuth(ctx context.Context, session Sessio
 		}
 		request.Header.Set("Authorization", "Bearer "+token)
 	case "OAuth Authorization Code":
-		return &Error{Code: CodeUnavailable,
-			Message: "OAuth authorization-code credentials are not ported to GO Publish yet"}
+		token, err := service.oauthUserToken(ctx, session, credential)
+		if err != nil {
+			return err
+		}
+		request.Header.Set("Authorization", "Bearer "+token)
 	default:
 		return &Error{Code: CodeUnavailable, Message: "Unknown credential auth type"}
 	}
@@ -573,6 +702,175 @@ func (service *credentialService) oauthClientCredentialsToken(ctx context.Contex
 		return "", &Error{Code: CodeUnavailable, Message: "OAuth token response is invalid"}
 	}
 	return token.AccessToken, nil
+}
+
+// oauthUserToken is the token a person gave this credential, renewed when it
+// runs out within a minute (OAuthAuthorizationService.bearerToken).
+func (service *credentialService) oauthUserToken(ctx context.Context, session Session, credential *namedCredential) (string, error) {
+	if !service.core.postgres() {
+		return "", &Error{Code: CodeUnavailable, Message: "OAuth credential is not authorized"}
+	}
+	querier := service.core.querierFor(ctx)
+	rows, err := querier.query(ctx, `
+SELECT key_id, access_ciphertext, refresh_ciphertext, expires_at > now() + interval '1 minute' AS usable
+FROM md_credential_oauth_tokens WHERE tenant_id = $1 AND credential_id = $2`, session.tenantID, credential.id)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "", &Error{Code: CodeUnavailable, Message: "OAuth credential is not authorized"}
+	}
+	keyID := rowString(rows[0], "key_id")
+	open := func(name string) (string, error) {
+		blob, _ := rows[0][name].([]byte)
+		return service.core.decryptCredentialValue(blob, keyID)
+	}
+	if usable, _ := rows[0]["usable"].(bool); usable {
+		return open("access_ciphertext")
+	}
+	previous, err := open("refresh_ciphertext")
+	if err != nil {
+		return "", err
+	}
+	if previous == "" {
+		return "", &Error{Code: CodeUnavailable, Message: "OAuth refresh token is unavailable"}
+	}
+	destination, err := url.Parse(credential.configuration["tokenUrl"])
+	if err != nil || destination.Host == "" || destination.Scheme != "https" && !service.core.allowInsecureCallouts {
+		return "", &Error{Code: CodeUnavailable, Message: "Invalid OAuth configuration"}
+	}
+	if !service.core.allowInsecureCallouts {
+		if err := guardPublicHost(ctx, destination.Hostname()); err != nil {
+			return "", err
+		}
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {previous}}.Encode()
+	requestContext, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestContext, "POST", destination.String(), strings.NewReader(form))
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Authorization", "Basic "+
+		base64.StdEncoding.EncodeToString([]byte(credential.configuration["clientId"]+":"+credential.secret)))
+	call := integrationCall{provider: "OAuth Token Endpoint", credentialID: credential.id, method: "POST",
+		endpoint: destination.Scheme + "://" + destination.Host + destination.Path, started: time.Now(), requestBytes: len(form)}
+	response, err := service.core.httpClient.Do(request)
+	if err != nil {
+		service.core.logIntegration(session, call, "network_error", "NETWORK_ERROR")
+		return "", &Error{Code: CodeUnavailable, Message: "OAuth token exchange failed", Cause: err}
+	}
+	defer response.Body.Close()
+	content, err := io.ReadAll(io.LimitReader(response.Body, 8193))
+	call.status, call.responseBytes = response.StatusCode, len(content)
+	if err != nil || len(content) > 8192 || response.StatusCode < 200 || response.StatusCode >= 300 {
+		service.core.logIntegration(session, call, "http_error", fmt.Sprintf("HTTP_STATUS_%d", response.StatusCode))
+		return "", &Error{Code: CodeUnavailable, Message: "OAuth token exchange failed"}
+	}
+	service.core.logIntegration(session, call, "success", "")
+	var fresh struct {
+		AccessToken  string  `json:"access_token"`
+		RefreshToken string  `json:"refresh_token"`
+		TokenType    string  `json:"token_type"`
+		ExpiresIn    float64 `json:"expires_in"`
+	}
+	if json.Unmarshal(content, &fresh) != nil || fresh.AccessToken == "" || !strings.EqualFold(fresh.TokenType, "bearer") ||
+		fresh.ExpiresIn < 60 || fresh.ExpiresIn > 86400 {
+		return "", &Error{Code: CodeUnavailable, Message: "Invalid OAuth token response"}
+	}
+	if fresh.RefreshToken == "" {
+		fresh.RefreshToken = previous
+	}
+	access, newKey, err := service.core.encryptCredentialValue(fresh.AccessToken)
+	if err != nil {
+		return "", err
+	}
+	refresh, _, err := service.core.encryptCredentialValue(fresh.RefreshToken)
+	if err != nil {
+		return "", err
+	}
+	_, err = querier.exec(ctx, `
+UPDATE md_credential_oauth_tokens SET key_id = $3, access_ciphertext = $4, refresh_ciphertext = $5,
+  expires_at = now() + ($6::integer * interval '1 second'), updated_at = now()
+WHERE tenant_id = $1 AND credential_id = $2`, session.tenantID, credential.id, newKey, access, refresh, int(fresh.ExpiresIn))
+	return fresh.AccessToken, err
+}
+
+// encryptCredentialValue seals a value with the platform's active key.
+func (core *engineCore) encryptCredentialValue(value string) ([]byte, string, error) {
+	keyID := os.Getenv("METADRIVE_CREDENTIAL_ACTIVE_KEY_ID")
+	if keyID == "" {
+		keyID = "legacy"
+	}
+	key, ok := core.credentialKeys[keyID]
+	if !ok {
+		return nil, "", &Error{Code: CodeUnavailable, Message: "Credential encryption is not configured"}
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, "", err
+	}
+	iv := make([]byte, 12)
+	if _, err := rand.Read(iv); err != nil {
+		return nil, "", err
+	}
+	return append(iv, gcm.Seal(nil, iv, []byte(value), nil)...), keyID, nil
+}
+
+// integrationCall is one call to an outside service, for the Communication
+// log. Only sizes, the address and the outcome: never the content.
+type integrationCall struct {
+	provider, credentialID, method, endpoint string
+	started                                  time.Time
+	status, requestBytes, responseBytes      int
+}
+
+// logIntegration hands the call to the platform's own log queue
+// (IntegrationCommunicationOutbox). It never holds up or fails an action.
+func (core *engineCore) logIntegration(session Session, call integrationCall, outcome, errorCode string) {
+	root := core
+	if core.outer != nil {
+		root = core.outer
+	}
+	if !root.postgres() {
+		return
+	}
+	id, err := newUUID()
+	if err != nil {
+		return
+	}
+	optional := func(text string) any {
+		if text == "" {
+			return nil
+		}
+		return text
+	}
+	var status any
+	if call.status >= 100 && call.status <= 599 {
+		status = call.status
+	}
+	took := time.Since(call.started).Milliseconds()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := root.database.exec(ctx, `
+INSERT INTO md_communication_delivery_outbox (tenant_id, id, direction, transport, provider, credential_id, actor_user_id,
+  endpoint, method, status_code, outcome, duration_ms, request_bytes, response_bytes, error_code, channel, name, sender,
+  recipient, external_message_id, related_object, related_record_id, occurred_at)
+VALUES ($1, $2, 'Outbound', 'HTTP', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'Other', $14, 'MetaDrive',
+  '', $15, 'IntegrationApiCall', $16, now())`,
+			session.tenantID, id, call.provider, optional(call.credentialID), optional(session.userID), call.endpoint, call.method,
+			status, outcome, took, call.requestBytes, call.responseBytes, optional(errorCode),
+			"Outbound API - "+call.provider, id, optional(call.credentialID)); err != nil {
+			log.Printf("integration log: %v", err)
+		}
+	}()
 }
 
 // guardPublicHost rejects IP literals, localhost and any name that

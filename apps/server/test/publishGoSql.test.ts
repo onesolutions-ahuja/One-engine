@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -386,6 +386,10 @@ test('PublishGO reads an app from PostgreSQL and publishes it to its folder (rea
   // Ten old versions: the next publish must prune back to the last 10.
   const publishRoot=mkdtempSync(join(tmpdir(),'publish-go-sql-'));
   process.env.GO_PUBLISH_ROOT=publishRoot;
+  // The live UI is built with the web app; its place here holds only a first page.
+  const uiDir=mkdtempSync(join(tmpdir(),'go-ui-'));
+  writeFileSync(join(uiDir,'index.html'),'<html data-go-app=""><base href="/"><title>App</title></html>');
+  process.env.GO_UI_DIR=uiDir;
   const versions=join(publishRoot,'tenants',tenant,'apps',appId,'versions');
   for(let version=600;version<610;version++)mkdirSync(join(versions,String(version)),{recursive:true});
 
@@ -427,8 +431,7 @@ test('PublishGO reads an app from PostgreSQL and publishes it to its folder (rea
   assert.ok(publishWarnings.some(w=>/^\d+ role permission rules for things outside this app were left out/.test(w)),
    JSON.stringify(publishWarnings).slice(0,1000));
   // Reader strips system rules before packaging; warnings carry them.
-  for(const pattern of [/image will be missing/,
-    /unknown filter operator/,/unknown tableSort/])
+  for(const pattern of [/unknown filter operator/,/unknown tableSort/])
    assert.ok(publishWarnings.some(w=>pattern.test(w)),
     pattern+' in '+JSON.stringify(publishWarnings).slice(0,2000));
   assert.ok(publishWarnings.filter(w=>/stripped/.test(w)).length>=3,
@@ -529,7 +532,8 @@ test('PublishGO reads an app from PostgreSQL and publishes it to its folder (rea
   }));
  }finally{
   if(process.env.GO_PUBLISH_ROOT)rmSync(process.env.GO_PUBLISH_ROOT,{recursive:true,force:true});
-  delete process.env.GO_PUBLISH_ROOT;
+  if(process.env.GO_UI_DIR)rmSync(process.env.GO_UI_DIR,{recursive:true,force:true});
+  delete process.env.GO_PUBLISH_ROOT;delete process.env.GO_UI_DIR;
   server?.closeAllConnections();server?.close();
   await db.close().catch(()=>undefined);
   await setup.query('DROP SCHEMA '+schema+' CASCADE').catch(()=>undefined);

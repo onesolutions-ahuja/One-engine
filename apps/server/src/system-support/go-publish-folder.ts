@@ -7,8 +7,9 @@ import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
  *
  *   <GO_PUBLISH_ROOT>/tenants/<tenant>/apps/<app>/current.json        the live version
  *   <GO_PUBLISH_ROOT>/tenants/<tenant>/apps/<app>/versions/<n>/       one whole app
- *       ui/functions/data/permissions/manifest.json, actions.json     what the Go server runs
- *       assets/   pictures     source/   the plain TS app      web/   what the browser opens
+ *       ui/functions/data/permissions/manifest.json     what the Go server runs
+ *       live/, live.json   the pages, as the live UI asks for them
+ *       assets/   pictures     web/   what the browser opens (the live UI)
  *
  * A version is made in versions/.building-<n> and renamed when it is complete, so the Go server
  * never sees half an app and a failed build leaves nothing behind.

@@ -157,57 +157,6 @@ test('nested Page formula execution passes typed collection results to SQL witho
  ])assert.equal(isSelectedSqlFormula(source),true,source+' retains existing SQL routing');
 });
 
-test('Action plans resolve existing authorised collection children before SQL parents',async()=>{
- const {executeActionFormula}=await import('../src/component-libraries/shared/FieldExpression.js');
- const formulas=[];
- const rows=[{Id:'line-1',DiscountAmount:10.5},{Id:'line-2',DiscountAmount:5.25}];
- const context={collectionSources:{CartLine:rows},
-  collectionSourceFields:{CartLine:['DiscountAmount']},
-  rootObjectApiName:'CartLine'};
- const services={sqlContext:{objectApi:'CartLine',recordFields:['DiscountAmount']},
-  async request(path,options){
-   assert.equal(path,'/formulas/evaluate');
-   const body=JSON.parse(options.body);
-   formulas.push(body.formula);
-   assert.doesNotMatch(body.formula,/COLLECTION\s*\(/);
-   return {value:body.formula.includes('ROUND(10,2)')?10:15.75};
-  }};
- const success=await executeActionFormula('=STATE(Total,ROUND(SUM(COLLECTION("CARTAD", @CartLine.DiscountAmount)),2))',
-  {},context,services);
- assert.deepEqual(success.changes,[{key:'Total',value:15.75}]);
- assert.ok(formulas.some(formula=>formula.includes('ROUND(15.75,2)')));
- const named=await executeActionFormula('=STATE(Total,ROUND(SUM(@NamedValues),2))',
-  {},{...context,namedCollections:{NamedValues:{name:'NamedValues',items:[2,3,5]}}},services);
- assert.deepEqual(named.changes,[{key:'Total',value:10}],
-  'Action SQL receives a typed named collection total');
- const error=await executeActionFormula('=STATE(Total,IFERROR(SUM(COLLECTION("DENIED", @Unknown.Total)),0))',
-  {},context,services);
- assert.deepEqual(error.changes,[{key:'Total',value:0}],
-  'existing IFERROR still catches an unavailable authorised collection');
- // A scalar SQL parent must receive the chosen result, never the skipped
- // collection expression (which cannot be compiled as a SQL argument).
- for(const branch of [
-  'IF(FALSE,SUM(COLLECTION("Denied",@Unknown.Total)),SUM(COLLECTION("CARTAD",@CartLine.DiscountAmount)))',
-  'IFERROR(SUM(COLLECTION("Denied",@Unknown.Total)),SUM(COLLECTION("CARTAD",@CartLine.DiscountAmount)))',
-  'IF(AND(FALSE,SUM(COLLECTION("Denied",@Unknown.Total))),0,SUM(COLLECTION("CARTAD",@CartLine.DiscountAmount)))',
-  'IF(OR(TRUE,SUM(COLLECTION("Denied",@Unknown.Total))),SUM(COLLECTION("CARTAD",@CartLine.DiscountAmount)),0)'
- ]){
-  const nested=await executeActionFormula('=STATE(Total,ROUND('+branch+',2))',
-   {},context,services);
-  assert.deepEqual(nested.changes,[{key:'Total',value:15.75}],branch);
- }
- const typed=await executeActionFormula(
-  '=STATE(Total,SUM(IF(TRUE,COLLECTION("Values",2,3),COLLECTION("Skipped",4,5))))',
-  {},context,services);
- assert.deepEqual(typed.changes,[{key:'Total',value:5}],
-  'Action conditions retain typed collection values for their parent SUM');
- const fallback=await executeActionFormula(
-  '=STATE(Total,SUM(IFERROR(COLLECTION("Denied",@Unknown.Total),COLLECTION("Fallback",2,3))))',
-  {},context,services);
- assert.deepEqual(fallback.changes,[{key:'Total',value:5}],
-  'Action IFERROR can return a typed collection to SUM');
-});
-
 test('Page Builder Save never makes a page live; Publish or Activate does (audit F3)',()=>{
  const setup=fs.readFileSync('apps/web/src/core/workspace/SetupShell/setupAppShell.tsx','utf8');
  const management=fs.readFileSync('apps/web/src/core/builders/PageBuilder/editor/management/usePageManagement.tsx','utf8');
@@ -475,7 +424,7 @@ test('SCREEN third argument passes the chosen record to the popup',async()=>{
  const {parseScreenAction}=await import('../../server/src/expression-engine/ActionFormulas.ts');
  const {executeActionFormula}=await import('../src/component-libraries/shared/FieldExpression.js');
  const opened=[];
- await executeActionFormula('=ACTIONS(STATE(Seen,1),SCREEN(Payment,popup,$state.ChosenCart))',{},
+ await executeActionFormula('=ACTIONS(LET(Seen,1),SCREEN(Payment,popup,$state.ChosenCart))',{},
   {pageState:{ChosenCart:'cart-2'}},{request:async()=>({}),
    runPageAction:async(...args)=>{opened.push(args);return {};}});
  assert.deepEqual(opened,[['SCREEN','Payment','popup','cart-2']],'action plan evaluates the record argument');

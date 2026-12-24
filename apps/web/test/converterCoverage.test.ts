@@ -113,10 +113,10 @@ test('every action formula converts (a new action without a row fails here)',()=
   LOOP:'=LOOP(3, AS(i), CREATERECORD(P, Name, i.Index))',DEVICE:'=DEVICE("Cash Drawer", "Open")',
   LET:'=ACTIONS(LET(n, 1), LET(n, n + 1), CREATERECORD(P, Name, n))',WHILE:'=ACTIONS(LET(n, 0), WHILE(n < 3, LET(n, n + 1)))',
   EXITLOOP:'=LOOP(3, AS(i), IF(i.Index = 2, EXITLOOP(), CREATERECORD(P, Name, i.Index)))',EXITSUB:'=ACTIONS(EXITSUB(), CLOSESCREEN())'};
- const actions=Object.entries(FORMULA_DICTIONARY).filter(([name,entry])=>entry.kind==='action'&&name!=='STATE').map(([name])=>name);
+ const actions=Object.entries(FORMULA_DICTIONARY).filter(([name,entry])=>entry.kind==='action').map(([name])=>name);
  assert.deepEqual(actions.filter(name=>!(name in cases)),[]);
  for(const name of actions)assert.doesNotThrow(()=>compileActionFormula(cases[name],'P'),name);
- assert.throws(()=>compileActionFormula('=STATE(a, 1)'),/no longer used/);
+ assert.throws(()=>compileActionFormula('=STATE(a, 1)'),/STATE was removed: use @ThisPage\.Name\.Value/);
 });
 
 test('operators: blank number = 0, business-zone days, #DIV/0!, TRUE/FALSE as text, one truth rule',()=>{

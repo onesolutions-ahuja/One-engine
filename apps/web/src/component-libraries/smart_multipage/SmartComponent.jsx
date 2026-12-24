@@ -12,7 +12,7 @@ import {smartIconPaint} from "../smart_icon/iconPaint.js";
  *  - Show tab bar off: pages switch only by formula.
  *  - Tab alignment / size / shape: Segmented is a compact macOS-style control (centred by
  *    default); Stretch keeps the old full-width bar.
- *  - Change event: runs with the tapped page key, e.g. =STATE(payTab, @Value).
+ *  - Change event: runs with the tapped page key, e.g. @ThisPage.PayTab.Value = @Value.
  *  - Tab icons: each page's "Tab icon" (pageIcon); Tab icon colour / Selected tab icon colour
  *    on the MultiPage (blank: grey, and blue on the open tab).
  *  - SCREEN(page, MultiPage, n) opens tab n (the tab's id: data-page-requested on that page).

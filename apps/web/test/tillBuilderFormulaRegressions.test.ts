@@ -43,7 +43,7 @@ test('property formula bar names SUMIFS arguments (Object, ValueField, Field, Va
 });
 
 // Live till: the SaleCart list reads @ThisPage.Input.sk, which PageBackground's start action
-// sets with =STATE(sk, @ThisPage.Session.Id). It showed "0 items" + "Selected formula state value is empty".
+// sets. It showed "0 items" + "Selected formula state value is empty".
 const saleCart='AND(@CartLine.session_key__c = @ThisPage.Input.sk, @CartLine.Status = "Open")';
 const cartLineFields=[{apiName:'session_key__c',label:'Session',dataType:'Text'},
  {apiName:'Status',label:'Status',dataType:'Text'}] as FieldMetadata[];
@@ -51,7 +51,7 @@ const saleCartSource={id:'CartLine#1',objectApiName:'CartLine',components:['Sale
  complete:false,filters:[],filterLogic:'AND' as const,filterFormula:saleCart,stateInputs:['sk']};
 
 test('till start action waits for the page code instead of failing once and never running',()=>{
- const start={actionType:'Formula',formula:'=STATE(sk, @ThisPage.Session.Id)'};
+ const start={actionType:'Formula',formula:'=@ThisPage.PageBackground.sk = @ThisPage.Session.Id'};
  assert.equal(pageStartKey('s-1',start,false),'');
  assert.equal(pageStartKey('s-1',start,true),'s-1');
  // Non-formula starts (page state, flows) need no page code.

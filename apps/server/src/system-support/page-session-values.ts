@@ -1,14 +1,14 @@
 /**
  * Page values kept on the SERVER, per sign-in (session family) and page.
  *
- * The till used to send every page value with each tap (a hidden MgrApproved field, a STATE key,
+ * The till used to send every page value with each tap (a hidden MgrApproved field, a page state key,
  * a label an action filled), and the server trusted it: one change in the browser's devtools and
  * an IF that asks for a manager PIN took the other branch. Now a value that page CODE writes is
  * kept here when the action that wrote it runs on the server, and the server reads its own copy:
  * the browser's copy of it is only for showing it.
  *
  *  - `v:<component>`  a component's Value (@ThisPage.MgrApproved.Value = …, PAGEVALUE(…)).
- *  - `s:<key>`        a page state key (STATE(sk, …)).
+ *  - `s:<key>`        a page state key.
  *
  * scope: the page session that wrote it (one open page), or '*' for PAGEVALUE from another page
  * (that page does not know which session of this page will read it). A read takes the newer one.

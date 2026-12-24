@@ -317,18 +317,6 @@ func Table(source any, columns ...string) any {
 	return rows
 }
 
-// SetState writes one STATE(key, value) into the page state values and
-// returns the state map for the result, so the shell can persist it.
-func SetState(values Values, key string, value any) any {
-	state, _ := values["state"].(map[string]any)
-	if state == nil {
-		state = map[string]any{}
-		values["state"] = state
-	}
-	state[key] = value
-	return state
-}
-
 // RepeatLimit clamps REPEAT max times like the runtime (1..200).
 func RepeatLimit(value any) int {
 	limit := Int(value)

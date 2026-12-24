@@ -4,14 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // This file evaluates converted formula expressions (functions.json)
@@ -153,6 +152,11 @@ type actionState struct {
 	waitRemaining []*step
 	waitDelay     time.Duration
 	waitRequest   *WaitRequest
+	// aliasObjects is the Object of each held record (GETRECORD ... AS), and
+	// kinds what each formula part gives, for the page's rules (kindOf).
+	aliasObjects map[string]string
+	kinds        map[*exprNode]valueKind
+	outsideSeen  int // callouts and pauses reached so far
 	// recordContext is set only when evaluating stored record
 	// formulas (formula fields, formula defaults, validation rules).
 	recordContext *recordEvalContext
@@ -312,11 +316,16 @@ func compareValues(left, right Value) int {
 	return strings.Compare(strings.ToLower(toText(left)), strings.ToLower(toText(right)))
 }
 
+// cleanNumber drops floating-point noise: ten decimal places are kept.
 func cleanNumber(number float64) float64 {
-	if math.IsNaN(number) || math.IsInf(number, 0) {
+	if math.IsNaN(number) || math.IsInf(number, 0) || number == math.Trunc(number) {
 		return number
 	}
-	return math.Round(number*1e10) / 1e10
+	clean, err := strconv.ParseFloat(strconv.FormatFloat(number, 'f', 10, 64), 64)
+	if err != nil {
+		return number
+	}
+	return clean + 0 // never -0
 }
 
 // toText is the runtime's text reading: booleans are TRUE and FALSE,
@@ -361,10 +370,7 @@ func formatNumber(number float64) string {
 	if math.IsInf(number, -1) {
 		return "-Infinity"
 	}
-	if number == math.Trunc(number) && math.Abs(number) < 1e15 {
-		return strconv.FormatInt(int64(number), 10)
-	}
-	return strconv.FormatFloat(cleanNumber(number), 'f', -1, 64)
+	return jsNumberText(number)
 }
 
 // fieldOf reads one field from a record or map, case-insensitively
@@ -402,7 +408,25 @@ func walkPath(value Value, path []string) Value {
 
 // --- evaluation ------------------------------------------------------------
 
+// eval reads a value as a page uses it: a blank field of a record is "".
 func (state *actionState) eval(ctx context.Context, node *exprNode) (Value, error) {
+	value, err := state.evalRaw(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	if value == nil {
+		if _, _, isField := state.fieldReference(node); isField {
+			return "", nil
+		}
+	}
+	if number, ok := value.(float64); ok && number == 0 {
+		return 0.0, nil // never -0
+	}
+	return value, nil
+}
+
+// evalRaw reads a value as it is: a blank field stays blank (nil).
+func (state *actionState) evalRaw(ctx context.Context, node *exprNode) (Value, error) {
 	if node == nil {
 		return nil, nil
 	}
@@ -419,107 +443,6 @@ func (state *actionState) eval(ctx context.Context, node *exprNode) (Value, erro
 		return state.evalCall(ctx, node)
 	default:
 		return nil, fmt.Errorf("unknown expression kind %q", node.Kind)
-	}
-}
-
-func (state *actionState) evalUnary(ctx context.Context, node *exprNode) (Value, error) {
-	value, err := state.eval(ctx, node.Operand)
-	if err != nil {
-		return nil, err
-	}
-	switch strings.ToUpper(node.Operator) {
-	case "NOT":
-		return !truthy(value), nil
-	case "-", "+":
-		number, err := toNumber(value)
-		if err != nil {
-			return nil, err
-		}
-		if node.Operator == "-" {
-			number = -number
-		}
-		return cleanNumber(number), nil
-	default:
-		return nil, fmt.Errorf("unknown unary operator %q", node.Operator)
-	}
-}
-
-func (state *actionState) evalBinary(ctx context.Context, node *exprNode) (Value, error) {
-	operator := strings.ToUpper(node.Operator)
-	// AND and OR short-circuit.
-	if operator == "AND" || operator == "OR" {
-		left, err := state.eval(ctx, node.Left)
-		if err != nil {
-			return nil, err
-		}
-		if operator == "AND" && !truthy(left) {
-			return false, nil
-		}
-		if operator == "OR" && truthy(left) {
-			return true, nil
-		}
-		right, err := state.eval(ctx, node.Right)
-		if err != nil {
-			return nil, err
-		}
-		return truthy(right), nil
-	}
-	left, err := state.eval(ctx, node.Left)
-	if err != nil {
-		return nil, err
-	}
-	right, err := state.eval(ctx, node.Right)
-	if err != nil {
-		return nil, err
-	}
-	switch operator {
-	case "=", "==":
-		return valuesEqual(left, right), nil
-	case "<>", "!=":
-		return !valuesEqual(left, right), nil
-	case ">":
-		return compareValues(left, right) > 0, nil
-	case ">=":
-		return compareValues(left, right) >= 0, nil
-	case "<":
-		return compareValues(left, right) < 0, nil
-	case "<=":
-		return compareValues(left, right) <= 0, nil
-	case "&":
-		return toText(left) + toText(right), nil
-	case "+", "-", "*", "/", "%", "^":
-		leftNumber, err := toNumber(left)
-		if err != nil {
-			return nil, err
-		}
-		rightNumber, err := toNumber(right)
-		if err != nil {
-			return nil, err
-		}
-		var result float64
-		switch operator {
-		case "+":
-			result = leftNumber + rightNumber
-		case "-":
-			result = leftNumber - rightNumber
-		case "*":
-			result = leftNumber * rightNumber
-		case "/":
-			if rightNumber == 0 {
-				return nil, fmt.Errorf("division by zero")
-			}
-			result = leftNumber / rightNumber
-		case "%":
-			if rightNumber == 0 {
-				return nil, fmt.Errorf("modulo by zero")
-			}
-			result = math.Mod(leftNumber, rightNumber)
-		case "^":
-			result = math.Pow(leftNumber, rightNumber)
-		}
-		return cleanNumber(result), nil
-	default:
-		return nil, fmt.Errorf("unknown operator %q", node.Operator)
 	}
 }
 
@@ -613,6 +536,9 @@ func (state *actionState) evalReference(ctx context.Context, node *exprNode) (Va
 		}
 		if value, ok := state.inputValue("ThisPage."+joined, joined); ok {
 			return value, nil
+		}
+		if state.inputs.Live != nil && len(path) == 2 {
+			return state.inputs.Live.unset(state.inputs.Values, path[1]), nil
 		}
 		return nil, nil
 	case "ThisTenant":
@@ -771,59 +697,84 @@ func (state *actionState) evalCall(ctx context.Context, node *exprNode) (Value, 
 		if err := argCount(node, 2, 3); err != nil {
 			return nil, err
 		}
-		condition, err := state.eval(ctx, node.Args[0])
+		chosen, err := state.chosenBranch(ctx, node)
 		if err != nil {
 			return nil, err
 		}
-		if truthy(condition) {
-			return state.eval(ctx, node.Args[1])
-		}
-		if len(node.Args) == 3 {
-			return state.eval(ctx, node.Args[2])
-		}
-		return nil, nil
+		return state.eval(ctx, chosen)
 	case "IFERROR":
 		if err := argCount(node, 2, 2); err != nil {
 			return nil, err
 		}
 		value, err := state.eval(ctx, node.Args[0])
-		if err != nil {
+		if err != nil && !errors.Is(err, errNeedsInput) {
 			return state.eval(ctx, node.Args[1])
 		}
-		return value, nil
+		return value, err
 	case "BLANKVALUE", "NULLVALUE":
 		if err := argCount(node, 2, 2); err != nil {
 			return nil, err
 		}
-		value, err := state.eval(ctx, node.Args[0])
+		value, err := state.evalRaw(ctx, node.Args[0])
 		if err != nil {
 			return nil, err
 		}
-		blank := isBlank(value)
-		if name == "NULLVALUE" {
-			blank = value == nil
-		}
-		if blank {
+		if value == nil || name == "BLANKVALUE" && value == "" {
 			return state.eval(ctx, node.Args[1])
 		}
 		return value, nil
+	case "ISBLANK", "ISNULL":
+		if err := argCount(node, 1, 1); err != nil {
+			return nil, err
+		}
+		value, err := state.evalRaw(ctx, node.Args[0])
+		if err != nil {
+			return nil, err
+		}
+		return value == nil || name == "ISBLANK" && value == "", nil
+	case "NOT":
+		if err := argCount(node, 1, 1); err != nil {
+			return nil, err
+		}
+		value, err := state.condition(ctx, node.Args[0])
+		return !value, err
 	case "AND", "OR":
 		if err := argCount(node, 1, -1); err != nil {
 			return nil, err
 		}
 		for _, arg := range node.Args {
-			value, err := state.eval(ctx, arg)
-			if err != nil {
-				return nil, err
-			}
-			if name == "AND" && !truthy(value) {
-				return false, nil
-			}
-			if name == "OR" && truthy(value) {
-				return true, nil
+			value, err := state.condition(ctx, arg)
+			if err != nil || value == (name == "OR") {
+				return value, err
 			}
 		}
 		return name == "AND", nil
+	case "MIN", "MAX":
+		if err := argCount(node, 1, -1); err != nil {
+			return nil, err
+		}
+		best := 0.0
+		for index, arg := range node.Args {
+			var number float64
+			var err error
+			if state.recordContext == nil && state.kindOf(ctx, arg) == kindNumber {
+				if number, err = state.evalNumber(ctx, arg); err == nil {
+					number, err = finiteNumber(number)
+				}
+			} else {
+				var value Value
+				if value, err = state.eval(ctx, arg); err == nil {
+					number, err = state.formulaNumber(value)
+				}
+			}
+			if err != nil {
+				return nil, err
+			}
+			if index == 0 || name == "MIN" && number < best || name == "MAX" && number > best {
+				best = number
+			}
+		}
+		return best, nil
 	case "COUNTIFS", "SUMIFS", "AVERAGEIFS", "MINIFS", "MAXIFS":
 		return state.evalAggregate(ctx, node)
 	case "TABLE":
@@ -838,8 +789,12 @@ func (state *actionState) evalCall(ctx context.Context, node *exprNode) (Value, 
 			if err != nil {
 				return nil, err
 			}
-			if !isBlank(value) {
-				items = append(items, value)
+			// A blank item (an empty page value) is no item.
+			if text, ok := value.(string); value == nil || ok && strings.TrimSpace(text) == "" {
+				continue
+			}
+			if items, err = collectionItems(items, value, 0); err != nil {
+				return nil, err
 			}
 		}
 		return items, nil
@@ -976,6 +931,8 @@ func (state *actionState) evalAggregate(ctx context.Context, node *exprNode) (Va
 		return nil, fmt.Errorf("%s object argument is not an object name", node.Name)
 	}
 	query := AggregateQuery{ID: "aggregate", Object: object, Function: functions[node.Name]}
+	filter := &Filter{Operator: FilterAnd}
+	page := state.inputs.Live != nil && state.core.postgres()
 	rest := node.Args[1:]
 	if node.Name != "COUNTIFS" {
 		if len(rest) == 0 {
@@ -1000,9 +957,33 @@ func (state *actionState) evalAggregate(ctx context.Context, node *exprNode) (Va
 		if err != nil {
 			return nil, err
 		}
+		if page {
+			leaf, err := uiCriterion(field, path, value)
+			if err != nil {
+				return nil, err
+			}
+			filter.Children = append(filter.Children, leaf)
+			continue
+		}
 		query.Criteria = append(query.Criteria, Criterion{
 			Field: field, RelationshipPath: path, Operator: FilterEqual, Value: value,
 		})
+	}
+	if page && query.Function == AggregateCount && state.core.isSetupObject(object) { // rights are counted as a list
+		found, err := state.core.querySetup(ctx, state.session, Query{Object: object, Filter: filter, Limit: 1})
+		if err != nil {
+			return nil, err
+		}
+		return float64(found.Total), nil
+	}
+	if page { // the live UI's own totals: exact numbers, and a date stays a date
+		server := &Server{core: state.core, services: state.core.services}
+		totals, _, err := server.liveAggregate(ctx, state.session, object, filter,
+			[]liveColumn{{query.Function, query.ValueField.Field}}, nil)
+		if err != nil {
+			return nil, err
+		}
+		return totals[0], nil
 	}
 	result, err := state.core.services.Data.Aggregate(ctx, state.session, query)
 	if err != nil {
@@ -1107,118 +1088,57 @@ func parseDateValue(value Value) (time.Time, bool, error) {
 	return time.Time{}, false, fmt.Errorf("%q is not a date", text)
 }
 
-func parseTimeValue(value Value) (time.Time, error) {
-	text := strings.TrimSpace(toText(value))
-	for _, layout := range []string{"15:04:05", "15:04", "3:04 PM", "3:04:05 PM"} {
-		if parsed, err := time.ParseInLocation(layout, text, time.UTC); err == nil {
-			return parsed, nil
-		}
-	}
-	parsed, _, err := parseDateValue(value)
-	return parsed, err
-}
-
-func numberArgs(node *exprNode, args []Value) ([]float64, error) {
-	numbers := make([]float64, 0, len(args))
-	for _, arg := range args {
-		if list, ok := arg.([]Value); ok {
-			for _, item := range list {
-				number, err := toNumber(item)
-				if err != nil {
-					return nil, fmt.Errorf("%s: %w", node.Name, err)
-				}
-				numbers = append(numbers, number)
-			}
-			continue
-		}
-		number, err := toNumber(arg)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", node.Name, err)
-		}
-		numbers = append(numbers, number)
-	}
-	return numbers, nil
-}
-
-func roundHalfAway(number float64, digits int) float64 {
-	scale := math.Pow(10, float64(digits))
-	return cleanNumber(math.Round(number*scale) / scale)
-}
-
 func (state *actionState) evalFunction(node *exprNode, args []Value) (Value, error) {
-	name := node.Name
 	text := func(index int) string {
 		if index < len(args) {
-			return toText(args[index])
+			return jsText(args[index])
 		}
 		return ""
 	}
-	number := func(index int) (float64, error) {
-		if index >= len(args) {
-			return 0, nil
-		}
-		return toNumber(args[index])
+	limits := functionArguments[node.Name]
+	if limits == [2]int{} {
+		return nil, fmt.Errorf("unknown formula function %s", node.Name)
 	}
+	if err := argCount(node, limits[0], limits[1]); err != nil {
+		return nil, err
+	}
+	// The number arguments of this function, in order; the rest is text.
+	var numbers [3]float64
+	for index, at := range numberArguments[node.Name] {
+		if at < len(args) {
+			number, err := state.formulaNumber(args[at])
+			if err != nil {
+				return nil, err
+			}
+			numbers[index] = number
+		}
+	}
+	first, second, third := numbers[0], numbers[1], numbers[2]
+	zone := state.sessionLocation()
 
-	switch name {
-	case "NOT":
-		if err := argCount(node, 1, 1); err != nil {
-			return nil, err
-		}
-		return !truthy(args[0]), nil
-	case "ISBLANK":
-		if err := argCount(node, 1, 1); err != nil {
-			return nil, err
-		}
-		return isBlank(args[0]), nil
-	case "ISNULL":
-		if err := argCount(node, 1, 1); err != nil {
-			return nil, err
-		}
-		return args[0] == nil, nil
+	switch node.Name {
 	case "ISNUMBER":
-		if err := argCount(node, 1, 1); err != nil {
-			return nil, err
+		if text, ok := args[0].(string); ok {
+			number := jsNumberOf(text)
+			return strings.TrimSpace(text) != "" && !math.IsNaN(number) && !math.IsInf(number, 0), nil
 		}
-		if _, isBool := args[0].(bool); isBool || isBlank(args[0]) {
-			return false, nil
-		}
-		_, err := toNumber(args[0])
-		return err == nil, nil
+		number, ok := plainNumber(args[0])
+		return ok && !math.IsNaN(number) && !math.IsInf(number, 0), nil
 	case "TEXT":
-		if err := argCount(node, 1, 2); err != nil {
-			return nil, err
-		}
-		if len(args) == 2 && text(1) != "" {
-			return formatValue(args[0], text(1)), nil
+		if len(args) == 2 {
+			return formatValue(args[0], text(1), zone), nil
 		}
 		return toText(args[0]), nil
 	case "FORMAT":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
-		}
-		return formatValue(args[0], text(1)), nil
+		return formatValue(args[0], text(1), zone), nil
 	case "VALUE":
-		if err := argCount(node, 1, 1); err != nil {
-			return nil, err
-		}
-		parsed, err := toNumber(args[0])
-		if err != nil {
-			return nil, err
-		}
-		return cleanNumber(parsed), nil
+		return first, nil
 	case "LEN":
-		if err := argCount(node, 1, 1); err != nil {
-			return nil, err
-		}
 		return float64(len([]rune(text(0)))), nil
 	case "CHAR":
-		if err := argCount(node, 1, 1); err != nil {
-			return nil, err
-		}
-		code, err := number(0)
-		if err != nil {
-			return nil, err
+		code := math.Trunc(first)
+		if code < 1 || code > 1114111 {
+			return nil, fmt.Errorf("CHAR needs a character code from 1 to 1114111")
 		}
 		return string(rune(int(code))), nil
 	case "LOWER":
@@ -1228,532 +1148,173 @@ func (state *actionState) evalFunction(node *exprNode, args []Value) (Value, err
 	case "PROPER":
 		return properCase(text(0)), nil
 	case "LEFT", "RIGHT":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
+		runes, count := []rune(text(0)), math.Max(0, math.Trunc(first))
+		if len(args) == 1 {
+			count = 1
 		}
-		count, err := number(1)
-		if err != nil {
-			return nil, err
+		if node.Name == "LEFT" {
+			return cut(runes, 0, count), nil
 		}
-		runes := []rune(text(0))
-		take := int(count)
-		if take < 0 {
-			take = 0
-		}
-		if take > len(runes) {
-			take = len(runes)
-		}
-		if name == "LEFT" {
-			return string(runes[:take]), nil
-		}
-		return string(runes[len(runes)-take:]), nil
+		return cut(runes, float64(len(runes))-count, float64(len(runes))), nil
 	case "MID":
-		if err := argCount(node, 3, 3); err != nil {
-			return nil, err
-		}
-		start, err := number(1)
-		if err != nil {
-			return nil, err
-		}
-		length, err := number(2)
-		if err != nil {
-			return nil, err
-		}
-		runes := []rune(text(0))
-		from := int(start) - 1
-		if from < 0 {
-			from = 0
-		}
-		if from > len(runes) {
-			return "", nil
-		}
-		to := from + int(length)
-		if to > len(runes) {
-			to = len(runes)
-		}
-		if to < from {
-			to = from
-		}
-		return string(runes[from:to]), nil
+		from := math.Max(1, math.Trunc(first)) - 1
+		return cut([]rune(text(0)), from, from+math.Max(0, math.Trunc(second))), nil
 	case "FIND":
-		if err := argCount(node, 2, 3); err != nil {
-			return nil, err
-		}
-		haystack := []rune(text(1))
-		start := 0
-		if len(args) == 3 {
-			from, err := number(2)
-			if err != nil {
-				return nil, err
-			}
-			start = int(from) - 1
-			if start < 0 {
-				start = 0
+		needle, haystack := []rune(text(0)), []rune(text(1))
+		for index := int(math.Max(0, math.Min(math.Trunc(first)-1, 1e9))); index <= len(haystack)-len(needle); index++ {
+			if string(haystack[index:index+len(needle)]) == string(needle) {
+				return float64(index + 1), nil
 			}
 		}
-		if start > len(haystack) {
-			return float64(0), nil
-		}
-		index := strings.Index(string(haystack[start:]), text(0))
-		if index < 0 {
-			return float64(0), nil
-		}
-		return float64(start + len([]rune(string(haystack[start:])[:index])) + 1), nil
+		return 0.0, nil
 	case "SUBSTITUTE":
-		if err := argCount(node, 3, 4); err != nil {
-			return nil, err
+		if text(1) == "" {
+			return text(0), nil
 		}
-		if len(args) == 3 {
-			return strings.ReplaceAll(text(0), text(1), text(2)), nil
-		}
-		occurrence, err := number(3)
-		if err != nil {
-			return nil, err
-		}
-		return substituteOccurrence(text(0), text(1), text(2), int(occurrence)), nil
+		return strings.ReplaceAll(text(0), text(1), text(2)), nil
 	case "TRIM":
 		return strings.Join(strings.Fields(text(0)), " "), nil
 	case "LPAD", "RPAD":
-		if err := argCount(node, 2, 3); err != nil {
-			return nil, err
+		size, runes := int(math.Max(0, math.Min(1000, math.Trunc(first)))), []rune(text(0))
+		if len(runes) >= size {
+			return string(runes[:size]), nil
 		}
-		length, err := number(1)
-		if err != nil {
-			return nil, err
+		pad := []rune(" ")
+		if text(2) != "" {
+			pad = []rune(text(2))
 		}
-		pad := " "
-		if len(args) == 3 && text(2) != "" {
-			pad = text(2)
+		filled := make([]rune, size-len(runes))
+		for index := range filled {
+			filled[index] = pad[index%len(pad)]
 		}
-		value := text(0)
-		for len([]rune(value)) < int(length) {
-			if name == "LPAD" {
-				value = pad + value
-			} else {
-				value += pad
-			}
+		if node.Name == "LPAD" {
+			return string(filled) + string(runes), nil
 		}
-		runes := []rune(value)
-		if len(runes) > int(length) && int(length) >= 0 {
-			if name == "LPAD" {
-				runes = runes[len(runes)-int(length):]
-			} else {
-				runes = runes[:int(length)]
-			}
-			value = string(runes)
-		}
-		return value, nil
+		return string(runes) + string(filled), nil
 	case "CONCAT", "CONCATENATE":
-		var builder strings.Builder
+		joined := ""
 		for _, arg := range args {
-			builder.WriteString(toText(arg))
+			joined += toText(arg)
 		}
-		return builder.String(), nil
+		return joined, nil
 	case "CONTAINS":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
-		}
-		return strings.Contains(strings.ToLower(text(0)), strings.ToLower(text(1))), nil
+		return strings.Contains(text(0), text(1)), nil
 	case "BEGINS":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
-		}
-		return strings.HasPrefix(strings.ToLower(text(0)), strings.ToLower(text(1))), nil
+		return strings.HasPrefix(text(0), text(1)), nil
 	case "ISPICKVAL":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
-		}
-		return valuesEqual(args[0], args[1]), nil
+		return text(0) == text(1), nil
 	case "INCLUDES":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
-		}
 		for _, part := range strings.Split(text(0), ";") {
-			if strings.EqualFold(strings.TrimSpace(part), strings.TrimSpace(text(1))) {
+			if part != "" && part == text(1) {
 				return true, nil
 			}
 		}
 		return false, nil
-	case "SUM", "MIN", "MAX":
-		if err := argCount(node, 1, -1); err != nil {
-			return nil, err
+	case "SUM":
+		if len(args) == 1 {
+			return sumCollection(args[0])
 		}
-		numbers, err := numberArgs(node, args)
-		if err != nil {
-			return nil, err
-		}
-		if len(numbers) == 0 {
-			return float64(0), nil
-		}
-		result := numbers[0]
-		if name == "SUM" {
-			result = 0
-			for _, value := range numbers {
-				result += value
+		total := 0.0
+		for _, arg := range args {
+			var number float64
+			var err error
+			if _, list := arg.([]Value); list {
+				number, err = sumCollection(arg)
+			} else {
+				number, err = state.formulaNumber(arg)
 			}
-		} else {
-			for _, value := range numbers[1:] {
-				if name == "MIN" && value < result {
-					result = value
-				}
-				if name == "MAX" && value > result {
-					result = value
-				}
-			}
-		}
-		return cleanNumber(result), nil
-	case "ROUND", "ROUNDUP", "ROUNDDOWN":
-		if err := argCount(node, 1, 2); err != nil {
-			return nil, err
-		}
-		value, err := number(0)
-		if err != nil {
-			return nil, err
-		}
-		digits := 0
-		if len(args) == 2 {
-			parsed, err := number(1)
 			if err != nil {
 				return nil, err
 			}
-			digits = int(parsed)
+			total += number
 		}
-		scale := math.Pow(10, float64(digits))
-		switch name {
-		case "ROUND":
-			return roundHalfAway(value, digits), nil
-		case "ROUNDUP":
-			return cleanNumber(math.Copysign(math.Ceil(math.Abs(value)*scale), value) / scale), nil
-		default:
-			return cleanNumber(math.Copysign(math.Floor(math.Abs(value)*scale), value) / scale), nil
-		}
+		return finiteClean(total)
+	case "ROUND", "ROUNDUP", "ROUNDDOWN":
+		return roundFormula(first, second, node.Name)
 	case "ABS":
-		value, err := number(0)
-		if err != nil {
-			return nil, err
-		}
-		return cleanNumber(math.Abs(value)), nil
-	case "INT":
-		value, err := number(0)
-		if err != nil {
-			return nil, err
-		}
-		return cleanNumber(math.Trunc(value)), nil
-	case "FLOOR":
-		value, err := number(0)
-		if err != nil {
-			return nil, err
-		}
-		return cleanNumber(math.Floor(value)), nil
+		return math.Abs(first), nil
+	case "INT", "FLOOR":
+		return math.Floor(first), nil
 	case "CEILING":
-		value, err := number(0)
-		if err != nil {
-			return nil, err
-		}
-		return cleanNumber(math.Ceil(value)), nil
+		return math.Ceil(first), nil
 	case "MOD":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
-		}
-		dividend, err := number(0)
-		if err != nil {
-			return nil, err
-		}
-		divisor, err := number(1)
-		if err != nil {
-			return nil, err
-		}
-		if divisor == 0 {
-			return nil, fmt.Errorf("MOD by zero")
-		}
-		return cleanNumber(math.Mod(dividend, divisor)), nil
+		return formulaMod(first, second)
 	case "RANDBETWEEN":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
+		low, high := math.Ceil(first), math.Floor(second)
+		if high < low {
+			return nil, fmt.Errorf("RANDBETWEEN needs low <= high")
 		}
-		low, err := number(0)
+		if high-low+1 > 1<<32 {
+			return nil, fmt.Errorf("RANDBETWEEN range is too large")
+		}
+		draw, err := rand.Int(rand.Reader, big.NewInt(int64(high-low)+1))
 		if err != nil {
 			return nil, err
 		}
-		high, err := number(1)
-		if err != nil {
-			return nil, err
-		}
-		lowest, highest := int64(math.Ceil(low)), int64(math.Floor(high))
-		if highest < lowest {
-			return nil, fmt.Errorf("RANDBETWEEN high is below low")
-		}
-		draw, err := rand.Int(rand.Reader, big.NewInt(highest-lowest+1))
-		if err != nil {
-			return nil, err
-		}
-		return float64(lowest + draw.Int64()), nil
+		return low + float64(draw.Int64()), nil
 	case "DATE":
-		if err := argCount(node, 3, 3); err != nil {
-			return nil, err
+		day := fmt.Sprintf("%04d-%02d-%02d", int(first), int(second), int(third))
+		if !isFormulaDay(day) {
+			return nil, fmt.Errorf("Invalid DATE arguments")
 		}
-		year, err := number(0)
-		if err != nil {
-			return nil, err
-		}
-		month, err := number(1)
-		if err != nil {
-			return nil, err
-		}
-		day, err := number(2)
-		if err != nil {
-			return nil, err
-		}
-		date := time.Date(int(year), time.Month(int(month)), int(day), 0, 0, 0, 0, time.UTC)
-		if date.Year() != int(year) || int(date.Month()) != int(month) || date.Day() != int(day) {
-			return nil, fmt.Errorf("DATE(%v, %v, %v) is not a real date", year, month, day)
-		}
-		return date.Format("2006-01-02"), nil
+		return day, nil
 	case "DATEVALUE":
-		parsed, _, err := parseDateValue(args[0])
+		if isFormulaDay(text(0)) {
+			return text(0), nil
+		}
+		at, err := parseInstant(text(0), zone)
 		if err != nil {
 			return nil, err
 		}
-		return parsed.Format("2006-01-02"), nil
+		return at.In(zone).Format(isoDay), nil
 	case "TODAY":
-		return time.Now().In(state.sessionLocation()).Format("2006-01-02"), nil
-	case "NOW":
-		return time.Now().In(state.sessionLocation()).Truncate(time.Minute).Format(time.RFC3339), nil
+		return time.Now().In(zone).Format(isoDay), nil
+	case "NOW": // to the minute, as agreed; TIMENOW keeps the seconds
+		return time.Now().UTC().Truncate(time.Minute).Format(isoInstant), nil
 	case "TIMENOW":
-		return time.Now().In(state.sessionLocation()).Format("15:04:05"), nil
+		return time.Now().In(zone).Format("15:04:05.000"), nil
 	case "TIMEVALUE":
-		parsed, err := parseTimeValue(args[0])
+		if match := timeText.FindStringSubmatch(text(0)); match != nil {
+			return wholeClock(match), nil
+		}
+		at, err := parseInstant(text(0), zone)
 		if err != nil {
 			return nil, err
 		}
-		return parsed.Format("15:04:05"), nil
-	case "DAY", "MONTH", "YEAR", "WEEKDAY":
-		parsed, _, err := parseDateValue(args[0])
+		return at.In(zone).Format("15:04:05.000"), nil
+	case "DAY", "MONTH", "YEAR", "WEEKDAY", "HOUR", "MINUTE", "SECOND":
+		at, err := dateParts(text(0), zone)
 		if err != nil {
 			return nil, err
 		}
-		switch name {
-		case "DAY":
-			return float64(parsed.Day()), nil
-		case "MONTH":
-			return float64(int(parsed.Month())), nil
-		case "YEAR":
-			return float64(parsed.Year()), nil
-		default:
-			return float64(int(parsed.Weekday()) + 1), nil // 1 = Sunday
-		}
-	case "HOUR", "MINUTE", "SECOND":
-		parsed, err := parseTimeValue(args[0])
-		if err != nil {
-			return nil, err
-		}
-		switch name {
-		case "HOUR":
-			return float64(parsed.Hour()), nil
-		case "MINUTE":
-			return float64(parsed.Minute()), nil
-		default:
-			return float64(parsed.Second()), nil
-		}
-	case "ADDDAYS", "ADDMONTHS":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
-		}
-		parsed, dateOnly, err := parseDateValue(args[0])
-		if err != nil {
-			return nil, err
-		}
-		count, err := number(1)
-		if err != nil {
-			return nil, err
-		}
-		if name == "ADDDAYS" {
-			parsed = parsed.AddDate(0, 0, int(count))
-		} else {
-			parsed = parsed.AddDate(0, int(count), 0)
-		}
-		if dateOnly {
-			return parsed.Format("2006-01-02"), nil
-		}
-		return parsed.Format(time.RFC3339), nil
+		return float64(map[string]int{"DAY": at.Day(), "MONTH": int(at.Month()), "YEAR": at.Year(),
+			"WEEKDAY": int(at.Weekday()) + 1, // 1 = Sunday
+			"HOUR":    at.Hour(), "MINUTE": at.Minute(), "SECOND": at.Second()}[node.Name]), nil
+	case "ADDDAYS":
+		return state.addDays(text(0), first)
+	case "ADDMONTHS":
+		return state.addMonths(text(0), first)
 	case "GEOLOCATION":
-		if err := argCount(node, 2, 2); err != nil {
-			return nil, err
-		}
-		latitude, err := number(0)
-		if err != nil {
-			return nil, err
-		}
-		longitude, err := number(1)
-		if err != nil {
-			return nil, err
-		}
-		return Record{"latitude": latitude, "longitude": longitude}, nil
+		return geolocation(first, second)
 	case "DISTANCE":
-		if err := argCount(node, 2, 3); err != nil {
-			return nil, err
-		}
-		kilometres, err := distanceKilometres(args[0], args[1])
-		if err != nil {
-			return nil, err
-		}
-		if len(args) == 3 && strings.HasPrefix(strings.ToLower(text(2)), "mi") {
-			return cleanNumber(kilometres * 0.621371192), nil
-		}
-		return cleanNumber(kilometres), nil
-	default:
-		return nil, fmt.Errorf("unknown formula function %s", name)
+		return state.distance(args[0], args[1], text(2))
 	}
+	return nil, fmt.Errorf("unknown formula function %s", node.Name)
 }
 
-func properCase(text string) string {
-	runes := []rune(strings.ToLower(text))
-	startOfWord := true
-	for index, char := range runes {
-		if unicode.IsLetter(char) || unicode.IsDigit(char) {
-			if startOfWord {
-				runes[index] = unicode.ToUpper(char)
-			}
-			startOfWord = false
-		} else {
-			startOfWord = true
-		}
-	}
-	return string(runes)
-}
+// functionArguments is how many arguments each function takes.
+var functionArguments = map[string][2]int{"ISNUMBER": {1, 1}, "TEXT": {1, 2}, "FORMAT": {2, 2}, "VALUE": {1, 1},
+	"LEN": {1, 1}, "CHAR": {1, 1}, "LOWER": {1, 1}, "UPPER": {1, 1}, "PROPER": {1, 1}, "LEFT": {1, 2}, "RIGHT": {1, 2},
+	"MID": {3, 3}, "FIND": {2, 3}, "SUBSTITUTE": {3, 3}, "TRIM": {1, 1}, "LPAD": {2, 3}, "RPAD": {2, 3},
+	"CONCAT": {1, 20}, "CONCATENATE": {1, 20}, "CONTAINS": {2, 2}, "BEGINS": {2, 2}, "ISPICKVAL": {2, 2},
+	"INCLUDES": {2, 2}, "SUM": {1, 30}, "ROUND": {1, 2}, "ROUNDUP": {1, 2}, "ROUNDDOWN": {1, 2}, "ABS": {1, 1},
+	"INT": {1, 1}, "FLOOR": {1, 1}, "CEILING": {1, 1}, "MOD": {2, 2}, "RANDBETWEEN": {2, 2}, "DATE": {3, 3},
+	"DATEVALUE": {1, 1}, "TODAY": {0, 0xff}, "NOW": {0, 0xff}, "TIMENOW": {0, 0xff}, "TIMEVALUE": {1, 1},
+	"DAY": {1, 1}, "MONTH": {1, 1}, "YEAR": {1, 1}, "WEEKDAY": {1, 1}, "HOUR": {1, 1}, "MINUTE": {1, 1},
+	"SECOND": {1, 1}, "ADDDAYS": {2, 2}, "ADDMONTHS": {2, 2}, "GEOLOCATION": {2, 2}, "DISTANCE": {3, 3}}
 
-func substituteOccurrence(text, old, replacement string, occurrence int) string {
-	if old == "" || occurrence < 1 {
-		return text
-	}
-	from := 0
-	for count := 1; ; count++ {
-		index := strings.Index(text[from:], old)
-		if index < 0 {
-			return text
-		}
-		if count == occurrence {
-			at := from + index
-			return text[:at] + replacement + text[at+len(old):]
-		}
-		from += index + len(old)
-	}
-}
-
-func distanceKilometres(first, second Value) (float64, error) {
-	latitude1, err := toNumber(fieldOf(first, "latitude"))
-	if err != nil {
-		return 0, fmt.Errorf("DISTANCE first location has no latitude")
-	}
-	longitude1, err := toNumber(fieldOf(first, "longitude"))
-	if err != nil {
-		return 0, fmt.Errorf("DISTANCE first location has no longitude")
-	}
-	latitude2, err := toNumber(fieldOf(second, "latitude"))
-	if err != nil {
-		return 0, fmt.Errorf("DISTANCE second location has no latitude")
-	}
-	longitude2, err := toNumber(fieldOf(second, "longitude"))
-	if err != nil {
-		return 0, fmt.Errorf("DISTANCE second location has no longitude")
-	}
-	const earthRadiusKm = 6371.0
-	toRadians := func(degrees float64) float64 { return degrees * math.Pi / 180 }
-	deltaLatitude := toRadians(latitude2 - latitude1)
-	deltaLongitude := toRadians(longitude2 - longitude1)
-	haversine := math.Sin(deltaLatitude/2)*math.Sin(deltaLatitude/2) +
-		math.Cos(toRadians(latitude1))*math.Cos(toRadians(latitude2))*
-			math.Sin(deltaLongitude/2)*math.Sin(deltaLongitude/2)
-	return 2 * earthRadiusKm * math.Asin(math.Sqrt(haversine)), nil
-}
-
-// The platform's own two pattern kinds (FormulaFormat.ts): Excel style
-// numbers and date/time tokens. MM is the month, mm the minutes.
-var formatNumberPattern = regexp.MustCompile(`^([^0#.,]*)([#,]*0[0,]*)(?:\.(0+))?(%?)([^0#]*)$`)
-var formatDateToken = regexp.MustCompile(`YYYY|YY|MMMM|MMM|MM|M|DD|D|HH|H|mm|ss`)
-
-// formatValue is FORMAT(value, pattern), exactly as the web page works it
-// out: blank gives "", a negative number keeps its sign in front of any
-// prefix (-£3.30), and a value that does not suit the pattern is its text.
-func formatValue(value Value, pattern string) string {
-	plain := toText(value)
-	if plain == "" || pattern == "" {
-		return plain
-	}
-	if match := formatNumberPattern.FindStringSubmatch(pattern); match != nil {
-		number, err := toNumber(value)
-		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
-			return plain
-		}
-		prefix, whole, percent, suffix := match[1], match[2], match[4], match[5]
-		decimals := len(match[3])
-		if percent != "" {
-			number *= 100
-		}
-		rounded := roundHalfAway(number, decimals)
-		text := strconv.FormatFloat(math.Abs(rounded), 'f', decimals, 64)
-		digits, fraction, _ := strings.Cut(text, ".")
-		if least := strings.Count(whole, "0"); len(digits) < least {
-			digits = strings.Repeat("0", least-len(digits)) + digits
-		}
-		if strings.Contains(whole, ",") {
-			digits = groupThousands(digits)
-		}
-		if fraction != "" {
-			digits += "." + fraction
-		}
-		sign := ""
-		if rounded < 0 {
-			sign = "-"
-		}
-		return sign + prefix + digits + percent + suffix
-	}
-	if !formatDateToken.MatchString(pattern) {
-		return plain
-	}
-	when, err := parseTimeValue(value)
-	if err != nil {
-		return plain
-	}
-	return formatDateToken.ReplaceAllStringFunc(pattern, func(token string) string {
-		switch token {
-		case "YYYY":
-			return fmt.Sprintf("%04d", when.Year())
-		case "YY":
-			return fmt.Sprintf("%02d", when.Year()%100)
-		case "MMMM":
-			return when.Month().String()
-		case "MMM":
-			return when.Month().String()[:3]
-		case "MM":
-			return fmt.Sprintf("%02d", int(when.Month()))
-		case "M":
-			return strconv.Itoa(int(when.Month()))
-		case "DD":
-			return fmt.Sprintf("%02d", when.Day())
-		case "D":
-			return strconv.Itoa(when.Day())
-		case "HH":
-			return fmt.Sprintf("%02d", when.Hour())
-		case "H":
-			return strconv.Itoa(when.Hour())
-		case "mm":
-			return fmt.Sprintf("%02d", when.Minute())
-		default:
-			return fmt.Sprintf("%02d", when.Second())
-		}
-	})
-}
-
-func groupThousands(digits string) string {
-	if len(digits) <= 3 {
-		return digits
-	}
-	var groups []string
-	for len(digits) > 3 {
-		groups = append([]string{digits[len(digits)-3:]}, groups...)
-		digits = digits[:len(digits)-3]
-	}
-	groups = append([]string{digits}, groups...)
-	return strings.Join(groups, ",")
-}
+// numberArguments is which arguments are numbers.
+var numberArguments = map[string][]int{"VALUE": {0}, "CHAR": {0}, "LEFT": {1}, "RIGHT": {1}, "MID": {1, 2},
+	"FIND": {2}, "LPAD": {1}, "RPAD": {1}, "ROUND": {0, 1}, "ROUNDUP": {0, 1}, "ROUNDDOWN": {0, 1}, "ABS": {0},
+	"INT": {0}, "FLOOR": {0}, "CEILING": {0}, "MOD": {0, 1}, "RANDBETWEEN": {0, 1}, "DATE": {0, 1, 2},
+	"ADDDAYS": {1}, "ADDMONTHS": {1}, "GEOLOCATION": {0, 1}}

@@ -360,9 +360,9 @@ test('CALLOUT, LOOP and REPEAT compile into no-code action steps',()=>{
  assert.equal(plan[1].body[0].name,'CALLOUT');
  assert.equal(plan[2].body[0].name,'CREATERECORD');
  assert.throws(()=>compileActionPlan("CALLOUT('NoDot','A',1)"),/Connector\.Operation/);
- assert.doesNotThrow(()=>compileActionPlan("LOOP(2,AS(i),LOOP(2,AS(j),STATE(a,1)))"));
- assert.throws(()=>compileActionPlan("LOOP(2,AS(i),REPEAT(STATE(a,1),TRUE,1,1))"),/REPEAT cannot be nested/);
- assert.throws(()=>compileActionPlan("REPEAT(STATE(a,1),TRUE,1)"),/REPEAT requires/);
+ assert.doesNotThrow(()=>compileActionPlan("LOOP(2,AS(i),LOOP(2,AS(j),LET(a,1)))"));
+ assert.throws(()=>compileActionPlan("LOOP(2,AS(i),REPEAT(LET(a,1),TRUE,1,1))"),/REPEAT cannot be nested/);
+ assert.throws(()=>compileActionPlan("REPEAT(LET(a,1),TRUE,1)"),/REPEAT requires/);
 });
 
 test('CALLOUT values add pence and decimal helpers and read friendly replies',()=>{

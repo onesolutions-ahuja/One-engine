@@ -793,10 +793,7 @@ function SmartTabs({p,record,fire}){
  // parent selection must not leave a dependent child visibly selected.
  const changeAction=p.actionFlows?.change;
  const formulaStateKey=changeAction?.actionType==="Formula"&&typeof changeAction.formula==="string"
-  ?(/^@ThisPage\.[A-Za-z_][A-Za-z0-9_]{0,79}\.([A-Za-z][A-Za-z0-9_]{0,63})\s*:=/i.exec(changeAction.formula.trim())
-   // =STATE(category, @record.Id): the tab shows the selection held in that Page State,
-   // so another control (e.g. an "All" button doing =STATE(category, "*")) can change it.
-   ??/^=?\s*STATE\s*\(\s*([A-Za-z][A-Za-z0-9_]{0,63})\s*,/i.exec(changeAction.formula.trim()))?.[1]:null;
+  ?/^@ThisPage\.[A-Za-z_][A-Za-z0-9_]{0,79}\.([A-Za-z][A-Za-z0-9_]{0,63})\s*:=/i.exec(changeAction.formula.trim())?.[1]:null;
  const stateKey=dynamic?(changeAction?.actionType==="PageState"?changeAction.stateKey:formulaStateKey):null;
  const selectedCollection=hasCollection&&p.pageState?.collectionSelections
   ?Object.entries(p.pageState.collectionSelections).find(([name])=>

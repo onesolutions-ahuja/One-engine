@@ -56,10 +56,46 @@ export function decidedRecordAccess(tenant:string,user:string,act:'read'|'edit'|
   +` ELSE md_record_access(${tenant},${user},${alias}.id,'${act}') END)`;
 }
 
-/** Row predicate for alias r when the query's CTE "access_fast" holds md_object_access_fast(). */
-export function fastRecordAccess(tenant:string,user:string,act:'read'|'edit'|'delete',alias='r'){
- if(!/^\$\d+$/.test(tenant)||!/^\$\d+$/.test(user)||!/^[a-z]+$/.test(alias))throw Error('Invalid access parameters');
+/** An Object name written into SQL as text (checked: letters, digits and _ only). */
+const objectText=(object:string)=>{
+ if(!/^[A-Za-z][A-Za-z0-9_]{0,199}$/.test(object))throw Error('Invalid access parameters');
+ return "'"+object+"'";
+};
+/**
+ * May this user read the row's record type? The answer is the same for every row of one record
+ * type, but it was asked again for EVERY row (~0.7 ms a row: 0.5 s over 700 invoices, and more
+ * with every sale). With `object` (SQL text of the Object the rows are of) each record type of the
+ * Object is asked once per statement; a type the Object does not list is still asked row by row.
+ */
+function recordTypeRead(tenant:string,user:string,alias:string,object?:string){
+ const each=`md_rbac_allowed(${tenant},${user},'RecordType:'||${alias}.object_api||'.'||${alias}.record_type_id,'read')`;
+ if(!object)return `(${alias}.record_type_id IS NULL OR ${each})`;
+ const types=(where:string)=>`(SELECT COALESCE(array_agg(rt.record_type_id::text),ARRAY[]::text[])
+   FROM md_object_record_types rt WHERE rt.tenant_id=${tenant} AND rt.object_api=${object}${where})::text[]`;
+ return `(CASE WHEN ${alias}.record_type_id IS NULL THEN true
+  WHEN ${alias}.object_api=${object} AND ${alias}.record_type_id::text=ANY(${types('')})
+   THEN ${alias}.record_type_id::text=ANY(${types(` AND md_rbac_allowed(${tenant},${user},'RecordType:'||rt.object_api||'.'||rt.record_type_id,'read')`)})
+  ELSE ${each} END)`;
+}
+/** Row predicate for alias r when the query's CTE "access_fast" holds md_object_access_fast().
+ * `object`: the query parameter ($n) holding the Object all rows are of (record types asked once). */
+export function fastRecordAccess(tenant:string,user:string,act:'read'|'edit'|'delete',alias='r',object?:string){
+ if(!/^\$\d+$/.test(tenant)||!/^\$\d+$/.test(user)||!/^[a-z]+$/.test(alias)||(object!==undefined&&!/^\$\d+$/.test(object)))
+  throw Error('Invalid access parameters');
  return `(CASE WHEN (SELECT fast FROM access_fast) THEN (${act==='delete'?'true':`NOT ${alias}.is_deleted`}
-  AND (${alias}.record_type_id IS NULL OR md_rbac_allowed(${tenant},${user},'RecordType:'||${alias}.object_api||'.'||${alias}.record_type_id,'read')))
+  AND ${recordTypeRead(tenant,user,alias,object)})
   ELSE md_record_access(${tenant},${user},${alias}.id,'${act}') END)`;
+}
+/**
+ * Read access to the record a lookup points at (a filter such as Invoice.InvoiceDate on invoice
+ * lines), for alias `rel`. md_record_access() for every line's invoice took over 4 s on a few
+ * thousand lines; when md_object_access_fast() says the Object's rows are all alike for this user
+ * (asked once per statement) only the deleted mark and the record type are left to check.
+ */
+export function relatedRecordAccess(tenant:string,user:string,object:string,alias='rel'){
+ if(!/^\$\d+$/.test(tenant)||!/^\$\d+$/.test(user)||!/^[a-z]+$/.test(alias))throw Error('Invalid access parameters');
+ const name=objectText(object);
+ return `(CASE WHEN ${alias}.object_api=${name} AND (SELECT md_object_access_fast(${tenant},${user},${name},'read'))
+  THEN (NOT ${alias}.is_deleted AND ${recordTypeRead(tenant,user,alias,name)})
+  ELSE md_record_access(${tenant},${user},${alias}.id,'read') END)`;
 }

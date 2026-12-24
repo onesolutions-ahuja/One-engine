@@ -57,6 +57,8 @@ type Scope={
  reads:Set<string>;
  /** AS(x) name -> the record set its GETRECORD row comes from. */
  aliasSets?:Map<string,string>;
+ /** LET(x, a.Id) name -> the record set a comes from: x is the Id of that row. */
+ idSets?:Map<string,string>;
  /** A set-based FOREACH binds its item to the callback parameter instead of v[item]. */
  aliasCode?:Map<string,string>;
  /** AS(x) name -> the Object its row is (GETRECORD, FOREACH, CREATERECORD), for field types. */
@@ -333,6 +335,18 @@ function criteriaCode(pairs:readonly Expression[],scope:Scope,label:string):stri
 }
 /** Parent key of a set held for the rows of an Object the page shows (`@shown:Product`). */
 export const SHOWN_ROWS='@shown:';
+/** The lookup field when a value is one of the tapped row (@record.Product, @event.record.Product,
+ * @CartLine.Product on a cart line), else ''. */
+function tappedRowField(value:Expression,scope:Scope):string{
+ if(value.kind!=='reference'||scope.row!=='$.row'||!scope.rowObject)return '';
+ const parts=value.value.split('.'),field=parts.at(-1)!;
+ if(!/^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(field)||field==='Id')return '';
+ const root=parts.slice(0,-1).join('.');
+ if(scope.aliases.has(parts[0]!))return '';
+ return root==='record'||root==='event.record'||root===scope.rowObject?field:'';
+}
+/** `@shown:CartLine.Product`: held for the products the shown cart lines point at (a tap reads them). */
+export const isShownLookup=(parentKey:string|undefined)=>Boolean(parentKey?.startsWith(SHOWN_ROWS)&&parentKey.includes('.'));
 /** Remember which rows the page should hold for this lookup; returns the set key. */
 function noteSet(object:string,pairs:readonly Expression[],scope:Scope):string|null{
  const criteria:RecordSetCriterion[]=[];
@@ -340,13 +354,19 @@ function noteSet(object:string,pairs:readonly Expression[],scope:Scope):string|n
  for(let i=0;i<pairs.length;i+=2){
   const field=literalName(pairs[i],'field',fieldPath),value=pairs[i+1];
   const alias=value.kind==='reference'&&/^[A-Za-z][A-Za-z0-9_]*\.Id$/.test(value.value)?value.value.slice(0,-3):'';
-  const aliasSet=alias?scope.aliasSets?.get(alias):undefined;
+  const aliasSet=alias?scope.aliasSets?.get(alias):value.kind==='reference'?scope.idSets?.get(value.value):undefined;
   if(aliasSet){
+   const own=scope.sets.find(set=>set.key===aliasSet);
    // GETRECORD(Cart, Id, sc.Id): the same rows as sc's own set.
-   if(field==='Id'&&scope.sets.find(set=>set.key===aliasSet)?.object===object)return aliasSet;
-   if(!parent&&field!=='Id')parent={key:aliasSet,field};
+   if(field==='Id'&&own?.object===object)return aliasSet;
+   // The product of the tapped row, then its options (Product = p.Id): both follow the shown rows.
+   if(!parent&&field!=='Id')parent=own?.parent?.field==='Id'&&isShownLookup(own.parent.key)?{key:own.parent.key,field}:{key:aliasSet,field};
    continue;
   }
+  // The record the tapped row points at (GETRECORD(Product, Id, @record.Product)): hold it for every
+  // row shown, so "add" and "+" read it on the page instead of waiting for the server.
+  const lookup=field==='Id'&&pairs.length===2?tappedRowField(value,scope):'';
+  if(lookup){parent={key:SHOWN_ROWS+scope.rowObject+'.'+lookup,field};continue;}
   // The tapped row's Id (COUNTIFS(ProductOptionGroup, Product, @recordId)): hold the rows
   // for every row of that Object the page shows, so the tap needs no server trip.
   if(!parent&&field!=='Id'&&scope.row==='$.row'&&scope.rowObject&&value.kind==='reference'
@@ -835,7 +855,12 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    if(reserved.has(variable))fail('Reserved variable '+variable);
    scope.aliasesMutable.add(variable);
    scope.aliasObjects?.delete(variable);
-   scope.aliasSets?.delete(variable);
+   // `Dim p = product` / `Dim cartId = cart.Id`: later lookups by p.Id or cartId follow the same rows.
+   const from=args[1]?.kind==='reference'?args[1].value:'';
+   const copied=scope.aliasSets?.get(from),id=from.endsWith('.Id')?scope.aliasSets?.get(from.slice(0,-3)):scope.idSets?.get(from);
+   scope.aliasSets?.delete(variable);scope.idSets?.delete(variable);
+   if(copied)scope.aliasSets?.set(variable,copied);
+   if(id)scope.idSets?.set(variable,id);
    return ['v['+q(variable)+'] = '+value(args[1])+';'];
   }
   // WHILE(condition, step): Do While / Do Until in code; at most 1000 rounds, then it stops with an error.
@@ -1093,7 +1118,7 @@ export function compileActionNode(root:Expression,rowObject='',source='',
  const carried=(options.carried??[]).filter(alias=>name.test(alias)&&!reserved.has(alias));
  const aliases=new Set<string>(carried);
  const scope:ActionScope={rowObject,row:'$.row',aliases,aliasesMutable:aliases,async:true,functions:new Set(),
-  references:new Set(),sets:[],reads:new Set(),writes:new Set(),ui:new Set(),data:false,loop:false,aliasSets:new Map(),aliasObjects:new Map(),boxes:[]};
+  references:new Set(),sets:[],reads:new Set(),writes:new Set(),ui:new Set(),data:false,loop:false,aliasSets:new Map(),idSets:new Map(),aliasObjects:new Map(),boxes:[]};
  (scope as {source?:string}).source=source;
  // Aliases are visible to later steps: collect them first (AS names are unique per action).
  const collect=(node:Expression)=>{

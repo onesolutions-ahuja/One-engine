@@ -162,8 +162,12 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    local:{key:()=>currentSessionUserId()?'sets|'+compiled.apiName+'|'+fingerprint([script!.code!.recordSets.map((set:{key:string})=>set.key),localContext()]):null,
     read:key=>readLocal(currentSessionUserId(),key),write:(key,value)=>writeLocal(currentSessionUserId(),key,value)},
    // Rows of an Object the page shows now (a product grid): held rows follow them.
-   shownRows:object=>[...new Set(compiled.dataSources.filter(source=>source.objectApiName===object)
-    .flatMap(source=>data.get(source.id).records.map(row=>String(row.Id??''))).filter(Boolean))]}):null;
+   // `CartLine.Product`: the products those rows point at.
+   shownRows:rows=>{
+    const [object,field='Id']=rows.split('.');
+    return [...new Set(compiled.dataSources.filter(source=>source.objectApiName===object)
+     .flatMap(source=>data.get(source.id).records.map(row=>String(row[field]??''))).filter(Boolean))];
+   }}):null;
   const stateNames=new Map([...componentInstanceNames(components)].map(([id,name])=>[id,componentStateName(name)]));
   const typing=new Map<string,number>();
   const publish=(name:string,value:ComponentState)=>{
@@ -253,7 +257,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     try{window.sessionStorage.setItem(sessionStorageKey(pageSessionKey),sessionId);}catch{/* private window */}
     store.reset({});
     sessionListeners.forEach(listener=>listener());
-    void data.start();
+    void data.start({shownFirst:true});
     void code?.loadSets().catch(reportedAs('Record sets did not load'));
    },
    broadcastState(changes){
@@ -267,7 +271,8 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
  // One runtime per compiled page version; metadata edits recompile.
  },[compiled,script,components,objects,request,pageSessionKey,sessionIdOverride,recordId]);
  useEffect(()=>{
-  void runtime.data.start();
+  // Lists on screen first; those on hidden tabs when opened, or quietly afterwards.
+  void runtime.data.start({shownFirst:true});
   // While the app is open in this tab, the server knows this device's open sale is live.
   startDevicePresence();
   // Which Till this device is: the app asks on its own pages (Page Builder), not the engine.
@@ -289,9 +294,9 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   void runtime.code?.loadSets().catch(error=>console.warn('[PageCode] record sets:',error instanceof Error?error.message:error));
   // Held rows for the rows the page shows (option groups of the products on screen)
   // follow those rows: a new category or search reads them again.
-  const unsubscribeShown=(runtime.code?.shownObjects??[]).flatMap(object=>runtime.compiled.dataSources
+  const unsubscribeShown=[...new Set((runtime.code?.shownObjects??[]).map(rows=>rows.split('.')[0]))].flatMap(object=>runtime.compiled.dataSources
    .filter(source=>source.objectApiName===object)
-   .map(source=>runtime.data.subscribe(source.id,()=>runtime.code?.shownChanged())));
+   .map(source=>runtime.data.subscribe(source.id,()=>runtime.code?.shownChanged(),true)));
   // A state value the held rows depend on ($state.x in their criteria) reloads them.
   // Packing the app shortens names, so $ can be any name here.
   const setStateKeys=new Set((runtime.code?.code.recordSets??[]).flatMap(set=>
@@ -399,6 +404,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
     return true;
    }:undefined},undefined,undefined,runtime.ownTaps);
   return ()=>{
+   runtime.data.stop();
    stopLive();
    stopBrand();stopPermissionRefresh();
    unsubscribeShown.forEach(stop=>stop());

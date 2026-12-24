@@ -4,4 +4,4 @@
  */
 import './address';
 
-void import('./requests').then(()=>import('../main'));
+void import('./requests').then(()=>import('../src/main'));

@@ -14,7 +14,7 @@ import (
 )
 
 // The calls of a published GO app under /api/go/ui. The app is the live UI
-// (apps/web/src/go), so they take and answer exactly what the main server's
+// (apps/web/go-ui), so they take and answer exactly what the main server's
 // /api routes do: records here, pages and buttons in livepages.go. Rights,
 // rules, triggers and saves are the engine's own services. What the Go
 // server does not do stays on /api: the two share the same sign-in tables.

@@ -5,15 +5,15 @@
  * as plain "field = value" pairs. The Go server reads them with the person's own rights, exactly as
  * any list, so nothing is trusted that was not before.
  */
-import {F,O,fieldValue,toPairs} from '../../../server/src/page-compiler/code/formulaLibrary.js';
-import {readComponentProperty,readComponentState,uiProperty,COMPONENT_PROPERTIES} from '../../../server/src/expression-engine/FormulaComponentState.js';
-import {COMPONENT_VALUES} from '../../../server/src/expression-engine/PageReferences.js';
-import {isConnected} from '../../../server/src/expression-engine/FormulaConnections.js';
-import {businessTimeZone,permissionValue,sessionValue,tenantValue} from '../core/pages/PageCompiler/formulaText';
-import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,tillDeviceKey} from '../core/authentication/TillDevice/deviceTill';
-import type {PageCode,PageCodeModule} from '../core/pages/PageCompiler/pageCodeRuntime';
-import {reportPageError} from '../core/pages/PageRuntime/pageErrorReporter';
-import {MAIN_OBJECTS} from '../../../server/src/system-support/go-main-objects.js';
+import {F,O,fieldValue,toPairs} from '../../server/src/page-compiler/code/formulaLibrary.js';
+import {readComponentProperty,readComponentState,uiProperty,COMPONENT_PROPERTIES} from '../../server/src/expression-engine/FormulaComponentState.js';
+import {COMPONENT_VALUES} from '../../server/src/expression-engine/PageReferences.js';
+import {isConnected} from '../../server/src/expression-engine/FormulaConnections.js';
+import {businessTimeZone,permissionValue,sessionValue,tenantValue} from '../src/core/pages/PageCompiler/formulaText';
+import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,tillDeviceKey} from '../src/core/authentication/TillDevice/deviceTill';
+import type {PageCode,PageCodeModule} from '../src/core/pages/PageCompiler/pageCodeRuntime';
+import {reportPageError} from '../src/core/pages/PageRuntime/pageErrorReporter';
+import {MAIN_OBJECTS} from '../../server/src/system-support/go-main-objects.js';
 import {goApp} from './address';
 
 type Values=Record<string,unknown>;
@@ -114,7 +114,7 @@ export async function codeCall(path:string,init:RequestInit,fetch:Fetch):Promise
  const code=await codeOf(String(body.buildId??'')),request=body.request??{};
  // Which till this is comes first when the rows depend on it.
  if(readsTill(code)&&['unknown','loading'].includes(deviceTillState().status))
-  await loadDeviceTill((await import('../core/authentication/Client/authClient')).apiRequest).catch(()=>undefined);
+  await loadDeviceTill((await import('../src/core/authentication/Client/authClient')).apiRequest).catch(()=>undefined);
  const sets=wantedSets(code,request),setsPath=path.replace(/\/[^/]+$/,'/sets');
  const answer=await post(path,{...body,sets});
  if(!answer.ok)return answer;

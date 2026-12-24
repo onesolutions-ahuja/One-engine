@@ -4,7 +4,7 @@ import live from './vite.config';
 
 /**
  * The live UI built once more, for apps on the Go server (Publish GO). The same source files; only
- * its first file, its calls' address and how it reads its own address differ (src/go). The live
+ * its first file, its calls' address and how it reads its own address differ (go-ui). The live
  * build (vite.config.ts) is not changed by this one.
  */
 const config=live as UserConfig;

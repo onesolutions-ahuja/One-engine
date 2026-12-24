@@ -4,7 +4,7 @@
  * the GO build (vite.go.config.ts) sends each one here, where the two addresses are exchanged.
  * So the UI always sees the address it knows, and the browser stays on the GO app.
  */
-import {appRoutePath} from '../core/workspace/Navigation/appRouting';
+import {appRoutePath} from '../src/core/workspace/Navigation/appRouting';
 
 /** The real address: the build rewrites the spelled-out form, also in this file. */
 const real=window.location;

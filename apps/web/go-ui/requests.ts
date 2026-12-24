@@ -5,7 +5,7 @@
  * paired screens and live changes. Both read the same sign-in and the same database.
  */
 import {goApp} from './address';
-import {MAIN_OBJECTS,MAIN_SAVES} from '../../../server/src/system-support/go-main-objects.js';
+import {MAIN_OBJECTS,MAIN_SAVES} from '../../server/src/system-support/go-main-objects.js';
 import {codeCall,totalsCall} from './pageCode';
 
 export const GO='/api/go/ui';

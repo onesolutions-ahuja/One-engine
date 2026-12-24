@@ -295,11 +295,20 @@ const exports = [
   "export 'src/smart_binding.dart';",
   "export 'src/smart_assets.dart';",
   "export 'src/smart_report_api.dart';",
+  "export 'src/smart_report_server.dart';",
   "export 'src/smart_types.dart';",
   "export 'src/smart_multipage_page.dart';",
   "export 'src/smart_mask.dart';",
   "export 'src/smart_font.dart';",
   "export 'src/smart_page_data.dart';",
+  "export 'src/smart_page_session.dart';",
+  "export 'src/smart_devices.dart';",
+  `export 'src/smart_paper.dart'
+    show SmartPaperCanvas, SmartPaperScope;`,
+  "export 'src/smart_formula.dart';",
+  "export 'src/smart_taps.dart' hide SmartRow;",
+  `export 'src/smart_device_key.dart'
+    if (dart.library.js_interop) 'src/smart_device_key_web.dart';`,
   `export 'src/smart_page_layout.dart'
     show
         SmartContainerCanvas,

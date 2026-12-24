@@ -193,6 +193,9 @@ const parityProperties = {
   ],
   smart_table: [
     ...tableColumnProperties(),
+    // Made by the converter, never saved: the listed columns that hold a
+    // stored date or time, which the web table shows as the raw value.
+    {name: 'tableDateColumns', control: 'data', defaultValue: ''},
     // Shows if true, or not false with a customButtonN action; null
     // = not set, widget falls back to whether the callback is wired.
     ...[1, 2, 3].map((number) => ({

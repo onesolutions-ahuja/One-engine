@@ -106,6 +106,7 @@ class SmartBinding {
     this.options,
     this.rows,
     this.onChange,
+    this.onPick,
     this.onTap,
     this.reportApi,
     this.timeZone,
@@ -155,6 +156,10 @@ class SmartBinding {
   /// guard and error handling work. Existing saved-event callbacks
   /// still fire; the binding wins for the value.
   final Future<void> Function(Object? value)? onChange;
+
+  /// A picked tab or choice with what it is called: {value, label,
+  /// record}, told just before [onChange], which carries the value alone.
+  final void Function(Map<String, Object?> pick)? onPick;
 
   /// Tap the host must handle (button). See [onChange].
   final Future<void> Function(Object? value)? onTap;
@@ -212,6 +217,7 @@ class SmartBinding {
     Object? options = _unchanged,
     Object? rows = _unchanged,
     Object? onChange = _unchanged,
+    Object? onPick = _unchanged,
     Object? onTap = _unchanged,
     Object? reportApi = _unchanged,
     Object? timeZone = _unchanged,
@@ -246,6 +252,9 @@ class SmartBinding {
       onChange: identical(onChange, _unchanged)
           ? this.onChange
           : onChange as Future<void> Function(Object? value)?,
+      onPick: identical(onPick, _unchanged)
+          ? this.onPick
+          : onPick as void Function(Map<String, Object?> pick)?,
       onTap: identical(onTap, _unchanged)
           ? this.onTap
           : onTap as Future<void> Function(Object? value)?,
@@ -286,6 +295,7 @@ class SmartBinding {
       listEquals(other.options, options) &&
       listEquals(other.rows, rows) &&
       other.onChange == onChange &&
+      other.onPick == onPick &&
       other.onTap == onTap &&
       other.reportApi == reportApi &&
       other.timeZone == timeZone &&
@@ -308,7 +318,7 @@ class SmartBinding {
         error,
         options == null ? null : Object.hashAll(options!),
         rows == null ? null : Object.hashAll(rows!),
-        onChange,
+        Object.hash(onChange, onPick),
         onTap,
         reportApi,
         timeZone,

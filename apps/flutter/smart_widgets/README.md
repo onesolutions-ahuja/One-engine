@@ -38,7 +38,7 @@ Before that first run, missing goldens are reported as skips, not failures.
   constructor default is exactly the web `smartDefault()` value
   (`smart/shared/SmartResolvedProperties.mjs`), except the five
   renderer-truth booleans below. No extra defaults.
-- 251 of 1832 properties have no const default because
+- 251 of 1833 properties have no const default because
   `smartDefault()` works them out from the other properties or the layout
   position (for example `headerTextColor` follows `labelColor`; `width` and
   `height` are the layout position). Decided (owner, 2026-12-20): those
@@ -260,7 +260,7 @@ no-camera fallback (Linux/Windows) stay.
 | `smart_navigation` | `SmartNavigation` | 31 | - | onChange | rendered |
 | `smart_container` | `SmartContainer` | 17 | children: List<Widget> | onChange | rendered |
 | `smart_cart` | `SmartCart` | 256 | - | onClick, onQtyIcon, onCustomButton1, onCustomButton2, onChange, onCustomButton3, onCustomButton4 | rendered |
-| `smart_table` | `SmartTable` | 181 | - | onCustomButton1, onCustomButton2, onCustomButton3, onCustomButton4, onRowSelect | rendered |
+| `smart_table` | `SmartTable` | 182 | - | onCustomButton1, onCustomButton2, onCustomButton3, onCustomButton4, onRowSelect | rendered |
 | `smart_numpad` | `SmartNumpad` | 90 | - | onClick, onChange, onClear, onBackspace, onCustomButton1, onCustomButton2, onCustomButton3 | rendered |
 | `smart_icon` | `SmartIcon` | 10 | - | none | rendered |
 | `smart_keyboard` | `SmartKeyboard` | 37 | - | onChange, onClick, onDismiss | rendered |

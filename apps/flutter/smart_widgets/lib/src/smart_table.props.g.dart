@@ -192,6 +192,7 @@ abstract class SmartTableProps extends StatelessWidget {
     this.tableBackgroundColor = '#ffffff',
     this.tableBorderColor = 'transparent',
     this.tableColumns = '',
+    this.tableDateColumns = '',
     this.tableRadius = '',
     this.tableShadow = 'none',
     this.tableShowWhen = '',
@@ -710,6 +711,10 @@ abstract class SmartTableProps extends StatelessWidget {
   final String tableBorderColor;
 
   final String tableColumns;
+
+  /// Read by the web runtime but missing from savedPropertyManifest.mjs;
+  /// default is the catalog default.
+  final String tableDateColumns;
 
   final SmartNumber tableRadius;
 

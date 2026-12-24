@@ -37,6 +37,14 @@ const regions = (prefix) => [
 ];
 
 export const PAGES = {
+  // Maps being edited, and tables wider than their place.
+  wide: canvas(1280, 800, '#ffffff', [
+    part('w1', 'smart_spacemap', 20, 20, 460, 300, { mapMode: 'Edit', mapBackground: 'Grid' }),
+    part('w2', 'smart_spacemap', 500, 20, 460, 300, { mapMode: 'Edit', mapBackground: 'Grid', gridSize: 20 }),
+    part('w3', 'smart_table', 20, 340, 240, 300),
+    part('w4', 'smart_table', 280, 340, 240, 130),
+    part('w5', 'smart_table', 540, 340, 300, 300, { rowWidth: 500 }),
+  ]),
   till: canvas(1280, 800, '#f2f4f8', [
     label('t1', 20, 16, 'Shop till', { textSize: 24, headerBold: true }),
     part('t2', 'smart_search', 220, 14, 420, 48),

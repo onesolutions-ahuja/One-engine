@@ -484,10 +484,12 @@ class _SmartTableBody extends StatefulWidget {
 
 class _SmartTableBodyState extends State<_SmartTableBody> {
   final ScrollController _scroll = ScrollController();
+  final ScrollController _across = ScrollController();
 
   @override
   void dispose() {
     _scroll.dispose();
+    _across.dispose();
     super.dispose();
   }
 
@@ -1128,23 +1130,6 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                 (sortedRows.isEmpty
                                     ? (working || waiting ? 0 : whole.maxHeight)
                                     : sortedRows.length * rowHeight);
-                            final double bar =
-                                contentHeight > whole.maxHeight + 0.5
-                                    ? smartScrollbarWidth()
-                                    : 0;
-                            final BoxConstraints outer = whole.copyWith(
-                                minWidth: 0,
-                                maxWidth: math.max(0, whole.maxWidth - bar));
-                            // Web rowWidth: a typed width replaces the full
-                            // width, with no per-column minimum.
-                            final bool typedWidth =
-                                smartNumberIsTyped(table.rowWidth);
-                            final BoxConstraints constraints = typedWidth
-                                ? outer.copyWith(
-                                    minWidth: 0,
-                                    maxWidth: smartNumber(table.rowWidth, 0,
-                                        maximum: 10000))
-                                : outer;
                             // Every column is as wide as its longest text;
                             // the room left over is shared in proportion.
                             final TextStyle heading = headerStyle();
@@ -1182,6 +1167,32 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                             final double naturalTotal = natural.fold<double>(
                                 startNatural + endNatural,
                                 (double sum, double width) => sum + width);
+                            // One bar takes room, which can call for the
+                            // other (a browser's overflow: auto).
+                            final double side = smartScrollbarWidth();
+                            final bool typedWidth =
+                                smartNumberIsTyped(table.rowWidth);
+                            // Web rowWidth: a typed width replaces the full
+                            // width, with no per-column minimum.
+                            final double typed = typedWidth
+                                ? smartNumber(table.rowWidth, 0, maximum: 10000)
+                                : 0;
+                            bool down = contentHeight > whole.maxHeight + 0.5;
+                            final bool across =
+                                math.max(naturalTotal, typed) >
+                                    whole.maxWidth - (down ? side : 0) + 0.5;
+                            down = down ||
+                                across &&
+                                    contentHeight >
+                                        whole.maxHeight - side + 0.5;
+                            final double bar = down ? side : 0;
+                            final double under = across ? side : 0;
+                            final BoxConstraints outer = whole.copyWith(
+                                minWidth: 0,
+                                maxWidth: math.max(0, whole.maxWidth - bar));
+                            final BoxConstraints constraints = typedWidth
+                                ? outer.copyWith(minWidth: 0, maxWidth: typed)
+                                : outer;
                             final double grow = naturalTotal <= 0
                                 ? 1
                                 : math.max(
@@ -1193,6 +1204,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                             ];
                             final double totalWidth = naturalTotal * grow;
                             final Widget grid = SingleChildScrollView(
+                              controller: _across,
                               scrollDirection: Axis.horizontal,
                               child: SizedBox(
                                 width:
@@ -1214,7 +1226,10 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                                   child: SizedBox(
                                                     height: whole.maxHeight
                                                             .isFinite
-                                                        ? whole.maxHeight
+                                                        ? math.max(
+                                                            0,
+                                                            whole.maxHeight -
+                                                                under)
                                                         : null,
                                                     child: _emptyState(
                                                     tableIcon: true,
@@ -1271,13 +1286,30 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                 ),
                               ),
                             );
-                            if (bar == 0) return grid;
-                            return Row(
+                            if (bar == 0 && under == 0) return grid;
+                            final Widget upright = Row(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 Expanded(
                                     child: smartWithoutOwnBar(context, grid)),
-                                SmartScrollbar(controller: _scroll, width: bar),
+                                if (bar > 0)
+                                  SmartScrollbar(
+                                      controller: _scroll, width: bar),
+                              ],
+                            );
+                            if (under == 0) return upright;
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: upright),
+                                Padding(
+                                  padding: EdgeInsets.only(right: bar),
+                                  child: SizedBox(
+                                    height: under,
+                                    child:
+                                        SmartScrollbar.lying(_across, under),
+                                  ),
+                                ),
                               ],
                             );
                           },

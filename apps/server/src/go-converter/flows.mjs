@@ -8,7 +8,9 @@
 // unconvertible formula in a config blocks publish. A name-only flow
 // (old export shape, no builder document in the input) stays name-only
 // with a warning -- nothing is invented for it.
-import { convertNested } from './formula/bindings.mjs';
+// What the runtime reads as plain settings stays exactly as it was typed: only a
+// Formula resource is a formula there ("{!Name}" and "@Name" are looked up as it runs).
+import { convertFormula } from './formula/convert.mjs';
 
 const KNOWN_ELEMENT_TYPES = new Set([
   'Start', 'Assignment', 'Decision', 'Create Records', 'CreateRecord',
@@ -20,6 +22,16 @@ const KNOWN_ELEMENT_TYPES = new Set([
   'Screen',
 ]);
 
+// Checks a save step can carry that only the main server has: double bookings, staff hours, payments
+// and the totals of quotation and invoice lines. A flow without its check must not run.
+const MAIN_ONLY_CHECKS = ['businessCalendarGuard', 'overlapGuard', 'uniqueInputGuard', 'availabilityGuard',
+  'documentConversion', 'sourceLinkGuard', 'manualPaymentGuard', 'cashReversalGuard', 'documentIssue',
+  'documentLineTotals'];
+const SAVE_STEPS = new Set(['Create Records', 'CreateRecord', 'Update Records', 'Delete Records']);
+const mainOnlyCheck = (element) => !SAVE_STEPS.has(element.type) ? undefined
+  : MAIN_ONLY_CHECKS.find((name) => element.config?.[name] !== undefined && element.config[name] !== null)
+    ?? (['QuotationLine', 'InvoiceLine'].includes(element.config?.object) ? 'line totals' : undefined);
+
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
@@ -27,7 +39,7 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
  * flows entries are full definitions (or {apiName} name-only),
  * blocked entries are {key, reason} publish blockers.
  */
-export function convertFlows(flows, stats, context = {}) {
+export function convertFlows(flows, stats) {
   const out = [];
   const blocked = [];
   const warnings = [];
@@ -54,29 +66,32 @@ export function convertFlows(flows, stats, context = {}) {
         });
         continue;
       }
-      let config;
-      try {
-        config = convertNested(element.config ?? {}, stats, context);
-      } catch (error) {
+      const check = mainOnlyCheck(element);
+      if (check) {
         blocked.push({
           key: `flow:${apiName}`,
-          reason: `flow ${apiName} element ${element.id} (${element.type}) blocked: ${error.message}`,
+          reason: `flow ${apiName} step ${element.label ?? element.type} uses a check (${check}) GO does not have yet; the main server runs this flow`,
         });
         continue;
       }
-      convertedElements.push({
+      // A form goes back to the page as it was drawn.
+      convertedElements.push(element.type === 'Screen' ? { ...element, config: element.config ?? {} } : {
         id: element.id, type: element.type,
         ...(element.label !== undefined ? { label: element.label } : {}),
-        config,
+        config: element.config ?? {},
       });
     }
-    let resources;
-    let startConfig;
-    try {
-      resources = convertNested(builder.resources ?? [], stats, context);
-      startConfig = convertNested(builder.startConfig ?? {}, stats, context);
-    } catch (error) {
-      blocked.push({ key: `flow:${apiName}`, reason: `flow ${apiName} blocked: ${error.message}` });
+    const resources = [];
+    for (const resource of builder.resources ?? []) {
+      if (resource?.type !== 'Formula' || typeof resource.value !== 'string' || !resource.value.trim()) {
+        resources.push(resource);
+        continue;
+      }
+      try {
+        resources.push({ ...resource, value: convertFormula(resource.value, { stats }) });
+      } catch (error) {
+        blocked.push({ key: `flow:${apiName}`, reason: `flow ${apiName} formula ${resource.name} blocked: ${error.message}` });
+      }
     }
     // Never half a flow: only its name stays, so using it is a clear error.
     if (blocked.length > before) {
@@ -92,7 +107,8 @@ export function convertFlows(flows, stats, context = {}) {
       elements: convertedElements,
       connectors: Array.isArray(builder.connectors) ? builder.connectors : [],
       resources,
-      startConfig,
+      startConfig: builder.startConfig ?? {},
+      ...(typeof builder.appApiName === 'string' ? { appApiName: builder.appApiName } : {}),
       triggerSubscriptions: Array.isArray(flow.triggerSubscriptions)
         ? flow.triggerSubscriptions : [],
     });

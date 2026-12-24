@@ -210,16 +210,21 @@ publish (`flow-blocked`), like the runtime dispatcher throwing.
 
 `{apiName, label?, flowType?, version?, active?, elements, connectors,
 resources, startConfig, triggerSubscriptions}` — the builder document
-the runtime executes. `elements` = `[{id, type, label?, config}]` with
-every formula-shaped config value converted by the formula converter
-(same Expr/step shapes as bindings; plain scalars copy exactly).
+the runtime executes. `elements` = `[{id, type, label?, config}]`, each
+config exactly as saved: the runtime reads a step's setting as typed and
+looks up `{!Name}` and `@Name` as it runs. A `Screen` (form) keeps every
+key it was drawn with, because the page gets it back.
 Element `type` is one of the runtime's known set (`Start`, `Assignment`,
 `Decision`, `Get Records`, `Create Records`, `Update Records`,
 `Delete Records`, `Loop`, `Subflow`, `Wait`, `Screen`, … full list in
-`flows.mjs`); an unknown element type or unconvertible formula **blocks
-publish** (`flow-blocked`). `connectors` = `[{id, from, to, kind,
-label?}]` as saved. `resources`/`startConfig` convert the same way as
-element config. `triggerSubscriptions` =
+`flows.mjs`). A flow with an unknown element type, an unconvertible
+formula, or a save step with a check only the main server has (double
+bookings, staff hours, payments, quotation and invoice line totals) keeps
+only its name: the main server runs it and the publish report names it.
+`connectors` = `[{id, from, to, kind, label?}]` as saved. In `resources`
+the value of a `Formula` is converted; everything else, and
+`startConfig`, is as saved. `appApiName?` = the app the flow belongs to.
+A flow brings the flows its `Subflow` steps run. `triggerSubscriptions` =
 `[{flowType, triggerKey, appApiName}]` as read from SQL. A flow supplied
 name-only (old export shape, no builder document) stays `{apiName}`
 with a manifest warning — nothing invented.

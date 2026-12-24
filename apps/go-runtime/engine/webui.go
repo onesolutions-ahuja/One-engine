@@ -90,6 +90,7 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 	}))
 	handle("POST /till-device/current", server.uiTill)
 	handle("POST /apps/{app}/flows/{flow}/execute", server.uiFlow)
+	handle("POST /apps/{app}/flow-interviews/{run}/next", server.uiFlowNext)
 	handle("POST /action-formulas/device-job", server.uiDeviceJob)
 	// What a formula asks for after the tap: SIGNIN, PAIRDISPLAY, PAIRGUEST,
 	// a value or a Sub on another screen, and a PDF drawn by CREATEPDF.
@@ -933,51 +934,4 @@ func (server *Server) saveFile(request *http.Request, session Session) (any, err
 	}
 	id = strings.TrimPrefix(id, "asset:")
 	return map[string]any{"id": id, "name": name, "contentType": body.ContentType, "size": len(content), "assetRef": "asset:" + id}, nil
-}
-
-// --- flows ---
-
-// uiFlow runs a flow of this app (FLOW in a button): all of its saves or none,
-// and its messages after them. A flow with screens has no Go version yet: the
-// page is told so and asks the main server.
-func (server *Server) uiFlow(request *http.Request, session Session) (any, error) {
-	pkg, err := server.livePackage(request, session)
-	if err != nil {
-		return nil, err
-	}
-	name := request.PathValue("flow")
-	flow := pkg.flowByAPI(name)
-	if flow == nil || len(flow.Elements) == 0 || flow.hasScreen() {
-		return mainAnswer, nil
-	}
-	var inputs map[string]Value
-	if err := readLiveJSON(request, &inputs); err != nil {
-		return nil, uiInvalid("Invalid Flow inputs")
-	}
-	session.appAPI = pkg.app.AppAPI
-	queue := &postCommitQueue{}
-	ctx := context.WithValue(withRequestCache(request.Context()), postCommitContextKey{}, queue)
-	outputs := map[string]Value{}
-	err = server.services.Transactions.InTransaction(ctx, session, TransactionOptions{}, func(tx Services) error {
-		var runErr error
-		outputs, runErr = tx.Flows.RunFlow(ctx, session, name, inputs)
-		return runErr
-	})
-	if err != nil {
-		return nil, &Error{Code: CodeValidation, Message: liveErrorText(err)}
-	}
-	answer := map[string]any{"status": "completed", "completed": true, "outputs": outputs}
-	if warnings := queue.run(); len(warnings) > 0 {
-		answer["error"] = strings.Join(warnings, "; ")
-	}
-	return answer, nil
-}
-
-func (flow *packageFlow) hasScreen() bool {
-	for _, element := range flow.Elements {
-		if element.Type == "Screen" {
-			return true
-		}
-	}
-	return false
 }

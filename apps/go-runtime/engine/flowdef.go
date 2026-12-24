@@ -24,6 +24,7 @@ type packageFlow struct {
 	Label                string                `json:"label"`
 	FlowType             string                `json:"flowType"`
 	Version              int64                 `json:"version"`
+	AppAPIName           string                `json:"appApiName"`
 	Active               *bool                 `json:"active"`
 	Elements             []flowElement         `json:"elements"`
 	Connectors           []flowConnector       `json:"connectors"`
@@ -43,6 +44,8 @@ type flowElement struct {
 	Type   string
 	Label  string
 	Config map[string]Value
+	// Raw is a form exactly as it was drawn: the live UI gets it back like that.
+	Raw map[string]Value
 }
 
 func (element *flowElement) UnmarshalJSON(data []byte) error {
@@ -61,6 +64,9 @@ func (element *flowElement) UnmarshalJSON(data []byte) error {
 	element.Config = raw.Config
 	if element.Config == nil {
 		element.Config = map[string]Value{}
+	}
+	if element.Type == "Screen" {
+		return json.Unmarshal(data, &element.Raw)
 	}
 	return nil
 }

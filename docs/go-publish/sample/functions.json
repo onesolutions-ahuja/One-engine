@@ -8,7 +8,7 @@
     "INFOSCREEN": 1
   },
   "references": {
-    "object": 4
+    "object": 3
   },
   "bindings": {
     "home/title/textSource": {
@@ -102,26 +102,7 @@
           "label": "Set total",
           "config": {
             "variable": "Total",
-            "value": {
-              "kind": "expression",
-              "expression": {
-                "kind": "binary",
-                "operator": "*",
-                "left": {
-                  "kind": "reference",
-                  "scope": "object",
-                  "path": [
-                    "Product",
-                    "Price"
-                  ],
-                  "raw": "Product.Price"
-                },
-                "right": {
-                  "kind": "literal",
-                  "value": 2
-                }
-              }
-            }
+            "value": "=@Product.Price * 2"
           }
         }
       ],

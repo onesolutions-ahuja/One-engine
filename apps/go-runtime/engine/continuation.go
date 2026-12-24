@@ -33,6 +33,8 @@ type continuationPayload struct {
 	Variables  map[string]Value `json:"variables"`
 	Steps      []*step          `json:"steps"`
 	Flow       *flowResume      `json:"flow,omitempty"`
+	// Interview: a flow the live UI started, kept in md_flow_runs.
+	Interview string `json:"interview,omitempty"`
 	// Page: the waiting action is one of the live UI's.
 	Page *continuationPage `json:"page,omitempty"`
 }
@@ -59,8 +61,7 @@ type flowResume struct {
 }
 
 type flowLoopSnapshot struct {
-	Items []Value `json:"items"`
-	Index int     `json:"index"`
+	Index int `json:"index"`
 }
 
 type sessionSnapshot struct {
@@ -169,6 +170,9 @@ func (core *engineCore) executeContinuation(ctx context.Context, payload continu
 		return &Error{Code: CodeNotFound, Message: "App package is not loaded"}
 	}
 	session := payload.Session.session()
+	if payload.Interview != "" {
+		return core.resumeUIFlow(ctx, session, pkg, payload.Interview)
+	}
 	if payload.Flow != nil {
 		return core.executeFlowResume(ctx, session, pkg, payload.Flow)
 	}

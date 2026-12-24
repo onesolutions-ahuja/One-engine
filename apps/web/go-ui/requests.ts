@@ -2,8 +2,8 @@
  * Which server answers a call of a GO app. The GO build calls everything under /api/go/ui. The Go
  * server answers the pages, records, totals and buttons, and what a formula asks for after the tap:
  * a flow, another person's sign-in, paired screens, network printers and a drawn PDF. Every other
- * call goes on to the main server (/api) unchanged: signing in, people, the app's settings,
- * pictures, flows with screens and live changes. Both read the same sign-in and the same database.
+ * call goes on to the main server (/api) unchanged: signing in, the app's settings, pictures and
+ * live changes. Both read the same sign-in and the same database.
  */
 import {goApp} from './address';
 import {codeCall} from './pageCode';
@@ -36,6 +36,12 @@ async function ownPages(runtime:Runtime|undefined,headers:HeadersInit|undefined,
  }
 }
 
+/** A flow the converter could not carry (the publish report names it) stays with the main server. */
+async function flowCall(path:string,init:RequestInit|undefined,toMain:()=>Promise<Response>):Promise<Response>{
+ const answer=await plain(GO+'/apps/'+name+path,init);
+ return answer.ok&&(await answer.clone().json() as {main?:boolean}).main?toMain():answer;
+}
+
 async function route(path:string,query:string,init?:RequestInit):Promise<Response>{
  const method=(init?.method??'GET').toUpperCase(),toMain=()=>plain(MAIN+path+query,init),toGo=()=>plain(GO+path+query,init);
  if(PAGES.test(path))return toGo();
@@ -45,9 +51,10 @@ async function route(path:string,query:string,init?:RequestInit):Promise<Respons
  if(method==='POST'&&path==='/media-assets'&&bodyOf(init).contentType==='application/pdf')return toGo();
  const flow=/^\/flows\/([^/]+)\/execute$/.exec(path)?.[1];
  if(flow&&method==='POST'){
-  const answer=await plain(GO+'/apps/'+name+'/flows/'+flow+'/execute',init);
-  return answer.ok&&(await answer.clone().json() as {main?:boolean}).main?toMain():answer;
+  return flowCall('/flows/'+flow+'/execute',init,toMain);
  }
+ // The next form of a flow is answered by the server that opened the first.
+ if(method==='POST'&&/^\/flow-interviews\/[^/]+\/next$/.test(path))return flowCall(path,init,toMain);
  // The live app can keep all its pages in one file on the device. A GO app's pages are its own version's.
  if(path==='/apps/'+name+'/package')return jsonAnswer({});
  if(path==='/records-batch'||path==='/records-transaction')return toGo();

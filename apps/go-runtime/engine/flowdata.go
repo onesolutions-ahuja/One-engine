@@ -278,26 +278,10 @@ func (run *flowRun) elementGetRecords(ctx context.Context, element *flowElement)
 		}
 		limit = int(raw)
 	}
-	conditions := parseFlowConditions(cfgList(element.Config, "conditions"))
-	filter, err := run.flowFilter(ctx, conditions, cfgText(element.Config, "conditionLogic"))
-	if err != nil {
-		return err
-	}
-	if scope := cfgText(element.Config, "ownerScope"); scope != "" && scope != "all" {
-		switch scope {
-		case "own":
-			ownerFilter := &Filter{Operator: FilterEqual, Field: "OwnerId", Value: run.session.userID}
-			if filter == nil {
-				filter = ownerFilter
-			} else {
-				filter = &Filter{Operator: FilterAnd, Children: []*Filter{filter, ownerFilter}}
-			}
-		default:
-			return &Error{Code: CodeUnavailable, Message: "Get Records owner scope " + scope + " is not available in GO Publish yet"}
-		}
-	}
-	records, _, err := run.queryFlowRecords(ctx, object, filter,
-		cfgText(element.Config, "sortField"), cfgText(element.Config, "sortOrder"), limit)
+	records, err := run.findRecords(ctx, object, flowFind{
+		conditions: parseFlowConditions(cfgList(element.Config, "conditions")), logic: element.Config["conditionLogic"],
+		sortField: cfgText(element.Config, "sortField"), sortOrder: cfgText(element.Config, "sortOrder"),
+		scope: cfgText(element.Config, "ownerScope"), limit: limit})
 	if err != nil {
 		return err
 	}
@@ -383,11 +367,7 @@ func (run *flowRun) elementCreateRecords(ctx context.Context, element *flowEleme
 	}
 	resultVariable := cfgText(element.Config, "resultVariable")
 	if strings.EqualFold(cfgText(element.Config, "recordSource"), "collection") {
-		value, err := run.resolveResource(ctx, cfgText(element.Config, "collection"))
-		if err != nil {
-			return err
-		}
-		records, err := toRecordCollection(value)
+		records, err := run.heldRecords(cfgText(element.Config, "collection"))
 		if err != nil {
 			return err
 		}
@@ -412,7 +392,9 @@ func (run *flowRun) elementCreateRecords(ctx context.Context, element *flowEleme
 			if err != nil {
 				return err
 			}
-			created = append(created, saved)
+			made := Record(values)
+			made["Id"] = saved["Id"]
+			created = append(created, made)
 		}
 		if resultVariable != "" {
 			return run.setVariable(resultVariable, created)
@@ -427,7 +409,9 @@ func (run *flowRun) elementCreateRecords(ctx context.Context, element *flowEleme
 	if err != nil {
 		return err
 	}
-	run.vars["record"+element.ID] = saved
+	made := Record(values)
+	made["Id"] = saved["Id"]
+	run.vars["record"+element.ID] = made
 	if resultVariable != "" {
 		id, _ := saved["Id"].(string)
 		return run.setVariable(resultVariable, id)
@@ -445,26 +429,13 @@ func (run *flowRun) mutationTargets(ctx context.Context, element *flowElement) (
 	var targets []Record
 	switch source {
 	case "collection":
-		value, err := run.resolveResource(ctx, cfgText(element.Config, "collection"))
-		if err != nil {
-			return "", nil, err
-		}
-		records, err := toRecordCollection(value)
+		records, err := run.heldRecords(cfgText(element.Config, "collection"))
 		if err != nil {
 			return "", nil, err
 		}
 		targets = records
 	case "record":
-		value, err := run.resolveResource(ctx, cfgText(element.Config, "recordVariable"))
-		if err != nil {
-			return "", nil, err
-		}
-		record, ok := value.(Record)
-		if !ok {
-			if mapped := cfgMap(value); mapped != nil {
-				record, ok = Record(mapped), true
-			}
-		}
+		record, ok := run.vars[cfgText(element.Config, "recordVariable")].(Record)
 		if !ok {
 			return "", nil, flowErrorf("Record mutation requires a single record variable")
 		}
@@ -484,11 +455,8 @@ func (run *flowRun) mutationTargets(ctx context.Context, element *flowElement) (
 		if len(conditions) == 0 {
 			return "", nil, flowErrorf("Record mutation requires an ID, record collection, or filter condition")
 		}
-		filter, err := run.flowFilter(ctx, conditions, cfgText(element.Config, "conditionLogic"))
-		if err != nil {
-			return "", nil, err
-		}
-		records, _, err := run.queryFlowRecords(ctx, object, filter, "", "", flowDMLCap)
+		records, err := run.findRecords(ctx, object, flowFind{conditions: conditions,
+			logic: element.Config["conditionLogic"], limit: flowDMLCap})
 		if err != nil {
 			return "", nil, err
 		}
@@ -628,6 +596,9 @@ func (run *flowRun) elementSubflow(ctx context.Context, element *flowElement) er
 	if len(run.callStack) >= flowCallStackCap {
 		return flowErrorf("Subflow nesting limit exceeded")
 	}
+	if err := run.core.services.Permissions.Require(ctx, run.session, "Flow:"+child.APIName, PermissionExecute); err != nil {
+		return err
+	}
 	childResources := map[string]*flowResource{}
 	for index := range child.Resources {
 		childResources[child.Resources[index].Name] = &child.Resources[index]
@@ -658,9 +629,7 @@ func (run *flowRun) elementSubflow(ctx context.Context, element *flowElement) er
 		}
 		return err
 	}
-	childRun.steps = run.steps
 	outputs, _, waiting, err := childRun.execute(ctx, "")
-	run.steps = childRun.steps
 	if err != nil {
 		return err
 	}

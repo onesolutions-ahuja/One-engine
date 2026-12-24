@@ -12,6 +12,7 @@ import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {formulaMix} from './fixtures/formulaMix.js';
 import {RICH_TEXT} from './fixtures/richText.js';
 import {actionMix,flowMix,waitMix} from './fixtures/actionMix.js';
+import {formFlows,formRuns} from './fixtures/formFlows.js';
 import {createServer as createHttp} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -212,8 +213,12 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
   const pages=Object.fromEntries(await Promise.all(['front','pay','acts','slip',...MIX_PAGES].map(async name=>
    [name+'.Desktop',{...(await pageRuntime.metadata(tenant,name,'Desktop')),variant:'Desktop'}]as const))) as Record<string,Any>;
   const flowRuntime=new FlowRuntime(db,rbac,records),flows:Any[]=[];
-  for(const draft of flowMix()){
-   await flowRuntime.saveEditor(tenant,owner,draft.apiName,draft);
+  await db.query("INSERT INTO md_tenant_settings(tenant_id,setting_key,properties) VALUES($1,'business-calendar',$2) ON CONFLICT DO NOTHING",[tenant,JSON.stringify({timezone:'Europe/London',
+   holidays:[{date:'2026-12-25'}],weeklyHours:{wednesday:{open:'09:00',close:'17:00'},friday:{open:'09:00',close:'17:00'},sunday:{closed:true}}})]);
+  for(const draft of [...flowMix(),...formFlows()]){
+   // A search the Flow Builder refuses to save can never reach a GO app.
+   const saved=await flowRuntime.saveEditor(tenant,owner,draft.apiName,draft).then(()=>true,error=>{if(!draft.apiName.startsWith('Find'))throw Error(draft.apiName+': '+error.message);});
+   if(!saved)continue;
    flows.push({...await flowRuntime.loadEditor(tenant,draft.apiName),active:true});
   }
   const converted=convertApp({tenant:{id:tenant},app:{id:appId,apiName:APP,label:APP},flows,...pages},{memory:true,version:1,tenantId:tenant,appId,
@@ -598,6 +603,100 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    await empty();
    if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT.replace('mix','acts'),wrong.join('\n'));
    assert.equal(wrong.length,0,wrong.length+' of '+ACTIONS.length+' differ:\n'+wrong.join('\n'));
+  });
+  await t.test('flows with forms: every form, answer and mistake gives the same on both',async()=>{
+   const text=(value:unknown):string=>JSON.stringify(value,(name,item)=>['CreatedAt','LastModifiedDate','CreatedDate'].includes(name)?typeof item:item&&typeof item==='object'&&!Array.isArray(item)
+    ?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a<b?-1:1)):item??null);
+   /** An item's Id by its name, any other Id by the order it was first seen. */
+   const names=()=>{const seen:string[]=[],items=new Map(Object.entries(ids).map(([name,id])=>[id,'@'+name]));
+    return (said:string)=>said.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,id=>id===owner?'@owner':/^(?:0{8}|1{8})/.test(id)?id
+     :items.get(id)??'#'+(seen.includes(id)?seen.indexOf(id):seen.push(id)-1)).replace(/"(?:waitUntil)":"[^"]+"/g,'"waitUntil":"a time"').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z(?<!T(?:09:30|23:59|00:00):\S+)/g,'a time');};
+   // What the database itself says about a wrong number is its own wording, not the app's.
+   const reason=(body:Any)=>String(body?.detail??body?.error).replace(/^(?:division by zero|invalid input syntax for type numeric.*|Expected a finite number)$/is,'not a number');
+   const given=(value:unknown):unknown=>JSON.parse(JSON.stringify(value??{}).replace(/"@([^"]+)"/g,(all,name)=>ids[name]?JSON.stringify(ids[name]):all));
+   const clear=async()=>{
+    for(const object of ['BasketLine','Basket']){
+     const rows=(await records.list(tenant,owner,object,100,0) as Any).records as Any[];
+     if(rows.length)await records.removeMany(tenant,owner,object,rows.map(row=>row.Id));
+    }
+    for(const item of ITEMS)await records.update(tenant,owner,'Item',ids[item.Name],{...item} as never);
+    await forget();
+   };
+   const kept=async(runId:string)=>{
+    const rows=async(sql:string)=>(await db.query<Any>(sql,[tenant,runId])).rows;
+    return {run:await rows('SELECT status,error_code,execution_context,wait_kind,wait_until IS NOT NULL AS waits,finished_at IS NOT NULL AS ended FROM md_flow_runs WHERE tenant_id=$1 AND id=$2'),
+     inputs:await rows('SELECT api_name,value_text,data_type FROM md_flow_run_inputs WHERE tenant_id=$1 AND run_id=$2 ORDER BY 1'),
+     at:await rows('SELECT current_element,history_elements,step_count FROM md_flow_interview_state WHERE tenant_id=$1 AND run_id=$2'),
+     values:await rows('SELECT api_name,value_text,data_type FROM md_flow_interview_values WHERE tenant_id=$1 AND run_id=$2 ORDER BY 1'),
+     loops:await rows('SELECT element_id,next_index FROM md_flow_interview_loop_state WHERE tenant_id=$1 AND run_id=$2 ORDER BY 1'),
+     records:await rows('SELECT api_name,object_api,sort_order,record_id,is_collection FROM md_flow_interview_records WHERE tenant_id=$1 AND run_id=$2 ORDER BY 1,3'),
+     fields:(await rows('SELECT api_name,sort_order,field_api,value_text,data_type FROM md_flow_interview_record_fields WHERE tenant_id=$1 AND run_id=$2 ORDER BY 1,2,3'))
+      .map(row=>/^(?:CreatedAt|LastModifiedDate)$/.test(row.field_api)?{...row,value_text:'a time'}:row)};
+   };
+   // The main server's own worker would go on with a waiting flow; here its time comes at once.
+   const waking=new FlowRuntime(db,rbac,records,undefined,async()=>{});
+   const passed=async(base:string,runId:string)=>{
+    await db.query("UPDATE md_flow_runs SET wait_until=now() WHERE tenant_id=$1 AND id=$2 AND status='waiting'",[tenant,runId]);
+    if(base===mainBase){
+     const {rows}=await db.query<Any>("SELECT started_by FROM md_flow_runs WHERE tenant_id=$1 AND id=$2",[tenant,runId]);
+     await waking.resumeWaitingInterview(tenant,rows[0]!.started_by,runId,1);
+     return;
+    }
+    await db.query("UPDATE go_publish_scheduled_actions SET run_at=now() WHERE done_at IS NULL");
+    for(const end=Date.now()+15_000;Date.now()<end;await new Promise(done=>setTimeout(done,100))){
+     const {rows}=await db.query<Any>('SELECT error FROM go_publish_scheduled_actions WHERE done_at IS NULL OR error IS NOT NULL');
+     if(!rows.length)return;
+     if(rows[0]!.error){await db.query('DELETE FROM go_publish_scheduled_actions');throw Error(rows[0]!.error);}
+    }
+    throw Error('Go did not go on');
+   };
+   let faults=0;
+   const wrong:string[]=[],pin=(await import('../src/system-support/till-pin-service.js')).TillPinService;
+   await new pin(db).set(tenant,owner,'4321');
+   for(const run of formRuns){
+    if(process.env.FLOW&&!run.flow.startsWith(process.env.FLOW)||run.flow.startsWith('Find')&&!flows.some(one=>one.apiName===run.flow))continue;
+    const told:string[][]=[[],[]];
+    for(const [server,[base,prefix]] of ([[mainBase,'/api'],[goBase,'/api/go/ui'+at]] as const).entries()){
+     await clear();
+     await db.query('UPDATE md_users SET till_pin_failures=0,till_pin_locked_until=NULL WHERE tenant_id=$1',[tenant]);
+     const clean=names(),said=told[server]!;
+     // A request number is used once: each server gets its own.
+     const [mine,theirs]=['11111111-1111-4111-8111-11111111110','11111111-1111-4111-8111-11111111112'] as const;
+     const own=JSON.parse(JSON.stringify(given(run.inputs)).replaceAll(mine,server?theirs:mine));
+     const note=(what:string,answer:{status:number;body:Any})=>said.push(what+' '+(answer.status===200?text(answer.body):'refused '+reason(answer.body)));
+     let answer=await ask(base,'POST',prefix+'/flows/'+run.flow+'/execute',own);
+     // Only a flow this version does not have is left to the main server, as the page does.
+     if(answer.body?.main&&run.flow==='NoSuchFlow')answer=await ask(mainBase,'POST','/api/flows/'+run.flow+'/execute',own);
+     note('start',answer);
+     const runId=String(answer.body?.interviewId??answer.body?.id??(await db.query<Any>('SELECT id FROM md_flow_runs WHERE tenant_id=$1 ORDER BY started_at DESC LIMIT 1',[tenant])).rows[0]?.id);
+     for(const step of run.steps??[]){
+      if(step==='later'){said.push('later '+await passed(base,runId).then(()=>'',error=>'FAILED '+error.message));}
+      else{answer=await ask(base,'POST',prefix+'/flow-interviews/'+runId+'/next',given(step));note('next '+JSON.stringify(step).slice(0,90),answer);}
+      said.push('  kept '+text(await kept(runId)));
+     }
+     if(run.flow!=='NoSuchFlow'&&run.flow!=='MyPin')said.push('  ended '+text(await kept(runId)));
+     said.push('  saved '+(await Promise.all(['Item','Basket'].map(async object=>((await records.list(tenant,owner,object,100,0) as Any).records as Any[]).map(({Id:_,OwnerId:_o,...row})=>text(row)).sort().join())))
+      .join(' | '));
+     for(let index=0;index<said.length;index++)said[index]=clean(said[index]!).replace(/"error_code":"(?:invalid input syntax for type numeric[^}]*?|Expected a finite number|division by zero)",/gi,'"error_code":"not a number",').replaceAll(theirs,mine);
+    }
+    if(process.env.FLOW_SAY)console.log(run.flow+'\n'+told[0]!.join('\n').slice(0,90000));
+    const first=told[0]!.findIndex((line,index)=>line!==told[1]![index]);
+    // The main server cannot keep a picked record from one form to the next (it stores a date and an
+    // internal mark it then refuses). A GO app goes on there.
+    if(told[0]![first]?.endsWith('refused Invalid Flow record field value')){faults++;continue;}
+    if(first>=0||told[0]!.length!==told[1]!.length)wrong.push(run.flow+' '+JSON.stringify(run.inputs??{}).slice(0,120)+' step '+first+'\n   before '+(told[0]![first-1]??'').slice(0,300)+'\n   node '+told[0]![first]+'\n   go   '+told[1]![first]);
+   }
+   // Someone without the right to a flow, and someone else's open form.
+   for(const [server,[base,prefix]] of ([[mainBase,'/api'],[goBase,'/api/go/ui'+at]] as const).entries()){
+    const refused=await ask(base,'POST',prefix+'/flows/Pages/execute',{},viewer),opened=(await ask(base,'POST',prefix+'/flows/Pages/execute',{})).body.interviewId;
+    const other=await ask(base,'POST',prefix+'/flow-interviews/'+opened+'/next',{values:{A:'x'}},viewer);
+    assert.deepEqual([refused.body?.detail??refused.body?.error,other.status===200],['Permission denied',false],'server '+server);
+    if(server)assert.equal((await ask(base,'POST',prefix+'/flow-interviews/'+opened+'/next',{values:{A:'x'}})).status,200,'the form stays open for its owner');
+    for(const id of ['x','00000000-0000-4000-8000-000000000000'])assert.notEqual((await ask(base,'POST',prefix+'/flow-interviews/'+id+'/next',{})).status,200);
+   }
+   if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT.replace('mix','flows'),wrong.join('\n'));
+   assert.ok(process.env.FLOW||faults===3,'main server faults: '+faults);
+   assert.equal(wrong.length,0,wrong.length+' of '+formRuns.length+' differ:\n'+wrong.join('\n').slice(0,20000));
   });
   await t.test('what a formula asks for after the tap: a person, a printer, a PDF, another screen',async()=>{
    const servers=[[mainBase,'/api'],[goBase,'/api/go/ui']] as const,said:unknown[][]=[[],[]];

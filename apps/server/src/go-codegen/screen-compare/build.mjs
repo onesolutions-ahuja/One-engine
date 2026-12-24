@@ -37,7 +37,8 @@ const bundle = async (contents, loader) => (await build({ stdin: { contents, loa
 const appCss = await bundle(sheets.map((path) => `@import '${path}';`).join('\n'), 'css');
 const react = await bundle('import * as R from "react";import {createRoot} from "react-dom/client";import {flushSync} from "react-dom";window.React=R;window.createRoot=createRoot;window.flushSync=flushSync;', 'js');
 // The published app lets every table column be resized: its handles take room.
-const tables = await bundle('import {installWorkspaceTableResizing} from "./core/workspace/TableUsability/installWorkspaceTableResizing";installWorkspaceTableResizing();', 'ts');
+const resizer = './core/workspace/TableUsability/installWorkspaceTableResizing';
+const tables = await bundle(`import {installWorkspaceTableResizing as install} from "${resizer}";install();`, 'ts');
 const pageCode = whole && (await build({ entryPoints: [fileURLToPath(new URL('pages-web.tsx', import.meta.url))], bundle: true, write: false,
   format: 'iife', globalName: 'Whole', jsx: 'transform', loader: { '.png': 'dataurl', '.svg': 'dataurl' }, external: ['/fonts/*'], outdir: '/out',
   define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'one-react', setup(b) {

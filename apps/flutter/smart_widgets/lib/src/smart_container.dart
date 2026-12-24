@@ -9,6 +9,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/widgets.dart';
 
 import 'smart_mask.dart';
+import 'smart_page_layout.dart' show SmartContainerCanvas;
 import 'smart_paper.dart';
 import 'smart_render_helpers.dart';
 import 'smart_binding.dart';

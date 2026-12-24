@@ -3,9 +3,11 @@
  * them: go-main.tsx starts it, go-server.ts sends its busy calls to the Go server, and
  * data/go-actions.ts applies a Go action's answer.
  */
+/** A file of the published app, as an import there names it (it is not a file of this repo). */
+const file=(name:string)=>"'./"+name+"'";
 export const GO_MAIN=`/** The app on the Go server: its calls are pointed there before anything else loads. */
-import './go-server';
-import './main';
+import ${file('go-server')};
+import ${file('main')};
 `;
 
 /** Objects that are not saved records (users, companies, rights): only the main server has them. */
@@ -17,7 +19,7 @@ export const GO_SERVER=`/**
  * server (/api/go/ui); sign-in, pictures, PDFs, messages and the rest stay on the main server.
  * Both read the same sign-in, so one token works on both.
  */
-import { rowsNow } from './data/records';
+import { rowsNow } from ${file('data/records')};
 
 const GO = '/api/go/ui';
 const MAIN_OBJECTS = new Set(${JSON.stringify(MAIN_SERVER_OBJECTS)});
@@ -92,14 +94,14 @@ export const GO_ACTIONS=`/**
  * What a tap runs when the Go server answers. Everything else of actions.ts is used as it is; only
  * runAction differs, because Go answers message boxes, device steps and flows for the app to do.
  */
-export * from './actions';
-import { createPdf, deviceCommand, printTemplate, runFlow, showOnDisplays, whereIAm } from './actions';
-import type { ActionContext } from './actions';
-import { appName, clientId, deviceKey, lockScreen, randomId, send } from './auth';
-import { askConfirm, showInfo } from './dialog';
-import { closeScreen, openPopup } from './popup';
-import { applyChanges } from './records';
-import type { Change } from './records';
+export * from ${file('actions')};
+import { createPdf, deviceCommand, printTemplate, runFlow, showOnDisplays, whereIAm } from ${file('actions')};
+import type { ActionContext } from ${file('actions')};
+import { appName, clientId, deviceKey, lockScreen, randomId, send } from ${file('auth')};
+import { askConfirm, showInfo } from ${file('dialog')};
+import { closeScreen, openPopup } from ${file('popup')};
+import { applyChanges } from ${file('records')};
+import type { Change } from ${file('records')};
 
 type Box = { kind: 'info' | 'confirm'; message: string; yes?: string; no?: string };
 type Effect = {

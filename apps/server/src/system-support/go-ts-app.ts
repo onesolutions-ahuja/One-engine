@@ -57,7 +57,7 @@ export function goTsApp(input:GoTsAppInput):GoTsApp{
  const files=app.files.map(file=>{
   if(file.path!=='data/index.ts')return file;
   if(!INDEX_LINE.test(file.content))throw new Error('data/index.ts no longer exports ./actions');
-  return {...file,content:file.content.replace(INDEX_LINE,"export * from './go-actions';")};
+  return {...file,content:file.content.replace(INDEX_LINE,'export * from '+JSON.stringify('./go-actions')+';')};
  });
  if(files.every(file=>file.path!=='data/index.ts'))throw new Error('The TS app has no data/index.ts');
  files.push({path:'data/go-actions.ts',content:GO_ACTIONS},{path:'go-server.ts',content:GO_SERVER},

@@ -62,6 +62,9 @@ export function mirrorSources(sources:readonly CompiledDataSource[],followsSale=
 
 /** With the live stream up, the display's timer re-reads at most this often. */
 export const LIVE_FALLBACK_MS=30_000;
+/** Is a timed re-read due? With the live stream up, changes arrive by themselves: the timer is then
+ * only a safety net (every 30 s), not a read every few seconds from every till. */
+export const timedReadDue=(last:number,live:boolean,now=Date.now()):boolean=>!live||now-last>=LIVE_FALLBACK_MS;
 type Target={
  reload(id:string,fresh?:boolean):Promise<void>;
  /** Move to the mirrored device's current sale when it changed (before the rows are read). */
@@ -129,7 +132,7 @@ export function startMirrorLiveRefresh(sources:readonly CompiledDataSource[],cod
  const tick=()=>{void refresh();};
  // With the live stream up, the Till's changes arrive by themselves: the timer is only a
  // slow safety net. Without it (offline, a proxy that blocks streams) it checks every 2 s.
- const timed=()=>{if(target.isLive?.()&&Date.now()-last<LIVE_FALLBACK_MS)return;tick();};
+ const timed=()=>{if(timedReadDue(last,Boolean(target.isLive?.())))tick();};
  const timer=clock.setInterval(timed,intervalMs);
  const unlisten=clock.listen(tick);
  // The server tells a display which Till it follows a moment after the page opens.

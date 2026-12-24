@@ -2,6 +2,7 @@ import {SqlPersistence} from './sql-persistence.js';
 import {auditContext} from '../system-support/audit-context.js';
 import {readRbac} from '../system-support/rbac-description.js';
 import {recordReadScope} from '../system-support/record-read-scope.js';
+import {rbacDecisionsSql} from '../system-support/rbac-decisions.js';
 export type PermissionCheck={resource:string;action:string};
 /**
  * @ThisTenant.Permission.<Name>: what the name asks.
@@ -14,6 +15,8 @@ export function permissionCheck(name:string):PermissionCheck{
  const right=OBJECT_RIGHT.exec(name);
  return right?{resource:right[1],action:right[2].toLowerCase()}:{resource:'CustomPermission:'+name,action:'read'};
 }
+/** From this many checks on, one statement decides them together (rbac-decisions.ts). */
+const TOGETHER=6;
 export const OBJECT_RIGHTS=['Create','Read','Edit','Delete'] as const;
 
 /** One central SQL RBAC evaluator. OneEngine is an ordinary configurable permission set. */
@@ -68,6 +71,7 @@ export class RbacEngine{
   * sign-in, the rights of their Permission Set. A custom permission may be asked with a dot
   * (Till.Refund) and saved with an underscore (Till_Refund): both names are the same permission. */
  private async decide(tenantId:string,userId:string,checks:readonly PermissionCheck[]):Promise<boolean[]>{
+  if(checks.length>=TOGETHER)return this.decideTogether(tenantId,userId,checks);
   const staff=this.staffSet(tenantId,userId);
   const dotted=checks.some(check=>/^CustomPermission:.*\./.test(check.resource));
   const {rows}=await this.db.query<{ordinal:number;allow_granted:boolean;deny_granted:boolean}>(
@@ -81,6 +85,22 @@ export class RbacEngine{
    [tenantId,userId,checks.map(c=>c.resource),checks.map(c=>c.action),...(staff?[staff]:[])]);
   const byIndex=new Map(rows.map(row=>[Number(row.ordinal)-1,row]));
   return checks.map((_,index)=>byIndex.get(index)?.allow_granted===true&&byIndex.get(index)?.deny_granted!==true);
+ }
+ /** The same decision for many checks: the user's sets and rules are read once, not once per check. */
+ private async decideTogether(tenantId:string,userId:string,checks:readonly PermissionCheck[]):Promise<boolean[]>{
+  const staff=this.staffSet(tenantId,userId);
+  // Till.Refund and Till_Refund are one permission: both names are asked, either allows, either denies.
+  const names=checks.flatMap((check,index)=>/^CustomPermission:.*\./.test(check.resource)
+   ?[{...check,index},{resource:check.resource.replaceAll('.','_'),action:check.action,index}]:[{...check,index}]);
+  const {rows}=await this.db.query<{ordinal:number;allow_granted:boolean;deny_granted:boolean}>(rbacDecisionsSql(Boolean(staff)),
+   [tenantId,userId,names.map(name=>name.resource),names.map(name=>name.action),...(staff?[staff]:[])]);
+  const allow=checks.map(()=>false),deny=checks.map(()=>false);
+  for(const row of rows){
+   const {index}=names[Number(row.ordinal)-1]!;
+   if(row.allow_granted===true)allow[index]=true;
+   if(row.deny_granted===true)deny[index]=true;
+  }
+  return checks.map((_,index)=>allow[index]!&&!deny[index]);
  }
  async allowed(tenantId:string,userId:string,resource:string,action:string){
   return (await this.allowedMany(tenantId,userId,[{resource,action}]))[0];

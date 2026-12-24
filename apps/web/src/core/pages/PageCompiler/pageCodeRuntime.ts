@@ -23,7 +23,7 @@ import {USER_FIELDS,type PageReference} from '../../../../../server/src/expressi
 import {optimisticIdPrefix} from '../PageRuntime/optimisticIds';
 import {startTap} from './pageTimings';
 import {noteOwnBatch} from './liveChanges';
-import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,permissionValue} from './formulaText';
+import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,companySettingsKnown,permissionValue} from './formulaText';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
 import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,openerMirrorKey,subscribeDeviceTill,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 
@@ -48,6 +48,9 @@ export class NotHeld extends Error {
  readonly notHeld=true;
  constructor(message:string,readonly object='',readonly criteria?:unknown){super(message);}
 }
+/** A value that arrives a moment after the page opens (Company settings, this device's Till). */
+class StillArriving extends NotHeld {}
+const stillArriving=(why:string):never=>{throw new StillArriving(why);};
 /** A total the server could not give (shown as an error, never as 0). */
 class TotalFailed{constructor(readonly message:string){}}
 const notHeld=(why:string,object='',criteria?:unknown):never=>{throw new NotHeld(why,object,criteria);};
@@ -98,6 +101,8 @@ export type PageCodeHost={
  sessionId():string;
  state():Readonly<Record<string,unknown>>;
  readComponent?(component:string,property:string):unknown;
+ /** Resolves when the Company settings have arrived (or could not be read). */
+ company?():Promise<unknown>;
  /** Page name for speed timings (pageTimings.ts). */
  page?:string;
  /** Ids of the rows of `object` the page shows now (record sets held for shown rows). */
@@ -111,6 +116,10 @@ export type PageCodeHost={
 const readsValue=(run:unknown,values:string):boolean=>new RegExp('[\\w$]\\.(?:'+values+')\\(').test(String(run));
 /** Parent key of a set held for the rows of an Object the page shows (generateCode SHOWN_ROWS). */
 const SHOWN_ROWS='@shown:';
+/** A record's Id, by the server's own check. Not one: a blank, a word ("none"), or the all-zero Id
+ * formulas use for "nobody" (BLANKVALUE(cart.Customer, "00000000-0000-4000-8000-000000000000")). */
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const isRecordId=(id:string)=>uuid.test(id)&&!/^0{8}-0{4}-[1-8]0{3}-[89ab]0{3}-0{12}$/i.test(id);
 
 /**
  * Record sets every open screen of this device shares: a popup (Pay) opens with the rows the
@@ -201,7 +210,22 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   .map(key=>key.slice(SHOWN_ROWS.length)))];
  /** Shown row Ids each such set was loaded for: a tap on another row asks the server. */
  const shownCoverage=new Map<string,ReadonlySet<string>>();
- const shownNow=()=>Object.fromEntries(shownObjects.map(object=>[object,(host.shownRows?.(object)??[]).slice(0,500)]));
+ /** Objects held only because shown rows point at them (`@shown:CartLine.Product`). */
+ const lookupObjects=new Set(code.recordSets.filter(set=>set.parent?.key.startsWith(SHOWN_ROWS)&&set.parent.key.includes('.')).map(set=>set.object));
+ /** This Id was asked for with the rows on screen and came back without a record. */
+ const coveredMissing=(object:string,id:string):boolean=>{
+  let covered=false;
+  for(const set of code.recordSets){
+   if(set.object!==object)continue;
+   const held=sets.get(set.key);
+   if(held?.rows.some(row=>row.Id===id))return false;
+   if(set.parent?.key.startsWith(SHOWN_ROWS)&&set.parent.field==='Id'&&held?.complete&&shownCoverage.get(set.key)?.has(id))covered=true;
+  }
+  return covered;
+ };
+ /** `lookups`: also the records those rows point at (CartLine.Product), read when rows change, never with a tap. */
+ const shownNow=(lookups=true)=>Object.fromEntries(shownObjects.filter(object=>lookups||!object.includes('.'))
+  .map(object=>[object,(host.shownRows?.(object)??[]).slice(0,500)]));
  let shownReload:ReturnType<typeof setTimeout>|undefined;
  /** Server totals for display formulas over rows not held: key -> value. */
  const aggregates=new Map<string,unknown>();
@@ -244,6 +268,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  /** A /sets request on its way: totals wait for it (the held rows may answer them, and
   * totals asked before it left went WITH it). */
  let setsLoading:Promise<unknown>|null=null;
+ /** The full read of the held rows under way, and the one asked for meanwhile. */
+ let fullRead:{session:string;done:Promise<void>}|null=null,nextRead:{session:string;done:Promise<void>}|null=null;
  const askAggregates=async()=>{
   if(setsLoading){await setsLoading.catch(()=>undefined);if(askTimer)return;}
   // One request for the whole batch: the server turns it into a few statements.
@@ -336,13 +362,18 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    if(path==='cartId'){const id=this.state('activeCartId');return typeof id==='string'?id:'';}
    return sessionValue(path,host.state());
   }
-  tenant(name:string){return tenantValue(name);}
+  /** @ThisTenant.Company.*: a refreshed page opens before the settings arrive. Its Page Load (or an
+   * early tap) then runs on the server, which has them, instead of failing as an unknown value. */
+  tenant(name:string){
+   if(this.mode==='tap'&&!companySettingsKnown())return stillArriving('Company settings are loading');
+   return tenantValue(name);
+  }
   permission(name:string){return permissionValue(name);}
   /** @ThisPage.Till.*: known once this device's Till has loaded; the server decides on save. */
   till(field:string){
    const known=deviceTillState().status;
    if(known==='set'||known==='unset'||known==='error')return deviceTillValue(field);
-   return notHeld('This device\'s Till is loading');
+   return stillArriving('This device\'s Till is loading');
   }
   /** Hand-written SQL runs on the server only: the tap waits for the server's answer. */
   sql():never{return notHeld('SQL runs on the server');}
@@ -440,6 +471,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    // By Id: one row, exact if this page holds it anywhere.
    const byId=criteria.find(([field])=>field==='Id');
    if(byId){
+    // The page read the record this row points at and there is none (or none this user may see).
+    if(coveredMissing(object,String(byId[1]??''))&&!this.overlay.get(object)?.has(String(byId[1])))return [];
     const row=this.current(object,String(byId[1]??''),true);
     return row&&rowMatches(row,criteria)?[row]:[];
    }
@@ -484,7 +517,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     return serverAggregate(kind,object,field,criteria);
    }
   }
-  async getRecord(object:string,where:unknown){return this.rows(object,where)[0]??{};}
+  async getRecord(object:string,where:unknown){
+   const criteria=toPairs(where);
+   // GETRECORD(Customer, Id, x) with x blank, a word or the empty Id: no such record, here as on the server.
+   if(criteria.length===1&&criteria[0][0]==='Id'&&!isRecordId(String(criteria[0][1]??''))){touch(object);return {};}
+   return this.rows(object,where)[0]??{};
+  }
   async list(object:string,where:unknown){return this.rows(object,where);}
   private write(object:string,id:string,row:Row|null){
    let map=this.overlay.get(object);
@@ -605,8 +643,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   subscribeDeviceTill(changed);
   void loadDeviceTill(host.request);
  }
- const requestFor=(ev:Row,rowObject:string)=>({sessionId:host.sessionId(),state:host.state(),rowObject,
-  ...(shownObjects.length?{shown:shownNow()}:{}),
+ const requestFor=(ev:Row,rowObject:string,shown:Record<string,string[]>=shownNow(false))=>({sessionId:host.sessionId(),state:host.state(),rowObject,
+  ...(shownObjects.length?{shown}:{}),
   ...(usesDevice?{deviceKey:tillDeviceKey(),...(openerMirrorKey()?{mirrorKey:openerMirrorKey()}:{})}:{}),
   event:{recordId:ev.recordId,value:ev.value,index:ev.index,label:ev.label},
   timeZone:businessTimeZone()});
@@ -671,45 +709,27 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   },
   hasAction:(key:string)=>Object.prototype.hasOwnProperty.call(code.actions,key),
   /** Load every record set for the current state (one request). */
-  async loadSets(rowObject='',options?:{shownOnly?:boolean}){
-   if(!code.recordSets.length)return;
-   const localKey=host.local?.key()??null;
-   // Page open: the held rows from last time show at once (taps and totals work at once too).
-   if(localKey&&!sets.size)void host.local!.read<{sets:Record<string,{rows:Row[];complete:boolean}>;coverage:Record<string,string[]>}>(localKey)
-    .then(saved=>{
-     if(!saved||sets.size)return;
-     for(const [key,value] of Object.entries(saved.sets??{}))if(byKey.has(key))sets.set(key,value);
-     for(const [key,ids] of Object.entries(saved.coverage??{}))shownCoverage.set(key,new Set(ids));
-     changed();
-    }).catch(()=>undefined);
-   const request=requestFor({},rowObject);
-   // Page open in one request: the totals asked so far go with the record sets.
-   const bundled=[...asked.entries()].slice(0,500);
-   for(const [key] of bundled)asked.delete(key);
-   const sending=post<{ok:boolean;sets:ServerResult['sets'];values?:unknown[]}>('/page-code/sets',{...host.build,request,
-    ...(options?.shownOnly?{shownOnly:true}:{}),...(bundled.length?{aggregates:bundled.map(([,item])=>item)}:{})});
-   setsLoading=sending;
-   let answer:{ok:boolean;sets:ServerResult['sets'];values?:unknown[]};
-   try{answer=await sending;}
-   catch(error){for(const [key,item] of bundled)asked.set(key,item);throw error;}
-   finally{if(setsLoading===sending)setsLoading=null;}
-   bundled.forEach(([key,item],index)=>aggregates.set(key,totalValue(item.kind,item.object,answer.values?.[index])));
-   if(bundled.length)changed(bundled.map(([,item])=>item.object));
-   // The rows this screen already shows (shared by the screen that opened it, or kept from
-   // last time) and the server's are the same: nothing to redraw.
-   const same=Object.entries(answer.sets??{}).every(([key,value])=>{
-    const held=sets.get(key);
-    return Boolean(held)&&held!.complete===value?.complete&&JSON.stringify(held!.rows)===JSON.stringify(value?.rows);
-   });
-   for(const [key,value] of Object.entries(answer.sets??{})){
-    sets.set(key,value);
-    const parent=byKey.get(key)?.parent?.key;
-    if(parent?.startsWith(SHOWN_ROWS))shownCoverage.set(key,new Set(request.shown?.[parent.slice(SHOWN_ROWS.length)]??[]));
+  loadSets(rowObject='',options?:{shownOnly?:boolean;shown?:Record<string,string[]>}):Promise<void>{
+   if(!code.recordSets.length)return Promise.resolve();
+   if(options?.shownOnly)return readSets(rowObject,options);
+   // A page opening asks several times (its start action sets values, the till becomes known, ...):
+   // one read at a time, and everything asked meanwhile is ONE more read, made after it so it has
+   // what was saved or set in between. A new page session does not wait for the old one's rows.
+   const session=host.sessionId();
+   if(fullRead?.session===session){
+    if(nextRead?.session===session)return nextRead.done;
+    const queued={session,done:fullRead.done.catch(()=>undefined).then(()=>{
+     if(nextRead===queued)nextRead=null;
+     return api.loadSets(rowObject);
+    })};
+    nextRead=queued;
+    return queued.done;
    }
-   if(!Object.keys(answer.sets??{}).length)changed();
-   else if(!same)changed(Object.keys(answer.sets??{}).map(key=>byKey.get(key)?.object??'').filter(Boolean));
-   if(localKey)host.local!.write(localKey,{sets:Object.fromEntries(sets),
-    coverage:Object.fromEntries([...shownCoverage].map(([key,ids])=>[key,[...ids]]))});
+   const read={session,done:readSets(rowObject)};
+   fullRead=read;
+   const over=()=>{if(fullRead===read)fullRead=null;};
+   read.done.then(over,over);
+   return read.done;
   },
   /** Objects whose shown rows the held sets follow (the page reloads them when those rows change). */
   shownObjects,
@@ -719,14 +739,15 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    shownReload=setTimeout(()=>{
     shownReload=undefined;
     const now=shownNow();
-    const same=code.recordSets.every(set=>{
+    // Only the sets of rows that are new on screen: a cart line added does not read the grid's products again.
+    const shown:Record<string,string[]>={};
+    for(const set of code.recordSets){
      const parent=set.parent?.key;
-     if(!parent?.startsWith(SHOWN_ROWS))return true;
-     const ids=now[parent.slice(SHOWN_ROWS.length)]??[],had=shownCoverage.get(set.key);
-     return Boolean(had)&&ids.every(id=>had!.has(id));
-    });
-    // Only the sets held for the rows on screen: the others did not change.
-    if(!same)void api.loadSets('',{shownOnly:true}).catch(reportedAs('Record sets did not load'));
+     if(!parent?.startsWith(SHOWN_ROWS))continue;
+     const rows=parent.slice(SHOWN_ROWS.length),ids=now[rows]??[],had=shownCoverage.get(set.key);
+     if(!had||!ids.every(id=>had.has(id)))shown[rows]=ids;
+    }
+    if(Object.keys(shown).length)void api.loadSets('',{shownOnly:true,shown}).catch(reportedAs('Record sets did not load'));
    },120);
   },
   setsFor:(key:string)=>sets.get(key),
@@ -792,21 +813,73 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    }finally{release();}
   },
  };
+ /** Read the held rows (one request) and draw them when they changed. */
+ async function readSets(rowObject:string,options?:{shownOnly?:boolean;shown?:Record<string,string[]>}):Promise<void>{
+  const localKey=host.local?.key()??null;
+  // Page open: the held rows from last time show at once (taps and totals work at once too).
+  if(localKey&&!sets.size)void host.local!.read<{sets:Record<string,{rows:Row[];complete:boolean}>;coverage:Record<string,string[]>}>(localKey)
+   .then(saved=>{
+    if(!saved||sets.size)return;
+    for(const [key,value] of Object.entries(saved.sets??{}))if(byKey.has(key))sets.set(key,value);
+    for(const [key,ids] of Object.entries(saved.coverage??{}))shownCoverage.set(key,new Set(ids));
+    changed();
+   }).catch(()=>undefined);
+  const request=requestFor({},rowObject,options?.shown??shownNow());
+  // Page open in one request: the totals asked so far go with the record sets.
+  const bundled=[...asked.entries()].slice(0,500);
+  for(const [key] of bundled)asked.delete(key);
+  const sending=post<{ok:boolean;sets:ServerResult['sets'];values?:unknown[]}>('/page-code/sets',{...host.build,request,
+   ...(options?.shownOnly?{shownOnly:true}:{}),...(bundled.length?{aggregates:bundled.map(([,item])=>item)}:{})});
+  setsLoading=sending;
+  let answer:{ok:boolean;sets:ServerResult['sets'];values?:unknown[]};
+  try{answer=await sending;}
+  catch(error){for(const [key,item] of bundled)asked.set(key,item);throw error;}
+  finally{if(setsLoading===sending)setsLoading=null;}
+  bundled.forEach(([key,item],index)=>aggregates.set(key,totalValue(item.kind,item.object,answer.values?.[index])));
+  if(bundled.length)changed(bundled.map(([,item])=>item.object));
+  // The page moved to another session (a new sale) meanwhile: its own read brings its rows.
+  if(!options?.shownOnly&&host.sessionId()!==request.sessionId)return;
+  // The rows this screen already shows (shared by the screen that opened it, or kept from
+  // last time) and the server's are the same: nothing to redraw.
+  const same=Object.entries(answer.sets??{}).every(([key,value])=>{
+   const held=sets.get(key);
+   return Boolean(held)&&held!.complete===value?.complete&&JSON.stringify(held!.rows)===JSON.stringify(value?.rows);
+  });
+  for(const [key,value] of Object.entries(answer.sets??{})){
+   sets.set(key,value);
+   const parent=byKey.get(key)?.parent?.key;
+   if(parent?.startsWith(SHOWN_ROWS))shownCoverage.set(key,new Set(request.shown?.[parent.slice(SHOWN_ROWS.length)]??[]));
+  }
+  if(!Object.keys(answer.sets??{}).length)changed();
+  else if(!same)changed(Object.keys(answer.sets??{}).map(key=>byKey.get(key)?.object??'').filter(Boolean));
+  if(localKey)host.local!.write(localKey,{sets:Object.fromEntries(sets),
+   coverage:Object.fromEntries([...shownCoverage].map(([key,ids])=>[key,[...ids]]))});
+ }
  async function runTap(action:PageCode['actions'][string],key:string,ev:Row,rowObject:string,io:TapIo,release:()=>void):Promise<void>{
   {
    const batch=((++batches)%0x10000000).toString(16).padStart(8,'0');
    const record=(ev.record&&typeof ev.record==='object'?ev.record:ev) as Row;
    const event={...ev,record,recordId:ev.recordId??record.Id};
-   const tap=new Scope('tap',event,record,batch);
+   let tap=new Scope('tap',event,record,batch);
    const timing=startTap(host.page??'',key);
    let predicted=false;
    const before=new Map(sets);
-   try{
-    await action.run(tap);
-    predicted=true;
-   }catch(error){
-    if(!(error instanceof NotHeld))throw error;
-    note(key,error.object?'unheld:'+error.object:'unheld',error.object||undefined,error.criteria);
+   // Nothing in it for the server to save or read (IF(company setting, SCREEN(a), SCREEN(b))): it runs here only.
+   const hereOnly=!action.server&&!action.data&&!action.reads.length;
+   for(let waited=false;;waited=true){
+    try{
+     await action.run(tap);
+     predicted=true;
+    }catch(error){
+     if(!(error instanceof NotHeld))throw error;
+     if(hereOnly&&!waited&&error instanceof StillArriving){
+      await Promise.all([host.company?.(),usesTill?loadDeviceTill(host.request):undefined]);
+      tap=new Scope('tap',event,record,batch);
+      continue;
+     }
+     note(key,error.object?'unheld:'+error.object:'unheld',error.object||undefined,error.criteria);
+    }
+    break;
    }
    // Screen-only action (SCREEN, LOCKSCREEN): nothing to save. One that reads rows
    // this screen does not hold (COUNTIFS on another Object, say) runs on the server instead.
@@ -885,6 +958,9 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     for(const [setKey,value] of Object.entries(result.sets))sets.set(setKey,value);
     reapplyWaiting(seq);
    }
+   // Records the shown rows point at are not in the answer: the saved rows go into them here.
+   for(const change of result.changes)if(lookupObjects.has(change.objectApiName))
+    api.applyLiveRows(change.objectApiName,change.operation==='delete'?[]:[change.record],change.operation==='delete'?[String(change.record.Id??'')]:[]);
    forgetAggregates(result.changes.map(change=>change.objectApiName));
    changed();
    io.show({changes:result.changes,state:result.state,replaces:predicted?batch:undefined});

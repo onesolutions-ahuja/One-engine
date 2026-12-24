@@ -63,6 +63,8 @@ export function sessionValue(path:string,state:Readonly<Row>):unknown{
 
 /** @ThisTenant.Company.<Field> in the browser (same values the server reads). */
 export const tenantValue=(name:string):unknown=>tenantCompanyValue(name);
+/** Have the Company settings arrived? (The server always sends some: Id, Name, Currency.) */
+export const companySettingsKnown=():boolean=>Object.keys(getTenantBrand().company??{}).length>0;
 /** @ThisTenant.Permission.<Name> in the browser: for showing and hiding. Actions are checked on the server. */
 export function permissionValue(name:string):boolean{
  const known=identity()?.customPermissions;

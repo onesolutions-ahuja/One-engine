@@ -369,9 +369,37 @@ export function convertFilterExpression(node, object, aliases = new Map()) {
 function pageFilterReference(value) {
   const path = value.source === 'Session' ? ['Session', 'Id']
     : value.source === 'CurrentRecord' ? ['Input', 'recordId']
-      : ['PageState', 'CollectionState'].includes(value.source) && typeof value.key === 'string' && value.key
-        ? value.key.split('.') : null;
+      : value.source === 'CollectionState' ? componentStatePath(value.key)
+        : value.source === 'PageState' && typeof value.key === 'string' && value.key
+          ? value.key.split('.') : null;
   return path && { kind: 'reference', scope: 'ThisPage', path: ['ThisPage', ...path], raw: ['ThisPage', ...path].join('.') };
+}
+
+/**
+ * A picked part's value, saved as `CategoryTabs.state.Id` (web
+ * FormulaComponentState). The GO app and server hold it as
+ * @ThisPage.CategoryTabs.Selected.Id, so that is what is read.
+ */
+function componentStatePath(key) {
+  const match = typeof key === 'string'
+    && /^([A-Za-z][A-Za-z0-9_]{0,79})\.state\.(Id|Name|Value|Text|Field|Criteria)$/i.exec(key);
+  if (!match) return null;
+  const field = COMPONENT_STATE_FIELDS.find((name) => name.toLowerCase() === match[2].toLowerCase());
+  return [match[1], 'Selected', field];
+}
+
+const EXPRESSION_OPERATORS = { eq: '=', ne: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' };
+/**
+ * "Field equals another field of the same record" (web FieldExpression with
+ * key @OtherField): checked on each record. Null when it is not that shape.
+ */
+function fieldToFieldCondition(node, value) {
+  const other = typeof value.key === 'string' && /^@([A-Za-z_][A-Za-z0-9_]*)$/.exec(value.key);
+  const operator = EXPRESSION_OPERATORS[node.op];
+  if (!other || !operator || node.relationshipPath.length !== 1) return null;
+  const field = (name) => ({ kind: 'reference', scope: 'variable', path: [name], raw: name });
+  return { op: 'expression-test',
+    expression: { kind: 'binary', operator, left: field(node.field), right: field(other[1]) } };
 }
 
 /**
@@ -379,6 +407,10 @@ function pageFilterReference(value) {
  * no rows, or leaves the condition out when it is set to be skipped.
  */
 function pageValueCondition(node, value, logic, warn) {
+  if (value.source === 'FieldExpression') {
+    const condition = fieldToFieldCondition(node, value);
+    if (condition) return condition;
+  }
   const reference = pageFilterReference(value);
   if (!reference) {
     warn(`ERROR: filter on ${node.field}: unknown value ${JSON.stringify(value)}; it shows no rows`);

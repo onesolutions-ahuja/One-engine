@@ -93,3 +93,21 @@ test('a filter value picked from the page is read by the server, and never shows
   assert.deepEqual(either.children[0].else.then, { op: 'const', value: false }, 'left out of an OR: never every row');
   assert.deepEqual(list([{ field: 'Name', operator: 'Equals', value: { source: 'Moon' } }]), { op: 'const', value: false });
 });
+
+test('a card grid filtered by a picked tab reads the tab the GO app holds (Selected, not state)', () => {
+  const list = (filters) => publish([item('smart_card_grid', { objectApiName: 'Product', titleField: 'Name',
+    filters })]).packages.data.queries[0].filter;
+  const picked = list([{ field: 'Name', operator: 'Equals', value: { source: 'CollectionState', key: 'CategoryTabs.state.id' } }]);
+  assert.deepEqual(picked.else.value.path, ['ThisPage', 'CategoryTabs', 'Selected', 'Id']);
+  assert.deepEqual(list([{ field: 'Name', operator: 'Equals', value: { source: 'CollectionState', key: 'bad key' } }]),
+    { op: 'const', value: false });
+});
+
+test('a filter comparing two fields of the same card is checked on each card, not "no rows"', () => {
+  const filter = publish([item('smart_card_grid', { objectApiName: 'Product', titleField: 'Name',
+    filters: [{ field: 'Name', operator: 'Not Equals', value: { source: 'FieldExpression', key: '@Code' } }] })])
+    .packages.data.queries[0].filter;
+  assert.equal(filter.op, 'expression-test');
+  assert.equal(filter.expression.operator, '<>');
+  assert.deepEqual([filter.expression.left.path, filter.expression.right.path], [['Name'], ['Code']]);
+});

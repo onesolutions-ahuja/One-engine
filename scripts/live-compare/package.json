@@ -1,0 +1,14 @@
+{
+  "name": "live-compare",
+  "private": true,
+  "type": "module",
+  "description": "QuidTill vs QuidTill GO, compared live on the real site.",
+  "scripts": {
+    "compare": "node compare.mjs"
+  },
+  "dependencies": {
+    "pixelmatch": "^7.1.0",
+    "playwright": "^1.57.0",
+    "pngjs": "^7.0.0"
+  }
+}

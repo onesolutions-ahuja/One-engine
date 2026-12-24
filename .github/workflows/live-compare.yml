@@ -1,0 +1,58 @@
+name: QuidTill vs GO (live)
+
+# Signs in to the real site and compares the published QuidTill with QuidTill
+# GO screen by screen: words, pictures, lists, errors, and the same taps in
+# both. Uses a test login from the repo's secrets; takes test cash sales.
+# Run it from Actions -> "QuidTill vs GO (live)" -> Run workflow, or it runs
+# every night. The report is under the run's Artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      max_taps:
+        description: Buttons to tap on the tour
+        default: '40'
+  schedule:
+    - cron: '17 2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-compare
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: scripts/live-compare
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Compare
+        working-directory: scripts/live-compare
+        env:
+          QT_TEST_EMAIL: ${{ secrets.QT_TEST_EMAIL }}
+          QT_TEST_PASSWORD: ${{ secrets.QT_TEST_PASSWORD }}
+          QT_TEST_PIN: ${{ secrets.QT_TEST_PIN }}
+          QT_TEST_USER: ${{ vars.QT_TEST_USER }}
+          QT_TEST_TILL_WEB: ${{ vars.QT_TEST_TILL_WEB }}
+          QT_TEST_TILL_GO: ${{ vars.QT_TEST_TILL_GO }}
+          QT_MAX_TAPS: ${{ inputs.max_taps || '40' }}
+          QT_OUT: ${{ github.workspace }}/live-compare-report
+        run: node compare.mjs
+      - name: Summary
+        if: always()
+        run: cat live-compare-report/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-compare-report
+          path: live-compare-report
+          retention-days: 14

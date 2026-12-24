@@ -1027,6 +1027,11 @@ void main() {
   SmartPageValues.deviceKey = smartBrowserDeviceKey();
   GeneratedScreens.followTill();
   runApp(const GeneratedApp());
+  // ?semantics=1: the page's words and buttons are readable in the page, for
+  // the published-app vs GO compare and for screen readers.
+  if (Uri.base.queryParameters['semantics'] == '1') {
+    SemanticsBinding.instance.ensureSemantics();
+  }
   GeneratedScreens.watch();
 }
 `);

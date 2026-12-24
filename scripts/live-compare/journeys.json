@@ -1,0 +1,6 @@
+[
+  {
+    "name": "cash sale",
+    "steps": ["wait:1000", "tap:Pay", "tap:Cash", "wait:2000"]
+  }
+]

@@ -56,8 +56,10 @@ class SmartMultipage extends SmartMultipageProps {
     if (visible == false) return const SizedBox.shrink();
     return SmartBoundBuilder(
       binding: binding,
+      // The published MultiPage has no Show when: it always draws.
       builder: (BuildContext context, SmartBinding bound) => smartBindingWrap(
-          bound, _SmartMultipageView(multipage: this, bound: bound)),
+          bound, _SmartMultipageView(multipage: this, bound: bound),
+          canHide: false),
     );
   }
 }

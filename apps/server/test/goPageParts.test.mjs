@@ -63,3 +63,13 @@ test('a box that sets nothing itself takes the look of the box round it', () => 
   assert.equal(found.alone.borderWidth, undefined);
   assert.notEqual(found.plain.borderColor, '#778899', 'a colour alone draws no line');
 });
+
+test('a MultiPage always draws: the published one has no Show when', () => {
+  const { packages } = convert('free-canvas', [
+    { id: 'mp', type: 'smart_multipage', position: { x: 0, y: 0, width: 100, height: 100 }, properties: { visibleFormula: '=FALSE' } },
+    { id: 'text', type: 'smart_label', position: { x: 0, y: 0, width: 10, height: 10 }, properties: { visibleFormula: '=FALSE' } },
+  ]);
+  const [mp, text] = ['mp', 'text'].map((id) => packages.ui.pages[0].components.find((node) => node.id === id));
+  assert.equal(mp.properties.visibleFormula, undefined);
+  assert.ok(text.properties.visibleFormula);
+});

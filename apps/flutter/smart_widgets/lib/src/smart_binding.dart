@@ -369,7 +369,7 @@ class SmartBoundBuilder extends StatelessWidget {
 /// title / aria). Returns [child] untouched when neither applies, so
 /// unbound rendering and goldens do not change.
 Widget smartBindingWrap(SmartBinding binding, Widget child,
-    {bool hiddenDots = true}) {
+    {bool hiddenDots = true, bool canHide = true}) {
   Widget wrapped = child;
   final SmartFieldRule? rule = binding.fieldRule;
   if (rule != null && (rule.hidden || rule.locked || rule.required)) {
@@ -441,7 +441,7 @@ Widget smartBindingWrap(SmartBinding binding, Widget child,
   if (error != null && error.isNotEmpty) {
     wrapped = Semantics(container: true, label: error, child: wrapped);
   }
-  if (binding.visible == false) {
+  if (canHide && binding.visible == false) {
     wrapped = Visibility(
       visible: false,
       maintainState: true,

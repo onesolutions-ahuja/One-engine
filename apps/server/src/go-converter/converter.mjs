@@ -218,6 +218,9 @@ function convertPage(page, report, context = {}) {
     let rowsBroken = false;
     const builder = {};
     for (const [key, value] of Object.entries(c.properties ?? {})) {
+      // The published MultiPage has no Show when: it always draws, and its
+      // pages follow their own rule (component-libraries/smart_multipage).
+      if (type === 'smart_multipage' && key === 'visibleFormula') continue;
       const cls = classifyProperty(type, key, value);
       if (cls === 'binding') {
         // Phase 2: formula/action bindings convert to structured trees in

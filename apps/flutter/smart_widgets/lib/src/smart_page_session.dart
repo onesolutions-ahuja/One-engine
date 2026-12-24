@@ -7,9 +7,16 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart'
-    show HitTestEntry, HitTestTarget, PointerDeviceKind;
+    show
+        GestureBinding,
+        HitTestEntry,
+        HitTestTarget,
+        PointerDeviceKind,
+        PointerDownEvent,
+        PointerEvent;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 
 import 'smart_binding.dart';
@@ -257,6 +264,34 @@ class SmartPageValues {
       };
 }
 
+/// Whether the person last pressed the screen rather than a key. A browser
+/// tints the focused OK of a message only when no press came before it: a
+/// message shown as the page opens, or after a key.
+class _LastPress {
+  static bool pressed = false;
+
+  static void _pointer(PointerEvent event) {
+    if (event is PointerDownEvent) pressed = true;
+  }
+
+  static bool _key(KeyEvent event) {
+    pressed = false;
+    return false;
+  }
+
+  /// Starts watching; asked again it changes nothing.
+  static void watch() {
+    HardwareKeyboard.instance
+      ..removeHandler(_key)
+      ..addHandler(_key);
+    if (_watching) return;
+    _watching = true;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
+  }
+
+  static bool _watching = false;
+}
+
 /// CONFIRMSCREEN / INFOSCREEN (web messageScreen.ts): true for OK or Yes.
 Future<bool> showSmartMessage(
   BuildContext context, {
@@ -266,6 +301,7 @@ Future<bool> showSmartMessage(
   String size = '',
 }) async {
   final bool danger = style.trim().toLowerCase() == 'danger';
+  final bool tinted = !_LastPress.pressed;
   final String look = size.trim().toLowerCase();
   final (double width, double letters, EdgeInsets room, double button) =
       switch (look) {
@@ -287,6 +323,7 @@ Future<bool> showSmartMessage(
             label: label,
             height: button,
             red: red,
+            focused: value && tinted,
             style: smartTextStyle(
               fontSize: letters,
               height: 1.45,
@@ -364,6 +401,7 @@ class _MessageButton extends StatefulWidget {
     required this.label,
     required this.height,
     required this.red,
+    required this.focused,
     required this.style,
     required this.onTap,
   });
@@ -371,6 +409,7 @@ class _MessageButton extends StatefulWidget {
   final String label;
   final double height;
   final bool red;
+  final bool focused;
   final TextStyle style;
   final VoidCallback onTap;
 
@@ -382,27 +421,30 @@ class _MessageButtonState extends State<_MessageButton> {
   bool _over = false;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _over = true),
-          onExit: (_) => setState(() => _over = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
-            child: Container(
-              constraints: BoxConstraints(minHeight: widget.height),
-              alignment: Alignment.center,
-              color: widget.red
-                  ? (_over ? const Color(0xFFD70015) : const Color(0xFFFF3B30))
-                  : (_over ? const Color(0x14007AFF) : const Color(0x00000000)),
-              child: WebText(widget.label,
-                  textAlign: TextAlign.center, style: widget.style),
-            ),
+  Widget build(BuildContext context) {
+    final bool lit = _over || widget.focused;
+    return Semantics(
+      button: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _over = true),
+        onExit: (_) => setState(() => _over = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            constraints: BoxConstraints(minHeight: widget.height),
+            alignment: Alignment.center,
+            color: widget.red
+                ? (lit ? const Color(0xFFD70015) : const Color(0xFFFF3B30))
+                : (lit ? const Color(0x14007AFF) : const Color(0x00000000)),
+            child: WebText(widget.label,
+                textAlign: TextAlign.center, style: widget.style),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 /// How SCREEN(page, mode) shows a page over the open one.
@@ -1003,7 +1045,9 @@ class SmartPageSession {
           recordId: recordId,
           collections: collections,
           clears: clears,
-        );
+        ) {
+    _LastPress.watch();
+  }
 
   /// The page as the server knows it (home, or home.Phone).
   final String page;

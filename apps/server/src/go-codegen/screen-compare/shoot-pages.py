@@ -16,7 +16,7 @@ with sync_playwright() as p:
     browser = p.chromium.launch(channel="chrome",
         # A desktop browser shows scrollbars; they take room from what scrolls.
         ignore_default_args=["--hide-scrollbars"], args=["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader",
-        "--disable-lcd-text", "--hide-scrollbars"])
+        "--disable-lcd-text"])
     for number, name in enumerate(plan["names"]):
         first = plan["screens"][0]
         page = browser.new_page(viewport={"width": first[0], "height": first[1]})

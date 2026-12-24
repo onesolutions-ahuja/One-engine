@@ -608,6 +608,10 @@ type tenantPackage struct {
 	linkedFields map[string][]linkedField
 	// taps are the pages' plans for showing taps at once (tapplan.go).
 	taps tapPlans
+	// stamp tells whether the files changed since they were read.
+	stamp string
+	// indexed: its index hints are in place (set by the one reload at a time).
+	indexed bool
 }
 
 func (pkg *tenantPackage) homePage() string {
@@ -695,7 +699,10 @@ func (loader *packageLoader) all() []*tenantPackage {
 // valid version of every app. A broken or blocked version never
 // replaces a working one; its error is reported and the old snapshot
 // entry stays.
-func (loader *packageLoader) reload() error {
+//
+// Files that did not change are not read again. With currentOnly, the older
+// versions wait for the next reload: a starting server answers at once.
+func (loader *packageLoader) reload(currentOnly bool) error {
 	tenantsDir := filepath.Join(loader.root, "tenants")
 	tenantEntries, err := os.ReadDir(tenantsDir)
 	if err != nil {
@@ -746,22 +753,31 @@ func (loader *packageLoader) reload() error {
 			}
 			loadedCurrent := false
 			for _, version := range versions {
-				dir := filepath.Join(versionsDir, strconv.FormatInt(version, 10))
-				pkg, err := loadPackage(dir, tenantID, appID, version)
-				if err == nil && loader.validate != nil {
-					err = loader.validate(pkg)
-				}
-				if err != nil {
-					if firstError == nil {
-						firstError = err
-					}
-					continue
-				}
-				next.versions[fmt.Sprintf("%s/%s/%d", tenantID, appID, version)] = pkg
 				isCurrent := version == versions[0]
 				if hasPointer {
 					isCurrent = version == pointerVersion
 				}
+				if currentOnly && !isCurrent {
+					continue
+				}
+				dir := filepath.Join(versionsDir, strconv.FormatInt(version, 10))
+				key := fmt.Sprintf("%s/%s/%d", tenantID, appID, version)
+				stamp := packageStamp(dir)
+				pkg := previous.versions[key]
+				if pkg == nil || stamp == "" || pkg.stamp != stamp {
+					pkg, err = loadPackage(dir, tenantID, appID, version)
+					if err == nil && loader.validate != nil {
+						err = loader.validate(pkg)
+					}
+					if err != nil {
+						if firstError == nil {
+							firstError = err
+						}
+						continue
+					}
+					pkg.stamp = stamp
+				}
+				next.versions[key] = pkg
 				if isCurrent && !loadedCurrent {
 					next.byTenantApp[tenantID+"/"+appID] = pkg
 					if pkg.app.AppAPI != "" {
@@ -784,6 +800,20 @@ func (loader *packageLoader) reload() error {
 	}
 	loader.snapshot.Store(next)
 	return firstError
+}
+
+// packageStamp is the size and time of a version's files; blank when one
+// is missing.
+func packageStamp(dir string) string {
+	var stamp strings.Builder
+	for _, name := range []string{"manifest.json", "ui.json", "functions.json", "data.json", "permissions.json"} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			return ""
+		}
+		fmt.Fprintf(&stamp, "%d:%d;", info.Size(), info.ModTime().UnixNano())
+	}
+	return stamp.String()
 }
 
 func loadPackage(dir, tenantID, appID string, version int64) (*tenantPackage, error) {

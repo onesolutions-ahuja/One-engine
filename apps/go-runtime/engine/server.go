@@ -17,6 +17,9 @@ import (
 type Config struct {
 	// TenantRoot holds tenants/<tenantId>/apps/<appId>/versions/<n>/.
 	TenantRoot string
+	// QuickStart reads only the version each app serves before the server
+	// answers; the caller runs Reload for the rest.
+	QuickStart bool
 	// DatabaseURL is the platform Postgres database. Empty selects
 	// memory mode (tests and the sample package), which must never
 	// serve real tenants.
@@ -95,6 +98,7 @@ type MemoryCredential struct {
 
 // Server is the shared engine for every tenant.
 type Server struct {
+	reloadMu sync.Mutex // one reload at a time
 	config   Config
 	loader   *packageLoader
 	database *postgresStore
@@ -173,12 +177,14 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 	server.services = core.buildServices()
 	core.services = server.services
 	core.startContinuationPoller()
-	if err := server.loader.reload(); err != nil {
+	if err := server.loader.reload(config.QuickStart); err != nil {
 		// A broken package must not stop other tenants serving; the
 		// loader already kept the last good version of that app.
 		server.core.loadError = err
 	}
-	server.core.loadWarnings = core.ensurePackageIndexes(ctx)
+	if !config.QuickStart {
+		server.core.loadWarnings = core.ensurePackageIndexes(ctx)
+	}
 	return server, nil
 }
 
@@ -189,7 +195,9 @@ func (server *Server) Services() Services { return server.services }
 // app to its newest valid version. In-flight requests finish on the
 // version they started with.
 func (server *Server) Reload() error {
-	err := server.loader.reload()
+	server.reloadMu.Lock()
+	defer server.reloadMu.Unlock()
+	err := server.loader.reload(false)
 	server.core.loadError = err
 	server.core.loadWarnings = server.core.ensurePackageIndexes(context.Background())
 	return err

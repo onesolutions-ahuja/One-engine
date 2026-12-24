@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // copySampleVersion writes the sample package as another version.
@@ -59,6 +60,46 @@ func TestCurrentPointerRollback(t *testing.T) {
 	_ = server.Reload()
 	if got := server.loader.currentByAPI("tnt_1", "TILL").app.Version; got != 1 {
 		t.Fatalf("bad pointer: want last good 1, got %d", got)
+	}
+}
+
+// A reload keeps what did not change on disk, reads what did, and a quick
+// start leaves the older versions for later.
+func TestReloadReadsOnlyChangedVersions(t *testing.T) {
+	server, root := sampleServer(t)
+	first := server.loader.currentByAPI("tnt_1", "TILL")
+	copySampleVersion(t, root, "2")
+	if err := server.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	second := server.loader.currentByAPI("tnt_1", "TILL")
+	if second.app.Version != 2 || server.loader.version(first.app) != first {
+		t.Fatalf("version 1 was read again, or 2 is not served: %d", second.app.Version)
+	}
+	copySampleVersion(t, root, "2") // written again
+	path := filepath.Join(root, "tenants", "tnt_1", "apps", "app_1", "versions", "2", "ui.json")
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if server.loader.currentByAPI("tnt_1", "TILL") == second {
+		t.Fatal("a changed version was not read again")
+	}
+	quick := newPackageLoader(root)
+	if err := quick.reload(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(quick.snapshot.Load().versions); got != 1 {
+		t.Fatalf("quick start read %d versions, want 1", got)
+	}
+	if err := quick.reload(false); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(quick.snapshot.Load().versions); got != 2 {
+		t.Fatalf("reload read %d versions, want 2", got)
 	}
 }
 

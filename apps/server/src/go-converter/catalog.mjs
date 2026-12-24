@@ -154,7 +154,7 @@ const DISPLAY_UI_PROPERTIES = new Set([
   'cardsPerRow', 'cardsPerColumn', 'cardPadding', 'badgeVisible', 'badgeAlignment',
   'imagePlacement', 'imageIcon', 'imageIconSize', 'imageIconColor', 'imageShape',
   'selectionMode', 'detailsReveal', 'overlayBlur', 'overlayFrosted',
-  'tableColumns', 'columnVisibility', 'summaryVisible', 'footerVisible',
+  'tableColumns', 'tableDateColumns', 'columnVisibility', 'summaryVisible', 'footerVisible',
   'selectorMultiSelect', 'defaultValue', 'multiPageActive', 'multiPageNextTab',
   'scannerAutoStart', 'scannerContinuous', 'mapMode', 'zoomToFit',
   'chartType', 'chartValuePrefix', 'chartDecimals', 'chartMaxItems',

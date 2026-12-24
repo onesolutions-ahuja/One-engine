@@ -51,4 +51,5 @@ test('a table is told which of its columns are stored dates', () => {
     ] }],
   }, { memory: true, version: 1, schema });
   assert.equal(result.packages.ui.pages[0].components[0].properties.tableDateColumns, 'Day, Starts');
+  assert.doesNotMatch(JSON.stringify(result.report?.warnings ?? []), /tableDateColumns/);
 });

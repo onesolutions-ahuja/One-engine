@@ -36,6 +36,7 @@ func main() {
 	server, err := engine.NewServer(context.Background(), engine.Config{
 		TenantRoot:  root,
 		DatabaseURL: os.Getenv("DATABASE_URL"),
+		QuickStart:  true,
 	})
 	if err != nil {
 		log.Fatalf("go-runtime: %v", err)
@@ -56,10 +57,12 @@ func main() {
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			// The first one reads the older versions QuickStart left out.
 			if err := server.Reload(); err != nil {
 				log.Printf("go-runtime: reload warning: %v", err)
 			}
+			<-ticker.C
 		}
 	}()
 

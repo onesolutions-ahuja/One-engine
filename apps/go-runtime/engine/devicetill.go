@@ -94,7 +94,7 @@ func (server *Server) fillPageValues(ctx context.Context, request *http.Request,
 		}
 	}
 	page := childMap(values, "ThisPage")
-	putValue(page, "Session", map[string]any{"Id": session.FamilyID()})
+	putValue(page, "Session", map[string]any{"Id": session.PageSessionID()})
 	device := childMap(page, "Device")
 	key, _ := nestedValue(device, []string{"Key"})
 	deviceKey, _ := key.(string)

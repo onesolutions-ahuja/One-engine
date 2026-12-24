@@ -87,6 +87,9 @@ func (service *recordService) Create(ctx context.Context, session Session, objec
 	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
 		record, err := (&recordService{core: txCore}).createInternal(ctx, session, object, values)
 		created = record
+		if err == nil {
+			noteWrittenRecord(ctx, object, toText(record["Id"]), "create")
+		}
 		return err
 	})
 	return created, err
@@ -186,7 +189,10 @@ func (service *recordService) Get(ctx context.Context, session Session, object s
 		tenantParam := builder.bind(session.tenantID)
 		objectParam := builder.bind(object)
 		idParam := builder.bind(recordID)
-		access := recordAccessPredicate(builder, session.tenantID, session.userID, object)
+		access, err := service.core.recordAccess(ctx, builder, session, object)
+		if err != nil {
+			return nil, err
+		}
 		sql := fmt.Sprintf(`
 SELECT r.id, r.created_at, r.updated_at, COALESCE(r.owner_id, r.owner_queue_id) AS owner_id,
   r.record_type_id, nr.extras, nr.present_fields %s
@@ -312,6 +318,9 @@ func (service *recordService) Update(ctx context.Context, session Session, objec
 	err := service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
 		record, err := (&recordService{core: txCore}).updateInternal(ctx, session, object, recordID, values, options)
 		updated = record
+		if err == nil {
+			noteWrittenRecord(ctx, object, recordID, "update")
+		}
 		return err
 	})
 	return updated, err
@@ -424,7 +433,11 @@ func (service *recordService) Delete(ctx context.Context, session Session, objec
 	invalidateRequestCache(ctx)
 	noteWrittenObject(ctx, object)
 	return service.core.withWriteTransaction(ctx, func(txCore *engineCore) error {
-		return (&recordService{core: txCore}).deleteInternal(ctx, session, object, recordID)
+		err := (&recordService{core: txCore}).deleteInternal(ctx, session, object, recordID)
+		if err == nil {
+			noteWrittenRecord(ctx, object, recordID, "delete")
+		}
+		return err
 	})
 }
 
@@ -505,6 +518,12 @@ func (service *recordService) createPostgres(ctx context.Context, session Sessio
 			ownerID = owner
 		}
 		recordType, _ := values["RecordTypeId"].(string)
+		if recordType == "" {
+			var err error
+			if recordType, err = service.defaultRecordType(ctx, tx, session, object); err != nil {
+				return err
+			}
+		}
 		var recordTypeParam any
 		if recordType != "" {
 			recordTypeParam = recordType
@@ -526,6 +545,20 @@ VALUES ($1, $2, $3, $4, NULL, false) RETURNING id`,
 		return nil, err
 	}
 	return service.Get(ctx, session, object, recordID)
+}
+
+// defaultRecordType is the object's own type for a record made without one,
+// needing the same right to it as in the main server (record-engine.ts).
+func (service *recordService) defaultRecordType(ctx context.Context, tx querier, session Session, object string) (string, error) {
+	rows, err := tx.query(ctx, `
+SELECT record_type_id FROM md_object_record_types
+WHERE tenant_id = $1 AND object_api = $2 AND active = true AND is_default = true
+ORDER BY sort_order LIMIT 1`, session.tenantID, object)
+	if err != nil || len(rows) == 0 {
+		return "", err
+	}
+	recordType := rowString(rows[0], "record_type_id")
+	return recordType, service.core.services.Permissions.Require(ctx, session, "RecordType:"+object+"."+recordType, PermissionRead)
 }
 
 func (service *recordService) updatePostgres(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {

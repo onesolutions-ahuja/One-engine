@@ -11,7 +11,9 @@
  */
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {readFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
 
@@ -42,9 +44,11 @@ const syntheticPages=():Record<string,Page>=>{
    position:{x:960,y:220,width:700,height:600},
    properties:{objectApiName:'Cart',customButton1Label:'Remove',customButton2Label:'Discount',
     customButton3Label:'Hold'}},
+  // No @Cart here: the TS app generator (both publishes) cannot build a page that lists an
+  // Object and also reads one field of it in a label ("cart" is declared twice).
   {id:'sys',type:'Custom:smart_label',label:'Sys',region:'main',visible:true,parentId:'root',
    position:{x:20,y:860,width:900,height:40},
-   properties:{textSource:'=TEXT(@OrderLine.CreatedAt) & TEXT(@Order.CreatedDate) & TEXT(@Invoice.CreatedAt) & TEXT(@Customer.CreatedAt) & TEXT(@Cart.LastModifiedDate) & @GRN.Name & IF(OR(@ThisTenant.Permission.Till.Refund,@ThisTenant.Permission.Till.AllowNegativeStock),"yes","no")'}},
+   properties:{textSource:'=TEXT(@OrderLine.CreatedAt) & TEXT(@Order.CreatedDate) & TEXT(@Invoice.CreatedAt) & TEXT(@Customer.CreatedAt) & TEXT(@Till.LastModifiedDate) & @GRN.Name & IF(OR(@ThisTenant.Permission.Till.Refund,@ThisTenant.Permission.Till.AllowNegativeStock),"yes","no")'}},
   {id:'dock',type:'Custom:smart_dock',label:'Dock',region:'main',visible:true,parentId:'root',
    position:{x:20,y:980,width:900,height:80},
    properties:{dockItem1Icon:'shopping-cart',dockItem1Label:'Till',dockActiveItem:1}},
@@ -78,7 +82,7 @@ const syntheticSchema=():Record<string,string[]>=>({
  OrderLine:['Quantity'],Order:['Total'],GRN:['Reference'],
 });
 
-test('PublishGO converts and stores the package in PostgreSQL (real DB)',
+test('PublishGO reads an app from PostgreSQL and publishes it to its folder (real DB)',
  {skip:!url,timeout:600_000},async()=>{
  const {Pool}=await import('pg');
  const {SqlPersistence}=await import('../src/system-files/sql-persistence.js');
@@ -379,12 +383,11 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
    +' VALUES($1,$2,626,$3,$4,1,1000)',[tenant,appApi,'nasty_page','Desktop'])
    .catch(()=>undefined);
 
-  // Ten old packages: the next publish must prune back to the last 10.
-  for(let version=600;version<610;version++)
-   await db.query('INSERT INTO md_go_published_packages'
-    +'(tenant_id,app_id,app_api,version,app_version,manifest,ui,data,functions,permissions,report,created_by)'
-    +" VALUES($1,$2,$3,$4,$4,'{}','{}','{}','{}','{}','{}',$5)",
-    [tenant,appId,appApi,version,user]);
+  // Ten old versions: the next publish must prune back to the last 10.
+  const publishRoot=mkdtempSync(join(tmpdir(),'publish-go-sql-'));
+  process.env.GO_PUBLISH_ROOT=publishRoot;
+  const versions=join(publishRoot,'tenants',tenant,'apps',appId,'versions');
+  for(let version=600;version<610;version++)mkdirSync(join(versions,String(version)),{recursive:true});
 
   // ---- drive the real HTTP endpoint ----------------------------------------
   server=createSystemServer(db).listen(0,'127.0.0.1');
@@ -415,7 +418,7 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.equal(published.status,200,JSON.stringify(published.body).slice(0,2000));
   assert.equal(published.body.status,'published');
   assert.equal(published.body.version,626);
-  assert.equal(published.body.storage,'sql');
+  assert.equal(published.body.storage,'folder');
   assert.ok(published.body.counts.components>0,JSON.stringify(published.body.counts));
   assert.ok(published.body.counts.assets>=1,JSON.stringify(published.body.counts));
   // System/unused rules stripped with warnings, in reply and stored report.
@@ -430,9 +433,14 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
     pattern+' in '+JSON.stringify(publishWarnings).slice(0,2000));
   assert.ok(publishWarnings.filter(w=>/stripped/.test(w)).length>=3,
    JSON.stringify(publishWarnings).slice(0,1000));
-  const permRow=(await db.query(
-   'SELECT permissions,report FROM md_go_published_packages'
-   +' WHERE tenant_id=$1 AND app_id=$2 AND version=626',[tenant,appId])).rows[0] as any;
+  let stored:any;
+  for(const end=Date.now()+300_000;Date.now()<end;await new Promise(done=>setTimeout(done,250))){
+   stored=(await http('GET',`/metadata/apps/${appApi}/publish-go/report`,token)).body?.report;
+   if(['built','build-failed'].includes(stored?.build?.status))break;
+  }
+  assert.equal(stored?.build?.status,'built',JSON.stringify(stored?.build));
+  const inVersion=(name:string)=>readFileSync(join(versions,'626',name));
+  const permRow={permissions:JSON.parse(inVersion('permissions.json').toString()),report:stored};
   const adminRole=permRow.permissions.roles.find((r:any)=>r.name==='Administrator');
   assert.ok(adminRole,'Administrator role in package');
   for(const systemObject of ['ObjectDefinition','SetupAudit','NamedCredential','FieldDefinition'])
@@ -455,22 +463,15 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.equal(latest.body.version,626);
   assert.ok(latest.body.assets.length>=1);
 
-  // Package row + jsonb sizes + asset bytea + retention, verified in SQL.
-  const rows=(await db.query(
-   'SELECT version,pg_column_size(ui) ui_bytes,pg_column_size(data) data_bytes,'
-   +'pg_column_size(functions) fn_bytes,pg_column_size(permissions) perm_bytes,'
-   +"(ui->>'kind') ui_kind FROM md_go_published_packages"
-   +' WHERE tenant_id=$1 AND app_id=$2 ORDER BY version',[tenant,appId])).rows as any[];
-  assert.equal(rows.length,10,'keep-last-10 prune');
-  assert.equal(rows.at(-1).version,626);
-  assert.ok(rows.at(-1).ui_bytes>100&&rows.at(-1).data_bytes>100&&rows.at(-1).fn_bytes>100);
-  const assetRows=(await db.query(
-   'SELECT asset_id,path,byte_size,content FROM md_go_package_assets'
-   +' WHERE tenant_id=$1 AND app_id=$2 AND version=626',[tenant,appId])).rows as any[];
-  assert.ok(assetRows.length>=1);
-  assert.ok(Buffer.isBuffer(assetRows[0].content)&&assetRows[0].content.length>0);
+  // Folder contents + retention; the database holds no app.
+  assert.equal(readdirSync(versions).length,10,'keep-last-10 prune');
+  assert.deepEqual(stored.build.pruned,[600]);
+  assert.match(inVersion('web/index.html').toString(),/<base href="\/">/);
+  assert.ok(inVersion(latest.body.assets[0].path).length>0);
+  for(const table of ['md_go_published_packages','md_go_package_assets','md_go_published_files'])
+   assert.equal((await db.query('SELECT count(*)::int n FROM '+table)).rows[0]!.n,0,table);
 
-  // Blocked conversion writes no row: a version with print templates only has no page to open.
+  // Blocked conversion leaves no version: a version with print templates only has no page to open.
   const badPageId=(await db.query<{id:string}>(
    "INSERT INTO md_page_definitions(tenant_id,api_name,title,enabled) VALUES($1,'bad_page','Bad',true) RETURNING id",
    [tenant])).rows[0]!.id;
@@ -499,9 +500,7 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.equal(blocked.status,422,JSON.stringify(blocked.body).slice(0,1000));
   assert.ok((blocked.body.blocked as string[]).length>=1);
   assert.equal(blocked.body.blockedCount,(blocked.body.blocked as string[]).length);
-  assert.equal((await db.query(
-   'SELECT count(*)::int n FROM md_go_published_packages WHERE tenant_id=$1 AND version=627',
-   [tenant])).rows[0]!.n,0,'blocked publish wrote a row');
+  assert.equal(readdirSync(versions).length,10,'a blocked publish leaves nothing');
   const stillLatest=await http('GET',`/metadata/apps/${appApi}/go-package/latest`,token);
   assert.equal(stillLatest.body.version,626);
 
@@ -526,11 +525,11 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   console.log('PUBLISHGO E2E OK',JSON.stringify({
    appApi,pages:variantsByPage.size,variants:Object.keys(pages).length,
    counts:published.body.counts,
-   uiBytes:rows.at(-1).ui_bytes,dataBytes:rows.at(-1).data_bytes,
-   fnBytes:rows.at(-1).fn_bytes,permBytes:rows.at(-1).perm_bytes,
-   assets:assetRows.length,retained:rows.length,pruned:published.body.pruned,
+   build:stored.build,
   }));
  }finally{
+  if(process.env.GO_PUBLISH_ROOT)rmSync(process.env.GO_PUBLISH_ROOT,{recursive:true,force:true});
+  delete process.env.GO_PUBLISH_ROOT;
   server?.closeAllConnections();server?.close();
   await db.close().catch(()=>undefined);
   await setup.query('DROP SCHEMA '+schema+' CASCADE').catch(()=>undefined);

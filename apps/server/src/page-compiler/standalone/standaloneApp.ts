@@ -54,7 +54,10 @@ export type StandaloneApp={files:AppFile[];issues:string[];
  /** Per page: the bindings its builder components carry, and how many reached the output. */
  bindings:BindingReport[];
  /** Pages written from another variant, with no components, or in several layouts. */
- notes:string[]};
+ notes:string[];
+ /** Every action that runs on the server, by the key the page calls it with. */
+ actions:StandaloneAction[]};
+export type StandaloneAction={page:string;variant:string;key:string;componentId:string;event:string};
 
 const hasComponents=(page:StandalonePageInput['page']|undefined):boolean=>
  page!==undefined&&Array.isArray(page.components)&&page.components.length>0;
@@ -152,6 +155,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
  const usedTypes=new Set<string>();
  const files:AppFile[]=[];
  const reports:BindingReport[]=[];
+ const actions:StandaloneAction[]=[];
  const pages:AppPage[]=[];
  let screenSwitcher=false;
  // A page that pairs a screen needs the pairing box mounted in App.tsx.
@@ -371,6 +375,7 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   // Each server action belongs to the area (a tab's folder) its component is drawn in.
   const serverEntries:PlacedServerEntry[]=(logic.serverActions??[]).map(entry=>{
    const handler=handlers.find(item=>item.key===entry.key);
+   if(handler)actions.push({page:apiName,variant:page.variant,key:entry.key,componentId:handler.componentId,event:handler.event});
    const areaDir=handler?wiredPage.dirOf.get(handler.componentId)??'':'';
    const area=wiredPage.areas.find(item=>item.dir===areaDir);
    const fromPage=(dir+(areaDir?'/'+areaDir:'')).slice(loc.dir.length).replace(/^\//,'');
@@ -468,5 +473,5 @@ export function generateStandaloneApp(input:{appApi:string;title?:string;pages:S
   screenSwitcher,pairScreens,...(theme?{themeCss:theme}:{}),...(input.home?{home:input.home}:{}),
   componentCss:components.filter(file=>/^components\/[A-Za-z0-9_]+\.css$/.test(file.path)).map(file=>file.path)}));
  if(components.length)notes.push('components written once, by type: '+components.length);
- return {files:cleanGeneratedFiles(files),issues,notes,bindings:reports};
+ return {files:cleanGeneratedFiles(files),issues,notes,bindings:reports,actions};
 }

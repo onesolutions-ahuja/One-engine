@@ -6,7 +6,7 @@
 # in front. Current app is untouched except one API restart to pick up
 # GO_PUBLISH_ROOT (health-checked; rollback in docs/go-publish/DEPLOY.md).
 # Production model: shared Go server interprets the JSON package;
-# generated Go is a publish-time compile proof only.
+# the browser runs the same TS app the normal publish makes.
 set -Eeuo pipefail
 
 DRY_RUN=0
@@ -53,7 +53,7 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 echo "arch=$ARCH release=$RELEASE publish_root=$PUBLISH_ROOT go_port=$GO_PORT dry_run=$DRY_RUN"
 
-# --- 1. Go + Flutter if missing, low priority ---------------------------
+# --- 1. Go if missing, low priority ---------------------------
 if command -v go >/dev/null 2>&1 || [[ -x /usr/local/go/bin/go ]]; then
   echo "go: already installed ($(go version 2>/dev/null || /usr/local/go/bin/go version))"
 else
@@ -62,59 +62,21 @@ else
   run "install Go to /usr/local/go" low tar -C /usr/local -xzf /tmp/go.tar.gz
   run "link go into /usr/local/bin" ln -sf /usr/local/go/bin/go /usr/local/bin/go
 fi
-export PATH="/usr/local/go/bin:/opt/flutter/bin:$PATH"
-
-if [[ -x /opt/flutter/bin/flutter ]]; then
-  echo "flutter: already installed"
-else
-  # Ignore root git config: it may rewrite https://github.com to SSH.
-  run "clone Flutter stable to /opt/flutter" low env GIT_CONFIG_GLOBAL=/dev/null \
-    GIT_CONFIG_NOSYSTEM=1 git clone --depth 1 \
-    -b stable https://github.com/flutter/flutter.git /opt/flutter
-  run "link flutter/dart into /usr/local/bin" ln -sf /opt/flutter/bin/flutter /usr/local/bin/flutter
-  run "link dart into /usr/local/bin" ln -sf /opt/flutter/bin/dart /usr/local/bin/dart
-fi
-# Flutter's first run needs unzip to extract the Dart SDK.
-if ! command -v unzip >/dev/null 2>&1; then
-  run "install unzip" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
-    apt-get install -y unzip
-fi
-# Flutter runs as metadrive and checks the current folder; the owner's home
-# is not readable by metadrive, so run it from a neutral folder.
-cd /tmp
-# Publish builds run as metadrive, so it must own Flutter and its cache.
-# Always run (cheap when done) so a pre-existing install is fixed too.
-run "own flutter" chown -R metadrive:metadrive /opt/flutter
-run "flutter first-run setup (web)" low runuser -u metadrive -- \
-  env HOME=/opt/metadrive /opt/flutter/bin/flutter config --enable-web
-run "flutter precache web" low runuser -u metadrive -- \
-  env HOME=/opt/metadrive /opt/flutter/bin/flutter precache --web
+export PATH="/usr/local/go/bin:$PATH"
 
 # --- 2. Publish root + env for the Node server --------------------------
 run "create publish root" install -d -o metadrive -g metadrive -m 0750 "$PUBLISH_ROOT"
-BUILD_HOME=/opt/metadrive/go-build-home
-run "create build cache folder" install -d -o metadrive -g metadrive -m 0750 "$BUILD_HOME"
 # systemd override, not production.env: removing this one file is the
-# rollback. PATH so publish builds find go/flutter/dart.
+# rollback.
 if [[ "$DRY_RUN" == 1 ]]; then
-  echo "would: write $API_OVERRIDE (GO_PUBLISH_ROOT=$PUBLISH_ROOT, PATH+=go/flutter)"
+  echo "would: write $API_OVERRIDE (GO_PUBLISH_ROOT=$PUBLISH_ROOT)"
 else
   mkdir -p "$(dirname "$API_OVERRIDE")"
   cat > "$API_OVERRIDE" <<EOF
 [Service]
 Environment=GO_PUBLISH_ROOT=$PUBLISH_ROOT
-Environment=PATH=/usr/local/go/bin:/opt/flutter/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # The API runs with ProtectSystem=strict: /opt is read-only unless listed.
-# Publish writes the app folder and runs Go/Flutter builds, which need
-# their caches writable. Build caches live in one folder of their own.
-Environment=GOCACHE=$BUILD_HOME/go-cache
-Environment=GOPATH=$BUILD_HOME/go
-Environment=PUB_CACHE=$BUILD_HOME/pub-cache
-Environment=FLUTTER_SUPPRESS_ANALYTICS=true
-Environment=GO_PUBLISH_BUILD_HOME=$BUILD_HOME
-# Build starts 90s after publish so the publish reply is never starved.
-Environment=GO_PUBLISH_BUILD_DELAY_MS=90000
-ReadWritePaths=$PUBLISH_ROOT /opt/flutter $BUILD_HOME
+ReadWritePaths=$PUBLISH_ROOT
 EOF
   echo "==> wrote $API_OVERRIDE"
 fi
@@ -185,6 +147,10 @@ def block(location):
             "        proxy_set_header Host $host;\n"
             "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
             "        proxy_set_header X-Forwarded-Proto $scheme;\n"
+            # Live changes are one long answer: passed on at once.
+            "        proxy_http_version 1.1;\n"
+            "        proxy_buffering off;\n"
+            "        proxy_read_timeout 90s;\n"
             "    }\n")
 wanted = [("location /api/go/", block("/api/go/")),
           ("_go(/|$)", block("~ ^/[A-Za-z][A-Za-z0-9_]*_go(/|$)"))]
@@ -232,6 +198,18 @@ if [[ "$DRY_RUN" == 0 ]]; then
   done
   echo "api: healthy on 127.0.0.1:$API_PORT with GO_PUBLISH_ROOT=$PUBLISH_ROOT"
 fi
+
+# --- 6. Flutter is no longer used by the server -------------------------
+# Last, when everything above works. Only what older versions of this script
+# put there; the Go toolchain and the published apps stay.
+for link in /usr/local/bin/flutter /usr/local/bin/dart; do
+  if [[ -L "$link" && "$(readlink "$link")" == /opt/flutter/* ]]; then
+    run "remove $link" rm -f "$link"
+  fi
+done
+for folder in /opt/flutter /opt/metadrive/go-build-home; do
+  if [[ -d "$folder" ]]; then run "remove $folder" rm -rf "$folder"; fi
+done
 
 echo "Done. Next: PublishGO once in App Studio, then check the report build status."
 echo "Rollback: sudo systemctl disable --now $SERVICE && sudo rm $API_OVERRIDE && sudo systemctl daemon-reload && sudo systemctl restart $API_SERVICE"

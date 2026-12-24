@@ -6,6 +6,7 @@ import {serverCodeFromFiles} from '../page-compiler/source/serverPageCodeFromFil
 import {auditPageCode} from '../page-compiler/source/pageCodeAudit.js';
 import {convertGoPackage} from './go-publish-convert.js';
 import {generateStandaloneApp} from '../page-compiler/standalone/standaloneApp.js';
+import {goTsApp,type GoTsAppInput} from './go-ts-app.js';
 import {pageServerFiles} from '../page-compiler/standalone/pageServerFiles.js';
 
 /**
@@ -76,11 +77,12 @@ export const buildJobs={
   return {files:app.files,issues:[...leftOut,...app.issues],notes:app.notes,
    server:input.server?await pageServerFiles(app.files):{}};
  },
- /** Publish GO: check, convert and write the app's Go and Dart code (loaded only when used). */
+ /** Publish GO: check and convert the app for the Go server (loaded only when used). */
  async goPackage(input:{bundle:Record<string,unknown>;version:number}){
-  const [{convertApp,validateBundle,bundleToConvertArgs},{generate}]=await Promise.all([
-   import('../go-converter/index.mjs'),import('../go-codegen/index.mjs')]);
-  return convertGoPackage({convertApp,validateBundle,bundleToConvertArgs,generate},input.bundle,input.version);
- }
+  const {convertApp,validateBundle,bundleToConvertArgs}=await import('../go-converter/index.mjs');
+  return convertGoPackage({convertApp,validateBundle,bundleToConvertArgs},input.bundle,input.version);
+ },
+ /** Publish GO: the same TS app the normal publish makes, from the same saved pages. */
+ goTsApp(input:GoTsAppInput){return goTsApp(input);}
 };
 export type BuildJobs=typeof buildJobs;

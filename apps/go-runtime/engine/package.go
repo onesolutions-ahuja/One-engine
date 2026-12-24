@@ -608,6 +608,14 @@ type tenantPackage struct {
 	linkedFields map[string][]linkedField
 	// taps are the pages' plans for showing taps at once (tapplan.go).
 	taps tapPlans
+	// uiActions finds the action behind a TS page's "Button.click"
+	// (actions.json, written by Publish GO): page -> key -> binding.
+	uiActions map[string]map[string]uiActionRef
+}
+
+type uiActionRef struct {
+	BindingKey string `json:"bindingKey"`
+	Event      string `json:"event"`
 }
 
 func (pkg *tenantPackage) homePage() string {
@@ -836,6 +844,14 @@ func loadPackage(dir, tenantID, appID string, version int64) (*tenantPackage, er
 	}
 	if len(pkg.data.Blocked) > 0 {
 		return nil, fmt.Errorf("%s: data package has %d blocked items", dir, len(pkg.data.Blocked))
+	}
+	// Older packages (and the phone app's) have no TS pages.
+	if content, err := os.ReadFile(filepath.Join(dir, "actions.json")); err == nil {
+		if err := json.Unmarshal(content, &pkg.uiActions); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "actions.json"), err)
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
 	pkg.app = App{TenantID: tenantID, AppID: appID, AppAPI: pkg.manifest.AppAPIName, Version: version}
 	for index := range pkg.ui.Pages {

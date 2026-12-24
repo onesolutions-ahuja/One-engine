@@ -1,13 +1,8 @@
-/** PublishGO packages in SQL (see publish-go-routes.ts). Upgrade-safe DDL
- * (idempotent): run from system-migrations.ts; the same SQL is in schema.sql.
- * One row per published Go package version: the converted ui / data /
- * functions / permissions packages + manifest + conversion report as jsonb,
- * asset files as bytea rows. No filesystem: a deploy never wipes a package,
- * and no publish root env is needed. The last 10 versions per tenant + app
- * are kept (pruned in the publish transaction; assets cascade).
- * md_go_publish_reports keeps only the LAST PublishGO report per tenant +
- * app (blocked / failed / published, upserted), so the full grouped
- * blockers + warnings survive a reload and can be re-read / copied. */
+/** Upgrade-safe DDL (idempotent), run from system-migrations.ts; the same SQL is in schema.sql.
+ * Publish GO uses md_go_publish_reports only: the LAST report per tenant + app (blocked / failed /
+ * published, upserted), so blockers and warnings survive a reload. The apps themselves are folders
+ * (go-publish-folder.ts). The three package tables are from before that: nothing writes or reads
+ * them, and they stay so an update deletes no data. */
 export const GO_PACKAGE_DDL=`
 CREATE TABLE IF NOT EXISTS md_go_published_packages(
  tenant_id uuid NOT NULL REFERENCES md_tenants(id),

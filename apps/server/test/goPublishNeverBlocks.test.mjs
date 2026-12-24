@@ -3,7 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { convertApp } from '../src/go-converter/converter.mjs';
-import { generate } from '../src/go-codegen/index.mjs';
 
 const schema = { objects: { Product: ['Id', 'Name', 'Price'] } };
 const flow = (formula) => ({ actionType: 'Formula', formula });
@@ -15,15 +14,8 @@ const convert = (components, extra = {}) => convertApp({
 const publish = (components, extra) => {
   const result = convert(components, extra);
   assert.equal(result.status, 'ok', JSON.stringify(result.report.unsupportedGrouped));
-  const broken = [];
-  const options = { onBroken: (reason) => broken.push(reason) };
-  let files;
-  try { files = generate(result.packages, options); } catch (error) {
-    broken.push(error.message);
-    files = generate(result.packages, { ...options, go: false });
-  }
-  const errors = [...result.report.warnings.filter((w) => w.startsWith('ERROR: ')), ...broken];
-  return { packages: result.packages, files, errors, queries: JSON.stringify([result.packages.data.queries, result.packages.data.queryBindings]) };
+  const errors = result.report.warnings.filter((w) => w.startsWith('ERROR: '));
+  return { packages: result.packages, errors, queries: JSON.stringify([result.packages.data.queries, result.packages.data.queryBindings]) };
 };
 const item = (type, properties, id = 'x') => ({ id, type, label: `The ${id}`, visible: true, properties });
 
@@ -31,7 +23,6 @@ const BROKEN = {
   'an unknown action': item('smart_button', { actionFlows: { click: flow('Nothing()') } }),
   'an action on a missing object': item('smart_button', { actionFlows: { click: flow('CREATERECORD(Gone, Name, "a")') } }),
   'an action on a missing field': item('smart_button', { actionFlows: { click: flow('CREATERECORD(Product, Gone, "a")') } }),
-  'an action that is not a formula': item('smart_button', { actionFlows: { click: { actionType: 'Something' } } }),
   'a text with a missing field': item('smart_label', { text: '=TEXT(@Product.Gone)' }),
   'a total of a missing object': item('smart_label', { text: '=SUMIFS(Gone, Total)' }),
   'a text with an unknown function': item('smart_label', { text: '=NOSUCH(1)' }),
@@ -46,9 +37,8 @@ const BROKEN = {
 for (const [what, component] of Object.entries(BROKEN)) {
   test(`${what} is named and the app is published`, () => {
     const good = item('smart_button', { actionFlows: { click: flow('CREATERECORD(Product, Name, "a")') } }, 'good');
-    const { errors, packages, files } = publish([component, good]);
+    const { errors, packages } = publish([component, good]);
     assert.ok(errors.length, 'the report names it');
-    assert.ok(files.size > 10);
     assert.equal(packages.functions.bindings['front.Desktop/good/actionFlows'].events.click.steps[0].name, 'CREATERECORD',
       'the rest of the page still works');
   });

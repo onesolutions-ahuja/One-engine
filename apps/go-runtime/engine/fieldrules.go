@@ -561,7 +561,10 @@ func (formula *recordFormula) loadRelatedRecord(ctx context.Context, object, rec
 	tenantParam := builder.bind(formula.session.tenantID)
 	objectParam := builder.bind(object)
 	idParam := builder.bind(recordID)
-	access := recordAccessPredicate(builder, formula.session.tenantID, formula.session.userID, object)
+	access, err := formula.core.recordAccess(ctx, builder, formula.session, object)
+	if err != nil {
+		return nil, err
+	}
 	sql := fmt.Sprintf(`
 SELECT r.id, r.created_at, r.updated_at, COALESCE(r.owner_id, r.owner_queue_id) AS owner_id,
   r.record_type_id, nr.extras, nr.present_fields %s
@@ -1074,7 +1077,10 @@ SELECT 1 AS found FROM md_users WHERE tenant_id = $1 AND id = $2`,
 	tenantParam := builder.bind(session.tenantID)
 	objectParam := builder.bind(rule.relatedObject)
 	idParam := builder.bind(targetID)
-	access := recordAccessPredicate(builder, session.tenantID, session.userID, rule.relatedObject)
+	access, err := core.recordAccess(ctx, builder, session, rule.relatedObject)
+	if err != nil {
+		return err
+	}
 	rows, err := core.querierFor(ctx).query(ctx, fmt.Sprintf(`
 SELECT 1 AS found FROM md_records r
 WHERE r.tenant_id = %s AND r.object_api = %s AND r.id = %s

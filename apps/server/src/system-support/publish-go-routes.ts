@@ -1,127 +1,74 @@
 import type {Express} from 'express';
-import {existsSync,readFileSync,readdirSync} from 'node:fs';
-import {cp,mkdir,readFile,rename,writeFile} from 'node:fs/promises';
-import {dirname,isAbsolute,join,relative,resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import {readFile,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {promisify} from 'node:util';
+import {gzip} from 'node:zlib';
 import type {SqlPersistence} from '../system-files/sql-persistence.js';
 import type {RbacEngine} from '../system-files/rbac-engine.js';
 import {authenticated,wrap} from '../api/ApiAuthenticationGuard.js';
+import {appPackageObjects} from '../page-compiler/source/appPackage.js';
+import {bundleApp} from '../page-compiler/standalone/standaloneStore.js';
 import {UserActionError} from './screen-pairing-service.js';
-import {
- convertApp as realConvertApp,
- readBundle as realReadBundle,
- validateBundle as realValidateBundle,
- bundleToConvertArgs as realBundleToConvertArgs,
-} from '../go-converter/index.mjs';
-import {generate as realGenerate} from '../go-codegen/index.mjs';
-import {buildGenerated as realBuildGenerated} from '../go-codegen/build.mjs';
+import {readBundle as realReadBundle} from '../go-converter/index.mjs';
 import {runBuildJob} from './build-process.js';
-import {convertGoPackage,type GoConverted} from './go-publish-convert.js';
+import {convertGoPackage,type GoConverted,type GoConvertSteps} from './go-publish-convert.js';
+import {GoAppFolder,findGoApp,goApps,goPublishRoot} from './go-publish-folder.js';
+import type {GoTsAppInput} from './go-ts-app.js';
 import {answerWhenReady,EVERY_MS,START_MS} from './long-answer.js';
 
 /**
- * Publish GO: convert one app (pages + schema + roles + assets, read from SQL
- * as one consistent snapshot) into a standalone versioned package, stored
- * IN SQL (md_go_published_packages + md_go_package_assets, go-package-ddl.ts):
+ * Publish GO: one app as a folder of its own, run by the ONE Go server all tenants share.
  *
  *   POST /api/metadata/apps/:apiName/publish-go   body: {version?} only
  *   GET  /api/metadata/apps/:apiName/publish-go/report  (last report)
  *   GET  /api/metadata/apps/:apiName/go-package/latest
  *
- * No filesystem and no publish-root setup: production works with no env set,
- * and a deploy can never wipe a published package. GO_PUBLISH_ROOT is an
- * optional extra only: when explicitly set, the same package is ALSO
- * exported to that folder (old tenants/<id>/apps/<id>/versions/<n> layout);
- * an export failure is a warning, never a blocked publish — SQL is the store.
+ * The app's pages, schema, roles and pictures are read from SQL as one consistent snapshot. From
+ * that snapshot come both halves: the package the Go server runs (rights, queries, actions) and
+ * the same TS app the normal publish makes, bundled for the browser. Both are written to a new
+ * version folder (go-publish-folder.ts); no app file is stored in the database. The newest 10
+ * versions are kept.
  *
- * Tenant and user come from the session, never the client. Guards mirror the
- * app-code-modules write routes: PageDefinition manage + App:<apiName> manage
- * (the report read uses the same guards as the publish; latest-package read:
- * App:<apiName> read). The client sends only the app
- * api name and optionally the published app version to convert; everything
- * else is resolved server-side from SQL.
+ * The normal publish is not touched by anything here: it has its own code path, folders and table.
  *
- * Convert first, store second: the bundle is validated and converted in
- * memory, and only an ok conversion is inserted — package row, asset rows
- * and the keep-last-10 prune in ONE transaction. A blocked bundle or blocked
- * conversion writes no row. Every Publish GO is a NEW version (never a
- * rewrite of the last one): the bundle (published app) version when it is
- * ahead of every stored one, otherwise one past the newest stored version.
- * A failure here touches nothing else: normal publish and the running app
- * do not read these rows.
+ * Tenant and user come from the session, never the client. Guards mirror the app-code-modules
+ * write routes: PageDefinition manage + App:<apiName> manage (latest-package read: App read).
  *
- * Order: the builder records the new app version, converts THAT version
- * here (body.version), and never makes it live in the normal app — a
- * blocked/failed conversion never advances the live version, and the
- * messages here say only what this stage did (no Go package), never
- * "nothing was published" about the app version.
- *
- * Every attempt (blocked / failed / published) upserts the last report in
- * md_go_publish_reports, so the full grouped blockers + warnings outlive
- * the reply and can be re-read. Recording is best-effort: a report-write
- * failure is logged and never fails (or un-publishes) the publish itself.
+ * The reply comes when the app is converted; the TS app is then built in the background and the
+ * version goes live only when that worked. Until then, and after a failure, the version before it
+ * stays live. Every attempt upserts the last report in md_go_publish_reports (status, blockers,
+ * warnings), so it can be re-read; a failed report write is logged and never fails a publish.
  */
-export type PublishGoConverter={
- convertApp:typeof realConvertApp;
- readBundle:typeof realReadBundle;
- validateBundle:typeof realValidateBundle;
- bundleToConvertArgs:typeof realBundleToConvertArgs;
-};
+export {GO_KEEP_VERSIONS,goPublishRoot} from './go-publish-folder.js';
+export type PublishGoConverter=GoConvertSteps&{readBundle:typeof realReadBundle};
 export type PublishGoDeps={
  db:Pick<SqlPersistence,'pool'>;
  rbac:Pick<RbacEngine,'require'>;
- /** Overrides GO_PUBLISH_ROOT, the optional folder export (tests). */
+ /** Overrides GO_PUBLISH_ROOT (tests). */
  publishRoot?:string;
- /** Overrides process.env for the folder-export check (tests). */
+ /** Overrides process.env (tests). */
  env?:NodeJS.ProcessEnv;
  /** Overrides the real go-converter (tests). */
  converter?:PublishGoConverter;
- /** Overrides codegen generate/build (tests). */
- codegen?:{
-  generate:typeof realGenerate;
-  buildGenerated:typeof realBuildGenerated;
- };
+ /** Overrides the TS app build (tests). */
+ buildApp?:typeof buildTsApp;
 };
-export const GO_KEEP_VERSIONS=10;
-const SAFE_ID=/^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // App public names may contain hyphens (catalogue names); RBAC still gates.
 const api=/^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
-/**
- * Optional folder-export root: GO_PUBLISH_ROOT only when explicitly set.
- * Null (the normal case, incl. production) means SQL only — nothing is
- * derived from UNE_PAGE_CODE_ROOT and no folder is written.
- */
-export function goPublishRoot(env:NodeJS.ProcessEnv=process.env):string|null{
- const configured=String(env.GO_PUBLISH_ROOT??'').trim();
- if(!configured)return null;
- return isAbsolute(configured)?configured:resolve(configured);
-}
-
-/**
- * The version for this publish. The bundle version is the published app
- * version, so re-publishing it must not rewrite its package: take the
- * bundle version when it is ahead of every stored version, otherwise one
- * past the newest stored version.
- */
-export function allocatePublishVersion(maxStoredVersion:number,bundleVersion?:number):number{
- return Math.max(bundleVersion??1,maxStoredVersion+1);
-}
-
-// Publishes allocate a version from the stored max, then convert, then
-// insert; run one at a time in this process so two publishes of one app
-// cannot pick the same version. (Another process racing us hits the
-// primary key instead; publishGo retries that once with a fresh version.)
+// One publish is converted at a time in this process, and one app is built at a time.
 let publishChain:Promise<unknown>=Promise.resolve();
 function serialised<T>(run:()=>Promise<T>):Promise<T>{
  const result=publishChain.then(run,run);
  publishChain=result.catch(()=>undefined);
  return result;
 }
-
-// Builds run one at a time, queued, low priority (build.mjs nice/ionice)
-// so live traffic wins. Status lands in the publish report.
 let buildChain:Promise<unknown>=Promise.resolve();
+function queueBuild(run:()=>Promise<void>):void{
+ buildChain=buildChain.then(run,run).catch(error=>{console.error('PublishGO build failed',error);});
+}
+
 /** Role rules for things outside this app are left out of the package and
  * grant nothing; listing each one buried the warnings that matter. They
  * are folded into one line. */
@@ -134,15 +81,6 @@ export function summarizeWarnings(list:string[]):string[]{
   :rest;
 }
 
-// The heavy build waits a little so the publish reply and App Studio's
-// make-live call finish first (they timed out at 60s with the build racing).
-const BUILD_START_DELAY_MS=Number(process.env.GO_PUBLISH_BUILD_DELAY_MS??0);
-function queueBuild(run:()=>Promise<void>):void{
- const delayed=()=>new Promise<void>(r=>setTimeout(r,BUILD_START_DELAY_MS)).then(run);
- const result=buildChain.then(delayed,delayed);
- buildChain=result.catch(()=>undefined);
-}
-
 type PublishOutcome=
  |{status:'published';body:Record<string,unknown>}
  |{status:'blocked';body:Record<string,unknown>};
@@ -152,266 +90,105 @@ type PoolClient={
  release:()=>void;
 };
 
-/** Newest stored package version for this tenant + app (0 = none yet). */
-async function maxStoredVersion(client:PoolClient,tenantId:string,appId:string):Promise<number>{
- const {rows}=await client.query(
-  'SELECT COALESCE(MAX(version),0)::int AS max_version FROM md_go_published_packages'
-  +' WHERE tenant_id=$1 AND app_id=$2',[tenantId,appId]);
- return Number(rows[0]?.max_version??0);
-}
+const zip=promisify(gzip);
+const hashOf=(text:string)=>createHash('sha256').update(text).digest('hex').slice(0,16);
+const escaped=(text:string)=>text.replace(/[&<>"]/g,letter=>'&#'+letter.charCodeAt(0)+';');
 
-/**
- * Store one converted package: package row + asset rows + keep-last-10
- * prune (assets of pruned versions cascade) in ONE transaction. Any
- * failure rolls the whole publish back — no partial package row.
- * Returns the pruned version numbers.
- */
-async function storePackage(client:PoolClient,actor:{tenant_id:string;user_id:string},
- apiName:string,appId:string,bundleVersion:number|undefined,
- result:ReturnType<typeof realConvertApp>,
- files:Map<string,string>):Promise<number[]>{
- const packages=result.packages;
- await client.query('BEGIN');
- try{
-  await client.query(
-   'INSERT INTO md_go_published_packages'
-   +' (tenant_id,app_id,app_api,version,app_version,manifest,ui,data,functions,permissions,report,created_by)'
-   +' VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12)',
-   [actor.tenant_id,appId,apiName,result.version,bundleVersion??null,
-    JSON.stringify(packages.manifest),JSON.stringify(packages.ui),
-    JSON.stringify(packages.data),JSON.stringify(packages.functions),
-    JSON.stringify(packages.permissions),JSON.stringify(packages.report),
-    actor.user_id]);
-  for(const asset of packages.assets){
-   const content=Buffer.from(asset.contentBase64,'base64');
-   await client.query(
-    'INSERT INTO md_go_package_assets'
-    +' (tenant_id,app_id,version,asset_id,path,name,content_type,checksum,byte_size,content)'
-    +' VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-    [actor.tenant_id,appId,result.version,asset.id,asset.path,asset.name,
-     asset.contentType,asset.checksum,content.length,content]);
-  }
-  for(const [path,content] of files){
-   await client.query(
-    'INSERT INTO md_go_published_files'
-    +' (tenant_id,app_id,version,path,content) VALUES ($1,$2,$3,$4,$5)',
-    [actor.tenant_id,appId,result.version,path,content]);
-  }
-  const {rows}=await client.query(
-   'DELETE FROM md_go_published_packages WHERE tenant_id=$1 AND app_id=$2'
-   +' AND version NOT IN (SELECT version FROM md_go_published_packages'
-   +'  WHERE tenant_id=$1 AND app_id=$2 ORDER BY version DESC LIMIT $3)'
-   +' RETURNING version',
-   [actor.tenant_id,appId,GO_KEEP_VERSIONS]);
-  await client.query('COMMIT');
-  return rows.map(row=>Number(row.version)).sort((a,b)=>a-b);
- }catch(error){
-  await client.query('ROLLBACK').catch(()=>undefined);
-  throw error;
+/** The page the browser opens. The Go server writes the app's address into <base>. */
+const indexHtml=(title:string,script:string,style:string)=>`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <base href="/">
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escaped(title)}</title>
+    <link rel="stylesheet" href="${style}" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="${script}"></script>
+  </body>
+</html>
+`;
+
+/** Make the TS app of one version: source/ (the plain app), web/ (bundled) and actions.json. */
+export async function buildTsApp(folder:GoAppFolder,version:number,input:GoTsAppInput):Promise<{issues:string[];files:number}>{
+ const app=await runBuildJob('goTsApp',input);
+ for(const file of app.files)await folder.write(version,'source/'+file.path,file.content);
+ // The app reads its own name from its address; on the Go server the address is /<app>_go/.
+ const bundled=await bundleApp(folder.building(version,'source'),{entry:'go-main.tsx',
+  define:{'location.pathname':JSON.stringify('/s/'+input.appApi)}});
+ await rm(folder.building(version,'source','build'),{recursive:true,force:true});
+ const script='app.'+hashOf(bundled.js)+'.js',style='app.'+hashOf(bundled.css)+'.css';
+ for(const [name,text] of [[script,bundled.js],[style,bundled.css]] as const){
+  await folder.write(version,'web/'+name,text);
+  await folder.write(version,'web/'+name+'.gz',await zip(text,{level:9}));
  }
+ await folder.write(version,'web/index.html',indexHtml(input.title,script,style));
+ await folder.write(version,'web/build.json',JSON.stringify({version}));
+ await folder.write(version,'actions.json',JSON.stringify(app.actions));
+ return {issues:app.issues,files:app.files.length};
 }
 
 async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:string},
  apiName:string,requestedVersion:number|undefined):Promise<PublishOutcome>{
- const converter=deps.converter??{
-  convertApp:realConvertApp,readBundle:realReadBundle,
-  validateBundle:realValidateBundle,bundleToConvertArgs:realBundleToConvertArgs,
- };
- const exportRoot=deps.publishRoot??goPublishRoot(deps.env??process.env);
+ const root=deps.publishRoot??goPublishRoot(deps.env??process.env);
+ if(!root)throw new UserActionError('Publish GO has no folder to publish to: GO_PUBLISH_ROOT is not set on the server'
+  +' (scripts/go-publish/install.sh sets it). No GO app was published.',422);
  // One dedicated connection: readBundle runs its own read-only transaction
- // (BEGIN ... COMMIT) on it, so the whole bundle is one SQL snapshot; the
- // same client then stores the package.
+ // (BEGIN ... COMMIT) on it, so the whole bundle is one SQL snapshot.
  const client=await deps.db.pool.connect() as unknown as PoolClient;
+ let bundle:Record<string,unknown>;
  try{
-  let bundle:Record<string,unknown>;
-  try{
-   bundle=await converter.readBundle(client,{
-    tenantId:actor.tenant_id,appApi:apiName,
-    ...(requestedVersion!==undefined?{version:requestedVersion}:{}),
-    isolation:'repeatable-read',
-   });
-  }catch(error){
-   throw new UserActionError((error as Error).message
-    +'. No Go package was published.',422);
-  }
-  // Defence in depth: the bundle must be this session tenant's, whatever SQL said.
-  if(String(bundle.tenantId??'')!==actor.tenant_id)
-   throw new UserActionError('Bundle tenant does not match the signed-in tenant. No Go package was published.',422);
-  const tenantId=String(bundle.tenantId);
-  const appId=String(bundle.appId??'');
-  const safeIds=SAFE_ID.test(tenantId)&&SAFE_ID.test(appId);
-  const bundleVersion=Number.isInteger(bundle.version)?bundle.version as number:undefined;
-  // Checked, converted and generated in the build process, so no other company waits.
-  // Tests that bring their own converter or codegen run it right here.
-  const convert=(version:number)=>deps.converter||deps.codegen
-   ?convertGoPackage({...converter,generate:deps.codegen?.generate??realGenerate},bundle,version)
-   :runBuildJob('goPackage',{bundle,version});
-  // Convert in memory first; only an ok conversion is stored. The version
-  // is baked into the packages, so allocate it from the stored max before
-  // converting. A primary-key clash means another process published in
-  // between: re-allocate and convert again (bounded, then give up).
-  let result:GoConverted['result']=null;
-  let convertError:string|null=null;
-  let codegenBlocked:string|null=null;
-  let generatedFiles=new Map<string,string>();
-  let pruned:number[]=[];
-  // Collect EVERY blocker in one pass: bundle validation failing must not
-  // hide converter blockers behind it (one live click = full list, not
-  // one new surprise per deploy). Only storing requires both to be ok.
-  let bundleBlocked:string[]=[];
-  let bundleWarnings:string[]=[];
-  for(let attempt=0;attempt<3;attempt++){
-   const version=allocatePublishVersion(
-    await maxStoredVersion(client,tenantId,appId),bundleVersion);
-   const converted=await convert(version);
-   ({result,convertError,codegenBlocked,files:generatedFiles}=converted);
-   bundleBlocked=[...converted.check.blocked];
-   // Strip warnings from the SQL reader + bundle validation (system/
-   // unused role rules etc.) belong in the stored report and the reply,
-   // not silently dropped on success.
-   bundleWarnings=[...new Set([
-    ...(((bundle.source as Record<string,unknown>|undefined)?.warnings as string[]|undefined)??[]),
-    ...converted.check.warnings])];
-   if(!safeIds)bundleWarnings.push('tenant/app id is not a folder-safe id; SQL package only, no folder export');
-   if(convertError||codegenBlocked||!result||result.status!=='ok'||bundleBlocked.length)break;
-   result.report.warnings=summarizeWarnings([...bundleWarnings,...(result.report.warnings??[])]);
-   try{
-    pruned=await storePackage(client,actor,apiName,appId,bundleVersion,result,generatedFiles);
-    break;
-   }catch(error){
-    if((error as {code?:string}).code==='23505'&&attempt<2)continue;
-    throw new UserActionError('Storing the Go package failed: '
-     +(error as Error).message+'. No Go package was published.',500);
-   }
-  }
-  if(bundleBlocked.length||convertError||codegenBlocked||!result||result.status!=='ok'){
-   const grouped=[...(result?.report.unsupportedGrouped??[]),
-    ...(codegenBlocked?[{kind:'codegen-blocked',reason:codegenBlocked,count:1}]:[])];
-   const converterBlocked=grouped.map(group=>{
-    const kind=String(group.kind??'unsupported');
-    const what=[group.type,group.property].filter(Boolean).join(' ');
-    const reason=group.reason?': '+String(group.reason):'';
-    return `${kind}${what?' '+what:''}${reason} (x${Number(group.count??1)})`;
-   });
-   if(convertError)converterBlocked.push('converter: '+convertError);
-   if(codegenBlocked)converterBlocked.push('codegen-blocked: '+codegenBlocked);
-   // Group identical bundle reasons (e.g. many missing assets) with counts;
-   // every distinct reason is listed, nothing truncated.
-   const bundleGrouped=new Map<string,number>();
-   for(const reason of bundleBlocked)
-    bundleGrouped.set(reason,(bundleGrouped.get(reason)??0)+1);
-   const blocked=[...[...bundleGrouped].map(([reason,count])=>
-     count>1?`${reason} (x${count})`:reason),...converterBlocked];
-   return {status:'blocked',body:{
-    status:'blocked',
-    appId:appId||null,
-    appVersion:bundleVersion??null,
-    blocked,
-    blockedCount:blocked.length,
-    unsupportedGrouped:grouped,
-    unsupportedCount:result?.report.unsupported?.length??0,
-    warnings:summarizeWarnings([...bundleWarnings,...(result?.report.warnings??[])]),
-   }};
-  }
-  // Folder + build, only when GO_PUBLISH_ROOT is explicitly set.
-  // Unset = SQL publish exactly as before, folder/build skipped.
-  // Set = write the version folder, queue the build (one at a time,
-  // low priority); current.json flips only after build success, so a
-  // failed build leaves the previous version live. Build status is
-  // written into the publish report for polling.
-  const warnings=[...(result.report.warnings??[])];
-  let exportedPath:string|null=null;
-  let build:Record<string,unknown>={status:'skipped',
-   reason:'GO_PUBLISH_ROOT unset: SQL publish only, folder/build skipped'};
-  if(!exportRoot)warnings.push(String(build.reason));
-  if(exportRoot&&safeIds){
-   const appDir=join(exportRoot,'tenants',tenantId,'apps',appId);
-   const versionDir=join(appDir,'versions',String(result.version));
-   try{
-    const write=async(path:string,content:string|Buffer)=>{
-     await mkdir(dirname(path),{recursive:true});
-     await writeFile(path,content);
-    };
-    for(const name of ['manifest','ui','data','functions','permissions'] as const)
-     await write(join(versionDir,name+'.json'),
-      JSON.stringify(result.packages[name],null,1));
-    // Generated go.mod replace is repo-relative (./apps/go-runtime),
-    // which does not resolve inside the tenant folder. Rewrite it at
-    // publish time to the real relative path from this version folder
-    // to the server's apps/go-runtime (repo root from this file:
-    // apps/server/src/system-support -> ../../../..). SQL-stored
-    // files keep the repo-relative form.
-    const repoRoot=resolve(dirname(fileURLToPath(import.meta.url)),
-     '../../../..');
-    let runtimeReplace=relative(versionDir,
-     join(repoRoot,'apps','go-runtime'));
-    if(!runtimeReplace.startsWith('.'))runtimeReplace='./'+runtimeReplace;
-    for(const [path,content] of generatedFiles){
-     // The codegen ships a placeholder smart_widgets package for its own
-     // tests; the real app must use the real widgets (copied below).
-     if(path.startsWith('web/smart_widgets/'))continue;
-     await write(join(versionDir,path),path==='go.mod'
-      ?content.replace(/=> \.\/apps\/go-runtime\s*$/m,
-        '=> '+runtimeReplace)
-      :content);
-    }
-    // go.sum: the generated module only adds go-runtime (replaced), so the
-    // runtime's own go.sum holds every checksum the build needs.
-    const runtimeSum=join(repoRoot,'apps','go-runtime','go.sum');
-    if(existsSync(runtimeSum)&&generatedFiles.has('go.mod'))await write(join(versionDir,'go.sum'),await readFile(runtimeSum));
-    // Real smart_widgets into the version folder (the release folder is
-    // read-only for the API), plus its generated PayPal image.
-    const widgetsSource=join(repoRoot,'apps','flutter','smart_widgets');
-    const widgetsTarget=join(versionDir,'web','smart_widgets');
-    await cp(widgetsSource,widgetsTarget,{recursive:true,force:true,
-     filter:source=>!/[\\/](test|build|\.dart_tool)([\\/]|$)/.test(
-      source.slice(widgetsSource.length))});
-    await write(join(widgetsTarget,'assets','paypal.png'),
-     await readFile(join(repoRoot,'apps','web','public','smart-icons','paypal.png')));
-    for(const asset of result.packages.assets)
-     await write(join(versionDir,asset.path),
-      Buffer.from(asset.contentBase64,'base64'));
-    exportedPath=relative(exportRoot,versionDir);
-    build={status:'queued',version:result.version};
-    const publishedResult=result;
-    const buildBody=():Record<string,unknown>=>({
-     status:'published',version:publishedResult.version,
-     appVersion:bundleVersion??null,appId,build,warnings});
-    queueBuild(async()=>{
-     build={status:'building',version:publishedResult.version};
-     await recordPublishReport(deps,actor,apiName,'published',buildBody());
-     try{
-      const built=await (deps.codegen?.buildGenerated??realBuildGenerated)(versionDir);
-      // Atomic pointer flip: write temp, rename over current.json.
-      const pointer=join(appDir,'current.json');
-      await writeFile(pointer+'.tmp',JSON.stringify({
-       version:publishedResult.version,appApi:apiName,
-       tenantId,appId,builtAt:new Date().toISOString()}));
-      await rename(pointer+'.tmp',pointer);
-      build={status:'built',version:publishedResult.version,
-       steps:built.steps,totalMs:built.totalMs};
-     }catch(error){
-      build={status:'build-failed',version:publishedResult.version,
-       error:(error as Error).message,
-       steps:(error as {steps?:unknown}).steps??[]};
-     }
-     await recordPublishReport(deps,actor,apiName,'published',buildBody());
-    });
-   }catch(error){
-    warnings.push('Go package stored in SQL, but the folder write to '
-     +exportRoot+' failed: '+(error as Error).message);
-    build={status:'folder-failed',error:(error as Error).message};
-   }
-  }
-  return {status:'published',body:{
-   status:'published',
-   version:result.version,
-   appVersion:bundleVersion??null,
-   tenantId:result.tenantId,
-   appId:result.appId,
-   storage:'sql',
-   path:exportedPath,
-   ...(exportedPath?{exportedPath}:{}),
+  bundle=await (deps.converter?.readBundle??realReadBundle)(client,{
+   tenantId:actor.tenant_id,appApi:apiName,
+   ...(requestedVersion!==undefined?{version:requestedVersion}:{}),
+   isolation:'repeatable-read',
+  });
+ }catch(error){
+  throw new UserActionError((error as Error).message+'. No GO app was published.',422);
+ }finally{client.release();}
+ // Defence in depth: the bundle must be this session tenant's, whatever SQL said.
+ if(String(bundle.tenantId??'')!==actor.tenant_id)
+  throw new UserActionError('Bundle tenant does not match the signed-in tenant. No GO app was published.',422);
+ const appId=String(bundle.appId??'');
+ const appVersion=Number.isInteger(bundle.version)?bundle.version as number:undefined;
+ let folder:GoAppFolder,version:number;
+ try{
+  folder=new GoAppFolder(root,actor.tenant_id,appId);
+  version=await folder.reserve(appVersion);
+ }catch(error){
+  throw new UserActionError('The GO app folder cannot be written: '+(error as Error).message+'. No GO app was published.',500);
+ }
+ let kept=false;
+ try{
+  // Checked and converted in the build process, so no other company waits.
+  // Tests that bring their own converter run it right here.
+  const converted:GoConverted=deps.converter
+   ?convertGoPackage(deps.converter,bundle,version):await runBuildJob('goPackage',{bundle,version});
+  const {result,check,convertError}=converted;
+  // Warnings of the SQL reader and the bundle check belong in the report too.
+  const bundleWarnings=[...(((bundle.source as Record<string,unknown>|undefined)?.warnings as string[]|undefined)??[]),
+   ...check.warnings];
+  if(check.blocked.length||convertError||!result||result.status!=='ok')
+   return blockedOutcome(converted,appId,appVersion,bundleWarnings);
+  const warnings=summarizeWarnings([...bundleWarnings,...(result.report.warnings??[])]);
+  for(const name of ['manifest','ui','data','functions','permissions'] as const)
+   await folder.write(version,name+'.json',JSON.stringify(result.packages[name]));
+  for(const asset of result.packages.assets)
+   await folder.write(version,asset.path,Buffer.from(asset.contentBase64,'base64'));
+
+  const app=(bundle.app??{}) as {label?:unknown};
+  const bindings=(result.packages.functions as {bindings?:Record<string,{events?:Record<string,unknown>}>}).bindings??{};
+  const input:GoTsAppInput={appApi:apiName,title:String(app.label??'')||apiName,
+   pages:Object.values((bundle.pages??{}) as Record<string,GoTsAppInput['pages'][number]>),
+   objects:await appPackageObjects(actor.tenant_id).catch(()=>[]),
+   home:String((result.packages.ui as {homePageApiName?:unknown}).homePageApiName??''),
+   events:Object.fromEntries(Object.entries(bindings).filter(([,item])=>item.events)
+    .map(([key,item])=>[key,Object.keys(item.events!)]))};
+  const body=(build:Record<string,unknown>,all=warnings):Record<string,unknown>=>({
+   status:'published',version,appVersion:appVersion??null,tenantId:actor.tenant_id,appId,
+   storage:'folder',path:folder.pathOf(root,version),
    counts:{
     pages:result.manifest.pageCount,
     pageVariants:result.manifest.variantCount,
@@ -421,53 +198,64 @@ async function publishGo(deps:PublishGoDeps,actor:{tenant_id:string;user_id:stri
     data:result.dataCounts,
     permissions:result.permissionCounts,
     assets:result.manifest.assetCount??0,
-   },
-   pruned,
-   generatedFiles:generatedFiles.size,
-   build,
-   warnings,
-  }};
+   },build,warnings:all});
+  kept=true;
+  queueBuild(async()=>{
+   const started=Date.now();
+   await recordPublishReport(deps,actor,apiName,'published',body({status:'building',version}));
+   let report:Record<string,unknown>;
+   try{
+    const built=await (deps.buildApp??buildTsApp)(folder,version,input);
+    const pruned=await folder.finish(version,{version,appApi:apiName,tenantId:actor.tenant_id,appId,
+     appVersion:appVersion??null,builtAt:new Date().toISOString(),builtBy:actor.user_id});
+    report=body({status:'built',version,files:built.files,pruned,totalMs:Date.now()-started},
+     summarizeWarnings([...built.issues,...warnings]));
+   }catch(error){
+    await folder.discard(version).catch(()=>undefined);
+    report=body({status:'build-failed',version,error:(error as Error).message});
+   }
+   await recordPublishReport(deps,actor,apiName,'published',report);
+  });
+  return {status:'published',body:body({status:'queued',version})};
  }finally{
-  client.release();
+  if(!kept)await folder.discard(version).catch(()=>undefined);
  }
 }
 
-/** Latest stored package for the session tenant + app: manifest + asset
- *  list only (not the full packages), or null when none was published. */
+/** Every reason at once, grouped with counts; nothing truncated. */
+function blockedOutcome({result,check,convertError}:GoConverted,appId:string,appVersion:number|undefined,
+ bundleWarnings:string[]):PublishOutcome{
+ const grouped=[...(result?.report.unsupportedGrouped??[])];
+ const converterBlocked=grouped.map(group=>{
+  const kind=String(group.kind??'unsupported');
+  const what=[group.type,group.property].filter(Boolean).join(' ');
+  const reason=group.reason?': '+String(group.reason):'';
+  return `${kind}${what?' '+what:''}${reason} (x${Number(group.count??1)})`;
+ });
+ if(convertError)converterBlocked.push('converter: '+convertError);
+ const bundleGrouped=new Map<string,number>();
+ for(const reason of check.blocked)bundleGrouped.set(reason,(bundleGrouped.get(reason)??0)+1);
+ const blocked=[...[...bundleGrouped].map(([reason,count])=>count>1?`${reason} (x${count})`:reason),...converterBlocked];
+ return {status:'blocked',body:{
+  status:'blocked',appId:appId||null,appVersion:appVersion??null,
+  blocked,blockedCount:blocked.length,
+  unsupportedGrouped:grouped,unsupportedCount:result?.report.unsupported?.length??0,
+  warnings:summarizeWarnings([...bundleWarnings,...(result?.report.warnings??[])]),
+ }};
+}
+
+/** The live version for the session tenant + app: its manifest, or null when none was published. */
 async function latestGoPackage(deps:PublishGoDeps,actor:{tenant_id:string},
  apiName:string):Promise<Record<string,unknown>|null>{
- const client=await deps.db.pool.connect() as unknown as PoolClient;
- try{
-  const {rows}=await client.query(
-   'SELECT app_id,app_api,version,app_version,manifest,created_by,created_at'
-   +' FROM md_go_published_packages WHERE tenant_id=$1 AND app_api=$2'
-   +' ORDER BY version DESC LIMIT 1',[actor.tenant_id,apiName]);
-  const row=rows[0];
-  if(!row)return null;
-  const assets=await client.query(
-   'SELECT asset_id,path,name,content_type,checksum,byte_size'
-   +' FROM md_go_package_assets WHERE tenant_id=$1 AND app_id=$2 AND version=$3'
-   +' ORDER BY path',[actor.tenant_id,row.app_id,row.version]);
-  return {
-   status:'ok',
-   tenantId:actor.tenant_id,
-   appId:row.app_id,
-   appApi:row.app_api,
-   version:Number(row.version),
-   appVersion:row.app_version==null?null:Number(row.app_version),
-   manifest:row.manifest,
-   assets:assets.rows.map(asset=>({
-    id:asset.asset_id,path:asset.path,name:asset.name,
-    contentType:asset.content_type,checksum:asset.checksum,
-    byteSize:asset.byte_size==null?null:Number(asset.byte_size),
-   })),
-   createdBy:row.created_by??null,
-   createdAt:row.created_at instanceof Date
-    ?row.created_at.toISOString():row.created_at??null,
-  };
- }finally{
-  client.release();
- }
+ const root=deps.publishRoot??goPublishRoot(deps.env??process.env);
+ const found=root?await findGoApp(root,actor.tenant_id,apiName):null;
+ if(!found)return null;
+ const {folder,current}=found;
+ const manifest=JSON.parse(await readFile(join(folder.versionDir(current.version),'manifest.json'),'utf8')) as Record<string,unknown>;
+ return {status:'ok',tenantId:actor.tenant_id,appId:current.appId,appApi:current.appApi,
+  version:current.version,appVersion:current.appVersion??null,versions:await folder.versions(),
+  manifest,assets:Array.isArray(manifest.assets)?manifest.assets:[],
+  createdBy:current.builtBy??null,createdAt:current.builtAt};
 }
 
 type PublishReportStatus='blocked'|'failed'|'published';
@@ -572,20 +360,14 @@ export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
  // "<App> (GO)" opens /<app>_go/ beside the current app.
  app.get('/api/go-publish/apps',wrap(async(req,res)=>{
   const actor=authenticated(req);
-  const root=goPublishRoot();
+  const root=deps.publishRoot??goPublishRoot(deps.env??process.env);
   const apps:Array<{apiName:string;version:number;tenantId:string}>=[];
-  const tenantApps=root?join(root,'tenants',actor.tenant_id,'apps'):null;
-  if(tenantApps&&existsSync(tenantApps)){
-   for(const appId of readdirSync(tenantApps)){
-    const pointer=join(tenantApps,appId,'current.json');
-    if(!existsSync(pointer))continue;
-    try{
-     const current=JSON.parse(readFileSync(pointer,'utf8')) as {appApi?:string;version?:number};
-     if(!current.appApi||!api.test(current.appApi))continue;
-     await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+current.appApi,'read');
-     apps.push({apiName:current.appApi,version:Number(current.version??0),tenantId:actor.tenant_id});
-    }catch{/* unreadable pointer or no access: not listed */}
-   }
+  for(const {current} of root?await goApps(root,actor.tenant_id):[]){
+   if(!api.test(current.appApi))continue;
+   try{
+    await deps.rbac.require(actor.tenant_id,actor.user_id,'App:'+current.appApi,'read');
+    apps.push({apiName:current.appApi,version:Number(current.version??0),tenantId:actor.tenant_id});
+   }catch{/* no access: not listed */}
   }
   res.setHeader('Cache-Control','private, no-store');
   res.status(200).json({apps});
@@ -613,7 +395,7 @@ export function registerPublishGoRoutes(app:Express,deps:PublishGoDeps){
   const latest=await latestGoPackage(deps,actor,apiName);
   res.setHeader('Cache-Control','private, no-store');
   if(!latest){
-   res.status(404).json({error:'No Go package has been published for this app'});
+   res.status(404).json({error:'No GO app has been published for this app'});
    return;
   }
   res.status(200).json(latest);

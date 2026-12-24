@@ -609,7 +609,7 @@ func (state *actionState) evalReference(ctx context.Context, node *exprNode) (Va
 		return nil, nil
 	case "ThisPage":
 		if len(path) >= 2 && strings.EqualFold(path[0], "Session") && strings.EqualFold(path[1], "Id") {
-			return state.session.FamilyID(), nil
+			return state.session.PageSessionID(), nil
 		}
 		if value, ok := state.inputValue("ThisPage."+joined, joined); ok {
 			return value, nil
@@ -621,7 +621,7 @@ func (state *actionState) evalReference(ctx context.Context, node *exprNode) (Va
 		// @session.Id is the page session, same as
 		// @ThisPage.Session.Id; other session values come from inputs.
 		if strings.EqualFold(joined, "Id") || strings.EqualFold(joined, "Session.Id") {
-			return state.session.FamilyID(), nil
+			return state.session.PageSessionID(), nil
 		}
 		if value, ok := state.inputValue(node.Scope+"."+joined, joined); ok {
 			return value, nil

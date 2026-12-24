@@ -30,6 +30,8 @@ type requestCache struct {
 	// writtenObjects collects objects written in this request,
 	// for changed-data refresh after an action.
 	writtenObjects map[string]bool
+	// written: each record saved or removed, in order.
+	written []WrittenRecord
 	// pageValues: the page's values as this request's action left them.
 	pageValues map[string]Value
 	// company: the tenant's own details, read once in this request.

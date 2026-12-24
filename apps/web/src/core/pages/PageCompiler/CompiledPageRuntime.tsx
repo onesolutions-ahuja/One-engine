@@ -17,6 +17,7 @@ import {notConvertedAction} from './notConverted';
 import {carriedPageState,pageStartKey,type CarriedPageState} from './pageStartAction';
 import {showScreenPairing,installPairedScreensBridge,autoOpenCustomerDisplay} from '../PageRuntime/displayPairingScreen';
 import {ensureTenantBrand,refreshTenantBrand} from '../../branding/tenantBrandLoader';
+import {lateValuesReady,whenTillChanges} from './lateSignInValues';
 import {adjustNumberRecord,type AdjustNumberBinding} from '../PageRuntime/adjustNumberRecord';
 import {executeOpenPageActionNode} from '../PageRuntime/OpenPageActionNode';
 import {signInOpensInApp} from '../PageRuntime/pageActionRouting';
@@ -148,7 +149,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
      body:JSON.stringify({...(script.app?{buildId:script.app.buildId}:{previewId:script.previewId}),object,...body})});
     if(!answer?.ok||!Array.isArray(answer.groups))throw Error('Server groups are not available');
     return {groups:answer.groups,cut:answer.cut===true};
-   });
+   },source=>lateValuesReady(source,{till:()=>loadDeviceTill(request),company:ensureTenantBrand}));
   // Local copy: last rows drawn at once on open (per user; session and followed till in the key).
   const localContext=()=>[sessionId,mirrorDeviceKey(),tillDeviceKey()];
   const data=createCompiledDataLayer(compiled,sourceLoader,store.get,objects,
@@ -158,7 +159,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
    :script?.previewId?'/pages/'+encodeURIComponent(compiled.apiName):'';
   const code=script?.code&&endpoint?createPageCodeRuntime(script.code,{request,endpoint,
    build:script.app?{buildId:script.app.buildId}:{previewId:script.previewId},
-   sessionId:()=>sessionId,state:store.get,page:compiled.apiName,recordId:()=>recordId,
+   sessionId:()=>sessionId,state:store.get,page:compiled.apiName,recordId:()=>recordId,company:ensureTenantBrand,
    local:{key:()=>currentSessionUserId()?'sets|'+compiled.apiName+'|'+fingerprint([script!.code!.recordSets.map((set:{key:string})=>set.key),localContext()]):null,
     read:key=>readLocal(currentSessionUserId(),key),write:(key,value)=>writeLocal(currentSessionUserId(),key,value)},
    // Rows of an Object the page shows now (a product grid): held rows follow them.
@@ -290,6 +291,9 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   });
   // Permissions: reloaded at once when roles change (live notice), and checked every 5 minutes.
   const stopPermissionRefresh=startPermissionRefresh();
+  // This device became another Till while the page is open: its products at once, not at the next timed refresh.
+  const stopTill=whenTillChanges(runtime.compiled.dataSources,id=>{
+   if(!runtime.data.cold(id))void runtime.data.reload(id,true).catch(reportedAs('List reload failed'));});
   // Rows for instant taps and totals: one request with the first data.
   void runtime.code?.loadSets().catch(error=>console.warn('[PageCode] record sets:',error instanceof Error?error.message:error));
   // Held rows for the rows the page shows (option groups of the products on screen)
@@ -406,7 +410,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
   return ()=>{
    runtime.data.stop();
    stopLive();
-   stopBrand();stopPermissionRefresh();
+   stopBrand();stopPermissionRefresh();stopTill();
    unsubscribeShown.forEach(stop=>stop());
    stopMirror();stopPageMessages();unsubscribeSale();
    unsubscribeState?.();

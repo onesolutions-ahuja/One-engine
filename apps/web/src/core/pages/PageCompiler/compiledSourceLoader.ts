@@ -50,7 +50,9 @@ export function withRangeFilters<F extends ServerFilter>(filters:ReadonlyArray<F
  * component. Session parents (the cart of this page session) are discovered
  * once and remembered until that parent Object is written. */
 export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:()=>{sessionId:string;recordId?:string},
- loadPage:RecordPageLoader,loadGroups?:GroupsLoader|null):SourceLoad&{invalidate(objectApiNames?:readonly string[]):void;
+ loadPage:RecordPageLoader,loadGroups?:GroupsLoader|null,
+ /** What the list's filter reads and is not here yet (lateSignInValues.ts). */
+ ready?:(source:CompiledDataSource)=>Promise<void>|undefined):SourceLoad&{invalidate(objectApiNames?:readonly string[]):void;
  search(source:CompiledDataSource,state:State,term:string):Promise<Record<string,unknown>[]>;
  groups(source:ViewedSource,state:State,request:GroupsRequest):Promise<GroupsAnswer>}{
  const sessionParents=new Map<string,{parents:string[];scope:Scope}>();
@@ -95,6 +97,8 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
   &&(!query.filterLogic||!/\b(?:OR|NOT)\b/i.test(query.filterLogic))
   &&(query.filters??[]).every(filter=>filter.operator==='eq'||filter.operator==='isBlank'));
  const load=async(source:ViewedSource,state:State,window:{offset:number;limit:number;fresh?:boolean;cursor?:string})=>{
+  const late=ready?.(source);
+  if(late)await late;
   const {sessionId,recordId}=context();
   const fields=objects.find(object=>object.apiName===source.objectApiName)?.fields??[];
   const query=pageComponentRecordQuery(source.filters,fields,{pageState:state,sessionId,recordId},
@@ -147,6 +151,8 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
  // filter only the browser can run): the chart then groups its loaded rows instead.
  const groups=async(source:ViewedSource,state:State,request:GroupsRequest):Promise<GroupsAnswer>=>{
   if(!loadGroups)throw Error('Server groups are not available on this page');
+  const late=ready?.(source);
+  if(late)await late;
   const {sessionId,recordId}=context();
   const fields=objects.find(object=>object.apiName===source.objectApiName)?.fields??[];
   const query=pageComponentRecordQuery(source.filters,fields,{pageState:state,sessionId,recordId},
@@ -167,6 +173,8 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
  // Search follows the exact same metadata filter and parent-scope rules as the
  // list loader. Never show broader results when a filter cannot run on the server.
  const search=async(source:CompiledDataSource,state:State,term:string)=>{
+  const late=ready?.(source);
+  if(late)await late;
   const {sessionId,recordId}=context();
   const fields=objects.find(object=>object.apiName===source.objectApiName)?.fields??[];
   const query=pageComponentRecordQuery(source.filters,fields,{pageState:state,sessionId,recordId},

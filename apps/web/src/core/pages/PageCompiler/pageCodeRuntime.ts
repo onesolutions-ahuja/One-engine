@@ -23,7 +23,7 @@ import {USER_FIELDS,type PageReference} from '../../../../../server/src/expressi
 import {optimisticIdPrefix} from '../PageRuntime/optimisticIds';
 import {startTap} from './pageTimings';
 import {noteOwnBatch} from './liveChanges';
-import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,permissionValue} from './formulaText';
+import {businessTimeZone,formulaFunction,looksLikeFormula,nodeFunction,onFormulaCompilerReady,sessionValue,tenantValue,companySettingsKnown,permissionValue} from './formulaText';
 import type {Expression} from '../../../../../server/src/expression-engine/FormulaParser.js';
 import {deviceTillState,deviceTillValue,loadDeviceTill,mirrorDeviceKey,openerMirrorKey,subscribeDeviceTill,tillDeviceKey} from '../../authentication/TillDevice/deviceTill';
 
@@ -48,6 +48,9 @@ export class NotHeld extends Error {
  readonly notHeld=true;
  constructor(message:string,readonly object='',readonly criteria?:unknown){super(message);}
 }
+/** A value that arrives a moment after the page opens (Company settings, this device's Till). */
+class StillArriving extends NotHeld {}
+const stillArriving=(why:string):never=>{throw new StillArriving(why);};
 /** A total the server could not give (shown as an error, never as 0). */
 class TotalFailed{constructor(readonly message:string){}}
 const notHeld=(why:string,object='',criteria?:unknown):never=>{throw new NotHeld(why,object,criteria);};
@@ -98,6 +101,8 @@ export type PageCodeHost={
  sessionId():string;
  state():Readonly<Record<string,unknown>>;
  readComponent?(component:string,property:string):unknown;
+ /** Resolves when the Company settings have arrived (or could not be read). */
+ company?():Promise<unknown>;
  /** Page name for speed timings (pageTimings.ts). */
  page?:string;
  /** Ids of the rows of `object` the page shows now (record sets held for shown rows). */
@@ -357,13 +362,18 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    if(path==='cartId'){const id=this.state('activeCartId');return typeof id==='string'?id:'';}
    return sessionValue(path,host.state());
   }
-  tenant(name:string){return tenantValue(name);}
+  /** @ThisTenant.Company.*: a refreshed page opens before the settings arrive. Its Page Load (or an
+   * early tap) then runs on the server, which has them, instead of failing as an unknown value. */
+  tenant(name:string){
+   if(this.mode==='tap'&&!companySettingsKnown())return stillArriving('Company settings are loading');
+   return tenantValue(name);
+  }
   permission(name:string){return permissionValue(name);}
   /** @ThisPage.Till.*: known once this device's Till has loaded; the server decides on save. */
   till(field:string){
    const known=deviceTillState().status;
    if(known==='set'||known==='unset'||known==='error')return deviceTillValue(field);
-   return notHeld('This device\'s Till is loading');
+   return stillArriving('This device\'s Till is loading');
   }
   /** Hand-written SQL runs on the server only: the tap waits for the server's answer. */
   sql():never{return notHeld('SQL runs on the server');}
@@ -850,16 +860,26 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    const batch=((++batches)%0x10000000).toString(16).padStart(8,'0');
    const record=(ev.record&&typeof ev.record==='object'?ev.record:ev) as Row;
    const event={...ev,record,recordId:ev.recordId??record.Id};
-   const tap=new Scope('tap',event,record,batch);
+   let tap=new Scope('tap',event,record,batch);
    const timing=startTap(host.page??'',key);
    let predicted=false;
    const before=new Map(sets);
-   try{
-    await action.run(tap);
-    predicted=true;
-   }catch(error){
-    if(!(error instanceof NotHeld))throw error;
-    note(key,error.object?'unheld:'+error.object:'unheld',error.object||undefined,error.criteria);
+   // Nothing in it for the server to save or read (IF(company setting, SCREEN(a), SCREEN(b))): it runs here only.
+   const hereOnly=!action.server&&!action.data&&!action.reads.length;
+   for(let waited=false;;waited=true){
+    try{
+     await action.run(tap);
+     predicted=true;
+    }catch(error){
+     if(!(error instanceof NotHeld))throw error;
+     if(hereOnly&&!waited&&error instanceof StillArriving){
+      await Promise.all([host.company?.(),usesTill?loadDeviceTill(host.request):undefined]);
+      tap=new Scope('tap',event,record,batch);
+      continue;
+     }
+     note(key,error.object?'unheld:'+error.object:'unheld',error.object||undefined,error.criteria);
+    }
+    break;
    }
    // Screen-only action (STATE, SCREEN, LOCKSCREEN): nothing to save. One that reads rows
    // this screen does not hold (COUNTIFS on another Object, say) runs on the server instead.

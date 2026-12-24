@@ -176,7 +176,7 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Cheeseburger')).dy),
       );
       // Second tap reverses.
-      await tester.tap(find.text('PRICE ▲'));
+      await tester.tap(find.text('PRICE'));
       await tester.pump();
       expect(
         tester.getTopLeft(find.text('Cheeseburger')).dy,
@@ -217,6 +217,31 @@ void main() {
       expect(find.text('100 of 200 records'), findsOneWidget);
       expect(find.text('Item 199'), findsNothing);
       expect(find.byType(ListView), findsOneWidget);
+    });
+
+    testWidgets('a stored date shows as the raw value, a text does not',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(harness(
+        SmartTable(
+          binding: rowsBinding([
+            {
+              'Id': 'r1',
+              'Day': '2026-12-11',
+              'Starts': '2026-12-11T09:30:05.120Z',
+              'Code': '2026-12-12',
+            },
+            {'Id': 'r2', 'Day': null, 'Starts': '2026-12-11T10:00:00Z'},
+          ]),
+          tableColumns: 'Day, Starts, Code',
+          tableDateColumns: 'Day, Starts',
+        ),
+        width: 900,
+        height: 360,
+      ));
+      expect(find.text('2026-12-11T00:00:00.000Z'), findsOneWidget);
+      expect(find.text('2026-12-11T09:30:05.120Z'), findsOneWidget);
+      expect(find.text('2026-12-11T10:00:00.000Z'), findsOneWidget);
+      expect(find.text('2026-12-12'), findsOneWidget);
     });
 
     testWidgets('loading state hides empty state', (WidgetTester tester) async {

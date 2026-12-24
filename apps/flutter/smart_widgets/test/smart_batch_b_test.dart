@@ -91,6 +91,27 @@ void main() {
       await golden(tester, 'smart_selector_default');
     });
 
+    testWidgets('choices typed on the component', (WidgetTester tester) async {
+      Object? picked;
+      await tester.pumpWidget(overlayHarness(
+        SmartSelector(
+          label: 'Pay by',
+          options: const <Object?>['Cash', 'Card'],
+          onChange: (Object? value) => picked = value,
+        ),
+        width: 260,
+        height: 48,
+      ));
+      expect(find.text('Pay by'), findsOneWidget);
+      await tester.tap(find.byType(SmartSelector));
+      await tester.pump();
+      expect(find.text('Cash'), findsOneWidget);
+      await tester.tap(find.text('Card'));
+      await tester.pump();
+      expect((picked as Map)['value'], 'Card');
+      expect(find.text('Card'), findsOneWidget);
+    });
+
     testWidgets('selected value', (WidgetTester tester) async {
       await tester.pumpWidget(harness(
         SmartSelector(

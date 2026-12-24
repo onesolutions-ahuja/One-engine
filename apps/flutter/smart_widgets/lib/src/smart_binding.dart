@@ -106,6 +106,7 @@ class SmartBinding {
     this.options,
     this.rows,
     this.onChange,
+    this.onPick,
     this.onTap,
     this.reportApi,
     this.timeZone,
@@ -114,6 +115,7 @@ class SmartBinding {
     this.serverSortFields,
     this.totalRows,
     this.fieldRule,
+    this.loading,
   });
 
   /// Resolved bound value: label/textbox text, toggle bool,
@@ -155,6 +157,10 @@ class SmartBinding {
   /// still fire; the binding wins for the value.
   final Future<void> Function(Object? value)? onChange;
 
+  /// A picked tab or choice with what it is called: {value, label,
+  /// record}, told just before [onChange], which carries the value alone.
+  final void Function(Map<String, Object?> pick)? onPick;
+
   /// Tap the host must handle (button). See [onChange].
   final Future<void> Function(Object? value)? onTap;
 
@@ -194,6 +200,9 @@ class SmartBinding {
   /// Rights on the linked field; null when the box has none.
   final SmartFieldRule? fieldRule;
 
+  /// The page has not had its first answer: an empty list says nothing yet.
+  final bool? loading;
+
   static const Object _unchanged = Object();
 
   SmartBinding copyWith({
@@ -208,6 +217,7 @@ class SmartBinding {
     Object? options = _unchanged,
     Object? rows = _unchanged,
     Object? onChange = _unchanged,
+    Object? onPick = _unchanged,
     Object? onTap = _unchanged,
     Object? reportApi = _unchanged,
     Object? timeZone = _unchanged,
@@ -216,6 +226,7 @@ class SmartBinding {
     Object? serverSortFields = _unchanged,
     Object? totalRows = _unchanged,
     Object? fieldRule = _unchanged,
+    Object? loading = _unchanged,
   }) {
     return SmartBinding(
       value: identical(value, _unchanged) ? this.value : value,
@@ -241,6 +252,9 @@ class SmartBinding {
       onChange: identical(onChange, _unchanged)
           ? this.onChange
           : onChange as Future<void> Function(Object? value)?,
+      onPick: identical(onPick, _unchanged)
+          ? this.onPick
+          : onPick as void Function(Map<String, Object?> pick)?,
       onTap: identical(onTap, _unchanged)
           ? this.onTap
           : onTap as Future<void> Function(Object? value)?,
@@ -263,6 +277,7 @@ class SmartBinding {
       fieldRule: identical(fieldRule, _unchanged)
           ? this.fieldRule
           : fieldRule as SmartFieldRule?,
+      loading: identical(loading, _unchanged) ? this.loading : loading as bool?,
     );
   }
 
@@ -280,6 +295,7 @@ class SmartBinding {
       listEquals(other.options, options) &&
       listEquals(other.rows, rows) &&
       other.onChange == onChange &&
+      other.onPick == onPick &&
       other.onTap == onTap &&
       other.reportApi == reportApi &&
       other.timeZone == timeZone &&
@@ -287,7 +303,8 @@ class SmartBinding {
       other.onSortRequest == onSortRequest &&
       listEquals(other.serverSortFields, serverSortFields) &&
       other.totalRows == totalRows &&
-      other.fieldRule == fieldRule;
+      other.fieldRule == fieldRule &&
+      other.loading == loading;
 
   @override
   int get hashCode => Object.hash(
@@ -301,7 +318,7 @@ class SmartBinding {
         error,
         options == null ? null : Object.hashAll(options!),
         rows == null ? null : Object.hashAll(rows!),
-        onChange,
+        Object.hash(onChange, onPick),
         onTap,
         reportApi,
         timeZone,
@@ -310,6 +327,7 @@ class SmartBinding {
         serverSortFields == null ? null : Object.hashAll(serverSortFields!),
         totalRows,
         fieldRule,
+        loading,
       );
 }
 
@@ -361,7 +379,7 @@ class SmartBoundBuilder extends StatelessWidget {
 /// title / aria). Returns [child] untouched when neither applies, so
 /// unbound rendering and goldens do not change.
 Widget smartBindingWrap(SmartBinding binding, Widget child,
-    {bool hiddenDots = true}) {
+    {bool hiddenDots = true, bool canHide = true}) {
   Widget wrapped = child;
   final SmartFieldRule? rule = binding.fieldRule;
   if (rule != null && (rule.hidden || rule.locked || rule.required)) {
@@ -433,7 +451,7 @@ Widget smartBindingWrap(SmartBinding binding, Widget child,
   if (error != null && error.isNotEmpty) {
     wrapped = Semantics(container: true, label: error, child: wrapped);
   }
-  if (binding.visible == false) {
+  if (canHide && binding.visible == false) {
     wrapped = Visibility(
       visible: false,
       maintainState: true,

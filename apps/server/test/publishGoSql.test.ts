@@ -470,13 +470,13 @@ test('PublishGO converts and stores the package in PostgreSQL (real DB)',
   assert.ok(assetRows.length>=1);
   assert.ok(Buffer.isBuffer(assetRows[0].content)&&assetRows[0].content.length>0);
 
-  // Blocked conversion writes no row: unknown object in a new version.
+  // Blocked conversion writes no row: a version with print templates only has no page to open.
   const badPageId=(await db.query<{id:string}>(
    "INSERT INTO md_page_definitions(tenant_id,api_name,title,enabled) VALUES($1,'bad_page','Bad',true) RETURNING id",
    [tenant])).rows[0]!.id;
   await db.query('INSERT INTO md_lightning_page_details'
    +'(tenant_id,page_id,page_type,layout_mode,canvas_width,canvas_height,status,devices)'
-   +" VALUES($1,$2,'App Page','free-canvas',1920,1080,'Active','{Desktop}')",[tenant,badPageId]);
+   +" VALUES($1,$2,'Print Template','free-canvas',1920,1080,'Active','{Desktop}')",[tenant,badPageId]);
   await db.query('INSERT INTO md_page_layout_versions'
    +'(tenant_id,page_id,variant,version,page_label,layout_mode,canvas_width,canvas_height)'
    +" VALUES($1,$2,'Desktop',1,'Bad','free-canvas',1920,1080)",[tenant,badPageId]);

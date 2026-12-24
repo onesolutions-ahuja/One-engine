@@ -7,6 +7,8 @@
 // host-resolved (plain page keys); a formula string starting with '='
 // is unresolved and shows every page / the first, like web loading.
 
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import 'smart_mask.dart';
@@ -54,8 +56,10 @@ class SmartMultipage extends SmartMultipageProps {
     if (visible == false) return const SizedBox.shrink();
     return SmartBoundBuilder(
       binding: binding,
+      // The published MultiPage has no Show when: it always draws.
       builder: (BuildContext context, SmartBinding bound) => smartBindingWrap(
-          bound, _SmartMultipageView(multipage: this, bound: bound)),
+          bound, _SmartMultipageView(multipage: this, bound: bound),
+          canHide: false),
     );
   }
 }
@@ -289,6 +293,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
       ),
     );
 
+    final double edge = smartColor(multipage.borderColor) == null ? 0 : 1;
     return DecoratedBox(
       decoration: SmartDecoration(
         color: smartColor(multipage.backgroundColor) ?? const Color(0xFFFFFFFF),
@@ -298,8 +303,12 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
         borderRadius: BorderRadius.circular(smartNumber(multipage.radius, 12)),
         boxShadow: smartShadow(multipage.shadow),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(smartNumber(multipage.radius, 12)),
+      child: Padding(
+        // The line takes its room: the pages start inside it.
+        padding: EdgeInsets.all(edge),
+        child: ClipRRect(
+        borderRadius: BorderRadius.circular(
+            math.max(0, smartNumber(multipage.radius, 12) - edge)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -316,6 +325,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
                   : open.child,
             ),
           ],
+        ),
         ),
       ),
     );

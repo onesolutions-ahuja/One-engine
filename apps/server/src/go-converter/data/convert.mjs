@@ -361,7 +361,42 @@ export function convertFilterExpression(node, object, aliases = new Map()) {
   return { op: 'expression-test', expression: node };
 }
 
+/**
+ * A filter value picked from the page ({source: 'Session' | 'PageState' |
+ * 'CollectionState' | 'CurrentRecord', key}) -> the reference the server
+ * reads (web resolvePageFilterValue). Null for one nobody knows.
+ */
+function pageFilterReference(value) {
+  const path = value.source === 'Session' ? ['Session', 'Id']
+    : value.source === 'CurrentRecord' ? ['Input', 'recordId']
+      : ['PageState', 'CollectionState'].includes(value.source) && typeof value.key === 'string' && value.key
+        ? value.key.split('.') : null;
+  return path && { kind: 'reference', scope: 'ThisPage', path: ['ThisPage', ...path], raw: ['ThisPage', ...path].join('.') };
+}
+
+/**
+ * The condition with such a value. While the page has no value the web shows
+ * no rows, or leaves the condition out when it is set to be skipped.
+ */
+function pageValueCondition(node, value, logic, warn) {
+  const reference = pageFilterReference(value);
+  if (!reference) {
+    warn(`ERROR: filter on ${node.field}: unknown value ${JSON.stringify(value)}; it shows no rows`);
+    return { op: 'const', value: false };
+  }
+  const state = ['PageState', 'CollectionState'].includes(value.source);
+  const leftOut = { op: 'const', value: logic !== 'OR' };
+  const blank = { kind: 'call', name: 'ISBLANK', category: 'universal', args: [reference] };
+  const condition = { op: 'if', condition: blank,
+    then: state && value.skipWhenBlank === true ? leftOut : { op: 'const', value: false },
+    else: { ...node, value: reference } };
+  if (!state || value.allWhenStar !== true) return condition;
+  return { op: 'if', then: leftOut, else: condition,
+    condition: { kind: 'binary', operator: '=', left: reference, right: { kind: 'literal', value: '*' } } };
+}
+
 function convertStructuredFilters(filters, filterLogic, warn = () => {}) {
+  const logicOf = String(filterLogic ?? 'AND').toUpperCase();
   if (!Array.isArray(filters)) { warn('filters property is not a list; ignored'); return null; }
   const children = filters.flatMap((filter) => {
     if (!filter || typeof filter !== 'object') { warn('structured filter is not an object; stripped'); return []; }
@@ -377,7 +412,10 @@ function convertStructuredFilters(filters, filterLogic, warn = () => {}) {
       relationshipPath: related ? [field, related] : [field],
     };
     if (operator !== 'isBlank' && operator !== 'isNotBlank') {
-      // Value copied exactly: scalar, list, or {source:'Session'} style marker.
+      if (filter.value && typeof filter.value === 'object' && !Array.isArray(filter.value)) {
+        return [pageValueCondition(node, filter.value, logicOf, warn)];
+      }
+      // Value copied exactly: scalar or list.
       node.value = filter.value;
     }
     return [node];
@@ -502,12 +540,17 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
   const blockedSeen = new Set();
   // One entry per distinct problem per component: the same unknown field in
   // a component query and its filterFormula reference is one publish block.
-  const pushBlocked = (key, reason) => {
+  // holder: the action, sub or nested part it sits in, so the converter can
+  // take out that part alone.
+  const pushBlocked = (key, reason, holder) => {
     const componentKey = String(key).split('#')[0].split('/').slice(0, 2).join('/');
     const dedupeKey = `${componentKey}|${reason}`;
-    if (blockedSeen.has(dedupeKey)) return;
+    if (!holder && blockedSeen.has(dedupeKey)) return;
+    if (holder && blocked.some((item) => item.holder === holder)) return;
     blockedSeen.add(dedupeKey);
-    blocked.push({ key, reason });
+    const item = { key, reason };
+    if (holder) Object.defineProperty(item, 'holder', { value: holder, enumerable: false });
+    blocked.push(item);
   };
   const counts = {
     bindings: Object.keys(bindingMap).length,
@@ -562,6 +605,14 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
       block(`unknown field ${object}.${field} (not in supplied schema)`);
     }
   };
+  // A column or sort order on a field that is gone: that one shows nothing.
+  const hasField = (key, object, field) => {
+    try { checkObjectField(key, object, field); return true; } catch (error) {
+      if (!(error instanceof DataBlocked)) throw error;
+      warn(`ERROR: ${key}: ${error.message}`);
+      return false;
+    }
+  };
   const checkFilterFields = (key, object, tree) => {
     if (!supplied || !tree) return;
     for (const node of walkNodes(tree)) {
@@ -577,7 +628,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
       typed = classifyReference(node, ctx, knownObjects);
     } catch (error) {
       if (error instanceof DataBlocked) {
-        pushBlocked(ctx.key, error.message);
+        pushBlocked(ctx.key, error.message, ctx.holder);
         counts.references += 1;
         counts.referencesByType.blocked = (counts.referencesByType.blocked ?? 0) + 1;
         return null;
@@ -592,7 +643,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
       try {
         checkObjectField(ctx.key, typed.object, typed.field);
       } catch (error) {
-        pushBlocked(ctx.key, error.message);
+        pushBlocked(ctx.key, error.message, ctx.holder);
         return typed;
       }
     }
@@ -624,7 +675,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
     if (node.kind === 'call' && node.name === 'VERIFYPIN') {
       const args = node.args ?? [];
       if (args.length < 1 || args.length > 2) {
-        pushBlocked(ctx.key, `VERIFYPIN takes 1-2 arguments, got ${args.length}`);
+        pushBlocked(ctx.key, `VERIFYPIN takes 1-2 arguments, got ${args.length}`, ctx.holder);
       } else {
         verifyPin.push({ key: `${ctx.key}#${pathLabel}`, kind: 'verify-pin', args });
         counts.verifyPin += 1;
@@ -693,7 +744,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
       counts.aggregates[node.name] = (counts.aggregates[node.name] ?? 0) + 1;
     } catch (error) {
       if (!(error instanceof DataBlocked)) throw error;
-      pushBlocked(key, error.message);
+      pushBlocked(key, error.message, ctx.holder);
     }
   }
 
@@ -731,7 +782,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
       if (!object) walkExpression(args[0], ctx, `${pathLabel}.source`);
     } catch (error) {
       if (!(error instanceof DataBlocked)) throw error;
-      pushBlocked(key, error.message);
+      pushBlocked(key, error.message, ctx.holder);
     }
   }
 
@@ -740,7 +791,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
     const args = node.args ?? [];
     const name = nodeName(args[0]);
     if (!name || args.length < 2) {
-      pushBlocked(key, 'COLLECTION needs a name and at least one item');
+      pushBlocked(key, 'COLLECTION needs a name and at least one item', ctx.holder);
     } else {
       collections.push({ key, kind: 'collection', name, items: args.slice(1) });
       counts.collections += 1;
@@ -825,7 +876,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
       counts.steps[name] = (counts.steps[name] ?? 0) + 1;
     } catch (error) {
       if (!(error instanceof DataBlocked)) throw error;
-      pushBlocked(key, error.message);
+      pushBlocked(key, error.message, ctx.holder);
     }
   }
 
@@ -876,8 +927,8 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
                 const fieldPath = value.startsWith(`${objectName}.`)
                   ? value.slice(objectName.length + 1).split('.')
                   : !value.includes('.') ? [value] : null;
-                if (fieldPath && FIELD_PATH.test(fieldPath.join('.'))) {
-                  checkObjectField(componentKey, objectName, fieldPath[0]);
+                if (fieldPath && FIELD_PATH.test(fieldPath.join('.'))
+                  && hasField(componentKey, objectName, fieldPath[0])) {
                   if (!fields.some((f) => f.field === fieldPath[0]
                     && f.relationshipPath.join('.') === fieldPath.join('.'))) {
                     fields.push({ field: fieldPath[0], relationshipPath: fieldPath, property });
@@ -923,7 +974,7 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
                 let fieldPath = match[1].split('.');
                 if (fieldPath.length > 1 && fieldPath[0].toLowerCase() === objectName.toLowerCase())
                   fieldPath = fieldPath.slice(1);
-                checkObjectField(componentKey, objectName, fieldPath[0]);
+                if (!hasField(componentKey, objectName, fieldPath[0])) continue;
                 sort.push({
                   field: fieldPath[0], relationshipPath: fieldPath,
                   // Direction only when saved; missing stays missing and the
@@ -939,14 +990,14 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
                 let fieldPath = sortField.split('.');
                 if (fieldPath.length > 1 && fieldPath[0].toLowerCase() === objectName.toLowerCase())
                   fieldPath = fieldPath.slice(1);
-                checkObjectField(componentKey, objectName, fieldPath[0]);
+                const known = hasField(componentKey, objectName, fieldPath[0]);
                 let direction = props.sortDirection?.value;
                 if (direction !== undefined && direction !== ''
                   && !['asc', 'desc'].includes(String(direction).toLowerCase())) {
                   warn(`${componentKey}: unknown sortDirection ${JSON.stringify(direction)} stripped`);
                   direction = undefined;
                 }
-                sort.push({
+                if (known) sort.push({
                   field: fieldPath[0], relationshipPath: fieldPath,
                   ...(direction ? { direction: String(direction).toLowerCase() } : {}),
                 });
@@ -999,20 +1050,20 @@ export function convertDataPackage({ ui = null, functions = null, bindings = nul
     if (!binding || typeof binding !== 'object') continue;
     if (binding.kind === 'action-flows') {
       for (const [event, flow] of Object.entries(binding.events ?? {})) {
-        walkSteps(flow?.steps, { ...ctx, aliases: new Map() }, `event.${event}`);
+        walkSteps(flow?.steps, { ...ctx, aliases: new Map(), holder: flow }, `event.${event}`);
       }
     } else if (binding.kind === 'nested') {
       for (const node of walkNodes(binding.converted)) {
-        if (node.kind === 'reference') recordReference(node, ctx);
-        if (Array.isArray(node.steps)) walkSteps(node.steps, { ...ctx, aliases: new Map() }, 'nested');
+        if (node.kind === 'reference') recordReference(node, { ...ctx, holder: node });
+        if (Array.isArray(node.steps)) walkSteps(node.steps, { ...ctx, aliases: new Map(), holder: node }, 'nested');
       }
     } else if (binding.kind === 'general-code') {
       for (const [sub, subBody] of Object.entries(binding.subs ?? {})) {
         walkSteps(Array.isArray(subBody) ? subBody : subBody?.steps,
-          { ...ctx, aliases: new Map() }, `sub.${sub}`);
+          { ...ctx, aliases: new Map(), ...(Array.isArray(subBody?.steps) ? { holder: subBody } : {}) }, `sub.${sub}`);
       }
     } else if (binding.kind === 'action') {
-      walkSteps(binding.steps, ctx, 'action');
+      walkSteps(binding.steps, { ...ctx, holder: binding }, 'action');
     } else if (binding.kind === 'expression') {
       walkExpression(binding.expression, ctx, property);
     } else if (binding.kind === 'data-reference') {

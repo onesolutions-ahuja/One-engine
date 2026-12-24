@@ -42,3 +42,34 @@ test('a template page is named in the warnings and never blocks', () => {
   assert.notEqual(template.status, 'blocked');
   assert.ok(!convert('free-canvas', parts).report.warnings.some((text) => /template page/.test(text)));
 });
+
+test('a box that sets nothing itself takes the look of the box round it', () => {
+  const box = (id, layoutParentId, properties = {}, type = 'smart_container') =>
+    ({ id, type, position: { x: 0, y: 0, width: 100, height: 100 }, properties: { layoutParentId, layoutContainer: true, ...properties } });
+  const { packages } = convert('free-canvas', [
+    box('tabs', undefined, { radius: 0, borderWidth: 2, borderColor: '#112233', backgroundColor: '#eeeeee' }, 'smart_multipage'),
+    box('page', 'tabs'),
+    box('inner', 'page', { radius: 9, borderColor: '#445566' }),
+    box('alone'),
+    box('colour', undefined, { borderColor: '#778899' }),
+    box('plain', 'colour'),
+  ]);
+  const found = {};
+  const walk = (list) => list.forEach((node) => { found[node.id] = node.properties; walk(node.children); });
+  walk(packages.ui.pages[0].components);
+  const look = (id) => ['radius', 'borderWidth', 'borderColor', 'backgroundColor'].map((key) => found[id][key]);
+  assert.deepEqual(look('page'), [0, 2, '#112233', '#eeeeee']);
+  assert.deepEqual(look('inner'), [9, 2, '#445566', '#eeeeee']);
+  assert.equal(found.alone.borderWidth, undefined);
+  assert.notEqual(found.plain.borderColor, '#778899', 'a colour alone draws no line');
+});
+
+test('a MultiPage always draws: the published one has no Show when', () => {
+  const { packages } = convert('free-canvas', [
+    { id: 'mp', type: 'smart_multipage', position: { x: 0, y: 0, width: 100, height: 100 }, properties: { visibleFormula: '=FALSE' } },
+    { id: 'text', type: 'smart_label', position: { x: 0, y: 0, width: 10, height: 10 }, properties: { visibleFormula: '=FALSE' } },
+  ]);
+  const [mp, text] = ['mp', 'text'].map((id) => packages.ui.pages[0].components.find((node) => node.id === id));
+  assert.equal(mp.properties.visibleFormula, undefined);
+  assert.ok(text.properties.visibleFormula);
+});

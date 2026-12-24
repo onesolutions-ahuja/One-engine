@@ -74,6 +74,7 @@ class SmartSelector extends SmartSelectorProps {
     super.objectApiName,
     super.objectApiName2,
     super.objectApiName3,
+    super.options,
     super.pageIcon,
     super.radius,
     super.selectorMultiSelect,
@@ -129,7 +130,38 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
   bool get _controlled => _bound.onChange != null;
   bool get _multi => _component.selectorMultiSelect;
 
-  List<SmartOption> get _allOptions => _bound.options ?? const <SmartOption>[];
+  // The rows from the server, else the choices typed on the component.
+  List<SmartOption> get _allOptions => _bound.options ?? _fixedOptions;
+
+  /// Web: a plain choice is its own value and caption; a typed row gives them.
+  List<SmartOption> get _fixedOptions {
+    final Object choices = _component.options;
+    if (choices is! List) return const <SmartOption>[];
+    Object? first(Map<Object?, Object?> row, List<String> names) {
+      for (final String name in names) {
+        if (row[name] != null) return row[name];
+      }
+      return null;
+    }
+
+    return <SmartOption>[
+      for (int index = 0; index < choices.length; index++)
+        if (choices[index] case final Map<Object?, Object?> row)
+          SmartOption(
+            value: first(row, const <String>['value', 'Id', 'id']) ?? index,
+            label:
+                '${first(row, const <String>['label', 'Name', 'name', 'title', 'id']) ?? ''}',
+            record: row.cast<String, Object?>(),
+          )
+        else
+          SmartOption(
+            value: choices[index],
+            label: '${choices[index] ?? ''}',
+            record: <String, Object?>{'Name': choices[index]},
+          ),
+    ];
+  }
+
   List<SmartOption> get _options =>
       _allOptions.length > 200 ? _allOptions.sublist(0, 200) : _allOptions;
   int get _cut => _allOptions.length > 200 ? _allOptions.length : 0;
@@ -216,6 +248,12 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
     final SmartOption option = _options[index];
     if (option.disabled) return;
     if (!_controlled) setState(() => _active = index);
+    _bound.onPick?.call(<String, Object?>{
+      'index': index,
+      'value': option.value,
+      'label': option.label,
+      'record': option.record,
+    });
     _bound.onChange?.call(option.value);
     _component.onChange?.call(<String, Object?>{
       'index': index,
@@ -232,6 +270,10 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
         .toList();
     final String value =
         chosen.map((SmartOption option) => '${option.value}').join(';');
+    _bound.onPick?.call(<String, Object?>{
+      'value': value,
+      'label': chosen.map((SmartOption option) => option.label).join(', '),
+    });
     _bound.onChange?.call(value);
     _component.onChange?.call(<String, Object?>{
       'value': value,
@@ -358,11 +400,10 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
     final double fontSize = smartNumber(component.textSize, 16);
     // Page appearance textColor colours the single <select> only;
     // the multi-select button is not matched by the web selector.
-    final Color foreground = (!_multi
-            ? smartColor(component.textColor)
-            : null) ??
-        smartColor(component.labelColor) ??
-        const Color(0xFF263B56);
+    // A page gives it its own near-black, not the label colour.
+    final Color foreground = !_multi
+        ? smartColor(component.textColor) ?? const Color(0xFF1D1D1F)
+        : smartColor(component.labelColor) ?? const Color(0xFF263B56);
     final bool empty = !_multi && _selected < 0;
     final String shown;
     if (_multi) {
@@ -396,7 +437,9 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
                     ? smartAppearanceNumber(component.borderWidth, 0, 24) ?? 1
                     : 1),
         borderRadius: radius,
-        boxShadow: smartShadow(component.shadow),
+        boxShadow: _multi
+            ? smartShadow(component.shadow)
+            : smartPageShadow(component.shadow),
       ),
       child: Padding(
         padding: !_multi &&
@@ -436,10 +479,10 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
               )
             else
               _multi
-                  ? WebText(
-                      '▾',
-                      style: smartTextStyle(
-                          fontSize: fontSize, color: foreground, height: 1.5),
+                  // The ▾ sign, drawn: a font without it shows a dot.
+                  ? CustomPaint(
+                      size: Size(fontSize * 0.5, fontSize * 0.4),
+                      painter: _DownSignPainter(foreground),
                     )
                   : CustomPaint(
                       size: const Size(10, 6),
@@ -993,6 +1036,24 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
 }
 
 /// The arrow a browser draws in a drop-down: 10 by 6, two 2px strokes.
+class _DownSignPainter extends CustomPainter {
+  const _DownSignPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawPath(
+        Path()
+          ..lineTo(size.width, 0)
+          ..lineTo(size.width / 2, size.height)
+          ..close(),
+        Paint()..color = color,
+      );
+
+  @override
+  bool shouldRepaint(_DownSignPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
 class _DropArrowPainter extends CustomPainter {
   const _DropArrowPainter(this.color);
 

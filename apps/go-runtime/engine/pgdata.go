@@ -238,6 +238,18 @@ func (native *nativeObject) filterSQL(filter *Filter, builder *sqlBuilder, tenan
 		return "NOT (" + present + ")", nil
 	case FilterIsNotBlank:
 		return present, nil
+	}
+	// A value that is no id, number or date where the field holds one equals
+	// no record (web: "none" in a drop-down); it is not a database error.
+	if !blankOperatorValue(filter) && !valueFits(filter.Value, meta) {
+		switch filter.Operator {
+		case FilterEqual, FilterLess, FilterLessEqual, FilterGreater, FilterGreaterEq:
+			return "false", nil
+		case FilterNotEqual:
+			return "true", nil
+		}
+	}
+	switch filter.Operator {
 	case FilterEqual:
 		if isBlankValue(filter.Value) {
 			return "NOT (" + present + ")", nil
@@ -287,9 +299,14 @@ func (native *nativeObject) filterSQL(filter *Filter, builder *sqlBuilder, tenan
 			return fmt.Sprintf("EXISTS (SELECT 1 FROM md_record_multi_values mv WHERE mv.tenant_id = %s AND mv.record_id = r.id AND mv.field_api = %s AND mv.value = ANY(%s::text[]))",
 				builder.bind(tenantID), builder.bind(filter.Field), builder.bind(texts)), nil
 		}
-		placeholders := make([]string, len(options))
-		for index, option := range options {
-			placeholders[index] = builder.bindTyped(option, meta)
+		placeholders := make([]string, 0, len(options))
+		for _, option := range options {
+			if valueFits(option, meta) {
+				placeholders = append(placeholders, builder.bindTyped(option, meta))
+			}
+		}
+		if len(placeholders) == 0 {
+			return "false", nil
 		}
 		return fmt.Sprintf("%s IN (%s)", expression, strings.Join(placeholders, ", ")), nil
 	}
@@ -326,6 +343,31 @@ func (builder *sqlBuilder) bindTyped(value Value, meta nativeField) string {
 		return placeholder + "::" + meta.sqlType
 	}
 	return placeholder + "::text"
+}
+
+// blankOperatorValue: "= blank" and "<> blank" have their own meaning.
+func blankOperatorValue(filter *Filter) bool {
+	return isBlankValue(filter.Value) &&
+		(filter.Operator == FilterEqual || filter.Operator == FilterNotEqual)
+}
+
+var (
+	uuidText = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	dateText = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
+)
+
+// valueFits reports whether the database can read the value as the field's type.
+func valueFits(value Value, meta nativeField) bool {
+	switch meta.sqlType {
+	case "uuid":
+		return uuidText.MatchString(strings.TrimSpace(fmt.Sprint(value)))
+	case "numeric":
+		_, ok := numberValue(value)
+		return ok
+	case "date", "timestamptz":
+		return dateText.MatchString(strings.TrimSpace(fmt.Sprint(value)))
+	}
+	return true
 }
 
 func databaseValue(value Value, meta nativeField) any {
@@ -550,10 +592,10 @@ func (native *nativeObject) selectColumns() string {
 func (native *nativeObject) assembleRecord(row map[string]any) Record {
 	record := Record{"Id": rowString(row, "id")}
 	if createdAt, ok := row["created_at"].(time.Time); ok {
-		record["CreatedAt"] = createdAt.UTC().Format(time.RFC3339)
+		record["CreatedAt"] = createdAt.UTC().Format(storedTime)
 	}
 	if updatedAt, ok := row["updated_at"].(time.Time); ok {
-		record["LastModifiedDate"] = updatedAt.UTC().Format(time.RFC3339)
+		record["LastModifiedDate"] = updatedAt.UTC().Format(storedTime)
 	}
 	if owner := rowString(row, "owner_id"); owner != "" {
 		record["OwnerId"] = owner
@@ -598,13 +640,16 @@ func (native *nativeObject) assembleRecord(row map[string]any) Record {
 	return record
 }
 
+// storedTime is how the platform hands out a stored time.
+const storedTime = "2006-01-02T15:04:05.000Z"
+
 func normalizeFieldValue(value any, meta nativeField) Value {
 	switch typed := value.(type) {
 	case time.Time:
 		if meta.sqlType == "date" {
 			return typed.Format("2006-01-02")
 		}
-		return typed.UTC().Format(time.RFC3339)
+		return typed.UTC().Format(storedTime)
 	case []byte:
 		return string(typed)
 	default:

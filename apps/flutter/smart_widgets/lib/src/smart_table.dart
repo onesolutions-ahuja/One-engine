@@ -11,6 +11,7 @@ import 'smart_binding.dart';
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_table.props.g.dart';
@@ -201,6 +202,7 @@ class SmartTable extends SmartTableProps {
     super.tableColumns,
     super.tableRadius,
     super.tableShadow,
+    super.tableDateColumns,
     super.tableShowWhen,
     super.tableSort,
     super.textSize,
@@ -239,6 +241,17 @@ String _plain(Object? value) {
   if (value == null) return '';
   if (value is Map) return _plain(value['Name']);
   return '$value';
+}
+
+/// A stored date as the web table shows it: 2026-12-11T00:00:00.000Z.
+String _rawDate(String held) {
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(held)) return held;
+  final DateTime? when = DateTime.tryParse(
+      held.length == 10 ? '${held}T00:00:00Z' : held.replaceFirst(' ', 'T'));
+  if (when == null) return held;
+  return DateTime.fromMillisecondsSinceEpoch(when.millisecondsSinceEpoch,
+          isUtc: true)
+      .toIso8601String();
 }
 
 bool _truthy(Object? value) =>
@@ -353,7 +366,8 @@ Widget _emptyState(
               title,
               textAlign: TextAlign.center,
               style: smartTextStyle(
-                fontSize: 17,
+                fontSize: 20.8,
+                height: 1.2,
                 color: const Color(0xFF1D1D1F),
                 fontWeight: FontWeight.w700,
               ),
@@ -364,7 +378,7 @@ Widget _emptyState(
               subtitle,
               textAlign: TextAlign.center,
               style: smartTextStyle(
-                fontSize: 14,
+                fontSize: 13,
                 color: const Color(0xFF8E8E93),
                 height: 1.35,
               ),
@@ -446,7 +460,10 @@ Widget _loadingState(String label) {
 
 class _TableColumn {
   const _TableColumn(this.key, this.index, this.overrideSource,
-      {this.header = '', this.align = '', this.color = ''});
+      {this.header = '',
+      this.align = '',
+      this.color = '',
+      this.date = false});
   final String key;
   final int index;
   final String? overrideSource;
@@ -456,6 +473,9 @@ class _TableColumn {
   final String header;
   final String align;
   final String color;
+
+  /// Holds a stored date or time.
+  final bool date;
 
   String get headerText => header.trim().isNotEmpty ? header : key;
 }
@@ -481,6 +501,16 @@ class _SmartTableBody extends StatefulWidget {
 }
 
 class _SmartTableBodyState extends State<_SmartTableBody> {
+  final ScrollController _scroll = ScrollController();
+  final ScrollController _across = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _across.dispose();
+    super.dispose();
+  }
+
   String? _selectedId;
   String? _sortKey;
   String? _sortDirection;
@@ -543,6 +573,10 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
     final List<String> headers = [table.column1Header, table.column2Header, table.column3Header, table.column4Header, table.column5Header, table.column6Header, table.column7Header, table.column8Header, table.column9Header, table.column10Header, table.column11Header, table.column12Header];
     final List<String> aligns = [table.column1Align, table.column2Align, table.column3Align, table.column4Align, table.column5Align, table.column6Align, table.column7Align, table.column8Align, table.column9Align, table.column10Align, table.column11Align, table.column12Align];
     final List<String> colors = [table.column1Color, table.column2Color, table.column3Color, table.column4Color, table.column5Color, table.column6Color, table.column7Color, table.column8Color, table.column9Color, table.column10Color, table.column11Color, table.column12Color];
+    final Set<String> dates = table.tableDateColumns
+        .split(',')
+        .map((String item) => item.trim())
+        .toSet();
     return [
       for (int index = 0; index < keys.length; index++)
         _TableColumn(
@@ -551,6 +585,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           (listed.isNotEmpty || (index > 0 && index < 5))
               ? _columnSource(index)
               : null,
+          date: dates.contains(keys[index]),
           header: listed.isNotEmpty && index < headers.length
               ? headers[index]
               : '',
@@ -586,7 +621,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       if (related is Map && held != null && '$held'.isNotEmpty) {
         return _plain(related['Name']);
       }
-      return _plain(held);
+      return column.date ? _rawDate(_plain(held)) : _plain(held);
     }
     return _mention(row, column.key);
   }
@@ -798,6 +833,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
     final Color selectedFill =
         smartColor(table.selectedRowColor) ?? const Color(0xFFE7F1FF);
     final bool working = bound.working == true;
+    // Nothing is said about an empty list before the page has its data.
+    final bool waiting = bound.loading == true && rows.isEmpty;
 
     TextStyle headerStyle() => smartTextStyle(
           fontSize: headerFontSize,
@@ -807,10 +844,10 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
         ).copyWith(letterSpacing: headerFontSize * 0.02);
     // Headings are shown in capitals.
     String headerCaption(_TableColumn column) =>
-        column.headerText.toUpperCase() +
-        (sortColumn?.key == column.key
-            ? (sortDirection == 'desc' ? ' ▼' : ' ▲')
-            : '');
+        column.headerText.toUpperCase();
+    // The sort sign is drawn: which font has it differs per computer.
+    double signWidth(_TableColumn column) =>
+        sortColumn?.key == column.key ? headerFontSize * 1.33 : 0;
     TextStyle cellStyle(Map<String, Object?> row, _TableColumn column) {
       final Color? own = _cellColor(row, column);
       final TextStyle style = smartTextStyle(
@@ -851,6 +888,13 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       );
     }
 
+    // A heading leaves room for the handle that resizes its column (the
+    // published app adds it when there are two columns or more).
+    final int cells = columns.length +
+        (startActions.isEmpty ? 0 : 1) +
+        (endActions.isEmpty ? 0 : 1);
+    final EdgeInsets headerPad = cells < 2 ? pad : pad.copyWith(right: 19);
+
     Widget headerCell(_TableColumn column, double width) {
       final bool sorted = sortColumn?.key == column.key;
       return Semantics(
@@ -871,7 +915,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           child: Container(
             width: width,
             height: headerHeight,
-            padding: pad,
+            padding: headerPad,
             decoration: SmartDecoration(
               color: headerFill,
               border: Border(
@@ -888,14 +932,28 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
               'right' => Alignment.centerRight,
               _ => Alignment.centerLeft,
             },
-            child: WebText(
-              headerCaption(column),
-              maxLines: table.wrapText ? null : 1,
-              overflow: TextOverflow.clip,
-              textAlign: smartTextAlign(column.align.isNotEmpty
-                  ? column.align
-                  : table.headerAlignment ?? table.labelAlignment),
-              style: headerStyle(),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                Flexible(
+                  child: WebText(
+                    headerCaption(column),
+                    maxLines: table.wrapText ? null : 1,
+                    overflow: TextOverflow.clip,
+                    textAlign: smartTextAlign(column.align.isNotEmpty
+                        ? column.align
+                        : table.headerAlignment ?? table.labelAlignment),
+                    style: headerStyle(),
+                  ),
+                ),
+                if (sorted)
+                  CustomPaint(
+                    size: Size(signWidth(column), headerFontSize * 1.5),
+                    painter: _SortSignPainter(
+                        headerText, headerFontSize, sortDirection == 'desc'),
+                  ),
+              ],
             ),
           ),
         ),
@@ -1088,42 +1146,76 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                         )
                       : LayoutBuilder(
                           builder: (BuildContext context,
-                              BoxConstraints outer) {
-                            // Web rowWidth: a typed width replaces the full
-                            // width, with no per-column minimum.
-                            final bool typedWidth =
-                                smartNumberIsTyped(table.rowWidth);
-                            final BoxConstraints constraints = typedWidth
-                                ? outer.copyWith(
-                                    minWidth: 0,
-                                    maxWidth: smartNumber(table.rowWidth, 0,
-                                        maximum: 10000))
-                                : outer;
+                              BoxConstraints whole) {
+                            // The heading scrolls with the rows, so an empty
+                            // list, as high as the table, does not fit either.
+                            final double contentHeight = headerHeight +
+                                (sortedRows.isEmpty
+                                    ? (working || waiting ? 0 : whole.maxHeight)
+                                    : sortedRows.length * rowHeight);
                             // Every column is as wide as its longest text;
                             // the room left over is shared in proportion.
                             final TextStyle heading = headerStyle();
                             final List<double> natural = [
                               for (final _TableColumn column in columns)
-                                sortedRows.fold<double>(
+                                // No column asks for more than 360.
+                                math.min(
+                                    cells < 2 ? double.infinity : 360,
+                                    sortedRows.fold<double>(
                                       smartTextWidth(context,
-                                          headerCaption(column), heading),
+                                              headerCaption(column), heading) +
+                                          signWidth(column) +
+                                          headerPad.horizontal,
                                       (double widest,
                                               Map<String, Object?> row) =>
                                           math.max(
                                               widest,
                                               smartTextWidth(
-                                                  context,
-                                                  _cellValue(row, column),
-                                                  cellStyle(row, column))),
-                                    ) +
-                                    pad.horizontal,
+                                                      context,
+                                                      _cellValue(row, column),
+                                                      cellStyle(row, column)) +
+                                                  pad.horizontal),
+                                    )),
                             ];
+                            // Without rows there are no buttons: only the
+                            // room round an empty heading is left.
+                            double buttonsNatural(List<_TableAction> list) =>
+                                list.isNotEmpty && sortedRows.isEmpty
+                                    ? headerPad.horizontal
+                                    : actionWidth(list);
                             final double startNatural =
-                                actionWidth(startActions);
-                            final double endNatural = actionWidth(endActions);
+                                buttonsNatural(startActions);
+                            final double endNatural =
+                                buttonsNatural(endActions);
                             final double naturalTotal = natural.fold<double>(
                                 startNatural + endNatural,
                                 (double sum, double width) => sum + width);
+                            // One bar takes room, which can call for the
+                            // other (a browser's overflow: auto).
+                            final double side = smartScrollbarWidth();
+                            final bool typedWidth =
+                                smartNumberIsTyped(table.rowWidth);
+                            // Web rowWidth: a typed width replaces the full
+                            // width, with no per-column minimum.
+                            final double typed = typedWidth
+                                ? smartNumber(table.rowWidth, 0, maximum: 10000)
+                                : 0;
+                            bool down = contentHeight > whole.maxHeight + 0.5;
+                            final bool across =
+                                math.max(naturalTotal, typed) >
+                                    whole.maxWidth - (down ? side : 0) + 0.5;
+                            down = down ||
+                                across &&
+                                    contentHeight >
+                                        whole.maxHeight - side + 0.5;
+                            final double bar = down ? side : 0;
+                            final double under = across ? side : 0;
+                            final BoxConstraints outer = whole.copyWith(
+                                minWidth: 0,
+                                maxWidth: math.max(0, whole.maxWidth - bar));
+                            final BoxConstraints constraints = typedWidth
+                                ? outer.copyWith(minWidth: 0, maxWidth: typed)
+                                : outer;
                             final double grow = naturalTotal <= 0
                                 ? 1
                                 : math.max(
@@ -1134,7 +1226,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                               for (final double width in natural) width * grow,
                             ];
                             final double totalWidth = naturalTotal * grow;
-                            return SingleChildScrollView(
+                            final Widget grid = SingleChildScrollView(
+                              controller: _across,
                               scrollDirection: Axis.horizontal,
                               child: SizedBox(
                                 width:
@@ -1149,8 +1242,19 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                       child: sortedRows.isEmpty
                                           ? (working
                                               ? _loadingState('Loading records')
+                                              : waiting
+                                              ? const SizedBox.shrink()
                                               : SingleChildScrollView(
-                                                  child: _emptyState(
+                                                  controller: _scroll,
+                                                  child: SizedBox(
+                                                    height: whole.maxHeight
+                                                            .isFinite
+                                                        ? math.max(
+                                                            0,
+                                                            whole.maxHeight -
+                                                                under)
+                                                        : null,
+                                                    child: _emptyState(
                                                     tableIcon: true,
                                                     title: table.emptyText
                                                             .isNotEmpty
@@ -1158,9 +1262,10 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                                         : 'No records found',
                                                     subtitle:
                                                         table.emptySubtitle,
-                                                  ),
+                                                  )),
                                                 ))
                                           : ListView.builder(
+                                              controller: _scroll,
                                               itemCount: sortedRows.length,
                                               itemExtent: rowHeight,
                                               itemBuilder:
@@ -1203,6 +1308,32 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                   ],
                                 ),
                               ),
+                            );
+                            if (bar == 0 && under == 0) return grid;
+                            final Widget upright = Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(
+                                    child: smartWithoutOwnBar(context, grid)),
+                                if (bar > 0)
+                                  SmartScrollbar(
+                                      controller: _scroll, width: bar),
+                              ],
+                            );
+                            if (under == 0) return upright;
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: upright),
+                                Padding(
+                                  padding: EdgeInsets.only(right: bar),
+                                  child: SizedBox(
+                                    height: under,
+                                    child:
+                                        SmartScrollbar.lying(_across, under),
+                                  ),
+                                ),
+                              ],
                             );
                           },
                         ),
@@ -1478,4 +1609,35 @@ class _RowButtonLook {
         (action.icon.isEmpty || iconOnly ? 0 : 4) +
         (iconOnly ? 0 : smartTextWidth(context, action.label, style));
   }
+}
+
+/// ▲ or ▼ after the heading of the sorted column, a space before it.
+class _SortSignPainter extends CustomPainter {
+  const _SortSignPainter(this.color, this.fontSize, this.down);
+
+  final Color color;
+  final double fontSize;
+  final bool down;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double left = fontSize * 0.326;
+    final double right = left + fontSize * 0.927;
+    final double top = fontSize * (down ? 0.386 : 0.341);
+    final double bottom = fontSize * (down ? 1.16 : 1.114);
+    canvas.drawPath(
+      Path()
+        ..moveTo(left, down ? top : bottom)
+        ..lineTo(right, down ? top : bottom)
+        ..lineTo((left + right) / 2, down ? bottom : top)
+        ..close(),
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SortSignPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.fontSize != fontSize ||
+      oldDelegate.down != down;
 }

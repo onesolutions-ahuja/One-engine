@@ -12,6 +12,7 @@ import 'smart_binding.dart';
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_cart.props.g.dart';
@@ -1188,7 +1189,8 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
             10000,
             Container(
           height: height,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          // The title starts 12 from the top, however high its box is.
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
           decoration: SmartDecoration(
             color: fill.color ?? const Color(0xFF255D9D),
             gradient: fill.gradient,
@@ -1199,12 +1201,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                 smartNumber(cart.headerRadius, 12, maximum: 600)),
             boxShadow: smartShadow(cart.headerShadow),
           ),
-          alignment: switch (cart.headerAlignment) {
-            'center' => Alignment.center,
-            'right' => Alignment.centerRight,
-            _ => Alignment.centerLeft,
-          },
-          child: WebText(
+          child: _fromTop(cart.headerAlignment, WebText(
             _literalOr(cart.label ?? '', 'Smart Cart'),
             maxLines: cart.headerWrapText ? null : 1,
             overflow: cart.headerWrapText ? null : TextOverflow.ellipsis,
@@ -1218,8 +1215,24 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
               fontWeight: cart.headerBold ? FontWeight.w700 : FontWeight.w400,
               height: 1.3,
             ),
-          ),
+          )),
         )));
+  }
+
+  /// Text at the top of its box; more lines than fit go on below it.
+  Widget _fromTop(String alignment, Widget text) {
+    final Alignment at = switch (alignment) {
+      'center' => Alignment.topCenter,
+      'right' => Alignment.topRight,
+      _ => Alignment.topLeft,
+    };
+    return OverflowBox(
+      alignment: at,
+      minWidth: 0,
+      minHeight: 0,
+      maxHeight: double.infinity,
+      child: text,
+    );
   }
 
   /// A typed width in px, never wider than the cart (web width +
@@ -1241,7 +1254,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
     final fill = smartFill(cart.supportingBackgroundColor);
     return _boxed(cart.supportingBoxWidth, 10000, Container(
       height: smartNumber(cart.supportingBoxHeight, 36, minimum: 18),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
       decoration: SmartDecoration(
         color: fill.color,
         gradient: fill.gradient,
@@ -1251,12 +1264,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
         borderRadius: BorderRadius.circular(
             smartNumber(cart.supportingRadius, 0, maximum: 600)),
       ),
-      alignment: switch (cart.supportingAlignment) {
-        'center' => Alignment.center,
-        'right' => Alignment.centerRight,
-        _ => Alignment.centerLeft,
-      },
-      child: WebText(
+      child: _fromTop(cart.supportingAlignment, WebText(
         text,
         textAlign: smartTextAlign(cart.supportingAlignment),
         style: smartTextStyle(
@@ -1268,7 +1276,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
           fontWeight: cart.supportingBold ? FontWeight.w700 : FontWeight.w400,
           height: 1.2,
         ),
-      ),
+      )),
     ));
   }
 
@@ -1320,8 +1328,13 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                 Expanded(
                   child: rows.isEmpty
                       ? _emptyState()
-                      : SingleChildScrollView(
+                      : SmartScrollArea(
                           controller: _scroll,
+                          thin: true,
+                          builder: (BuildContext context,
+                                  ScrollController controller) =>
+                              SingleChildScrollView(
+                          controller: controller,
                           child: SmartLayerOrigin(child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -1350,6 +1363,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                               SizedBox(height: 3 + _roomBelow),
                             ],
                           )),
+                          ),
                         ),
                 ),
                 const SizedBox(height: 6),
@@ -1375,7 +1389,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
               _literalOr(cart.emptyText, 'No items yet'),
               textAlign: TextAlign.center,
               style: smartTextStyle(
-                  fontSize: 20,
+                  fontSize: 20.8,
                   color: const Color(0xFF1D1D1F),
                   fontWeight: FontWeight.w700,
                   height: 1.2),
@@ -1386,7 +1400,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                   cart.emptySubtitle, 'Tap a product to add it to the sale.'),
               textAlign: TextAlign.center,
               style: smartTextStyle(
-                  fontSize: 14, color: const Color(0xFF8E8E93), height: 1.35),
+                  fontSize: 13, color: const Color(0xFF8E8E93), height: 1.35),
             ),
           ],
         ),

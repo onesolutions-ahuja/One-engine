@@ -42,6 +42,21 @@ test('a print template becomes paper, but never a screen, route or first page', 
   assert.match(text, /src="go_device.js"/);
 });
 
+test('only the layouts a page is made for are kept', () => {
+  const layout = (variant, devices, id) => ({ apiName: 'front', variant, label: 'front', pageType: 'App Page', devices,
+    layoutMode: 'free-canvas', canvasWidth: 400, canvasHeight: 300,
+    components: id ? [{ id, type: 'smart_label', properties: { text: 'x' } }] : [] });
+  const variants = (devices) => convertApp({ tenant: { id: 't1' }, app: { id: 'a1', apiName: 'shop', label: 'Shop' },
+    'front.Desktop': layout('Desktop', devices), 'front.Mobile': layout('Mobile', devices),
+    'front.Custom': layout('Custom', devices, 'l') }, { memory: true, version: 1 }).packages.ui.pages.map((p) => p.variant);
+  // The empty Desktop layout of a Custom page is never shown.
+  assert.deepEqual(variants(['Custom']), ['Custom']);
+  assert.deepEqual(variants(['Desktop', 'Phone']), ['Desktop', 'Mobile']);
+  // Nothing fits: better the saved layouts than no page.
+  assert.deepEqual(variants(['Tablet']), ['Desktop', 'Mobile', 'Custom']);
+  assert.deepEqual(variants(undefined), ['Desktop', 'Mobile', 'Custom']);
+});
+
 test('a name alone does not make a print template', () => {
   const result = convert('PRINT(invoice_print, "1")', page('invoice_print', 'App Page'));
   assert.equal(links(result).length, 1);

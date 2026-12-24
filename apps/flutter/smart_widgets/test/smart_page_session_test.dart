@@ -154,6 +154,81 @@ void main() {
     ]);
   });
 
+  testWidgets('keys go into a numpad an action had made blank',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      home: Scaffold(
+        body: SizedBox(
+          width: 320,
+          height: 420,
+          child: SmartNumpad(
+              binding: bindingFor('cash'), numpadInputMode: 'pin'),
+        ),
+      ),
+    ));
+    final SmartPageSession page = session()..start(ids: <String>['cash']);
+    await tester.pump();
+    String shown() => tester
+        .widget<EditableText>(find.byType(EditableText))
+        .controller
+        .text;
+    for (int round = 0; round < 2; round++) {
+      page.setValue('CashBox', '');
+      await tester.pump();
+      expect(shown(), '');
+      for (final String key in <String>['4', '7', '7', '4']) {
+        await tester.tap(find.text(key));
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+      expect(shown(), '4774');
+      expect(page.values['CashBox'], '4774');
+    }
+  });
+
+  testWidgets('a picked tab is known by its caption, with or without an action',
+      (WidgetTester tester) async {
+    final SmartPageSession page = session();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      home: Scaffold(
+        body: SizedBox(
+          width: 600,
+          height: 60,
+          child: SmartTabs(
+            binding: bindingFor('cash'),
+            tabCount: 2,
+            tabs: const <Object?>[
+              <String, Object?>{'id': 'next7', 'label': 'Next 7 days'},
+              <String, Object?>{'id': 'giftcards', 'label': 'Gift cards'},
+            ],
+          ),
+        ),
+      ),
+    ));
+    page.start(ids: <String>['cash']);
+    await tester.pump();
+    await tester.tap(find.text('Gift cards'));
+    await tester.pump(const Duration(milliseconds: 300));
+    final Map<Object?, Object?> held = (page.values.toJson()['ThisPage']!
+        as Map<String, Object?>)['CashBox']! as Map<Object?, Object?>;
+    expect(held['Text'], 'Gift cards');
+    expect((held['Selected']! as Map<Object?, Object?>)['Id'], 'giftcards');
+    expect(bindingFor('cash').value.value, 'giftcards');
+  });
+
+  testWidgets('typing replaces a text the page worked out',
+      (WidgetTester tester) async {
+    await show(tester);
+    server.data = <String, Object?>{'home/cash/@text': 'Tea'};
+    session().start(ids: <String>['cash']);
+    await tester.pump();
+    expect(bindingFor('cash').value.displayText, 'Tea');
+    unawaited(bindingFor('cash').value.onChange!('Coffee'));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(smartBindingText(bindingFor('cash').value), 'Coffee');
+  });
+
   testWidgets('an action gets what the page holds and what was tapped',
       (WidgetTester tester) async {
     await show(tester);
@@ -240,6 +315,29 @@ void main() {
     await tester.tap(find.text('OK'));
     await tester.pump();
     expect(find.text('Cart is empty'), findsNothing);
+  });
+
+  testWidgets('OK is tinted after a key, not after a press',
+      (WidgetTester tester) async {
+    await show(tester);
+    server.answer = (_) async => throw const SmartPageError('Cart is empty');
+    final SmartPageSession page = session()..start();
+    Color? behindOk() => tester
+        .widget<Container>(find
+            .ancestor(of: find.text('OK'), matching: find.byType(Container))
+            .first)
+        .color;
+    await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft);
+    await page.run('pay', 'k', 'click', null);
+    await tester.pump();
+    expect(behindOk(), const Color(0x14007AFF));
+    await tester.tap(find.text('OK'));
+    await tester.pump();
+    await page.run('pay', 'k', 'click', null);
+    await tester.pump();
+    expect(behindOk(), const Color(0x00000000));
+    await tester.tap(find.text('OK'));
+    await tester.pump();
   });
 
   testWidgets('a page starts, repeats and runs its own Subs',

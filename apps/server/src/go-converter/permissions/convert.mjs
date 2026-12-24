@@ -248,12 +248,11 @@ export function convertPermissionsPackage({
       }
     }
     // App-used objects must exist in the supplied schema: the app itself
-    // breaks without them, so this blocks (data converter blocks too;
-    // this catches usage only visible here, e.g. tables).
+    // breaks without them. No rule is packaged for them: denied by default.
     if (knownObjects) {
       for (const object of usage.keys()) {
         if (!knownObjects.has(object.toLowerCase())) {
-          block(`app uses unknown object ${object} (not in supplied schema)`);
+          strip(`app uses unknown object ${object} (not in supplied schema); nobody can read or change it`);
         }
       }
     }

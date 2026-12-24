@@ -203,10 +203,10 @@ function convertPage(page, report, context = {}) {
     const collections = collectionNames(c.properties);
     const widget = widgetForType(type);
     if (!widget) {
-      // Proper converter, no shortcuts: a component the catalog does not
-      // know cannot run in the shell, so it blocks publish (grouped in
-      // the report with every other blocker, never a placeholder).
-      report.unsupported.push({ kind: 'unknown-component', page: pageKey, variant: page.variant, componentId: c.id, type: c.type });
+      // It cannot be drawn: left out and named as an error, the rest of
+      // the app is published (owner, 2026-12-23: errors never block).
+      report.linkErrors.push({ page: pageKey, componentId: c.id, property: null,
+        reason: `page "${pageKey}": ${c.label || c.id} is left out: GO has no component ${c.type}` });
       continue;
     }
     // The caption saved on the component itself is its label setting while
@@ -215,8 +215,12 @@ function convertPage(page, report, context = {}) {
       c.properties = { ...c.properties, label: c.label };
     }
     const properties = {};
+    let rowsBroken = false;
     const builder = {};
     for (const [key, value] of Object.entries(c.properties ?? {})) {
+      // The published MultiPage has no Show when: it always draws, and its
+      // pages follow their own rule (component-libraries/smart_multipage).
+      if (type === 'smart_multipage' && key === 'visibleFormula') continue;
       const cls = classifyProperty(type, key, value);
       if (cls === 'binding') {
         // Phase 2: formula/action bindings convert to structured trees in
@@ -238,12 +242,12 @@ function convertPage(page, report, context = {}) {
           } else if (!ROWS_SETTING.test(key)) {
             // Nothing is shown for it: a "show when" stays hidden.
             report.linkErrors.push({ ...at, reason: `page "${pageKey}": ${name}, setting ${key}: ${e.message}` });
-          } else report.unsupported.push({
-            // Without its filter a list would show rows it must not show.
-            kind: 'formula-blocked', page: pageKey, variant: page.variant,
-            componentId: c.id, type, property: key, command: e.command ?? null,
-            reason: e.message,
-          });
+          } else {
+            // Without its filter a list would show rows it must not show:
+            // it shows no rows at all.
+            rowsBroken = true;
+            report.linkErrors.push({ ...at, reason: `page "${pageKey}": ${name} shows no rows, setting ${key}: ${e.message}` });
+          }
         }
         scope = ['expression', 'data-reference'].includes(converted?.kind)
           ? formulaScope(type, key, c.properties ?? {}) : null;
@@ -271,6 +275,7 @@ function convertPage(page, report, context = {}) {
         report.unknownSettings[name] = (report.unknownSettings[name] ?? 0) + 1;
       }
     }
+    if (rowsBroken) withoutRows(properties, report.convertedBindings, `${pageKey}/${c.id}`);
     // Runtime defaults for unset UI properties (defaults.mjs): filled
     // plain values, keys listed in defaultedProperties. Saved typed
     // values are never overwritten; unset bindings stay absent.
@@ -285,11 +290,21 @@ function convertPage(page, report, context = {}) {
       const defaults = componentDefaults(type, c.properties ?? {}, position);
       for (const key of defaults.keys) properties[key] = defaults.values[key];
       defaultedProperties = defaults.keys;
+      // A saved search fill looks different on a page from the same colour
+      // left unset: capitals tell the widget it was saved.
+      if (type === 'smart_search' && typeof properties.backgroundColor === 'string'
+        && !defaults.keys.includes('backgroundColor') && properties.backgroundColor.startsWith('#'))
+        properties.backgroundColor = properties.backgroundColor.toUpperCase();
+      // The same for a picture icon saved as none: it leaves the picture area
+      // empty, one never set shows the stripes.
+      if (properties.imageIcon === 'none' && !defaults.keys.includes('imageIcon')) properties.imageIcon = 'None';
+      // A picture shape without its own corner setting is rounded by 12.
+      if (String(properties.imageShape ?? '').startsWith('shape:') && defaults.keys.includes('imageRadius')
+        && ['smart_card_grid', 'smart_id_card', 'smart_profile_grid'].includes(type)) properties.imageRadius = 12;
       report.defaultedCount = (report.defaultedCount ?? 0) + defaults.keys.length;
     } catch (e) {
-      report.unsupported.push({ kind: e.kind ?? 'runtime-defaults-unavailable',
-        page: pageKey, variant: page.variant, componentId: c.id, type,
-        property: null, reason: e.message });
+      report.linkErrors.push({ page: pageKey, componentId: c.id, property: null,
+        reason: `page "${pageKey}": ${c.label || c.id}: ${e.message}` });
     }
     const events = {};
     for (const [key, value] of Object.entries(c.events ?? {})) {
@@ -380,6 +395,7 @@ function convertPage(page, report, context = {}) {
       roots.push(node);
     }
   }
+  inheritBoxLook(roots);
   const { components: _drop, ...pageMeta } = page;
   // Standalone presentation derives exactly like the runtime
   // (pageRuntimePresentation): page flag, or any component flag; the
@@ -405,8 +421,141 @@ function convertPage(page, report, context = {}) {
   };
 }
 
+/**
+ * A listed table column with nothing typed for it takes both from its field,
+ * like the web table: the heading is the field's label, and a lookup shows
+ * the linked record's Name, never its id.
+ */
+function nameTableColumns(pages, schema) {
+  const walk = (components) => {
+    for (const component of components ?? []) {
+      if (normalizeType(component.type) === 'smart_table')
+        component.properties = namedColumns(component.properties ?? {}, schema?.objects?.[component.properties?.objectApiName]);
+      walk(component.children);
+    }
+  };
+  for (const page of pages) walk(page.components);
+}
+
+function namedColumns(saved, object) {
+  if (!object?.fields?.length) return saved;
+  const blank = (value) => !String(value ?? '').trim();
+  if (blank(saved.tableColumns)) return everyColumn(saved, object);
+  const fieldOf = (name) => object.fields.find((field) => field.apiName === name);
+  // A name that is no field and has no formula is no column.
+  const names = saved.tableColumns.split(',').map((name) => name.trim())
+    .filter((name) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name)).slice(0, 12)
+    .filter((name, index) => !['Id', 'id'].includes(name)
+      && (fieldOf(name) || !blank(saved[`column${index + 1}Source`])));
+  if (!names.length) return saved;
+  const named = { ...saved, tableColumns: names.join(', ') };
+  names.forEach((name, index) => {
+    const field = fieldOf(name);
+    const slot = `column${index + 1}`;
+    if (field?.label && blank(saved[`${slot}Header`])) named[`${slot}Header`] = field.label;
+    if (field?.relatedObject && blank(saved[`${slot}Source`]))
+      named[`${slot}Source`] = `@${object.apiName ?? saved.objectApiName}.${name}.Name`;
+  });
+  // A stored date is shown as the raw value, time and all.
+  const dates = names.filter((name, index) => /^date(time)?$/i.test(fieldOf(name)?.dataType ?? '')
+    && blank(named[`column${index + 1}Source`]));
+  if (dates.length) named.tableDateColumns = dates.join(', ');
+  return named;
+}
+
+/** No columns chosen: the published app shows every field by its label. */
+function everyColumn(saved, object) {
+  const chosen = Object.entries(saved).some(([key, value]) => /collection/i.test(key) && value);
+  const names = object.fields.map((field) => field.apiName)
+    .filter((name) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !['Id', 'id'].includes(name) && !name.startsWith('__'));
+  // The widget has twelve columns to name; a longer table keeps its field names.
+  if (chosen || !names.length || names.length > 12) return saved;
+  const plain = { ...saved, tableColumns: names.join(', ') };
+  // Without a list only the sources of columns 2 to 5 count.
+  for (let slot = 1; slot <= 12; slot += 1) {
+    for (const part of ['Header', 'Color', 'Align']) delete plain[`column${slot}${part}`];
+    if (slot === 1 || slot > 5) delete plain[`column${slot}Source`];
+  }
+  return namedColumns(plain, object);
+}
+
 // Settings that choose which rows are shown.
 const ROWS_SETTING = /filter|collection|aggregate|query|object/i;
+
+/** A list whose rows cannot be chosen safely has no data source: it stays empty. */
+function withoutRows(properties, bindings, componentKey) {
+  const rows = (key) => ROWS_SETTING.test(key) || key === 'selectorPicklistField';
+  for (const key of Object.keys(properties)) if (rows(key)) delete properties[key];
+  for (const key of Object.keys(bindings)) {
+    if (key.startsWith(`${componentKey}/`) && rows(key.slice(componentKey.length + 1))) delete bindings[key];
+  }
+}
+
+// The published page passes the saved look of a box or tab page on to every
+// box inside it that has not set the same thing itself
+// (pageComponentAppearance.css: the nearest saved value wins).
+const NUMBER = (max) => (value) => typeof value === 'number' && value >= 0 && value <= max;
+const COLOUR = (value) => typeof value === 'string' && /^(?:#[0-9a-f]{3,8}|transparent|[a-z]+)$/i.test(value);
+const BOX_LOOK = {
+  radius: NUMBER(128), padding: NUMBER(128), borderWidth: NUMBER(24), gap: NUMBER(160), opacity: NUMBER(100),
+  borderColor: COLOUR, backgroundColor: COLOUR, textColor: COLOUR,
+  shadow: (value) => ['none', 'small', 'medium', 'large'].includes(value),
+};
+function inheritBoxLook(nodes, outer = {}, seen = new Set()) {
+  for (const node of nodes) {
+    if (seen.has(node.id)) continue;
+    seen.add(node.id);
+    let look = outer;
+    if (node.type === 'smart_container' || node.type === 'smart_multipage') {
+      look = { ...outer };
+      const saved = (key) => node.properties[key] !== undefined && node.properties[key] !== null && node.properties[key] !== ''
+        && !node.defaultedProperties?.includes(key);
+      for (const [key, valid] of Object.entries(BOX_LOOK)) {
+        if (saved(key)) {
+          if (valid(node.properties[key])) look[key] = node.properties[key];
+        } else if (node.type === 'smart_container' && outer[key] !== undefined
+          // A colour alone draws no line.
+          && (key !== 'borderColor' || saved('borderWidth') || outer.borderWidth !== undefined)) {
+          node.properties[key] = outer[key];
+          if (node.defaultedProperties) node.defaultedProperties = node.defaultedProperties.filter((name) => name !== key);
+        }
+      }
+    }
+    inheritBoxLook(node.children, look, seen);
+  }
+}
+
+/**
+ * Data the app names but does not have (an object or field that was removed,
+ * a wrong command): only the part that uses it stops working, and the
+ * publish names it. An action says so when tapped, a text shows nothing, a
+ * list shows no rows - never rows it must not show.
+ */
+function dropBrokenData(item, ui, bindings, report) {
+  const [page, componentId, ...rest] = String(item.key).split('#')[0].split('/');
+  const property = rest.join('/') || null;
+  const componentKey = `${page}/${componentId}`;
+  let node = null;
+  const find = (list) => list.forEach((c) => {
+    if (c.id === componentId) node = c;
+    find(c.children ?? []);
+  });
+  find(ui.pages.find((p) => (p.variantKey ?? p.apiName) === page)?.components ?? []);
+  const name = node?.properties?.navigatorName || node?.label || componentId;
+  const { holder } = item;
+  if (Array.isArray(holder?.steps)) {
+    holder.steps = brokenAction({ message: item.reason }).steps;
+  } else if (holder) {
+    for (const key of Object.keys(holder)) delete holder[key];
+    Object.assign(holder, { kind: 'literal', value: null });
+  } else if (property && !ROWS_SETTING.test(property)) {
+    delete bindings[item.key.split('#')[0]];
+  } else {
+    withoutRows(node?.properties ?? {}, bindings, componentKey);
+  }
+  report.linkErrors.push({ page, componentId: componentId ?? null, property,
+    reason: `page "${page}": ${name}${property ? `, setting ${property}` : ''}: ${item.reason}` });
+}
 
 /** An action that could not be converted: it tells the person, and does nothing else. */
 const brokenAction = (error) => ({ actionType: 'Formula', steps: [{ name: 'INFOSCREEN', object: '',
@@ -517,6 +666,16 @@ function setAlias(byNameDir, slug, tenantId, index) {
 // written, indexed or pruned, and outDir/keepVersions are ignored. The
 // caller gets the packages back (result.packages) and stores them itself
 // (PublishGO stores them in SQL). Folder mode is unchanged and also
+// The layouts a page really shows. The page says for which devices it is made
+// (page-runtime.ts resolveAppPage); a layout kept for another device, often
+// empty, is never shown.
+export function shownLayouts(pages) {
+  const shown = (page) => !Array.isArray(page.devices) || !page.devices.length || !page.variant
+    || page.devices.some((device) => (device === 'Phone' ? 'Mobile' : device) === page.variant);
+  const kept = new Set(pages.filter(shown).map((page) => page.apiName));
+  return pages.filter((page) => shown(page) || !kept.has(page.apiName));
+}
+
 // returns result.packages. A blocked conversion returns packages with
 // ui/data/functions/permissions null and no assets: there is no loadable
 // package to store, only manifest + report explaining why.
@@ -548,7 +707,9 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     warnings: norm.warnings, converted: [], bindings: [], unsupported: [], orphans: [], builderOnlyCount: 0, defaultedCount: 0,
     functionsConverted: 0, formulaStats: newStats(), convertedBindings: {}, linkErrors: [],
   };
+  norm.pages = shownLayouts(norm.pages);
   const subs = collectSubs(norm.pages, norm.codeModules ?? input.codeModules);
+  nameTableColumns(norm.pages, schema);
   const pages = norm.pages.map((p) => convertPage(p, report, { subs }));
   const uniquePages = [...new Set(pages.map((p) => p.apiName))];
   const homePageApiName = norm.app?.homePageApiName
@@ -578,7 +739,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   // Phase order (Vishal): UI -> PERMISSION/LOGIN -> DATA RESOLVING
   // (enforced) -> FUNCTION execution. The data
   // package is converted from the UI + functions packages in memory; blocked
-  // data items block publish exactly like unsupported UI/formula items.
+  // data items are taken out one by one and named (dropBrokenData).
   // Assets: referenced asset:<uuid> must arrive with bytes when the caller
   // supplies an assets list (SQL bundle / Publish GO) — a missing one blocks
   // publish instead of shipping a broken image. No list at all (local export
@@ -648,19 +809,15 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   for (const warning of convertedFlows.warnings) {
     if (!report.warnings.includes(warning)) report.warnings.push(warning);
   }
+  // A flow that cannot be converted does not run (never half of it); the
+  // rest of the app is published and the report names it.
   for (const b of convertedFlows.blocked) {
-    report.unsupported.push({
-      kind: 'flow-blocked', page: null, variant: null,
-      componentId: null, property: null, key: b.key, reason: b.reason,
-    });
+    report.linkErrors.push({ page: null, componentId: null, property: b.key, key: b.key, reason: b.reason });
   }
   // Scheduled jobs (Schedule-Triggered Flows) + named credentials.
   const scheduled = scheduledJobs(convertedFlows.flows);
   for (const b of scheduled.blocked) {
-    report.unsupported.push({
-      kind: 'flow-blocked', page: null, variant: null,
-      componentId: null, property: null, key: b.key, reason: b.reason,
-    });
+    report.linkErrors.push({ page: null, componentId: null, property: b.key, key: b.key, reason: b.reason });
   }
   const credentialRefs = collectCredentialReferences({
     bindings: report.convertedBindings, flows: convertedFlows.flows,
@@ -707,7 +864,15 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   };
   const resolvedUiPackage = resolveAssetRefs(uiPackage, assetPathById);
   const resolvedFunctionsPackage = resolveAssetRefs(functionsPackage, assetPathById);
-  const dataPackage = convertDataPackage({ ui: resolvedUiPackage, functions: resolvedFunctionsPackage, schema });
+  const convertData = () => convertDataPackage({ ui: resolvedUiPackage, functions: resolvedFunctionsPackage, schema });
+  let dataPackage = convertData();
+  // Taking one broken part out can show the next one.
+  for (let round = 0; dataPackage.blocked.length && round < 20; round += 1) {
+    for (const item of dataPackage.blocked) {
+      dropBrokenData(item, resolvedUiPackage, resolvedFunctionsPackage.bindings, report);
+    }
+    dataPackage = convertData();
+  }
   // Schema detail: field types/picklists/record types/validation/default
   // formulas/rollups/lookup filters/global value sets into data.json.
   const schemaDetail = convertSchemaDetail(schema, report.formulaStats);
@@ -725,11 +890,10 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
     dataPackage.schema.globalValueSets = schemaDetail.globalValueSets;
     dataPackage.schema.lookupFilters = schemaDetail.lookupFilters;
     dataPackage.counts.schemaDetail = schemaDetail.counts;
+    // The server reads the saved formula itself when it needs it, and
+    // refuses the save if it cannot work it out.
     for (const b of schemaDetail.blocked) {
-      report.unsupported.push({
-        kind: 'schema-blocked', page: null, variant: null,
-        componentId: null, property: null, key: b.key, reason: b.reason,
-      });
+      report.linkErrors.push({ page: null, componentId: null, property: b.key, key: b.key, reason: `${b.key}: ${b.reason}` });
     }
   }
   // Permission package converted before data resolves at runtime: login,

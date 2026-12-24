@@ -18,6 +18,7 @@ import 'package:flutter/widgets.dart';
 import 'smart_assets.dart';
 import 'smart_binding.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_navigation.props.g.dart';
@@ -260,7 +261,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
           border: Border.all(
               color: smartColor(nav.borderColor) ?? const Color(0x243C3C43)),
           borderRadius: BorderRadius.circular(radius),
-          boxShadow: smartShadow(nav.shadow),
+          boxShadow: smartPageShadow(nav.shadow),
         ),
         child: content,
       );
@@ -324,16 +325,33 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
     }
 
     if (items.isEmpty) return const SizedBox.expand();
-    return ListView.builder(
-      scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
-      padding: EdgeInsets.zero,
-      itemCount: items.length,
-      itemBuilder: (BuildContext context, int index) => Padding(
-        padding: EdgeInsets.only(
-          right: !vertical && index < items.length - 1 ? 6 : 0,
-          bottom: vertical && index < items.length - 1 ? 6 : 0,
+    if (!vertical) {
+      return SmartSideScroll(
+        thin: true,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (int index = 0; index < items.length; index++)
+              Padding(
+                padding:
+                    EdgeInsets.only(right: index < items.length - 1 ? 6 : 0),
+                child: itemWidget(index),
+              ),
+          ],
         ),
-        child: itemWidget(index),
+      );
+    }
+    return SmartScrollArea(
+      thin: true,
+      builder: (BuildContext context, ScrollController controller) =>
+          ListView.builder(
+        controller: controller,
+        padding: EdgeInsets.zero,
+        itemCount: items.length,
+        itemBuilder: (BuildContext context, int index) => Padding(
+          padding: EdgeInsets.only(bottom: index < items.length - 1 ? 6 : 0),
+          child: itemWidget(index),
+        ),
       ),
     );
   }

@@ -159,9 +159,13 @@ export async function buildGenerated(dir, options = {}) {
         new Error(`${name} failed: ${detail.slice(0, 500)}`), { steps }));
     });
   });
-  if (!options.skipGo) {
-    await run('go vet', options.go ?? 'go', ['vet', './...'], dir);
-    await run('go build', options.go ?? 'go', ['build', './...'], dir);
+  // The live server runs the package itself, not this generated Go code, and
+  // `flutter build web` finds every real Dart error: these three only add a
+  // note to the report, they never stop the app.
+  const check = (...args) => run(...args).catch(() => undefined);
+  if (!options.skipGo && existsSync(join(dir, 'go.mod'))) {
+    await check('go vet', options.go ?? 'go', ['vet', './...'], dir);
+    await check('go build', options.go ?? 'go', ['build', './...'], dir);
   }
   if (!options.skipFlutter) {
     const webDir = join(dir, 'web');
@@ -176,7 +180,7 @@ export async function buildGenerated(dir, options = {}) {
     if (!existsSync(join(webDir, '.dart_tool', 'package_config.json'))) {
       await run('flutter pub get', options.flutter ?? 'flutter', ['pub', 'get'], webDir);
     }
-    await run('dart analyze', options.dart ?? 'dart', ['analyze'], webDir);
+    await check('dart analyze', options.dart ?? 'dart', ['analyze'], webDir);
     await run('flutter build web', options.flutter ?? 'flutter',
       ['build', 'web', '--release'], webDir);
   }

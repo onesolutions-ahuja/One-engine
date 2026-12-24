@@ -213,7 +213,10 @@ class SmartImage extends SmartImageProps {
                 : smartNumber(imageRadius, 0, maximum: 600),
             child: photo);
     final Widget? headerNode =
-        header.isNotEmpty ? _header(header, formulaError) : null;
+        // A caption height of 0 means no caption: the picture is the whole box.
+        header.isNotEmpty && smartNumber(headerBoxHeight, 44, maximum: 1200) > 0
+            ? _header(header, formulaError)
+            : null;
     final Widget body;
     if (horizontal) {
       body = LayoutBuilder(
@@ -545,14 +548,13 @@ class _SmartPictureState extends State<_SmartPicture> {
         '';
     Widget? image;
     if (source.isNotEmpty && !_failed) {
-      if (RegExp(r'^https?://', caseSensitive: false).hasMatch(source)) {
-        image = Image.network(
+      // The web app's own pictures have an address on the same site: /api/...
+      if (RegExp(r'^(https?://|/)', caseSensitive: false).hasMatch(source)) {
+        image = smartNetworkPicture(
+          context,
           source,
-          headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true
-              ? null
-              : SmartAssetsScope.maybeOf(context)!.headers,
           fit: widget.fit,
-          semanticLabel: widget.alt.isNotEmpty ? widget.alt : null,
+          alt: widget.alt.isNotEmpty ? widget.alt : null,
           errorBuilder:
               (BuildContext context, Object error, StackTrace? stack) {
             WidgetsBinding.instance.addPostFrameCallback((_) {

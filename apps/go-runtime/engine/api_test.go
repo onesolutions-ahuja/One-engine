@@ -255,3 +255,7 @@ func TestTokenPairStringRedactsSecrets(t *testing.T) {
 		t.Fatal("token pair string leaked a secret")
 	}
 }
+
+func (stubData) QueryEach(context.Context, Session, []NamedQuery) (map[string]QueryResult, map[string]error) {
+	return nil, nil
+}

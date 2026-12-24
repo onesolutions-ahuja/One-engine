@@ -216,6 +216,35 @@ function coerceValue(value, type) {
   return value;
 }
 
+/**
+ * A saved value as Dart code the setting accepts, or null when it does not
+ * fit (text where a number belongs, nothing where something must be): the
+ * widget then uses its own default. One such value would otherwise stop the
+ * whole app from building.
+ */
+function dartSetting(saved, type, id, indent) {
+  let value = coerceValue(saved, type);
+  const base = String(type ?? '').replace(/\?$/, '');
+  const plain = value !== null && typeof value === 'object';
+  if (value === undefined || !type) return null;
+  if (value === null) return type.endsWith('?') ? 'null' : null;
+  switch (base) {
+    case 'Object': case 'SmartNumber': break;
+    case 'String': if (saved !== null && typeof saved === 'object') return null; break;
+    case 'bool': if (plain) return null; value = Boolean(value); break;
+    case 'int': case 'double': case 'num':
+      if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+      if (base === 'int') value = Math.trunc(value);
+      break;
+    case 'Map<String, Object?>':
+      if (typeof value === 'string') { try { value = JSON.parse(value); } catch { return null; } }
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      break;
+    default: break; // Widget's own list types (options): written as saved.
+  }
+  return dartLiteral(value, id, indent);
+}
+
 // Settings whose saved source the widget itself needs: it decides from it
 // whether the box is a display or an input, and hides formula text.
 const KEEPS_SOURCE = new Set(['smart_text.textSource', 'smart_qr.textSource']);
@@ -348,8 +377,28 @@ function savedProperties(component) {
   return properties;
 }
 
+// A publish sets this (options.onBroken): a component that cannot be
+// written is left out and named, and the app is still published.
+let onBroken = null;
+
+// The old plain layout boxes: drawn by the container.
+const LAYOUT_BOXES = new Set(['Container', 'Row', 'Column', 'Card', 'Grid', 'Tabs', 'Accordion']);
+
+function componentDart(component, page, level, ...rest) {
+  const drawn = LAYOUT_BOXES.has(component.type) ? { ...component, type: 'smart_container' } : component;
+  const say = (reason) => onBroken(`page "${page.variantKey ?? page.apiName}": ${component.label || component.id}: ${reason}`);
+  if (drawn !== component) onBroken && say(`${component.type} is drawn as a plain container`);
+  if (!onBroken) return drawComponent(drawn, page, level, ...rest);
+  try {
+    return drawComponent(drawn, page, level, ...rest);
+  } catch (error) {
+    say(`left out, it cannot be drawn: ${error.message}`);
+    return `${'  '.repeat(level)}const SizedBox.shrink(),`;
+  }
+}
+
 // tabOf: the MultiPage this component is a tab of (the tab fills it).
-function componentDart(component, page, level, used, bindings, nestedKeys, tabOf) {
+function drawComponent(component, page, level, used, bindings, nestedKeys, tabOf) {
   const device = deviceOf(page);
   const widget = COMPONENT_WIDGETS[component.type];
   const where = `page ${page.variantKey ?? page.apiName}`;
@@ -385,6 +434,12 @@ function componentDart(component, page, level, used, bindings, nestedKeys, tabOf
     lines.push(`${inner}${common}: ${dartLiteral(value, component.id, inner)},`);
   }
   const properties = savedProperties(component);
+  const writeSetting = (name, value) => {
+    const text = dartSetting(value, WIDGET_CATALOG[widget]?.[name], component.id, inner);
+    if (text === null) return;
+    entry.properties.add(name);
+    lines.push(`${inner}${name}: ${text},`);
+  };
   for (const [name, value] of Object.entries(properties)) {
     if (name === 'label' && value === component.type) continue;
     if (!accepted.has(name) && name !== 'actionFlows') {
@@ -401,6 +456,8 @@ function componentDart(component, page, level, used, bindings, nestedKeys, tabOf
       // binding (filter, title field, ...) resolves on the Go server.
       const nestedBinding = bindings[value.functionsKey];
       if (nestedBinding?.kind === 'nested') {
+        // A list or group where the widget takes a plain word: its default.
+        if (/^(String|bool|int|double|num)\??$/.test(WIDGET_CATALOG[widget]?.[name] ?? '')) continue;
         entry.properties.add(name);
         lines.push(`${inner}${name}: ${dartNestedLiteral(nestedBinding.converted ?? nestedBinding.value, value.functionsKey, '', inner, ownNestedKeys)},`);
         continue;
@@ -415,21 +472,18 @@ function componentDart(component, page, level, used, bindings, nestedKeys, tabOf
         continue;
       }
       if (nestedBinding?.kind === 'data-value') {
-        const plain = coerceValue(savedList(name, nestedBinding.value), WIDGET_CATALOG[widget]?.[name]);
-        entry.properties.add(name);
-        lines.push(`${inner}${name}: ${dartLiteral(plain, component.id, inner)},`);
+        const plain = savedList(name, nestedBinding.value);
+        writeSetting(name, plain);
         continue;
       }
       // Read once per row, or the rows' own inputs: the saved source.
       const source = value.source;
       if (source === null || ['string', 'number', 'boolean'].includes(typeof source)) {
-        entry.properties.add(name);
-        lines.push(`${inner}${name}: ${dartLiteral(coerceValue(source, WIDGET_CATALOG[widget]?.[name]), component.id, inner)},`);
+        writeSetting(name, source);
       }
       continue;
     }
-    entry.properties.add(name);
-    lines.push(`${inner}${name}: ${dartLiteral(coerceValue(value, WIDGET_CATALOG[widget]?.[name]), component.id, inner)},`);
+    writeSetting(name, value);
   }
   // A caption or colour an action sets (@ThisPage.PayBtn.Caption = ...):
   // that value while there is one, else the page's own.
@@ -713,9 +767,12 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
       if (hasFormula(component.properties?.disabledFormula)) {
         initial.push('disabled: true');
       }
+      // The app's own reports, as the published page gives them.
+      const reports = component.type === 'smart_report_builder';
+      if (reports) initial.push('reportApi: GeneratedData.reports');
       if (initial.length) {
         seeds.push(`    bindingFor(${dartString(component.id)}).value =`
-          + ` const SmartBinding(${initial.join(', ')});`);
+          + ` ${reports ? '' : 'const '}SmartBinding(${initial.join(', ')});`);
       }
       collectIds(component.children);
     }
@@ -836,6 +893,7 @@ ${paper ? '' : `      title: ${dartString(title)},\n`}      child: ${child.trimS
 
 export function generateDart(pkg, options = {}) {
   droppedProperties.clear();
+  onBroken = typeof options.onBroken === 'function' ? options.onBroken : null;
   const files = new Map();
   const classNames = new NameRegistry();
   const fileNames = new NameRegistry();
@@ -1028,8 +1086,11 @@ class GeneratedPage extends StatelessWidget {
           builder: (BuildContext context, String token, Widget? ignored) =>
               SmartAssetsScope(
             assets: SmartAssets(
-              baseUrl:
-                  '\${GeneratedSession.baseUrl}/api/go/apps/\${GeneratedSession.appApiName}/',
+              // Pictures need the sign-in: asked for before it is there,
+              // they are refused and stay away.
+              baseUrl: token.isEmpty
+                  ? null
+                  : '\${GeneratedSession.baseUrl}/api/go/apps/\${GeneratedSession.appApiName}/',
               assetPaths: GeneratedSession.assetPaths,
               headers: token.isEmpty
                   ? const <String, String>{}
@@ -1333,6 +1394,28 @@ class GeneratedData implements SmartPageServer {
     return _send(path, body);
   }
 
+  /// The app's reports, for a Report Builder on a page.
+  static final SmartReportApi reports = SmartServerReportApi(
+    app: GeneratedSession.appApiName,
+    call: (String method, String path, Map<String, Object?>? body) async {
+      if (testData != null) {
+        final Object? answer = testData!['__reports'];
+        return answer is Map
+            ? Map<String, Object?>.from(answer)
+            : const <String, Object?>{};
+      }
+      return const GeneratedData(GeneratedSession.appApiName)
+          ._send(path, body, method);
+    },
+    saveFile: (String fileName, String contentType, String base64) async {
+      await smartBrowserCall('save', <String, Object?>{
+        'fileName': fileName,
+        'contentType': contentType,
+        'base64': base64,
+      });
+    },
+  );
+
   @override
   Future<Map<String, Object?>> plan(String page) async {
     if (testData != null) return const <String, Object?>{};
@@ -1383,6 +1466,7 @@ class GeneratedData implements SmartPageServer {
   Future<Map<String, Object?>> _send(
     String path, [
     Map<String, Object?>? body,
+    String? method,
   ]) async {
     http.Response? response;
     // A 401 means the token ended: renew once and send again. The first
@@ -1401,13 +1485,12 @@ class GeneratedData implements SmartPageServer {
           'Authorization': 'Bearer \${GeneratedSession.accessToken}',
           'Content-Type': 'application/json',
         };
-        response = body == null
-            ? await http.get(address, headers: headers)
-            : await http.post(
-                address,
-                headers: headers,
-                body: jsonEncode(body),
-              );
+        final http.Request request = http.Request(
+          method ?? (body == null ? 'GET' : 'POST'),
+          address,
+        )..headers.addAll(headers);
+        if (body != null) request.body = jsonEncode(body);
+        response = await http.Response.fromStream(await request.send());
       } on http.ClientException {
         throw const SmartPageError('No connection. Please try again.');
       }
@@ -1655,6 +1738,10 @@ linter:
 </html>
 `);
   files.set('web/web/go_device.js', GO_DEVICE);
+  // Flutter's own start-up without its service worker: the app waited up to
+  // four seconds for it at every start, and it keeps old versions.
+  files.set('web/web/flutter_bootstrap.js',
+    '{{flutter_js}}\n{{flutter_build_config}}\n_flutter.loader.load();\n');
   if (droppedProperties.size) {
     const blocking = [...droppedProperties.keys()]
       .filter((key) => droppedClassification(key) === 'needs widget');

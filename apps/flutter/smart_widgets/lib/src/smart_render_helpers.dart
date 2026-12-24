@@ -12,6 +12,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'smart_font.dart';
+import 'smart_icon_library.g.dart' show smartShapes;
 
 /// Web number(value, fallback, min, max): a numeric value clamped to
 /// [minimum]..[maximum], anything else the fallback. Saved '' means "not
@@ -207,13 +208,43 @@ List<BoxShadow>? smartShadow(String shadow) => switch (shadow) {
       _ => null,
     };
 
+/// The page's own shadow (pageComponentLayout.ts), which takes the place of
+/// [smartShadow] on buttons, boxes, drop-downs, tabs, menus and containers.
+List<BoxShadow>? smartPageShadow(String shadow) => switch (shadow) {
+      'large' => const [
+          BoxShadow(
+              color: Color(0x2B0F172A), offset: Offset(0, 10), blurRadius: 24)
+        ],
+      'medium' => const [
+          BoxShadow(
+              color: Color(0x240F172A), offset: Offset(0, 4), blurRadius: 12)
+        ],
+      'small' => const [
+          BoxShadow(
+              color: Color(0x1F0F172A), offset: Offset(0, 1), blurRadius: 3)
+        ],
+      _ => null,
+    };
+
+/// A saved fill the page puts on the component's own parts
+/// (pageComponentLayout.ts): a hex colour or a plain colour name.
+Color? smartPageFill(String? value) {
+  final String text = (value ?? '').trim();
+  return RegExp(r'^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]+)$').hasMatch(text)
+      ? (text.toLowerCase() == 'transparent'
+          ? const Color(0x00000000)
+          : smartColor(text))
+      : null;
+}
+
 /// Web smartShapeAppearance radius: shape:oval is a 50% radius (a capsule
 /// on a wide box), shape:round-rectangle at least 14, shape:rectangle and
 /// 'none' the plain radius. Other shape:* values are whole-surface masks
 /// (SmartShapeMask in smart_mask.dart) with radius 0.
 BorderRadius smartShapeRadius(String shapeId, double radius) {
   if (shapeId == 'shape:oval') return const _OvalRadius();
-  if (shapeId.startsWith('shape:') &&
+  // A shape name the library does not have rounds like a plain box.
+  if (smartShapes.containsKey(shapeId) &&
       shapeId != 'shape:rectangle' &&
       shapeId != 'shape:round-rectangle') {
     return BorderRadius.zero;
@@ -435,12 +466,9 @@ bool smartRowPropertyTruth(Map<String, Object?> row, String property) {
   return text.isNotEmpty && text != '0' && text != 'false';
 }
 
-/// The hint inside an empty box: grey until a label colour is picked. The
-/// inherited text colour is what a blank setting is saved as.
-Color smartHintColor(String? labelColor) =>
-    (labelColor ?? '').trim().toLowerCase() == '#1d1d1f'
-        ? const Color(0xFF64748B)
-        : smartColor(labelColor) ?? const Color(0xFF64748B);
+/// The hint inside an empty box on a page: the page's own grey, whatever the
+/// label colour is.
+const Color smartPageHint = Color(0xFF5C5C63);
 
 final Map<Object, double> _textWidths = <Object, double>{};
 
@@ -577,6 +605,43 @@ class WebText extends StatelessWidget {
           semanticsLabel: semanticsLabel,
         ),
       );
+}
+
+/// CSS `align-items: safe center`: in the middle of a set height, but text
+/// higher than its room starts at the top instead of being cut there.
+class SmartSafeCenter extends StatelessWidget {
+  const SmartSafeCenter({super.key, required this.alignment, this.child});
+
+  /// 'left', 'center' or 'right'.
+  final String alignment;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) => CustomSingleChildLayout(
+        delegate: _SafeCenter(switch (alignment) {
+          'center' => 0.5,
+          'right' => 1,
+          _ => 0,
+        }),
+        child: child,
+      );
+}
+
+class _SafeCenter extends SingleChildLayoutDelegate {
+  const _SafeCenter(this.across);
+  final double across;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(maxWidth: constraints.maxWidth);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+      (size.width - childSize.width) * across,
+      math.max(0, (size.height - childSize.height) / 2));
+
+  @override
+  bool shouldRelayout(_SafeCenter oldDelegate) => oldDelegate.across != across;
 }
 
 /// Where the picture layer being painted starts on the screen. A scrolling

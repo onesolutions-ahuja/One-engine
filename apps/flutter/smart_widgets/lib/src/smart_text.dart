@@ -101,17 +101,17 @@ class SmartText extends SmartTextProps {
         textSource.isNotEmpty && !_isFormulaSource ? textSource : defaultValue;
     final String value = boundText ?? literalValue;
     final bool dataBound = textSource.trim().isNotEmpty;
-    final bool hasChangeHandler = onChange != null || bound.onChange != null;
-    // Web: editable iff saved readonly === false or a change action
-    // exists (host readonly/disabled still wins).
-    final bool editable = (readonly == false || hasChangeHandler) &&
+    // Web: a data-bound box is display text, not an input, unless it is
+    // saved readonly === false or has a change action of its own (the page
+    // keeping its value is no such action); displayMode 'display' does the
+    // same unbound. Any other box is typed in.
+    final bool ownChange = readonly == false || onChange != null;
+    final bool display =
+        !ownChange && (dataBound || displayMode == 'display');
+    final bool editable = !display &&
+        (ownChange || bound.onChange != null) &&
         bound.readonly != true &&
         bound.disabled != true;
-    // Web: a data-bound box with no change action is display text, not
-    // an input; displayMode 'display' does the same unbound; an
-    // unbound box otherwise keeps the input look (placeholder).
-    final bool display =
-        !editable && (dataBound || displayMode == 'display');
     final double fontSize = smartNumber(textSize, 16);
     final double cornerRadius = smartNumber(radius, 12);
     final bool missing =
@@ -128,8 +128,10 @@ class SmartText extends SmartTextProps {
     // Web placeholder colour is the label colour when picked, else
     // grey; the generated labelColor default is the inherited text
     // colour, which the web drops before drawing, so it reads unset.
-    final Color placeholderColor =
-        labelColor.isNotEmpty && labelColor.toLowerCase() != '#1d1d1f'
+    final Color placeholderColor = mandatory
+        // The required mark's wrapper leaves the page's own grey.
+        ? smartPageHint
+        : labelColor.isNotEmpty && labelColor.toLowerCase() != '#1d1d1f'
             ? smartColor(labelColor) ?? const Color(0xFF64748B)
             : const Color(0xFF64748B);
     final fill =
@@ -212,7 +214,7 @@ class SmartText extends SmartTextProps {
       ),
     );
     surface = _SmartOuterShadow(
-      shadows: smartShadow(shadow),
+      shadows: smartPageShadow(shadow),
       radius: cornerRadius,
       child: surface,
     );

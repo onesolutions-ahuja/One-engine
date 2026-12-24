@@ -309,21 +309,27 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
+          // A plain browser button: 1px line, 27 high, no room between two.
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: SmartDecoration(
-              color: const Color(0xFFEFEEF0),
-              border: Border.all(color: const Color(0xFF767680)),
-              borderRadius: BorderRadius.circular(4),
+              color: onTap == null
+                  ? const Color(0x00000000)
+                  : const Color(0xFFEFEFEF),
+              border: Border.all(
+                  color: onTap == null
+                      ? const Color(0x75989898)
+                      : const Color(0xFF767676)),
+              borderRadius: BorderRadius.circular(3),
             ),
-            child: WebText(
-              label,
-              style: smartTextStyle(
-                fontSize: 13.3333,
-                color: onTap == null
-                    ? const Color(0xFF8E8E93)
-                    : const Color(0xFF000000),
-                height: 1.2,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              color: onTap == null
+                  ? const Color(0x70D8D8D8)
+                  : const Color(0xFFEFEFEF),
+              child: WebText(
+                label,
+                style: smartTextStyle(
+                    fontSize: 14, color: const Color(0xFF1D1D1F), height: 1.5),
               ),
             ),
           ),
@@ -333,6 +339,8 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
   }
 
   Widget _editHeader() {
+    // The form to add an item has a line of its own.
+    final List<Widget> form = [];
     final List<Widget> children = [];
     if (_adding == null) {
       children.add(_headerButton('Add item', () {
@@ -340,42 +348,50 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
           _adding = '';
           _addingName.clear();
         });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _addingFocus.requestFocus();
+        });
       }));
     } else {
-      children.addAll([
+      form.addAll([
         SizedBox(
-          width: 160,
+          width: 218,
+          height: 27,
           child: Semantics(
             textField: true,
             label: 'Item name',
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 3),
               decoration: SmartDecoration(
                 color: const Color(0xFFFFFFFF),
-                border: Border.all(color: const Color(0xFF767680)),
+                border: Border.all(color: const Color(0xFF767676)),
+                borderRadius: BorderRadius.circular(2),
+                boxShadow: const <BoxShadow>[
+                  BoxShadow(color: Color(0x73007AFF), spreadRadius: 3),
+                ],
               ),
               child: ValueListenableBuilder<TextEditingValue>(
                 valueListenable: _addingName,
                 builder: (context, value, child) => Stack(
+                  alignment: Alignment.centerLeft,
                   children: [
                     if (value.text.isEmpty)
-                      const Positioned.fill(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: WebText('Item name',
-                              style: TextStyle(
-                                  fontSize: 13.3333, color: Color(0xFFAEAEB2))),
-                        ),
-                      ),
+                      WebText('Item name',
+                          style: smartTextStyle(
+                              fontSize: 14,
+                              color: const Color(0xFF757575),
+                              height: 1.5)),
                     child!,
                   ],
                 ),
                 child: EditableText(
                   controller: _addingName,
                   focusNode: _addingFocus,
-                  style: smartInputStyle(context, smartTextStyle(
-                      fontSize: 13.3333, color: const Color(0xFF000000))),
-                  cursorColor: const Color(0xFF007AFF),
+                  style: smartInputStyle(
+                      context,
+                      smartTextStyle(
+                          fontSize: 14, color: const Color(0xFF1D1D1F))),
+                  cursorColor: const Color(0xFF1D1D1F),
                   backgroundCursorColor: const Color(0xFF8E8E93),
                   onSubmitted: (_) => _submitAdd(),
                 ),
@@ -406,9 +422,12 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
               ? null
               : () => setState(() => _confirmDelete = true)));
     }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Wrap(spacing: 6, runSpacing: 4, children: children),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (form.isNotEmpty) Wrap(children: form),
+        Wrap(children: children),
+      ],
     );
   }
 
@@ -532,12 +551,19 @@ class _SmartSpacemapViewState extends State<_SmartSpacemapView>
               ),
             ),
             if (selected)
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: SmartDecoration(
-                    border:
-                        Border.all(color: const Color(0xFF007AFF), width: 2),
-                    borderRadius: BorderRadius.circular(radius),
+              // An outline: outside the tile's own line.
+              Positioned(
+                left: tile.shape == 'Bench' ? -8 : -3,
+                right: tile.shape == 'Bench' ? -8 : -3,
+                top: -3,
+                bottom: -3,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: SmartDecoration(
+                      border:
+                          Border.all(color: const Color(0xFF007AFF), width: 2),
+                      borderRadius: BorderRadius.circular(radius + 2),
+                    ),
                   ),
                 ),
               ),
@@ -835,15 +861,19 @@ class _GridPainter extends CustomPainter {
   final double step;
   @override
   void paint(Canvas canvas, Size size) {
-    if (step < 2) return;
-    final Paint paint = Paint()
-      ..color = const Color(0xFFDDDDDD)
-      ..strokeWidth = 1;
-    for (double x = 0; x <= size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    // Lines 1px wide, each at the start of its square; squares no wider than
+    // their line are all line.
+    final Paint paint = Paint()..color = const Color(0xFFDDDDDD);
+    canvas.clipRect(Offset.zero & size);
+    if (step <= 1) {
+      canvas.drawRect(Offset.zero & size, paint);
+      return;
     }
-    for (double y = 0; y <= size.height; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    for (double x = 0; x < size.width; x += step) {
+      canvas.drawRect(Rect.fromLTWH(x, 0, 1, size.height), paint);
+    }
+    for (double y = 0; y < size.height; y += step) {
+      canvas.drawRect(Rect.fromLTWH(0, y, size.width, 1), paint);
     }
   }
 

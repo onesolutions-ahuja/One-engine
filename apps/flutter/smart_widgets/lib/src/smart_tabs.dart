@@ -28,6 +28,7 @@ import 'package:flutter/widgets.dart';
 
 import 'smart_binding.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_tabs.props.g.dart';
@@ -262,7 +263,6 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
             return _TabItem(
               label: (map['label'] ?? '').toString(),
               id: map['id'] ?? map['value'] ?? 'static-tab-$index',
-              record: map,
             );
           }
           final String label = entry?.toString() ??
@@ -342,6 +342,8 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
             : const Color(0xFF007AFF));
     final fill = smartFill(tabs.tabColor);
     final Color tabColor = fill.color ?? const Color(0xFFFFFFFF);
+    // On a page the saved Background fills every tab, the selected one too.
+    final Color? pageFill = smartPageFill(tabs.backgroundColor);
     final double radius = smartNumber(tabs.radius, 10);
     final double fontSize = smartNumber(tabs.textSize, 16);
     final double tabHeight = smartNumber(tabs.tabHeight, 44);
@@ -354,7 +356,8 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
       final _TabItem item = items[index];
       final bool isSelected = index == selected;
       final bool disabled = wholeDisabled || item.disabled;
-      final Color background = isSelected ? selectedColor : tabColor;
+      final Color background =
+          pageFill ?? (isSelected ? selectedColor : tabColor);
       // Page appearance textColor (colour !important) overrides the
       // selected/unselected inline colours.
       final Color tabTextColor = smartColor(tabs.textColor) ??
@@ -394,7 +397,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
               color: borderColor,
               width: smartAppearanceNumber(tabs.borderWidth, 0, 24) ?? 1),
           borderRadius: BorderRadius.circular(radius),
-          boxShadow: smartShadow(tabs.shadow),
+          boxShadow: smartPageShadow(tabs.shadow),
         ),
         child: Stack(
           children: [
@@ -471,8 +474,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
           setState(() => _pickedKey = '${item.id}|$index');
         }
         final Object? identifier = item.id ?? index;
-        widget.bound.onChange?.call(identifier);
-        tabs.onChange?.call(<String, Object?>{
+        final Map<String, Object?> pick = <String, Object?>{
           'index': index,
           'value': item.record != null ? identifier.toString() : identifier,
           'record': item.record ??
@@ -480,7 +482,10 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                 'Id': identifier.toString(),
                 'Name': item.label
               },
-        });
+        };
+        widget.bound.onPick?.call(pick);
+        widget.bound.onChange?.call(identifier);
+        tabs.onChange?.call(pick);
       }
 
       return Semantics(
@@ -573,6 +578,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                         color: Color(0x2E000000),
                         offset: Offset(0, 1),
                         blurRadius: 3),
+                    BoxShadow(color: Color(0x0F000000), spreadRadius: 0.5),
                   ],
                 ),
                 child: CustomPaint(painter: _ChevronPainter(left: left)),
@@ -609,8 +615,9 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                   )
                 : const SizedBox.expand();
           } else {
-            body = ListView.builder(
-              controller: vertical ? null : _scroller,
+            Widget list(ScrollController controller) =>
+                ListView.builder(
+              controller: controller,
               scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
               padding: segmented ? const EdgeInsets.all(2) : EdgeInsets.zero,
               itemCount: items.length,
@@ -628,6 +635,13 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                       ),
               ),
             );
+            body = vertical
+                ? SmartScrollArea(
+                    builder: (BuildContext context,
+                            ScrollController controller) =>
+                        list(controller),
+                  )
+                : list(_scroller);
           }
           final Widget shell = DecoratedBox(
             decoration: SmartDecoration(
@@ -657,20 +671,23 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
 
 class _ChevronPainter extends CustomPainter {
   const _ChevronPainter({required this.left});
+  static const double _unit = 14 / 24;
   final bool left;
   @override
   void paint(Canvas canvas, Size size) {
     final Paint paint = Paint()
       ..color = const Color(0xFF3C3C43)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
+      ..strokeWidth = 2.6 * _unit
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
+    // The web arrow: M9 5l7 7-7 7 (M15 5l-7 7 7 7) in a 24 box shown at 14.
     final double cx = size.width / 2, cy = size.height / 2;
+    final double side = left ? -1 : 1;
     final Path path = Path()
-      ..moveTo(cx + (left ? 3.5 : -3.5), cy - 5)
-      ..lineTo(cx + (left ? -3.5 : 3.5), cy)
-      ..lineTo(cx + (left ? 3.5 : -3.5), cy + 5);
+      ..moveTo(cx - side * 3 * _unit, cy - 7 * _unit)
+      ..lineTo(cx + side * 4 * _unit, cy)
+      ..lineTo(cx - side * 3 * _unit, cy + 7 * _unit);
     canvas.drawPath(path, paint);
   }
 

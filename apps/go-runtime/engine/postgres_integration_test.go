@@ -427,7 +427,7 @@ func (fixture *pgFixture) seedObjects() {
 		// Formula field: computed on read, never stored.
 		fixture.exec(`INSERT INTO md_field_definitions
 			(tenant_id,object_api,api_name,label,data_type,formula_expression,formula_return_type)
-			VALUES ($1,'Product','Double','Double','formula','Price * 2','currency')`, tenant)
+			VALUES ($1,'Product','Double','Double','formula','Product.Price * 2','currency')`, tenant)
 		// References.
 		fixture.exec(`INSERT INTO md_field_definitions
 			(tenant_id,object_api,api_name,label,data_type,related_object,relationship_type,delete_behavior)
@@ -957,6 +957,32 @@ func TestPostgresIntegration(t *testing.T) {
 		if err != nil || many["a"].Total != 2 || many["b"].Total != 2 {
 			t.Fatalf("queryMany %v %v", err, many)
 		}
+		// A value the field cannot hold matches no record; it is no database error.
+		for _, odd := range []struct {
+			filter *Filter
+			total  int64
+		}{
+			{&Filter{Operator: FilterEqual, Field: "Id", Value: "none"}, 0},
+			{&Filter{Operator: FilterIn, Field: "Id", Values: []any{"x", pgTeaID}}, 1},
+			{&Filter{Operator: FilterGreater, Field: "Price", Value: "abc"}, 0},
+			{&Filter{Operator: FilterAnd, Children: []*Filter{
+				{Operator: FilterGreater, Field: "Price", Value: 0.0},
+				{Operator: FilterNotEqual, Field: "Id", Value: "none"}}}, 2},
+		} {
+			result, err := services.Data.Query(ctx, session, Query{Object: "Product", AllFields: true, Filter: odd.filter})
+			if err != nil || result.Total != odd.total {
+				t.Fatalf("odd value %+v: total %d err %v", odd.filter, result.Total, err)
+			}
+		}
+		// One bad query of a page never takes the others with it.
+		each, failed := services.Data.QueryEach(ctx, session, []NamedQuery{
+			{Name: "good", Query: Query{ID: "q1", Object: "Product", AllFields: true}},
+			{Name: "bad", Query: Query{ID: "q2", Object: "Product", AllFields: true,
+				Filter: &Filter{Operator: FilterEqual, Field: "NoSuchField", Value: "a"}}},
+		})
+		if each["good"].Total == 0 || len(failed) != 1 || failed["bad"] == nil {
+			t.Fatalf("queryEach %v failed %v", each, failed)
+		}
 		first, found, err := services.Data.First(ctx, session, "Product",
 			[]Criterion{{Field: "Name", Value: "Tea"}})
 		if err != nil || !found || first["Id"] != pgTeaID {
@@ -1147,6 +1173,14 @@ func TestPostgresIntegration(t *testing.T) {
 		if err != nil || stored["LineCount"] != 2.0 || stored["Total"] != 40.0 ||
 			stored["Smallest"] != 10.0 || stored["Largest"] != 10.0 {
 			t.Fatalf("rollups %v %v", err, stored)
+		}
+		// SUMIFS/COUNTIFS on a field of the linked record.
+		criteria := []Criterion{{Field: "Name", RelationshipPath: []string{"Cart"},
+			Operator: FilterEqual, Value: toText(stored["Name"])}}
+		sum, err := services.Data.Aggregate(ctx, session, AggregateQuery{Object: "Line",
+			Function: AggregateSum, ValueField: FieldRef{Field: "Amount"}, Criteria: criteria})
+		if err != nil || sum != 40 {
+			t.Fatalf("sum by linked field %v %v", sum, err)
 		}
 		// Cascade: note clears, guard restricts, line cascades.
 		note, err := services.Records.Create(ctx, session, "Note",

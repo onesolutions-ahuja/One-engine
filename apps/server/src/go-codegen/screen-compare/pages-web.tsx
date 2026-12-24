@@ -12,7 +12,22 @@ import { runtimeComponentLabel } from '../../../../web/src/core/pages/PageRuntim
 import { registeredComponentAppearance, registeredComponentAppearanceClasses } from '../../../../web/src/core/components/RegisteredComponent/registeredComponentAppearance';
 
 const none = () => {};
-export function Page({ page, library, rows, object, compile }: any) {
+
+// One component exactly as a page places it: its frame, the page's appearance
+// rules and the classes round it all change how it looks.
+export function Case({ item, kids, props, component: Component }: any) {
+  const type = `Custom:${item.type}`, own = item.properties, look = resolvePageComponentStyle(own, type, 'Desktop');
+  const all = { ...own, ...componentLayoutProps(own, 'Desktop'), ...props, children: kids };
+  return <div className="free-canvas-runtime-component" data-smart-frame="true"
+    data-page-appearance={pageAppearanceTarget(type)} data-page-style={pageAppearanceStyleKeys(look)}
+    style={{ left: item.x, top: item.y, width: item.w, height: item.h, ...look, ...componentFontStyle(own) } as any}>
+    <div className={`registered-component metadrive-component-${item.type} ${registeredComponentAppearanceClasses(all)}`}
+      style={{ ...registeredComponentAppearance(all), display: 'contents' }}><Component {...all}/></div></div>;
+}
+let api: any = null;
+const reportApi = (list: any) => (api ??= { app: 'compare', list: () => Promise.resolve(list) });
+
+export function Page({ page, library, rows, object, compile, reports }: any) {
   const canvas = page.layoutMode === 'free-canvas';
   const look = (item: any) => ({ 'data-page-appearance': pageAppearanceTarget(item.type),
     'data-page-style': pageAppearanceStyleKeys(resolvePageComponentStyle(item.properties, item.type, 'Desktop')) });
@@ -24,7 +39,8 @@ export function Page({ page, library, rows, object, compile }: any) {
     const props = { ...item.properties, ...componentLayoutProps(item.properties, 'Desktop'),
       ...(item.position ? { canvasFrameSized: true } : {}), label: runtimeComponentLabel(item, item.properties.label), properties: item.properties,
       objects: [object], records, record: records[0] ?? {}, pageState: {}, __formulaCode: { compile }, componentId: item.id, device: 'Desktop',
-      children: inside, onAction: none, onNavigate: none };
+      children: inside, onAction: none, onNavigate: none,
+      ...(type === 'smart_report_builder' ? { reportApi: reportApi(reports) } : {}) };
     return <div key={item.id} style={{ display: 'contents' }}><div
       className={`registered-component metadrive-component-${type} ${registeredComponentAppearanceClasses(props)}`}
       style={{ ...registeredComponentAppearance(props), display: 'contents' }}><Component {...props}/></div></div>;

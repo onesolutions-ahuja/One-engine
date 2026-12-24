@@ -38,6 +38,9 @@ const offsetProperties = (prefixes) => prefixes.flatMap((prefix) => [
 ]);
 
 const manifestGaps = {
+  // The fixed choices typed on the component (SmartRuntime.jsx SmartSelector:
+  // p.options, used when no object, picklist or formula gives the choices).
+  smart_selector: [{name: 'options', control: 'data', defaultValue: []}],
   smart_cart: [
     {name: 'columnVisibility', control: 'data',
      defaultValue: ['Column 1', 'Column 2', 'Column 3', 'Column 4', 'Column 5']},
@@ -190,6 +193,9 @@ const parityProperties = {
   ],
   smart_table: [
     ...tableColumnProperties(),
+    // Made by the converter, never saved: the listed columns that hold a
+    // stored date or time, which the web table shows as the raw value.
+    {name: 'tableDateColumns', control: 'data', defaultValue: ''},
     // Shows if true, or not false with a customButtonN action; null
     // = not set, widget falls back to whether the callback is wired.
     ...[1, 2, 3].map((number) => ({
@@ -426,7 +432,7 @@ export function eventCallbackName(eventName) {
 //   position (width/height)        -> SmartNumber, nullable: the layout position
 // Known data properties that hold a list or a boolean instead of text use Object.
 const objectValuedDataProperties = new Set([
-  'tabs', 'showDays', 'columnVisibility', 'defaultCheck',
+  'options', 'tabs', 'showDays', 'columnVisibility', 'defaultCheck',
 ]);
 
 export function dartTypeFor(property) {

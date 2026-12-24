@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -462,8 +464,28 @@ func (pkg *tenantPackage) pagePlan(page string) *preloadPlan {
 	return nil
 }
 
+// stopsPage: an error of the whole request (signed out, the person left), not
+// of one component.
+func stopsPage(ctx context.Context, err error) bool {
+	var known *Error
+	return ctx.Err() != nil || errors.As(err, &known) &&
+		(known.Code == CodeSessionInvalid || known.Code == CodeSessionExpired)
+}
+
+// componentFailed notes a component whose own data could not be read: it
+// shows nothing, the rest of the page works. The server log names it.
+func componentFailed(keys []string, err error) {
+	log.Printf("go-runtime: no data for %s: %v", strings.Join(keys, ", "), err)
+}
+
 func (server *Server) runPreload(ctx context.Context, session Session, pkg *tenantPackage, plan *preloadPlan, values map[string]Value) (map[string]any, error) {
 	data := map[string]any{}
+	keysOf := func(bindings []string, key string) []string {
+		if len(bindings) == 0 {
+			return []string{key}
+		}
+		return bindings
+	}
 	var named []NamedQuery
 	wanted := plan.Preload
 	if plan.Kind == "on-demand" {
@@ -479,45 +501,60 @@ func (server *Server) runPreload(ctx context.Context, session Session, pkg *tena
 			// The field's own list of choices, never the records.
 			choices, err := server.services.Data.PicklistValues(ctx, session, shared.Object, shared.Field)
 			if err != nil {
-				return nil, err
+				if stopsPage(ctx, err) {
+					return nil, err
+				}
+				componentFailed(keysOf(shared.Bindings, shared.Key), err)
+				continue
 			}
 			for _, bindingKey := range shared.Bindings {
 				data[bindingKey] = choices
 			}
 			continue
 		}
+		keys := keysOf(shared.Bindings, shared.Key)
 		query, err := server.convertSharedQuery(ctx, shared, session, values)
 		if err != nil {
-			return nil, err
+			if stopsPage(ctx, err) {
+				return nil, err
+			}
+			componentFailed(keys, err)
+			for _, key := range keys {
+				data[key] = QueryResult{Records: []Record{}}
+			}
+			continue
 		}
-		for _, bindingKey := range shared.Bindings {
-			named = append(named, NamedQuery{Name: bindingKey, Query: query})
-		}
-		if len(shared.Bindings) == 0 {
-			named = append(named, NamedQuery{Name: shared.Key, Query: query})
+		for _, key := range keys {
+			named = append(named, NamedQuery{Name: key, Query: query})
 		}
 	}
-	results, err := server.services.Data.QueryMany(ctx, session, named)
-	if err != nil {
-		return nil, err
-	}
+	results, failed := server.services.Data.QueryEach(ctx, session, named)
 	for name, result := range results {
 		data[name] = result
+	}
+	for name, err := range failed {
+		if stopsPage(ctx, err) {
+			return nil, err
+		}
+		componentFailed([]string{name}, err)
+		data[name] = QueryResult{Records: []Record{}}
 	}
 	for _, aggregateID := range plan.AggregatePreload {
 		shared := pkg.data.aggregatesByID[aggregateID]
 		if shared == nil {
 			continue
 		}
+		keys := keysOf(shared.Bindings, shared.Key)
 		value, err := server.runAggregate(ctx, session, shared, values)
 		if err != nil {
-			return nil, err
+			if stopsPage(ctx, err) {
+				return nil, err
+			}
+			componentFailed(keys, err)
+			continue
 		}
-		for _, bindingKey := range shared.Bindings {
-			data[bindingKey] = value
-		}
-		if len(shared.Bindings) == 0 {
-			data[shared.Key] = value
+		for _, key := range keys {
+			data[key] = value
 		}
 	}
 	server.resolvePageBindings(ctx, session, pkg, plan.Page, values, data, nil)
@@ -534,8 +571,9 @@ func (server *Server) runAggregate(ctx context.Context, session Session, shared 
 		if err != nil {
 			return 0, err
 		}
+		field, path := converterFieldPath(criterion.Field, criterion.RelationshipPath)
 		criteria = append(criteria, Criterion{
-			Field: criterion.Field, Operator: FilterEqual, Value: value,
+			Field: field, RelationshipPath: path, Operator: FilterEqual, Value: value,
 		})
 	}
 	query := AggregateQuery{
@@ -1000,6 +1038,20 @@ func (server *Server) serveWebBuild(writer http.ResponseWriter, request *http.Re
 	}
 	if relative == "index.html" && base != "/" {
 		content = baseHref.ReplaceAll(content, []byte(`<base href="`+base+`">`))
+	}
+	// The names of these files never change, and browsers and the network in
+	// front keep them for hours: their address changes with each build.
+	if build, err := os.Stat(filepath.Join(webDir, "main.dart.js")); err == nil {
+		stamp := "?v=" + strconv.FormatInt(build.ModTime().UnixNano(), 36)
+		switch relative {
+		case "index.html":
+			for _, name := range []string{"flutter_bootstrap.js", "go_device.js"} {
+				content = bytes.ReplaceAll(content, []byte(`src="`+name+`"`), []byte(`src="`+name+stamp+`"`))
+			}
+		case "flutter_bootstrap.js":
+			content = bytes.ReplaceAll(content, []byte(`"mainJsPath":"main.dart.js"`),
+				[]byte(`"mainJsPath":"main.dart.js`+stamp+`"`))
+		}
 	}
 	contentType := mime.TypeByExtension(filepath.Ext(full))
 	if contentType == "" {

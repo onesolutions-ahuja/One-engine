@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_widgets/smart_widgets.dart';
+import 'package:smart_widgets/src/smart_page_layout.dart' show canvasScale;
 
 const Key leaf = ValueKey<String>('leaf');
 
@@ -86,6 +87,25 @@ void main() {
     await tester.drag(find.byType(SmartPageCanvas), const Offset(0, -5000));
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byKey(leaf)).top, 200);
+  });
+
+  test('a narrow window leaves room for the scrollbar the page starts with',
+      () {
+    double shown(double width, double bar) =>
+        1920 *
+        canvasScale(
+          canvasWidth: 1920,
+          canvasHeight: 1080,
+          availableWidth: width,
+          availableHeight: 900,
+          scrollbar: bar,
+        ).scale;
+    // Measured in the published app in a desktop browser.
+    expect(shown(390, 15), closeTo(373.33, .01));
+    expect(shown(500, 15), closeTo(483.56, .01));
+    expect(shown(600, 15), closeTo(584.89, .01));
+    // A phone draws its bar over the page.
+    expect(shown(390, 0), closeTo(389.33, .01));
   });
 
   testWidgets('each screen size shows its own layout',

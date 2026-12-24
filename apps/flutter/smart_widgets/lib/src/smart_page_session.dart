@@ -7,9 +7,16 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart'
-    show HitTestEntry, HitTestTarget, PointerDeviceKind;
+    show
+        GestureBinding,
+        HitTestEntry,
+        HitTestTarget,
+        PointerDeviceKind,
+        PointerDownEvent,
+        PointerEvent;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyEvent, LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 
 import 'smart_binding.dart';
@@ -174,7 +181,9 @@ class SmartPageValues {
     final Object? before = _parts[name.toLowerCase()]?['Selected'];
     if (before is Map) {
       // The same pick reported again, with less detail.
-      if (value is! Map && state['Id'] != '' && before['Id'] == state['Id']) {
+      if (value is! Map &&
+          (state['Id'] != '' && before['Id'] == state['Id'] ||
+              before['Value'] == value)) {
         return false;
       }
       if (state.entries.every((MapEntry<String, Object?> entry) =>
@@ -257,6 +266,34 @@ class SmartPageValues {
       };
 }
 
+/// Whether the person last pressed the screen rather than a key. A browser
+/// tints the focused OK of a message only when no press came before it: a
+/// message shown as the page opens, or after a key.
+class _LastPress {
+  static bool pressed = false;
+
+  static void _pointer(PointerEvent event) {
+    if (event is PointerDownEvent) pressed = true;
+  }
+
+  static bool _key(KeyEvent event) {
+    pressed = false;
+    return false;
+  }
+
+  /// Starts watching; asked again it changes nothing.
+  static void watch() {
+    HardwareKeyboard.instance
+      ..removeHandler(_key)
+      ..addHandler(_key);
+    if (_watching) return;
+    _watching = true;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
+  }
+
+  static bool _watching = false;
+}
+
 /// CONFIRMSCREEN / INFOSCREEN (web messageScreen.ts): true for OK or Yes.
 Future<bool> showSmartMessage(
   BuildContext context, {
@@ -266,6 +303,7 @@ Future<bool> showSmartMessage(
   String size = '',
 }) async {
   final bool danger = style.trim().toLowerCase() == 'danger';
+  final bool tinted = !_LastPress.pressed;
   final String look = size.trim().toLowerCase();
   final (double width, double letters, EdgeInsets room, double button) =
       switch (look) {
@@ -287,6 +325,7 @@ Future<bool> showSmartMessage(
             label: label,
             height: button,
             red: red,
+            focused: value && tinted,
             style: smartTextStyle(
               fontSize: letters,
               height: 1.45,
@@ -364,6 +403,7 @@ class _MessageButton extends StatefulWidget {
     required this.label,
     required this.height,
     required this.red,
+    required this.focused,
     required this.style,
     required this.onTap,
   });
@@ -371,6 +411,7 @@ class _MessageButton extends StatefulWidget {
   final String label;
   final double height;
   final bool red;
+  final bool focused;
   final TextStyle style;
   final VoidCallback onTap;
 
@@ -382,27 +423,30 @@ class _MessageButtonState extends State<_MessageButton> {
   bool _over = false;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _over = true),
-          onExit: (_) => setState(() => _over = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onTap,
-            child: Container(
-              constraints: BoxConstraints(minHeight: widget.height),
-              alignment: Alignment.center,
-              color: widget.red
-                  ? (_over ? const Color(0xFFD70015) : const Color(0xFFFF3B30))
-                  : (_over ? const Color(0x14007AFF) : const Color(0x00000000)),
-              child: WebText(widget.label,
-                  textAlign: TextAlign.center, style: widget.style),
-            ),
+  Widget build(BuildContext context) {
+    final bool lit = _over || widget.focused;
+    return Semantics(
+      button: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _over = true),
+        onExit: (_) => setState(() => _over = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            constraints: BoxConstraints(minHeight: widget.height),
+            alignment: Alignment.center,
+            color: widget.red
+                ? (lit ? const Color(0xFFD70015) : const Color(0xFFFF3B30))
+                : (lit ? const Color(0x14007AFF) : const Color(0x00000000)),
+            child: WebText(widget.label,
+                textAlign: TextAlign.center, style: widget.style),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 /// How SCREEN(page, mode) shows a page over the open one.
@@ -1003,7 +1047,9 @@ class SmartPageSession {
           recordId: recordId,
           collections: collections,
           clears: clears,
-        );
+        ) {
+    _LastPress.watch();
+  }
 
   /// The page as the server knows it (home, or home.Phone).
   final String page;
@@ -1047,6 +1093,9 @@ class SmartPageSession {
 
   /// The page has its data, or [loadError] says why not.
   bool loaded = false;
+
+  // The components that wait for the page's first answer.
+  List<String> _waiting = const <String>[];
   String loadError = '';
 
   /// Nothing is being asked or run now.
@@ -1097,10 +1146,15 @@ class SmartPageSession {
     _schedule = schedule;
     _tabs = tabs;
     if (request.multiPage.isNotEmpty) showTab(request.multiPage, request.tab);
-    for (final String id in ids) {
+    _waiting = ids.toList();
+    for (final String id in _waiting) {
       final String? tap = tapActions[id];
       final String? change = changeActions[id];
       bindingFor(id).update((SmartBinding current) => current.copyWith(
+            loading: true,
+            onPick: (Map<String, Object?> pick) {
+              if (!_closed && _publish(id, pick)) unawaited(_refresh());
+            },
             onChange: (Object? value) async {
               changed(id, value);
               if (change != null) await run(id, change, 'change', value);
@@ -1182,7 +1236,12 @@ class SmartPageSession {
   void changed(String id, Object? value) {
     if (_closed) return;
     _given.remove(id);
-    bindingFor(id).setValue(value);
+    // What is typed replaces the text an action or a formula gave the box;
+    // a list keeps its rows' captions.
+    bindingFor(id).update((SmartBinding current) => current.copyWith(
+          value: value,
+          displayText: current.rows == null ? null : current.displayText,
+        ));
     if (_publish(id, value)) unawaited(_refresh());
   }
 
@@ -1307,6 +1366,11 @@ class SmartPageSession {
       if (!loaded) loadError = error.message;
     }
     loaded = true;
+    for (final String id in _waiting) {
+      bindingFor(id).update(
+          (SmartBinding current) => current.copyWith(loading: null));
+    }
+    _waiting = const <String>[];
   }
 
   // One question at a time; what changed meanwhile goes in the next one.
@@ -1444,10 +1508,17 @@ class SmartPageSession {
     if (tap != null && tap.predicted) {
       _taps!.waiting.add(tap);
       _redraw(const <String>{});
-      early.addAll(tap.effects.where((Map<Object?, Object?> effect) =>
-          const <String>{'set-value', 'set-property', 'screen'}
-              .contains(effect['Kind']) &&
-          !SmartTaps.namesNewRow(effect)));
+      // A page opens at once, unless a message box comes before it.
+      bool boxed = false;
+      for (final Map<Object?, Object?> effect in tap.effects) {
+        final Object? kind = effect['Kind'];
+        boxed = boxed || _isBox(effect);
+        if (kind == 'set-value' ||
+            kind == 'set-property' ||
+            kind == 'screen' && !boxed) {
+          if (!SmartTaps.namesNewRow(effect)) early.add(effect);
+        }
+      }
       shown = _effects(id, bindingKey, value, early);
     }
     final Future<void> before = Future.wait<void>(<Future<void>>[
@@ -1612,26 +1683,37 @@ class SmartPageSession {
     unawaited(_refresh());
   }
 
-  /// Everything the action did shows first; its boxes come after.
+  /// Values the action set show at once. The rest happens in the order it
+  /// was written, like the web page: what follows a message box waits until
+  /// the box is closed.
   Future<void> _effects(String id, String bindingKey, Object? value,
       List<Map<Object?, Object?>> effects) async {
-    final List<Map<Object?, Object?>> boxes = <Map<Object?, Object?>>[];
+    final List<Map<Object?, Object?>> after = <Map<Object?, Object?>>[];
     for (final Map<Object?, Object?> effect in effects) {
-      if (effect['Kind'] == 'info-screen' || effect['Kind'] == 'confirm-screen') {
-        boxes.add(effect);
+      final Object? kind = effect['Kind'];
+      final bool sets = kind == 'set-value' || kind == 'set-property';
+      if (_isBox(effect) || after.isNotEmpty && !sets) {
+        after.add(effect);
       } else {
         await _effect(id, effect);
       }
     }
-    if (boxes.isNotEmpty) {
+    if (after.isNotEmpty) {
       // The tap itself is done: the button is free while a box is open.
-      unawaited(_boxes(id, bindingKey, value, boxes));
+      unawaited(_boxes(id, bindingKey, value, after));
     }
   }
 
+  static bool _isBox(Map<Object?, Object?> effect) =>
+      effect['Kind'] == 'info-screen' || effect['Kind'] == 'confirm-screen';
+
   Future<void> _boxes(String id, String bindingKey, Object? value,
-      List<Map<Object?, Object?>> boxes) async {
-    for (final Map<Object?, Object?> box in boxes) {
+      List<Map<Object?, Object?>> effects) async {
+    for (final Map<Object?, Object?> box in effects) {
+      if (!_isBox(box)) {
+        await _effect(id, box);
+        continue;
+      }
       final BuildContext? where = host();
       if (where == null || !where.mounted) return;
       final bool yes = await showSmartMessage(

@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 
 /// Web form factor from viewport size: Phone if width <= 599, or
 /// width <= 1023 and height <= 500; Tablet if width <= 1023; else Desktop.
@@ -69,11 +70,20 @@ Map<String, dynamic>? pickPageVariant(
   required double canvasHeight,
   required double availableWidth,
   required double availableHeight,
+  double scrollbar = 0,
 }) {
   final double byWidth = availableWidth / canvasWidth;
   if (availableWidth <= 600) {
-    // A phone: as wide as the screen, never enlarged, and scrolls.
-    final double scale = math.min(1, math.max(0.01, byWidth));
+    // A phone: as wide as the screen, never enlarged, and scrolls. The web
+    // measures the page before it is shrunk: when it is longer than the
+    // screen then, its [scrollbar] takes room, and the page keeps the whole
+    // number of pixels in height it got from that.
+    final double room = canvasHeight > availableHeight
+        ? math.max(1, availableWidth - scrollbar)
+        : availableWidth;
+    final double fitted = math.min(1, math.max(0.01, room / canvasWidth));
+    final double scale =
+        math.max(1, (canvasHeight * fitted).floorToDouble()) / canvasHeight;
     return (scale: scale, scrolls: canvasHeight * scale > availableHeight + 1);
   }
   final double byHeight = availableHeight / canvasHeight;
@@ -437,20 +447,35 @@ class SmartPageCanvas extends StatelessWidget {
       color: standalone ? fill : smartPageSurround,
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
-          final double width =
+          double width =
               constraints.hasBoundedWidth ? constraints.maxWidth : canvasWidth;
           final double height = constraints.hasBoundedHeight
               ? constraints.maxHeight
               : canvasHeight;
           if (standalone) {
-            return SizedBox(width: width, height: height, child: canvas);
+            return SizedBox(
+                width: width, height: height, child: ClipRect(child: canvas));
           }
-          final ({double scale, bool scrolls}) sizing = canvasScale(
+          // Only the page of a narrow window; a pop-up has no bar of its own.
+          final double screen = MediaQuery.maybeSizeOf(context)?.width ?? 0;
+          ({double scale, bool scrolls}) sizing = canvasScale(
             canvasWidth: canvasWidth,
             canvasHeight: canvasHeight,
             availableWidth: width,
             availableHeight: height,
+            scrollbar: width >= screen ? smartScrollbarWidth() : 0,
           );
+          final bool longer = canvasHeight * sizing.scale > height + 1;
+          if (sizing.scrolls && longer && smartScrollbarWidth() > 0) {
+            // The scrollbar takes its room and the page fits the rest.
+            width = math.max(1, width - smartScrollbarWidth());
+            sizing = canvasScale(
+              canvasWidth: canvasWidth,
+              canvasHeight: canvasHeight,
+              availableWidth: width,
+              availableHeight: height,
+            );
+          }
           final double left = math.max(
               0, ((width - canvasWidth * sizing.scale) / 2).floorToDouble());
           final Widget scaled = SizedBox(
@@ -464,12 +489,19 @@ class SmartPageCanvas extends StatelessWidget {
                 width: canvasWidth,
                 height: canvasHeight,
                 scale: sizing.scale,
-                child: ColoredBox(color: fill, child: canvas),
+                // Shadows stop at the edge of the page.
+                child: ClipRect(child: ColoredBox(color: fill, child: canvas)),
               ),
             ),
           );
           return sizing.scrolls
-              ? SingleChildScrollView(child: scaled)
+              ? SmartScrollArea(
+                  page: longer,
+                  builder: (BuildContext context,
+                          ScrollController controller) =>
+                      SingleChildScrollView(
+                          controller: controller, child: scaled),
+                )
               : ClipRect(child: scaled);
         },
       ),

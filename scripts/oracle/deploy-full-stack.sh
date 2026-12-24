@@ -92,6 +92,40 @@ nginx -t
 trap - ERR
 report_oci_progress 'Full stack deployed; local health checks passed'
 echo "Full stack deployed and local health checks passed at $SHA"
+# The GO server (published GO apps) is a program of its own: build it from this
+# release and restart it, where it is installed. A new one that does not answer
+# is put back; this never undoes the deploy.
+update_go_server() {
+  local program=/opt/metadrive/go-runtime port attempt
+  systemctl cat metadrive-go.service >/dev/null 2>&1 || return 0
+  report_oci_progress 'Updating the GO app server'
+  export PATH="/usr/local/go/bin:$PATH" HOME="${HOME:-/root}"
+  if ! (cd "$api_release/apps/go-runtime" &&
+    GOCACHE=/var/cache/metadrive-go GOPATH=/var/cache/metadrive-go/path \
+      nice -n 10 go build -o "$program.new" ./cmd/go-runtime); then
+    rm -f "$program.new"
+    echo "GO app server not updated: it did not build (deploy itself succeeded)" >&2
+    return 0
+  fi
+  chown metadrive:metadrive "$program.new"
+  cp -p "$program" "$program.old"
+  mv -f "$program.new" "$program"
+  systemctl restart metadrive-go.service || true
+  port="$(systemctl show metadrive-go.service -p Environment --value | tr ' ' '\n' | sed -n 's/^PORT=//p' | tail -n 1)"
+  for attempt in $(seq 1 20); do
+    if curl --silent --max-time 3 "http://127.0.0.1:${port:-8090}/api/go/host?host=localhost" >/dev/null; then
+      report_oci_progress 'GO app server updated'
+      echo "GO app server updated to $SHA"
+      return 0
+    fi
+    sleep 1
+  done
+  mv -f "$program.old" "$program"
+  systemctl restart metadrive-go.service || true
+  report_oci_progress 'GO app server kept its previous version: the new one did not answer'
+  echo "GO app server kept its previous version (deploy itself succeeded)" >&2
+}
+update_go_server
 # Keep the read-only operations helper (deploy_status/logs) in step with the
 # release, only after a fully healthy deploy. Atomic replace; a failure here
 # never undoes the deploy. The deploy runner itself is not self-updated.

@@ -499,7 +499,9 @@ export function convertFormula(source, { context = 'value', stats } = {}) {
   }
   let ast;
   try { ast = parseFormula(text); } catch (e) { blocked(e.message); }
-  const action = context === 'action' || (context === 'value' && isActionNode(ast));
+  // In a setting `@ThisPage.A = @ThisPage.B` compares; only an action sets.
+  const compares = ast.kind === 'binary' && ast.operator === '=';
+  const action = context === 'action' || (context === 'value' && !compares && isActionNode(ast));
   if (action) return { kind: 'action', steps: convertActionSteps(ast, stats) };
   if (containsAction(ast)) blocked('Action command inside a value formula');
   return { kind: 'expression', expression: convertExpression(ast, stats) };

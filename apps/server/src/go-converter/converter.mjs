@@ -295,6 +295,9 @@ function convertPage(page, report, context = {}) {
       // The same for a picture icon saved as none: it leaves the picture area
       // empty, one never set shows the stripes.
       if (properties.imageIcon === 'none' && !defaults.keys.includes('imageIcon')) properties.imageIcon = 'None';
+      // A picture shape without its own corner setting is rounded by 12.
+      if (String(properties.imageShape ?? '').startsWith('shape:') && defaults.keys.includes('imageRadius')
+        && ['smart_card_grid', 'smart_id_card', 'smart_profile_grid'].includes(type)) properties.imageRadius = 12;
       report.defaultedCount = (report.defaultedCount ?? 0) + defaults.keys.length;
     } catch (e) {
       report.linkErrors.push({ page: pageKey, componentId: c.id, property: null,
@@ -389,6 +392,7 @@ function convertPage(page, report, context = {}) {
       roots.push(node);
     }
   }
+  inheritBoxLook(roots);
   const { components: _drop, ...pageMeta } = page;
   // Standalone presentation derives exactly like the runtime
   // (pageRuntimePresentation): page flag, or any component flag; the
@@ -477,6 +481,40 @@ function withoutRows(properties, bindings, componentKey) {
   for (const key of Object.keys(properties)) if (rows(key)) delete properties[key];
   for (const key of Object.keys(bindings)) {
     if (key.startsWith(`${componentKey}/`) && rows(key.slice(componentKey.length + 1))) delete bindings[key];
+  }
+}
+
+// The published page passes the saved look of a box or tab page on to every
+// box inside it that has not set the same thing itself
+// (pageComponentAppearance.css: the nearest saved value wins).
+const NUMBER = (max) => (value) => typeof value === 'number' && value >= 0 && value <= max;
+const COLOUR = (value) => typeof value === 'string' && /^(?:#[0-9a-f]{3,8}|transparent|[a-z]+)$/i.test(value);
+const BOX_LOOK = {
+  radius: NUMBER(128), padding: NUMBER(128), borderWidth: NUMBER(24), gap: NUMBER(160), opacity: NUMBER(100),
+  borderColor: COLOUR, backgroundColor: COLOUR, textColor: COLOUR,
+  shadow: (value) => ['none', 'small', 'medium', 'large'].includes(value),
+};
+function inheritBoxLook(nodes, outer = {}, seen = new Set()) {
+  for (const node of nodes) {
+    if (seen.has(node.id)) continue;
+    seen.add(node.id);
+    let look = outer;
+    if (node.type === 'smart_container' || node.type === 'smart_multipage') {
+      look = { ...outer };
+      const saved = (key) => node.properties[key] !== undefined && node.properties[key] !== null && node.properties[key] !== ''
+        && !node.defaultedProperties?.includes(key);
+      for (const [key, valid] of Object.entries(BOX_LOOK)) {
+        if (saved(key)) {
+          if (valid(node.properties[key])) look[key] = node.properties[key];
+        } else if (node.type === 'smart_container' && outer[key] !== undefined
+          // A colour alone draws no line.
+          && (key !== 'borderColor' || saved('borderWidth') || outer.borderWidth !== undefined)) {
+          node.properties[key] = outer[key];
+          if (node.defaultedProperties) node.defaultedProperties = node.defaultedProperties.filter((name) => name !== key);
+        }
+      }
+    }
+    inheritBoxLook(node.children, look, seen);
   }
 }
 

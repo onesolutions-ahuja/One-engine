@@ -767,9 +767,12 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
       if (hasFormula(component.properties?.disabledFormula)) {
         initial.push('disabled: true');
       }
+      // The app's own reports, as the published page gives them.
+      const reports = component.type === 'smart_report_builder';
+      if (reports) initial.push('reportApi: GeneratedData.reports');
       if (initial.length) {
         seeds.push(`    bindingFor(${dartString(component.id)}).value =`
-          + ` const SmartBinding(${initial.join(', ')});`);
+          + ` ${reports ? '' : 'const '}SmartBinding(${initial.join(', ')});`);
       }
       collectIds(component.children);
     }
@@ -1391,6 +1394,28 @@ class GeneratedData implements SmartPageServer {
     return _send(path, body);
   }
 
+  /// The app's reports, for a Report Builder on a page.
+  static final SmartReportApi reports = SmartServerReportApi(
+    app: GeneratedSession.appApiName,
+    call: (String method, String path, Map<String, Object?>? body) async {
+      if (testData != null) {
+        final Object? answer = testData!['__reports'];
+        return answer is Map
+            ? Map<String, Object?>.from(answer)
+            : const <String, Object?>{};
+      }
+      return const GeneratedData(GeneratedSession.appApiName)
+          ._send(path, body, method);
+    },
+    saveFile: (String fileName, String contentType, String base64) async {
+      await smartBrowserCall('save', <String, Object?>{
+        'fileName': fileName,
+        'contentType': contentType,
+        'base64': base64,
+      });
+    },
+  );
+
   @override
   Future<Map<String, Object?>> plan(String page) async {
     if (testData != null) return const <String, Object?>{};
@@ -1441,6 +1466,7 @@ class GeneratedData implements SmartPageServer {
   Future<Map<String, Object?>> _send(
     String path, [
     Map<String, Object?>? body,
+    String? method,
   ]) async {
     http.Response? response;
     // A 401 means the token ended: renew once and send again. The first
@@ -1459,13 +1485,12 @@ class GeneratedData implements SmartPageServer {
           'Authorization': 'Bearer \${GeneratedSession.accessToken}',
           'Content-Type': 'application/json',
         };
-        response = body == null
-            ? await http.get(address, headers: headers)
-            : await http.post(
-                address,
-                headers: headers,
-                body: jsonEncode(body),
-              );
+        final http.Request request = http.Request(
+          method ?? (body == null ? 'GET' : 'POST'),
+          address,
+        )..headers.addAll(headers);
+        if (body != null) request.body = jsonEncode(body);
+        response = await http.Response.fromStream(await request.send());
       } on http.ClientException {
         throw const SmartPageError('No connection. Please try again.');
       }

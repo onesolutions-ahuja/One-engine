@@ -444,7 +444,8 @@ class SmartPageCanvas extends StatelessWidget {
               ? constraints.maxHeight
               : canvasHeight;
           if (standalone) {
-            return SizedBox(width: width, height: height, child: canvas);
+            return SizedBox(
+                width: width, height: height, child: ClipRect(child: canvas));
           }
           ({double scale, bool scrolls}) sizing = canvasScale(
             canvasWidth: canvasWidth,
@@ -476,7 +477,8 @@ class SmartPageCanvas extends StatelessWidget {
                 width: canvasWidth,
                 height: canvasHeight,
                 scale: sizing.scale,
-                child: ColoredBox(color: fill, child: canvas),
+                // Shadows stop at the edge of the page.
+                child: ClipRect(child: ColoredBox(color: fill, child: canvas)),
               ),
             ),
           );

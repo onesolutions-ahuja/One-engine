@@ -12,6 +12,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'smart_font.dart';
+import 'smart_icon_library.g.dart' show smartShapes;
 
 /// Web number(value, fallback, min, max): a numeric value clamped to
 /// [minimum]..[maximum], anything else the fallback. Saved '' means "not
@@ -242,7 +243,8 @@ Color? smartPageFill(String? value) {
 /// (SmartShapeMask in smart_mask.dart) with radius 0.
 BorderRadius smartShapeRadius(String shapeId, double radius) {
   if (shapeId == 'shape:oval') return const _OvalRadius();
-  if (shapeId.startsWith('shape:') &&
+  // A shape name the library does not have rounds like a plain box.
+  if (smartShapes.containsKey(shapeId) &&
       shapeId != 'shape:rectangle' &&
       shapeId != 'shape:round-rectangle') {
     return BorderRadius.zero;

@@ -13,6 +13,7 @@ import 'smart_binding.dart';
 import 'smart_report_api.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_report_builder.props.g.dart';
@@ -203,6 +204,7 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
   final TextEditingController _editSearchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final FocusNode _editSearchFocus = FocusNode();
+  final ScrollController _tableScroll = ScrollController();
 
   @override
   void initState() {
@@ -230,6 +232,7 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
     _editSearchController.dispose();
     _searchFocus.dispose();
     _editSearchFocus.dispose();
+    _tableScroll.dispose();
     super.dispose();
   }
 
@@ -282,12 +285,13 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                       : const Color(0xFFD2D2D7)),
               borderRadius: BorderRadius.circular(9),
             ),
-      child: Text(
+      child: WebText(
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: smartTextStyle(
           fontSize: 13,
+          height: 1.5,
           color: link
               ? const Color(0xFF007AFF)
               : primary
@@ -313,22 +317,34 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
         color: const Color(0xFFFFFFFF),
-        border: Border.all(color: const Color(0xFFD2D2D7)),
+        border: Border.all(color: _inputBorder),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Stack(
         children: [
           if (controller.text.isEmpty)
-            Text(placeholder,
+            WebText(placeholder,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: smartTextStyle(
-                    fontSize: 13, color: const Color(0xFF8E8E93))),
-          EditableText(
-            controller: controller,
-            focusNode: focusNode,
-            style: smartInputStyle(context, smartTextStyle(fontSize: 13, color: const Color(0xFF1D1D1F))),
-            cursorColor: const Color(0xFF007AFF),
-            backgroundCursorColor: const Color(0xFF8E8E93),
-            onChanged: onChanged,
+                    fontSize: 13, height: 1.5, color: smartPageHint)),
+          smartInputLine(
+            context,
+            smartTextStyle(
+                fontSize: 13, height: 1.5, color: const Color(0xFF1D1D1F)),
+            EditableText(
+              controller: controller,
+              focusNode: focusNode,
+              style: smartInputStyle(
+                  context,
+                  smartTextStyle(
+                      fontSize: 13,
+                      height: 1.5,
+                      color: const Color(0xFF1D1D1F))),
+              cursorColor: const Color(0xFF007AFF),
+              backgroundCursorColor: const Color(0xFF8E8E93),
+              onChanged: onChanged,
+            ),
           ),
         ],
       ),
@@ -565,6 +581,362 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
     }).toList();
   }
 
+  /// The page's own line round a typing box or a drop-down.
+  static const Color _inputBorder = Color(0x293C3C43);
+
+  TextStyle _cellText(Color color,
+          {double size = 13, FontWeight weight = FontWeight.w400}) =>
+      smartTextStyle(
+          fontSize: size, height: 1.5, color: color, fontWeight: weight);
+
+  Widget _folderRow(String key, String text, int count) {
+    final bool on = _folder == key;
+    final bool removable = _canManage &&
+        _api != null &&
+        key.isNotEmpty &&
+        key != _unfiled;
+    return Container(
+      height: 31.5,
+      decoration: SmartDecoration(
+        color: on ? const Color(0xFFE8F1FF) : null,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              explicitChildNodes: true,
+              selected: on,
+              label: text,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _folder = key),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: WebText(text,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _cellText(
+                                on
+                                    ? const Color(0xFF007AFF)
+                                    : const Color(0xFF1D1D1F),
+                                weight: on
+                                    ? FontWeight.w600
+                                    : FontWeight.w400)),
+                      ),
+                      const SizedBox(width: 6),
+                      WebText('$count',
+                          style: _cellText(const Color(0xFF6E6E73),
+                              size: 12,
+                              weight:
+                                  on ? FontWeight.w600 : FontWeight.w400)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (removable) ...[
+            const SizedBox(width: 4),
+            Semantics(
+              button: true,
+              label: 'Delete folder $text',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _confirm(
+                    'Delete the folder $text? Its reports stay, '
+                    'with no folder.', () async {
+                  try {
+                    await _api!.deleteFolder(key);
+                    if (!mounted) return;
+                    if (_folder == key) setState(() => _folder = '');
+                    _loadList();
+                  } catch (error) {
+                    if (mounted) {
+                      setState(() => _listError = _errorText(error));
+                    }
+                  }
+                }),
+                child: Container(
+                  width: 28.9,
+                  height: 29.5,
+                  decoration: SmartDecoration(
+                    color: const Color(0xFFFFFFFF),
+                    border: Border.all(color: const Color(0xFFD2D2D7)),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: const CustomPaint(painter: _CrossPainter()),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// The list of reports: every column as wide as its longest text asks,
+  /// the room left over shared in proportion, as a browser lays out a table.
+  Widget _reportTable(
+      List<Map<String, Object?>> shown, List<String> folders) {
+    const Color ink = Color(0xFF1D1D1F);
+    final Color rowColor = smartColor(report.rowLabelColor) ??
+        smartColor(report.labelColor) ??
+        ink;
+    final TextStyle heading = _cellText(
+        smartColor(report.headerTextColor) ?? const Color(0xFF6E6E73),
+        weight: FontWeight.w600);
+    final TextStyle cell = _cellText(rowColor,
+        size: smartNumber(report.rowTextSize, 13),
+        weight: _isBold(report.rowBold) ? FontWeight.w700 : FontWeight.w400);
+    final TextStyle control = _cellText(ink);
+    final TextStyle none = _cellText(const Color(0xFF6E6E73), size: 12);
+    String text(Map<String, Object?> item, String key) =>
+        item[key]?.toString() ?? '';
+    String nameOf(Map<String, Object?> item) =>
+        text(item, 'label').isEmpty ? text(item, 'name') : text(item, 'label');
+    String seenBy(Map<String, Object?> item) =>
+        item['visibility'] == 'private' ? 'Only shared' : 'Everyone in the app';
+    bool editable(Map<String, Object?> item) => item['canEdit'] == true;
+    double wide(String value, TextStyle style) =>
+        smartTextWidth(context, value, style);
+    // A drop-down is as wide as its longest choice.
+    final double folderBox = <String>['No folder', ...folders]
+            .map((String folder) => wide(folder, control))
+            .reduce(math.max) +
+        39;
+    final double edit = wide('Edit', control) + 26;
+    final double share = wide('Share', control) + 26;
+    double widest(Iterable<double> widths) =>
+        widths.fold<double>(0, (double a, double b) => math.max(a, b));
+    // A heading leaves room for the handle that resizes its column.
+    final List<double> natural = <double>[
+      math.max(wide('Report', heading) + 27,
+          widest(shown.map((item) => wide(nameOf(item), control))) + 16),
+      math.max(
+          wide('Folder', heading) + 27,
+          widest(shown.map((item) => editable(item) && _api != null
+                  ? folderBox
+                  : wide(
+                      text(item, 'folder').isEmpty
+                          ? 'No folder'
+                          : text(item, 'folder'),
+                      cell))) +
+              16),
+      math.max(
+          wide('Owner', heading) + 27,
+          widest(shown.map((item) => text(item, 'ownerName').isEmpty
+                  ? wide('None', none)
+                  : wide(text(item, 'ownerName'), cell))) +
+              16),
+      math.max(wide('Who can see', heading) + 27,
+          widest(shown.map((item) => wide(seenBy(item), cell))) + 16),
+      math.max(27, shown.any(editable) ? edit + share + 22 : 0),
+    ];
+    final double total =
+        natural.fold<double>(0, (double a, double b) => a + b);
+    final double asked = smartNumber(report.rowHeight, 0);
+    double heightOf(Map<String, Object?> item) =>
+        math.max(asked, editable(item) ? 50.5 : 40.5);
+    return Container(
+      decoration: _tableDecoration,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(
+            math.max(0, smartNumber(report.tableRadius, 10, maximum: 600) - 1)),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints box) {
+            final double content = shown.fold<double>(36,
+                (double sum, Map<String, Object?> item) => sum + heightOf(item));
+            final double bar = content > box.maxHeight + 0.5
+                ? smartScrollbarWidth()
+                : 0;
+            final double room = math.max(0, box.maxWidth - bar);
+            final double grow = math.max(1, room / total);
+            final List<double> widths = <double>[
+              for (final double width in natural) width * grow,
+            ];
+            Widget at(int column, Widget child, {bool right = false}) =>
+                SizedBox(
+                  width: widths[column],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Align(
+                      alignment:
+                          right ? Alignment.centerRight : Alignment.centerLeft,
+                      child: child,
+                    ),
+                  ),
+                );
+            Widget words(String value, TextStyle style) => WebText(value,
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+            final Widget grid = SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: math.max(room, total),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      height: 36,
+                      decoration: const SmartDecoration(
+                        border:
+                            Border(bottom: BorderSide(color: Color(0xFFE5E5EA))),
+                      ),
+                      child: Row(
+                        children: [
+                          for (final (int column, String label) in const [
+                            'Report',
+                            'Folder',
+                            'Owner',
+                            'Who can see',
+                            '',
+                          ].indexed)
+                            at(column, words(label, heading)),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView.builder(
+                        controller: _tableScroll,
+                        itemCount: shown.length,
+                        itemBuilder: (BuildContext context, int index) {
+                          final Map<String, Object?> item = shown[index];
+                          final String folder = text(item, 'folder');
+                          final String owner = text(item, 'ownerName');
+                          return Container(
+                            height: heightOf(item),
+                            decoration: SmartDecoration(
+                              border: Border(
+                                  bottom: BorderSide(
+                                      color: smartColor(
+                                              report.rowBorderColor) ??
+                                          const Color(0xFFF0F0F2))),
+                            ),
+                            child: Row(
+                              children: [
+                                at(
+                                    0,
+                                    _button(nameOf(item), link: true,
+                                        onTap: () {
+                                      setState(() => _picked = item);
+                                      if (_api != null) {
+                                        _openReport('${item['name']}');
+                                      }
+                                    })),
+                                at(
+                                    1,
+                                    editable(item) && _api != null
+                                        ? _folderSelect(item, folder, folders,
+                                            folderBox, control)
+                                        : folder.isEmpty
+                                            ? words('No folder', none)
+                                            : words(folder, cell)),
+                                at(
+                                    2,
+                                    owner.isEmpty
+                                        ? words('None', none)
+                                        : words(owner, cell)),
+                                at(3, words(seenBy(item), cell)),
+                                at(
+                                    4,
+                                    editable(item)
+                                        ? Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              _button('Edit',
+                                                  onTap: _api == null
+                                                      ? null
+                                                      : () => _openEditor(
+                                                          '${item['name']}')),
+                                              const SizedBox(width: 6),
+                                              _button('Share',
+                                                  onTap: _api == null
+                                                      ? null
+                                                      : () => _openShare(item)),
+                                            ],
+                                          )
+                                        : const SizedBox.shrink(),
+                                    right: true),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+            if (bar == 0) return grid;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: smartWithoutOwnBar(context, grid)),
+                SmartScrollbar(controller: _tableScroll, width: bar),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// A browser's drop-down with the folders to move a report to.
+  Widget _folderSelect(Map<String, Object?> item, String folder,
+          List<String> folders, double width, TextStyle style) =>
+      Semantics(
+        button: true,
+        label: 'Folder of ${item['label'] ?? item['name']}',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _menu(
+            <(String, String)>[
+              ('', 'No folder'),
+              for (final String name in folders) (name, name),
+            ],
+            (String to) async {
+              try {
+                await _api!.moveToFolder('${item['name']}', to);
+                _loadList();
+              } catch (error) {
+                if (mounted) setState(() => _listError = _errorText(error));
+              }
+            },
+          ),
+          child: Container(
+            width: width,
+            height: 32,
+            padding: const EdgeInsets.only(left: 12, right: 3),
+            decoration: SmartDecoration(
+              color: const Color(0xFFFFFFFF),
+              border: Border.all(color: _inputBorder),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: WebText(folder.isEmpty ? 'No folder' : folder,
+                        maxLines: 1,
+                        overflow: TextOverflow.clip,
+                        style: style),
+                  ),
+                ),
+                const CustomPaint(
+                    size: Size(10, 6), painter: _ReportArrowPainter()),
+              ],
+            ),
+          ),
+        ),
+      );
+
   Widget _library() {
     final List<Map<String, Object?>> reports = _reports;
     final List<String> folders = _list?.folders ??
@@ -594,52 +966,21 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final (String key, String text) in <(String, String)>[
+            for (final (int index, (String key, String text))
+                in <(String, String)>[
               ('', 'All reports'),
               (_unfiled, 'No folder'),
               for (final String folder in folders) (folder, folder),
-            ])
-              Semantics(
-                button: true,
-                explicitChildNodes: true,
-                selected: _folder == key,
-                label: text,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => setState(() => _folder = key),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: _folder == key ? const Color(0xFFE8F1FF) : null,
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(text,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: smartTextStyle(
-                                fontSize: 13,
-                                color: _folder == key
-                                    ? const Color(0xFF007AFF)
-                                    : const Color(0xFF1D1D1F),
-                                fontWeight: _folder == key
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                              )),
-                        ),
-                        Text('${countFor(key)}', style: _muted),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            if (_canCreate)
+            ].indexed) ...[
+              if (index > 0) const SizedBox(height: 2),
+              _folderRow(key, text, countFor(key)),
+            ],
+            if (_canCreate) ...[
+              const SizedBox(height: 2),
               Align(
                 alignment: Alignment.centerLeft,
                 child: _button('+ New folder',
+                    link: true,
                     onTap: _api == null
                         ? null
                         : () => _prompt('Folder name', (String name) async {
@@ -658,29 +999,7 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                               }
                             })),
               ),
-            if (_canManage &&
-                _folder.isNotEmpty &&
-                _folder != _unfiled &&
-                _api != null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: _button('Delete folder',
-                    link: true,
-                    onTap: () => _confirm(
-                            'Delete the folder $_folder? Its reports stay, '
-                            'with no folder.', () async {
-                          try {
-                            await _api!.deleteFolder(_folder);
-                            if (!mounted) return;
-                            setState(() => _folder = '');
-                            _loadList();
-                          } catch (error) {
-                            if (mounted) {
-                              setState(() => _listError = _errorText(error));
-                            }
-                          }
-                        })),
-              ),
+            ],
           ],
         );
         final Widget main = Column(
@@ -709,171 +1028,7 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                           _canCreate
                               ? 'Make one in the Builder tab.'
                               : 'Ask a manager to make one.')
-                      : DecoratedBox(
-                          decoration: _tableDecoration,
-                          child: Column(
-                            children: [
-                              _headerRow(const [
-                                ('Report', 3, false),
-                                ('Folder', 1, false),
-                                ('Owner', 1, false),
-                                ('Who can see', 2, false),
-                                ('', 3, false),
-                              ]),
-                              Expanded(
-                                child: ListView.builder(
-                                  itemCount: shown.length,
-                                  itemBuilder:
-                                      (BuildContext context, int index) {
-                                    final Map<String, Object?> item =
-                                        shown[index];
-                                    final String name =
-                                        item['label']?.toString() ??
-                                            item['name']?.toString() ??
-                                            '';
-                                    final bool canEdit =
-                                        item['canEdit'] == true;
-                                    return Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8),
-                                      decoration: const BoxDecoration(
-                                        border: Border(
-                                            bottom: BorderSide(
-                                                color: Color(0xFFF0F0F2))),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            flex: 3,
-                                            child: Align(
-                                              alignment: Alignment.centerLeft,
-                                              child: _button(name, link: true,
-                                                  onTap: () {
-                                                setState(() => _picked = item);
-                                                if (_api != null) {
-                                                  _openReport(
-                                                      '${item['name']}');
-                                                }
-                                              }),
-                                            ),
-                                          ),
-                                          Expanded(
-                                            flex: 1,
-                                            child: canEdit && _api != null
-                                                ? Align(
-                                                    alignment:
-                                                        Alignment.centerLeft,
-                                                    child: _button(
-                                                      (item['folder']?.toString() ??
-                                                                  '')
-                                                              .isEmpty
-                                                          ? 'No folder ▾'
-                                                          : '${item['folder']} ▾',
-                                                      link: true,
-                                                      onTap: () => _menu(
-                                                        <(String, String)>[
-                                                          ('', 'No folder'),
-                                                          for (final String f
-                                                              in folders)
-                                                            (f, f),
-                                                        ],
-                                                        (String folder) async {
-                                                          try {
-                                                            await _api!
-                                                                .moveToFolder(
-                                                                    '${item['name']}',
-                                                                    folder);
-                                                            _loadList();
-                                                          } catch (error) {
-                                                            if (mounted) {
-                                                              setState(() =>
-                                                                  _listError =
-                                                                      _errorText(
-                                                                          error));
-                                                            }
-                                                          }
-                                                        },
-                                                      ),
-                                                    ),
-                                                  )
-                                                : Text(
-                                                    (item['folder']?.toString() ??
-                                                                '')
-                                                            .isEmpty
-                                                        ? 'No folder'
-                                                        : item['folder']
-                                                            .toString(),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: (item['folder']
-                                                                    ?.toString() ??
-                                                                '')
-                                                            .isEmpty
-                                                        ? _muted
-                                                        : _rowStyle,
-                                                  ),
-                                          ),
-                                          Expanded(
-                                            flex: 1,
-                                            child: Text(
-                                              item['ownerName']?.toString() ??
-                                                  'None',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: item['ownerName'] == null
-                                                  ? _muted
-                                                  : _rowStyle,
-                                            ),
-                                          ),
-                                          Expanded(
-                                            flex: 2,
-                                            child: Text(
-                                              item['visibility'] == 'private'
-                                                  ? 'Only shared'
-                                                  : 'Everyone in the app',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: _rowStyle,
-                                            ),
-                                          ),
-                                          Expanded(
-                                            flex: 3,
-                                            child: canEdit
-                                                ? Row(
-                                                    mainAxisAlignment:
-                                                        MainAxisAlignment.end,
-                                                    children: [
-                                                      Flexible(
-                                                          child: _button('Edit',
-                                                              onTap: _api ==
-                                                                      null
-                                                                  ? null
-                                                                  : () => _openEditor(
-                                                                      '${item['name']}'))),
-                                                      const SizedBox(width: 6),
-                                                      Flexible(
-                                                          child: _button(
-                                                              'Share',
-                                                              onTap: _api ==
-                                                                      null
-                                                                  ? null
-                                                                  : () =>
-                                                                      _openShare(
-                                                                          item))),
-                                                    ],
-                                                  )
-                                                : const SizedBox.shrink(),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                      : _reportTable(shown, folders),
             ),
           ],
         );
@@ -2478,7 +2633,8 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
         borderRadius:
             BorderRadius.circular(smartNumber(report.radius, 14, maximum: 600)),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          // Inside the line round the report (always 1px, often unseen).
+          padding: const EdgeInsets.all(15),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -2515,9 +2671,10 @@ class _SmartReportSurfaceState extends State<_SmartReportSurface> {
                                       : null,
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: Text(text,
+                                child: WebText(text,
                                     style: smartTextStyle(
                                       fontSize: 13,
+                                      height: 1.5,
                                       color: _tab == value
                                           ? const Color(0xFFFFFFFF)
                                           : const Color(0xFF1D1D1F),
@@ -2640,6 +2797,47 @@ class _TableIconPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TableIconPainter old) => false;
+}
+
+/// The arrow of a browser's drop-down.
+class _ReportArrowPainter extends CustomPainter {
+  const _ReportArrowPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawPath(
+        Path()
+          ..moveTo(1, 1)
+          ..lineTo(5, 5)
+          ..lineTo(9, 1),
+        Paint()
+          ..color = const Color(0xFF1D1D1F)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+
+  @override
+  bool shouldRepaint(_ReportArrowPainter old) => false;
+}
+
+/// The cross that removes a folder.
+class _CrossPainter extends CustomPainter {
+  const _CrossPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Offset middle = size.center(const Offset(0, 0.25));
+    final Paint paint = Paint()
+      ..color = const Color(0xFF1D1D1F)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.7;
+    canvas.drawLine(middle + const Offset(-3.4, -3.4),
+        middle + const Offset(3.4, 3.4), paint);
+    canvas.drawLine(middle + const Offset(3.4, -3.4),
+        middle + const Offset(-3.4, 3.4), paint);
+  }
+
+  @override
+  bool shouldRepaint(_CrossPainter old) => false;
 }
 
 /// Small labelled text field for report filters and the editor.

@@ -11,6 +11,7 @@ library;
 export 'src/smart_binding.dart';
 export 'src/smart_assets.dart';
 export 'src/smart_report_api.dart';
+export 'src/smart_report_server.dart';
 export 'src/smart_types.dart';
 export 'src/smart_multipage_page.dart';
 export 'src/smart_mask.dart';

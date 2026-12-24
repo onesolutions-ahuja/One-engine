@@ -1169,9 +1169,16 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                                   pad.horizontal),
                                     )),
                             ];
+                            // Without rows there are no buttons: only the
+                            // room round an empty heading is left.
+                            double buttonsNatural(List<_TableAction> list) =>
+                                list.isNotEmpty && sortedRows.isEmpty
+                                    ? headerPad.horizontal
+                                    : actionWidth(list);
                             final double startNatural =
-                                actionWidth(startActions);
-                            final double endNatural = actionWidth(endActions);
+                                buttonsNatural(startActions);
+                            final double endNatural =
+                                buttonsNatural(endActions);
                             final double naturalTotal = natural.fold<double>(
                                 startNatural + endNatural,
                                 (double sum, double width) => sum + width);

@@ -707,8 +707,10 @@ class SmartBinding {
     this.rows,
     this.onChange,
     this.onTap,
+    this.reportApi,
   });
 
+  final SmartReportApi? reportApi;
   final Object? value;
   final String? displayText;
   final Map<String, Object?>? record;
@@ -739,6 +741,7 @@ class SmartBinding {
     Object? onTap = _unchanged,
   }) =>
       SmartBinding(
+        reportApi: reportApi,
         value: identical(value, _unchanged) ? this.value : value,
         displayText: identical(displayText, _unchanged)
             ? this.displayText
@@ -923,6 +926,22 @@ abstract class SmartPageServer {
     required String requestId,
     Map<String, Object?> answers = const <String, Object?>{},
   });
+}
+
+/// Report routes of the real package (smart_report_server.dart).
+abstract class SmartReportApi {}
+
+class SmartServerReportApi implements SmartReportApi {
+  SmartServerReportApi({
+    required this.app,
+    required this.call,
+    required this.saveFile,
+  });
+  final String app;
+  final Future<Map<String, Object?>> Function(
+      String method, String path, Map<String, Object?>? body) call;
+  final Future<void> Function(
+      String fileName, String contentType, String base64) saveFile;
 }
 
 /// Device API of the real package (smart_devices.dart).

@@ -17,6 +17,15 @@ const template = (name, components, extra = {}) =>
 const box = (id, x, y, w, h, properties, extra) => part(id, 'smart_container', x, y, w, h, properties, extra);
 const label = (id, x, y, text, properties, extra) => part(id, 'smart_label', x, y, 180, 40, { label: text, ...properties }, extra);
 
+// What the server answers a report list with.
+export const REPORT_LIST = {
+  reports: Array.from({ length: 14 }, (_, index) => ({
+    name: `Report${index}`, label: ['Allergen matrix', 'Data export - Customers', 'End of day', 'Monthly - Staff hours payroll export'][index % 4],
+    description: '', inputs: [], folder: index % 3 ? 'Sales' : '', visibility: index % 5 ? 'app' : 'private', ownerId: '1',
+    ownerName: index % 7 === 6 ? '' : 'owner@example.com', isOwner: true, canEdit: index % 6 !== 5, updatedAt: '' })),
+  folders: ['Purchase', 'Sales'], canManage: true, canCreate: true, canBuild: true,
+};
+
 const regions = (prefix) => [
   label(`${prefix}h`, null, 0, 'Heading', { textSize: 24 }, { region: 'header' }),
   part(`${prefix}b`, 'smart_button', null, 0, 0, 0, {}, { region: 'header' }),
@@ -66,6 +75,27 @@ export const PAGES = {
     part('n12', 'smart_selector', 600, 380, 260, 60),
     part('n13', 'smart_label', 600, 470, 200, 60, { label: 'Moved', backgroundColor: '#fecaca',
       layoutStyle: { left: 640, top: 500, width: 220, height: 70, opacity: 60 } }),
+  ]),
+  // Boxes that set nothing themselves take the look of the tab page round them;
+  // a shadow stops at the edge of the page; tabs that do not fit get an arrow.
+  inherit: canvas(1366, 768, '#ffffff', [
+    part('i1', 'smart_multipage', 0, 0, 1366, 768, { borderColor: '#0f766e', borderWidth: 3, radius: 24, backgroundColor: '#eef0f3', multiPageTabBar: false }),
+    { ...box('i2', 0, 0, 1366, 768, {}, { parentId: 'i1', label: 'One' }), properties: { layoutContainer: true } },
+    { ...box('i3', 60, 60, 500, 300, {}, { parentId: 'i2' }), properties: { layoutContainer: true, backgroundColor: '#ffffff' } },
+    { ...box('i4', 40, 40, 300, 160, {}, { parentId: 'i3' }), properties: { layoutContainer: true, backgroundColor: '#fde68a', borderColor: '#b45309', radius: 4 } },
+    part('i5', 'smart_tabs', 620, 60, 260, 56, { backgroundColor: '#eef0f3' }, { parentId: 'i2' }),
+    part('i6', 'smart_card_grid', 620, 160, 700, 420, { imageShape: 'shape:rounded', imagePlacement: 'top', imageHeight: 76, imageBackgroundColor: '#93a9c4' }, { parentId: 'i2' }),
+  ]),
+  shadow: canvas(1366, 768, '#f2f2f7', [
+    box('w1', 0, 0, 1366, 768, { backgroundColor: '#f2f2f7', shadow: 'large', radius: 0 }),
+  ]),
+  reports: canvas(1366, 768, '#ffffff', [
+    part('r1', 'smart_report_builder', 20, 20, 1300, 700, { backgroundColor: '#ffffff', borderColor: '#000000', headerTextColor: '#1d1d1f', radius: 14, rowHeight: 64, tableRadius: 8 }),
+  ]),
+  popup: canvas(1366, 768, '#dbeafe', [
+    box('q1', 0, 0, 1366, 768, { backgroundColor: '#dbeafe', radius: 0 }),
+    box('q2', 283, 134, 800, 500, { layerPopup: true, backgroundColor: '#ffffff', borderColor: '#dde4ee', radius: 12 }, { parentId: 'q1' }),
+    label('q3', 60, 40, 'Which one?', { textSize: 28 }, { parentId: 'q2' }),
   ]),
   long: canvas(1000, 2400, '#ffffff', [
     label('l1', 40, 30, 'Long form', { textSize: 28 }),

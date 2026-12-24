@@ -577,6 +577,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
                         color: Color(0x2E000000),
                         offset: Offset(0, 1),
                         blurRadius: 3),
+                    BoxShadow(color: Color(0x0F000000), spreadRadius: 0.5),
                   ],
                 ),
                 child: CustomPaint(painter: _ChevronPainter(left: left)),
@@ -669,20 +670,23 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
 
 class _ChevronPainter extends CustomPainter {
   const _ChevronPainter({required this.left});
+  static const double _unit = 14 / 24;
   final bool left;
   @override
   void paint(Canvas canvas, Size size) {
     final Paint paint = Paint()
       ..color = const Color(0xFF3C3C43)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
+      ..strokeWidth = 2.6 * _unit
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
+    // The web arrow: M9 5l7 7-7 7 (M15 5l-7 7 7 7) in a 24 box shown at 14.
     final double cx = size.width / 2, cy = size.height / 2;
+    final double side = left ? -1 : 1;
     final Path path = Path()
-      ..moveTo(cx + (left ? 3.5 : -3.5), cy - 5)
-      ..lineTo(cx + (left ? -3.5 : 3.5), cy)
-      ..lineTo(cx + (left ? 3.5 : -3.5), cy + 5);
+      ..moveTo(cx - side * 3 * _unit, cy - 7 * _unit)
+      ..lineTo(cx + side * 4 * _unit, cy)
+      ..lineTo(cx - side * 3 * _unit, cy + 7 * _unit);
     canvas.drawPath(path, paint);
   }
 

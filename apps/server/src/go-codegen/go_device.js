@@ -240,8 +240,22 @@ img{display:block;width:${job.width}px}`;
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   });
 
+  // A finished file into the browser's downloads: {fileName, contentType, base64}
+  const save = ({ fileName, contentType, base64 }) => {
+    const bytes = Uint8Array.from(atob(base64), (sign) => sign.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return {};
+  };
+
   const calls = {
-    send, print, openSecond, closeSecond, openWindow, autoOpen, autoOpenGet, autoOpenSet, tell, hear, location,
+    save, send, print, openSecond, closeSecond, openWindow, autoOpen, autoOpenGet, autoOpenSet, tell, hear, location,
     host: () => ({ host: window.location.host }),
     remember: ({ name, value }) => {
       try {

@@ -113,15 +113,17 @@ export default function SmartNumpad({p,fire,sourceValue,buttonLabels,given}){
  const round=p.numpadKeyShape==="shape:oval"&&!p.numpadKeyWidth;
  if(round){baseKey.width=baseKey.height+"px";baseKey.aspectRatio="1";}
  // On round keys, ⌫ / C / . are plain text keys (no fill), like the lock pad.
- const textKey=round?{...baseKey,background:"transparent",borderColor:"transparent",boxShadow:"none"}:baseKey;
+ const textKey=round?{...baseKey,background:"transparent",border:"1px solid transparent",boxShadow:"none"}:baseKey;
  const focusStyle={
   background:p.numpadFocusedFill||"#dbeafe",
-  borderColor:p.numpadFocusedBorderColor||"#2563eb",
+  // Full border, like baseKey: React drops a lone borderColor without restoring the key's own colour.
+  border:"1px solid "+(p.numpadFocusedBorderColor||"#2563eb"),
   color:p.numpadFocusedTextColor||"#1d4ed8",
   boxShadow:shadow(p.numpadFocusedShadow),
   borderRadius:size(p.numpadFocusedRadius,9,0,128),
   fontSize:size(p.numpadFocusedTextSize,20,10,96),fontWeight:p.numpadFocusedBold===true?700:400
  };
+ // PIN keys never show the pressed look, so nobody can read the PIN off the keypad.
  const sharedButton=(key,label,style,onClick,custom=false)=><button
   key={key} type="button" className="smart-numpad-key"
   disabled={p.disabled===true||p.readonly===true||p.previewOnly===true}
@@ -138,7 +140,7 @@ export default function SmartNumpad({p,fire,sourceValue,buttonLabels,given}){
   onPointerUp={()=>clearTimeout(holdTimer.current)}
   onPointerLeave={()=>{clearTimeout(holdTimer.current);setFocusedKey(previous=>previous===key?"":previous);}}
   onClick={onClick}
-  style={{...style,...(focusedKey===key?focusStyle:{})}}>{label}</button>;
+  style={{...style,...(focusedKey===key&&(custom||!isPin)?focusStyle:{})}}>{label}</button>;
  // Prefer the shared Gap setting; keep old saved Numpad Gap values readable.
  const gap=size(p.gap??p.numpadGap,8,0,48);
  const bodyStyle={

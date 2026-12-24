@@ -318,3 +318,20 @@ test('cart + and - run their own saved actions', () => {
   const page = generate(pkg).get('web/lib/pages/home_page.dart');
   assert.match(page, /onQtyIcon: \(value\) \{[\s\S]*delta == 1\)[\s\S]*'qtyIncrease'[\s\S]*delta == -1\)[\s\S]*'qtyDecrease'/);
 });
+
+test('MultiPage pages carry the names formulas use, and SCREEN finds them by their own number', () => {
+  const at = { x: 0, y: 0, width: 10, height: 10 };
+  const page = generate(layoutPackage([{
+    components: [box('mp', 'smart_multipage', at, {}, {
+      children: [
+        box('a', 'smart_container', at, { pageKey: 'Sale' }, { label: 'Till', builder: { pageIndex: 0 } }),
+        box('b', 'smart_container', at, {}, { label: 'Online', builder: { pageIndex: 3 } }),
+      ],
+    })],
+  }])).get('web/lib/pages/home_page.dart');
+  assert.match(page, /pageKey: 'Sale',/);
+  assert.match(page, /pageKey: 'Online',/);
+  assert.match(page, /'mp': <String>\['Sale', '', '', 'Online'\]/);
+  // The Active tab setting decides; no page is forced open.
+  assert.doesNotMatch(page, /bindingFor\('mp'\)\.value/);
+});

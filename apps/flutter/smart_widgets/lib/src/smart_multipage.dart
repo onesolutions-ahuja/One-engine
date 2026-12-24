@@ -76,14 +76,23 @@ class _SmartMultipageView extends StatefulWidget {
 
 class _SmartMultipageViewState extends State<_SmartMultipageView> {
   String? _picked;
+  // The asked-for tab that a new Active tab value took over from.
+  Object? _overruled;
 
   @override
   void didUpdateWidget(_SmartMultipageView oldWidget) {
     super.didUpdateWidget(oldWidget);
     // A new Active tab value takes over from a tapped tab (web).
-    if (oldWidget.multipage.multiPageActive !=
-        widget.multipage.multiPageActive) {
+    final String before = oldWidget.multipage.multiPageActive;
+    if (before != widget.multipage.multiPageActive) {
       _picked = null;
+      // The first answer for this page is not a new value.
+      if (before.isNotEmpty && !before.startsWith('=')) {
+        _overruled = widget.bound.value;
+      }
+    }
+    if (_overruled != null && widget.bound.value != _overruled) {
+      _overruled = null;
     }
   }
 
@@ -100,7 +109,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
     final String visible = widget.multipage.multiPageVisible.trim();
     if (visible.isEmpty || visible.startsWith('=')) return _allPages;
     final List<String> keys =
-        visible.split(',').map((String key) => key.trim()).toList();
+        visible.split(RegExp(r'[,;\n]')).map((String key) => key.trim()).toList();
     return [
       for (final String key in keys)
         ..._allPages.where((SmartMultipagePage page) =>
@@ -113,8 +122,10 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
     final SmartMultipage multipage = widget.multipage;
     final List<SmartMultipagePage> shown = _shownPages;
     SmartMultipagePage? open;
-    // Bound value (active page key) wins over a tapped tab: controlled.
-    final String? boundActive = widget.bound.value?.toString();
+    // Bound value (active page key) wins over a tapped tab: controlled,
+    // until the Active tab setting itself gives another page.
+    final String? boundActive =
+        _overruled == null ? widget.bound.value?.toString() : null;
     for (final String? wanted in [
       boundActive,
       if (boundActive == null) _picked,
@@ -238,7 +249,7 @@ class _SmartMultipageViewState extends State<_SmartMultipageView> {
             onTap: widget.bound.disabled == true
                 ? null
                 : () {
-                    if (widget.bound.value == null) {
+                    if (widget.bound.value == null || _overruled != null) {
                       setState(() => _picked = page.pageKey);
                     }
                     widget.bound.onChange?.call(page.pageKey);

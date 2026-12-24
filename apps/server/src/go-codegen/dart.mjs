@@ -611,7 +611,7 @@ function drawComponent(component, page, level, used, bindings, nestedKeys, tabOf
     lines.push(`${inner}pages: <SmartMultipagePage>[`);
     for (const child of children.filter((item) => !layoutHidden(item, device))) {
       lines.push(`${inner}  SmartMultipagePage(`);
-      lines.push(`${inner}    pageKey: ${dartString(child.id)},`);
+      lines.push(`${inner}    pageKey: ${dartString(multiPageKey(child, children.indexOf(child)))},`);
       if (typeof child.label === 'string') {
         lines.push(`${inner}    label: ${dartString(child.label)},`);
       }
@@ -654,6 +654,26 @@ function drawComponent(component, page, level, used, bindings, nestedKeys, tabOf
 
 const PRINT_TEMPLATE = 'Print Template';
 
+/** What formulas call one page of a MultiPage: its Page key, else its name (web multiPageKey). */
+function multiPageKey(child, position) {
+  const own = child.properties?.pageKey;
+  if (typeof own === 'string' && own.trim()) return own.trim();
+  return typeof child.label === 'string' && child.label ? child.label : String(position);
+}
+
+/** The pages by tab number, as SCREEN(page, MultiPage, n) names them (web multiPageTabId): a tab
+ * keeps its number when others are moved or deleted; '' = no page has that number. */
+function multiPageTabs(children) {
+  const tabs = [];
+  children.forEach((child, position) => {
+    const own = child.builder?.pageIndex;
+    const number = own !== undefined && own !== null && own !== '' && Number.isInteger(Number(own))
+      && Number(own) >= 0 && Number(own) < 1000 ? Number(own) : position;
+    tabs[number] ??= multiPageKey(child, position);
+  });
+  return Array.from(tabs, (key) => key ?? '');
+}
+
 function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets) {
   const roots = savedPage.components;
   const names = [];
@@ -672,7 +692,7 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
       if (component.collections?.length) collections.push([component.id, component.collections]);
       if (['smart_icon', 'smart_image'].includes(component.type)) plain.push(component.id);
       if (component.type === 'smart_multipage') {
-        tabs.push([component.id, (component.children ?? []).map((child) => child.id)]);
+        tabs.push([component.id, multiPageTabs(component.children ?? [])]);
       }
       if (component.properties?.liveRefreshEnabled === true) live.push(component.id);
       describe(component.children);
@@ -752,9 +772,9 @@ function pageDart(pkg, savedPage, className, used, bindings, nestedKeys, targets
     for (const component of components ?? []) {
       componentIds.push(component.id);
       const initial = [];
-      // Multipage/tabs open on their first page like the runtime.
-      if ((component.type === 'smart_multipage' || component.type === 'smart_tabs')
-        && component.children?.length) {
+      // Tabs open on their first page like the runtime; a MultiPage does so
+      // by itself, after what its Active tab setting says.
+      if (component.type === 'smart_tabs' && component.children?.length) {
         initial.push(`value: ${dartString(component.children[0].id)}`);
       }
       // Show-when / disable-when start fail-closed: hidden/disabled

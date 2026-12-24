@@ -33,6 +33,35 @@ String? smartPartName(Object? name) {
   return RegExp(r'^[A-Za-z][A-Za-z0-9_]{0,79}$').hasMatch(token) ? token : null;
 }
 
+/// What formulas call one page of a MultiPage: its Page key, else its name.
+String smartPageKey(Map<Object?, Object?> page, int position) {
+  final Object? properties = page['properties'];
+  final Object? own = properties is Map ? properties['pageKey'] : null;
+  if (own is String && own.trim().isNotEmpty) return own.trim();
+  final Object? label = page['label'];
+  return label is String && label.isNotEmpty ? label : '$position';
+}
+
+/// The pages of a MultiPage by tab number, as SCREEN(page, MultiPage, n)
+/// names them. A tab keeps its number when others are moved or deleted; ''
+/// = no page has that number.
+List<String> smartPageTabs(List<Object?> pages) {
+  final Map<int, String> tabs = <int, String>{};
+  for (int position = 0; position < pages.length; position++) {
+    final Object? page = pages[position];
+    if (page is! Map) continue;
+    final Object? builder = page['builder'];
+    final int? own =
+        int.tryParse('${builder is Map ? builder['pageIndex'] : null}');
+    final int number = own != null && own >= 0 && own < 1000 ? own : position;
+    tabs.putIfAbsent(number, () => smartPageKey(page, position));
+  }
+  return <String>[
+    for (int number = 0; number <= tabs.keys.fold<int>(-1, math.max); number++)
+      tabs[number] ?? '',
+  ];
+}
+
 /// What readers of @ThisPage.Name.Selected.* see after an event
 /// (web componentStateFromEvent); null when the event picks nothing, such
 /// as a plain button tap.
@@ -1827,7 +1856,11 @@ class SmartPageSession {
   bool showTab(String name, int index) {
     final String? id = values.idOf(name);
     final List<String>? tabs = _tabs[id];
-    if (id == null || tabs == null || index < 0 || index >= tabs.length) {
+    if (id == null ||
+        tabs == null ||
+        index < 0 ||
+        index >= tabs.length ||
+        tabs[index].isEmpty) {
       return false;
     }
     bindingFor(id).setValue(tabs[index]);

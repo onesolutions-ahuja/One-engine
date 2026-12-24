@@ -1044,17 +1044,7 @@ class _ComponentRenderer extends StatelessWidget {
   List<SmartMultipagePage> _multipagePages() => [
         for (int index = 0; index < _children.length; index++)
           SmartMultipagePage(
-            pageKey: () {
-              final Map<String, dynamic> childProperties =
-                  _children[index]['properties'] as Map<String, dynamic>? ??
-                      const {};
-              final String pageKey =
-                  (childProperties['pageKey'] as String? ?? '').trim();
-              if (pageKey.isNotEmpty) return pageKey;
-              final String childLabel =
-                  _children[index]['label'] as String? ?? '';
-              return childLabel.isNotEmpty ? childLabel : '$index';
-            }(),
+            pageKey: smartPageKey(_children[index], index),
             label: _children[index]['label'] as String?,
             icon: ((_children[index]['properties'] as Map<String, dynamic>? ??
                     const {})['pageIcon'] as String?) ??

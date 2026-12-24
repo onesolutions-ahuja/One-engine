@@ -171,7 +171,7 @@ class _ShellPageState extends State<ShellPage> {
           for (final Object? child in children)
             if (child is Map) '${child['id']}',
         ];
-        if (type == 'smart_multipage') tabs[id] = childIds;
+        if (type == 'smart_multipage') tabs[id] = smartPageTabs(children);
         // Tap and change that the widget only reports through its binding.
         final Set<String> own =
             smartComponentEvents[type] ?? const <String>{};
@@ -213,8 +213,7 @@ class _ShellPageState extends State<ShellPage> {
         }
         if (properties['liveRefreshEnabled'] == true) live.add(id);
         _bindingFor(id).value = SmartBinding(
-          value: childIds.isNotEmpty &&
-                  (type == 'smart_multipage' || type == 'smart_tabs')
+          value: childIds.isNotEmpty && type == 'smart_tabs'
               ? childIds.first
               : null,
           // Hidden or switched off until the server has worked out the rule.

@@ -213,7 +213,10 @@ class SmartImage extends SmartImageProps {
                 : smartNumber(imageRadius, 0, maximum: 600),
             child: photo);
     final Widget? headerNode =
-        header.isNotEmpty ? _header(header, formulaError) : null;
+        // A caption height of 0 means no caption: the picture is the whole box.
+        header.isNotEmpty && smartNumber(headerBoxHeight, 44, maximum: 1200) > 0
+            ? _header(header, formulaError)
+            : null;
     final Widget body;
     if (horizontal) {
       body = LayoutBuilder(

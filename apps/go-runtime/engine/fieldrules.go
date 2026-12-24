@@ -467,6 +467,11 @@ func (formula *recordFormula) evaluate(ctx context.Context, expression string) (
 }
 
 func (formula *recordFormula) resolveReference(ctx context.Context, path []string) (Value, error) {
+	// Object.Field on the record's own object is the field itself, unless
+	// the object has a lookup field with that same name.
+	if len(path) > 1 && path[0] == formula.object && formula.rules.fields[path[0]] == nil {
+		path = path[1:]
+	}
 	if len(path) == 0 {
 		return nil, nil
 	}

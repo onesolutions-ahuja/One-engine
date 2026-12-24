@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 
 /// Web form factor from viewport size: Phone if width <= 599, or
 /// width <= 1023 and height <= 500; Tablet if width <= 1023; else Desktop.
@@ -437,7 +438,7 @@ class SmartPageCanvas extends StatelessWidget {
       color: standalone ? fill : smartPageSurround,
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
-          final double width =
+          double width =
               constraints.hasBoundedWidth ? constraints.maxWidth : canvasWidth;
           final double height = constraints.hasBoundedHeight
               ? constraints.maxHeight
@@ -445,12 +446,23 @@ class SmartPageCanvas extends StatelessWidget {
           if (standalone) {
             return SizedBox(width: width, height: height, child: canvas);
           }
-          final ({double scale, bool scrolls}) sizing = canvasScale(
+          ({double scale, bool scrolls}) sizing = canvasScale(
             canvasWidth: canvasWidth,
             canvasHeight: canvasHeight,
             availableWidth: width,
             availableHeight: height,
           );
+          final bool longer = canvasHeight * sizing.scale > height + 1;
+          if (sizing.scrolls && longer && smartScrollbarWidth() > 0) {
+            // The scrollbar takes its room and the page fits the rest.
+            width = math.max(1, width - smartScrollbarWidth());
+            sizing = canvasScale(
+              canvasWidth: canvasWidth,
+              canvasHeight: canvasHeight,
+              availableWidth: width,
+              availableHeight: height,
+            );
+          }
           final double left = math.max(
               0, ((width - canvasWidth * sizing.scale) / 2).floorToDouble());
           final Widget scaled = SizedBox(
@@ -469,7 +481,13 @@ class SmartPageCanvas extends StatelessWidget {
             ),
           );
           return sizing.scrolls
-              ? SingleChildScrollView(child: scaled)
+              ? SmartScrollArea(
+                  page: longer,
+                  builder: (BuildContext context,
+                          ScrollController controller) =>
+                      SingleChildScrollView(
+                          controller: controller, child: scaled),
+                )
               : ClipRect(child: scaled);
         },
       ),

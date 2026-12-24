@@ -13,6 +13,7 @@ import 'smart_assets.dart';
 import 'smart_binding.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_id_card.props.g.dart';
@@ -529,72 +530,62 @@ class _SmartIdCardGridState extends State<_SmartIdCardGrid> {
         child: content,
       );
     } else {
-      content = LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final double viewportWidth =
-              constraints.hasBoundedWidth ? constraints.maxWidth : 720;
-          final double viewportHeight =
-              constraints.hasBoundedHeight ? constraints.maxHeight : 420;
-          final double contentWidth = math.max(
-              viewportWidth, columns * cardWidth + (columns - 1) * gap + 8);
-          // Fixed card tracks with scroll on both axes (web grid), and
-          // a lazy builder so off-screen cards are not built.
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: contentWidth,
-              height: viewportHeight,
-              child: GridView.builder(
-                // A wider component shows more room, never wider cards.
- padding: EdgeInsets.fromLTRB(4, 4,
- 4 + contentWidth - (columns * cardWidth + (columns - 1) * gap + 8), 4),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  mainAxisSpacing: gap,
-                  crossAxisSpacing: gap,
-                  mainAxisExtent: cardHeight,
+      final double totalWidth = columns * cardWidth + (columns - 1) * gap + 8;
+      final int lines = (rows.length / columns).ceil();
+      // Fixed card tracks like the web: a wider component shows more room,
+      // never wider cards; a narrower one scrolls sideways.
+      content = SmartGridScroll(
+        contentWidth: totalWidth,
+        contentHeight: lines * cardHeight + (lines - 1) * gap + 8,
+        builder: (BuildContext context, ScrollController controller,
+                double width) =>
+            GridView.builder(
+          controller: controller,
+          padding: EdgeInsets.fromLTRB(4, 4, 4 + width - totalWidth, 4),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisSpacing: gap,
+            crossAxisSpacing: gap,
+            mainAxisExtent: cardHeight,
+          ),
+          itemCount: rows.length,
+          itemBuilder: (BuildContext context, int index) {
+            final Map<String, Object?> record = rows[index];
+            final bool selected = _isSelected(record, index);
+            final bool itemDisabled = bound.disabled == true ||
+                smartHasRowProperty(record, 'itemDisabledWhen') &&
+                    smartRowPropertyTruth(record, 'itemDisabledWhen') ||
+                card.itemDisabledWhen.trim().toUpperCase() == 'TRUE';
+            Widget item = SmartLayerOrigin(child: _SmartIdCardItem(
+              card: card,
+              record: record,
+              selected: selected,
+              disabled: itemDisabled,
+              onTap: _actionable && !itemDisabled
+                  ? () => _tap(record, index)
+                  : null,
+            ));
+            if (itemDisabled) {
+              item = Opacity(opacity: 0.5, child: item);
+            }
+            // Web focusedCardWidth/Height: the selected card takes
+            // this size, never above its cell, centred.
+            final double focusedWidth =
+                smartNumber(card.focusedCardWidth, 0, maximum: 1200);
+            final double focusedHeight =
+                smartNumber(card.focusedCardHeight, 0, maximum: 1200);
+            if (selected && (focusedWidth > 0 || focusedHeight > 0)) {
+              item = Center(
+                child: SizedBox(
+                  width: focusedWidth > 0 ? focusedWidth : null,
+                  height: focusedHeight > 0 ? focusedHeight : null,
+                  child: item,
                 ),
-                itemCount: rows.length,
-                itemBuilder: (BuildContext context, int index) {
-                  final Map<String, Object?> record = rows[index];
-                  final bool selected = _isSelected(record, index);
-                  final bool itemDisabled = bound.disabled == true ||
-                      smartHasRowProperty(record, 'itemDisabledWhen') &&
-                          smartRowPropertyTruth(record, 'itemDisabledWhen') ||
-                      card.itemDisabledWhen.trim().toUpperCase() == 'TRUE';
-                  Widget item = SmartLayerOrigin(child: _SmartIdCardItem(
-                    card: card,
-                    record: record,
-                    selected: selected,
-                    disabled: itemDisabled,
-                    onTap: _actionable && !itemDisabled
-                        ? () => _tap(record, index)
-                        : null,
-                  ));
-                  if (itemDisabled) {
-                    item = Opacity(opacity: 0.5, child: item);
-                  }
-                  // Web focusedCardWidth/Height: the selected card takes
-                  // this size, never above its cell, centred.
-                  final double focusedWidth =
-                      smartNumber(card.focusedCardWidth, 0, maximum: 1200);
-                  final double focusedHeight =
-                      smartNumber(card.focusedCardHeight, 0, maximum: 1200);
-                  if (selected && (focusedWidth > 0 || focusedHeight > 0)) {
-                    item = Center(
-                      child: SizedBox(
-                        width: focusedWidth > 0 ? focusedWidth : null,
-                        height: focusedHeight > 0 ? focusedHeight : null,
-                        child: item,
-                      ),
-                    );
-                  }
-                  return item;
-                },
-              ),
-            ),
-          );
-        },
+              );
+            }
+            return item;
+          },
+        ),
       );
     }
     return Semantics(
@@ -820,15 +811,19 @@ class _SmartIdCardItem extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: cardPadding ?? 10,
-          vertical: cardPadding ?? 4,
+          // A set height keeps room for one line of the name.
+          vertical: fixedHeight
+              ? math.min(
+                  cardPadding ?? 4,
+                  math.max(
+                      0,
+                      ((_headerHeight - (focusedSize * 1.2).ceilToDouble()) /
+                              2)
+                          .floorToDouble()))
+              : cardPadding ?? 4,
         ),
-        child: Align(
-          alignment: switch (alignment) {
-            'center' => Alignment.center,
-            'right' => Alignment.centerRight,
-            _ => Alignment.centerLeft,
-          },
-          child: WebText(
+        child: _placed(fixedHeight, alignment,
+          WebText(
             header,
             breakWords: true,
             textAlign: smartTextAlign(alignment),
@@ -852,10 +847,12 @@ class _SmartIdCardItem extends StatelessWidget {
         ),
       ),
     );
-    node = ConstrainedBox(
-      constraints: BoxConstraints(minHeight: fixedHeight ? _headerHeight : 44),
-      child: node,
-    );
+    node = fixedHeight
+        ? SizedBox(height: _headerHeight, child: node)
+        : ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: node,
+          );
     if (smartNumberIsTyped(card.headerBoxWidth)) {
       node = Align(
         alignment: Alignment.centerLeft,
@@ -867,6 +864,17 @@ class _SmartIdCardItem extends StatelessWidget {
     }
     return node;
   }
+
+  static Widget _placed(bool fixed, String alignment, Widget text) => fixed
+      ? SmartSafeCenter(alignment: alignment, child: text)
+      : Align(
+          alignment: switch (alignment) {
+            'center' => Alignment.center,
+            'right' => Alignment.centerRight,
+            _ => Alignment.centerLeft,
+          },
+          child: text,
+        );
 
   Widget _fields(Color? focusedText, double textSize, double? cardPadding) {
     final int count =

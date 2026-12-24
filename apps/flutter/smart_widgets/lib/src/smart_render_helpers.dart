@@ -579,6 +579,43 @@ class WebText extends StatelessWidget {
       );
 }
 
+/// CSS `align-items: safe center`: in the middle of a set height, but text
+/// higher than its room starts at the top instead of being cut there.
+class SmartSafeCenter extends StatelessWidget {
+  const SmartSafeCenter({super.key, required this.alignment, this.child});
+
+  /// 'left', 'center' or 'right'.
+  final String alignment;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) => CustomSingleChildLayout(
+        delegate: _SafeCenter(switch (alignment) {
+          'center' => 0.5,
+          'right' => 1,
+          _ => 0,
+        }),
+        child: child,
+      );
+}
+
+class _SafeCenter extends SingleChildLayoutDelegate {
+  const _SafeCenter(this.across);
+  final double across;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(maxWidth: constraints.maxWidth);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+      (size.width - childSize.width) * across,
+      math.max(0, (size.height - childSize.height) / 2));
+
+  @override
+  bool shouldRelayout(_SafeCenter oldDelegate) => oldDelegate.across != across;
+}
+
 /// Where the picture layer being painted starts on the screen. A scrolling
 /// list paints into a layer of its own, which may start on part of a dot.
 Offset _layerOrigin = Offset.zero;

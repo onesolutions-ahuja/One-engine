@@ -571,8 +571,9 @@ func (server *Server) runAggregate(ctx context.Context, session Session, shared 
 		if err != nil {
 			return 0, err
 		}
+		field, path := converterFieldPath(criterion.Field, criterion.RelationshipPath)
 		criteria = append(criteria, Criterion{
-			Field: criterion.Field, Operator: FilterEqual, Value: value,
+			Field: field, RelationshipPath: path, Operator: FilterEqual, Value: value,
 		})
 	}
 	query := AggregateQuery{

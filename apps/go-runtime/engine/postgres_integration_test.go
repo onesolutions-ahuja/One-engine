@@ -427,7 +427,7 @@ func (fixture *pgFixture) seedObjects() {
 		// Formula field: computed on read, never stored.
 		fixture.exec(`INSERT INTO md_field_definitions
 			(tenant_id,object_api,api_name,label,data_type,formula_expression,formula_return_type)
-			VALUES ($1,'Product','Double','Double','formula','Price * 2','currency')`, tenant)
+			VALUES ($1,'Product','Double','Double','formula','Product.Price * 2','currency')`, tenant)
 		// References.
 		fixture.exec(`INSERT INTO md_field_definitions
 			(tenant_id,object_api,api_name,label,data_type,related_object,relationship_type,delete_behavior)
@@ -1173,6 +1173,14 @@ func TestPostgresIntegration(t *testing.T) {
 		if err != nil || stored["LineCount"] != 2.0 || stored["Total"] != 40.0 ||
 			stored["Smallest"] != 10.0 || stored["Largest"] != 10.0 {
 			t.Fatalf("rollups %v %v", err, stored)
+		}
+		// SUMIFS/COUNTIFS on a field of the linked record.
+		criteria := []Criterion{{Field: "Name", RelationshipPath: []string{"Cart"},
+			Operator: FilterEqual, Value: toText(stored["Name"])}}
+		sum, err := services.Data.Aggregate(ctx, session, AggregateQuery{Object: "Line",
+			Function: AggregateSum, ValueField: FieldRef{Field: "Amount"}, Criteria: criteria})
+		if err != nil || sum != 40 {
+			t.Fatalf("sum by linked field %v %v", sum, err)
 		}
 		// Cascade: note clears, guard restricts, line cascades.
 		note, err := services.Records.Create(ctx, session, "Note",

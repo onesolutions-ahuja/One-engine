@@ -406,6 +406,60 @@ function convertPage(page, report, context = {}) {
   };
 }
 
+/**
+ * A listed table column with nothing typed for it takes both from its field,
+ * like the web table: the heading is the field's label, and a lookup shows
+ * the linked record's Name, never its id.
+ */
+function nameTableColumns(pages, schema) {
+  const walk = (components) => {
+    for (const component of components ?? []) {
+      if (normalizeType(component.type) === 'smart_table')
+        component.properties = namedColumns(component.properties ?? {}, schema?.objects?.[component.properties?.objectApiName]);
+      walk(component.children);
+    }
+  };
+  for (const page of pages) walk(page.components);
+}
+
+function namedColumns(saved, object) {
+  if (!object?.fields?.length) return saved;
+  const blank = (value) => !String(value ?? '').trim();
+  if (blank(saved.tableColumns)) return everyColumn(saved, object);
+  const fieldOf = (name) => object.fields.find((field) => field.apiName === name);
+  // A name that is no field and has no formula is no column.
+  const names = saved.tableColumns.split(',').map((name) => name.trim())
+    .filter((name) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name)).slice(0, 12)
+    .filter((name, index) => !['Id', 'id'].includes(name)
+      && (fieldOf(name) || !blank(saved[`column${index + 1}Source`])));
+  if (!names.length) return saved;
+  const named = { ...saved, tableColumns: names.join(', ') };
+  names.forEach((name, index) => {
+    const field = fieldOf(name);
+    const slot = `column${index + 1}`;
+    if (field?.label && blank(saved[`${slot}Header`])) named[`${slot}Header`] = field.label;
+    if (field?.relatedObject && blank(saved[`${slot}Source`]))
+      named[`${slot}Source`] = `@${object.apiName ?? saved.objectApiName}.${name}.Name`;
+  });
+  return named;
+}
+
+/** No columns chosen: the published app shows every field by its label. */
+function everyColumn(saved, object) {
+  const chosen = Object.entries(saved).some(([key, value]) => /collection/i.test(key) && value);
+  const names = object.fields.map((field) => field.apiName)
+    .filter((name) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !['Id', 'id'].includes(name) && !name.startsWith('__'));
+  // The widget has twelve columns to name; a longer table keeps its field names.
+  if (chosen || !names.length || names.length > 12) return saved;
+  const plain = { ...saved, tableColumns: names.join(', ') };
+  // Without a list only the sources of columns 2 to 5 count.
+  for (let slot = 1; slot <= 12; slot += 1) {
+    for (const part of ['Header', 'Color', 'Align']) delete plain[`column${slot}${part}`];
+    if (slot === 1 || slot > 5) delete plain[`column${slot}Source`];
+  }
+  return namedColumns(plain, object);
+}
+
 // Settings that choose which rows are shown.
 const ROWS_SETTING = /filter|collection|aggregate|query|object/i;
 
@@ -602,6 +656,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   };
   norm.pages = shownLayouts(norm.pages);
   const subs = collectSubs(norm.pages, norm.codeModules ?? input.codeModules);
+  nameTableColumns(norm.pages, schema);
   const pages = norm.pages.map((p) => convertPage(p, report, { subs }));
   const uniquePages = [...new Set(pages.map((p) => p.apiName))];
   const homePageApiName = norm.app?.homePageApiName

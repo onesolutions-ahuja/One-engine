@@ -9,6 +9,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/widgets.dart';
 
 import 'smart_mask.dart';
+import 'smart_page_layout.dart' show SmartContainerCanvas;
 import 'smart_paper.dart';
 import 'smart_render_helpers.dart';
 import 'smart_binding.dart';
@@ -68,8 +69,12 @@ class SmartContainer extends SmartContainerProps {
     // Page appearance (layout target .smart-container): padding, gap,
     // borderWidth, opacity and inherited textColor, each only when
     // saved as a number in range / a colour.
+    // What is placed at its own x/y stays there: a box's own spacing only
+    // moves what flows inside it.
     final double? appearancePadding =
-        smartAppearanceNumber(padding, 0, 128);
+        children.any((Widget child) => child is SmartContainerCanvas)
+            ? null
+            : smartAppearanceNumber(padding, 0, 128);
     final double? appearanceGap = smartAppearanceNumber(gap, 0, 160);
     final double? appearanceBorderWidth =
         smartAppearanceNumber(borderWidth, 0, 24);

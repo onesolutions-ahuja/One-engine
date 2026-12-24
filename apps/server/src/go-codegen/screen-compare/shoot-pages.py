@@ -13,7 +13,9 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=site))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as p:
-    browser = p.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader",
+    browser = p.chromium.launch(channel="chrome",
+        # A desktop browser shows scrollbars; they take room from what scrolls.
+        ignore_default_args=["--hide-scrollbars"], args=["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader",
         "--disable-lcd-text", "--hide-scrollbars"])
     for number, name in enumerate(plan["names"]):
         first = plan["screens"][0]

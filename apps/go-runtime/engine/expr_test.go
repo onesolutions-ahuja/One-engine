@@ -151,6 +151,11 @@ func TestFunctions(t *testing.T) {
 		{callJSON("BLANKVALUE", litJSON("null"), litJSON(`"x"`)), "x"},
 		{callJSON("FORMAT", litJSON("1234.5"), litJSON(`"#,##0.00"`)), "1,234.50"},
 		{callJSON("FORMAT", litJSON("0.25"), litJSON(`"0%"`)), "25%"},
+		{callJSON("FORMAT", litJSON("-23.8"), litJSON(`"£0.00"`)), "-£23.80"},
+		{callJSON("FORMAT", litJSON("7"), litJSON(`"000"`)), "007"},
+		{callJSON("FORMAT", litJSON(`""`), litJSON(`"£0.00"`)), ""},
+		{callJSON("FORMAT", litJSON(`"2026-12-24T09:05:00Z"`), litJSON(`"HH:mm"`)), "09:05"},
+		{callJSON("FORMAT", litJSON(`"2026-12-04T09:05:07Z"`), litJSON(`"D MMM YY H:mm:ss"`)), "4 Dec 26 9:05:07"},
 		{callJSON("TEXT", litJSON("9.5"), litJSON(`"£#,##0.00"`)), "£9.50"},
 		{callJSON("FORMAT", litJSON(`"2026-12-20"`), litJSON(`"DD/MM/YYYY"`)), "20/12/2026"},
 		{callJSON("ROUND", litJSON("2.5")), "3"},
@@ -211,5 +216,27 @@ func TestFunctions(t *testing.T) {
 	_, err = state.eval(context.Background(), parseExprJSON(t, callJSON("FLOW", litJSON(`"MyFlow"`))))
 	if err == nil {
 		t.Error("FLOW as a value should error")
+	}
+}
+
+func TestCriterionArgumentNamesLinkedFields(t *testing.T) {
+	reference := func(path ...string) *exprNode {
+		return &exprNode{Kind: "reference", Scope: "object", Path: path}
+	}
+	for _, check := range []struct {
+		node  *exprNode
+		field string
+		path  string
+	}{
+		{reference("Quantity"), "Quantity", ""},
+		{reference("StockLine", "Quantity"), "Quantity", ""},
+		{reference("Transfer", "Status"), "Status", "Transfer"},
+		{reference("StockLine", "Transfer", "Status"), "Status", "Transfer"},
+		{&exprNode{Kind: "literal", Value: "Transfer.Status"}, "Status", "Transfer"},
+	} {
+		field, path, ok := criterionArgument(check.node, "StockLine")
+		if !ok || field != check.field || strings.Join(path, ".") != check.path {
+			t.Fatalf("%v: %q %v", check.node, field, path)
+		}
 	}
 }

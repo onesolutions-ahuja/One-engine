@@ -1444,10 +1444,17 @@ class SmartPageSession {
     if (tap != null && tap.predicted) {
       _taps!.waiting.add(tap);
       _redraw(const <String>{});
-      early.addAll(tap.effects.where((Map<Object?, Object?> effect) =>
-          const <String>{'set-value', 'set-property', 'screen'}
-              .contains(effect['Kind']) &&
-          !SmartTaps.namesNewRow(effect)));
+      // A page opens at once, unless a message box comes before it.
+      bool boxed = false;
+      for (final Map<Object?, Object?> effect in tap.effects) {
+        final Object? kind = effect['Kind'];
+        boxed = boxed || _isBox(effect);
+        if (kind == 'set-value' ||
+            kind == 'set-property' ||
+            kind == 'screen' && !boxed) {
+          if (!SmartTaps.namesNewRow(effect)) early.add(effect);
+        }
+      }
       shown = _effects(id, bindingKey, value, early);
     }
     final Future<void> before = Future.wait<void>(<Future<void>>[
@@ -1612,26 +1619,37 @@ class SmartPageSession {
     unawaited(_refresh());
   }
 
-  /// Everything the action did shows first; its boxes come after.
+  /// Values the action set show at once. The rest happens in the order it
+  /// was written, like the web page: what follows a message box waits until
+  /// the box is closed.
   Future<void> _effects(String id, String bindingKey, Object? value,
       List<Map<Object?, Object?>> effects) async {
-    final List<Map<Object?, Object?>> boxes = <Map<Object?, Object?>>[];
+    final List<Map<Object?, Object?>> after = <Map<Object?, Object?>>[];
     for (final Map<Object?, Object?> effect in effects) {
-      if (effect['Kind'] == 'info-screen' || effect['Kind'] == 'confirm-screen') {
-        boxes.add(effect);
+      final Object? kind = effect['Kind'];
+      final bool sets = kind == 'set-value' || kind == 'set-property';
+      if (_isBox(effect) || after.isNotEmpty && !sets) {
+        after.add(effect);
       } else {
         await _effect(id, effect);
       }
     }
-    if (boxes.isNotEmpty) {
+    if (after.isNotEmpty) {
       // The tap itself is done: the button is free while a box is open.
-      unawaited(_boxes(id, bindingKey, value, boxes));
+      unawaited(_boxes(id, bindingKey, value, after));
     }
   }
 
+  static bool _isBox(Map<Object?, Object?> effect) =>
+      effect['Kind'] == 'info-screen' || effect['Kind'] == 'confirm-screen';
+
   Future<void> _boxes(String id, String bindingKey, Object? value,
-      List<Map<Object?, Object?>> boxes) async {
-    for (final Map<Object?, Object?> box in boxes) {
+      List<Map<Object?, Object?>> effects) async {
+    for (final Map<Object?, Object?> box in effects) {
+      if (!_isBox(box)) {
+        await _effect(id, box);
+        continue;
+      }
       final BuildContext? where = host();
       if (where == null || !where.mounted) return;
       final bool yes = await showSmartMessage(

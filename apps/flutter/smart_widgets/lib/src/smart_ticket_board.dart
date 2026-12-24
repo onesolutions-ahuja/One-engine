@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'smart_binding.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_ticket_board.props.g.dart';
@@ -486,74 +487,82 @@ class _SmartTicketBoardBodyState extends State<_SmartTicketBoardBody> {
       );
     }
 
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final int columnCount = math.max(
-            1, ((constraints.maxWidth + gap) / (columnWidth + gap)).floor());
-        if (fixedHeight > 0) {
-          return GridView.builder(
-            padding: const EdgeInsets.all(4),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columnCount,
-              mainAxisSpacing: gap,
-              crossAxisSpacing: gap,
-              mainAxisExtent: fixedHeight,
-            ),
-            itemCount: tickets.length,
-            itemBuilder: (BuildContext context, int index) =>
-                _card(tickets[index], fixed: true),
-          );
-        }
-        if (columnCount == 1) {
-          return ListView.builder(
-            padding: const EdgeInsets.all(4),
-            itemCount: tickets.length,
-            itemBuilder: (BuildContext context, int index) => Padding(
-              padding: EdgeInsets.only(
-                  bottom: index == tickets.length - 1 ? 0 : gap),
-              child: _card(tickets[index], fixed: false),
-            ),
-          );
-        }
-        // Masonry pack: each ticket to the shortest column so far.
-        final List<List<_Ticket>> columns =
-            List.generate(columnCount, (_) => []);
-        final List<double> heights = List.filled(columnCount, 0);
-        for (final _Ticket ticket in tickets) {
-          int target = 0;
-          for (int i = 1; i < columnCount; i++) {
-            if (heights[i] < heights[target]) target = i;
+    // The whole board scrolls as one, never a column on its own; its columns
+    // share the room beside the scrollbar.
+    return SmartScrollArea(
+      builder: (BuildContext context, ScrollController controller) =>
+          LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final int columnCount = math.max(
+              1, ((constraints.maxWidth + gap) / (columnWidth + gap)).floor());
+          if (fixedHeight > 0) {
+            return GridView.builder(
+              controller: controller,
+              padding: const EdgeInsets.all(4),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columnCount,
+                mainAxisSpacing: gap,
+                crossAxisSpacing: gap,
+                mainAxisExtent: fixedHeight,
+              ),
+              itemCount: tickets.length,
+              itemBuilder: (BuildContext context, int index) =>
+                  _card(tickets[index], fixed: true),
+            );
           }
-          columns[target].add(ticket);
-          heights[target] += _estimateHeight(ticket, maxHeight) + 12;
-        }
-        return ListView.builder(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.all(4),
-          itemCount: columnCount,
-          itemBuilder: (BuildContext context, int columnIndex) {
-            final List<_Ticket> column = columns[columnIndex];
-            final double width =
-                (constraints.maxWidth - 8 - gap * (columnCount - 1)) /
-                    columnCount;
-            return Padding(
-              padding: EdgeInsets.only(
-                  right: columnIndex == columnCount - 1 ? 0 : gap),
-              child: SizedBox(
-                width: width,
-                child: ListView.builder(
-                  itemCount: column.length,
-                  itemBuilder: (BuildContext context, int index) => Padding(
-                    padding: EdgeInsets.only(
-                        bottom: index == column.length - 1 ? 0 : gap),
-                    child: _card(column[index], fixed: false),
-                  ),
-                ),
+          if (columnCount == 1) {
+            return ListView.builder(
+              controller: controller,
+              padding: const EdgeInsets.all(4),
+              itemCount: tickets.length,
+              itemBuilder: (BuildContext context, int index) => Padding(
+                padding: EdgeInsets.only(
+                    bottom: index == tickets.length - 1 ? 0 : gap),
+                child: _card(tickets[index], fixed: false),
               ),
             );
-          },
-        );
-      },
+          }
+          // Masonry pack: each ticket to the shortest column so far.
+          final List<List<_Ticket>> columns =
+              List.generate(columnCount, (_) => []);
+          final List<double> heights = List.filled(columnCount, 0);
+          for (final _Ticket ticket in tickets) {
+            int target = 0;
+            for (int i = 1; i < columnCount; i++) {
+              if (heights[i] < heights[target]) target = i;
+            }
+            columns[target].add(ticket);
+            heights[target] += _estimateHeight(ticket, maxHeight) + 12;
+          }
+          return SingleChildScrollView(
+            controller: controller,
+            padding: const EdgeInsets.all(4),
+            child: SmartLayerOrigin(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (int column = 0; column < columnCount; column++) ...[
+                    if (column > 0) SizedBox(width: gap),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (int index = 0;
+                              index < columns[column].length;
+                              index++) ...[
+                            if (index > 0) SizedBox(height: gap),
+                            _card(columns[column][index], fixed: false),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 

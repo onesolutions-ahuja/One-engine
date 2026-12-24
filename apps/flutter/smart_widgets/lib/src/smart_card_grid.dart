@@ -13,6 +13,7 @@ import 'smart_binding.dart';
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_card_grid.props.g.dart';
@@ -418,7 +419,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
           ),
         );
       } else {
-        content = Center(
+        final Widget empty = Center(
           child: Semantics(
             container: true,
             liveRegion: true,
@@ -443,44 +444,49 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
             ),
           ),
         );
+        // It stands in the middle of the first row of cards.
+        content = LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) => Align(
+            alignment: Alignment.topLeft,
+            child: Container(
+              width: math.min(constraints.maxWidth,
+                  columns * cardWidth + (columns - 1) * gap + 8),
+              height: math.min(constraints.maxHeight, cardHeight + 8),
+              alignment: Alignment.center,
+              child: empty,
+            ),
+          ),
+        );
       }
     } else {
       final Set<String> selected = _effectiveSelected;
-      content = LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final double totalWidth =
-              columns * cardWidth + (columns - 1) * gap + 8;
-          final Widget gridView = GridView.builder(
-            // A wider component shows more room, never wider cards.
- padding: EdgeInsets.fromLTRB(4, 4,
- 4 + math.max(0, constraints.maxWidth - totalWidth), 4),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columns,
-              mainAxisSpacing: gap,
-              crossAxisSpacing: gap,
-              mainAxisExtent: cardHeight,
-            ),
-            itemCount: rows.length,
-            itemBuilder: (BuildContext context, int index) {
-              final Map<String, Object?> row = rows[index];
-              final Object? recordId = row['Id'] ?? row['id'];
-              final bool isSelected =
-                  recordId != null && selected.contains('$recordId');
-              return SmartLayerOrigin(child: _card(row, isSelected));
-            },
-          );
-          // Fixed card tracks like the web: a narrower component scrolls
-          // sideways instead of shrinking the cards.
-          if (constraints.maxWidth >= totalWidth) return gridView;
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: totalWidth,
-              height: constraints.maxHeight,
-              child: gridView,
-            ),
-          );
-        },
+      final double totalWidth = columns * cardWidth + (columns - 1) * gap + 8;
+      final int lines = (rows.length / columns).ceil();
+      // Fixed card tracks like the web: a wider component shows more room,
+      // never wider cards; a narrower one scrolls sideways.
+      content = SmartGridScroll(
+        contentWidth: totalWidth,
+        contentHeight: lines * cardHeight + (lines - 1) * gap + 8,
+        builder: (BuildContext context, ScrollController controller,
+                double width) =>
+            GridView.builder(
+          controller: controller,
+          padding: EdgeInsets.fromLTRB(4, 4, 4 + width - totalWidth, 4),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisSpacing: gap,
+            crossAxisSpacing: gap,
+            mainAxisExtent: cardHeight,
+          ),
+          itemCount: rows.length,
+          itemBuilder: (BuildContext context, int index) {
+            final Map<String, Object?> row = rows[index];
+            final Object? recordId = row['Id'] ?? row['id'];
+            final bool isSelected =
+                recordId != null && selected.contains('$recordId');
+            return SmartLayerOrigin(child: _card(row, isSelected));
+          },
+        ),
       );
     }
 
@@ -595,12 +601,15 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
               smartNumber(grid.headerRadius, 0, maximum: 600)),
           boxShadow: smartShadow(grid.headerShadow),
         ),
-        alignment: switch (grid.headerAlignment ?? grid.labelAlignment) {
+        alignment: fixedHeader
+            ? null
+            : switch (grid.headerAlignment ?? grid.labelAlignment) {
           'center' => Alignment.center,
           'right' => Alignment.centerRight,
           _ => Alignment.centerLeft,
         },
-        child: WebText(
+        child: _placed(fixedHeader, grid.headerAlignment ?? grid.labelAlignment,
+            WebText(
           header,
           breakWords: true,
           textAlign:
@@ -621,7 +630,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
             fontWeight: focusedWeight ??
                 (grid.headerBold ? FontWeight.w700 : FontWeight.w400),
           ),
-        ),
+        )),
       );
     }
 
@@ -954,6 +963,10 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
         ),
       );
 
+  static Widget _placed(bool fixed, String? alignment, Widget text) => fixed
+      ? SmartSafeCenter(alignment: alignment ?? 'left', child: text)
+      : text;
+
   Widget? _image(String image, String header, bool horizontal, bool shaped,
       double padding) {
     final bool hasImageHeight = smartNumberIsTyped(grid.imageHeight);
@@ -989,7 +1002,9 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
         } catch (_) {
           picture = _imagePlaceholder(header);
         }
-      } else if (image.startsWith('http://') || image.startsWith('https://')) {
+      } else if (RegExp(r'^(https?://|/)', caseSensitive: false)
+          .hasMatch(image)) {
+        // The web app's own pictures are on the same site: /api/...
         picture = Image.network(
           image,
           headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true
@@ -1003,9 +1018,13 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       } else {
         picture = _imagePlaceholder(header);
       }
-    } else if (grid.imageIcon.isNotEmpty &&
-        grid.imageIcon != 'none' &&
-        smartIcons.containsKey(grid.imageIcon)) {
+    } else if (grid.imageIcon.trim().isNotEmpty &&
+        !grid.imageIcon.startsWith('shape:') &&
+        !smartIcons.containsKey(grid.imageIcon.trim())) {
+      // An icon that is not in the library leaves the picture area empty.
+      picture = const SizedBox.expand();
+    } else if (grid.imageIcon.trim().isNotEmpty &&
+        !grid.imageIcon.startsWith('shape:')) {
       picture = LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           final double size = smartNumberIsTyped(grid.imageIconSize)
@@ -1016,7 +1035,7 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
               width: size,
               height: size,
               child: SmartIconGlyph(
-                iconId: grid.imageIcon,
+                iconId: grid.imageIcon.trim(),
                 color:
                     smartColor(grid.imageIconColor) ?? const Color(0xFFFFFFFF),
               ),

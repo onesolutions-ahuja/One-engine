@@ -58,7 +58,7 @@ createRoot(document.getElementById('root')).render(h('div',{className:alone?'lig
  h(Whole.Page,{page:page,library:LIB,rows:ROWS,object:OBJECT,compile:compile})))))});</script><script>${tables.replaceAll('</script', '<\\/script')}</script></html>`);
 else put('web/index.html', `<!doctype html><html lang="en"><meta charset="utf-8"><style>${appCss}</style><style>${css}</style>
 <style>html,body{margin:0;background:#fff}*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}</style>
-<div id="root" class="md-app-runtime" style="position:relative;width:${PAGE_WIDTH}px;height:${plan.height}px;background:#fff"></div><script>${react.replaceAll('</script', '<\\/script')}</script>
+<div id="root" class="md-app-runtime" style="position:relative;width:${PAGE_WIDTH}px;height:${plan.height}px;background:#fff;scrollbar-color:var(--md-scroll-thumb) transparent"></div><script>${react.replaceAll('</script', '<\\/script')}</script>
 <script>var LIB={};${code.replaceAll('</script', '<\\/script')}
 var CASES=${JSON.stringify(plan.cases)},ROWS=${JSON.stringify(ROWS)},OBJECT=${JSON.stringify(OBJECT)};
 // The page's converted code answers formulas in the published app; the boxes

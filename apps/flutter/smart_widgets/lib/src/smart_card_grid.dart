@@ -460,56 +460,33 @@ class _SmartCardGridBodyState extends State<_SmartCardGridBody> {
       }
     } else {
       final Set<String> selected = _effectiveSelected;
-      content = LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final double totalWidth =
-              columns * cardWidth + (columns - 1) * gap + 8;
-          final Widget gridView = SmartScrollArea(
-            thin: true,
-            builder: (BuildContext context, ScrollController controller) =>
-                LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints inner) {
-                // A wider component shows more room, never wider cards.
-                final double width = math.max(inner.maxWidth, totalWidth);
-                return OverflowBox(
-                  alignment: Alignment.topLeft,
-                  minWidth: width,
-                  maxWidth: width,
-                  child: GridView.builder(
-                    controller: controller,
-                    padding: EdgeInsets.fromLTRB(
-                        4, 4, 4 + width - totalWidth, 4),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: columns,
-                      mainAxisSpacing: gap,
-                      crossAxisSpacing: gap,
-                      mainAxisExtent: cardHeight,
-                    ),
-                    itemCount: rows.length,
-                    itemBuilder: (BuildContext context, int index) {
-                      final Map<String, Object?> row = rows[index];
-                      final Object? recordId = row['Id'] ?? row['id'];
-                      final bool isSelected = recordId != null &&
-                          selected.contains('$recordId');
-                      return SmartLayerOrigin(child: _card(row, isSelected));
-                    },
-                  ),
-                );
-              },
-            ),
-          );
-          // Fixed card tracks like the web: a narrower component scrolls
-          // sideways instead of shrinking the cards.
-          if (constraints.maxWidth >= totalWidth) return gridView;
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: totalWidth,
-              height: constraints.maxHeight,
-              child: gridView,
-            ),
-          );
-        },
+      final double totalWidth = columns * cardWidth + (columns - 1) * gap + 8;
+      final int lines = (rows.length / columns).ceil();
+      // Fixed card tracks like the web: a wider component shows more room,
+      // never wider cards; a narrower one scrolls sideways.
+      content = SmartGridScroll(
+        contentWidth: totalWidth,
+        contentHeight: lines * cardHeight + (lines - 1) * gap + 8,
+        builder: (BuildContext context, ScrollController controller,
+                double width) =>
+            GridView.builder(
+          controller: controller,
+          padding: EdgeInsets.fromLTRB(4, 4, 4 + width - totalWidth, 4),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisSpacing: gap,
+            crossAxisSpacing: gap,
+            mainAxisExtent: cardHeight,
+          ),
+          itemCount: rows.length,
+          itemBuilder: (BuildContext context, int index) {
+            final Map<String, Object?> row = rows[index];
+            final Object? recordId = row['Id'] ?? row['id'];
+            final bool isSelected =
+                recordId != null && selected.contains('$recordId');
+            return SmartLayerOrigin(child: _card(row, isSelected));
+          },
+        ),
       );
     }
 

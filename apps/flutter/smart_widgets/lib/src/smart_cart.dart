@@ -12,6 +12,7 @@ import 'smart_binding.dart';
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_cart.props.g.dart';
@@ -1327,8 +1328,13 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                 Expanded(
                   child: rows.isEmpty
                       ? _emptyState()
-                      : SingleChildScrollView(
+                      : SmartScrollArea(
                           controller: _scroll,
+                          thin: true,
+                          builder: (BuildContext context,
+                                  ScrollController controller) =>
+                              SingleChildScrollView(
+                          controller: controller,
                           child: SmartLayerOrigin(child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -1357,6 +1363,7 @@ class _SmartCartSurfaceState extends State<_SmartCartSurface> {
                               SizedBox(height: 3 + _roomBelow),
                             ],
                           )),
+                          ),
                         ),
                 ),
                 const SizedBox(height: 6),

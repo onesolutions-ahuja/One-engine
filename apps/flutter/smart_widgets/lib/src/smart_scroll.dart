@@ -2,7 +2,7 @@
 // published app. Not generated.
 //
 // On Windows and Linux a browser gives the bar its own strip beside the list
-// (15px, or 11px for `scrollbar-width: thin`), so the list is that much
+// (15px, or 10px for `scrollbar-width: thin`), so the list is that much
 // narrower while it does not fit. Phones, tablets and the Mac draw the bar
 // over the list only while scrolling: no strip there.
 import 'dart:math' as math;
@@ -13,7 +13,7 @@ import 'package:flutter/widgets.dart';
 /// The room a scrollbar takes beside a list that does not fit.
 double smartScrollbarWidth({bool thin = false}) =>
     switch (defaultTargetPlatform) {
-      TargetPlatform.windows || TargetPlatform.linux => thin ? 11 : 15,
+      TargetPlatform.windows || TargetPlatform.linux => thin ? 10 : 15,
       _ => 0,
     };
 
@@ -81,6 +81,112 @@ class _SmartScrollAreaState extends State<SmartScrollArea> {
       ],
     );
   }
+}
+
+/// Cards of a fixed size that may be wider and higher than their component:
+/// both scrollbars stay at its edges, as a browser's `overflow: auto`.
+class SmartGridScroll extends StatefulWidget {
+  const SmartGridScroll({
+    super.key,
+    required this.contentWidth,
+    required this.contentHeight,
+    this.thin = true,
+    required this.builder,
+  });
+
+  final double contentWidth;
+  final double contentHeight;
+  final bool thin;
+
+  /// Builds the vertical list, [width] wide.
+  final Widget Function(
+          BuildContext context, ScrollController controller, double width)
+      builder;
+
+  @override
+  State<SmartGridScroll> createState() => _SmartGridScrollState();
+}
+
+class _SmartGridScrollState extends State<SmartGridScroll> {
+  final ScrollController _down = ScrollController();
+  final ScrollController _across = ScrollController();
+
+  @override
+  void dispose() {
+    _down.dispose();
+    _across.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double bar = smartScrollbarWidth(thin: widget.thin);
+          final double wide = constraints.hasBoundedWidth
+              ? constraints.maxWidth
+              : widget.contentWidth;
+          final double high = constraints.hasBoundedHeight
+              ? constraints.maxHeight
+              : widget.contentHeight;
+          // One bar takes room, which can call for the other.
+          bool down = widget.contentHeight > high + 0.5;
+          final bool across =
+              widget.contentWidth > wide - (down ? bar : 0) + 0.5;
+          down = down || across && widget.contentHeight > high - bar + 0.5;
+          final double width = math.max(0, wide - (down ? bar : 0));
+          final double height = math.max(0, high - (across ? bar : 0));
+          final double listWidth = math.max(width, widget.contentWidth);
+          return SizedBox(
+            width: wide,
+            height: high,
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  width: width,
+                  height: height,
+                  child: SingleChildScrollView(
+                    controller: _across,
+                    scrollDirection: Axis.horizontal,
+                    physics: across
+                        ? null
+                        : const NeverScrollableScrollPhysics(),
+                    child: SizedBox(
+                      width: listWidth,
+                      height: height,
+                      child: widget.builder(context, _down, listWidth),
+                    ),
+                  ),
+                ),
+                if (down && bar > 0)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    width: bar,
+                    height: height,
+                    child: SmartScrollbar(controller: _down, width: bar),
+                  ),
+                if (across && bar > 0)
+                  Positioned(
+                    left: 0,
+                    bottom: 0,
+                    width: width,
+                    height: bar,
+                    // The same bar on its side: its top is the left end.
+                    child: Transform.flip(
+                      flipX: true,
+                      child: RotatedBox(
+                        quarterTurns: 1,
+                        child: SmartScrollbar(controller: _across, width: bar),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      );
 }
 
 /// The strip itself: an arrow at each end and the thumb between them.

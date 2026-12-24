@@ -468,10 +468,10 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
               )
             else
               _multi
-                  ? WebText(
-                      '▾',
-                      style: smartTextStyle(
-                          fontSize: fontSize, color: foreground, height: 1.5),
+                  // The ▾ sign, drawn: a font without it shows a dot.
+                  ? CustomPaint(
+                      size: Size(fontSize * 0.5, fontSize * 0.4),
+                      painter: _DownSignPainter(foreground),
                     )
                   : CustomPaint(
                       size: const Size(10, 6),
@@ -1025,6 +1025,24 @@ class _SmartMultiPanelState extends State<_SmartMultiPanel> {
 }
 
 /// The arrow a browser draws in a drop-down: 10 by 6, two 2px strokes.
+class _DownSignPainter extends CustomPainter {
+  const _DownSignPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawPath(
+        Path()
+          ..lineTo(size.width, 0)
+          ..lineTo(size.width / 2, size.height)
+          ..close(),
+        Paint()..color = color,
+      );
+
+  @override
+  bool shouldRepaint(_DownSignPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
 class _DropArrowPainter extends CustomPainter {
   const _DropArrowPainter(this.color);
 

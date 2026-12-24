@@ -36,6 +36,8 @@ const bundle = async (contents, loader) => (await build({ stdin: { contents, loa
   write: false, format: 'iife', external: ['/fonts/*', '/smart-icons/*', '*.png', '*.svg'], define: { 'process.env.NODE_ENV': '"production"' } })).outputFiles[0].text;
 const appCss = await bundle(sheets.map((path) => `@import '${path}';`).join('\n'), 'css');
 const react = await bundle('import * as R from "react";import {createRoot} from "react-dom/client";import {flushSync} from "react-dom";window.React=R;window.createRoot=createRoot;window.flushSync=flushSync;', 'js');
+// The published app lets every table column be resized: its handles take room.
+const tables = await bundle('import {installWorkspaceTableResizing} from "./core/workspace/TableUsability/installWorkspaceTableResizing";installWorkspaceTableResizing();', 'ts');
 const pageCode = whole && (await build({ entryPoints: [fileURLToPath(new URL('pages-web.tsx', import.meta.url))], bundle: true, write: false,
   format: 'iife', globalName: 'Whole', jsx: 'transform', loader: { '.png': 'dataurl', '.svg': 'dataurl' }, external: ['/fonts/*'], outdir: '/out',
   define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'one-react', setup(b) {
@@ -52,7 +54,7 @@ var compile=function(source){var m=/^\\s*=?\\s*@Item\\.(\\w+)\\s*$/.exec(source)
 Promise.all(Array.from(document.fonts).map(function(f){return f.load().catch(function(){})})).then(function(){var h=React.createElement;
 var page=PAGES[Number(new URLSearchParams(location.search).get('p')||0)],alone=page.components.some(function(c){return c.properties.standalonePresentation===true});
 createRoot(document.getElementById('root')).render(h('div',{className:alone?'lightning standalone-page-mode':'lightning md-setup-light md-app-runtime'},h('header',{className:'salesforce-header'}),h('div',{className:'setup-layout'},h('main',{className:'workspace workspace-records '},
- h(Whole.Page,{page:page,library:LIB,rows:ROWS,object:OBJECT,compile:compile})))))});</script></html>`);
+ h(Whole.Page,{page:page,library:LIB,rows:ROWS,object:OBJECT,compile:compile})))))});</script><script>${tables.replaceAll('</script', '<\\/script')}</script></html>`);
 else put('web/index.html', `<!doctype html><html lang="en"><meta charset="utf-8"><style>${appCss}</style><style>${css}</style>
 <style>html,body{margin:0;background:#fff}*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}</style>
 <div id="root" class="md-app-runtime" style="position:relative;width:${PAGE_WIDTH}px;height:${plan.height}px;background:#fff"></div><script>${react.replaceAll('</script', '<\\/script')}</script>
@@ -70,7 +72,7 @@ if(page>=0)Promise.all(Array.from(document.fonts).map(function(f){return f.load(
  return h('div',{key:c.id,style:{position:'absolute',left:c.x,top:c.y,width:c.w,height:c.h}},
   h(LIB[c.type],Object.assign({},p,{canvasFrameSized:true,label:p.label,properties:p,objects:[OBJECT],records:rows,record:rows[0]||{},pageState:{},__formulaCode:{compile:compile},
    children:kids,onAction:function(){},onNavigate:function(){}})));
-}))});</script></html>`);
+}))});</script><script>${tables.replaceAll('</script', '<\\/script')}</script></html>`);
 cpSync(`${ROOT}apps/web/public/fonts`, join(out, 'web/fonts'), { recursive: true });
 cpSync(`${ROOT}apps/web/public/smart-icons`, join(out, 'web/smart-icons'), { recursive: true });
 

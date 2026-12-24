@@ -820,15 +820,19 @@ class _SmartIdCardItem extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: cardPadding ?? 10,
-          vertical: cardPadding ?? 4,
+          // A set height keeps room for one line of the name.
+          vertical: fixedHeight
+              ? math.min(
+                  cardPadding ?? 4,
+                  math.max(
+                      0,
+                      ((_headerHeight - (focusedSize * 1.2).ceilToDouble()) /
+                              2)
+                          .floorToDouble()))
+              : cardPadding ?? 4,
         ),
-        child: Align(
-          alignment: switch (alignment) {
-            'center' => Alignment.center,
-            'right' => Alignment.centerRight,
-            _ => Alignment.centerLeft,
-          },
-          child: WebText(
+        child: _placed(fixedHeight, alignment,
+          WebText(
             header,
             breakWords: true,
             textAlign: smartTextAlign(alignment),
@@ -852,10 +856,12 @@ class _SmartIdCardItem extends StatelessWidget {
         ),
       ),
     );
-    node = ConstrainedBox(
-      constraints: BoxConstraints(minHeight: fixedHeight ? _headerHeight : 44),
-      child: node,
-    );
+    node = fixedHeight
+        ? SizedBox(height: _headerHeight, child: node)
+        : ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: node,
+          );
     if (smartNumberIsTyped(card.headerBoxWidth)) {
       node = Align(
         alignment: Alignment.centerLeft,
@@ -867,6 +873,17 @@ class _SmartIdCardItem extends StatelessWidget {
     }
     return node;
   }
+
+  static Widget _placed(bool fixed, String alignment, Widget text) => fixed
+      ? SmartSafeCenter(alignment: alignment, child: text)
+      : Align(
+          alignment: switch (alignment) {
+            'center' => Alignment.center,
+            'right' => Alignment.centerRight,
+            _ => Alignment.centerLeft,
+          },
+          child: text,
+        );
 
   Widget _fields(Color? focusedText, double textSize, double? cardPadding) {
     final int count =

@@ -11,6 +11,7 @@ import 'smart_binding.dart';
 import 'smart_icon_library.g.dart';
 import 'smart_mask.dart';
 import 'smart_render_helpers.dart';
+import 'smart_scroll.dart';
 import 'smart_types.dart';
 
 part 'smart_table.props.g.dart';
@@ -353,7 +354,8 @@ Widget _emptyState(
               title,
               textAlign: TextAlign.center,
               style: smartTextStyle(
-                fontSize: 17,
+                fontSize: 20.8,
+                height: 1.2,
                 color: const Color(0xFF1D1D1F),
                 fontWeight: FontWeight.w700,
               ),
@@ -364,7 +366,7 @@ Widget _emptyState(
               subtitle,
               textAlign: TextAlign.center,
               style: smartTextStyle(
-                fontSize: 14,
+                fontSize: 13,
                 color: const Color(0xFF8E8E93),
                 height: 1.35,
               ),
@@ -481,6 +483,14 @@ class _SmartTableBody extends StatefulWidget {
 }
 
 class _SmartTableBodyState extends State<_SmartTableBody> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   String? _selectedId;
   String? _sortKey;
   String? _sortDirection;
@@ -851,6 +861,13 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       );
     }
 
+    // A heading leaves room for the handle that resizes its column (the
+    // published app adds it when there are two columns or more).
+    final int cells = columns.length +
+        (startActions.isEmpty ? 0 : 1) +
+        (endActions.isEmpty ? 0 : 1);
+    final EdgeInsets headerPad = cells < 2 ? pad : pad.copyWith(right: 19);
+
     Widget headerCell(_TableColumn column, double width) {
       final bool sorted = sortColumn?.key == column.key;
       return Semantics(
@@ -871,7 +888,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           child: Container(
             width: width,
             height: headerHeight,
-            padding: pad,
+            padding: headerPad,
             decoration: SmartDecoration(
               color: headerFill,
               border: Border(
@@ -1088,7 +1105,20 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                         )
                       : LayoutBuilder(
                           builder: (BuildContext context,
-                              BoxConstraints outer) {
+                              BoxConstraints whole) {
+                            // The heading scrolls with the rows, so an empty
+                            // list, as high as the table, does not fit either.
+                            final double contentHeight = headerHeight +
+                                (sortedRows.isEmpty
+                                    ? (working ? 0 : whole.maxHeight)
+                                    : sortedRows.length * rowHeight);
+                            final double bar =
+                                contentHeight > whole.maxHeight + 0.5
+                                    ? smartScrollbarWidth()
+                                    : 0;
+                            final BoxConstraints outer = whole.copyWith(
+                                minWidth: 0,
+                                maxWidth: math.max(0, whole.maxWidth - bar));
                             // Web rowWidth: a typed width replaces the full
                             // width, with no per-column minimum.
                             final bool typedWidth =
@@ -1104,19 +1134,23 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                             final TextStyle heading = headerStyle();
                             final List<double> natural = [
                               for (final _TableColumn column in columns)
-                                sortedRows.fold<double>(
+                                // No column asks for more than 360.
+                                math.min(
+                                    cells < 2 ? double.infinity : 360,
+                                    sortedRows.fold<double>(
                                       smartTextWidth(context,
-                                          headerCaption(column), heading),
+                                              headerCaption(column), heading) +
+                                          headerPad.horizontal,
                                       (double widest,
                                               Map<String, Object?> row) =>
                                           math.max(
                                               widest,
                                               smartTextWidth(
-                                                  context,
-                                                  _cellValue(row, column),
-                                                  cellStyle(row, column))),
-                                    ) +
-                                    pad.horizontal,
+                                                      context,
+                                                      _cellValue(row, column),
+                                                      cellStyle(row, column)) +
+                                                  pad.horizontal),
+                                    )),
                             ];
                             final double startNatural =
                                 actionWidth(startActions);
@@ -1134,7 +1168,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                               for (final double width in natural) width * grow,
                             ];
                             final double totalWidth = naturalTotal * grow;
-                            return SingleChildScrollView(
+                            final Widget grid = SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               child: SizedBox(
                                 width:
@@ -1150,7 +1184,13 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                           ? (working
                                               ? _loadingState('Loading records')
                                               : SingleChildScrollView(
-                                                  child: _emptyState(
+                                                  controller: _scroll,
+                                                  child: SizedBox(
+                                                    height: whole.maxHeight
+                                                            .isFinite
+                                                        ? whole.maxHeight
+                                                        : null,
+                                                    child: _emptyState(
                                                     tableIcon: true,
                                                     title: table.emptyText
                                                             .isNotEmpty
@@ -1158,9 +1198,10 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                                         : 'No records found',
                                                     subtitle:
                                                         table.emptySubtitle,
-                                                  ),
+                                                  )),
                                                 ))
                                           : ListView.builder(
+                                              controller: _scroll,
                                               itemCount: sortedRows.length,
                                               itemExtent: rowHeight,
                                               itemBuilder:
@@ -1203,6 +1244,14 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                   ],
                                 ),
                               ),
+                            );
+                            if (bar == 0) return grid;
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: grid),
+                                SmartScrollbar(controller: _scroll, width: bar),
+                              ],
                             );
                           },
                         ),

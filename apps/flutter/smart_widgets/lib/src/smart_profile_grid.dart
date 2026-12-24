@@ -504,12 +504,15 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
               smartNumber(grid.headerRadius, 0, maximum: 600)),
           boxShadow: smartShadow(grid.headerShadow),
         ),
-        alignment: switch (grid.headerAlignment ?? grid.labelAlignment) {
+        alignment: fixedHeader
+            ? null
+            : switch (grid.headerAlignment ?? grid.labelAlignment) {
           'center' => Alignment.center,
           'right' => Alignment.centerRight,
           _ => Alignment.centerLeft,
         },
-        child: WebText(
+        child: _placed(fixedHeader, grid.headerAlignment ?? grid.labelAlignment,
+            WebText(
           header,
           breakWords: true,
           textAlign:
@@ -530,7 +533,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
             fontWeight: focusedWeight ??
                 (grid.headerBold ? FontWeight.w700 : FontWeight.w400),
           ),
-        ),
+        )),
       );
     }
 
@@ -779,6 +782,10 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
         ),
       );
 
+  static Widget _placed(bool fixed, String? alignment, Widget text) => fixed
+      ? SmartSafeCenter(alignment: alignment ?? 'left', child: text)
+      : text;
+
   Widget? _image(String image, String header, bool horizontal, bool shaped,
       double padding) {
     final bool hasImageHeight = smartNumberIsTyped(grid.imageHeight);
@@ -814,7 +821,9 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
         } catch (_) {
           picture = _imagePlaceholder(header);
         }
-      } else if (image.startsWith('http://') || image.startsWith('https://')) {
+      } else if (RegExp(r'^(https?://|/)', caseSensitive: false)
+          .hasMatch(image)) {
+        // The web app's own pictures are on the same site: /api/...
         picture = Image.network(
           image,
           headers: SmartAssetsScope.maybeOf(context)?.headers.isEmpty ?? true
@@ -828,9 +837,13 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
       } else {
         picture = _imagePlaceholder(header);
       }
-    } else if (grid.imageIcon.isNotEmpty &&
-        grid.imageIcon != 'none' &&
-        smartIcons.containsKey(grid.imageIcon)) {
+    } else if (grid.imageIcon.trim().isNotEmpty &&
+        !grid.imageIcon.startsWith('shape:') &&
+        !smartIcons.containsKey(grid.imageIcon.trim())) {
+      // An icon that is not in the library leaves the picture area empty.
+      picture = const SizedBox.expand();
+    } else if (grid.imageIcon.trim().isNotEmpty &&
+        !grid.imageIcon.startsWith('shape:')) {
       picture = LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           final double size = smartNumberIsTyped(grid.imageIconSize)
@@ -841,7 +854,7 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
               width: size,
               height: size,
               child: SmartIconGlyph(
-                iconId: grid.imageIcon,
+                iconId: grid.imageIcon.trim(),
                 color:
                     smartColor(grid.imageIconColor) ?? const Color(0xFFFFFFFF),
               ),

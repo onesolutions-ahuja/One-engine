@@ -406,6 +406,43 @@ function convertPage(page, report, context = {}) {
   };
 }
 
+/**
+ * A listed table column with nothing typed for it takes both from its field,
+ * like the web table: the heading is the field's label, and a lookup shows
+ * the linked record's Name, never its id.
+ */
+function nameTableColumns(pages, schema) {
+  const walk = (components) => {
+    for (const component of components ?? []) {
+      if (normalizeType(component.type) === 'smart_table')
+        component.properties = namedColumns(component.properties ?? {}, schema?.objects?.[component.properties?.objectApiName]);
+      walk(component.children);
+    }
+  };
+  for (const page of pages) walk(page.components);
+}
+
+function namedColumns(saved, object) {
+  if (!object?.fields?.length || typeof saved.tableColumns !== 'string') return saved;
+  const blank = (value) => !String(value ?? '').trim();
+  const fieldOf = (name) => object.fields.find((field) => field.apiName === name);
+  // A name that is no field and has no formula is no column.
+  const names = saved.tableColumns.split(',').map((name) => name.trim())
+    .filter((name) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name)).slice(0, 12)
+    .filter((name, index) => !['Id', 'id'].includes(name)
+      && (fieldOf(name) || !blank(saved[`column${index + 1}Source`])));
+  if (!names.length) return saved;
+  const named = { ...saved, tableColumns: names.join(', ') };
+  names.forEach((name, index) => {
+    const field = fieldOf(name);
+    const slot = `column${index + 1}`;
+    if (field?.label && blank(saved[`${slot}Header`])) named[`${slot}Header`] = field.label;
+    if (field?.relatedObject && blank(saved[`${slot}Source`]))
+      named[`${slot}Source`] = `@${object.apiName ?? saved.objectApiName}.${name}.Name`;
+  });
+  return named;
+}
+
 // Settings that choose which rows are shown.
 const ROWS_SETTING = /filter|collection|aggregate|query|object/i;
 
@@ -602,6 +639,7 @@ export function convertApp(input, { outDir = 'output', version, keepVersions = 1
   };
   norm.pages = shownLayouts(norm.pages);
   const subs = collectSubs(norm.pages, norm.codeModules ?? input.codeModules);
+  nameTableColumns(norm.pages, schema);
   const pages = norm.pages.map((p) => convertPage(p, report, { subs }));
   const uniquePages = [...new Set(pages.map((p) => p.apiName))];
   const homePageApiName = norm.app?.homePageApiName

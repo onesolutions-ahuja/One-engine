@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -917,6 +918,26 @@ func nameArgument(node *exprNode) (string, bool) {
 	}
 }
 
+// criterionArgument reads the field a COUNTIFS/SUMIFS pair tests: a field
+// of the object, or Lookup.Field for a field of the linked record.
+func criterionArgument(node *exprNode, object string) (string, []string, bool) {
+	name, ok := nameArgument(node)
+	if !ok {
+		return "", nil, false
+	}
+	path := strings.Split(name, ".")
+	if node.Kind == "reference" {
+		path = referencePath(node)
+	}
+	if len(path) > 1 && path[0] == object {
+		path = path[1:]
+	}
+	if len(path) < 2 {
+		return path[0], nil, true
+	}
+	return path[len(path)-1], []string{path[len(path)-2]}, true
+}
+
 func objectArgument(node *exprNode) (string, bool) {
 	if node == nil {
 		return "", false
@@ -971,7 +992,7 @@ func (state *actionState) evalAggregate(ctx context.Context, node *exprNode) (Va
 		return nil, fmt.Errorf("%s expects field and value pairs", node.Name)
 	}
 	for index := 0; index < len(rest); index += 2 {
-		field, ok := nameArgument(rest[index])
+		field, path, ok := criterionArgument(rest[index], object)
 		if !ok {
 			return nil, fmt.Errorf("%s criteria field is not a field name", node.Name)
 		}
@@ -980,7 +1001,7 @@ func (state *actionState) evalAggregate(ctx context.Context, node *exprNode) (Va
 			return nil, err
 		}
 		query.Criteria = append(query.Criteria, Criterion{
-			Field: field, Operator: FilterEqual, Value: value,
+			Field: field, RelationshipPath: path, Operator: FilterEqual, Value: value,
 		})
 	}
 	result, err := state.core.services.Data.Aggregate(ctx, state.session, query)
@@ -1646,69 +1667,82 @@ func distanceKilometres(first, second Value) (float64, error) {
 	return 2 * earthRadiusKm * math.Asin(math.Sqrt(haversine)), nil
 }
 
-// formatValue applies a FORMAT/TEXT pattern: number patterns such as
-// #,##0.00, 0% and £#,##0.00, or date tokens YYYY MM DD HH mm ss.
+// The platform's own two pattern kinds (FormulaFormat.ts): Excel style
+// numbers and date/time tokens. MM is the month, mm the minutes.
+var formatNumberPattern = regexp.MustCompile(`^([^0#.,]*)([#,]*0[0,]*)(?:\.(0+))?(%?)([^0#]*)$`)
+var formatDateToken = regexp.MustCompile(`YYYY|YY|MMMM|MMM|MM|M|DD|D|HH|H|mm|ss`)
+
+// formatValue is FORMAT(value, pattern), exactly as the web page works it
+// out: blank gives "", a negative number keeps its sign in front of any
+// prefix (-£3.30), and a value that does not suit the pattern is its text.
 func formatValue(value Value, pattern string) string {
-	if strings.Contains(pattern, "YYYY") || strings.Contains(pattern, "DD") {
-		if parsed, _, err := parseDateValue(value); err == nil {
-			replacements := []struct{ token, text string }{
-				{"YYYY", fmt.Sprintf("%04d", parsed.Year())},
-				{"YY", fmt.Sprintf("%02d", parsed.Year()%100)},
-				{"MM", fmt.Sprintf("%02d", int(parsed.Month()))},
-				{"DD", fmt.Sprintf("%02d", parsed.Day())},
-				{"HH", fmt.Sprintf("%02d", parsed.Hour())},
-				{"mm", fmt.Sprintf("%02d", parsed.Minute())},
-				{"ss", fmt.Sprintf("%02d", parsed.Second())},
-			}
-			result := pattern
-			// Placeholder pass so a replacement cannot be re-matched
-			// by a later token (MM after mm, and so on).
-			for index, replacement := range replacements {
-				result = strings.ReplaceAll(result, replacement.token, fmt.Sprintf("\x00%d\x00", index))
-			}
-			for index, replacement := range replacements {
-				result = strings.ReplaceAll(result, fmt.Sprintf("\x00%d\x00", index), replacement.text)
-			}
-			return result
+	plain := toText(value)
+	if plain == "" || pattern == "" {
+		return plain
+	}
+	if match := formatNumberPattern.FindStringSubmatch(pattern); match != nil {
+		number, err := toNumber(value)
+		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+			return plain
 		}
+		prefix, whole, percent, suffix := match[1], match[2], match[4], match[5]
+		decimals := len(match[3])
+		if percent != "" {
+			number *= 100
+		}
+		rounded := roundHalfAway(number, decimals)
+		text := strconv.FormatFloat(math.Abs(rounded), 'f', decimals, 64)
+		digits, fraction, _ := strings.Cut(text, ".")
+		if least := strings.Count(whole, "0"); len(digits) < least {
+			digits = strings.Repeat("0", least-len(digits)) + digits
+		}
+		if strings.Contains(whole, ",") {
+			digits = groupThousands(digits)
+		}
+		if fraction != "" {
+			digits += "." + fraction
+		}
+		sign := ""
+		if rounded < 0 {
+			sign = "-"
+		}
+		return sign + prefix + digits + percent + suffix
 	}
-	number, err := toNumber(value)
+	if !formatDateToken.MatchString(pattern) {
+		return plain
+	}
+	when, err := parseTimeValue(value)
 	if err != nil {
-		return toText(value)
+		return plain
 	}
-	// Split the pattern into prefix, numeric core and suffix.
-	start := strings.IndexAny(pattern, "#0")
-	if start < 0 {
-		return pattern
-	}
-	end := start
-	for end < len(pattern) && strings.ContainsRune("#0,.%", rune(pattern[end])) {
-		end++
-	}
-	prefix, core, suffix := pattern[:start], pattern[start:end], pattern[end:]
-	percent := strings.Contains(core, "%")
-	if percent {
-		number *= 100
-		core = strings.ReplaceAll(core, "%", "")
-		suffix = "%" + suffix
-	}
-	decimals := 0
-	if dot := strings.Index(core, "."); dot >= 0 {
-		decimals = len(core) - dot - 1
-	}
-	rounded := roundHalfAway(number, decimals)
-	negative := rounded < 0
-	rounded = math.Abs(rounded)
-	text := strconv.FormatFloat(rounded, 'f', decimals, 64)
-	if strings.Contains(core, ",") {
-		parts := strings.SplitN(text, ".", 2)
-		parts[0] = groupThousands(parts[0])
-		text = strings.Join(parts, ".")
-	}
-	if negative {
-		text = "-" + text
-	}
-	return prefix + text + suffix
+	return formatDateToken.ReplaceAllStringFunc(pattern, func(token string) string {
+		switch token {
+		case "YYYY":
+			return fmt.Sprintf("%04d", when.Year())
+		case "YY":
+			return fmt.Sprintf("%02d", when.Year()%100)
+		case "MMMM":
+			return when.Month().String()
+		case "MMM":
+			return when.Month().String()[:3]
+		case "MM":
+			return fmt.Sprintf("%02d", int(when.Month()))
+		case "M":
+			return strconv.Itoa(int(when.Month()))
+		case "DD":
+			return fmt.Sprintf("%02d", when.Day())
+		case "D":
+			return strconv.Itoa(when.Day())
+		case "HH":
+			return fmt.Sprintf("%02d", when.Hour())
+		case "H":
+			return strconv.Itoa(when.Hour())
+		case "mm":
+			return fmt.Sprintf("%02d", when.Minute())
+		default:
+			return fmt.Sprintf("%02d", when.Second())
+		}
+	})
 }
 
 func groupThousands(digits string) string {

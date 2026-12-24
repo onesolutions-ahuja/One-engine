@@ -246,6 +246,11 @@ func (parser *formulaParser) parseName() string {
 
 func (parser *formulaParser) parsePrimary() (*exprNode, error) {
 	char := parser.peek()
+	// @Object.Field and Object.Field are the same reference.
+	if char == '@' {
+		parser.pos++
+		char = parser.peek()
+	}
 	switch {
 	case char == 0:
 		return nil, fmt.Errorf("unexpected end of formula %q", parser.text)

@@ -683,54 +683,66 @@ DateTime _parseTime(Object? value) {
       int.parse(match.group(3) ?? '0'));
 }
 
-/// FORMAT / TEXT patterns: #,##0.00, 0%, £#,##0.00, DD/MM/YYYY HH:mm.
+const List<String> _months = <String>[
+  'January', 'February', 'March', 'April', 'May', 'June', //
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/// FORMAT(value, pattern), exactly as the web page works it out
+/// (FormulaFormat.ts): blank gives '', a negative number keeps its sign in
+/// front of any prefix (-£3.30), MM is the month and mm the minutes, and a
+/// value that does not suit the pattern is its text.
 String smartFormatValue(Object? value, String pattern) {
-  if (pattern.contains('YYYY') || pattern.contains('DD')) {
+  final String plain = smartToText(value);
+  if (plain.isEmpty || pattern.isEmpty) return plain;
+  final RegExpMatch? match = RegExp(
+          r'^([^0#.,]*)([#,]*0[0,]*)(?:\.(0+))?(%?)([^0#]*)$')
+      .firstMatch(pattern);
+  if (match != null) {
+    num number;
     try {
-      final DateTime wall = _Moment.parse(value).wall;
-      final Map<String, String> parts = <String, String>{
-        'YYYY': '${wall.year}'.padLeft(4, '0'),
-        'YY': _two(wall.year % 100),
-        'MM': _two(wall.month),
-        'DD': _two(wall.day),
-        'HH': _two(wall.hour),
-        'mm': _two(wall.minute),
-        'ss': _two(wall.second),
-      };
-      return pattern.replaceAllMapped(RegExp('YYYY|YY|MM|DD|HH|mm|ss'),
-          (Match match) => parts[match.group(0)]!);
+      number = smartToNumber(value);
     } on SmartFormulaError {
-      // Not a date: read as a number below.
+      return plain;
     }
+    if (!number.isFinite) return plain;
+    final String whole = match.group(2)!;
+    final int decimals = (match.group(3) ?? '').length;
+    if (match.group(4)!.isNotEmpty) number = number * 100;
+    final num rounded = _roundAway(number, decimals);
+    final List<String> parts =
+        rounded.abs().toStringAsFixed(decimals).split('.');
+    parts[0] =
+        parts[0].padLeft('0'.allMatches(whole).length, '0');
+    if (whole.contains(',')) {
+      parts[0] = parts[0].replaceAllMapped(
+          RegExp(r'\B(?=(\d{3})+$)'), (Match match) => ',');
+    }
+    return '${rounded < 0 ? '-' : ''}${match.group(1)}${parts.join('.')}'
+        '${match.group(4)}${match.group(5)}';
   }
-  num number;
+  final RegExp token = RegExp('YYYY|YY|MMMM|MMM|MM|M|DD|D|HH|H|mm|ss');
+  if (!token.hasMatch(pattern)) return plain;
+  final DateTime wall;
   try {
-    number = smartToNumber(value);
+    wall = _parseTime(value);
   } on SmartFormulaError {
-    return smartToText(value);
+    return plain;
   }
-  final int start = pattern.indexOf(RegExp('[#0]'));
-  if (start < 0) return pattern;
-  int end = start;
-  while (end < pattern.length && '#0,.%'.contains(pattern[end])) {
-    end++;
-  }
-  String core = pattern.substring(start, end);
-  String suffix = pattern.substring(end);
-  if (core.contains('%')) {
-    number = number * 100;
-    core = core.replaceAll('%', '');
-    suffix = '%$suffix';
-  }
-  final int dot = core.indexOf('.');
-  final int decimals = dot < 0 ? 0 : core.length - dot - 1;
-  final num rounded = _roundAway(number, decimals);
-  String text = rounded.abs().toStringAsFixed(decimals);
-  if (core.contains(',')) {
-    final List<String> parts = text.split('.');
-    parts[0] = parts[0].replaceAllMapped(
-        RegExp(r'\B(?=(\d{3})+$)'), (Match match) => ',');
-    text = parts.join('.');
-  }
-  return '${pattern.substring(0, start)}${rounded < 0 ? '-' : ''}$text$suffix';
+  return pattern.replaceAllMapped(
+      token,
+      (Match match) => switch (match.group(0)!) {
+            'YYYY' => '${wall.year}'.padLeft(4, '0'),
+            'YY' => _two(wall.year % 100),
+            'MMMM' => _months[wall.month - 1],
+            'MMM' => _months[wall.month - 1].substring(0, 3),
+            'MM' => _two(wall.month),
+            'M' => '${wall.month}',
+            'DD' => _two(wall.day),
+            'D' => '${wall.day}',
+            'HH' => _two(wall.hour),
+            'H' => '${wall.hour}',
+            'mm' => _two(wall.minute),
+            _ => _two(wall.second),
+          });
 }

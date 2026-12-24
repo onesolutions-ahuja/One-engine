@@ -24,3 +24,16 @@ test('a table column with nothing typed shows the field label and the linked nam
   assert.match(JSON.stringify(properties.column2Source), /@Visit\.Room\.Name/);
   assert.equal(properties.column1Source, undefined);
 });
+
+test('a table with no chosen columns shows every field by its label', () => {
+  const result = convertApp({
+    tenant: { id: 't1' }, app: { id: 'a1', apiName: 'x', homePages: { desktop: 'home' } },
+    pages: [{ apiName: 'home', pageType: 'App Page', layoutMode: 'free-canvas', components: [
+      { id: 'list', type: 'Custom:smart_table', properties: { objectApiName: 'Visit', column1Header: 'Not used' } },
+    ] }],
+  }, { memory: true, version: 1, schema });
+  const { properties } = result.packages.ui.pages[0].components[0];
+  assert.equal(properties.tableColumns, 'Name, Room, Price');
+  assert.equal(properties.column1Header, 'Visit name');
+  assert.match(JSON.stringify(properties.column2Source), /@Visit\.Room\.Name/);
+});

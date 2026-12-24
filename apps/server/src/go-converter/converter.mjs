@@ -423,8 +423,9 @@ function nameTableColumns(pages, schema) {
 }
 
 function namedColumns(saved, object) {
-  if (!object?.fields?.length || typeof saved.tableColumns !== 'string') return saved;
+  if (!object?.fields?.length) return saved;
   const blank = (value) => !String(value ?? '').trim();
+  if (blank(saved.tableColumns)) return everyColumn(saved, object);
   const fieldOf = (name) => object.fields.find((field) => field.apiName === name);
   // A name that is no field and has no formula is no column.
   const names = saved.tableColumns.split(',').map((name) => name.trim())
@@ -441,6 +442,22 @@ function namedColumns(saved, object) {
       named[`${slot}Source`] = `@${object.apiName ?? saved.objectApiName}.${name}.Name`;
   });
   return named;
+}
+
+/** No columns chosen: the published app shows every field by its label. */
+function everyColumn(saved, object) {
+  const chosen = Object.entries(saved).some(([key, value]) => /collection/i.test(key) && value);
+  const names = object.fields.map((field) => field.apiName)
+    .filter((name) => /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !['Id', 'id'].includes(name) && !name.startsWith('__'));
+  // The widget has twelve columns to name; a longer table keeps its field names.
+  if (chosen || !names.length || names.length > 12) return saved;
+  const plain = { ...saved, tableColumns: names.join(', ') };
+  // Without a list only the sources of columns 2 to 5 count.
+  for (let slot = 1; slot <= 12; slot += 1) {
+    for (const part of ['Header', 'Color', 'Align']) delete plain[`column${slot}${part}`];
+    if (slot === 1 || slot > 5) delete plain[`column${slot}Source`];
+  }
+  return namedColumns(plain, object);
 }
 
 // Settings that choose which rows are shown.

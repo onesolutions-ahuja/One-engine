@@ -618,8 +618,6 @@ func liveState(effects []Effect) map[string]any {
 			value = ""
 		}
 		switch {
-		case effect.Kind == EffectSetValue && effect.pageState:
-			state[effect.Component] = value
 		case effect.Kind == EffectSetValue:
 			under(state, "componentValues")[effect.Component] = value
 		case effect.Kind == EffectSetProperty:
@@ -947,11 +945,7 @@ func (live *livePage) keep(ctx context.Context, core *engineCore, session Sessio
 	for _, effect := range effects {
 		switch effect.Kind {
 		case EffectSetValue:
-			if effect.pageState {
-				add(mine, "s:"+effect.Component, effect.Value)
-			} else {
-				add(mine, "v:"+strings.ToLower(effect.Component), effect.Value)
-			}
+			add(mine, "v:"+strings.ToLower(effect.Component), effect.Value)
 		case EffectSetProperty:
 			if _, shown := liveProperties[strings.ToLower(effect.Property)]; !shown {
 				add(mine, "s:"+effect.Property, effect.Value)

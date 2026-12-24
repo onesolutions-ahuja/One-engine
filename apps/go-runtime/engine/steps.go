@@ -753,18 +753,6 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		}
 		state.setAlias(current.Object, value)
 		return nil
-	case "STATE":
-		if len(current.Values) == 0 {
-			return fmt.Errorf("STATE %s has no value", current.Object)
-		}
-		value, err := state.eval(ctx, current.Values[0])
-		if err != nil {
-			return err
-		}
-		state.setAlias(current.Object, value)
-		SetPageValue(state.inputs.Values, current.Object, value)
-		state.addEffect(Effect{Kind: EffectSetValue, Component: current.Object, Value: value, pageState: true})
-		return nil
 	case "EXITLOOP":
 		return errExitLoop
 	case "EXITSUB":

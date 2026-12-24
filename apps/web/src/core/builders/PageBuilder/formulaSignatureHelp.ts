@@ -29,7 +29,7 @@ export function formulaSignatureAt(source:string,caret:number,actions=false){
    SMS:['NamedCredential','To','Message'],PRINT:['TemplateApiName','RecordId','Printer'],
    CREATEPDF:['TemplateApiName','RecordId','AS(variable)'],WAIT:['Minutes','Seconds'],SCREEN:['PageApiName','Mode','RecordId','MultiPage','TabId','Seconds'],INFOSCREEN:['Message','ActionsAfterOk','Style','Size'],CONFIRMSCREEN:['Message','ActionsAfterYes','ActionsAfterNo','Style','Size'],FLOW:['FlowApiName'],ACTIONS:['Action'],CREATERECORD:['Object','Field','Value'],
    UPDATERECORD:['Object','RecordId','Field','Value'],DELETERECORD:['Object','RecordId'],
-   GETRECORD:['Object','Field','Value'],STATE:['Key','Value'],COUNTIFS:['Object','Field','Value'],
+   GETRECORD:['Object','Field','Value'],COUNTIFS:['Object','Field','Value'],
    SUMIFS:['Object','ValueField','Field','Value'],AVERAGEIFS:['Object','ValueField','Field','Value'],
    MINIFS:['Object','ValueField','Field','Value'],MAXIFS:['Object','ValueField','Field','Value'],
    VERIFYPIN:['UserId','Pin'],CONNECTED:['ConnectorName'],FOREACH:['Object','Field','Value','AS(item)','Action'],LOOP:['Times','AS(item)','Action'],REPEAT:['Action','UntilCondition','EverySeconds','MaxTimes'],CALLOUT:['Connector.Operation','Field','Value','AS(variable)'],DEVICE:['Device','Command','Text'],CLOSESCREEN:[],LOCKSCREEN:[],PAIRDISPLAY:['Page'],PAIRGUEST:['App','RecordId'],PAGEVALUE:['Page','Component','Property','Value'],RUNONPAGE:['Page','SubName'],SIGNIN:['UserId','PinOrPassword','Page'],LOCATION:['AS(variable)'],GUESTLINK:['App','RecordId','AS(variable)'],AS:['variable']

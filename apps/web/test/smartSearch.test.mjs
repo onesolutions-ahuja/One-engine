@@ -36,9 +36,8 @@ test('Preview lists each formula issue in red with the component name',()=>{
  assert.match(read('../../server/src/page-compiler/compilePage.ts'),/if\(!formula\|\|formula==='='\)return null;/);
 });
 
-test('STATE(key, …) without quotes registers the Page State write, so readers refresh',()=>{
+test('Tabs, Navigation and Selector follow the page state their own change action writes',()=>{
  const compiler=read('../../server/src/page-compiler/compilePage.ts');
- assert.match(compiler,/steps\.filter\(step=>step\.name==='STATE'&&identifier\.test\(step\.object\)\)/);
  assert.match(compiler,/\['smart_tabs','smart_navigation','smart_selector'\]\.includes\(libraryApiName\)/);
 });
 

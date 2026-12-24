@@ -6,6 +6,8 @@ export const REMOVED_FORMULAS:Readonly<Record<string,string>>={
  // A cash in/out was ONE CashLedger row written by a service. Apps write it themselves now,
  // with CREATERECORD, so the ledger follows the app's own permission and history rules.
  CASHMOVE:'CASHMOVE was removed: use CREATERECORD',
+ // A value belongs to a component, so there is one place to look and it always refreshes.
+ STATE:'STATE was removed: use @ThisPage.Name.Value = value',
 };
 
 /** The error for a formula name that was removed ('' when the name is still supported). */

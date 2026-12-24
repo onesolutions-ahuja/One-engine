@@ -100,7 +100,7 @@ export function compiledSourceLoader(objects:readonly ObjectMetadata[],context:(
   const query=pageComponentRecordQuery(source.filters,fields,{pageState:state,sessionId,recordId},
    source.filterLogic,source.filterFormula);
   // Missing context never widens a query to "all records". A page value that is
-  // not set yet (e.g. the start action's STATE) shows an empty list, not an error.
+  // not set yet (e.g. by the start action) shows an empty list, not an error.
   if(query.blocked){
    if(query.error&&query.error!==EMPTY_FILTER_VALUE)throw Error(query.error);
    return null;

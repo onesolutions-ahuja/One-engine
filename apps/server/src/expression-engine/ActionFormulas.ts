@@ -59,7 +59,7 @@ export function normalizeFlowCalls(node:Expression):Expression {
 
 export const actionFunctionNames:readonly string[]=[...actionFormulaFunctions].filter(name=>name!=='AS');
 export const isActionPlan=(source:string):boolean=>{
- if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|STATE|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|PAGEVALUE|RUNONPAGE|SIGNIN|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS|LET|WHILE|EXITLOOP|EXITSUB)\s*\(/i.test(source))return true;
+ if(/^\s*=?\s*(?:ACTIONS|CREATERECORD|UPDATERECORD|DELETERECORD|GETRECORD|LOCATION|FOREACH|CLOSESCREEN|INFOSCREEN|CONFIRMSCREEN|LOCKSCREEN|PAIRDISPLAY|PAIRGUEST|PAGEVALUE|RUNONPAGE|SIGNIN|GUESTLINK|PRINT|CREATEPDF|WAIT|EMAIL|WHATSAPP|SMS|LET|WHILE|EXITLOOP|EXITSUB)\s*\(/i.test(source))return true;
  if(!/^\s*=?\s*IF\s*\(/i.test(source))return false;
  try{
   const root=new Parser(tokenize(source,PAGE_FORMULA_LIMITS),PAGE_FORMULA_LIMITS.tokens).parse();
@@ -215,14 +215,6 @@ export function compileActionPlan(source:string):ActionStep[] {
    if(args.length!==1)throw Error('LOCATION requires AS(variable) for the captured position');
    const alias=takeAlias(args[0],'LOCATION requires AS(variable) for the captured position');
    steps.push({name:'LOCATION',object:'',fields:new Map(),alias,guards});
-   return;
-  }
-  if(node.name==='STATE'){
-   if(args.length!==2)throw Error('STATE requires a Page State key and a value');
-   const key=nameOf(args[0],'Page State key');
-   if(key.length>63)throw Error('Invalid Page State key');
-   validateFormulaFunctions(args[1],'ribbon_binding');
-   steps.push({name:'STATE',object:key,values:[args[1]],fields:new Map(),guards});
    return;
   }
   if(node.name==='FOREACH'){

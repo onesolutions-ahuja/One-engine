@@ -642,9 +642,8 @@ type Effect struct {
 	Yes string
 	No  string
 
-	// What the live UI also needs to know: a STATE step, which screen
+	// What the live UI also needs to know: which screen
 	// arguments the action gave, and sign-in's own values.
-	pageState                bool
 	recordGiven, timeGiven   bool
 	signInUser, signInSecret string
 	said                     Value // the message as the formula gave it

@@ -808,12 +808,12 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
     if(!(error instanceof NotHeld))throw error;
     note(key,error.object?'unheld:'+error.object:'unheld',error.object||undefined,error.criteria);
    }
-   // Screen-only action (STATE, SCREEN, LOCKSCREEN): nothing to save. One that reads rows
+   // Screen-only action (SCREEN, LOCKSCREEN): nothing to save. One that reads rows
    // this screen does not hold (COUNTIFS on another Object, say) runs on the server instead.
    // A saving action whose prediction ran in full and saved nothing (its IF took a branch with
    // no save) is screen-only for this tap too: it switches at once instead of waiting for the server.
    const nothingSaved=Boolean(action.data)&&predicted&&!tap.changes.length;
-   // An action that writes a value the server keeps (a hidden field, STATE, PAGEVALUE) is always
+   // An action that writes a value the server keeps (a hidden field, PAGEVALUE) is always
    // sent: the change still shows at once, and the server's copy is never behind the screen's.
    if(!action.server&&(!action.data||nothingSaved)&&(predicted||!action.reads.length)){
     if(!predicted)throw Error('This action needs the server');

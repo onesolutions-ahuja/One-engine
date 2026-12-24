@@ -130,7 +130,7 @@ export function CompiledPageProvider({compiled:browserPlan,script=null,component
  // A server-built file carries its own plan: the page runs exactly that.
  const compiled=script?.plan??browserPlan;
  // The runtime is built again when the page code arrives or metadata reloads:
- // the same page session keeps its state (e.g. STATE(sk, ...) from the start action).
+ // the same page session keeps its state (e.g. what the start action set).
  const carried=useRef<CarriedPageState|null>(null);
  const runtime=useMemo<Runtime>(()=>{
   let sessionId=pageSessionId(pageSessionKey,sessionIdOverride);

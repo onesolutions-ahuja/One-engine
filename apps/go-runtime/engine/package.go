@@ -611,6 +611,12 @@ type tenantPackage struct {
 	// uiActions finds the action behind a TS page's "Button.click"
 	// (actions.json, written by Publish GO): page -> key -> binding.
 	uiActions map[string]map[string]uiActionRef
+	// stamp tells whether the files changed since they were read.
+	stamp string
+	// before is the version served until this one (set by the reload).
+	before *tenantPackage
+	// indexed: its index hints are in place (set by the one reload at a time).
+	indexed bool
 }
 
 type uiActionRef struct {
@@ -703,6 +709,11 @@ func (loader *packageLoader) all() []*tenantPackage {
 // valid version of every app. A broken or blocked version never
 // replaces a working one; its error is reported and the old snapshot
 // entry stays.
+//
+// Only the served version of an app is in memory; the older ones stay on
+// disk, to go back to. The version served just before is kept while it is
+// the newest one behind it, for the screens still open on it. Files that did
+// not change are not read again.
 func (loader *packageLoader) reload() error {
 	tenantsDir := filepath.Join(loader.root, "tenants")
 	tenantEntries, err := os.ReadDir(tenantsDir)
@@ -754,23 +765,43 @@ func (loader *packageLoader) reload() error {
 			}
 			loadedCurrent := false
 			for _, version := range versions {
-				dir := filepath.Join(versionsDir, strconv.FormatInt(version, 10))
-				pkg, err := loadPackage(dir, tenantID, appID, version)
-				if err == nil && loader.validate != nil {
-					err = loader.validate(pkg)
-				}
-				if err != nil {
-					if firstError == nil {
-						firstError = err
-					}
-					continue
-				}
-				next.versions[fmt.Sprintf("%s/%s/%d", tenantID, appID, version)] = pkg
 				isCurrent := version == versions[0]
 				if hasPointer {
 					isCurrent = version == pointerVersion
 				}
-				if isCurrent && !loadedCurrent {
+				if !isCurrent {
+					continue
+				}
+				dir := filepath.Join(versionsDir, strconv.FormatInt(version, 10))
+				key := fmt.Sprintf("%s/%s/%d", tenantID, appID, version)
+				stamp := packageStamp(dir)
+				pkg := previous.versions[key]
+				if pkg == nil || stamp == "" || pkg.stamp != stamp {
+					pkg, err = loadPackage(dir, tenantID, appID, version)
+					if err == nil && loader.validate != nil {
+						err = loader.validate(pkg)
+					}
+					if err != nil {
+						if firstError == nil {
+							firstError = err
+						}
+						continue
+					}
+					pkg.stamp = stamp
+				}
+				next.versions[key] = pkg
+				if old := previous.byTenantApp[tenantID+"/"+appID]; old != nil {
+					if old.app.Version != version {
+						pkg.before = old
+						old.before = nil
+					} else if old != pkg {
+						pkg.before = old.before
+					}
+				}
+				if before := pkg.before; before != nil {
+					next.versions[fmt.Sprintf("%s/%s/%d", tenantID, appID, before.app.Version)] = before
+				}
+				if !loadedCurrent {
 					next.byTenantApp[tenantID+"/"+appID] = pkg
 					if pkg.app.AppAPI != "" {
 						next.byTenantAPI[tenantID+"/"+pkg.app.AppAPI] = pkg
@@ -792,6 +823,23 @@ func (loader *packageLoader) reload() error {
 	}
 	loader.snapshot.Store(next)
 	return firstError
+}
+
+// packageStamp is the size and time of a version's files; blank when one
+// is missing.
+func packageStamp(dir string) string {
+	var stamp strings.Builder
+	for _, name := range []string{"manifest.json", "ui.json", "functions.json", "data.json", "permissions.json", "actions.json"} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil && name == "actions.json" {
+			continue // a version without a TS app has none
+		}
+		if err != nil {
+			return ""
+		}
+		fmt.Fprintf(&stamp, "%d:%d;", info.Size(), info.ModTime().UnixNano())
+	}
+	return stamp.String()
 }
 
 func loadPackage(dir, tenantID, appID string, version int64) (*tenantPackage, error) {

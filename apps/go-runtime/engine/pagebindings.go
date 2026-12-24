@@ -315,8 +315,6 @@ func (server *Server) evaluatePageBinding(ctx context.Context, session Session,
 func (server *Server) resolvePageBindings(ctx context.Context, session Session,
 	pkg *tenantPackage, page string, values map[string]Value,
 	data map[string]any, written map[string]bool) {
-	rows := &pageRowContext{server: server, session: session,
-		evaluators: map[string]*expressionFilterEvaluator{}}
 	objects := pkg.queryObjects()
 	// A record page or print template is about the record it was opened
 	// with: parts without rows of their own read that record.
@@ -335,11 +333,30 @@ func (server *Server) resolvePageBindings(ctx context.Context, session Session,
 	for _, item := range pkg.pageBindings[page] {
 		byComponent[item.component] = append(byComponent[item.component], item)
 	}
+	// Each part of the page has its own answers, so they are worked out at
+	// the same time and put together after.
+	type pagePart struct {
+		key   string
+		items []pageBinding
+		data  map[string]any
+	}
+	parts := make([]pagePart, 0, len(byComponent))
 	for component, items := range byComponent {
-		if ctx.Err() != nil {
-			return
+		part := pagePart{key: page + "/" + component, items: items, data: map[string]any{}}
+		for _, key := range append([]string{""}, listSettings...) {
+			if key != "" {
+				key = "/" + key
+			}
+			if value, sent := data[part.key+key]; sent {
+				part.data[part.key+key] = value
+			}
 		}
-		componentKey := page + "/" + component
+		parts = append(parts, part)
+	}
+	inParallel(ctx, len(parts), func(index int) {
+		componentKey, items, data := parts[index].key, parts[index].items, parts[index].data
+		rows := &pageRowContext{server: server, session: session,
+			evaluators: map[string]*expressionFilterEvaluator{}}
 		result, loaded := data[componentKey].(QueryResult)
 		wanted := items
 		if written != nil && !loaded {
@@ -354,7 +371,7 @@ func (server *Server) resolvePageBindings(ctx context.Context, session Session,
 				}
 			}
 			if len(wanted) == 0 {
-				continue
+				return
 			}
 			if needsRows {
 				if rerun, ok := server.componentRows(ctx, session, pkg, componentKey, values); ok {
@@ -425,7 +442,7 @@ func (server *Server) resolvePageBindings(ctx context.Context, session Session,
 			}
 		}
 		if len(perRow) == 0 {
-			continue
+			return
 		}
 		// A shared query result belongs to several components: the
 		// answers go on a copy, never on the shared rows.
@@ -455,6 +472,11 @@ func (server *Server) resolvePageBindings(ctx context.Context, session Session,
 		}
 		result.Records = records
 		data[componentKey] = result
+	})
+	for _, part := range parts {
+		for key, value := range part.data {
+			data[key] = value
+		}
 	}
 }
 

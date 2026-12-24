@@ -32,8 +32,9 @@ func openPostgres(ctx context.Context, databaseURL string) (*postgresStore, erro
 	}
 	// One shared pool for every tenant; tenant isolation is in the
 	// queries (tenant_id predicate from the session), as today.
-	if config.MaxConns < 4 {
-		config.MaxConns = 16
+	// The driver's own size is 4 on a small server, too few for a page.
+	if !strings.Contains(databaseURL, "pool_max_conns") {
+		config.MaxConns = 12
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

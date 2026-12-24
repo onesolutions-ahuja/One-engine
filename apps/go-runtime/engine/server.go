@@ -17,6 +17,9 @@ import (
 type Config struct {
 	// TenantRoot holds tenants/<tenantId>/apps/<appId>/versions/<n>/.
 	TenantRoot string
+	// QuickStart answers before the index hints are in place; the caller
+	// runs Reload for them.
+	QuickStart bool
 	// DatabaseURL is the platform Postgres database. Empty selects
 	// memory mode (tests and the sample package), which must never
 	// serve real tenants.
@@ -95,6 +98,7 @@ type MemoryCredential struct {
 
 // Server is the shared engine for every tenant.
 type Server struct {
+	reloadMu *sync.Mutex // one reload at a time
 	config   Config
 	loader   *packageLoader
 	database *postgresStore
@@ -111,7 +115,7 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		config.PlatformHost = "unesolutions.co.uk"
 	}
 	config.PlatformHost = strings.ToLower(strings.TrimSpace(config.PlatformHost))
-	server := &Server{config: config, loader: newPackageLoader(config.TenantRoot)}
+	server := &Server{reloadMu: &sync.Mutex{}, config: config, loader: newPackageLoader(config.TenantRoot)}
 	core := &engineCore{
 		loader:              server.loader,
 		platformHost:        config.PlatformHost,
@@ -178,7 +182,9 @@ func NewServer(ctx context.Context, config Config) (*Server, error) {
 		// loader already kept the last good version of that app.
 		server.core.loadError = err
 	}
-	server.core.loadWarnings = core.ensurePackageIndexes(ctx)
+	if !config.QuickStart {
+		server.core.loadWarnings = core.ensurePackageIndexes(ctx)
+	}
 	return server, nil
 }
 
@@ -189,6 +195,8 @@ func (server *Server) Services() Services { return server.services }
 // app to its newest valid version. In-flight requests finish on the
 // version they started with.
 func (server *Server) Reload() error {
+	server.reloadMu.Lock()
+	defer server.reloadMu.Unlock()
 	err := server.loader.reload()
 	server.core.loadError = err
 	server.core.loadWarnings = server.core.ensurePackageIndexes(context.Background())

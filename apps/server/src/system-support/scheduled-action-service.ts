@@ -100,7 +100,7 @@ export class ScheduledActionService {
   if(interactive)throw Error(interactive.name+
    ' must run before WAIT; delayed actions require server execution');
   const counted=steps.slice(options.nextStep).find(step=>
-   [...(step.guards??[]).map(guard=>guard.condition),...(step.id?[step.id]:[]),
+   [...(step.guards??[]).map(guard=>guard.condition),...(step.nameValue?[step.nameValue]:[]),...(step.id?[step.id]:[]),
     ...step.fields.values(),...(step.values??[])].some(usesRecordCount));
   if(counted)throw Error('Record aggregates and VERIFYPIN must run before WAIT; delayed actions require server execution');
   const scope=safeSnapshot(options.scope),variables=safeSnapshot(options.variables);
@@ -283,9 +283,10 @@ export function registerScheduledActionWorker(worker:DurableJobWorker,db:SqlPers
   const steps=compileActionPlan(row.action_formula);
   try{
    for(let i=row.next_step;i<steps.length;i++){
-    const step=steps[i];
+    const planned=steps[i];
     const values={...scope,...variables};
     const evalNode=(node:Expression)=>evaluate(node,values);
+    const step=planned.nameValue?{...planned,object:String(evalNode(planned.nameValue)??'')}:planned;
     if(step.guards?.some(guard=>formulaTruth(evalNode(guard.condition))!==guard.expected)){
      await service.progress(row,i+1,variables,step.name+' (skipped)');
      continue;

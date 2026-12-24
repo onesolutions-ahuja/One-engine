@@ -1,7 +1,7 @@
 /**
  * print.tsx of a converted app: PRINT renders its template at the width of a receipt roll and
- * prints it on the till's own printer (device job / CloudPRNT, USB, Serial, Bluetooth), and only
- * falls back to the browser's print window when the till has no printer set up. The record of
+ * prints it on the printer given (device job / CloudPRNT, USB, Serial, Bluetooth), and only
+ * falls back to the browser's print window when none is given. The record of
  * PRINT(template, record) travels to the page, so a receipt prints the invoice it was given.
  */
 /** The converted app's own data module (kept out of this repo's import check: it is app code). */
@@ -11,7 +11,7 @@ export const PRINT_SOURCE = String.raw`
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactElement } from 'react';
-import { savedTill, send } from '${DATA_MODULE}';
+import { namedDevice, send } from '${DATA_MODULE}';
 
 /** The pages this app can print, by page API name (a PRINT template names one of them). */
 const PAGES: Record<string, () => Promise<{ default: () => ReactElement }>> = {
@@ -24,8 +24,6 @@ type Printer = {
   Connection?: string;
   DeviceId?: string;
   Address?: string;
-  IsDefault?: boolean;
-  AttachedTill?: string;
   BaudRate?: string | number;
 };
 
@@ -40,29 +38,6 @@ const recordIdOf = (value: unknown): string => {
   }
   return String(value);
 };
-
-/** The till's set-up Receipt Printer: the one attached here, else the default, else the only one. */
-async function receiptPrinter(): Promise<Printer | undefined> {
-  try {
-    const filters = [
-      { field: 'DeviceType', operator: 'eq', value: 'Receipt Printer' },
-      { field: 'Active', operator: 'eq', value: 'true' },
-    ];
-    const found = (await send(
-      'GET',
-      '/records/NamedDevice?limit=100&filters=' + encodeURIComponent(JSON.stringify(filters)),
-    )) as { records?: Printer[] } | undefined;
-    const devices = Array.isArray(found?.records) ? found.records : [];
-    const till = savedTill();
-    const own = till
-      ? devices.filter((device) => (device as { AttachedTill?: unknown }).AttachedTill === till)
-      : [];
-    if (own.length) return own.find((device) => device.IsDefault === true) ?? own[0];
-    return devices.find((device) => device.IsDefault === true) ?? (devices.length === 1 ? devices[0] : undefined);
-  } catch {
-    return undefined;
-  }
-}
 
 const CONNECTIONS = ['USB', 'Serial', 'Bluetooth', 'Network'];
 /** Most 80 mm printers are 203 dpi and print 576 dots across. */
@@ -288,9 +263,11 @@ const pngOf = (canvas: HTMLCanvasElement): Promise<string> =>
   });
 
 /** Print the rendered page on the till's printer. FALSE when there is no printer to print on. */
-async function printOnPrinter(doc: Document): Promise<boolean> {
-  const device = await receiptPrinter();
-  if (!device || !CONNECTIONS.includes(String(device.Connection ?? ''))) return false;
+async function printOnPrinter(doc: Document, printer: unknown): Promise<boolean> {
+  // No printer given: the browser's print window opens.
+  if (printer === undefined || printer === null || printer === '') return false;
+  const device = (await namedDevice(printer)) as Printer;
+  if (!CONNECTIONS.includes(String(device.Connection ?? ''))) return false;
   const body = doc.body;
   const width = Math.max(1, Math.round(body.getBoundingClientRect().width || 400));
   const canvas = paint(doc, dotsFor(Math.min(width, 400)));
@@ -318,8 +295,8 @@ async function printOnPrinter(doc: Document): Promise<boolean> {
   }
 }
 
-/** PRINT(template, record): render the print page, print it on the till's printer, else here. */
-export async function printPage(template: string, value: unknown): Promise<void> {
+/** PRINT(template, record, [printer]): render the print page, print it on the printer given, else here. */
+export async function printPage(template: string, value: unknown, printer?: unknown): Promise<void> {
   const load = PAGES[template];
   if (!load) throw new Error('This app has no page "' + template + '" to print');
   const record = recordIdOf(value);
@@ -376,7 +353,7 @@ export async function printPage(template: string, value: unknown): Promise<void>
     frame.remove();
   };
   try {
-    if (await printOnPrinter(doc)) {
+    if (await printOnPrinter(doc, printer)) {
       setTimeout(remove, 500);
       return;
     }

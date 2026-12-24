@@ -89,9 +89,19 @@ func TestConnectorSumUpCardFlow(t *testing.T) {
 		[]Record{{"Id": "d1", "Connector": "SumUpConnector", "DeviceType": "Card Reader",
 			"Active": true, "IsDefault": true, "DeviceId": "reader-9"}},
 	)
-	// Card.* resolves through the default card reader; DeviceId too.
-	result, err := service.Callout(context.Background(), session, "Card.StartPayment",
-		map[string]Value{"Amount": 12.5, "Reference": "Sale 1"}, "key-12345678")
+	// No hidden default: the provider and the machine are always given.
+	if _, err := service.Callout(context.Background(), session, "Card.StartPayment",
+		map[string]Value{"Amount": 12.5, "Reference": "Sale 1"}, "key-0"); err == nil ||
+		!strings.Contains(err.Error(), "Connector Card is not installed") {
+		t.Fatalf("Card is not a provider: %v", err)
+	}
+	if _, err := service.Callout(context.Background(), session, "SumUpConnector.StartPayment",
+		map[string]Value{"Amount": 12.5, "Reference": "Sale 1"}, "key-0"); err == nil ||
+		!strings.Contains(err.Error(), "needs the card machine") {
+		t.Fatalf("a machine is needed: %v", err)
+	}
+	result, err := service.Callout(context.Background(), session, "SumUpConnector.StartPayment",
+		map[string]Value{"Amount": 12.5, "Reference": "Sale 1", "DeviceId": "reader-9"}, "key-12345678")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +158,7 @@ func TestConnectorDojoBeforeChainAndHeaders(t *testing.T) {
 		[]Record{{"Id": "d1", "Connector": "DojoConnector", "Active": true, "DeviceId": "term-1"}},
 	)
 	result, err := service.Callout(context.Background(), session, "Dojo.StartPayment",
-		map[string]Value{"Amount": 3.0, "Reference": "R1"}, "dojo-key-1")
+		map[string]Value{"Amount": 3.0, "Reference": "R1", "DeviceId": "term-1"}, "dojo-key-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +195,7 @@ func TestConnectorPayPalOAuthQR(t *testing.T) {
 				"clientId": "client-1", "tokenPath": "v1/oauth2/token"}}},
 		nil,
 	)
-	result, err := service.Callout(context.Background(), session, "QR.CreateOrder",
+	result, err := service.Callout(context.Background(), session, "PayPal.CreateOrder",
 		map[string]Value{"Amount": 9.99, "Reference": "Sale"}, "pp-key-123")
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +269,7 @@ func TestConnectorErrorsCopyMain(t *testing.T) {
 	)
 	cases := []struct{ operation, want string }{
 		{"Nope.StartPayment", "Connector Nope is not installed. Install it from AppExchange."},
-		{"QR.CreateOrder", "A QR payment connector is not installed. Install it from AppExchange."},
+		{"PayPal.CreateOrder", "Connector PayPal is not installed. Install it from AppExchange."},
 		{"Zeller.StartPayment", "Connector Zeller has no operation StartPayment"},
 		{"SumUp.StartPayment", "The SumUp Named Credential is missing or switched off"},
 		{"bad ref", "CALLOUT needs 'Connector.Operation', for example 'SumUp.StartPayment'"},

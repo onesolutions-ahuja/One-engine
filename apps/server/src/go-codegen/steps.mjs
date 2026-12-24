@@ -163,6 +163,9 @@ export class StepWriter {
     }
     const values = (step.values ?? []).map((value) => this.expr(value));
     const object = String(step.object ?? '');
+    // A typed name, or the value it comes from (a setting, a variable, a nested formula).
+    const named = step.nameValue
+      ? `engine.StepName(${this.expr(step.nameValue)})` : goString(object);
     switch (name) {
       case 'ACTIONS':
         return this.writeSteps(step.body, level);
@@ -227,6 +230,14 @@ export class StepWriter {
         ]);
       }
       case 'PAGEVALUE': {
+        if (step.nameValue) {
+          const target = this.names.claim('pageTarget');
+          return [
+            `${pad(level)}${target} := engine.PageTarget(${named})`,
+            ...this.effect(level, ['Kind: engine.EffectPageValue', `Page: ${target}[0]`,
+              `Component: ${target}[1]`, `Property: ${target}[2]`, `Value: ${values[0]}`]),
+          ];
+        }
         const parts = object.split('.');
         return this.effect(level, [
           'Kind: engine.EffectPageValue',
@@ -239,7 +250,7 @@ export class StepWriter {
       case 'RUNONPAGE':
         return this.effect(level, [
           'Kind: engine.EffectRunOnPage',
-          `Component: ${goString(object)}`,
+          `Component: ${named}`,
         ]);
       case 'NAVIGATE':
       case 'FILTER':
@@ -252,18 +263,22 @@ export class StepWriter {
         const screen = step.screen ?? { page: object };
         const fields = [
           'Kind: engine.EffectScreen',
-          `Page: ${goString(screen.page ?? object)}`,
+          `Page: ${step.nameValue ? named : goString(screen.page ?? object)}`,
         ];
         // SCREEN(Page, Pages, 3) only switches the tab where Page is open;
         // a blank mode says so.
-        const switchOnly = screen.multiPage && screen.modeGiven === false;
+        const switchOnly = (screen.multiPage || screen.multiPageValue) && screen.modeGiven === false;
         if (!switchOnly) fields.push(`Mode: ${goString(screen.mode || 'current')}`);
-        if (screen.multiPage) fields.push(`Component: ${goString(screen.multiPage)}`);
-        if (screen.tab !== undefined && screen.tab !== null) fields.push(`Tab: ${goString(String(screen.tab))}`);
+        const read = (node) => `formula.TextValue(${this.expr(node)})`;
+        if (screen.multiPageValue) fields.push(`Component: ${read(screen.multiPageValue)}`);
+        else if (screen.multiPage) fields.push(`Component: ${goString(screen.multiPage)}`);
+        if (screen.tabValue) fields.push(`Tab: ${read(screen.tabValue)}`);
+        else if (screen.tab !== undefined && screen.tab !== null) fields.push(`Tab: ${goString(String(screen.tab))}`);
         if (screen.record) {
           fields.push(`RecordID: formula.TextValue(${this.expr(screen.record)})`);
         }
-        if (screen.seconds !== undefined) {
+        if (screen.secondsValue) fields.push(`Seconds: formula.Int(${this.expr(screen.secondsValue)})`);
+        else if (screen.seconds !== undefined) {
           fields.push(`Seconds: ${Number(screen.seconds)}`);
         }
         return this.effect(level, fields);
@@ -307,12 +322,12 @@ export class StepWriter {
       case 'PAIRDISPLAY':
         return this.effect(level, [
           'Kind: engine.EffectPairDisplay',
-          `Page: ${goString(object)}`,
+          `Page: ${named}`,
         ]);
       case 'PAIRGUEST':
         return this.effect(level, [
           'Kind: engine.EffectPairGuest',
-          `Page: ${goString(object)}`,
+          `Page: ${named}`,
           `RecordID: formula.TextValue(${values[0]})`,
         ]);
       case 'GETRECORD': {
@@ -397,7 +412,7 @@ export class StepWriter {
         // Main runtime: FLOW is a client effect after save.
         return this.effect(level, [
           'Kind: engine.EffectFlow',
-          `FlowAPI: ${goString(object)}`,
+          `FlowAPI: ${named}`,
         ]);
       case 'EMAIL':
       case 'WHATSAPP':
@@ -407,14 +422,16 @@ export class StepWriter {
         // Go server, never present in generated code.
         const args = values.map((value) => `formula.TextValue(${value})`);
         return this.callWithError(level,
-          `services.Credentials.SendMessage(ctx, session, engine.${channel}, ${goString(object)}, []string{${args.join(', ')}}, inputs.RequestID)`,
+          `services.Credentials.SendMessage(ctx, session, engine.${channel}, ${named}, []string{${args.join(', ')}}, inputs.RequestID)`,
           step.alias, 'messageStatus');
       }
       case 'PRINT':
         return this.effect(level, [
           'Kind: engine.EffectPrint',
-          `Template: ${goString(object)}`,
+          `Template: ${named}`,
           `RecordID: formula.TextValue(${this.expr(step.id)})`,
+          // The Named Device to print on; without one the print window opens.
+          ...(values[0] ? [`Device: engine.DeviceRef(${values[0]})`] : []),
         ]);
       case 'CREATEPDF': {
         // Main runtime: immediate CREATEPDF is a browser device step;
@@ -424,7 +441,7 @@ export class StepWriter {
         return [
           `${pad(level)}${answer}, answered := inputs.Answers[${goString(key)}]`,
           `${pad(level)}if !answered {`,
-          `${pad(level + 1)}result.Needs = &engine.NeedsInput{Kind: engine.NeedsCreatePDF, Key: ${goString(key)}, Template: ${goString(object)}, RecordID: formula.TextValue(${this.expr(step.id)})}`,
+          `${pad(level + 1)}result.Needs = &engine.NeedsInput{Kind: engine.NeedsCreatePDF, Key: ${goString(key)}, Template: ${named}, RecordID: formula.TextValue(${this.expr(step.id)})}`,
           `${pad(level + 1)}return result, nil`,
           `${pad(level)}}`,
           `${pad(level)}values[${goString(key)}] = ${answer}`,
@@ -432,14 +449,14 @@ export class StepWriter {
       }
       case 'DEVICE': {
         const fields = ['Kind: engine.EffectDevice'];
-        if (values[0]) fields.push(`DeviceType: formula.TextValue(${values[0]})`);
+        if (values[0]) fields.push(`Device: engine.DeviceRef(${values[0]})`);
         if (values[1]) fields.push(`DeviceCommand: formula.TextValue(${values[1]})`);
         if (values[2]) fields.push(`Text: formula.TextValue(${values[2]})`);
         return this.effect(level, fields);
       }
       case 'CALLOUT':
         return this.callWithError(level,
-          `services.Credentials.Callout(ctx, session, ${goString(object)}, ${this.fieldsMap(step.fields)}, inputs.RequestID)`,
+          `services.Credentials.Callout(ctx, session, ${named}, ${this.fieldsMap(step.fields)}, inputs.RequestID)`,
           step.alias, 'calloutResult');
       case 'WAIT':
         return fail('WAIT inside IF/loop is not supported yet; top-level WAIT generates a WaitRequest continuation', this.where);
@@ -454,20 +471,21 @@ export class StepWriter {
           `${pad(level)}session = ${personSession}`,
           `${pad(level)}result.Values["sessionTokens"] = ${personTokens}`,
         ];
-        const page = step.values?.[2];
-        const pageName = page?.kind === 'literal' ? String(page.value)
-          : page?.kind === 'reference' ? (page.path ?? []).at(-1) : null;
-        if (pageName) {
+        // Older packages keep the page as a third value.
+        const saved = step.values?.[2];
+        const page = object || step.nameValue ? named
+          : saved?.kind === 'literal' ? goString(String(saved.value)) : '';
+        if (page) {
           lines.push(...this.effect(level, [
             'Kind: engine.EffectScreen',
-            `Page: ${goString(pageName)}`,
+            `Page: ${page}`,
           ]));
         }
         return lines;
       }
       case 'GUESTLINK':
         return this.callWithError(level,
-          `services.Guests.GuestLink(ctx, session, ${goString(object)}, formula.TextValue(${values[0]}))`,
+          `services.Guests.GuestLink(ctx, session, ${named}, formula.TextValue(${values[0]}))`,
           step.alias, 'guestLink');
       default:
         return fail(`unsupported action step ${name}`, this.where);

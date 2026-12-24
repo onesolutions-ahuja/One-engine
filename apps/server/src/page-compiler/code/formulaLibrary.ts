@@ -54,6 +54,13 @@ function businessDay(value:unknown,timeZone:string):string{
 export const O={
  /** Formula truth (one rule on the page): FALSE, 0, blank and "FALSE" are false, anything else true. */
  t:(value:unknown):boolean=>pageFormulaTruth(value),
+ /** A page, template, provider... name that comes from a value (an app setting, a variable). */
+ name(value:unknown,label:string):string{
+  const name=text(value).trim();
+  if(!name)throw Error('No '+label+' chosen: the setting or value it comes from is blank');
+  if(!/^[A-Za-z][A-Za-z0-9_]{0,79}(?:\.[A-Za-z][A-Za-z0-9_]{0,79})?$/.test(name))throw Error('Invalid '+label+': '+name.slice(0,80));
+  return name;
+ },
  /** Binary operator. `wildcard` is set when the left side is a record field, so
   * @Product.Name = "*cola*" matches like Excel. Dates compare and add as dates. */
  b(operator:string,left:unknown,right:unknown,wildcard=false,timeZone='UTC'):unknown{

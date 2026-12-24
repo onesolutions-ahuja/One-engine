@@ -24,24 +24,41 @@ import (
 
 // step is one converted action step.
 type step struct {
-	Name     string
-	Object   string
-	Alias    string
-	Values   []*exprNode
-	Fields   []stepFieldValue
-	ID       *exprNode
-	Source   *exprNode
-	Message  *exprNode
-	Style    *exprNode
-	Size     *exprNode
-	Screen   *screenSpec
-	Body     []*step
-	ElseBody []*step
-	Guards   []stepGuard
+	Name   string
+	Object string
+	// NameValue: the name comes from a value (a setting, a variable)
+	// instead of being typed.
+	NameValue *exprNode
+	Alias     string
+	Values    []*exprNode
+	Fields    []stepFieldValue
+	ID        *exprNode
+	Source    *exprNode
+	Message   *exprNode
+	Style     *exprNode
+	Size      *exprNode
+	Screen    *screenSpec
+	Body      []*step
+	ElseBody  []*step
+	Guards    []stepGuard
 	// SharedQueryID is the data.json shared query (q<n>) this read
 	// shares with a UI query, for request-scoped reuse.
 	SharedQueryID string
 }
+
+// StepName is a page, template, provider... name that comes from a value.
+func StepName(value Value) string { return strings.TrimSpace(toText(value)) }
+
+// PageTarget splits "Page.Component.Property".
+func PageTarget(name string) [3]string {
+	var target [3]string
+	copy(target[:], strings.SplitN(name, ".", 3))
+	return target
+}
+
+// DeviceRef is the Id or name of the Named Device a step was given; a
+// lookup may arrive as the whole record.
+func DeviceRef(value Value) string { return strings.TrimSpace(recordIDText(value)) }
 
 type stepFieldValue struct {
 	Field string
@@ -60,12 +77,17 @@ type screenSpec struct {
 	MultiPage string
 	Tab       *int
 	Seconds   *int
+	// The same three, coming from values.
+	MultiPageValue *exprNode
+	TabValue       *exprNode
+	SecondsValue   *exprNode
 }
 
 func (target *step) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Name          string           `json:"name"`
 		Object        string           `json:"object"`
+		NameValue     *exprNode        `json:"nameValue"`
 		Alias         string           `json:"alias"`
 		Values        []*exprNode      `json:"values"`
 		Fields        []stepFieldValue `json:"fields"`
@@ -84,7 +106,7 @@ func (target *step) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*target = step{
-		Name: strings.ToUpper(raw.Name), Object: raw.Object, Alias: raw.Alias,
+		Name: strings.ToUpper(raw.Name), Object: raw.Object, NameValue: raw.NameValue, Alias: raw.Alias,
 		Values: raw.Values, Fields: raw.Fields, ID: raw.ID, Source: raw.Source,
 		Message: raw.Message, Style: raw.Style, Size: raw.Size, Screen: raw.Screen,
 		Body: raw.Body, ElseBody: raw.ElseBody, Guards: raw.Guards, SharedQueryID: raw.SharedQueryID,
@@ -98,6 +120,7 @@ func (source *step) MarshalJSON() ([]byte, error) {
 	type stepJSON struct {
 		Name          string           `json:"name"`
 		Object        string           `json:"object,omitempty"`
+		NameValue     *exprNode        `json:"nameValue,omitempty"`
 		Alias         string           `json:"alias,omitempty"`
 		Values        []*exprNode      `json:"values,omitempty"`
 		Fields        []stepFieldValue `json:"fields,omitempty"`
@@ -113,7 +136,7 @@ func (source *step) MarshalJSON() ([]byte, error) {
 		SharedQueryID string           `json:"sharedQueryId,omitempty"`
 	}
 	return json.Marshal(stepJSON{
-		Name: source.Name, Object: source.Object, Alias: source.Alias,
+		Name: source.Name, Object: source.Object, NameValue: source.NameValue, Alias: source.Alias,
 		Values: source.Values, Fields: source.Fields, ID: source.ID,
 		Source: source.Source, Message: source.Message, Style: source.Style,
 		Size: source.Size, Screen: source.Screen, Body: source.Body,
@@ -136,15 +159,19 @@ func (source stepGuard) MarshalJSON() ([]byte, error) {
 
 func (source *screenSpec) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Page      string    `json:"page,omitempty"`
-		Mode      string    `json:"mode,omitempty"`
-		ModeGiven *bool     `json:"modeGiven,omitempty"`
-		Record    *exprNode `json:"record,omitempty"`
-		MultiPage string    `json:"multiPage,omitempty"`
-		Tab       *int      `json:"tab,omitempty"`
-		Seconds   *int      `json:"seconds,omitempty"`
+		Page           string    `json:"page,omitempty"`
+		Mode           string    `json:"mode,omitempty"`
+		ModeGiven      *bool     `json:"modeGiven,omitempty"`
+		Record         *exprNode `json:"record,omitempty"`
+		MultiPage      string    `json:"multiPage,omitempty"`
+		Tab            *int      `json:"tab,omitempty"`
+		Seconds        *int      `json:"seconds,omitempty"`
+		MultiPageValue *exprNode `json:"multiPageValue,omitempty"`
+		TabValue       *exprNode `json:"tabValue,omitempty"`
+		SecondsValue   *exprNode `json:"secondsValue,omitempty"`
 	}{Page: source.Page, Mode: source.Mode, ModeGiven: source.ModeGiven, Record: source.Record,
-		MultiPage: source.MultiPage, Tab: source.Tab, Seconds: source.Seconds})
+		MultiPage: source.MultiPage, Tab: source.Tab, Seconds: source.Seconds,
+		MultiPageValue: source.MultiPageValue, TabValue: source.TabValue, SecondsValue: source.SecondsValue})
 }
 
 func (target *stepFieldValue) UnmarshalJSON(data []byte) error {
@@ -173,13 +200,16 @@ func (target *stepGuard) UnmarshalJSON(data []byte) error {
 
 func (target *screenSpec) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		Page      string    `json:"page"`
-		Mode      string    `json:"mode"`
-		ModeGiven *bool     `json:"modeGiven"`
-		Record    *exprNode `json:"record"`
-		MultiPage string    `json:"multiPage"`
-		Tab       *int      `json:"tab"`
-		Seconds   *int      `json:"seconds"`
+		Page           string    `json:"page"`
+		Mode           string    `json:"mode"`
+		ModeGiven      *bool     `json:"modeGiven"`
+		Record         *exprNode `json:"record"`
+		MultiPage      string    `json:"multiPage"`
+		Tab            *int      `json:"tab"`
+		Seconds        *int      `json:"seconds"`
+		MultiPageValue *exprNode `json:"multiPageValue"`
+		TabValue       *exprNode `json:"tabValue"`
+		SecondsValue   *exprNode `json:"secondsValue"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -620,6 +650,19 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 	if !pass {
 		return nil
 	}
+	if current.NameValue != nil {
+		value, err := state.eval(ctx, current.NameValue)
+		if err != nil {
+			return err
+		}
+		resolved := *current
+		resolved.NameValue, resolved.Object = nil, StepName(value)
+		if resolved.Object == "" {
+			return &Error{Code: CodeValidation, Message: current.Name +
+				" has no name: the setting or value it comes from is blank"}
+		}
+		current = &resolved
+	}
 	switch current.Name {
 	case "ACTIONS":
 		return state.runSteps(ctx, current.Body)
@@ -699,7 +742,7 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		}
 		effect := Effect{Kind: EffectDevice}
 		if len(values) > 0 {
-			effect.DeviceType = toText(values[0])
+			effect.Device = DeviceRef(values[0])
 		}
 		if len(values) > 1 {
 			effect.DeviceCommand = toText(values[1])
@@ -714,7 +757,15 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		if err != nil {
 			return err
 		}
-		state.addEffect(Effect{Kind: EffectPrint, Template: current.Object, RecordID: recordID})
+		printer, err := state.evalValues(ctx, current.Values)
+		if err != nil {
+			return err
+		}
+		effect := Effect{Kind: EffectPrint, Template: current.Object, RecordID: recordID}
+		if len(printer) > 0 {
+			effect.Device = DeviceRef(printer[0])
+		}
+		state.addEffect(effect)
 		return nil
 	case "PAIRDISPLAY":
 		state.addEffect(Effect{Kind: EffectPairDisplay, Page: current.Object})
@@ -778,8 +829,17 @@ func (state *actionState) screenEffect(ctx context.Context, current *step) error
 			}
 			effect.RecordID = recordIDText(record)
 		}
+		if screen.MultiPageValue != nil {
+			value, err := state.eval(ctx, screen.MultiPageValue)
+			if err != nil {
+				return err
+			}
+			effect.Component = StepName(value)
+		}
 		if screen.MultiPage != "" {
 			effect.Component = screen.MultiPage
+		}
+		if effect.Component != "" {
 			// SCREEN(Page, Pages, 3) only switches the tab where Page is
 			// open; a blank mode says so.
 			if screen.ModeGiven != nil && !*screen.ModeGiven {
@@ -788,6 +848,24 @@ func (state *actionState) screenEffect(ctx context.Context, current *step) error
 		}
 		if screen.Tab != nil {
 			effect.Tab = fmt.Sprintf("%d", *screen.Tab)
+		}
+		if screen.TabValue != nil {
+			value, err := state.eval(ctx, screen.TabValue)
+			if err != nil {
+				return err
+			}
+			effect.Tab = toText(value)
+		}
+		if screen.SecondsValue != nil {
+			value, err := state.eval(ctx, screen.SecondsValue)
+			if err != nil {
+				return err
+			}
+			seconds, err := toNumber(value)
+			if err != nil {
+				return err
+			}
+			effect.Seconds = int(seconds)
 		}
 		if screen.Seconds != nil {
 			effect.Seconds = *screen.Seconds

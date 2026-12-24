@@ -924,13 +924,13 @@ export function CompiledComponentNode({definition,component,objectApiName,formFa
      // Printing code loads only when something is printed.
      // A failed print says so in a popup (the sale itself is already saved).
      else if(effect.name==='PRINT')await (await import('../PageRuntime/printTemplate')).printTemplate(first,runtime.request as never,
-      ()=>previewPrintTemplate(first,second,runtime.pageSessionKey,session,currentAppId))
+      ()=>previewPrintTemplate(first,second,runtime.pageSessionKey,session,currentAppId),effect.args[2])
       .catch((error:unknown)=>{throw Error('Printing failed: '+(error instanceof Error?error.message:String(error)));});
      else if(effect.name==='FLOW')await runSequenceFlow(first,availableFlows,runtime.request,onLaunchFlow);
-     // DEVICE(type, command, text): the default Named Device of that type (printer, cash drawer).
+     // DEVICE(device, command, text): the Named Device given (its Id or name).
      else if(effect.name==='DEVICE')await (await import('../../../../../server/src/expression-engine/ActionDevices.js'))
       .runDeviceCommand(runtime.request as never,effect.args[0],effect.args[1],effect.args[2]??'')
-      .catch((error:unknown)=>{throw Error(String(effect.args[0]??'Device')+' failed: '+(error instanceof Error?error.message:String(error)));});
+      .catch((error:unknown)=>{throw Error('Device failed: '+(error instanceof Error?error.message:String(error)));});
      else if(effect.name==='NAVIGATE')await navigateTo(first,effect.args[1]);
      // A Page Builder navigation (dock, menu) written as code: $.ui("OPEN", {navigation…}).
      else if(effect.name==='OPEN'&&effect.args[0]&&typeof effect.args[0]==='object')

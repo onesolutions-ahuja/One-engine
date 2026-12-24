@@ -23,7 +23,16 @@ export async function openFormulaScreen(source:string,context:PageActionRoutingC
  onNavigate:(route:PageActionRoute)=>void,parentKey:string,sessionId:string,recordId:string,
  resolveRecord?:(formula:string)=>unknown){
  const {parseScreenAction}=await import('../../../../../server/src/expression-engine/ActionFormulas.js');
- return openScreen(parseScreenAction(source),context,onNavigate,parentKey,sessionId,recordId,resolveRecord);
+ const parsed=parseScreenAction(source);
+ const read=(formula:string)=>{
+  if(!resolveRecord)throw Error('SCREEN needs a page formula context');
+  return resolveRecord('='+formula);
+ };
+ if(parsed.pageValue)parsed.page=String(read(parsed.pageValue)??'');
+ if(parsed.multiPageValue)parsed.multiPage=String(read(parsed.multiPageValue)??'');
+ if(parsed.tabValue)parsed.tab=Number(read(parsed.tabValue));
+ if(parsed.secondsValue)parsed.seconds=Number(read(parsed.secondsValue));
+ return openScreen(parsed,context,onNavigate,parentKey,sessionId,recordId,resolveRecord);
 }
 /** Open a page: popup, this window, a new window, the second screen, or a MultiPage tab. */
 export function openScreen(parsed:ScreenTarget,context:PageActionRoutingContext,

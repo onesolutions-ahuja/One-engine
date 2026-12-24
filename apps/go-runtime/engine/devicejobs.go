@@ -17,18 +17,20 @@ import (
 )
 
 // Printers, cash drawers and paper (main ActionDevices.ts,
-// cloudprnt-routes.ts, createTemplatePdf.ts). The server knows which
-// Named Device a till uses and queues jobs for network printers; a device
+// cloudprnt-routes.ts, createTemplatePdf.ts). The server finds the Named
+// Device a step was given and queues jobs for network printers; a device
 // on a cable or Bluetooth is reached by the app itself.
 
-var networkDeviceKey = regexp.MustCompile(`^[A-Za-z0-9_-]{24,64}$`)
+var (
+	networkDeviceKey = regexp.MustCompile(`^[A-Za-z0-9_-]{24,64}$`)
+	deviceIDPattern  = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+)
 
 type deviceRequest struct {
-	// Values carry the page's device key: which till this is.
-	Values  map[string]Value `json:"values"`
-	Type    string           `json:"type"`
-	Command string           `json:"command"`
-	Text    string           `json:"text"`
+	// Device: the Named Device chosen, by Id or name.
+	Device  string `json:"device"`
+	Command string `json:"command"`
+	Text    string `json:"text"`
 	// Image: a receipt as PNG (base64), for network printers.
 	Image string `json:"image"`
 	// Find: only say which device it is.
@@ -44,49 +46,31 @@ type deviceAnswer struct {
 	Baud       int    `json:"baud"`
 }
 
-// pickDevice: the one attached to this till, else the default, else the
-// only one.
-func pickDevice(devices []Record, tillID string) Record {
-	isDefault := func(device Record) bool { return truthy(device["IsDefault"]) }
-	if tillID != "" {
-		var own []Record
-		for _, device := range devices {
-			if recordIDText(device["AttachedTill"]) == tillID {
-				own = append(own, device)
-			}
-		}
-		for _, device := range own {
-			if isDefault(device) {
-				return device
-			}
-		}
-		if len(own) > 0 {
-			return own[0]
-		}
+// namedDevice finds the active device a step names, by Id or name.
+func (core *engineCore) namedDevice(ctx context.Context, session Session, ref string) (Record, error) {
+	field := "Name"
+	if deviceIDPattern.MatchString(ref) {
+		field = "Id"
 	}
-	for _, device := range devices {
-		if isDefault(device) {
-			return device
-		}
-	}
-	if len(devices) == 1 {
-		return devices[0]
-	}
-	return nil
-}
-
-func (core *engineCore) deviceOfType(ctx context.Context, session Session, kind, tillID string) (Record, error) {
 	result, err := core.services.Data.Query(ctx, session, Query{
-		Object: tillObject, AllFields: true, Limit: 100,
+		Object: tillObject, AllFields: true, Limit: 2,
 		Filter: &Filter{Operator: FilterAnd, Children: []*Filter{
-			{Operator: FilterEqual, Field: "DeviceType", Value: kind},
+			{Operator: FilterEqual, Field: field, Value: ref},
 			{Operator: FilterEqual, Field: "Active", Value: true},
 		}},
 	})
 	if err != nil {
 		return nil, err
 	}
-	return pickDevice(result.Records, tillID), nil
+	if len(result.Records) > 1 {
+		return nil, &Error{Code: CodeValidation,
+			Message: "Several Named Devices are called " + ref + ". Give each its own name."}
+	}
+	if len(result.Records) == 0 {
+		return nil, &Error{Code: CodeValidation,
+			Message: "The chosen device was not found or is not active. Check Setup → Named Devices."}
+	}
+	return result.Records[0], nil
 }
 
 func (server *Server) handleDevice(writer http.ResponseWriter, request *http.Request, session Session) {
@@ -112,10 +96,10 @@ func (server *Server) runDevice(request *http.Request, session Session, body dev
 	refuse := func(message string) (deviceAnswer, error) {
 		return deviceAnswer{}, &Error{Code: CodeValidation, Message: message}
 	}
-	kind := strings.TrimSpace(body.Type)
+	chosen := strings.TrimSpace(body.Device)
 	command := strings.ToUpper(strings.TrimSpace(body.Command))
-	if kind == "" {
-		return refuse(`DEVICE needs a device type, for example "Receipt Printer"`)
+	if chosen == "" {
+		return refuse("No device chosen. Pick one in the app settings.")
 	}
 	if !body.Find {
 		if command != "PRINT" && command != "OPEN" && command != "CUT" {
@@ -125,23 +109,9 @@ func (server *Server) runDevice(request *http.Request, session Session, body dev
 			return refuse("DEVICE text is limited to 20,000 characters")
 		}
 	}
-	values := server.fillPageValues(ctx, request, session, body.Values)
-	till, _ := nestedValue(values, []string{"ThisPage", "Till", "Id"})
-	device, err := server.core.deviceOfType(ctx, session, kind, toText(till))
+	device, err := server.core.namedDevice(ctx, session, chosen)
 	if err != nil {
 		return deviceAnswer{}, err
-	}
-	if device == nil && kind == "Cash Drawer" {
-		// It normally hangs off the receipt printer.
-		if device, err = server.core.deviceOfType(ctx, session, "Receipt Printer", toText(till)); err != nil {
-			return deviceAnswer{}, err
-		}
-	}
-	if device == nil {
-		if body.Find {
-			return deviceAnswer{}, nil
-		}
-		return refuse("No " + kind + " for this till. In Setup → Named Devices attach one to this till, or make one the default.")
 	}
 	answer := deviceAnswer{Found: true, Name: toText(device["Name"]),
 		Connection: toText(device["Connection"]), Address: toText(device["Address"]), Baud: 9600}

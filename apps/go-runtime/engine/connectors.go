@@ -9,8 +9,8 @@ package engine
 // plus Deliveroo/JustEat/UberEats/Zeller with no operations yet),
 // its Named Credential by name, operation method/path/headers/body
 // templates, friendly outputs, before-chain and Paid/Failed/Pending
-// result mapping. 'Card' = default card reader's connector, 'QR' =
-// installed QR payment connector. No URL, header, secret or JSON is
+// result mapping. The provider and the card machine are always given by
+// the formula (from an app setting or typed). No URL, header, secret or JSON is
 // ever written in a formula, and no secret is returned.
 
 import (
@@ -163,22 +163,6 @@ func connectorNeeds(operation connectorOperationDef) map[string]bool {
 	return found
 }
 
-// namedDevices reads NamedDevice records through the data service,
-// so object/field/record permissions apply as in main
-// FlowRecordQuery.find.
-func (service *credentialService) namedDevices(ctx context.Context, session Session, criteria []Criterion) ([]Record, error) {
-	fields := []FieldRef{{Field: "Name"}, {Field: "DeviceId"}, {Field: "Connector"},
-		{Field: "DeviceType"}, {Field: "Active"}, {Field: "IsDefault"}}
-	result, err := service.core.services.Data.Query(ctx, session, Query{
-		Object: "NamedDevice", Fields: fields, Limit: 20,
-		Filter: criteriaFilter(criteria),
-	})
-	if err != nil {
-		return nil, err
-	}
-	return result.Records, nil
-}
-
 func criteriaFilter(criteria []Criterion) *Filter {
 	children := make([]*Filter, 0, len(criteria))
 	for _, criterion := range criteria {
@@ -192,46 +176,12 @@ func criteriaFilter(criteria []Criterion) *Filter {
 	return &Filter{Operator: FilterAnd, Children: children}
 }
 
-func chosenDevice(devices []Record) Record {
-	for _, device := range devices {
-		if device["IsDefault"] == true {
-			return device
-		}
-	}
-	if len(devices) == 1 {
-		return devices[0]
-	}
-	return nil
-}
-
 func (service *credentialService) findConnectorProvider(ctx context.Context, session Session, connector string) (*connectorProvider, error) {
-	lower := strings.ToLower(connector)
-	if lower == "card" {
-		devices, err := service.namedDevices(ctx, session, []Criterion{
-			{Field: "DeviceType", Value: "Card Reader"},
-			{Field: "Active", Value: true},
-		})
-		if err != nil {
-			return nil, err
-		}
-		chosen := chosenDevice(devices)
-		name, _ := chosen["Connector"].(string)
-		if chosen == nil || name == "" {
-			return nil, &Error{Code: CodeValidation,
-				Message: "Set a default card reader in Company Settings → Payments"}
-		}
-		connector = name
-		lower = strings.ToLower(connector)
-	}
-	provider, err := service.loadConnectorProvider(ctx, session, connector, lower == "qr")
+	provider, err := service.loadConnectorProvider(ctx, session, connector)
 	if err != nil {
 		return nil, err
 	}
 	if provider == nil {
-		if lower == "qr" {
-			return nil, &Error{Code: CodeUnavailable,
-				Message: "A QR payment connector is not installed. Install it from AppExchange."}
-		}
 		return nil, &Error{Code: CodeUnavailable,
 			Message: "Connector " + connector + " is not installed. Install it from AppExchange."}
 	}
@@ -249,7 +199,7 @@ func decodeConnectorProvider(apiName string, properties map[string]any) *connect
 	return provider
 }
 
-func (service *credentialService) loadConnectorProvider(ctx context.Context, session Session, connector string, qr bool) (*connectorProvider, error) {
+func (service *credentialService) loadConnectorProvider(ctx context.Context, session Session, connector string) (*connectorProvider, error) {
 	if !service.core.postgres() {
 		var matches []*connectorProvider
 		for key, properties := range service.core.memory.connectorProviders {
@@ -258,12 +208,6 @@ func (service *credentialService) loadConnectorProvider(ctx context.Context, ses
 				continue
 			}
 			provider := decodeConnectorProvider(apiName, map[string]any(properties))
-			if qr {
-				if provider.providerType == "QR Payment" {
-					matches = append(matches, provider)
-				}
-				continue
-			}
 			if strings.EqualFold(apiName, connector) || strings.EqualFold(apiName, connector+"Connector") {
 				matches = append(matches, provider)
 			}
@@ -272,29 +216,16 @@ func (service *credentialService) loadConnectorProvider(ctx context.Context, ses
 			return nil, nil
 		}
 		sort.Slice(matches, func(i, j int) bool {
-			if qr {
-				return matches[i].apiName < matches[j].apiName
-			}
 			return len(matches[i].apiName) < len(matches[j].apiName)
 		})
 		return matches[0], nil
 	}
-	var rows []map[string]any
-	var err error
-	if qr {
-		rows, err = service.core.querierFor(ctx).query(ctx, `
-SELECT api_name, properties FROM md_system_definitions
-WHERE tenant_id = $1 AND kind = 'connector-providers' AND enabled = true
-  AND properties->>'providerType' = 'QR Payment' ORDER BY api_name LIMIT 1`,
-			session.tenantID)
-	} else {
-		rows, err = service.core.querierFor(ctx).query(ctx, `
+	rows, err := service.core.querierFor(ctx).query(ctx, `
 SELECT api_name, properties FROM md_system_definitions
 WHERE tenant_id = $1 AND kind = 'connector-providers' AND enabled = true
   AND lower(api_name) = ANY($2::text[])
 ORDER BY length(api_name) LIMIT 1`,
-			session.tenantID, []string{strings.ToLower(connector), strings.ToLower(connector + "Connector")})
-	}
+		session.tenantID, []string{strings.ToLower(connector), strings.ToLower(connector + "Connector")})
 	if err != nil {
 		return nil, err
 	}
@@ -433,20 +364,10 @@ func (service *credentialService) runConnectorCallout(ctx context.Context, sessi
 		if required["DeviceId"] {
 			current, present := variables["DeviceId"]
 			if !present || current == nil || current == "" {
-				devices, err := service.namedDevices(ctx, session, []Criterion{
-					{Field: "Connector", Value: provider.apiName},
-					{Field: "Active", Value: true},
-				})
-				if err != nil {
-					return CalloutResult{}, err
-				}
-				chosen := chosenDevice(devices)
-				deviceID, _ := chosen["DeviceId"].(string)
-				if chosen == nil || deviceID == "" {
-					return CalloutResult{}, &Error{Code: CodeValidation,
-						Message: "Set a default " + label + " device in Setup → Named Devices"}
-				}
-				variables["DeviceId"] = deviceID
+				// The machine is always given (the one chosen in the app
+				// settings), never a hidden default.
+				return CalloutResult{}, &Error{Code: CodeValidation, Message: "CALLOUT " + label + "." + operationName +
+					" needs the card machine: give its Device ID in DeviceId"}
 			}
 		}
 		for blankName := range required {

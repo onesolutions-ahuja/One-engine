@@ -197,10 +197,10 @@ export async function step(path: string, values: Where): Promise<unknown> {
 export const createPdf = (template: unknown, recordId: unknown) =>
   step('/action-formulas/create-pdf', { template: String(template ?? ''), recordId: String(recordId ?? '') });
 
-/** PRINT(template, value): the page named by the template prints, in this browser (see print.tsx). */
-export async function printTemplate(template: unknown, value: unknown): Promise<void> {
+/** PRINT(template, value, [printer]): the page named by the template prints on the printer given (see print.tsx). */
+export async function printTemplate(template: unknown, value: unknown, printer?: unknown): Promise<void> {
   const { printPage } = await import(${JSON.stringify(["..","print"].join("/"))});
-  await printPage(String(template ?? ''), value);
+  await printPage(String(template ?? ''), value, printer);
 }
 
 /** EMAIL / WHATSAPP / SMS: the message goes through the Named Credential that sends it. */
@@ -219,12 +219,30 @@ export const sendWhatsApp = (credential: unknown, to: unknown, message: unknown)
 export const sendSms = (credential: unknown, to: unknown, message: unknown) =>
   communicate('SMS', credential, [to, message]);
 
+/** An active Named Device by its Id or name (e.g. the one chosen in the app settings). */
+export async function namedDevice(chosen: unknown): Promise<Record<string, unknown>> {
+  const ref = String((chosen && typeof chosen === 'object' ? (chosen as { Id?: unknown }).Id : chosen) ?? '').trim();
+  if (!ref) throw new Error('No device chosen. Pick one in the app settings.');
+  const filters = [
+    { field: /^[0-9a-f-]{36}$/i.test(ref) ? 'Id' : 'Name', operator: 'eq', value: ref },
+    { field: 'Active', operator: 'eq', value: 'true' },
+  ];
+  const found = (await send(
+    'GET',
+    '/records/NamedDevice?limit=2&filters=' + encodeURIComponent(JSON.stringify(filters)),
+  )) as { records?: Record<string, unknown>[] } | undefined;
+  const device = found?.records?.length === 1 ? found.records[0] : undefined;
+  if (!device) throw new Error('The chosen device was not found, is not active, or its name is used twice.');
+  return device;
+}
+
 export const callout = (operation: unknown, ...values: unknown[]) =>
   step('/action-formulas/callout', { operation: String(operation ?? ''), values });
 
-export const deviceCommand = (key: unknown, command: unknown, text?: unknown, image?: unknown) =>
+/** DEVICE(device, command, text): the Named Device given (its Id or name). */
+export const deviceCommand = async (chosen: unknown, command: unknown, text?: unknown, image?: unknown) =>
   step('/action-formulas/device-job', {
-    key: String(key ?? ''),
+    key: String((await namedDevice(chosen)).DeviceId ?? ''),
     command: String(command ?? ''),
     ...(text === undefined ? {} : { text: String(text) }),
     ...(image === undefined ? {} : { image: String(image) }),

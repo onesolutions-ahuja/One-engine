@@ -14,6 +14,7 @@
  * as an issue, never left as formula text in a prop.
  */
 import {Parser,type Expression} from '../../expression-engine/FormulaParser.js';
+import {isNameValue} from '../../expression-engine/nameArgument.js';
 import {screenArguments} from '../../expression-engine/screenTarget.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../expression-engine/FormulaTokenizer.js';
 import {parsePageReference,isBrowserOnlyReference,USER_FIELDS,assignedComponent,assignedProperty,
@@ -732,19 +733,11 @@ function steps(node:Expression,scope:Scope,out:string[]):void{
     const last=args.at(-1);
     const alias=last?.kind==='call'&&last.name==='AS'
      ?takeAlias(args.pop(),scope,'AS needs one name'):'';
-    // PRINT(name): the template has to be a page of the app. PRINT(@variable) cannot be
-    // resolved when the app is written, so it is reported instead of guessed at.
-    if(node.name==='PRINT'){
-     const given=args[0];
-     if(!given||(given.kind!=='literal'&&given.kind!=='reference')){
-      scope.issues.push('PRINT of a value: the template must be a page name, not a variable');
-      return;
-     }
-    }
     // SIGNIN(user, pin, [page]): a page after it changes the route when the sign-in works.
     if(node.name==='SIGNIN'&&args.length>=2){
      out.push('await signIn('+args.slice(0,2).map(value).join(', ')+');');
-     if(args.length>2){scope.flags.navigates=true;out.push('go('+q('/pages/'+literalName(args[2],'SIGNIN page'))+');');}
+     if(args.length>2){scope.flags.navigates=true;out.push('go('+(isNameValue(args[2],root=>scope.aliases.has(root))
+      ?q('/pages/')+' + String('+value(args[2]!)+')':q('/pages/'+literalName(args[2],'SIGNIN page')))+');');}
      return;
     }
     // CALLOUT, a message, a Flow, a PDF and a guest link: `db.<step>` runs on the server (a

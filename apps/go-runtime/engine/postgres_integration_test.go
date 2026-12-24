@@ -1431,10 +1431,10 @@ func TestPostgresIntegration(t *testing.T) {
 			!strings.Contains(hits[len(hits)-1], "Bearer provider-secret") {
 			t.Fatalf("provider hits %v", hits)
 		}
-		// Connector registry on PG: Card.* through the default
-		// SumUp reader, CheckStatus Paid, QR.* PayPal OAuth order.
-		payment, err := services.Credentials.Callout(ctx, session, "Card.StartPayment",
-			map[string]Value{"Amount": 12.5, "Reference": "Sale 1"}, "pg-pay-key-1")
+		// Connector registry on PG: SumUp on the machine given,
+		// CheckStatus Paid, PayPal OAuth order.
+		payment, err := services.Credentials.Callout(ctx, session, "SumUpConnector.StartPayment",
+			map[string]Value{"Amount": 12.5, "Reference": "Sale 1", "DeviceId": "reader-9"}, "pg-pay-key-1")
 		if err != nil {
 			t.Fatalf("card callout: %v", err)
 		}
@@ -1451,7 +1451,7 @@ func TestPostgresIntegration(t *testing.T) {
 		if output["Result"] != "Paid" {
 			t.Fatalf("check output %v", output)
 		}
-		order, err := services.Credentials.Callout(ctx, session, "QR.CreateOrder",
+		order, err := services.Credentials.Callout(ctx, session, "PayPal.CreateOrder",
 			map[string]Value{"Amount": 9.99, "Reference": "Sale"}, "pg-qr-key-1")
 		if err != nil {
 			t.Fatalf("qr callout: %v", err)

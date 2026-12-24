@@ -216,3 +216,31 @@ test('CALLOUT runs after the transaction is rolled back (no DB connection or pag
  assert.deepEqual(result,{ok:false,error:'no connector here',changes:[],state:{},effects:[],sets:{}});
  assert.deepEqual(seen,[false],'the callout ran once, outside the transaction');
 });
+
+test('names may come from a setting, a variable or nesting in every action that has one, as in Excel',async()=>{
+ const {compileActionPlan}=await import('../../server/src/expression-engine/ActionFormulas.ts');
+ const {convertFormula}=await import('../../server/src/go-converter/formula/convert.mjs');
+ const setting='@ThisTenant.Company.Choice',nested='IF(TRUE, "one", "two")';
+ const spots:Record<string,string>={
+  CALLOUT:'CALLOUT(NAME & ".StartPayment", "Amount", 5, AS(r))',EMAIL:'EMAIL(NAME, "a", "b", "c")',SMS:'SMS(NAME, "a", "b")',
+  WHATSAPP:'WHATSAPP(NAME, "a", "b")',PRINT:'PRINT(NAME, "x", NAME)',CREATEPDF:'CREATEPDF(NAME, "x", AS(r))',FLOW:'FLOW(NAME)',
+  SCREEN:'SCREEN(NAME, popup, "x")',TAB:'SCREEN(Till, popup, "x", NAME, NAME)',RUNONPAGE:'RUNONPAGE(NAME, NAME)',
+  PAGEVALUE:'PAGEVALUE(NAME, NAME, Value, 1)',PAIRDISPLAY:'PAIRDISPLAY(NAME)',PAIRGUEST:'PAIRGUEST(NAME, "x")',
+  SIGNIN:'SIGNIN("a", "b", NAME)',GUESTLINK:'GUESTLINK(NAME, "x", AS(r))',DEVICE:'DEVICE(NAME, "Open")'};
+ for(const [name,formula] of Object.entries(spots))for(const [from,value] of Object.entries({setting,nested,variable:'chosen'})){
+  const source='ACTIONS(LET(chosen, "one"), '+formula.replaceAll('NAME',value)+')';
+  for(const [engine,run] of [['plan',()=>compileActionPlan(source)],['page',()=>compileActionFormula(source,'')],
+   ['GO',()=>convertFormula(source,{context:'action'})]] as const)
+   assert.doesNotThrow(run,name+' from a '+from+' ('+engine+')');
+ }
+ // Typed names stay exactly as they were.
+ assert.match(compileActionFormula('=PRINT(Receipt, "x")','').js,/\$\.ui\("PRINT", "Receipt", "x"\)/);
+ assert.match(compileActionFormula('=SCREEN(Till, popup, "x", Pages, 2)','').js,/"SCREEN", "Till", "popup", "x", "Pages", "2"/);
+ // A variable is its value, not a page called "chosen"; a blank setting says so.
+ const said:unknown[][]=[];
+ const run=compileActionFormula('=ACTIONS(LET(chosen, "Receipt"), PRINT(chosen, "x", "Front printer"))','');
+ await fn(run.js)({ui:async(...args:unknown[])=>{said.push(args);}});
+ assert.deepEqual(said,[['PRINT','Receipt','x','Front printer']]);
+ assert.throws(()=>O.name('','Print Template'),/blank/);
+ assert.throws(()=>O.name('a b','Print Template'),/Invalid/);
+});

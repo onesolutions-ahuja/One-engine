@@ -176,12 +176,13 @@ class SmartDevices {
       case 'print':
         // The page is free while the paper is made.
         _later(from, 'Printing failed: ',
-            () => _print(text('Template'), text('RecordID')));
+            () => _print(
+                text('Template'), text('RecordID'), text('Device')));
       case 'device':
         _later(
           from,
           '',
-          () => _command(text('DeviceType'), text('DeviceCommand'),
+          () => _command(text('Device'), text('DeviceCommand'),
               text('Text')),
         );
       case 'flow':
@@ -309,13 +310,16 @@ class SmartDevices {
     return drawSmartPaper<T>(where, page: page, use: use);
   }
 
-  Future<void> _print(String template, String recordId) async {
-    // Which printer: asked while the paper is drawn.
-    final Future<Map<String, Object?>> found = host.server.send(
+  Future<void> _print(
+      String template, String recordId, String device) async {
+    // Where the printer is: asked while the paper is drawn. Without a
+    // printer the print window opens.
+    final Future<Map<String, Object?>> found = device.isEmpty
+        ? Future<Map<String, Object?>>.value(<String, Object?>{})
+        : host.server.send(
       'device',
       <String, Object?>{
-        'values': _values(),
-        'type': 'Receipt Printer',
+        'device': device,
         'find': true,
       },
     ).catchError((Object _) => <String, Object?>{},
@@ -324,7 +328,7 @@ class SmartDevices {
       if (sheet.roll) {
         final Map<String, Object?> printer = await found;
         try {
-          if (await _onPrinter(sheet, printer)) return;
+          if (await _onPrinter(sheet, device, printer)) return;
         } on SmartPageError catch (error) {
           // The receipt is not lost: the print window opens instead.
           debugPrint('Receipt printer: ${error.message}');
@@ -345,8 +349,8 @@ class SmartDevices {
     });
   }
 
-  Future<bool> _onPrinter(
-      SmartPaperSheet sheet, Map<String, Object?> printer) async {
+  Future<bool> _onPrinter(SmartPaperSheet sheet, String device,
+      Map<String, Object?> printer) async {
     final String connection = '${printer['connection'] ?? ''}';
     if (printer['found'] != true ||
         !const <String>{'USB', 'Serial', 'Bluetooth', 'Network'}
@@ -356,8 +360,7 @@ class SmartDevices {
     final SmartPaperDots dots = await sheet.dots();
     if (connection == 'Network') {
       await host.server.send('device', <String, Object?>{
-        'values': _values(),
-        'type': 'Receipt Printer',
+        'device': device,
         'command': 'PRINT',
         'image': base64Encode(smartDotsPng(dots)),
       });
@@ -367,11 +370,10 @@ class SmartDevices {
     return true;
   }
 
-  Future<void> _command(String type, String command, String text) async {
+  Future<void> _command(String chosen, String command, String text) async {
     final Map<String, Object?> device =
         await host.server.send('device', <String, Object?>{
-      'values': _values(),
-      'type': type,
+      'device': chosen,
       'command': command,
       'text': text,
     });

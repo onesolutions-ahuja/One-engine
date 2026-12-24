@@ -356,7 +356,7 @@ type Effect struct {
 	Component     string
 	Property      string
 	Value         Value
-	DeviceType    string
+	Device        string
 	DeviceCommand string
 	Text          string
 	Template      string
@@ -366,6 +366,15 @@ type Effect struct {
 	Yes           string
 	No            string
 }
+
+// StepName is a page, template, provider... name that comes from a value.
+func StepName(value Value) string { return "" }
+
+// PageTarget splits "Page.Component.Property".
+func PageTarget(name string) [3]string { return [3]string{} }
+
+// DeviceRef is the Id or name of the Named Device a step was given.
+func DeviceRef(value Value) string { return "" }
 
 // SetPageValue and SetPageProperty change the page's values for the
 // rest of the action and return the value.

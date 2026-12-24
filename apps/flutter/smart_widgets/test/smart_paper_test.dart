@@ -212,6 +212,7 @@ void main() {
     'Kind': 'print',
     'Template': 'receipt',
     'RecordID': 'r1',
+    'Device': 'printer-1',
   };
 
   testWidgets('a receipt goes straight to the till printer',
@@ -295,12 +296,12 @@ void main() {
     server.replies['device'] = <String, Object?>{'queued': true};
     await devices.run(till, <Object?, Object?>{
       'Kind': 'device',
-      'DeviceType': 'Cash Drawer',
+      'Device': 'drawer-1',
       'DeviceCommand': 'Open',
     });
     await tester.pump();
     expect(host.calls, isEmpty);
-    expect(server.posted.single.$2['type'], 'Cash Drawer');
+    expect(server.posted.single.$2['device'], 'drawer-1');
     await devices.run(till, <Object?, Object?>{
       'Kind': 'print',
       'Template': 'gone',

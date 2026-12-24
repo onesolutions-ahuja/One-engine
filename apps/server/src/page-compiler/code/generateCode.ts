@@ -17,6 +17,7 @@
  */
 import {Parser,type Expression} from '../../expression-engine/FormulaParser.js';
 import {tokenize,PAGE_FORMULA_LIMITS} from '../../expression-engine/FormulaTokenizer.js';
+import {isNameValue} from '../../expression-engine/nameArgument.js';
 import {screenArguments} from '../../expression-engine/screenTarget.js';
 import {removedFormulaError} from './removedFormulas.js';
 import {isExcelWildcardDataReference} from '../../expression-engine/FormulaWildcard.js';
@@ -209,6 +210,11 @@ function literalName(node:Expression|undefined,label:string,pattern=name):string
  return value as string;
 }
 
+/** A typed name as text, or the code that reads it from a setting, a variable or a nested formula. */
+function nameCode(node:Expression|undefined,label:string,scope:Scope,pattern=name):string{
+ if(isNameValue(node,root=>scope.aliases.has(root)))return 'O.name('+expression(node!,scope)+', '+q(label)+')';
+ return q(literalName(node,label,pattern));
+}
 /** True when a value needs nothing but the page itself (no row, no record lookups). */
 function pageKnown(node:Expression,scope:Scope):boolean{
  if(node.kind==='literal')return true;
@@ -853,51 +859,52 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    return ['for (let index = 1, most = O.times('+value(args[0])+'); index <= most; index++) {',
     '  v['+q(alias)+'] = {Index: index};',...indent(body),'}'];
   }
-  // DEVICE(type, command, [text]): the default Named Device of that type, on this device after the save.
+  // DEVICE(device, command, [text]): the Named Device given (its Id or name), on this device after the save.
   case 'DEVICE':{
    scope.ui.add('DEVICE');
    return ['await $.ui("DEVICE", '+args.map(value).join(', ')+');'];
   }
   case 'SCREEN':{
-   const page=literalName(args[0],'SCREEN page');
+   const page=nameCode(args[0],'SCREEN page',scope);
    // After the page: mode, record and MultiPage tab in any order, blanks allowed (screenArguments).
    let parsed:ReturnType<typeof screenArguments>;
    try{parsed=screenArguments(args.slice(1));}catch(error){fail(error instanceof Error?error.message:String(error));}
-   const {mode,modeGiven,record,multiPage,tab,seconds}=parsed!;
+   const {mode,modeGiven,record,multiPage,tab,seconds,multiPageValue,tabValue,secondsValue}=parsed!;
    scope.ui.add('SCREEN');
    // $.ui("SCREEN", page, mode, record, multiPage, tab, seconds): the browser opens it (CompiledPageRuntime).
    // A tab switch keeps "no mode" blank: SCREEN(page, Pages, n) only switches page where it shows.
-   const target=multiPage!==undefined;
-   return ['await $.ui("SCREEN", '+q(page)+', '+q(modeGiven||!target?mode:'')+(record||target?', '+(record?value(record):'""'):'')
-    +(target?', '+q(multiPage!)+', '+q(String(tab)):'')+(seconds!==undefined?', '+q(String(seconds)):'')+');'];
+   const target=multiPage!==undefined||Boolean(multiPageValue);
+   return ['await $.ui("SCREEN", '+page+', '+q(modeGiven||!target?mode:'')+(record||target?', '+(record?value(record):'""'):'')
+    +(target?', '+(multiPageValue?value(multiPageValue):q(multiPage!))+', '+(tabValue?value(tabValue):q(String(tab))):'')
+    +(seconds!==undefined?', '+q(String(seconds)):secondsValue?', '+value(secondsValue):'')+');'];
   }
   case 'PAGEVALUE':{
    // PAGEVALUE(Page, Component, Property, Value) (@Pages.Page.Component.Value = … in code): the
    // screens showing that page (paired displays, the second screen) set it; see CompiledPageRuntime.
-   const page=literalName(args[0],'PAGEVALUE page'),component=literalName(args[1],'PAGEVALUE component');
+   const page=nameCode(args[0],'PAGEVALUE page',scope),component=nameCode(args[1],'PAGEVALUE component',scope);
    const property=literalName(args[2],'PAGEVALUE property');
    if(!/^(?:value|text)$/i.test(property)&&!uiProperty(property))
     fail(property+' cannot be set on another page: use Value, Caption, Visible, Disabled or a colour');
    scope.ui.add('PAGEVALUE');
-   return ['await $.ui("PAGEVALUE", '+q(page)+', '+q(component)+', '+q(property)+', '+value(args[3])+');'];
+   return ['await $.ui("PAGEVALUE", '+page+', '+component+', '+q(property)+', '+value(args[3])+');'];
   }
   case 'RUNONPAGE':{
    // RUNONPAGE(Page, Sub) (@Pages.Page.SubName in code): that page's Public Sub runs on its screens.
    scope.ui.add('RUNONPAGE');
-   return ['await $.ui("RUNONPAGE", '+q(literalName(args[0],'RUNONPAGE page'))+', '+q(literalName(args[1],'RUNONPAGE Sub'))+');'];
+   return ['await $.ui("RUNONPAGE", '+nameCode(args[0],'RUNONPAGE page',scope)+', '+nameCode(args[1],'RUNONPAGE Sub',scope)+');'];
   }
   case 'PAIRDISPLAY':{
    // PAIRDISPLAY(Page): pair a /display screen with this device; it shows Page of this app.
    if(args.length!==1)fail('PAIRDISPLAY needs the page the screen shows, e.g. PAIRDISPLAY(CustomerDisplay)');
    scope.ui.add('PAIRDISPLAY');
-   return ['await $.ui("PAIRDISPLAY", '+q(literalName(args[0],'PAIRDISPLAY page'))+');'];
+   return ['await $.ui("PAIRDISPLAY", '+nameCode(args[0],'PAIRDISPLAY page',scope)+');'];
   }
   case 'PAIRGUEST':{
    // PAIRGUEST(App, RecordId): pair a tablet showing /display as that record's guest (a table's
    // tablet); it shows App's guest page (App Manager > Guest access).
    if(args.length!==2)fail('PAIRGUEST needs the app and the record, e.g. PAIRGUEST(SelfOrder, @recordId)');
    scope.ui.add('PAIRGUEST');
-   return ['await $.ui("PAIRGUEST", '+q(literalName(args[0],'PAIRGUEST app'))+', '+value(args[1])+');'];
+   return ['await $.ui("PAIRGUEST", '+nameCode(args[0],'PAIRGUEST app',scope)+', '+value(args[1])+');'];
   }
   case 'SIGNIN':{
    // SIGNIN(UserId, PinOrPassword, [Page]): staff sign-in on this device; the browser asks the server.
@@ -906,7 +913,7 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    if(scope.loop)fail('SIGNIN cannot run inside FOREACH');
    scope.ui.add('SIGNIN');
    return ['await $.ui("SIGNIN", '+value(args[0])+', '+value(args[1])
-    +(args.length===3?', '+q(literalName(args[2],'SIGNIN page')):'')+');'];
+    +(args.length===3?', '+nameCode(args[2],'SIGNIN page',scope):'')+');'];
   }
   case 'CLOSESCREEN':case 'LOCKSCREEN':{
    scope.ui.add(node.name);
@@ -954,9 +961,10 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
   }
   case 'PRINT':{
    scope.ui.add('PRINT');
-   return ['await $.ui("PRINT", '+q(literalName(args[0],'print template'))+', '+value(args[1])+');'];
+   // PRINT(template, record, [printer]): the Named Device to print on; without one the browser's print window opens.
+   return ['await $.ui("PRINT", '+nameCode(args[0],'print template',scope)+', '+value(args[1])+(args[2]?', '+value(args[2]):'')+');'];
   }
-  case 'FLOW':scope.ui.add('FLOW');return ['await $.ui("FLOW", '+q(literalName(args[0],'Flow name'))+');'];
+  case 'FLOW':scope.ui.add('FLOW');return ['await $.ui("FLOW", '+nameCode(args[0],'Flow name',scope)+');'];
   // Device steps (GPS, PDF drawn in the browser) and WAIT (resumes later) stay with the
   // action engine: the page keeps working, this action is listed in codeIssues.
   // WAIT: the steps after it are saved as a scheduled action (durable server job) in the
@@ -985,7 +993,7 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    const alias=last?.kind==='call'&&last.name==='AS'?takeAlias(args.pop(),scope,'AS needs one name'):'';
    if(node.name==='LOCATION'&&!alias)return fail('LOCATION needs AS(name)');
    scope.data=true;scope.ui.add(node.name);
-   const list=node.name==='CREATEPDF'?[q(literalName(args[0],'print template')),...args.slice(1).map(value)]:[];
+   const list=node.name==='CREATEPDF'?[nameCode(args[0],'print template',scope),...args.slice(1).map(value)]:[];
    return [(alias?'v['+q(alias)+'] = ':'')+'await $.service('+q(node.name)+', ['+list.join(', ')+']);'];
   }
   case 'GUESTLINK':{
@@ -994,30 +1002,31 @@ function stepCode(node:Expression,scope:ActionScope):string[]{
    const alias=last?.kind==='call'&&last.name==='AS'?takeAlias(args.pop(),scope,'AS needs one name'):'';
    if(!alias||args.length!==2)fail('GUESTLINK needs the app, the record and AS(x), e.g. GUESTLINK(SelfOrder, @recordId, AS(g))');
    scope.data=true;
-   return ['v['+q(alias)+'] = await $.service("GUESTLINK", ['+q(literalName(args[0],'GUESTLINK app'))+', '+value(args[1])+']);'];
+   return ['v['+q(alias)+'] = await $.service("GUESTLINK", ['+nameCode(args[0],'GUESTLINK app',scope)+', '+value(args[1])+']);'];
   }
   case 'EMAIL':case 'WHATSAPP':case 'SMS':{
    const last=args.at(-1);
    const alias=last?.kind==='call'&&last.name==='AS'?takeAlias(args.pop(),scope,'AS needs one name'):'';
    // Runs on the server only: the messages are sent after the save.
    scope.data=true;
-   const list=[q(literalName(args[0],'Named Credential')),...args.slice(1).map(value)];
+   const list=[nameCode(args[0],'Named Credential',scope),...args.slice(1).map(value)];
    return [(alias?'v['+q(alias)+'] = ':'')+'await $.service('+q(node.name)+', ['+list.join(', ')+']);'];
   }
-  // CALLOUT('QR.CreateOrder', 'Amount', x, ..., AS(qo)): the connector holds the Named Credential;
+  // CALLOUT('PayPal.CreateOrder', 'Amount', x, ..., AS(qo)): the connector holds the Named Credential;
   // the server checks connector, credential and device first and stops at once if one is missing.
   case 'CALLOUT':{
    const last=args.at(-1);
    const alias=last?.kind==='call'&&last.name==='AS'?takeAlias(args.pop(),scope,'AS needs one name'):'';
    const first=args.shift();
-   const operation=first?.kind==='literal'||first?.kind==='reference'?String(first.value):'';
-   if(!/^[A-Za-z][A-Za-z0-9_]{0,79}\.[A-Za-z][A-Za-z0-9_]{0,79}$/.test(operation))
-    return fail("CALLOUT needs 'Connector.Operation', for example 'QR.CreateOrder'");
+   const fromValue=isNameValue(first,root=>scope.aliases.has(root));
+   const operation=!fromValue&&(first?.kind==='literal'||first?.kind==='reference')?String(first.value):'';
+   if(!fromValue&&!/^[A-Za-z][A-Za-z0-9_]{0,79}\.[A-Za-z][A-Za-z0-9_]{0,79}$/.test(operation))
+    return fail("CALLOUT needs 'Connector.Operation', for example 'PayPal.CreateOrder'");
    if(args.length%2)return fail('CALLOUT needs field and value pairs');
    const pairs:string[]=[];
    for(let i=0;i<args.length;i+=2)pairs.push(q(literalName(args[i],'CALLOUT field'))+': '+value(args[i+1]));
    scope.data=true;
-   return [(alias?'v['+q(alias)+'] = ':'')+'await $.service("CALLOUT", ['+q(operation)+', {'+pairs.join(', ')+'}]);'];
+   return [(alias?'v['+q(alias)+'] = ':'')+'await $.service("CALLOUT", ['+(fromValue?nameCode(first,"CALLOUT 'Connector.Operation'",scope):q(operation))+', {'+pairs.join(', ')+'}]);'];
   }
   // REPEAT(step, until, every, max): runs the step, stops when `until` is TRUE; waits between
   // tries on the server (55 seconds in all at most, so a missing reply never hangs the till).

@@ -54,7 +54,7 @@ test('receipt printer image: ESC/POS raster in bands, then feed and cut',()=>{
  assert.deepEqual(DIRECT_PRINT_CONNECTIONS,['USB','Serial','Bluetooth','Network']);
 });
 
-test('PRINT() prints straight away: no own preview, receipt printer first, A4 size never forced',()=>{
+test('PRINT() prints straight away: no own preview, the printer given first, A4 size never forced',()=>{
  const runtime=read('../src/core/pages/PageCompiler/CompiledPageRuntime.tsx');
  assert.match(runtime,/import\('\.\.\/PageRuntime\/printTemplate'\)\)\.printTemplate\(/);
  assert.doesNotMatch(runtime,/width:794,height:1123/);
@@ -62,7 +62,7 @@ test('PRINT() prints straight away: no own preview, receipt printer first, A4 si
  assert.doesNotMatch(dialog,/Print \/ Save PDF/);
  assert.match(dialog,/opacity:0;pointer-events:none/);
  const print=read('../src/core/pages/PageRuntime/printTemplate.ts');
- assert.match(print,/findDefaultDevice\(request,'Receipt Printer'\)/);
+ assert.match(print,/findNamedDevice\(request,printer\)/);
  assert.match(print,/win\.print\(\)/);
  const cloud=read('../../server/src/system-support/cloudprnt-routes.ts');
  assert.match(cloud,/ADD COLUMN IF NOT EXISTS media_type/);

@@ -19,14 +19,6 @@ export async function loadDevices(request:Request):Promise<NamedDevice[]>{
  const result=await request<{records?:NamedDevice[]}>('/records/NamedDevice?limit=200');
  return Array.isArray(result.records)?result.records:[];
 }
-/** Only one default per device type (and per connector for card readers). */
-export async function makeDefault(request:Request,devices:readonly NamedDevice[],chosen:NamedDevice){
- for(const other of devices){
-  if(!other.Id||other.Id===chosen.Id||!other.IsDefault||other.DeviceType!==chosen.DeviceType)continue;
-  await request('/records/NamedDevice/'+encodeURIComponent(other.Id),{method:'PUT',body:JSON.stringify({IsDefault:false})});
- }
- if(chosen.Id)await request('/records/NamedDevice/'+encodeURIComponent(chosen.Id),{method:'PUT',body:JSON.stringify({IsDefault:true})});
-}
 
 export default function NamedDevices({request,canManage=true}:{request:Request;canManage?:boolean}){
  const [devices,setDevices]=useState<NamedDevice[]>([]);
@@ -102,14 +94,8 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
   try{
    const Id=draft.Id;
    const values=namedDeviceSaveValues(draft);
-   const saved=Id
-    ?await request<{record:NamedDevice}>('/records/NamedDevice/'+encodeURIComponent(Id),{method:'PUT',body:JSON.stringify(values)})
-    :await request<{record:NamedDevice}>('/records/NamedDevice',{method:'POST',body:JSON.stringify(values)});
-   const record={...draft,...(saved.record??{})};
-   // Terminals have no Default tick and saving one clears IsDefault; never
-   // un-default other devices on a terminal's behalf.
-   if(record.IsDefault&&!isTerminalDeviceType(record.DeviceType))
-    await makeDefault(request,devices,record);
+   if(Id)await request('/records/NamedDevice/'+encodeURIComponent(Id),{method:'PUT',body:JSON.stringify(values)});
+   else await request('/records/NamedDevice',{method:'POST',body:JSON.stringify(values)});
    setDraft(null);setPairing(null);setStatus('Saved.');
    await reload();
   }catch(e){setError(message(e));}finally{setBusy(false);}
@@ -130,7 +116,7 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
  return <section className="setup-card md-named-devices" aria-label="Named Devices">
   <header className="md-named-devices-head">
    <div><h1>Named Devices</h1>
-    <p>Card readers, printers, cash drawers, scanners and customer screens. Card readers use an installed connector. USB, Bluetooth and serial devices: Find device once on each till (Chrome or Edge). Network printers: Star CloudPRNT link. Actions use DEVICE("Receipt Printer","Print",text) or DEVICE("Cash Drawer","Open").</p></div>
+    <p>Card readers, printers, cash drawers, scanners and customer screens. Card readers use an installed connector. USB, Bluetooth and serial devices: Find device once on each till (Chrome or Edge). Network printers: Star CloudPRNT link. Apps use the device picked in their own settings.</p></div>
    {canManage&&<button type="button" className="btn btn-brand" onClick={()=>{setDraft({...blank});setPairing(null);setStatus('');setError('');}}>New device</button>}
   </header>
   {error&&<p role="alert" className="md-named-devices-error">{error}</p>}
@@ -160,7 +146,6 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
      :<label>Address<input value={draft.Address} onChange={e=>edit({Address:e.target.value})} placeholder="Use Find device"/></label>}
    {!terminal&&draft.Connection==='Serial'&&<label>Baud rate<select value={draft.BaudRate||'9600'} onChange={e=>edit({BaudRate:e.target.value})}>
     {SERIAL_BAUD_RATES.map(item=><option key={item}>{item}</option>)}</select></label>}
-   {!terminal&&<label className="md-named-devices-check"><input type="checkbox" checked={draft.IsDefault} onChange={e=>edit({IsDefault:e.target.checked})}/>Default {draft.DeviceType.toLowerCase()}</label>}
    <label className="md-named-devices-check"><input type="checkbox" checked={draft.Active} onChange={e=>edit({Active:e.target.checked})}/>Active</label>
    <div className="md-named-devices-actions">
     {!terminal&&draft.Connection==='Network'&&<button type="button" className="btn" onClick={()=>{edit({DeviceId:newCloudPrntKey()});
@@ -175,12 +160,12 @@ export default function NamedDevices({request,canManage=true}:{request:Request;c
    </div>
   </div>}
   <table className="slds-table md-named-devices-table">
-   <thead><tr><th>Name</th><th>Type</th><th>Connection</th><th>Connector / address</th><th>Default</th><th>Active</th><th/></tr></thead>
-   <tbody>{devices.length===0&&<tr><td colSpan={7}>No devices yet.</td></tr>}
+   <thead><tr><th>Name</th><th>Type</th><th>Connection</th><th>Connector / address</th><th>Active</th><th/></tr></thead>
+   <tbody>{devices.length===0&&<tr><td colSpan={6}>No devices yet.</td></tr>}
     {devices.map(device=><tr key={device.Id}>
      <td>{device.Name}</td><td>{device.DeviceType}</td><td>{device.Connection}</td>
      <td>{isTerminalDeviceType(device.DeviceType)?(device.Code||''):device.Connection==='Cloud API'?String(device.Connector??'').replace(/Connector$/,'')+' · '+(device.DeviceId??''):device.Connection==='Network'?'CloudPRNT':device.Address}</td>
-     <td>{device.IsDefault?'Yes':''}</td><td>{device.Active?'Yes':'No'}</td>
+     <td>{device.Active?'Yes':'No'}</td>
      <td className="md-named-devices-row-actions">{canManage&&<>
       <button type="button" className="btn btn-small" onClick={()=>{setDraft({...blank,...device,Code:String(device.Code??''),Location:String(device.Location??'')});setPairing(null);}}>Edit</button>
       <button type="button" className="btn btn-small" onClick={()=>void remove(device)}>Remove</button></>}</td>

@@ -7,7 +7,7 @@ import type {FlowRecordQuery} from '../system-files/flow-record-query.js';
 /**
  * Network receipt printers with Star CloudPRNT. No helper app: the printer itself polls
  * https://<site>/api/cloudprnt/<device key> (the key is the Named Device's Device ID), collects
- * the next job and confirms it. DEVICE("Receipt Printer","Print",text) queues text jobs here,
+ * the next job and confirms it. DEVICE(device,"Print",text) queues text jobs here,
  * and PRINT(template,...) queues the rendered Print Template as a PNG image.
  * Only a hash of the key is stored; jobs expire after a day.
  */
@@ -55,7 +55,7 @@ export function registerCloudPrntPublicRoutes(app:Express,db:SqlPersistence){
   const job=await next(key);
   if(!job){res.status(404).end();return;}
   await db.query(`UPDATE md_device_print_jobs SET status='sent',updated_at=now() WHERE id=$1`,[job.id]);
-  // CloudPRNT job options: cut after the receipt; DEVICE("Cash Drawer","Open") kicks the drawer.
+  // CloudPRNT job options: cut after the receipt; DEVICE(device,"Open") kicks the drawer.
   res.setHeader('X-Star-Cut','full; feed=true');
   if(job.drawer)res.setHeader('X-Star-CashDrawer','start');
   if(job.media_type==='image/png')res.type('image/png').send(Buffer.from(job.content,'base64'));

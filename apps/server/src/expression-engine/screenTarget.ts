@@ -19,6 +19,24 @@ function plainName(node:Expression|undefined):string|null{
  const value=node?.kind==='reference'?String(node.value):node?.kind==='literal'&&typeof node.value==='string'?node.value:'';
  return /^[A-Za-z][A-Za-z0-9_]*$/.test(value)&&!modeOf(node!)?value:null;
 }
+/** Names or numbers that come from values cannot be told apart by their look, so they go by
+ * position: [mode], [record], MultiPage, tab, [seconds]. SCREEN(Till, popup, id, Pages, @ThisPage.Tab.Value) */
+function byPosition(args:readonly Expression[]):ReturnType<typeof screenArguments>{
+ let mode:string|undefined;
+ const rest=args.filter(arg=>{
+  if(arg.kind==='literal'&&arg.value===null)return false;
+  const word=modeOf(arg);
+  if(word&&!mode){mode=word;return false;}
+  return true;
+ });
+ if(rest.length<2||rest.length>4)throw Error('SCREEN takes the page, then mode, record, MultiPage, tab and seconds');
+ const [record,section,tab,seconds]=rest.length===2?[undefined,...rest]:rest;
+ const typed=plainName(section),number=wholeNumber(tab),time=wholeNumber(seconds);
+ if(time!==null&&(time<1||time>60))throw Error('SCREEN seconds are 1-60');
+ return {mode:mode??'current',modeGiven:Boolean(mode),...(record?{record}:{}),
+  ...(typed?{multiPage:typed}:{multiPageValue:section!}),...(number!==null?{tab:number}:{tabValue:tab!}),
+  ...(time!==null?{seconds:time}:seconds?{secondsValue:seconds}:{})};
+}
 /**
  * SCREEN(Page, ...): after the page, the inputs may come in any order and may be blank.
  *  - a mode word (current, popup, newwindow, second) is the mode;
@@ -30,7 +48,9 @@ function plainName(node:Expression|undefined):string|null{
  *   SCREEN(Payment, popup, @ThisPage.Cart.recordId)   SCREEN(CustomerDisplay, Steps, 2, 5)
  */
 export function screenArguments(args:readonly Expression[]):{mode:string;modeGiven:boolean;record?:Expression;
- multiPage?:string;tab?:number;seconds?:number}{
+ multiPage?:string;tab?:number;seconds?:number;
+ /** The MultiPage, tab or seconds come from a value (a setting, a variable). */
+ multiPageValue?:Expression;tabValue?:Expression;secondsValue?:Expression}{
  if(args.length>5)throw Error('SCREEN takes the page and up to 5 more: mode, record, MultiPage, tab and seconds');
  let mode:string|undefined,record:Expression|undefined,multiPage:string|undefined,tab:number|undefined,seconds:number|undefined;
  for(let index=0;index<args.length;index++){
@@ -53,8 +73,8 @@ export function screenArguments(args:readonly Expression[]):{mode:string;modeGiv
    mode=asMode;
    continue;
   }
-  if(wholeNumber(arg)!==null)throw Error('SCREEN needs the MultiPage name before the tab number, e.g. SCREEN(Page, MyPages, 1)');
-  if(record)throw Error('SCREEN has two records: use current, popup, fullscreen, newwindow or second for the mode');
+  if(wholeNumber(arg)!==null&&!record)throw Error('SCREEN needs the MultiPage name before the tab number, e.g. SCREEN(Page, MyPages, 1)');
+  if(record)return byPosition(args);
   record=arg;
  }
  if(seconds!==undefined&&(mode&&mode!=='current'))throw Error('SCREEN seconds only switch a tab where the page shows');

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fieldNameErrors} from '../../server/src/page-compiler/code/checkPageFormulas';
-import {pickDevice} from '../../server/src/expression-engine/ActionDevices';
+import {findNamedDevice,clearDeviceCache} from '../../server/src/expression-engine/ActionDevices';
 
 const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
 const objects=[{apiName:'Cart',fields:[{apiName:'Status'},{apiName:'Total'}]},
@@ -16,13 +16,22 @@ test('Save/Publish: a bad field name is an error at once (not when the button ru
  assert.deepEqual(fieldNameErrors('=COUNTIFS(Basket, Status, "Open")',objects),['Unknown object Basket in COUNTIFS']);
 });
 
-test('Devices: this till\'s own printer first, then the tenant default, then the only one',()=>{
- const till='11111111-1111-4111-8111-111111111111';
- const own={Name:'Till 2 printer',AttachedTill:till},other={Name:'Default',IsDefault:true};
- assert.equal(pickDevice([other,own] as never,till)?.Name,'Till 2 printer');
- assert.equal(pickDevice([other,own] as never,'')?.Name,'Default');
- assert.equal(pickDevice([{Name:'Only'}] as never,till)?.Name,'Only');
- assert.equal(pickDevice([{Name:'A'},{Name:'B'}] as never,till),undefined);
+test('Devices: the one chosen is used, by Id or name; blank, unknown and doubled names say so',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',asked:string[]=[];
+ let records:unknown[]=[{Id:id,Name:'Front printer'}];
+ const request=async(path:string)=>{asked.push(decodeURIComponent(path));return {records} as never;};
+ clearDeviceCache();
+ assert.equal((await findNamedDevice(request as never,id)).Name,'Front printer');
+ assert.match(asked[0],/"field":"Id"/);
+ assert.equal((await findNamedDevice(request as never,{Id:id})).Name,'Front printer','a lookup may arrive as its record');
+ assert.equal(asked.length,1,'read once');
+ await findNamedDevice(request as never,'Front printer');
+ assert.match(asked[1],/"field":"Name"/);
+ await assert.rejects(findNamedDevice(request as never,''),/No device chosen/);
+ records=[];
+ await assert.rejects(findNamedDevice(request as never,'Receipt Printer'),/was not found/,'a device type is no longer a shortcut');
+ records=[{Name:'A'},{Name:'A'}];
+ await assert.rejects(findNamedDevice(request as never,'A'),/Several Named Devices/);
 });
 
 test('Network printer: a template receipt is queued as the PNG (it printed blank), the drawer gets its kick',()=>{

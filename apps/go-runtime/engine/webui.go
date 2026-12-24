@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +73,19 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 	handle("DELETE /records/{object}/{id}", server.uiDelete)
 	handle("POST /till-device/current", server.uiTill)
 	handle("POST /apps/{app}/flows/{flow}/execute", server.uiFlow)
+	handle("POST /action-formulas/device-job", server.uiDeviceJob)
+	// What a formula asks for after the tap: SIGNIN, PAIRDISPLAY, PAIRGUEST,
+	// a value or a Sub on another screen, and a PDF drawn by CREATEPDF.
+	for route, run := range map[string]sessionHandler{
+		"/me/staff-signin": server.uiStaffSignIn, "/media-assets": server.uiSaveFile,
+		"/screens/approve": server.handleScreenApprove, "/screens/list": server.handleScreenList,
+		"/screens/rename": server.handleScreenRename, "/screens/revoke": server.handleScreenRevoke,
+		"/screens/session": server.handleScreenSession, "/screens/current-session": server.handleScreenCurrentSession,
+		"/screens/tab": server.handleScreenTab, "/screens/value": server.handleScreenValue,
+		"/screens/run": server.handleScreenRun, "/screens/corner": server.handleScreenCorner,
+	} {
+		mux.HandleFunc("POST "+uiPrefix+route, server.requireSession(run))
+	}
 	server.registerLiveRoutes(mux, handle)
 	mux.HandleFunc("GET "+uiPrefix+"/live-changes", server.requireSession(server.uiLive))
 }
@@ -729,6 +744,138 @@ func (server *Server) uiLive(writer http.ResponseWriter, request *http.Request, 
 			}
 		}
 	}
+}
+
+// --- after the tap ---
+
+type sessionHandler = func(http.ResponseWriter, *http.Request, Session)
+
+// uiStaffSignIn is SIGNIN: another person takes over this device
+// (POST /api/me/staff-signin).
+func (server *Server) uiStaffSignIn(writer http.ResponseWriter, request *http.Request, session Session) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if request.Header.Get("X-Une-Guest") == "1" {
+		writePlainError(writer, http.StatusForbidden, "Guest screens cannot sign staff in")
+		return
+	}
+	var body struct {
+		UserID any `json:"userId"`
+		Secret any `json:"secret"`
+	}
+	if err := readJSON(request, &body); err != nil {
+		writePlainError(writer, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	person, _ := body.UserID.(string)
+	secret, _ := body.Secret.(string)
+	ctx := WithClientIP(request.Context(), clientAddress(request))
+	next, tokens, err := server.services.Sessions.SignInPerson(ctx, session, person, secret)
+	server.core.takePendingSignIn(session)
+	if err != nil {
+		var known *Error
+		switch {
+		case errors.As(err, &known) && known.Code == CodeConflict:
+			writePlainError(writer, http.StatusLocked, known.Message)
+		case errors.As(err, &known) && known.Code == CodePermissionDenied:
+			writePlainError(writer, http.StatusForbidden, known.Message)
+		case errors.As(err, &known) && known.Code == CodeSessionInvalid:
+			writePlainError(writer, http.StatusUnauthorized, known.Message)
+		default:
+			writeUIError(writer, err)
+		}
+		return
+	}
+	if tokens.AccessToken == "" { // a staff member: the same sign-in goes on
+		writeJSON(writer, http.StatusOK, map[string]any{"staff": map[string]any{"id": next.staffID, "name": next.staffName}})
+		return
+	}
+	writer.Header().Set("Set-Cookie", refreshCookie(request, "md_refresh", tokens.RefreshToken))
+	writeJSON(writer, http.StatusOK, map[string]any{"access_token": tokens.AccessToken,
+		"expires_in": int64(time.Until(tokens.AccessExpiresAt).Round(time.Second) / time.Second)})
+}
+
+func (server *Server) uiDeviceJob(request *http.Request, session Session) (any, error) {
+	var body struct {
+		Key, Command, Text, Image any
+	}
+	if err := readLargeJSON(request, &body, 4<<20); err != nil {
+		return nil, uiInvalid("Invalid request body")
+	}
+	text := func(value any) string { word, _ := value.(string); return word }
+	key, command := text(body.Key), strings.ToUpper(text(body.Command))
+	switch {
+	case !networkDeviceKey.MatchString(key):
+		return nil, uiInvalid("This network device has no CloudPRNT key. Create one in Setup → Named Devices.")
+	case command != "PRINT" && command != "OPEN" && command != "CUT":
+		return nil, uiInvalid("DEVICE command must be Print, Open or Cut")
+	case len([]rune(text(body.Text))) > 20000:
+		return nil, uiInvalid("DEVICE text is limited to 20,000 characters")
+	}
+	found, err := server.services.Data.Query(request.Context(), session, Query{Object: tillObject, AllFields: true, Limit: 1,
+		Filter: &Filter{Operator: FilterAnd, Children: []*Filter{{Operator: FilterEqual, Field: "DeviceId", Value: key},
+			{Operator: FilterEqual, Field: "Active", Value: true}}}})
+	if err != nil {
+		return nil, err
+	}
+	if len(found.Records) == 0 {
+		return nil, uiInvalid("Network device not found or inactive")
+	}
+	if err := server.core.queueDeviceJob(request.Context(), session, key, command, text(body.Text), text(body.Image)); err != nil {
+		return nil, err
+	}
+	return map[string]any{"queued": true}, nil
+}
+
+const uiFileBytes = 5 << 20
+
+// uiSaveFile keeps a PDF the browser drew (CREATEPDF) with the company's
+// files. Pictures are the main server's: it checks and resizes them.
+func (server *Server) uiSaveFile(writer http.ResponseWriter, request *http.Request, session Session) {
+	answer, err := server.saveFile(request, session)
+	if err != nil {
+		writeUIError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusCreated, answer)
+}
+
+func (server *Server) saveFile(request *http.Request, session Session) (any, error) {
+	ctx := request.Context()
+	if err := server.services.Permissions.Require(ctx, session, "Files", PermissionCreate); err != nil {
+		return nil, err
+	}
+	var body struct {
+		Name          string `json:"name"`
+		ContentType   string `json:"contentType"`
+		ContentBase64 string `json:"contentBase64"`
+	}
+	if err := readLargeJSON(request, &body, 8<<20); err != nil {
+		return nil, uiInvalid("Invalid media asset upload")
+	}
+	name := strings.Map(func(char rune) rune {
+		if char < 0x20 || char == 0x7f || char == '/' || char == '\\' {
+			return '_'
+		}
+		return char
+	}, body.Name)
+	name = truncateRunes(strings.TrimSpace(name), 255)
+	if name == "" {
+		return nil, uiInvalid("Invalid media asset name")
+	}
+	content, err := base64.StdEncoding.Strict().DecodeString(body.ContentBase64)
+	if body.ContentType != "application/pdf" || len(content) > uiFileBytes {
+		return nil, uiInvalid("Invalid document format or size")
+	}
+	if err != nil || len(content) < 12 || !bytes.HasPrefix(content, []byte("%PDF-")) ||
+		!bytes.Contains(content[max(0, len(content)-2048):], []byte("%%EOF")) {
+		return nil, uiInvalid("Invalid PDF document content")
+	}
+	id, err := server.core.storeMediaPDF(ctx, session, name, content)
+	if err != nil {
+		return nil, err
+	}
+	id = strings.TrimPrefix(id, "asset:")
+	return map[string]any{"id": id, "name": name, "contentType": body.ContentType, "size": len(content), "assetRef": "asset:" + id}, nil
 }
 
 // --- flows ---

@@ -1,8 +1,9 @@
 /**
  * Which server answers a call of a GO app. The GO build calls everything under /api/go/ui. The Go
- * server answers the pages, records, totals and buttons; every other call goes on to the main
- * server (/api) unchanged: sign-in, people, the app's settings, pictures, PDFs, messages, flows,
- * paired screens and live changes. Both read the same sign-in and the same database.
+ * server answers the pages, records, totals and buttons, and what a formula asks for after the tap:
+ * a flow, another person's sign-in, paired screens, network printers and a drawn PDF. Every other
+ * call goes on to the main server (/api) unchanged: signing in, people, the app's settings,
+ * pictures, flows with screens and live changes. Both read the same sign-in and the same database.
  */
 import {goApp} from './address';
 import {MAIN_OBJECTS,MAIN_SAVES} from '../../server/src/system-support/go-main-objects.js';
@@ -14,6 +15,9 @@ const MAIN='/api';
 const LIST=new Set(['limit','offset','filters','cursor','sortField','sortDirection']);
 const name=encodeURIComponent(goApp);
 const PAGES=new RegExp('^/apps/'+name+'/(?:home-page|page-script|page-code/groups|(?:pages|in-screen-pages|print-templates)/[^/]+)$');
+
+/** What a formula asks for after the tap: SIGNIN, DEVICE, PAIRDISPLAY, PAIRGUEST, a value or Sub on another screen. */
+const AFTER_TAP=/^\/(?:me\/staff-signin|action-formulas\/device-job|screens\/[a-z-]+)$/;
 
 type Read={object?:string;query?:string};
 const plain=window.fetch.bind(window);
@@ -54,6 +58,14 @@ async function route(path:string,query:string,init?:RequestInit):Promise<Respons
  const method=(init?.method??'GET').toUpperCase(),toMain=()=>plain(MAIN+path+query,init),toGo=()=>plain(GO+path+query,init);
  if(PAGES.test(path))return toGo();
  if(path.startsWith('/apps/'+name+'/page-code/'))return path.endsWith('/aggregates')?totalsCall(path,init??{},plain):codeCall(path,init??{},plain);
+ if(method==='POST'&&AFTER_TAP.test(path))return toGo();
+ // CREATEPDF keeps the PDF the page drew; a picture is checked and resized by the main server.
+ if(method==='POST'&&path==='/media-assets'&&bodyOf(init).contentType==='application/pdf')return toGo();
+ const flow=/^\/flows\/([^/]+)\/execute$/.exec(path)?.[1];
+ if(flow&&method==='POST'){
+  const answer=await plain(GO+'/apps/'+name+'/flows/'+flow+'/execute',init);
+  return answer.ok&&(await answer.clone().json() as {main?:boolean}).main?toMain():answer;
+ }
  // The live app can keep all its pages in one file on the device. A GO app's pages are its own version's.
  if(path==='/apps/'+name+'/package')return jsonAnswer({});
  if(path==='/records-batch')return readBatch(init??{});

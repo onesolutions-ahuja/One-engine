@@ -51,6 +51,7 @@ async function freePort():Promise<number>{
  return port;
 }
 
+const text2=(value:unknown):string=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a<b?-1:1)):item);
 const MIX=formulaMix(Number(process.env.FORMULA_MIX??1200)),MIX_SIZE=200;
 const MIX_PAGES=Array.from({length:Math.ceil(MIX.length/MIX_SIZE)},(_,part)=>'sums'+part);
 
@@ -70,7 +71,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
  const {NamedCredentialService,CalloutRefused}=await import('../src/system-support/named-credential-service.js');
  const {bindPublicHttpCredentialVariables,prepareFlowHttpRequest}=await import('../src/system-files/flow-http-mapping.js');
  const {FlowRuntime}=await import('../src/flow-engine/FlowEngineCore.js');
- const {TillPinService}=await import('../src/system-support/till-pin-service.js');
+ const {TillPinService,StaffPinService}=await import('../src/system-support/till-pin-service.js');
  const {registerScheduledActionWorker}=await import('../src/system-support/scheduled-action-service.js');
  const {PageRuntime}=await import('../src/system-files/page-runtime.js');
  const {AppRuntime}=await import('../src/system-files/app-runtime.js');
@@ -113,6 +114,8 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     field('Active','Checkbox'),field('Made','Date'),field('Sold','Date/Time')],
    Basket:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('Open','Checkbox'),field('SessionKey','Text(80)')],
    BasketLine:[field('Name','Text(80)'),field('Basket','Lookup(Basket)',{relatedObject:'Basket'}),field('Qty','Number(8,0)'),field('Price','Currency(12,2)')],
+   StaffMember:[field('Name','Text(80)'),field('User','Text(80)'),field('Active','Checkbox')],
+   NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('DeviceId','Text(128)'),field('Connection','Text(40)'),field('Active','Checkbox')],
   };
   for(const [name,fields] of Object.entries(objects)){
    if(!(await db.query('SELECT 1 FROM md_object_definitions WHERE tenant_id=$1 AND api_name=$2',[tenant,name])).rows.length)
@@ -484,6 +487,79 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    await empty();
    if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT.replace('mix','acts'),wrong.join('\n'));
    assert.equal(wrong.length,0,wrong.length+' of '+ACTIONS.length+' differ:\n'+wrong.join('\n'));
+  });
+  await t.test('what a formula asks for after the tap: a person, a printer, a PDF, another screen',async()=>{
+   const servers=[[mainBase,'/api'],[goBase,'/api/go/ui']] as const,said:unknown[][]=[[],[]];
+   // The main server hides why a printer job is refused behind "SQL service unavailable" (503) and says it in
+   // "detail"; Go says it plainly. The reason is what must be the same.
+   const note=(server:number,what:string,answer:{status:number;body:Any},body:unknown=answer.body)=>said[server]!
+    .push(answer.body?.detail?[what,400,{error:answer.body.detail}]:[what,answer.status,body]);
+   // ---- SIGNIN ----
+   const cook=await person('cook@example.test',[['App:'+APP,'read'],['Item','read']]);
+   await new TillPinService(db).set(tenant,cook,'2468');
+   const staffId=String(await records.create(tenant,owner,'StaffMember',{Name:'Sam',User:owner,Active:true} as never));
+   await new StaffPinService(db).set(tenant,staffId,'1357');
+   for(const [server,[base,prefix]] of servers.entries()){
+    const signIn=(userId:unknown,secret:unknown)=>ask(base,'POST',prefix+'/me/staff-signin',{userId,secret});
+    for(const [who,secret] of [[cook,'1111'],[cook,'no such password'],['nobody','2468'],[ids.Tea,'2468'],[staffId,'0000'],[staffId,'word'],[cook,'']])
+     note(server,'wrong '+secret,await signIn(who,secret));
+    for(const secret of ['2468',password]){
+     const answer=await signIn(cook,secret),me=await ask(mainBase,'GET','/api/auth/me',undefined,String(answer.body.access_token));
+     note(server,'person',answer,{expires:Math.round(answer.body.expires_in/60),me:me.body?.email??me.body?.user?.email??Object.keys(me.body??{}),status:me.status});
+     assert.equal((await ask(goBase,'GET','/api/go/ui/records/Item?limit=1',undefined,String(answer.body.access_token))).status,200,'a new sign-in works on both');
+    }
+    const staff=await signIn(staffId,'1357');
+    note(server,'staff',staff,{...staff.body,kept:(await db.query('SELECT staff_name FROM md_session_staff WHERE tenant_id=$1',[tenant])).rows});
+    await db.query('DELETE FROM md_session_staff WHERE tenant_id=$1',[tenant]);
+    for(let wrong=0;wrong<6;wrong++)note(server,'locks',await signIn(cook,'1111'));
+    for(let wrong=0;wrong<6;wrong++)note(server,'locks',await signIn(staffId,'1111'));
+    await db.query('UPDATE md_users SET till_pin_failures=0,till_pin_locked_until=NULL WHERE tenant_id=$1',[tenant]);
+    await db.query('UPDATE md_staff_pins SET failures=0,locked_until=NULL WHERE tenant_id=$1',[tenant]);
+   }
+   // ---- DEVICE on a network printer, CREATEPDF ----
+   const printerKey='p'.repeat(30),tillKey='till-device-key-0001';
+   await records.create(tenant,owner,'NamedDevice',{Name:'Kitchen',DeviceType:'Printer',DeviceId:printerKey,Connection:'Network',Active:true} as never);
+   const pdf=Buffer.from('%PDF-1.4 a small one %%EOF').toString('base64');
+   for(const [server,[base,prefix]] of servers.entries()){
+    for(const body of [{key:printerKey,command:'Print',text:'Hello £5'},{key:printerKey,command:'open'},{key:printerKey,command:'dance'},{key:'short',command:'print'},
+     {key:'q'.repeat(30),command:'print',text:'x'},{key:printerKey,command:'print',image:'AAAA'}])
+     note(server,'printer '+body.command,await ask(base,'POST',prefix+'/action-formulas/device-job',body));
+    note(server,'jobs',{status:0,body:(await db.query('DELETE FROM md_device_print_jobs WHERE tenant_id=$1 RETURNING key_hash,content,media_type,drawer,created_by',[tenant])).rows
+     .map(row=>JSON.stringify(row)).sort()});
+    for(const body of [{name:'slip/1.pdf',contentType:'application/pdf',contentBase64:pdf},{name:'x.pdf',contentType:'application/pdf',contentBase64:'AAAA'},{name:' ',contentType:'application/pdf',contentBase64:pdf}]){
+     const answer=await ask(base,'POST',prefix+'/media-assets',body);
+     note(server,'file',answer,{...answer.body,id:typeof answer.body.id,assetRef:answer.body.assetRef===('asset:'+answer.body.id)});
+     if(answer.body.id){const kept=await ask(mainBase,'GET','/api/media-assets/'+answer.body.id);assert.equal(kept.body.contentBase64,pdf);}
+    }
+   }
+   // ---- PAIRDISPLAY, PAIRGUEST, @Pages.Page.Component.Value, @Pages.Page.Sub, SCREEN(page, MultiPage, n) ----
+   await records.create(tenant,owner,'NamedDevice',{Name:'Till 1',DeviceType:'POS Terminal',DeviceId:tillKey,Active:true} as never);
+   for(const [server,[base,prefix]] of servers.entries()){
+    const post=(path:string,body:unknown)=>ask(base,'POST',prefix+'/screens/'+path,body),screenKey='screen-key-number-000'+server;
+    const started=await ask(mainBase,'POST','/api/auth/screen/start',{screenKey});
+    assert.equal(started.status,200,JSON.stringify(started.body));
+    const once=(body:Any)=>JSON.parse(JSON.stringify(body??null,(key,value)=>/^(id|.*At|expires.*)$/i.test(key)?typeof value:value));
+    const steps:Array<[string,unknown]>=[['approve',{code:'0000',deviceKey:tillKey,appId:APP,pageApiName:'pay',name:'Front'}],
+     ['approve',{code:started.body.code,deviceKey:tillKey,appId:APP,pageApiName:'pay',name:'Front'}],
+     ['approve',{code:started.body.code,deviceKey:tillKey,appId:APP,pageApiName:'pay',name:'Front'}],['list',{deviceKey:tillKey}],['list',{deviceKey:'unknown-device-key-9'}],
+     ['session',{deviceKey:tillKey,sessionId:SESSION}],['session',{deviceKey:tillKey,sessionId:'x'}],['tab',{deviceKey:tillKey,page:'pay',multiPage:'Pages',tab:2}],
+     ['tab',{deviceKey:tillKey,page:'pay',multiPage:'Pages',tab:'x'}],['value',{deviceKey:tillKey,page:'pay',component:'t',property:'Value',value:'£5'}],
+     ['value',{deviceKey:tillKey,page:'pay',component:'t',property:'Visible',value:false}],['value',{deviceKey:tillKey,page:'no page',component:'t',property:'Value',value:1}],
+     ['run',{deviceKey:tillKey,page:'pay',sub:'ShowIt'}],['run',{deviceKey:tillKey,page:'pay',sub:'ShowIt'}],['current-session',{mirrorKey:tillKey}],['current-session',{mirrorKey:'none'}]];
+    for(const [path,body] of steps){const answer=await post(path,body);note(server,path,answer,once(answer.body));}
+    const shown=await ask(mainBase,'POST','/api/auth/screen/poll',{poll:started.body.poll});
+    note(server,'the screen opens',shown,Object.keys(shown.body??{}).filter(key=>key!=='refresh_token').sort());
+    const paired=(await post('list',{deviceKey:tillKey})).body.screens[0];
+    for(const [path,body] of [['rename',{id:paired.id,name:'Window',deviceKey:tillKey}],['list',{deviceKey:tillKey}],['revoke',{id:paired.id,deviceKey:tillKey}],['revoke',{id:paired.id,deviceKey:tillKey}],['list',{deviceKey:tillKey}]] as const){
+     const answer=await post(path,body);note(server,path,answer,once(answer.body));}
+    const table=await ask(mainBase,'POST','/api/auth/screen/start',{screenKey:screenKey+'g'});
+    const guest=await post('approve',{code:table.body.code,guestRecordId:ids.Tea,appId:APP,name:'Table 1'});
+    note(server,'guest',guest,once(guest.body));
+    const guests=await post('list',{guestRecordId:ids.Tea});note(server,'guests',guests,once(guests.body));
+    await db.query('DELETE FROM md_screen_pairings WHERE tenant_id=$1',[tenant]);await db.query('DELETE FROM md_screen_devices WHERE tenant_id=$1',[tenant]);
+   }
+   const differ=said[0]!.flatMap((one,index)=>text2(one)===text2(said[1]![index])?[]:['node '+text2(one)+'\n go   '+text2(said[1]![index])]);
+   assert.deepEqual([differ.length,said[1]!.length],[0,said[0]!.length],differ.join('\n'));
   });
   await t.test('every formula, alone and inside others, gives the same value on both',async()=>{
    const wrong:string[]=[],builds=await Promise.all(MIX_PAGES.map(async name=>

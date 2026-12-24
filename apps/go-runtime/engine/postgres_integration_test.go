@@ -2167,8 +2167,8 @@ func TestPostgresIntegration(t *testing.T) {
 			"DeviceId": "pg-printer-key-0123456789abcdef"}, UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		// No cash drawer of its own: it hangs off the receipt printer.
-		status, answer = post("device", map[string]any{"type": "Cash Drawer", "command": "Open"})
+		// The printer chosen in the settings; a drawer hanging off it opens too.
+		status, answer = post("device", map[string]any{"device": printer, "command": "Open"})
 		if status != http.StatusOK || answer["queued"] != true {
 			t.Fatalf("drawer %d %v", status, answer)
 		}
@@ -2176,7 +2176,7 @@ func TestPostgresIntegration(t *testing.T) {
 			pgTenant1); fmt.Sprint(jobs) != "1" {
 			t.Fatalf("queued %v", jobs)
 		}
-		if status, answer = post("device", map[string]any{"type": "Label Printer", "command": "Print"}); status != http.StatusBadRequest {
+		if status, answer = post("device", map[string]any{"device": "Label Printer", "command": "Print"}); status != http.StatusBadRequest {
 			t.Fatalf("no such device %d %v", status, answer)
 		}
 

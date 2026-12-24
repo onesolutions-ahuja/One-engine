@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -17,6 +18,7 @@ import (
 type rollupParent struct {
 	object string
 	id     string
+	child  string // only the totals over this object; "" = all
 }
 
 // rollupParentsForChild finds every rollup field whose child object
@@ -38,7 +40,7 @@ func (core *engineCore) rollupParentsForChild(ctx context.Context, session Sessi
 			if parentID == "" {
 				continue
 			}
-			parent := rollupParent{object: definition.parentObject, id: parentID}
+			parent := rollupParent{object: definition.parentObject, id: parentID, child: childObject}
 			if !seen[parent] {
 				seen[parent] = true
 				parents = append(parents, parent)
@@ -122,6 +124,18 @@ func (core *engineCore) refreshRollups(ctx context.Context, session Session, par
 	if depth > 50 {
 		return flowErrorf("Roll-Up Summary nesting limit exceeded")
 	}
+	if core.postgres() {
+		// Two tills saving lines of the same parent wait for each other here,
+		// so neither total misses the other's line.
+		ids := make([]string, 0, len(parents))
+		for _, parent := range parents {
+			ids = append(ids, parent.id)
+		}
+		if _, err := core.querierFor(ctx).query(ctx, `
+SELECT id FROM md_records WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, session.tenantID, ids); err != nil {
+			return err
+		}
+	}
 	var ancestors []rollupParent
 	seenAncestor := map[rollupParent]bool{}
 	for _, parent := range parents {
@@ -134,6 +148,9 @@ func (core *engineCore) refreshRollups(ctx context.Context, session Session, par
 		}
 		values := map[string]Value{}
 		for _, rule := range rules.rollupFields() {
+			if parent.child != "" && rule.rollupChildObject != parent.child {
+				continue
+			}
 			value, err := core.computeRollup(ctx, session, parent, rule)
 			if err != nil {
 				return err
@@ -166,6 +183,9 @@ func (core *engineCore) refreshRollups(ctx context.Context, session Session, par
 
 // computeRollup aggregates live children of one parent.
 func (core *engineCore) computeRollup(ctx context.Context, session Session, parent rollupParent, rule *fieldRule) (Value, error) {
+	if core.postgres() {
+		return core.computeRollupSQL(ctx, session, parent, rule)
+	}
 	children, err := core.rollupChildren(ctx, session, parent, rule)
 	if err != nil {
 		return nil, err
@@ -281,52 +301,194 @@ func rollupValueText(value Value) string {
 	return fmt.Sprint(value)
 }
 
-// rollupChildren reads live children pointing at the parent,
-// unstripped (rollups are system calculations, not user reads).
+// rollupChildren reads live children pointing at the parent (memory mode),
+// unstripped: rollups are system calculations, not user reads.
 func (core *engineCore) rollupChildren(ctx context.Context, session Session, parent rollupParent, rule *fieldRule) ([]Record, error) {
-	if !core.postgres() {
-		var children []Record
-		for _, record := range core.memory.objectRecords(session.tenantID, rule.rollupChildObject) {
-			if record[rule.rollupRelationship] == parent.id {
-				children = append(children, record)
-			}
+	var children []Record
+	for _, record := range core.memory.objectRecords(session.tenantID, rule.rollupChildObject) {
+		if record[rule.rollupRelationship] == parent.id {
+			children = append(children, record)
 		}
-		return children, nil
 	}
+	return children, nil
+}
+
+// computeRollupSQL is the total made by the database, exact to the penny and
+// without reading the rows (RollupAggregationManager.ts).
+func (core *engineCore) computeRollupSQL(ctx context.Context, session Session, parent rollupParent, rule *fieldRule) (Value, error) {
 	native, err := core.nativeMetadata(ctx, session.tenantID, rule.rollupChildObject)
 	if err != nil {
 		return nil, err
 	}
-	builder := &sqlBuilder{}
-	tenantParam := builder.bind(session.tenantID)
-	objectParam := builder.bind(rule.rollupChildObject)
-	parentParam := builder.bind(parent.id)
-	relationship, known := native.fields[rule.rollupRelationship]
-	if !known {
-		return nil, flowErrorf("Rollup relationship field %s not found", rule.rollupRelationship)
-	}
-	var predicate string
-	if relationship.columnName != "" {
-		predicate = fmt.Sprintf("nr.%q::text = %s", relationship.columnName, parentParam)
-	} else {
-		predicate = fmt.Sprintf("nr.extras->>%s = %s", builder.bind(rule.rollupRelationship), parentParam)
-	}
-	sql := fmt.Sprintf(`
-SELECT r.id, r.created_at, r.updated_at, COALESCE(r.owner_id, r.owner_queue_id) AS owner_id,
-  r.record_type_id, nr.extras, nr.present_fields %s
-FROM md_records r
-JOIN %q nr ON nr.tenant_id = r.tenant_id AND nr.id = r.id
-WHERE r.tenant_id = %s AND r.object_api = %s AND r.is_deleted = false AND (%s)`,
-		native.selectColumns(), native.tableName, tenantParam, objectParam, predicate)
-	rows, err := core.querierFor(ctx).query(ctx, sql, builder.args...)
+	children, err := core.loadObjectRules(ctx, session, rule.rollupChildObject, false)
 	if err != nil {
 		return nil, err
 	}
-	children := make([]Record, 0, len(rows))
-	for _, row := range rows {
-		children = append(children, native.assembleRecord(row))
+	field := func(name string) (string, nativeField, error) {
+		expression, meta, known := native.fieldExpression(name)
+		if !known {
+			return "", meta, &Error{Code: CodeUnavailable, Message: "Native field metadata unavailable: " + name}
+		}
+		return expression, meta, nil
 	}
-	return children, nil
+	builder := &sqlBuilder{}
+	tenant, object := builder.bind(session.tenantID), builder.bind(rule.rollupChildObject)
+	relation, _, err := field(rule.rollupRelationship)
+	if err != nil {
+		return nil, err
+	}
+	where := relation + " = " + builder.bind(parent.id) + "::uuid"
+	var tests []string
+	for _, filter := range rule.rollupFilters {
+		cast := ""
+		if children != nil && children.fields[filter.field] != nil {
+			cast = map[string]string{"number": "numeric", "currency": "numeric", "percent": "numeric", "boolean": "boolean",
+				"date": "date", "datetime": "timestamptz", "reference": "uuid"}[children.fields[filter.field].dataType]
+		}
+		expression, known := native.textExpression(filter.field)
+		if cast != "" {
+			expression, _, err = field(filter.field)
+			known = err == nil
+		}
+		if !known {
+			return nil, &Error{Code: CodeUnavailable, Message: "Native field metadata unavailable: " + filter.field}
+		}
+		operator := map[string]string{"Equals": "=", "Not Equal To": "IS DISTINCT FROM", "Greater Than": ">", "Less Than": "<"}[filter.operator]
+		switch {
+		case filter.operator == "Is Null":
+			tests = append(tests, expression+" IS NULL")
+		case filter.operator == "Is Not Null":
+			tests = append(tests, expression+" IS NOT NULL")
+		case filter.operator == "Contains":
+			tests = append(tests, "position("+builder.bind(filter.value)+" in "+expression+") > 0")
+		case operator == "":
+			return nil, flowErrorf("Invalid roll-up filter operator")
+		default:
+			if cast == "" {
+				cast = "text"
+			}
+			tests = append(tests, expression+" "+operator+" "+builder.bind(filter.value)+"::"+cast)
+		}
+	}
+	if len(tests) > 0 {
+		joiner := " AND "
+		if strings.EqualFold(rule.rollupFilterLogic, "Any") {
+			joiner = " OR "
+		}
+		where += " AND (" + strings.Join(tests, joiner) + ")"
+	}
+	operation := strings.ToUpper(rule.rollupOperation)
+	aggregate := "count(*)"
+	sourceType := ""
+	if operation != "COUNT" {
+		var source string
+		if children != nil && children.fields[rule.rollupSourceField] != nil {
+			sourceType = children.fields[rule.rollupSourceField].dataType
+		}
+		if sourceType == "formula" {
+			source, err = core.productFormulaSQL(ctx, session, native, children, rule.rollupSourceField)
+		} else {
+			source, _, err = field(rule.rollupSourceField)
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch operation {
+		case "SUM":
+			aggregate = "COALESCE(sum(" + source + "), 0)"
+		case "MIN", "MAX":
+			aggregate = strings.ToLower(operation) + "(" + source + ")"
+		default:
+			return nil, flowErrorf("Invalid roll-up summary operation")
+		}
+	}
+	rows, err := core.querierFor(ctx).query(ctx, fmt.Sprintf(`
+SELECT (%s)::text AS value FROM md_records r JOIN %q nr ON nr.tenant_id = r.tenant_id AND nr.id = r.id
+WHERE r.tenant_id = %s AND r.object_api = %s AND r.is_deleted = false AND NOT nr.is_deleted AND %s`,
+		aggregate, native.tableName, tenant, object, where), builder.args...)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 || rows[0]["value"] == nil {
+		return nil, nil
+	}
+	text := rowString(rows[0], "value")
+	if sourceType == "date" || sourceType == "datetime" {
+		return text, nil
+	}
+	return strconv.ParseFloat(text, 64)
+}
+
+var productFormula = regexp.MustCompile(`^\s*\$Record\.(\w+)\s*\*\s*\$Record\.(\w+)\.(\w+)\s*$`)
+
+// productFormulaSQL: a total over "this line's number times a number of the
+// record it points at", always with the pointed-at record as it is now.
+func (core *engineCore) productFormulaSQL(ctx context.Context, session Session, native *nativeObject, rules *objectRules, source string) (string, error) {
+	factors := productFormula.FindStringSubmatch(rules.fields[source].formulaExpression)
+	if factors == nil {
+		return "", flowErrorf("Unsupported roll-up source formula")
+	}
+	lookup := rules.fields[factors[2]]
+	if lookup == nil || lookup.relatedObject == "" {
+		return "", flowErrorf("Unknown roll-up formula lookup")
+	}
+	related, err := core.nativeMetadata(ctx, session.tenantID, lookup.relatedObject)
+	if err != nil {
+		return "", err
+	}
+	own, _, ownKnown := native.fieldExpression(factors[1])
+	link, _, linkKnown := native.fieldExpression(factors[2])
+	value, _, valueKnown := related.fieldExpression(factors[3])
+	if !ownKnown || !linkKnown || !valueKnown {
+		return "", flowErrorf("Unsupported roll-up source formula")
+	}
+	return fmt.Sprintf(`%s * (SELECT %s FROM %q other WHERE other.tenant_id = nr.tenant_id AND other.id = %s AND NOT other.is_deleted)`,
+		own, strings.ReplaceAll(value, "nr.", "other."), related.tableName, link), nil
+}
+
+// refreshFormulaRollups: a changed record can be a factor in other records'
+// totals (refreshRelatedFormulaRollups).
+func (core *engineCore) refreshFormulaRollups(ctx context.Context, session Session, object, recordID string) error {
+	if !core.postgres() {
+		return nil
+	}
+	links, err := core.querierFor(ctx).query(ctx, `
+SELECT r.object_api AS parent, r.rollup_child_object AS child, r.rollup_relationship_field AS parent_field, l.api_name AS lookup
+FROM md_field_definitions l
+JOIN md_field_definitions f ON f.tenant_id = l.tenant_id AND f.object_api = l.object_api
+JOIN md_field_definitions r ON r.tenant_id = f.tenant_id AND r.rollup_child_object = f.object_api AND r.rollup_source_field = f.api_name
+WHERE l.tenant_id = $1 AND l.related_object = $2 AND l.data_type = 'reference' AND f.data_type = 'formula' AND r.data_type = 'rollup'
+  AND strpos(f.formula_expression, '$Record.' || l.api_name || '.') > 0
+  AND l.deleted_at IS NULL AND f.deleted_at IS NULL AND r.deleted_at IS NULL`, session.tenantID, object)
+	if err != nil {
+		return err
+	}
+	for _, link := range links {
+		child := rowString(link, "child")
+		native, err := core.nativeMetadata(ctx, session.tenantID, child)
+		if err != nil {
+			return err
+		}
+		parent, _, parentKnown := native.fieldExpression(rowString(link, "parent_field"))
+		lookup, _, lookupKnown := native.fieldExpression(rowString(link, "lookup"))
+		if !parentKnown || !lookupKnown {
+			continue
+		}
+		rows, err := core.querierFor(ctx).query(ctx, fmt.Sprintf(`
+SELECT DISTINCT (%s)::text AS id FROM %q nr WHERE nr.tenant_id = $1 AND NOT nr.is_deleted AND %s = $2::uuid AND %s IS NOT NULL`,
+			parent, native.tableName, lookup, parent), session.tenantID, recordID)
+		if err != nil {
+			return err
+		}
+		var parents []rollupParent
+		for _, row := range rows {
+			parents = append(parents, rollupParent{object: rowString(link, "parent"), id: rowString(row, "id"), child: child})
+		}
+		if err := core.refreshRollups(ctx, session, parents, 0); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeRollupValues writes rollup results directly to the parent:

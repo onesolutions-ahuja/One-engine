@@ -10,6 +10,7 @@ import {execFileSync,spawn,type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {formulaMix} from './fixtures/formulaMix.js';
+import {RICH_TEXT} from './fixtures/richText.js';
 import {actionMix,flowMix,waitMix} from './fixtures/actionMix.js';
 import {createServer as createHttp} from 'node:http';
 import {createServer} from 'node:net';
@@ -114,9 +115,20 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     field('Active','Checkbox'),field('Made','Date'),field('Sold','Date/Time')],
    Basket:[field('Name','Text(80)'),field('Total','Currency(12,2)'),field('Open','Checkbox'),field('SessionKey','Text(80)')],
    BasketLine:[field('Name','Text(80)'),field('Basket','Lookup(Basket)',{relatedObject:'Basket'}),field('Qty','Number(8,0)'),field('Price','Currency(12,2)')],
-   StaffMember:[field('Name','Text(80)'),field('User','Text(80)'),field('Active','Checkbox')],
+   StaffMember:[field('Name','Text(80)'),field('User','Lookup(User)',{relatedObject:'User'}),field('Active','Checkbox'),field('PinSet','Checkbox'),
+    field('PermissionSet','Lookup(PermissionSet)',{relatedObject:'PermissionSet'})],
+   Kinds:[field('Name','Text(12)',{required:true,unique:true}),field('Note','Long Text Area'),field('Rich','Rich Text Area'),field('Mail','Email'),field('Phone','Phone'),
+    field('Site','URL'),field('Colour','Picklist',{picklistValues:['Red','Green']}),field('Free','Picklist',{picklistValues:['A'],picklistRestricted:false}),
+    field('Tags','Multi-Select Picklist',{picklistValues:['x','y','z']}),field('Num','Number(6,2)'),field('Whole','Number(4,0)',{defaultValue:7}),field('Pct','Percent(5,2)'),
+    field('Yes','Checkbox',{defaultValue:true}),field('Day','Date'),field('At','Date/Time'),field('Hour','Time'),field('Item','Lookup(Item)',{relatedObject:'Item'}),
+    field('Who','Lookup(User)',{relatedObject:'User'}),field('No','Auto Number',{autoNumberFormat:'K-{0000}'}),field('YearNo','Auto Number',{autoNumberFormat:'{Colour}/{YYYY}/{00}'}),
+    field('SeriesNo','Auto Number',{autoNumberFormat:'{Colour}-{0}'}),field('Place','Geolocation'),field('Home','Address'),field('Secret','Text (Encrypted)'),
+    field('Pic','Image'),field('Doc','File'),field('Double','Formula(Number)',{formula:{expression:'BLANKVALUE(Num,0) * 2',returnType:'Number'}})],
+   KindsLine:[field('Name','Text(80)'),field('Kinds','Master-Detail(Kinds)',{relatedObject:'Kinds'}),field('Qty','Number(8,2)')],
    NamedDevice:[field('Name','Text(80)'),field('DeviceType','Text(40)'),field('DeviceId','Text(128)'),field('Connection','Text(40)'),field('Active','Checkbox')],
   };
+  // People and rights are system objects of every company.
+  for(const name of ['User','PermissionSet'])await db.query('INSERT INTO md_object_definitions(tenant_id,api_name,label,is_system) VALUES($1,$2,$2,true) ON CONFLICT DO NOTHING',[tenant,name]);
   for(const [name,fields] of Object.entries(objects)){
    if(!(await db.query('SELECT 1 FROM md_object_definitions WHERE tenant_id=$1 AND api_name=$2',[tenant,name])).rows.length)
     await definitions.create(tenant,name,name,fields as never);
@@ -312,6 +324,54 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
     const [a,b]=await both('GET',path);
     assert.equal(Number(b.body.sum),Number(a.body.sum),path);
    }
+  });
+  await t.test('saves: every kind of field, right and wrong values, new and changed',async()=>{
+   await db.query("UPDATE md_field_definitions SET auto_number_scope_field='Item,Colour' WHERE tenant_id=$1 AND object_api='Kinds' AND api_name='SeriesNo'",[tenant]);
+   const asset=async(type:string,content:string)=>'asset:'+(await ask(mainBase,'POST','/api/media-assets',{name:'f',contentType:type,contentBase64:content})).body.id;
+   const pdf=await asset('application/pdf',Buffer.from('%PDF-1.4\n1 0 obj\nendobj\n%%EOF').toString('base64'));
+   const good:Any={Note:'Long\nnote',Rich:'<p onclick="x">Hi <b>you</b><script>bad()</script></p>',Mail:'a@b.co',Phone:'+44 20 7946 0958 x12',Site:'https://a.example/x',
+    Colour:'Red',Free:'Other',Tags:'x;z',Num:12.345,Whole:3,Pct:12.5,Yes:false,Day:'2026-02-28',At:'2026-12-24T10:00:00+02:00',Hour:'09:30',Item:ids.Tea,Who:owner,
+    Place:{latitude:51.5,longitude:-0.1},Home:{street:' 1 High St ',city:'London',postalCode:'N1'},Secret:'hush',Doc:pdf};
+   const wrong:Array<[string,unknown]>=[['Name',null],['Name','longer than twelve'],['Name',5],['Note',7],['Mail','nope'],['Mail',''],['Phone','call me'],['Site','ftp://x'],['Colour','Blue'],
+    ['Colour',''],['Tags','x;x'],['Tags','q'],['Tags',''],['Num','12'],['Num',123456],['Num',1.005],['Num',''],['Whole',2.5],['Pct',-3.333],['Yes','true'],['Yes',''],['Day','2026-02-30'],['Day','24/12/2026'],
+    ['Day',''],['At','2026-12-24T10:00:00'],['At','2026-12-24'],['At','2026-12-24T10:00:00.5Z'],['Hour','25:00'],['Hour','23:59:59.5'],['Item','x'],['Item','00000000-0000-4000-8000-000000000000'],
+    ['Who','00000000-0000-4000-8000-000000000000'],['No','K-1'],['Double',4],['Nope',1],['Place',{latitude:95,longitude:0}],['Place',{latitude:null,longitude:null}],['Place','x'],
+    ['Home',{street:'x',planet:'Mars'}],['Home',{}],['Home',null],['Secret',''],['Secret',3],['Pic',pdf],['Pic','x'],['Doc','asset:00000000-0000-4000-8000-000000000000'],['OwnerId','x'],['OwnerId',owner],
+    ['RecordTypeId','x'],['Rich','<img src="http://x/y.png">plain'],['Rich','a < b & c'],['Tags','z;x'],['Tags',null],['Free',''],['Num',-0.001],['Num',1e21]];
+   const seen=(answer:{status:number;body:Any})=>{
+    const row=answer.body?.record;
+    return row?JSON.stringify(plain({...known(row),Id:'id',...(row.Home?{Home:known(row.Home)}:{})})):JSON.stringify([answer.body?.detail?400:answer.status,answer.body?.detail??answer.body?.error]);
+   };
+   const differs:string[]=[];
+   // The two servers count on in one series: the second number is one more than the first.
+   const next=(text:string)=>text.replace(/(\d+)$/,digits=>String(Number(digits)+1).padStart(digits.length,'0'));
+   const numbers=async(name:string,values:Any)=>{
+    const made=[await ask(mainBase,'POST','/api/records/Kinds',{Name:name+' m',...values}),await ask(goBase,'POST','/api/go/ui/records/Kinds',{Name:name+' g',...values})];
+    const [a,b]=made.map(answer=>answer.body?.record);
+    if(a&&b){for(const no of ['No','YearNo','SeriesNo'])if(next(String(a[no]))!==String(b[no]))differs.push(name+' '+no+': '+a[no]+' then '+b[no]);b.Name=a.Name;for(const no of ['No','YearNo','SeriesNo'])b[no]=a[no];}
+    const [x,y]=made.map(answer=>seen(answer));
+    if(x!==y)differs.push('new '+name+' '+JSON.stringify(values)+'\n   node '+x+'\n   go   '+y);
+    return made;
+   };
+   await numbers('all',good);
+   await numbers('few',{});
+   await numbers('green',{Colour:'Green',Item:ids.Cake});
+   await numbers('green2',{Colour:'Green',Item:ids.Cake});
+   for(const [index,[name,value]] of wrong.entries())await numbers('w'+index,{[name]:value});
+   for(const [index,text] of RICH_TEXT.entries())await numbers('r'+index,{Rich:text});
+   for(const base of [mainBase+'/api',goBase+'/api/go/ui']){ // a second record of the same name is refused
+    const [first,second]=[await ask(base,'POST','/records/Kinds',{Name:'twice'+base.length}),await ask(base,'POST','/records/Kinds',{Name:'TWICE'+base.length})];
+    differs.push(...first.status===200||first.status===201?[]:['first '+JSON.stringify(first.body)],...second.status===409?[]:['second '+second.status+JSON.stringify(second.body)]);
+   }
+   const [main_,go_]=await numbers('change',good);
+   for(const [name,value] of [...wrong,...Object.entries(good)]){
+    const one=await ask(mainBase,'PATCH','/api/records/Kinds/'+main_!.body.id,{[name]:value}),two=await ask(goBase,'PATCH','/api/go/ui/records/Kinds/'+go_!.body.id,{[name]:value});
+    for(const answer of [one,two])if(answer.body?.record)for(const no of ['Name','No','YearNo','SeriesNo'])answer.body.record[no]=no;
+    const [x,y]=[one,two].map(answer=>seen(answer));
+    if(x!==y)differs.push('change '+name+' to '+JSON.stringify(value)+'\n   node '+x+'\n   go   '+y);
+   }
+   if(process.env.FORMULA_MIX_OUT)writeFileSync(process.env.FORMULA_MIX_OUT.replace('.txt','-kinds.txt'),differs.join('\n')+'\n'+log);
+   assert.deepEqual(differs,[],differs.length+' saves differ');
   });
   await t.test('a person sees and changes only what their rights allow, on both',async()=>{
    for(const [method,path,body] of [['GET','/records/Item?limit=5'],['GET','/records/Basket?limit=5'],['GET','/records/Item/typed-aggregate/Price'],

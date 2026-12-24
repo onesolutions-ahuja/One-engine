@@ -135,6 +135,9 @@ func (service *dataService) Query(ctx context.Context, session Session, query Qu
 			stripReadable[field] = readable[field]
 		}
 	}
+	if err := service.core.showEncrypted(ctx, session, query.Object, rules, result.Records...); err != nil {
+		return QueryResult{}, err
+	}
 	for index, record := range result.Records {
 		if wantedFormulas != nil {
 			if err := service.core.computeFormulaFields(ctx, session, query.Object, rules, record, wantedFormulas, readable); err != nil {

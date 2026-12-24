@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The calls of a published GO app under /api/go/ui. The app is the live UI
@@ -110,6 +112,10 @@ func siteOf(request *http.Request) string {
 
 // writeUIError answers {"error": "words"}, as the main server does.
 func writeUIError(writer http.ResponseWriter, err error) {
+	var database *pgconn.PgError
+	if errors.As(err, &database) && (database.Code == "23503" || database.Code == "23505") {
+		err = &Error{Code: CodeConflict, Message: "Policy dependency or duplicate identity conflict"}
+	}
 	recorder := &uiErrorWriter{header: http.Header{}}
 	writeError(recorder, err)
 	writeJSON(writer, recorder.status, map[string]any{"error": uiErrorText(err)})

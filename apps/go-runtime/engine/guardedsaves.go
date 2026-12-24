@@ -10,6 +10,20 @@ const (
 	staffMember = "StaffMember"
 )
 
+// limitedStaff is the Staff Member working on this sign-in when their own
+// Permission Set limits it, else "" (audit-context.ts, staffRights).
+func (core *engineCore) limitedStaff(ctx context.Context, session Session) (string, error) {
+	if session.staffID == "" || !core.postgres() {
+		return "", nil
+	}
+	rows, err := core.querierFor(ctx).query(ctx, `SELECT md_staff_permission_set($1, $2::uuid) IS NOT NULL AS limited`,
+		session.tenantID, session.staffID)
+	if err != nil || len(rows) == 0 || !rowBool(rows[0], "limited") {
+		return "", err
+	}
+	return session.staffID, nil
+}
+
 // guardedSave holds the save rules that belong to an object by name, as the
 // main server's record engine does (guardStaffRights, the cash ledger).
 func (core *engineCore) guardedSave(ctx context.Context, session Session, object, recordID string, values map[string]Value) error {
@@ -31,7 +45,11 @@ func (core *engineCore) guardedSave(ctx context.Context, session Session, object
 			return false
 		}
 		set := changed("PermissionSet")
-		staff := session.StaffID()
+		// Only a Staff Member with a Permission Set is limited.
+		staff, err := core.limitedStaff(ctx, session)
+		if err != nil {
+			return err
+		}
 		if (set || staff != "" && changed("User")) && recordID != "" {
 			// The same value again is no change.
 			prior, err := core.services.Records.Get(ctx, session.withoutStaff(), object, recordID)

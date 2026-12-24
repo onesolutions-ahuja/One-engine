@@ -169,6 +169,19 @@ func (native *nativeObject) fieldExpression(field string) (string, nativeField, 
 	}
 }
 
+// textExpression reads one field as text, as nativeValueSql(..., true) does.
+func (native *nativeObject) textExpression(field string) (string, bool) {
+	meta, ok := native.fields[field]
+	if !ok {
+		system, isSystem := systemFieldExpressions[field]
+		return system.expression + "::text", isSystem
+	}
+	if meta.columnName != "" {
+		return fmt.Sprintf(`nr.%q::text`, meta.columnName), true
+	}
+	return fmt.Sprintf(`(nr.extras->>'%s')`, field), true
+}
+
 // sqlBuilder accumulates bound parameters.
 type sqlBuilder struct {
 	args []any
@@ -469,6 +482,8 @@ func databaseValue(value Value, meta nativeField) any {
 			return boolean
 		}
 		return fmt.Sprint(value) == "true"
+	case "text[]", "double precision[]":
+		return value
 	default:
 		if text, ok := value.(string); ok {
 			return text
@@ -716,13 +731,17 @@ func (native *nativeObject) assembleRecord(row map[string]any) Record {
 	}
 	for field := range present {
 		meta, known := native.fields[field]
+		value, found := extras[field]
 		if known && meta.columnName != "" {
-			if value, ok := row["field:"+field]; ok && value != nil {
-				record[field] = normalizeFieldValue(value, meta)
+			if value, found = row["field:"+field]; !found || value == nil {
+				continue
 			}
-			continue
+			value = normalizeFieldValue(value, meta)
 		}
-		if value, ok := extras[field]; ok {
+		if meta.dataType == "geolocation" || meta.dataType == "address" {
+			value, _ = compoundValue(meta.dataType, value)
+		}
+		if found {
 			record[field] = value
 		}
 	}

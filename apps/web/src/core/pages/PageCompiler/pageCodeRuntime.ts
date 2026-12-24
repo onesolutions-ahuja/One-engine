@@ -263,6 +263,8 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
  /** A /sets request on its way: totals wait for it (the held rows may answer them, and
   * totals asked before it left went WITH it). */
  let setsLoading:Promise<unknown>|null=null;
+ /** The full read of the held rows under way, and the one asked for meanwhile. */
+ let fullRead:{session:string;done:Promise<void>}|null=null,nextRead:{session:string;done:Promise<void>}|null=null;
  const askAggregates=async()=>{
   if(setsLoading){await setsLoading.catch(()=>undefined);if(askTimer)return;}
   // One request for the whole batch: the server turns it into a few statements.
@@ -697,45 +699,27 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
   },
   hasAction:(key:string)=>Object.prototype.hasOwnProperty.call(code.actions,key),
   /** Load every record set for the current state (one request). */
-  async loadSets(rowObject='',options?:{shownOnly?:boolean;shown?:Record<string,string[]>}){
-   if(!code.recordSets.length)return;
-   const localKey=host.local?.key()??null;
-   // Page open: the held rows from last time show at once (taps and totals work at once too).
-   if(localKey&&!sets.size)void host.local!.read<{sets:Record<string,{rows:Row[];complete:boolean}>;coverage:Record<string,string[]>}>(localKey)
-    .then(saved=>{
-     if(!saved||sets.size)return;
-     for(const [key,value] of Object.entries(saved.sets??{}))if(byKey.has(key))sets.set(key,value);
-     for(const [key,ids] of Object.entries(saved.coverage??{}))shownCoverage.set(key,new Set(ids));
-     changed();
-    }).catch(()=>undefined);
-   const request=requestFor({},rowObject,options?.shown??shownNow());
-   // Page open in one request: the totals asked so far go with the record sets.
-   const bundled=[...asked.entries()].slice(0,500);
-   for(const [key] of bundled)asked.delete(key);
-   const sending=post<{ok:boolean;sets:ServerResult['sets'];values?:unknown[]}>('/page-code/sets',{...host.build,request,
-    ...(options?.shownOnly?{shownOnly:true}:{}),...(bundled.length?{aggregates:bundled.map(([,item])=>item)}:{})});
-   setsLoading=sending;
-   let answer:{ok:boolean;sets:ServerResult['sets'];values?:unknown[]};
-   try{answer=await sending;}
-   catch(error){for(const [key,item] of bundled)asked.set(key,item);throw error;}
-   finally{if(setsLoading===sending)setsLoading=null;}
-   bundled.forEach(([key,item],index)=>aggregates.set(key,totalValue(item.kind,item.object,answer.values?.[index])));
-   if(bundled.length)changed(bundled.map(([,item])=>item.object));
-   // The rows this screen already shows (shared by the screen that opened it, or kept from
-   // last time) and the server's are the same: nothing to redraw.
-   const same=Object.entries(answer.sets??{}).every(([key,value])=>{
-    const held=sets.get(key);
-    return Boolean(held)&&held!.complete===value?.complete&&JSON.stringify(held!.rows)===JSON.stringify(value?.rows);
-   });
-   for(const [key,value] of Object.entries(answer.sets??{})){
-    sets.set(key,value);
-    const parent=byKey.get(key)?.parent?.key;
-    if(parent?.startsWith(SHOWN_ROWS))shownCoverage.set(key,new Set(request.shown?.[parent.slice(SHOWN_ROWS.length)]??[]));
+  loadSets(rowObject='',options?:{shownOnly?:boolean;shown?:Record<string,string[]>}):Promise<void>{
+   if(!code.recordSets.length)return Promise.resolve();
+   if(options?.shownOnly)return readSets(rowObject,options);
+   // A page opening asks several times (its start action sets values, the till becomes known, ...):
+   // one read at a time, and everything asked meanwhile is ONE more read, made after it so it has
+   // what was saved or set in between. A new page session does not wait for the old one's rows.
+   const session=host.sessionId();
+   if(fullRead?.session===session){
+    if(nextRead?.session===session)return nextRead.done;
+    const queued={session,done:fullRead.done.catch(()=>undefined).then(()=>{
+     if(nextRead===queued)nextRead=null;
+     return api.loadSets(rowObject);
+    })};
+    nextRead=queued;
+    return queued.done;
    }
-   if(!Object.keys(answer.sets??{}).length)changed();
-   else if(!same)changed(Object.keys(answer.sets??{}).map(key=>byKey.get(key)?.object??'').filter(Boolean));
-   if(localKey)host.local!.write(localKey,{sets:Object.fromEntries(sets),
-    coverage:Object.fromEntries([...shownCoverage].map(([key,ids])=>[key,[...ids]]))});
+   const read={session,done:readSets(rowObject)};
+   fullRead=read;
+   const over=()=>{if(fullRead===read)fullRead=null;};
+   read.done.then(over,over);
+   return read.done;
   },
   /** Objects whose shown rows the held sets follow (the page reloads them when those rows change). */
   shownObjects,
@@ -819,6 +803,48 @@ export function createPageCodeRuntime(code:PageCode,host:PageCodeHost){
    }finally{release();}
   },
  };
+ /** Read the held rows (one request) and draw them when they changed. */
+ async function readSets(rowObject:string,options?:{shownOnly?:boolean;shown?:Record<string,string[]>}):Promise<void>{
+  const localKey=host.local?.key()??null;
+  // Page open: the held rows from last time show at once (taps and totals work at once too).
+  if(localKey&&!sets.size)void host.local!.read<{sets:Record<string,{rows:Row[];complete:boolean}>;coverage:Record<string,string[]>}>(localKey)
+   .then(saved=>{
+    if(!saved||sets.size)return;
+    for(const [key,value] of Object.entries(saved.sets??{}))if(byKey.has(key))sets.set(key,value);
+    for(const [key,ids] of Object.entries(saved.coverage??{}))shownCoverage.set(key,new Set(ids));
+    changed();
+   }).catch(()=>undefined);
+  const request=requestFor({},rowObject,options?.shown??shownNow());
+  // Page open in one request: the totals asked so far go with the record sets.
+  const bundled=[...asked.entries()].slice(0,500);
+  for(const [key] of bundled)asked.delete(key);
+  const sending=post<{ok:boolean;sets:ServerResult['sets'];values?:unknown[]}>('/page-code/sets',{...host.build,request,
+   ...(options?.shownOnly?{shownOnly:true}:{}),...(bundled.length?{aggregates:bundled.map(([,item])=>item)}:{})});
+  setsLoading=sending;
+  let answer:{ok:boolean;sets:ServerResult['sets'];values?:unknown[]};
+  try{answer=await sending;}
+  catch(error){for(const [key,item] of bundled)asked.set(key,item);throw error;}
+  finally{if(setsLoading===sending)setsLoading=null;}
+  bundled.forEach(([key,item],index)=>aggregates.set(key,totalValue(item.kind,item.object,answer.values?.[index])));
+  if(bundled.length)changed(bundled.map(([,item])=>item.object));
+  // The page moved to another session (a new sale) meanwhile: its own read brings its rows.
+  if(!options?.shownOnly&&host.sessionId()!==request.sessionId)return;
+  // The rows this screen already shows (shared by the screen that opened it, or kept from
+  // last time) and the server's are the same: nothing to redraw.
+  const same=Object.entries(answer.sets??{}).every(([key,value])=>{
+   const held=sets.get(key);
+   return Boolean(held)&&held!.complete===value?.complete&&JSON.stringify(held!.rows)===JSON.stringify(value?.rows);
+  });
+  for(const [key,value] of Object.entries(answer.sets??{})){
+   sets.set(key,value);
+   const parent=byKey.get(key)?.parent?.key;
+   if(parent?.startsWith(SHOWN_ROWS))shownCoverage.set(key,new Set(request.shown?.[parent.slice(SHOWN_ROWS.length)]??[]));
+  }
+  if(!Object.keys(answer.sets??{}).length)changed();
+  else if(!same)changed(Object.keys(answer.sets??{}).map(key=>byKey.get(key)?.object??'').filter(Boolean));
+  if(localKey)host.local!.write(localKey,{sets:Object.fromEntries(sets),
+   coverage:Object.fromEntries([...shownCoverage].map(([key,ids])=>[key,[...ids]]))});
+ }
  async function runTap(action:PageCode['actions'][string],key:string,ev:Row,rowObject:string,io:TapIo,release:()=>void):Promise<void>{
   {
    const batch=((++batches)%0x10000000).toString(16).padStart(8,'0');

@@ -242,6 +242,29 @@ void main() {
     expect(find.text('Cart is empty'), findsNothing);
   });
 
+  testWidgets('OK is tinted after a key, not after a press',
+      (WidgetTester tester) async {
+    await show(tester);
+    server.answer = (_) async => throw const SmartPageError('Cart is empty');
+    final SmartPageSession page = session()..start();
+    Color? behindOk() => tester
+        .widget<Container>(find
+            .ancestor(of: find.text('OK'), matching: find.byType(Container))
+            .first)
+        .color;
+    await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft);
+    await page.run('pay', 'k', 'click', null);
+    await tester.pump();
+    expect(behindOk(), const Color(0x14007AFF));
+    await tester.tap(find.text('OK'));
+    await tester.pump();
+    await page.run('pay', 'k', 'click', null);
+    await tester.pump();
+    expect(behindOk(), const Color(0x00000000));
+    await tester.tap(find.text('OK'));
+    await tester.pump();
+  });
+
   testWidgets('a page starts, repeats and runs its own Subs',
       (WidgetTester tester) async {
     await show(tester);

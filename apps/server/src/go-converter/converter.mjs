@@ -545,6 +545,7 @@ function dropBrokenData(item, ui, bindings, report) {
   const { holder } = item;
   if (Array.isArray(holder?.steps)) {
     holder.steps = brokenAction({ message: item.reason }).steps;
+    holder.broken = true;
   } else if (holder) {
     for (const key of Object.keys(holder)) delete holder[key];
     Object.assign(holder, { kind: 'literal', value: null });
@@ -558,7 +559,7 @@ function dropBrokenData(item, ui, bindings, report) {
 }
 
 /** An action that could not be converted: it tells the person, and does nothing else. */
-const brokenAction = (error) => ({ actionType: 'Formula', steps: [{ name: 'INFOSCREEN', object: '',
+const brokenAction = (error) => ({ actionType: 'Formula', broken: true, steps: [{ name: 'INFOSCREEN', object: '',
   message: { kind: 'literal', value: `This action cannot run: ${error.message}` }, body: [] }] });
 
 /** Every event by itself; a broken one is reported and says so when tapped. */

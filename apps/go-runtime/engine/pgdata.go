@@ -25,6 +25,7 @@ type nativeField struct {
 }
 
 type nativeObject struct {
+	readAt    time.Time
 	tableName string
 	fields    map[string]nativeField
 	// skipped holds fields whose metadata this runtime cannot use
@@ -55,12 +56,15 @@ var nativeSQLTypes = map[string]bool{
 	"date": true, "timestamptz": true, "text[]": true, "double precision[]": true,
 }
 
+const nativeMetaFor = 30 * time.Second
+
 func (core *engineCore) nativeMetadata(ctx context.Context, tenantID, object string) (*nativeObject, error) {
 	if !objectNamePattern.MatchString(object) {
 		return nil, &Error{Code: CodeValidation, Message: "Invalid object name"}
 	}
 	key := tenantID + "/" + object
-	if cached, ok := core.nativeMeta.Load(key); ok {
+	// A field added in App Studio is known here within half a minute.
+	if cached, ok := core.nativeMeta.Load(key); ok && time.Since(cached.(*nativeObject).readAt) < nativeMetaFor {
 		return cached.(*nativeObject), nil
 	}
 	rows, err := core.querierFor(ctx).query(ctx, `
@@ -76,7 +80,7 @@ ORDER BY f.field_api`, tenantID, object)
 	if len(rows) == 0 {
 		return nil, &Error{Code: CodeNotFound, Message: "Object has no native table"}
 	}
-	native := &nativeObject{tableName: rowString(rows[0], "table_name"),
+	native := &nativeObject{readAt: time.Now(), tableName: rowString(rows[0], "table_name"),
 		fields: map[string]nativeField{}, skipped: map[string]string{}}
 	if !nativeTablePattern.MatchString(native.tableName) {
 		return nil, &Error{Code: CodeUnavailable, Message: "Native table metadata is invalid"}

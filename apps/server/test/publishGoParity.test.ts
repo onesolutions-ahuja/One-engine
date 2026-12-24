@@ -1,14 +1,14 @@
 /**
- * The Go server and the main server give one TS app the same answers: same database, same sign-in,
- * same page. Lists, filters, totals, saves and refusals are asked of both over HTTP; every button
- * runs once on each and must save the same rows and give the page the same steps.
+ * The Go server and the main server give the live UI the same answers: same database, same sign-in,
+ * same published pages. Pages, lists, filters, totals, saves and refusals are asked of both over
+ * HTTP; every button runs once on each and must save the same rows and give the page the same steps.
  *
  * Needs METADRIVE_SQL_TEST_DATABASE_URL (throwaway) and Go; it is skipped without them.
  */
 import assert from 'node:assert/strict';
 import {execFileSync,spawn,type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -16,13 +16,13 @@ import test from 'node:test';
 
 const url=process.env.METADRIVE_SQL_TEST_DATABASE_URL;
 const go=(()=>{try{execFileSync('go',['version']);return true;}catch{return false;}})();
-const APP='shoptill',DEVICE='device-0123456789abcdef';
+const APP='shoptill';
 type Any=Record<string,any>;
 
 let placed=0;
 const place=()=>({x:20,y:20+44*placed++,width:200,height:40});
-const button=(id:string,formula:string,objectApiName?:string)=>({id,type:'smart_button',label:id,visible:true,region:'main',position:place(),
- properties:{navigatorName:id,label:id,...(objectApiName?{objectApiName}:{}),actionFlows:{click:{actionType:'Formula',formula}}}});
+const button=(id:string,formula:string,objectApiName?:string)=>({id,type:'Custom:smart_button',label:id,visible:true,region:'main',position:place(),
+ properties:{libraryComponentId:'smart_button',navigatorName:id,label:id,...(objectApiName?{objectApiName}:{}),actionFlows:{click:{actionType:'Formula',formula}}}});
 const BUTTONS:Array<[string,string,string?]>=[
  ['Add','=ACTIONS(CREATERECORD(Basket, Name, "New", Total, 4.5, Open, TRUE, AS(b)), CREATERECORD(BasketLine, Name, "Tea", Basket, b.Id, Qty, 2, Price, 2.25), INFOSCREEN("Added"))'],
  ['Tap','=ACTIONS(CREATERECORD(BasketLine, Name, @Item.Name, Qty, 1, Price, @Item.Price), SCREEN(pay, popup, @Item.Id))','Item'],
@@ -34,6 +34,10 @@ const BUTTONS:Array<[string,string,string?]>=[
  ['Put','=ACTIONS(@ThisPage.QtyBox.Value = 7, CREATERECORD(Basket, Name, "Put", Total, @ThisPage.QtyBox.Value))'],
  ['Ask','=ACTIONS(CONFIRMSCREEN("Sure?", CREATERECORD(Basket, Name, "Yes"), CREATERECORD(Basket, Name, "No")))'],
  ['Bad','=ACTIONS(CREATERECORD(Basket, Name, "Lost"), UPDATERECORD(Item, "00000000-0000-4000-8000-000000000000", Price, 1))'],
+ ['State','=ACTIONS(@ThisPage.QtyBox.Value = 9, @ThisPage.NameBox.Disabled = TRUE, CREATERECORD(Basket, Name, "State"))'],
+ ['Approve','=ACTIONS(@ThisPage.Approved.Value = "yes", CREATERECORD(Basket, Name, "Approved"))'],
+ ['Guarded','=IF(@ThisPage.Approved.Value = "yes", CREATERECORD(Basket, Name, "Allowed"), INFOSCREEN("Ask a manager"))'],
+ ['Rights','=ACTIONS(GETRECORD(PermissionSet, Name, "owner", AS(p)), CREATERECORD(Basket, Name, p.Name))'],
 ];
 
 async function freePort():Promise<number>{
@@ -56,10 +60,9 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
  const {createSystemServer}=await import('../src/system-support/server.js');
  const {convertApp}=await import('../src/go-converter/index.mjs');
  const {GoAppFolder}=await import('../src/system-support/go-publish-folder.js');
- const {goTsApp}=await import('../src/system-support/go-ts-app.js');
- const {buildTsApp}=await import('../src/system-support/publish-go-routes.js');
- const {pageServerFiles}=await import('../src/page-compiler/standalone/pageServerFiles.js');
- const {parseServerActionRequest,runServerAction}=await import('../src/page-compiler/standalone/serverActionRuntime.js');
+ const {buildLiveApp}=await import('../src/system-support/publish-go-routes.js');
+ const {PageRuntime}=await import('../src/system-files/page-runtime.js');
+ const {AppRuntime}=await import('../src/system-files/app-runtime.js');
 
  const work=mkdtempSync(join(tmpdir(),'go-parity-')),schema='go_parity_'+Date.now();
  const setup=new Pool({connectionString:url});
@@ -112,27 +115,39 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    ['tea towel',null,7,null,null,'2026-12-24','2026-12-23T23:59:59.000Z'],
   ] as const)ids[Name]=await records.create(tenant,owner,'Item',{Name,Kind,Price,Stock,Active,Made,Sold} as never);
 
-  // ---- the app: one version folder, and the same pages' code for the main server ----
-  const page=(apiName:string,components:unknown[])=>({apiName,variant:'Desktop',label:apiName,pageType:'App Page',
-   layoutMode:'free-canvas',canvasWidth:800,canvasHeight:600,components});
-  const pages={'front.Desktop':page('front',[...BUTTONS.map(([id,formula,object])=>button(id,formula,object)),
-   ...['NameBox','QtyBox'].map(id=>({id,type:'smart_textbox',label:id,visible:true,region:'main',position:place(),properties:{navigatorName:id}}))]),
-   'pay.Desktop':page('pay',[{id:'t',type:'smart_label',label:'T',visible:true,position:{x:20,y:20,width:200,height:40},properties:{text:'Pay'}}])};
+  // ---- the app: published pages, and one version folder made from them ----
+  const own=(id:string,type:string,visible=true,properties:Any={})=>({id,type:'Custom:'+type,label:id,visible,region:'main',position:place(),
+   properties:{libraryComponentId:type,navigatorName:id,...properties}});
+  const page=(apiName:string,components:unknown[],pageType='App Page')=>({apiName,label:apiName,pageType,targetObject:'',recordMode:'View',
+   layoutMode:'free-canvas',template:'Header and Main',canvasWidth:800,canvasHeight:2000,canvasFillColor:'#ffffff',status:'Active',devices:['Desktop'],
+   activationAssignments:[{id:apiName,scope:'App Default',appId:APP,formFactors:['Desktop']}],components});
+  const pageRuntime=new PageRuntime(db);
+  for(const item of [page('front',[...BUTTONS.map(([id,formula,object])=>button(id,formula,object)),own('NameBox','smart_textbox'),own('QtyBox','smart_textbox'),
+    own('Approved','smart_label',false),own('Total','smart_label',true,{label:'=SUMIFS(BasketLine, Qty, Name, "Tea")'})]),
+   page('pay',[own('t','smart_label',true,{text:'Pay'})],'In-Screen Page')]){
+   await pageRuntime.save(tenant,item.apiName,item,true);
+   await pageRuntime.saveLayoutDraft(tenant,item.apiName,'Desktop',{...item,draftRevision:0},owner);
+   await pageRuntime.publishLayout(tenant,item.apiName,'Desktop',undefined,owner,true);
+  }
+  const pages=Object.fromEntries(await Promise.all(['front','pay'].map(async name=>
+   [name+'.Desktop',{...(await pageRuntime.metadata(tenant,name,'Desktop')),variant:'Desktop'}]as const))) as Record<string,Any>;
   const converted=convertApp({tenant:{id:tenant},app:{id:appId,apiName:APP,label:APP},...pages},{memory:true,version:1,tenantId:tenant,appId,
-   schema:{objects:Object.fromEntries(Object.entries(objects).map(([name,fields])=>[name,{label:name,fields:['Id',...fields]}]))}} as never);
+   schema:{objects:Object.fromEntries([...Object.entries(objects),['PermissionSet',[field('Name','Text(80)')]] as const]
+    .map(([name,fields])=>[name,{label:name,fields:['Id',...fields]}]))}} as never);
   assert.equal(converted.status,'ok',JSON.stringify(converted.report.unsupportedGrouped));
   assert.deepEqual(converted.report.warnings.filter(line=>line.startsWith('ERROR')),[]);
   const bindings=(converted.packages.functions as Any).bindings as Record<string,{events?:Any}>;
-  const input={appApi:APP,title:APP,home:'front',pages:Object.values(pages),
-   objects:Object.entries(objects).map(([apiName,fields])=>({apiName,label:apiName,fields})) as never,
-   events:Object.fromEntries(Object.entries(bindings).filter(([,item])=>item.events).map(([key,item])=>[key,Object.keys(item.events!)]))};
-  const folder=new GoAppFolder(work,tenant,appId),version=await folder.reserve(1);
+  const ui=join(work,'ui');
+  mkdirSync(join(ui,'assets'),{recursive:true});
+  writeFileSync(join(ui,'index.html'),'<html data-go-app=""><base href="/"><title>App</title><script src="./assets/start.js"></script></html>');
+  writeFileSync(join(ui,'assets','start.js'),'start()');
+  const root=join(work,'apps'),folder=new GoAppFolder(root,tenant,appId),version=await folder.reserve(1);
   for(const name of ['manifest','ui','data','functions','permissions'] as const)await folder.write(version,name+'.json',JSON.stringify(converted.packages[name]));
-  await buildTsApp(folder,version,input);
+  const built=await buildLiveApp(folder,version,{tenantId:tenant,appApi:APP,title:APP,pages:Object.values(pages),objects:await definitions.list(tenant) as never,
+   events:Object.fromEntries(Object.entries(bindings).filter(([,item])=>item.events).map(([key,item])=>[key,item.events!]))},
+   {uiDir:ui,live:{pages:pageRuntime,apps:new AppRuntime(db),db}} as never);
   await folder.finish(version,{version,appApi:APP,tenantId:tenant,appId,appVersion:1,builtAt:''});
-  const app=goTsApp(input);
-  assert.deepEqual(Object.keys(app.actions.front!).sort(),BUTTONS.map(([id])=>id+'.click').sort(),'every button runs on the server');
-  const modules=await pageServerFiles(app.files);
+  assert.deepEqual(built.issues,['The main server runs the action Rights:click on front (Desktop): it uses PermissionSet']);
 
   // ---- both servers ----
   main=createSystemServer(db).listen(0,'127.0.0.1');
@@ -140,7 +155,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
   const mainBase='http://127.0.0.1:'+(main.address() as {port:number}).port;
   const runtimeDir=new URL('../../go-runtime/',import.meta.url).pathname,program=join(work,'go-runtime'),port=await freePort();
   execFileSync('go',['build','-o',program,'./cmd/go-runtime'],{cwd:runtimeDir,stdio:'pipe'});
-  runtime=spawn(program,[],{env:{...process.env,GO_PUBLISH_ROOT:work,DATABASE_URL:isolated.toString(),PORT:String(port)},stdio:['ignore','pipe','pipe']});
+  runtime=spawn(program,[],{env:{...process.env,GO_PUBLISH_ROOT:root,DATABASE_URL:isolated.toString(),PORT:String(port)},stdio:['ignore','pipe','pipe']});
   for(const stream of [runtime.stdout!,runtime.stderr!])stream.on('data',chunk=>{log+=chunk;});
   const goBase='http://127.0.0.1:'+port;
   for(const end=Date.now()+30_000;;await new Promise(done=>setTimeout(done,100))){
@@ -152,11 +167,7 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    const answer=await fetch(mainBase+'/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({tenantSlug:'parity',email,password})});
    assert.equal(answer.status,200,await answer.clone().text());
-   const cookie=answer.headers.getSetCookie().map(item=>item.split(';')[0]).join('; ');
-   // As the TS app does: an app token from the platform's cookie.
-   const own=await fetch(mainBase+'/api/auth/app/session',{method:'POST',headers:{'content-type':'application/json',cookie},body:JSON.stringify({app:APP})});
-   assert.equal(own.status,200,await own.clone().text());
-   return String((await own.json() as Any).access_token);
+   return String((await answer.json() as Any).access_token);
   };
   const token=await signIn('owner@example.test'),viewer=await signIn('viewer@example.test');
   const ask=async(base:string,method:string,path:string,body?:unknown,as=token)=>{
@@ -260,51 +271,120 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
    assert.equal((await ask(mainBase,'GET','/api/records/Basket?limit=1')).body.total,before+2,'the failed saves left nothing');
   });
 
-  const deps={db,records,rbac} as never,actor={tenant_id:tenant,user_id:owner};
-  const tap=(action:string,recordId='',rowObject='',more:Any={})=>({page:'front',action:action+'.click',requestId:crypto.randomUUID(),clientId:'client-1234',
-   input:{values:{NameBox_DOT_Value:'zed',QtyBox_DOT_Value:3,recordId:''},recordId,rowObject,event:{},sessionId:'99999999-9999-4999-8999-999999999999',deviceKey:DEVICE,answers:{},device:{}},...more});
+  const at='/apps/'+APP,SESSION='99999999-9999-4999-8999-999999999999';
+  const opened=async(path:string)=>{
+   const [node,go]=await both('GET',at+path);
+   assert.equal(go.status,node.status,path+JSON.stringify(go.body).slice(0,300));
+   return [node.body,go.body] as const;
+  };
+  let buildId='';
+  await t.test('the same page, layout and code file on both',async()=>{
+   for(const path of ['/pages/front?formFactor=Desktop&viewportWidth=1440&script=1','/pages/front?formFactor=Mobile&viewportWidth=390&script=1',
+    '/home-page?formFactor=Desktop&viewportWidth=1440&script=1','/in-screen-pages/pay?formFactor=Desktop&viewportWidth=900&script=1']){
+    const [node,go]=await opened(path);
+    assert.deepEqual(go.page,node.page,path);
+    assert.equal(go.script?.buildId,node.script?.buildId,path+JSON.stringify([go.script,node.script]));
+    assert.ok(go.script,path+JSON.stringify(node).slice(0,300));
+    assert.match(go.script.ticket,/^[A-Za-z0-9_-]{43}$/);
+    const code=await Promise.all([fetch(mainBase+'/api/page-builds/'+APP+'/'+node.script.buildId+'.js'),
+     fetch(goBase+'/api/go/ui/page-builds/'+APP+'/'+node.script.buildId+'.js')]);
+    assert.equal(await code[1]!.text(),await code[0]!.text());
+    if(path.startsWith('/pages/front'))buildId=go.script.buildId;
+   }
+   for(const path of ['/pages/none?formFactor=Desktop','/in-screen-pages/pay?formFactor=Tablet','/in-screen-pages/front?formFactor=Desktop','/pages/front?formFactor=Watch']){
+    const [node,go]=await both('GET',at+path);
+    assert.ok(node.status>=400&&go.status>=400,path);
+   }
+   assert.equal((await ask(goBase,'GET','/api/go/ui'+at+'/pages/front',undefined,'nobody')).status,401);
+  });
+  const picked=(name:string,Value:unknown)=>({[name]:{Id:'',Name:String(Value),Text:String(Value),Field:'',Value}});
+  const tap=(name:string,recordId?:string,rowObject='',more:Any={})=>({buildId,key:name+':click',live:{batch:'0000abcd'},
+   request:{sessionId:SESSION,state:{collectionSelections:{...picked('NameBox','zed'),...picked('QtyBox',3)},...more},rowObject,
+    event:{recordId},timeZone:'UTC'}});
   const stock=async()=>(await ask(mainBase,'GET','/api/records/Item?limit=100')).body.records as Any[];
   const reset=async(rows:Any[])=>{for(const row of rows)await records.update(tenant,owner,'Item',row.Id,{Price:row.Price,Stock:row.Stock??null});};
-  for(const [name,,object] of BUTTONS.filter(([id])=>id!=='Ask'))await t.test('button '+name+' does the same on both',async()=>{
-   const start=await stock(),request=tap(name,object?ids.Tea:'',object??'');
-   const node=await runServerAction(deps,actor,'b',modules,parseServerActionRequest(request)) as Any,afterNode=await stock();
+  const forget=()=>db.query('DELETE FROM md_page_session_values');
+  const run=async(request:unknown)=>{
+   const start=await stock();
+   await forget();
+   const node=await ask(mainBase,'POST','/api'+at+'/page-code/execute',request),afterNode=await stock();
+   await reset(start);await forget();
+   const go=await ask(goBase,'POST','/api/go/ui'+at+'/page-code/execute',request),afterGo=await stock();
    await reset(start);
-   const own=await ask(goBase,'POST','/api/go/ui/apps/'+APP+'/actions',{...request,requestId:crypto.randomUUID()}),afterGo=await stock();
-   await reset(start);
-   assert.equal(own.status===200&&own.body.ok,node.ok,JSON.stringify([node,own]));
    const rows=(list:Any[])=>list.map(known).map(({LastModifiedDate:_,...row})=>row);
    assert.deepEqual(rows(afterGo),rows(afterNode),'the same saves');
-   if(!node.ok){assert.equal(typeof own.body.error,'string');return;}
-   // New rows have their own Ids: a line's Basket is compared by its place in the answer.
-   const shape=(changes:Any[])=>{const made=changes.map(change=>change.record.Id);
-    return changes.map(({objectApiName,operation,record})=>[objectApiName,operation,plain(Object.fromEntries(Object.entries(known(record))
-     .map(([key,value])=>[key,operation==='create'&&made.includes(value)?'#'+made.indexOf(value):value])))]);};
-   assert.deepEqual(shape(own.body.changes),shape(node.changes));
-   const steps=(effects:Any[])=>effects.map(effect=>effect.box?{dialog:{kind:'info',message:effect.box.message}}:effect);
-   assert.deepEqual(steps(own.body.effects),steps(node.effects));
+   return [node.body,go.body] as const;
+  };
+  // New rows have their own Ids: a line's Basket is compared by its place in the answer.
+  const shape=(changes:Any[])=>{const made=changes.map(change=>change.record.Id);
+   return changes.map(({objectApiName,operation,record})=>[objectApiName,operation,plain(Object.fromEntries(Object.entries(known(record))
+    .map(([key,value])=>[key,operation==='create'&&made.includes(value)?'#'+made.indexOf(value):value])))]);};
+  for(const [name,,object] of BUTTONS.filter(([id])=>id!=='Rights'))await t.test('button '+name+' does the same on both',async()=>{
+   const [node,go]=await run(tap(name,object?ids.Tea:undefined,object??''));
+   assert.equal(go.ok,node.ok,JSON.stringify([node,go]));
+   if(!node.ok){assert.equal(typeof go.error,'string');return;}
+   assert.deepEqual(shape(go.changes),shape(node.changes));
+   assert.deepEqual(go.effects,node.effects);
+   assert.deepEqual(go.state,node.state);
   });
   await t.test('a question: Yes and No each save their own part, on both',async()=>{
-   for(const [answer,name] of [[true,'Yes'],[false,'No']] as const){
-    const node=await runServerAction(deps,actor,'b',modules,parseServerActionRequest(tap('Ask'))) as Any;
-    assert.deepEqual(node.needs,{kind:'confirm',message:'Sure?'});
-    const again=tap('Ask');again.input.answers={confirm:answer};
-    const said=await runServerAction(deps,actor,'b',modules,parseServerActionRequest(again)) as Any;
-    const at='/api/go/ui/apps/'+APP+'/actions',asked=await ask(goBase,'POST',at,tap('Ask'));
-    assert.deepEqual([asked.body.changes,asked.body.effects.length],[[],1]);
-    const {box}=asked.body.effects[0];
-    assert.deepEqual([box.kind,box.message],['confirm','Sure?']);
-    const own=await ask(goBase,'POST',at,tap('Ask','','',{event:answer?box.yes:box.no}));
-    assert.equal(own.body.changes[0].record.Name,name);
-    assert.equal(said.changes[0].record.Name,name);
+   for(const [answer,name] of [['yes','Yes'],['no','No']] as const){
+    const [asked]=await run(tap('Ask')),[,yes,no]=asked.effects[0].args;
+    const [node,go]=await run({...tap('Ask'),key:answer==='yes'?yes:no});
+    assert.deepEqual(shape(go.changes),shape(node.changes));
+    assert.equal(go.changes[0].record.Name,name);
    }
-   const other=await ask(goBase,'POST','/api/go/ui/apps/'+APP+'/actions',tap('Ask','','',{event:'other__box1__yes'}));
-   assert.equal(other.status,400,'only an answer of this button');
+   const [,none]=await both('POST',at+'/page-code/execute',{...tap('Ask'),key:'Ask:other'});
+   assert.equal(none.body.main,true,'an action this page does not have is never run by Go');
   });
-  await t.test('the same tap sent twice saves once',async()=>{
-   const request=tap('Add'),count=async()=>(await ask(mainBase,'GET','/api/records/Basket?limit=1')).body.total as number,before=await count();
-   const answers=await Promise.all([1,2,3].map(()=>ask(goBase,'POST','/api/go/ui/apps/'+APP+'/actions',request)));
-   assert.equal(await count(),before+1);
-   for(const answer of answers)assert.equal(answer.body.changes[0].record.Id,answers[0]!.body.changes[0].record.Id);
+  await t.test('a value only page code writes is the server\'s own, whatever the browser says',async()=>{
+   const lied=tap('Guarded',undefined,'',{collectionSelections:picked('Approved','yes')});
+   for(const go of await run(lied))assert.deepEqual([go.changes,go.effects[0].args[0]],[[],'Ask a manager']);
+   // Approved on one server, the other one knows.
+   for(const [first,second] of [['/api',goBase+'/api/go/ui'],['/api/go/ui',mainBase+'/api']] as const){
+    await forget();
+    await ask(first==='/api'?mainBase:goBase,'POST',first+at+'/page-code/execute',tap('Approve'));
+    const done=await ask(second,'POST',at+'/page-code/execute',tap('Guarded'));
+    assert.equal(done.body.changes[0]?.record.Name,'Allowed',JSON.stringify(done.body));
+   }
+  });
+  await t.test('people and rights stay with the main server, which knows the page by the same id',async()=>{
+   const go=await ask(goBase,'POST','/api/go/ui'+at+'/page-code/execute',tap('Rights'));
+   assert.deepEqual(go.body,{ok:false,main:true});
+   const node=await ask(mainBase,'POST','/api'+at+'/page-code/execute',tap('Rights'));
+   assert.equal(node.body.changes[0].record.Name,'owner');
+  });
+  await t.test('totals of a page, one by one and per row, and a chart\'s groups',async()=>{
+   const rows=await stock();
+   const items=[...rows.map(row=>({kind:'COUNTIFS',object:'Item',field:'',criteria:[['Id',row.Id]]})),
+    ...rows.map(row=>({kind:'SUMIFS',object:'Item',field:'Price',criteria:[['Id',row.Id],['Kind','Drink']]})),
+    {kind:'SUMIFS',object:'Item',field:'Price',criteria:[]},{kind:'AVERAGEIFS',object:'Item',field:'Price',criteria:[]},
+    {kind:'MAXIFS',object:'Item',field:'Made',criteria:[]},{kind:'MINIFS',object:'Item',field:'Sold',criteria:[]},{kind:'MINIFS',object:'Item',field:'Made',criteria:[['Name','none']]},
+    {kind:'MINIFS',object:'Item',field:'Price',criteria:[['Name','none']]},{kind:'COUNTIFS',object:'BasketLine',field:'',criteria:[['Basket.Name','Ten']]}];
+   const [node,go]=await both('POST',at+'/page-code/aggregates',{buildId,request:tap('Add').request,items});
+   const round=(value:unknown)=>typeof value==='number'?Number(value.toFixed(6)):value;
+   assert.deepEqual(go.body.values.map(round),node.body.values.map(round));
+   for(const field of ['Name','Kind']){
+    const [bad,own]=await both('POST',at+'/page-code/aggregates',{buildId,request:{},items:[{kind:'SUMIFS',object:'Item',field,criteria:[]}]});
+    assert.ok(bad.body.values[0].error&&own.body.values[0].error,'a text has no total');
+   }
+   for(const body of [{object:'Item',kind:'SUM',field:'Price',groupBy:'Kind'},{object:'Item',kind:'COUNT',groupBy:'Sold',bucket:'day',timeZone:'Europe/London'},
+    {object:'Item',kind:'MAX',field:'Price',groupBy:'Made',bucket:'week',filters:[{field:'Price',operator:'gt',value:'3'}]},
+    {object:'Item',kind:'AVG',field:'Stock',groupBy:'Active'}]){
+    const [a,b]=await both('POST',at+'/page-code/groups',{buildId,...body}),sorted=(answer:Any)=>answer.body.groups
+     .map((group:Any)=>[group.key,round(group.value)]).sort((x:Any,y:Any)=>String(x[0]).localeCompare(String(y[0])));
+    assert.deepEqual(sorted(b),sorted(a),JSON.stringify([body,a.body,b.body]));
+   }
+  });
+  await t.test('a condition on a field this person may not read is refused, on both',async()=>{
+   const hidden=encodeURIComponent('[{"field":"Price","operator":"gt","value":"3"}]');
+   for(const answer of await both('GET','/records/Item?limit=5&filters='+hidden,undefined,viewer))assert.ok(answer.status>=400,JSON.stringify(answer.body));
+   const items=[{kind:'COUNTIFS',object:'Item',field:'',criteria:[['Price',4]]},{kind:'COUNTIFS',object:'Item',field:'',criteria:[['Name','Tea']]}];
+   const pair=await both('POST',at+'/page-code/aggregates',{buildId,request:{},items},viewer);
+   for(const answer of pair){
+    assert.ok(answer.body.values[0].error,JSON.stringify(answer.body));
+    assert.equal(answer.body.values[1],pair[0].body.values[1]);
+   }
   });
   await t.test('a save anywhere reaches the open app at once',async()=>{
    const stop=new AbortController();
@@ -325,11 +405,11 @@ test('the Go server answers a TS app as the main server does',{skip:!url||!go,ti
   await t.test('the app opens from its folder',async()=>{
    const answer=await fetch(goBase+'/'+APP+'_go/',{headers:{cookie:'go_tenant='+tenant}}),html=await answer.text();
    assert.match(html,new RegExp('<base href="/'+APP+'_go/">'));
-   const script=/src="([^"]+)"/.exec(html)![1]!;
-   const code=await fetch(goBase+'/'+APP+'_go/'+script,{headers:{cookie:'go_tenant='+tenant}});
+   assert.match(html,new RegExp('data-go-app="'+APP+'"'));
+   const code=await fetch(goBase+'/'+APP+'_go/assets/start.js',{headers:{cookie:'go_tenant='+tenant}});
    assert.equal(code.status,200);
    assert.match(code.headers.get('content-type')??'',/javascript/);
-   assert.match(await code.text(),/api\/go\/ui/);
+   assert.equal(await code.text(),'start()');
    assert.equal((await fetch(goBase+'/'+APP+'_go/')).status,404,'no company, no app');
   });
  }catch(error){

@@ -611,6 +611,7 @@ const (
 	EffectPairDisplay   EffectKind = "pair-display"
 	EffectPairGuest     EffectKind = "pair-guest"
 	EffectFlow          EffectKind = "flow"
+	EffectSignIn        EffectKind = "sign-in" // live UI only: the browser signs in
 )
 
 // Effect is one client-side effect. Only the fields its Kind uses are
@@ -640,6 +641,12 @@ type Effect struct {
 	// blank when nothing follows.
 	Yes string
 	No  string
+
+	// What the live UI also needs to know: a STATE step, which screen
+	// arguments the action gave, and sign-in's own values.
+	pageState                bool
+	recordGiven, timeGiven   bool
+	signInUser, signInSecret string
 }
 
 // NeedsKind is a question the client must answer before the action can
@@ -672,6 +679,8 @@ type ActionInputs struct {
 	Values    map[string]Value
 	Answers   map[string]Value
 	RequestID string
+	// Live: the action runs for a page of the live UI (livepages.go).
+	Live *livePage
 	// Continuation is the opaque token the engine issued when this
 	// action was scheduled after WAIT. Empty on a normal tap.
 	Continuation string

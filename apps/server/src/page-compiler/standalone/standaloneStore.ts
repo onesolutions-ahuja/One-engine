@@ -115,12 +115,10 @@ function dependencyModules():string[]{
 }
 
 /** The app's plain files -> one app.js and one .css (esbuild; React is bundled in). Old split builds keep their chunk-*.js. */
-export async function bundleApp(folder:string,
- /** Publish GO starts the same app from its own first file and address (go-ts-app.ts). */
- options:{entry?:string;define?:Record<string,string>}={}):Promise<{js:string;css:string;chunks:Record<string,string>}>{
+export async function bundleApp(folder:string):Promise<{js:string;css:string;chunks:Record<string,string>}>{
  const out=join(folder,'build');
  await mkdir(out,{recursive:true});
- await esbuild({entryPoints:[join(folder,options.entry??'main.tsx')],absWorkingDir:folder,outdir:out,
+ await esbuild({entryPoints:[join(folder,'main.tsx')],absWorkingDir:folder,outdir:out,
   entryNames:'app',bundle:true,format:'esm',platform:'browser',target:'es2020',jsx:'automatic',
   // ONE file (about 180 KB zipped, cached for good by its hash). A split build was ~200 tiny
   // page files fetched in ~10 rounds (each import found only after the one before loaded):
@@ -134,7 +132,7 @@ export async function bundleApp(folder:string,
   // A production build: React's development build is four times the size and checks every
   // render. Minified, the app is one small file instead of 2.3 MB of development code.
   minify:true,legalComments:'none',
-  define:{...options.define,'process.env.NODE_ENV':'"production"'},
+  define:{'process.env.NODE_ENV':'"production"'},
   logLevel:'silent'});
  return {js:await readFile(join(out,'app.js'),'utf8'),css:await readFile(join(out,'app.css'),'utf8')
   .catch(()=>''),chunks:await chunksOf(out)};

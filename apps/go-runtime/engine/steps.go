@@ -699,7 +699,7 @@ func (state *actionState) runStep(ctx context.Context, current *step) error {
 		}
 		state.variables[current.Object] = value
 		SetPageValue(state.inputs.Values, current.Object, value)
-		state.addEffect(Effect{Kind: EffectSetValue, Component: current.Object, Value: value})
+		state.addEffect(Effect{Kind: EffectSetValue, Component: current.Object, Value: value, pageState: true})
 		return nil
 	case "EXITLOOP":
 		return errExitLoop
@@ -827,7 +827,7 @@ func (state *actionState) screenEffect(ctx context.Context, current *step) error
 			if err != nil {
 				return err
 			}
-			effect.RecordID = recordIDText(record)
+			effect.RecordID, effect.recordGiven = recordIDText(record), true
 		}
 		if screen.MultiPageValue != nil {
 			value, err := state.eval(ctx, screen.MultiPageValue)
@@ -865,10 +865,10 @@ func (state *actionState) screenEffect(ctx context.Context, current *step) error
 			if err != nil {
 				return err
 			}
-			effect.Seconds = int(seconds)
+			effect.Seconds, effect.timeGiven = int(seconds), true
 		}
 		if screen.Seconds != nil {
-			effect.Seconds = *screen.Seconds
+			effect.Seconds, effect.timeGiven = *screen.Seconds, true
 		}
 	}
 	state.addEffect(effect)
@@ -1503,6 +1503,11 @@ func (state *actionState) signInStep(ctx context.Context, current *step) error {
 	}
 	if len(values) > 2 {
 		page = toText(values[2])
+	}
+	if state.inputs.Live != nil {
+		// The live UI signs in from the browser, after the save.
+		state.addEffect(Effect{Kind: EffectSignIn, Page: page, signInUser: userID, signInSecret: secret})
+		return nil
 	}
 	// Tokens are parked on the core by SignInPerson and surfaced by
 	// the HTTP actions handler; they never enter action values.

@@ -866,7 +866,7 @@ export function createSystemServer(db:SqlPersistence) {
   });
   registerPageScriptRoutes(app,pageScriptDeps);
   registerAppCodeModuleRoutes(app,{db,rbac});
-  registerPublishGoRoutes(app,{db,rbac});
+  registerPublishGoRoutes(app,{db,rbac,live:{pages,apps,db}});
   registerAppReportRoutes(app,{db,rbac,records,definitions});
   registerAppSignInSignedInRoutes(app,appSignInDeps);
   registerAppDomainSignedInRoutes(app,appDomains);

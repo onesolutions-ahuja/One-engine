@@ -13,12 +13,11 @@ import (
 	"time"
 )
 
-// The calls of a published TS app (Publish GO), under /api/go/ui. They take
-// and answer exactly what the main server's /api routes do for the same app
-// (server.ts records routes, serverActionRuntime.ts, live-changes.ts), so
-// the TS app is the same code on both. Rights, rules, triggers and saves are
-// the engine's own services. Sign-in, PDFs and messages stay on /api: the
-// two servers share the same sign-in tables.
+// The calls of a published GO app under /api/go/ui. The app is the live UI
+// (apps/web/src/go), so they take and answer exactly what the main server's
+// /api routes do: records here, pages and buttons in livepages.go. Rights,
+// rules, triggers and saves are the engine's own services. What the Go
+// server does not do stays on /api: the two share the same sign-in tables.
 
 const (
 	uiPrefix        = "/api/go/ui"
@@ -34,8 +33,6 @@ const (
 var (
 	uiNamePattern  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,79}$`)
 	uiFieldPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,79}(?:\.[A-Za-z][A-Za-z0-9_]{0,79})?$`)
-	uiPagePattern  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,120}$`)
-	uiEventPattern = regexp.MustCompile(`^[A-Za-z0-9_]{1,300}$`)
 	uiBatchPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
@@ -71,8 +68,8 @@ func (server *Server) registerUIRoutes(mux *http.ServeMux) {
 	handle("POST /records/{object}", server.uiCreate)
 	handle("PATCH /records/{object}/{id}", server.uiUpdate)
 	handle("DELETE /records/{object}/{id}", server.uiDelete)
-	handle("POST /apps/{app}/actions", server.uiAction)
 	handle("POST /till-device/current", server.uiTill)
+	server.registerLiveRoutes(mux, handle)
 	mux.HandleFunc("GET "+uiPrefix+"/live-changes", server.requireSession(server.uiLive))
 }
 
@@ -213,6 +210,9 @@ func (server *Server) uiList(ctx context.Context, session Session, object string
 	if err := server.services.Permissions.Require(ctx, session, object, PermissionRead); err != nil {
 		return nil, err
 	}
+	if err := server.uiMayFilter(ctx, session, object, filter); err != nil {
+		return nil, err
+	}
 	result, err := server.services.Data.Query(ctx, session, read)
 	if err != nil {
 		return nil, err
@@ -298,6 +298,9 @@ func (server *Server) uiAggregate(ctx context.Context, session Session, object, 
 		if !readable[field] {
 			return 0, &Error{Code: CodePermissionDenied, Message: "Insufficient permission to read " + object + "." + field}
 		}
+	}
+	if err := server.uiMayFilter(ctx, session, object, filter); err != nil {
+		return 0, err
 	}
 	query := AggregateQuery{Object: object, Function: function, ValueField: FieldRef{Field: field}}
 	if filter != nil {
@@ -605,142 +608,6 @@ func (server *Server) uiTill(request *http.Request, session Session) (any, error
 	return map[string]any{"till": till, "mirrorKey": mirrorKey}, nil
 }
 
-// --- actions ---
-
-type uiActionRequest struct {
-	Page      string `json:"page"`
-	Action    string `json:"action"`
-	Event     string `json:"event"` // what follows a message box's answer
-	RequestID string `json:"requestId"`
-	ClientID  string `json:"clientId"`
-	Input     struct {
-		Values    map[string]Value `json:"values"`
-		RecordID  string           `json:"recordId"`
-		RowObject string           `json:"rowObject"`
-		Event     map[string]Value `json:"event"`
-		SessionID string           `json:"sessionId"`
-		DeviceKey string           `json:"deviceKey"`
-		Answers   map[string]Value `json:"answers"`
-	} `json:"input"`
-}
-
-// uiPageValues turns the TS page's flat values ("Pin_DOT_Value") into the
-// nested ones formulas read (@ThisPage.Pin.Value).
-func uiPageValues(sent map[string]Value) map[string]Value {
-	values := map[string]Value{}
-	named := map[string]map[string]Value{}
-	for name, value := range sent {
-		part, property, ok := strings.Cut(strings.ReplaceAll(name, "_DOT_", "."), ".")
-		if !ok || part == "" || property == "" {
-			continue
-		}
-		if named[part] == nil {
-			named[part] = map[string]Value{}
-		}
-		named[part][property] = value
-	}
-	for part, properties := range named {
-		for property, value := range properties {
-			if strings.EqualFold(property, "Value") {
-				SetPageValue(values, part, value)
-			}
-		}
-		child := childMap(childMap(values, "ThisPage"), part)
-		for property, value := range properties {
-			property = strings.TrimPrefix(property, "Selected.")
-			switch strings.ToLower(property) {
-			case "value":
-			case "id", "name", "text", "field", "criteria":
-				// What is picked: @ThisPage.List.Id and .Selected.Id.
-				putValue(child, property, value)
-				putValue(childMap(child, "Selected"), property, value)
-			default:
-				SetPageProperty(values, part, property, value)
-			}
-		}
-	}
-	return values
-}
-
-func (server *Server) uiAction(request *http.Request, session Session) (any, error) {
-	var body uiActionRequest
-	if err := readJSON(request, &body); err != nil || !uiPagePattern.MatchString(body.Page) || len(body.Action) > 160 ||
-		body.Event != "" && !uiEventPattern.MatchString(body.Event) {
-		return nil, uiInvalid("Invalid action")
-	}
-	pkg, err := server.packageFor(request.Context(), session, request.PathValue("app"))
-	if err != nil {
-		return nil, err
-	}
-	action, known := pkg.uiActions[body.Page][body.Action]
-	if !known {
-		return nil, &Error{Code: CodeNotFound, Message: "This action is not in the published app. Publish GO again."}
-	}
-	event := action.Event
-	if body.Event != "" {
-		// Only an answer of this same action's own boxes.
-		if first, _ := splitBoxEvent(body.Event); first != action.Event {
-			return nil, uiInvalid("Invalid action")
-		}
-		event = body.Event
-	}
-	// The sale of this page and tab, as its lists filter on it.
-	if guestRecordPattern.MatchString(body.Input.SessionID) {
-		session.pageSession = body.Input.SessionID
-	}
-	ctx := withClientID(withRequestCache(request.Context()), body.ClientID)
-	values := uiPageValues(body.Input.Values)
-	page := childMap(values, "ThisPage")
-	page["Input"] = map[string]any{"recordId": body.Input.RecordID}
-	page["Device"] = map[string]any{"Key": body.Input.DeviceKey}
-	tap := map[string]any{"recordId": body.Input.RecordID}
-	for _, name := range []string{"value", "index", "label"} {
-		if value, sent := body.Input.Event[name]; sent && value != nil {
-			tap[name] = value
-		}
-	}
-	// The tapped row is read again with this person's rights: nothing about
-	// it comes from the browser.
-	if body.Input.RecordID != "" && uiNamePattern.MatchString(body.Input.RowObject) {
-		record, err := server.services.Records.Get(ctx, session, body.Input.RowObject, body.Input.RecordID)
-		if err == nil {
-			row := map[string]any(record)
-			tap["record"], values[body.Input.RowObject] = row, row
-		} else if !IsNotFound(err) && !IsPermissionDenied(err) {
-			return nil, err
-		}
-	}
-	values["event"] = tap
-	values = server.fillPageValues(ctx, request, session, values)
-	requestID := ""
-	if uiBatchPattern.MatchString(body.RequestID) {
-		requestID = body.RequestID
-	}
-	result, err := server.services.Flows.ExecuteAction(ctx, session, pkg.app, action.BindingKey, event,
-		ActionInputs{Values: values, Answers: body.Input.Answers, RequestID: requestID})
-	if err != nil {
-		return nil, err
-	}
-	if result.Needs != nil {
-		return map[string]any{"ok": false, "effects": []any{}, "changes": []any{}, "needs": map[string]any{
-			"kind": result.Needs.Kind, "key": result.Needs.Key, "message": result.Needs.Prompt,
-			"template": result.Needs.Template, "recordId": result.Needs.RecordID}}, nil
-	}
-	effects := []any{}
-	for _, effect := range result.Effects {
-		if answer := uiEffect(effect); answer != nil {
-			effects = append(effects, answer)
-		} else {
-			result.Warnings = append(result.Warnings, "This app cannot do "+string(effect.Kind)+" here")
-		}
-	}
-	answer := map[string]any{"ok": true, "effects": effects, "changes": server.uiChanges(ctx, session, result.Written)}
-	if len(result.Warnings) > 0 {
-		answer["warning"] = strings.Join(result.Warnings, "; ")
-	}
-	return answer, nil
-}
-
 // uiChanges reads what the action saved as this person sees it now, after
 // every rule and roll-up of the save.
 func (server *Server) uiChanges(ctx context.Context, session Session, written []WrittenRecord) []any {
@@ -758,58 +625,6 @@ func (server *Server) uiChanges(ctx context.Context, session Session, written []
 			"objectApiName": item.Object, "operation": item.Operation, "record": record})
 	}
 	return changes
-}
-
-func uiAddress(effect Effect) string {
-	query := []string{}
-	if effect.Component != "" && effect.Tab != "" {
-		query = append(query, "tab="+url.QueryEscape(effect.Component)+":"+url.QueryEscape(effect.Tab))
-	}
-	if effect.Mode == "popup" || effect.Mode == "fullscreen" || effect.Mode == "forced" {
-		query = append(query, "popup=1")
-	}
-	if effect.RecordID != "" {
-		query = append(query, "recordId="+url.QueryEscape(effect.RecordID))
-	}
-	address := "/pages/" + url.PathEscape(effect.Page)
-	if len(query) > 0 {
-		address += "?" + strings.Join(query, "&")
-	}
-	return address
-}
-
-// uiEffect is one step as the TS app applies it (data/actions.ts), or nil
-// when that app has no such step.
-func uiEffect(effect Effect) map[string]any {
-	switch effect.Kind {
-	case EffectScreen:
-		if effect.Mode == "popup" || effect.Mode == "fullscreen" || effect.Mode == "forced" {
-			return map[string]any{"popup": map[string]any{"to": uiAddress(effect)}}
-		}
-		return map[string]any{"go": uiAddress(effect)}
-	case EffectCloseScreen:
-		return map[string]any{"close": true}
-	case EffectLockScreen:
-		return map[string]any{"lockscreen": true}
-	case EffectInfoScreen, EffectConfirmScreen:
-		kind := "info"
-		if effect.Kind == EffectConfirmScreen {
-			kind = "confirm"
-		}
-		return map[string]any{"box": map[string]any{"kind": kind, "message": effect.Message,
-			"yes": effect.Yes, "no": effect.No}}
-	case EffectSetValue:
-		return map[string]any{"set": map[string]any{"component": effect.Component, "property": "Value", "value": effect.Value}}
-	case EffectSetProperty:
-		return map[string]any{"set": map[string]any{"component": effect.Component, "property": effect.Property, "value": effect.Value}}
-	case EffectPrint:
-		return map[string]any{"print": map[string]any{"template": effect.Template, "value": effect.RecordID, "printer": effect.Device}}
-	case EffectDevice:
-		return map[string]any{"device": map[string]any{"device": effect.Device, "command": effect.DeviceCommand, "text": effect.Text}}
-	case EffectFlow:
-		return map[string]any{"flow": effect.FlowAPI}
-	}
-	return nil
 }
 
 // --- live changes ---

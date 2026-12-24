@@ -614,6 +614,9 @@ func (state *actionState) evalReference(ctx context.Context, node *exprNode) (Va
 		if value, ok := state.inputValue("ThisPage."+joined, joined); ok {
 			return value, nil
 		}
+		if state.inputs.Live != nil && len(path) == 2 {
+			return state.inputs.Live.unset(state.inputs.Values, path[1]), nil
+		}
 		return nil, nil
 	case "ThisTenant":
 		return state.evalTenantReference(ctx, path)

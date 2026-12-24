@@ -608,20 +608,15 @@ type tenantPackage struct {
 	linkedFields map[string][]linkedField
 	// taps are the pages' plans for showing taps at once (tapplan.go).
 	taps tapPlans
-	// uiActions finds the action behind a TS page's "Button.click"
-	// (actions.json, written by Publish GO): page -> key -> binding.
-	uiActions map[string]map[string]uiActionRef
+	// live: the app's pages for the live UI (live.json, written by Publish
+	// GO); nil when the version has none.
+	live *liveApp
 	// stamp tells whether the files changed since they were read.
 	stamp string
 	// before is the version served until this one (set by the reload).
 	before *tenantPackage
 	// indexed: its index hints are in place (set by the one reload at a time).
 	indexed bool
-}
-
-type uiActionRef struct {
-	BindingKey string `json:"bindingKey"`
-	Event      string `json:"event"`
 }
 
 func (pkg *tenantPackage) homePage() string {
@@ -829,10 +824,10 @@ func (loader *packageLoader) reload() error {
 // is missing.
 func packageStamp(dir string) string {
 	var stamp strings.Builder
-	for _, name := range []string{"manifest.json", "ui.json", "functions.json", "data.json", "permissions.json", "actions.json"} {
+	for _, name := range []string{"manifest.json", "ui.json", "functions.json", "data.json", "permissions.json", "live.json"} {
 		info, err := os.Stat(filepath.Join(dir, name))
-		if err != nil && name == "actions.json" {
-			continue // a version without a TS app has none
+		if err != nil && name == "live.json" {
+			continue // an older version, or the phone app's
 		}
 		if err != nil {
 			return ""
@@ -893,12 +888,7 @@ func loadPackage(dir, tenantID, appID string, version int64) (*tenantPackage, er
 	if len(pkg.data.Blocked) > 0 {
 		return nil, fmt.Errorf("%s: data package has %d blocked items", dir, len(pkg.data.Blocked))
 	}
-	// Older packages (and the phone app's) have no TS pages.
-	if content, err := os.ReadFile(filepath.Join(dir, "actions.json")); err == nil {
-		if err := json.Unmarshal(content, &pkg.uiActions); err != nil {
-			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "actions.json"), err)
-		}
-	} else if !os.IsNotExist(err) {
+	if pkg.live, err = loadLiveApp(dir); err != nil {
 		return nil, err
 	}
 	pkg.app = App{TenantID: tenantID, AppID: appID, AppAPI: pkg.manifest.AppAPIName, Version: version}

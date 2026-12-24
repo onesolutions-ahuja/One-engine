@@ -80,6 +80,9 @@ func (core *engineCore) withWriteTransaction(ctx context.Context, run func(txCor
 }
 
 func (service *recordService) Create(ctx context.Context, session Session, object string, values map[string]Value) (Record, error) {
+	if err := service.core.guardedSave(ctx, session, object, "", values); err != nil {
+		return nil, err
+	}
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
 	noteWrittenObject(ctx, object)
@@ -311,6 +314,9 @@ func (service *recordService) stripRecord(ctx context.Context, session Session, 
 }
 
 func (service *recordService) Update(ctx context.Context, session Session, object string, recordID string, values map[string]Value, options UpdateOptions) (Record, error) {
+	if err := service.core.guardedSave(ctx, session, object, recordID, values); err != nil {
+		return nil, err
+	}
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
 	noteWrittenObject(ctx, object)
@@ -429,6 +435,9 @@ func (service *recordService) updateInternal(ctx context.Context, session Sessio
 }
 
 func (service *recordService) Delete(ctx context.Context, session Session, object string, recordID string) error {
+	if object == cashLedger {
+		return uiInvalid("CashLedger entries cannot be deleted; post a reversal")
+	}
 	// A write invalidates shared-query reuse in this request.
 	invalidateRequestCache(ctx)
 	noteWrittenObject(ctx, object)

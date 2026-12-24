@@ -148,7 +148,13 @@ func (service *flowService) executeOnce(ctx context.Context, session Session, ap
 						txCore = *txTransactions.core
 					}
 					txCore.services = tx
+					if runErr = inputs.Live.begin(actionContext, &txCore, session, inputs.Values); runErr != nil {
+						return runErr
+					}
 					result, runErr = txCore.runBinding(actionContext, session, pkg, bindingKey, event, inputs)
+					if runErr == nil && result.Needs == nil {
+						runErr = inputs.Live.keep(actionContext, &txCore, session, result.Effects)
+					}
 				}
 				if runErr == nil && result.Needs != nil {
 					// Asking a question rolls the whole action back:

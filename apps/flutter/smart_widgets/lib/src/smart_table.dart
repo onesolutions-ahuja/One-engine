@@ -202,6 +202,7 @@ class SmartTable extends SmartTableProps {
     super.tableColumns,
     super.tableRadius,
     super.tableShadow,
+    super.tableDateColumns,
     super.tableShowWhen,
     super.tableSort,
     super.textSize,
@@ -240,6 +241,17 @@ String _plain(Object? value) {
   if (value == null) return '';
   if (value is Map) return _plain(value['Name']);
   return '$value';
+}
+
+/// A stored date as the web table shows it: 2026-12-11T00:00:00.000Z.
+String _rawDate(String held) {
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(held)) return held;
+  final DateTime? when = DateTime.tryParse(
+      held.length == 10 ? '${held}T00:00:00Z' : held.replaceFirst(' ', 'T'));
+  if (when == null) return held;
+  return DateTime.fromMillisecondsSinceEpoch(when.millisecondsSinceEpoch,
+          isUtc: true)
+      .toIso8601String();
 }
 
 bool _truthy(Object? value) =>
@@ -448,7 +460,10 @@ Widget _loadingState(String label) {
 
 class _TableColumn {
   const _TableColumn(this.key, this.index, this.overrideSource,
-      {this.header = '', this.align = '', this.color = ''});
+      {this.header = '',
+      this.align = '',
+      this.color = '',
+      this.date = false});
   final String key;
   final int index;
   final String? overrideSource;
@@ -458,6 +473,9 @@ class _TableColumn {
   final String header;
   final String align;
   final String color;
+
+  /// Holds a stored date or time.
+  final bool date;
 
   String get headerText => header.trim().isNotEmpty ? header : key;
 }
@@ -555,6 +573,10 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
     final List<String> headers = [table.column1Header, table.column2Header, table.column3Header, table.column4Header, table.column5Header, table.column6Header, table.column7Header, table.column8Header, table.column9Header, table.column10Header, table.column11Header, table.column12Header];
     final List<String> aligns = [table.column1Align, table.column2Align, table.column3Align, table.column4Align, table.column5Align, table.column6Align, table.column7Align, table.column8Align, table.column9Align, table.column10Align, table.column11Align, table.column12Align];
     final List<String> colors = [table.column1Color, table.column2Color, table.column3Color, table.column4Color, table.column5Color, table.column6Color, table.column7Color, table.column8Color, table.column9Color, table.column10Color, table.column11Color, table.column12Color];
+    final Set<String> dates = table.tableDateColumns
+        .split(',')
+        .map((String item) => item.trim())
+        .toSet();
     return [
       for (int index = 0; index < keys.length; index++)
         _TableColumn(
@@ -563,6 +585,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
           (listed.isNotEmpty || (index > 0 && index < 5))
               ? _columnSource(index)
               : null,
+          date: dates.contains(keys[index]),
           header: listed.isNotEmpty && index < headers.length
               ? headers[index]
               : '',
@@ -598,7 +621,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
       if (related is Map && held != null && '$held'.isNotEmpty) {
         return _plain(related['Name']);
       }
-      return _plain(held);
+      return column.date ? _rawDate(_plain(held)) : _plain(held);
     }
     return _mention(row, column.key);
   }

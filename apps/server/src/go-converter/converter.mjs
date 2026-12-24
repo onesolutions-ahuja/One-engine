@@ -456,6 +456,10 @@ function namedColumns(saved, object) {
     if (field?.relatedObject && blank(saved[`${slot}Source`]))
       named[`${slot}Source`] = `@${object.apiName ?? saved.objectApiName}.${name}.Name`;
   });
+  // A stored date is shown as the raw value, time and all.
+  const dates = names.filter((name, index) => /^date(time)?$/i.test(fieldOf(name)?.dataType ?? '')
+    && blank(named[`column${index + 1}Source`]));
+  if (dates.length) named.tableDateColumns = dates.join(', ');
   return named;
 }
 

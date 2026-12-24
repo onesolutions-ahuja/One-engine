@@ -1893,6 +1893,7 @@
   "tableBackgroundColor": "String",
   "tableBorderColor": "String",
   "tableColumns": "String",
+  "tableDateColumns": "String",
   "tableRadius": "SmartNumber",
   "tableShadow": "String",
   "tableShowWhen": "String",

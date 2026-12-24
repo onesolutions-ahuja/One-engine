@@ -592,10 +592,10 @@ func (native *nativeObject) selectColumns() string {
 func (native *nativeObject) assembleRecord(row map[string]any) Record {
 	record := Record{"Id": rowString(row, "id")}
 	if createdAt, ok := row["created_at"].(time.Time); ok {
-		record["CreatedAt"] = createdAt.UTC().Format(time.RFC3339)
+		record["CreatedAt"] = createdAt.UTC().Format(storedTime)
 	}
 	if updatedAt, ok := row["updated_at"].(time.Time); ok {
-		record["LastModifiedDate"] = updatedAt.UTC().Format(time.RFC3339)
+		record["LastModifiedDate"] = updatedAt.UTC().Format(storedTime)
 	}
 	if owner := rowString(row, "owner_id"); owner != "" {
 		record["OwnerId"] = owner
@@ -640,13 +640,16 @@ func (native *nativeObject) assembleRecord(row map[string]any) Record {
 	return record
 }
 
+// storedTime is how the platform hands out a stored time.
+const storedTime = "2006-01-02T15:04:05.000Z"
+
 func normalizeFieldValue(value any, meta nativeField) Value {
 	switch typed := value.(type) {
 	case time.Time:
 		if meta.sqlType == "date" {
 			return typed.Format("2006-01-02")
 		}
-		return typed.UTC().Format(time.RFC3339)
+		return typed.UTC().Format(storedTime)
 	case []byte:
 		return string(typed)
 	default:

@@ -1970,6 +1970,7 @@ Widget? buildSmartComponent({
         tableBackgroundColor: textProperty(properties, 'tableBackgroundColor', '#ffffff'),
         tableBorderColor: textProperty(properties, 'tableBorderColor', 'transparent'),
         tableColumns: textProperty(properties, 'tableColumns', ''),
+        tableDateColumns: textProperty(properties, 'tableDateColumns', ''),
         tableRadius: numberProperty(properties, 'tableRadius', ''),
         tableShadow: textProperty(properties, 'tableShadow', 'none'),
         tableShowWhen: textProperty(properties, 'tableShowWhen', ''),

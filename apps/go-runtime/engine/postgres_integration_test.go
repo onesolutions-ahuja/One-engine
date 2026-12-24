@@ -212,6 +212,10 @@ CREATE TABLE IF NOT EXISTS md_app_domains(
 		extractMainDDL(t, "system-support/report-access.ts", "REPORT_ACCESS_DDL"))
 	execScript("staff permissions DDL",
 		extractMainDDL(t, "system-support/staff-permissions.ts", "STAFF_PERMISSIONS_DDL"))
+	execScript("save lock DDL",
+		extractMainDDL(t, "system-files/object-save-setup.ts", "OBJECT_WRITE_LOCK_DDL"))
+	execScript("auto numbers DDL",
+		extractMainDDL(t, "field-engine/types/AutoNumberScope.ts", "AUTO_NUMBER_SCOPE_DDL"))
 	execScript("live changes DDL",
 		extractMainDDL(t, "system-support/live-changes.ts", "LIVE_CHANGES_DDL"))
 	execScript("print jobs DDL",

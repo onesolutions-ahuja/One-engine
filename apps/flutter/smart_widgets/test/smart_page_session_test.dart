@@ -154,6 +154,50 @@ void main() {
     ]);
   });
 
+  testWidgets('keys go into a numpad an action had made blank',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      home: Scaffold(
+        body: SizedBox(
+          width: 320,
+          height: 420,
+          child: SmartNumpad(
+              binding: bindingFor('cash'), numpadInputMode: 'pin'),
+        ),
+      ),
+    ));
+    final SmartPageSession page = session()..start(ids: <String>['cash']);
+    await tester.pump();
+    String shown() => tester
+        .widget<EditableText>(find.byType(EditableText))
+        .controller
+        .text;
+    for (int round = 0; round < 2; round++) {
+      page.setValue('CashBox', '');
+      await tester.pump();
+      expect(shown(), '');
+      for (final String key in <String>['4', '7', '7', '4']) {
+        await tester.tap(find.text(key));
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+      expect(shown(), '4774');
+      expect(page.values['CashBox'], '4774');
+    }
+  });
+
+  testWidgets('typing replaces a text the page worked out',
+      (WidgetTester tester) async {
+    await show(tester);
+    server.data = <String, Object?>{'home/cash/@text': 'Tea'};
+    session().start(ids: <String>['cash']);
+    await tester.pump();
+    expect(bindingFor('cash').value.displayText, 'Tea');
+    unawaited(bindingFor('cash').value.onChange!('Coffee'));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(smartBindingText(bindingFor('cash').value), 'Coffee');
+  });
+
   testWidgets('an action gets what the page holds and what was tapped',
       (WidgetTester tester) async {
     await show(tester);

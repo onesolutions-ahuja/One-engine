@@ -955,6 +955,9 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                       style: smartTextStyle(
                           fontSize: headerFontSize,
                           height: 1.5,
+                          fontWeight: component.headerBold
+                              ? FontWeight.w700
+                              : FontWeight.w400,
                           color: smartPageHint),
                     ),
                   ),

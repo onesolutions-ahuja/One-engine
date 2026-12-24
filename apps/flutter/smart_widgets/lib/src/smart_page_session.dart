@@ -1231,7 +1231,12 @@ class SmartPageSession {
   void changed(String id, Object? value) {
     if (_closed) return;
     _given.remove(id);
-    bindingFor(id).setValue(value);
+    // What is typed replaces the text an action or a formula gave the box;
+    // a list keeps its rows' captions.
+    bindingFor(id).update((SmartBinding current) => current.copyWith(
+          value: value,
+          displayText: current.rows == null ? null : current.displayText,
+        ));
     if (_publish(id, value)) unawaited(_refresh());
   }
 

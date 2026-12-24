@@ -24,11 +24,15 @@ class SmartScrollArea extends StatefulWidget {
     super.key,
     this.controller,
     this.thin = false,
+    this.page = false,
     required this.builder,
   });
 
   final ScrollController? controller;
   final bool thin;
+
+  /// The bar of a whole page: the browser's own colours, there from the start.
+  final bool page;
   final Widget Function(BuildContext context, ScrollController controller)
       builder;
 
@@ -77,7 +81,9 @@ class _SmartScrollAreaState extends State<SmartScrollArea> {
             child: list,
           ),
         ),
-        if (_overflows) SmartScrollbar(controller: _controller, width: bar),
+        if (_overflows || widget.page)
+          SmartScrollbar(
+              controller: _controller, width: bar, page: widget.page),
       ],
     );
   }
@@ -192,10 +198,14 @@ class _SmartGridScrollState extends State<SmartGridScroll> {
 /// The strip itself: an arrow at each end and the thumb between them.
 class SmartScrollbar extends StatelessWidget {
   const SmartScrollbar(
-      {super.key, required this.controller, required this.width});
+      {super.key,
+      required this.controller,
+      required this.width,
+      this.page = false});
 
   final ScrollController controller;
   final double width;
+  final bool page;
 
   void _by(double distance) {
     if (!controller.hasClients) return;
@@ -216,9 +226,9 @@ class SmartScrollbar extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 onTapDown: (TapDownDetails details) {
                   final double y = details.localPosition.dy;
-                  if (y < width) {
+                  if (y < width * 1.2) {
                     _by(-40);
-                  } else if (y > height - width) {
+                  } else if (y > height - width * 1.2) {
                     _by(40);
                   } else if (controller.hasClients) {
                     final (double top, double length) =
@@ -233,7 +243,7 @@ class SmartScrollbar extends StatelessWidget {
                   if (!controller.hasClients) return;
                   final (double _, double length) =
                       _thumb(controller, width, height);
-                  final double room = height - 2 * width - length;
+                  final double room = height - 2.4 * width - length;
                   if (room <= 0) return;
                   _by(details.delta.dy *
                       controller.position.maxScrollExtent /
@@ -241,7 +251,7 @@ class SmartScrollbar extends StatelessWidget {
                 },
                 child: CustomPaint(
                   size: Size(width, height),
-                  painter: _ScrollbarPainter(controller, width),
+                  painter: _ScrollbarPainter(controller, width, page),
                 ),
               );
             },
@@ -254,49 +264,57 @@ class SmartScrollbar extends StatelessWidget {
 (double, double) _thumb(
     ScrollController controller, double width, double height) {
   final ScrollPosition position = controller.position;
-  final double track = math.max(0, height - 2 * width);
+  final double end = width * 1.2;
+  final double track = math.max(0, height - 2 * end);
   if (!position.hasContentDimensions || !position.hasViewportDimension) {
-    return (width, 0);
+    return (end, 0);
   }
   final double whole = position.viewportDimension + position.maxScrollExtent;
-  if (whole <= 0) return (width, 0);
+  if (whole <= 0) return (end, 0);
   final double length = math.min(
       track, math.max(17, track * position.viewportDimension / whole));
   final double done = position.maxScrollExtent <= 0
       ? 0
       : (position.pixels / position.maxScrollExtent).clamp(0, 1).toDouble();
-  return (width + (track - length) * done, length);
+  return (end + (track - length) * done, length);
 }
 
 class _ScrollbarPainter extends CustomPainter {
-  _ScrollbarPainter(this.controller, this.width) : super(repaint: controller);
+  _ScrollbarPainter(this.controller, this.width, this.page)
+      : super(repaint: controller);
 
   final ScrollController controller;
   final double width;
+  final bool page;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (!controller.hasClients) return;
-    final Paint paint = Paint()..color = const Color(0xFFABB8C8);
-    final double middle = size.width / 2;
-    final double half = width >= 15 ? 4 : 3;
-    void arrow(double y, double direction) {
-      canvas.drawPath(
-        Path()
-          ..moveTo(middle - half, y - direction * half / 2)
-          ..lineTo(middle + half, y - direction * half / 2)
-          ..lineTo(middle, y + direction * half / 2)
-          ..close(),
-        paint,
-      );
+    if (page) {
+      canvas.drawRect(
+          Offset.zero & size, Paint()..color = const Color(0xFFFCFCFC));
     }
-
-    arrow(width / 2, -1);
-    arrow(size.height - width / 2, 1);
+    if (!controller.hasClients) return;
+    final Paint paint = Paint()
+      ..color = page ? const Color(0xFF8B8B8B) : const Color(0xFFABB8C8);
+    final bool wide = width >= 15;
+    final double middle = width / 2;
+    // Chrome's arrows: one line of dots on the other.
+    final int rows = wide ? 5 : 3;
+    final double first = wide ? 6 : 4;
+    for (int row = 0; row < rows; row++) {
+      final double half = row + (wide ? 0.5 : 1);
+      final double y = first + row;
+      canvas.drawRect(Rect.fromLTWH(middle - half, y, half * 2, 1), paint);
+      canvas.drawRect(
+          Rect.fromLTWH(middle - half, size.height - y - 1, half * 2, 1),
+          paint);
+    }
     final (double top, double length) = _thumb(controller, width, size.height);
+    final double half = wide ? 4.5 : 3;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-          Rect.fromLTWH(middle - half, top, half * 2, length),
+          Rect.fromLTWH(middle - half, top.roundToDouble(), half * 2,
+              length.roundToDouble()),
           Radius.circular(half)),
       paint,
     );

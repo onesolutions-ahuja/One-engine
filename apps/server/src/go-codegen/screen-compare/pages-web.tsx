@@ -12,6 +12,18 @@ import { runtimeComponentLabel } from '../../../../web/src/core/pages/PageRuntim
 import { registeredComponentAppearance, registeredComponentAppearanceClasses } from '../../../../web/src/core/components/RegisteredComponent/registeredComponentAppearance';
 
 const none = () => {};
+
+// One component exactly as a page places it: its frame, the page's appearance
+// rules and the classes round it all change how it looks.
+export function Case({ item, kids, props, component: Component }: any) {
+  const type = `Custom:${item.type}`, own = item.properties, look = resolvePageComponentStyle(own, type, 'Desktop');
+  const all = { ...own, ...componentLayoutProps(own, 'Desktop'), ...props, children: kids };
+  return <div className="free-canvas-runtime-component" data-smart-frame="true"
+    data-page-appearance={pageAppearanceTarget(type)} data-page-style={pageAppearanceStyleKeys(look)}
+    style={{ left: item.x, top: item.y, width: item.w, height: item.h, ...look, ...componentFontStyle(own) } as any}>
+    <div className={`registered-component metadrive-component-${item.type} ${registeredComponentAppearanceClasses(all)}`}
+      style={{ ...registeredComponentAppearance(all), display: 'contents' }}><Component {...all}/></div></div>;
+}
 export function Page({ page, library, rows, object, compile }: any) {
   const canvas = page.layoutMode === 'free-canvas';
   const look = (item: any) => ({ 'data-page-appearance': pageAppearanceTarget(item.type),

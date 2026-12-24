@@ -287,6 +287,11 @@ function convertPage(page, report, context = {}) {
       const defaults = componentDefaults(type, c.properties ?? {}, position);
       for (const key of defaults.keys) properties[key] = defaults.values[key];
       defaultedProperties = defaults.keys;
+      // A saved search fill looks different on a page from the same colour
+      // left unset: capitals tell the widget it was saved.
+      if (type === 'smart_search' && typeof properties.backgroundColor === 'string'
+        && !defaults.keys.includes('backgroundColor') && properties.backgroundColor.startsWith('#'))
+        properties.backgroundColor = properties.backgroundColor.toUpperCase();
       report.defaultedCount = (report.defaultedCount ?? 0) + defaults.keys.length;
     } catch (e) {
       report.linkErrors.push({ page: pageKey, componentId: c.id, property: null,

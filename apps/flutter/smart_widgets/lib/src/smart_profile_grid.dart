@@ -336,7 +336,9 @@ class _SmartProfileGridBodyState extends State<_SmartProfileGridBody> {
 
     Widget content;
     if (rows.isEmpty) {
-      if (bound.working == true) {
+      if (bound.loading == true) {
+        content = const SizedBox.expand();
+      } else if (bound.working == true) {
         content = _loadingState('Loading cards');
       } else if (bound.error != null && bound.error!.isNotEmpty) {
         content = Center(

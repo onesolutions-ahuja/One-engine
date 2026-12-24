@@ -305,7 +305,7 @@ class _SmartButtonSurfaceState extends State<_SmartButtonSurface> {
             // Page appearance borderWidth (number 0-24) when saved.
             width: smartAppearanceNumber(button.borderWidth, 0, 24) ?? 1),
         borderRadius: smartShapeRadius(button.shapeId, cornerRadius),
-        boxShadow: smartShadow(button.shadow),
+        boxShadow: smartPageShadow(button.shadow),
       ),
       child: Stack(
         clipBehavior: Clip.none,

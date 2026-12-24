@@ -924,7 +924,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                   style: smartTextStyle(
                       height: 1.5,
                       fontSize: 13.6,
-                      color: const Color(0xFF64748B)),
+                      color: smartPageHint),
                 ),
               ),
             ),
@@ -954,7 +954,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                       style: smartTextStyle(
                           fontSize: headerFontSize,
                           height: 1.5,
-                          color: const Color(0xFF64748B)),
+                          color: smartPageHint),
                     ),
                   ),
                 Semantics(
@@ -1013,7 +1013,7 @@ class _SmartNumpadSurfaceState extends State<_SmartNumpadSurface> {
                   style: smartTextStyle(
                       height: 1.5,
                       fontSize: 13.6,
-                      color: const Color(0xFF64748B)),
+                      color: smartPageHint),
                 ),
               ),
             ),

@@ -808,6 +808,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
     final Color selectedFill =
         smartColor(table.selectedRowColor) ?? const Color(0xFFE7F1FF);
     final bool working = bound.working == true;
+    // Nothing is said about an empty list before the page has its data.
+    final bool waiting = bound.loading == true && rows.isEmpty;
 
     TextStyle headerStyle() => smartTextStyle(
           fontSize: headerFontSize,
@@ -1110,7 +1112,7 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                             // list, as high as the table, does not fit either.
                             final double contentHeight = headerHeight +
                                 (sortedRows.isEmpty
-                                    ? (working ? 0 : whole.maxHeight)
+                                    ? (working || waiting ? 0 : whole.maxHeight)
                                     : sortedRows.length * rowHeight);
                             final double bar =
                                 contentHeight > whole.maxHeight + 0.5
@@ -1183,6 +1185,8 @@ class _SmartTableBodyState extends State<_SmartTableBody> {
                                       child: sortedRows.isEmpty
                                           ? (working
                                               ? _loadingState('Loading records')
+                                              : waiting
+                                              ? const SizedBox.shrink()
                                               : SingleChildScrollView(
                                                   controller: _scroll,
                                                   child: SizedBox(

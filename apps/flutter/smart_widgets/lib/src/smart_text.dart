@@ -128,8 +128,10 @@ class SmartText extends SmartTextProps {
     // Web placeholder colour is the label colour when picked, else
     // grey; the generated labelColor default is the inherited text
     // colour, which the web drops before drawing, so it reads unset.
-    final Color placeholderColor =
-        labelColor.isNotEmpty && labelColor.toLowerCase() != '#1d1d1f'
+    final Color placeholderColor = mandatory
+        // The required mark's wrapper leaves the page's own grey.
+        ? smartPageHint
+        : labelColor.isNotEmpty && labelColor.toLowerCase() != '#1d1d1f'
             ? smartColor(labelColor) ?? const Color(0xFF64748B)
             : const Color(0xFF64748B);
     final fill =
@@ -212,7 +214,7 @@ class SmartText extends SmartTextProps {
       ),
     );
     surface = _SmartOuterShadow(
-      shadows: smartShadow(shadow),
+      shadows: smartPageShadow(shadow),
       radius: cornerRadius,
       child: surface,
     );

@@ -260,7 +260,7 @@ class _SmartNavigationViewState extends State<_SmartNavigationView> {
           border: Border.all(
               color: smartColor(nav.borderColor) ?? const Color(0x243C3C43)),
           borderRadius: BorderRadius.circular(radius),
-          boxShadow: smartShadow(nav.shadow),
+          boxShadow: smartPageShadow(nav.shadow),
         ),
         child: content,
       );

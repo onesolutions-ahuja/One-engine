@@ -342,6 +342,8 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
             : const Color(0xFF007AFF));
     final fill = smartFill(tabs.tabColor);
     final Color tabColor = fill.color ?? const Color(0xFFFFFFFF);
+    // On a page the saved Background fills every tab, the selected one too.
+    final Color? pageFill = smartPageFill(tabs.backgroundColor);
     final double radius = smartNumber(tabs.radius, 10);
     final double fontSize = smartNumber(tabs.textSize, 16);
     final double tabHeight = smartNumber(tabs.tabHeight, 44);
@@ -354,7 +356,8 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
       final _TabItem item = items[index];
       final bool isSelected = index == selected;
       final bool disabled = wholeDisabled || item.disabled;
-      final Color background = isSelected ? selectedColor : tabColor;
+      final Color background =
+          pageFill ?? (isSelected ? selectedColor : tabColor);
       // Page appearance textColor (colour !important) overrides the
       // selected/unselected inline colours.
       final Color tabTextColor = smartColor(tabs.textColor) ??
@@ -394,7 +397,7 @@ class _SmartTabsViewState extends State<_SmartTabsView> {
               color: borderColor,
               width: smartAppearanceNumber(tabs.borderWidth, 0, 24) ?? 1),
           borderRadius: BorderRadius.circular(radius),
-          boxShadow: smartShadow(tabs.shadow),
+          boxShadow: smartPageShadow(tabs.shadow),
         ),
         child: Stack(
           children: [

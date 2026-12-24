@@ -390,11 +390,10 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
     final double fontSize = smartNumber(component.textSize, 16);
     // Page appearance textColor colours the single <select> only;
     // the multi-select button is not matched by the web selector.
-    final Color foreground = (!_multi
-            ? smartColor(component.textColor)
-            : null) ??
-        smartColor(component.labelColor) ??
-        const Color(0xFF263B56);
+    // A page gives it its own near-black, not the label colour.
+    final Color foreground = !_multi
+        ? smartColor(component.textColor) ?? const Color(0xFF1D1D1F)
+        : smartColor(component.labelColor) ?? const Color(0xFF263B56);
     final bool empty = !_multi && _selected < 0;
     final String shown;
     if (_multi) {
@@ -428,7 +427,9 @@ class _SmartSelectorSurfaceState extends State<_SmartSelectorSurface> {
                     ? smartAppearanceNumber(component.borderWidth, 0, 24) ?? 1
                     : 1),
         borderRadius: radius,
-        boxShadow: smartShadow(component.shadow),
+        boxShadow: _multi
+            ? smartShadow(component.shadow)
+            : smartPageShadow(component.shadow),
       ),
       child: Padding(
         padding: !_multi &&

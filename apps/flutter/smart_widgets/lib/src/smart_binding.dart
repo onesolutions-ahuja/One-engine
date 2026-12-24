@@ -114,6 +114,7 @@ class SmartBinding {
     this.serverSortFields,
     this.totalRows,
     this.fieldRule,
+    this.loading,
   });
 
   /// Resolved bound value: label/textbox text, toggle bool,
@@ -194,6 +195,9 @@ class SmartBinding {
   /// Rights on the linked field; null when the box has none.
   final SmartFieldRule? fieldRule;
 
+  /// The page has not had its first answer: an empty list says nothing yet.
+  final bool? loading;
+
   static const Object _unchanged = Object();
 
   SmartBinding copyWith({
@@ -216,6 +220,7 @@ class SmartBinding {
     Object? serverSortFields = _unchanged,
     Object? totalRows = _unchanged,
     Object? fieldRule = _unchanged,
+    Object? loading = _unchanged,
   }) {
     return SmartBinding(
       value: identical(value, _unchanged) ? this.value : value,
@@ -263,6 +268,7 @@ class SmartBinding {
       fieldRule: identical(fieldRule, _unchanged)
           ? this.fieldRule
           : fieldRule as SmartFieldRule?,
+      loading: identical(loading, _unchanged) ? this.loading : loading as bool?,
     );
   }
 
@@ -287,7 +293,8 @@ class SmartBinding {
       other.onSortRequest == onSortRequest &&
       listEquals(other.serverSortFields, serverSortFields) &&
       other.totalRows == totalRows &&
-      other.fieldRule == fieldRule;
+      other.fieldRule == fieldRule &&
+      other.loading == loading;
 
   @override
   int get hashCode => Object.hash(
@@ -310,6 +317,7 @@ class SmartBinding {
         serverSortFields == null ? null : Object.hashAll(serverSortFields!),
         totalRows,
         fieldRule,
+        loading,
       );
 }
 

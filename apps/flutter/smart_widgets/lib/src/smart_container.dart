@@ -103,7 +103,7 @@ class SmartContainer extends SmartContainerProps {
                   color: border ?? const Color(0xFF1D1D1F),
                   width: appearanceBorderWidth ?? 1),
           borderRadius: smartShapeRadius(shapeId, cornerRadius),
-          boxShadow: smartShadow(shadow),
+          boxShadow: smartPageShadow(shadow),
         ),
         // Web .smart-container: column, stretch, packed to the top,
         // scrolls with hidden scrollbars; gap/padding only from the

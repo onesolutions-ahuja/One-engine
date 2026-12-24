@@ -223,7 +223,7 @@ class SmartScrollbar extends StatelessWidget {
 
   void _by(double distance) {
     if (!controller.hasClients) return;
-    final ScrollPosition position = controller.position;
+    final ScrollPosition position = _shown(controller);
     position.jumpTo((position.pixels + distance)
         .clamp(position.minScrollExtent, position.maxScrollExtent)
         .toDouble());
@@ -248,7 +248,7 @@ class SmartScrollbar extends StatelessWidget {
                     final (double top, double length) =
                         _thumb(controller, width, height);
                     final double page =
-                        controller.position.viewportDimension * 0.875;
+                        _shown(controller).viewportDimension * 0.875;
                     if (y < top) _by(-page);
                     if (y > top + length) _by(page);
                   }
@@ -260,7 +260,7 @@ class SmartScrollbar extends StatelessWidget {
                   final double room = height - 2.4 * width - length;
                   if (room <= 0) return;
                   _by(details.delta.dy *
-                      controller.position.maxScrollExtent /
+                      _shown(controller).maxScrollExtent /
                       room);
                 },
                 child: CustomPaint(
@@ -274,10 +274,15 @@ class SmartScrollbar extends StatelessWidget {
       );
 }
 
+/// The list the bar belongs to. While one list takes the place of another both
+/// hang on the controller for a moment: the new one counts.
+ScrollPosition _shown(ScrollController controller) =>
+    controller.positions.last;
+
 /// Where the thumb starts and how long it is.
 (double, double) _thumb(
     ScrollController controller, double width, double height) {
-  final ScrollPosition position = controller.position;
+  final ScrollPosition position = _shown(controller);
   final double end = width * 1.2;
   final double track = math.max(0, height - 2 * end);
   if (!position.hasContentDimensions || !position.hasViewportDimension) {

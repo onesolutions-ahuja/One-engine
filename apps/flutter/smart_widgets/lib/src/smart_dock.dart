@@ -416,7 +416,9 @@ class _SmartDockViewState extends State<_SmartDockView> {
           iconBox,
           if (dock.dockShowLabels && item.label.isNotEmpty) ...[
             const SizedBox(height: 3),
-            WebText(
+            // The line is lower than its letters, and cut there.
+            ClipRect(
+              child: WebText(
               item.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -428,6 +430,7 @@ class _SmartDockViewState extends State<_SmartDockView> {
                     : FontWeight.w500,
                 height: 1.1,
               ),
+            ),
             ),
           ],
           if (dock.dockShowIndicator) ...[
@@ -547,7 +550,12 @@ class _SmartDockViewState extends State<_SmartDockView> {
           ? dock.label!.trim()
           : 'Dock',
       child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
+        builder: (BuildContext context, BoxConstraints box) {
+          // The items stand inside the border.
+          final BoxConstraints constraints =
+              smartColor(dock.borderColor) == null
+                  ? box
+                  : box.deflate(const EdgeInsets.all(1));
           final double itemWidth = vertical || items.isEmpty
               ? double.infinity
               : math.min(

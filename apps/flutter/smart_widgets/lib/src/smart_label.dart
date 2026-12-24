@@ -63,6 +63,22 @@ class SmartLabel extends SmartLabelProps {
 
   Widget _buildBound(BuildContext context, SmartBinding bound) {
     if (visible == false) return const SizedBox.shrink();
+    // The sides alone take 24: a narrower label is as wide as they are, and
+    // its letters show from the left side on, one under the other.
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) =>
+          box.maxWidth >= 24
+              ? _box(context, bound, false)
+              : OverflowBox(
+                  alignment: Alignment.topLeft,
+                  minWidth: 24,
+                  maxWidth: 24,
+                  child: ClipRect(child: _box(context, bound, true)),
+                ),
+    );
+  }
+
+  Widget _box(BuildContext context, SmartBinding bound, bool narrow) {
     // Web text priority (SmartRuntime.jsx): bound displayText/value
     // wins, else first non-empty of textSource, defaultValue, value,
     // label.
@@ -100,7 +116,7 @@ class SmartLabel extends SmartLabelProps {
             // (safe center), horizontal by labelAlignment, overflow hidden.
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Align(
-              alignment: switch (labelAlignment) {
+              alignment: narrow ? Alignment.topLeft : switch (labelAlignment) {
                 'center' => Alignment.center,
                 'right' => Alignment.centerRight,
                 _ => Alignment.centerLeft,
@@ -113,7 +129,7 @@ class SmartLabel extends SmartLabelProps {
                 // true is pre-wrap with overflow-wrap anywhere.
                 softWrap: wrapText,
                 maxLines: wrapText ? null : 1,
-                overflow: TextOverflow.clip,
+                overflow: narrow ? TextOverflow.visible : TextOverflow.clip,
                 style: smartTextStyle(tight: true, 
                   fontSize: smartNumber(textSize, 16),
                   color: smartColor(labelColor) ?? const Color(0xFF1D1D1F),
